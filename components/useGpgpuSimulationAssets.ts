@@ -907,6 +907,7 @@ export function createVellumProjMaterial(texSize: number): THREE.ShaderMaterial 
       uVellumStiffness: { value: 0.8 },
       uVellumBend:      { value: 0.3 },
       uVellumPin:       { value: 1 },
+      uVellumStripRows: { value: 0 },
       uVellumGlue:      { value: 0 },
       uVellumGlueStateEnabled: { value: false },
       uVellumTearGap:   { value: 0 },
@@ -927,6 +928,7 @@ export function createVellumStateMaterial(texSize: number): THREE.ShaderMaterial
       uVellumTear:      { value: 0 },
       uVellumMode:      { value: 0 },
       uVellumPin:       { value: 1 },
+      uVellumStripRows: { value: 0 },
       uVellumGlueBreak: { value: 0 },
       uTexSizeF:        { value: texSize },
     },
@@ -946,6 +948,7 @@ export function createVellumVelMaterial(texSize: number): THREE.ShaderMaterial {
       uVellumMode:      { value: 0 },
       uVellumStitch:    { value: 0 },
       uVellumPin:       { value: 1 },
+      uVellumStripRows: { value: 0 },
       uTexSizeF:        { value: texSize },
     },
     vertexShader: SIM_VERT, fragmentShader: SIM_VELLUM_VEL_FRAG,
@@ -968,7 +971,7 @@ export function createVellumXpbdLambdaMaterial(texSize: number): THREE.ShaderMat
       uPosTex: { value: null }, uVellumRestTex: { value: null },
       uVellumStateTex: { value: null }, uLambdaTex: { value: null },
       uVellumTearEnabled: { value: false }, uVellumGlueStateEnabled: { value: false },
-      uVellumMode: { value: 0 }, uVellumPin: { value: 1 }, uLambdaSet: { value: 0 },
+      uVellumMode: { value: 0 }, uVellumPin: { value: 1 }, uVellumStripRows: { value: 0 }, uLambdaSet: { value: 0 },
       uAlphaTilde: { value: 0 }, uAlphaTildeBend: { value: 0 },
       uVellumGlue: { value: 0 }, uTexSizeF: { value: texSize },
     },
@@ -981,7 +984,7 @@ export function createVellumXpbdProjMaterial(texSize: number): THREE.ShaderMater
       uPosTex: { value: null }, uVellumRestTex: { value: null },
       uVellumStateTex: { value: null }, uLambda0Tex: { value: null }, uLambda1Tex: { value: null },
       uVellumTearEnabled: { value: false }, uVellumGlueStateEnabled: { value: false },
-      uVellumMode: { value: 0 }, uVellumPin: { value: 1 },
+      uVellumMode: { value: 0 }, uVellumPin: { value: 1 }, uVellumStripRows: { value: 0 },
       uVellumGlue: { value: 0 }, uVellumTearGap: { value: 0 },
       uXpbdRelaxation: { value: 0.25 }, uTexSizeF: { value: texSize },
     },
@@ -993,7 +996,7 @@ export function createVellumVolumeReduceMaterial(texSize: number): THREE.ShaderM
     uniforms: {
       uSrcTex: { value: null }, uPosTex: { value: null },
       uLevel0: { value: true }, uSrcSizeF: { value: texSize },
-      uTexSizeF: { value: texSize }, uVellumMode: { value: 1 }, uVellumPin: { value: 1 },
+      uTexSizeF: { value: texSize }, uVellumMode: { value: 1 }, uVellumPin: { value: 1 }, uVellumStripRows: { value: 0 },
     },
     vertexShader: SIM_VERT, fragmentShader: SIM_VELLUM_VOLUME_REDUCE_FRAG,
   });
@@ -1011,7 +1014,7 @@ export function createVellumVolumeApplyMaterial(texSize: number): THREE.ShaderMa
   return new THREE.ShaderMaterial({
     uniforms: {
       uPosTex: { value: null }, uLambdaVolTex: { value: null }, uVellumGradTex: { value: null },
-      uVellumMode: { value: 1 }, uVellumPin: { value: 1 }, uTexSizeF: { value: texSize },
+      uVellumMode: { value: 1 }, uVellumPin: { value: 1 }, uVellumStripRows: { value: 0 }, uTexSizeF: { value: texSize },
     },
     vertexShader: SIM_VERT, fragmentShader: SIM_VELLUM_VOLUME_APPLY_FRAG,
   });
@@ -1021,7 +1024,7 @@ export function createVellumXpbdVelMaterial(texSize: number): THREE.ShaderMateri
     uniforms: {
       uPosTex: { value: null }, uPrevPosTex: { value: null }, uVelTex: { value: null },
       uDt: { value: 1 / 60 }, uVellumDamping: { value: 0.05 },
-      uVellumMode: { value: 0 }, uVellumPin: { value: 1 }, uTexSizeF: { value: texSize },
+      uVellumMode: { value: 0 }, uVellumPin: { value: 1 }, uVellumStripRows: { value: 0 }, uTexSizeF: { value: texSize },
     },
     vertexShader: SIM_VERT, fragmentShader: SIM_VELLUM_XPBD_VEL_FRAG,
   });

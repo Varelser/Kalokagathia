@@ -35,6 +35,12 @@ export interface ParticleConfigGpgpu {
   // master does not gate it. Off (the default) the branch
   // never mounts and no existing string changes.
   gpgpuSplatEnabled: boolean;
+  // Analytic anti-aliasing fragment variant for the splat
+  // draw (Area 3, Phase 3B): derivative-based EWA dilation
+  // plus a softened cutoff rim. Only ever selected together
+  // with the monochrome Fast Path; off (the default) the
+  // stock fragment renders byte-identically.
+  gpgpuSplatAaEnabled: boolean;
   // Global multiplier on the baked per-splat scale (also
   // scales the projected ellipse's cutoff radii).
   gpgpuSplatScale: number;
@@ -1327,10 +1333,12 @@ export interface ParticleConfigGpgpu {
   // stiffness is an effective rate, there is no compliance unit
   // and no self-collision.
   gpgpuVellumEnabled: boolean;
-  gpgpuVellumMode: 'sheet' | 'shell';
+  gpgpuVellumMode: 'sheet' | 'shell' | 'strip';
   gpgpuVellumStiffness: number;
   gpgpuVellumBend: number;
   gpgpuVellumSubsteps: number;
+  /** Strip mode only: the live band's row count (2..64). */
+  gpgpuVellumStripRows: number;
   gpgpuVellumPin: 'none' | 'top' | 'corners' | 'topCorners';
   gpgpuVellumPressure: number;
   gpgpuVellumTear: number;
@@ -1630,6 +1638,20 @@ export interface ParticleConfigGpgpu {
   // seeds reach shaders only through a new key's opt-in).
   // 0 (default) = off; the legacy hash phase stands.
   gpgpuShaderSeed: number;
+  // Deterministic mode (Golden Showcase GS-04): the opt-in
+  // that puts measurement runs under the deterministic job
+  // envelope — config applied instantly, scene remounted,
+  // sim clock from 0, fixed dt = 1/gpgpuDeterministicFps
+  // steps driven by the deterministic render job machinery
+  // (lib/gpgpuDeterministicMeasure.ts). A measurement /
+  // verification mode only; false (default) = the legacy
+  // realtime path, bit-identical.
+  gpgpuDeterministicMode: boolean;
+  // Fixed-step rate of deterministic mode: dt = 1/fps, so
+  // the sim time of a step is step / fps and a measurement
+  // record can name both. Step counts themselves are a
+  // measurement condition, not config.
+  gpgpuDeterministicFps: number;
   // Emission source (Grammar 2.0 stage 2, E3): where (re)births
   // are placed FROM. 'shape' (default) is the legacy analytic
   // shape law above (bit-identical). 'morph' draws placements

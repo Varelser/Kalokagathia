@@ -296,7 +296,11 @@ export interface ParticleConfigCore {
   // defaults (1.0 / 'legacy') keep the stage inactive, so the output is
   // byte-identical to before.
   postExposure: number;
-  postToneMapping: 'legacy' | 'aces';
+  postToneMapping: 'legacy' | 'aces' | 'silver';
+  // Blue-noise TPDF final dither (Area 3, Phase 3B), applied
+  // as the output grade stage's last operation. Off (the
+  // default) the output is unchanged.
+  postBnDitherEnabled: boolean;
   // Brand monochrome (Pro-2): a single-colour duotone in the same
   // final output-grade stage — luminance is remapped through a
   // black -> brand colour -> white ramp whose midpoint tracks the

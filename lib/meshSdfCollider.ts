@@ -22,9 +22,19 @@
  *   NORMALISED distances; the shader multiplies by W, so changing
  *   the morph scale or the bounce radius never re-bakes.
  * - Bake: exact point–triangle distances via a BVH over the welded
- *   triangle set; the sign comes from a flood fill from the grid
- *   border that treats the near-surface band as a wall (inside =
- *   negative, matching the analytic contract). The domain is the
+ *   triangle set; the sign comes from ray parity (scanline along
+ *   +x: a cell centre is inside iff an odd number of surface
+ *   crossings lie at smaller x; inside = negative, matching the
+ *   analytic contract). Parity — unlike the border flood fill it
+ *   replaced — classifies regions the grid border cannot reach:
+ *   a cavity fully enclosed by the mesh (the hollow of a
+ *   two-shell tank) is OUTSIDE the material and stays positive,
+ *   where the flood fill signed the whole cavity as solid and
+ *   every particle inside it was projected onto the walls
+ *   (Stage 6 L2 V4 diagnosis). Pierce points landing exactly on a
+ *   shared edge or vertex are counted once, by the canonical
+ *   owner triangle, so watertight neighbours never double-count
+ *   a crossing. The domain is the
  *   cube of side N·h centred on the origin with
  *   h = 2 / (N − 2m), m = 3 margin voxels, so the mesh (radius 1)
  *   sits in the inner (N − 2m) voxels. Queries outside the domain
@@ -477,91 +487,135 @@ export function createMeshSdfBake(
         zDone += 1;
         return false;
       }
-      // Sign pass: flood fill from the border; cells whose centre
-      // is within 0.6 voxels of the surface are walls the fill
-      // cannot cross. Unreached non-wall cells are inside. The
-      // wall band itself is then signed by propagation from the
-      // classified cells on both sides (a band cell just outside
-      // the surface must not inherit "inside" merely because the
-      // fill could not cross the band to reach it).
-      const wall = 0.6 * h;
-      const total = n * n * n;
-      const sign = new Int8Array(total); // 0 unknown, 1 outside, 2 inside
-      const queue = new Int32Array(total);
-      let head = 0;
-      let tail = 0;
-      const seedOutside = (idx: number) => {
-        if (sign[idx] === 0 && grid[idx] >= wall) {
-          sign[idx] = 1;
-          queue[tail] = idx;
-          tail += 1;
-        }
-      };
-      for (let y = 0; y < n; y += 1) {
-        for (let x = 0; x < n; x += 1) {
-          seedOutside(x + n * y);
-          seedOutside(x + n * (y + n * (n - 1)));
-        }
-      }
-      for (let z = 0; z < n; z += 1) {
-        for (let y = 0; y < n; y += 1) {
-          seedOutside(n * (y + n * z));
-          seedOutside((n - 1) + n * (y + n * z));
-        }
-      }
-      for (let z = 0; z < n; z += 1) {
-        for (let x = 0; x < n; x += 1) {
-          seedOutside(x + n * n * z);
-          seedOutside(x + n * (n - 1 + n * z));
-        }
-      }
-      while (head < tail) {
-        const idx = queue[head];
-        head += 1;
-        const x = idx % n;
-        const y = Math.floor(idx / n) % n;
-        const z = Math.floor(idx / (n * n));
-        if (x > 0) seedOutside(idx - 1);
-        if (x < n - 1) seedOutside(idx + 1);
-        if (y > 0) seedOutside(idx - n);
-        if (y < n - 1) seedOutside(idx + n);
-        if (z > 0) seedOutside(idx - n * n);
-        if (z < n - 1) seedOutside(idx + n * n);
-      }
-      // Unreached non-wall cells are inside; enqueue both classes
-      // and propagate their signs into the wall band.
-      head = 0;
-      tail = 0;
-      for (let i = 0; i < total; i += 1) {
-        if (sign[i] === 0 && grid[i] >= wall) sign[i] = 2;
-        if (sign[i] !== 0) {
-          queue[tail] = i;
-          tail += 1;
+      // Sign pass: ray parity along +x (scanline). For each grid
+      // row (fixed y, z), the surface crossings along the row are
+      // the pierce points of the row's line with the triangle set;
+      // a cell centre is inside iff an odd number of crossings lie
+      // at smaller x. This replaces the border flood fill, whose
+      // "unreached from the border = inside" rule signed a fully
+      // enclosed cavity (the hollow of a two-shell mesh) as solid
+      // material — parity classifies by the surface itself, so a
+      // cavity is outside the material and stays positive.
+      //
+      // A pierce point landing exactly on a shared edge or vertex
+      // is reported by every incident triangle; it is counted
+      // once, by the canonical owner (the lowest-indexed incident
+      // triangle), so watertight neighbours never double-count a
+      // crossing. Barycentric coordinates within PARITY_EPS of 0
+      // count as "on" the corresponding edge / vertex.
+      const tris = welded.triangles;
+      const triCount = welded.triangleCount;
+      const vertexCount = welded.vertexCount;
+      const PARITY_EPS = 1e-9;
+      const edgeKey = (i: number, j: number) => (i < j
+        ? i * vertexCount + j
+        : j * vertexCount + i);
+      const edgeOwner = new Map<number, number>();
+      const vertexOwner = new Int32Array(vertexCount).fill(-1);
+      for (let t = 0; t < triCount; t += 1) {
+        const a = tris[t * 3];
+        const b = tris[t * 3 + 1];
+        const c = tris[t * 3 + 2];
+        if (vertexOwner[a] < 0) vertexOwner[a] = t;
+        if (vertexOwner[b] < 0) vertexOwner[b] = t;
+        if (vertexOwner[c] < 0) vertexOwner[c] = t;
+        for (let e = 0; e < 3; e += 1) {
+          const key = edgeKey(tris[t * 3 + e], tris[t * 3 + ((e + 1) % 3)]);
+          if (!edgeOwner.has(key)) edgeOwner.set(key, t);
         }
       }
-      while (head < tail) {
-        const idx = queue[head];
-        head += 1;
-        const s = sign[idx];
-        const x = idx % n;
-        const y = Math.floor(idx / n) % n;
-        const z = Math.floor(idx / (n * n));
-        const visit = (j: number) => {
-          if (sign[j] === 0) {
-            sign[j] = s;
-            queue[tail] = j;
-            tail += 1;
+      const rowCrossings: (number[] | null)[] = new Array(n * n).fill(null);
+      for (let t = 0; t < triCount; t += 1) {
+        const ia = tris[t * 3];
+        const ib = tris[t * 3 + 1];
+        const ic = tris[t * 3 + 2];
+        const a3 = ia * 3;
+        const b3 = ib * 3;
+        const c3 = ic * 3;
+        const ax = verts[a3];
+        const ay = verts[a3 + 1];
+        const az = verts[a3 + 2];
+        const e1x = verts[b3] - ax;
+        const e1y = verts[b3 + 1] - ay;
+        const e1z = verts[b3 + 2] - az;
+        const e2x = verts[c3] - ax;
+        const e2y = verts[c3 + 1] - ay;
+        const e2z = verts[c3 + 2] - az;
+        // Möller–Trumbore along d = (1, 0, 0): pvec = d × e2 =
+        // (0, −e2z, e2y) and det = e1 · pvec = −(normal x). A zero
+        // det means the triangle's plane runs parallel to the scan
+        // direction; such a face is never pierced transversally
+        // and its neighbours carry the crossing.
+        const pvy = -e2z;
+        const pvz = e2y;
+        const det = e1y * pvy + e1z * pvz;
+        if (Math.abs(det) < 1e-14) continue;
+        const invDet = 1 / det;
+        // Rows whose centre (cy, cz) can pierce this triangle
+        // (its yz-projected AABB, in row indices).
+        const minY = Math.min(ay, ay + e1y, ay + e2y);
+        const maxY = Math.max(ay, ay + e1y, ay + e2y);
+        const minZ = Math.min(az, az + e1z, az + e2z);
+        const maxZ = Math.max(az, az + e1z, az + e2z);
+        const y0 = Math.max(0, Math.ceil((minY - origin) / h - 0.5));
+        const y1 = Math.min(n - 1, Math.floor((maxY - origin) / h - 0.5));
+        const z0 = Math.max(0, Math.ceil((minZ - origin) / h - 0.5));
+        const z1 = Math.min(n - 1, Math.floor((maxZ - origin) / h - 0.5));
+        if (y0 > y1 || z0 > z1) continue;
+        for (let iz = z0; iz <= z1; iz += 1) {
+          const cz = origin + (iz + 0.5) * h;
+          for (let iy = y0; iy <= y1; iy += 1) {
+            const cy = origin + (iy + 0.5) * h;
+            // Ray origin (0, cy, cz); the pierce abscissa is hitT.
+            const tx = -ax;
+            const ty = cy - ay;
+            const tz = cz - az;
+            const u = (ty * pvy + tz * pvz) * invDet;
+            const qx = ty * e1z - tz * e1y;
+            const qy = tz * e1x - tx * e1z;
+            const qz = tx * e1y - ty * e1x;
+            const v = qx * invDet;
+            const w = 1 - u - v;
+            if (u < -PARITY_EPS || v < -PARITY_EPS || w < -PARITY_EPS) continue;
+            const onU = Math.abs(u) <= PARITY_EPS;
+            const onV = Math.abs(v) <= PARITY_EPS;
+            const onW = Math.abs(w) <= PARITY_EPS;
+            let counted = true;
+            if (onU && onV) counted = vertexOwner[ia] === t; // vertex A
+            else if (onV && onW) counted = vertexOwner[ib] === t; // vertex B
+            else if (onU && onW) counted = vertexOwner[ic] === t; // vertex C
+            else if (onU) counted = edgeOwner.get(edgeKey(ia, ic)) === t; // edge A–C
+            else if (onV) counted = edgeOwner.get(edgeKey(ia, ib)) === t; // edge A–B
+            else if (onW) counted = edgeOwner.get(edgeKey(ib, ic)) === t; // edge B–C
+            if (!counted) continue;
+            const xHit = (e2x * qx + e2y * qy + e2z * qz) * invDet;
+            const rowIndex = iy + n * iz;
+            let row = rowCrossings[rowIndex];
+            if (!row) {
+              row = [];
+              rowCrossings[rowIndex] = row;
+            }
+            row.push(xHit);
           }
-        };
-        if (x > 0) visit(idx - 1);
-        if (x < n - 1) visit(idx + 1);
-        if (y > 0) visit(idx - n);
-        if (y < n - 1) visit(idx + n);
-        if (z > 0) visit(idx - n * n);
-        if (z < n - 1) visit(idx + n * n);
+        }
       }
-      for (let i = 0; i < total; i += 1) {
-        if (sign[i] === 2) grid[i] = -grid[i];
+      for (let iz = 0; iz < n; iz += 1) {
+        for (let iy = 0; iy < n; iy += 1) {
+          const row = rowCrossings[iy + n * iz];
+          if (!row || row.length === 0) continue;
+          row.sort((p, q) => p - q);
+          let parity = 0;
+          let ci = 0;
+          const rowBase = n * (iy + n * iz);
+          for (let ix = 0; ix < n; ix += 1) {
+            const cx = origin + (ix + 0.5) * h;
+            while (ci < row.length && row[ci] < cx) {
+              parity ^= 1;
+              ci += 1;
+            }
+            if (parity === 1) grid[rowBase + ix] = -grid[rowBase + ix];
+          }
+        }
       }
       zDone += 1;
       result = {

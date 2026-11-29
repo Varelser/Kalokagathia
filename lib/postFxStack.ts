@@ -228,6 +228,7 @@ export function getActivePostFxStageIds(config: ParticleConfig): PostFxStageId[]
   if (
     Math.abs(config.postExposure - 1.0) > 0.001 ||
     config.postToneMapping === 'aces' ||
+    config.postToneMapping === 'silver' ||
     config.postBrandColorEnabled ||
     config.postReservedPaletteEnabled
   ) {

@@ -26,6 +26,10 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   // are neutral at 1 and the tint is white, so even the
   // enabled path starts from the baked parameters verbatim.
   gpgpuSplatEnabled: false,
+  // Analytic anti-aliasing for the splat fragment (Area 3,
+  // Phase 3B): default off — the stock fragment renders
+  // byte-identically until the user opts in.
+  gpgpuSplatAaEnabled: false,
   gpgpuSplatScale: 1,
   gpgpuSplatOpacity: 1,
   gpgpuSplatColor: '#ffffff',
@@ -1020,6 +1024,7 @@ f 8 1 105`,
   gpgpuVellumStiffness: 0.8,
   gpgpuVellumBend: 0.3,
   gpgpuVellumSubsteps: 2,
+  gpgpuVellumStripRows: 4,
   gpgpuVellumPin: 'top' as const,
   gpgpuVellumPressure: 0,
   gpgpuVellumTear: 0,
@@ -1181,6 +1186,11 @@ f 8 1 105`,
   // Shader seed (stage 2, B5): 0 = off (the opt-in of
   // STAGE2_DESIGN judgment 3). See lib/gpgpuRandom.ts.
   gpgpuShaderSeed: 0,
+  // Deterministic mode (Golden Showcase GS-04): false =
+  // off, the legacy realtime path (bit-identical). See
+  // lib/gpgpuDeterministicMeasure.ts.
+  gpgpuDeterministicMode: false,
+  gpgpuDeterministicFps: 60,
   // Emission source (Grammar 2.0 stage 2, E3): 'shape' is the
   // legacy analytic placement (bit-identical). 'morph' /
   // 'bitmap' place (re)births from a sample cloud, 'path' on

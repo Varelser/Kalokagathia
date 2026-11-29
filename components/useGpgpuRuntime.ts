@@ -1222,7 +1222,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     const emitPathData = resolveEmissionPath(config);
     const emitMaskPredicate = buildEmissionMaskPredicate(config);
     const { posData, velData } = vellumOn
-      ? buildVellumBakeData(texSize, config.gpgpuVellumMode, config.gpgpuBounceRadius, config.gpgpuSeed, config.gpgpuAgeMax)
+      ? buildVellumBakeData(texSize, config.gpgpuVellumMode, config.gpgpuBounceRadius, config.gpgpuSeed, config.gpgpuAgeMax, config.gpgpuVellumStripRows ?? 4)
       : buildGpgpuInitialData(
         texSize,
         config.gpgpuBounceRadius,
@@ -2001,7 +2001,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     vellumGradTexRef.current = null;
     vellumVolumeInfoRef.current = null;
     if (!volumeOn) return;
-    const { posData } = buildVellumBakeData(texSize, config.gpgpuVellumMode, config.gpgpuBounceRadius, config.gpgpuSeed, config.gpgpuAgeMax);
+    const { posData } = buildVellumBakeData(texSize, config.gpgpuVellumMode, config.gpgpuBounceRadius, config.gpgpuSeed, config.gpgpuAgeMax, config.gpgpuVellumStripRows ?? 4);
     const grad = buildVellumVolumeGradientData(posData, texSize);
     const gradTex = new THREE.DataTexture(grad.gradData, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
     gradTex.needsUpdate = true;

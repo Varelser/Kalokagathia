@@ -1,0 +1,168 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "properties": {
+  "keyCount": {
+   "type": "integer"
+  },
+  "keys": {
+   "items": {
+    "properties": {
+     "canonicalPath": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "default": {},
+     "inLegacyFingerprint": {
+      "type": "boolean"
+     },
+     "key": {
+      "type": "string"
+     },
+     "module": {
+      "type": "string"
+     },
+     "moduleConfidence": {
+      "enum": [
+       "heuristic",
+       "reviewed",
+       "reviewed-rule-v3",
+       "reviewed-rule-v1 (demoted from candidate)"
+      ],
+      "type": "string"
+     },
+     "persistence": {
+      "properties": {
+       "emptySentinel": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "legacyStringEmptyDefault": {
+        "type": "boolean"
+       },
+       "policy": {
+        "const": "config_first_ls_fallback"
+       },
+       "storageType": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "range": {
+      "type": [
+       "object",
+       "null"
+      ]
+     },
+     "sources": {
+      "properties": {
+       "inArrayKeys": {
+        "type": "boolean"
+       },
+       "inDefaults": {
+        "type": "boolean"
+       },
+       "inTypes": {
+        "type": "boolean"
+       }
+      },
+      "type": "object"
+     },
+     "tier": {
+      "enum": [
+       "core",
+       "module",
+       "unclassified"
+      ],
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     },
+     "ui": {
+      "properties": {
+       "disclosureTier": {
+        "enum": [
+         0,
+         1,
+         2
+        ],
+        "type": "integer"
+       },
+       "disclosureTierConfidence": {
+        "enum": [
+         "heuristic",
+         "reviewed",
+         "reviewed-rule-v3",
+         "reviewed-rule-v1 (demoted from candidate)"
+        ],
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "unit": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "key",
+     "inLegacyFingerprint",
+     "module",
+     "type",
+     "persistence",
+     "ui",
+     "sources"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  },
+  "legacyFingerprint": {
+   "properties": {
+    "algorithm": {
+     "type": "string"
+    },
+    "expected": {
+     "type": "string"
+    },
+    "match": {
+     "type": "boolean"
+    },
+    "value": {
+     "pattern": "^[0-9a-f]{64}$",
+     "type": "string"
+    }
+   },
+   "required": [
+    "algorithm",
+    "value",
+    "expected",
+    "match"
+   ],
+   "type": "object"
+  },
+  "productVersion": {
+   "type": "string"
+  },
+  "schemaVersion": {
+   "type": "string"
+  }
+ },
+ "required": [
+  "schemaVersion",
+  "productVersion",
+  "keyCount",
+  "legacyFingerprint",
+  "keys"
+ ],
+ "title": "Kalokagathia Key Registry (Phase 1A provisional)",
+ "type": "object"
+}

@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "114475fe3a4433305df3f7e16f9d7a2e3c301c43cc2923da6666d64e73cb6a3a",
-  "keyCount": 1747,
+  "fingerprint": "4c36a8df38e628b512235a4919440628a504068c33441419d13cde2ab488de15",
+  "keyCount": 1752,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -242,6 +242,8 @@
     "gpgpuDensityCompEnabled",
     "gpgpuDensityCompTarget",
     "gpgpuDepthOcclusion",
+    "gpgpuDeterministicFps",
+    "gpgpuDeterministicMode",
     "gpgpuDrag",
     "gpgpuElasticEnabled",
     "gpgpuElasticStrength",
@@ -792,6 +794,7 @@
     "gpgpuSpinRandom",
     "gpgpuSpinSlot",
     "gpgpuSpinSpeed",
+    "gpgpuSplatAaEnabled",
     "gpgpuSplatColor",
     "gpgpuSplatEnabled",
     "gpgpuSplatOpacity",
@@ -897,6 +900,7 @@
     "gpgpuVellumSolverMode",
     "gpgpuVellumStiffness",
     "gpgpuVellumStitch",
+    "gpgpuVellumStripRows",
     "gpgpuVellumSubsteps",
     "gpgpuVellumTear",
     "gpgpuVellumTearGap",
@@ -1570,6 +1574,7 @@
     "postBloomIntensity",
     "postBloomRadius",
     "postBloomThreshold",
+    "postBnDitherEnabled",
     "postBrandColor",
     "postBrandColorEnabled",
     "postBrightness",
@@ -1752,5 +1757,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-11-29T05:31:58.697Z"
+  "recordedAt": "2026-11-29T11:22:02.978Z"
 }

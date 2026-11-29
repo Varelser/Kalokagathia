@@ -1,0 +1,320 @@
+/**
+ * bakeV21Chunks.ts — Phase 2C chunk container for bake v2.1.
+ *
+ * Implements the chunk binary structure of the detail spec
+ * (§2.1, "チャンクバイナリ構造"): 64-byte header, a
+ * FrameDirectory of 64-byte entries, and frame payloads in
+ * which every channel block starts on a 16-byte boundary
+ * (zero padded). Integrity is layered:
+ *
+ *   - manifest frameHashes (FNV-1a over the LOGICAL frame
+ *     bytes) stay the bake-level authority, unchanged from
+ *     Phase 2A/2B;
+ *   - CRC32 fields (header / payload / per-frame) are the
+ *     container-level corruption detection added here.
+ *
+ * Assignments inside the spec's reserved areas (recorded in
+ * the Phase 2C record):
+ *   - header 0x1A: positionLayout (0 = AoS interleaved, the
+ *     Phase 2B layout; 1 = SoA, reserved for the 2C/2D
+ *     performance comparison), 0x1B: velocityLayout (same).
+ *     These two bytes are the spec's reserved[2] at 0x1A.
+ *   - header 0x24: orientationProfile (0 = none, 1 =
+ *     smallest-three-u32, 2 = smallest-three-u48). The spec
+ *     header had no slot for the orientation profile; this
+ *     uses the reserved block at 0x24..0x3F as proposed in
+ *     the Phase 2B follow-ups.
+ *   - header 0x18 posProfile keeps the spec enum family
+ *     value 1 ("u16"); the AoS/SoA distinction lives in
+ *     positionLayout above so the enum is never misread.
+ *
+ * The chunk layer never reinterprets frame bytes: a frame's
+ * logical bytes are split into channel blocks purely by the
+ * sizes the manifest encoding declares, padded for the
+ * container, and reassembled byte-identically on read.
+ */
+
+import type { BakeV21Manifest } from './gpgpuStateCacheV21';
+import { bakeV21OrientationBytes } from './gpgpuStateCacheV21';
+
+/* ---------------- CRC32 (IEEE, table-driven) ---------------- */
+
+const CRC32_TABLE: Uint32Array = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) !== 0 ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+export function crc32Bytes(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/* ---------------- layout constants ---------------- */
+
+export const BAKE_V21_CHUNK_MAGIC = 'MSBK';
+export const BAKE_V21_CHUNK_HEADER_BYTES = 64;
+export const BAKE_V21_CHUNK_DIR_ENTRY_BYTES = 64;
+export const BAKE_V21_CHUNK_ALIGNMENT = 16;
+
+const align16 = (n: number): number => Math.ceil(n / BAKE_V21_CHUNK_ALIGNMENT) * BAKE_V21_CHUNK_ALIGNMENT;
+
+/** Channel block sizes (bytes) of one frame, in write order:
+ *  position, orientation, velocity, scalars. */
+export function bakeV21FrameBlockSizes(manifest: BakeV21Manifest): number[] {
+  const enc = manifest.encoding;
+  const stored = manifest.validCount ?? manifest.count;
+  const sizes = [stored * 6];
+  if (manifest.orientation) {
+    sizes.push(stored * bakeV21OrientationBytes(
+      enc.orientation ? enc.orientation.kind : null,
+    ));
+  }
+  if (enc.velocity) sizes.push(stored * 6);
+  for (let c = 0; c < enc.scalars.length; c++) sizes.push(stored * 2);
+  return sizes;
+}
+
+function channelMask(manifest: BakeV21Manifest): number {
+  let mask = 0x1; // position
+  if (manifest.orientation) mask |= 0x2;
+  if (manifest.encoding.velocity) mask |= 0x4;
+  for (let c = 0; c < manifest.encoding.scalars.length; c++) mask |= (0x8 << c);
+  return mask >>> 0;
+}
+
+function orientationProfileCode(manifest: BakeV21Manifest): number {
+  const ori = manifest.encoding.orientation;
+  if (!ori) return 0;
+  return ori.kind === 'smallest-three-u48' ? 2 : 1;
+}
+
+/* ---------------- writer ---------------- */
+
+/**
+ * Split a whole-bake v2.1 binary into chunk files of
+ * `framesPerChunk` frames each (the last chunk may hold
+ * fewer). Returns one Uint8Array per chunk.
+ */
+export function writeBakeV21Chunks(
+  manifest: BakeV21Manifest, binary: ArrayBuffer, framesPerChunk: number,
+): Uint8Array[] {
+  if (!Number.isInteger(framesPerChunk) || framesPerChunk < 1) {
+    throw new Error('framesPerChunk は 1 以上の整数が必要です。');
+  }
+  const enc = manifest.encoding;
+  const stored = manifest.validCount ?? manifest.count;
+  const frameBytes = enc.bytesPerParticle * stored;
+  const src = new Uint8Array(binary);
+  if (src.byteLength !== frameBytes * manifest.frameCount) {
+    throw new Error('バイナリのバイト長がマニフェストと一致しません。');
+  }
+  const blockSizes = bakeV21FrameBlockSizes(manifest);
+  const paddedFrameBytes = blockSizes.reduce((a, b) => a + align16(b), 0);
+  const chunks: Uint8Array[] = [];
+
+  for (let start = 0; start < manifest.frameCount; start += framesPerChunk) {
+    const k = Math.min(framesPerChunk, manifest.frameCount - start);
+    const chunkIndex = chunks.length;
+    const dirBytes = BAKE_V21_CHUNK_DIR_ENTRY_BYTES * k;
+    const payloadStart = BAKE_V21_CHUNK_HEADER_BYTES + dirBytes;
+    const out = new Uint8Array(payloadStart + paddedFrameBytes * k);
+    const view = new DataView(out.buffer);
+    let payloadOff = payloadStart;
+
+    // Frame payloads + directory entries.
+    for (let j = 0; j < k; j++) {
+      const f = start + j;
+      const logical = src.subarray(f * frameBytes, (f + 1) * frameBytes);
+      const frameStart = payloadOff;
+      let srcOff = 0;
+      for (const size of blockSizes) {
+        out.set(logical.subarray(srcOff, srcOff + size), payloadOff);
+        payloadOff += align16(size);
+        srcOff += size;
+      }
+      const dOff = BAKE_V21_CHUNK_HEADER_BYTES + j * BAKE_V21_CHUNK_DIR_ENTRY_BYTES;
+      const table = enc.frameTable[f];
+      view.setUint32(dOff + 0x00, f, true);
+      view.setUint32(dOff + 0x04, stored, true);
+      view.setBigUint64(dOff + 0x08, BigInt(frameStart), true);
+      view.setUint32(dOff + 0x10, paddedFrameBytes, true);
+      view.setFloat32(dOff + 0x14, manifest.fps > 0 ? f / manifest.fps : 0, true);
+      for (let a = 0; a < 3; a++) {
+        view.setFloat32(dOff + 0x18 + a * 4, table.aabbMin[a], true);
+        view.setFloat32(dOff + 0x24 + a * 4, table.aabbMax[a], true);
+      }
+      // scalarRanges only carries entries for u16-normalized
+      // scalars; an f16 scalar (or none) leaves it empty.
+      const range0 = table.scalarRanges?.[0] ?? [0, 0];
+      view.setFloat32(dOff + 0x30, range0[0], true);
+      view.setFloat32(dOff + 0x34, range0[1], true);
+      view.setUint32(dOff + 0x38, crc32Bytes(out.subarray(frameStart, frameStart + paddedFrameBytes)), true);
+      view.setUint32(dOff + 0x3c, 0, true);
+    }
+
+    // Header (CRC fields last, computed with both zeroed).
+    out.set([0x4d, 0x53, 0x42, 0x4b], 0); // "MSBK"
+    view.setUint16(0x04, 2, true);
+    view.setUint16(0x06, 1, true);
+    view.setUint32(0x08, chunkIndex, true);
+    view.setUint32(0x0c, start, true);
+    view.setUint32(0x10, k, true);
+    view.setUint32(0x14, channelMask(manifest), true);
+    view.setUint8(0x18, 1); // posProfile: u16 family (spec enum)
+    view.setUint8(0x19, enc.ordering === 'morton_sorted' ? 1 : 0);
+    view.setUint8(0x1a, 0); // positionLayout: AoS (Phase 2B)
+    view.setUint8(0x1b, 0); // velocityLayout: AoS
+    view.setUint8(0x24, orientationProfileCode(manifest));
+    // Header CRC is defined over the header with BOTH CRC
+    // fields zero (the reader zeroes them the same way), so
+    // it must be computed before the payload CRC is stored.
+    const headerCrc = crc32Bytes(out.subarray(0, BAKE_V21_CHUNK_HEADER_BYTES));
+    view.setUint32(0x20, crc32Bytes(out.subarray(BAKE_V21_CHUNK_HEADER_BYTES)), true);
+    view.setUint32(0x1c, headerCrc, true);
+    chunks.push(out);
+  }
+  return chunks;
+}
+
+/* ---------------- reader ---------------- */
+
+export interface BakeV21ChunkDirectoryEntry {
+  frameIndex: number;
+  validCount: number;
+  frameByteOffset: number;
+  frameByteLength: number;
+  simTimeSec: number;
+  aabbMin: [number, number, number];
+  aabbMax: [number, number, number];
+  scalar0MinMax: [number, number];
+  frameCrc32: number;
+  flags: number;
+}
+
+export interface BakeV21Chunk {
+  chunkIndex: number;
+  startFrame: number;
+  frameCount: number;
+  channelMask: number;
+  ordering: 'id_preserved' | 'morton_sorted';
+  orientationProfile: 'none' | 'smallest-three-u32' | 'smallest-three-u48';
+  directory: BakeV21ChunkDirectoryEntry[];
+  /** Reassemble one frame's logical bytes (padding stripped,
+   *  per-frame CRC verified). Throws on corruption. */
+  frameLogicalBytes(localIndex: number, manifest: BakeV21Manifest): Uint8Array;
+}
+
+export type BakeV21ChunkReadResult =
+  | { ok: true; chunk: BakeV21Chunk }
+  | { ok: false; error: string };
+
+export function readBakeV21Chunk(bytes: Uint8Array): BakeV21ChunkReadResult {
+  const fail = (error: string): BakeV21ChunkReadResult => ({ ok: false, error });
+  if (bytes.byteLength < BAKE_V21_CHUNK_HEADER_BYTES) return fail('チャンクがヘッダより短いです。');
+  if (bytes[0] !== 0x4d || bytes[1] !== 0x53 || bytes[2] !== 0x42 || bytes[3] !== 0x4b) {
+    return fail('チャンクの magic が "MSBK" ではありません。');
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint16(0x04, true) !== 2 || view.getUint16(0x06, true) !== 1) {
+    return fail('チャンクの formatMajor/minor が 2.1 ではありません。');
+  }
+  // Header CRC is computed with both CRC fields zeroed, the
+  // same way the writer produced it.
+  const headerCopy = new Uint8Array(bytes.subarray(0, BAKE_V21_CHUNK_HEADER_BYTES));
+  const storedHeaderCrc = view.getUint32(0x1c, true);
+  const storedPayloadCrc = view.getUint32(0x20, true);
+  new DataView(headerCopy.buffer).setUint32(0x1c, 0, true);
+  new DataView(headerCopy.buffer).setUint32(0x20, 0, true);
+  if (crc32Bytes(headerCopy) !== storedHeaderCrc) return fail('チャンクヘッダの CRC32 が一致しません。');
+  if (crc32Bytes(bytes.subarray(BAKE_V21_CHUNK_HEADER_BYTES)) !== storedPayloadCrc) {
+    return fail('チャンクペイロードの CRC32 が一致しません。');
+  }
+  const frameCountInChunk = view.getUint32(0x10, true);
+  const directory: BakeV21ChunkDirectoryEntry[] = [];
+  for (let j = 0; j < frameCountInChunk; j++) {
+    const dOff = BAKE_V21_CHUNK_HEADER_BYTES + j * BAKE_V21_CHUNK_DIR_ENTRY_BYTES;
+    if (dOff + BAKE_V21_CHUNK_DIR_ENTRY_BYTES > bytes.byteLength) {
+      return fail('FrameDirectory がチャンク長を超えています。');
+    }
+    directory.push({
+      frameIndex: view.getUint32(dOff + 0x00, true),
+      validCount: view.getUint32(dOff + 0x04, true),
+      frameByteOffset: Number(view.getBigUint64(dOff + 0x08, true)),
+      frameByteLength: view.getUint32(dOff + 0x10, true),
+      simTimeSec: view.getFloat32(dOff + 0x14, true),
+      aabbMin: [view.getFloat32(dOff + 0x18, true), view.getFloat32(dOff + 0x1c, true), view.getFloat32(dOff + 0x20, true)],
+      aabbMax: [view.getFloat32(dOff + 0x24, true), view.getFloat32(dOff + 0x28, true), view.getFloat32(dOff + 0x2c, true)],
+      scalar0MinMax: [view.getFloat32(dOff + 0x30, true), view.getFloat32(dOff + 0x34, true)],
+      frameCrc32: view.getUint32(dOff + 0x38, true),
+      flags: view.getUint32(dOff + 0x3c, true),
+    });
+  }
+  const oriCode = view.getUint8(0x24);
+  const chunk: BakeV21Chunk = {
+    chunkIndex: view.getUint32(0x08, true),
+    startFrame: view.getUint32(0x0c, true),
+    frameCount: frameCountInChunk,
+    channelMask: view.getUint32(0x14, true),
+    ordering: view.getUint8(0x19) === 1 ? 'morton_sorted' : 'id_preserved',
+    orientationProfile: oriCode === 2 ? 'smallest-three-u48' : oriCode === 1 ? 'smallest-three-u32' : 'none',
+    directory,
+    frameLogicalBytes(localIndex: number, manifest: BakeV21Manifest): Uint8Array {
+      const entry = directory[localIndex];
+      if (!entry) throw new Error(`チャンク内にフレーム ${localIndex} がありません。`);
+      if (entry.frameByteOffset % BAKE_V21_CHUNK_ALIGNMENT !== 0
+        || entry.frameByteLength % BAKE_V21_CHUNK_ALIGNMENT !== 0) {
+        throw new Error('フレームのオフセット／長さが 16B アラインではありません。');
+      }
+      const region = bytes.subarray(entry.frameByteOffset, entry.frameByteOffset + entry.frameByteLength);
+      if (region.byteLength !== entry.frameByteLength) throw new Error('フレーム領域がチャンク長を超えています。');
+      if (crc32Bytes(region) !== entry.frameCrc32) {
+        throw new Error(`フレーム ${entry.frameIndex} の CRC32 が一致しません。`);
+      }
+      const blockSizes = bakeV21FrameBlockSizes(manifest);
+      const logical = new Uint8Array(blockSizes.reduce((a, b) => a + b, 0));
+      let readOff = 0;
+      let writeOff = 0;
+      for (const size of blockSizes) {
+        logical.set(region.subarray(readOff, readOff + size), writeOff);
+        readOff += align16(size);
+        writeOff += size;
+      }
+      return logical;
+    },
+  };
+  return { ok: true, chunk };
+}
+
+/* ---------------- chunk source (2D-swappable boundary) ------- */
+
+/**
+ * The streaming player reads chunks through this interface
+ * only. Phase 2C verifies against the in-memory source; the
+ * OPFS source (Phase 2D) implements the same interface.
+ */
+export interface BakeV21ChunkSource {
+  readonly chunkCount: number;
+  readChunk(chunkIndex: number): Promise<Uint8Array>;
+}
+
+export function memoryChunkSource(chunks: Uint8Array[]): BakeV21ChunkSource & { reads: number[] } {
+  const reads: number[] = chunks.map(() => 0);
+  return {
+    chunkCount: chunks.length,
+    reads,
+    async readChunk(chunkIndex: number): Promise<Uint8Array> {
+      const data = chunks[chunkIndex];
+      if (!data) throw new Error(`チャンク ${chunkIndex} がソースにありません。`);
+      reads[chunkIndex]++;
+      return data;
+    },
+  };
+}

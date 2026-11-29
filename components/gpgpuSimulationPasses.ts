@@ -10,7 +10,7 @@ import { EMIT_SHAPE_IDS } from '../lib/gpgpuEmitShapes';
 import { clampEmitterVelSpeed, clampEmitterVelSpread, emitterRotScaleElements, resolveEmitterBaseDirection, resolveEmitterTransform } from '../lib/gpgpuEmitter';
 import { resolveSpawnRateEff, spawnEventDemandFracAt } from '../lib/gpgpuSpawnAllocator';
 import { clampAgeMaxJitter } from '../lib/gpgpuLifecycle';
-import { resolveVellum } from '../lib/gpgpuVellum';
+import { clampVellumStripRows, resolveVellum } from '../lib/gpgpuVellum';
 import { XPBD_JACOBI_RELAXATION } from '../lib/xpbdConstraints';
 import { effectiveGrainsFriction, grainsCellGrid, grainsDemConfigEpochValue, grainsNeighborhoodMode, grainsProjectionActive, resolveGrainsDemGrid, resolveGrainsDemPlan, resolveGrainsPilePlan, resolveGrainsProjection, GRAINS_VELOCITY_DENSE_DAMP, GRAINS_VELOCITY_DENSE_HI, GRAINS_VELOCITY_DENSE_LO, type GrainsCellGrid } from '../lib/gpgpuGrains';
 import { resolveGrainsCellSortActive, resolveGrainsNeighborhoodMode } from '../lib/flip3dAtlasDowngrade';
@@ -2363,6 +2363,7 @@ export function runSimulationPasses(args: {
       stU.uVellumTear.value = vellum.tear;
       stU.uVellumMode.value = vellum.modeId;
       stU.uVellumPin.value = vellum.pinId;
+      stU.uVellumStripRows.value = vellum.modeId === 2 ? clampVellumStripRows(vellum.stripRows, texSize) : 0;
       stU.uVellumGlueBreak.value = glueBreakLive ? vellum.glueBreak : 0;
       stU.uTexSizeF.value = texSize;
       simMesh.material = args.vellumStateMat;
@@ -2396,6 +2397,7 @@ export function runSimulationPasses(args: {
       lamU.uVellumGlueStateEnabled.value = !!stateTex && glueBreakLive;
       lamU.uVellumMode.value = vellum.modeId;
       lamU.uVellumPin.value = vellum.pinId;
+      lamU.uVellumStripRows.value = vellum.modeId === 2 ? clampVellumStripRows(vellum.stripRows, texSize) : 0;
       lamU.uAlphaTilde.value = alphaTilde;
       lamU.uAlphaTildeBend.value = alphaTildeBend;
       lamU.uVellumGlue.value = vellum.glue;
@@ -2407,6 +2409,7 @@ export function runSimulationPasses(args: {
       xpU.uVellumGlueStateEnabled.value = !!stateTex && glueBreakLive;
       xpU.uVellumMode.value = vellum.modeId;
       xpU.uVellumPin.value = vellum.pinId;
+      xpU.uVellumStripRows.value = vellum.modeId === 2 ? clampVellumStripRows(vellum.stripRows, texSize) : 0;
       xpU.uVellumGlue.value = vellum.glue;
       xpU.uVellumTearGap.value = vellum.tearGap;
       xpU.uXpbdRelaxation.value = XPBD_JACOBI_RELAXATION;
@@ -2446,6 +2449,7 @@ export function runSimulationPasses(args: {
           const redU = args.vellumVolumeReduceMat!.uniforms;
           redU.uVellumMode.value = vellum.modeId;
           redU.uVellumPin.value = vellum.pinId;
+          redU.uVellumStripRows.value = vellum.modeId === 2 ? clampVellumStripRows(vellum.stripRows, texSize) : 0;
           redU.uTexSizeF.value = texSize;
           for (let level = 0; level < chain.length; level++) {
             if (level === 0) {
@@ -2474,6 +2478,7 @@ export function runSimulationPasses(args: {
           vaU.uVellumGradTex.value = args.vellumGradTex;
           vaU.uVellumMode.value = vellum.modeId;
           vaU.uVellumPin.value = vellum.pinId;
+          vaU.uVellumStripRows.value = vellum.modeId === 2 ? clampVellumStripRows(vellum.stripRows, texSize) : 0;
           vaU.uTexSizeF.value = texSize;
           const vDst = cur === posOut ? args.vellumSpareRT! : posOut;
           renderTo(args.vellumVolumeApplyMat!, vDst);
@@ -2498,6 +2503,7 @@ export function runSimulationPasses(args: {
         xvU.uVellumDamping.value = vellum.damping;
         xvU.uVellumMode.value = vellum.modeId;
         xvU.uVellumPin.value = vellum.pinId;
+        xvU.uVellumStripRows.value = vellum.modeId === 2 ? clampVellumStripRows(vellum.stripRows, texSize) : 0;
         xvU.uTexSizeF.value = texSize;
         simMesh.material = args.vellumXpbdVelMat;
         gl.setRenderTarget(args.vellumSpareRT!);
@@ -2516,6 +2522,7 @@ export function runSimulationPasses(args: {
     projU.uVellumStiffness.value = vellum.stiffness;
     projU.uVellumBend.value = vellum.bend;
     projU.uVellumPin.value = vellum.pinId;
+    projU.uVellumStripRows.value = vellum.modeId === 2 ? clampVellumStripRows(vellum.stripRows, texSize) : 0;
     projU.uVellumGlue.value = vellum.glue;
     projU.uVellumGlueStateEnabled.value = !!stateTex && glueBreakLive;
     projU.uVellumTearGap.value = vellum.tearGap;
@@ -2551,6 +2558,7 @@ export function runSimulationPasses(args: {
       velU.uVellumMode.value = vellum.modeId;
       velU.uVellumStitch.value = vellum.stitch;
       velU.uVellumPin.value = vellum.pinId;
+      velU.uVellumStripRows.value = vellum.modeId === 2 ? clampVellumStripRows(vellum.stripRows, texSize) : 0;
       velU.uTexSizeF.value = texSize;
       simMesh.material = args.vellumVelMat;
       gl.setRenderTarget(args.vellumSpareRT);

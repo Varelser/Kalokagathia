@@ -2,6 +2,9 @@
 //
 // Mirrors lib/gpgpuStateCacheV21.ts exactly:
 //   position    AABB u16 x3          (frameTable AABB)
+//               or AABB u21 x3 packed (8 B, + valid flag;
+//               layout.positionKind == 1; flag validated
+//               CPU-side under convention 案A)
 //   orientation Smallest-Three u48   (DEFAULT: 2-bit max index
 //                                     + 3x15-bit; measured max
 //                                     angle error 0.0000825 rad,
@@ -39,6 +42,11 @@ struct BakeV21Layout {
   scalarU16Mask : u32,
   aabbMin : vec3<f32>,
   aabbMax : vec3<f32>,
+  // Appended last so earlier field offsets are unchanged:
+  // 0 = position aabb-u16x3 (6 B), 1 = aabb-u21x3-packed
+  // (8 B, 21 bit x 3 + valid flag; the flag is validated
+  // CPU-side under convention 案A and not consulted here).
+  positionKind : u32,
 }
 
 struct BakeV21ScalarRange {
@@ -47,7 +55,7 @@ struct BakeV21ScalarRange {
 }
 
 @group(0) @binding(0) var<storage, read> frameWords : array<u32>;
-@group(0) @binding(1) var<uniform> layout : BakeV21Layout;
+@group(0) @binding(1) var<uniform> frameLayout : BakeV21Layout;
 @group(0) @binding(2) var<storage, read> scalarRanges : array<BakeV21ScalarRange>;
 @group(0) @binding(3) var<storage, read_write> outPositions : array<vec3<f32>>;
 @group(0) @binding(4) var<storage, read_write> outOrientations : array<vec4<f32>>;
@@ -69,6 +77,15 @@ fn loadU32(byteOffset : u32) -> u32 {
   return loadU16(byteOffset) | (loadU16(byteOffset + 2u) << 16u);
 }
 
+// bitcast through a function parameter: a literal bitcast
+// of the inf/NaN patterns is a const-expression in WGSL and
+// the compiler rejects it ("value inf cannot be represented
+// as 'f32'"). Routing the pattern through a parameter keeps
+// it a runtime value; the produced bits are identical.
+fn bitsToF32(pattern : u32) -> f32 {
+  return bitcast<f32>(pattern);
+}
+
 fn f16BitsToF32(bits : u32) -> f32 {
   let sign = select(1.0, -1.0, (bits & 0x8000u) != 0u);
   let exp = (bits >> 10u) & 0x1fu;
@@ -77,8 +94,8 @@ fn f16BitsToF32(bits : u32) -> f32 {
     return sign * f32(frac) * 0.000000059604644775390625; // 2^-24
   }
   if (exp == 31u) {
-    if (frac == 0u) { return sign * bitcast<f32>(0x7f800000u); }
-    return bitcast<f32>(0x7fc00000u); // quiet NaN
+    if (frac == 0u) { return sign * bitsToF32(0x7f800000u); }
+    return bitsToF32(0x7fc00000u); // quiet NaN
   }
   return sign * (1.0 + f32(frac) / 1024.0) * pow(2.0, f32(exp) - 15.0);
 }
@@ -139,28 +156,41 @@ fn unpackQuatSmallestThree48(w0 : u32, w1 : u32, w2 : u32) -> vec4<f32> {
 @compute @workgroup_size(256)
 fn decodeBakeV21Frame(@builtin(global_invocation_id) gid : vec3<u32>) {
   let i = gid.x;
-  if (i >= layout.stored) { return; }
-  let stored = layout.stored;
+  if (i >= frameLayout.stored) { return; }
+  let stored = frameLayout.stored;
 
-  // Position block at byte 0, 6 B per particle.
-  var posOff = i * 6u;
-  let qx = loadU16(posOff); let qy = loadU16(posOff + 2u); let qz = loadU16(posOff + 4u);
-  let extent = layout.aabbMax - layout.aabbMin;
-  outPositions[i] = layout.aabbMin
-    + vec3<f32>(f32(qx), f32(qy), f32(qz)) / 65535.0 * extent;
-
+  // Position block at byte 0: 6 B per particle (u16x3) or
+  // 8 B per particle (u21 packed, positionKind == 1).
+  let extent = frameLayout.aabbMax - frameLayout.aabbMin;
   var blockOff = stored * 6u;
-  if (layout.hasOrientation == 1u) {
-    if (layout.orientationBytes == 6u) {
+  if (frameLayout.positionKind == 1u) {
+    let w0 = frameWords[i * 2u];
+    let w1 = frameWords[i * 2u + 1u];
+    let q = vec3<u32>(
+      w0 & 0x1fffffu,
+      ((w0 >> 21u) & 0x7ffu) | ((w1 & 0x3ffu) << 11u),
+      (w1 >> 10u) & 0x1fffffu,
+    );
+    outPositions[i] = frameLayout.aabbMin
+      + (vec3<f32>(q) / 2097151.0) * extent;
+    blockOff = stored * 8u;
+  } else {
+    var posOff = i * 6u;
+    let qx = loadU16(posOff); let qy = loadU16(posOff + 2u); let qz = loadU16(posOff + 4u);
+    outPositions[i] = frameLayout.aabbMin
+      + vec3<f32>(f32(qx), f32(qy), f32(qz)) / 65535.0 * extent;
+  }
+  if (frameLayout.hasOrientation == 1u) {
+    if (frameLayout.orientationBytes == 6u) {
       let base = blockOff + i * 6u;
       outOrientations[i] = unpackQuatSmallestThree48(
         loadU16(base), loadU16(base + 2u), loadU16(base + 4u));
     } else {
       outOrientations[i] = unpackQuatSmallestThree(loadU32(blockOff + i * 4u));
     }
-    blockOff += stored * layout.orientationBytes;
+    blockOff += stored * frameLayout.orientationBytes;
   }
-  if (layout.hasVelocity == 1u) {
+  if (frameLayout.hasVelocity == 1u) {
     let base = blockOff + i * 6u;
     outVelocities[i] = vec3<f32>(
       f16BitsToF32(loadU16(base)),
@@ -169,11 +199,11 @@ fn decodeBakeV21Frame(@builtin(global_invocation_id) gid : vec3<u32>) {
     );
     blockOff += stored * 6u;
   }
-  for (var c = 0u; c < layout.scalarCount; c++) {
+  for (var c = 0u; c < frameLayout.scalarCount; c++) {
     let base = blockOff + c * stored * 2u + i * 2u;
     let raw = loadU16(base);
     var v : f32;
-    if ((layout.scalarU16Mask & (1u << c)) != 0u) {
+    if ((frameLayout.scalarU16Mask & (1u << c)) != 0u) {
       let r = scalarRanges[c];
       v = r.min + (f32(raw) / 65535.0) * (r.max - r.min);
     } else {

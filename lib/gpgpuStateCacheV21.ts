@@ -64,10 +64,13 @@
  *   parse time. Trails and any id-keyed attribute semantics
  *   are likewise invalid under morton_sorted.
  *
- * Reserved profiles (declared in the design, NOT implemented
- * in Phase 2B; a manifest naming one is refused, never
- * silently reinterpreted): position 'aabb-u24x3' (pos_24bit)
- * and 'f32x3', velocity 'vmax-i16x3'.
+ * Reserved profiles (declared in the design, NOT implemented;
+ * a manifest naming one is refused, never silently
+ * reinterpreted): position 'f32x3', velocity 'vmax-i16x3'.
+ * The design's pos_24bit slot was implemented later as
+ * position 'aabb-u21x3-packed' (21 bit x 3 + valid flag,
+ * 8 B per particle; valid-flag convention 案A, decided
+ * 2026-11-29 — see the codec section below).
  *
  * MEASURED FINDING + DECISION (Phase 2B; commander decision
  * 2026-11-28, chat 2c38f08f): the design's orientation
@@ -132,7 +135,9 @@ export interface BakeV21Encoding {
   codecVersion: typeof BAKE_V21_CODEC_VERSION;
   endian: 'little';
   ordering: BakeV21Ordering;
-  position: { kind: 'aabb-u16x3'; bits: 16 };
+  position:
+    | { kind: 'aabb-u16x3'; bits: 16 }
+    | { kind: 'aabb-u21x3-packed'; bits: 21 };
   orientation:
     | {
         kind: 'smallest-three-u32'; componentBits: 10;
@@ -308,6 +313,70 @@ export function decodePositionsAabbU16(
     }
   }
   return out;
+}
+
+/* -------- pos_u21_packed (21 bit x 3 + valid flag) --------
+ * The concrete form of the reserved pos_24bit slot: 8 B per
+ * particle as vec2<u32>. Bit layout (detail spec section
+ * 2.1): w0 = x(21) | y_low(11) << 21; w1 = y_high(10) |
+ * z(21) << 10 | valid << 31.
+ *
+ * Valid-flag convention (DECISION 2026-11-29, 案A): the
+ * flag is a copy of the validCount prefix — every stored
+ * particle carries flag 1, because the stored region IS the
+ * prefix. A stored particle with flag 0 contradicts the
+ * manifest's validCount semantics and the frame is refused
+ * as corrupt at decode time. The flag never carries subset
+ * semantics in this format version. */
+
+export const BAKE_V21_U21_LEVELS = 2097151; // 2^21 - 1
+
+export interface EncodedPositionsU21 {
+  aabbMin: [number, number, number];
+  aabbMax: [number, number, number];
+  /** stored x 2 u32 words (vec2<u32> per particle). */
+  words: Uint32Array;
+}
+
+export function encodePositionsU21(
+  positions: Float32Array, stored: number, valid?: Uint8Array,
+): EncodedPositionsU21 {
+  const base = encodePositionsAabbU16(positions, stored); // reuse AABB computation
+  const { aabbMin, aabbMax } = base;
+  const words = new Uint32Array(stored * 2);
+  for (let i = 0; i < stored; i++) {
+    const q = [0, 0, 0];
+    for (let a = 0; a < 3; a++) {
+      const extent = aabbMax[a] - aabbMin[a];
+      const t = extent > 0 ? (positions[i * 3 + a] - aabbMin[a]) / extent : 0;
+      q[a] = Math.round(Math.min(1, Math.max(0, t)) * BAKE_V21_U21_LEVELS);
+    }
+    const flag = valid ? (valid[i] ? 1 : 0) : 1;
+    words[i * 2] = (q[0] | ((q[1] & 0x7ff) << 21)) >>> 0;
+    words[i * 2 + 1] = (((q[1] >> 11) & 0x3ff) | (q[2] << 10) | (flag << 31)) >>> 0;
+  }
+  return { aabbMin, aabbMax, words };
+}
+
+export function decodePositionsU21(
+  enc: EncodedPositionsU21, stored: number,
+): { positions: Float32Array; valid: Uint8Array } {
+  const positions = new Float32Array(stored * 3);
+  const valid = new Uint8Array(stored);
+  for (let i = 0; i < stored; i++) {
+    const w0 = enc.words[i * 2];
+    const w1 = enc.words[i * 2 + 1];
+    const qx = w0 & 0x1fffff;
+    const qy = ((w0 >>> 21) & 0x7ff) | ((w1 & 0x3ff) << 11);
+    const qz = (w1 >>> 10) & 0x1fffff;
+    const q = [qx, qy, qz];
+    for (let a = 0; a < 3; a++) {
+      const extent = enc.aabbMax[a] - enc.aabbMin[a];
+      positions[i * 3 + a] = enc.aabbMin[a] + (q[a] / BAKE_V21_U21_LEVELS) * extent;
+    }
+    valid[i] = (w1 >>> 31) & 1;
+  }
+  return { positions, valid };
 }
 
 /* ---------------- orientation: Smallest-Three u32 -------- */
@@ -500,12 +569,20 @@ export function bakeV21OrientationBytes(profile: BakeV21OrientationProfile | nul
   return 0;
 }
 
+export type BakeV21PositionProfile = 'aabb-u16x3' | 'aabb-u21x3-packed';
+
+export function bakeV21PositionBytes(profile: BakeV21PositionProfile | undefined): number {
+  return profile === 'aabb-u21x3-packed' ? 8 : 6;
+}
+
 export function bakeV21BytesPerParticle(args: {
   orientationBytes: number;
   includeVelocity: boolean;
   scalarCount: number;
+  positionBytes?: number;
 }): number {
-  return 6 + args.orientationBytes + (args.includeVelocity ? 6 : 0) + 2 * args.scalarCount;
+  return (args.positionBytes ?? 6) + args.orientationBytes
+    + (args.includeVelocity ? 6 : 0) + 2 * args.scalarCount;
 }
 
 export function assembleBakeV21(args: {
@@ -515,6 +592,7 @@ export function assembleBakeV21(args: {
   attributeDecls?: { name: string; components: 1; source: string }[];
   scalarKinds?: Record<string, BakeV21ScalarKind>;
   orientationProfile?: BakeV21OrientationProfile;
+  positionProfile?: BakeV21PositionProfile;
   includeVelocity?: boolean;
   ordering?: BakeV21Ordering;
   provenance: BakeV21Manifest['provenance'];
@@ -551,8 +629,10 @@ export function assembleBakeV21(args: {
   // the profile that meets it. u32 is opt-in size-priority.
   const orientationProfile: BakeV21OrientationProfile = args.orientationProfile ?? 'smallest-three-u48';
   const orientationBytes = hasOrientation ? bakeV21OrientationBytes(orientationProfile) : 0;
+  const positionProfile: BakeV21PositionProfile = args.positionProfile ?? 'aabb-u16x3';
+  const positionBytes = bakeV21PositionBytes(positionProfile);
   const bytesPerParticle = bakeV21BytesPerParticle({
-    orientationBytes, includeVelocity, scalarCount: scalars.length,
+    orientationBytes, includeVelocity, scalarCount: scalars.length, positionBytes,
   });
   const frameTable: BakeV21FrameTableEntry[] = [];
   const frameHashes: string[] = [];
@@ -585,10 +665,22 @@ export function assembleBakeV21(args: {
 
     let o = f * bytesPerParticle * stored;
     // Position block.
-    for (let s = 0; s < stored; s++) {
-      const i = order(s);
-      for (let a = 0; a < 3; a++) {
-        view.setUint16(o, encPos.data[i * 3 + a], true); o += 2;
+    if (positionProfile === 'aabb-u21x3-packed') {
+      // 案A: stored particles are the validCount prefix, so
+      // every stored flag is 1 (encodePositionsU21 default).
+      const encU21 = encodePositionsU21(frame.positions, stored);
+      for (let s = 0; s < stored; s++) {
+        const i = order(s);
+        view.setUint32(o, encU21.words[i * 2], true);
+        view.setUint32(o + 4, encU21.words[i * 2 + 1], true);
+        o += 8;
+      }
+    } else {
+      for (let s = 0; s < stored; s++) {
+        const i = order(s);
+        for (let a = 0; a < 3; a++) {
+          view.setUint16(o, encPos.data[i * 3 + a], true); o += 2;
+        }
       }
     }
     // Orientation block.
@@ -669,7 +761,9 @@ export function assembleBakeV21(args: {
       codecVersion: BAKE_V21_CODEC_VERSION,
       endian: 'little',
       ordering,
-      position: { kind: 'aabb-u16x3', bits: 16 },
+      position: positionProfile === 'aabb-u21x3-packed'
+        ? { kind: 'aabb-u21x3-packed', bits: 21 }
+        : { kind: 'aabb-u16x3', bits: 16 },
       orientation: hasOrientation
         ? (orientationProfile === 'smallest-three-u32'
           ? {
@@ -738,8 +832,14 @@ export function parseBakeV21Manifest(text: string):
     return { kind: 'error', error: 'ordering "morton_sorted" と interpolation "linear" の組み合わせは受理しません（フレーム間対応が無いため）。' };
   }
   const pos = enc.position as Record<string, unknown> | undefined;
-  if (!pos || pos.kind !== 'aabb-u16x3') {
-    return { kind: 'error', error: `position.kind "${String(pos?.kind)}" は Phase 2B では未実装の予約プロファイルです。読み替えず拒否します。` };
+  if (!pos || (pos.kind !== 'aabb-u16x3' && pos.kind !== 'aabb-u21x3-packed')) {
+    return { kind: 'error', error: `position.kind "${String(pos?.kind)}" は未実装の予約プロファイルです。読み替えず拒否します。` };
+  }
+  if (pos.kind === 'aabb-u21x3-packed' && pos.bits !== 21) {
+    return { kind: 'error', error: 'position.kind "aabb-u21x3-packed" では bits は 21 が必須です。' };
+  }
+  if (pos.kind === 'aabb-u16x3' && pos.bits !== 16) {
+    return { kind: 'error', error: 'position.kind "aabb-u16x3" では bits は 16 が必須です。' };
   }
   const ori = enc.orientation as Record<string, unknown> | null | undefined;
   if (ori !== null && ori !== undefined
@@ -773,6 +873,7 @@ export function parseBakeV21Manifest(text: string):
     ),
     includeVelocity: !!enc.velocity,
     scalarCount: Array.isArray(enc.scalars) ? enc.scalars.length : 0,
+    positionBytes: bakeV21PositionBytes(pos.kind as BakeV21PositionProfile),
   });
   if (enc.bytesPerParticle !== expectBpp) {
     return { kind: 'error', error: `encoding.bytesPerParticle (${String(enc.bytesPerParticle)}) がチャンネル構成からの算出値 (${expectBpp}) と一致しません。` };
@@ -785,34 +886,72 @@ export function parseBakeV21Manifest(text: string):
 
 const PARKED: [number, number, number] = [0, -99999, 0];
 
-export function decodeBakeV21(manifest: BakeV21Manifest, buffer: ArrayBuffer): BakeV21DecodeResult {
+/** One decoded frame, count-wide (parked tail restored). */
+export interface BakeV21DecodedFrame {
+  positions: Float32Array;
+  velocities: Float32Array;
+  /** Per scalar channel, count-wide. */
+  attrFrames: Float32Array[];
+  orientations: Float32Array | null;
+}
+
+export type BakeV21FrameDecodeResult =
+  | { ok: true; frame: BakeV21DecodedFrame }
+  | { ok: false; error: string };
+
+/**
+ * Decode ONE frame from its logical compressed bytes
+ * (bytesPerParticle * stored bytes, no container padding).
+ * The streaming player (Phase 2C) uses this per frame; the
+ * whole-bake decoder below is a loop over it. The frame hash
+ * is verified against the manifest, same as the whole-bake
+ * path.
+ */
+export function decodeBakeV21Frame(
+  manifest: BakeV21Manifest, frameIndex: number, frameBytesRaw: Uint8Array,
+): BakeV21FrameDecodeResult {
   const enc = manifest.encoding;
   const stored = manifest.validCount ?? manifest.count;
-  const { count, frameCount } = manifest;
+  const { count } = manifest;
   const frameBytes = enc.bytesPerParticle * stored;
-  if (buffer.byteLength !== frameBytes * frameCount) {
-    return fail(`バイナリのバイト長が一致しません（${buffer.byteLength}、期待 ${frameBytes * frameCount}）。`);
+  if (frameBytesRaw.byteLength !== frameBytes) {
+    return { ok: false, error: `フレーム ${frameIndex} のバイト長が一致しません（${frameBytesRaw.byteLength}、期待 ${frameBytes}）。` };
   }
-  const bytes = new Uint8Array(buffer);
-  const view = new DataView(buffer);
-  const positions: Float32Array[] = [];
-  const velocities: Float32Array[] = [];
-  const attrFrames: Float32Array[][] = manifest.attributes.map(() => []);
-  const orientations: Float32Array[] | null = manifest.orientation ? [] : null;
-
-  for (let f = 0; f < frameCount; f++) {
-    const base = f * frameBytes;
-    if (fnv1aBytes(bytes.subarray(base, base + frameBytes)) !== manifest.frameHashes[f]) {
-      return fail(`フレーム ${f} のハッシュが一致しません（圧縮バイト列が壊れているか、マニフェストと対応していません）。`);
-    }
-    const table = enc.frameTable[f];
-    let o = base;
-    const posStored = new Float32Array(stored * 3);
-    for (let s = 0; s < stored; s++) {
-      for (let a = 0; a < 3; a++) {
-        const q = view.getUint16(o, true); o += 2;
-        const extent = table.aabbMax[a] - table.aabbMin[a];
-        posStored[s * 3 + a] = table.aabbMin[a] + (q / 65535) * extent;
+  if (fnv1aBytes(frameBytesRaw) !== manifest.frameHashes[frameIndex]) {
+    return { ok: false, error: `フレーム ${frameIndex} のハッシュが一致しません（圧縮バイト列が壊れているか、マニフェストと対応していません）。` };
+  }
+  const view = new DataView(frameBytesRaw.buffer, frameBytesRaw.byteOffset, frameBytesRaw.byteLength);
+  const table = enc.frameTable[frameIndex];
+  let o = 0;
+    let posStored: Float32Array;
+    if (enc.position.kind === 'aabb-u21x3-packed') {
+      const words = new Uint32Array(stored * 2);
+      for (let s = 0; s < stored; s++) {
+        words[s * 2] = view.getUint32(o, true);
+        words[s * 2 + 1] = view.getUint32(o + 4, true);
+        o += 8;
+      }
+      const dec = decodePositionsU21(
+        { aabbMin: table.aabbMin, aabbMax: table.aabbMax, words }, stored,
+      );
+      // 案A validation: flags are a copy of the validCount
+      // prefix, so every stored flag must be 1. A 0 flag
+      // contradicts the manifest and the frame is refused
+      // as corrupt — never reinterpreted as a subset.
+      for (let s = 0; s < stored; s++) {
+        if (dec.valid[s] !== 1) {
+          return { ok: false, error: `フレーム ${frameIndex} の u21 valid フラグが接頭辞パターンと一致しません（格納粒子 ${s} のフラグが 0）。案A の規約により破損として拒否します。` };
+        }
+      }
+      posStored = dec.positions;
+    } else {
+      posStored = new Float32Array(stored * 3);
+      for (let s = 0; s < stored; s++) {
+        for (let a = 0; a < 3; a++) {
+          const q = view.getUint16(o, true); o += 2;
+          const extent = table.aabbMax[a] - table.aabbMin[a];
+          posStored[s * 3 + a] = table.aabbMin[a] + (q / 65535) * extent;
+        }
       }
     }
     let oriStored: Float32Array | null = null;
@@ -863,16 +1002,39 @@ export function decodeBakeV21(manifest: BakeV21Manifest, buffer: ArrayBuffer): B
       if (fill) for (let i = stored; i < count; i++) fill(out, i);
       return out;
     };
-    positions.push(expand(posStored, 3, (out, i) => {
-      out[i * 3] = PARKED[0]; out[i * 3 + 1] = PARKED[1]; out[i * 3 + 2] = PARKED[2];
-    }));
-    velocities.push(expand(velStored, 3));
-    for (let c = 0; c < colsStored.length; c++) {
-      attrFrames[c].push(expand(colsStored[c], 1));
-    }
-    if (orientations && oriStored) {
-      orientations.push(expand(oriStored, 4, (out, i) => { out[i * 4 + 3] = 1; }));
-    }
+    const frame: BakeV21DecodedFrame = {
+      positions: expand(posStored, 3, (out, i) => {
+        out[i * 3] = PARKED[0]; out[i * 3 + 1] = PARKED[1]; out[i * 3 + 2] = PARKED[2];
+      }),
+      velocities: expand(velStored, 3),
+      attrFrames: colsStored.map((col) => expand(col, 1)),
+      orientations: oriStored
+        ? expand(oriStored, 4, (out, i) => { out[i * 4 + 3] = 1; })
+        : null,
+    };
+    return { ok: true, frame };
+}
+
+export function decodeBakeV21(manifest: BakeV21Manifest, buffer: ArrayBuffer): BakeV21DecodeResult {
+  const enc = manifest.encoding;
+  const stored = manifest.validCount ?? manifest.count;
+  const { frameCount } = manifest;
+  const frameBytes = enc.bytesPerParticle * stored;
+  if (buffer.byteLength !== frameBytes * frameCount) {
+    return fail(`バイナリのバイト長が一致しません（${buffer.byteLength}、期待 ${frameBytes * frameCount}）。`);
+  }
+  const bytes = new Uint8Array(buffer);
+  const positions: Float32Array[] = [];
+  const velocities: Float32Array[] = [];
+  const attrFrames: Float32Array[][] = manifest.attributes.map(() => []);
+  const orientations: Float32Array[] | null = manifest.orientation ? [] : null;
+  for (let f = 0; f < frameCount; f++) {
+    const one = decodeBakeV21Frame(manifest, f, bytes.subarray(f * frameBytes, (f + 1) * frameBytes));
+    if (!one.ok) return fail(one.error);
+    positions.push(one.frame.positions);
+    velocities.push(one.frame.velocities);
+    for (let c = 0; c < attrFrames.length; c++) attrFrames[c].push(one.frame.attrFrames[c]);
+    if (orientations && one.frame.orientations) orientations.push(one.frame.orientations);
   }
   return { ok: true, decoded: { manifest, positions, velocities, attrFrames, orientations } };
 }

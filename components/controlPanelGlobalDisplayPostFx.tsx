@@ -546,8 +546,14 @@ export const GlobalDisplayPostFxSection: React.FC<GlobalDisplayEffectsSharedProp
         <Toggle
           label="Tone Mapping"
           value={config.postToneMapping}
-          options={[{ label: 'Legacy', val: 'legacy' }, { label: 'ACES', val: 'aces' }]}
+          options={[{ label: 'Legacy', val: 'legacy' }, { label: 'ACES', val: 'aces' }, { label: 'Silver', val: 'silver' }]}
           onChange={(v) => updateConfig('postToneMapping', v)}
+        />
+        <Toggle
+          label="Blue Noise Dither (BN-TPDF)"
+          value={config.postBnDitherEnabled}
+          options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+          onChange={(v) => updateConfig('postBnDitherEnabled', v)}
         />
         <Slider label="Exposure" value={config.postExposure} min={0.1} max={3} step={0.01} onChange={(v) => updateConfig('postExposure', v)} />
         {(Math.abs(config.postExposure - 1) > 0.001 || config.postToneMapping === 'aces') && (

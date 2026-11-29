@@ -345,8 +345,8 @@ function glslApplyPacked(p0, packed, count, colData, ffdBase) {
     && spin.includes('mat3(spinC, 0.0, spinS, 0.0, 1.0, 0.0, -spinS, 0.0, spinC) * rot'));
   const assets = read('components/useGpgpuDrawAssets.ts');
   check('g draw assets build the splat variant from the channel and swap it on flips',
-    assets.includes('buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig) })')
-    && assets.includes('splatMat.vertexShader = buildSplatVert({ spinChannel })'));
+    assets.includes('buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig) })')
+    && assets.includes('splatMat.vertexShader = buildSplatVert({ spinChannel, monochromeFastPath: fastPath })'));
   const updates = read('components/gpgpuVisualUpdates.ts');
   check('g visual updates bind the spin texture on the splat material (guarded)',
     updates.includes('if (splatMat.uniforms.uSpinTex) splatMat.uniforms.uSpinTex.value = args.spinTexture ?? null;'));

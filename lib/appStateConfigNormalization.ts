@@ -186,6 +186,29 @@ export function resolveColorMaster(config: ParticleConfig): ParticleConfig {
   };
 }
 
+/**
+ * Monochrome Fast Path eligibility (Area 3, Phase 3A —
+ * design: kalokagathia-pro/AREA3_PHASE3A_IMPL_DESIGN.md).
+ *
+ * The splat draw's colour branches (attribute colour drive
+ * and columns DC colour) are live only while the colour
+ * master is on: the supply resolves both drives from the
+ * master-resolved config, so with the master off they are
+ * guaranteed inactive and the splat's colour is exactly its
+ * single tint. In exactly that state the draw may use the
+ * specialised monochrome variant (buildSplatVert's
+ * monochromeFastPath), whose output is the tint's Rec.709
+ * luminance — equal to the colour path's luminance by
+ * linearity. No new persistent key: eligibility is derived
+ * from the existing master and splat keys, so the key
+ * fingerprint does not move.
+ */
+export function splatFastPathEligible(
+  config: Pick<ParticleConfig, 'gpgpuColorMasterEnabled' | 'gpgpuSplatEnabled'>,
+): boolean {
+  return config.gpgpuSplatEnabled === true && !colorMasterEnabled(config);
+}
+
 export function normalizeConfig(candidate: Partial<ParticleConfig> | null | undefined): ParticleConfig {
   const merged = { ...DEFAULT_CONFIG, ...(candidate ?? {}) } as ParticleConfig;
   const mergedArrayConfig = merged as unknown as Record<string, unknown>;

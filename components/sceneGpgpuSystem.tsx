@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import type { PointCloudCaptureState } from '../lib/pointCloudExport';
 import { registerStateCacheFrameProvider } from '../lib/gpgpuStateCacheCapture';
+import { runDeterministicMeasurement } from '../lib/gpgpuDeterministicMeasure';
 import { trailAuxActive } from '../lib/trailAux';
 import { LodSystem } from '../lib/lodSystem';
 import { ATTRACTOR_RING_Z_SHIFT } from '../lib/attractorSpace';
@@ -219,6 +220,25 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // the hook is registered (URL parameter), and the ref itself is
   // three assignments per frame.
   const diagFrameRef = useRef<DiagnosticFrameContext | null>(null);
+  // Golden Showcase GS-04 (isolated tree): the deterministic
+  // mode keys of the CURRENT config, mirrored for the ?diag=1
+  // hook below — the hook is registered once at mount, so it
+  // cannot read the latest render's config prop directly.
+  // Kept current by the effect beside the hook's own effect;
+  // the initial value is the keys' defaults (mode off).
+  const diagDeterministicRef = useRef({ mode: false, fps: 60 });
+  // Golden Showcase GS-04 (isolated tree): mirror the
+  // deterministic mode keys into the ref the diag hook reads.
+  useEffect(() => {
+    diagDeterministicRef.current = {
+      mode: config.gpgpuDeterministicMode === true,
+      fps: typeof config.gpgpuDeterministicFps === 'number'
+        && Number.isFinite(config.gpgpuDeterministicFps)
+        && config.gpgpuDeterministicFps > 0
+        ? config.gpgpuDeterministicFps
+        : 60,
+    };
+  }, [config.gpgpuDeterministicMode, config.gpgpuDeterministicFps]);
   const diagPosBufRef = useRef<Float32Array | null>(null);
   const diagVelBufRef = useRef<Float32Array | null>(null);
   const diagOrientBufRef = useRef<Float32Array | null>(null);
@@ -409,6 +429,56 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         const vel = diagVelBufRef.current;
         if (!pos || !vel) return { error: 'readback-failed' };
         return { texSize: ctx.texSize, pos: Array.from(pos), vel: Array.from(vel) };
+      },
+      // Golden Showcase GS-04 (isolated tree, 2026-11-29):
+      // deterministic measurement. Runs the deterministic
+      // job envelope (lib/gpgpuDeterministicMeasure.ts) at
+      // the gpgpuDeterministicFps key's rate and returns the
+      // pos/vel readback of each requested step — the
+      // captureParticlesRaw shape, but of an exact step on
+      // the reset clock instead of the last completed live
+      // frame. Gated on the gpgpuDeterministicMode key: with
+      // the mode off this refuses, so a measurement can never
+      // silently run under realtime conditions and be
+      // recorded as a deterministic one. Step counts are the
+      // caller's measurement condition (design §3.3); fps
+      // and the mode come from the config keys, mirrored in
+      // diagDeterministicRef. The route recorded is the live
+      // frame's at call time (the job's remount settles on
+      // the same route; the review sheet also records it
+      // from captureState after the run). Async: resolves
+      // when the job finishes and the scene is live again —
+      // note the remount replaces this hook registration, so
+      // callers re-read window.__kaloDiag for later calls.
+      runDeterministicCapture: async (args?: { warmupSteps?: number; sampleSteps?: number[] }) => {
+        const det = diagDeterministicRef.current;
+        if (!det.mode) return { error: 'deterministic-mode-off' };
+        if (!args || !Array.isArray(args.sampleSteps) || args.sampleSteps.length === 0) {
+          return { error: 'sample-steps-required' };
+        }
+        const route = diagFrameRef.current?.route ?? null;
+        try {
+          const result = await runDeterministicMeasurement({
+            fps: det.fps,
+            warmupSteps: args.warmupSteps,
+            sampleSteps: args.sampleSteps,
+          });
+          return {
+            mode: true as const,
+            fps: result.fps,
+            warmupSteps: result.warmupSteps,
+            route,
+            samples: result.samples.map((s) => ({
+              step: s.step,
+              timeSeconds: s.timeSeconds,
+              texSize: s.texSize,
+              pos: Array.from(s.positions),
+              vel: Array.from(s.velocities),
+            })),
+          };
+        } catch (error) {
+          return { error: error instanceof Error ? error.message : String(error) };
+        }
       },
       // Gate measurement support (stage-4 gate fix round 2):
       // the motion-blur velocity field, read back from the
@@ -3422,9 +3492,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           const labelled = labelVellumComponents(
             vellumComponentStateBufRef.current,
             texSize,
-            config.gpgpuVellumMode === 'shell' ? 1 : 0,
+            config.gpgpuVellumMode === 'shell' ? 1 : config.gpgpuVellumMode === 'strip' ? 2 : 0,
             vellumComponentPosBufRef.current,
             4,
+            config.gpgpuVellumMode === 'strip' ? (config.gpgpuVellumStripRows ?? 4) : 0,
           );
           vellumComponentsRef.current = labelled.components;
           const compTex = vellumComponentTexRef.current;

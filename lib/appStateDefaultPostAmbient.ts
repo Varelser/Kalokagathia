@@ -96,6 +96,9 @@ export const APP_STATE_DEFAULT_POST_AMBIENT: Partial<ParticleConfig> = {
   postRadialBlurStrength: 0.25,
   postExposure: 1.0,
   postToneMapping: 'legacy' as const,
+  // Blue-noise TPDF final dither (Area 3, Phase 3B): default
+  // off — output is unchanged until the user opts in.
+  postBnDitherEnabled: false,
   postBrandColorEnabled: false,
   postBrandColor: '#c8372d',
   // Reserved palette (Phase 15): disabled = stage inactive.

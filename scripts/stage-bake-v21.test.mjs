@@ -47,8 +47,8 @@ await build({
 const lib = await import(pathToFileURL(BUNDLE).href);
 unlinkSync(BUNDLE);
 const {
-  assembleBakeV21, parseBakeV21Manifest, decodeBakeV21,
-  float32ToFloat16Bits, float16BitsToFloat32,
+  assembleBakeV21, parseBakeV21Manifest, decodeBakeV21, decodeBakeV21Frame,
+  float32ToFloat16Bits, float16BitsToFloat32, fnv1aBytes,
   encodeQuatSmallestThree, decodeQuatSmallestThree, quatAngleBetween,
   encodeQuatSmallestThree48, decodeQuatSmallestThree48,
   encodePositionsAabbU16, decodePositionsAabbU16,
@@ -275,6 +275,97 @@ const mkV21Frames = (n, box = 10) => Array.from({ length: n }, (_, f) => {
   // Morton code sanity: identical quantized points share a code;
   // spreading is monotone along x at coarse scale.
   check('B morton30 deterministic', morton30FromQuantized(1000, 2000, 3000) === morton30FromQuantized(1000, 2000, 3000));
+}
+
+/* ============ B2. u21 position profile integration (案A) ============ */
+{
+  const COUNT = TEX * TEX;
+  const mkFrames = (n) => {
+    const frames = [];
+    for (let f = 0; f < n; f++) {
+      const positions = new Float32Array(COUNT * 3);
+      const velocities = new Float32Array(COUNT * 3);
+      for (let i = 0; i < COUNT * 3; i++) {
+        positions[i] = (rand() - 0.5) * 12;
+        velocities[i] = (rand() - 0.5) * 4;
+      }
+      frames.push({ positions, velocities });
+    }
+    return frames;
+  };
+  const src = mkFrames(2);
+  const asm = assembleBakeV21({
+    fps: 30, texSize: TEX, frames: src, provenance: PROV,
+    positionProfile: 'aabb-u21x3-packed',
+  });
+  check('B2 u21 assemble ok', asm.ok, asm.ok ? '' : asm.error);
+  if (asm.ok) {
+    check('B2 u21 manifest declares the packed kind',
+      asm.manifest.encoding.position.kind === 'aabb-u21x3-packed'
+      && asm.manifest.encoding.position.bits === 21);
+    check('B2 u21 bytesPerParticle counts 8 B positions (no orientation, with velocity)',
+      asm.manifest.encoding.bytesPerParticle === 8 + 6,
+      String(asm.manifest.encoding.bytesPerParticle));
+    check('B2 u21 manifest parses back',
+      parseBakeV21Manifest(JSON.stringify(asm.manifest)).kind === 'v21');
+    const dec = decodeBakeV21(asm.manifest, asm.binary);
+    check('B2 u21 decode ok', dec.ok, dec.ok ? '' : dec.error);
+    if (dec.ok) {
+      const table = asm.manifest.encoding.frameTable[0];
+      const extent = Math.max(
+        table.aabbMax[0] - table.aabbMin[0],
+        table.aabbMax[1] - table.aabbMin[1],
+        table.aabbMax[2] - table.aabbMin[2],
+      );
+      let maxErr = 0;
+      for (let i = 0; i < COUNT * 3; i++) {
+        maxErr = Math.max(maxErr, Math.abs(dec.decoded.positions[0][i] - src[0].positions[i]));
+      }
+      // The decoded array is Float32Array, so the comparison
+      // includes f32 storage rounding at the value magnitude
+      // (the same separation as the gate 2 ruling in record
+      // section 12): quantizer bound + a storage allowance.
+      const maxAbs = Math.max(
+        ...table.aabbMin.map(Math.abs), ...table.aabbMax.map(Math.abs),
+      );
+      const boundWithStorage = 0.501 * extent / 2097151 + maxAbs * 2 ** -23;
+      check('B2 u21 decoded positions within quantizer bound + f32 storage allowance',
+        maxErr <= boundWithStorage, `measured ${maxErr} bound ${boundWithStorage}`);
+    }
+    // 案A: a stored flag of 0 contradicts validCount and is
+    // refused as corrupt (hash repaired so the flag check
+    // itself is what fires).
+    const tampered = new Uint8Array(asm.binary.slice(0));
+    tampered[7] &= 0x7f; // frame 0, particle 0, w1 bit 31 = valid flag -> 0
+    const bpp = asm.manifest.encoding.bytesPerParticle;
+    const frame0 = tampered.subarray(0, bpp * COUNT);
+    const manifest2 = JSON.parse(JSON.stringify(asm.manifest));
+    manifest2.frameHashes[0] = fnv1aBytes(frame0);
+    const one = decodeBakeV21Frame(manifest2, 0, frame0);
+    check('B2 u21 flag 0 inside the stored prefix is refused (案A)',
+      !one.ok && one.error.includes('フラグ'), one.ok ? 'decoded?!' : one.error);
+    // Parse-side guards for the new kind.
+    const badBits = JSON.parse(JSON.stringify(asm.manifest));
+    badBits.encoding.position.bits = 20;
+    check('B2 u21 manifest with bits != 21 refused',
+      parseBakeV21Manifest(JSON.stringify(badBits)).kind === 'error');
+    const badBpp = JSON.parse(JSON.stringify(asm.manifest));
+    badBpp.encoding.bytesPerParticle = 14 + 2;
+    check('B2 u21 manifest with wrong bytesPerParticle refused',
+      parseBakeV21Manifest(JSON.stringify(badBpp)).kind === 'error');
+  }
+  // u21 + validCount: stored prefix decodes, tail parks.
+  const thinned = assembleBakeV21({
+    fps: 30, texSize: TEX, frames: mkFrames(1), validCount: 8,
+    provenance: PROV, positionProfile: 'aabb-u21x3-packed',
+  });
+  check('B2 u21 thinned assemble ok', thinned.ok, thinned.ok ? '' : thinned.error);
+  if (thinned.ok) {
+    const dec = decodeBakeV21(thinned.manifest, thinned.binary);
+    check('B2 u21 thinned decode restores parked tail',
+      dec.ok && dec.decoded.positions[0][10 * 3 + 1] === -99999,
+      dec.ok ? '' : dec.error);
+  }
 }
 
 /* ============ C. Gate 2 accuracy ============ */

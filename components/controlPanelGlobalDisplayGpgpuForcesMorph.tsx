@@ -752,9 +752,12 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
           <Toggle
             label="Mode （初期形状）"
             value={config.gpgpuVellumMode}
-            options={[{ label: 'Sheet （平面）', val: 'sheet' as const }, { label: 'Shell （球殻）', val: 'shell' as const }]}
+            options={[{ label: 'Sheet （平面）', val: 'sheet' as const }, { label: 'Shell （球殻）', val: 'shell' as const }, { label: 'Strip （帯状）', val: 'strip' as const }]}
             onChange={(v) => updateConfig('gpgpuVellumMode', v)}
           />
+          {config.gpgpuVellumMode === 'strip' && (
+            <Slider label="Strip Rows （帯の行数）" value={config.gpgpuVellumStripRows} min={2} max={64} step={1} onChange={(v) => updateConfig('gpgpuVellumStripRows', Math.round(v))} />
+          )}
           <Toggle
             label="Pin （ピン留め）"
             value={config.gpgpuVellumPin}

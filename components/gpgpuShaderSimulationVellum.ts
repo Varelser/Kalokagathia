@@ -47,6 +47,10 @@ import { XPBD_GLSL } from './gpgpuShaderXpbd';
 // projection main so the velocity-coupling pass anchors exactly
 // the same texels); every including shader declares uVellumPin.
 const VELLUM_TEXEL_GLSL = /* glsl */ `
+  // Strip mode (mode 2): the live band's row count. Inert (0)
+  // in sheet / shell mode; every including shader gets the
+  // declaration from here so the value has a single home.
+  uniform float uVellumStripRows;
   vec2 vellumWrapTexel(vec2 t) {
     if (uVellumMode == 1) t.x = mod(t.x, uTexSizeF);
     return clamp(t, vec2(0.0), vec2(uTexSizeF - 1.0));
@@ -56,18 +60,30 @@ const VELLUM_TEXEL_GLSL = /* glsl */ `
     vec2 t = base + d;
     if (uVellumMode != 1 && (t.x < 0.0 || t.x > uTexSizeF - 1.0)) return false;
     if (t.y < 0.0 || t.y > uTexSizeF - 1.0) return false;
+    if (uVellumMode == 2) {
+      // Strip: links live only inside the band — a dormant
+      // texel (row >= stripRows) has no links in either
+      // direction, and no link crosses the band's bottom edge.
+      if (base.y > uVellumStripRows - 0.5) return false;
+      if (t.y > uVellumStripRows - 0.5) return false;
+    }
     return true;
   }
   // Pinning: a position fix to the rest pose, not a force.
   // Row 0 is the sheet's top edge (the bake lays iy -> -y);
-  // on the shell the same rows are the pole rings.
+  // on the shell the same rows are the pole rings. In strip
+  // mode the band's bottom row takes the bottom edge's role,
+  // and every texel below the band is pinned at its bake
+  // point (the dormant rows, coincident with the bottom row).
   bool vellumIsPinned(vec2 tc) {
+    if (uVellumMode == 2 && tc.y > uVellumStripRows - 0.5) return true;
+    float bottomEdge = uVellumMode == 2 ? uVellumStripRows - 1.5 : uTexSizeF - 1.5;
     if (uVellumPin == 1) {
       return tc.y < 0.5;
     } else if (uVellumPin == 2) {
-      return (tc.x < 0.5 || tc.x > uTexSizeF - 1.5) && (tc.y < 0.5 || tc.y > uTexSizeF - 1.5);
+      return (tc.x < 0.5 || tc.x > uTexSizeF - 1.5) && (tc.y < 0.5 || tc.y > bottomEdge);
     } else if (uVellumPin == 3) {
-      return tc.y < 0.5 || ((tc.x < 0.5 || tc.x > uTexSizeF - 1.5) && tc.y > uTexSizeF - 1.5);
+      return tc.y < 0.5 || ((tc.x < 0.5 || tc.x > uTexSizeF - 1.5) && tc.y > bottomEdge);
     }
     return false;
   }

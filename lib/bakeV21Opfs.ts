@@ -1,0 +1,312 @@
+/**
+ * bakeV21Opfs.ts — Phase 2D OPFS layer for bake v2.1:
+ * chunk source, two-generation manifest protocol, quota
+ * guard (standalone units; browser OPFS required at runtime).
+ *
+ * Layout (detail spec §2.2):
+ *   opfs:/monosphere_bakes/{bakeId}/
+ *     manifest_a.json / manifest_b.json   (A/B slots)
+ *     chunks/chunk_0000.bin ...
+ *     checkpoints/ckpt_0000.bin ...
+ *
+ * Commit order (crash-safe by construction):
+ *   1. write chunk files (createWritable + close = flush);
+ *   2. write the checkpoint file;
+ *   3. write the OTHER manifest slot with generation + 1
+ *      and a sha256 over the manifest body.
+ * Recovery reads both slots, verifies sha256, adopts the
+ * valid one with the larger generation, and discards
+ * orphan chunks beyond committedFrames. A crash at any
+ * point leaves either the previous generation (fully
+ * valid) or the new one (only adopted once its manifest
+ * landed) — never a half-committed state.
+ *
+ * Quota guard (detail spec §2.2): before writing, if
+ * remaining < max(512 MB, 2 * estimatedChunkSize), the
+ * caller must stop in state PAUSED_QUOTA_LOW with the last
+ * committed checkpoint intact. checkBakeQuota is a pure
+ * function so the rule is testable outside a browser.
+ *
+ * This module intentionally uses structural typings for the
+ * OPFS handles so it type-checks without DOM libs and can
+ * be driven by a test double with the same shape.
+ */
+
+import type { BakeV21Manifest } from './gpgpuStateCacheV21';
+import type { BakeV21ChunkSource } from './bakeV21Chunks';
+
+/* ---------------- structural OPFS typings ---------------- */
+
+export interface OpfsFileHandleLike {
+  getFile(): Promise<{ arrayBuffer(): Promise<ArrayBuffer> }>;
+  createWritable(): Promise<{
+    write(data: Uint8Array): Promise<void>;
+    close(): Promise<void>;
+    abort(): Promise<void>;
+  }>;
+}
+
+export interface OpfsDirHandleLike {
+  getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<OpfsDirHandleLike>;
+  getFileHandle(name: string, options?: { create?: boolean }): Promise<OpfsFileHandleLike>;
+  removeEntry(name: string): Promise<void>;
+  keys(): AsyncIterableIterator<string>;
+}
+
+export async function opfsRoot(): Promise<OpfsDirHandleLike> {
+  const nav = (globalThis as unknown as { navigator?: { storage?: { getDirectory(): Promise<OpfsDirHandleLike> } } }).navigator;
+  if (!nav?.storage?.getDirectory) {
+    throw new Error('この環境では OPFS（navigator.storage.getDirectory）が使えません。');
+  }
+  return nav.storage.getDirectory();
+}
+
+/* ---------------- store ---------------- */
+
+const pad4 = (n: number): string => String(n).padStart(4, '0');
+export const bakeChunkFileName = (i: number): string => `chunk_${pad4(i)}.bin`;
+export const bakeCheckpointFileName = (frame: number): string => `ckpt_${pad4(frame)}.bin`;
+
+export interface BakeV21OpfsStore {
+  readonly bakeId: string;
+  writeChunk(chunkIndex: number, bytes: Uint8Array): Promise<void>;
+  readChunk(chunkIndex: number): Promise<Uint8Array>;
+  listChunks(): Promise<number[]>;
+  deleteChunk(chunkIndex: number): Promise<void>;
+  writeCheckpoint(frame: number, bytes: Uint8Array): Promise<void>;
+  readCheckpoint(frame: number): Promise<Uint8Array>;
+  listCheckpoints(): Promise<number[]>;
+  writeManifestSlot(slot: 'a' | 'b', text: string): Promise<void>;
+  readManifestSlot(slot: 'a' | 'b'): Promise<string | null>;
+}
+
+async function writeFile(dir: OpfsDirHandleLike, name: string, bytes: Uint8Array): Promise<void> {
+  const handle = await dir.getFileHandle(name, { create: true });
+  const writable = await handle.createWritable();
+  try {
+    await writable.write(bytes);
+    await writable.close();
+  } catch (e) {
+    try { await writable.abort(); } catch { /* already closed */ }
+    throw e;
+  }
+}
+
+async function readFile(dir: OpfsDirHandleLike, name: string): Promise<Uint8Array | null> {
+  try {
+    const handle = await dir.getFileHandle(name);
+    const file = await handle.getFile();
+    return new Uint8Array(await file.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+async function listMatching(dir: OpfsDirHandleLike, pattern: RegExp): Promise<number[]> {
+  const out: number[] = [];
+  for await (const name of dir.keys()) {
+    const m = pattern.exec(name);
+    if (m) out.push(Number(m[1]));
+  }
+  return out.sort((a, b) => a - b);
+}
+
+export async function openBakeV21OpfsStore(
+  bakeId: string, rootDir?: OpfsDirHandleLike,
+): Promise<BakeV21OpfsStore> {
+  const root = rootDir ?? await opfsRoot();
+  const base = await root.getDirectoryHandle('monosphere_bakes', { create: true });
+  const bakeDir = await base.getDirectoryHandle(bakeId, { create: true });
+  const chunksDir = await bakeDir.getDirectoryHandle('chunks', { create: true });
+  const ckptDir = await bakeDir.getDirectoryHandle('checkpoints', { create: true });
+  return {
+    bakeId,
+    writeChunk: (i, bytes) => writeFile(chunksDir, bakeChunkFileName(i), bytes),
+    readChunk: async (i) => {
+      const data = await readFile(chunksDir, bakeChunkFileName(i));
+      if (!data) throw new Error(`チャンク ${i} が OPFS にありません。`);
+      return data;
+    },
+    listChunks: () => listMatching(chunksDir, /^chunk_(\d+)\.bin$/),
+    deleteChunk: (i) => chunksDir.removeEntry(bakeChunkFileName(i)),
+    writeCheckpoint: (frame, bytes) => writeFile(ckptDir, bakeCheckpointFileName(frame), bytes),
+    readCheckpoint: async (frame) => {
+      const data = await readFile(ckptDir, bakeCheckpointFileName(frame));
+      if (!data) throw new Error(`チェックポイント ${frame} が OPFS にありません。`);
+      return data;
+    },
+    listCheckpoints: () => listMatching(ckptDir, /^ckpt_(\d+)\.bin$/),
+    writeManifestSlot: (slot, text) => writeFile(bakeDir, `manifest_${slot}.json`, new TextEncoder().encode(text)),
+    readManifestSlot: async (slot) => {
+      const data = await readFile(bakeDir, `manifest_${slot}.json`);
+      return data ? new TextDecoder().decode(data) : null;
+    },
+  };
+}
+
+/** The 2C chunk-source boundary, backed by OPFS. */
+export function opfsChunkSource(store: BakeV21OpfsStore, chunkCount: number): BakeV21ChunkSource {
+  return {
+    chunkCount,
+    readChunk: (i) => store.readChunk(i),
+  };
+}
+
+/* ---------------- two-generation manifest ---------------- */
+
+export interface BakeV21GenerationManifest {
+  bakeId: string;
+  generation: number;
+  committedFrames: number;
+  chunkCount: number;
+  framesPerChunk: number;
+  checkpointFrame: number | null;
+  /** The v2.1 bake manifest, verbatim. */
+  v21Manifest: BakeV21Manifest;
+  sha256: string;
+}
+
+type GenerationBody = Omit<BakeV21GenerationManifest, 'sha256'>;
+
+async function sha256Hex(text: string): Promise<string> {
+  const subtle = (globalThis as { crypto?: { subtle?: { digest(a: string, d: Uint8Array): Promise<ArrayBuffer> } } }).crypto?.subtle;
+  if (!subtle) throw new Error('この環境では crypto.subtle が使えません（sha256 が必要です）。');
+  const digest = await subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function sealGeneration(body: GenerationBody): Promise<BakeV21GenerationManifest> {
+  return { ...body, sha256: await sha256Hex(JSON.stringify(body)) };
+}
+
+async function verifyGeneration(raw: string | null): Promise<BakeV21GenerationManifest | null> {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as BakeV21GenerationManifest;
+    const { sha256, ...body } = parsed;
+    if (typeof sha256 !== 'string') return null;
+    const expect = await sha256Hex(JSON.stringify(body));
+    return expect === sha256 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface BakeV21Recovery {
+  /** The adopted generation manifest, or null if neither
+   *  slot verifies (fresh bake). */
+  adopted: BakeV21GenerationManifest | null;
+  adoptedSlot: 'a' | 'b' | null;
+  /** Chunk indices present on disk but beyond the adopted
+   *  generation's committed range. */
+  orphanChunks: number[];
+  /** Orphans actually deleted (discardOrphans: true). */
+  discardedChunks: number[];
+}
+
+export async function recoverBakeV21(
+  store: BakeV21OpfsStore, options: { discardOrphans?: boolean } = {},
+): Promise<BakeV21Recovery> {
+  const [a, b] = await Promise.all([
+    verifyGeneration(await store.readManifestSlot('a')),
+    verifyGeneration(await store.readManifestSlot('b')),
+  ]);
+  let adopted: BakeV21GenerationManifest | null = null;
+  let adoptedSlot: 'a' | 'b' | null = null;
+  if (a && b) {
+    if (b.generation > a.generation) { adopted = b; adoptedSlot = 'b'; } else { adopted = a; adoptedSlot = 'a'; }
+  } else if (a) { adopted = a; adoptedSlot = 'a'; }
+  else if (b) { adopted = b; adoptedSlot = 'b'; }
+
+  const present = await store.listChunks();
+  const orphanChunks: number[] = [];
+  if (adopted) {
+    const neededChunks = Math.ceil(adopted.committedFrames / adopted.framesPerChunk);
+    for (const idx of present) if (idx >= neededChunks) orphanChunks.push(idx);
+  } else {
+    orphanChunks.push(...present);
+  }
+  const discardedChunks: number[] = [];
+  if (options.discardOrphans) {
+    for (const idx of orphanChunks) {
+      await store.deleteChunk(idx);
+      discardedChunks.push(idx);
+    }
+  }
+  return { adopted, adoptedSlot, orphanChunks, discardedChunks };
+}
+
+export interface BakeV21CommitPlan {
+  /** Chunks to write in this commit, by index. */
+  chunks: Map<number, Uint8Array>;
+  /** Checkpoint to write in this commit, if any. */
+  checkpoint?: { frame: number; bytes: Uint8Array };
+  committedFrames: number;
+  chunkCount: number;
+  framesPerChunk: number;
+  v21Manifest: BakeV21Manifest;
+}
+
+/**
+ * Commit a new generation: chunks first, then the
+ * checkpoint, then the manifest into the OTHER slot with
+ * generation + 1. If anything before the manifest write
+ * fails, the previous generation remains the adopted one
+ * and the partially written chunks become orphans for the
+ * next recovery to discard.
+ */
+export async function commitBakeV21Generation(
+  store: BakeV21OpfsStore, plan: BakeV21CommitPlan,
+): Promise<BakeV21GenerationManifest> {
+  const current = await recoverBakeV21(store);
+  const nextSlot: 'a' | 'b' = current.adoptedSlot === 'a' ? 'b' : 'a';
+  const generation = (current.adopted?.generation ?? 0) + 1;
+  for (const [index, bytes] of [...plan.chunks.entries()].sort((x, y) => x[0] - y[0])) {
+    await store.writeChunk(index, bytes);
+  }
+  if (plan.checkpoint) {
+    await store.writeCheckpoint(plan.checkpoint.frame, plan.checkpoint.bytes);
+  }
+  const sealed = await sealGeneration({
+    bakeId: store.bakeId,
+    generation,
+    committedFrames: plan.committedFrames,
+    chunkCount: plan.chunkCount,
+    framesPerChunk: plan.framesPerChunk,
+    checkpointFrame: plan.checkpoint?.frame
+      ?? current.adopted?.checkpointFrame
+      ?? null,
+    v21Manifest: plan.v21Manifest,
+  });
+  await store.writeManifestSlot(nextSlot, JSON.stringify(sealed));
+  return sealed;
+}
+
+/* ---------------- quota guard ---------------- */
+
+export interface BakeV21QuotaVerdict {
+  remainingBytes: number;
+  thresholdBytes: number;
+  /** true = stop in PAUSED_QUOTA_LOW before writing. */
+  pausedQuotaLow: boolean;
+}
+
+export function checkBakeV21Quota(
+  estimate: { usage: number; quota: number }, estimatedChunkSize: number,
+): BakeV21QuotaVerdict {
+  const remainingBytes = Math.max(0, estimate.quota - estimate.usage);
+  const thresholdBytes = Math.max(512 * 1024 * 1024, 2 * estimatedChunkSize);
+  return {
+    remainingBytes,
+    thresholdBytes,
+    pausedQuotaLow: remainingBytes < thresholdBytes,
+  };
+}
+
+export async function currentBakeV21Quota(estimatedChunkSize: number): Promise<BakeV21QuotaVerdict | null> {
+  const nav = (globalThis as { navigator?: { storage?: { estimate(): Promise<{ usage?: number; quota?: number }> } } }).navigator;
+  if (!nav?.storage?.estimate) return null;
+  const est = await nav.storage.estimate();
+  if (est.usage === undefined || est.quota === undefined) return null;
+  return checkBakeV21Quota({ usage: est.usage, quota: est.quota }, estimatedChunkSize);
+}

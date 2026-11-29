@@ -5,6 +5,7 @@ import { BlendFunction } from 'postprocessing';
 import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import { getOrderedActivePostFxStageIds } from '../lib/postFxStack';
+import { colorMasterEnabled } from '../lib/appStateConfigNormalization';
 import { SAFE_MODE_HEAVY_POST_STAGES, useSafeMode } from '../lib/safeMode';
 import { compileCheckShader } from '../lib/glslInjection';
 import {
@@ -157,6 +158,9 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
   React.useEffect(() => () => outputGradePass.dispose(), [outputGradePass]);
   outputGradePass.exposure = config.postExposure;
   outputGradePass.aces = config.postToneMapping === 'aces';
+  outputGradePass.silver = config.postToneMapping === 'silver';
+  outputGradePass.silverMono = !colorMasterEnabled(config);
+  outputGradePass.bnEnabled = config.postBnDitherEnabled === true;
   outputGradePass.brandEnabled = config.postBrandColorEnabled;
   outputGradePass.brandColor.set(config.postBrandColor || '#000000');
   outputGradePass.reservedEnabled = config.postReservedPaletteEnabled;

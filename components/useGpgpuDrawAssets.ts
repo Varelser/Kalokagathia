@@ -21,7 +21,7 @@ import { spinChannelActive } from "../lib/gpgpuSpeedDragSpin";
 import { orientChannelActive } from "../lib/gpgpuOrient";
 import { spriteFrameChannelActive } from "../lib/spriteSheet";
 import { ageFreeVariantOn } from "../lib/gpgpuAgeFreeCurves";
-import { resolveColorMaster } from "../lib/appStateConfigNormalization";
+import { resolveColorMaster, splatFastPathEligible } from "../lib/appStateConfigNormalization";
 
 // Phase 19 gate fix: the points draw's string variant follows
 // the config side of the Vellum crack condition (the same terms
@@ -688,8 +688,13 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
         // frame by gpgpuVisualUpdates while the channel
         // stands; read only by the spin variant below.
         uSpinTex:           { value: null },
+        // Pre-exposure (Area 3, Phase 3A RG segment): read
+        // only by the Fast Path variant; supplied per frame
+        // by gpgpuVisualUpdates from lib/splatRg's single
+        // computation. Inert for the stock variant.
+        uPreExposure:       { value: 1 },
       },
-      vertexShader: buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig) }), fragmentShader: buildSplatFrag(),
+      vertexShader: buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig) }), fragmentShader: buildSplatFrag({ analyticAa: splatFastPathEligible(drawConfig) && drawConfig.gpgpuSplatAaEnabled === true }),
       transparent: true, depthWrite: false, blending: THREE.NormalBlending,
     });
     // The baked parameter textures, kept on the material so
@@ -708,14 +713,29 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
   // the initial variant from the initial config; this effect
   // swaps it when the condition flips (the drawMat variant
   // effect's discipline).
-  const splatSpinRef = useRef(spinChannelVariantOn(drawConfig));
+  // Monochrome Fast Path (Area 3, Phase 3A): the same swap
+  // also follows splatFastPathEligible (splat on + colour
+  // master off), so the two variant axes compose in one
+  // rebuild rather than racing two effects.
+  const splatVariantRef = useRef({
+    spinChannel: spinChannelVariantOn(drawConfig),
+    fastPath: splatFastPathEligible(drawConfig),
+    aa: splatFastPathEligible(drawConfig) && drawConfig.gpgpuSplatAaEnabled === true,
+  });
   useEffect(() => {
     const spinChannel = spinChannelVariantOn(drawConfig);
-    if (splatSpinRef.current === spinChannel) return;
-    splatSpinRef.current = spinChannel;
-    splatMat.vertexShader = buildSplatVert({ spinChannel });
+    const fastPath = splatFastPathEligible(drawConfig);
+    const aa = fastPath && config.gpgpuSplatAaEnabled === true;
+    if (splatVariantRef.current.spinChannel === spinChannel
+      && splatVariantRef.current.fastPath === fastPath
+      && splatVariantRef.current.aa === aa) return;
+    splatVariantRef.current = { spinChannel, fastPath, aa };
+    splatMat.vertexShader = buildSplatVert({ spinChannel, monochromeFastPath: fastPath });
+    // Analytic AA (Area 3, Phase 3B) rides the fast-path
+    // axis plus its own opt-in key (default off).
+    splatMat.fragmentShader = buildSplatFrag({ analyticAa: aa });
     splatMat.needsUpdate = true;
-  }, [config.gpgpuSpinEnabled, splatMat]);
+  }, [config.gpgpuSpinEnabled, config.gpgpuColorMasterEnabled, config.gpgpuSplatEnabled, config.gpgpuSplatAaEnabled, splatMat]);
 
   // Splat parameter supply (Layer 1 WP7 Phase C2): while the
   // splat draw is enabled, rebake the two parameter textures

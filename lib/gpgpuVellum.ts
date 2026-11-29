@@ -65,7 +65,7 @@ import { xpbdAlphaFromStiffness } from './xpbdConstraints';
 
 export type VellumSolverMode = 'legacy' | 'xpbd';
 
-export type VellumMode = 'sheet' | 'shell';
+export type VellumMode = 'sheet' | 'shell' | 'strip';
 export type VellumPinMode = 'none' | 'top' | 'corners' | 'topCorners';
 
 /** Hard budget from the phase brief: projection iterations. */
@@ -75,6 +75,22 @@ export const VELLUM_SUBSTEP_MAX = 4;
 export const VELLUM_SHEET_SPAN = 1.2;
 /** Shell radius as a multiple of the bounce radius. */
 export const VELLUM_SHELL_RADIUS = 0.75;
+
+/** Strip (帯状) default row count when the key is unset. */
+export const VELLUM_STRIP_ROWS_DEFAULT = 4;
+
+/**
+ * Clamp the strip row count into the usable range: at least 2
+ * (a one-row band has no up-links and is a chain, not a sheet)
+ * and at most the grid size (rows == texSize reproduces the
+ * sheet layout exactly). Shared by the bake, the resolver and
+ * the component labelling so the three can never drift apart.
+ */
+export function clampVellumStripRows(rows: number, texSize: number): number {
+  const n = Math.max(2, Math.round(texSize) || 2);
+  const r = Math.round(Number.isFinite(rows) ? rows : VELLUM_STRIP_ROWS_DEFAULT);
+  return Math.max(2, Math.min(n, r));
+}
 
 export interface VellumBakeData {
   posData: Float32Array;
@@ -95,6 +111,11 @@ export interface VellumBakeData {
  * iy → −y (row 0 is the TOP edge, y = +span/2), z = 0.
  * Shell: a lat/long sphere, ix → longitude (wrapping), iy →
  * polar angle from +y (row 0 is the top pole ring).
+ * Strip: the sheet's top band — the first `stripRows` rows
+ * keep the sheet placement verbatim; the texels below the
+ * band are dormant (baked onto the band's bottom row, pinned
+ * there by the solver, no live links). A narrow Vellum sheet
+ * for rope / ribbon configurations (GS-12).
  */
 export function buildVellumBakeData(
   texSize: number,
@@ -102,13 +123,36 @@ export function buildVellumBakeData(
   bounceRadius: number,
   seed: number,
   ageMax = 8,
+  stripRows = VELLUM_STRIP_ROWS_DEFAULT,
 ): VellumBakeData {
   const count = texSize * texSize;
   const posData = new Float32Array(count * 4);
   const velData = new Float32Array(count * 4);
   const random = createSeededRng(seed);
   const n = Math.max(2, texSize);
-  if (mode === 'shell') {
+  if (mode === 'strip') {
+    // Strip （帯状）: the TOP band of the sheet layout — the
+    // first `rows` grid rows keep the sheet's exact placement
+    // (same span, same cell spacing, same seeded age draws in
+    // index order), so a strip is literally a narrow sheet.
+    // The remaining texels are dormant: they are baked onto
+    // the strip's bottom row (coincident with live texels) and
+    // the solver pins them there (modeId 2 in the shared GLSL
+    // chunk), with no live links into or out of the band.
+    const rows = clampVellumStripRows(stripRows, n);
+    const span = bounceRadius * VELLUM_SHEET_SPAN;
+    for (let iy = 0; iy < n; iy++) {
+      const rowY = (0.5 - Math.min(iy, rows - 1) / (n - 1)) * span;
+      for (let ix = 0; ix < n; ix++) {
+        const x = (ix / (n - 1) - 0.5) * span;
+        const i = iy * n + ix;
+        posData[i * 4] = x;
+        posData[i * 4 + 1] = rowY;
+        posData[i * 4 + 2] = 0;
+        posData[i * 4 + 3] = random() * ageMax;
+      }
+    }
+  } else if (mode === 'shell') {
     const r = bounceRadius * VELLUM_SHELL_RADIUS;
     for (let iy = 0; iy < n; iy++) {
       const phi = (Math.PI * (iy + 0.5)) / n;
@@ -143,8 +187,12 @@ export function buildVellumBakeData(
 export interface VellumResolved {
   /** Master switch: the Enabled key. Everything else is inert while false. */
   active: boolean;
-  /** 0 = sheet, 1 = shell (x wraps). */
-  modeId: 0 | 1;
+  /** 0 = sheet, 1 = shell (x wraps), 2 = strip (top band only). */
+  modeId: 0 | 1 | 2;
+  /** Strip mode: the live band's row count, clamped to
+   *  [2, 64] here and to the grid size by the bake / passes.
+   *  0 in every other mode. */
+  stripRows: number;
   /** 0 = none, 1 = top edge, 2 = four corners, 3 = top edge + bottom corners. */
   pinId: 0 | 1 | 2 | 3;
   /** Structural + shear correction rate per iteration, 0..1. */
@@ -215,7 +263,10 @@ export function resolveVellum(config: ParticleConfig): VellumResolved {
   const bend = Math.max(0, Math.min(1, config.gpgpuVellumBend ?? 0.3));
   return {
     active: !!config.gpgpuVellumEnabled,
-    modeId: config.gpgpuVellumMode === 'shell' ? 1 : 0,
+    modeId: config.gpgpuVellumMode === 'shell' ? 1 : config.gpgpuVellumMode === 'strip' ? 2 : 0,
+    stripRows: config.gpgpuVellumMode === 'strip'
+      ? clampVellumStripRows(config.gpgpuVellumStripRows ?? VELLUM_STRIP_ROWS_DEFAULT, 64)
+      : 0,
     pinId: VELLUM_PIN_IDS[config.gpgpuVellumPin] ?? 1,
     stiffness,
     bend,
@@ -416,11 +467,18 @@ export interface VellumComponentLabels {
 export function labelVellumComponents(
   stateData: ArrayLike<number>,
   texSize: number,
-  modeId: 0 | 1,
+  modeId: 0 | 1 | 2,
   posData?: ArrayLike<number> | null,
   posStride: 3 | 4 = 4,
+  stripRows = 0,
 ): VellumComponentLabels {
   const n = Math.max(1, texSize);
+  // Strip mode: texels below the live band are dormant by
+  // construction — they never join a component, whatever the
+  // state texture says (their rest links are zero-length, so
+  // the state pass leaves their survival at the initial value).
+  const stripBand = modeId === 2 && stripRows > 0 ? Math.min(stripRows, n) : 0;
+  const dormant = (y: number) => stripBand > 0 && y >= stripBand;
   const labels = new Int32Array(n * n).fill(-1);
   const components: VellumComponent[] = [];
   const wrapX = (x: number) => ((x % n) + n) % n;
@@ -447,6 +505,7 @@ export function labelVellumComponents(
       }
       const visit = (nx: number, ny: number) => {
         if (ny < 0 || ny >= n) return;
+        if (dormant(ny) || dormant(cy)) return;
         const wx = modeId === 1 ? wrapX(nx) : nx;
         if (wx < 0 || wx >= n) return;
         const ni = ny * n + wx;

@@ -215,6 +215,7 @@ export const PARAMETER_CATALOG: ParameterCatalogEntry[] = [
   { key: 'gpgpuVellumStiffness', label: "Vellum Stiffness", tab: 'global', min: 0, max: 1, step: 0.05 },
   { key: 'gpgpuVellumBend', label: "Vellum Bend", tab: 'global', min: 0, max: 1, step: 0.05 },
   { key: 'gpgpuVellumSubsteps', label: "Vellum Substeps", tab: 'global', min: 1, max: 4, step: 1 },
+  { key: 'gpgpuVellumStripRows', label: "Vellum Strip Rows", tab: 'global', min: 2, max: 64, step: 1 },
   { key: 'gpgpuVellumPressure', label: "Vellum Pressure", tab: 'global', min: -5, max: 5, step: 0.05 },
   { key: 'gpgpuVellumTear', label: "Vellum Tear", tab: 'global', min: 0, max: 3, step: 0.05 },
   { key: 'gpgpuVellumDamping', label: "Vellum Damping", tab: 'global', min: 0, max: 0.5, step: 0.01 },

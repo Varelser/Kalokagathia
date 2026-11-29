@@ -42,7 +42,7 @@ import { SPLAT_CUTOFF_SIGMA } from "../lib/gpgpuSplat";
 const CUTOFF = SPLAT_CUTOFF_SIGMA.toFixed(1);
 const CUTOFF_SQ = (SPLAT_CUTOFF_SIGMA * SPLAT_CUTOFF_SIGMA).toFixed(1);
 
-const SPLAT_VERT_HEAD = /* glsl */ `
+const SPLAT_VERT_HEAD_CORE = /* glsl */ `
   precision highp float;
   attribute vec2 aTexCoord;
   uniform sampler2D uCenterTex;
@@ -53,7 +53,9 @@ const SPLAT_VERT_HEAD = /* glsl */ `
   uniform vec3 uColor;
   uniform float uScaleMul;
   uniform float uOpacityMul;
-  // Attribute colour drive (Phase CL, shared with the points
+`;
+
+const SPLAT_VERT_HEAD_COLOR = /* glsl */ `  // Attribute colour drive (Phase CL, shared with the points
   // draw): the colour slots hold the RAW colorR / colorG /
   // colorB values, resolved CPU-side from the slot names;
   // disabled leaves the colour at exactly the tint.
@@ -68,9 +70,13 @@ const SPLAT_VERT_HEAD = /* glsl */ `
   uniform int       uAttrColorSlotR;
   uniform int       uAttrColorSlotG;
   uniform int       uAttrColorSlotB;
-  varying vec2 vEllip;
+`;
+
+const SPLAT_VERT_HEAD_VARYING = /* glsl */ `  varying vec2 vEllip;
   varying vec4 vColor;
-  // Attribute channel picker: identical to the points draw's
+`;
+
+const SPLAT_VERT_HEAD_ATTR_CHANNEL = /* glsl */ `  // Attribute channel picker: identical to the points draw's
   // copy — R/G/B/A are attribute slots 0/1/2/3
   // (buildAttributeData in lib/gpgpuAttributes.ts).
   float kaloAttrChannel(vec4 a, int slot) {
@@ -79,7 +85,9 @@ const SPLAT_VERT_HEAD = /* glsl */ `
     if (slot == 2) return a.b;
     return a.a;
   }
-  // Term for term with quatToMat3Columns in lib/gpgpuOrient.ts
+`;
+
+const SPLAT_VERT_HEAD_QUAT = /* glsl */ `  // Term for term with quatToMat3Columns in lib/gpgpuOrient.ts
   // (GLSL mat3 constructor order = column-major: the three
   // columns of the rotation matrix) — the same helper text
   // the geometry vertex uses for uOrientTex.
@@ -95,7 +103,33 @@ const SPLAT_VERT_HEAD = /* glsl */ `
   }
 `;
 
-const SPLAT_VERT_BODY = /* glsl */ `
+// The stock head is the concatenation of the segments above,
+// in this order — splitting it changes no byte of the stock
+// string (pinned by scripts/layer1-wp7-splat-primitive).
+// The Monochrome Fast Path head (Area 3, Phase 3A) drops the
+// colour segments: with the colour master off, the attribute
+// colour drive and the columns DC colour are guaranteed
+// inactive by the resolution layer (splatFastPathEligible in
+// lib/appStateConfigNormalization.ts), so the specialised
+// variant carries neither their uniforms nor the channel
+// picker — the static-specialisation form of the design's
+// ENABLE_COLOR override, in this tree's builder discipline.
+const SPLAT_VERT_HEAD = SPLAT_VERT_HEAD_CORE + SPLAT_VERT_HEAD_COLOR
+  + SPLAT_VERT_HEAD_VARYING + SPLAT_VERT_HEAD_ATTR_CHANNEL + SPLAT_VERT_HEAD_QUAT;
+
+// Pre-exposure (Area 3, Phase 3A RG segment): the fast variant
+// scales its accumulated luma by uPreExposure so the RG16F
+// accumulation keeps headroom below the f16 ceiling; the
+// expansion pass divides it back out. Only the fast head
+// carries the uniform — the stock string stays byte-identical.
+const SPLAT_VERT_HEAD_FAST_PREEXPOSURE = /* glsl */ `uniform float uPreExposure;
+`;
+
+const SPLAT_VERT_HEAD_FAST = SPLAT_VERT_HEAD_CORE
+  + SPLAT_VERT_HEAD_VARYING + SPLAT_VERT_HEAD_QUAT
+  + SPLAT_VERT_HEAD_FAST_PREEXPOSURE;
+
+const SPLAT_VERT_BODY_MAIN = /* glsl */ `
   void main() {
     vec2 particleUv = uSortEnabled ? texture2D(uSortTex, aTexCoord).xy : aTexCoord;
     vec3 center = texture2D(uCenterTex, particleUv).xyz;
@@ -163,7 +197,9 @@ const SPLAT_VERT_BODY = /* glsl */ `
     vec2 offset = axis1 * (position.x * radius1) + axis2 * (position.y * radius2);
     gl_Position = clip + vec4(offset * clip.w, 0.0, 0.0);
     vEllip = position.xy * ${CUTOFF};
-    vec3 splatColor = uColor;
+`;
+
+const SPLAT_VERT_BODY_COLOR = /* glsl */ `    vec3 splatColor = uColor;
     if (uSplatColorEnabled) {
       splatColor *= texture2D(uSplatColorTex, particleUv).rgb;
     }
@@ -178,6 +214,23 @@ const SPLAT_VERT_BODY = /* glsl */ `
   }
 `;
 
+// Monochrome Fast Path body tail (Area 3, Phase 3A): the
+// colour assembly is replaced by the tint's Rec.709
+// luminance — the same weights the output grade's
+// monochrome duotone uses. With the colour drives off the
+// colour path's rgb is exactly the tint, so this variant's
+// output equals the colour path's luminance by linearity
+// (the Phase 3A equivalence gate's object). The fragment
+// shader is shared with the colour path unchanged.
+const SPLAT_VERT_BODY_FAST_TAIL = /* glsl */ `    float splatLuma = dot(uColor, vec3(0.2126, 0.7152, 0.0722));
+    vColor = vec4(vec3(splatLuma * uPreExposure), opacity);
+  }
+`;
+
+const SPLAT_VERT_BODY = SPLAT_VERT_BODY_MAIN + SPLAT_VERT_BODY_COLOR;
+
+const SPLAT_VERT_BODY_FAST = SPLAT_VERT_BODY_MAIN + SPLAT_VERT_BODY_FAST_TAIL;
+
 const SPLAT_FRAG_BODY = /* glsl */ `
   precision highp float;
   varying vec2 vEllip;
@@ -186,6 +239,40 @@ const SPLAT_FRAG_BODY = /* glsl */ `
     float d2 = dot(vEllip, vEllip);
     if (d2 > ${CUTOFF_SQ}) discard;
     float alpha = vColor.a * exp(-0.5 * d2);
+    gl_FragColor = vec4(vColor.rgb, alpha);
+  }
+`;
+
+// Analytic anti-aliasing variant (Area 3, Phase 3B): selected
+// only on the monochrome Fast Path, as the 3B pipeline's AA
+// stage. Two treatments, both driven by the exact per-pixel
+// footprint of the sigma-space coordinates taken from the
+// hardware derivatives (no viewport uniform needed):
+//  1. EWA-style dilation — the Gaussian is widened by the
+//     pixel variance and its energy kept (amplitude divided
+//     by the dilation), so no splat renders with an effective
+//     footprint below about one pixel: the minimum-footprint
+//     guarantee against sub-pixel sparkle.
+//  2. The hard cutoff rim is softened over its last pixel of
+//     radius instead of stepping from exp(-C^2/2) to zero.
+// For large splats the footprint tends to zero and both
+// treatments vanish, so the change concentrates exactly on
+// the small, alias-prone splats. The stock fragment above
+// stays byte-identical for the colour path.
+const SPLAT_FRAG_BODY_AA = /* glsl */ `
+  precision highp float;
+  varying vec2 vEllip;
+  varying vec4 vColor;
+  void main() {
+    float d2 = dot(vEllip, vEllip);
+    if (d2 > ${CUTOFF_SQ}) discard;
+    float d = sqrt(d2);
+    vec2 stepX = vec2(dFdx(vEllip.x), dFdx(vEllip.y));
+    vec2 stepY = vec2(dFdy(vEllip.x), dFdy(vEllip.y));
+    float foot = sqrt(max(dot(stepX, stepX), dot(stepY, stepY)));
+    float dil = 1.0 + foot * foot;
+    float alpha = vColor.a * exp(-0.5 * d2 / dil) / dil;
+    alpha *= 1.0 - smoothstep(${CUTOFF} - foot, ${CUTOFF}, d);
     gl_FragColor = vec4(vColor.rgb, alpha);
   }
 `;
@@ -217,19 +304,31 @@ const SPLAT_VERT_SPIN_SEGMENT = /* glsl */ `    // Spin channel (Layer 1 WP8, ph
 export interface SplatShaderOptions {
   /** Spin channel variant (Layer 1 WP8, phase D). */
   spinChannel?: boolean;
+  /**
+   * Monochrome Fast Path variant (Area 3, Phase 3A): the
+   * colour segments are absent from the string and the tint
+   * is projected to its Rec.709 luminance in the vertex.
+   * Only ever selected while splatFastPathEligible holds
+   * (colour master off), where the colour path's output is
+   * the tint alone, so the two variants agree in luminance.
+   */
+  monochromeFastPath?: boolean;
 }
 
 export function buildSplatVert(options?: SplatShaderOptions): string {
-  if (!options?.spinChannel) return SPLAT_VERT_HEAD + SPLAT_VERT_BODY;
-  return SPLAT_VERT_HEAD + SPLAT_VERT_SPIN_UNIFORMS
-    + SPLAT_VERT_BODY.replace(
+  const fastPath = options?.monochromeFastPath === true;
+  const head = fastPath ? SPLAT_VERT_HEAD_FAST : SPLAT_VERT_HEAD;
+  const body = fastPath ? SPLAT_VERT_BODY_FAST : SPLAT_VERT_BODY;
+  if (!options?.spinChannel) return head + body;
+  return head + SPLAT_VERT_SPIN_UNIFORMS
+    + body.replace(
       '    mat3 rot = kaloQuatMat3(quat);\n',
       '    mat3 rot = kaloQuatMat3(quat);\n' + SPLAT_VERT_SPIN_SEGMENT,
     );
 }
 
-export function buildSplatFrag(): string {
-  return SPLAT_FRAG_BODY;
+export function buildSplatFrag(options?: { analyticAa?: boolean }): string {
+  return options?.analyticAa === true ? SPLAT_FRAG_BODY_AA : SPLAT_FRAG_BODY;
 }
 
 export const SPLAT_VERT = buildSplatVert();
