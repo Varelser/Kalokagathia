@@ -649,6 +649,10 @@ export interface ParticleConfigGpgpu {
   gpgpuPyroVolumeSteps: number;
   gpgpuPyroVolumeDensity: number;
   gpgpuPyroVolumeShadowSteps: number;
+  /** Foundation Ki-7 multi-scatter strength (0..2); 0 = single scatter. */
+  gpgpuPyroVolumeMultiScatter: number;
+  /** Foundation Ki-7 phase-function g (-0.9..0.9); 0 = isotropic. */
+  gpgpuPyroVolumePhaseG: number;
   // Phase CC: CSG (manifold-3d in a lazily-created worker).
   // The enabled flag only arms the Graph-tab CSG panel; the
   // worker and WASM load on the first explicit execution, and
@@ -1890,6 +1894,10 @@ export interface ParticleConfigGpgpu {
   gpgpuFogSelfShadow: number;
   /** Secondary march steps for the fog self-shadow (1..16). */
   gpgpuFogShadowSteps: number;
+  /** Foundation Ki-7 fog multi-scatter strength (0..2); 0 = legacy. */
+  gpgpuFogMultiScatter: number;
+  /** Foundation Ki-7 fog phase-function g (-0.9..0.9); 0 = isotropic. */
+  gpgpuFogPhaseG: number;
   // Color over Lifetime
   gpgpuAgeColorEnabled: boolean;
   gpgpuAgeColorYoung: string;
@@ -1980,6 +1988,12 @@ export interface ParticleConfigGpgpu {
   // legacy default; 'normal' is the Kinetix Normal blend. The sort-based
   // transparency path still forces Normal while sorting is on.
   gpgpuBlendMode: 'additive' | 'normal';
+  /** Foundation Ki-6 Weighted Blended OIT; false = legacy composite. */
+  gpgpuOitEnabled: boolean;
+  /** Foundation Ki-6 depth-weight strength multiplier (default 1). */
+  gpgpuOitWeightScale: number;
+  /** Foundation Ki-3 attribute viewer (stage 1); false = not built. */
+  gpgpuAttrDebuggerEnabled: boolean;
   // Size over Lifetime
   gpgpuAgeSizeEnabled: boolean;
   gpgpuAgeSizeStart: number;

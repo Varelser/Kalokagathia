@@ -31,6 +31,9 @@ import type { BakeV21Manifest, BakeV21DecodedFrame } from './gpgpuStateCacheV21'
 import { decodeBakeV21Frame } from './gpgpuStateCacheV21';
 import type { BakeV21Chunk, BakeV21ChunkSource } from './bakeV21Chunks';
 import { readBakeV21Chunk } from './bakeV21Chunks';
+import { hermiteBasis, hermiteBasisDeriv } from './hermiteSampler';
+import type { StateCachePlaybackFrameData } from './gpgpuStateCachePlayback';
+import { buildGpgpuInitialDataFromStateFrame } from './gpgpuInitialData';
 
 export interface BakeV21StreamPlayerOptions {
   /** Decoded-frame LRU capacity. Default 8. */
@@ -210,6 +213,31 @@ export function createBakeV21StreamPlayer(
           return out;
         })()
       : null;
+    if (manifest.interpolation === 'hermite') {
+      // Hermite segment (foundation Ki-4 M-2 wiring): the two
+      // endpoint frames' velocities are the tangents, scaled
+      // by the frame interval h = 1/fps; the velocity output
+      // is the segment derivative. Scalar attributes have no
+      // derivative channel and stay linear; orientation stays
+      // slerp — the same split as lib/hermiteSampler.ts.
+      const h = 1 / manifest.fps;
+      const { h00, h10, h01, h11 } = hermiteBasis(frac);
+      const { d00, d10, d01, d11 } = hermiteBasisDeriv(frac);
+      const positions = new Float32Array(a.positions.length);
+      const velocities = new Float32Array(a.velocities.length);
+      for (let i = 0; i < positions.length; i++) {
+        positions[i] = h00 * a.positions[i] + h10 * (a.velocities[i] * h)
+          + h01 * b.positions[i] + h11 * (b.velocities[i] * h);
+        velocities[i] = (d00 * a.positions[i] + d10 * (a.velocities[i] * h)
+          + d01 * b.positions[i] + d11 * (b.velocities[i] * h)) / h;
+      }
+      return {
+        positions,
+        velocities,
+        attrFrames: a.attrFrames.map((col, c) => lerpArray(col, b.attrFrames[c], frac)),
+        orientations,
+      };
+    }
     return {
       positions: lerpArray(a.positions, b.positions, frac),
       velocities: lerpArray(a.velocities, b.velocities, frac),
@@ -228,4 +256,159 @@ export function createBakeV21StreamPlayer(
       framesPerChunk = null;
     },
   };
+}
+
+/* ---------------- product playback store (bake wiring) ---------------- */
+
+/**
+ * The v2.1 side of the dedicated playback path (the posture
+ * display path in lib/gpgpuStateCachePlayback.ts). The v2
+ * store holds a fully decoded cache in memory; a v2.1 bake
+ * is streamed, so this store holds the manifest + stream
+ * player and a PREPARED frame: preparing a frame is async
+ * (chunk read + decode), resolving the frame to present is
+ * sync and returns the prepared object (identity-stable,
+ * the same contract the scene side keys texture uploads
+ * on). The refusal discipline mirrors the v2 frame builder
+ * exactly: no age column, no orientation channel, or a
+ * length mismatch refuses with the reason — nothing is
+ * fabricated to make a frame presentable.
+ */
+export interface BakeV21PlaybackStore {
+  manifest: BakeV21Manifest;
+  player: BakeV21StreamPlayer;
+  /** Display name of where the bake came from. */
+  sourceName: string;
+  frameIndex: number;
+  active: boolean;
+  prepared: StateCachePlaybackFrameData | null;
+}
+
+export type BakeV21PlaybackResult =
+  | { ok: true; frameIndex: number; texSize: number }
+  | { ok: false; error: string };
+
+const failV21 = (error: string): BakeV21PlaybackResult => ({ ok: false, error });
+
+let v21Store: BakeV21PlaybackStore | null = null;
+
+/**
+ * Point the v2.1 playback store at a bake (the panel calls
+ * this whenever it loads one, from files or from OPFS). Any
+ * active presentation stops and the frame position resets
+ * to 0 — the v2 store's discipline, mirrored.
+ */
+export function setBakeV21PlaybackCache(
+  manifest: BakeV21Manifest,
+  source: BakeV21ChunkSource,
+  sourceName = '',
+): BakeV21StreamPlayer {
+  const player = createBakeV21StreamPlayer(manifest, source);
+  v21Store = { manifest, player, sourceName, frameIndex: 0, active: false, prepared: null };
+  return player;
+}
+
+export function clearBakeV21PlaybackCache(): void {
+  v21Store = null;
+}
+
+export function getBakeV21Playback(): BakeV21PlaybackStore | null {
+  return v21Store;
+}
+
+/**
+ * Decode the named frame through the stream player and
+ * build the presentation frame data. The built frame is
+ * kept as the store's prepared frame; resolving is sync
+ * and only ever returns the prepared frame for the frame
+ * position it was built for.
+ */
+export async function prepareBakeV21PlaybackFrame(
+  frameIndex: number,
+): Promise<BakeV21PlaybackResult> {
+  if (!v21Store) {
+    return failV21('専用再生路に使えるベイク（v2.1）が保持されていません。先に v2.1 形式のベイクを保持してください。');
+  }
+  const { manifest, player } = v21Store;
+  if (!Number.isInteger(frameIndex) || frameIndex < 0 || frameIndex >= manifest.frameCount) {
+    return failV21(`フレーム ${frameIndex} はベイクの範囲外です（0〜${manifest.frameCount - 1}）。`);
+  }
+  v21Store.frameIndex = frameIndex;
+  const ageIndex = manifest.attributes.findIndex(
+    (a) => a.name.trim().toLowerCase() === 'age',
+  );
+  if (ageIndex < 0) {
+    return failV21('このベイクには年齢（age）属性が無いため、専用再生路では再生できません。年齢は位置テクスチャの w レーンであり、形式側では age 属性列としてのみ保持されます（無い状態を勝手に作ることはしません）。');
+  }
+  if (!manifest.orientation) {
+    return failV21('このベイクには姿勢チャンネルが無いため、専用再生路では再生できません（位置だけの再生は Point Cache 変換経由で行ってください。姿勢を黙って落として再生することはしません）。');
+  }
+  let decoded: BakeV21DecodedFrame;
+  try {
+    decoded = await player.getFrame(frameIndex);
+  } catch (error) {
+    return failV21(`フレーム ${frameIndex} の読み込みに失敗しました: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!decoded.orientations) {
+    return failV21('マニフェストは姿勢チャンネルを宣言していますが、姿勢データがありません。姿勢なしで再生することはしません。');
+  }
+  const initialData = buildGpgpuInitialDataFromStateFrame({
+    count: manifest.count,
+    positions: decoded.positions,
+    velocities: decoded.velocities,
+    ages: decoded.attrFrames[ageIndex],
+    orientations: decoded.orientations,
+  });
+  if (!initialData || !initialData.orientData) {
+    return failV21(`フレーム ${frameIndex} のバッファ長が粒子数と一致しません。`);
+  }
+  v21Store.prepared = {
+    texSize: manifest.texSize,
+    count: manifest.count,
+    frameIndex,
+    positionData: initialData.posData,
+    orientationData: initialData.orientData,
+  };
+  return { ok: true, frameIndex, texSize: manifest.texSize };
+}
+
+/**
+ * Start presenting the store's frame: prepares it first
+ * (the async step the v2 store does not need), validates
+ * the target pool's texSize when given, and only then
+ * activates — a refusal leaves the presentation stopped.
+ */
+export async function startBakeV21Playback(args?: {
+  frameIndex?: number;
+  targetTexSize?: number;
+}): Promise<BakeV21PlaybackResult> {
+  if (!v21Store) {
+    return failV21('専用再生路に使えるベイク（v2.1）が保持されていません。先に v2.1 形式のベイクを保持してください。');
+  }
+  const { manifest } = v21Store;
+  if (args?.targetTexSize !== undefined && args.targetTexSize !== manifest.texSize) {
+    return failV21(
+      `ベイクの粒子数（texSize ${manifest.texSize}＝${manifest.count.toLocaleString()} 点）が現在のプール（texSize ${args.targetTexSize}）と一致しないため、専用再生路では再生できません。粒子数のリサンプルはしません。`,
+    );
+  }
+  const prepared = await prepareBakeV21PlaybackFrame(args?.frameIndex ?? v21Store.frameIndex);
+  if (!prepared.ok) return prepared;
+  v21Store.active = true;
+  return prepared;
+}
+
+/** Stop presenting; the draw returns to the live sim. */
+export function stopBakeV21Playback(): void {
+  if (v21Store) v21Store.active = false;
+}
+
+/**
+ * The frame the draw should present right now from the
+ * v2.1 store, or null while stopped / unprepared / the
+ * position moved past the prepared frame.
+ */
+export function resolveBakeV21PlaybackFrame(): StateCachePlaybackFrameData | null {
+  if (!v21Store || !v21Store.active) return null;
+  if (!v21Store.prepared || v21Store.prepared.frameIndex !== v21Store.frameIndex) return null;
+  return v21Store.prepared;
 }

@@ -124,7 +124,7 @@ import { liquidSolverActive } from '../lib/gpgpuLiquid';
 import { resolveGrainsCellSortActive } from '../lib/flip3dAtlasDowngrade';
 import { grainsPileActive } from '../lib/gpgpuGrains';
 import { getMaxTextureImageUnits } from '../lib/gpuDiagnostics';
-import { setLastAttrBake } from '../lib/gpgpuGroupBridge';
+import { clearLastAttrBakeExt, setLastAttrBake, setLastAttrBakeExt } from '../lib/gpgpuGroupBridge';
 
 // The GPGPU tex-size caps (MAX_GPGPU_TEX_SIZE / GPGPU_TEX_SIZE_CAPS /
 // getMaxGpgpuTexSize) live in lib/gpuTier.ts since the 2026-11-14 perf
@@ -3151,7 +3151,10 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   useEffect(() => {
     attrTex2Ref.current?.dispose();
     attrTex2Ref.current = null;
-    if (!attrExtSignature || !initDataRef.current) return;
+    if (!attrExtSignature || !initDataRef.current) {
+      clearLastAttrBakeExt();
+      return;
+    }
     const sources = normalizeAttrSources(config.gpgpuAttrSources);
     const sources2 = normalizeAttrSources(config.gpgpuAttrSources2);
     const needsTarget = sources.includes('target') || sources2.includes('target');
@@ -3193,6 +3196,10 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       sources2,
       exprs2: config.gpgpuAttrExprs2,
     });
+    // Foundation Ki-3 (Wave B): publish the ext bake to the
+    // same bridge as the base bake, so the attribute viewer
+    // can show slots 4..7 alongside 0..3.
+    setLastAttrBakeExt(data, normalizeAttrNames2(config.gpgpuAttrNames2));
     const tex = new THREE.DataTexture(data, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
     tex.needsUpdate = true;
     attrTex2Ref.current = tex;

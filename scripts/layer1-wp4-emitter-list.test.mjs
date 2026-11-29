@@ -366,7 +366,7 @@ check('hash: decorrelated from the spawn / event / lifetime draws',
   // 1,703 -> 1,710).
   // Re-pinned again 2026-11-29 (第45期統合の固定値;
   // 1,710 -> 1,738 -> 1,747: 液体統合で再ピン).
-  check('fingerprint record keyCount is 1,752', record.keyCount === 1752 && record.keyCount === record.keys.length);
+  check('fingerprint record keyCount is 1,759', record.keyCount === 1759 && record.keyCount === record.keys.length);
 }
 {
   check('DEFAULT_CONFIG.gpgpuEmitters defaults to the empty string', BASE.gpgpuEmitters === '');

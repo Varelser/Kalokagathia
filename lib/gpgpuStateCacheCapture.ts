@@ -35,6 +35,20 @@ import {
   getStateCacheInitialStateApplier,
   reapplyLastAppliedInitialState,
 } from './gpgpuInitialState';
+import {
+  assembleBakeV21,
+  parseBakeV21Manifest,
+  BAKE_FORMAT_VERSION_V21,
+  type BakeV21FrameInput,
+  type BakeV21Manifest,
+  type BakeV21Result,
+} from './gpgpuStateCacheV21';
+import {
+  memoryChunkSource,
+  writeBakeV21Chunks,
+  type BakeV21ChunkSource,
+} from './bakeV21Chunks';
+import { bakeChunkFileName } from './bakeV21Opfs';
 
 /**
  * Simulation state cache — the CAPTURE wiring (Grammar 2.0
@@ -579,6 +593,73 @@ export async function runStateCacheCaptureJobV2(
   return finishStateCacheCaptureV2(run.session, args.provenance);
 }
 
+/* ---------------- v2.1 finish + driver (bake wiring) ---------------- */
+
+/**
+ * The v2.1 finish: assemble the SAME collected session as a
+ * v2.1 bake (assembleBakeV21). The session's frames carry
+ * the readback shape (count x 4, age in the position w
+ * lane); the v2.1 codec stores triplets, so the w lane is
+ * stripped here — the age itself rides as the declared
+ * 'age' attribute column, exactly as the v2 assembly treats
+ * it. Attribute declarations mirror the v2 finish (capture
+ * origins: 'age' is 'sim-age', others 'sim-attribute').
+ * Posture rides only when the take carried it whole
+ * (session.orientationChannel). Codec defaults apply
+ * (u16 positions, u48 posture when present, velocity on).
+ */
+export function finishStateCacheCaptureV21(
+  session: StateCacheCaptureSession,
+  provenance: StateCacheProvenance,
+): BakeV21Result {
+  if (session.frames.length === 0 || session.texSize === 0) {
+    return { ok: false, error: 'キャッシュするフレームがありません。' };
+  }
+  const count = session.texSize * session.texSize;
+  const stripW = (src: Float32Array): Float32Array => {
+    const out = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      out[i * 3] = src[i * 4];
+      out[i * 3 + 1] = src[i * 4 + 1];
+      out[i * 3 + 2] = src[i * 4 + 2];
+    }
+    return out;
+  };
+  const frames: BakeV21FrameInput[] = session.frames.map((frame, f) => ({
+    positions: stripW(frame.positions),
+    velocities: stripW(frame.velocities),
+    attributes: frame.attributes ?? {},
+    ...(session.orientationChannel ? { orientations: session.orientations[f] } : {}),
+  }));
+  const attributeDecls = session.attributeNames.map((name) => ({
+    name,
+    components: 1 as const,
+    source: name.trim().toLowerCase() === 'age' ? 'sim-age' : 'sim-attribute',
+  }));
+  return assembleBakeV21({
+    fps: session.fps,
+    texSize: session.texSize,
+    frames,
+    attributeDecls,
+    provenance,
+    loop: session.loop,
+    interpolation: session.interpolation,
+    validCount: session.validCount,
+  });
+}
+
+/** Run one capture and assemble it as a v2.1 bake — the
+ *  third driver beside the v1 / v2 ones, sharing the take. */
+export async function runStateCacheCaptureJobV21(
+  args: StateCacheCaptureJobArgs & { provenance: StateCacheProvenance },
+  onProgress?: DeterministicRenderProgress,
+  deps?: StateCacheCaptureDeps,
+): Promise<BakeV21Result> {
+  const run = await runCaptureSession(args, onProgress, deps);
+  if (!run.ok) return run;
+  return finishStateCacheCaptureV21(run.session, args.provenance);
+}
+
 /* ---------------- file pair (save / load) ---------------- */
 
 export const STATE_CACHE_MANIFEST_FILENAME = 'monosphere-state-cache.json';
@@ -613,6 +694,36 @@ export function buildStateCacheFilesV2(cache: StateCacheDataV2): StateCacheFiles
     manifestText: serializeStateCacheManifestV2(cache),
     framesFileName: STATE_CACHE_FRAMES_FILENAME,
     framesBuffer: encodeStateCacheFramesV2(cache),
+  };
+}
+
+/** Frames per chunk file in a v2.1 file save. */
+export const BAKE_V21_FILES_FRAMES_PER_CHUNK = 60;
+
+export interface StateCacheFilesV21 {
+  manifestFileName: string;
+  manifestText: string;
+  /** Chunk files in index order (chunk_0000.bin, ...). */
+  chunkFiles: { fileName: string; bytes: Uint8Array }[];
+}
+
+/**
+ * The v2.1 file set: the same manifest file name as v1/v2
+ * (the manifest's formatVersion field is what distinguishes
+ * it) plus one chunk file per chunk, named as the OPFS
+ * store names them. The chunked container is the point of
+ * the format — a v2.1 save is never flattened into one .bin.
+ */
+export function buildStateCacheFilesV21(
+  manifest: BakeV21Manifest,
+  binary: ArrayBuffer,
+  framesPerChunk: number = BAKE_V21_FILES_FRAMES_PER_CHUNK,
+): StateCacheFilesV21 {
+  const chunks = writeBakeV21Chunks(manifest, binary, framesPerChunk);
+  return {
+    manifestFileName: STATE_CACHE_MANIFEST_FILENAME,
+    manifestText: JSON.stringify(manifest, null, 2),
+    chunkFiles: chunks.map((bytes, i) => ({ fileName: bakeChunkFileName(i), bytes })),
   };
 }
 
@@ -665,7 +776,7 @@ export function loadStateCacheFromFiles(files: Map<string, ArrayBuffer>): StateC
  */
 export function detectStateCacheFormat(
   files: Map<string, ArrayBuffer>,
-): 'v1' | 'v2' | null {
+): 'v1' | 'v2' | 'v2.1' | null {
   const names = [...files.keys()];
   const manifestFile = names.find((n) => n.toLowerCase().endsWith('.json'));
   if (!manifestFile) return null;
@@ -677,7 +788,13 @@ export function detectStateCacheFormat(
   }
   if (!parsed || typeof parsed !== 'object') return null;
   const format = (parsed as Record<string, unknown>).format;
-  if (format === STATE_CACHE_FORMAT_V2) return 'v2';
+  if (format === STATE_CACHE_FORMAT_V2) {
+    // v2.1 shares the v2 manifest envelope; formatVersion
+    // is the distinguishing field (bake wiring).
+    return (parsed as Record<string, unknown>).formatVersion === BAKE_FORMAT_VERSION_V21
+      ? 'v2.1'
+      : 'v2';
+  }
   if (format === STATE_CACHE_V1_FORMAT) return 'v1';
   return null;
 }
@@ -724,4 +841,57 @@ export function loadStateCacheFromFilesV2(files: Map<string, ArrayBuffer>): Stat
     }
   }
   return decodeStateCacheFramesV2(parsed.manifest, files.get(framesFile)!);
+}
+
+/* ---------------- v2.1 load (bake wiring) ---------------- */
+
+export type StateCacheLoadResultV21 =
+  | { ok: true; manifest: BakeV21Manifest; source: BakeV21ChunkSource }
+  | { ok: false; error: string };
+
+/**
+ * Load a v2.1 bake from an in-memory file set: the .json
+ * entry is the manifest (parsed by the v2.1 reader, which
+ * verifies the encoding block), and the chunk files —
+ * named chunk_0000.bin, chunk_0001.bin, ... as the writer
+ * and the OPFS store name them — become a memory chunk
+ * source for the stream player. Chunk indices must be
+ * contiguous from 0; a gap or a missing manifest refuses
+ * the whole load with the reason. Chunk bytes themselves
+ * are verified by the player on read (magic / CRC /
+ * directory), not here.
+ */
+export function loadStateCacheFromFilesV21(
+  files: Map<string, ArrayBuffer>,
+): StateCacheLoadResultV21 {
+  const names = [...files.keys()];
+  const manifestFile = names.find((n) => n.toLowerCase().endsWith('.json'));
+  if (!manifestFile) {
+    return { ok: false, error: 'マニフェスト（.json）が選択に含まれていません。チャンク（chunk_*.bin）と一緒に選んでください。' };
+  }
+  const parsed = parseBakeV21Manifest(new TextDecoder().decode(files.get(manifestFile)!));
+  if (parsed.kind === 'error') return { ok: false, error: parsed.error };
+  if (parsed.kind !== 'v21') {
+    return { ok: false, error: 'このマニフェストは v2.1 形式ではありません（encoding ブロックがありません）。v1／v2 形式は通常の状態キャッシュ読み込みで扱ってください。' };
+  }
+  const chunkByIndex = new Map<number, Uint8Array>();
+  for (const name of names) {
+    if (name === manifestFile) continue;
+    const base = name.split(/[\\/]/).pop() ?? name;
+    const match = /^chunk_(\d+)\.bin$/i.exec(base);
+    if (!match) continue;
+    chunkByIndex.set(Number(match[1]), new Uint8Array(files.get(name)!));
+  }
+  if (chunkByIndex.size === 0) {
+    return { ok: false, error: 'チャンクファイル（chunk_0000.bin など）が選択に含まれていません。マニフェストと一緒に選んでください。' };
+  }
+  const chunks: Uint8Array[] = [];
+  for (let i = 0; i < chunkByIndex.size; i++) {
+    const chunk = chunkByIndex.get(i);
+    if (!chunk) {
+      return { ok: false, error: `チャンク ${i}（chunk_${String(i).padStart(4, '0')}.bin）が選択に含まれていません。チャンクは欠けなく揃えて選んでください。` };
+    }
+    chunks.push(chunk);
+  }
+  return { ok: true, manifest: parsed.manifest, source: memoryChunkSource(chunks) };
 }

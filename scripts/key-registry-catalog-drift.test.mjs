@@ -24,7 +24,7 @@ import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BUNDLE = join(ROOT, 'scripts', `.key-registry-drift-bundle-${process.pid}.mjs`);
-const KIND_MISMATCH_BASELINE = 156; // 2026-11-29, see header. Lower this when the fix lands; never raise it.
+const KIND_MISMATCH_BASELINE = 0; // 2026-11-29, see header. Lower this when the fix lands; never raise it.
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);

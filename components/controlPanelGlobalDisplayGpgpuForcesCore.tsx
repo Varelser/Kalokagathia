@@ -27,6 +27,7 @@ import {
   type GpgpuGroupDef,
 } from '../lib/gpgpuGroups';
 import { getLastAttrBake } from '../lib/gpgpuGroupBridge';
+import { AttributeViewSection } from './controlPanelGlobalDisplayGpgpuAttrView';
 import { resolveFieldInstances } from '../lib/gpgpuFieldInstances';
 import { resolvePathAsset } from '../lib/gpgpuPathAssets';
 
@@ -756,6 +757,9 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
     {/* Named attributes + group gate (Phase AK) */}
     <AttrSection config={config} updateConfig={updateConfig} />
 
+    {/* Attribute viewer (Foundation Ki-3, Wave B) */}
+    <AttributeViewSection config={config} updateConfig={updateConfig} />
+
     {/* Curl Noise */}
     <div className="mt-4 border-t border-white/10 pt-4">
       <Toggle label="Curl Noise" value={config.gpgpuCurlEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuCurlEnabled', v)} />
@@ -1276,6 +1280,8 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
               <Slider label="Volume Steps （0=ティア既定）" value={config.gpgpuPyroVolumeSteps} min={0} max={64} step={1} onChange={(v) => updateConfig('gpgpuPyroVolumeSteps', v)} />
               <Slider label="Volume Density （消散）" value={config.gpgpuPyroVolumeDensity} min={0} max={8} step={0.05} onChange={(v) => updateConfig('gpgpuPyroVolumeDensity', v)} />
               <Slider label="Volume Shadow Steps （自己遮蔽）" value={config.gpgpuPyroVolumeShadowSteps} min={0} max={8} step={1} onChange={(v) => updateConfig('gpgpuPyroVolumeShadowSteps', v)} />
+              <Slider label="Volume Multi-Scatter （多重散乱近似・基-7）" value={config.gpgpuPyroVolumeMultiScatter} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuPyroVolumeMultiScatter', v)} />
+              <Slider label="Volume Phase G （位相関数・基-7）" value={config.gpgpuPyroVolumePhaseG} min={-0.9} max={0.9} step={0.05} onChange={(v) => updateConfig('gpgpuPyroVolumePhaseG', v)} />
             </>
           )}
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">

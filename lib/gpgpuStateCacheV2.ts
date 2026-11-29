@@ -7,6 +7,7 @@ import {
   type StateCacheData,
 } from './gpgpuStateCache';
 import { buildGpgpuInitialDataFromStateFrame } from './gpgpuInitialData';
+import { sampleHermiteAtFrame } from './hermiteSampler';
 
 /**
  * State cache v2 (C2 bake-layer extension): the v1 frame-sequence
@@ -177,7 +178,7 @@ export interface StateCacheManifestV2 {
   frameCount: number;
   startFrame: number;
   loop: boolean;
-  interpolation: 'linear' | 'nearest';
+  interpolation: 'linear' | 'nearest' | 'hermite';
   coordinates: { up: string; unit: string };
   attributes: StateCacheAttributeDecl[];
   /** null = the file declares it has no orientation channel. */
@@ -351,7 +352,7 @@ export function assembleStateCacheV2(args: {
   provenance: StateCacheProvenance;
   startFrame?: number;
   loop?: boolean;
-  interpolation?: 'linear' | 'nearest';
+  interpolation?: 'linear' | 'nearest' | 'hermite';
   /** Valid-count thinning (A-5 b): store only the leading
    *  validCount particles per frame and channel. Omit (or
    *  pass count) to store the whole pool — the manifest
@@ -526,8 +527,8 @@ export function parseStateCacheManifestV2(
   const loop = m.loop === undefined ? true : m.loop;
   if (typeof loop !== 'boolean') return { error: 'マニフェストの loop は真偽値が必要です。' };
   const interpolation = m.interpolation === undefined ? 'linear' : m.interpolation;
-  if (interpolation !== 'linear' && interpolation !== 'nearest') {
-    return { error: 'マニフェストの interpolation は "linear" か "nearest" が必要です。' };
+  if (interpolation !== 'linear' && interpolation !== 'nearest' && interpolation !== 'hermite') {
+    return { error: 'マニフェストの interpolation は "linear"、"nearest"、"hermite" のいずれかが必要です。' };
   }
   let coordinates = { up: 'y', unit: 'm' };
   if (m.coordinates !== undefined) {
@@ -777,8 +778,28 @@ export function sampleStateCacheV2AtFrame(cache: StateCacheDataV2, frameFloat: n
   const { manifest } = cache;
   const positions = new Float32Array(manifest.count * 3);
   const velocities = new Float32Array(manifest.count * 3);
-  sampleLinear(cache.positions, frameFloat, manifest.interpolation, positions);
-  sampleLinear(cache.velocities, frameFloat, manifest.interpolation, velocities);
+  if (manifest.interpolation === 'hermite') {
+    // Hermite segment (foundation Ki-4 M-2 wiring): positions
+    // from the endpoint frames + their velocities as tangents,
+    // velocities from the segment derivative — the sampler in
+    // lib/hermiteSampler.ts. Attributes keep sampleLinear
+    // (their own sampler below); orientation slerp below is
+    // unchanged.
+    const hermite = sampleHermiteAtFrame({
+      fps: manifest.fps,
+      count: manifest.count,
+      ordering: 'id_preserved',
+      interpolation: 'hermite',
+      positions: cache.positions,
+      velocities: cache.velocities,
+      orientations: null,
+    }, frameFloat);
+    positions.set(hermite.positions);
+    velocities.set(hermite.velocities);
+  } else {
+    sampleLinear(cache.positions, frameFloat, manifest.interpolation, positions);
+    sampleLinear(cache.velocities, frameFloat, manifest.interpolation, velocities);
+  }
   const orientations = new Float32Array(manifest.count * 4);
   if (!manifest.orientation || !cache.orientations) {
     for (let i = 0; i < manifest.count; i++) orientations[i * 4 + 3] = 1;
@@ -822,7 +843,11 @@ export function stateCacheV2ToPointCacheData(cache: StateCacheDataV2):
       format: 'statecache-manifest-v1', version: 1,
       fps: cache.manifest.fps, count: cache.manifest.count, texSize: cache.manifest.texSize,
       frameCount: cache.manifest.frameCount, startFrame: cache.manifest.startFrame,
-      loop: cache.manifest.loop, interpolation: cache.manifest.interpolation,
+      loop: cache.manifest.loop,
+      // The v1 envelope has no 'hermite'; the point-cache
+      // conversion declares 'linear' (its own sampler is
+      // linear/nearest) and the note below says so.
+      interpolation: cache.manifest.interpolation === 'hermite' ? 'linear' : cache.manifest.interpolation,
       coordinates: cache.manifest.coordinates,
       attributes: cache.manifest.attributes.map((d) => d.name),
       frameHashes: cache.manifest.frameHashes,
@@ -834,13 +859,16 @@ export function stateCacheV2ToPointCacheData(cache: StateCacheDataV2):
   const conv = stateCacheToPointCacheData(v1Shape);
   if (!conv.ok) return conv;
   const dropped = !!cache.manifest.orientation;
+  const hermiteNote = cache.manifest.interpolation === 'hermite'
+    ? '補間方式 hermite は pointCache 形式に載らないため、変換では linear として扱います。'
+    : '';
   return {
     ok: true,
     data: conv.data,
     droppedOrientation: dropped,
-    note: dropped
+    note: (dropped
       ? '姿勢チャンネルは pointCache 形式に載らないため変換で落としました。姿勢を使う再生は状態キャッシュ専用の再生路でのみ行えます。'
-      : '姿勢チャンネルは宣言されていないため、落としたデータはありません。',
+      : '姿勢チャンネルは宣言されていないため、落としたデータはありません。') + hermiteNote,
   };
 }
 

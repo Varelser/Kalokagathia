@@ -39,6 +39,7 @@ import {
 } from './gpgpuGrains';
 import type { WebGPUDiagSnapshot } from './webgpuDiagSnapshot';
 import { LIVE_RULE_MASK_FULL_PERMIT } from './gpgpuParticleRulesLive';
+import { createCapabilityRegistry, type CapabilityRegistry } from './capabilityRegistry';
 
 const VEL_WGSL = /* wgsl */ `
 struct Uniforms {
@@ -2863,6 +2864,8 @@ export function createFluidInitialFieldData(size: number = WEBGPU_FLUID_SIZE): F
 
 export type WebGPUComputeState = {
   device: GPUDevice;
+  /** Hardware capability registry (foundation Ki-17): built once at init from the adapter snapshot; read-only afterwards. Solver feature resolution stays in webgpuComputeFoundation.ts — this is the hardware axis next to it. */
+  capabilities?: CapabilityRegistry | null;
   velPipeline: GPUComputePipeline;
   posPipeline: GPUComputePipeline;
   posABuf: GPUBuffer;
@@ -3124,7 +3127,53 @@ export async function initWebGPUCompute(
   // default limit on some adapters, so the storage limits are
   // requested at the adapter maximum. Numerically inert for
   // every existing pass.
+  // Foundation Ki-17 (capability registry): snapshot the adapter and
+  // plan the device request BEFORE creating the device. Only features
+  // the adapter actually supports are merged in (the plan never lists
+  // an unsupported feature, so requestDevice cannot fail on them);
+  // the DEM storage limits above stay exactly as they were. Nothing
+  // consumes subgroups / timestamp-query yet — this only makes the
+  // capabilities available and recorded on the state.
+  const capabilityLimits: Record<string, number | undefined> = {};
+  for (const name of [
+    'maxTextureDimension1D', 'maxTextureDimension2D', 'maxTextureDimension3D',
+    'maxTextureArrayLayers', 'maxBindGroups', 'maxBindingsPerBindGroup',
+    'maxDynamicUniformBuffersPerPipelineLayout', 'maxDynamicStorageBuffersPerPipelineLayout',
+    'maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage',
+    'maxStorageBuffersPerShaderStage', 'maxStorageTexturesPerShaderStage',
+    'maxUniformBuffersPerShaderStage', 'maxUniformBufferBindingSize',
+    'maxStorageBufferBindingSize', 'minUniformBufferOffsetAlignment',
+    'minStorageBufferOffsetAlignment', 'maxVertexBuffers', 'maxBufferSize',
+    'maxVertexAttributes', 'maxVertexBufferArrayStride', 'maxInterStageShaderVariables',
+    'maxColorAttachments', 'maxColorAttachmentBytesPerSample',
+    'maxComputeWorkgroupStorageSize', 'maxComputeInvocationsPerWorkgroup',
+    'maxComputeWorkgroupSizeX', 'maxComputeWorkgroupSizeY', 'maxComputeWorkgroupSizeZ',
+    'maxComputeWorkgroupsPerDimension',
+  ]) {
+    const v = (adapter.limits as unknown as Record<string, unknown>)[name];
+    if (typeof v === 'number') capabilityLimits[name] = v;
+  }
+  const capabilities = createCapabilityRegistry({
+    features: adapter.features,
+    // The installed @webgpu/types predates wgslLanguageFeatures
+    // on GPUAdapter; read it defensively like the limits above
+    // (absent = the registry records no WGSL language features).
+    wgslLanguageFeatures: (adapter as unknown as { wgslLanguageFeatures?: Iterable<string> }).wgslLanguageFeatures,
+    limits: capabilityLimits,
+    info: adapter.info ? {
+      vendor: adapter.info.vendor,
+      architecture: adapter.info.architecture,
+      isFallbackAdapter: adapter.info.isFallbackAdapter,
+    } : null,
+  });
+  const capabilityPlan = capabilities.planDeviceRequest([
+    { id: 'subgroups' },
+    { id: 'timestamp-query' },
+  ]);
   const device = await adapter.requestDevice({
+    ...(capabilityPlan.requiredFeatures.length > 0
+      ? { requiredFeatures: capabilityPlan.requiredFeatures as GPUFeatureName[] }
+      : {}),
     requiredLimits: {
       maxStorageBuffersPerShaderStage: adapter.limits.maxStorageBuffersPerShaderStage,
       maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
@@ -3342,7 +3391,7 @@ export async function initWebGPUCompute(
   const posUData = new Float32Array(new ArrayBuffer(POS_UNIFORM_BYTES));
 
   return {
-    device, velPipeline, posPipeline, posABuf, posBBuf, velABuf, velBBuf,
+    device, capabilities, velPipeline, posPipeline, posABuf, posBBuf, velABuf, velBBuf,
     morphBuf, morphNormalBuf, initPosBuf, prevPosBuf, particleLifeBuf,
     velUBuf, posUBuf, stagingBuf, velStagingBuf, texSize, velUData, posUData,
     lastParticleLifeMatrix: null, readbackPending: false,

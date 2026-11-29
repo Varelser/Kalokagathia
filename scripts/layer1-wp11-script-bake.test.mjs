@@ -386,7 +386,7 @@ check('e a non-object output set is refused without throwing',
   const six = ['gpgpuScriptEnabled', 'gpgpuScriptTarget', 'gpgpuScriptSource',
     'gpgpuScriptSeed', 'gpgpuScriptFormatVersion', 'gpgpuScriptOutputHash'];
   check('i the fingerprint record carries the six script keys at 1,752 total',
-    six.every((k) => record.keys.includes(k)) && record.keyCount === 1752
+    six.every((k) => record.keys.includes(k)) && record.keyCount === 1759
       && record.keyCount === record.keys.length,
     `keyCount=${record.keyCount}`);
 }

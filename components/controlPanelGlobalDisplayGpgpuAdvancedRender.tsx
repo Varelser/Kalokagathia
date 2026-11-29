@@ -286,6 +286,16 @@ const SpriteImageBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, u
           ポイントスプライト自体が粒子の年齢で回転します（角度＝初期角度＋角速度×減衰つき年齢積分）。スプライト画像と手続き形状の両方に効きます。Damping を上げると年を取るほど回転が弱まります。初期角度 0・角速度 0 で従来と完全一致です。ジオメトリモードの自転（Geom Spin）とは別系統です。
         </div>
       </div>
+      <div className="mt-2 border-t border-white/10 pt-2">
+        <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">Weighted Blended OIT（順序非依存の半透明合成 — 基盤 基-6）</div>
+        <Toggle label="OIT Enabled" value={config.gpgpuOitEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuOitEnabled', v)} />
+        {config.gpgpuOitEnabled && (
+          <Slider label="OIT Weight Scale （深度重みの強さ）" value={config.gpgpuOitWeightScale} min={0.1} max={10} step={0.05} onChange={(v) => updateConfig('gpgpuOitWeightScale', v)} />
+        )}
+        <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+          半透明の重なりを描画順に依存しない加重ブレンドで合成します。Off の間は従来のソート合成と同一です。
+        </div>
+      </div>
     </div>
   );
 };

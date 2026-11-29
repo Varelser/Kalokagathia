@@ -153,9 +153,9 @@ try {
   // 1703 → 1710 total).
   // Re-pinned again 2026-11-29 (第45期統合の固定値 —
   // 1710 → 1738 → 1747 total (液体統合で再ピン)).
-  check('fingerprint record carries both supply keys (1752 total)',
+  check('fingerprint record carries both supply keys (1759 total)',
     record.keys.includes('gpgpuSplatScaleAttr') && record.keys.includes('gpgpuSplatOpacityAttr')
-      && record.keyCount === 1752,
+      && record.keyCount === 1759,
     `keyCount=${record.keyCount}`);
 
   // ── (b) buildSplatParamData per-particle extensions ────

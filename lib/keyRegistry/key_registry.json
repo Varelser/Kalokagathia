@@ -1,23 +1,23 @@
 {
  "schemaVersion": "registry-0.2-phase1b-intake",
- "productVersion": "2.28.0",
+ "productVersion": "2.30.0",
  "generatedFrom": "/home/hatch/workspace/monosphere-audit/project",
- "generatedAt": "2026-11-29T12:40:00.000Z",
- "keyCount": 1752,
+ "generatedAt": "2026-11-29T14:33:55.368Z",
+ "keyCount": 1759,
  "legacyFingerprint": {
   "algorithm": "sha256(sorted keys joined by newline)",
-  "value": "4c36a8df38e628b512235a4919440628a504068c33441419d13cde2ab488de15",
-  "expected": "4c36a8df38e628b512235a4919440628a504068c33441419d13cde2ab488de15",
+  "value": "864159b455e1a1c62e9abdd88755779c6cb7104ca180ef8d6a5c683b4f967dbc",
+  "expected": "864159b455e1a1c62e9abdd88755779c6cb7104ca180ef8d6a5c683b4f967dbc",
   "match": true
  },
  "counts": {
-  "inDefaults": 1752,
-  "inTypes": 1752,
+  "inDefaults": 1759,
+  "inTypes": 1759,
   "inArrayKeys": 60,
-  "tier1Candidates": 192,
-  "solverKeys": 193
+  "tier1Candidates": 194,
+  "solverKeys": 195
  },
- "notes": "Regenerated 2026-11-29 by the integration channel: extraction against the current product tree (1,752 keys, fingerprint 4c36a8df) merged with the v227 enrichment. Carried keys keep their runtime-verified defaults from v227 (extraction refreshes tsType/sources only); the 14 keys added after v2.27.0 (liquid x9, vellum strip x1, splat AA x1, BN dither x1, deterministic x2) carry static-literal defaults verified against the product defaults files.",
+ "notes": "Regenerated 2026-11-29 by the integration channel: extraction against the current product tree (1,752 keys, fingerprint 4c36a8df) merged with the v227 enrichment. Carried keys keep their runtime-verified defaults from v227 (extraction refreshes tsType/sources only); the 14 keys added after v2.27.0 (liquid x9, vellum strip x1, splat AA x1, BN dither x1, deterministic x2) carry static-literal defaults verified against the product defaults files. Wave B (2026-11-29): 7 keys added for foundation Ki-6/Ki-7/Ki-3 (gpgpuOitEnabled, gpgpuOitWeightScale, gpgpuPyroVolumeMultiScatter, gpgpuPyroVolumePhaseG, gpgpuFogMultiScatter, gpgpuFogPhaseG, gpgpuAttrDebuggerEnabled) via extraction against the Wave B tree (1,759 keys, fingerprint 864159b4) merged with the same rules; new numeric ranges/labels come from lib/parameterCatalog.ts.",
  "keys": [
   {
    "key": "ambientBaseSize",
@@ -5576,6 +5576,55 @@
    "reviewPriority": "P1-tier1",
    "defaultSource": "static_literal",
    "rangeSource": "lib/aiControlCatalog.ts AI_PARAM_SPECS"
+  },
+  {
+   "key": "gpgpuAttrDebuggerEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 1,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P1-tier1",
+   "defaultSource": "static_literal",
+   "rangeSource": null
   },
   {
    "key": "gpgpuAttrDynEnabled",
@@ -15441,6 +15490,112 @@
    }
   },
   {
+   "key": "gpgpuFogMultiScatter",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 2,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": "global",
+    "label": "Fog Multi-Scatter",
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuFogPhaseG",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": -0.9,
+    "max": 0.9,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": "global",
+    "label": "Fog Phase G",
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
    "key": "gpgpuFogSelfShadow",
    "canonicalPath": null,
    "inLegacyFingerprint": true,
@@ -22340,9 +22495,9 @@
    "defaultKind": "number",
    "unit": null,
    "range": {
-    "min": 1.0,
-    "max": 16.0,
-    "step": 1.0
+    "min": 1,
+    "max": 16,
+    "step": 1
    },
    "persistence": {
     "storageType": "scalar",
@@ -22394,7 +22549,7 @@
    "unit": null,
    "range": {
     "min": 0.05,
-    "max": 1.0,
+    "max": 1,
     "step": 0.05
    },
    "persistence": {
@@ -22446,9 +22601,9 @@
    "defaultKind": "number",
    "unit": null,
    "range": {
-    "min": 1.0,
-    "max": 8.0,
-    "step": 1.0
+    "min": 1,
+    "max": 8,
+    "step": 1
    },
    "persistence": {
     "storageType": "scalar",
@@ -22499,9 +22654,9 @@
    "defaultKind": "number",
    "unit": null,
    "range": {
-    "min": 1.0,
-    "max": 8.0,
-    "step": 1.0
+    "min": 1,
+    "max": 8,
+    "step": 1
    },
    "persistence": {
     "storageType": "scalar",
@@ -22654,9 +22809,9 @@
    "defaultKind": "number",
    "unit": null,
    "range": {
-    "min": 1.0,
-    "max": 16.0,
-    "step": 1.0
+    "min": 1,
+    "max": 16,
+    "step": 1
    },
    "persistence": {
     "storageType": "scalar",
@@ -32709,6 +32864,108 @@
    "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
   },
   {
+   "key": "gpgpuOitEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 1,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P1-tier1",
+   "defaultSource": "static_literal",
+   "rangeSource": null
+  },
+  {
+   "key": "gpgpuOitWeightScale",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 1,
+   "defaultRaw": "1",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0.1,
+    "max": 10,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": "global",
+    "label": "OIT Weight Scale",
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
    "key": "gpgpuOpacity",
    "canonicalPath": null,
    "inLegacyFingerprint": true,
@@ -35331,6 +35588,112 @@
      "components/scenePyroVolumeSystem.tsx"
     ]
    }
+  },
+  {
+   "key": "gpgpuPyroVolumeMultiScatter",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 2,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": "global",
+    "label": "Pyro Volume Multi-Scatter",
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuPyroVolumePhaseG",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": -0.9,
+    "max": 0.9,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": "global",
+    "label": "Pyro Volume Phase G",
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
   },
   {
    "key": "gpgpuPyroVolumeRender",
@@ -47476,9 +47839,9 @@
    "defaultKind": "number",
    "unit": null,
    "range": {
-    "min": 2.0,
-    "max": 64.0,
-    "step": 1.0
+    "min": 2,
+    "max": 64,
+    "step": 1
    },
    "persistence": {
     "storageType": "scalar",

@@ -420,6 +420,8 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
               {config.gpgpuFogSelfShadow > 0 && (
                 <Slider label="Fog Shadow Steps (1-16)" value={config.gpgpuFogShadowSteps} min={1} max={16} step={1} onChange={(v) => updateConfig('gpgpuFogShadowSteps', Math.round(v))} />
               )}
+              <Slider label="Fog Multi-Scatter （多重散乱近似・基-7）" value={config.gpgpuFogMultiScatter} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuFogMultiScatter', v)} />
+              <Slider label="Fog Phase G （位相関数・基-7）" value={config.gpgpuFogPhaseG} min={-0.9} max={0.9} step={0.05} onChange={(v) => updateConfig('gpgpuFogPhaseG', v)} />
               <div className="mt-3 border-t border-white/10 pt-3">
                 <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">Shadow Map (シャドウマップ)</div>
                 <div className="mt-1 text-[9px] leading-relaxed text-white/40">

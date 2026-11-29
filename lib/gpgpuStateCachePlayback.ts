@@ -1,6 +1,10 @@
 import { buildGpgpuInitialDataFromStateFrame } from './gpgpuInitialData';
 import { stateCacheAgeColumnIndexV2 } from './gpgpuInitialState';
 import type { StateCacheDataV2 } from './gpgpuStateCacheV2';
+import {
+  resolveBakeV21PlaybackFrame,
+  stopBakeV21Playback,
+} from './gpgpuStateCacheV21Playback';
 
 /**
  * State-cache dedicated playback path (bake gate A-4
@@ -195,6 +199,10 @@ let store: StateCachePlaybackStore | null = null;
  */
 export function setStateCachePlaybackCache(cache: StateCacheDataV2, sourceName = ''): void {
   store = { cache, sourceName, frameIndex: 0, active: false };
+  // One presentation at a time across the two stores:
+  // pointing this store at a cache stops a v2.1 presentation
+  // (the v2.1 store keeps its bake; it is only deactivated).
+  stopBakeV21Playback();
 }
 
 export function clearStateCachePlaybackCache(): void {
@@ -253,6 +261,7 @@ export function startStateCachePlayback(args?: {
 /** Stop presenting; the draw returns to the live sim. */
 export function stopStateCachePlayback(): void {
   if (store) store.active = false;
+  stopBakeV21Playback();
 }
 
 /* ---------------- scene-side resolution ---------------- */
@@ -276,7 +285,10 @@ export function resolveActiveStateCachePlaybackFrame(): StateCachePlaybackFrameD
     resolvedCache = null;
     resolvedFrameIndex = -1;
     resolvedFrame = null;
-    return null;
+    // The v2.1 streamed store presents through the same
+    // resolver (bake wiring): its prepared frame, when its
+    // presentation is the active one.
+    return resolveBakeV21PlaybackFrame();
   }
   if (resolvedFrame && resolvedCache === store.cache && resolvedFrameIndex === store.frameIndex) {
     return resolvedFrame;

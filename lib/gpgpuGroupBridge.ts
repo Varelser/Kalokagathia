@@ -27,4 +27,32 @@ export function getLastAttrBake(): LastAttrBake | null {
 
 export function clearLastAttrBake(): void {
   lastBake = null;
+  lastExt = null;
+}
+
+/**
+ * Extension attribute bake (slots 4..7), published by the ext
+ * bake effect (Foundation Ki-3, Wave B) so the attribute
+ * viewer can show all 8 slots. Kept beside the base bake
+ * rather than inside it: the two bakes are built by different
+ * effects, and the base bake's existing consumer (the freeze
+ * action) reads only data/texSize.
+ */
+export interface LastAttrBakeExt {
+  data: Float32Array;
+  slotNames: string[];
+}
+
+let lastExt: LastAttrBakeExt | null = null;
+
+export function setLastAttrBakeExt(data: Float32Array, slotNames: readonly string[]): void {
+  lastExt = { data, slotNames: [...slotNames] };
+}
+
+export function getLastAttrBakeExt(): LastAttrBakeExt | null {
+  return lastExt;
+}
+
+export function clearLastAttrBakeExt(): void {
+  lastExt = null;
 }

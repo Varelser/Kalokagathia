@@ -20,13 +20,33 @@ import {
   buildStateCacheCaptureProvenance,
   buildStateCacheFiles,
   buildStateCacheFilesV2,
+  buildStateCacheFilesV21,
   detectStateCacheFormat,
   loadStateCacheFromFiles,
   loadStateCacheFromFilesV2,
+  loadStateCacheFromFilesV21,
   runStateCacheCaptureJob,
   runStateCacheCaptureJobV2,
+  runStateCacheCaptureJobV21,
   stateCacheEditionForPublicLibrary,
+  BAKE_V21_FILES_FRAMES_PER_CHUNK,
 } from '../lib/gpgpuStateCacheCapture';
+import {
+  clearBakeV21PlaybackCache,
+  getBakeV21Playback,
+  prepareBakeV21PlaybackFrame,
+  setBakeV21PlaybackCache,
+  startBakeV21Playback,
+} from '../lib/gpgpuStateCacheV21Playback';
+import {
+  checkBakeV21Quota,
+  commitBakeV21Generation,
+  openBakeV21OpfsStore,
+  opfsChunkSource,
+  recoverBakeV21,
+} from '../lib/bakeV21Opfs';
+import { memoryChunkSource, type BakeV21ChunkSource } from '../lib/bakeV21Chunks';
+import type { BakeV21Manifest } from '../lib/gpgpuStateCacheV21';
 import { stateCacheV2ToPointCacheData } from '../lib/gpgpuStateCacheV2';
 import { orientChannelActive } from '../lib/gpgpuOrient';
 import { KALOKAGATHIA_APP_VERSION } from './controlPanelPlayTabRender';
@@ -41,6 +61,7 @@ import {
   type HeldStateCacheV2,
 } from '../lib/gpgpuInitialState';
 import {
+  clearStateCachePlaybackCache,
   getStateCachePlayback,
   setStateCachePlaybackCache,
   setStateCachePlaybackFrameIndex,
@@ -717,6 +738,9 @@ export const PointCacheSection: React.FC<{
 // and download as ONE ZIP — a derived artefact of the
 // cache, regenerable at any time, under the same
 // edition gate.
+/** OPFS directory (bake id) for v2.1 state-cache bakes. */
+const BAKE_V21_OPFS_BAKE_ID = 'monosphere-state-cache-v21';
+
 export const StateCacheSection: React.FC<{
   config: ParticleConfig;
   updateConfig: ControlPanelContentProps['updateConfig'];
@@ -757,6 +781,13 @@ export const StateCacheSection: React.FC<{
   const [playbackFrame, setPlaybackFrame] = React.useState(0);
   const [playbackActive, setPlaybackActive] = React.useState(false);
   const [playbackStatus, setPlaybackStatus] = React.useState('');
+  // Bake wiring (v2.1): the save format / destination for
+  // the Orient-on (v2 family) capture, and the held v2.1
+  // bake for the dedicated playback path. Panel-local
+  // operation state only — no config keys.
+  const [bakeFormat, setBakeFormat] = React.useState<'v2' | 'v21'>('v2');
+  const [bakeDest, setBakeDest] = React.useState<'file' | 'opfs'>('file');
+  const [heldV21, setHeldV21] = React.useState<{ manifest: BakeV21Manifest; sourceName: string } | null>(null);
   // PRT (stage 3, slice S3): one PRT file holds one frame,
   // so export names a single frame of the held cache.
   const [prtFrame, setPrtFrame] = React.useState(0);
@@ -820,14 +851,43 @@ export const StateCacheSection: React.FC<{
     // presentation and resets the frame position (the
     // store's own discipline), mirrored here.
     setStateCachePlaybackCache(cache, sourceName);
+    // The dedicated playback path presents the most
+    // recently held bake: a v2 hold supersedes a v2.1 one.
+    clearBakeV21PlaybackCache();
+    setHeldV21(null);
     setPlaybackFrame(0);
     setPlaybackActive(false);
     setPlaybackStatus('');
     return next;
   };
 
-  const handlePlaybackFrameChange = (frameIndex: number) => {
+  // Bake wiring: hold a v2.1 bake for the dedicated
+  // playback path (streamed; the v2 playback store is
+  // cleared so the path presents this bake).
+  const holdV21 = (manifest: BakeV21Manifest, source: BakeV21ChunkSource, sourceName: string) => {
+    setBakeV21PlaybackCache(manifest, source, sourceName);
+    clearStateCachePlaybackCache();
+    setHeldV21({ manifest, sourceName });
+    setPlaybackFrame(0);
+    setPlaybackActive(false);
+    setPlaybackStatus('');
+  };
+
+  const handlePlaybackFrameChange = async (frameIndex: number) => {
     setPlaybackFrame(frameIndex);
+    if (heldV21) {
+      // v2.1: preparing the frame is the async step (chunk
+      // read + decode through the stream player).
+      const result = await prepareBakeV21PlaybackFrame(frameIndex);
+      if (!result.ok) {
+        setPlaybackStatus(`フレームを指定できませんでした: ${result.error}`);
+        return;
+      }
+      if (getBakeV21Playback()?.active) {
+        setPlaybackStatus(`フレーム ${result.frameIndex} を表示しています（姿勢つき専用再生路・v2.1）。`);
+      }
+      return;
+    }
     const result = setStateCachePlaybackFrameIndex(frameIndex);
     if (!result.ok) {
       setPlaybackStatus(`フレームを指定できませんでした: ${result.error}`);
@@ -838,7 +898,23 @@ export const StateCacheSection: React.FC<{
     }
   };
 
-  const handleStartPlayback = () => {
+  const handleStartPlayback = async () => {
+    if (heldV21) {
+      const result = await startBakeV21Playback({
+        frameIndex: playbackFrame,
+        targetTexSize: getTexSize(config.gpgpuCount),
+      });
+      if (!result.ok) {
+        setPlaybackActive(false);
+        setPlaybackStatus(`再生できませんでした: ${result.error}`);
+        return;
+      }
+      setPlaybackActive(true);
+      setPlaybackStatus(
+        `フレーム ${result.frameIndex} を専用再生路で表示しています（v2.1・ストリーミング再生）。位置と姿勢はベイクのフレームそのもので、ライブのシミュレーションは裏で動き続けています（停止するとライブの描画に戻ります）。`,
+      );
+      return;
+    }
     const result = startStateCachePlayback({
       frameIndex: playbackFrame,
       targetTexSize: getTexSize(config.gpgpuCount),
@@ -1051,6 +1127,69 @@ export const StateCacheSection: React.FC<{
         Math.max(1, Math.floor(config.gpgpuCount)),
         captureTexSize * captureTexSize,
       );
+      // Bake wiring: the v2.1 save assembles the same take
+      // with the chunked streaming format instead of the v2
+      // envelope, and lands in files (manifest + chunk
+      // files) or in OPFS (generation-committed), as the
+      // section's format / destination selects name. The
+      // take is held for the dedicated playback path through
+      // the stream player either way.
+      if (bakeFormat === 'v21') {
+        const resultV21 = await runStateCacheCaptureJobV21(
+          { fps, frames, warmupFrames, edition, provenance, validCount: captureValidCount },
+          (done, total) => setProgress(`${done} / ${total}`),
+        );
+        setBusy(false);
+        setProgress('');
+        if (!resultV21.ok) {
+          setStatus(`撮影できませんでした: ${resultV21.error}`);
+          return;
+        }
+        if (!resultV21.manifest.orientation) {
+          setStatus('姿勢（Orient）が有効ですが、撮影に姿勢チャンネルが収録されなかったため保存しませんでした。');
+          return;
+        }
+        const filesV21 = buildStateCacheFilesV21(resultV21.manifest, resultV21.binary);
+        const chunkBytes = filesV21.chunkFiles.map((c) => c.bytes);
+        if (bakeDest === 'opfs') {
+          try {
+            const estimate = await navigator.storage.estimate();
+            const totalBytes = chunkBytes.reduce((a, c) => a + c.byteLength, 0);
+            const verdict = checkBakeV21Quota(
+              { usage: estimate.usage ?? 0, quota: estimate.quota ?? 0 },
+              totalBytes,
+            );
+            if (verdict.pausedQuotaLow) {
+              setStatus(`OPFS の空き容量が不足しているため保存しませんでした（残り約 ${Math.floor(verdict.remainingBytes / 1024 / 1024).toLocaleString()} MB、必要 ${Math.floor(totalBytes / 1024 / 1024).toLocaleString()} MB 級）。ファイル保存に切り替えてください。`);
+              return;
+            }
+            const store = await openBakeV21OpfsStore(BAKE_V21_OPFS_BAKE_ID);
+            const sealed = await commitBakeV21Generation(store, {
+              chunks: new Map(chunkBytes.map((bytes, i) => [i, bytes] as [number, Uint8Array])),
+              committedFrames: resultV21.manifest.frameCount,
+              chunkCount: chunkBytes.length,
+              framesPerChunk: BAKE_V21_FILES_FRAMES_PER_CHUNK,
+              v21Manifest: resultV21.manifest,
+            });
+            holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), '撮影したベイク（v2.1・OPFS）');
+            setStatus(
+              `${resultV21.manifest.count.toLocaleString()} 点 × ${resultV21.manifest.frameCount} フレームを v2.1 形式で OPFS に保存しました（世代 ${sealed.generation}、チャンク ${chunkBytes.length} 件）。ブラウザを再起動しても「OPFS から読む（v2.1）」で復旧できます。下の「状態キャッシュ専用再生」で姿勢つき表示できます。`,
+            );
+          } catch (error) {
+            setStatus(`OPFS へ保存できませんでした: ${error instanceof Error ? error.message : String(error)}`);
+          }
+          return;
+        }
+        download(filesV21.manifestFileName, new Blob([filesV21.manifestText], { type: 'application/json' }));
+        for (const chunk of filesV21.chunkFiles) {
+          download(chunk.fileName, new Blob([chunk.bytes as BlobPart], { type: 'application/octet-stream' }));
+        }
+        holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), '撮影したベイク（v2.1）');
+        setStatus(
+          `${resultV21.manifest.count.toLocaleString()} 点 × ${resultV21.manifest.frameCount} フレームを v2.1 形式（姿勢つき・チャンク分割）で保存しました（マニフェスト .json ＋ チャンク ${filesV21.chunkFiles.length} ファイル）。読み込むと下の「状態キャッシュ専用再生」で姿勢つき表示できます（Point Cache 変換と初期状態の適用は v2.1 では未対応です）。`,
+        );
+        return;
+      }
       const resultV2 = await runStateCacheCaptureJobV2(
         { fps, frames, warmupFrames, edition, provenance, validCount: captureValidCount },
         (done, total) => setProgress(`${done} / ${total}`),
@@ -1105,6 +1244,18 @@ export const StateCacheSection: React.FC<{
     // Everything else — v1 pairs and anything unrecognised —
     // runs the v1 flow below verbatim (the v1 loader keeps
     // producing the refusal reasons for those).
+    if (detectStateCacheFormat(files) === 'v2.1') {
+      const loadedV21 = loadStateCacheFromFilesV21(files);
+      if (!loadedV21.ok) {
+        setStatus(`読み込めませんでした: ${loadedV21.error}`);
+        return;
+      }
+      holdV21(loadedV21.manifest, loadedV21.source, '読み込んだベイク（v2.1）');
+      setStatus(
+        `ベイク（v2.1）を読み込みました（${loadedV21.manifest.count.toLocaleString()} 点 × ${loadedV21.manifest.frameCount} フレーム / ${loadedV21.manifest.fps} fps）。下の「状態キャッシュ専用再生」で姿勢つき表示できます。Point Cache 変換と初期状態の適用は v2.1 では未対応です（必要な場合は v2 形式で保存してください）。`,
+      );
+      return;
+    }
     if (detectStateCacheFormat(files) === 'v2') {
       const loadedV2 = loadStateCacheFromFilesV2(files);
       if (!loadedV2.ok) {
@@ -1146,13 +1297,45 @@ export const StateCacheSection: React.FC<{
     );
   };
 
+  // Bake wiring: recover the adopted v2.1 generation from
+  // OPFS and hold it for the dedicated playback path.
+  const handleLoadOpfs = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const store = await openBakeV21OpfsStore(BAKE_V21_OPFS_BAKE_ID);
+      const recovery = await recoverBakeV21(store, { discardOrphans: true });
+      if (!recovery.adopted) {
+        setStatus('OPFS に読み込めるベイク（v2.1）がありません。先に保存形式 v2.1・保存先 OPFS で撮影してください。');
+        return;
+      }
+      const adopted = recovery.adopted;
+      holdV21(adopted.v21Manifest, opfsChunkSource(store, adopted.chunkCount), 'OPFS のベイク（v2.1）');
+      setStatus(
+        `OPFS からベイク（v2.1）を読み込みました（${adopted.v21Manifest.count.toLocaleString()} 点 × ${adopted.v21Manifest.frameCount} フレーム / ${adopted.v21Manifest.fps} fps / 世代 ${adopted.generation}）。下の「状態キャッシュ専用再生」で姿勢つき表示できます。`,
+      );
+    } catch (error) {
+      setStatus(`OPFS から読み込めませんでした: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const numberInputClass = 'w-20 bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40 disabled:opacity-40';
+  const selectClass = 'bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40 disabled:opacity-40';
+  // The dedicated playback path presents the most recently
+  // held bake, v2 or v2.1 (bake wiring).
+  const playbackHeld = heldV21
+    ? { sourceName: heldV21.sourceName, count: heldV21.manifest.count, frameCount: heldV21.manifest.frameCount, fps: heldV21.manifest.fps, texSize: heldV21.manifest.texSize, hasOrientation: !!heldV21.manifest.orientation, kind: 'v2.1' }
+    : heldV2
+      ? { sourceName: heldV2.sourceName, count: heldV2.cache.manifest.count, frameCount: heldV2.cache.manifest.frameCount, fps: heldV2.cache.manifest.fps, texSize: heldV2.cache.manifest.texSize, hasOrientation: !!heldV2.cache.manifest.orientation, kind: 'v2' }
+      : null;
 
   return (
     <section>
       <SectionTitle icon={<Camera size={12} />}>State Cache · 状態キャッシュ</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        自分のシミュレーション結果（位置・速度・年齢）を、決定性レンダーの固定ステップでフレームごとに撮影してファイルに保存します。保存はマニフェスト（.json）＋バイナリ（.bin）の2ファイルで、読み込むと上の Point Cache と同じ再生路に乗ります（再シミュレーションなしの再生＝展示・ライブ用途）。姿勢（Orient）が有効な間は、姿勢チャンネルを含む v2 形式で保存します。v2 保存ではプール全体ではなく有効粒子（粒子数で指定した分）だけをファイルに保存し、読み込み時にプール幅へ戻します（戻した尾部は停止粒子の位置に置かれます）。v2 ファイルは読み込みもでき、v2 として保持されて下の「初期状態として再開（v2・姿勢つき）」から姿勢ごと適用できます（Point Cache 変換経由の再生では姿勢は載りません。姿勢つきで表示するには下の「状態キャッシュ専用再生（v2・姿勢つき）」を使ってください）。派生書き出し（初期状態以外の保持の消費先）は v1 の経路のままです。撮影中は内部で PNG 連番レンダーも走りますが、その画像は破棄され、残るのはキャッシュの2ファイルだけです。形式の上限は 65,536 点 × 3,600 フレーム、再生側の上限は Point Cache と同じ 8,192 点 × 240 フレームで、超えるものは理由を表示して扱いません（間引きはしません）。撮影・保存は完全版の機能です。
+        自分のシミュレーション結果（位置・速度・年齢）を、決定性レンダーの固定ステップでフレームごとに撮影してファイルに保存します。保存はマニフェスト（.json）＋バイナリ（.bin）の2ファイルで、読み込むと上の Point Cache と同じ再生路に乗ります（再シミュレーションなしの再生＝展示・ライブ用途）。姿勢（Orient）が有効な間は、姿勢チャンネルを含む v2 形式で保存します。v2 保存ではプール全体ではなく有効粒子（粒子数で指定した分）だけをファイルに保存し、読み込み時にプール幅へ戻します（戻した尾部は停止粒子の位置に置かれます）。v2 ファイルは読み込みもでき、v2 として保持されて下の「初期状態として再開（v2・姿勢つき）」から姿勢ごと適用できます（Point Cache 変換経由の再生では姿勢は載りません。姿勢つきで表示するには下の「状態キャッシュ専用再生（v2・姿勢つき）」を使ってください）。派生書き出し（初期状態以外の保持の消費先）は v1 の経路のままです。保存形式で v2.1（チャンク）を選ぶと、姿勢ありの撮影をチャンク分割のストリーミング形式で保存します（ファイルの場合はマニフェスト＋チャンク群、保存先に OPFS を選ぶとブラウザ内に世代管理で保存され、再起動後も読み戻せます）。v2.1 の読み込みは専用再生路専用で、Point Cache 変換と初期状態の適用は未対応です。撮影中は内部で PNG 連番レンダーも走りますが、その画像は破棄され、残るのはキャッシュの2ファイルだけです。形式の上限は 65,536 点 × 3,600 フレーム、再生側の上限は Point Cache と同じ 8,192 点 × 240 フレームで、超えるものは理由を表示して扱いません（間引きはしません）。撮影・保存は完全版の機能です。
       </p>
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <label className="flex items-center gap-1 text-[10px] text-white/50">
@@ -1170,6 +1353,20 @@ export const StateCacheSection: React.FC<{
           <input type="number" min={0} max={3600} step={1} value={warmupFrames} disabled={busy}
             onChange={(event) => setWarmupFrames(Number(event.target.value))} className={numberInputClass} />
         </label>
+        <label className="flex items-center gap-1 text-[10px] text-white/50">
+          保存形式（姿勢あり時）
+          <select value={bakeFormat} disabled={busy} onChange={(event) => setBakeFormat(event.target.value as 'v2' | 'v21')} className={selectClass}>
+            <option value="v2">v2（従来）</option>
+            <option value="v21">v2.1（チャンク）</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-1 text-[10px] text-white/50">
+          保存先（v2.1時）
+          <select value={bakeDest} disabled={busy} onChange={(event) => setBakeDest(event.target.value as 'file' | 'opfs')} className={selectClass}>
+            <option value="file">ファイル</option>
+            <option value="opfs">OPFS</option>
+          </select>
+        </label>
         <button
           onClick={() => void handleCapture()}
           disabled={busy || !exportAllowed}
@@ -1183,6 +1380,13 @@ export const StateCacheSection: React.FC<{
           className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
         >
           状態キャッシュを読む（.json＋.bin）
+        </button>
+        <button
+          onClick={() => void handleLoadOpfs()}
+          disabled={busy || isPublicLibrary}
+          className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
+        >
+          OPFS から読む（v2.1）
         </button>
         <input
           ref={fileRef}
@@ -1260,20 +1464,20 @@ export const StateCacheSection: React.FC<{
         {initStatusV2 && <p className="text-[11px] text-white/55">{initStatusV2}</p>}
       </div>
       <div className="mt-5 border-t border-white/10 pt-4">
-        <p className="text-[11px] font-bold text-white/70 mb-2">State Cache Playback (v2) · 状態キャッシュ専用再生（v2・姿勢つき）</p>
+        <p className="text-[11px] font-bold text-white/70 mb-2">State Cache Playback (v2 / v2.1) · 状態キャッシュ専用再生（姿勢つき）</p>
         <p className="text-[11px] leading-relaxed text-white/45 mb-3">
-          保持中の v2 キャッシュの指定フレームを、位置と姿勢のままジオメトリ描画に表示します。キャッシュのフレームから位置テクスチャと姿勢テクスチャを作り、描画の姿勢入力（uOrientTex）へ姿勢を供給する専用再生路です。Point Cache 変換経由の再生（姿勢は載りません）とは別の経路で、そちらは従来どおりです。再生中もライブのシミュレーションは裏で動き続け、描画へ渡す位置・姿勢テクスチャだけをキャッシュのものに差し替えます（停止するとライブの描画に戻ります）。姿勢を実際に画面で回すには、設定側の姿勢（Orient）チャンネルが有効でジオメトリ描画が姿勢入力を持つことが必要です（ライブ供給と同じ条件）。姿勢チャンネルの無いキャッシュ、年齢（age）属性の無いキャッシュ、粒子数（texSize）が現在のプールと一致しないキャッシュは、理由を表示して再生しません（姿勢を黙って落として再生することはしません）。
+          保持中の v2 キャッシュ／v2.1 ベイクの指定フレームを、位置と姿勢のままジオメトリ描画に表示します。キャッシュのフレームから位置テクスチャと姿勢テクスチャを作り、描画の姿勢入力（uOrientTex）へ姿勢を供給する専用再生路です。v2.1 はチャンクを読みながら再生するストリーミング再生で、全量をメモリに載せません。Point Cache 変換経由の再生（姿勢は載りません）とは別の経路で、そちらは従来どおりです。再生中もライブのシミュレーションは裏で動き続け、描画へ渡す位置・姿勢テクスチャだけをキャッシュのものに差し替えます（停止するとライブの描画に戻ります）。姿勢を実際に画面で回すには、設定側の姿勢（Orient）チャンネルが有効でジオメトリ描画が姿勢入力を持つことが必要です（ライブ供給と同じ条件）。姿勢チャンネルの無いキャッシュ、年齢（age）属性の無いキャッシュ、粒子数（texSize）が現在のプールと一致しないキャッシュは、理由を表示して再生しません（姿勢を黙って落として再生することはしません）。
         </p>
-        {heldV2 ? (
+        {playbackHeld ? (
           <>
             <p className="text-[11px] text-white/55 mb-3">
-              保持中: {heldV2.sourceName}（{heldV2.cache.manifest.count.toLocaleString()} 点 × {heldV2.cache.manifest.frameCount} フレーム / {heldV2.cache.manifest.fps} fps / texSize {heldV2.cache.manifest.texSize} / 姿勢チャンネル {heldV2.cache.manifest.orientation ? 'あり' : 'なし'}）{playbackActive ? ' / 専用再生路で表示中' : ''}
+              保持中: {playbackHeld.sourceName}（{playbackHeld.count.toLocaleString()} 点 × {playbackHeld.frameCount} フレーム / {playbackHeld.fps} fps / texSize {playbackHeld.texSize} / 姿勢チャンネル {playbackHeld.hasOrientation ? 'あり' : 'なし'} / 形式 {playbackHeld.kind}）{playbackActive ? ' / 専用再生路で表示中' : ''}
             </p>
             <div className="flex flex-wrap items-center gap-2 mb-3">
               <label className="flex items-center gap-1 text-[10px] text-white/50">
                 フレーム
-                <input type="number" min={0} max={heldV2.cache.manifest.frameCount - 1} step={1} value={playbackFrame} disabled={busy}
-                  onChange={(event) => handlePlaybackFrameChange(Number(event.target.value))} className={numberInputClass} />
+                <input type="number" min={0} max={playbackHeld.frameCount - 1} step={1} value={playbackFrame} disabled={busy}
+                  onChange={(event) => void handlePlaybackFrameChange(Number(event.target.value))} className={numberInputClass} />
               </label>
               {playbackActive ? (
                 <button
@@ -1285,7 +1489,7 @@ export const StateCacheSection: React.FC<{
                 </button>
               ) : (
                 <button
-                  onClick={handleStartPlayback}
+                  onClick={() => void handleStartPlayback()}
                   disabled={busy || isPublicLibrary}
                   className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
                 >
@@ -1295,7 +1499,7 @@ export const StateCacheSection: React.FC<{
             </div>
           </>
         ) : (
-          <p className="text-[11px] text-white/35 mb-3">保持中の v2 状態キャッシュはありません。姿勢（Orient）を有効にして「撮影して保存」するか、v2 形式の状態キャッシュ（.json＋.bin）を上のボタンで読んでください。</p>
+          <p className="text-[11px] text-white/35 mb-3">保持中の v2 状態キャッシュ／v2.1 ベイクはありません。姿勢（Orient）を有効にして「撮影して保存」するか、v2 形式の状態キャッシュ（.json＋.bin）／v2.1 ベイク（.json＋チャンク）を上のボタンで読んでください。</p>
         )}
         {playbackStatus && <p className="text-[11px] text-white/55">{playbackStatus}</p>}
       </div>

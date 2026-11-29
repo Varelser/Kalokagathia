@@ -30,13 +30,13 @@ await build({
 const M = await import(pathToFileURL(BUNDLE).href);
 try { unlinkSync(BUNDLE); } catch {}
 
-check('registry key count is 1752', M.KEY_REGISTRY_KEY_COUNT === 1752 && M.KEY_REGISTRY.length === 1752,
+check('registry key count is 1759', M.KEY_REGISTRY_KEY_COUNT === 1759 && M.KEY_REGISTRY.length === 1759,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (4c36a8df…)', M.KEY_REGISTRY_FINGERPRINT === '4c36a8df38e628b512235a4919440628a504068c33441419d13cde2ab488de15');
+check('fingerprint matches the product record (864159b4…)', M.KEY_REGISTRY_FINGERPRINT === '864159b455e1a1c62e9abdd88755779c6cb7104ca180ef8d6a5c683b4f967dbc');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 
 // Defaults of the keys added after v2.27.0 (liquid / strip / AA / BN / deterministic).
@@ -54,6 +54,26 @@ for (const [k, v] of Object.entries(newDefaults)) {
 check('CflMinSubsteps range comes from the panel catalog', (() => {
   const r = M.getKeyEntry('gpgpuLiquidCflMinSubsteps')?.range;
   return r && r.min === 1 && r.max === 16 && r.step === 1;
+})());
+// Defaults + ranges of the Wave B keys (foundation Ki-6 / Ki-7 / Ki-3).
+const waveBDefaults = {
+  gpgpuOitEnabled: false, gpgpuOitWeightScale: 1,
+  gpgpuPyroVolumeMultiScatter: 0, gpgpuPyroVolumePhaseG: 0,
+  gpgpuFogMultiScatter: 0, gpgpuFogPhaseG: 0,
+  gpgpuAttrDebuggerEnabled: false,
+};
+for (const [k, v] of Object.entries(waveBDefaults)) {
+  const e = M.getKeyEntry(k);
+  check(`default of ${k} is ${JSON.stringify(v)}`, e !== undefined && e.default === v, e ? JSON.stringify(e.default) : 'missing');
+}
+check('Wave B numeric ranges come from the panel catalog', (() => {
+  const eq = (k, min, max, step) => {
+    const r = M.getKeyEntry(k)?.range;
+    return r && r.min === min && r.max === max && r.step === step;
+  };
+  return eq('gpgpuPyroVolumeMultiScatter', 0, 2, 0.05) && eq('gpgpuPyroVolumePhaseG', -0.9, 0.9, 0.05)
+    && eq('gpgpuFogMultiScatter', 0, 2, 0.05) && eq('gpgpuFogPhaseG', -0.9, 0.9, 0.05)
+    && eq('gpgpuOitWeightScale', 0.1, 10, 0.05);
 })());
 check('Vellum mode type includes strip (Rope)', M.getKeyEntry('gpgpuVellumMode')?.tsType.includes("'strip'"));
 check('tone mapping type includes silver (area3)', M.getKeyEntry('postToneMapping')?.tsType.includes("'silver'"));

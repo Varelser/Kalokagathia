@@ -353,6 +353,11 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuPyroVolumeSteps: 0,
   gpgpuPyroVolumeDensity: 1.0,
   gpgpuPyroVolumeShadowSteps: 0,
+  // Foundation Ki-7 (multi-scatter approximation, stage 1):
+  // both 0 = the current single-scatter formula, bit-identical.
+  // The shader terms land in Wave C; the keys are inert until then.
+  gpgpuPyroVolumeMultiScatter: 0,
+  gpgpuPyroVolumePhaseG: 0,
   // Phase CC: CSG panel state (see types/configGpgpu.ts).
   // Disabled = no worker, no WASM, bit-identical output.
   gpgpuCsgEnabled: false,
@@ -1303,6 +1308,9 @@ f 8 1 105`,
   gpgpuShadowSourceObj: true,
   gpgpuFogSelfShadow: 0,
   gpgpuFogShadowSteps: 4,
+  // Foundation Ki-7 (fog side): both 0 = current formula.
+  gpgpuFogMultiScatter: 0,
+  gpgpuFogPhaseG: 0,
   gpgpuShadowMapStrength: 0,
   gpgpuShadowMapBias: 0.001,
   gpgpuShadowMapSoftness: 1,
@@ -1357,6 +1365,14 @@ f 8 1 105`,
   gpgpuSpriteRotDamping: 0,
   gpgpuSpriteRotRandom: 0,
   gpgpuBlendMode: 'additive' as const,
+  // Foundation Ki-6 (Weighted Blended OIT): off = the current
+  // sorted Normal/Additive composite, bit-identical. The
+  // composite-stage wiring lands in Wave C; inert until then.
+  gpgpuOitEnabled: false,
+  gpgpuOitWeightScale: 1,
+  // Foundation Ki-3 (attribute viewer, stage 1): off = the
+  // viewer is not even built; the canvas render is unchanged.
+  gpgpuAttrDebuggerEnabled: false,
   // Size over Lifetime
   gpgpuAgeSizeEnabled: false,
   gpgpuAgeSizeStart: 2.0,

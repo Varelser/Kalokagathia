@@ -169,7 +169,7 @@ export interface BakeV21Manifest {
   frameCount: number;
   startFrame: number;
   loop: boolean;
-  interpolation: 'linear' | 'nearest';
+  interpolation: 'linear' | 'nearest' | 'hermite';
   coordinates: { up: string; unit: string };
   attributes: { name: string; components: 1; source: string }[];
   orientation: { encoding: 'smallest-three-u32' | 'smallest-three-u48' } | null;
@@ -599,14 +599,17 @@ export function assembleBakeV21(args: {
   validCount?: number;
   startFrame?: number;
   loop?: boolean;
-  interpolation?: 'linear' | 'nearest';
+  interpolation?: 'linear' | 'nearest' | 'hermite';
 }): BakeV21Result {
   const attributeDecls = args.attributeDecls ?? [];
   const ordering = args.ordering ?? 'id_preserved';
   const includeVelocity = args.includeVelocity ?? true;
   const interpolation = args.interpolation ?? 'linear';
   if (ordering === 'morton_sorted' && interpolation !== 'nearest') {
-    return fail('ordering "morton_sorted" ではフレーム間の粒子対応が壊れるため、interpolation は "nearest" が必須です。"linear" との組み合わせは受理しません。');
+    return fail('ordering "morton_sorted" ではフレーム間の粒子対応が壊れるため、interpolation は "nearest" が必須です。"linear"／"hermite" との組み合わせは受理しません。');
+  }
+  if (interpolation === 'hermite' && includeVelocity === false) {
+    return fail('interpolation "hermite" は速度チャンネルを接線に使うため、速度なし（includeVelocity: false）では受理しません。');
   }
   if (!Number.isFinite(args.fps) || args.fps <= 0) return fail('fps は 0 より大きい数値が必要です。');
   if (!Number.isInteger(args.texSize) || args.texSize <= 0) return fail('texSize は 1 以上の整数が必要です。');
@@ -828,8 +831,11 @@ export function parseBakeV21Manifest(text: string):
     return { kind: 'error', error: 'encoding.ordering の明記が必須です（"id_preserved" | "morton_sorted"）。' };
   }
   const interpolation = m.interpolation === undefined ? 'linear' : m.interpolation;
+  if (interpolation !== 'linear' && interpolation !== 'nearest' && interpolation !== 'hermite') {
+    return { kind: 'error', error: `interpolation "${String(interpolation)}" は未対応です（"linear" | "nearest" | "hermite"）。` };
+  }
   if (ordering === 'morton_sorted' && interpolation !== 'nearest') {
-    return { kind: 'error', error: 'ordering "morton_sorted" と interpolation "linear" の組み合わせは受理しません（フレーム間対応が無いため）。' };
+    return { kind: 'error', error: 'ordering "morton_sorted" と interpolation "linear"／"hermite" の組み合わせは受理しません（フレーム間対応が無いため）。' };
   }
   const pos = enc.position as Record<string, unknown> | undefined;
   if (!pos || (pos.kind !== 'aabb-u16x3' && pos.kind !== 'aabb-u21x3-packed')) {
@@ -865,6 +871,9 @@ export function parseBakeV21Manifest(text: string):
   const vel = enc.velocity as Record<string, unknown> | null | undefined;
   if (vel !== null && vel !== undefined && vel.kind !== 'f16x3') {
     return { kind: 'error', error: `velocity.kind "${String(vel.kind)}" は未実装の予約プロファイルです。拒否します。` };
+  }
+  if (interpolation === 'hermite' && (vel === null || vel === undefined)) {
+    return { kind: 'error', error: 'interpolation "hermite" は速度チャンネルを接線に使うため、速度チャンネルの無いマニフェストは受理しません。' };
   }
   const manifest = raw as unknown as BakeV21Manifest;
   const expectBpp = bakeV21BytesPerParticle({

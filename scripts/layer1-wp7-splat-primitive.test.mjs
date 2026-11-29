@@ -166,10 +166,10 @@ try {
   // 1703 → 1710 total).
   // Re-pinned again 2026-11-29 (第45期統合の固定値 —
   // 1710 → 1738 → 1747 total (液体統合で再ピン)).
-  check('fingerprint record carries the six splat keys (1752 total)',
+  check('fingerprint record carries the six splat keys (1759 total)',
     ['gpgpuSplatEnabled', 'gpgpuSplatScale', 'gpgpuSplatOpacity', 'gpgpuSplatColor',
       'gpgpuSplatScaleAttr', 'gpgpuSplatOpacityAttr']
-      .every((k) => record.keys.includes(k)) && record.keyCount === 1752,
+      .every((k) => record.keys.includes(k)) && record.keyCount === 1759,
     `keyCount=${record.keyCount}`);
 
   // ── (f) plan wiring ────────────────────────────────────

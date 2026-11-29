@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "4c36a8df38e628b512235a4919440628a504068c33441419d13cde2ab488de15",
-  "keyCount": 1752,
+  "fingerprint": "864159b455e1a1c62e9abdd88755779c6cb7104ca180ef8d6a5c683b4f967dbc",
+  "keyCount": 1759,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -113,6 +113,7 @@
     "gpgpuAttrChainEnabled",
     "gpgpuAttrChainExprs",
     "gpgpuAttrColorEnabled",
+    "gpgpuAttrDebuggerEnabled",
     "gpgpuAttrDynEnabled",
     "gpgpuAttrDynInterval",
     "gpgpuAttrExprs",
@@ -300,6 +301,8 @@
     "gpgpuFluidInfluence",
     "gpgpuFluidScale",
     "gpgpuFluidStrength",
+    "gpgpuFogMultiScatter",
+    "gpgpuFogPhaseG",
     "gpgpuFogSelfShadow",
     "gpgpuFogShadowSteps",
     "gpgpuForceOrder",
@@ -630,6 +633,8 @@
     "gpgpuObjMeshRepeatScaleStep",
     "gpgpuObjMeshRotY",
     "gpgpuObjMeshScale",
+    "gpgpuOitEnabled",
+    "gpgpuOitWeightScale",
     "gpgpuOpacity",
     "gpgpuOrientDamping",
     "gpgpuOrientEnabled",
@@ -678,6 +683,8 @@
     "gpgpuPyroGridTransfer",
     "gpgpuPyroTemperature",
     "gpgpuPyroVolumeDensity",
+    "gpgpuPyroVolumeMultiScatter",
+    "gpgpuPyroVolumePhaseG",
     "gpgpuPyroVolumeRender",
     "gpgpuPyroVolumeShadowSteps",
     "gpgpuPyroVolumeSteps",
@@ -1757,5 +1764,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-11-29T11:22:02.978Z"
+  "recordedAt": "2026-11-29T14:33:57.835Z"
 }
