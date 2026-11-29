@@ -174,9 +174,14 @@ try {
   const liquidStart = passes.lastIndexOf(' // Liquid solver (Limit plan stage 6, L1-2)');
   const liquidBlock = passes.slice(liquidStart, passes.indexOf('export const SDF_SHAPE_IDS'));
   const blockSha = sha256(liquidBlock);
-  check('(d) the liquid block sha is the new pinned value (CFL-round value superseded by the CFL floor wiring)',
-    blockSha === 'c0d0a981003ba0fd7bc5ab117711d0b7a8f1826046030c75ede69e469d962a3d'
-    && blockSha !== 'a25b7ae9ff37d97c6590c754884689c522de7d71005a3afbd1607ef0f5b748d3',
+  // Pin updated 2026-11-30 (WP12 phase C product integration): the
+  // adaptive substep control was wired into runLiquidSolveStep's plan
+  // determination under the opt-in key gpgpuLiquidAdaptiveEnabled —
+  // the block sha 341a1f25… is the isolated tree's full-form pin
+  // verbatim, which the transplant reproduces byte for byte.
+  check('(d) the liquid block sha is the new pinned value (CFL floor wiring superseded by the WP12 phase C adaptive wiring)',
+    blockSha === '341a1f2570b9a1e3da629dfe8f0ff82138574fddc0107dbb10892bba1c1885b3'
+    && blockSha !== 'c0d0a981003ba0fd7bc5ab117711d0b7a8f1826046030c75ede69e469d962a3d',
     blockSha);
   console.log(`INFO  liquid block sha256 (layer-1 pin candidate): ${blockSha}`);
 

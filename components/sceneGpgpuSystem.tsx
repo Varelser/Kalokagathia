@@ -106,8 +106,15 @@ import { GpgpuAttrFeedbackPass } from './gpgpuAttrFeedbackPass';
 import { GpgpuSpinPass } from './gpgpuSpinPass';
 import { resolveSpin, spinChannelActive } from '../lib/gpgpuSpeedDragSpin';
 import { GpgpuOrientPass, computeVelocityAlignStats, getActiveOrientPass } from './gpgpuOrientPass';
-import { GpgpuLiquidPass } from './gpgpuLiquidPass';
-import { liquidSolverActive } from '../lib/gpgpuLiquid';
+import { GpgpuLiquidPass, getActiveLiquidPass } from './gpgpuLiquidPass';
+import { liquidSolverActive, planLiquidSubsteps, resolveLiquid } from '../lib/gpgpuLiquid';
+import {
+  analyzeConservationDrift,
+  computeConservationTotals,
+  type ConservationParams,
+  type ConservationSample,
+} from '../lib/conservationDiagnostics';
+import { adaptiveStepParamsFromTolerance, decideAdaptiveStep } from '../lib/adaptiveStepControl';
 import { getActiveAuxMaterials } from './useGpgpuSimulationAssets';
 import { orientChannelActive, resolveOrient } from '../lib/gpgpuOrient';
 import {
@@ -220,6 +227,23 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // the hook is registered (URL parameter), and the ref itself is
   // three assignments per frame.
   const diagFrameRef = useRef<DiagnosticFrameContext | null>(null);
+  // Layer 1 WP12 phase C: the liquid solver's resolved
+  // scalars for the ?diag=1 hook's adaptive report, published
+  // alongside the frame context below (plain assignments,
+  // same discipline; null while the liquid pass does not
+  // stand). The plan fields are the FIXED derivation
+  // (planLiquidSubsteps) — the derivation the phase-C
+  // diagnostic judgment is stated against; while the CFL
+  // estimation stands, the executed count can be lower.
+  const diagLiquidRef = useRef<{
+    restDensity: number;
+    errorTolerance: number;
+    frameDt: number;
+    substepCount: number;
+    subDt: number;
+    capped: boolean;
+    cflEnabled: boolean;
+  } | null>(null);
   // Golden Showcase GS-04 (isolated tree): the deterministic
   // mode keys of the CURRENT config, mirrored for the ?diag=1
   // hook below — the hook is registered once at mount, so it
@@ -259,6 +283,12 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     // apart from a fresh result by reference.
     let webgpuLast: Float32Array | null = null;
     let hashGrid: HashGridSampler | null = null;
+    // Layer 1 WP12 phase C: conservation sample series for
+    // captureConservation's drift report, kept inside the hook
+    // closure like grainsPrev below — later calls report drift
+    // against the earlier samples without the caller shipping
+    // snapshots back in. Cleared by resetConservationSamples.
+    let conservationSamples: ConservationSample[] = [];
     // Grains spike (Phase 31 prep): previous captureGrainsMetrics
     // snapshot, kept inside the hook closure so a second call can
     // report the neighbour-set delta (metric A6) without shipping
@@ -402,6 +432,103 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           out.angMomCount = angN;
         }
         return out;
+      },
+      // Layer 1 WP12 phase C (gate measurement support):
+      // conservation diagnostics over the same readback pair
+      // captureParticleAggregates uses — the whole-pool
+      // conserved quantities of lib/conservationDiagnostics.ts
+      // (kinetic / potential / total energy, momentum,
+      // angular momentum) reduced on the CPU from one frame's
+      // positions + velocities, plus the drift of those
+      // quantities across this hook's sample series (one
+      // sample appended per call; resetConservationSamples
+      // clears it). Frame-boundary granularity only: the
+      // readback is the published frame's outputs, never a
+      // mid-frame state. Params default to the grammar's
+      // defaults (unit mass, no gravity ⇒ the potential is
+      // identically zero); a caller studying a gravity scene
+      // passes the field explicitly. Diag-only and read-only
+      // like the rest of this hook; nothing here runs unless
+      // the hook is invoked.
+      captureConservation: (params?: ConservationParams) => {
+        const ctx = diagFrameRef.current;
+        if (!ctx) return { error: 'no-frame-yet' };
+        const count = ctx.texSize * ctx.texSize;
+        if (!diagPosBufRef.current || diagPosBufRef.current.length !== count * 4) {
+          diagPosBufRef.current = new Float32Array(count * 4);
+        }
+        if (!diagVelBufRef.current || diagVelBufRef.current.length !== count * 4) {
+          diagVelBufRef.current = new Float32Array(count * 4);
+        }
+        gl.readRenderTargetPixels(ctx.posOut, 0, 0, ctx.texSize, ctx.texSize, diagPosBufRef.current);
+        readbackParticleVelocities({
+          gl,
+          velOut: ctx.velOut,
+          texSize: ctx.texSize,
+          velReadbackRef: diagVelBufRef,
+        });
+        const pos = diagPosBufRef.current;
+        const vel = diagVelBufRef.current;
+        if (!pos || !vel) return { error: 'readback-failed' };
+        const snapshot = computeConservationTotals({ positions: pos, velocities: vel }, params ?? {});
+        conservationSamples.push({ time: ctx.simTime, snapshot });
+        return {
+          texSize: ctx.texSize,
+          simTime: ctx.simTime,
+          snapshot,
+          sampleCount: conservationSamples.length,
+          drift: conservationSamples.length > 1 ? analyzeConservationDrift(conservationSamples) : null,
+        };
+      },
+      resetConservationSamples: () => {
+        conservationSamples = [];
+        return { ok: true };
+      },
+      // Layer 1 WP12 phase C (gate measurement support): the
+      // adaptive step control's diagnostic consumption — the
+      // first consumer of the gpgpuLiquidErrorTolerance key.
+      // Measures the liquid state's mean density error (the
+      // pass's diag reduction over stateB's density channel),
+      // resolves the tolerance into controller params
+      // (adaptiveStepParamsFromTolerance) and returns
+      // decideAdaptiveStep's judgment of the published fixed
+      // plan's substep dt as a REPORT ONLY: nothing here feeds
+      // back into the runner's plan, the CFL path, or any
+      // uniform — the executed derivation is untouched (the
+      // applied form is phase C's full shape, gated on its
+      // own opt-in decision). While the CFL estimation
+      // stands, the executed substep count can be lower than
+      // the judged fixed plan's; the report carries the plan
+      // it judged so the two are never confused.
+      captureLiquidAdaptiveReport: () => {
+        const pass = getActiveLiquidPass();
+        if (!pass) return { error: 'liquid-off' };
+        const liquidDiag = diagLiquidRef.current;
+        if (!liquidDiag) return { error: 'no-frame-yet' };
+        if (!pass.stateStarted) return { error: 'liquid-not-started' };
+        if (!(liquidDiag.subDt > 0)) return { error: 'no-positive-step' };
+        const meanDensityError = pass.measureMeanDensityError(gl, liquidDiag.restDensity);
+        if (!Number.isFinite(meanDensityError)) return { error: 'density-readback-failed' };
+        const params = adaptiveStepParamsFromTolerance(liquidDiag.errorTolerance);
+        const decision = decideAdaptiveStep({
+          errorEstimate: meanDensityError,
+          dt: liquidDiag.subDt,
+          params,
+        });
+        return {
+          applied: false,
+          restDensity: liquidDiag.restDensity,
+          errorTolerance: liquidDiag.errorTolerance,
+          meanDensityError,
+          frameDt: liquidDiag.frameDt,
+          plan: {
+            substepCount: liquidDiag.substepCount,
+            subDt: liquidDiag.subDt,
+            capped: liquidDiag.capped,
+            cflEnabled: liquidDiag.cflEnabled,
+          },
+          decision,
+        };
       },
       // Gate measurement support (2026-11-27 re-gate): raw
       // per-particle position/velocity readback over the same
@@ -3920,6 +4047,27 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       : null;
     const auxDrawPosTex = (auxDrawMat.uniforms.uAuxPosTex.value ?? null) as THREE.Texture | null;
     const auxDrawVelTex = (auxDrawMat.uniforms.uAuxVelTex.value ?? null) as THREE.Texture | null;
+    // Layer 1 WP12 phase C: publish the liquid solver's
+    // resolved scalars for the diag hook's adaptive report
+    // (plain assignments, the same discipline as the frame
+    // context below; null while the pass does not stand).
+    // The rest density mirrors the runner's own resolution
+    // (the value liquidPass.run was seeded with).
+    if (liquidPassRef.current) {
+      const liquidResolved = resolveLiquid(config);
+      const liquidPlan = planLiquidSubsteps(dt, liquidResolved);
+      diagLiquidRef.current = {
+        restDensity: config.gpgpuSphRestDensity ?? 2.0,
+        errorTolerance: liquidResolved.errorTolerance,
+        frameDt: dt,
+        substepCount: liquidPlan.count,
+        subDt: liquidPlan.subDt,
+        capped: liquidPlan.capped,
+        cflEnabled: liquidResolved.cflEnabled,
+      };
+    } else {
+      diagLiquidRef.current = null;
+    }
     diagFrameRef.current = {
       posOut,
       velOut,

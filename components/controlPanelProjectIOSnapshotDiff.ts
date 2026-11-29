@@ -32,15 +32,31 @@ function formatValue(value: unknown) {
   return String(value);
 }
 
+/**
+ * Wedge axis fields (Foundation Ki-12, UI stage): the fixed
+ * 21-field list above cannot cover swept parameters, so the
+ * wedge section registers its current axis keys here and
+ * diffs include them — listed first so the 6-highlight cap
+ * cannot crowd them out. With nothing registered the diff
+ * behaves exactly as before.
+ */
+let wedgeDiffFields: Array<{ key: keyof ParticleConfig; label: string }> = [];
+
+export function setWedgeDiffFields(fields: Array<{ key: keyof ParticleConfig; label: string }>): void {
+  wedgeDiffFields = fields.filter((f) => !DIFF_FIELDS.some((d) => d.key === f.key));
+}
+
 export function getSnapshotDiff(currentConfig: ParticleConfig, compareConfig: ParticleConfig | null) {
   if (!compareConfig) {
     return { total: 0, highlights: [] as Array<{ label: string; current: string; compare: string }> };
   }
-  const highlights = DIFF_FIELDS.flatMap(({ key, label }) => {
-    const current = currentConfig[key];
-    const compare = compareConfig[key];
-    if (JSON.stringify(current) === JSON.stringify(compare)) return [];
-    return [{ label, current: formatValue(current), compare: formatValue(compare) }];
-  });
+  const highlightsFor = (fields: Array<{ key: keyof ParticleConfig; label: string }>) =>
+    fields.flatMap(({ key, label }) => {
+      const current = currentConfig[key];
+      const compare = compareConfig[key];
+      if (JSON.stringify(current) === JSON.stringify(compare)) return [];
+      return [{ label, current: formatValue(current), compare: formatValue(compare) }];
+    });
+  const highlights = [...highlightsFor(wedgeDiffFields), ...highlightsFor(DIFF_FIELDS)];
   return { total: highlights.length, highlights: highlights.slice(0, 6) };
 }

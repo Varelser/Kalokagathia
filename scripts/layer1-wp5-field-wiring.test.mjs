@@ -487,7 +487,10 @@ const EXT_CFG = cfg({ gpgpuFieldInstances: INSTANCES_JSON, gpgpuFieldLayers: LAY
     // across substeps; liquid block grew 5,453 -> 7,578 chars, new sha pinned here).
     // Pin updated 2026-11-29 (Stage 6 CFL floor (min substeps) landed: liquid block changed
     // again; new block sha pinned here).
-    sha256(liquidBlock) === 'c0d0a981003ba0fd7bc5ab117711d0b7a8f1826046030c75ede69e469d962a3d', sha256(liquidBlock));
+    // Pin updated 2026-11-30 (WP12 phase C product integration: the adaptive substep
+    // control was wired into the block under its opt-in key; new block sha pinned here —
+    // the same value as the isolated tree's full-form pin).
+    sha256(liquidBlock) === '341a1f2570b9a1e3da629dfe8f0ff82138574fddc0107dbb10892bba1c1885b3', sha256(liquidBlock));
   check('f passes: the field supply additions precede the liquid block',
     liquidStart > -1 && passes.indexOf('uColFieldExtBase') > -1 && passes.indexOf('uColFieldExtBase') < liquidStart);
   // Pin updated 2026-11-28 (Layer 1 WP9 phase D: the

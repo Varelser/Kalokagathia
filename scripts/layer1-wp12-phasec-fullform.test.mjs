@@ -1,0 +1,381 @@
+#!/usr/bin/env node
+// layer1-wp12-phasec-fullform.test.mjs — Layer 1 WP12,
+// phase C (full form): the adaptive substep control applied
+// under the opt-in key gpgpuLiquidAdaptiveEnabled
+// (LAYER1_WP12_PHASEC_SCOPE.md §5, recovery note).
+//
+// The wiring under test:
+//   - The key (bool, default false) is registered in the
+//     CFL key's own shape (types / defaults / descriptions
+//     / AI catalog / resolveLiquid) and resolves to
+//     ResolvedLiquid.adaptiveEnabled.
+//   - runLiquidSolveStep's plan determination composes
+//     fixed → CFL → adaptive: while the key stands, the
+//     settled base plan is handed to the pass's
+//     LiquidAdaptiveSubstepController, which applies the
+//     target stored by the previous frame's verdict. The
+//     verdict judges the mean density error measured at
+//     the frame's final substep (the minimal form's
+//     reduction) against gpgpuLiquidErrorTolerance through
+//     decideAdaptiveStep. No reject-and-restep exists in
+//     the runner, so a rejection lands as the strongest
+//     shrink on the next frame.
+//   - Bounds: the applied count never drops below the
+//     settled base plan's count (the fixed / CFL plan is
+//     the floor — the substepMaxDt cap and the registered
+//     CFL floor keep their meanings) and never exceeds
+//     maxSubsteps.
+//
+// Pins:
+// (a) key off ⇒ the derivation is the pre-full-form one,
+//     frame for frame: a twin of the runner's plan
+//     determination WITH the adaptive段 present but the
+//     key off (and, separately, with the key on but every
+//     measurement unjudgeable / NaN) agrees with the
+//     legacy twin (fixed → CFL only) over seeded frame
+//     sequences, with the CFL keys both off and on;
+// (b) key on ⇒ a driven sequence grows / keeps / shrinks:
+//     a 5×-tolerance error shrinks the next frame's count
+//     upward, a deadband error keeps the raised count, a
+//     small error grows it back down, and a zero error
+//     grows at the factor cap but stops at the base plan
+//     (the floor);
+// (c) bounds: an extreme error clamps at maxSubsteps, a
+//     capped base plan stays capped at maxSubsteps, and a
+//     seeded sweep keeps count ≤ maxSubsteps, count ≥ the
+//     legacy base count, and subDt ≤ substepMaxDt whenever
+//     the count is below the cap;
+// (d) CFL composition: with the CFL estimation standing
+//     (its count reduced below the fixed plan), the
+//     adaptive段 raises the count above the CFL count on
+//     a large error and never below the CFL count on a
+//     grow — the bounds of (c) hold throughout;
+// (e) registration and wiring shape, textually: the key's
+//     five registration sites, resolveLiquid's mapping,
+//     planLiquidSubsteps' own text untouched (sha pin),
+//     the pass's controller home + reset beside the CFL
+//     controller's, the plan段's order (CFL before
+//     adaptive) and guards in the passes file, the
+//     measurement at the final substep after
+//     evaluateDensity, and the fingerprint record
+//     (1,714 keys at the isolated base; 1,760 in the product, the new key present).
+//
+// Run: node scripts/layer1-wp12-phasec-fullform.test.mjs
+
+import { build } from 'esbuild';
+import { createHash } from 'node:crypto';
+import { readFileSync, unlinkSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const BUNDLE = join(ROOT, 'scripts', `.wp12phasecfull-bundle-${process.pid}.mjs`);
+const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
+const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+
+let failures = 0;
+let checks = 0;
+const check = (name, cond, detail = '') => {
+  checks += 1;
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);
+  if (!cond) failures += 1;
+};
+const approx = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps * Math.max(1, Math.abs(a), Math.abs(b));
+
+await build({
+  stdin: {
+    contents: `
+      export {
+        resolveLiquid, planLiquidSubsteps, planLiquidSubstepsCfl,
+        LiquidCflSubstepController, LiquidAdaptiveSubstepController,
+        LIQUID_SPACING_PER_SUPPORT,
+      } from './lib/gpgpuLiquid.ts';
+      export { decideAdaptiveStep, adaptiveStepParamsFromTolerance } from './lib/adaptiveStepControl.ts';
+    `,
+    resolveDir: ROOT, loader: 'ts',
+  },
+  bundle: true, platform: 'node', format: 'esm', outfile: BUNDLE, logLevel: 'silent',
+});
+try {
+  const m = await import(pathToFileURL(BUNDLE).href);
+  const {
+    resolveLiquid, planLiquidSubsteps, planLiquidSubstepsCfl,
+    LiquidCflSubstepController, LiquidAdaptiveSubstepController,
+    LIQUID_SPACING_PER_SUPPORT,
+  } = m;
+
+  const baseConfig = {
+    gpgpuLiquidDensityIterations: 2,
+    gpgpuLiquidDivergenceIterations: 2,
+    gpgpuLiquidSubstepMaxDt: 0.002,
+    gpgpuLiquidMaxSubsteps: 12,
+    gpgpuLiquidErrorTolerance: 0.01,
+    gpgpuLiquidCflEnabled: false,
+    gpgpuLiquidCflNumber: 0.4,
+    gpgpuLiquidCflMinSubsteps: 1,
+    gpgpuLiquidAdaptiveEnabled: false,
+  };
+
+  // Twins of the runner's plan determination. The legacy
+  // twin is the pre-full-form composition (fixed → CFL);
+  // the full twin adds the adaptive段 exactly where
+  // runLiquidSolveStep puts it, with the final-substep
+  // measurement feeding the controller after the plan is
+  // settled. vMax / error are the frame's measured inputs.
+  const legacyPlan = (liquid, cflCtl, frame) => {
+    let plan = planLiquidSubsteps(frame.dt, liquid);
+    if (liquid.cflEnabled && plan.subDt > 0) {
+      const pure = planLiquidSubstepsCfl(frame.dt, liquid, frame.vMax, LIQUID_SPACING_PER_SUPPORT * frame.radius);
+      const count = cflCtl.observe(frame.dt, pure.dtCfl, pure.required, plan.count, liquid.cflMinSubsteps);
+      if (count !== plan.count) {
+        plan = { count, subDt: frame.dt / count, capped: plan.capped && count >= plan.count };
+      }
+    }
+    return plan;
+  };
+  const fullPlan = (liquid, cflCtl, adpCtl, frame) => {
+    let plan = legacyPlan(liquid, cflCtl, frame);
+    if (liquid.adaptiveEnabled && plan.subDt > 0) {
+      plan = adpCtl.apply(frame.dt, plan, liquid);
+    }
+    if (liquid.adaptiveEnabled && plan.subDt > 0) {
+      adpCtl.observe(frame.error, plan.subDt, liquid);
+    }
+    return plan;
+  };
+  const samePlan = (a, b) => a.count === b.count && a.subDt === b.subDt && a.capped === b.capped;
+
+  // Deterministic frame sequences (seeded LCG).
+  const seededFrames = (n, seedInit) => {
+    let seed = seedInit;
+    const rnd = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    const frames = [];
+    for (let i = 0; i < n; i += 1) {
+      frames.push({
+        dt: 0.004 + rnd() * 0.03,
+        vMax: rnd() * 30,
+        radius: 0.5,
+        error: rnd() * 0.2,
+      });
+    }
+    return frames;
+  };
+
+  // ── (a) key off ⇒ identical derivation ────────────────
+  {
+    const off = resolveLiquid(baseConfig);
+    check('a resolve: the key off (and absent) resolves adaptiveEnabled false',
+      off.adaptiveEnabled === false
+      && resolveLiquid({ ...baseConfig, gpgpuLiquidAdaptiveEnabled: true }).adaptiveEnabled === true
+      && resolveLiquid({ ...baseConfig, gpgpuLiquidAdaptiveEnabled: undefined }).adaptiveEnabled === false);
+
+    for (const cfl of [false, true]) {
+      const liquid = resolveLiquid({ ...baseConfig, gpgpuLiquidCflEnabled: cfl });
+      const frames = seededFrames(60, cfl ? 0x2b992dd : 0x1234567);
+      const legacyCtl = new LiquidCflSubstepController();
+      const fullCflCtl = new LiquidCflSubstepController();
+      const adpCtl = new LiquidAdaptiveSubstepController();
+      let identical = true;
+      let detail = '';
+      for (let i = 0; i < frames.length; i += 1) {
+        const a = legacyPlan(liquid, legacyCtl, frames[i]);
+        const b = fullPlan(liquid, fullCflCtl, adpCtl, frames[i]);
+        if (!samePlan(a, b)) { identical = false; detail = `frame ${i}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`; break; }
+      }
+      check(`a identity: key off, CFL ${cfl ? 'on' : 'off'} — the full twin matches the legacy twin for 60 frames`,
+        identical, detail);
+    }
+
+    // Key on but every measurement unjudgeable (NaN): the
+    // controller drops its pending target each frame, so
+    // the derivation still matches the legacy twin.
+    {
+      const liquid = resolveLiquid({ ...baseConfig, gpgpuLiquidAdaptiveEnabled: true });
+      const frames = seededFrames(30, 0x51ab3).map((f) => ({ ...f, error: Number.NaN }));
+      const legacyCtl = new LiquidCflSubstepController();
+      const fullCflCtl = new LiquidCflSubstepController();
+      const adpCtl = new LiquidAdaptiveSubstepController();
+      let identical = true;
+      for (let i = 0; i < frames.length; i += 1) {
+        if (!samePlan(legacyPlan(liquid, legacyCtl, frames[i]), fullPlan(liquid, fullCflCtl, adpCtl, frames[i]))) {
+          identical = false; break;
+        }
+      }
+      check('a identity: key on with NaN measurements — no adjustment is justified, derivation unchanged',
+        identical && adpCtl.pending === null);
+    }
+  }
+
+  // ── (b) key on ⇒ grow / keep / shrink ─────────────────
+  {
+    const liquid = resolveLiquid({ ...baseConfig, gpgpuLiquidAdaptiveEnabled: true });
+    const adp = new LiquidAdaptiveSubstepController();
+    const dt = 0.01;
+    const frame = (error) => ({ dt, vMax: 0, radius: 0.5, error });
+
+    // Frame 1: no pending target — the base plan stands.
+    let plan = fullPlan(liquid, new LiquidCflSubstepController(), adp, frame(0.05));
+    check('b shrink setup: frame 1 runs the base plan (5) and the 5x-tolerance error is rejected',
+      plan.count === 5 && adp.current?.action === 'reject' && adp.current?.accepted === false,
+      `count=${plan.count} action=${adp.current?.action}`);
+    // Frame 2: the rejection's shrink factor (0.9 * 0.2^(1/3)
+    // ≈ 0.526) lifts the count to ceil(0.01 / (0.002*0.526)).
+    plan = fullPlan(liquid, new LiquidCflSubstepController(), adp, frame(0.009));
+    check('b shrink: frame 2 count rises to 10 under the stored target',
+      plan.count === 10 && approx(plan.subDt, 0.001, 1e-12), `count=${plan.count}`);
+    check('b keep setup: the deadband error at the raised step keeps (factor exactly 1)',
+      adp.current?.action === 'keep' && adp.current?.factor === 1, `action=${adp.current?.action}`);
+    // Frame 3: the kept target holds the raised count.
+    plan = fullPlan(liquid, new LiquidCflSubstepController(), adp, frame(0.001));
+    check('b keep: frame 3 holds the raised count (10)',
+      plan.count === 10, `count=${plan.count}`);
+    check('b grow setup: the 0.1x-tolerance error grows (factor ≈ 1.939)',
+      adp.current?.action === 'grow' && approx(adp.current?.factor ?? 0, 0.9 * Math.pow(10, 1 / 3), 1e-9),
+      `action=${adp.current?.action} factor=${adp.current?.factor}`);
+    // Frame 4: the grown target walks the count back down.
+    plan = fullPlan(liquid, new LiquidCflSubstepController(), adp, frame(0));
+    check('b grow: frame 4 count walks back down to 6',
+      plan.count === 6, `count=${plan.count}`);
+    check('b grow setup: a zero error grows at the factor cap (2)',
+      adp.current?.action === 'grow' && adp.current?.factor === 2, `factor=${adp.current?.factor}`);
+    // Frame 5: the capped grow would want 3 — the base
+    // plan (5) is the floor and stops it.
+    plan = fullPlan(liquid, new LiquidCflSubstepController(), adp, frame(0.01));
+    check('b floor: frame 5 stops at the base plan (5), never below it',
+      plan.count === 5, `count=${plan.count}`);
+  }
+
+  // ── (c) bounds ────────────────────────────────────────
+  {
+    const liquid = resolveLiquid({ ...baseConfig, gpgpuLiquidAdaptiveEnabled: true });
+    const adp = new LiquidAdaptiveSubstepController();
+    const dt = 0.01;
+    adp.observe(1e6, 0.002, liquid);
+    const extreme = adp.apply(dt, planLiquidSubsteps(dt, liquid), liquid);
+    check('c ceiling: an extreme error clamps at maxSubsteps (12), subDt within the cap',
+      extreme.count === 12 && extreme.subDt <= liquid.substepMaxDt && extreme.capped === false,
+      `count=${extreme.count} subDt=${extreme.subDt}`);
+
+    const cappedLiquid = resolveLiquid({ ...baseConfig, gpgpuLiquidAdaptiveEnabled: true });
+    const cappedBase = planLiquidSubsteps(0.1, cappedLiquid);
+    const adp2 = new LiquidAdaptiveSubstepController();
+    adp2.observe(1e6, cappedBase.subDt, cappedLiquid);
+    const cappedApplied = adp2.apply(0.1, cappedBase, cappedLiquid);
+    check('c capped base: the fixed plan already at the cap stays at the cap, still flagged capped',
+      cappedBase.count === 12 && cappedBase.capped === true
+      && cappedApplied.count === 12 && cappedApplied.capped === true,
+      `applied=${JSON.stringify(cappedApplied)}`);
+
+    // Seeded sweep: the (c) invariants hold on every frame.
+    const sweepLiquid = resolveLiquid({ ...baseConfig, gpgpuLiquidAdaptiveEnabled: true });
+    const frames = seededFrames(120, 0x77c2a1);
+    const legacyCtl = new LiquidCflSubstepController();
+    const fullCflCtl = new LiquidCflSubstepController();
+    const adp3 = new LiquidAdaptiveSubstepController();
+    let holds = true;
+    let detail = '';
+    for (let i = 0; i < frames.length; i += 1) {
+      const base = legacyPlan(sweepLiquid, legacyCtl, frames[i]);
+      const applied = fullPlan(sweepLiquid, fullCflCtl, adp3, frames[i]);
+      if (!(applied.count <= sweepLiquid.maxSubsteps
+        && applied.count >= base.count
+        && (applied.count === sweepLiquid.maxSubsteps || applied.subDt <= sweepLiquid.substepMaxDt + 1e-12))) {
+        holds = false;
+        detail = `frame ${i}: base=${JSON.stringify(base)} applied=${JSON.stringify(applied)}`;
+        break;
+      }
+    }
+    check('c sweep: 120 seeded frames keep count in [base, maxSubsteps] and subDt within the cap below the ceiling',
+      holds, detail);
+  }
+
+  // ── (d) CFL composition ───────────────────────────────
+  {
+    const liquid = resolveLiquid({
+      ...baseConfig,
+      gpgpuLiquidCflEnabled: true,
+      gpgpuLiquidAdaptiveEnabled: true,
+    });
+    const cflCtl = new LiquidCflSubstepController();
+    const adp = new LiquidAdaptiveSubstepController();
+    const dt = 0.01;
+    // vMax 1.0 at spacing 0.2: dtCfl = 0.4*0.2/1.0 = 0.08,
+    // required 1 — the CFL段 settles on a single substep.
+    const frame = (error) => ({ dt, vMax: 1.0, radius: 0.5, error });
+
+    let plan = fullPlan(liquid, cflCtl, adp, frame(0.05));
+    check('d setup: frame 1 settles on the CFL count (1), the fixed plan (5) reduced away',
+      plan.count === 1, `count=${plan.count}`);
+    plan = fullPlan(liquid, cflCtl, adp, frame(0));
+    check('d raise: a 5x-tolerance error raises the next frame above the CFL count (2), within bounds',
+      plan.count === 2 && plan.count <= liquid.maxSubsteps && plan.subDt <= dt,
+      `count=${plan.count}`);
+    plan = fullPlan(liquid, cflCtl, adp, frame(0.01));
+    check('d floor: a zero-error grow never drops below the CFL-settled count (1)',
+      plan.count === 1, `count=${plan.count}`);
+  }
+
+  // ── (e) registration and wiring shape ─────────────────
+  {
+    const types = read('types/configGpgpu.ts');
+    const defaults = read('lib/appStateDefaultGpgpu.ts');
+    const descriptions = read('lib/parameterDescriptions.ts');
+    const aiCatalog = read('lib/aiControlCatalog.ts');
+    const liquidLib = read('lib/gpgpuLiquid.ts');
+    const pass = read('components/gpgpuLiquidPass.ts');
+    const passes = read('components/gpgpuSimulationPasses.ts');
+
+    check('e registration: the key stands at the five CFL-shaped sites',
+      types.includes('gpgpuLiquidAdaptiveEnabled: boolean;')
+      && defaults.includes('gpgpuLiquidAdaptiveEnabled: false,')
+      && descriptions.includes('gpgpuLiquidAdaptiveEnabled:')
+      && aiCatalog.includes("['gpgpuLiquidAdaptiveEnabled',")
+      && liquidLib.includes("'gpgpuLiquidCflMinSubsteps' | 'gpgpuLiquidAdaptiveEnabled'"));
+    check('e registration: resolveLiquid maps the key to adaptiveEnabled',
+      liquidLib.includes('adaptiveEnabled: !!config.gpgpuLiquidAdaptiveEnabled,'));
+    const planStart = liquidLib.indexOf('export function planLiquidSubsteps');
+    const planSlice = liquidLib.slice(planStart, liquidLib.indexOf('// ── CFL substep estimation'));
+    check('e invariance: planLiquidSubsteps\' own text is untouched (sha pin)',
+      sha256(planSlice) === 'a3959e9f8d83888d87869d58f4f7d944d04cdce4c7f6ef8877f6b2512cdf29a6',
+      sha256(planSlice));
+    check('e pass: the adaptive controller stands beside the CFL controller and resets with it',
+      pass.includes('readonly adaptiveController = new LiquidAdaptiveSubstepController();')
+      && pass.includes('this.cflController.reset();')
+      && pass.includes('this.adaptiveController.reset();'));
+    const cflIdx = passes.indexOf('liquidPass.cflController.observe');
+    const applyIdx = passes.indexOf('liquidPass.adaptiveController.apply');
+    check('e wiring: the adaptive段 runs after the CFL段, guarded by the opt-in key',
+      cflIdx > -1 && applyIdx > cflIdx
+      && passes.includes('if (liquid.adaptiveEnabled && plan.subDt > 0) {\n    plan = liquidPass.adaptiveController.apply(dt, plan, liquid);'));
+    const evalIdx = passes.indexOf('liquidPass.evaluateDensity(gl, {');
+    const observeIdx = passes.indexOf('liquidPass.adaptiveController.observe');
+    check('e wiring: the measurement feeds the controller at the final substep, after evaluateDensity',
+      evalIdx > -1 && observeIdx > evalIdx
+      && passes.includes('if (liquid.adaptiveEnabled && s === plan.count - 1) {')
+      && passes.includes('const densityError = liquidPass.measureMeanDensityError(gl, restDensity);'));
+    const record = JSON.parse(read('scripts/validate-keys.fingerprint.json'));
+    // Pin updated 2026-11-30 (product integration): 1,759 -> 1,760
+    // keys, fingerprint 864159b4 -> b9cf2a08 (isolated tree read
+    // 1,714 keys / 00a3f49f at its own base).
+    // Pin updated 2026-11-30 (phase C re-integration): merged onto
+    // the product state carrying the liquid sort-reuse key;
+    // 1,760 -> 1,761 keys, fingerprint b9cf2a08 -> 16b0dc5f.
+    check('e record: the fingerprint record reads 1,761 keys including the new key',
+      record.keyCount === 1761 && record.keyCount === record.keys.length
+      && record.keys.includes('gpgpuLiquidAdaptiveEnabled')
+      && record.fingerprint === '16b0dc5f51c4e7a9fa9e698f32b31af7fddabefad2bd02c4810e43647f6b750e',
+      `keyCount=${record.keyCount} fingerprint=${record.fingerprint}`);
+  }
+
+  console.log(`\nlayer1-wp12-phasec-fullform: ${checks - failures}/${checks} checks passed`);
+  if (failures > 0) {
+    console.log('FAILURES PRESENT');
+    process.exit(1);
+  }
+  console.log('ALL PASS');
+} finally {
+  try { unlinkSync(BUNDLE); } catch { /* already gone */ }
+}

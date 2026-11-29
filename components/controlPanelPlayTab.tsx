@@ -8,6 +8,7 @@ import { EventRulesSection } from './controlPanelEventRules';
 import { PerformanceSection, SimilaritySection, SourceEditorSection } from './controlPanelPlayTabRender';
 import { CleanOutputSection, GpuDiagnosticsSection, ModulationSection, StageSection } from './controlPanelPlayTabStage';
 import { DataSourceSection, HistorySection, ParameterSearchSection, PointCacheSection, StateCacheSection, TexturePackSection, XyPadSection } from './controlPanelPlayTabTools';
+import { WedgeSection } from './controlPanelPlayTabWedge';
 import { DesignerSection } from './controlPanelDesignerSection';
 import { PipelineCanvasSection } from './controlPanelPipelineCanvasSection';
 export { PresetShelf } from './controlPanelPlayTabShelf';
@@ -68,6 +69,7 @@ export const PlayTabContent: React.FC<ControlPanelContentProps> = (props) => (
     <DataSourceSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
     <PointCacheSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
     <StateCacheSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
+    <WedgeSection config={props.config} onApplyConfig={props.onApplyConfig} />
     <DesignerSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
     <PipelineCanvasSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
     <TexturePackSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />

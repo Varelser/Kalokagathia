@@ -878,6 +878,11 @@ export interface ParticleConfigGpgpu {
   // gpgpuSphRadius / gpgpuSphRestDensity. Disabled = no pass
   // stands, no variant is selected, byte-identical stock.
   gpgpuLiquidEnabled: boolean;
+  // Cross-frame cell-sort reuse for the liquid/grains sort
+  // supply (design A, stage 1): while on, the frame cell sort
+  // may be reused across frames under a theoretical
+  // displacement bound. Off = build every frame (stock).
+  gpgpuLiquidSortReuseXFrame: boolean;
   gpgpuLiquidDensityIterations: number;
   gpgpuLiquidDivergenceIterations: number;
   gpgpuLiquidSubstepMaxDt: number;
@@ -886,6 +891,7 @@ export interface ParticleConfigGpgpu {
   gpgpuLiquidCflEnabled: boolean;
   gpgpuLiquidCflNumber: number;
   gpgpuLiquidCflMinSubsteps: number;
+  gpgpuLiquidAdaptiveEnabled: boolean;
   // Spring (to spawn pos)
   gpgpuSpringEnabled: boolean;
   gpgpuSpringStrength: number;

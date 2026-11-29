@@ -30,13 +30,13 @@ await build({
 const M = await import(pathToFileURL(BUNDLE).href);
 try { unlinkSync(BUNDLE); } catch {}
 
-check('registry key count is 1759', M.KEY_REGISTRY_KEY_COUNT === 1759 && M.KEY_REGISTRY.length === 1759,
+check('registry key count is 1761', M.KEY_REGISTRY_KEY_COUNT === 1761 && M.KEY_REGISTRY.length === 1761,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (864159b4…)', M.KEY_REGISTRY_FINGERPRINT === '864159b455e1a1c62e9abdd88755779c6cb7104ca180ef8d6a5c683b4f967dbc');
+check('fingerprint matches the product record (16b0dc5f…)', M.KEY_REGISTRY_FINGERPRINT === '16b0dc5f51c4e7a9fa9e698f32b31af7fddabefad2bd02c4810e43647f6b750e');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 
 // Defaults of the keys added after v2.27.0 (liquid / strip / AA / BN / deterministic).

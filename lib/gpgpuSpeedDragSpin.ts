@@ -257,7 +257,7 @@ export function spinPhaseHash(u: number, v: number): number {
   let x = fract(n * 0.1031);
   let y = fract(n * 0.1030);
   let z = fract(n * 0.0973);
-  const d = x * (y + 33.33) + y * (z + 33.33) + z * (x + 33.33);
+  const d = x * (y + 33.33) + y * (x + 33.33) + z * (z + 33.33);
   x += d; y += d; z += d;
   return fract((x + y) * z);
 }
@@ -272,7 +272,7 @@ export function spinSpeedHash(u: number, v: number): number {
   let x = fract(n * 0.1031);
   let y = fract(n * 0.1030);
   let z = fract(n * 0.0973);
-  const d = x * (y + 33.33) + y * (z + 33.33) + z * (x + 33.33);
+  const d = x * (y + 33.33) + y * (x + 33.33) + z * (z + 33.33);
   x += d; y += d; z += d;
   return fract((x + y) * z);
 }

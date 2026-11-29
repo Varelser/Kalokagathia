@@ -83,6 +83,7 @@ import { contactReplayEnabled, type GpgpuContactPass } from './gpgpuContactPass'
 import { LIQUID_SPACING_PER_SUPPORT, liquidSolverActive, planLiquidSubsteps, planLiquidSubstepsCfl, resolveLiquid } from '../lib/gpgpuLiquid';
 import { LIQUID_STAGE_ORDER } from './gpgpuLiquidPass';
 import type { GpgpuLiquidPass, LiquidSortSupply, LiquidStageId } from './gpgpuLiquidPass';
+import { createSortReuseState, decideSortReuse, noteSortBuilt, noteSortReused, invalidateSortReuse, type SortReuseState } from '../lib/gpgpuSortReuse';
 
 /**
  * Fill the multi-body mesh SDF uniforms of one sim material from
@@ -508,6 +509,19 @@ export function runGrainsCellSortPass(args: {
     }
   }
   return current.texture;
+}
+
+// Cross-frame cell-sort reuse (design A, stage 1): one
+// decision state per sort pool, keyed by the pool's A target
+// (a new pool — new scene — starts cold and builds). The
+// state only ever SKIPS a build while the displacement bound
+// in lib/gpgpuSortReuse holds; the key default is off, which
+// resolves to a build every frame, byte-identical stock.
+const sortReuseStates = new WeakMap<object, SortReuseState>();
+function getSortReuseState(poolKey: object): SortReuseState {
+  let st = sortReuseStates.get(poolKey);
+  if (!st) { st = createSortReuseState(); sortReuseStates.set(poolKey, st); }
+  return st;
 }
 
 export function runSimulationPasses(args: {
@@ -1071,21 +1085,49 @@ export function runSimulationPasses(args: {
     ? (liquidSortActive ? Math.max(pilePlan.supportRadius, Math.max(0.001, config.gpgpuSphRadius || 0)) : pilePlan.supportRadius)
     : (liquidSortActive ? Math.max(0.001, config.gpgpuSphRadius || 0) : undefined);
   const grainsGrid = grainsCellGrid(config.gpgpuBounceRadius, Math.max(0.001, config.gpgpuGrainsSize || 0), grainsGridSupport);
-  const grainsCellTex = (resolveGrainsCellSortActive(config, getMaxTextureImageUnits()) || pilePlan.active || liquidSortActive) && args.grainsCellKeyMat && args.grainsBitonicMat && args.grainsSortRTA && args.grainsSortRTB
-    ? runGrainsCellSortPass({
-      gl,
-      simScene,
-      simCamera,
-      simMesh,
-      posTexture: posIn.texture,
+  const sortWanted = (resolveGrainsCellSortActive(config, getMaxTextureImageUnits()) || pilePlan.active || liquidSortActive) && args.grainsCellKeyMat && args.grainsBitonicMat && args.grainsSortRTA && args.grainsSortRTB;
+  // Design A, stage 1: while the reuse key stands, particle
+  // life is off (respawns teleport — outside the displacement
+  // bound) and no blast fires this frame, the previous frame's
+  // sort may stand while the bound in lib/gpgpuSortReuse
+  // holds. Every other frame — and every frame while the key
+  // is off — builds exactly as stock.
+  const grainsGridSig = [grainsGrid.origin, grainsGrid.cellSize, grainsGrid.dimX, grainsGrid.dimY, grainsGrid.dimZ].join("|");
+  const sortReuseState = args.grainsSortRTA ? getSortReuseState(args.grainsSortRTA) : null;
+  const sortDecision = sortWanted && sortReuseState
+    ? decideSortReuse(sortReuseState, {
+      enabled: !!config.gpgpuLiquidSortReuseXFrame && !config.gpgpuParticleLifeEnabled && !(blast > 0),
+      gridSig: grainsGridSig,
       texSize,
-      grid: grainsGrid,
-      sortRTA: args.grainsSortRTA,
-      sortRTB: args.grainsSortRTB,
-      cellKeyMat: args.grainsCellKeyMat,
-      bitonicMat: args.grainsBitonicMat,
+      posToken: args.grainsSortRTA,
+      dt,
+      maxSpeed: config.gpgpuMaxSpeed || 0,
+      cellSize: grainsGrid.cellSize,
     })
-    : null;
+    : 'build';
+  const grainsCellTex = !sortWanted
+    ? null
+    : sortDecision === 'reuse'
+      ? (sortReuseState!.tex as THREE.Texture)
+      : runGrainsCellSortPass({
+        gl,
+        simScene,
+        simCamera,
+        simMesh,
+        posTexture: posIn.texture,
+        texSize,
+        grid: grainsGrid,
+        sortRTA: args.grainsSortRTA!,
+        sortRTB: args.grainsSortRTB!,
+        cellKeyMat: args.grainsCellKeyMat!,
+        bitonicMat: args.grainsBitonicMat!,
+      });
+  if (sortReuseState) {
+    if (!sortWanted) invalidateSortReuse(sortReuseState);
+    else if (sortDecision === 'reuse') noteSortReused(sortReuseState, dt);
+    else if (grainsCellTex) noteSortBuilt(sortReuseState, grainsCellTex, grainsGridSig, texSize, args.grainsSortRTA);
+    else invalidateSortReuse(sortReuseState);
+  }
 
   // Liquid integration connection (stage 6, L3): the single
   // resolution the DFSPH solve (runLiquidSolveStep, invoked
@@ -1782,6 +1824,12 @@ export function runSimulationPasses(args: {
         cellKeyMat: args.grainsCellKeyMat!,
         bitonicMat: args.grainsBitonicMat!,
       });
+    }
+    // The rebuild above restored a sort built from this
+    // frame's frame-start positions into the pool, so the
+    // reuse state's age restarts here as well.
+    if (sortReuseState && grainsCellTex && !liquidFrameSort) {
+      noteSortBuilt(sortReuseState, grainsCellTex, grainsGridSig, texSize, args.grainsSortRTA);
     }
   }
 
@@ -2670,6 +2718,18 @@ function runLiquidSolveStep(args: {
   // registered CFL floor (gpgpuLiquidCflMinSubsteps, 1 at
   // rest) bounds the drop from below inside the CFL path
   // only; with the estimation off none of this runs.
+  // While the adaptive opt-in key stands (Layer 1 WP12,
+  // phase C full form), the plan the fixed / CFL段 settled
+  // is then handed to the pass's adaptive controller,
+  // which applies the target its previous frame's verdict
+  // stored: the count may rise above the settled plan
+  // (toward maxSubsteps) when the measured density error
+  // demanded smaller steps, and never drops below it —
+  // the settled plan stays the floor, so neither the
+  // substepMaxDt cap nor the CFL floor is routed around.
+  // Composition order: fixed → CFL → adaptive. With the
+  // key off, none of this runs and the derivation above
+  // is the whole story, byte for byte.
   let plan = planLiquidSubsteps(dt, liquid);
   if (liquid.cflEnabled && plan.subDt > 0) {
     const vMax = liquidPass.measureMaxSpeed(gl, velOut.texture);
@@ -2678,6 +2738,9 @@ function runLiquidSolveStep(args: {
     if (count !== plan.count) {
       plan = { count, subDt: dt / count, capped: plan.capped && count >= plan.count };
     }
+  }
+  if (liquid.adaptiveEnabled && plan.subDt > 0) {
+    plan = liquidPass.adaptiveController.apply(dt, plan, liquid);
   }
   const restDensity = config.gpgpuSphRestDensity ?? 2.0;
   const liquidGrid = liquidSortGrid(config);
@@ -2754,6 +2817,21 @@ function runLiquidSolveStep(args: {
         radius,
         restDensity,
       });
+      // Adaptive measurement (Layer 1 WP12, phase C full
+      // form): at the FINAL substep only, read the density
+      // the evaluateDensity above just wrote (stateB's .w
+      // read port, carried through the stage commits) as
+      // the pool-wide mean density error and let the
+      // pass's adaptive controller judge the substep dt
+      // this frame is running. The verdict lands on the
+      // NEXT frame's plan determination (above), never on
+      // this frame's remaining stages. One reduction pass
+      // plus one 1-texel readback per frame, only while
+      // the opt-in key stands.
+      if (liquid.adaptiveEnabled && s === plan.count - 1) {
+        const densityError = liquidPass.measureMeanDensityError(gl, restDensity);
+        liquidPass.adaptiveController.observe(densityError, plan.subDt, liquid);
+      }
       // The paper form's stage order (LIQUID_STAGE_ORDER:
       // divergence first, then density — the reverse of
       // the K1 form's). Each stage parks its final q into

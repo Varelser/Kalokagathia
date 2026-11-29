@@ -372,7 +372,10 @@ function glslApplyPacked(p0, packed, count, colData, ffdBase) {
     // across substeps; liquid block grew 5,453 -> 7,578 chars, new sha pinned here).
     // Pin updated 2026-11-29 (Stage 6 CFL floor (min substeps) landed: liquid block changed
     // again; new block sha pinned here).
-    sha256(liquidBlock) === 'c0d0a981003ba0fd7bc5ab117711d0b7a8f1826046030c75ede69e469d962a3d', sha256(liquidBlock));
+    // Pin updated 2026-11-30 (WP12 phase C product integration: the adaptive substep
+    // control was wired into the block under its opt-in key; new block sha pinned here —
+    // the same value as the isolated tree's full-form pin).
+    sha256(liquidBlock) === '341a1f2570b9a1e3da629dfe8f0ff82138574fddc0107dbb10892bba1c1885b3', sha256(liquidBlock));
   check('h the MainSphGrains shader file keeps its sha256 pin (untouched)',
     sha256(read('components/gpgpuShaderSimulationVelocityMainSphGrains.ts'))
       === '15941507f7c288f0f615b98d18aec35e566b545d22d6a2c95c21a69fbf0fa0ef');

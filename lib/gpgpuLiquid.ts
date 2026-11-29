@@ -57,6 +57,11 @@
  */
 import type { ParticleConfig } from '../types';
 import { createSeededRng } from './seededRng';
+import {
+  adaptiveStepParamsFromTolerance,
+  decideAdaptiveStep,
+  type AdaptiveStepDecision,
+} from './adaptiveStepControl';
 
 // ── Key resolution ──────────────────────────────────────────
 
@@ -102,6 +107,22 @@ export interface ResolvedLiquid {
    *  Read only inside the CFL path: with the estimation
    *  off, the derivation is the fixed one regardless. */
   cflMinSubsteps: number;
+  /** Adaptive substep control (Layer 1 WP12, phase C full
+   *  form): while on, the density error measured at the
+   *  frame's final substep is judged against errorTolerance
+   *  by the adaptive-step grammar (lib/adaptiveStepControl)
+   *  and the verdict adjusts the NEXT frame's plan — the
+   *  count may only rise above the plan the fixed / CFL
+   *  derivation settled (that plan stays the floor) and
+   *  never past maxSubsteps, so one substep's dt never
+   *  exceeds what the settled plan already allowed and
+   *  the registered substepMaxDt cap keeps its meaning.
+   *  Off at rest: the derivation is the fixed / CFL one,
+   *  byte for byte — the opt-in is what makes consuming
+   *  errorTolerance in the derivation legitimate, since
+   *  the tolerance has no "unset" state (phase C scope
+   *  memo §2). */
+  adaptiveEnabled: boolean;
 }
 
 export const LIQUID_ITERATIONS_MIN = 1;
@@ -176,7 +197,7 @@ export function clampLiquidCflMinSubsteps(v: number): number {
 }
 
 export function resolveLiquid(
-  config: Pick<ParticleConfig, 'gpgpuLiquidDensityIterations' | 'gpgpuLiquidDivergenceIterations' | 'gpgpuLiquidSubstepMaxDt' | 'gpgpuLiquidMaxSubsteps' | 'gpgpuLiquidErrorTolerance' | 'gpgpuLiquidCflEnabled' | 'gpgpuLiquidCflNumber' | 'gpgpuLiquidCflMinSubsteps'>,
+  config: Pick<ParticleConfig, 'gpgpuLiquidDensityIterations' | 'gpgpuLiquidDivergenceIterations' | 'gpgpuLiquidSubstepMaxDt' | 'gpgpuLiquidMaxSubsteps' | 'gpgpuLiquidErrorTolerance' | 'gpgpuLiquidCflEnabled' | 'gpgpuLiquidCflNumber' | 'gpgpuLiquidCflMinSubsteps' | 'gpgpuLiquidAdaptiveEnabled'>,
 ): ResolvedLiquid {
   return {
     densityIterations: clampLiquidIterations(config.gpgpuLiquidDensityIterations ?? 2, 2),
@@ -187,6 +208,7 @@ export function resolveLiquid(
     cflEnabled: !!config.gpgpuLiquidCflEnabled,
     cflNumber: clampLiquidCflNumber(config.gpgpuLiquidCflNumber ?? LIQUID_CFL_NUMBER_DEFAULT),
     cflMinSubsteps: clampLiquidCflMinSubsteps(config.gpgpuLiquidCflMinSubsteps ?? LIQUID_CFL_MIN_SUBSTEPS_DEFAULT),
+    adaptiveEnabled: !!config.gpgpuLiquidAdaptiveEnabled,
   };
 }
 
@@ -383,6 +405,107 @@ export class LiquidCflSubstepController {
 
   get current(): number | null {
     return this.prev;
+  }
+}
+
+// ── Adaptive substep control (Layer 1 WP12, phase C) ──────
+//
+// The applied form of the phase-A grammar, behind the
+// opt-in key (ResolvedLiquid.adaptiveEnabled). The runner
+// measures the pool-wide mean density error at the frame's
+// final substep (the pass's density-error reduction — the
+// quantity errorTolerance is stated in) and feeds it here;
+// the verdict judges the substep dt that frame actually
+// ran and stores the decided next dt. The NEXT frame's
+// plan determination applies the stored target AFTER the
+// fixed derivation and the CFL段 have settled the base
+// plan (composition order: fixed → CFL → adaptive).
+//
+// Two grammar adaptations, both forced by the runner's
+// shape (phase C scope memo §1.3 / recovery note):
+//   - No reject-and-restep: the runner lands each stage's
+//     correction over the velocity output in place and
+//     keeps no pre-solve copy, so a rejection cannot be
+//     retried inside the frame. The decision's shrink
+//     factor is therefore applied to the next frame like
+//     any other verdict — 'reject' degrades to the
+//     strongest shrink, which is exactly the factor
+//     decideAdaptiveStep already assigns it.
+//   - The settled base plan is the floor: the applied
+//     count never drops below the base plan's count, so
+//     the adaptive段 can never relax a step past what the
+//     fixed / CFL derivation allowed (the substepMaxDt
+//     cap and the CFL floor keep their registered
+//     meanings; the adaptive段 does not route around the
+//     gate-verified CFL floor). "Grow" is relative to the
+//     step the previous frame actually ran: after a
+//     shrink raised the count, a grow verdict walks it
+//     back down toward the base plan. The ceiling is
+//     maxSubsteps, the same hard cap the fixed derivation
+//     itself honours.
+//
+// The state is a deterministic function of the measured
+// error sequence — the simulation's own state, never
+// wall-clock load (design §4.3 C8 holds). An unmeasurable
+// error (NaN from a failed readback, or a non-positive
+// step) justifies no adjustment: any pending target is
+// dropped and the next frame runs its settled base plan,
+// the same degradation discipline as the CFL estimation's
+// unmeasurable speed resolving to the fixed plan.
+
+export class LiquidAdaptiveSubstepController {
+  private pendingNextDt: number | null = null;
+  private last: AdaptiveStepDecision | null = null;
+
+  /** Judge one frame's measured mean density error
+   *  against the resolved tolerance, for the substep dt
+   *  that frame ran. Stores the decided next dt for the
+   *  next frame's plan determination and returns the
+   *  decision (null when the measurement cannot be
+   *  judged — the pending target is dropped). */
+  observe(errorEstimate: number, subDt: number, liquid: ResolvedLiquid): AdaptiveStepDecision | null {
+    if (!Number.isFinite(errorEstimate) || errorEstimate < 0 || !(subDt > 0)) {
+      this.pendingNextDt = null;
+      this.last = null;
+      return null;
+    }
+    const decision = decideAdaptiveStep({
+      errorEstimate,
+      dt: subDt,
+      params: adaptiveStepParamsFromTolerance(liquid.errorTolerance),
+    });
+    this.pendingNextDt = decision.nextDt;
+    this.last = decision;
+    return decision;
+  }
+
+  /** Apply the pending target to this frame's settled
+   *  base plan (fixed / CFL). Returns the base plan
+   *  object itself when no target is pending or the
+   *  target settles on the base count. */
+  apply(frameDt: number, base: LiquidSubstepPlan, liquid: ResolvedLiquid): LiquidSubstepPlan {
+    if (this.pendingNextDt === null || !(frameDt > 0) || !(this.pendingNextDt > 0)) return base;
+    const wanted = Math.ceil(frameDt / this.pendingNextDt);
+    const count = Math.max(base.count, Math.min(liquid.maxSubsteps, wanted));
+    if (count === base.count) return base;
+    const subDt = frameDt / count;
+    return { count, subDt, capped: subDt > liquid.substepMaxDt };
+  }
+
+  reset(): void {
+    this.pendingNextDt = null;
+    this.last = null;
+  }
+
+  /** The most recent decision, or null when none stands
+   *  (never observed, reset, or dropped as unjudgeable). */
+  get current(): AdaptiveStepDecision | null {
+    return this.last;
+  }
+
+  /** The stored next-frame substep-dt target, or null. */
+  get pending(): number | null {
+    return this.pendingNextDt;
   }
 }
 

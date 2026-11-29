@@ -4,6 +4,7 @@ import {
   LIQUID_PAPER_MIN_DIVERGENCE_NEIGHBORS,
   LIQUID_PAPER_RELAXATION,
   LIQUID_SPACING_PER_SUPPORT,
+  LiquidAdaptiveSubstepController,
   LiquidCflSubstepController,
   liquidPaperFactorEpsilon,
 } from '../lib/gpgpuLiquid';
@@ -628,6 +629,40 @@ void main() {
 }
 `;
 
+// Mean density-error reduction for the WP12 phase C
+// diagnostic consumption (Layer 1): rendered into a 1×1
+// target, the single fragment walks every texel of the
+// stateB density channel (the .w read port — the density
+// the last evaluateDensity wrote, carried through the
+// stage commits) in row-major order and averages
+// |ρ/ρ0 − 1| over the pool: the scalar the resolved error
+// tolerance (gpgpuLiquidErrorTolerance) is stated in. The
+// walk order is fixed, so the measured value is a
+// deterministic function of the stateB texture. Callers:
+// the diag hook's adaptive report (phase C minimal form)
+// and — while the adaptive opt-in key stands — the runner
+// at the frame's final substep (phase C full form). While
+// the key is off and no diag consumer asks, the pass never
+// renders this, so the solve's pass ledger is unchanged
+// by its existence.
+export const LIQUID_DENSITY_ERROR_FRAG = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D uStateBTex;
+uniform float uTexSizeF;
+uniform float uRestDensity;
+void main() {
+  float sum = 0.0;
+  for (float y = 0.0; y < uTexSizeF; y += 1.0) {
+    for (float x = 0.0; x < uTexSizeF; x += 1.0) {
+      float rho = texture2D(uStateBTex, (vec2(x, y) + 0.5) / uTexSizeF).w;
+      sum += abs(rho / uRestDensity - 1.0);
+    }
+  }
+  gl_FragColor = vec4(sum / (uTexSizeF * uTexSizeF), 0.0, 0.0, 1.0);
+}
+`;
+
 /**
  * Diag introspection registry (same pattern as the orient
  * pass): the most recently constructed liquid pass, so a
@@ -852,10 +887,23 @@ export class GpgpuLiquidPass {
   private maxSpeedMat: THREE.ShaderMaterial | null = null;
   private maxSpeedTarget: THREE.WebGLRenderTarget | null = null;
   private maxSpeedBuf = new Float32Array(4);
+  /** Density-error measurement home (Layer 1 WP12 phase
+   *  C), created lazily on the first measureMeanDensityError
+   *  call — while neither a diag consumer nor the adaptive
+   *  opt-in asks, none of this ever stands. */
+  private densityErrorMat: THREE.ShaderMaterial | null = null;
+  private densityErrorTarget: THREE.WebGLRenderTarget | null = null;
+  private densityErrorBuf = new Float32Array(4);
   /** The CFL substep controller's home: one instance per
    *  solver, fed by the runner only while the CFL keys
    *  stand. Inert (never observed) while they do not. */
   readonly cflController = new LiquidCflSubstepController();
+  /** The adaptive substep controller's home (Layer 1
+   *  WP12, phase C full form): one instance per solver,
+   *  fed by the runner only while the adaptive opt-in
+   *  key stands. Inert (never observed, never applied)
+   *  while it does not. */
+  readonly adaptiveController = new LiquidAdaptiveSubstepController();
   private scene = new THREE.Scene();
   private cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private geo: THREE.PlaneGeometry;
@@ -1051,6 +1099,9 @@ export class GpgpuLiquidPass {
       // from nothing (the controller's step-down state is
       // a property of a continuous run, not of the keys).
       this.cflController.reset();
+      // The adaptive controller's pending target is a
+      // property of a continuous run in the same way.
+      this.adaptiveController.reset();
     }
     return this.stateA[this.readIdx].texture;
   }
@@ -1097,6 +1148,64 @@ export class GpgpuLiquidPass {
     }
     const m = this.maxSpeedBuf[0];
     return Number.isFinite(m) && m >= 0 ? m : Number.POSITIVE_INFINITY;
+  }
+
+  /** Measure the pool-wide mean density error of the
+   *  current state (Layer 1 WP12 phase C, diagnostic
+   *  consumption): one reduction render over stateB's
+   *  density channel (the .w read port) into a 1×1 target
+   *  plus a 1-texel readback, returning the mean of
+   *  |ρ/ρ0 − 1| over every pool texel — the quantity the
+   *  resolved error tolerance (gpgpuLiquidErrorTolerance)
+   *  is stated in, and the error estimate the diag hook's
+   *  adaptive report judges. The resources stand lazily
+   *  on the first call, so the solve is untouched until a
+   *  consumer asks: a diag consumer (the hook's report),
+   *  or the runner at the frame's final substep while the
+   *  adaptive opt-in key stands (phase C full form — the
+   *  measured value feeds the pass's adaptiveController,
+   *  never the current frame's plan). A state that has
+   *  not been seeded, a
+   *  non-positive or non-finite rest density, or a failed
+   *  / non-finite readback resolves to NaN — the diag
+   *  caller reports the measurement as unavailable rather
+   *  than judging a fabricated number. Costs one pass and
+   *  one small readback per call. */
+  measureMeanDensityError(gl: THREE.WebGLRenderer, restDensity: number): number {
+    if (!this.hasState || !Number.isFinite(restDensity) || restDensity <= 0) {
+      return Number.NaN;
+    }
+    if (!this.densityErrorMat || !this.densityErrorTarget) {
+      this.densityErrorMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uStateBTex: { value: null as THREE.Texture | null },
+          uTexSizeF: { value: this.texSize },
+          uRestDensity: { value: 0 },
+        },
+        vertexShader: LIQUID_VERT,
+        fragmentShader: LIQUID_DENSITY_ERROR_FRAG,
+        depthTest: false,
+        depthWrite: false,
+      });
+      this.densityErrorTarget = new THREE.WebGLRenderTarget(1, 1, {
+        type: THREE.FloatType,
+        format: THREE.RGBAFormat,
+        minFilter: THREE.NearestFilter,
+        magFilter: THREE.NearestFilter,
+        depthBuffer: false,
+        stencilBuffer: false,
+      });
+    }
+    this.densityErrorMat.uniforms.uStateBTex.value = this.stateB[this.bReadIdx].texture;
+    this.densityErrorMat.uniforms.uRestDensity.value = restDensity;
+    this.renderTo(gl, this.densityErrorMat, this.densityErrorTarget);
+    try {
+      gl.readRenderTargetPixels(this.densityErrorTarget, 0, 0, 1, 1, this.densityErrorBuf);
+    } catch {
+      return Number.NaN;
+    }
+    const v = this.densityErrorBuf[0];
+    return Number.isFinite(v) && v >= 0 ? v : Number.NaN;
   }
 
   /** Density + factor evaluation for one substep (see
@@ -1298,6 +1407,8 @@ export class GpgpuLiquidPass {
     this.advanceMat.dispose();
     this.maxSpeedMat?.dispose();
     this.maxSpeedTarget?.dispose();
+    this.densityErrorMat?.dispose();
+    this.densityErrorTarget?.dispose();
     this.geo.dispose();
   }
 }

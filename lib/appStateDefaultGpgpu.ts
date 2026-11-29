@@ -835,6 +835,7 @@ f 8 1 105`,
   // The iteration / substep defaults only take effect while
   // gpgpuLiquidEnabled is on.
   gpgpuLiquidEnabled: false,
+  gpgpuLiquidSortReuseXFrame: false,
   gpgpuLiquidDensityIterations: 2,
   gpgpuLiquidDivergenceIterations: 2,
   gpgpuLiquidSubstepMaxDt: 0.002,
@@ -843,6 +844,7 @@ f 8 1 105`,
   gpgpuLiquidCflEnabled: false,
   gpgpuLiquidCflNumber: 0.4,
   gpgpuLiquidCflMinSubsteps: 3,
+  gpgpuLiquidAdaptiveEnabled: false,
   // Spring (to spawn pos)
   gpgpuSpringEnabled: false,
   gpgpuSpringStrength: 1.0,
