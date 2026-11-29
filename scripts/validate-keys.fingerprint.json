@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "994bc5f5aac3c30ba6baa6c8f6cf0e19d37f55e1daac5af3c3485147f1dc2b74",
-  "keyCount": 1738,
+  "fingerprint": "114475fe3a4433305df3f7e16f9d7a2e3c301c43cc2923da6666d64e73cb6a3a",
+  "keyCount": 1747,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -425,6 +425,15 @@
     "gpgpuLightVolumeShape",
     "gpgpuLightVolumeSoftness",
     "gpgpuLightVolumeSteps",
+    "gpgpuLiquidCflEnabled",
+    "gpgpuLiquidCflMinSubsteps",
+    "gpgpuLiquidCflNumber",
+    "gpgpuLiquidDensityIterations",
+    "gpgpuLiquidDivergenceIterations",
+    "gpgpuLiquidEnabled",
+    "gpgpuLiquidErrorTolerance",
+    "gpgpuLiquidMaxSubsteps",
+    "gpgpuLiquidSubstepMaxDt",
     "gpgpuLocalTimeGroups",
     "gpgpuMagneticBX",
     "gpgpuMagneticBY",
@@ -1743,5 +1752,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-11-28T17:15:39.023Z"
+  "recordedAt": "2026-11-29T05:31:58.697Z"
 }

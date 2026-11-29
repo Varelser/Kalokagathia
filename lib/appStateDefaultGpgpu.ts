@@ -821,6 +821,20 @@ f 8 1 105`,
   gpgpuOrientRandom: 0,
   gpgpuOrientDamping: 0,
   gpgpuOrientSlot: -1,
+  // Liquid solver (stage 6, L0): disabled at rest — no pass
+  // stands and the stock shader strings stay byte-identical.
+  // The iteration / substep defaults only take effect while
+  // gpgpuLiquidEnabled is on.
+  gpgpuLiquidEnabled: false,
+  gpgpuLiquidDensityIterations: 2,
+  gpgpuLiquidDivergenceIterations: 2,
+  gpgpuLiquidSubstepMaxDt: 0.002,
+  gpgpuLiquidMaxSubsteps: 12,
+  gpgpuLiquidErrorTolerance: 0.01,
+  gpgpuLiquidCflEnabled: false,
+  gpgpuLiquidCflNumber: 0.4,
+  gpgpuLiquidCflMinSubsteps: 3,
+  // Spring (to spawn pos)
   gpgpuSpringEnabled: false,
   gpgpuSpringStrength: 1.0,
   // Morph Targets (Kinetix integration B1a)

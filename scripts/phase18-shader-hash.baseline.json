@@ -240,6 +240,30 @@
     "AUX_POS_FRAG_PHASE20": {
       "length": 8641,
       "sha256": "a24dde6d9ef9a47db847ec501562ccf48e0e60226346ebf6560032c26c77a89f"
+    },
+    "VEL_FRAG_PREAMBLE_STAGE6": {
+      "length": 23829,
+      "sha256": "742041dcd254773026dc5ffa58372bcde52a5a71a7d60f9f1d8ef2f00db5c60f"
+    },
+    "VEL_FRAG_MAIN_SPH_GRAINS_STAGE6": {
+      "length": 18320,
+      "sha256": "938d7c7d71a7d74ba2cc46dbb8581db069b95292fce8473a1339252b29de1365"
+    },
+    "SIM_VEL_FRAG_STAGE6": {
+      "length": 127289,
+      "sha256": "516ac75f6d0a180a3e084e2a6a04b5eee17a95d22a1e62e032702772a0793a8b"
+    },
+    "buildVelocityFragment(stage6)": {
+      "length": 127289,
+      "sha256": "516ac75f6d0a180a3e084e2a6a04b5eee17a95d22a1e62e032702772a0793a8b"
+    },
+    "buildVelocityFragment(liquid-only)": {
+      "length": 92569,
+      "sha256": "d41dafcf494beda6e14c531560f40edbc60d5ea8e65e5734fd15e1d24e8d522b"
+    },
+    "buildVelocitySphGrains(liquid-only)": {
+      "length": 10619,
+      "sha256": "725d690b683ec359445531be1995fb00153893da0ca7fde3838543762a76278b"
     }
   }
 }

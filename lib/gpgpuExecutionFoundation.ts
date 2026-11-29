@@ -1,5 +1,6 @@
 import type { ParticleConfig } from '../types';
 import { getWebgpuComputeCapabilityReport } from './webgpuComputeFoundation';
+import { liquidSolverActive } from './gpgpuLiquid';
 
 export type GpgpuExecutionBackend = 'disabled' | 'webgl-gpgpu' | 'webgpu-compute';
 export type GpgpuExecutionPath = 'points' | 'lines' | 'surface' | 'volume' | 'mixed';
@@ -63,6 +64,11 @@ export function resolveGpgpuExecutionFoundation(
   if (config.gpgpuTrailEnabled) features.push('trail');
   if (config.gpgpuFluidEnabled) features.push('fluid-field');
   if (config.gpgpuSphEnabled) features.push('sph');
+  // Liquid solver (Limit plan stage 6, L0): requested while
+  // the DFSPH solver stands; the capability report below
+  // declares it WGSL-unsupported, so WebGPU requests fall
+  // back to WebGL (see webgpuComputeFoundation.ts).
+  if (liquidSolverActive(config)) features.push('liquid-solver');
   if (config.gpgpuBoidsEnabled) features.push('boids');
   if (config.gpgpuAttractorEnabled) features.push('attractor');
   if (config.gpgpuVortexEnabled) features.push('vortex');

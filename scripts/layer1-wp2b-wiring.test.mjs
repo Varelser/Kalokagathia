@@ -27,8 +27,6 @@
 //     the REP's own bindings keep reading simAttrTex.
 // (d) the stage-6 L1-2 liquid arguments in the
 //     runSimulationPasses call are byte-unchanged.
-//     (第45期統合では液体は杉判断(c)で除外のため、(d) は
-//     引数が存在しないことを確認する形に反転している。)
 // (e) the write stage has its own signature, independent of
 //     ruleLiveSignature (no interval / merged-plan inputs).
 //
@@ -94,27 +92,19 @@ check('c drawAttrTex falls back to the pre-B3 draw value',
   src.includes('const drawAttrTex = ruleAttrWriteTextureRef.current ?? attrFinalTexture ?? attrTexRef.current;'));
 check('c runSimulationPasses receives the consumer texture exactly once',
   count('attrTex: consumerAttrTex,') === 1);
-// 第45期統合: 液体は杉判断(c)で除外 — the liquid arguments are
-// not part of this tree, so the hand-off check keeps only its
-// non-liquid half (the hand-off sits inside the call) and the
-// (d) checks below pin the liquid arguments' absence.
-check('c the consumer hand-off sits inside the runSimulationPasses call (liquid args absent — 第45期統合)',
+check('c the consumer hand-off sits inside the runSimulationPasses call (before the liquid args)',
   idx('runSimulationPasses({') < idx('attrTex: consumerAttrTex,')
-  && idx('liquidPass: liquidPassRef.current,') === -1);
+  && idx('attrTex: consumerAttrTex,') < idx('liquidPass: liquidPassRef.current,'));
 check('c syncVisualUniforms receives the draw texture',
   src.includes('attrTexture: drawAttrTex,'));
 check('c pre-B3 consumers keep simAttrTex (REP bindings, spin, orient, stacks)',
   count('attrTex: simAttrTex,') >= 4);
 
-// ── (d) stage-6 L1-2 liquid arguments ────────────────────
-// 第45期統合: 液体は杉判断(c)で除外 — in this tree the liquid
-// arguments must be ABSENT (they return with the liquid
-// integration, at which point these checks flip back to
-// "present exactly once").
-check('d liquidPass argument is absent (第45期統合: 液体は杉判断(c)で除外)',
-  count('liquidPass: liquidPassRef.current,') === 0);
-check('d liquidSpareRT argument is absent (第45期統合: 液体は杉判断(c)で除外)',
-  count('liquidSpareRT: prevPosRTRef.current,') === 0);
+// ── (d) stage-6 L1-2 liquid arguments unchanged ──────────
+check('d liquidPass argument is present exactly once, unchanged',
+  count('liquidPass: liquidPassRef.current,') === 1);
+check('d liquidSpareRT argument is present exactly once, unchanged',
+  count('liquidSpareRT: prevPosRTRef.current,') === 1);
 
 // ── (e) independent write signature ──────────────────────
 const sigStart = idx('const ruleAttrWriteSignature');

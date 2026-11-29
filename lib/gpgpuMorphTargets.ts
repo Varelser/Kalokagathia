@@ -1469,10 +1469,22 @@ function erodeDropletsInPlace(
     let waterVol = 1;
     let sediment = 0;
     let prevH = sampleAt(px, pz);
+    // Showcase GS-11 v2b fix (isolated tree, 2026-11-29): track
+    // whether the droplet left the field. A droplet that ends by
+    // exhausting its lifetime inside the field deposits the
+    // sediment it still carries at its final position (below)
+    // instead of discarding it, so the only sediment that leaves
+    // the field is what physically flows out across the border.
+    let exitedField = false;
+    // Last position where the mask allowed exchange (maskFactor
+    // > 0), or the position itself when there is no mask. The
+    // lifetime-end drop lands there (see below).
+    let lastOpenX = -1;
+    let lastOpenZ = -1;
     for (let step = 0; step < maxLifetime; step++) {
       const ix = Math.floor(px);
       const iz = Math.floor(pz);
-      if (ix < 0 || iz < 0 || ix >= n - 1 || iz >= n - 1) break;
+      if (ix < 0 || iz < 0 || ix >= n - 1 || iz >= n - 1) { exitedField = true; break; }
       // Measurement (段B): droplet traffic at the current
       // position. Read-only — nothing here feeds back into
       // the height updates below.
@@ -1504,9 +1516,9 @@ function erodeDropletsInPlace(
       if (wrapX) {
         // x never kills the droplet: it folds to the other
         // edge. z still ends the run at the field borders.
-        if (pz < 0 || pz > n - 1) break;
+        if (pz < 0 || pz > n - 1) { exitedField = true; break; }
         px = wrapPosX(px);
-      } else if (px < 0 || pz < 0 || px > n - 1 || pz > n - 1) break;
+      } else if (px < 0 || pz < 0 || px > n - 1 || pz > n - 1) { exitedField = true; break; }
       const newH = sampleAt(px, pz);
       const dh = newH - prevH;
       const capacity = Math.max(-dh * speed * waterVol * capacityFactor, minCapacity);
@@ -1515,6 +1527,7 @@ function erodeDropletsInPlace(
       // scaled by the mask sampled there. A full-1 mask
       // multiplies by exactly 1, so the run stays bit-identical.
       const maskFactor = mask ? sampleGridBilinear(mask, n, oldX, oldZ) : 1;
+      if (maskFactor > 0) { lastOpenX = oldX; lastOpenZ = oldZ; }
       if (sediment > capacity || dh > 0) {
         const amount = (dh > 0 ? Math.min(dh, sediment) : sediment * depositRate) * maskFactor;
         sediment -= amount;
@@ -1529,6 +1542,46 @@ function erodeDropletsInPlace(
       prevH = newH;
       speed = Math.sqrt(Math.max(0, speed * speed + dh * gravity));
       waterVol *= 1 - evaporateRate;
+    }
+    // Lifetime end inside the field (GS-11 v2b fix): the droplet
+    // stops and drops everything it still carries, so the load
+    // returns to the field instead of vanishing. The drop lands
+    // at the last position where exchange was allowed (tracked
+    // below as lastOpenX/Z): with a mask, a droplet often ends
+    // inside the protected band where its footprint cells are
+    // all mask 0 and nothing may be deposited — but it could
+    // only have picked sediment up at an unprotected position,
+    // so that position always exists when sediment > 0. The
+    // drop itself is spread over the footprint cells weighted
+    // by each cell's mask value (renormalised), so protected
+    // cells receive exactly 0. Without a mask the last open
+    // position is simply the final position and this is exactly
+    // addAt(px, pz, sediment). A droplet that crossed the border
+    // keeps its sediment as physical outflow and deposits nothing.
+    if (!exitedField && sediment > 0) {
+      const dropX = lastOpenX >= 0 ? lastOpenX : px;
+      const dropZ = lastOpenX >= 0 ? lastOpenZ : pz;
+      if (mask) {
+        const ix = Math.max(0, Math.min(n - 2, Math.floor(dropX)));
+        const iz = Math.max(0, Math.min(n - 2, Math.floor(dropZ)));
+        const fx = Math.max(0, Math.min(1, dropX - ix));
+        const fz = Math.max(0, Math.min(1, dropZ - iz));
+        const w00 = (1 - fx) * (1 - fz) * mask[iz * n + ix];
+        const w10 = fx * (1 - fz) * mask[iz * n + ix + 1];
+        const w01 = (1 - fx) * fz * mask[(iz + 1) * n + ix];
+        const w11 = fx * fz * mask[(iz + 1) * n + ix + 1];
+        const wSum = w00 + w10 + w01 + w11;
+        if (wSum > 0) {
+          heights[iz * n + ix] += (sediment * w00) / wSum;
+          heights[iz * n + ix + 1] += (sediment * w10) / wSum;
+          heights[(iz + 1) * n + ix] += (sediment * w01) / wSum;
+          heights[(iz + 1) * n + ix + 1] += (sediment * w11) / wSum;
+          if (measure) spreadGridAt(measure.depositTotal, n, dropX, dropZ, sediment);
+        }
+      } else {
+        addAt(dropX, dropZ, sediment);
+        if (measure) spreadGridAt(measure.depositTotal, n, dropX, dropZ, sediment);
+      }
     }
   }
 }

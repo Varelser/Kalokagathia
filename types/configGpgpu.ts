@@ -859,6 +859,24 @@ export interface ParticleConfigGpgpu {
   gpgpuOrientRandom: number;
   gpgpuOrientDamping: number;
   gpgpuOrientSlot: number;
+  // Liquid solver (Limit plan stage 6, L0;
+  // lib/gpgpuLiquid.ts is the single resolution point): a
+  // DFSPH density + divergence solver added to the main pool
+  // as dedicated passes (Orient precedent: dedicated state,
+  // never a velocity-fragment input). The support radius and
+  // rest density are NOT liquid keys — the solver reads
+  // gpgpuSphRadius / gpgpuSphRestDensity. Disabled = no pass
+  // stands, no variant is selected, byte-identical stock.
+  gpgpuLiquidEnabled: boolean;
+  gpgpuLiquidDensityIterations: number;
+  gpgpuLiquidDivergenceIterations: number;
+  gpgpuLiquidSubstepMaxDt: number;
+  gpgpuLiquidMaxSubsteps: number;
+  gpgpuLiquidErrorTolerance: number;
+  gpgpuLiquidCflEnabled: boolean;
+  gpgpuLiquidCflNumber: number;
+  gpgpuLiquidCflMinSubsteps: number;
+  // Spring (to spawn pos)
   gpgpuSpringEnabled: boolean;
   gpgpuSpringStrength: number;
   // Morph Targets (Kinetix integration B1a): per-particle target points

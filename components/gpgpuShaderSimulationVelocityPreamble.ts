@@ -675,6 +675,21 @@ const VEL_FRAG_PREAMBLE_AKINCI = /* glsl */ `  // Surface tension, Akinci form (
   // stock preamble carries no trace of it.
   uniform float uSphSurfaceTensionAkinci;
 `;
+const VEL_FRAG_PREAMBLE_LIQUID = /* glsl */ `  // Liquid solver (Stage 6, L0): the DFSPH solver's control
+  // set — substep length, the density / divergence iteration
+  // counts and the error tolerance the iterations stop at.
+  // Float / int uniforms only: the solver state lives in its
+  // own passes' render targets, so NO sampler is spent here
+  // and the fragment's texture-unit count is unchanged.
+  // Spliced in only behind the liquidSolver option, in the
+  // Phase 19 manner — the stock preamble carries no trace
+  // of it.
+  uniform bool  uLiquidEnabled;
+  uniform float uLiquidSubstepDt;
+  uniform int   uLiquidDensityIterations;
+  uniform int   uLiquidDivergenceIterations;
+  uniform float uLiquidErrorTolerance;
+`;
 // Local time (Layer 1 WP9, phase D): the per-group time
 // factor's entry table — a uniform vec4 array plus a count
 // (lib/gpgpuLocalTime.ts: packLocalTimeEntries). Float / int
@@ -756,6 +771,10 @@ export interface VelocityPreambleVariantOptions {
   // Phase 24: the Akinci surface-tension uniform. Same
   // discipline — the default preamble stays byte-identical.
   sphAkinci?: boolean;
+  // Stage 6 (L0): the liquid (DFSPH) solver control set.
+  // Same discipline — the default preamble stays
+  // byte-identical, and the set spends no sampler.
+  liquidSolver?: boolean;
   // Layer 1 WP9 (phase D): the local-time entry table.
   // Same discipline — the default preamble stays
   // byte-identical, and the set spends no sampler.
@@ -876,6 +895,7 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
     + (options?.flip3dCouple ? VEL_FRAG_PREAMBLE_FLIP3D : '')
     + (options?.steeringSeek ? VEL_FRAG_PREAMBLE_STEERING : '')
     + (options?.sphAkinci || options?.surfaceTension ? VEL_FRAG_PREAMBLE_AKINCI : '')
+    + (options?.liquidSolver ? VEL_FRAG_PREAMBLE_LIQUID : '')
     + (options?.grainsPileXsph ? VEL_FRAG_PREAMBLE_PILE : '')
     + (options?.attractor2 ? VEL_FRAG_PREAMBLE_ATTRACTOR2 : '')
     + (options?.attractor3 ? VEL_FRAG_PREAMBLE_ATTRACTOR3 : '')
@@ -931,3 +951,4 @@ export const VEL_FRAG_PREAMBLE_PHASE20 = buildVelocityPreamble({ grainsFullScan:
 export const VEL_FRAG_PREAMBLE_PHASE24 = buildVelocityPreamble({ grainsFullScan: true, flip3dCouple: true, steeringSeek: true, sphAkinci: true });
 export const VEL_FRAG_PREAMBLE_PHASE27 = buildVelocityPreamble({ grainsFullScan: true, flip3dCouple: true, steeringSeek: true, sphAkinci: true, attractor2: true });
 export const VEL_FRAG_PREAMBLE_PHASE29 = buildVelocityPreamble({ grainsFullScan: true, flip3dCouple: true, steeringSeek: true, sphAkinci: true, attractor2: true, attractor3: true, attractor4: true });
+export const VEL_FRAG_PREAMBLE_STAGE6 = buildVelocityPreamble({ grainsFullScan: true, flip3dCouple: true, steeringSeek: true, sphAkinci: true, attractor2: true, attractor3: true, attractor4: true, liquidSolver: true });

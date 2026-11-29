@@ -20,6 +20,7 @@ import { fieldInstancesActive } from './gpgpuFieldInstances';
 import { pathAssetExtended, steeringPathAssetActive, steeringCrowdPathAssetActive } from './gpgpuPathAssets';
 import { relDragActive, spinChannelActive, targetSpeedActive } from './gpgpuSpeedDragSpin';
 import { orientChannelActive } from './gpgpuOrient';
+import { liquidSolverActive } from './gpgpuLiquid';
 import { ageFreeCurvesActive } from './gpgpuAgeFreeCurves';
 import { distributionActive } from './gpgpuDistribution';
 import { predationActive } from './gpgpuPredation';
@@ -293,6 +294,14 @@ function getRequestedGpgpuFeatures(config: ParticleConfig): string[] {
   // those configs to WebGL instead of silently dropping the
   // posture. Never requested at the default (channel off).
   if (orientChannelActive(config)) features.push('orient-channel');
+  // Liquid solver (Limit plan stage 6, L0): the DFSPH solver
+  // lives in dedicated WebGL state passes (liquidStateA/B)
+  // beside the main pool — no WGSL counterpart exists.
+  // Declaring the gap (deliberately NOT added to the
+  // supported list) routes those configs to WebGL instead of
+  // silently dropping the solver. Never requested at the
+  // default (solver off).
+  if (liquidSolverActive(config)) features.push('liquid-solver');
   // Age free curves (Grammar 2.0 stage 2, B4): a target's
   // free control-point curve over age is evaluated by the
   // WebGL shader variants only — the WGSL twins carry the

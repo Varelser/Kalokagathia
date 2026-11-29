@@ -165,6 +165,12 @@ export interface VelocityFragmentVariantOptions {
   // additions: the term reuses the Particle Life meander
   // uniforms the stock preamble already declares.
   meanderStandalone?: boolean;
+  // Stage 6 (L0): liquid solver (preamble control-uniform
+  // set + the SPH head's declaration-only liquid section),
+  // spliced in in the same manner — only while the liquid
+  // solver key is on. The preamble set spends no sampler,
+  // so the fragment's texture-unit count is unchanged.
+  liquidSolver?: boolean;
   // Layer 1 WP9 (phase D): local time (preamble entry-table
   // uniform set + the helpers factor function + the tail's
   // capture-boundary scaling), spliced in in the same
@@ -227,6 +233,17 @@ export const SIM_VEL_FRAG_PHASE29 =
   buildVelocitySphGrains({ grainsFullScan: true, sphAkinci: true }) +
   buildVelocityTail({ flip3dCouple: true });
 
+// Stage 6 (L0): the full Stage 6 string — every Phase 29
+// variant plus the liquid solver additions (preamble
+// control-uniform set and the SPH head's declaration-only
+// liquid section). The strings above are unchanged.
+export const SIM_VEL_FRAG_STAGE6 =
+  buildVelocityPreamble({ grainsFullScan: true, flip3dCouple: true, steeringSeek: true, sphAkinci: true, attractor2: true, attractor3: true, attractor4: true, liquidSolver: true }) +
+  VEL_FRAG_HELPERS +
+  buildMainForcesFragment(undefined, { steeringSeek: true, attractor2: true, attractor3: true, attractor4: true }) +
+  buildVelocitySphGrains({ grainsFullScan: true, sphAkinci: true, liquidSolver: true }) +
+  buildVelocityTail({ flip3dCouple: true });
+
 // Builds the effective velocity fragment shader with a user's custom GLSL
 // force snippet injected at the placeholder above — after every built-in
 // force has been accumulated into `vel`, before the speed clamp, damping
@@ -251,7 +268,7 @@ export function buildVelocityFragment(customCode: string, forceOrder?: string, o
   // Phase 19 gate fix: a Phase 19 variant option rebuilds the
   // affected chunks in their variant form. With no variant on,
   // the historical paths above are untouched.
-  const hasVariant = !!options?.grainsFullScan || !!options?.flip3dCouple || !!options?.steeringSeek || !!options?.sphAkinci || !!options?.attractor2 || !!options?.attractor3 || !!options?.attractor4 || !!options?.grainsPileXsph || !!options?.crowd || !!options?.particleRules || !!options?.particleRulesLive || !!options?.spawnAlloc || !!options?.spawnEventDemand || !!options?.emitterVelocity || !!options?.emitterList || !!options?.fieldInstances || !!options?.fieldExt || !!options?.surfaceTension || !!options?.pathAssets || !!options?.crowdPathAssets || !!options?.relDrag || !!options?.targetSpeed || !!options?.ageFreeVelocity || !!options?.ageFreeForce || !!options?.meanderStandalone || !!options?.localTime || !!options?.rigidFree;
+  const hasVariant = !!options?.grainsFullScan || !!options?.flip3dCouple || !!options?.steeringSeek || !!options?.sphAkinci || !!options?.attractor2 || !!options?.attractor3 || !!options?.attractor4 || !!options?.grainsPileXsph || !!options?.crowd || !!options?.particleRules || !!options?.particleRulesLive || !!options?.spawnAlloc || !!options?.spawnEventDemand || !!options?.emitterVelocity || !!options?.emitterList || !!options?.fieldInstances || !!options?.fieldExt || !!options?.surfaceTension || !!options?.pathAssets || !!options?.crowdPathAssets || !!options?.relDrag || !!options?.targetSpeed || !!options?.ageFreeVelocity || !!options?.ageFreeForce || !!options?.meanderStandalone || !!options?.liquidSolver || !!options?.localTime || !!options?.rigidFree;
   const base = !hasVariant && (!forceOrder || isDefaultGpgpuForceOrder(forceOrder))
     ? SIM_VEL_FRAG
     : buildVelocityPreamble(options) + buildVelocityHelpers(options) + buildMainForcesFragment(forceOrder, options)

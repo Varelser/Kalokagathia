@@ -42,7 +42,7 @@
 //     script keys (total re-pinned 2026-11-28 by WP11 phase C:
 //     glslSharedSnippets + the six replacement keys; 1,703 ->
 //     1,710; re-pinned again 2026-11-29 at the 第45期統合
-//     fixed value: 1,738).
+//     fixed value: 1,738). 液体統合で 1,747 へ再ピン.
 //
 // Run: node scripts/layer1-wp11-script-bake.test.mjs
 
@@ -385,8 +385,8 @@ check('e a non-object output set is refused without throwing',
   const record = JSON.parse(readFileSync(join(ROOT, 'scripts/validate-keys.fingerprint.json'), 'utf8'));
   const six = ['gpgpuScriptEnabled', 'gpgpuScriptTarget', 'gpgpuScriptSource',
     'gpgpuScriptSeed', 'gpgpuScriptFormatVersion', 'gpgpuScriptOutputHash'];
-  check('i the fingerprint record carries the six script keys at 1,738 total',
-    six.every((k) => record.keys.includes(k)) && record.keyCount === 1738
+  check('i the fingerprint record carries the six script keys at 1,747 total',
+    six.every((k) => record.keys.includes(k)) && record.keyCount === 1747
       && record.keyCount === record.keys.length,
     `keyCount=${record.keyCount}`);
 }

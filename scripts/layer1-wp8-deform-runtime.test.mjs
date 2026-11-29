@@ -46,9 +46,7 @@
 //     visual updates bind uSpinTex on the splat material.
 // (h) untouched pins: the stage-6 liquid block of the
 //     passes and the MainSphGrains shader file keep their
-//     sha256. (第45期統合: 液体は杉判断(c)で除外のため、
-//     液体ブロックのピンは不在の確認に反転し、MainSphGrains
-//     のピンは製品系譜の値に付け替えた。)
+//     sha256.
 //
 // Run: node scripts/layer1-wp8-deform-runtime.test.mjs
 
@@ -363,19 +361,21 @@ function glslApplyPacked(p0, packed, count, colData, ffdBase) {
 // ── (h) untouched pins ────────────────────────────────────
 {
   const passes = read('components/gpgpuSimulationPasses.ts');
-  // 第45期統合: 液体は杉判断(c)で除外 — the stage-6 liquid
-  // block is not part of this tree, so its sha256 pin is
-  // replaced by an absence pin.
   const liquidStart = passes.lastIndexOf(' // Liquid solver (Limit plan stage 6, L1-2)');
-  check('h no stage-6 liquid block in this tree (第45期統合: 液体は杉判断(c)で除外)',
-    liquidStart === -1);
+  const liquidBlock = passes.slice(liquidStart, passes.indexOf('export const SDF_SHAPE_IDS'));
+  check('h the stage-6 liquid block keeps its sha256 pin (untouched)',
+    // Pin updated 2026-11-29 (Stage 6 L2 GLSL port landed: the liquid block was
+    // replaced with the paper-form DFSPH; new block sha pinned here. Layer 1 final check).
+    // Pin updated 2026-11-29 (Stage 6 L2 fix: integration connection + texel-exclusion
+    // removal changed the liquid block again; new block sha pinned here).
+    // Pin updated 2026-11-29 (Stage 6 L2 FPS optimisation: frame-head sort reused
+    // across substeps; liquid block grew 5,453 -> 7,578 chars, new sha pinned here).
+    // Pin updated 2026-11-29 (Stage 6 CFL floor (min substeps) landed: liquid block changed
+    // again; new block sha pinned here).
+    sha256(liquidBlock) === 'c0d0a981003ba0fd7bc5ab117711d0b7a8f1826046030c75ede69e469d962a3d', sha256(liquidBlock));
   check('h the MainSphGrains shader file keeps its sha256 pin (untouched)',
-    // Re-pinned 2026-11-29 (第45期統合): the file in this tree
-    // is byte-identical to the product tree (v2.26.0) file —
-    // sha256 verified in both trees — so the pin is the
-    // product-lineage value.
     sha256(read('components/gpgpuShaderSimulationVelocityMainSphGrains.ts'))
-      === 'b2ad88dbe6b6e054b6a0d0dfd60cce1708f80802d64469d570f2e2b5110eac06');
+      === '15941507f7c288f0f615b98d18aec35e566b545d22d6a2c95c21a69fbf0fa0ef');
 }
 
 // ── bake agreement: config key → initial data ────────────

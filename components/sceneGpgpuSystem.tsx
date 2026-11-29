@@ -105,6 +105,8 @@ import { GpgpuAttrFeedbackPass } from './gpgpuAttrFeedbackPass';
 import { GpgpuSpinPass } from './gpgpuSpinPass';
 import { resolveSpin, spinChannelActive } from '../lib/gpgpuSpeedDragSpin';
 import { GpgpuOrientPass, computeVelocityAlignStats, getActiveOrientPass } from './gpgpuOrientPass';
+import { GpgpuLiquidPass } from './gpgpuLiquidPass';
+import { liquidSolverActive } from '../lib/gpgpuLiquid';
 import { getActiveAuxMaterials } from './useGpgpuSimulationAssets';
 import { orientChannelActive, resolveOrient } from '../lib/gpgpuOrient';
 import {
@@ -2049,6 +2051,13 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   const cachePlaybackPosTexRef = useRef<THREE.DataTexture | null>(null);
   const cachePlaybackOrientTexRef = useRef<THREE.DataTexture | null>(null);
   const cachePlaybackFrameRef = useRef<StateCachePlaybackFrameData | null>(null);
+  // Liquid solver state (Limit plan stage 6, L0-4): the
+  // DFSPH state pass (liquidStateA/B) and its published
+  // liquidStateA texture. L0 stands the pass and initialises
+  // its state only — no consumer reads the texture yet.
+  const liquidPassRef = useRef<GpgpuLiquidPass | null>(null);
+  const liquidSignatureRef = useRef('');
+  const liquidTextureRef = useRef<THREE.Texture | null>(null);
   // Vellum XPBD components (Phase 19 stage 3): throttled
   // readback bookkeeping for labelVellumComponents.
   const vellumComponentFrameRef = useRef(0);
@@ -2315,6 +2324,9 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     cachePlaybackOrientTexRef.current?.dispose();
     cachePlaybackOrientTexRef.current = null;
     cachePlaybackFrameRef.current = null;
+    liquidPassRef.current?.dispose();
+    liquidPassRef.current = null;
+    liquidTextureRef.current = null;
     attrChainPassRef.current?.dispose();
     attrChainPassRef.current = null;
     attrMappingPassRef.current?.dispose();
@@ -2853,6 +2865,40 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       orientSignatureRef.current = '';
     }
 
+    // Liquid solver state (Limit plan stage 6, L0-4): the
+    // DFSPH state pass stands only while the solver is
+    // enabled, on the WebGL route only (the capability
+    // registry routes liquid configs there — 'liquid-solver'
+    // is declared unsupported for WGSL). L0 initialises the
+    // state from the current positions each frame and
+    // publishes liquidStateA; the solver steps and consumers
+    // arrive with L1/L2. State format v2 (L2 paper-form
+    // port): run() seeds the full state only on the first
+    // call after a rebuild and afterwards re-seeds only the
+    // working positions, so the parked p/ρ² fields (the
+    // warm start) survive across frames. Lifecycle mirrors
+    // the orient pass above: rebuilt on a signature change
+    // (texSize plus the state-format version), disposed
+    // otherwise, so toggling the solver off frees every
+    // liquid target.
+    if (liquidSolverActive(config) && !routing.useWebGPU) {
+      if (liquidSignatureRef.current !== `liquid-state-v2|${texSize}` || !liquidPassRef.current) {
+        liquidSignatureRef.current = `liquid-state-v2|${texSize}`;
+        liquidPassRef.current?.dispose();
+        liquidPassRef.current = new GpgpuLiquidPass(texSize);
+        liquidTextureRef.current = null;
+      }
+      liquidTextureRef.current = liquidPassRef.current.run(glCtx, {
+        posTex: posIn.texture,
+        restDensity: config.gpgpuSphRestDensity ?? 2.0,
+      });
+    } else if (liquidPassRef.current) {
+      liquidPassRef.current.dispose();
+      liquidPassRef.current = null;
+      liquidTextureRef.current = null;
+      liquidSignatureRef.current = '';
+    }
+
     // Grammar 2.0 stage 1 (slice 1A): the REP runs after the
     // attribute stages (its slot variables read the final
     // attribute texture) and before the sim passes (its output
@@ -3311,6 +3357,19 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         vellumStateIn,
         vellumStateOut,
         vellumSpareRT: prevPosRTRef.current,
+        // Liquid solver (stage 6, L1-2): the state pass
+        // stood by the L0 wiring above, plus the same
+        // Verlet previous-position target as the write-back
+        // spare. Since L3 the runner's solve borrows it
+        // directly after the velocity render, before the
+        // position pass — so while Verlet stands (the
+        // position pass still has to read the previous
+        // positions from it) the runner resolves the solve
+        // off and only this seeding stands. The pass is
+        // null while the solver is off or on the WebGPU
+        // route, and absent extras skip the solve entirely.
+        liquidPass: liquidPassRef.current,
+        liquidSpareRT: prevPosRTRef.current,
         blitMat,
         grainsCellKeyMat,
         grainsBitonicMat: bitonicMat,

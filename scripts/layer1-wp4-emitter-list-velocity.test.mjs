@@ -54,9 +54,7 @@
 //     lines are the single form's verbatim; the burst guard
 //     and the event block's precedence are unchanged.
 // (e) wiring: assets + passes source pins; the stage-6
-//     liquid block sha256 pin. (第45期統合: 液体は杉判断
-//     (c)で除外のため、液体ブロックのピンは不在の確認に
-//     反転している。)
+//     liquid block sha256 pin.
 //
 // Run: node scripts/layer1-wp4-emitter-list-velocity.test.mjs
 
@@ -305,15 +303,20 @@ const cfg = (over) => ({ ...M.DEFAULT_CONFIG, ...over });
   check('e passes: both uniforms supplied from the column supply (velocity block)',
     passes.includes('if (fu.uEmittersBase) fu.uEmittersBase.value = fieldSupply ? fieldSupply.emittersBase : 0;')
     && passes.includes('if (fu.uEmitterCount) fu.uEmitterCount.value = fieldSupply ? fieldSupply.emitterCount : 0;'));
-  // 第45期統合: 液体は杉判断(c)で除外 — the stage-6 liquid
-  // block is not part of this tree. The position/sha256 checks
-  // against it are replaced by an absence pin; the supply
-  // additions themselves stand (checked above and below).
   const liquidStart = passes.lastIndexOf(' // Liquid solver (Limit plan stage 6, L1-2)');
-  check('e passes: the supply additions are present (fu.uEmittersBase supply stands)',
-    passes.indexOf('fu.uEmittersBase') > -1);
-  check('e passes: no stage-6 liquid block in this tree (第45期統合: 液体は杉判断(c)で除外)',
-    liquidStart === -1);
+  check('e passes: the supply additions precede the stage-6 liquid block',
+    liquidStart > -1 && passes.indexOf('fu.uEmittersBase') < liquidStart);
+  const liquidBlock = passes.slice(liquidStart, passes.indexOf('export const SDF_SHAPE_IDS'));
+  check('e passes: liquid block sha256 pin (untouched by this phase)',
+    // Pin updated 2026-11-29 (Stage 6 L2 GLSL port landed: the liquid block was
+    // replaced with the paper-form DFSPH; new block sha pinned here. Layer 1 final check).
+    // Pin updated 2026-11-29 (Stage 6 L2 fix: integration connection + texel-exclusion
+    // removal changed the liquid block again; new block sha pinned here).
+    // Pin updated 2026-11-29 (Stage 6 L2 FPS optimisation: frame-head sort reused
+    // across substeps; liquid block grew 5,453 -> 7,578 chars, new sha pinned here).
+    // Pin updated 2026-11-29 (Stage 6 CFL floor (min substeps) landed: liquid block changed
+    // again; new block sha pinned here).
+    sha256(liquidBlock) === 'c0d0a981003ba0fd7bc5ab117711d0b7a8f1826046030c75ede69e469d962a3d');
 }
 
 console.log(`layer1-wp4-emitter-list-velocity: ${checks - failures}/${checks} checks passed`);

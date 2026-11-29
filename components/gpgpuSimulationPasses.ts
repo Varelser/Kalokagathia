@@ -80,6 +80,9 @@ import {
   type Flip3dTargets,
 } from './gpgpuFlip3dPasses';
 import { contactReplayEnabled, type GpgpuContactPass } from './gpgpuContactPass';
+import { LIQUID_SPACING_PER_SUPPORT, liquidSolverActive, planLiquidSubsteps, planLiquidSubstepsCfl, resolveLiquid } from '../lib/gpgpuLiquid';
+import { LIQUID_STAGE_ORDER } from './gpgpuLiquidPass';
+import type { GpgpuLiquidPass, LiquidSortSupply, LiquidStageId } from './gpgpuLiquidPass';
 
 /**
  * Fill the multi-body mesh SDF uniforms of one sim material from
@@ -626,6 +629,20 @@ export function runSimulationPasses(args: {
   grainsBitonicMat?: THREE.ShaderMaterial;
   grainsSortRTA?: THREE.WebGLRenderTarget | null;
   grainsSortRTB?: THREE.WebGLRenderTarget | null;
+  // Liquid solver (Limit plan stage 6, L1-2): the DFSPH
+  // state pass (components/gpgpuLiquidPass.ts) and a scratch
+  // target for the velocity write-back — the scene passes
+  // the Verlet previous-position target, the same spare the
+  // Vellum / pile iterations use, sequentially. Since L3
+  // the solve borrows it directly after the velocity
+  // render, BEFORE the position pass — which is why the
+  // runner resolves the solve off while Verlet stands
+  // (the position pass still has to read the previous
+  // positions from it then). All optional: absent extras
+  // skip the solver entirely, and the replica-stack
+  // runner passes none of them.
+  liquidPass?: GpgpuLiquidPass | null;
+  liquidSpareRT?: THREE.WebGLRenderTarget | null;
   // Grains pile solver (Stage C): the lambda / delta materials,
   // the lambda target, the pile-start snapshot target and a
   // spare target for the iteration ping-pong (the scene passes
@@ -1041,8 +1058,20 @@ export function runSimulationPasses(args: {
   // shader's texture-unit downgrade applies — the pile
   // materials carry few samplers and are not gated by it.
   const pilePlan = resolveGrainsPilePlan(config);
-  const grainsGrid = grainsCellGrid(config.gpgpuBounceRadius, Math.max(0.001, config.gpgpuGrainsSize || 0), pilePlan.active ? pilePlan.supportRadius : undefined);
-  const grainsCellTex = (resolveGrainsCellSortActive(config, getMaxTextureImageUnits()) || pilePlan.active) && args.grainsCellKeyMat && args.grainsBitonicMat && args.grainsSortRTA && args.grainsSortRTB
+  // Liquid solver (stage 6, design §3.3): while the solver
+  // is enabled the cell sort MUST stand (its DFSPH neighbour
+  // search has no scan fallback), so the build condition
+  // gains the liquid term and the grid's support radius
+  // covers the liquid h (gpgpuSphRadius) alongside the pile
+  // plan's — cell size >= max(gd, h) keeps both consumers'
+  // 27-cell windows complete. With the solver off both
+  // expressions are the pre-stage-6 ones verbatim.
+  const liquidSortActive = liquidSolverActive(config);
+  const grainsGridSupport = pilePlan.active
+    ? (liquidSortActive ? Math.max(pilePlan.supportRadius, Math.max(0.001, config.gpgpuSphRadius || 0)) : pilePlan.supportRadius)
+    : (liquidSortActive ? Math.max(0.001, config.gpgpuSphRadius || 0) : undefined);
+  const grainsGrid = grainsCellGrid(config.gpgpuBounceRadius, Math.max(0.001, config.gpgpuGrainsSize || 0), grainsGridSupport);
+  const grainsCellTex = (resolveGrainsCellSortActive(config, getMaxTextureImageUnits()) || pilePlan.active || liquidSortActive) && args.grainsCellKeyMat && args.grainsBitonicMat && args.grainsSortRTA && args.grainsSortRTB
     ? runGrainsCellSortPass({
       gl,
       simScene,
@@ -1057,6 +1086,64 @@ export function runSimulationPasses(args: {
       bitonicMat: args.grainsBitonicMat,
     })
     : null;
+
+  // Liquid integration connection (stage 6, L3): the single
+  // resolution the DFSPH solve (runLiquidSolveStep, invoked
+  // directly after the velocity render), the position gain
+  // and the contact suppression below all share. The solve
+  // stands only while the solver is enabled AND the scene
+  // supplied the pass, a spare target, the blit material
+  // and the sort pool (absent extras — replica stacks —
+  // skip it whole), the frame advances (dt > 0, as the
+  // pre-L3 block also required), and Verlet is OFF: the
+  // spare is the Verlet previous-position target, which
+  // the position pass still has to read when Verlet
+  // stands, and the Verlet advance form is not the
+  // Σ subDt · v premise the solver's Δv is computed
+  // against — so under Verlet the solve is resolved off
+  // rather than run in a form it cannot satisfy (the
+  // scene still seeds the state pass; nothing solves).
+  const liquidPass = args.liquidPass ?? null;
+  const liquidSpare = args.liquidSpareRT ?? args.vellumSpareRT ?? null;
+  const liquidIntegrate = liquidSolverActive(config) && !!liquidPass && !!liquidSpare && !!args.blitMat
+    && !!args.grainsCellKeyMat && !!args.grainsBitonicMat && !!args.grainsSortRTA && !!args.grainsSortRTB
+    && dt > 0 && !config.gpgpuVerletEnabled;
+
+  // Liquid sort reuse (stage 6, FPS optimisation —
+  // STAGE6_L2_FPS_PROFILE_RECORD): the single resolution
+  // of whether the DFSPH solve may consume the frame sort
+  // directly, for every substep. The frame sort is built
+  // from the frame-start positions (posIn) — the very
+  // values the solver's seed copies verbatim into its
+  // working positions — so while the solve's own grid
+  // (liquidSortGrid, in the liquid block below) coincides
+  // with the frame grid, the frame sort IS the sort the
+  // pre-optimisation code built at the first substep
+  // head, and the later substep heads' rebuilds only
+  // re-sorted working positions that had moved by at
+  // most |v| · subDt since (the profile record's replica
+  // verification: window density error / saturation / KE
+  // unchanged to replica precision, missed pairs at most
+  // 1 in 595,524). While the grids differ (the pile plan
+  // can enlarge the frame grid beyond the liquid h), the
+  // resolution is null and the solve builds its own sort
+  // once, at its head, as it used to at every substep
+  // head. Pure CPU-side resolution: no GL work, and null
+  // whenever the solve does not stand.
+  const liquidFrameSort: LiquidSortSupply | null = (() => {
+    if (!liquidIntegrate || !grainsCellTex) return null;
+    const lg = liquidSortGrid(config);
+    if (lg.origin !== grainsGrid.origin || lg.cellSize !== grainsGrid.cellSize
+      || lg.dimX !== grainsGrid.dimX || lg.dimY !== grainsGrid.dimY || lg.dimZ !== grainsGrid.dimZ) return null;
+    return {
+      sortTex: grainsCellTex,
+      origin: grainsGrid.origin,
+      cellSize: grainsGrid.cellSize,
+      dimX: grainsGrid.dimX,
+      dimY: grainsGrid.dimY,
+      dimZ: grainsGrid.dimZ,
+    };
+  })();
 
   // Vellum (Phase AR): the single resolution every Vellum
   // consumer in this runner shares. While active, the lifecycle
@@ -1643,11 +1730,82 @@ export function runSimulationPasses(args: {
   gl.setRenderTarget(velOut);
   gl.render(simScene, simCamera);
 
+  // Liquid solver (stage 6, L3 integration connection):
+  // the DFSPH correction runs HERE — directly on the
+  // velocity pass's output, before the contact replay and
+  // the position render — so the position pass integrates
+  // the CORRECTED velocity in this same frame (the pre-L3
+  // placement ran the solve at the runner's tail, where
+  // the corrected velocity could only reach the NEXT
+  // frame's integration and the working positions' advance
+  // was discarded at frame end; the L2 V2 diagnosis §7
+  // fixed that lag, with the 60× gain below, as the cause
+  // of the density-error blow-up). The solve body itself
+  // lives below the runner (runLiquidSolveStep).
+  // While the solve stands, the position advance below is
+  // resolved to the solver's time scale (see the uSpeed
+  // assignment) and the contact replay is suppressed (it
+  // mirrors the position pass and cannot mirror either).
+  if (liquidIntegrate) {
+    runLiquidSolveStep({
+      gl, simScene, simCamera, simMesh, config, dt, texSize,
+      posIn, velOut,
+      liquidPass: liquidPass!, liquidSpare: liquidSpare!, blitMat: args.blitMat!,
+      grainsCellKeyMat: args.grainsCellKeyMat!, grainsBitonicMat: args.grainsBitonicMat!,
+      grainsSortRTA: args.grainsSortRTA!, grainsSortRTB: args.grainsSortRTB!,
+      frameSort: liquidFrameSort,
+    });
+    // While the solve consumed the frame sort directly
+    // (liquidFrameSort), the shared pool still holds it
+    // and this rebuild is skipped. Otherwise the solve
+    // built its own sort into the pool (once, from the
+    // seeded working positions); rebuild the frame sort
+    // from the frame-start positions so the position
+    // pass's projection segment and the pile solver read
+    // the sort they were promised. The build is a pure
+    // function of (posIn, texSize, grid) and the
+    // ping-pong parity depends only on texSize, so the
+    // rebuilt sort lands in the same target the frame
+    // build returned (grainsCellTex) — the bindings below
+    // need no change.
+    if (grainsCellTex && !liquidFrameSort) {
+      runGrainsCellSortPass({
+        gl,
+        simScene,
+        simCamera,
+        simMesh,
+        posTexture: posIn.texture,
+        texSize,
+        grid: grainsGrid,
+        sortRTA: args.grainsSortRTA!,
+        sortRTB: args.grainsSortRTB!,
+        cellKeyMat: args.grainsCellKeyMat!,
+        bitonicMat: args.grainsBitonicMat!,
+      });
+    }
+  }
+
   posSimMat.uniforms.uPosTex.value = posIn.texture;
   posSimMat.uniforms.uVelTex.value = velOut.texture;
   posSimMat.uniforms.uDelta.value = dt;
   posSimMat.uniforms.uTime.value = time;
-  posSimMat.uniforms.uSpeed.value = config.gpgpuSpeed;
+  // Liquid integration (stage 6, L3): uSpeed enters the
+  // position fragment ONLY in the advance terms
+  // (vel · uDelta · uSpeed · 60, and the Verlet branch's
+  // · 30 half-step form), so it is the gain lever for the
+  // integration connection. While the DFSPH solve stands
+  // (liquidIntegrate), the solver's Δv was computed
+  // against a frame advance of Σ subDt · v = dt · v —
+  // resolving uSpeed to 1/60 makes the position advance
+  // total exactly vel · dt (the pre-L3 stock resolution
+  // advanced vel · dt · speed · 60, a 60× gain on every
+  // correction at the gate's speed 1 — the L2 V2
+  // diagnosis §7 main cause). The gpgpuSpeed key then no
+  // longer scales the advance while the solver stands
+  // (it still scales the velocity pass's own terms);
+  // with the solver off the value is the key verbatim
+  // and the pass is byte-for-byte the stock behaviour.
+  posSimMat.uniforms.uSpeed.value = liquidIntegrate ? 1 / 60 : config.gpgpuSpeed;
   posSimMat.uniforms.uBounceRadius.value = config.gpgpuBounceRadius;
   // Vellum (Phase AR): age advance is resolved off while the
   // solver is active (a respawn would shred the grid), and the
@@ -2027,9 +2185,14 @@ export function runSimulationPasses(args: {
   // replay cannot mirror (Verlet / Grains projection /
   // Vellum / Rigid — the same family the lifecycle
   // resolutions protect) the pass is suppressed instead and
-  // hit / hits read 0.
+  // hit / hits read 0. Stage 6 L3 adds the liquid solve to
+  // that family: while it stands, the velocity the replay
+  // would read is the DFSPH-corrected one and the position
+  // advance runs at the solver's dt · v scale — neither is
+  // the stock advance (delta · speed · 60) the replay
+  // re-derives, so it suppresses the same way.
   if (args.contactPass) {
-    if (contactReplayEnabled({
+    if (!liquidIntegrate && contactReplayEnabled({
       verletEnabled: config.gpgpuVerletEnabled,
       grainsProjection: grainsProjectionActive(config),
       vellum: vellum.active,
@@ -2396,6 +2559,209 @@ export function runSimulationPasses(args: {
       simMesh.material = args.blitMat;
       gl.setRenderTarget(velOut);
       gl.render(simScene, simCamera);
+    }
+  }
+
+}
+
+  // Liquid solver (Limit plan stage 6, L1-2): the DFSPH
+  // write-back solve (design §2.2 (i) — the velocity
+  // fragment is never touched), extracted from the runner
+  // so it can run at the L3 slot — directly after the
+  // velocity render, before the contact replay and the
+  // position render (the runner calls it there; module
+  // function declarations hoist, so the definition stays
+  // at the runner's tail, where this block has always
+  // lived). The runner's liquidIntegrate resolution is
+  // the gate: enabled AND the scene supplied the pass,
+  // the sort pool, a spare target and the blit material,
+  // dt > 0, and Verlet off; absent extras (replica
+  // stacks) skip it whole and velOut stays verbatim.
+  // The pass group reads velOut — the velocity pass's
+  // fresh output — and lands each correction back over
+  // velOut through the spare target, the XPBD
+  // reconstruction's own pattern, so the position pass
+  // integrates the corrected velocity in the same frame
+  // at the solver's time scale (the runner's uSpeed
+  // resolution). Substeps derive from the frame dt and
+  // the keys only (planLiquidSubsteps — never from
+  // wall-clock load, design §4.3 C8); the CFL estimation
+  // (FPS round 2) may only reduce that count, from the
+  // simulation's own measured maximum speed — still a
+  // deterministic function of the state, never of load.
+  // The neighbour sort
+  // supply is resolved once per step (FPS optimisation,
+  // STAGE6_L2_FPS_PROFILE_RECORD): while the runner's
+  // frame sort stands on the solver's own grid it is
+  // reused for every substep — it was built from the
+  // frame-start positions, the very values the seed
+  // copies into the working positions, and the walks
+  // judge every candidate by its CURRENT working
+  // position, so only cell membership is as old as the
+  // frame head (per-substep movement is bounded by
+  // |v| · subDt; the profile record's replica
+  // verification found the window statistics unchanged
+  // to replica precision and missed pairs at most
+  // 1 / 595,524). Otherwise the solve builds its own
+  // sort once, from the seeded working positions, and
+  // the runner rebuilds the frame sort right after this
+  // returns, for the position / pile consumers (the
+  // pre-optimisation code rebuilt the sort at every
+  // substep head — 106 passes a build, 954 a frame at
+  // the gate's plan). Gravity keeps its stock
+  // placement — the velocity pass applies it once per
+  // frame (the twin applies it per substep; the L3
+  // scope leaves that as is).
+/** The DFSPH solve's own sort grid: cell size >= the
+ *  liquid h (gpgpuSphRadius) over the grains diameter —
+ *  the grid the sort supply is resolved against. The
+ *  runner's frame-sort reuse resolution (liquidFrameSort)
+ *  compares the frame grid against this very function,
+ *  so the two sides can never drift apart. */
+function liquidSortGrid(config: ParticleConfig): GrainsCellGrid {
+  const radius = Math.max(0.001, config.gpgpuSphRadius || 0);
+  return grainsCellGrid(config.gpgpuBounceRadius, Math.max(0.001, config.gpgpuGrainsSize || 0), radius);
+}
+
+function runLiquidSolveStep(args: {
+  gl: THREE.WebGLRenderer;
+  simScene: THREE.Scene;
+  simCamera: THREE.Camera;
+  simMesh: THREE.Mesh;
+  config: ParticleConfig;
+  dt: number;
+  texSize: number;
+  posIn: THREE.WebGLRenderTarget;
+  velOut: THREE.WebGLRenderTarget;
+  liquidPass: GpgpuLiquidPass;
+  liquidSpare: THREE.WebGLRenderTarget;
+  blitMat: THREE.ShaderMaterial;
+  grainsCellKeyMat: THREE.ShaderMaterial;
+  grainsBitonicMat: THREE.ShaderMaterial;
+  grainsSortRTA: THREE.WebGLRenderTarget;
+  grainsSortRTB: THREE.WebGLRenderTarget;
+  // The runner's frame sort, offered for reuse while it
+  // stands on the solver's own grid (the liquidFrameSort
+  // resolution — null otherwise, and the solve builds
+  // its own sort once, below).
+  frameSort?: LiquidSortSupply | null;
+}): void {
+  const { gl, simScene, simCamera, simMesh, config, dt, texSize, posIn, velOut, liquidPass, liquidSpare } = args;
+  const liquid = resolveLiquid(config);
+  const radius = Math.max(0.001, config.gpgpuSphRadius || 0);
+  // The substep plan. At the key defaults (CFL estimation
+  // off) this is planLiquidSubsteps verbatim — the fixed
+  // derivation from the frame dt and the keys. While the
+  // CFL keys stand, the frame's entry maximum speed (the
+  // velocity texture the solve is about to correct,
+  // measured by the pass's reduction) feeds the CFL plan
+  // and the pass's controller smooths it: the count may
+  // drop below the fixed plan in slow flow and can never
+  // exceed it, so a fast frame runs the fixed plan exactly
+  // (stage 6, FPS round 2 — STAGE6_L2_CFL_RECORD). The
+  // registered CFL floor (gpgpuLiquidCflMinSubsteps, 1 at
+  // rest) bounds the drop from below inside the CFL path
+  // only; with the estimation off none of this runs.
+  let plan = planLiquidSubsteps(dt, liquid);
+  if (liquid.cflEnabled && plan.subDt > 0) {
+    const vMax = liquidPass.measureMaxSpeed(gl, velOut.texture);
+    const pure = planLiquidSubstepsCfl(dt, liquid, vMax, LIQUID_SPACING_PER_SUPPORT * radius);
+    const count = liquidPass.cflController.observe(dt, pure.dtCfl, pure.required, plan.count, liquid.cflMinSubsteps);
+    if (count !== plan.count) {
+      plan = { count, subDt: dt / count, capped: plan.capped && count >= plan.count };
+    }
+  }
+  const restDensity = config.gpgpuSphRestDensity ?? 2.0;
+  const liquidGrid = liquidSortGrid(config);
+  // Seed the solver state from the frame-start positions
+  // (the same call the scene's wiring runs — under the
+  // pass's v2 contract it re-seeds only the working
+  // positions and preserves the parked q fields, so the
+  // double call is idempotent; see gpgpuLiquidPass).
+  liquidPass.run(gl, { posTex: posIn.texture, restDensity });
+  if (plan.subDt > 0) {
+    const landVelocity = () => {
+      args.blitMat.uniforms.uTex.value = liquidSpare.texture;
+      simMesh.material = args.blitMat;
+      gl.setRenderTarget(velOut);
+      gl.render(simScene, simCamera);
+    };
+    const correctStage = (sort: LiquidSortSupply, stage: LiquidStageId, iterations: number) => {
+      // One paper-form stage (L2): source assembly, the
+      // fixed-cap Jacobi iterations and the single
+      // stage-end Δv application all run inside the pass;
+      // the corrected velocity lands over velOut once per
+      // stage, so the next stage's source reads the
+      // velocities this stage left behind.
+      liquidPass.solveStage(gl, {
+        sort, velTex: velOut.texture, spareRT: liquidSpare, stage,
+        iterations, subDt: plan.subDt, radius, restDensity,
+      });
+      landVelocity();
+    };
+    // The sort supply, resolved ONCE for the whole step
+    // (FPS optimisation): the runner's frame sort while
+    // it stands on the solver's grid (frameSort — the
+    // shared pool is then never written here, and the
+    // runner skips its post-solve rebuild); otherwise a
+    // single build from the just-seeded working
+    // positions, which the pre-optimisation code
+    // repeated at every substep head. A failed build
+    // (no sort pool — the runner's liquidIntegrate
+    // resolution already excludes it) leaves the supply
+    // null and the step solves nothing, as the old
+    // first-substep break did.
+    let supply: LiquidSortSupply | null = args.frameSort ?? null;
+    if (!supply) {
+      const sortTex = runGrainsCellSortPass({
+        gl,
+        simScene,
+        simCamera,
+        simMesh,
+        posTexture: liquidPass.currentTarget.texture,
+        texSize,
+        grid: liquidGrid,
+        sortRTA: args.grainsSortRTA,
+        sortRTB: args.grainsSortRTB,
+        cellKeyMat: args.grainsCellKeyMat,
+        bitonicMat: args.grainsBitonicMat,
+      });
+      if (sortTex) {
+        supply = {
+          sortTex,
+          origin: liquidGrid.origin,
+          cellSize: liquidGrid.cellSize,
+          dimX: liquidGrid.dimX,
+          dimY: liquidGrid.dimY,
+          dimZ: liquidGrid.dimZ,
+        };
+      }
+    }
+    for (let s = 0; s < plan.count && supply; s++) {
+      liquidPass.evaluateDensity(gl, {
+        sort: supply,
+        framePosTex: posIn.texture,
+        ageEnabled: !!config.gpgpuAgeEnabled,
+        frameDt: dt,
+        radius,
+        restDensity,
+      });
+      // The paper form's stage order (LIQUID_STAGE_ORDER:
+      // divergence first, then density — the reverse of
+      // the K1 form's). Each stage parks its final q into
+      // the pass's stateB as it closes (the warm start
+      // for the next substep / frame).
+      for (const stage of LIQUID_STAGE_ORDER) {
+        correctStage(supply, stage, stage === 1 ? liquid.divergenceIterations : liquid.densityIterations);
+      }
+      liquidPass.advancePositions(gl, {
+        velTex: velOut.texture,
+        framePosTex: posIn.texture,
+        ageEnabled: !!config.gpgpuAgeEnabled,
+        frameDt: dt,
+        subDt: plan.subDt,
+        restDensity,
+      });
     }
   }
 }

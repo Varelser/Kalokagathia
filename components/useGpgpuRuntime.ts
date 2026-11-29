@@ -120,6 +120,7 @@ import {
   resolveEmissionSourceKind,
   resolveMorphTextFont,
 } from '../lib/gpgpuEmissionSource';
+import { liquidSolverActive } from '../lib/gpgpuLiquid';
 import { resolveGrainsCellSortActive } from '../lib/flip3dAtlasDowngrade';
 import { grainsPileActive } from '../lib/gpgpuGrains';
 import { getMaxTextureImageUnits } from '../lib/gpuDiagnostics';
@@ -1847,7 +1848,15 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // them; the grid is then built with cell size = support
   // radius h (see grainsCellGrid's support argument).
   const grainsPileOn = grainsPileActive(config);
-  const grainsCellOn = resolveGrainsCellSortActive(config, getMaxTextureImageUnits()) || grainsPileOn;
+  // Liquid solver (stage 6, L1-2): the DFSPH neighbour
+  // search has no scan fallback, so while the solver is
+  // enabled the sort pool must stand even when neither the
+  // Grains neighbourhood nor the pile plan asks for it —
+  // otherwise the runner's liquid block receives no sort
+  // targets and skips the solve. With the solver off this
+  // condition is the pre-stage-6 one verbatim.
+  const liquidOn = liquidSolverActive(config);
+  const grainsCellOn = resolveGrainsCellSortActive(config, getMaxTextureImageUnits()) || grainsPileOn || liquidOn;
   useEffect(() => {
     grainsSortRTARef.current?.dispose();
     grainsSortRTARef.current = null;

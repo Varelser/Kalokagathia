@@ -55,8 +55,7 @@
 // (f) source pins: the stage-6 liquid block of the passes
 //     and the liquid preamble block keep their sha256 (this
 //     phase must not touch either); assets / passes wiring
-//     pins. (第45期統合: 液体は杉判断(c)で除外のため、液体
-//     ブロックのピンは不在の確認に反転している。)
+//     pins.
 //
 // Run: node scripts/layer1-wp5-field-wiring.test.mjs
 
@@ -477,27 +476,33 @@ const EXT_CFG = cfg({ gpgpuFieldInstances: INSTANCES_JSON, gpgpuFieldLayers: LAY
 // ── (f) source pins ──────────────────────────────────────
 {
   const passes = readFileSync(join(ROOT, 'components', 'gpgpuSimulationPasses.ts'), 'utf8');
-  // 第45期統合: 液体は杉判断(c)で除外 — the stage-6 liquid
-  // block is not part of this tree. Its sha256/position checks
-  // are replaced by absence pins; the field supply additions
-  // themselves stand (checked here and below).
   const liquidStart = passes.lastIndexOf(' // Liquid solver (Limit plan stage 6, L1-2)');
-  check('f passes: no stage-6 liquid block in this tree (第45期統合: 液体は杉判断(c)で除外)',
-    liquidStart === -1);
-  check('f passes: the field supply additions are present (uColFieldExtBase supply stands)',
-    passes.indexOf('uColFieldExtBase') > -1);
+  const liquidBlock = passes.slice(liquidStart, passes.indexOf('export const SDF_SHAPE_IDS'));
+  check('f passes: the stage-6 liquid block keeps its sha256 pin (untouched)',
+    // Pin updated 2026-11-29 (Stage 6 L2 GLSL port landed: the liquid block was
+    // replaced with the paper-form DFSPH; new block sha pinned here. Layer 1 final check).
+    // Pin updated 2026-11-29 (Stage 6 L2 fix: integration connection + texel-exclusion
+    // removal changed the liquid block again; new block sha pinned here).
+    // Pin updated 2026-11-29 (Stage 6 L2 FPS optimisation: frame-head sort reused
+    // across substeps; liquid block grew 5,453 -> 7,578 chars, new sha pinned here).
+    // Pin updated 2026-11-29 (Stage 6 CFL floor (min substeps) landed: liquid block changed
+    // again; new block sha pinned here).
+    sha256(liquidBlock) === 'c0d0a981003ba0fd7bc5ab117711d0b7a8f1826046030c75ede69e469d962a3d', sha256(liquidBlock));
+  check('f passes: the field supply additions precede the liquid block',
+    liquidStart > -1 && passes.indexOf('uColFieldExtBase') > -1 && passes.indexOf('uColFieldExtBase') < liquidStart);
   // Pin updated 2026-11-28 (Layer 1 WP9 phase D: the
   // condition gained the local-time consumer after the
   // field gate consumer — the field gate term itself is
   // unchanged, the line now ends with the local-time term).
   check('f passes: uAttrEnabled gains the field gate consumer',
     passes.includes('|| fieldGroupGateActive(config) || localTime.active);'));
-  // 第45期統合: 液体は杉判断(c)で除外 — the preamble builder
-  // in this tree has no liquid segment at all (the liquidSolver
-  // option stands nothing), so the pin becomes an absence pin.
-  check('f preamble: no liquid control block in this tree (第45期統合: 液体は杉判断(c)で除外)',
-    !M.buildVelocityPreamble({ liquidSolver: true }).includes('Liquid solver')
-    && !M.buildVelocityPreamble().includes('Liquid solver'));
+  const preamble = M.buildVelocityPreamble({ liquidSolver: true });
+  const liqBlock = preamble.slice(
+    preamble.indexOf('  // Liquid solver (Stage 6, L0)'),
+    preamble.indexOf('  varying vec2 vUv;'),
+  );
+  check('f preamble: the liquid control block keeps its pre-Phase-D sha256',
+    sha256(liqBlock) === '8606b4b94f395cc2a18037c663f596d08373c1f60facac533f44636bad7097ba', sha256(liqBlock));
   check('f preamble: fieldExt set splices after the field set, stock carries none of it',
     M.buildVelocityPreamble({ fieldInstances: true, fieldExt: true }).includes('uniform float uColFieldExtBase;')
     && !M.buildVelocityPreamble().includes('uColFieldExtBase')

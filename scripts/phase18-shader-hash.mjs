@@ -51,11 +51,11 @@ const recordPath = args[1] ? join(ROOT, args[1]) : DEFAULT_RECORD_PATH;
 await build({
   stdin: {
     contents: `
-      export { SIM_VEL_FRAG, SIM_VEL_FRAG_PHASE19, SIM_VEL_FRAG_PHASE20, SIM_VEL_FRAG_PHASE24, SIM_VEL_FRAG_PHASE27, SIM_VEL_FRAG_PHASE29, buildVelocityFragment } from './components/gpgpuShaderSimulationVelocity.ts';
-      export { VEL_FRAG_PREAMBLE, VEL_FRAG_PREAMBLE_PHASE19, VEL_FRAG_PREAMBLE_PHASE20, VEL_FRAG_PREAMBLE_PHASE24, VEL_FRAG_PREAMBLE_PHASE27, VEL_FRAG_PREAMBLE_PHASE29 } from './components/gpgpuShaderSimulationVelocityPreamble.ts';
+      export { SIM_VEL_FRAG, SIM_VEL_FRAG_PHASE19, SIM_VEL_FRAG_PHASE20, SIM_VEL_FRAG_PHASE24, SIM_VEL_FRAG_PHASE27, SIM_VEL_FRAG_PHASE29, SIM_VEL_FRAG_STAGE6, buildVelocityFragment } from './components/gpgpuShaderSimulationVelocity.ts';
+      export { VEL_FRAG_PREAMBLE, VEL_FRAG_PREAMBLE_PHASE19, VEL_FRAG_PREAMBLE_PHASE20, VEL_FRAG_PREAMBLE_PHASE24, VEL_FRAG_PREAMBLE_PHASE27, VEL_FRAG_PREAMBLE_PHASE29, VEL_FRAG_PREAMBLE_STAGE6 } from './components/gpgpuShaderSimulationVelocityPreamble.ts';
       export { VEL_FRAG_HELPERS } from './components/gpgpuShaderSimulationVelocityHelpers.ts';
       export { VEL_FRAG_MAIN_FORCES } from './components/gpgpuShaderSimulationVelocityMainForces.ts';
-      export { VEL_FRAG_MAIN_SPH_GRAINS, VEL_FRAG_MAIN_SPH_GRAINS_PHASE19, VEL_FRAG_MAIN_SPH_GRAINS_PHASE24, buildVelocitySphGrains } from './components/gpgpuShaderSimulationVelocityMainSphGrains.ts';
+      export { VEL_FRAG_MAIN_SPH_GRAINS, VEL_FRAG_MAIN_SPH_GRAINS_PHASE19, VEL_FRAG_MAIN_SPH_GRAINS_PHASE24, VEL_FRAG_MAIN_SPH_GRAINS_STAGE6, buildVelocitySphGrains } from './components/gpgpuShaderSimulationVelocityMainSphGrains.ts';
       export { VEL_FRAG_MAIN_TAIL, VEL_FRAG_MAIN_TAIL_PHASE19 } from './components/gpgpuShaderSimulationVelocityMainTail.ts';
       export { SIM_POS_FRAG, SIM_POS_FRAG_PHASE19, SIM_POS_FRAG_PHASE19_CELL, buildPositionFragment } from './components/gpgpuShaderSimulationPosition.ts';
       export { DRAW_VERT, DRAW_VERT_PHASE19, DRAW_VERT_PHASE20, DRAW_VERT_PHASE23, DRAW_FRAG, DRAW_FRAG_PHASE19, DRAW_FRAG_PHASE20, DRAW_FRAG_PHASE23, buildDrawVert, buildDrawFrag } from './components/gpgpuShaderPoints.ts';
@@ -169,6 +169,19 @@ const parts = {
   AUX_POS_FRAG: lib.AUX_POS_FRAG,
   AUX_VEL_FRAG_PHASE20: lib.AUX_VEL_FRAG_PHASE20,
   AUX_POS_FRAG_PHASE20: lib.AUX_POS_FRAG_PHASE20,
+  // Stage 6 (L0) string variants: the liquid solver additions
+  // (preamble control-uniform set + the SPH head's
+  // declaration-only liquid section) splice in only behind
+  // the liquidSolver builder option; every part above stays
+  // at its shipped hash. Appended at Stage 6 — the existing
+  // baseline entries were verified unchanged (--check) before
+  // these were recorded.
+  VEL_FRAG_PREAMBLE_STAGE6: lib.VEL_FRAG_PREAMBLE_STAGE6,
+  VEL_FRAG_MAIN_SPH_GRAINS_STAGE6: lib.VEL_FRAG_MAIN_SPH_GRAINS_STAGE6,
+  SIM_VEL_FRAG_STAGE6: lib.SIM_VEL_FRAG_STAGE6,
+  'buildVelocityFragment(stage6)': lib.buildVelocityFragment('', '', { grainsFullScan: true, flip3dCouple: true, steeringSeek: true, sphAkinci: true, attractor2: true, attractor3: true, attractor4: true, liquidSolver: true }),
+  'buildVelocityFragment(liquid-only)': lib.buildVelocityFragment('', '', { liquidSolver: true }),
+  'buildVelocitySphGrains(liquid-only)': lib.buildVelocitySphGrains({ liquidSolver: true }),
 };
 const report = { version: 1, parts: {} };
 for (const [name, s] of Object.entries(parts)) report.parts[name] = measure(s);
@@ -201,6 +214,9 @@ const invariants = {
   auxDefaultIsStock: lib.buildAuxVelFrag() === lib.AUX_VEL_FRAG && lib.buildAuxPosFrag() === lib.AUX_POS_FRAG,
   auxPhase20IsVariant: lib.buildAuxVelFrag({ sdfSplash: true }) === lib.AUX_VEL_FRAG_PHASE20
     && lib.buildAuxPosFrag({ sdfSplash: true }) === lib.AUX_POS_FRAG_PHASE20,
+  stage6SnippetIsVariant: lib.buildVelocityFragment('', '', { grainsFullScan: true, flip3dCouple: true, steeringSeek: true, sphAkinci: true, attractor2: true, attractor3: true, attractor4: true, liquidSolver: true }) === lib.SIM_VEL_FRAG_STAGE6,
+  liquidOnlyDiffersFromStock: lib.buildVelocityFragment('', '', { liquidSolver: true }) !== lib.SIM_VEL_FRAG,
+  liquidSphGrainsIsVariant: lib.buildVelocitySphGrains({ grainsFullScan: true, sphAkinci: true, liquidSolver: true }) === lib.VEL_FRAG_MAIN_SPH_GRAINS_STAGE6,
 };
 
 console.log('phase18-shader-hash: GPGPU simulation shader byte identity');
@@ -226,6 +242,9 @@ console.log(`  invariant buildDrawVert(shadowMap)/buildDrawFrag(shadowMap) === P
 console.log(`  invariant buildGeomVertShader(shadowMap)/buildGeomFragShader(shadowMap) === PHASE24 pair: ${invariants.geomShadowMapIsVariant}`);
 console.log(`  invariant buildAuxVelFrag()/buildAuxPosFrag() === stock pair: ${invariants.auxDefaultIsStock}`);
 console.log(`  invariant buildAuxVelFrag(sdf)/buildAuxPosFrag(sdf) === PHASE20 pair: ${invariants.auxPhase20IsVariant}`);
+console.log(`  invariant buildVelocityFragment(stage6) === SIM_VEL_FRAG_STAGE6: ${invariants.stage6SnippetIsVariant}`);
+console.log(`  invariant buildVelocityFragment(liquid-only) !== SIM_VEL_FRAG: ${invariants.liquidOnlyDiffersFromStock}`);
+console.log(`  invariant buildVelocitySphGrains(stage6) === VEL_FRAG_MAIN_SPH_GRAINS_STAGE6: ${invariants.liquidSphGrainsIsVariant}`);
 if (!invariants.concatenationMatches || !invariants.emptySnippetIsStock
   || !invariants.phase19SnippetIsVariant || !invariants.positionDefaultIsStock
   || !invariants.positionPhase19IsVariant || !invariants.positionCellIsVariant
@@ -236,7 +255,9 @@ if (!invariants.concatenationMatches || !invariants.emptySnippetIsStock
   || !invariants.akinciSphGrainsIsVariant
   || !invariants.drawDefaultIsStock || !invariants.drawShadowMapIsVariant
   || !invariants.geomShadowMapIsVariant
-  || !invariants.auxDefaultIsStock || !invariants.auxPhase20IsVariant) {
+  || !invariants.auxDefaultIsStock || !invariants.auxPhase20IsVariant
+  || !invariants.stage6SnippetIsVariant || !invariants.liquidOnlyDiffersFromStock
+  || !invariants.liquidSphGrainsIsVariant) {
   console.error('  result: FAIL — structural invariant broken');
   process.exit(1);
 }

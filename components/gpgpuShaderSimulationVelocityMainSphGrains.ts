@@ -30,6 +30,26 @@ const VEL_FRAG_SPH_AKINCI_DECL = /* glsl */ `      // Surface tension, Akinci fo
       vec3 akinciColorGrad = vec3(0.0);
       float akinciColorLap = 0.0;
 `;
+// Liquid solver (Stage 6, L0): the DFSPH section's
+// declaration block. At L0 this section is EMPTY of
+// computation — it only declares the solver-state
+// accumulators the density / divergence iterations will
+// price in L1+ (the control uniforms live in the preamble's
+// liquid set, global scope; a uniform cannot be declared
+// inside main()). Spliced in only behind the liquidSolver
+// builder option, in the Phase 19 manner — the stock HEAD
+// (A + B + C + D below) is byte-identical without it. The
+// section stays inside this HEAD range; nothing is added
+// past HEAD_D (the Grains block and beyond are untouched).
+const VEL_FRAG_SPH_LIQUID_DECL = /* glsl */ `      // Liquid solver (Stage 6, L0): DFSPH solver state —
+      // declarations only, no computation is spliced in yet.
+      // The predicted density error, the divergence error
+      // and the DFSPH coefficient alpha the iterations will
+      // solve for (TS twin: lib/gpgpuLiquid.ts).
+      float liquidDensityError = 0.0;
+      float liquidDivergenceError = 0.0;
+      float liquidAlpha = 0.0;
+`;
 const VEL_FRAG_SPH_GRAINS_HEAD_B = /* glsl */ `      float h2 = uSphRadius * uSphRadius;
 ${NEIGHBOR_STRIDE_OPEN_GLSL}${NEIGHBOR_SELF_SKIP_GLSL}        vec3 oPos = texture2D(uPosTex, sUv).xyz;
         vec3 oVel = texture2D(uVelTex, sUv).xyz;
@@ -367,12 +387,18 @@ export interface VelocitySphGrainsVariantOptions {
   // Grains block only behind this option — with it off, the
   // composed chunk is byte-identical to the pre-Stage-C build.
   grainsPileXsph?: boolean;
+  // Stage 6 (L0): the liquid (DFSPH) solver section
+  // (declaration-only at L0) splices into the SPH head only
+  // behind this option — with it off, the composed head is
+  // byte-identical to the pre-Stage-6 build.
+  liquidSolver?: boolean;
 }
 
 function buildVelocitySphGrainsHead(options?: VelocitySphGrainsVariantOptions): string {
   const akinci = !!options?.sphAkinci;
   return VEL_FRAG_SPH_GRAINS_HEAD_A
     + (akinci ? VEL_FRAG_SPH_AKINCI_DECL : '')
+    + (options?.liquidSolver ? VEL_FRAG_SPH_LIQUID_DECL : '')
     + VEL_FRAG_SPH_GRAINS_HEAD_B
     + (akinci ? VEL_FRAG_SPH_AKINCI_ACCUM : '')
     + VEL_FRAG_SPH_GRAINS_HEAD_C
@@ -533,3 +559,4 @@ export function buildVelocitySphGrains(options?: VelocitySphGrainsVariantOptions
 export const VEL_FRAG_MAIN_SPH_GRAINS = buildVelocitySphGrains();
 export const VEL_FRAG_MAIN_SPH_GRAINS_PHASE19 = buildVelocitySphGrains({ grainsFullScan: true });
 export const VEL_FRAG_MAIN_SPH_GRAINS_PHASE24 = buildVelocitySphGrains({ grainsFullScan: true, sphAkinci: true });
+export const VEL_FRAG_MAIN_SPH_GRAINS_STAGE6 = buildVelocitySphGrains({ grainsFullScan: true, sphAkinci: true, liquidSolver: true });

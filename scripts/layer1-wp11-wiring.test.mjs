@@ -8,7 +8,7 @@
 //     normalizeConfig passes authored strings through
 //     verbatim; the fingerprint record carries all seven at
 //     1,710 total. (Total re-pinned 2026-11-29 at the 第45期
-//     統合 fixed value: 1,738.)
+//     統合 fixed value: 1,738. 液体統合で 1,747 へ再ピン.)
 // (b) sentinel invariants on the config bridge (WP9 phase C
 //     discipline, decided (c) by 杉): '' / non-string = no
 //     authorship (fallback); '[]' = a valid authored empty
@@ -94,9 +94,9 @@ check('a normalizeConfig passes authored strings through verbatim',
   const seven = ['glslSharedSnippets', 'postCustomGlslReplacementEnabled', 'postCustomGlslReplacementCode',
     'particlePointsFragmentGlslReplacementEnabled', 'particlePointsFragmentGlslReplacementCode',
     'volumeFogGlslReplacementEnabled', 'volumeFogGlslReplacementCode'];
-  // Re-pinned 2026-11-29: 第45期統合の固定値 (keyCount 1,738).
-  check('a fingerprint record carries the seven phase-C keys at 1,738 total',
-    seven.every((k) => record.keys.includes(k)) && record.keyCount === 1738
+  // Re-pinned 2026-11-29: 第45期統合の固定値 (keyCount 1,738、液体統合で 1,747 へ再ピン).
+  check('a fingerprint record carries the seven phase-C keys at 1,747 total',
+    seven.every((k) => record.keys.includes(k)) && record.keyCount === 1747
       && record.keyCount === record.keys.length,
     `keyCount=${record.keyCount}`);
 }

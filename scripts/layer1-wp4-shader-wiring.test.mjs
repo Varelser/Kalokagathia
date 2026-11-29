@@ -51,9 +51,6 @@
 //     the spawn supply areas — and every demand supply sits
 //     BEFORE the stage-6 liquid block in
 //     gpgpuSimulationPasses.ts (that block is untouched).
-//     (第45期統合: 液体は杉判断(c)で除外のため、液体ブロック
-//     は存在せず、(e) の液体側チェックは不在の確認に反転
-//     している。)
 //
 // Run: node scripts/layer1-wp4-shader-wiring.test.mjs
 
@@ -255,18 +252,22 @@ const sha256 = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
   check('e passes: jitter supplied clamped next to uAgeMax',
     passes.includes('posSimMat.uniforms.uAgeMax.value = config.gpgpuAgeMax;')
     && passes.includes('posSimMat.uniforms.uAgeMaxJitter.value = clampAgeMaxJitter(config.gpgpuAgeMaxJitter ?? 0);'));
-  // 第45期統合: 液体は杉判断(c)で除外 — the stage-6 liquid
-  // block is not part of this tree. The demand supplies stand
-  // (checked above and below); the checks here pin the liquid
-  // block's absence instead of its position/contents.
-  const liquidStart = passes.indexOf('const liquidPass = args.liquidPass ?? null;');
-  check('e passes: the demand supplies are present (spawnEventDemandFracAt / uAgeMaxJitter stand)',
-    passes.lastIndexOf('spawnEventDemandFracAt') > -1
-    && passes.lastIndexOf('uAgeMaxJitter') > -1);
-  check('e passes: no stage-6 liquid block in this tree (第45期統合: 液体は杉判断(c)で除外)',
-    liquidStart === -1
-    && !passes.includes('const plan = planLiquidSubsteps(dt, liquid);')
-    && !passes.includes('liquidPass.run(gl, { posTex: posIn.texture, restDensity });'));
+  // Pin updated 2026-11-29: the anchor used to be the liquidPass declaration,
+  // but the Stage 6 L2 port/FPS work hoisted that declaration to the top of
+  // the run function (frame-head sort reuse), far above the supplies. The
+  // semantic claim is unchanged (supplies are set before the liquid solver
+  // runs), so the anchor is now the liquid block section itself, the same
+  // marker the sha-pin tests slice by.
+  const liquidStart = passes.lastIndexOf(' // Liquid solver (Limit plan stage 6, L1-2)');
+  check('e passes: the stage-6 liquid block is present and every demand supply precedes it',
+    liquidStart > -1
+    && passes.lastIndexOf('spawnEventDemandFracAt') < liquidStart
+    && passes.lastIndexOf('uAgeMaxJitter') < liquidStart);
+  // Pin updated 2026-11-29: the Stage 6 CFL estimator made the plan binding
+  // mutable (let, with the CFL variant applied after); the run line is unchanged.
+  check('e passes: liquid solver lines unchanged',
+    passes.includes('let plan = planLiquidSubsteps(dt, liquid);')
+    && passes.includes('liquidPass.run(gl, { posTex: posIn.texture, restDensity });'));
 }
 
 console.log(`layer1-wp4-shader-wiring: ${checks - failures}/${checks} checks passed`);
