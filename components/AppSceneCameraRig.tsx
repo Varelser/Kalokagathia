@@ -132,6 +132,18 @@ export const CameraImpulseRig: React.FC<{
   const baseModeRef = React.useRef(config.viewMode);
   const baseDistanceRef = React.useRef(config.cameraDistance);
   const initializedRef = React.useRef(false);
+  // End-of-frame camera state as left by this rig. OrbitControls runs a
+  // mouse-wheel dolly's start and end inside a single event task, so
+  // isInteractingRef is already false again when the next frame runs and
+  // the dolly was never adopted into the base refs — the impulse
+  // write-back below then silently restored the pre-zoom distance every
+  // frame (drag rotation survived only because it spans many frames).
+  // Comparing the live camera against what the rig last applied detects
+  // any move the rig did not make itself (wheel / pinch dolly, ortho
+  // zoom, manual-mode moves) so it can be adopted as the new base.
+  const lastAppliedPositionRef = React.useRef(new THREE.Vector3());
+  const lastAppliedZoomRef = React.useRef(1);
+  const hasLastAppliedRef = React.useRef(false);
 
   useFrame(({ clock }) => {
     if (config.cameraControlMode === 'manual') {
@@ -173,6 +185,9 @@ export const CameraImpulseRig: React.FC<{
         }
         baseZoomRef.current = canonicalZoom;
       }
+      lastAppliedPositionRef.current.copy(camera.position);
+      if ('zoom' in camera) lastAppliedZoomRef.current = camera.zoom;
+      hasLastAppliedRef.current = true;
       return;
     }
     const t = clock.getElapsedTime();
@@ -182,9 +197,20 @@ export const CameraImpulseRig: React.FC<{
       ? audioSceneOutputSum(config, audioRef.current, 'camera') * config.audioCameraScale
       : 0;
     const burstEnergy = getBurstDriveEnergy(config, t, isPlaying, config.audioEnabled ? audioSceneOutputSum(config, audioRef.current, 'burst') * config.audioBurstScale : 0);
+    // Adopt any camera move the rig did not make itself (see
+    // lastAppliedPositionRef above): wheel and pinch zoom, ortho zoom
+    // and manual-mode moves all land in the one base position / base
+    // distance the rig respects, instead of being overwritten by the
+    // impulse write-back below.
+    const externallyMoved =
+      hasLastAppliedRef.current &&
+      !isInteractingRef.current &&
+      (camera.position.distanceToSquared(lastAppliedPositionRef.current) > 1e-4 ||
+        ('zoom' in camera && Math.abs(camera.zoom - lastAppliedZoomRef.current) > 1e-6));
     const needsSync =
       !initializedRef.current ||
       isInteractingRef.current ||
+      externallyMoved ||
       baseModeRef.current !== config.viewMode ||
       Math.abs(baseDistanceRef.current - config.cameraDistance) > 0.001;
     if (needsSync) {
@@ -201,6 +227,9 @@ export const CameraImpulseRig: React.FC<{
       baseDistanceRef.current = config.cameraDistance;
     }
     if ((impulse <= 0 && config.cameraBurstBoost <= 0) || isInteractingRef.current) {
+      lastAppliedPositionRef.current.copy(camera.position);
+      if ('zoom' in camera) lastAppliedZoomRef.current = camera.zoom;
+      hasLastAppliedRef.current = true;
       return;
     }
     const audioBoost = cameraAudioInput;
@@ -225,6 +254,9 @@ export const CameraImpulseRig: React.FC<{
       camera.zoom = Math.max(1, baseZoomRef.current + Math.sin(t * speed * 0.6) * drift * 0.6);
       camera.updateProjectionMatrix();
     }
+    lastAppliedPositionRef.current.copy(camera.position);
+    if ('zoom' in camera) lastAppliedZoomRef.current = camera.zoom;
+    hasLastAppliedRef.current = true;
   });
 
   return null;

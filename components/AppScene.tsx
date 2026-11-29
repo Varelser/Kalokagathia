@@ -229,6 +229,12 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
         enablePan={effectiveConfig.cameraControlMode !== 'auto'}
         enableZoom={effectiveConfig.cameraControlMode !== 'auto'}
         enableRotate={effectiveConfig.cameraControlMode !== 'auto'}
+        // Dolly range: the far end matches the Camera Distance slider's
+        // own range (0..5000, framed at distance + 200); the near end
+        // keeps the camera from landing exactly on the target. The
+        // CameraImpulseRig adopts dollies within this range as its base.
+        minDistance={10}
+        maxDistance={5200}
         onStart={() => { isInteractingRef.current = true; }}
         onEnd={() => { isInteractingRef.current = false; }}
       />
