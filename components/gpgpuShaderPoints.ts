@@ -778,12 +778,40 @@ export interface DrawShaderVariantOptions {
   /** Age free curve, opacity (Grammar 2.0 stage 2, B4): the
    *  fragment-side counterpart for the opacity target. */
   ageFreeOpacity?: boolean;
+  /** Weighted Blended OIT view depth (Wave C, foundation
+   *  item 6, stage 1 — K6-6): splices the vViewDepth varying
+   *  declaration into the vertex and the fragment, and writes
+   *  the TAIL's existing `dist` (-mvPos.z) into it in the
+   *  vertex. Off (the default) assembles the stock strings
+   *  byte-identically — no vViewDepth appears. Stage 1 wires
+   *  the varying only; the accumulation fragment that
+   *  consumes it (weight + scene-depth occlusion) is stage 2. */
+  oitDepth?: boolean;
 }
 
 const DRAW_AGE_CURVE5_SIZE_CALL = /* glsl */ `kaloEvalCurve5(vNormAge, uAgeCurveSize[0], uAgeCurveSize[1], uAgeCurveSize[2], uAgeCurveSize[3], uAgeCurveSize[4])`;
 const DRAW_AGE_FREE_SIZE_CALL = /* glsl */ `kaloEvalAgeFreeSize(vNormAge)`;
 const DRAW_AGE_CURVE5_OPACITY_CALL = /* glsl */ `kaloEvalCurve5(vNormAge, uAgeCurveOpacity[0], uAgeCurveOpacity[1], uAgeCurveOpacity[2], uAgeCurveOpacity[3], uAgeCurveOpacity[4])`;
 const DRAW_AGE_FREE_OPACITY_CALL = /* glsl */ `kaloEvalAgeFreeOpacity(vNormAge)`;
+
+// Weighted Blended OIT view depth (Wave C, item 6 — K6-6):
+// the varying declaration for both stages, and the vertex
+// write spliced in front of the TAIL's gl_Position line,
+// where `dist` (-mvPos.z) is in scope. The replace target is
+// the stock TAIL line, verbatim, occurring exactly once in
+// the assembled vertex.
+const DRAW_VERT_OIT_DEPTH_VARYING = /* glsl */ `  // Weighted Blended OIT (Wave C, item 6): the view depth
+  // the stage-2 accumulation fragment weights by.
+  varying float vViewDepth;
+`;
+const DRAW_FRAG_OIT_DEPTH_VARYING = /* glsl */ `  // Weighted Blended OIT (Wave C, item 6): the view depth
+  // from the vertex. Stage 1 declares it only; the
+  // accumulation fragment that consumes it is stage 2.
+  varying float vViewDepth;
+`;
+const DRAW_VERT_TAIL_POSITION = /* glsl */ `    gl_Position  = projectionMatrix * mvPos;`;
+const DRAW_VERT_OIT_DEPTH_WRITE = /* glsl */ `    vViewDepth = dist;
+    gl_Position  = projectionMatrix * mvPos;`;
 
 export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   const crack = !!options?.vellumCrack;
@@ -796,6 +824,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   const spinChannel = !!options?.spinChannel;
   const spriteFrameChannel = !!options?.spriteFrameChannel;
   const ageFreeSize = !!options?.ageFreeSize;
+  const oitDepth = !!options?.oitDepth;
   const vert = DRAW_VERT_HEAD
     + (crack ? DRAW_VERT_CRACK_UNIFORMS : '')
     + (cluster ? DRAW_VERT_CLUSTER_UNIFORMS : '')
@@ -814,6 +843,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
     + (shadowTunnel ? DRAW_VERT_SHADOWTUNNEL_FN : '')
     + (spinChannel ? DRAW_VERT_SPIN_VARYING : '')
     + (spriteFrameChannel ? DRAW_VERT_SPRITE_FRAME_VARYING : '')
+    + (oitDepth ? DRAW_VERT_OIT_DEPTH_VARYING : '')
     + DRAW_VERT_MID_B
     + (crack ? DRAW_VERT_CRACK_COMPUTE : '')
     + (cluster ? DRAW_VERT_CLUSTER_COMPUTE : '')
@@ -828,7 +858,13 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   // to the free curve while the variant stands. The replace
   // target is the stock call, verbatim, occurring exactly
   // once in the assembled vertex.
-  return ageFreeSize ? vert.replace(DRAW_AGE_CURVE5_SIZE_CALL, DRAW_AGE_FREE_SIZE_CALL) : vert;
+  let out = ageFreeSize ? vert.replace(DRAW_AGE_CURVE5_SIZE_CALL, DRAW_AGE_FREE_SIZE_CALL) : vert;
+  // OIT view depth (K6-6): the write goes immediately in
+  // front of the TAIL's gl_Position, where `dist` is in
+  // scope. The replace target is the stock line, verbatim,
+  // occurring exactly once in the assembled vertex.
+  if (oitDepth) out = out.replace(DRAW_VERT_TAIL_POSITION, DRAW_VERT_OIT_DEPTH_WRITE);
+  return out;
 }
 
 export const DRAW_VERT = buildDrawVert();
@@ -837,6 +873,7 @@ export const DRAW_VERT_PHASE20 = buildDrawVert({ clusterColor: true });
 export const DRAW_VERT_PHASE23 = buildDrawVert({ shadowMap: true });
 export const DRAW_VERT_SHADOW_TUNNEL = buildDrawVert({ shadowTunnel: true });
 export const DRAW_VERT_LIGHT_UNITS = buildDrawVert({ lightUnits: true });
+export const DRAW_VERT_OIT_DEPTH = buildDrawVert({ oitDepth: true });
 
 // ── Draw fragment ──
 const DRAW_FRAG_HEAD = /* glsl */ `
@@ -1213,6 +1250,7 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   const spinChannel = !!options?.spinChannel;
   const spriteFrameChannel = !!options?.spriteFrameChannel;
   const ageFreeOpacity = !!options?.ageFreeOpacity;
+  const oitDepth = !!options?.oitDepth;
   const midA = spinChannel
     ? DRAW_FRAG_MID_A.replace(DRAW_FRAG_SPRITE_ROT_BLOCK, DRAW_FRAG_SPRITE_ROT_BLOCK_SPIN)
     : DRAW_FRAG_MID_A;
@@ -1222,6 +1260,7 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
     + (shadowMap ? DRAW_FRAG_SHADOWMAP_VARYING : '')
     + (spinChannel ? DRAW_FRAG_SPIN_VARYING : '')
     + (spriteFrameChannel ? DRAW_FRAG_SPRITE_FRAME_VARYING : '')
+    + (oitDepth ? DRAW_FRAG_OIT_DEPTH_VARYING : '')
     + (ageFreeOpacity ? ageFreeEvalGlsl('opacity') : '')
     + midA
     + (cluster ? DRAW_FRAG_CLUSTER_ASSIGN : '')
@@ -1246,4 +1285,5 @@ export const DRAW_FRAG = buildDrawFrag();
 export const DRAW_FRAG_PHASE19 = buildDrawFrag({ vellumCrack: true });
 export const DRAW_FRAG_PHASE20 = buildDrawFrag({ clusterColor: true });
 export const DRAW_FRAG_PHASE23 = buildDrawFrag({ shadowMap: true });
+export const DRAW_FRAG_OIT_DEPTH = buildDrawFrag({ oitDepth: true });
 

@@ -49,6 +49,15 @@ uniform float uPyroVolumeSteps;
 uniform float uPyroVolumeShadowSteps;
 uniform vec3 uPyroVolumeLightDir;
 uniform float uPyroTempAmount;
+// Phase + multi-scatter (Wave C, foundation item 7
+// stage 2): the item-7 terms in their K7-2 decided product
+// form. Both are exact identities at the keys' default 0
+// (phase factor 1, multi-scatter gain 1), carried by the
+// uniform values alone. The coefficient is provisional
+// (stage 3 calibration, K7-4).
+uniform float uPyroVolumePhaseG;
+uniform float uPyroVolumeMultiScatter;
+uniform float uPyroVolumeMultiScatterCoef;
 uniform vec3 uColor;
 uniform float uOpacity;
 uniform sampler2D uSceneDepth;
@@ -57,6 +66,8 @@ uniform float uCamNear;
 uniform float uCamFar;
 uniform vec3 uCamForward;
 uniform vec2 uResolution;
+uniform sampler2D uBlueNoise;
+uniform float uPyroFrame;
 ${SCENE_DEPTH_GLSL}
 
 // Ray x domain-cube interval (slab method), the GLSL twin of
@@ -77,12 +88,38 @@ vec2 pyroVolumeBoxInterval(vec3 ro, vec3 rd, vec3 center, float halfExtent) {
   return vec2(max(t0, 0.0), t1);
 }
 
-// Deterministic per-pixel jitter in [0, 1): same integer hash
-// family as pyroVolumeJitter in lib/pyroVolumeMath.ts. Fixed
-// per pixel, so the march offset never flickers frame to frame.
+// Temporal blue-noise jitter in [0, 1) (Wave C, foundation
+// item 9 premise 1): the march phase samples the shared
+// 128x128 void-and-cluster rank field (lib/blueNoise.ts,
+// uploaded as uBlueNoise) at the per-frame rotated offset, so
+// the phase rotates frame to frame and time-averaged renders
+// converge instead of baking in one fixed pattern. The CPU
+// twin is pyroVolumeJitter in lib/pyroVolumeMath.ts; both
+// sides read the same bytes. The offset steps 37 / 91 are
+// coprime with the field size 128 (full 128-frame period) and
+// must stay in lockstep with blueNoiseFrameOffset in
+// lib/blueNoise.ts.
+vec2 pyroBlueNoiseOffset(float frame) {
+  float f = mod(frame, 128.0);
+  return vec2(mod(f * 37.0, 128.0), mod(f * 91.0, 128.0));
+}
+
 float pyroVolumeJitter(vec2 fragCoord) {
-  float h = fract(sin(dot(fragCoord, vec2(127.1, 311.7))) * 43758.5453);
-  return h;
+  vec2 uv = (fragCoord + pyroBlueNoiseOffset(uPyroFrame)) / 128.0;
+  return texture2D(uBlueNoise, uv).r;
+}
+
+// Henyey-Greenstein phase factor in the normalisation where
+// g = 0 gives exactly 1 (Wave C, foundation item 7 stage 2):
+// (1 - g^2) / (1 + g^2 - 2 g c)^1.5. The CPU twin is
+// pyroPhaseHG in lib/pyroVolumeMath.ts; the expression exists
+// once per side and the two are pinned against each other by
+// scripts/wavec-ki7-shader-link.test.mjs. Applied to the
+// light-dependent part of the sample colour only (the 0.35
+// lift and the temperature term are direction-independent).
+float kaloPhaseHG(float cosTheta, float g) {
+  float g2 = g * g;
+  return (1.0 - g2) / pow(1.0 + g2 - 2.0 * g * cosTheta, 1.5);
 }
 
 float pyroVolumeDensityAt(vec3 worldPos) {
@@ -116,6 +153,13 @@ void main() {
   float norm = uPyroVolumeDensity / max(2.0 * uPyroGridBounds.w, 1e-4);
   float jitter = pyroVolumeJitter(gl_FragCoord.xy);
   int shadowSteps = int(clamp(uPyroVolumeShadowSteps, 0.0, 8.0) + 0.5);
+  // Foundation item 7 (Wave C stage 2): the phase factor is a
+  // per-fragment constant (the light is directional), evaluated
+  // once here exactly as the CPU twin pyroVolumeShadeMarch
+  // does; multiAcc accumulates the multi-scatter material in
+  // the march below.
+  float phaseHG = kaloPhaseHG(dot(rd, uPyroVolumeLightDir), uPyroVolumePhaseG);
+  float multiAcc = 0.0;
   float transmittance = 1.0;
   vec3 colorAcc = vec3(0.0);
   for (int i = 0; i < 64; i++) {
@@ -128,30 +172,61 @@ void main() {
     float dens = min(s.r, 24.0) * fade;
     if (dens > 0.001) {
       float shade = 1.0;
-      if (shadowSteps > 0) {
+      // The raw light transmittance is kept as a variable
+      // (Wave C, foundation item 7 stage 2): the shade mix
+      // below consumes it, and so does the multi-scatter
+      // accumulator. K7-6 branch extension: the secondary
+      // march also runs when shadowSteps is 0 but the
+      // multi-scatter strength is above 0 — at a fixed
+      // 4-step sampling — while the shade mix still applies
+      // the transmittance only in the self-shadow case, so
+      // at the multi-scatter default 0 nothing changes.
+      float lTrans = 1.0;
+      int lightSteps = shadowSteps;
+      if (lightSteps <= 0 && uPyroVolumeMultiScatter > 0.0) lightSteps = 4;
+      if (lightSteps > 0) {
         // Self-shadow: secondary march toward the light over
         // the remaining in-box distance (cubeSampleTransmittance
         // twin in lib/shadowOcclusion.ts).
         vec2 lightInterval = pyroVolumeBoxInterval(p, uPyroVolumeLightDir, uPyroGridBounds.xyz, uPyroGridBounds.w);
         float lightLen = lightInterval.y > 0.0 ? lightInterval.y : 0.0;
         if (lightLen > 0.0) {
-          float lSeg = lightLen / float(shadowSteps);
-          float lTrans = 1.0;
+          float lSeg = lightLen / float(lightSteps);
           for (int j = 0; j < 8; j++) {
-            if (j >= shadowSteps) break;
+            if (j >= lightSteps) break;
             vec3 lp = p + uPyroVolumeLightDir * ((float(j) + 0.5) * lSeg);
             lTrans *= exp(-pyroVolumeDensityAt(lp) * norm * lSeg);
           }
-          shade = mix(1.0, lTrans, 0.65);
+          if (shadowSteps > 0) shade = mix(1.0, lTrans, 0.65);
         }
       }
       float a = 1.0 - exp(-dens * norm * segLen);
-      vec3 sampleColor = uColor * (0.35 + 0.65 * shade)
+      // Item 7 (K7-2): the phase factor multiplies only the
+      // light-dependent 0.65 * shade part; the 0.35 lift and
+      // the temperature term stay direction-independent.
+      vec3 sampleColor = uColor * (0.35 + 0.65 * shade * phaseHG)
         + uColor * min(s.g * fade, 3.0) * uPyroTempAmount;
       colorAcc += transmittance * a * sampleColor;
+      // Item 7 (K7-2 b2): multi-scatter material, accumulated
+      // with the transmittance of before this segment's
+      // extinction update, exactly as the CPU twin does.
+      if (uPyroVolumeMultiScatter > 0.0) {
+        multiAcc += transmittance * dens * lTrans * segLen;
+      }
       transmittance *= 1.0 - a;
       if (transmittance < 0.02) break; // early termination
     }
+  }
+  // Foundation item 7 (Wave C stage 2): multi-scatter gain on
+  // the accumulated colour, before the alpha divide — the
+  // isolated form L * (1 + strength * coef * albedo^2 *
+  // multiAcc) with uColor standing in for the albedo per
+  // component (K7-2 decision; flat left-to-right expression,
+  // the same evaluation order as the CPU twin). The gain is
+  // exactly 1 at strength 0; the coefficient is provisional
+  // (stage 3 calibration, K7-4).
+  if (uPyroVolumeMultiScatter > 0.0) {
+    colorAcc *= vec3(1.0) + uPyroVolumeMultiScatter * uPyroVolumeMultiScatterCoef * uColor * uColor * multiAcc;
   }
   float alpha = 1.0 - transmittance;
   if (alpha <= 0.003) discard;

@@ -282,9 +282,12 @@ try {
     // the product state carrying the liquid sort-reuse key
     // (gpgpuLiquidSortReuseXFrame); 1,760 -> 1,761 keys,
     // fingerprint b9cf2a08 -> 16b0dc5f.
-    check('e invariance: the fingerprint record reads 1,761 keys / 16b0dc5f (full form added the opt-in key)',
-      record.keyCount === 1761 && record.keyCount === record.keys.length
-      && record.fingerprint === '16b0dc5f51c4e7a9fa9e698f32b31af7fddabefad2bd02c4810e43647f6b750e',
+    // Pin updated 2026-11-30 (GS-01 integration): the audio swirl
+    // pair (gpgpuAudioSwirl / gpgpuAudioTrebleBlast) joined;
+    // 1,761 -> 1,763 keys, fingerprint 16b0dc5f -> d9bf16fa.
+    check('e invariance: the fingerprint record reads 1,763 keys / d9bf16fa (full form added the opt-in key)',
+      record.keyCount === 1763 && record.keyCount === record.keys.length
+      && record.fingerprint === 'd9bf16fac7ac2721ef1f7b213a2783e2efc50d4c68abe7ad8f047fbb43fb8f30',
       `keyCount=${record.keyCount} fingerprint=${record.fingerprint}`);
   }
 

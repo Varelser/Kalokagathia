@@ -15,6 +15,18 @@ export const GPGPU_FORCE_CHUNK_NAMES = [
   'pyro-buoyancy',
   'turbulence',
   'audio-blast',
+  // Golden Showcase GS-01 (candidate E): the tangential
+  // twin of 'audio-blast' — the same composed signal applied
+  // in the azimuthal direction. Like 'steer-seek' below,
+  // this chunk is VARIANT-GATED: it is spliced into the
+  // built shader only while the audio-swirl variant is
+  // selected (the gpgpuAudioSwirl key above zero), so the
+  // default-order assembly without the variant stays
+  // byte-identical. The name lives in the order list so a
+  // user order can place it; without the variant the
+  // builder skips the chunk. It sits right after
+  // 'audio-blast', its radial sibling.
+  'audio-swirl',
   'nbody',
   'curl',
   'pyro-disturbance',

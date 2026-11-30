@@ -169,6 +169,25 @@ export const VEL_FRAG_FORCE_AUDIO_BLAST = /* glsl */ `
       vel += dir * uAudioBlast * 14.0 * uDelta;
     }
 `;
+export const VEL_FRAG_FORCE_AUDIO_SWIRL = /* glsl */ `
+    // Audio swirl (Golden Showcase GS-01, candidate E): the
+    // tangential twin of the blast above — the SAME composed
+    // signal (uAudioSwirl = blast x gpgpuAudioSwirl, resolved
+    // on the CPU side) applied in the azimuthal direction
+    // about the +y axis instead of radially. The sphere
+    // wall's reflection in the tail rewrites only the normal
+    // component of vel, so a tangential drive survives on the
+    // containment shell where the radial one is absorbed.
+    // The gain constant 14.0 is the blast's own, so the key
+    // reads as "the blast, tangentially". Near the origin
+    // and near the axis the tangent is undefined and the
+    // term contributes nothing (the tl gate).
+    if (uAudioSwirl > 0.001) {
+      vec3 tang = cross(vec3(0.0, 1.0, 0.0), pos);
+      float tl = length(tang);
+      if (tl > 0.001) vel += (tang / tl) * uAudioSwirl * 14.0 * uDelta;
+    }
+`;
 export const VEL_FRAG_FORCE_NBODY = /* glsl */ `
     // N-Body gravity/repulsion
     if (uNBodyEnabled) {
@@ -1306,6 +1325,7 @@ export const VEL_FRAG_FORCE_CHUNKS: Record<string, string> = {
   'pyro-buoyancy': VEL_FRAG_FORCE_PYRO_BUOYANCY,
   'turbulence': VEL_FRAG_FORCE_TURBULENCE,
   'audio-blast': VEL_FRAG_FORCE_AUDIO_BLAST,
+  'audio-swirl': VEL_FRAG_FORCE_AUDIO_SWIRL,
   'nbody': VEL_FRAG_FORCE_NBODY,
   'curl': VEL_FRAG_FORCE_CURL,
   'pyro-disturbance': VEL_FRAG_FORCE_PYRO_DISTURBANCE,
@@ -1495,6 +1515,10 @@ const VEL_FRAG_FORCE_CHUNKS_LIVE: Record<string, string> = {
 
 export interface MainForcesVariantOptions {
   steeringSeek?: boolean;
+  // Golden Showcase GS-01 (candidate E): the 'audio-swirl'
+  // chunk, spliced in only while the gpgpuAudioSwirl key is
+  // above zero.
+  audioSwirl?: boolean;
   // G10 stage 1: the particle-rule mask segment above is
   // spliced in only while an effective rule list exists.
   particleRules?: boolean;
@@ -1755,6 +1779,7 @@ export function buildMainForcesFragment(
   let out = head + (options?.particleRules ? VEL_FRAG_PARTICLE_RULES_SEGMENT : '') + (options?.particleRulesLive ? (options?.mergedSupply ? VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT_MERGED : VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT) : '') + (rulesGated ? VEL_FRAG_GRAVITY_SEGMENT : '');
   for (const name of names) {
     if (name === 'steer-seek' && !options?.steeringSeek) continue;
+    if (name === 'audio-swirl' && !options?.audioSwirl) continue;
     if (name === 'steer-avoid' && crowdActive) continue;
     if (name === 'attractor-2' && !options?.attractor2) continue;
     if (name === 'attractor-3' && !options?.attractor3) continue;

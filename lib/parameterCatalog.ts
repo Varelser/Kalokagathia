@@ -26,6 +26,8 @@ export const PARAMETER_CATALOG: ParameterCatalogEntry[] = [
   { key: 'gpgpuBoidsAlignment', label: "Alignment", tab: 'global', min: 0, max: 5, step: 0.05 },
   { key: 'sdfAmbientLight', label: "Ambient Light", tab: 'global', min: 0, max: 1, step: 0.01 },
   { key: 'gpgpuAudioBlast', label: "Audio Blast", tab: 'global', min: 0, max: 4, step: 0.05 },
+  { key: 'gpgpuAudioTrebleBlast', label: "Audio Blast (Treble)", tab: 'global', min: 0, max: 4, step: 0.05 },
+  { key: 'gpgpuAudioSwirl', label: "Audio Swirl", tab: 'global', min: 0, max: 4, step: 0.05 },
   { key: 'gpgpuAuxCount', label: "Aux Pool Count", tab: 'global', min: 256, max: 16384, step: 256 },
   { key: 'gpgpuAuxIntensity', label: "Aux Intensity", tab: 'global', min: 0, max: 3, step: 0.05 },
   { key: 'gpgpuAuxLife', label: "Aux Life (s)", tab: 'global', min: 0.1, max: 3, step: 0.05 },

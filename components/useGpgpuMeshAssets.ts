@@ -6,6 +6,7 @@ import { buildGeomFrag, buildGeomVert, buildVolumetricFrag, buildVolumetricVert 
 import { ageFreeRotationVariantOn, orientChannelVariantOn, shadowMapVariantOn, spinChannelVariantOn, vellumCrackVariantOn } from "./useGpgpuDrawAssets";
 import { buildObjGeomBaseData } from "../lib/objMesh";
 import { SHADOW_CASTER_GEOM_USERDATA } from "../lib/lightShadowMap";
+import { FOG_VOLUME_MULTI_SCATTER_COEF } from "../lib/shadowOcclusion";
 import { compileCheckShader } from "../lib/glslInjection";
 import {
   GEOM_CUSTOM_CHECK_FRAGMENT,
@@ -395,6 +396,15 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
       uFogSelfShadow:  { value: 0 },
       uFogShadowSteps: { value: 4 },
       uLightPos:       { value: new THREE.Vector3(0, 0, 0) },
+      // Fog phase + multi-scatter (Wave C, foundation item 7
+      // stage 2): entries always exist like the Phase Z pair;
+      // values are flowed per frame in gpgpuVisualUpdates.
+      // Defaults 0 = exact identities in the shader; the
+      // coefficient starts at the twin's shared provisional
+      // constant.
+      uFogPhaseG:           { value: 0 },
+      uFogMultiScatter:     { value: 0 },
+      uFogMultiScatterCoef: { value: FOG_VOLUME_MULTI_SCATTER_COEF },
       // True shadow map (Phase 30 stage 3): entries always exist
       // (the stock shaders declare none of them); synced from
       // the shared store with guarded writes, strings swapped

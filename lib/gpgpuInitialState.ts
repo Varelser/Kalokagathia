@@ -211,6 +211,37 @@ export function reapplyLastAppliedInitialState(
 
 /* ---------------- driver ---------------- */
 
+/**
+ * Apply caller-built initial data directly — the checkpoint
+ * bridge's entry (lib/gpgpuCheckpointBridge.ts), whose source
+ * is a checkpoint object rather than a state cache. Same
+ * applier route and same applied-state record as the cache
+ * drivers below, so the deterministic capture job's
+ * carry-over re-applies the particle half of a checkpoint
+ * restore into its remounted scene exactly like a cache
+ * apply. The caller validates lengths and pool size before
+ * calling; the applier re-checks the pool it writes to.
+ */
+export function applyInitialDataAsInitialState(args: {
+  texSize: number;
+  frameIndex: number;
+  initialData: GpgpuInitialData;
+  applier?: StateCacheInitialStateApplier | null;
+}): InitialStateResult {
+  const activeApplier = args.applier !== undefined ? args.applier : getStateCacheInitialStateApplier();
+  if (!activeApplier) {
+    return fail('GPGPU 粒子の初期化チャネルが接続されていません。GPGPU 系の表示が有効な状態でお試しください。');
+  }
+  const applied = activeApplier({
+    texSize: args.texSize,
+    frameIndex: args.frameIndex,
+    initialData: args.initialData,
+  });
+  if (!applied.ok) return { ok: false, error: applied.error };
+  lastApplied = { texSize: args.texSize, frameIndex: args.frameIndex, initialData: args.initialData };
+  return { ok: true, frameIndex: args.frameIndex, texSize: args.texSize };
+}
+
 /** The index of the cache's age column, or -1. The capture
  *  writes 'age' verbatim; a case-insensitive match is
  *  accepted for hand-built manifests. */

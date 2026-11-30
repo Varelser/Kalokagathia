@@ -68,6 +68,11 @@ import {
   startStateCachePlayback,
   stopStateCachePlayback,
 } from '../lib/gpgpuStateCachePlayback';
+import {
+  restoreLiveCheckpoint,
+  saveLiveCheckpoint,
+  type CheckpointSummary,
+} from '../lib/gpgpuCheckpointBridge';
 import { getTexSize } from './useGpgpuRuntime';
 import { buildPrtFileForFrame, decodePrtFiles } from '../lib/stateCachePrt';
 import { buildAlembicFile } from '../lib/stateCacheAlembic';
@@ -818,6 +823,15 @@ export const StateCacheSection: React.FC<{
   // keys.
   const [trailFormat, setTrailFormat] = React.useState<TrailGeometryFormat>('obj');
   const [trailStatus, setTrailStatus] = React.useState('');
+  // Checkpoint (RealFlow option 4): the complete resume
+  // state in the bake v2.1 checkpoint format, through
+  // lib/gpgpuCheckpointBridge.ts. Panel-local state only —
+  // no config keys. The held bytes are this session's
+  // restore source; the destination follows the section's
+  // existing selector above (file download / OPFS).
+  const [ckptHeld, setCkptHeld] = React.useState<{ bytes: Uint8Array; summary: CheckpointSummary } | null>(null);
+  const [ckptStatus, setCkptStatus] = React.useState('');
+  const [ckptOpfsFrames, setCkptOpfsFrames] = React.useState<number[]>([]);
   const fileRef = React.useRef<HTMLInputElement | null>(null);
   const prtFileRef = React.useRef<HTMLInputElement | null>(null);
   const edition = stateCacheEditionForPublicLibrary(isPublicLibrary);
@@ -1091,6 +1105,69 @@ export const StateCacheSection: React.FC<{
     anchor.download = name;
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  };
+
+  const describeCkptSummary = (summary: CheckpointSummary) =>
+    `フレーム ${summary.frameIndex} / サブステップ累計 ${summary.totalSubsteps} / 時刻 ${summary.simTimeSec.toFixed(3)}s / ${summary.particleCount.toLocaleString()} 点 / 節: ${summary.sections.join('・')} / ${summary.byteLength.toLocaleString()} バイト`;
+
+  const handleCheckpointSave = async () => {
+    if (busy) return;
+    const saved = saveLiveCheckpoint();
+    if (!saved.ok) {
+      setCkptStatus(`保存できません: ${saved.error}`);
+      return;
+    }
+    setCkptHeld({ bytes: saved.bytes, summary: saved.summary });
+    if (bakeDest === 'opfs') {
+      try {
+        const store = await openBakeV21OpfsStore(BAKE_V21_OPFS_BAKE_ID);
+        await store.writeCheckpoint(saved.summary.frameIndex, saved.bytes);
+        setCkptOpfsFrames(await store.listCheckpoints());
+        setCkptStatus(`チェックポイントを保存し、OPFS にも配置しました（${describeCkptSummary(saved.summary)}）。`);
+      } catch (err) {
+        setCkptStatus(`チェックポイントは保持しましたが、OPFS への配置に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      return;
+    }
+    download(
+      `checkpoint_frame${saved.summary.frameIndex}.bin`,
+      new Blob([saved.bytes as BlobPart], { type: 'application/octet-stream' }),
+    );
+    setCkptStatus(`チェックポイントを保存しました（${describeCkptSummary(saved.summary)}）。`);
+  };
+
+  const handleCheckpointRestore = () => {
+    if (!ckptHeld) return;
+    const restored = restoreLiveCheckpoint(ckptHeld.bytes, 'panel-checkpoint');
+    if (!restored.ok) {
+      setCkptStatus(`復元できません: ${restored.error}`);
+      return;
+    }
+    setCkptStatus(`チェックポイントから復元しました（${describeCkptSummary(restored.summary)}）。この状態から解き直します。`);
+  };
+
+  const handleCheckpointRestoreOpfs = async () => {
+    if (busy) return;
+    try {
+      const store = await openBakeV21OpfsStore(BAKE_V21_OPFS_BAKE_ID);
+      const frames = await store.listCheckpoints();
+      setCkptOpfsFrames(frames);
+      if (frames.length === 0) {
+        setCkptStatus('OPFS にチェックポイントがありません。先に保存先を OPFS にして保存してください。');
+        return;
+      }
+      const frame = frames[frames.length - 1];
+      const bytes = await store.readCheckpoint(frame);
+      const restored = restoreLiveCheckpoint(bytes, `opfs-checkpoint-${frame}`);
+      if (!restored.ok) {
+        setCkptStatus(`復元できません: ${restored.error}`);
+        return;
+      }
+      setCkptHeld({ bytes, summary: restored.summary });
+      setCkptStatus(`OPFS のチェックポイント（フレーム ${frame}）から復元しました（${describeCkptSummary(restored.summary)}）。`);
+    } catch (err) {
+      setCkptStatus(`OPFS からの復元に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   const handleCapture = async () => {
@@ -1462,6 +1539,48 @@ export const StateCacheSection: React.FC<{
           <p className="text-[11px] text-white/35 mb-3">保持中の v2 状態キャッシュはありません。姿勢（Orient）を有効にして「撮影して保存」するか、v2 形式の状態キャッシュ（.json＋.bin）を上のボタンで読んでください。</p>
         )}
         {initStatusV2 && <p className="text-[11px] text-white/55">{initStatusV2}</p>}
+      </div>
+      <div className="mt-5 border-t border-white/10 pt-4">
+        <p className="text-[11px] font-bold text-white/70 mb-2">Checkpoint · チェックポイント（完全再開）</p>
+        <p className="text-[11px] leading-relaxed text-white/45 mb-3">
+          いま解いているシミュレーションの完全な再開状態を、ベイク v2.1 のチェックポイント形式で保存・復元します。上の初期状態（位置・速度・年齢）では運べないものまで含みます: 速度の w レーン（Kuramoto 位相）、姿勢、シミュレーション時刻、そして DFSPH ソルバがフレームを跨いで保持する圧力の反復状態（q_den / q_div）。復元すると、その状態からそのまま解き直します。保存先は上の「保存先（v2.1時）」セレクトに従います（ファイルは .bin のダウンロード、OPFS は同じストアのチェックポイント配置）。形式に欄の無い状態が効いている間（CFL 制御、液体の適応制御、スポーンエポック再設定済み、スポーンエンベロープ有効、抽出できない属性が有効）は、理由を表示して保存しません。粒子数が現在のプールと一致しないチェックポイント、扱わない節（MPM / FLIP / XPBD）を含むチェックポイントは、理由を表示して復元しません（状態を黙って落とすことはしません）。WebGPU 経路では保存・復元とも未対応です。
+        </p>
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          <button
+            onClick={() => void handleCheckpointSave()}
+            disabled={busy || isPublicLibrary}
+            className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
+          >
+            チェックポイントを保存
+          </button>
+          <button
+            onClick={handleCheckpointRestore}
+            disabled={busy || isPublicLibrary || !ckptHeld}
+            className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
+          >
+            保持中のチェックポイントから復元
+          </button>
+          <button
+            onClick={() => void handleCheckpointRestoreOpfs()}
+            disabled={busy || isPublicLibrary}
+            className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
+          >
+            OPFS から復元（最新のチェックポイント）
+          </button>
+        </div>
+        {ckptHeld ? (
+          <p className="text-[11px] text-white/55 mb-3">
+            保持中: {describeCkptSummary(ckptHeld.summary)} / 姿勢 {ckptHeld.summary.hasOrientation ? 'あり' : 'なし'}
+          </p>
+        ) : (
+          <p className="text-[11px] text-white/35 mb-3">保持中のチェックポイントはありません。</p>
+        )}
+        {ckptOpfsFrames.length > 0 && (
+          <p className="text-[11px] text-white/55 mb-3">
+            OPFS 内のチェックポイント: フレーム {ckptOpfsFrames.join('、')}
+          </p>
+        )}
+        {ckptStatus && <p className="text-[11px] text-white/55">{ckptStatus}</p>}
       </div>
       <div className="mt-5 border-t border-white/10 pt-4">
         <p className="text-[11px] font-bold text-white/70 mb-2">State Cache Playback (v2 / v2.1) · 状態キャッシュ専用再生（姿勢つき）</p>

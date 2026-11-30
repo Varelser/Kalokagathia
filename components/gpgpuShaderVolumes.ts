@@ -83,6 +83,25 @@ const VOLUMETRIC_FRAG_HEAD = /* glsl */ `
   uniform float uFogSelfShadow;
   uniform float uFogShadowSteps;
   uniform vec3  uLightPos;
+  // Fog phase + multi-scatter (Wave C, foundation item 7
+  // stage 2): HG phase on each sample's weight and a WRITE
+  // gain on the colour — the GLSL side of fogVolumeMarch in
+  // lib/shadowOcclusion.ts. Both terms are exact identities
+  // at the keys' default 0 (phase factor 1, gain 1), carried
+  // by the uniform values alone; the coefficient is
+  // provisional (stage 3 calibrates the fog side
+  // independently, K7-4).
+  uniform float uFogPhaseG;
+  uniform float uFogMultiScatter;
+  uniform float uFogMultiScatterCoef;
+  // Henyey-Greenstein phase factor, normalised so g = 0 is
+  // exactly 1. The expression exists once per side; the CPU
+  // twin is pyroPhaseHG in lib/pyroVolumeMath.ts, re-exported
+  // as fogPhaseHG in lib/shadowOcclusion.ts.
+  float kaloPhaseHG(float cosTheta, float g) {
+    float g2 = g * g;
+    return (1.0 - g2) / pow(1.0 + g2 - 2.0 * g * cosTheta, 1.5);
+  }
   varying vec3 vWorldCenter;
   varying vec3 vQuadPos;
 `;
@@ -111,10 +130,14 @@ const VOLUMETRIC_FRAG_BODY_A = /* glsl */ `  void main() {
       vec3 p    = cameraPosition + rayDir * t;
       float d   = length(p - vWorldCenter) / uRadius;
       float w   = exp(-d * d * 4.0);
+      // Per-sample direction to the (point) light: the
+      // self-shadow march below consumes it, and so does the
+      // item-7 phase factor after it — the twin fogVolumeMarch
+      // applies them in this order (shadow factor, then phase).
+      vec3 toLightW = uLightPos - p;
+      float ll = length(toLightW);
+      vec3 toLight = ll > 0.0001 ? toLightW / ll : vec3(0.0, 1.0, 0.0);
       if (uFogSelfShadow > 0.0) {
-        vec3 toLightW = uLightPos - p;
-        float ll = length(toLightW);
-        vec3 toLight = ll > 0.0001 ? toLightW / ll : vec3(0.0, 1.0, 0.0);
         vec3 sampleN = (p - vWorldCenter) / uRadius;
         int nShadow = int(uFogShadowSteps);
         float seg2 = 1.0 / uFogShadowSteps;
@@ -129,18 +152,32 @@ const VOLUMETRIC_FRAG_BODY_A = /* glsl */ `  void main() {
         float factor = uFogSelfShadow > 1.0 ? mixed * pow(tr, uFogSelfShadow - 1.0) : mixed;
         w *= factor;
       }
+      // Foundation item 7 (Wave C stage 2): HG phase on the
+      // sample weight. w is both the source term and the
+      // extinction of this shader, so the phase modulates
+      // alpha as well as brightness (the approximation the
+      // K7-2 material records). Exactly 1 at g = 0.
+      w *= kaloPhaseHG(dot(rayDir, toLight), uFogPhaseG);
       accumulated += w * segLen;
     }
-    float alpha = (1.0 - exp(-accumulated * uDensity)) * uOpacity;
+    float fogBody = 1.0 - exp(-accumulated * uDensity);
+    float alpha = fogBody * uOpacity;
     if (alpha < 0.005) discard;
+    // Foundation item 7 (Wave C stage 2): multi-scatter WRITE
+    // gain (twin fogVolumeMarch): colour only, alpha is not
+    // touched. Exactly 1 at strength 0.
+    float fogMsGain = 1.0 + uFogMultiScatter * uFogMultiScatterCoef * fogBody;
 `;
 
-const VOLUMETRIC_FRAG_WRITE = /* glsl */ `    gl_FragColor = vec4(uColor, alpha);
+const VOLUMETRIC_FRAG_WRITE = /* glsl */ `    gl_FragColor = vec4(uColor * fogMsGain, alpha);
 `;
 
 const VOLUMETRIC_FRAG_SHADOWMAP_WRITE = /* glsl */ `    // True shadow map (Phase 30 stage 3): the centre's shadow
     // factor scales the colour, like the other receivers.
     vec3 volCol = uColor * mix(1.0, vShadowMapMul, uShadowMapStrength);
+    // Foundation item 7 (Wave C stage 2): the multi-scatter
+    // WRITE gain composes on top (exactly 1 at strength 0).
+    volCol *= fogMsGain;
     gl_FragColor = vec4(volCol, alpha);
 `;
 

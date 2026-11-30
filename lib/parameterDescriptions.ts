@@ -450,6 +450,8 @@ const DESCRIPTIONS: Record<string, string> = {
   gpgpuMouseStrength: 'マウスへの引力・斥力の強さ',
   gpgpuMouseRadius: 'マウスの力が届く半径',
   gpgpuAudioBlast: '音声で粒子が弾ける量',
+  gpgpuAudioTrebleBlast: '音声で粒子が弾ける量のうち高音（treble）側の独立ゲイン（Golden Showcase GS-01。既定0＝高音は blast に寄与せず従来と同一で、設定したときだけ高音が弾けに乗る）',
+  gpgpuAudioSwirl: '音声で粒子が渦巻く量（Golden Showcase GS-01 候補E。合成済みの blast と同じ信号を動径ではなく接線（方位角）方向へ加える利得で、既定0＝接線駆動は無く従来と同一、設定したときだけ音で回転の応答が乗る）',
   gpgpuBoidsAlignment: '群れ（ボイド）の整列の強さ。隣と同じ向きへ揃う',
   gpgpuBoidsCohesion: '群れの結束の強さ。中心へ集まる',
   gpgpuBoidsSeparation: '群れの分離の強さ。近づきすぎたら離れる',

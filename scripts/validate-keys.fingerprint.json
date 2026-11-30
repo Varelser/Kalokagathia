@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "16b0dc5f51c4e7a9fa9e698f32b31af7fddabefad2bd02c4810e43647f6b750e",
-  "keyCount": 1761,
+  "fingerprint": "d9bf16fac7ac2721ef1f7b213a2783e2efc50d4c68abe7ad8f047fbb43fb8f30",
+  "keyCount": 1763,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -150,6 +150,8 @@
     "gpgpuAttractorType",
     "gpgpuAudioBlast",
     "gpgpuAudioReactive",
+    "gpgpuAudioSwirl",
+    "gpgpuAudioTrebleBlast",
     "gpgpuAux2Color",
     "gpgpuAux2Curl",
     "gpgpuAux2Drag",
@@ -1766,5 +1768,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-11-29T19:40:09.958Z"
+  "recordedAt": "2026-11-30T05:37:48.274Z"
 }

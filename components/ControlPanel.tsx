@@ -16,6 +16,7 @@ import {
 import { ControlPanelContent, DECK_MODE_STORAGE_KEY, loadDeckMode, type DeckMode } from './controlPanelTabs';
 import { CommandPalette } from './CommandPalette';
 import { ControlPanelProps } from './controlPanelTypes';
+import type { ShellEdgeState } from './AppRootLayout';
 import { useControlPanelState } from './useControlPanelState';
 import { toggleFullscreen } from '../lib/platformFeatures';
 import { encodeConfigPayload } from '../lib/shareLink';
@@ -31,60 +32,40 @@ import { normalizeConfig } from '../lib/appStateConfig';
  * The detail sheet's open state stays App-owned (isOpen), as before.
  * Defaults: header + rail open; the shelf starts open on wide screens
  * (≥1024px, where it costs little canvas) and closed on narrow ones.
+ *
+ * UI shell stage 1 (2026-11-30): the state itself — and its
+ * kalokagathia.edges.v1 persistence — moved up to AppRootLayout, which
+ * owns the root grid tracks the edges drive. ControlPanel receives the
+ * state and the toggle through the `shell` prop (see
+ * ControlPanelShellProps below); keys, shapes and defaults are
+ * unchanged.
  */
-const EDGES_STORAGE_KEY = 'kalokagathia.edges.v1';
-type EdgeState = { header: boolean; rail: boolean; shelf: boolean };
-const loadEdges = (): EdgeState => {
-  const fallback: EdgeState = {
-    header: true,
-    rail: true,
-    shelf: typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
-  };
-  try {
-    const raw = localStorage.getItem(EDGES_STORAGE_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<EdgeState>;
-    return {
-      header: typeof parsed.header === 'boolean' ? parsed.header : fallback.header,
-      rail: typeof parsed.rail === 'boolean' ? parsed.rail : fallback.rail,
-      shelf: typeof parsed.shelf === 'boolean' ? parsed.shelf : fallback.shelf,
-    };
-  } catch {
-    return fallback;
-  }
-};
 
 /**
  * Detail-sheet height (2026-11-13 addendum): the sheet's default height is
  * a CSS default (30dvh desktop / 45dvh mobile, styles.css --mg-sheet-h).
  * Dragging the sheet's top-edge grab handle stores a user-chosen height
- * (dvh, clamped 18–50) in this small settings key; ControlPanel applies it
- * as an inline --mg-sheet-h override on the deck root. Double-clicking the
+ * (dvh, clamped 18–50) in this small settings key; double-clicking the
  * handle clears the key and returns to the CSS default. Not an IndexedDB
- * payload key.
+ * payload key. UI shell stage 1: the value itself is owned by
+ * AppRootLayout (it sizes the sheet's grid track) and arrives via the
+ * shell prop; the drag handlers below still clamp and persist it here,
+ * with the same key and format as before.
  */
 const SHEET_HEIGHT_STORAGE_KEY = 'kalokagathia.sheetHeight.v1';
 const SHEET_HEIGHT_MIN_VH = 18;
 const SHEET_HEIGHT_MAX_VH = 50;
 const clampSheetHeight = (vh: number) => Math.min(SHEET_HEIGHT_MAX_VH, Math.max(SHEET_HEIGHT_MIN_VH, vh));
-const loadSheetHeight = (): number | null => {
-  try {
-    const raw = localStorage.getItem(SHEET_HEIGHT_STORAGE_KEY);
-    if (!raw) return null;
-    const value = Number(raw);
-    return Number.isFinite(value) ? clampSheetHeight(value) : null;
-  } catch {
-    return null;
-  }
-};
 
 /**
- * Phase 2: run a deck chrome update (open/close, tab/tier switch) inside a
- * View Transition when the browser supports it. Only the deck sheet carries
- * a view-transition-name (styles.css), so only the deck animates; the root
- * (including the WebGL canvas) swaps instantly and is never cross-faded.
- * Falls back to a plain update where startViewTransition is unavailable
- * (older Safari/Firefox) and for prefers-reduced-motion users.
+ * Phase 2: run a deck content update (tab / tier switch) inside a View
+ * Transition when the browser supports it. The root (including the
+ * WebGL canvas) swaps instantly and is never cross-faded. Falls back to
+ * a plain update where startViewTransition is unavailable (older
+ * Safari/Firefox) and for prefers-reduced-motion users.
+ * UI shell stage 1: layout-affecting open/close (edge toggles, sheet
+ * open/close) deliberately does NOT go through here any more — the
+ * stage-1 grid tracks animate those instead.
  */
 const runDeckTransition = (update: () => void) => {
   const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
@@ -100,7 +81,23 @@ const runDeckTransition = (update: () => void) => {
   }
 };
 
-export const ControlPanel: React.FC<ControlPanelProps> = (props) => {
+/**
+ * UI shell stage 1: layout state owned by AppRootLayout and handed to
+ * the deck. `edges` / `onToggleEdge` replace the local edges state;
+ * `sheetHeightVh` / `onSheetHeightVhChange` replace the local sheet
+ * height state (a React.Dispatch so the drag handlers can keep using
+ * updater functions); `onSheetDragActiveChange` lets the layout root
+ * suspend the grid track transition while the sheet height is dragged.
+ */
+export interface ControlPanelShellProps {
+  edges: ShellEdgeState;
+  onToggleEdge: (key: keyof ShellEdgeState) => void;
+  sheetHeightVh: number | null;
+  onSheetHeightVhChange: React.Dispatch<React.SetStateAction<number | null>>;
+  onSheetDragActiveChange: (active: boolean) => void;
+}
+
+export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShellProps }> = (props) => {
   // Four-edge layout (2026-11-13): the deck chrome is split across the
   // four screen edges (top header, left rail, right preset shelf, bottom
   // transport bar + detail sheet) and the centre is canvas-only. isOpen
@@ -108,22 +105,15 @@ export const ControlPanel: React.FC<ControlPanelProps> = (props) => {
   // mode is lifted here so the top header can switch it at any time —
   // same state, same localStorage key ControlPanelContent has always
   // used. Edge collapse state persists in kalokagathia.edges.v1.
-  const [edges, setEdges] = React.useState<EdgeState>(loadEdges);
-  const toggleEdge = React.useCallback((key: keyof EdgeState) => {
-    runDeckTransition(() => {
-      setEdges((prev) => {
-        const next = { ...prev, [key]: !prev[key] };
-        try {
-          localStorage.setItem(EDGES_STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          /* storage unavailable */
-        }
-        return next;
-      });
-    });
-  }, []);
+  // UI shell stage 1: the edge collapse state and the sheet height are
+  // owned by AppRootLayout (they drive the root grid tracks) and arrive
+  // via the shell prop. Behaviour is unchanged: edge toggles persist in
+  // kalokagathia.edges.v1, the sheet height in kalokagathia.sheetHeight.v1.
+  const edges = props.shell.edges;
+  const toggleEdge = props.shell.onToggleEdge;
   // Detail-sheet height override (null = CSS default 30dvh / 45dvh).
-  const [sheetHeightVh, setSheetHeightVh] = React.useState<number | null>(loadSheetHeight);
+  const sheetHeightVh = props.shell.sheetHeightVh;
+  const setSheetHeightVh = props.shell.onSheetHeightVhChange;
   const sheetDragRef = React.useRef<{ startY: number; startVh: number } | null>(null);
   const handleSheetResizeStart = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const panel = event.currentTarget.closest('.mg-sheet-panel');
@@ -132,6 +122,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = (props) => {
       startY: event.clientY,
       startVh: clampSheetHeight(sheetHeightVh ?? measured ?? 30),
     };
+    // Stage 1: the layout root suspends the grid track transition while
+    // dragging, so the sheet track follows the pointer instantly.
+    props.shell.onSheetDragActiveChange(true);
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
@@ -147,6 +140,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = (props) => {
   const handleSheetResizeEnd = React.useCallback(() => {
     if (!sheetDragRef.current) return;
     sheetDragRef.current = null;
+    props.shell.onSheetDragActiveChange(false);
     setSheetHeightVh((current) => {
       if (current != null) {
         try {
@@ -160,6 +154,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = (props) => {
   }, []);
   const handleSheetResizeReset = React.useCallback(() => {
     sheetDragRef.current = null;
+    props.shell.onSheetDragActiveChange(false);
     setSheetHeightVh(null);
     try {
       localStorage.removeItem(SHEET_HEIGHT_STORAGE_KEY);
@@ -466,10 +461,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = (props) => {
     if (isOpen) {
       runDeckTransition(() => setActiveTab(tab));
     } else {
-      runDeckTransition(() => {
-        setIsOpen(true);
-        setActiveTab(tab);
-      });
+      // Opening the sheet changes the layout: no View Transition
+      // (stage-1 decision 6) — the grid track transition animates.
+      setIsOpen(true);
+      setActiveTab(tab);
     }
   };
 
@@ -526,7 +521,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = (props) => {
       if (event.key === 'f' || event.key === 'F') {
         toggleFullscreen();
       } else if (event.key === 'b' || event.key === 'B') {
-        runDeckTransition(() => setIsOpen(!shortcutStateRef.current.isOpen));
+        setIsOpen(!shortcutStateRef.current.isOpen);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -535,7 +530,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = (props) => {
 
   return (
     <div style={sheetHeightVh == null ? undefined : ({ '--mg-sheet-h': `${sheetHeightVh}dvh` } as React.CSSProperties)} className={`mg-deck pointer-events-none absolute inset-0 z-50 flex flex-col gap-2 p-2 text-white sm:p-3 ${edges.header ? 'mg-header-open' : ''}`}>
-      <CommandPalette presets={props.presets} onLoadPreset={props.onLoadPreset} onJumpToTab={(tab) => { runDeckTransition(() => { setIsOpen(true); jumpToTab(tab); }); }} onRevealParameter={(entry) => { (window as unknown as { __mgPendingReveal?: unknown }).__mgPendingReveal = { ...entry, at: Date.now() }; window.dispatchEvent(new CustomEvent('kalokagathia:reveal-setting', { detail: entry })); }} />
+      <CommandPalette presets={props.presets} onLoadPreset={props.onLoadPreset} onJumpToTab={(tab) => { setIsOpen(true); jumpToTab(tab); }} onRevealParameter={(entry) => { (window as unknown as { __mgPendingReveal?: unknown }).__mgPendingReveal = { ...entry, at: Date.now() }; window.dispatchEvent(new CustomEvent('kalokagathia:reveal-setting', { detail: entry })); }} />
       <ControlPanelTopBar
         activePresetName={activePresetName}
         collapsed={!edges.header}
@@ -557,7 +552,12 @@ export const ControlPanel: React.FC<ControlPanelProps> = (props) => {
         onRedo={props.onRedoConfig}
         onUndo={props.onUndoConfig}
       />
-      <div className="pointer-events-none flex min-h-0 flex-1 items-stretch gap-2">
+      {/* UI shell stage 1: at ≥641px the deck root and this middle row
+          are both display:contents (styles.css), so the rail becomes a
+          direct grid child of the root; the spacer is display:none
+          there. At ≤640px this row is exactly the pre-stage-1 flex row
+          (rail stretched full height, spacer absorbing the slack). */}
+      <div className="mg-deck-midrow pointer-events-none flex min-h-0 flex-1 items-stretch gap-2">
         <ControlPanelRail
           activeTab={activeTab}
           collapsed={!edges.rail}
@@ -569,7 +569,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = (props) => {
           onToggleCollapsed={() => toggleEdge('rail')}
           tier={panelTier}
         />
-        <div className="min-w-0 flex-1" aria-hidden="true" />
+        <div className="mg-deck-spacer min-w-0 flex-1" aria-hidden="true" />
       </div>
       <div className={`mg-shelf-anchor pointer-events-none ${edges.shelf ? 'mg-shelf-anchor-open' : 'mg-shelf-anchor-closed'}`}>
         <ControlPanelShelf
@@ -756,7 +756,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = (props) => {
         isPublicLibrary={isPublicLibrary}
         onRandomize={props.onRandomize}
         onReset={props.onReset}
-        onToggleExpanded={() => runDeckTransition(() => setIsOpen(!isOpen))}
+        onToggleExpanded={() => setIsOpen(!isOpen)}
         togglePlay={props.togglePlay}
         updateConfig={updateConfig}
       />

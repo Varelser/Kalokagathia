@@ -531,6 +531,10 @@ export function runSimulationPasses(args: {
   dt: number;
   time: number;
   blast: number;
+  // Golden Showcase GS-01 (candidate E): the tangential
+  // carrier of the blast (blast x gpgpuAudioSwirl), threaded
+  // alongside its radial sibling.
+  swirl: number;
   mouseWorld: THREE.Vector3;
   simMesh: THREE.Mesh;
   gl: THREE.WebGLRenderer;
@@ -711,6 +715,7 @@ export function runSimulationPasses(args: {
     dt,
     time,
     blast,
+    swirl,
     mouseWorld,
     simMesh,
     gl,
@@ -815,6 +820,7 @@ export function runSimulationPasses(args: {
           }
           : null,
         audioBlast: blast,
+        audioSwirl: swirl,
         nBodyEnabled: config.gpgpuNBodyEnabled,
         nBodyStrength: config.gpgpuNBodyStrength,
         nBodySoftening: config.gpgpuNBodySoftening,
@@ -1219,6 +1225,7 @@ export function runSimulationPasses(args: {
   velSimMat.uniforms.uBounceRadius.value = config.gpgpuBounceRadius;
   velSimMat.uniforms.uBounce.value = config.gpgpuBounce;
   velSimMat.uniforms.uAudioBlast.value = blast;
+  velSimMat.uniforms.uAudioSwirl.value = swirl;
   velSimMat.uniforms.uNBodyEnabled.value = config.gpgpuNBodyEnabled;
   velSimMat.uniforms.uNBodyStrength.value = config.gpgpuNBodyStrength;
   velSimMat.uniforms.uNBodySoftening.value = config.gpgpuNBodySoftening;
@@ -3579,6 +3586,9 @@ export function runReplicaStackPasses(args: {
   dt: number;
   time: number;
   blast: number;
+  // Golden Showcase GS-01 (candidate E): threaded alongside
+  // the blast, like the main runner above.
+  swirl: number;
   mouseWorld: THREE.Vector3;
   simMesh: THREE.Mesh;
   gl: THREE.WebGLRenderer;
@@ -3605,6 +3615,7 @@ export function runReplicaStackPasses(args: {
     dt,
     time,
     blast,
+    swirl,
     mouseWorld,
     simMesh,
     gl,
@@ -3671,6 +3682,7 @@ export function runReplicaStackPasses(args: {
       dt,
       time,
       blast,
+      swirl,
       mouseWorld,
       simMesh,
       gl,

@@ -40,6 +40,13 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuOpacity: 0.7,
   gpgpuAudioReactive: false,
   gpgpuAudioBlast: 1.5,
+  // Golden Showcase GS-01: treble blast gain. 0 = treble does
+  // not contribute to the blast (pre-key behaviour, identical).
+  gpgpuAudioTrebleBlast: 0,
+  // Golden Showcase GS-01 (candidate E): tangential blast
+  // gain. 0 = no swirl force is built or applied (pre-key
+  // behaviour, identical).
+  gpgpuAudioSwirl: 0,
   gpgpuTrailEnabled: false,
   gpgpuTrailLength: 8,
   gpgpuTrailFade: 0.75,

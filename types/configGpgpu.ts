@@ -60,6 +60,22 @@ export interface ParticleConfigGpgpu {
   gpgpuOpacity: number;
   gpgpuAudioReactive: boolean;
   gpgpuAudioBlast: number;
+  // Audio Blast (Treble) (Golden Showcase GS-01): the treble
+  // band's independent gain into the audio blast composition
+  // (components/gpgpuExecutionRouting.ts
+  // resolveGpgpuAudioBlast). Default 0 = the treble term
+  // contributes nothing and the composition is identical to
+  // the pre-key form; a config opts in by setting the gain.
+  gpgpuAudioTrebleBlast: number;
+  // Audio Swirl (Golden Showcase GS-01, candidate E): the
+  // gain that carries the composed audio blast into the
+  // tangential (azimuthal) direction instead of the radial
+  // one (components/gpgpuExecutionRouting.ts
+  // resolveGpgpuAudioSwirl). Default 0 = no tangential drive
+  // at all: the swirl variant is not spliced into the
+  // velocity shader and existing behaviour is byte-identical;
+  // a config opts in by setting the gain.
+  gpgpuAudioSwirl: number;
   // Trail
   gpgpuTrailEnabled: boolean;
   gpgpuTrailLength: number;

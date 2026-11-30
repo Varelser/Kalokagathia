@@ -73,6 +73,7 @@ import {
   objMeshWorldScale,
 } from './objMesh';
 import { resolveShadowExtraLightPositions } from './gpgpuLightUnits';
+import { pyroPhaseHG } from './pyroVolumeMath';
 
 export interface ShadowVec3 {
   x: number;
@@ -851,4 +852,158 @@ export function fogSelfShadowFactor(
   // stronger self-shadow without ever going negative.
   const mixed = 1 - Math.min(1, s) * (1 - tr);
   return s > 1 ? mixed * Math.pow(tr, s - 1) : mixed;
+}
+
+// ── Wave C, foundation item 7 stage 1: fog phase + multi-scatter twin ──
+//
+// The whole-march twin of VOLUMETRIC_FRAG (components/
+// gpgpuShaderVolumes.ts), extended with the foundation-item-7
+// terms in the product form fixed by the K7-2 decision (see
+// kalokagathia-pro/INTEGRATION_WAVE_C_KI67_PLAN.md §1.4 and
+// §6). Stage 1 builds ONLY the twin; the shader gains the
+// matching terms in stage 2, wired to the keys
+// gpgpuFogMultiScatter / gpgpuFogPhaseG that wave B already
+// registered. fogSelfShadowFactor / fogSampleTransmittance
+// above are reused as the march's parts, exactly as the
+// shader's secondary march is their twin.
+
+/**
+ * Henyey-Greenstein phase for the fog march. The phase
+ * expression exists exactly once on the CPU side
+ * (pyroPhaseHG in lib/pyroVolumeMath.ts); this is the fog
+ * name for it. Exactly 1 at g = 0 for every direction.
+ */
+export function fogPhaseHG(cosTheta: number, g: number): number {
+  return pyroPhaseHG(cosTheta, g);
+}
+
+/**
+ * Provisional multi-scatter coefficient for the fog WRITE
+ * gain. Unlike the Pyro coefficient this has NO isolated
+ * counterpart: the fog gain form (K7-2 decision: WRITE-part
+ * gain) was chosen for the product, so 0.45 here is only a
+ * same-order placeholder. Stage 3 calibrates the fog
+ * coefficient independently (K7-4).
+ */
+export const FOG_VOLUME_MULTI_SCATTER_COEF = 0.45;
+
+export interface FogVolumeMarchSample {
+  /**
+   * Normalised sample position, (p - centre) / radius: the
+   * shader's `d` is its length and its self-shadow march
+   * starts from it (sampleN).
+   */
+  offset: ShadowVec3;
+  /**
+   * Unit direction from this sample toward the light (the
+   * shader's per-sample `toLight` for the point light).
+   */
+  toLight: ShadowVec3;
+  /** dot(rayDir, toLight) at this sample: the phase argument. */
+  lightCos: number;
+}
+
+export interface FogVolumeMarchOptions {
+  /** March segment length (world units), (t1 - t0) / steps. */
+  segLen: number;
+  /** uDensity. */
+  density: number;
+  /** uColor as [r, g, b]. */
+  color: readonly [number, number, number];
+  /** uOpacity. Default 1. */
+  opacity?: number;
+  /**
+   * uFogSelfShadow strength. Default 0, where the secondary
+   * march is skipped entirely (the shader's branch).
+   */
+  selfShadow?: number;
+  /** uFogShadowSteps. Default 4 (the key's product default). */
+  shadowSteps?: number;
+  /**
+   * Phase anisotropy g (key gpgpuFogPhaseG). Default 0, where
+   * the phase factor is exactly 1 per sample.
+   */
+  phaseG?: number;
+  /**
+   * Multi-scatter strength (key gpgpuFogMultiScatter, 0..2).
+   * Default 0, where the WRITE gain is exactly 1.
+   */
+  multiScatter?: number;
+  /**
+   * Calibration coefficient of the WRITE gain. Default
+   * FOG_VOLUME_MULTI_SCATTER_COEF (provisional placeholder).
+   */
+  multiScatterCoef?: number;
+}
+
+export interface FogVolumeMarchResult {
+  /** Sum of w * segLen over the march (the shader's `accumulated`). */
+  accumulated: number;
+  /** (1 - exp(-accumulated * density)) * opacity. */
+  alpha: number;
+  /**
+   * WRITE gain of the decided fog form:
+   * 1 + ms * coef * (1 - exp(-accumulated * density)).
+   * Exactly 1 at multiScatter = 0.
+   */
+  msGain: number;
+  /** uColor * msGain: the fragment colour of the plain WRITE part. */
+  color: [number, number, number];
+}
+
+/**
+ * Whole-march twin of VOLUMETRIC_FRAG's BODY_A + WRITE,
+ * including the foundation-item-7 terms in their decided
+ * product form:
+ *
+ *   w  = exp(-|offset|^2 * 4)
+ *   w *= fogSelfShadowFactor(...)        (selfShadow > 0 only)
+ *   w *= fogPhaseHG(lightCos, phaseG)    (per sample: point light)
+ *   accumulated += w * segLen
+ *   alpha  = (1 - exp(-accumulated * density)) * opacity
+ *   colour = uColor * (1 + ms * coef * (1 - exp(-accumulated * density)))
+ *
+ * Two honest approximations of the decided form, recorded in
+ * the K7-2 material: the phase multiplies `w`, which is both
+ * the source term and the extinction of this shader, so the
+ * phase modulates alpha as well as brightness; and the WRITE
+ * gain has no light-direction dependence (directionality is
+ * carried by the phase term alone). At phaseG = 0 and
+ * multiScatter = 0 the result is the legacy march, term for
+ * term. The shader's alpha < 0.005 discard is a render
+ * decision and is not part of the twin.
+ */
+export function fogVolumeMarch(
+  samples: readonly FogVolumeMarchSample[],
+  options: FogVolumeMarchOptions,
+): FogVolumeMarchResult {
+  const { segLen, density, color } = options;
+  const opacity = options.opacity ?? 1;
+  const selfShadow = options.selfShadow ?? 0;
+  const shadowSteps = options.shadowSteps ?? 4;
+  const phaseG = options.phaseG ?? 0;
+  const multiScatter = options.multiScatter ?? 0;
+  const coef = options.multiScatterCoef ?? FOG_VOLUME_MULTI_SCATTER_COEF;
+  let accumulated = 0;
+  for (const sample of samples) {
+    const o = sample.offset;
+    const d2 = o.x * o.x + o.y * o.y + o.z * o.z;
+    let w = Math.exp(-d2 * 4);
+    if (selfShadow > 0) {
+      w *= fogSelfShadowFactor(o, sample.toLight, density, selfShadow, shadowSteps);
+    }
+    // Unconditional, as the shader's uniform-value form will
+    // be: fogPhaseHG(c, 0) is exactly 1, so the legacy march
+    // is reproduced bit-for-bit at the key's default.
+    w *= fogPhaseHG(sample.lightCos, phaseG);
+    accumulated += w * segLen;
+  }
+  const body = 1 - Math.exp(-accumulated * density);
+  const msGain = 1 + multiScatter * coef * body;
+  return {
+    accumulated,
+    alpha: body * opacity,
+    msGain,
+    color: [color[0] * msGain, color[1] * msGain, color[2] * msGain],
+  };
 }

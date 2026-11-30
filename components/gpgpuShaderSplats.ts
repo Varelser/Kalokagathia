@@ -301,6 +301,25 @@ const SPLAT_VERT_SPIN_SEGMENT = /* glsl */ `    // Spin channel (Layer 1 WP8, ph
     }
 `;
 
+// Weighted Blended OIT view depth (Wave C, foundation item
+// 6, stage 1 — K6-6): while the variant stands, the vertex
+// declares vViewDepth and writes the centre's view depth
+// (-mvCenter.z) immediately after the clip position is
+// formed in BODY_MAIN. The default string contains neither
+// the declaration nor the write. Stage 1 wires the varying
+// only; the splat OIT fragment (a whole-string variant like
+// SPLAT_FRAG_BODY_AA, carrying the matching declaration) is
+// stage 2, so the fragment side is untouched here.
+const SPLAT_VERT_OIT_DEPTH_VARYING = /* glsl */ `
+  varying float vViewDepth;
+`;
+
+const SPLAT_VERT_CLIP_LINE = /* glsl */ `    vec4 clip = projectionMatrix * mvCenter;
+`;
+const SPLAT_VERT_OIT_DEPTH_WRITE = /* glsl */ `    vec4 clip = projectionMatrix * mvCenter;
+    vViewDepth = -mvCenter.z;
+`;
+
 export interface SplatShaderOptions {
   /** Spin channel variant (Layer 1 WP8, phase D). */
   spinChannel?: boolean;
@@ -313,18 +332,32 @@ export interface SplatShaderOptions {
    * the tint alone, so the two variants agree in luminance.
    */
   monochromeFastPath?: boolean;
+  /**
+   * Weighted Blended OIT view depth (Wave C, item 6, stage
+   * 1 — K6-6): declares vViewDepth and writes -mvCenter.z
+   * after the clip line. Off (the default) assembles the
+   * stock strings byte-identically.
+   */
+  oitDepth?: boolean;
 }
 
 export function buildSplatVert(options?: SplatShaderOptions): string {
   const fastPath = options?.monochromeFastPath === true;
   const head = fastPath ? SPLAT_VERT_HEAD_FAST : SPLAT_VERT_HEAD;
-  const body = fastPath ? SPLAT_VERT_BODY_FAST : SPLAT_VERT_BODY;
-  if (!options?.spinChannel) return head + body;
-  return head + SPLAT_VERT_SPIN_UNIFORMS
-    + body.replace(
+  let body = fastPath ? SPLAT_VERT_BODY_FAST : SPLAT_VERT_BODY;
+  let out = head;
+  if (options?.spinChannel) {
+    out += SPLAT_VERT_SPIN_UNIFORMS;
+    body = body.replace(
       '    mat3 rot = kaloQuatMat3(quat);\n',
       '    mat3 rot = kaloQuatMat3(quat);\n' + SPLAT_VERT_SPIN_SEGMENT,
     );
+  }
+  if (options?.oitDepth) {
+    out += SPLAT_VERT_OIT_DEPTH_VARYING;
+    body = body.replace(SPLAT_VERT_CLIP_LINE, SPLAT_VERT_OIT_DEPTH_WRITE);
+  }
+  return out + body;
 }
 
 export function buildSplatFrag(options?: { analyticAa?: boolean }): string {
@@ -332,4 +365,5 @@ export function buildSplatFrag(options?: { analyticAa?: boolean }): string {
 }
 
 export const SPLAT_VERT = buildSplatVert();
+export const SPLAT_VERT_OIT_DEPTH = buildSplatVert({ oitDepth: true });
 export const SPLAT_FRAG = buildSplatFrag();

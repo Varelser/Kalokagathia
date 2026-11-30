@@ -39,6 +39,9 @@ export const GPGPU_FORCE_CHUNK_META: readonly GpgpuForceChunkMeta[] = [
   { name: 'pyro-buoyancy', label: 'Pyro Buoyancy', variantGated: false },
   { name: 'turbulence', label: 'Turbulence', variantGated: false },
   { name: 'audio-blast', label: 'Audio Blast', variantGated: false },
+  // Golden Showcase GS-01 (candidate E): the tangential
+  // twin of 'audio-blast', gated by the gpgpuAudioSwirl key.
+  { name: 'audio-swirl', label: 'Audio Swirl', variantGated: true },
   { name: 'nbody', label: 'N-Body', variantGated: false },
   { name: 'curl', label: 'Curl', variantGated: false },
   { name: 'pyro-disturbance', label: 'Pyro Disturbance', variantGated: false },
@@ -83,6 +86,7 @@ export function resolveForceChunkActive(name: GpgpuForceChunkName, config: Parti
     case 'pyro-buoyancy': return on(config.gpgpuPyroEnabled);
     case 'turbulence': return on(config.gpgpuTurbulence > 0.001);
     case 'audio-blast': return on(config.gpgpuAudioReactive && config.audioEnabled);
+    case 'audio-swirl': return on(config.gpgpuAudioReactive && config.audioEnabled && config.gpgpuAudioSwirl > 0);
     case 'nbody': return on(config.gpgpuNBodyEnabled);
     case 'curl': return on(config.gpgpuCurlEnabled);
     case 'pyro-disturbance': return on(config.gpgpuPyroEnabled && config.gpgpuPyroDisturbance > 0);

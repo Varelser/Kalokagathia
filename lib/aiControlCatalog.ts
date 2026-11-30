@@ -785,6 +785,8 @@ const NUMS: NumDef[] = [
   ['gpgpuAux2EmitSpread', 'GPGPU孫エミッタ（emitモード）の放出形の広がり（coneの角度・discの厚み）'],
   ['timeScale', '全体の時間スケール（負値で逆再生）'],
   ['gpgpuAudioBlast', 'GPGPUの音声で弾ける量'],
+  ['gpgpuAudioTrebleBlast', 'GPGPUの音声で弾ける量のうち高音（treble）側の独立ゲイン（既定0＝高音は寄与せず従来同一）'],
+  ['gpgpuAudioSwirl', 'GPGPUの音声で粒子が渦巻く量（合成済み blast を接線方向へ加える利得、既定0＝接線駆動なしで従来同一）'],
   ['gpgpuAgeMax', 'GPGPU粒子の寿命（秒）'],
   ['gpgpuTrailLength', 'GPGPU軌跡の長さ'],
   ['gpgpuTrailFade', 'GPGPU軌跡の消え方'],

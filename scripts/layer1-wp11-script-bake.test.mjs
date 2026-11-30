@@ -385,8 +385,8 @@ check('e a non-object output set is refused without throwing',
   const record = JSON.parse(readFileSync(join(ROOT, 'scripts/validate-keys.fingerprint.json'), 'utf8'));
   const six = ['gpgpuScriptEnabled', 'gpgpuScriptTarget', 'gpgpuScriptSource',
     'gpgpuScriptSeed', 'gpgpuScriptFormatVersion', 'gpgpuScriptOutputHash'];
-  check('i the fingerprint record carries the six script keys at 1,752 total',
-    six.every((k) => record.keys.includes(k)) && record.keyCount === 1761
+  check('i the fingerprint record carries the six script keys at 1,763 total',
+    six.every((k) => record.keys.includes(k)) && record.keyCount === 1763
       && record.keyCount === record.keys.length,
     `keyCount=${record.keyCount}`);
 }

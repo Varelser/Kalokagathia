@@ -15,7 +15,7 @@ import { normalizeSpriteFrameChannel, normalizeSpriteFrameFps, normalizeSpriteFr
 import { normalizeAgeCurvePoints } from '../lib/ageCurve';
 import { ageCurveTargetSuppressed, resolveAgeFreeCurve } from '../lib/gpgpuAgeFreeCurves';
 import { normalizeLightDir } from '../lib/gpgpuLight';
-import { bakeShadowOcclusionMap, bakeTunnelShadowOcclusionMap, buildShadowScene } from '../lib/shadowOcclusion';
+import { bakeShadowOcclusionMap, bakeTunnelShadowOcclusionMap, buildShadowScene, FOG_VOLUME_MULTI_SCATTER_COEF } from '../lib/shadowOcclusion';
 import { getLightShadowSource } from '../lib/lightShadowMap';
 import { normalizeAttrNames, normalizeAttrSlot, resolveAttrColorSlots, resolveAttrConsumers } from '../lib/gpgpuAttributes';
 import { liveRulesHaveAction } from '../lib/gpgpuParticleRulesLive';
@@ -977,5 +977,14 @@ export function syncVisualUniforms(args: {
     if (volumetricMat.uniforms.uLightPos) {
       (volumetricMat.uniforms.uLightPos.value as THREE.Vector3).set(config.gpgpuLightPosX, config.gpgpuLightPosY, config.gpgpuLightPosZ);
     }
+    // Fog phase + multi-scatter (Wave C, foundation item 7
+    // stage 2): guarded writes in the Phase Z pattern. At the
+    // keys' defaults (0) both shader terms are exact
+    // identities (legacy bit-identical); the coefficient
+    // stays the twin's shared provisional constant (stage 3
+    // calibrates the fog side independently, K7-4).
+    if (volumetricMat.uniforms.uFogPhaseG) volumetricMat.uniforms.uFogPhaseG.value = config.gpgpuFogPhaseG;
+    if (volumetricMat.uniforms.uFogMultiScatter) volumetricMat.uniforms.uFogMultiScatter.value = config.gpgpuFogMultiScatter;
+    if (volumetricMat.uniforms.uFogMultiScatterCoef) volumetricMat.uniforms.uFogMultiScatterCoef.value = FOG_VOLUME_MULTI_SCATTER_COEF;
   }
 }

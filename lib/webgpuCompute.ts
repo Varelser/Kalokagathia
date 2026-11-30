@@ -239,7 +239,13 @@ struct Uniforms {
   // ANDs the REP aggregate (binding 14) into the baked
   // permits and reads the extension gates (bits 8-11).
   liveRulesEnabled : f32,
-  particleRulesPad1 : f32,
+  // Audio swirl (Golden Showcase GS-01, candidate E): index
+  // 186 — the second G10 pad slot, put to work exactly like
+  // index 185 above; the buffer stays 768 bytes. The
+  // tangential carrier of the composed audio blast
+  // (u.audioBlast's sibling): swirl = blast x the opt-in
+  // gain key gpgpuAudioSwirl, resolved by the pass layer.
+  audioSwirl : f32,
   particleRulesPad2 : f32,
   // Meander (Grammar 2.0 stage 2, B7 follow-up): buffer
   // indices 188-191, appended at the tail like every earlier
@@ -627,6 +633,22 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (u.audioBlast > 0.001) {
     let dir = select(vec3f(0,1,0), normalize(pos), length(pos) > 0.001);
     vel += dir * u.audioBlast * 14.0 * u.delta;
+  }
+
+  // Audio swirl (Golden Showcase GS-01, candidate E): the
+  // tangential twin of the blast above — the same composed
+  // signal applied in the azimuthal direction about +y.
+  // The sphere reflection below rewrites only the normal
+  // component, so this drive survives on the containment
+  // shell where the radial one is absorbed. Near the origin
+  // and near the axis the tangent is undefined and the term
+  // contributes nothing (the tl gate).
+  if (u.audioSwirl > 0.001) {
+    let tang = cross(vec3f(0.0, 1.0, 0.0), pos);
+    let tl = length(tang);
+    if (tl > 0.001) {
+      vel += (tang / tl) * u.audioSwirl * 14.0 * u.delta;
+    }
   }
 
   // N-Body gravity/repulsion over the same strided sample set as
@@ -3689,6 +3711,11 @@ export interface WebGPUForceParams {
   liveRuleTrueKillEnabled?: boolean;
   liveRuleEval?: WebGPULiveRuleEvalParams | null;
   audioBlast: number;
+  // Audio swirl (Golden Showcase GS-01, candidate E):
+  // optional — the pass layer sets it from the same composed
+  // blast (blast x gpgpuAudioSwirl). Absent = 0, the
+  // tangential term never applies.
+  audioSwirl?: number;
   nBodyEnabled: boolean; nBodyStrength: number; nBodySoftening: number; nBodyRepulsion: number; nBodySamples: number;
   curlEnabled: boolean; curlStrength: number; curlScale: number; curlSymmetry: number; curlMode: number; curlOctaves: number;
   boidsEnabled: boolean; boidsSeparation: number; boidsAlignment: number; boidsCohesion: number; boidsRadius: number;
@@ -4156,6 +4183,9 @@ export function stepWebGPUCompute(
   // Live rules (Grammar 2.0 stage 1, WGSL slice): index 185
   // (the repurposed G10 pad slot; the buffer stays 752).
   velU[185] = f && f.liveRulesEnabled ? 1 : 0;
+  // Audio swirl (Golden Showcase GS-01, candidate E): index
+  // 186 (the repurposed second G10 pad slot; buffer stays 768).
+  velU[186] = f ? (f.audioSwirl ?? 0) : 0;
   // Meander (Grammar 2.0 stage 2, B7 follow-up): indices
   // 188-190, appended at the struct tail (191 is the pad).
   velU[188] = f ? (f.particleLifeMeanderAmount ?? 0) : 0;

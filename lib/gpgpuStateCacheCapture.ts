@@ -35,6 +35,7 @@ import {
   getStateCacheInitialStateApplier,
   reapplyLastAppliedInitialState,
 } from './gpgpuInitialState';
+import { reapplyLastRestoredCheckpoint } from './gpgpuCheckpointBridge';
 import {
   assembleBakeV21,
   parseBakeV21Manifest,
@@ -527,11 +528,31 @@ async function runCaptureSession(
     // (runCaptureSession's catch turns it into the refusal);
     // the job never silently photographs a fresh run and
     // calls it a resume. No record = no hook effect at all.
+    //
+    // Checkpoint carry-over (RealFlow option 4): the
+    // particle re-apply above cannot carry a restored
+    // checkpoint's solver half — the DFSPH q and the clock
+    // live only in the bridge's restore record, and the
+    // remount discarded the liquid pass the restore was
+    // injected into, so without this the capture restarts
+    // the liquid from a fresh seeding while the particles
+    // start from the boundary state (remeasure finding,
+    // REALFLOW_INITIAL_STATE_RESTART_REMEASURE_RECORD §4).
+    // Re-apply the whole checkpoint against the fresh
+    // mount, after the particle half, so the checkpoint's
+    // full state is what stands. Same refusal discipline:
+    // a failed re-apply aborts the job with the reason.
+    // No restore record = reapply returns null, no effect.
     onSceneReady: async () => {
-      if (!getLastAppliedInitialState()) return;
-      const reapplied = reapplyLastAppliedInitialState(getStateCacheInitialStateApplier());
-      if (!reapplied.ok) {
-        throw new Error(`適用済み初期状態の撮影ジョブへの引き継ぎに失敗しました: ${reapplied.error}`);
+      if (getLastAppliedInitialState()) {
+        const reapplied = reapplyLastAppliedInitialState(getStateCacheInitialStateApplier());
+        if (!reapplied.ok) {
+          throw new Error(`適用済み初期状態の撮影ジョブへの引き継ぎに失敗しました: ${reapplied.error}`);
+        }
+      }
+      const reappliedCheckpoint = reapplyLastRestoredCheckpoint();
+      if (reappliedCheckpoint && !reappliedCheckpoint.ok) {
+        throw new Error(`復元済みチェックポイントの撮影ジョブへの引き継ぎに失敗しました: ${reappliedCheckpoint.error}`);
       }
     },
     onSimFrame: async ({ index }) => {

@@ -205,17 +205,17 @@
   }
 }
 
-/* Phase 2: View Transitions, deck-scoped. The sheet is the only named
-   element, so only the deck cross-fades/morphs; the root — including the
+/* Phase 2: View Transitions, deck-scoped. The root — including the
    WebGL canvas — swaps with no animation, so the canvas is never
    cross-faded as part of a transition. JS-side gating (feature detect +
-   prefers-reduced-motion) lives in ControlPanel.tsx runDeckTransition. */
-.mg-sheet { view-transition-name: mg-deck; }
-.mg-shelf-panel { view-transition-name: mg-shelf; }
+   prefers-reduced-motion) lives in ControlPanel.tsx runDeckTransition.
+   UI shell stage 1 (2026-11-30): the sheet and shelf no longer carry a
+   view-transition-name — layout-affecting open/close no longer runs
+   inside a View Transition at all (the stage-1 grid tracks animate
+   instead); runDeckTransition remains for content-only switches
+   (tab / tier changes inside the deck). */
 ::view-transition-old(root),
 ::view-transition-new(root) { animation: none; }
-::view-transition-group(mg-deck) { animation-duration: 0.25s; }
-::view-transition-group(mg-shelf) { animation-duration: 0.25s; }
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(*),
   ::view-transition-old(*),
@@ -331,18 +331,11 @@
 .mg-flow > *, .mg-flow-sub > * { min-width: 0; }
 @media (min-width: 641px) {
   .mg-deck .mg-sheet-panel.mg-panel-open { height: min(var(--mg-sheet-h, 30dvh), 880px); }
-  /* Sheet vs shelf (audit fix 2026-11-14): the shelf anchor overlays the
-     sheet's right end while open, which hid the rightmost flow column —
-     at ~800px effective width only "CLEA" of the "CLEAN OUTPUT ·
-     クリーン出力" heading survived from under the shelf. While the shelf
-     is open, pull the sheet's right edge in by the shelf width plus the
-     inter-edge gap so no sheet content sits under the shelf. The sheet
-     covers LESS canvas than before; its height and the other edges are
-     untouched, and the closed (handle) state keeps the full width. */
-  .mg-deck:has(.mg-shelf-anchor-open) .mg-sheet {
-    width: auto;
-    margin-right: calc(320px + 8px);
-  }
+  /* Sheet vs shelf (audit fix 2026-11-14, superseded by UI shell
+     stage 1): the sheet's right edge used to pull in via a :has margin
+     rule while the shelf was open. The stage-1 grid keeps the sheet out
+     of the shelf column structurally instead (see the stage-1 block
+     below), so the margin rule is gone. */
   .mg-flow, .mg-flow-sub {
     flex-direction: row;
     flex-wrap: wrap;
@@ -377,6 +370,87 @@
      unreliable — the widget drops to z-40) slide over them while open. */
   .mg-stream-widget { bottom: 88px; z-index: 40; }
   .mg-diagnostics { bottom: 88px; }
+}
+
+/* ==========================================================================
+   UI shell stage 1 (2026-11-30): layout skeleton. At ≥641px the root
+   becomes a grid and the four edges plus the transport take real tracks,
+   so opening a panel shrinks the scene cell instead of overlaying the
+   canvas (the standing rule: drawn content must never be hidden). Track
+   sizes are driven by the --mg-track-* custom properties, which
+   AppRootLayout sets inline from the persisted edges state, the sheet
+   height and isOpen. A closed edge keeps a zero-size track and its
+   collapsed strip overflows the track box (grid items overflow
+   visibly), so the all-closed canvas geometry is exactly the
+   pre-stage-1 full-viewport geometry. The transport joins the grid as
+   the bottom row only while the sheet is open; with the sheet closed
+   its track is zero, the scene cell spans down to the viewport bottom
+   and the transport overlays that bottom edge exactly as before.
+   At ≤640px none of this applies: the deck stays the overlay it was,
+   and the scene cell keeps the absolute inset-0 base rule below.
+   ========================================================================== */
+.mg-scene-cell { position: absolute; inset: 0; }
+.mg-scene-freeze { position: absolute; inset: 0; }
+@media (min-width: 641px) {
+  .mg-root {
+    display: grid;
+    grid-template-areas:
+      "top top top"
+      "rail scene shelf"
+      "sheet sheet sheet"
+      "transport transport transport";
+    grid-template-rows: var(--mg-track-top, 0px) minmax(0, 1fr) var(--mg-track-sheet, 0px) var(--mg-track-transport, 0px);
+    grid-template-columns: var(--mg-track-rail, 0px) minmax(0, 1fr) var(--mg-track-shelf, 0px);
+    transition: grid-template-rows 0.22s ease, grid-template-columns 0.22s ease;
+  }
+  /* While the sheet height is being dragged, tracks follow instantly. */
+  .mg-root.mg-shell-dragging { transition: none; }
+  .mg-root > .mg-deck { display: contents; }
+  /* The middle row joins the flattening so the rail is a grid child;
+     the mobile flex spacer must not become a grid item. */
+  .mg-deck-midrow { display: contents; }
+  .mg-deck-spacer { display: none; }
+  .mg-scene-cell {
+    position: relative;
+    inset: auto;
+    grid-area: scene;
+    overflow: hidden;
+    min-width: 0;
+    min-height: 0;
+  }
+  /* Sheet closed: the scene reaches the viewport bottom and the
+     transport overlays its bottom edge, exactly as before stage 1. */
+  .mg-root:not(.mg-sheet-open) .mg-scene-cell { grid-row: 2 / -1; }
+  .mg-topbar { grid-area: top; align-self: start; margin: 12px 12px 8px; z-index: 50; }
+  .mg-rail { grid-area: rail; margin: 48px 8px 68px 12px; z-index: 50; }
+  .mg-root.mg-header-open .mg-rail { margin-top: 0; }
+  .mg-root.mg-sheet-open .mg-rail { margin-bottom: 0; }
+  .mg-shelf-anchor {
+    grid-area: shelf;
+    grid-row: 2 / span 2;
+    position: static;
+    justify-self: end;
+    margin: 48px 12px 68px 8px;
+  }
+  .mg-root.mg-header-open .mg-shelf-anchor { margin-top: 0; }
+  .mg-root.mg-sheet-open .mg-shelf-anchor { margin-bottom: 0; }
+  .mg-sheet { grid-area: sheet; width: auto; margin: 8px 12px 0; z-index: 50; }
+  /* Shelf open: the sheet stops at the shelf column (the structural
+     successor of the removed :has margin rule above). */
+  .mg-root.mg-shelf-open .mg-sheet { grid-column: 1 / span 2; margin-right: 0; }
+  /* The sheet panel fills its track; the track itself is sized from
+     --mg-sheet-h by AppRootLayout, so panel and track stay in step
+     during the open/close animation and during height drags. */
+  .mg-deck .mg-sheet-panel.mg-panel-open { height: 100%; }
+  .mg-transportbar { grid-area: transport; align-self: end; margin: 8px 12px 12px; z-index: 50; }
+  /* Cinema mode fades direct children of the root (.mg-cinema > *);
+     with the deck as display:contents its panels are no longer root
+     children, so fade them explicitly too (the rail sits one level
+     deeper, inside the flattened middle row, so it is named as well). */
+  .mg-cinema .mg-deck > *, .mg-cinema .mg-rail { opacity: 0 !important; pointer-events: none !important; transition: opacity 0.45s ease; }
+}
+@media (min-width: 641px) and (prefers-reduced-motion: reduce) {
+  .mg-root { transition: none; }
 }
 
 /* ==========================================================================

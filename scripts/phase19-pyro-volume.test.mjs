@@ -160,6 +160,10 @@ const {
     pyroVolumeJitter(13, 7) === pyroVolumeJitter(13, 7)
     && pyroVolumeJitter(13, 7) >= 0 && pyroVolumeJitter(13, 7) < 1
     && pyroVolumeJitter(14, 7) !== pyroVolumeJitter(13, 7));
+  check('jitter rotates with the frame and repeats after the 128-frame period (Wave C temporal jitter)',
+    pyroVolumeJitter(13, 7, 0) === pyroVolumeJitter(13, 7)
+    && pyroVolumeJitter(13, 7, 1) !== pyroVolumeJitter(13, 7, 0)
+    && pyroVolumeJitter(13, 7, 128) === pyroVolumeJitter(13, 7, 0));
 }
 
 // --- structural pins ------------------------------------------------------

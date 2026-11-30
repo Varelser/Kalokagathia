@@ -5,6 +5,16 @@ import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import type { PointCloudCaptureState } from '../lib/pointCloudExport';
 import { registerStateCacheFrameProvider } from '../lib/gpgpuStateCacheCapture';
+import {
+  checkpointEnvFingerprint,
+  checkpointRecipeHash,
+  getCheckpointClock,
+  noteCheckpointFrame,
+  registerCheckpointLiveHooks,
+  resetCheckpointClock,
+  restoreLiveCheckpoint,
+  saveLiveCheckpoint,
+} from '../lib/gpgpuCheckpointBridge';
 import { runDeterministicMeasurement } from '../lib/gpgpuDeterministicMeasure';
 import { trailAuxActive } from '../lib/trailAux';
 import { LodSystem } from '../lib/lodSystem';
@@ -49,6 +59,7 @@ import { AUX_TRAIL_AB_STAGES } from './gpgpuShaderAux';
 import type { AuxTrailAbStage } from './gpgpuShaderAux';
 import {
   resolveGpgpuAudioBlast,
+  resolveGpgpuAudioSwirl,
   resolveGpgpuFrameRouting,
   resolvePingPongTargets,
 } from './gpgpuExecutionRouting';
@@ -131,7 +142,7 @@ import {
 } from '../lib/gpgpuAttributes';
 import { parseGpgpuGroups, resolveGroupGate } from '../lib/gpgpuGroups';
 import { SIM_VERT } from './gpgpuShaders';
-import { resolveAuxChainLevels, resolveAuxLevelColor } from '../lib/auxChain';
+import { clampAuxDepth, resolveAuxChainLevels, resolveAuxLevelColor } from '../lib/auxChain';
 import { advanceSpawnEnvelopeClock, resolveSpawnEnvelope } from '../lib/gpgpuSpawnAllocator';
 import { drainRigidContactEvents, fillRigidCurlAccel, fillRigidCurlAngAccel, resolveRigid, rigidCurlParamsFromConfig, stepRigidBodies, writeRigidBodyTexture, RIGID_BODY_MAX } from '../lib/rigidBodies';
 import { fireEventRulesLive, getEventRuleActionPerformer } from '../lib/eventRules';
@@ -263,6 +274,16 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         : 60,
     };
   }, [config.gpgpuDeterministicMode, config.gpgpuDeterministicFps]);
+  // RealFlow option 4 (checkpoint bridge): the bridge's live
+  // hooks are registered once at mount (below), so — the
+  // diagDeterministicRef pattern — they read the latest
+  // config and the active attribute-pass names through these
+  // mirrors instead of a stale mount-time closure.
+  const checkpointConfigRef = useRef(config);
+  useEffect(() => {
+    checkpointConfigRef.current = config;
+  }, [config]);
+  const checkpointAttrNamesRef = useRef<string[]>([]);
   const diagPosBufRef = useRef<Float32Array | null>(null);
   const diagVelBufRef = useRef<Float32Array | null>(null);
   const diagOrientBufRef = useRef<Float32Array | null>(null);
@@ -293,6 +314,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     // snapshot, kept inside the hook closure so a second call can
     // report the neighbour-set delta (metric A6) without shipping
     // raw pair lists to the caller. Null until the first call.
+    // RealFlow option 4: bytes of the last checkpoint saved
+    // through this hook, held for restoreCheckpointLast /
+    // getCheckpointBytesBase64.
+    let heldCheckpointBytes: Uint8Array | null = null;
     let grainsPrev: {
       count: number;
       pairCount: number;
@@ -1924,6 +1949,52 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           deltaSincePrev,
         };
       },
+      // RealFlow option 4: checkpoint save / restore, driven
+      // from this hook by the bake side's restart
+      // re-measurement. Calls land between frames (the
+      // caller's own invocation point), which is the frame
+      // boundary the bridge requires: save reads the last
+      // completed frame, restore lands before the next step.
+      saveCheckpoint: () => {
+        const saved = saveLiveCheckpoint();
+        if (!saved.ok) return { ok: false as const, error: saved.error };
+        heldCheckpointBytes = saved.bytes;
+        return { ok: true as const, summary: saved.summary };
+      },
+      getCheckpointBytesBase64: () => {
+        if (!heldCheckpointBytes) return null;
+        let binary = '';
+        const chunkSize = 0x8000;
+        for (let i = 0; i < heldCheckpointBytes.length; i += chunkSize) {
+          binary += String.fromCharCode(...heldCheckpointBytes.subarray(i, i + chunkSize));
+        }
+        return btoa(binary);
+      },
+      restoreCheckpoint: (base64: string) => {
+        let bytes: Uint8Array;
+        try {
+          const binary = atob(base64);
+          bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        } catch {
+          return { ok: false as const, error: 'base64 の解釈に失敗しました。' };
+        }
+        const restored = restoreLiveCheckpoint(bytes, 'diag-checkpoint');
+        if (!restored.ok) return { ok: false as const, error: restored.error };
+        return { ok: true as const, summary: restored.summary };
+      },
+      restoreCheckpointLast: () => {
+        if (!heldCheckpointBytes) {
+          return { ok: false as const, error: 'この diag セッションで保存したチェックポイントがありません。' };
+        }
+        const restored = restoreLiveCheckpoint(heldCheckpointBytes, 'diag-checkpoint');
+        if (!restored.ok) return { ok: false as const, error: restored.error };
+        return { ok: true as const, summary: restored.summary };
+      },
+      checkpointInfo: () => ({
+        clock: getCheckpointClock(),
+        hasHeldBytes: heldCheckpointBytes !== null,
+      }),
     };
     (window as unknown as { __kaloDiag?: typeof hook }).__kaloDiag = hook;
     return () => {
@@ -2033,6 +2104,131 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // reset on the same key change that restarts the epoch.
   const spawnEnvClockRef = useRef(0);
   const routingSnapshotRef = useRef<GpgpuFrameDiagnosticSnapshot | null>(null);
+
+  // RealFlow option 4: the checkpoint bridge's live hooks
+  // (lib/gpgpuCheckpointBridge.ts). Registered alongside the
+  // state-cache frame provider and in the same readback
+  // discipline: extraction reads the published frame context
+  // (the last completed frame) through the exact pair the
+  // ?diag=1 hook uses; the liquid q is read from stateB's
+  // current read side and written back through the pass's
+  // restore port; the clock is this scene's timeRef. The
+  // bridge's frame clock restarts with each mount, like the
+  // sim clock itself.
+  useEffect(() => {
+    resetCheckpointClock();
+    const velReadbackRef: { current: Float32Array | null } = { current: null };
+    let posBuf: Float32Array | null = null;
+    let orientBuf: Float32Array | null = null;
+    let stateBBuf: Float32Array | null = null;
+    return registerCheckpointLiveHooks({
+      captureFrame: () => {
+        const ctx = diagFrameRef.current;
+        if (!ctx) return { error: 'no-frame-yet' };
+        const count = ctx.texSize * ctx.texSize;
+        if (!posBuf || posBuf.length !== count * 4) posBuf = new Float32Array(count * 4);
+        gl.readRenderTargetPixels(ctx.posOut, 0, 0, ctx.texSize, ctx.texSize, posBuf);
+        readbackParticleVelocities({
+          gl,
+          velOut: ctx.velOut,
+          texSize: ctx.texSize,
+          velReadbackRef,
+        });
+        const vel = velReadbackRef.current;
+        if (!vel) return { error: 'readback-failed' };
+        const orientTarget = ctx.orientTarget;
+        if (orientTarget && orientTarget.width === ctx.texSize) {
+          if (!orientBuf || orientBuf.length !== count * 4) orientBuf = new Float32Array(count * 4);
+          gl.readRenderTargetPixels(orientTarget, 0, 0, ctx.texSize, ctx.texSize, orientBuf);
+          return {
+            texSize: ctx.texSize,
+            positions: posBuf.slice(),
+            velocities: vel.slice(),
+            orientations: orientBuf.slice(),
+          };
+        }
+        return { texSize: ctx.texSize, positions: posBuf.slice(), velocities: vel.slice() };
+      },
+      readLiquidQ: () => {
+        const pass = liquidPassRef.current;
+        if (!pass) return null;
+        const target = pass.stateBTarget;
+        const count = target.width * target.width;
+        if (!stateBBuf || stateBBuf.length !== count * 4) stateBBuf = new Float32Array(count * 4);
+        gl.readRenderTargetPixels(target, 0, 0, target.width, target.width, stateBBuf);
+        const qDen = new Float32Array(count);
+        const qDiv = new Float32Array(count);
+        for (let i = 0; i < count; i++) {
+          qDen[i] = stateBBuf[i * 4 + 1];
+          qDiv[i] = stateBBuf[i * 4 + 2];
+        }
+        return { qDen, qDiv };
+      },
+      hasLiquidPass: () => liquidPassRef.current !== null,
+      injectLiquidQ: (qDen, qDiv) => {
+        const pass = liquidPassRef.current;
+        if (!pass) return false;
+        const count = qDen.length;
+        const packed = new Float32Array(count * 4);
+        for (let i = 0; i < count; i++) {
+          packed[i * 4] = qDen[i];
+          packed[i * 4 + 1] = qDiv[i];
+        }
+        const passTexSize = pass.stateBTarget.width;
+        const qTex = new THREE.DataTexture(packed, passTexSize, passTexSize, THREE.RGBAFormat, THREE.FloatType);
+        qTex.needsUpdate = true;
+        try {
+          pass.restoreSolverState(gl, qTex);
+        } finally {
+          qTex.dispose();
+        }
+        return true;
+      },
+      ensureLiquidPass: () => {
+        if (liquidPassRef.current) return true;
+        const cfg = checkpointConfigRef.current;
+        if (!liquidSolverActive(cfg)) return false;
+        // The same construction the frame path performs on
+        // the first solver frame (same signature bookkeeping),
+        // done early at a frame boundary so a checkpoint
+        // restore can park its q before that frame's run().
+        const passTexSize = getTexSize(cfg.gpgpuCount);
+        liquidSignatureRef.current = `liquid-state-v2|${passTexSize}`;
+        liquidPassRef.current = new GpgpuLiquidPass(passTexSize);
+        liquidTextureRef.current = null;
+        return true;
+      },
+      // The pool width is derived from the mirrored config
+      // through the runtime's own derivation (this effect is
+      // registered before the component's texSize memo is
+      // declared, and the mirror never goes stale).
+      getTexSize: () => getTexSize(checkpointConfigRef.current.gpgpuCount),
+      getSimTimeSec: () => timeRef.current,
+      setSimTimeSec: (value) => {
+        timeRef.current = value;
+      },
+      getSaveContext: () => {
+        const cfg = checkpointConfigRef.current;
+        const unextractableAttributes = [...checkpointAttrNamesRef.current];
+        if (clampAuxDepth(cfg.gpgpuAuxDepth) >= 2) {
+          unextractableAttributes.push('補助プール（Aux チェーン）');
+        }
+        return {
+          route: diagFrameRef.current?.route ?? 'webgl',
+          seed: cfg.gpgpuSeed,
+          ageMax: cfg.gpgpuAgeMax,
+          sphRadius: cfg.gpgpuSphRadius,
+          cflEnabled: !!cfg.gpgpuLiquidCflEnabled,
+          adaptiveEnabled: !!cfg.gpgpuLiquidAdaptiveEnabled,
+          spawnEpochRestarted: spawnEpochStartRef.current !== 0,
+          spawnEnvelopeEnabled: resolveSpawnEnvelope(cfg).enabled,
+          unextractableAttributes,
+          recipeHash: checkpointRecipeHash(cfg),
+          envFingerprint: checkpointEnvFingerprint(getTexSize(cfg.gpgpuCount)),
+        };
+      },
+    });
+  }, [gl]);
 
   useEffect(() => {
     const canvas = gl.domElement;
@@ -2321,6 +2517,19 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   const attrMappingSignature = attrMappingFragment
     ? `map|${config.gpgpuAttrMappings ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${attrDynInterval}|${texSize}`
     : '';
+  // RealFlow option 4: mirror the attribute passes that
+  // actually stand this render (fragment non-null) for the
+  // checkpoint bridge's save context — the bridge refuses a
+  // save while any of them is active, because their
+  // per-particle state is not extracted into the checkpoint.
+  useEffect(() => {
+    const names: string[] = [];
+    if (attrFeedbackFragment) names.push('属性フィードバック');
+    if (attrDynFragment) names.push('属性ダイナミック');
+    if (attrChainFragment) names.push('属性チェーン');
+    if (attrMappingFragment) names.push('属性マッピング');
+    checkpointAttrNamesRef.current = names;
+  });
   const attrMappingPassRef = useRef<GpgpuAttrDynPass | null>(null);
   const attrMappingSignatureRef = useRef('');
   const attrMappingTextureRef = useRef<THREE.Texture | null>(null);
@@ -2669,6 +2878,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
 
     const { isA, posIn, posOut, velIn, velOut } = resolvePingPongTargets(rtRef.current, pingIsA.current);
     const blast = resolveGpgpuAudioBlast(config, audioRef.current);
+    // Golden Showcase GS-01, candidate E (isolated tree):
+    // the tangential carrier of the same blast — exactly 0
+    // while the opt-in gain key gpgpuAudioSwirl is 0.
+    const swirl = resolveGpgpuAudioSwirl(config, blast);
 
     updateMouseWorldPosition({
       mouseNDC: mouseNDC.current,
@@ -3351,6 +3564,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         dt,
         time: timeRef.current,
         blast,
+        swirl,
         mouseWorld: mouseWorldRef.current,
         simMesh: simMeshRef.current,
         gl: glCtx,
@@ -3506,6 +3720,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         dt,
         time: timeRef.current,
         blast,
+        swirl,
         mouseWorld: mouseWorldRef.current,
         simMesh: simMeshRef.current,
         gl: glCtx,
@@ -4114,6 +4329,12 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
             ? 'fluidRTB'
             : null,
     };
+
+    // RealFlow option 4: the checkpoint bridge counts
+    // completed frames (and keeps the frame's dt) for the
+    // checkpoint meta section — noted here, at the step's
+    // tail, where the completed frame is published.
+    noteCheckpointFrame(dt);
 
     pingIsA.current = !isA;
 

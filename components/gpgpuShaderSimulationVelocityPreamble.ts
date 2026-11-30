@@ -455,6 +455,13 @@ const VEL_FRAG_PREAMBLE_FLIP3D = /* glsl */ `  // FLIP 3D coupling (Phase 19 sta
     return clamp(m + 0.5, 0.0, 1.0);
   }
 `;
+const VEL_FRAG_PREAMBLE_AUDIO_SWIRL = /* glsl */ `  // Audio swirl (Golden Showcase GS-01, candidate E): the
+  // tangential carrier of the composed audio blast —
+  // uAudioSwirl = blast x gpgpuAudioSwirl, resolved on the
+  // CPU side (components/gpgpuExecutionRouting.ts). One
+  // float, no sampler: the texture-unit count is unchanged.
+  uniform float uAudioSwirl;
+`;
 const VEL_FRAG_PREAMBLE_STEERING = /* glsl */ `  // Crowd steering (Phase 20 stage 2): the uniform set of the
   // 'steer-seek' force chunk — the GPU twin of lib/steering.ts
   // (seek / arrive / path following / two-state switching).
@@ -764,6 +771,11 @@ const VEL_FRAG_PREAMBLE_TAIL = /* glsl */ `  varying vec2 vUv;
 export interface VelocityPreambleVariantOptions {
   grainsFullScan?: boolean;
   flip3dCouple?: boolean;
+  // Golden Showcase GS-01 (candidate E): the audio-swirl
+  // uniform. Spliced in only behind this option, in the
+  // Phase 19 manner — the default preamble stays
+  // byte-identical to v2.00.
+  audioSwirl?: boolean;
   // Phase 20 stage 2: crowd steering uniform set. Spliced in
   // only behind this option, in the Phase 19 manner — the
   // default preamble stays byte-identical to v2.00.
@@ -893,6 +905,7 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
     + (options?.grainsFullScan ? VEL_FRAG_PREAMBLE_GRAINS_SCAN + VEL_FRAG_PREAMBLE_GRAINS_CELL : '')
     + VEL_FRAG_PREAMBLE_MID
     + (options?.flip3dCouple ? VEL_FRAG_PREAMBLE_FLIP3D : '')
+    + (options?.audioSwirl ? VEL_FRAG_PREAMBLE_AUDIO_SWIRL : '')
     + (options?.steeringSeek ? VEL_FRAG_PREAMBLE_STEERING : '')
     + (options?.sphAkinci || options?.surfaceTension ? VEL_FRAG_PREAMBLE_AKINCI : '')
     + (options?.liquidSolver ? VEL_FRAG_PREAMBLE_LIQUID : '')

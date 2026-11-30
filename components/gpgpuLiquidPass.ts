@@ -8,6 +8,7 @@ import {
   LiquidCflSubstepController,
   liquidPaperFactorEpsilon,
 } from '../lib/gpgpuLiquid';
+import { noteCheckpointLiquidSubsteps } from '../lib/gpgpuCheckpointBridge';
 
 /**
  * Liquid solver state pass (Limit plan stage 6, L0-4 / L1-2 /
@@ -571,6 +572,26 @@ void main() {
 }
 `;
 
+// Checkpoint restore (RealFlow option 4): both parked q
+// channels move home into stateB in one pass — the commit
+// pass's twin with both channels fed from the restore
+// texture (uQTex .x = q_den, .y = q_div) and factor / ρ
+// copied through from the stateB read side, exactly like a
+// stage commit. The density pass refreshes factor and ρ at
+// the next substep head before anything consumes them, so
+// the copy-through lanes need no values of their own.
+export const LIQUID_RESTORE_Q_FRAG = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D uStateBTex;
+uniform sampler2D uQTex;
+void main() {
+  vec4 stateB = texture2D(uStateBTex, vUv);
+  vec2 q = texture2D(uQTex, vUv).xy;
+  gl_FragColor = vec4(stateB.x, q.x, q.y, stateB.w);
+}
+`;
+
 // Working-position advance (twin: the position integration
 // at the tail of liquidPaperDfsphSubstep3D, minus its wall
 // clamp — see the header): x* += v · subDt into the stateA
@@ -880,6 +901,7 @@ export class GpgpuLiquidPass {
   private updateMat: THREE.ShaderMaterial;
   private applyMat: THREE.ShaderMaterial;
   private commitMat: THREE.ShaderMaterial;
+  private restoreMat: THREE.ShaderMaterial;
   private advanceMat: THREE.ShaderMaterial;
   /** CFL measurement home (stage 6, FPS round 2), created
    *  lazily on the first measureMaxSpeed call — while the
@@ -1016,6 +1038,10 @@ export class GpgpuLiquidPass {
       uStateBTex: { value: null as THREE.Texture | null },
       uQTex: { value: null as THREE.Texture | null },
       uMode: { value: 0 },
+    });
+    this.restoreMat = makeMat(LIQUID_RESTORE_Q_FRAG, {
+      uStateBTex: { value: null as THREE.Texture | null },
+      uQTex: { value: null as THREE.Texture | null },
     });
     this.advanceMat = makeMat(LIQUID_ADVANCE_FRAG, {
       uStateATex: { value: null as THREE.Texture | null },
@@ -1214,6 +1240,11 @@ export class GpgpuLiquidPass {
    *  and stateB becomes (factor, q_den parked, q_div
    *  parked, ρ). */
   evaluateDensity(gl: THREE.WebGLRenderer, args: GpgpuLiquidEvaluateArgs): void {
+    // RealFlow option 4: one density evaluation is one
+    // substep — the checkpoint bridge counts them for the
+    // checkpoint meta section (a pure counter note; no
+    // solver state is touched).
+    noteCheckpointLiquidSubsteps(1);
     const du = this.densityMat.uniforms;
     du.uStateATex.value = this.stateA[this.readIdx].texture;
     du.uFramePosTex.value = args.framePosTex;
@@ -1320,6 +1351,31 @@ export class GpgpuLiquidPass {
     this.bReadIdx = this.bWriteIdx;
   }
 
+  /**
+   * Checkpoint restore port (RealFlow option 4, addition
+   * only — no existing path changes): park restored q
+   * fields into stateB so the next frame's step reads them
+   * as the warm start. qTex carries (q_den, q_div) in its
+   * .x / .y lanes, one texel per particle. The write lands
+   * on the B write side with factor / ρ copied through from
+   * the read side — the stage commit's own discipline — and
+   * the read side flips to it, so whichever parity the
+   * ping-pong stands at, the restored q is what the next
+   * density pass copies through and the stages iterate
+   * from. hasState is set: the solver state now stands, and
+   * run()'s seeding (which preserves the parked q by
+   * contract) will not clear it. Call at a frame boundary,
+   * before the next step's run().
+   */
+  restoreSolverState(gl: THREE.WebGLRenderer, qTex: THREE.Texture): void {
+    const u = this.restoreMat.uniforms;
+    u.uStateBTex.value = this.stateB[this.bReadIdx].texture;
+    u.uQTex.value = qTex;
+    this.renderTo(gl, this.restoreMat, this.stateB[this.bWriteIdx]);
+    this.bReadIdx = this.bWriteIdx;
+    this.hasState = true;
+  }
+
   /** Working-position advance (see LIQUID_ADVANCE_FRAG):
    *  stateA becomes (x* + v · subDt, ρ). */
   advancePositions(gl: THREE.WebGLRenderer, args: GpgpuLiquidAdvanceArgs): void {
@@ -1404,6 +1460,7 @@ export class GpgpuLiquidPass {
     this.updateMat.dispose();
     this.applyMat.dispose();
     this.commitMat.dispose();
+    this.restoreMat.dispose();
     this.advanceMat.dispose();
     this.maxSpeedMat?.dispose();
     this.maxSpeedTarget?.dispose();

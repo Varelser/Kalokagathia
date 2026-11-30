@@ -300,8 +300,8 @@ const posWgsl = src.slice(src.indexOf('const POS_WGSL'), src.indexOf('export typ
 // --- 7. identity pins --------------------------------------------------------------
 {
   const sha = (s) => createHash('sha256').update(s).digest('hex');
-  check('7a VEL_WGSL sha256 pin (live segments inert while liveRulesEnabled is 0; re-pinned for the B7 follow-up meander tail — the meander segments are inert while meanderAmount is 0)',
-    sha(velWgsl) === '171b4619b7dc673112072ec9b5936ebc0cc6c70859e550ec5bb99f3412a7b084', sha(velWgsl));
+  check('7a VEL_WGSL sha256 pin (live segments inert while liveRulesEnabled is 0; re-pinned for the B7 follow-up meander tail — the meander segments are inert while meanderAmount is 0; re-pinned for Golden Showcase GS-01 candidate E, 2026-11-29 isolated tree — the audio-swirl segment is inert while audioSwirl is 0 and slot 186 was the unused particleRulesPad1)',
+    sha(velWgsl) === '97a576bd50927696c7b8eeba61599633a00bc7e9870392824278ff48946e703b', sha(velWgsl));
   check('7b POS_WGSL sha256 pin (live segments inert while the flag word is 0)',
     sha(posWgsl) === '3f96681e29281d8c76d01ca73d5ace96f23950aa3ce375dacf92caa5c66d42bd', sha(posWgsl));
 }

@@ -1,0 +1,40 @@
+# gitleaks configuration for Kalokagathia.
+#
+# [extend] useDefault is REQUIRED: without it, the mere presence of
+# this file replaces gitleaks' entire built-in ruleset with an empty
+# one and secret scanning silently stops working (verified
+# empirically with gitleaks 8.30.1 during the v2.33.0 shipment,
+# 2026-11-30).
+[extend]
+useDefault = true
+
+# Allowlist policy: audited false positives only, one fingerprint per
+# finding. Do not disable rules wholesale and do not allow broad paths.
+#
+# Exception 1 (added 2026-11-30, v2.33.0 shipment):
+#   components/AppRootLayout.tsx:generic-api-key:40
+#   The flagged line is
+#     const EDGES_STORAGE_KEY = 'kalokagathia.edges.v1';
+#   which is the localStorage key NAME used to persist the UI shell
+#   (edge panels) open/close state. It is not a credential, token or
+#   API key; the generic-api-key rule matched the identifier/value
+#   shape only. False positive, verified by reading the source.
+#
+# Notes on the entry shape (gitleaks 8.30.1 behaviour, verified):
+# - An allowlist must carry at least one of commits/paths/regexes/
+#   stopwords, so the paths entry below restates the same single file
+#   the fingerprint already pins; condition = "AND" requires both to
+#   match, keeping the exception scoped to this one finding.
+# - gitleaks matches allowlist fingerprints by file + rule (the line
+#   number is not part of the comparison), so this entry covers the
+#   generic-api-key rule in this one file only.
+
+[[allowlists]]
+description = "Audited false positive: localStorage key name in AppRootLayout.tsx (not a credential)."
+condition = "AND"
+fingerprints = [
+  "components/AppRootLayout.tsx:generic-api-key:40",
+]
+paths = [
+  "components/AppRootLayout\\.tsx",
+]

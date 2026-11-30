@@ -39,6 +39,7 @@ import { AppSceneLayerContent } from './AppSceneLayerContent';
 import { EMPTY_PYRO_GRID_FOG_FEED, type PyroGridFogFeed } from '../lib/pyroGrid';
 import { AppScenePostFx } from './AppScenePostFx';
 import { SceneDepthCapture } from './SceneDepthCapture';
+import { OitAccumulationCapture } from './OitAccumulationCapture';
 import { LightShadowCapture } from './LightShadowCapture';
 import { ParticleVelocityCapture } from './ParticleVelocityCapture';
 import { DofTrackCapture } from './DofTrackCapture';
@@ -160,8 +161,18 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
           Layer 1 WP7 Phase B: the LightVolume depth-intersection
           strength mounts it too (same capture, same store); with
           both strengths at their default 0 the mount set is
-          unchanged. */}
-      {(effectiveConfig.gpgpuDepthOcclusion > 0 || effectiveConfig.gpgpuLightVolumeDepthIntersect > 0) && <SceneDepthCapture />}
+          unchanged. Wave C item 6 stage 1 (K6-7): the OIT key
+          mounts it too, so the accumulation variant fragments
+          of stage 2 always find a depth source while OIT
+          stands; at the default off the mount set is unchanged. */}
+      {(effectiveConfig.gpgpuDepthOcclusion > 0 || effectiveConfig.gpgpuLightVolumeDepthIntersect > 0 || effectiveConfig.gpgpuOitEnabled) && <SceneDepthCapture />}
+      {/* Weighted Blended OIT accumulation base (Wave C, item 6
+          stage 1): mounted only while the OIT key stands; at the
+          default off nothing is allocated, the composite store
+          stays null and the render is unchanged. Stage 1
+          allocates and publishes the two float targets only —
+          the accumulation draws and composite are stage 2. */}
+      {effectiveConfig.gpgpuOitEnabled && <OitAccumulationCapture />}
       {/* True shadow map (Phase 22 stage 4): mounted only while
           the shadow map strength is positive; at the default 0
           nothing is captured and the render is unchanged. */}

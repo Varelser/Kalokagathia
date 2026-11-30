@@ -451,7 +451,11 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
             onChange={(v) => updateConfig('gpgpuAudioReactive', v)}
           />
           {config.gpgpuAudioReactive && (
-            <Slider label="Audio Blast" value={config.gpgpuAudioBlast} min={0} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuAudioBlast', v)} />
+            <>
+              <Slider label="Audio Blast" value={config.gpgpuAudioBlast} min={0} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuAudioBlast', v)} />
+              <Slider label="Audio Blast (Treble)" value={config.gpgpuAudioTrebleBlast} min={0} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuAudioTrebleBlast', v)} />
+              <Slider label="Audio Swirl" value={config.gpgpuAudioSwirl} min={0} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuAudioSwirl', v)} />
+            </>
           )}
 
           <GlobalDisplayGpgpuTrailsSection config={config} updateConfig={updateConfig} />
