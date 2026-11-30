@@ -290,8 +290,8 @@ function shaderFogMarch(samples, o) {
 
 // ── Wiring ───────────────────────────────────────────────────
 {
-  check('coefficients are the shared provisional 0.45 (stage 3 calibrates)',
-    PYRO_VOLUME_MULTI_SCATTER_COEF === 0.45 && FOG_VOLUME_MULTI_SCATTER_COEF === 0.45);
+  check('coefficients are the shared stage-3 calibrated values (K7-4)',
+    PYRO_VOLUME_MULTI_SCATTER_COEF === 4.13 && FOG_VOLUME_MULTI_SCATTER_COEF === 0.6);
   const sys = readFileSync(join(ROOT, 'components/scenePyroVolumeSystem.tsx'), 'utf8');
   check('pyro system declares and flows the item-7 uniforms from the wave-B keys',
     sys.includes('uPyroVolumePhaseG: { value: config.gpgpuPyroVolumePhaseG }')

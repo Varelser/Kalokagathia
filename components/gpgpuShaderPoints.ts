@@ -3,6 +3,8 @@ import { DM_HASH11_GLSL_INDENTED } from '../lib/gpgpuRandom';
 import { LIGHT_SHADOW_GLSL } from '../lib/lightShadowMap';
 import { ageFreeEvalGlsl } from '../lib/gpgpuAgeFreeCurves';
 import { EXTRA_LIGHT_UNITS, lightUnitComputeGlsl, lightUnitUniformsGlsl } from '../lib/gpgpuLightUnits';
+import { OIT_ACCUM_UNIFORMS_GLSL, OIT_WEIGHT_GLSL } from '../lib/oitComposite';
+import { SCENE_DEPTH_GLSL } from '../lib/sceneDepth';
 
 // Sprite sheet (Phase AD): GLSL twins of lib/spriteSheet.ts
 // (spriteFrameIndex / spriteSheetUv — same formulas, so the
@@ -787,6 +789,17 @@ export interface DrawShaderVariantOptions {
    *  the varying only; the accumulation fragment that
    *  consumes it (weight + scene-depth occlusion) is stage 2. */
   oitDepth?: boolean;
+  /** Weighted Blended OIT accumulation (Wave C, item 6,
+   *  stage 2 — K6-4): the fragment becomes the accumulation
+   *  variant — it implies oitDepth (the weight consumes the
+   *  varying), splices the shared OIT uniform block + weight
+   *  twin + scene-depth twin, and replaces the stock output
+   *  line with the two-pass output (accumulation /
+   *  revealage, selected by uOitMode). Only the accumulation
+   *  capture's private material ever builds this variant;
+   *  off (the default) assembles the stock strings
+   *  byte-identically. */
+  oitAccum?: boolean;
 }
 
 const DRAW_AGE_CURVE5_SIZE_CALL = /* glsl */ `kaloEvalCurve5(vNormAge, uAgeCurveSize[0], uAgeCurveSize[1], uAgeCurveSize[2], uAgeCurveSize[3], uAgeCurveSize[4])`;
@@ -813,6 +826,37 @@ const DRAW_VERT_TAIL_POSITION = /* glsl */ `    gl_Position  = projectionMatrix 
 const DRAW_VERT_OIT_DEPTH_WRITE = /* glsl */ `    vViewDepth = dist;
     gl_Position  = projectionMatrix * mvPos;`;
 
+// Weighted Blended OIT accumulation (Wave C, item 6, stage 2
+// — K6-4 / K6-7): the fragment-side chunk (the varying + the
+// shared OIT uniforms + the weight and scene-depth twins,
+// spliced where the oitDepth varying alone stood in stage 1)
+// and the output replacement. The alpha the two passes share
+// is the stock output line's alpha expression verbatim; the
+// scene-depth fade (Pyro's form: a ready source fades the
+// fragment against the opaque scene depth, no source keeps
+// the legacy alpha) multiplies it BEFORE the weight, so the
+// accumulation and the revealage see the same effective
+// alpha. Accumulation writes (col * a * W, a * W) with
+// W = kaloOitWeight(a, ...) (alpha carried once inside W —
+// the isolated verification's form); revealage writes the
+// plain alpha for the (ZERO, ONE_MINUS_SRC_COLOR) product.
+const DRAW_FRAG_OIT_ACCUM_CHUNK = /* glsl */ `  // Weighted Blended OIT (Wave C, item 6): the view depth
+  // from the vertex, consumed by the accumulation weight.
+  varying float vViewDepth;
+${OIT_ACCUM_UNIFORMS_GLSL}${OIT_WEIGHT_GLSL}${SCENE_DEPTH_GLSL}`;
+const DRAW_FRAG_OUTPUT_LINE = /* glsl */ `    gl_FragColor = vec4(col, shapeAlpha * uOpacity * opacityMul * vPhaseMix * vDensityMul);`;
+const DRAW_FRAG_OIT_OUTPUT = /* glsl */ `    float oitAlpha = shapeAlpha * uOpacity * opacityMul * vPhaseMix * vDensityMul;
+    if (uOitDepthReady > 0.5) {
+      float oitSceneDepth = kaloViewDepthFromBuffer(texture2D(uOitSceneDepth, gl_FragCoord.xy / uOitResolution).x, uOitCamNear, uOitCamFar);
+      oitAlpha *= kaloDepthFadeFactor(oitSceneDepth, vViewDepth, uOitDepthSoftness);
+    }
+    float oitW = kaloOitWeight(oitAlpha, vViewDepth, uOitCenterDepth, uOitRadius, uOitWeightScale);
+    if (uOitMode < 0.5) {
+      gl_FragColor = vec4(col * oitAlpha * oitW, oitAlpha * oitW);
+    } else {
+      gl_FragColor = vec4(oitAlpha);
+    }`;
+
 export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   const crack = !!options?.vellumCrack;
   const cluster = !!options?.clusterColor;
@@ -824,7 +868,9 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   const spinChannel = !!options?.spinChannel;
   const spriteFrameChannel = !!options?.spriteFrameChannel;
   const ageFreeSize = !!options?.ageFreeSize;
-  const oitDepth = !!options?.oitDepth;
+  // The accumulation variant (stage 2) consumes the view
+  // depth, so it stands the oitDepth splices up itself.
+  const oitDepth = !!options?.oitDepth || !!options?.oitAccum;
   const vert = DRAW_VERT_HEAD
     + (crack ? DRAW_VERT_CRACK_UNIFORMS : '')
     + (cluster ? DRAW_VERT_CLUSTER_UNIFORMS : '')
@@ -874,6 +920,7 @@ export const DRAW_VERT_PHASE23 = buildDrawVert({ shadowMap: true });
 export const DRAW_VERT_SHADOW_TUNNEL = buildDrawVert({ shadowTunnel: true });
 export const DRAW_VERT_LIGHT_UNITS = buildDrawVert({ lightUnits: true });
 export const DRAW_VERT_OIT_DEPTH = buildDrawVert({ oitDepth: true });
+export const DRAW_VERT_OIT_ACCUM = buildDrawVert({ oitAccum: true });
 
 // ── Draw fragment ──
 const DRAW_FRAG_HEAD = /* glsl */ `
@@ -1250,7 +1297,8 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   const spinChannel = !!options?.spinChannel;
   const spriteFrameChannel = !!options?.spriteFrameChannel;
   const ageFreeOpacity = !!options?.ageFreeOpacity;
-  const oitDepth = !!options?.oitDepth;
+  const oitAccum = !!options?.oitAccum;
+  const oitDepth = !!options?.oitDepth || oitAccum;
   const midA = spinChannel
     ? DRAW_FRAG_MID_A.replace(DRAW_FRAG_SPRITE_ROT_BLOCK, DRAW_FRAG_SPRITE_ROT_BLOCK_SPIN)
     : DRAW_FRAG_MID_A;
@@ -1260,7 +1308,7 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
     + (shadowMap ? DRAW_FRAG_SHADOWMAP_VARYING : '')
     + (spinChannel ? DRAW_FRAG_SPIN_VARYING : '')
     + (spriteFrameChannel ? DRAW_FRAG_SPRITE_FRAME_VARYING : '')
-    + (oitDepth ? DRAW_FRAG_OIT_DEPTH_VARYING : '')
+    + (oitAccum ? DRAW_FRAG_OIT_ACCUM_CHUNK : (oitDepth ? DRAW_FRAG_OIT_DEPTH_VARYING : ''))
     + (ageFreeOpacity ? ageFreeEvalGlsl('opacity') : '')
     + midA
     + (cluster ? DRAW_FRAG_CLUSTER_ASSIGN : '')
@@ -1273,6 +1321,11 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   // replace target is the stock call, verbatim, occurring
   // exactly once in the assembled fragment.
   let out = ageFreeOpacity ? frag.replace(DRAW_AGE_CURVE5_OPACITY_CALL, DRAW_AGE_FREE_OPACITY_CALL) : frag;
+  // OIT accumulation (stage 2): the stock output line swaps
+  // for the two-pass output. The replace target is the stock
+  // line, verbatim, occurring exactly once in the assembled
+  // fragment (the TAIL's last line).
+  if (oitAccum) out = out.replace(DRAW_FRAG_OUTPUT_LINE, DRAW_FRAG_OIT_OUTPUT);
   // Sprite frame channel (S3): the frame call swaps to the
   // vertex-decided varying while the variant stands. The
   // replace target is the stock call, verbatim, occurring
@@ -1286,4 +1339,5 @@ export const DRAW_FRAG_PHASE19 = buildDrawFrag({ vellumCrack: true });
 export const DRAW_FRAG_PHASE20 = buildDrawFrag({ clusterColor: true });
 export const DRAW_FRAG_PHASE23 = buildDrawFrag({ shadowMap: true });
 export const DRAW_FRAG_OIT_DEPTH = buildDrawFrag({ oitDepth: true });
+export const DRAW_FRAG_OIT_ACCUM = buildDrawFrag({ oitAccum: true });
 

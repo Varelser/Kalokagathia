@@ -13,8 +13,11 @@
 //     the phase scales only the light-dependent part, and the
 //     multi-scatter gain is the isolated form
 //     1 + ms * coef * albedo^2 * multiAcc per colour component
-//     (with the isolated reference numbers: coef 0.45, albedo
-//     0.85, multiAcc 0.24609... -> gain 1.08).
+//     (the isolated correspondence below still uses the
+//     isolated scene's own numbers with an explicit coef
+//     0.45: albedo 0.85, multiAcc 0.24609... -> gain 1.08;
+//     the product default coefficient itself was calibrated
+//     against a Monte Carlo reference in stage 3, K7-4).
 //   - fogVolumeMarch: at phaseG = 0 / multiScatter = 0 it
 //     reproduces the current VOLUMETRIC_FRAG BODY_A + WRITE
 //     term for term, the phase enters per sample through w,
@@ -70,8 +73,8 @@ const {
     && pyroPhaseHG(-1, 0.9) < pyroPhaseHG(-1, 0.5) && pyroPhaseHG(-1, 0.5) < 1);
   check('HG at cos = 0 follows (1-g^2)/(1+g^2)^1.5',
     near(pyroPhaseHG(0, 0.6), (1 - 0.36) / Math.pow(1 + 0.36, 1.5)));
-  check('provisional coefficients are the isolated 0.45',
-    PYRO_VOLUME_MULTI_SCATTER_COEF === 0.45 && FOG_VOLUME_MULTI_SCATTER_COEF === 0.45);
+  check('coefficients are the stage-3 calibrated values (K7-4)',
+    PYRO_VOLUME_MULTI_SCATTER_COEF === 4.13 && FOG_VOLUME_MULTI_SCATTER_COEF === 0.6);
 }
 
 // ── Pyro shade march: legacy reference (current GLSL, transliterated) ──
@@ -195,19 +198,23 @@ const PYRO_OPT = { segLen: 0.31, norm: 0.83, color: [0.72, 0.55, 0.4], tempAmoun
   });
   check('multi-scatter gain is 1 + ms * coef * color^2 * multiAcc per component',
     res.colorAcc.every((v, c) => near(v / noMs.colorAcc[c],
-      1 + 1 * 0.45 * base.color[c] * base.color[c] * expectedAcc, 1e-9)),
+      1 + 1 * 4.13 * base.color[c] * base.color[c] * expectedAcc, 1e-9)),
     `${res.colorAcc} vs ${noMs.colorAcc}`);
   check('multi-scatter gain differs per component (no luminance collapse)',
     res.colorAcc[0] / noMs.colorAcc[0] > res.colorAcc[1] / noMs.colorAcc[1]
     && res.colorAcc[1] / noMs.colorAcc[1] > res.colorAcc[2] / noMs.colorAcc[2]);
 
-  // Isolated correspondence: coef 0.45, albedo 0.85 (grey), and
-  // a march whose multiAcc is 0.08 / (0.45 * 0.85^2) = 0.24609..
-  // must give the isolated scene's measured gain of 1.08.
+  // Isolated correspondence (form check at the isolated
+  // scene's own coefficient, passed explicitly — the product
+  // default is the stage-3 calibrated 4.13 since K7-4): coef
+  // 0.45, albedo 0.85 (grey), and a march whose multiAcc is
+  // 0.08 / (0.45 * 0.85^2) = 0.24609.. must give the isolated
+  // scene's measured gain of 1.08.
   const targetAcc = 0.08 / (0.45 * 0.85 * 0.85);
   const isoRes = pyroVolumeShadeMarch([targetAcc], [0], {
     segLen: 1, norm: 1, color: [0.85, 0.85, 0.85], tempAmount: 0,
     lightTransmittance: [1], selfShadow: false, multiScatter: 1,
+    multiScatterCoef: 0.45,
   });
   const isoBase = pyroVolumeShadeMarch([targetAcc], [0], {
     segLen: 1, norm: 1, color: [0.85, 0.85, 0.85], tempAmount: 0,
@@ -231,7 +238,7 @@ const PYRO_OPT = { segLen: 0.31, norm: 0.83, color: [0.72, 0.55, 0.4], tempAmoun
   });
   check('gain at strength 2 is 1 + 2 * coef * color^2 * multiAcc',
     near(doubled.colorAcc[0] / noMs.colorAcc[0],
-      1 + 2 * 0.45 * 0.85 * 0.85 * expectedAcc, 1e-9));
+      1 + 2 * 4.13 * 0.85 * 0.85 * expectedAcc, 1e-9));
 }
 
 // ── Fog march: legacy reference (current GLSL, transliterated) ──
@@ -302,7 +309,7 @@ const FOG_OPT = { segLen: 0.25, density: 1.4, color: [0.7, 0.65, 0.6], opacity: 
 {
   const plain = fogVolumeMarch(FOG_SAMPLES, { ...FOG_OPT });
   const boosted = fogVolumeMarch(FOG_SAMPLES, { ...FOG_OPT, multiScatter: 1 });
-  const expectedGain = 1 + 1 * 0.45 * (1 - Math.exp(-plain.accumulated * FOG_OPT.density));
+  const expectedGain = 1 + 1 * 0.6 * (1 - Math.exp(-plain.accumulated * FOG_OPT.density));
   check('fog WRITE gain is 1 + ms * coef * (1 - exp(-accumulated * density))',
     near(boosted.msGain, expectedGain, 1e-9), `${boosted.msGain} vs ${expectedGain}`);
   check('fog WRITE gain scales colour and leaves alpha untouched',

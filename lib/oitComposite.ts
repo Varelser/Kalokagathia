@@ -185,6 +185,109 @@ float kaloOitWeight(float alpha, float viewDepth, float centerViewDepth, float r
 `;
 
 // ---------------------------------------------------------------------------
+// Stage 2 (K6-4 / K6-7 / K6-9): the accumulation variants'
+// shared uniform block, the scene-depth occlusion softness,
+// and the composite quad's shaders + CPU twin.
+//
+// The accumulation fragment form (pinned against the isolated
+// verification in foundation-impl/gpu-scenes, which passed on
+// the real GPU): with W = kaloOitWeight(alpha, ...) — the
+// weight already carries alpha once — the accumulation pass
+// (blend ONE / ONE) writes
+//   vec4(col * alpha * W, alpha * W)
+// and the revealage pass (blend ZERO / ONE_MINUS_SRC_COLOR)
+// writes vec4(alpha) — the PLAIN alpha, no weight — so the
+// revealage target accumulates prod(1 - alpha). The product
+// reads the revealage from the ALPHA channel: stage 1 fixed
+// the reveal clear at (0, 0, 0, 1) (the isolated scene cleared
+// (1, 1, 1, 1) and read .r; the product (1 - src) factor runs
+// on every channel, so the product of (1 - alpha) lands in .a
+// and .rgb stays 0 — the same math, a different channel).
+
+/** Uniform declarations shared by the points and splat
+ *  accumulation fragments (stage 2). The capture feeds every
+ *  entry per frame through the shared uniform dictionaries;
+ *  uOitMode selects the pass (0 = accumulation, 1 = revealage)
+ *  and is switched by the capture between the two draws. */
+export const OIT_ACCUM_UNIFORMS_GLSL = /* glsl */ `
+  uniform float uOitMode;
+  uniform float uOitCenterDepth;
+  uniform float uOitRadius;
+  uniform float uOitWeightScale;
+  uniform sampler2D uOitSceneDepth;
+  uniform float uOitDepthReady;
+  uniform float uOitCamNear;
+  uniform float uOitCamFar;
+  uniform vec2 uOitResolution;
+  uniform float uOitDepthSoftness;
+`;
+
+/** Scene-depth occlusion softness (K6-7 stage 2): the fade
+ *  runs over this fraction of the pool's bounce radius — wide
+ *  enough to hide the depth base's quantisation at grazing
+ *  angles, narrow enough to stay a wall edge. A fixed fraction
+ *  of the same radius the weight normalises by, so the two
+ *  depth treatments scale together. */
+export const OIT_OCCLUSION_SOFTNESS_FRACTION = 0.1;
+
+export function oitOcclusionSoftness(radius: number): number {
+  const r = Number.isFinite(radius) && radius > 0 ? radius : 1;
+  return r * OIT_OCCLUSION_SOFTNESS_FRACTION;
+}
+
+// ---------------------------------------------------------------------------
+// Composite (K6-1 / K6-9): the scene-graph quad reduces the
+// two targets to (avg, 1 - revealage) and draws it with
+// NormalBlending where the legacy draws stood. The reduction
+// never names the background: the framebuffer's existing
+// content plays the BG role of avg * (1 - rev) + BG * rev, so
+// the same form is valid on the opaque path, on the
+// EffectComposer path and on the composer's-free deterministic
+// path (K6-1's whole point), including transparent-background
+// exports — the decided K6-9 rule is that NO legacy fallback
+// is taken for transparent backgrounds, because the quad's
+// written alpha follows the same NormalBlending equation the
+// legacy draws it replaces wrote, and the one matte mode that
+// un-premultiplies (deterministic 'unmult') renders on an
+// opaque black background, where the opaque form is exact.
+
+/** Below this accumulated alpha the pixel counts as uncovered
+ *  (the isolated verification's 1e-4 guard): the composite
+ *  discards instead of dividing by ~0. */
+export const OIT_COMPOSITE_MIN_ACCUM = 1e-4;
+
+/** CPU twin of the composite fragment below: returns the
+ *  (rgb, alpha) the quad writes, or null where the fragment
+ *  discards (accumulated alpha at or under the guard). */
+export function oitCompositeColor(
+  accumR: number, accumG: number, accumB: number, accumA: number, reveal: number,
+): [number, number, number, number] | null {
+  if (!(accumA > OIT_COMPOSITE_MIN_ACCUM)) return null;
+  return [accumR / accumA, accumG / accumA, accumB / accumA, 1 - reveal];
+}
+
+export const OIT_COMPOSITE_VERT_GLSL = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+  }
+`;
+
+export const OIT_COMPOSITE_FRAG_GLSL = /* glsl */ `
+  precision highp float;
+  varying vec2 vUv;
+  uniform sampler2D uAccumTex;
+  uniform sampler2D uRevealTex;
+  void main() {
+    vec4 acc = texture2D(uAccumTex, vUv);
+    if (acc.a <= ${OIT_COMPOSITE_MIN_ACCUM}) discard;
+    float rev = texture2D(uRevealTex, vUv).a;
+    gl_FragColor = vec4(acc.rgb / acc.a, 1.0 - rev);
+  }
+`;
+
+// ---------------------------------------------------------------------------
 // Capture diag state (the lib/motionBlur.ts note* discipline:
 // every skip leaves its reason here instead of failing
 // silently). The ?diag=1 hook exposure is a stage-2 follow-up
@@ -231,16 +334,28 @@ export function getOitCaptureDiag(): OitCaptureDiagState {
 
 export interface OitCompositeSource {
   /** Weighted colour sum: rgb = sum(color * alpha * w),
-   *  a = sum(alpha * w). */
+   *  a = sum(alpha * w), with w = oitWeight (alpha included
+   *  once — see the stage-2 note above). */
   accumTexture: THREE.Texture;
-  /** Revealage: product of (1 - alpha * w) over the draws,
-   *  cleared to 1 ("nothing covered"). */
+  /** Revealage: product of (1 - alpha) over the accumulated
+   *  draws (plain alpha, no weight), held in the alpha
+   *  channel and cleared to 1 ("nothing covered"). */
   revealTexture: THREE.Texture;
   width: number;
   height: number;
   /** Effective scale against the drawing buffer (from
-   *  oitTargetSize); the composite quad reflects it in UVs. */
+   *  oitTargetSize). Informational for consumers: the targets
+   *  always cover the full frame (an isotropic shrink), so
+   *  the composite quad samples with the plain fullscreen UV. */
   scale: number;
+  /** Stage 2: whether the points draw's content stands in
+   *  the targets this frame (it was Normal-blended and
+   *  accumulated). The render outputs hide exactly the main
+   *  draws these flags name and show the composite quad while
+   *  either stands. Absent (stage-1 publishers) = false. */
+  points?: boolean;
+  /** Stage 2: same for the pool-form splat draw. */
+  splat?: boolean;
 }
 
 let currentSource: OitCompositeSource | null = null;
@@ -256,7 +371,9 @@ export function setOitCompositeSource(next: OitCompositeSource | null): void {
       prev.revealTexture === next.revealTexture &&
       prev.width === next.width &&
       prev.height === next.height &&
-      prev.scale === next.scale)
+      prev.scale === next.scale &&
+      (prev.points === true) === (next.points === true) &&
+      (prev.splat === true) === (next.splat === true))
   ) {
     return;
   }
@@ -277,4 +394,70 @@ function subscribeOitCompositeSource(listener: () => void): () => void {
 
 export function useOitCompositeSource(): OitCompositeSource | null {
   return React.useSyncExternalStore(subscribeOitCompositeSource, getOitCompositeSource, getOitCompositeSource);
+}
+
+// ---------------------------------------------------------------------------
+// Draw supply (stage 2): the draw-assets hook publishes the
+// accumulation variant materials + geometries for the capture
+// to draw with, while the OIT key stands. The variant
+// materials SHARE their uniform dictionaries with the main
+// draw materials, so the per-frame supply the scene loop
+// writes (position / velocity / colour / sort bindings) is
+// exactly what the accumulation draws read — the capture only
+// adds the OIT entries and the pass mode on top. Not a React
+// store: the only reader is the capture, imperatively, inside
+// its frame callback (the motionBlur sim-frame store's form).
+
+export interface OitDrawSupply {
+  pointsGeometry: THREE.BufferGeometry;
+  /** Points accumulation variant (shares drawMat's uniforms). */
+  pointsMaterial: THREE.ShaderMaterial;
+  splatGeometry: THREE.InstancedBufferGeometry;
+  /** Splat accumulation variant (shares splatMat's uniforms). */
+  splatMaterial: THREE.ShaderMaterial;
+  /** The main draws' materials — the capture reads their
+   *  CURRENT blending: accumulation replaces a draw only
+   *  while it is Normal-blended (K6-4: additive draws are
+   *  already order-independent and stay on the legacy path). */
+  pointsMainMaterial: THREE.ShaderMaterial;
+  splatMainMaterial: THREE.ShaderMaterial;
+  /** Splat input form; only the pool form accumulates (the
+   *  columns form keeps its independent legacy path, K6-5). */
+  splatForm: 'pool' | 'columns';
+  /** Render-plan activity of the two draws. */
+  pointsActive: boolean;
+  splatActive: boolean;
+  /** gpgpuOitWeightScale / gpgpuBounceRadius, resolved at
+   *  publish time and republished on change. */
+  weightScale: number;
+  bounceRadius: number;
+}
+
+let currentSupply: OitDrawSupply | null = null;
+
+export function setOitDrawSupply(next: OitDrawSupply | null): void {
+  currentSupply = next;
+}
+
+export function getOitDrawSupply(): OitDrawSupply | null {
+  return currentSupply;
+}
+
+/** Which of the two draws accumulate on a frame (K6-4 /
+ *  K6-8): plan-active AND currently Normal-blended; the
+ *  splat only in its pool form (the columns form's
+ *  independent path stays legacy, K6-5). The caller passes
+ *  THREE.NormalBlending so this stays a pure function of the
+ *  supply. The capture computes this per frame and publishes
+ *  the result in the composite source's flags; the render
+ *  outputs hide exactly the named main draws. */
+export function resolveOitAccumulatedDraws(
+  supply: OitDrawSupply | null,
+  normalBlending: number,
+): { points: boolean; splat: boolean } {
+  if (!supply) return { points: false, splat: false };
+  return {
+    points: supply.pointsActive && supply.pointsMainMaterial.blending === normalBlending,
+    splat: supply.splatActive && supply.splatForm === 'pool' && supply.splatMainMaterial.blending === normalBlending,
+  };
 }

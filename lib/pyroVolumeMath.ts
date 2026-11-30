@@ -216,15 +216,23 @@ export function pyroVolumeCubeTransmittance(
 // term-for-term.
 
 /**
- * Provisional multi-scatter coefficient for the Pyro shade
- * march. Carried over from the isolated verification scene
- * (foundation-impl/gpu-scenes), where 0.45 with albedo 0.85
- * produced a measured radiance gain of about 1.08x; only the
- * direction and order of that gain were verified there. The
- * product-form calibration (K7-4, stage 3) sweeps this value
- * against a CPU reference and replaces it.
+ * Multi-scatter coefficient for the Pyro shade march,
+ * calibrated in stage 3 (K7-4). The provisional 0.45 carried
+ * over from the isolated verification scene only had the
+ * direction and order of its gain verified there (the form's
+ * own output measured 1.08x at albedo 0.85); against a Monte
+ * Carlo multi-bounce reference of that same scene (delta
+ * tracking + next-event estimation, its single-scatter term
+ * regression-checked against the isolated CPU reference to
+ * within 0.4%), the true gain at the canonical scene is
+ * 1.74x, and a weighted least-squares fit of this
+ * coefficient over a density x albedo grid (48 scenes)
+ * gives 4.13. The per-scene implied coefficients span
+ * 1.7..18 (median 5.2): the single-coefficient form cannot
+ * be exact everywhere — the residual structure is recorded
+ * in kalokagathia-pro/INTEGRATION_WAVE_C_RECORD.md (stage 3).
  */
-export const PYRO_VOLUME_MULTI_SCATTER_COEF = 0.45;
+export const PYRO_VOLUME_MULTI_SCATTER_COEF = 4.13;
 
 /**
  * Henyey-Greenstein phase function in the normalisation where
@@ -277,7 +285,7 @@ export interface PyroShadeMarchOptions {
   multiScatter?: number;
   /**
    * Calibration coefficient of the multi-scatter gain.
-   * Default PYRO_VOLUME_MULTI_SCATTER_COEF (provisional).
+   * Default PYRO_VOLUME_MULTI_SCATTER_COEF (stage-3 calibrated).
    */
   multiScatterCoef?: number;
   /**

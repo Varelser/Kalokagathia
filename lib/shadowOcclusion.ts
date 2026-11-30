@@ -878,14 +878,23 @@ export function fogPhaseHG(cosTheta: number, g: number): number {
 }
 
 /**
- * Provisional multi-scatter coefficient for the fog WRITE
- * gain. Unlike the Pyro coefficient this has NO isolated
- * counterpart: the fog gain form (K7-2 decision: WRITE-part
- * gain) was chosen for the product, so 0.45 here is only a
- * same-order placeholder. Stage 3 calibrates the fog
- * coefficient independently (K7-4).
+ * Multi-scatter coefficient for the fog WRITE gain,
+ * calibrated independently in stage 3 (K7-4). Unlike the
+ * Pyro coefficient this has NO isolated counterpart: the fog
+ * gain form (K7-2 decision: WRITE-part gain) was chosen for
+ * the product. The stage-3 grid evaluation of fogVolumeMarch
+ * (density 0.25..8, strength 0..2, phase / self-shadow
+ * variants) adopted the largest coefficient whose gains stay
+ * inside the no-breakdown envelope: representative gains
+ * 1.34x / 1.49x at density 1 / 2 and strength 1, worst case
+ * 2.2x at strength 2 with a saturated body, finite and never
+ * darkening everywhere, hue preserved (achromatic gain),
+ * alpha untouched. The Pyro value 4.13 was measured to give
+ * up to 7.8x on the same grid and was rejected as excessive
+ * lift. Details: kalokagathia-pro/INTEGRATION_WAVE_C_RECORD.md
+ * (stage 3).
  */
-export const FOG_VOLUME_MULTI_SCATTER_COEF = 0.45;
+export const FOG_VOLUME_MULTI_SCATTER_COEF = 0.6;
 
 export interface FogVolumeMarchSample {
   /**
@@ -931,7 +940,7 @@ export interface FogVolumeMarchOptions {
   multiScatter?: number;
   /**
    * Calibration coefficient of the WRITE gain. Default
-   * FOG_VOLUME_MULTI_SCATTER_COEF (provisional placeholder).
+   * FOG_VOLUME_MULTI_SCATTER_COEF (stage-3 calibrated).
    */
   multiScatterCoef?: number;
 }

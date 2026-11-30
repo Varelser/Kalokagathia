@@ -1,10 +1,12 @@
 import React from 'react';
 import type { FC } from 'react';
+import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import { getGpgpuRenderOutputPlan } from '../lib/sceneRenderRouting';
 import { SHADOW_CASTER_POINTS_USERDATA } from '../lib/lightShadowMap';
 import { resolveAuxChainLevels } from '../lib/auxChain';
 import { trailAuxActive } from '../lib/trailAux';
+import { OIT_COMPOSITE_FRAG_GLSL, OIT_COMPOSITE_VERT_GLSL, useOitCompositeSource } from '../lib/oitComposite';
 import { MAX_TRAIL } from './gpgpuShaderConstants';
 import type { GpgpuAssetBundle } from './useGpgpuAssets';
 
@@ -54,9 +56,50 @@ export const GpgpuRenderOutputs: FC<GpgpuRenderOutputsProps> = React.memo(({ con
   const plan = getGpgpuRenderOutputPlan(config);
   const chainLevels = resolveAuxChainLevels(config);
 
+  // Weighted Blended OIT (Wave C, item 6, stage 2 — K6-1 /
+  // K6-8): while the accumulation capture publishes a source
+  // naming a draw, that draw's content stands in the
+  // accumulation targets instead of the scene, so its main
+  // draw is unmounted and the composite quad takes the
+  // points draw's place (the first transparent slot of these
+  // outputs). The quad is a scene-graph object on purpose
+  // (K6-1): the deterministic render path draws the scene
+  // directly without the EffectComposer, and the quad is
+  // composited identically there. Its geometry is a 2mm
+  // plane at the origin — the vertex shader expands it to
+  // the fullscreen NDC triangle from the uv attribute, so
+  // under any other material (the shadow capture's depth
+  // override) it stays a sub-texel patch at the origin
+  // instead of painting depth across the map; it writes no
+  // depth itself.
+  const oitSource = useOitCompositeSource();
+  const oitPoints = oitSource?.points === true;
+  const oitSplat = oitSource?.splat === true;
+  const oitQuadMat = React.useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      uAccumTex: { value: null },
+      uRevealTex: { value: null },
+    },
+    vertexShader: OIT_COMPOSITE_VERT_GLSL,
+    fragmentShader: OIT_COMPOSITE_FRAG_GLSL,
+    transparent: true, depthWrite: false, depthTest: false,
+  }), []);
+  const oitQuadGeo = React.useMemo(() => new THREE.PlaneGeometry(0.002, 0.002), []);
+  React.useEffect(() => () => {
+    oitQuadMat.dispose();
+    oitQuadGeo.dispose();
+  }, [oitQuadMat, oitQuadGeo]);
+  if (oitSource) {
+    oitQuadMat.uniforms.uAccumTex.value = oitSource.accumTexture;
+    oitQuadMat.uniforms.uRevealTex.value = oitSource.revealTexture;
+  }
+
   return (
     <>
-      {plan.pointSprites && (
+      {(oitPoints || oitSplat) && (
+        <mesh geometry={oitQuadGeo} material={oitQuadMat} frustumCulled={false} />
+      )}
+      {plan.pointSprites && !oitPoints && (
         <points
           geometry={drawGeo}
           material={drawMat}
@@ -116,7 +159,7 @@ export const GpgpuRenderOutputs: FC<GpgpuRenderOutputsProps> = React.memo(({ con
           independent column data, the same material mounts
           the columns geometry (its own instance count /
           aTexCoord grid) instead of the pool geometry. */}
-      {plan.splats && splatGeo && splatMat && (
+      {plan.splats && !oitSplat && splatGeo && splatMat && (
         <mesh
           geometry={splatColumnsForm === 'columns' && splatColumnsGeo ? splatColumnsGeo : splatGeo}
           material={splatMat}

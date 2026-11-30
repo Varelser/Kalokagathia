@@ -22,6 +22,8 @@ import { orientChannelActive } from "../lib/gpgpuOrient";
 import { spriteFrameChannelActive } from "../lib/spriteSheet";
 import { ageFreeVariantOn } from "../lib/gpgpuAgeFreeCurves";
 import { resolveColorMaster, splatFastPathEligible } from "../lib/appStateConfigNormalization";
+import { setOitDrawSupply } from "../lib/oitComposite";
+import { getGpgpuRenderOutputPlan } from "../lib/sceneRenderRouting";
 
 // Phase 19 gate fix: the points draw's string variant follows
 // the config side of the Vellum crack condition (the same terms
@@ -298,6 +300,23 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
       uGradImageScale:    { value: 1 / 300 },
       uSortTex:           { value: null },
       uSortEnabled:       { value: false },
+      // Weighted Blended OIT (Wave C, item 6, stage 2): the
+      // accumulation variant's entries — declared in the
+      // shader only in the oitAccum variant string; the
+      // accumulation capture feeds them per frame (centre
+      // depth / radius / weight scale / scene depth), the
+      // stock draw never reads them. Defaults are inert
+      // (mode 0, no depth source, unit scale).
+      uOitMode:           { value: 0 },
+      uOitCenterDepth:    { value: 0 },
+      uOitRadius:         { value: 1 },
+      uOitWeightScale:    { value: 1 },
+      uOitSceneDepth:     { value: null },
+      uOitDepthReady:     { value: 0 },
+      uOitCamNear:        { value: 0.1 },
+      uOitCamFar:         { value: 10000 },
+      uOitResolution:     { value: new THREE.Vector2(1, 1) },
+      uOitDepthSoftness:  { value: 0.1 },
       // Named attributes (Phase AK): no texture / drives off is
       // the identity configuration (vAttrBright exactly 1.0), so
       // the legacy draw is bit-identical.
@@ -367,6 +386,26 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
 
+  // Weighted Blended OIT accumulation variant (Wave C, item
+  // 6, stage 2 — K6-4): a second points material carrying the
+  // oitAccum strings and SHARING drawMat's uniform dictionary
+  // object, so every per-frame binding the scene loop writes
+  // into drawMat (position / velocity / colour / sort / …)
+  // is exactly what the accumulation draw reads; the capture
+  // adds only the OIT entries and switches the blending per
+  // pass. Never mounted in the scene graph — the accumulation
+  // capture draws it in its private scene while the OIT key
+  // stands, and the main draw is hidden on exactly those
+  // frames (lib/oitComposite.ts). Its variant strings follow
+  // drawMat's through the variant effect below.
+  const oitPointsMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: drawMat.uniforms,
+    vertexShader: buildDrawVert({ vellumCrack: vellumCrackVariantOn(drawConfig), clusterColor: rigidClusterColorVariantOn(drawConfig), shadowMap: shadowMapVariantOn(drawConfig), shadowTunnel: shadowTunnelVariantOn(drawConfig), ruleDisplay: liveRuleDisplayVariantOn(drawConfig), ruleDisplayMerged: mergedSupplyActive(drawConfig, texSize), lightUnits: lightUnitsVariantOn(drawConfig), spinChannel: spinChannelVariantOn(drawConfig), spriteFrameChannel: spriteFrameChannelVariantOn(drawConfig), ageFreeSize: ageFreeSizeVariantOn(drawConfig), oitAccum: true }),
+    fragmentShader: buildDrawFrag({ vellumCrack: vellumCrackVariantOn(drawConfig), clusterColor: rigidClusterColorVariantOn(drawConfig), shadowMap: shadowMapVariantOn(drawConfig), spinChannel: spinChannelVariantOn(drawConfig), spriteFrameChannel: spriteFrameChannelVariantOn(drawConfig), ageFreeOpacity: ageFreeOpacityVariantOn(drawConfig), oitAccum: true }),
+    transparent: true, depthWrite: false,
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), []);
+
   // Phase 19 gate fix: swap the draw strings when either
   // variant condition flips (creation already used the initial
   // config's variants). Phase 20 stage 1: the cluster colour
@@ -404,7 +443,13 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
     drawMat.vertexShader = buildDrawVert({ vellumCrack: crack, clusterColor: cluster, shadowMap, shadowTunnel, ruleDisplay, ruleDisplayMerged, lightUnits, spinChannel, spriteFrameChannel, ageFreeSize });
     drawMat.fragmentShader = buildDrawFrag({ vellumCrack: crack, clusterColor: cluster, shadowMap, spinChannel, spriteFrameChannel, ageFreeOpacity });
     drawMat.needsUpdate = true;
-  }, [config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuRigidClusterColorEnabled, config.gpgpuColorMasterEnabled, config.gpgpuRigidEnabled, config.gpgpuShadowMapStrength, config.gpgpuTerrainMeshTunnel, config.gpgpuShadowEnabled, config.gpgpuShadowStrength, config.gpgpuParticleRulesLive, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuPredationEnabled, config.gpgpuPredationOutcome, config.gpgpuPredationStrike, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuGroupsData, config.gpgpuLight2Enabled, config.gpgpuLight3Enabled, config.gpgpuLight4Enabled, config.gpgpuSpinEnabled, config.gpgpuSpriteFrameMode, config.gpgpuAgeCurveSizeEnabled, config.gpgpuAgeCurveSizeFreeEnabled, config.gpgpuAgeCurveOpacityEnabled, config.gpgpuAgeCurveOpacityFreeEnabled, drawMat]);
+    // OIT accumulation variant (stage 2): the same flag set
+    // plus oitAccum, rebuilt in lockstep so the accumulation
+    // draw never drifts from the main draw's variant.
+    oitPointsMat.vertexShader = buildDrawVert({ vellumCrack: crack, clusterColor: cluster, shadowMap, shadowTunnel, ruleDisplay, ruleDisplayMerged, lightUnits, spinChannel, spriteFrameChannel, ageFreeSize, oitAccum: true });
+    oitPointsMat.fragmentShader = buildDrawFrag({ vellumCrack: crack, clusterColor: cluster, shadowMap, spinChannel, spriteFrameChannel, ageFreeOpacity, oitAccum: true });
+    oitPointsMat.needsUpdate = true;
+  }, [config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuRigidClusterColorEnabled, config.gpgpuColorMasterEnabled, config.gpgpuRigidEnabled, config.gpgpuShadowMapStrength, config.gpgpuTerrainMeshTunnel, config.gpgpuShadowEnabled, config.gpgpuShadowStrength, config.gpgpuParticleRulesLive, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuPredationEnabled, config.gpgpuPredationOutcome, config.gpgpuPredationStrike, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuGroupsData, config.gpgpuLight2Enabled, config.gpgpuLight3Enabled, config.gpgpuLight4Enabled, config.gpgpuSpinEnabled, config.gpgpuSpriteFrameMode, config.gpgpuAgeCurveSizeEnabled, config.gpgpuAgeCurveSizeFreeEnabled, config.gpgpuAgeCurveOpacityEnabled, config.gpgpuAgeCurveOpacityFreeEnabled, drawMat, oitPointsMat]);
 
   const drawGeo = useMemo(() => {
     const count = texSize * texSize;
@@ -693,6 +738,22 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
         // by gpgpuVisualUpdates from lib/splatRg's single
         // computation. Inert for the stock variant.
         uPreExposure:       { value: 1 },
+        // Weighted Blended OIT (Wave C, item 6, stage 2):
+        // the accumulation variant's entries — declared in
+        // the shader only in the oitAccum variant string;
+        // the accumulation capture feeds them per frame.
+        // Defaults are inert (mode 0, no depth source, unit
+        // scale), exactly like the points draw's set.
+        uOitMode:           { value: 0 },
+        uOitCenterDepth:    { value: 0 },
+        uOitRadius:         { value: 1 },
+        uOitWeightScale:    { value: 1 },
+        uOitSceneDepth:     { value: null },
+        uOitDepthReady:     { value: 0 },
+        uOitCamNear:        { value: 0.1 },
+        uOitCamFar:         { value: 10000 },
+        uOitResolution:     { value: new THREE.Vector2(1, 1) },
+        uOitDepthSoftness:  { value: 0.1 },
       },
       vertexShader: buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig) }), fragmentShader: buildSplatFrag({ analyticAa: splatFastPathEligible(drawConfig) && drawConfig.gpgpuSplatAaEnabled === true }),
       transparent: true, depthWrite: false, blending: THREE.NormalBlending,
@@ -705,6 +766,20 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
     return mat;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [splatParamTextures]);
+
+  // Weighted Blended OIT accumulation variant (Wave C, item
+  // 6, stage 2 — K6-4): the splat counterpart of oitPointsMat
+  // — oitAccum strings over splatMat's SHARED uniform
+  // dictionary, drawn only by the accumulation capture's
+  // private scene. Its variant strings follow splatMat's
+  // through the variant effect below.
+  const oitSplatMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: splatMat.uniforms,
+    vertexShader: buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig), oitAccum: true }),
+    fragmentShader: buildSplatFrag({ analyticAa: splatFastPathEligible(drawConfig) && drawConfig.gpgpuSplatAaEnabled === true, oitAccum: true }),
+    transparent: true, depthWrite: false,
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [splatMat]);
 
   // Splat spin variant (Layer 1 WP8, phase D): the splat
   // vertex's string variant follows the Spin channel's
@@ -735,7 +810,12 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
     // axis plus its own opt-in key (default off).
     splatMat.fragmentShader = buildSplatFrag({ analyticAa: aa });
     splatMat.needsUpdate = true;
-  }, [config.gpgpuSpinEnabled, config.gpgpuColorMasterEnabled, config.gpgpuSplatEnabled, config.gpgpuSplatAaEnabled, splatMat]);
+    // OIT accumulation variant (stage 2): same axes plus
+    // oitAccum, rebuilt in lockstep.
+    oitSplatMat.vertexShader = buildSplatVert({ spinChannel, monochromeFastPath: fastPath, oitAccum: true });
+    oitSplatMat.fragmentShader = buildSplatFrag({ analyticAa: aa, oitAccum: true });
+    oitSplatMat.needsUpdate = true;
+  }, [config.gpgpuSpinEnabled, config.gpgpuColorMasterEnabled, config.gpgpuSplatEnabled, config.gpgpuSplatAaEnabled, splatMat, oitSplatMat]);
 
   // Splat parameter supply (Layer 1 WP7 Phase C2): while the
   // splat draw is enabled, rebake the two parameter textures
@@ -851,6 +931,42 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
   useEffect(() => () => {
     splatColumnsSortDepthMat?.dispose();
   }, [splatColumnsSortDepthMat]);
+
+  // Weighted Blended OIT draw supply (Wave C, item 6, stage
+  // 2): while the OIT key stands, publish the accumulation
+  // variants + geometries + plan activity for the capture
+  // (lib/oitComposite.ts). The plan is resolved here from the
+  // same config the render outputs use, so the capture's
+  // accumulate / hide decisions and the outputs' mount set
+  // cannot drift apart. Unpublishes on key-off and unmount.
+  useEffect(() => {
+    if (!config.gpgpuOitEnabled) {
+      setOitDrawSupply(null);
+      return;
+    }
+    const plan = getGpgpuRenderOutputPlan(config);
+    setOitDrawSupply({
+      pointsGeometry: drawGeo,
+      pointsMaterial: oitPointsMat,
+      splatGeometry: splatGeo,
+      splatMaterial: oitSplatMat,
+      pointsMainMaterial: drawMat,
+      splatMainMaterial: splatMat,
+      splatForm: splatColumnsForm,
+      pointsActive: plan.pointSprites,
+      splatActive: plan.splats,
+      weightScale: config.gpgpuOitWeightScale,
+      bounceRadius: config.gpgpuBounceRadius,
+    });
+    return () => setOitDrawSupply(null);
+  }, [config, drawGeo, splatGeo, drawMat, splatMat, oitPointsMat, oitSplatMat, splatColumnsForm]);
+
+  useEffect(() => () => {
+    oitPointsMat.dispose();
+  }, [oitPointsMat]);
+  useEffect(() => () => {
+    oitSplatMat.dispose();
+  }, [oitSplatMat]);
 
   // Same disposal contract as useGpgpuTrailAssets: texSize-sized
   // geometries must not outlive the generation that created them.

@@ -27,6 +27,7 @@ import { horizonEquirectYawRadians } from '../lib/horizonBackground';
 import { clampNoiseMapAmount, clampNoiseMapEvolve, clampNoiseMapOctaves, clampNoiseMapScale, noiseMapKindIndex, normalizeNoiseMapKind } from '../lib/noiseFieldMap';
 import { resolveColorMaster } from '../lib/appStateConfigNormalization';
 import { splatColumnsColorActive } from '../lib/gpgpuSplatColumns';
+import { getOitCompositeSource } from '../lib/oitComposite';
 
 // Occlusion-map shadow (Phase Z): the bake is a pure function of
 // the shadow-relevant config, so it is cached by that config's
@@ -158,6 +159,20 @@ export function runDepthSortPass(args: {
   } = args;
 
   if ((!config.gpgpuSortEnabled && !forceSort) || !sortRTA || !sortRTB) return null;
+
+  // Weighted Blended OIT (Wave C, item 6, stage 2 — K6-5 /
+  // K6-8): while the accumulation source stands, the pool
+  // form's two draws are replaced by the order-independent
+  // accumulation, whose variant shaders read identity UVs —
+  // the K6-5 ledger found no remaining consumer of the pool
+  // sort texture, so the pool pass stops. The columns form's
+  // independent pass (its own call, further down the frame)
+  // keeps running: its centre texture is a DataTexture,
+  // while the pool's position texture is a render-target
+  // texture, and only the pool call is stopped. (The liquid
+  // pass's same-named uniform is the Grains cell sort, a
+  // different texture and purpose — untouched.)
+  if (config.gpgpuOitEnabled && getOitCompositeSource() !== null && !(posTexture as THREE.DataTexture).isDataTexture) return null;
 
   sortDepthMat.uniforms.uPosTex.value = posTexture;
   sortDepthMat.uniforms.uViewMatrix.value.copy(camera.matrixWorldInverse);

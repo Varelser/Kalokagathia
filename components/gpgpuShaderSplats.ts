@@ -1,4 +1,6 @@
 import { SPLAT_CUTOFF_SIGMA } from "../lib/gpgpuSplat";
+import { OIT_ACCUM_UNIFORMS_GLSL, OIT_WEIGHT_GLSL } from "../lib/oitComposite";
+import { SCENE_DEPTH_GLSL } from "../lib/sceneDepth";
 
 // ── Gaussian splat draw (Layer 1 WP7 Phase C1) ─────────────
 // An independent instanced-quad primitive alongside the
@@ -339,6 +341,14 @@ export interface SplatShaderOptions {
    * stock strings byte-identically.
    */
   oitDepth?: boolean;
+  /**
+   * Weighted Blended OIT accumulation (Wave C, item 6,
+   * stage 2 — K6-4): the vertex side of the accumulation
+   * variant; implies oitDepth (the accumulation fragment
+   * weights by the varying). Only the accumulation
+   * capture's private material ever builds this variant.
+   */
+  oitAccum?: boolean;
 }
 
 export function buildSplatVert(options?: SplatShaderOptions): string {
@@ -353,17 +363,70 @@ export function buildSplatVert(options?: SplatShaderOptions): string {
       '    mat3 rot = kaloQuatMat3(quat);\n' + SPLAT_VERT_SPIN_SEGMENT,
     );
   }
-  if (options?.oitDepth) {
+  if (options?.oitDepth || options?.oitAccum) {
     out += SPLAT_VERT_OIT_DEPTH_VARYING;
     body = body.replace(SPLAT_VERT_CLIP_LINE, SPLAT_VERT_OIT_DEPTH_WRITE);
   }
   return out + body;
 }
 
-export function buildSplatFrag(options?: { analyticAa?: boolean }): string {
+// Weighted Blended OIT accumulation fragment (Wave C, item
+// 6, stage 2 — K6-4 / K6-7): a whole-string variant like
+// SPLAT_FRAG_BODY_AA, carrying the vViewDepth declaration
+// stage 1 left for it. The Gaussian alpha (stock form, or
+// the analytic-AA form mirrored line for line) is faded by
+// the scene depth where a source stands (Pyro's form), then
+// the two passes write the pinned forms: accumulation
+// (col * a * W, a * W) with W = kaloOitWeight(a, ...) — alpha
+// carried once inside W, the isolated verification's form —
+// and revealage vec4(a) for the (ZERO, ONE_MINUS_SRC_COLOR)
+// product of the plain alpha.
+const SPLAT_FRAG_OIT_HEAD = /* glsl */ `
+  precision highp float;
+  varying vec2 vEllip;
+  varying vec4 vColor;
+  varying float vViewDepth;
+${OIT_ACCUM_UNIFORMS_GLSL}${OIT_WEIGHT_GLSL}${SCENE_DEPTH_GLSL}
+  void main() {
+    float d2 = dot(vEllip, vEllip);
+    if (d2 > ${CUTOFF_SQ}) discard;
+`;
+
+const SPLAT_FRAG_OIT_ALPHA = /* glsl */ `    float oitAlpha = vColor.a * exp(-0.5 * d2);
+`;
+
+const SPLAT_FRAG_OIT_ALPHA_AA = /* glsl */ `    float d = sqrt(d2);
+    vec2 stepX = vec2(dFdx(vEllip.x), dFdx(vEllip.y));
+    vec2 stepY = vec2(dFdy(vEllip.x), dFdy(vEllip.y));
+    float foot = sqrt(max(dot(stepX, stepX), dot(stepY, stepY)));
+    float dil = 1.0 + foot * foot;
+    float oitAlpha = vColor.a * exp(-0.5 * d2 / dil) / dil;
+    oitAlpha *= 1.0 - smoothstep(${CUTOFF} - foot, ${CUTOFF}, d);
+`;
+
+const SPLAT_FRAG_OIT_TAIL = /* glsl */ `    if (uOitDepthReady > 0.5) {
+      float oitSceneDepth = kaloViewDepthFromBuffer(texture2D(uOitSceneDepth, gl_FragCoord.xy / uOitResolution).x, uOitCamNear, uOitCamFar);
+      oitAlpha *= kaloDepthFadeFactor(oitSceneDepth, vViewDepth, uOitDepthSoftness);
+    }
+    float oitW = kaloOitWeight(oitAlpha, vViewDepth, uOitCenterDepth, uOitRadius, uOitWeightScale);
+    if (uOitMode < 0.5) {
+      gl_FragColor = vec4(vColor.rgb * oitAlpha * oitW, oitAlpha * oitW);
+    } else {
+      gl_FragColor = vec4(oitAlpha);
+    }
+  }
+`;
+
+export function buildSplatFrag(options?: { analyticAa?: boolean; oitAccum?: boolean }): string {
+  if (options?.oitAccum === true) {
+    return SPLAT_FRAG_OIT_HEAD
+      + (options?.analyticAa === true ? SPLAT_FRAG_OIT_ALPHA_AA : SPLAT_FRAG_OIT_ALPHA)
+      + SPLAT_FRAG_OIT_TAIL;
+  }
   return options?.analyticAa === true ? SPLAT_FRAG_BODY_AA : SPLAT_FRAG_BODY;
 }
 
 export const SPLAT_VERT = buildSplatVert();
 export const SPLAT_VERT_OIT_DEPTH = buildSplatVert({ oitDepth: true });
 export const SPLAT_FRAG = buildSplatFrag();
+export const SPLAT_FRAG_OIT_ACCUM = buildSplatFrag({ oitAccum: true });
