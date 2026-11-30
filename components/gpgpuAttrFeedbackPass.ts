@@ -133,6 +133,17 @@ export class GpgpuAttrFeedbackPass {
     return this.rts[this.readIdx].texture;
   }
 
+  /**
+   * Layer 1 WP3 S0b (gate measurement support): the render
+   * target holding the latest feedback state — the same side
+   * `run` last returned the texture of — or null before the
+   * first evaluation. Read-only exposure for the ?diag=1 hook,
+   * under the same contract as GpgpuAttrDynPass.outputTarget.
+   */
+  get outputTarget(): THREE.WebGLRenderTarget | null {
+    return this.hasState ? this.rts[this.readIdx] : null;
+  }
+
   dispose(): void {
     this.rts[0].dispose();
     this.rts[1].dispose();

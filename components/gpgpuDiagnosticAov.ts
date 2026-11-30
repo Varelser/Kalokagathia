@@ -206,6 +206,37 @@ export interface DiagnosticFrameContext {
    * WebGL route.
    */
   webgpuPosTexture: THREE.Texture | null;
+  /**
+   * Layer 1 WP3 S0b (gate measurement support): the attribute
+   * stage chain's readback sources for this frame, published so
+   * the diag hook's captureAttributesRaw can return the GPU-
+   * evaluated attribute values (the layer-1 confirm gate's
+   * items 2 and 10 were unmeasurable without this: neither the
+   * capture provider nor the diag hook could read an attribute
+   * texture). The chain is
+   *   bake -> feedback | dyn -> chain -> mapping -> rule-write
+   *        -> consumers
+   * and each field below is the stage's own output target, or
+   * null while that stage does not stand this frame.
+   */
+  attrBakeData: Float32Array | null;
+  /** The ext bake's CPU array (slots 4..7), same contract. */
+  attrExtBakeData: Float32Array | null;
+  attrDynTarget: THREE.WebGLRenderTarget | null;
+  attrFeedbackTarget: THREE.WebGLRenderTarget | null;
+  attrChainTarget: THREE.WebGLRenderTarget | null;
+  attrMappingTarget: THREE.WebGLRenderTarget | null;
+  attrRuleWriteTarget: THREE.WebGLRenderTarget | null;
+  /**
+   * Which stage's output the consumers actually read this
+   * frame, resolved at publish time with exactly the scene's
+   * own precedence (rule-write, else mapping, else chain, else
+   * the stage-1 dyn/feedback texture, else the bake). 'bake'
+   * means no GPU stage stood and the values live only in
+   * attrBakeData. captureAttributesRaw's default stage
+   * ('final') reads this stage.
+   */
+  attrFinalStage: 'ruleWrite' | 'mapping' | 'chain' | 'dyn' | 'feedback' | 'bake';
 }
 
 export interface DiagnosticStateCapture {

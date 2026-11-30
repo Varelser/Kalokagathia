@@ -114,6 +114,18 @@ export class GpgpuAttrDynPass {
     return this.rt.texture;
   }
 
+  /**
+   * Layer 1 WP3 S0b (gate measurement support): the output
+   * render target, exposed read-only so the ?diag=1 hook can
+   * read the evaluated attribute values back. The wiring keeps
+   * owning the lifecycle (build / rebuild / dispose); this
+   * accessor never creates, renders into, or disposes the
+   * target, and the app itself never calls it.
+   */
+  get outputTarget(): THREE.WebGLRenderTarget {
+    return this.rt;
+  }
+
   dispose(): void {
     this.rt.dispose();
     this.mat.dispose();

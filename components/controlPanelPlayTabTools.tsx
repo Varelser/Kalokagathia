@@ -5,6 +5,7 @@ import { PARAMETER_CATALOG, searchParameters, type ParameterCatalogEntry } from 
 import { buildDataLumaMap, buildSampleDataPoints, getDataSourceUpdates, parseDataPoints, type ParsedData } from '../lib/dataSource';
 import { parseDataTable, setDataTable, useDataTable } from '../lib/dataTable';
 import { parseAttrPointCloud, setAttrPointCloud, useAttrPointCloud } from '../lib/attrPointCloud';
+import { buildSplatColumns, setSplatColumns, useSplatColumns } from '../lib/gpgpuSplatColumns';
 import {
   loadPointCacheFromFiles,
   setPointCache,
@@ -374,6 +375,26 @@ export const DataSourceSection: React.FC<{
     );
   };
 
+  // Splat columns (Layer 1 WP7 phase C): the same text, parsed
+  // as a data table and converted into the splat column set —
+  // the input port for the columns form of the splat supply
+  // (resolveSplatInputForm). The store is in-memory only and
+  // no config key is written. Independent of the registrations
+  // above.
+  const registeredSplatColumns = useSplatColumns();
+  const registerSplatColumns = () => {
+    const table = parseDataTable(text);
+    const columns = table ? buildSplatColumns(table) : null;
+    if (!columns) {
+      setStatus('スプラット列として読み取れませんでした。x, y の2列（数値）が必要です。');
+      return;
+    }
+    setSplatColumns(columns);
+    setStatus(
+      `スプラット列として登録しました（${columns.count.toLocaleString()} 行${columns.hasColor ? '、色あり' : ''}）。スプラットの列形式の入力になります。`,
+    );
+  };
+
   return (
     <section>
       <SectionTitle icon={<Database size={12} />}>Data Source · データ発生源</SectionTitle>
@@ -470,6 +491,25 @@ export const DataSourceSection: React.FC<{
             className="px-3 py-2 rounded-full text-[10px] uppercase tracking-widest text-white/35 hover:text-white/80 disabled:opacity-30"
           >
             属性点群を解除（{registeredCloud.table.columns.length}列・{registeredCloud.table.rows.length.toLocaleString()}行）
+          </button>
+        )}
+        <button
+          onClick={registerSplatColumns}
+          disabled={!text.trim() || isPublicLibrary}
+          className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
+        >
+          スプラット列として登録
+        </button>
+        {registeredSplatColumns && (
+          <button
+            onClick={() => {
+              setSplatColumns(null);
+              setStatus('スプラット列の登録を解除しました。');
+            }}
+            disabled={isPublicLibrary}
+            className="px-3 py-2 rounded-full text-[10px] uppercase tracking-widest text-white/35 hover:text-white/80 disabled:opacity-30"
+          >
+            スプラット列を解除（{registeredSplatColumns.count.toLocaleString()}行）
           </button>
         )}
       </div>

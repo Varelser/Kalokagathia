@@ -288,6 +288,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   const diagVelBufRef = useRef<Float32Array | null>(null);
   const diagOrientBufRef = useRef<Float32Array | null>(null);
   const diagFluidBufRef = useRef<Float32Array | null>(null);
+  // Layer 1 WP3 S0b: attribute readback buffer for the diag
+  // hook's captureAttributesRaw (same reuse discipline as the
+  // position / velocity buffers above).
+  const diagAttrBufRef = useRef<Float32Array | null>(null);
   // Phase DL: the fluid pass's resolved final-field target for
   // this frame (see runFluidAdvectionPass). Whitewater and the
   // diagnostic hook read the field through this ref, never from
@@ -631,6 +635,69 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         } catch (error) {
           return { error: error instanceof Error ? error.message : String(error) };
         }
+      },
+      // Layer 1 WP3 S0b (gate measurement support): attribute
+      // readback — the missing half that left the layer-1
+      // confirm gate's items 2 (WP2 mappings / set-attr) and 10
+      // (WP3 #9, dynamic attribute expressions) unmeasurable.
+      // captureAttributesInfo is the light premise check (which
+      // stages stood this frame, which stage the consumers
+      // read); captureAttributesRaw returns one stage's full
+      // per-particle RGBA values (slots 0..3 for the GPU stages
+      // and the bake, 4..7 for 'extBake') so a gate can compare
+      // them against the CPU twin (lib/gpgpuAttributes.ts /
+      // lib/expressionGlsl.ts evaluate the same expressions).
+      // Stage names: 'bake' | 'extBake' | 'dyn' | 'feedback' |
+      // 'chain' | 'mapping' | 'ruleWrite' | 'final' (default;
+      // the stage ctx.attrFinalStage names). Read-only and
+      // diag-only like the rest of this hook: the GPU stages are
+      // read through readRenderTargetPixels over the targets
+      // the frame published, the bakes through the DataTexture
+      // arrays the runtime built — nothing here renders,
+      // writes, or changes what the consumers read.
+      captureAttributesInfo: () => {
+        const ctx = diagFrameRef.current;
+        if (!ctx) return { error: 'no-frame-yet' };
+        return {
+          texSize: ctx.texSize,
+          finalStage: ctx.attrFinalStage,
+          stages: {
+            bake: ctx.attrBakeData !== null,
+            extBake: ctx.attrExtBakeData !== null,
+            dyn: ctx.attrDynTarget !== null,
+            feedback: ctx.attrFeedbackTarget !== null,
+            chain: ctx.attrChainTarget !== null,
+            mapping: ctx.attrMappingTarget !== null,
+            ruleWrite: ctx.attrRuleWriteTarget !== null,
+          },
+        };
+      },
+      captureAttributesRaw: (stage?: string) => {
+        const ctx = diagFrameRef.current;
+        if (!ctx) return { error: 'no-frame-yet' };
+        const wanted = typeof stage === 'string' && stage ? stage : 'final';
+        const resolved = wanted === 'final' ? ctx.attrFinalStage : wanted;
+        if (resolved === 'bake' || resolved === 'extBake') {
+          const data = resolved === 'bake' ? ctx.attrBakeData : ctx.attrExtBakeData;
+          if (!data) return { error: 'no-attr-stage', stage: resolved };
+          return { texSize: ctx.texSize, stage: resolved, values: Array.from(data) };
+        }
+        const target =
+          resolved === 'dyn' ? ctx.attrDynTarget
+          : resolved === 'feedback' ? ctx.attrFeedbackTarget
+          : resolved === 'chain' ? ctx.attrChainTarget
+          : resolved === 'mapping' ? ctx.attrMappingTarget
+          : resolved === 'ruleWrite' ? ctx.attrRuleWriteTarget
+          : null;
+        if (!target) return { error: 'no-attr-stage', stage: resolved };
+        const count = ctx.texSize * ctx.texSize;
+        if (!diagAttrBufRef.current || diagAttrBufRef.current.length !== count * 4) {
+          diagAttrBufRef.current = new Float32Array(count * 4);
+        }
+        gl.readRenderTargetPixels(target, 0, 0, ctx.texSize, ctx.texSize, diagAttrBufRef.current);
+        const values = diagAttrBufRef.current;
+        if (!values) return { error: 'readback-failed' };
+        return { texSize: ctx.texSize, stage: resolved, values: Array.from(values) };
       },
       // Gate measurement support (stage-4 gate fix round 2):
       // the motion-blur velocity field, read back from the
@@ -4321,6 +4388,51 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       spinTarget: spinPassRef.current?.currentTarget ?? null,
       orientTarget: orientPassRef.current?.currentTarget ?? null,
       webgpuPosTexture: webgpuPosTexRef.current ?? null,
+      // Layer 1 WP3 S0b: the attribute stage chain's readback
+      // sources (see DiagnosticFrameContext). Plain reads of
+      // the passes' output targets and the bake DataTextures'
+      // arrays — the consumers above already resolved what
+      // they read (drawAttrTex / consumerAttrTex are computed
+      // before this publish and are untouched by it), and
+      // attrFinalStage repeats that same precedence over the
+      // stage outputs: rule-write (its held texture), else
+      // mapping, else chain, else the stage-1 texture (dyn
+      // when the dyn pass produced it, else feedback), else
+      // the bake. A stage whose pass is disposed or whose held
+      // texture is null publishes null.
+      attrBakeData: attrTexRef.current
+        ? (attrTexRef.current.image.data as Float32Array)
+        : null,
+      attrExtBakeData: attrTex2Ref.current
+        ? (attrTex2Ref.current.image.data as Float32Array)
+        : null,
+      attrDynTarget:
+        attrDynPassRef.current && attrDynTextureRef.current
+          ? attrDynPassRef.current.outputTarget
+          : null,
+      attrFeedbackTarget:
+        attrFeedbackPassRef.current && attrFeedbackTextureRef.current
+          ? attrFeedbackPassRef.current.outputTarget
+          : null,
+      attrChainTarget:
+        attrChainPassRef.current && attrChainTexture
+          ? attrChainPassRef.current.outputTarget
+          : null,
+      attrMappingTarget:
+        attrMappingPassRef.current && attrMappingTexture
+          ? attrMappingPassRef.current.outputTarget
+          : null,
+      attrRuleWriteTarget:
+        ruleAttrWritePassRef.current && ruleAttrWriteTextureRef.current
+          ? ruleAttrWritePassRef.current.outputTarget
+          : null,
+      attrFinalStage:
+        ruleAttrWriteTextureRef.current ? 'ruleWrite'
+        : attrMappingTexture ? 'mapping'
+        : attrChainTexture ? 'chain'
+        : attrDynTexture && attrDynPassRef.current ? 'dyn'
+        : attrDynTexture ? 'feedback'
+        : 'bake',
       fluidFinal: fluidFinalTargetRef.current,
       fluidFinalName:
         fluidFinalTargetRef.current === fluidRTARef.current

@@ -9,6 +9,7 @@ import { requestPendingOrientSeed, type GpgpuOrientPass } from './gpgpuOrientPas
 import { resolveGpgpuExecutionFoundation } from '../lib/gpgpuExecutionFoundation';
 import { resolvePingPongTargets } from './gpgpuExecutionRouting';
 import { clampEmitterVelSpeed, clampEmitterVelSpread, emitterTransformActive, emitterVelocityDirectedActive, resolveEmitterBaseDirection, resolveEmitterTransform } from '../lib/gpgpuEmitter';
+import { emitterListActive, resolveEmitterList } from '../lib/gpgpuEmitterList';
 import { resolveEmitLightPos } from '../lib/gpgpuLightUnits';
 import { fieldLayerSlotAttrActive } from '../lib/gpgpuFieldInstances';
 import { b3SlotAttrActive } from '../lib/gpgpuSpeedDragSpin';
@@ -1243,7 +1244,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
         // and the seeded arrays are the legacy ones byte for byte.
         config.gpgpuEmitShape === 'light' || emitterTransformActive(config) || emitterVelocityDirectedActive(config)
           || emitCloudData !== null || emitPathData !== null || emitMaskPredicate !== null || distributionActive(config)
-          || deformVariantActive(config)
+          || deformVariantActive(config) || emitterListActive(config)
           ? {
               lightPos: emitLightPos,
               transform: emitterTransformActive(config) ? resolveEmitterTransform(config) : null,
@@ -1272,6 +1273,12 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
               // resolved operators over the final placed
               // point (null while the key is empty).
               deform: deformVariantActive(config) ? resolveConfigDeformOps(config) : null,
+              // Emitter list (Layer 1 WP4): the resolved list
+              // the respawn variant already consumes, so the
+              // frame-0 placement follows the same list law
+              // (null while no element is authored — the legacy
+              // single-emitter bake, bit-identical).
+              emitterList: emitterListActive(config) ? resolveEmitterList(config).emitters : null,
             }
           : null,
       );
@@ -1592,6 +1599,9 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     // operator list, so changing it reseeds the pool with the
     // transformed distribution.
     config.gpgpuEmitDistribution,
+    // Emitter list (Layer 1 WP4): the bake reads the authored
+    // list, so changing it reseeds the pool with the list law.
+    config.gpgpuEmitters,
     lightPosDepX, lightPosDepY, lightPosDepZ]);
 
   // Initial State (Grammar 2.0 stage 3, slice S1): the live
