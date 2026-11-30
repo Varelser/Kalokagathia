@@ -46,12 +46,20 @@ export const PROJECT_PAYLOAD_KEY = 'monosphere-project-v3';
 export const PRESETS_PAYLOAD_KEY = 'monosphere-presets-v1';
 export const PRESET_SEQUENCE_PAYLOAD_KEY = 'monosphere-preset-sequence-v1';
 export const CUSTOM_PRODUCT_PACKS_PAYLOAD_KEY = 'monosphere.custom-product-packs.v1';
+/**
+ * User presets (My Presets): records the visitor saved themselves in the
+ * public build, kept strictly separate from the bundled library payload
+ * (PRESETS_PAYLOAD_KEY), which stays read-only in public scope. The value
+ * is the same raw-array JSON format the preset library uses.
+ */
+export const USER_PRESETS_PAYLOAD_KEY = 'monosphere-user-presets-v1';
 
 export const MIGRATED_PAYLOAD_KEYS: readonly string[] = [
   PROJECT_PAYLOAD_KEY,
   PRESETS_PAYLOAD_KEY,
   PRESET_SEQUENCE_PAYLOAD_KEY,
   CUSTOM_PRODUCT_PACKS_PAYLOAD_KEY,
+  USER_PRESETS_PAYLOAD_KEY,
 ];
 
 interface PayloadRecord {

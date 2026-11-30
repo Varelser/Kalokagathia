@@ -12,6 +12,7 @@ import {
 } from '../lib/presetReuseUnits';
 import { Slider } from './controlPanelParts';
 import { ControlPanelPresetCard } from './controlPanelPresetCard';
+import { ControlPanelUserPresets } from './controlPanelUserPresets';
 import { ControlPanelPresetLibraryIO } from './controlPanelPresetLibraryIO';
 import { ControlPanelContentProps, NoticeBanner } from './controlPanelTabsShared';
 
@@ -84,6 +85,7 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
   setEditingPresetName,
   setLibraryImportMode,
   setPresetName,
+  userPresets,
 }) => {
   const [searchQuery, setSearchQuery] = React.useState('');
   const [categoryFilter, setCategoryFilter] = React.useState<(typeof PRESET_CATEGORY_OPTIONS)[number]>('All');
@@ -201,6 +203,9 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
           Save New
         </button>
       </div>
+    )}
+    {isPublicLibrary && userPresets && (
+      <ControlPanelUserPresets formatPresetDate={formatPresetDate} userPresetsApi={userPresets} />
     )}
     {!isPublicLibrary && activePresetId && (
       <div className="grid grid-cols-2 gap-2 mb-3">

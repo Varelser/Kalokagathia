@@ -19,6 +19,19 @@ import {
   savePipelineGraphToConfig,
 } from '../lib/pipelinePersist';
 import {
+  PIPELINE_WINDOW_NAME,
+  buildPipelineGraphWindowUrl,
+  buildPipelineWindowSlice,
+  createPipelineWindowSessionId,
+  isPipelineWindowClientMessage,
+  loadPipelineWindowGeometry,
+  loadPipelineWindowPreset,
+  pipelineWindowFeatures,
+  resolvePipelineWindowGeometry,
+  savePipelineWindowPreset,
+  type PipelineWindowPreset,
+} from '../lib/pipelineGraphWindow';
+import {
   addPipelineNode,
   applyPipelineConversionForWire,
   connectPipelineNodes,
@@ -108,7 +121,13 @@ export const PipelineCanvasSection: React.FC<{
   config: ParticleConfig;
   updateConfig: ControlPanelContentProps['updateConfig'];
   isPublicLibrary: boolean;
-}> = ({ config, updateConfig, isPublicLibrary }) => {
+  /** Canvas viewport height. The in-panel default is 430;
+   *  the separate graph window passes a window-sized value. */
+  canvasHeight?: number;
+  /** True when this section is itself rendered inside the
+   *  separate graph window: no nested window controls. */
+  embeddedInGraphWindow?: boolean;
+}> = ({ config, updateConfig, isPublicLibrary, canvasHeight: canvasHeightProp, embeddedInGraphWindow }) => {
   const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
 
   const configSlice = React.useMemo(() => ({
@@ -148,6 +167,142 @@ export const PipelineCanvasSection: React.FC<{
     setLayout(next);
     const storage = defaultPipelineCanvasLayoutStorage();
     if (storage) persistPipelineCanvasLayout(storage, next);
+  };
+
+  // -- separate graph window (host side) -------------------------------------
+  // The wiring canvas can be popped out into its own window
+  // (lib/pipelineGraphWindow.ts). While it is open, this
+  // panel does not render a second copy of the graph: it
+  // shows that the canvas lives in the other window, and
+  // the two sides stay in sync over the bridge — patches
+  // from the window land through the same `write` path as
+  // any other edit, and config changes here are echoed to
+  // the window as slices.
+  const [graphWindowOpen, setGraphWindowOpen] = React.useState(false);
+  const [graphWindowPreset, setGraphWindowPreset] = React.useState<PipelineWindowPreset>(() =>
+    typeof window !== 'undefined' ? loadPipelineWindowPreset(window.localStorage) : 'last',
+  );
+  const graphWindowRef = React.useRef<Window | null>(null);
+  const graphWindowSessionRef = React.useRef<string | null>(null);
+  const graphWindowOpenRef = React.useRef(false);
+  const configRef = React.useRef(config);
+  configRef.current = config;
+  const writeRef = React.useRef(write);
+  writeRef.current = write;
+
+  const postToGraphWindow = React.useCallback((message: unknown) => {
+    const popup = graphWindowRef.current;
+    if (!popup || popup.closed || typeof window === 'undefined') return false;
+    popup.postMessage(message, window.location.origin);
+    return true;
+  }, []);
+
+  React.useEffect(() => {
+    if (embeddedInGraphWindow || typeof window === 'undefined') return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (!isPipelineWindowClientMessage(event.data)) return;
+      if (event.data.sessionId !== graphWindowSessionRef.current) return;
+      if (event.data.type === 'pipeline-window-ready') {
+        postToGraphWindow({
+          type: 'pipeline-window-connect',
+          sessionId: event.data.sessionId,
+          slice: buildPipelineWindowSlice(configRef.current),
+          isPublicLibrary,
+        });
+      } else if (event.data.type === 'pipeline-window-patch') {
+        for (const key of Object.keys(event.data.patch) as (keyof ParticleConfig)[]) {
+          writeRef.current(key, event.data.patch[key] as ParticleConfig[keyof ParticleConfig]);
+        }
+      } else if (event.data.type === 'pipeline-window-closed') {
+        graphWindowOpenRef.current = false;
+        setGraphWindowOpen(false);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [embeddedInGraphWindow, isPublicLibrary, postToGraphWindow]);
+
+  // Echo config changes to the open window.
+  const graphWindowSliceJson = React.useMemo(
+    () => JSON.stringify(buildPipelineWindowSlice(config)),
+    [config],
+  );
+  const lastEchoedSliceJsonRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!graphWindowOpen) return;
+    if (lastEchoedSliceJsonRef.current === graphWindowSliceJson) return;
+    lastEchoedSliceJsonRef.current = graphWindowSliceJson;
+    postToGraphWindow({
+      type: 'pipeline-window-slice',
+      sessionId: graphWindowSessionRef.current,
+      slice: buildPipelineWindowSlice(configRef.current),
+    });
+  }, [graphWindowOpen, graphWindowSliceJson, postToGraphWindow]);
+
+  // Notice when the user closes the window themselves.
+  React.useEffect(() => {
+    if (!graphWindowOpen) return;
+    const timer = window.setInterval(() => {
+      if (graphWindowRef.current?.closed) {
+        graphWindowOpenRef.current = false;
+        setGraphWindowOpen(false);
+      }
+    }, 600);
+    return () => window.clearInterval(timer);
+  }, [graphWindowOpen]);
+
+  const openGraphWindow = () => {
+    if (typeof window === 'undefined') return;
+    const existing = graphWindowRef.current;
+    if (existing && !existing.closed) {
+      existing.focus();
+      return;
+    }
+    const sessionId = graphWindowSessionRef.current ?? createPipelineWindowSessionId();
+    graphWindowSessionRef.current = sessionId;
+    const screen = window.screen as Screen & { availLeft?: number; availTop?: number };
+    const avail = {
+      left: screen.availLeft ?? 0,
+      top: screen.availTop ?? 0,
+      width: screen.availWidth || screen.width,
+      height: screen.availHeight || screen.height,
+    };
+    const geometry = resolvePipelineWindowGeometry(
+      graphWindowPreset,
+      avail,
+      loadPipelineWindowGeometry(window.localStorage),
+    );
+    const popup = window.open(
+      buildPipelineGraphWindowUrl(window.location.href, sessionId),
+      PIPELINE_WINDOW_NAME,
+      pipelineWindowFeatures(geometry),
+    );
+    if (!popup) {
+      setStatus('ポップアップがブロックされました。ブラウザのアドレスバー付近でこのサイトのポップアップを許可してから、「別ウィンドウで開く」をもう一度押してください。');
+      return;
+    }
+    graphWindowRef.current = popup;
+    lastEchoedSliceJsonRef.current = null;
+    graphWindowOpenRef.current = true;
+    setGraphWindowOpen(true);
+    setStatus('配線キャンバスを別ウィンドウで開きました。');
+    popup.focus();
+  };
+
+  const focusGraphWindow = () => {
+    graphWindowRef.current?.focus();
+  };
+
+  const closeGraphWindow = () => {
+    graphWindowRef.current?.close();
+    graphWindowOpenRef.current = false;
+    setGraphWindowOpen(false);
+  };
+
+  const changeGraphWindowPreset = (preset: PipelineWindowPreset) => {
+    setGraphWindowPreset(preset);
+    if (typeof window !== 'undefined') savePipelineWindowPreset(window.localStorage, preset);
   };
 
   // 分岐F (S5): WebGPU route coverage for the current graph,
@@ -342,8 +497,9 @@ export const PipelineCanvasSection: React.FC<{
     return null;
   };
 
+  const baseCanvasHeight = canvasHeightProp ?? 430;
   const canvasHeight = Math.max(
-    430,
+    baseCanvasHeight,
     ...projection.nodes.map((n) => (positions[n.id]?.y ?? 0) + 130),
   );
 
@@ -371,14 +527,39 @@ export const PipelineCanvasSection: React.FC<{
           ノード {graph.nodes.length} 件・配線 {graph.edges.length} 件
           {graph.nodes.length === 0 ? '（未使用：従来どおり）' : ''}
         </span>
+        {!embeddedInGraphWindow && (
+          <>
+            <span className="flex-1" />
+            <select value={graphWindowPreset} onChange={(event) => changeGraphWindowPreset(event.target.value as PipelineWindowPreset)}
+              disabled={graphWindowOpen} aria-label="別ウィンドウの大きさと場所"
+              className="rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40">
+              <option value="last" className="bg-neutral-900">前回の大きさと場所</option>
+              <option value="right-half" className="bg-neutral-900">右半分</option>
+              <option value="left-half" className="bg-neutral-900">左半分</option>
+              <option value="full" className="bg-neutral-900">画面いっぱい</option>
+            </select>
+            <button onClick={openGraphWindow} className={buttonClass}>別ウィンドウで開く</button>
+          </>
+        )}
       </div>
 
-      {view === 'canvas' ? (
+      {graphWindowOpen ? (
+        <div className="rounded border border-white/20 bg-white/5 px-4 py-3">
+          <p className="text-[12px] font-bold text-white/90">配線キャンバスは別ウィンドウで開いています</p>
+          <p className="mt-1 text-[11px] leading-relaxed text-white/55">
+            二重に開かないよう、このパネルでの表示と編集は止めています。別ウィンドウでの編集は本体の構成へその場で反映され、本体側の変更（プリセットの読み込みなど）も別ウィンドウへ反映されます。
+          </p>
+          <div className="mt-2 flex gap-2">
+            <button onClick={focusGraphWindow} className={buttonClass}>別ウィンドウを前面に出す</button>
+            <button onClick={closeGraphWindow} className={buttonClass}>別ウィンドウを閉じる</button>
+          </div>
+        </div>
+      ) : view === 'canvas' ? (
         <div>
           <div
             ref={canvasRef}
             className="relative overflow-auto rounded border border-white/10 bg-black/30"
-            style={{ height: 430, backgroundImage: 'radial-gradient(rgba(255,255,255,0.07) 1px, transparent 1px)', backgroundSize: '18px 18px' }}
+            style={{ height: baseCanvasHeight, backgroundImage: 'radial-gradient(rgba(255,255,255,0.07) 1px, transparent 1px)', backgroundSize: '18px 18px' }}
           >
             <svg className="pointer-events-none absolute left-0 top-0" width={1200} height={canvasHeight}>
               {projection.edges.filter((e) => e.kind === 'data').map((edge) => {
@@ -555,7 +736,7 @@ export const PipelineCanvasSection: React.FC<{
         </div>
       )}
 
-      {graph.nodes.length > 0 && webgpuDisabled.length > 0 && (
+      {!graphWindowOpen && graph.nodes.length > 0 && webgpuDisabled.length > 0 && (
         <div className="mt-3 rounded border border-white/20 bg-white/5 px-3 py-2">
           <p className="text-[11px] font-bold text-white/90">
             WebGPU 経路では一部が無効化されます（分岐F）— 構成の保存は常にできます
@@ -568,7 +749,7 @@ export const PipelineCanvasSection: React.FC<{
         </div>
       )}
 
-      {pending && (
+      {!graphWindowOpen && pending && (
         <div className="mt-3 rounded border-2 border-white/50 bg-white/5 px-3 py-2">
           <p className="text-[11px] font-bold text-white/90">変換ノードの挿入を提案します（分岐D）</p>
           <p className="text-[11px] leading-relaxed text-white/60">
@@ -585,7 +766,7 @@ export const PipelineCanvasSection: React.FC<{
         </div>
       )}
 
-      {selected && (
+      {!graphWindowOpen && selected && (
         <div className="mt-3 rounded border border-white/10 px-3 py-2">
           <p className="text-[10px] uppercase tracking-widest text-white/40 mb-2">
             選択中: {KIND_BADGE[selected.kind] ?? selected.kind}（{selected.id}）

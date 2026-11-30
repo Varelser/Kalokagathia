@@ -45,6 +45,7 @@ import { useConfigUndoRedo } from './lib/useConfigUndoRedo';
 import { createPointCloudCaptureState, type PointCloudCaptureState } from './lib/pointCloudExport';
 import { usePresetLibrary } from './lib/usePresetLibrary';
 import { usePresetTransition } from './lib/usePresetTransition';
+import { useUserPresets } from './lib/useUserPresets';
 import { useProjectTransfer } from './lib/useProjectTransfer';
 import { useSequenceController } from './lib/useSequenceController';
 import { usePointCachePlayback } from './lib/usePointCachePlayback';
@@ -162,6 +163,18 @@ const AppBody: React.FC = () => {
     setActivePresetId,
     setConfig,
     setIsPresetTransitioning: ui.setIsPresetTransitioning,
+  });
+
+  // User presets (My Presets): the visitor's own saved presets in the
+  // public build, stored separately from the bundled library (which
+  // stays read-only there). In private scope the hook is disabled and
+  // completely inert, so private behaviour is unchanged.
+  const userPresets = useUserPresets({
+    enabled: isPublicLibraryMode,
+    config,
+    applyConfigInstant,
+    applyConfigMorph,
+    presetBlendDuration,
   });
 
   const { entries: configHistoryEntries, clearHistory: clearConfigHistory } = useConfigHistory(config);
@@ -572,6 +585,7 @@ const AppBody: React.FC = () => {
     onApplyConfig: (nextConfig: ParticleConfig) => {
       applyConfigInstant(nextConfig, null);
     },
+    userPresets,
     configHistoryEntries,
     onClearConfigHistory: clearConfigHistory,
     canRedoConfig,

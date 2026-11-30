@@ -13,6 +13,7 @@ import {
 } from '../types';
 import type { AudioLevels } from '../lib/audioControllerTypes';
 import type { ConfigHistoryEntry } from '../lib/useConfigHistory';
+import type { UseUserPresetsResult } from '../lib/useUserPresets';
 import type { PointCloudCaptureState } from '../lib/pointCloudExport';
 import { ControlPanelTab, type ScreenFxPreset } from './controlPanelParts';
 import type { ComparePreviewOrientation, LayerFocusMode, LayerToggleState, SnapshotSlot } from './controlPanelTypes';
@@ -137,6 +138,8 @@ export interface ControlPanelContentProps {
   onSyncApplyPresets?: (presets: PresetRecord[]) => void;
   onSyncNotice?: (notice: { tone: 'success' | 'error'; message: string }) => void;
   onApplyConfig?: (config: ParticleConfig) => void;
+  /** User presets (My Presets) API — present only in public scope. */
+  userPresets?: UseUserPresetsResult;
   onSaveBredPreset?: (config: ParticleConfig, name: string) => void;
   onJumpToTab?: (tab: ControlPanelTab) => void;
   configHistoryEntries?: ConfigHistoryEntry[];

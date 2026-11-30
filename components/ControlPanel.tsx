@@ -715,6 +715,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = (props) => {
                 onLoadPreset={props.onLoadPreset}
                 onRandomize={props.onRandomize}
                 onApplyConfig={props.onApplyConfig}
+                userPresets={props.userPresets}
                 onSaveBredPreset={props.onSaveBredPreset}
                 onSyncApplyPresets={props.onSyncApplyPresets}
                 onSyncNotice={props.onSyncNotice}

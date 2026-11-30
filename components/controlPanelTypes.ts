@@ -1,6 +1,7 @@
 import React from 'react';
 import type { AudioLevels } from '../lib/audioControllerTypes';
 import type { ConfigHistoryEntry } from '../lib/useConfigHistory';
+import type { UseUserPresetsResult } from '../lib/useUserPresets';
 import type { PointCloudCaptureState } from '../lib/pointCloudExport';
 import {
   AudioSourceMode,
@@ -57,6 +58,10 @@ export interface ControlPanelPresetProps {
   onTransitionToPreset: (presetId: string) => void;
   isPresetTransitioning: boolean;
   onStopPresetTransition: () => void;
+  /** User presets (My Presets) API from useUserPresets. Enabled only in
+   *  public scope; in private scope the hook is inert and the panel
+   *  never renders the block. */
+  userPresets?: UseUserPresetsResult;
   /** Apply an arbitrary config immediately (used by preset breeding previews). */
   onApplyConfig?: (config: ParticleConfig) => void;
   /** Create a preset from an arbitrary config and load it (used by preset breeding). */

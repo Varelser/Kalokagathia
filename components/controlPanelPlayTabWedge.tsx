@@ -16,6 +16,7 @@ import {
 } from '../lib/wedge';
 import { computeFrameStats } from '../lib/wedgeFrameStats';
 import { renderDeterministicSequence, type DeterministicSequencePart } from '../lib/deterministicRender';
+import { useCpuFallback } from '../lib/cpuFallback';
 import { KALOKAGATHIA_APP_VERSION } from './controlPanelPlayTabRender';
 import { SectionTitle } from './controlPanelPlayTabShared';
 import { getSnapshotDiff, setWedgeDiffFields } from './controlPanelProjectIOSnapshotDiff';
@@ -33,6 +34,10 @@ import { getSnapshotDiff, setWedgeDiffFields } from './controlPanelProjectIOSnap
  * path. While a definition exists, its axis keys are
  * registered with the snapshot diff so A/B comparisons show
  * the swept parameters (see controlPanelProjectIOSnapshotDiff).
+ * While the CPU fallback renderer is active, the WebGL scene
+ * (and with it the deterministic renderer) is not mounted at
+ * all, so starting or resuming a sweep is disabled with an
+ * explanatory note instead of failing every cell.
  */
 
 const selectClass = 'bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40 disabled:opacity-40';
@@ -118,6 +123,7 @@ export const WedgeSection: React.FC<{
   const [thumbs, setThumbs] = React.useState<Record<number, string>>({});
   const [selected, setSelected] = React.useState<number[]>([]);
   const queueRef = React.useRef<WedgeQueue | null>(null);
+  const cpuFallback = useCpuFallback();
   const runBaseRef = React.useRef<ParticleConfig | null>(null);
   const thumbsRef = React.useRef<Record<number, string>>({});
   const running = snap?.state === 'running';
@@ -294,15 +300,20 @@ export const WedgeSection: React.FC<{
           <input value={axisBText} disabled={running || !useAxisB} onChange={(event) => setAxisBText(event.target.value)} className={textInputClass} placeholder="例: 0.5, 1" />
         </div>
       </div>
+      {cpuFallback.active && (
+        <p className="text-[11px] leading-relaxed text-amber-200/80 mb-3">
+          ソフトウェア描画環境では掃引は使えません。通常表示に戻すと使えます。
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2 mb-3">
-        <button type="button" disabled={running || !onApplyConfig} onClick={handleStart} className={buttonClass}>
+        <button type="button" disabled={running || !onApplyConfig || cpuFallback.active} onClick={handleStart} className={buttonClass}>
           掃引を開始{previewCount !== null ? `（${previewCount} セル）` : ''}
         </button>
         {running && (
           <button type="button" onClick={() => queueRef.current?.cancel()} className={buttonClass}>中断</button>
         )}
         {!running && snap && snap.pending > 0 && snap.state !== 'idle' && (
-          <button type="button" onClick={handleResume} className={buttonClass}>再開（残り {snap.pending}）</button>
+          <button type="button" disabled={cpuFallback.active} onClick={handleResume} className={buttonClass}>再開（残り {snap.pending}）</button>
         )}
         {!running && snap && snap.failed > 0 && (
           <button type="button" onClick={handleRetryFailed} className={buttonClass}>失敗セルを再実行待ちへ（{snap.failed}）</button>
