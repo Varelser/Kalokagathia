@@ -175,12 +175,13 @@ uniform float uDelta;
 uniform float uDiffuse;
 uniform float uCooling;
 uniform float uTempCoolRate;
+uniform float uRadiativeCooling;
+uniform float uRadiativeCoolRate;
 uniform float uDensityDecayRate;
-uniform float uEmitTemp;
-uniform float uEmitDensity;
 uniform float uEmitTempRate;
-uniform vec3 uSourceCenter;
-uniform float uSourceRadius;
+uniform vec4 uSources[8];
+uniform vec3 uSourceRates[8];
+uniform int uSourceCount;
 uniform float uFuelRate;
 uniform float uFuelEmit;
 uniform float uFuelReactionK;
@@ -201,6 +202,17 @@ void main() {
            + pyroFetch(uScalarIn, cell - vec3(0.0, 0.0, 1.0))
            - 6.0 * s;
   s += uDiffuse * lap;
+  // Radiative cooling (WP23 V5): the Stefan-Boltzmann step of
+  // the combined cooling grammar (lib/pyroGrid.ts,
+  // pyroGridCoolTemperatureCombined) runs first — at ambient 0
+  // its closed form is T / cbrt(1 + 3 * rate * T^3 * dt). The
+  // step is cooling-only and guarded exactly like the
+  // combustion block below: at uRadiativeCooling 0 it is
+  // skipped, so the shipped exponential is bit-identical.
+  if (uRadiativeCooling > 0.0 && s.g > 0.0) {
+    float radiativeRate = uRadiativeCooling * uRadiativeCoolRate;
+    s.g = s.g / pow(1.0 + 3.0 * radiativeRate * s.g * s.g * s.g * uDelta, 1.0 / 3.0);
+  }
   // Exponential cooling (temperature) and decay (density).
   s.g *= exp(-uCooling * uTempCoolRate * uDelta);
   s.r *= exp(-uDensityDecayRate * uDelta);
@@ -219,15 +231,24 @@ void main() {
     s.b -= burn;
     s.g = min(s.g + burn * uFuelHeat, uTempMax);
   }
-  // Source: a smooth sphere at the bottom centre of the domain
-  // emitting density and relaxing temperature toward the emit
-  // temperature (the particle solver's emitter analogue).
-  float w = clamp(1.0 - length(cell - uSourceCenter) / uSourceRadius, 0.0, 1.0);
-  w = w * w * (3.0 - 2.0 * w);
-  if (w > 0.0) {
-    s.r += uEmitDensity * w * uDelta;
-    s.g += (uEmitTemp - s.g) * min(1.0, w * uDelta * uEmitTempRate);
-    s.b += uFuelRate * uFuelEmit * w * uDelta;
+  // Sources (WP23 smoke rows): the authored source list
+  // (lib/pyroSources.ts) supplies up to 8 spheres — centre and
+  // radius in cells in uSources, density rate / emit temperature
+  // / fuel factor in uSourceRates. With the list inactive the
+  // runner supplies exactly one source, the legacy floor-centre
+  // sphere with the config-driven amounts, so this loop reduces
+  // term for term to the shipped single source.
+  for (int i = 0; i < 8; i++) {
+    if (i >= uSourceCount) break;
+    vec4 src = uSources[i];
+    vec3 rates = uSourceRates[i];
+    float w = clamp(1.0 - length(cell - src.xyz) / src.w, 0.0, 1.0);
+    w = w * w * (3.0 - 2.0 * w);
+    if (w > 0.0) {
+      s.r += rates.x * w * uDelta;
+      s.g += (rates.y - s.g) * min(1.0, w * uDelta * uEmitTempRate);
+      s.b += uFuelRate * uFuelEmit * rates.z * w * uDelta;
+    }
   }
   // Density / temperature never go negative; the spare channels
   // stay zero by construction (diffusion of zeros).

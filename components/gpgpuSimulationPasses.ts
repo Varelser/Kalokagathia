@@ -27,6 +27,7 @@ import { meanderStandaloneActive } from '../lib/gpgpuMeander';
 import { COLUMN_TEX_WIDTH, FIELD_COLUMN_LAYOUT, fieldGroupGateActive, fieldInstancesExtended, fieldLayerSlotAttrActive } from '../lib/gpgpuFieldInstances';
 import { b3SlotAttrActive, resolveRelDrag, resolveTargetSpeed } from '../lib/gpgpuSpeedDragSpin';
 import { getColumnSupply, resolvePathAsset } from '../lib/gpgpuPathAssets';
+import { getFlowFieldTexture, resolveNoiseFieldDomainRadius } from '../lib/mapSourceSupply';
 import { resolveMergedSupplyPlan } from '../lib/gpgpuMergedSupply';
 import { normalizeAttrSlot, resolveAttrConsumers, resolveAttrDynInterval } from '../lib/gpgpuAttributes';
 import { parseGpgpuGroups, resolveGroupGate } from '../lib/gpgpuGroups';
@@ -1497,6 +1498,17 @@ export function runSimulationPasses(args: {
   if (velSimMat.uniforms.uSlopeForceStrength) velSimMat.uniforms.uSlopeForceStrength.value = Math.max(0, config.gpgpuSlopeForceStrength ?? 1);
   if (velSimMat.uniforms.uSlopeTex) velSimMat.uniforms.uSlopeTex.value = slopeTex;
   if (velSimMat.uniforms.uSlopeExtent) velSimMat.uniforms.uSlopeExtent.value = Math.max(terrainSlopeWorldExtent(config), 0.001);
+  // Optical flow (GS-07 premise work): resolved CPU-side like
+  // the slope force — the getter returns null unless the key is
+  // on AND an estimated field is registered, so the disabled
+  // uniform keeps the exact legacy path. The field's world box
+  // follows the map supply's domain convention (the world
+  // sphere radius, gpgpuBounceRadius).
+  const flowTex = getFlowFieldTexture(config);
+  if (velSimMat.uniforms.uFlowForceEnabled) velSimMat.uniforms.uFlowForceEnabled.value = !!flowTex;
+  if (velSimMat.uniforms.uFlowForceStrength) velSimMat.uniforms.uFlowForceStrength.value = Math.max(0, config.gpgpuFlowForceStrength ?? 1);
+  if (velSimMat.uniforms.uFlowTex) velSimMat.uniforms.uFlowTex.value = flowTex;
+  if (velSimMat.uniforms.uFlowExtent) velSimMat.uniforms.uFlowExtent.value = Math.max(resolveNoiseFieldDomainRadius(config.gpgpuBounceRadius), 0.001);
   // Terrain collider (Phase AI): resolved CPU-side like the
   // slope force — the texture getter returns null unless the
   // key is on AND the terrain mesh is live in plane mode, so

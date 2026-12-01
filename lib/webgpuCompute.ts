@@ -40,6 +40,11 @@ import {
 import type { WebGPUDiagSnapshot } from './webgpuDiagSnapshot';
 import { LIVE_RULE_MASK_FULL_PERMIT } from './gpgpuParticleRulesLive';
 import { createCapabilityRegistry, type CapabilityRegistry } from './capabilityRegistry';
+import {
+  createWebgpuFreeList,
+  destroyWebgpuFreeList,
+  type WebgpuFreeListState,
+} from './webgpuFreeList';
 
 const VEL_WGSL = /* wgsl */ `
 struct Uniforms {
@@ -2981,6 +2986,12 @@ export type WebGPUComputeState = {
    * first DEM-active step (see ensureGrainsDemState); a
    * DEM-off state allocates nothing and dispatches nothing. */
   dem: GrainsDemState | null;
+  /** Foundation Ki-2 GPU free list / alive list (wave C, see
+   * lib/webgpuFreeList.ts): lazily created on the first
+   * ensureWebGPUFreeList call; a state no consumer has
+   * ensured allocates nothing and dispatches nothing, and no
+   * existing pass reads it yet — Ki-10 is the first consumer. */
+  freeList: WebgpuFreeListState | null;
 };
 
 type Flip3dPipelines = {
@@ -3428,6 +3439,7 @@ export async function initWebGPUCompute(
     liveRep: null,
     flipGrid: null,
     dem: null,
+    freeList: null,
   };
 }
 
@@ -4901,6 +4913,22 @@ export function refreshWebGPUDiagSnapshot(state: WebGPUComputeState): void {
     });
 }
 
+/** Foundation Ki-2 (wave C): lazily create the GPU free list
+ * / alive list state (capacity = the particle pool size,
+ * texSize^2). No existing pass consumes it yet and the frame
+ * loop never ensures it, so a state whose consumers never
+ * call this allocates nothing and dispatches nothing. */
+export function ensureWebGPUFreeList(state: WebGPUComputeState): WebgpuFreeListState {
+  if (!state.freeList) {
+    state.freeList = createWebgpuFreeList(state.device, state.texSize * state.texSize);
+  }
+  return state.freeList;
+}
+
+export function getWebGPUFreeList(state: WebGPUComputeState): WebgpuFreeListState | null {
+  return state.freeList;
+}
+
 export function destroyWebGPUCompute(state: WebGPUComputeState): void {
   state.posABuf.destroy();
   state.posBBuf.destroy();
@@ -4927,4 +4955,5 @@ export function destroyWebGPUCompute(state: WebGPUComputeState): void {
   if (state.liveRep) destroyLiveRepState(state.liveRep);
   if (state.flipGrid) destroyFlip3dGrid(state.flipGrid);
   if (state.dem) destroyGrainsDemState(state.dem);
+  if (state.freeList) destroyWebgpuFreeList(state.freeList);
 }

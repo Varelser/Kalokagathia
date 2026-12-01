@@ -15,6 +15,7 @@ import {
   Toggle,
 } from './controlPanelParts';
 import { MotionDagConfig } from './controlPanelDagEditor';
+import { clearMediaFlowSamples, feedMediaFlowSample } from './controlPanelPartsSourceMediaFlow';
 import { isDedicatedSystemMotionType } from '../lib/motionChain';
 import { getLayerKey } from './controlPanelLayerTabSharedTypes';
 import type { Layer2Type, MotionDagNode, MotionGraphStep } from '../types';
@@ -102,10 +103,17 @@ export const SharedLayerTabSourceSections: React.FC<SharedLayerSourceSectionsPro
           write('MediaMapWidth', width);
           write('MediaMapHeight', height);
         }}
+        onFlowSample={(map, width, height) => {
+          // Optical flow (GS-07 premise work): retain the frame
+          // pair and, while the flow force demands it, publish
+          // the estimated field through the map supply.
+          feedMediaFlowSample(`layer${layerIndex}`, map, width, height, config);
+        }}
         onClear={() => {
           write('MediaLumaMap', []);
           write('MediaMapWidth', 0);
           write('MediaMapHeight', 0);
+          clearMediaFlowSamples(`layer${layerIndex}`);
         }}
         textValue={read('TextMapText')}
         onTextValueChange={(v) => write('TextMapText', v)}

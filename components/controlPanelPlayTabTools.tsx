@@ -5,6 +5,7 @@ import { PARAMETER_CATALOG, searchParameters, type ParameterCatalogEntry } from 
 import { buildDataLumaMap, buildSampleDataPoints, getDataSourceUpdates, parseDataPoints, type ParsedData } from '../lib/dataSource';
 import { parseDataTable, setDataTable, useDataTable } from '../lib/dataTable';
 import { parseAttrPointCloud, setAttrPointCloud, useAttrPointCloud } from '../lib/attrPointCloud';
+import { parseAttrPointCloudBin } from '../lib/attrPointCloudBin';
 import { buildSplatColumns, setSplatColumns, useSplatColumns } from '../lib/gpgpuSplatColumns';
 import {
   loadPointCacheFromFiles,
@@ -375,6 +376,27 @@ export const DataSourceSection: React.FC<{
     );
   };
 
+  // BIN point clouds (GS-14 premise work): a .bin file picked in
+  // the same file input is dispatched by extension to the
+  // dedicated binary ingest (lib/attrPointCloudBin.ts), which
+  // builds the same attribute cloud without the shared table
+  // parser's 8,192-row cap. Binary content cannot ride the text
+  // state, so registration happens here, at file-pick time.
+  const registerAttrCloudBin = (buffer: ArrayBuffer) => {
+    if (isPublicLibrary) {
+      setStatus('公開ビルドでは適用できません。');
+      return;
+    }
+    const cloud = parseAttrPointCloudBin(buffer);
+    if (!cloud) {
+      setStatus('BIN 点群として読み取れませんでした。（x, y, z, intensity）の float32 形式で、1,048,576 点までが対象です。');
+      return;
+    }
+    setAttrPointCloud(cloud);
+    setStatus(
+      `属性点群として登録しました（BIN、${cloud.table.rows.length.toLocaleString()} 点）。Morph の Data ターゲットと、属性の Data 源で使えます。`,
+    );
+  };
   // Splat columns (Layer 1 WP7 phase C): the same text, parsed
   // as a data table and converted into the splat column set —
   // the input port for the columns form of the splat supply
@@ -436,11 +458,16 @@ export const DataSourceSection: React.FC<{
         <input
           ref={fileRef}
           type="file"
-          accept=".csv,.tsv,.txt,.json"
+          accept=".csv,.tsv,.txt,.json,.bin"
           className="hidden"
           onChange={(event) => {
             const file = event.target.files?.[0];
             if (!file) return;
+            if (/\.bin$/i.test(file.name)) {
+              void file.arrayBuffer().then((buffer) => registerAttrCloudBin(buffer));
+              event.target.value = '';
+              return;
+            }
             void file.text().then((content) => {
               setText(content);
               analyze(content);

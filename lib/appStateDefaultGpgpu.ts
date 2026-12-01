@@ -356,6 +356,14 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuPyroGridTransfer: 1.0,
   gpgpuPyroVorticityEpsilon: 0,
   gpgpuPyroFuelRate: 0,
+  // WP23 smoke rows: authored source list for the grid solver
+  // (JSON, lib/pyroSources.ts). '' = inactive: the legacy single
+  // source runs, bit-identical.
+  gpgpuPyroSources: '',
+  // WP23 V5: radiative cooling of the grid temperature field
+  // (Stefan-Boltzmann shape, twin in lib/pyroGrid.ts).
+  // 0 = off, bit-identical output.
+  gpgpuPyroRadiativeCooling: 0,
   gpgpuPyroVolumeRender: 'fog' as const,
   gpgpuPyroVolumeSteps: 0,
   gpgpuPyroVolumeDensity: 1.0,
@@ -1011,6 +1019,10 @@ f 8 1 105`,
   // CPU-side against the live terrain (mesh on, plane mode).
   gpgpuSlopeForceEnabled: false,
   gpgpuSlopeForceStrength: 1.0,
+  // Optical flow force (GS-07 premise work): off by default;
+  // resolved CPU-side against the registered flow field.
+  gpgpuFlowForceEnabled: false,
+  gpgpuFlowForceStrength: 1.0,
   // OBJ Mesh (Phase V): disabled by default — mounts nothing.
   gpgpuObjMeshEnabled: false,
   gpgpuObjMeshDisplay: 'wireframe' as const,

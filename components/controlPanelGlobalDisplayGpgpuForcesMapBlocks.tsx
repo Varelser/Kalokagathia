@@ -180,6 +180,11 @@ const AF_SOURCE_KIND_LABELS: Record<AfMapSourceKind, string> = {
   path: 'パス',
   edge: 'エッジ',
   noise: 'ノイズ場（静的スライス）',
+  // GS-07 premise work: the flow field is a 2-component vector
+  // field consumed by the dedicated flow force — it resolves
+  // through the supply but is not offered in the scalar source
+  // picker (AF_SOURCE_KINDS below stays unchanged).
+  flow: '映像フロー場',
 };
 
 const AF_SOURCE_KINDS: readonly AfMapSourceKind[] = ['text', 'path', 'edge', 'noise'];
@@ -356,6 +361,14 @@ export const TerrainDerivedMapsBlock: React.FC<GlobalDisplayEffectsSharedProps> 
       {config.gpgpuSlopeForceEnabled && (
         <Slider label="Strength （強さ）" value={config.gpgpuSlopeForceStrength} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuSlopeForceStrength', v)} />
       )}
+      <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">Flow Force （映像フローフォース）</div>
+      <Toggle label="Flow Force （映像の動きに沿う）" value={config.gpgpuFlowForceEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuFlowForceEnabled', v)} />
+      {config.gpgpuFlowForceEnabled && (
+        <Slider label="Strength （強さ）" value={config.gpgpuFlowForceStrength} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuFlowForceStrength', v)} />
+      )}
+      <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+        映像フローフォースは、レイヤー2の映像／カメラのフレーム間の動きを CPU で推定した場（Lucas-Kanade）に粒子を沿わせます。映像が再生中で推定場が供給されているときだけ効きます。
+      </div>
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
         派生マップは高度場から決定的に生成されます（同じ地形パラメータではビット一致）。勾配はこの地形の最大斜度で、曲率は平坦が中グレーになるよう正規化しています。各マップは Layer Maps とラスタマスクのソース選択にある「地形派生」ボタンからも割り当てでき、そちらは画像ではなく地形パラメータに追随する内部供給です。勾配フォースは地形メッシュ有効・平面モードのときだけ効きます（トンネルでは無力）。
       </div>

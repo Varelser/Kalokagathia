@@ -1,6 +1,7 @@
 import React from 'react';
 
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
+import { PyroSourcesRow } from './controlPanelPyroSourcesRow';
 
 import { Slider, Toggle } from './controlPanelParts';
 import {
@@ -1269,6 +1270,8 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
           <Slider label="Grid Transfer （結合の移転率）" value={config.gpgpuPyroGridTransfer} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPyroGridTransfer', v)} />
           <Slider label="Vorticity ε （渦度閉じ込め）" value={config.gpgpuPyroVorticityEpsilon} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuPyroVorticityEpsilon', v)} />
           <Slider label="Fuel Rate （燃焼）" value={config.gpgpuPyroFuelRate} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuPyroFuelRate', v)} />
+          <Slider label="Radiative Cooling （放射冷却）" value={config.gpgpuPyroRadiativeCooling} min={0} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuPyroRadiativeCooling', v)} />
+          <PyroSourcesRow config={config} updateConfig={updateConfig} />
           <Toggle
             label="Volume Render （密度場の描画）"
             value={config.gpgpuPyroVolumeRender}

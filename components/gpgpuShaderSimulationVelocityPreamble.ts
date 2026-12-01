@@ -462,6 +462,17 @@ const VEL_FRAG_PREAMBLE_AUDIO_SWIRL = /* glsl */ `  // Audio swirl (Golden Showc
   // float, no sampler: the texture-unit count is unchanged.
   uniform float uAudioSwirl;
 `;
+const VEL_FRAG_PREAMBLE_FLOW = /* glsl */ `  // Optical flow (GS-07 premise work): the media flow field
+  // supplied through lib/mapSourceSupply ('flow-field') —
+  // RG = unit direction in world XY, B = speed normalised by
+  // the supply's encoding max, the terrain slope bake's
+  // encoding discipline. The image plane spans
+  // [-uFlowExtent, +uFlowExtent] in world XY.
+  uniform bool  uFlowForceEnabled;
+  uniform float uFlowForceStrength;
+  uniform sampler2D uFlowTex;
+  uniform float uFlowExtent;
+`;
 const VEL_FRAG_PREAMBLE_STEERING = /* glsl */ `  // Crowd steering (Phase 20 stage 2): the uniform set of the
   // 'steer-seek' force chunk — the GPU twin of lib/steering.ts
   // (seek / arrive / path following / two-state switching).
@@ -776,6 +787,10 @@ export interface VelocityPreambleVariantOptions {
   // Phase 19 manner — the default preamble stays
   // byte-identical to v2.00.
   audioSwirl?: boolean;
+  // GS-07 premise work: the optical-flow uniform set. Spliced
+  // in only behind this option, in the Phase 19 manner — the
+  // default preamble stays byte-identical.
+  flowForce?: boolean;
   // Phase 20 stage 2: crowd steering uniform set. Spliced in
   // only behind this option, in the Phase 19 manner — the
   // default preamble stays byte-identical to v2.00.
@@ -896,6 +911,14 @@ export interface VelocityPreambleVariantOptions {
  * the normaliser uniform and the helpers derive the value
  * (buildVelocityHelpers, same option). The stock preamble —
  * and therefore every non-live string — is untouched.
+ *
+ * GS-07 follow-up (2026-12-01, v2.36.0 pre-ship gate
+ * finding): the flow variant spends one sampler of its own
+ * (uFlowTex) but originally took no give-back, so the flow
+ * program measured 17 units and failed validation on the
+ * target GPU exactly like the live variant once did. The
+ * flow variant now gives the unit back the same way (see
+ * kalokagathia-pro/GS07_TEXTURE_UNITS_FIX_RECORD.md).
  */
 export const VEL_FRAG_SPAWN_ORDER_DECL_STOCK = '  uniform sampler2D uSpawnOrderTex;';
 export const VEL_FRAG_SPAWN_ORDER_DECL_LIVE = '  uniform float uSpawnOrderMaxDist;';
@@ -906,6 +929,7 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
     + VEL_FRAG_PREAMBLE_MID
     + (options?.flip3dCouple ? VEL_FRAG_PREAMBLE_FLIP3D : '')
     + (options?.audioSwirl ? VEL_FRAG_PREAMBLE_AUDIO_SWIRL : '')
+    + (options?.flowForce ? VEL_FRAG_PREAMBLE_FLOW : '')
     + (options?.steeringSeek ? VEL_FRAG_PREAMBLE_STEERING : '')
     + (options?.sphAkinci || options?.surfaceTension ? VEL_FRAG_PREAMBLE_AKINCI : '')
     + (options?.liquidSolver ? VEL_FRAG_PREAMBLE_LIQUID : '')
@@ -953,7 +977,10 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
   // D3: the emitter-list variant spends the same column
   // sampler, so it gives the unit back the same way (the
   // merged form is covered by particleRulesLive above).
-  return options?.particleRulesLive || options?.fieldInstances || options?.pathAssets || options?.crowdPathAssets || options?.emitterList
+  // GS-07: the flow variant spends the flow-field sampler,
+  // so it gives the unit back the same way (2026-12-01 fix —
+  // without it the flow program measured 17 units).
+  return options?.particleRulesLive || options?.fieldInstances || options?.pathAssets || options?.crowdPathAssets || options?.emitterList || options?.flowForce
     ? assembled.replace(VEL_FRAG_SPAWN_ORDER_DECL_STOCK, VEL_FRAG_SPAWN_ORDER_DECL_LIVE)
     : assembled;
 }

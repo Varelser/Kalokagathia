@@ -640,6 +640,20 @@ export const VEL_FRAG_FORCE_SLOPE = /* glsl */ `
       vel += vec3(downhill.x, 0.0, downhill.y) * (slopeSample.b * uSlopeForceStrength) * uDelta * 30.0;
     }
 `;
+export const VEL_FRAG_FORCE_FLOW = /* glsl */ `
+    // Optical flow (GS-07 premise work): follow the media
+    // source's estimated motion field, supplied through the
+    // generic map supply ('flow-field'). The field is the XY
+    // image plane over [-uFlowExtent, +uFlowExtent]; RG = unit
+    // direction in world XY, B = normalised speed — the
+    // terrain slope field's encoding, read the same way.
+    if (uFlowForceEnabled) {
+      vec2 flowUv = clamp(pos.xy / (2.0 * max(uFlowExtent, 0.001)) + 0.5, 0.0, 1.0);
+      vec3 flowSample = texture2D(uFlowTex, flowUv).rgb;
+      vec2 flowDir = flowSample.rg * 2.0 - 1.0;
+      vel += vec3(flowDir, 0.0) * (flowSample.b * uFlowForceStrength) * uDelta * 30.0;
+    }
+`;
 export const VEL_FRAG_FORCE_WELL = /* glsl */ `
     // Gravity Well(s). Count 1 keeps the exact legacy single well at
     // the origin; counts 2-4 (B3) place the wells on a slowly rotating
@@ -1350,6 +1364,7 @@ export const VEL_FRAG_FORCE_CHUNKS: Record<string, string> = {
   'rel-drag': VEL_FRAG_FORCE_REL_DRAG,
   'meander': VEL_FRAG_FORCE_MEANDER,
   'surface-tension': VEL_FRAG_FORCE_SURFACE_TENSION,
+  'flow': VEL_FRAG_FORCE_FLOW,
 };
 /** Assemble head + force chunks in the given order (names are
  * normalised by lib/gpgpuForceOrder: unknown / duplicate names
@@ -1519,6 +1534,9 @@ export interface MainForcesVariantOptions {
   // chunk, spliced in only while the gpgpuAudioSwirl key is
   // above zero.
   audioSwirl?: boolean;
+  // GS-07 premise work: the 'flow' chunk, spliced in only
+  // while the gpgpuFlowForceEnabled key is on.
+  flowForce?: boolean;
   // G10 stage 1: the particle-rule mask segment above is
   // spliced in only while an effective rule list exists.
   particleRules?: boolean;
@@ -1780,6 +1798,7 @@ export function buildMainForcesFragment(
   for (const name of names) {
     if (name === 'steer-seek' && !options?.steeringSeek) continue;
     if (name === 'audio-swirl' && !options?.audioSwirl) continue;
+    if (name === 'flow' && !options?.flowForce) continue;
     if (name === 'steer-avoid' && crowdActive) continue;
     if (name === 'attractor-2' && !options?.attractor2) continue;
     if (name === 'attractor-3' && !options?.attractor3) continue;

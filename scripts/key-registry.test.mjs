@@ -30,13 +30,13 @@ await build({
 const M = await import(pathToFileURL(BUNDLE).href);
 try { unlinkSync(BUNDLE); } catch {}
 
-check('registry key count is 1763', M.KEY_REGISTRY_KEY_COUNT === 1763 && M.KEY_REGISTRY.length === 1763,
+check('registry key count is 1767', M.KEY_REGISTRY_KEY_COUNT === 1767 && M.KEY_REGISTRY.length === 1767,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (d9bf16fa…)', M.KEY_REGISTRY_FINGERPRINT === 'd9bf16fac7ac2721ef1f7b213a2783e2efc50d4c68abe7ad8f047fbb43fb8f30');
+check('fingerprint matches the product record (846914c4…)', M.KEY_REGISTRY_FINGERPRINT === '846914c42553a1c582fa3e39868f5be0da2b62216724a31c269bc7b2900828e3');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 
 // Defaults of the keys added after v2.27.0 (liquid / strip / AA / BN / deterministic).
@@ -100,6 +100,41 @@ check('GS-01 numeric ranges come from the panel catalog', (() => {
   };
   return eq('gpgpuAudioSwirl', 0, 4, 0.05) && eq('gpgpuAudioTrebleBlast', 0, 4, 0.05);
 })());
+// Default + range of the WP23 V5 key (radiative cooling of the
+// grid Pyro solver: the Stefan-Boltzmann step of the combined
+// cooling grammar in lib/pyroGrid.ts, guarded by > 0 so the
+// default 0 = off keeps the legacy exponential cooling
+// bit-identical).
+{
+  const e = M.getKeyEntry('gpgpuPyroRadiativeCooling');
+  check('default of gpgpuPyroRadiativeCooling is 0', e !== undefined && e.default === 0, e ? JSON.stringify(e.default) : 'missing');
+  const r = e?.range;
+  check('WP23 V5 numeric range comes from the panel catalog',
+    !!r && r.min === 0 && r.max === 4 && r.step === 0.05, JSON.stringify(r));
+}
+// Default of the WP23-EMIT key (Pyro grid emission source
+// list: a JSON list key registered as type/default only after
+// the gpgpuEmitters precedent; the empty default = disabled,
+// which falls back to the legacy single source).
+{
+  const e = M.getKeyEntry('gpgpuPyroSources');
+  check('default of gpgpuPyroSources is empty (disabled)', e !== undefined && e.default === '', e ? JSON.stringify(e.default) : 'missing');
+  check('gpgpuPyroSources is a string key with no catalog range (JSON-list precedent)',
+    e !== undefined && e.type === 'string' && e.range === null, e ? JSON.stringify(e.range) : 'missing');
+}
+// Defaults + range of the GS-07 keys (Golden Showcase GS-07
+// premise work: the optical flow force — the enable defaults
+// to false = the exact legacy path, the strength to 1.0, the
+// terrain slope force's form; range from the panel catalog).
+{
+  const en = M.getKeyEntry('gpgpuFlowForceEnabled');
+  check('default of gpgpuFlowForceEnabled is false', en !== undefined && en.default === false, en ? JSON.stringify(en.default) : 'missing');
+  const st = M.getKeyEntry('gpgpuFlowForceStrength');
+  check('default of gpgpuFlowForceStrength is 1', st !== undefined && st.default === 1, st ? JSON.stringify(st.default) : 'missing');
+  const r = st?.range;
+  check('GS-07 numeric range comes from the panel catalog',
+    !!r && r.min === 0 && r.max === 5 && r.step === 0.05, JSON.stringify(r));
+}
 check('unknown key lookup is undefined', M.getKeyEntry('noSuchKeyAnywhere') === undefined && !M.hasKeyEntry('noSuchKeyAnywhere'));
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);

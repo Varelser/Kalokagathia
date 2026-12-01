@@ -107,8 +107,20 @@ function buildCloud(table: DataTable, version: number): AttrPointCloud | null {
     }
   }
 
-  // Unit-sphere convention: centre on the range midpoint, scale so
-  // the farthest point sits at radius 1 (objMorph's convention).
+  const unitPositions = buildUnitPositions(positions);
+
+  return { table, xCol, yCol, zCol, positions, normalized, unitPositions, version };
+}
+
+/**
+ * Unit-sphere convention: centre on the range midpoint, scale so
+ * the farthest point sits at radius 1 (objMorph's convention).
+ * Shared by every cloud construction — the table path above and
+ * the BIN path (lib/attrPointCloudBin.ts) — so the convention
+ * lives in exactly one place.
+ */
+export function buildUnitPositions(positions: Float32Array): Float32Array {
+  const rows = positions.length / 3;
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
@@ -144,8 +156,7 @@ function buildCloud(table: DataTable, version: number): AttrPointCloud | null {
     unitPositions[i + 1] = (positions[i + 1] - cy) * scale;
     unitPositions[i + 2] = (positions[i + 2] - cz) * scale;
   }
-
-  return { table, xCol, yCol, zCol, positions, normalized, unitPositions, version };
+  return unitPositions;
 }
 
 /** Parse CSV / TSV / JSON text into an attribute point cloud. */

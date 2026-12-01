@@ -1,23 +1,23 @@
 {
  "schemaVersion": "registry-0.2-phase1b-intake",
- "productVersion": "2.35.0",
+ "productVersion": "2.36.0",
  "generatedFrom": "/home/hatch/workspace/monosphere-audit/project",
  "generatedAt": "2026-11-30T05:35:34.852Z",
- "keyCount": 1763,
+ "keyCount": 1767,
  "legacyFingerprint": {
   "algorithm": "sha256(sorted keys joined by newline)",
-  "value": "d9bf16fac7ac2721ef1f7b213a2783e2efc50d4c68abe7ad8f047fbb43fb8f30",
-  "expected": "d9bf16fac7ac2721ef1f7b213a2783e2efc50d4c68abe7ad8f047fbb43fb8f30",
+  "value": "846914c42553a1c582fa3e39868f5be0da2b62216724a31c269bc7b2900828e3",
+  "expected": "846914c42553a1c582fa3e39868f5be0da2b62216724a31c269bc7b2900828e3",
   "match": true
  },
  "counts": {
-  "inDefaults": 1763,
-  "inTypes": 1763,
+  "inDefaults": 1767,
+  "inTypes": 1767,
   "inArrayKeys": 60,
   "tier1Candidates": 195,
   "solverKeys": 196
  },
- "notes": "Regenerated 2026-11-29 by the integration channel: extraction against the current product tree (1,752 keys, fingerprint 4c36a8df) merged with the v227 enrichment. Carried keys keep their runtime-verified defaults from v227 (extraction refreshes tsType/sources only); the 14 keys added after v2.27.0 (liquid x9, vellum strip x1, splat AA x1, BN dither x1, deterministic x2) carry static-literal defaults verified against the product defaults files. Wave B (2026-11-29): 7 keys added for foundation Ki-6/Ki-7/Ki-3 (gpgpuOitEnabled, gpgpuOitWeightScale, gpgpuPyroVolumeMultiScatter, gpgpuPyroVolumePhaseG, gpgpuFogMultiScatter, gpgpuFogPhaseG, gpgpuAttrDebuggerEnabled) via extraction against the Wave B tree (1,759 keys, fingerprint 864159b4) merged with the same rules; new numeric ranges/labels come from lib/parameterCatalog.ts. WP12 phase C (2026-11-30): 1 key added for the liquid adaptive substep control (gpgpuLiquidAdaptiveEnabled) via extraction against the WP12 integration tree (1,760 keys) merged with the same rules; the bool carries a static-literal default verified against the product defaults files. WP12 phase C re-integration (2026-11-30): the phase C tree was merged onto the product state carrying the liquid sort-reuse key (gpgpuLiquidSortReuseXFrame, product fingerprint c70f15a2); this union registry carries 1,761 keys, merged with the same rules (both new keys keep their determined entries; extraction refreshed tsType/sources only). GS-01 (2026-11-30): 2 keys added for the Golden Showcase GS-01 audio swirl (gpgpuAudioSwirl, gpgpuAudioTrebleBlast) via extraction against the product tree (1,763 keys, fingerprint d9bf16fa) merged with the same rules; both numeric keys carry static-literal defaults verified against the product defaults files, with ranges from lib/parameterCatalog.ts.",
+ "notes": "Regenerated 2026-11-29 by the integration channel: extraction against the current product tree (1,752 keys, fingerprint 4c36a8df) merged with the v227 enrichment. Carried keys keep their runtime-verified defaults from v227 (extraction refreshes tsType/sources only); the 14 keys added after v2.27.0 (liquid x9, vellum strip x1, splat AA x1, BN dither x1, deterministic x2) carry static-literal defaults verified against the product defaults files. Wave B (2026-11-29): 7 keys added for foundation Ki-6/Ki-7/Ki-3 (gpgpuOitEnabled, gpgpuOitWeightScale, gpgpuPyroVolumeMultiScatter, gpgpuPyroVolumePhaseG, gpgpuFogMultiScatter, gpgpuFogPhaseG, gpgpuAttrDebuggerEnabled) via extraction against the Wave B tree (1,759 keys, fingerprint 864159b4) merged with the same rules; new numeric ranges/labels come from lib/parameterCatalog.ts. WP12 phase C (2026-11-30): 1 key added for the liquid adaptive substep control (gpgpuLiquidAdaptiveEnabled) via extraction against the WP12 integration tree (1,760 keys) merged with the same rules; the bool carries a static-literal default verified against the product defaults files. WP12 phase C re-integration (2026-11-30): the phase C tree was merged onto the product state carrying the liquid sort-reuse key (gpgpuLiquidSortReuseXFrame, product fingerprint c70f15a2); this union registry carries 1,761 keys, merged with the same rules (both new keys keep their determined entries; extraction refreshed tsType/sources only). GS-01 (2026-11-30): 2 keys added for the Golden Showcase GS-01 audio swirl (gpgpuAudioSwirl, gpgpuAudioTrebleBlast) via extraction against the product tree (1,763 keys, fingerprint d9bf16fa) merged with the same rules; both numeric keys carry static-literal defaults verified against the product defaults files, with ranges from lib/parameterCatalog.ts. v2.36.0 ship merge (2026-12-01): 4 keys added via the same minimal merge (registry 1,767 keys) — WP23 V5 gpgpuPyroRadiativeCooling (static-literal default 0, range from lib/parameterCatalog.ts), GS-07 gpgpuFlowForceEnabled / gpgpuFlowForceStrength (static-literal defaults false / 1.0, numeric range from lib/parameterCatalog.ts), WP23-EMIT gpgpuPyroSources (static-literal default '', registered as type/default only after the JSON-list precedent of gpgpuEmitters, no catalog range). The fingerprint was recomputed over this registry key set. Keys of other lines in flight (the GS-06 seven, the GS-17 Froude scale and the GS-03 aux set) are not part of this shipment and were deliberately not absorbed.",
  "keys": [
   {
    "key": "ambientBaseSize",
@@ -15144,6 +15144,107 @@
     "min": -400,
     "max": 100,
     "step": 5
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuFlowForceEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 1,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P1-tier1",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuFlowForceStrength",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 1,
+   "defaultRaw": "1.0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 5,
+    "step": 0.05
    },
    "persistence": {
     "storageType": "scalar",
@@ -35667,6 +35768,107 @@
      "components/gpgpuSimulationPasses.ts"
     ]
    }
+  },
+  {
+   "key": "gpgpuPyroRadiativeCooling",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 4,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 1,
+    "disclosureTierConfidence": "heuristic",
+    "tab": "global",
+    "label": "Pyro Radiative Cooling",
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P1-tier1",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuPyroSources",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
   },
   {
    "key": "gpgpuPyroTemperature",

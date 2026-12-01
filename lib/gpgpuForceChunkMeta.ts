@@ -66,6 +66,10 @@ export const GPGPU_FORCE_CHUNK_META: readonly GpgpuForceChunkMeta[] = [
   { name: 'rel-drag', label: 'Relative Drag', variantGated: true },
   { name: 'meander', label: 'Meander', variantGated: true },
   { name: 'surface-tension', label: 'Surface Tension (generic)', variantGated: true, orderNote: READ_NOTE },
+  // GS-07 premise work: the optical-flow chunk, gated by the
+  // gpgpuFlowForceEnabled key (appended last, like every
+  // variant-gated chunk before it).
+  { name: 'flow', label: 'Optical Flow', variantGated: true },
 ];
 
 const META_BY_NAME = new Map(GPGPU_FORCE_CHUNK_META.map((m) => [m.name, m]));
@@ -111,6 +115,10 @@ export function resolveForceChunkActive(name: GpgpuForceChunkName, config: Parti
     case 'rel-drag': return on(relDragActive(config));
     case 'meander': return on(meanderStandaloneActive(config));
     case 'surface-tension': return on(genericSurfaceTensionActive(config));
+    // Like 'slope': the force also needs the supplied field to
+    // exist at runtime (an estimated flow field registered), so
+    // the panel cannot decide activity from config alone.
+    case 'flow': return 'derived';
     default: return 'inactive';
   }
 }

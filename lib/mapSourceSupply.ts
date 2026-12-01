@@ -64,6 +64,7 @@ import * as THREE from 'three';
 import { parseSvgPathGeometry, type PathGeometry } from './pathGeometry';
 import type { MapImageTextureState } from './mapImageTexture';
 import type { ParticleConfig } from '../types';
+import { packFlowField, type FlowField } from './opticalFlow';
 import { fitVerticalTextMetrics, verticalGlyphPlacements } from './textColumnLayout';
 import { pagedVerticalGlyphPlacements, textColumnsPerPage } from './textPageLayout';
 import {
@@ -80,6 +81,15 @@ export const TEXT_RASTER_SOURCE = 'text-raster';
 export const PATH_RASTER_SOURCE = 'path-raster';
 export const EDGE_OUTPUT_SOURCE = 'edge-output';
 export const NOISE_FIELD_SOURCE = 'noise-field';
+/** Optical flow supply (GS-07 premise work): the dense flow
+ *  field the CPU estimator derives from the media source's frame
+ *  sequence, registered by the media flow feeder. A sentinel on
+ *  the standing convention — no new source key. The field is a
+ *  2-component vector field, not a scalar picture: it is consumed
+ *  by the dedicated flow force, and source slots that ask for it
+ *  receive the packed encoding (RG = unit direction in world
+ *  XY, B = normalised speed). */
+export const FLOW_FIELD_SOURCE = 'flow-field';
 
 /** Fill modes of the path raster supply (Phase AF2), carried as
  *  source-string suffixes on the path-raster sentinel — the AE
@@ -95,7 +105,7 @@ export function parsePathRasterFillMode(source: string): PathFillMode {
   return 'none';
 }
 
-export type AfMapSourceKind = 'text' | 'path' | 'edge' | 'noise';
+export type AfMapSourceKind = 'text' | 'path' | 'edge' | 'noise' | 'flow';
 
 export function parseAfMapSource(source: string): AfMapSourceKind | null {
   if (source === TEXT_RASTER_SOURCE) return 'text';
@@ -104,6 +114,7 @@ export function parseAfMapSource(source: string): AfMapSourceKind | null {
     || source === PATH_RASTER_FILL_NONZERO_SOURCE) return 'path';
   if (source === EDGE_OUTPUT_SOURCE) return 'edge';
   if (source === NOISE_FIELD_SOURCE) return 'noise';
+  if (source === FLOW_FIELD_SOURCE) return 'flow';
   return null;
 }
 
@@ -115,6 +126,7 @@ export function afMapSource(kind: AfMapSourceKind): string {
   return kind === 'text' ? TEXT_RASTER_SOURCE
     : kind === 'path' ? PATH_RASTER_SOURCE
     : kind === 'noise' ? NOISE_FIELD_SOURCE
+    : kind === 'flow' ? FLOW_FIELD_SOURCE
     : EDGE_OUTPUT_SOURCE;
 }
 
@@ -727,6 +739,50 @@ export function getEdgeCaptureTextureState(): MapImageTextureState {
 }
 
 // ---------------------------------------------------------------------------
+// Optical flow supply (registered by the media flow feeder, GS-07)
+
+let flowFieldTexture: THREE.DataTexture | null = null;
+
+/** Publish the latest estimated flow field (or clear the supply
+ *  with null). The texture is rebuilt when the field's size
+ *  changes and updated in place otherwise. Registration follows
+ *  the edge supply's discipline: only a real estimated field is
+ *  ever registered — never an empty placeholder. */
+export function registerFlowField(field: FlowField | null): void {
+  if (!field) {
+    flowFieldTexture = null;
+    return;
+  }
+  const data = packFlowField(field);
+  if (flowFieldTexture && flowFieldTexture.image.width === field.width && flowFieldTexture.image.height === field.height) {
+    (flowFieldTexture.image.data as Uint8Array).set(data);
+    flowFieldTexture.needsUpdate = true;
+    return;
+  }
+  flowFieldTexture = makeSupplyDataTexture(data, field.width, field.height);
+}
+
+export function getFlowFieldTextureState(): MapImageTextureState {
+  return flowFieldTexture ? { texture: flowFieldTexture, ready: true } : NOT_READY;
+}
+
+/** The flow force's demand predicate (the edge predicate's
+ *  shape): the estimator runs only while the force key is on. */
+export function configUsesFlowSupply(config: ParticleConfig): boolean {
+  return config.gpgpuFlowForceEnabled === true;
+}
+
+/** CPU-side resolution for the velocity pass, in the terrain
+ *  slope force's form: the texture exists only while the key is
+ *  on AND a field has actually been estimated, so a false
+ *  uFlowForceEnabled uniform is the exact legacy path. */
+export function getFlowFieldTexture(config: ParticleConfig): THREE.Texture | null {
+  if (!configUsesFlowSupply(config)) return null;
+  const state = getFlowFieldTextureState();
+  return state.ready ? state.texture : null;
+}
+
+// ---------------------------------------------------------------------------
 // Resolution delegation (called from resolveMapSourceTexture)
 
 /** Returns the supply state for an AF sentinel, or null when the
@@ -737,5 +793,6 @@ export function resolveAfMapSourceTexture(source: string, config: ParticleConfig
   if (kind === 'path') return getPathRasterTexture(config, parsePathRasterFillMode(source));
   if (kind === 'edge') return getEdgeCaptureTextureState();
   if (kind === 'noise') return getNoiseFieldTexture(config);
+  if (kind === 'flow') return getFlowFieldTextureState();
   return null;
 }

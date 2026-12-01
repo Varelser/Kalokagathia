@@ -650,6 +650,8 @@ export interface ParticleConfigGpgpu {
   gpgpuPyroGridTransfer: number;
   gpgpuPyroVorticityEpsilon: number;
   gpgpuPyroFuelRate: number;
+  gpgpuPyroSources: string;
+  gpgpuPyroRadiativeCooling: number;
   // Phase 19 stage 4: Pyro volume raymarch render path. The
   // render selector defaults to 'fog' — the legacy fog-feed
   // rendering, bit-identical, and the new box-march system
@@ -1296,6 +1298,14 @@ export interface ParticleConfigGpgpu {
   // in plane mode. Disabled (default) = no force, bit-identical.
   gpgpuSlopeForceEnabled: boolean;
   gpgpuSlopeForceStrength: number;
+  // Optical flow force (GS-07 premise work): particles follow
+  // the media source's estimated motion field (dense Lucas-
+  // Kanade on the CPU, supplied through the generic map supply
+  // as 'flow-field'). Resolved CPU-side like the slope force:
+  // the force exists only while an estimated field is actually
+  // registered. Disabled (default) = no force, bit-identical.
+  gpgpuFlowForceEnabled: boolean;
+  gpgpuFlowForceStrength: number;
   // OBJ Mesh (Phase V, Mir-style mesh side of the OBJ import): the
   // imported OBJ (the SAME gpgpuMorphObjSource text the morph
   // target reads — one shared data source, never a second copy)

@@ -102,6 +102,10 @@ export function velocityVariantOptions(config: ParticleConfig, texSize?: number)
     // chunk + uniform exist in the built string only while
     // the swirl gain key is above zero (same discipline).
     audioSwirl: (config.gpgpuAudioSwirl ?? 0) > 0,
+    // GS-07 premise work: the optical-flow chunk + uniforms
+    // exist in the built string only while the flow force key
+    // is on (same discipline).
+    flowForce: !!config.gpgpuFlowForceEnabled,
     // Phase 20 stage 2: the steering chunk + uniforms exist in
     // the built string only while the steer-seek keys are on.
     steeringSeek: resolveSteeringSeek(config).active,
@@ -441,6 +445,12 @@ export function createVelSimMaterial(texSize: number, config: ParticleConfig): T
       uSlopeForceStrength: { value: 1.0 },
       uSlopeTex:           { value: null },
       uSlopeExtent:        { value: 1.0 },
+      // Optical flow force (GS-07 premise work): disabled + no
+      // texture is the exact legacy path.
+      uFlowForceEnabled:  { value: false },
+      uFlowForceStrength: { value: 1.0 },
+      uFlowTex:           { value: null },
+      uFlowExtent:        { value: 1.0 },
       // Terrain collider (Phase AI): disabled + no texture is
       // the exact legacy path.
       uTerrainColliderEnabled: { value: false },
@@ -1609,12 +1619,17 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uDiffuse: { value: 0.05 },
       uCooling: { value: 1 },
       uTempCoolRate: { value: 0.22 },
+      uRadiativeCooling: { value: 0 },
+      uRadiativeCoolRate: { value: 0.22 },
       uDensityDecayRate: { value: 0.03 },
-      uEmitTemp: { value: 1 },
-      uEmitDensity: { value: 80 },
       uEmitTempRate: { value: 8 },
-      uSourceCenter: { value: new THREE.Vector3(15.5, 2, 15.5) },
-      uSourceRadius: { value: 2.67 },
+      uSources: {
+        value: Array.from({ length: 8 }, () => new THREE.Vector4(15.5, 2, 15.5, 2.67)),
+      },
+      uSourceRates: {
+        value: Array.from({ length: 8 }, () => new THREE.Vector3(80, 1, 1)),
+      },
+      uSourceCount: { value: 1 },
       uFuelRate: { value: 0 },
       uFuelEmit: { value: 60 },
       uFuelReactionK: { value: 2.5 },
@@ -1894,7 +1909,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
   // config's variant), so a variant-only change swaps the shader
   // through this same path and the mount behaviour is unchanged.
   const variantKeyOf = (opts: VelocityFragmentVariantOptions) =>
-    `${opts.grainsFullScan ? 1 : 0}${opts.flip3dCouple ? 1 : 0}${opts.steeringSeek ? 1 : 0}${opts.sphAkinci ? 1 : 0}${opts.attractor2 ? 1 : 0}${opts.attractor3 ? 1 : 0}${opts.attractor4 ? 1 : 0}${opts.grainsPileXsph ? 1 : 0}${opts.crowd ? 1 : 0}${opts.particleRules ? 1 : 0}${opts.particleRulesLive ? 1 : 0}${opts.spawnAlloc ? 1 : 0}${opts.spawnEventDemand ? 1 : 0}${opts.emitterVelocity ? 1 : 0}${opts.fieldInstances ? 1 : 0}${opts.pathAssets ? 1 : 0}${opts.crowdPathAssets ? 1 : 0}${opts.relDrag ? 1 : 0}${opts.targetSpeed ? 1 : 0}${opts.ageFreeVelocity ? 1 : 0}${opts.ageFreeForce ? 1 : 0}${opts.meanderStandalone ? 1 : 0}${opts.mergedSupply ? 1 : 0}${opts.emitterList ? 1 : 0}${opts.fieldExt ? 1 : 0}${opts.surfaceTension ? 1 : 0}${opts.localTime ? 1 : 0}${opts.rigidFree ? 1 : 0}${opts.audioSwirl ? 1 : 0}`;
+    `${opts.grainsFullScan ? 1 : 0}${opts.flip3dCouple ? 1 : 0}${opts.steeringSeek ? 1 : 0}${opts.sphAkinci ? 1 : 0}${opts.attractor2 ? 1 : 0}${opts.attractor3 ? 1 : 0}${opts.attractor4 ? 1 : 0}${opts.grainsPileXsph ? 1 : 0}${opts.crowd ? 1 : 0}${opts.particleRules ? 1 : 0}${opts.particleRulesLive ? 1 : 0}${opts.spawnAlloc ? 1 : 0}${opts.spawnEventDemand ? 1 : 0}${opts.emitterVelocity ? 1 : 0}${opts.fieldInstances ? 1 : 0}${opts.pathAssets ? 1 : 0}${opts.crowdPathAssets ? 1 : 0}${opts.relDrag ? 1 : 0}${opts.targetSpeed ? 1 : 0}${opts.ageFreeVelocity ? 1 : 0}${opts.ageFreeForce ? 1 : 0}${opts.meanderStandalone ? 1 : 0}${opts.mergedSupply ? 1 : 0}${opts.emitterList ? 1 : 0}${opts.fieldExt ? 1 : 0}${opts.surfaceTension ? 1 : 0}${opts.localTime ? 1 : 0}${opts.rigidFree ? 1 : 0}${opts.audioSwirl ? 1 : 0}${opts.flowForce ? 1 : 0}`;
   const appliedForceCodeRef = useRef<string | null>(
     `\n\n${variantKeyOf(velocityVariantOptions(config, texSize))}`,
   );

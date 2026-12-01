@@ -73,8 +73,18 @@ const {
   // combustion species model; existing functions untouched.
   // Record: ~/workspace/kalokagathia-pro/LAYER1_WP6_IMPL_RECORD.md
   pin('lib/pyroGrid.ts', 'aa26ea404656da13b06cf33754548439dc89624ee6a01ebeca0a8c4c6d22c29c');
-  pin('components/gpgpuShaderPyroGrid.ts', 'ba4603f66a3454a983120add1a0e94101351eb3cb76f2a9073bec5028911968f');
-  pin('components/gpgpuPyroGridPasses.ts', '12e3e32b5e44cebf6c7fb3cfe8c0c34d85c0a636c2eb7033cc26fb6abcced3b6');
+  // Pins updated 2026-12-01 (WP23 V5 radiative cooling wiring):
+  // the scalar-update chunk gains the guarded radiative step and
+  // the passes runner supplies its two uniforms; volume rendering
+  // math untouched. Record:
+  // ~/workspace/kalokagathia-pro/PIN_RERECORD_20261201_V5.md
+  // Pins updated 2026-12-01 (WP23 smoke rows, source list): the
+  // scalar-update emission becomes a loop over the source arrays
+  // and the passes runner supplies the list (or the legacy single
+  // source); volume rendering math untouched. Record:
+  // ~/workspace/kalokagathia-pro/PIN_RERECORD_20261201_SMOKE3.md
+  pin('components/gpgpuShaderPyroGrid.ts', 'c9b9b0a76d6ca773ef960d0e508bf7a33b79fd85ee66c6033b050144f7dc7b69');
+  pin('components/gpgpuPyroGridPasses.ts', 'f29787e9d543fe333c0b5569e1558018dae8f5c3cb20ca3093daef7288aea377');
 }
 
 // --- ray x box interval ----------------------------------------------

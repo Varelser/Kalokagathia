@@ -30,6 +30,11 @@
 import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import {
+  parsePyroSources,
+  pyroSourceCenterCells,
+  pyroSourceRadiusCells,
+} from '../lib/pyroSources';
+import {
   PYRO_GRID_BUOY_ACCEL,
   PYRO_GRID_DENSITY_DECAY_RATE,
   PYRO_GRID_EMIT_DENSITY,
@@ -41,6 +46,7 @@ import {
   PYRO_GRID_FUEL_REACTION_K,
   PYRO_GRID_JACOBI_MAX,
   PYRO_GRID_MAX_SPEED_CELLS,
+  PYRO_GRID_RADIATIVE_COOL_RATE,
   PYRO_GRID_SCALAR_DIFFUSE,
   PYRO_GRID_SOURCE_Y,
   PYRO_GRID_TEMP_COOL_RATE,
@@ -175,16 +181,29 @@ export function runPyroGridPasses(args: {
     mat.uniforms.uDiffuse.value = PYRO_GRID_SCALAR_DIFFUSE;
     mat.uniforms.uCooling.value = config.gpgpuPyroCooling;
     mat.uniforms.uTempCoolRate.value = PYRO_GRID_TEMP_COOL_RATE;
+    mat.uniforms.uRadiativeCooling.value = config.gpgpuPyroRadiativeCooling;
+    mat.uniforms.uRadiativeCoolRate.value = PYRO_GRID_RADIATIVE_COOL_RATE;
     mat.uniforms.uDensityDecayRate.value = PYRO_GRID_DENSITY_DECAY_RATE;
-    mat.uniforms.uEmitTemp.value = config.gpgpuPyroTemperature;
-    mat.uniforms.uEmitDensity.value = PYRO_GRID_EMIT_DENSITY;
     mat.uniforms.uEmitTempRate.value = PYRO_GRID_EMIT_TEMP_RATE;
-    (mat.uniforms.uSourceCenter.value as THREE.Vector3).set(
-      (n - 1) / 2,
-      PYRO_GRID_SOURCE_Y,
-      (n - 1) / 2,
-    );
-    mat.uniforms.uSourceRadius.value = pyroGridSourceRadius(n);
+    // Sources (WP23 smoke rows): the authored list when active;
+    // otherwise exactly the legacy single source (floor centre,
+    // config-driven amounts), so the shader loop reduces term
+    // for term to the shipped arithmetic.
+    const sourceDefs = parsePyroSources(config.gpgpuPyroSources);
+    const sourceVecs = mat.uniforms.uSources.value as THREE.Vector4[];
+    const sourceRates = mat.uniforms.uSourceRates.value as THREE.Vector3[];
+    if (sourceDefs.length > 0) {
+      mat.uniforms.uSourceCount.value = sourceDefs.length;
+      sourceDefs.forEach((def, i) => {
+        const [cx, cy, cz] = pyroSourceCenterCells(def, n);
+        sourceVecs[i].set(cx, cy, cz, pyroSourceRadiusCells(def, n));
+        sourceRates[i].set(def.densityRate, def.emitTemp, def.fuelFactor);
+      });
+    } else {
+      mat.uniforms.uSourceCount.value = 1;
+      sourceVecs[0].set((n - 1) / 2, PYRO_GRID_SOURCE_Y, (n - 1) / 2, pyroGridSourceRadius(n));
+      sourceRates[0].set(PYRO_GRID_EMIT_DENSITY, config.gpgpuPyroTemperature, 1);
+    }
     mat.uniforms.uFuelRate.value = config.gpgpuPyroFuelRate;
     mat.uniforms.uFuelEmit.value = PYRO_GRID_FUEL_EMIT;
     mat.uniforms.uFuelReactionK.value = PYRO_GRID_FUEL_REACTION_K;

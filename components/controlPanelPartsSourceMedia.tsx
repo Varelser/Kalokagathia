@@ -19,6 +19,11 @@ export type MediaSourceSettingsProps = {
   onFrameRateChange: (value: number) => void;
   onMapChange: (map: number[], width: number, height: number) => void;
   onClear: () => void;
+  // Optical flow (GS-07 premise work): optional — only the
+  // layer sections wire it. Called with every video / camera
+  // sample frame (the sequence path), never for still images or
+  // text rasters, which have no frame pair to estimate from.
+  onFlowSample?: (map: number[], width: number, height: number) => void;
   textValue?: string;
   onTextValueChange?: (value: string) => void;
   textFontFamily?: string;
@@ -79,6 +84,7 @@ export const SourceMediaSettings: React.FC<MediaSourceSettingsProps> = ({
   onInvertChange,
   onFrameRateChange,
   onMapChange,
+  onFlowSample,
   onClear,
   textValue,
   onTextValueChange,
@@ -178,12 +184,13 @@ export const SourceMediaSettings: React.FC<MediaSourceSettingsProps> = ({
       if (videoRef.current.readyState < 2) return;
       const map = extractLumaMap(videoRef.current, sampleSize.width, sampleSize.height, isCameraLive);
       onMapChange(map, sampleSize.width, sampleSize.height);
+      onFlowSample?.(map, sampleSize.width, sampleSize.height);
       setStatus(isCameraLive ? `Camera sampled @ ${fps.toFixed(1)} fps` : `Video sampled @ ${fps.toFixed(1)} fps`);
     };
     sampleFrame();
     intervalRef.current = window.setInterval(sampleFrame, 1000 / fps);
     return clearPlaybackLoop;
-  }, [mode, isPlaying, isCameraLive, frameRate, onMapChange, sampleSize]);
+  }, [mode, isPlaying, isCameraLive, frameRate, onMapChange, onFlowSample, sampleSize]);
 
   useEffect(() => {
     if (mode !== 'text') return;

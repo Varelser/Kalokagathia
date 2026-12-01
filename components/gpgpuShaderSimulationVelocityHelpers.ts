@@ -537,6 +537,12 @@ export const VEL_FRAG_EMITTER_LIST_FN = /* glsl */ `
  * position pass's live variant derives identically, so the
  * two passes keep picking the same particles. The stock
  * line occurs exactly once in the helpers.
+ *
+ * GS-07 follow-up (2026-12-01): the flow variant joins the
+ * deriving set — its preamble drops the order sampler for
+ * the flow-field sampler (see the preamble note at
+ * VEL_FRAG_SPAWN_ORDER_DECL_STOCK), so it reads the gate
+ * value through this same derived line.
  */
 export const VEL_FRAG_SPAWN_GATE_READ_STOCK = '    float v = texture2D(uSpawnOrderTex, uv).r;';
 export const VEL_FRAG_SPAWN_GATE_READ_LIVE = '    float v = clamp(length(texture2D(uInitPosTex, uv).xyz) / max(uSpawnOrderMaxDist, 1.0e-6), 0.0, 1.0);';
@@ -791,7 +797,7 @@ export const VEL_FRAG_FIELD_FN_EXT = /* glsl */ `
 // kaloGroupMembership), so it spends no sampler.
 const VEL_FRAG_LOCAL_TIME_FN = localTimeFactorGlsl();
 
-export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emitterList?: boolean; particleRulesLive?: boolean; fieldInstances?: boolean; fieldExt?: boolean; pathAssets?: boolean; crowdPathAssets?: boolean; mergedSupply?: boolean; localTime?: boolean }): string {
+export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emitterList?: boolean; particleRulesLive?: boolean; fieldInstances?: boolean; fieldExt?: boolean; pathAssets?: boolean; crowdPathAssets?: boolean; mergedSupply?: boolean; localTime?: boolean; flowForce?: boolean }): string {
   // B1: the field variant derives the gate value exactly
   // like the live variant (its preamble dropped the order
   // sampler for the column texture — see the preamble note).
@@ -803,7 +809,10 @@ export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emit
   // texture and the same give-back, so it derives the same
   // way; while it stands it replaces the single-emitter
   // function (the list function below carries the law).
-  const base = options?.particleRulesLive || options?.fieldInstances || options?.fieldExt || options?.pathAssets || options?.crowdPathAssets || options?.emitterList
+  // GS-07: the flow variant spends the flow-field sampler
+  // and its preamble gives the order unit back the same way
+  // (2026-12-01 fix), so it derives the same way.
+  const base = options?.particleRulesLive || options?.fieldInstances || options?.fieldExt || options?.pathAssets || options?.crowdPathAssets || options?.emitterList || options?.flowForce
     ? VEL_FRAG_HELPERS.replace(VEL_FRAG_SPAWN_GATE_READ_STOCK, VEL_FRAG_SPAWN_GATE_READ_LIVE)
     : VEL_FRAG_HELPERS;
   return base

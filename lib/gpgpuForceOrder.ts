@@ -107,6 +107,14 @@ export const GPGPU_FORCE_CHUNK_NAMES = [
   // byte-identical. Appended last (the append-only discipline
   // again).
   'surface-tension',
+  // GS-07 premise work: the optical-flow chunk — particles
+  // follow the media source's estimated motion field (the
+  // 'flow-field' map supply). Variant-gated identically:
+  // spliced in only while the flow force key is on, so the
+  // default-order assembly without the variant stays
+  // byte-identical. Appended last (the append-only discipline
+  // again).
+  'flow',
 ] as const;
 
 export type GpgpuForceChunkName = (typeof GPGPU_FORCE_CHUNK_NAMES)[number];
