@@ -4,6 +4,19 @@ import { getConfigPerformanceTier } from './performanceHints';
 
 export const PRESET_CATEGORY_OPTIONS = ['All', 'Fluid', 'Chaos', 'Orbit', 'Pattern', 'Structure', 'Pulse', 'Transform', 'Audio', 'Plexus', 'Burst', 'Heavy'] as const;
 
+/**
+ * Display labels for category keys. The option strings double as
+ * filter keys, so they stay unchanged; user-facing chips must render
+ * through this map (RENAME_MAP_GREEK §2-6: 'Plexus' shows as 'Plegma').
+ */
+export const PRESET_CATEGORY_LABELS: Partial<Record<string, string>> = {
+  Plexus: 'Plegma',
+};
+
+export function presetCategoryLabel(category: string): string {
+  return PRESET_CATEGORY_LABELS[category] ?? category;
+}
+
 function getMotionIds(preset: PresetRecord): Layer2Type[] {
   const motions = new Set<Layer2Type>();
   motions.add(preset.config.layer2Type);

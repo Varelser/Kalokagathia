@@ -17353,7 +17353,7 @@
   },
   {
    "id": "starter-kinetix-plexus-neural",
-   "name": "Kinetix Plexus Network",
+   "name": "Kinetix Plegma Network",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -25570,7 +25570,7 @@
   },
   {
    "id": "starter-kinetix-houdini-pyro",
-   "name": "Kinetix Pyro Explosion Plume",
+   "name": "Kinetix Phlox Explosion Plume",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -26483,7 +26483,7 @@
   },
   {
    "id": "starter-kinetix-houdini-pop-grains",
-   "name": "Kinetix POP Grains & SDF",
+   "name": "Kinetix STI Grains & SDF",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -27396,7 +27396,7 @@
   },
   {
    "id": "starter-kinetix-houdini-vex-shards",
-   "name": "Kinetix VEX Copy Shards",
+   "name": "Kinetix Logos Copy Shards",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -28309,7 +28309,7 @@
   },
   {
    "id": "starter-kinetix-houdini-boids-flock",
-   "name": "Kinetix POP Boids Flock",
+   "name": "Kinetix STI Boids Flock",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -29222,7 +29222,7 @@
   },
   {
    "id": "starter-kinetix-houdini-aizawa-vex",
-   "name": "Kinetix Aizawa VEX Trails",
+   "name": "Kinetix Aizawa Logos Trails",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -30135,7 +30135,7 @@
   },
   {
    "id": "starter-kinetix-houdini-vellum-silk",
-   "name": "Kinetix Vellum Silk Whip",
+   "name": "Kinetix Hypha Silk Whip",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,

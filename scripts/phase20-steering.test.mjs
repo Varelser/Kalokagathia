@@ -115,7 +115,7 @@ const {
 
 // --- force order registration + variant gating ---
 {
-  check("'steer-seek' registered (B1 appended 'field-instances', B3 'rel-drag', B7 'meander' after it; WP5 phase D appended 'surface-tension' last, 2026-11-28)", GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 5] === 'steer-seek' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 4] === 'field-instances' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 3] === 'rel-drag' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 2] === 'meander' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 1] === 'surface-tension');
+  check("'steer-seek' registered (B1 appended 'field-instances', B3 'rel-drag', B7 'meander' after it; WP5 phase D appended 'surface-tension', 2026-11-28; GS-07 appended 'flow', 2026-12-01; PATH-FOLLOW appended 'path-follow' last, 2026-12-01)", GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 7] === 'steer-seek' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 6] === 'field-instances' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 5] === 'rel-drag' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 4] === 'meander' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 3] === 'surface-tension' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 2] === 'flow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 1] === 'path-follow');
   check('chunk registry carries steer-seek', VEL_FRAG_FORCE_CHUNKS['steer-seek'] === VEL_FRAG_FORCE_STEER_SEEK);
   check('normalize keeps steer-seek placement', normalizeGpgpuForceOrder('steer-seek,wind')[0] === 'steer-seek');
   check('variant-off builder skips steer-seek even when ordered first',

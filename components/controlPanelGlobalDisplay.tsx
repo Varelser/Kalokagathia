@@ -170,7 +170,7 @@ export const GlobalDisplaySection: React.FC<ControlPanelContentProps> = ({
             <button onClick={() => updateConfig('backgroundHex', '')} className="rounded border border-white/15 px-2 py-1 text-[10px] text-white/70 hover:bg-white/5">Clear</button>
           )}
         </div>
-        <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">Horizon Background</div>
+        <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">Terma Background</div>
         <Toggle
           label="Background Mode"
           value={config.backgroundMode}
@@ -426,6 +426,17 @@ export const GlobalDisplaySection: React.FC<ControlPanelContentProps> = ({
         <Slider label="Impulse Speed" value={config.cameraImpulseSpeed} min={0.05} max={4} step={0.01} onChange={(value) => updateConfig('cameraImpulseSpeed', value)} />
         <Slider label="Impulse Drift" value={config.cameraImpulseDrift} min={0} max={2} step={0.01} onChange={(value) => updateConfig('cameraImpulseDrift', value)} />
         <Slider label="Burst Camera Boost" value={config.cameraBurstBoost} min={0} max={2} step={0.01} onChange={(value) => updateConfig('cameraBurstBoost', value)} />
+        <Toggle label="Physical Camera (物理カメラ)" value={config.cameraPhysicalEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(value) => updateConfig('cameraPhysicalEnabled', value)} />
+        {config.cameraPhysicalEnabled && (
+          <>
+            <Slider label="Aperture (絞り F)" value={config.cameraAperture} min={0.95} max={22} step={0.05} onChange={(value) => updateConfig('cameraAperture', value)} />
+            <Slider label="Shutter (秒)" value={config.cameraShutterSeconds} min={0.000125} max={30} step={0.000125} onChange={(value) => updateConfig('cameraShutterSeconds', value)} />
+            <Slider label="ISO (感度)" value={config.cameraIso} min={50} max={102400} step={10} onChange={(value) => updateConfig('cameraIso', value)} />
+            <div className="text-[10px] text-white/45">
+              物理カメラがオンの間、露出は絞り・シャッタ・感度の関係（EV）から、DOF のボケ量は絞りから解決されます（基準 f/2.8・1/125・ISO100 で露出 1.0）。ポスト側の露出とボケ量の著述値は、オフのときの値として残ります。
+            </div>
+          </>
+        )}
         <div className="grid grid-cols-2 gap-4">
           <div className="col-span-2 text-[10px] uppercase tracking-widest font-medium opacity-70 mb-1">Parallax (Layer Shift)</div>
           <div className="col-span-2">

@@ -38,3 +38,56 @@ fingerprints = [
 paths = [
   "components/AppRootLayout\\.tsx",
 ]
+
+# Exception 2 (added 2026-12-02, v2.37.0 shipment):
+#   lib/parameterCatalog.ts lines 42-44 and
+#   lib/keyRegistry/key_registry.json (22 lines, fingerprints below).
+#   The flagged lines are product parameter key NAMES of the form
+#     { key: 'gpgpu...' }  /  "key": "gpgpu..."
+#   in the parameter catalog and the generated key registry. They are
+#   configuration identifiers, not credentials, tokens or API keys;
+#   the generic-api-key rule matched the identifier/value shape only.
+#   False positives, verified by reading every flagged line.
+
+[[allowlists]]
+description = "Audited false positives: product parameter key names in lib/parameterCatalog.ts (not credentials)."
+condition = "AND"
+fingerprints = [
+  "lib/parameterCatalog.ts:generic-api-key:42",
+  "lib/parameterCatalog.ts:generic-api-key:43",
+  "lib/parameterCatalog.ts:generic-api-key:44",
+]
+paths = [
+  "lib/parameterCatalog\\.ts",
+]
+
+[[allowlists]]
+description = "Audited false positives: product parameter key names in lib/keyRegistry/key_registry.json (not credentials)."
+condition = "AND"
+fingerprints = [
+  "lib/keyRegistry/key_registry.json:generic-api-key:9053",
+  "lib/keyRegistry/key_registry.json:generic-api-key:9106",
+  "lib/keyRegistry/key_registry.json:generic-api-key:9159",
+  "lib/keyRegistry/key_registry.json:generic-api-key:26337",
+  "lib/keyRegistry/key_registry.json:generic-api-key:26385",
+  "lib/keyRegistry/key_registry.json:generic-api-key:26481",
+  "lib/keyRegistry/key_registry.json:generic-api-key:26529",
+  "lib/keyRegistry/key_registry.json:generic-api-key:26577",
+  "lib/keyRegistry/key_registry.json:generic-api-key:26625",
+  "lib/keyRegistry/key_registry.json:generic-api-key:26673",
+  "lib/keyRegistry/key_registry.json:generic-api-key:26721",
+  "lib/keyRegistry/key_registry.json:generic-api-key:26817",
+  "lib/keyRegistry/key_registry.json:generic-api-key:26865",
+  "lib/keyRegistry/key_registry.json:generic-api-key:26913",
+  "lib/keyRegistry/key_registry.json:generic-api-key:26961",
+  "lib/keyRegistry/key_registry.json:generic-api-key:27009",
+  "lib/keyRegistry/key_registry.json:generic-api-key:27057",
+  "lib/keyRegistry/key_registry.json:generic-api-key:27153",
+  "lib/keyRegistry/key_registry.json:generic-api-key:27201",
+  "lib/keyRegistry/key_registry.json:generic-api-key:27249",
+  "lib/keyRegistry/key_registry.json:generic-api-key:27297",
+  "lib/keyRegistry/key_registry.json:generic-api-key:45187",
+]
+paths = [
+  "lib/keyRegistry/key_registry\\.json",
+]

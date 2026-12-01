@@ -17,6 +17,8 @@ import {
   type FragmentSignatureField,
 } from '../lib/fragmentCollection';
 import { clampFractureCells } from '../lib/voronoiFracture';
+import { parseXpbdGoals } from '../lib/xpbdGoals';
+import { SOLVER_PROFILES } from '../lib/solverFamilyRegistry';
 import { PcgGraphEditorBlock } from './controlPanelPcgGraphEditor';
 import { ErosionRebakeBlock } from './controlPanelErosionRebake';
 import { ErosionMaskImageBlock } from './controlPanelErosionMaskImage';
@@ -611,6 +613,10 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
             <Toggle label="Morph Fibers （面ファイバー）" value={config.gpgpuMorphFiberEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuMorphFiberEnabled', v)} />
             {config.gpgpuMorphFiberEnabled && (
               <>
+                <Toggle label="Fiber Source （生成方式）" value={config.gpgpuMorphFiberSource} options={[{ label: 'Parametric （パラメータ式）', val: 'parametric' as const }, { label: 'Guide （ガイド補間）', val: 'guide' as const }]} onChange={(v) => updateConfig('gpgpuMorphFiberSource', v)} />
+                {config.gpgpuMorphFiberSource === 'guide' && (
+                  <Slider label="Guide Radius （ガイド影響半径）" value={config.gpgpuMorphFiberGuideRadius} min={0} max={3} step={0.05} onChange={(v) => updateConfig('gpgpuMorphFiberGuideRadius', v)} />
+                )}
                 <Slider label="Fiber Count （本数）" value={config.gpgpuMorphFiberCount} min={50} max={4000} step={10} onChange={(v) => updateConfig('gpgpuMorphFiberCount', Math.round(v))} />
                 <Slider label="Fiber Length （長さ）" value={config.gpgpuMorphFiberLength} min={0.05} max={1.5} step={0.05} onChange={(v) => updateConfig('gpgpuMorphFiberLength', v)} />
                 <Slider label="Fiber Curl （カール）" value={config.gpgpuMorphFiberCurl} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuMorphFiberCurl', v)} />
@@ -620,9 +626,24 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
                 <Slider label="Groom Direction Y" value={config.gpgpuMorphFiberGroomY} min={-1} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuMorphFiberGroomY', v)} />
                 <Slider label="Groom Direction Z" value={config.gpgpuMorphFiberGroomZ} min={-1} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuMorphFiberGroomZ', v)} />
                 <Slider label="Groom Align （整列）" value={config.gpgpuMorphFiberGroomAlign} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuMorphFiberGroomAlign', v)} />
-                <Toggle label="Groom Field （方向場）" value={config.gpgpuMorphFiberGroomField} options={[{ label: 'Uniform 一様', val: 'uniform' }, { label: 'Noise', val: 'noise' }, { label: 'Radial 放射', val: 'radial' }, { label: 'Swirl 渦', val: 'swirl' }]} onChange={(v) => updateConfig('gpgpuMorphFiberGroomField', v)} />
+                <Toggle label="Groom Field （方向場）" value={config.gpgpuMorphFiberGroomField} options={[{ label: 'Uniform 一様', val: 'uniform' }, { label: 'Noise', val: 'noise' }, { label: 'Radial 放射', val: 'radial' }, { label: 'Swirl 渦', val: 'swirl' }, { label: 'Map マップ', val: 'map' }]} onChange={(v) => updateConfig('gpgpuMorphFiberGroomField', v)} />
                 {config.gpgpuMorphFiberGroomField === 'noise' && (
                   <Slider label="Groom Field Scale （方向場の細かさ）" value={config.gpgpuMorphFiberGroomFieldScale} min={0.1} max={10} step={0.1} onChange={(v) => updateConfig('gpgpuMorphFiberGroomFieldScale', v)} />
+                )}
+                {config.gpgpuMorphFiberGroomField === 'map' && (
+                  <>
+                    <div className="mb-1 mt-1 text-[9px] uppercase tracking-widest opacity-60">Groom Map Source （グルームマップの画像ソース）</div>
+                    <input
+                      type="text"
+                      value={config.gpgpuMorphFiberGroomMap}
+                      placeholder="（空 = マップ無し、従来の場のまま）"
+                      onChange={(e) => updateConfig('gpgpuMorphFiberGroomMap', e.target.value)}
+                      className="mb-2 w-full rounded border border-white/20 bg-black/40 px-2 py-1.5 text-[11px] text-white/90 outline-none focus:border-white/40"
+                    />
+                    <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+                      色が方向（RGB を -1..1 のベクトルとして読む）、アルファが長さの倍率、輝度がカールの倍率です。読み方は UV ではなく根の雲への上面投影（画像の上が +Z）で、投影の外と色が零ベクトルの場所は従来の場に従います。読込が終わるまでは従来の場のままです。
+                    </div>
+                  </>
                 )}
                 <Slider label="Length Variation （長さ分布）" value={config.gpgpuMorphFiberLengthVar} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuMorphFiberLengthVar', v)} />
                 <div className="mt-1 text-[9px] leading-relaxed text-white/40">
@@ -729,7 +750,7 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
             </>
           )}
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-            高度場で変位させたポリゴンメッシュに頂点法線の陰影を付けます（Trapcode Mir 型）。高度場はモーフ地形（terrain目標）と共有するため、点地形とメッシュ地形は同じ地形になります。トンネルは円筒内面に巻いた形状で、高度場は継ぎ目なく周期化されます。テクスチャの Image は地形専用画像が優先され、未設定時は Horizon 背景画像を流用します。Repeat / Offset は全テクスチャ種に効く UV 変換です。Tunnel Speed は地形の位相スクロールによる前進表現で、カメラ自体は動きません。速度 0 では従来の静止トンネルと完全に同一です。侵食（Phase AP）はベイク時に高度場を彫り直すシミュレーションで、Water／Thermal とも 0 では従来と完全に同一です。トンネル表示では、水滴が継ぎ目を循環する形で侵食が適用されます。
+            高度場で変位させたポリゴンメッシュに頂点法線の陰影を付けます（Oros 型）。高度場はモーフ地形（terrain目標）と共有するため、点地形とメッシュ地形は同じ地形になります。トンネルは円筒内面に巻いた形状で、高度場は継ぎ目なく周期化されます。テクスチャの Image は地形専用画像が優先され、未設定時は Terma 背景画像を流用します。Repeat / Offset は全テクスチャ種に効く UV 変換です。Tunnel Speed は地形の位相スクロールによる前進表現で、カメラ自体は動きません。速度 0 では従来の静止トンネルと完全に同一です。侵食（Phase AP）はベイク時に高度場を彫り直すシミュレーションで、Water／Thermal とも 0 では従来と完全に同一です。トンネル表示では、水滴が継ぎ目を循環する形で侵食が適用されます。
           </div>
           <TerrainDerivedMapsBlock config={config} updateConfig={updateConfig} />
         </>
@@ -746,7 +767,7 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
 
     {/* Vellum constraint solver (Phase AR) */}
     <div className="mt-4 border-t border-white/10 pt-4">
-      <Toggle label="Vellum Solver （拘束ソルバ）" value={config.gpgpuVellumEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuVellumEnabled', v)} />
+      <Toggle label="Hypha Solver （拘束ソルバ）" value={config.gpgpuVellumEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuVellumEnabled', v)} />
       {config.gpgpuVellumEnabled && (
         <>
           <Toggle
@@ -758,6 +779,12 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
           {config.gpgpuVellumMode === 'strip' && (
             <Slider label="Strip Rows （帯の行数）" value={config.gpgpuVellumStripRows} min={2} max={64} step={1} onChange={(v) => updateConfig('gpgpuVellumStripRows', Math.round(v))} />
           )}
+          <Toggle
+            label="Topology Source （位相の源）"
+            value={config.gpgpuVellumTopologySource}
+            options={[{ label: 'Grid （格子）', val: 'grid' as const }, { label: 'Mesh （任意メッシュ）', val: 'mesh' as const }]}
+            onChange={(v) => updateConfig('gpgpuVellumTopologySource', v)}
+          />
           <Toggle
             label="Pin （ピン留め）"
             value={config.gpgpuVellumPin}
@@ -774,6 +801,19 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
           <Slider label="Glue （接着・ベイク位置へ）" value={config.gpgpuVellumGlue} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuVellumGlue', v)} />
           <Slider label="Glue Break （接着の破断・変位）" value={config.gpgpuVellumGlueBreak} min={0} max={500} step={1} onChange={(v) => updateConfig('gpgpuVellumGlueBreak', v)} />
           <Slider label="Tear Gap （破れの分離・亀裂表示）" value={config.gpgpuVellumTearGap} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuVellumTearGap', v)} />
+          <Toggle label="Fracture Surface （破断面の生成）" value={config.gpgpuVellumFractureSurface} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuVellumFractureSurface', v)} />
+          <Toggle label="Self Collision （自己衝突）" value={config.gpgpuVellumSelfCollide} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuVellumSelfCollide', v)} />
+          <Slider label="Self Thickness （自己衝突の厚み）" value={config.gpgpuVellumSelfThickness} min={0} max={0.5} step={0.01} onChange={(v) => updateConfig('gpgpuVellumSelfThickness', v)} />
+          <Toggle label="Tet Volume （体積要素の弾性・構成モデル）" value={config.gpgpuVellumTetEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuVellumTetEnabled', v)} />
+          {config.gpgpuVellumTetEnabled && (
+            <>
+              <Slider label="Tet Compliance （体積要素のコンプライアンス、0で剛体）" value={config.gpgpuVellumTetCompliance} min={0} max={0.01} step={0.0001} onChange={(v) => updateConfig('gpgpuVellumTetCompliance', v)} />
+              <Slider label="Tet Relax （粘弾性の緩和時間・秒、0で純弾性）" value={config.gpgpuVellumTetRelaxSeconds} min={0} max={10} step={0.05} onChange={(v) => updateConfig('gpgpuVellumTetRelaxSeconds', v)} />
+              <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+                粒子の塊を四面体（体積要素）に分け、各要素の体積を XPBD の拘束で保ちます。緩和時間を与えると、目標の体積が現在の体積へゆっくり寄る粘弾性の応答になります（拘束の層は実装済み、GPU のサブステップへの接続は後段）。
+              </div>
+            </>
+          )}
           <Toggle
             label="Solver Mode （解法）"
             value={config.gpgpuVellumSolverMode}
@@ -800,6 +840,36 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
           </div>
         </>
       )}
+    </div>
+
+    {/* Unification framework (goals + solver profiles, stage 1) */}
+    <div className="mt-4 border-t border-white/10 pt-4">
+      <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">
+        Unification （統一と拘束・ゴール {parseXpbdGoals(config.gpgpuXpbdGoals).length} 件）
+      </div>
+      <Toggle
+        label="Solver Profile （系統プロファイル）"
+        value={config.gpgpuSolverProfile}
+        options={[
+          { label: 'Legacy （従来）', val: '' as const },
+          ...SOLVER_PROFILES.map((p) => ({ label: p.name, val: p.name as string })),
+        ]}
+        onChange={(v) => updateConfig('gpgpuSolverProfile', v)}
+      />
+      <div className="mt-2">
+        <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">XPBD Goals （ゴールの定義・JSON）</div>
+        <textarea
+          value={config.gpgpuXpbdGoals}
+          onChange={(event) => updateConfig('gpgpuXpbdGoals', event.target.value.slice(0, 100_000))}
+          spellCheck={false}
+          rows={3}
+          className="w-full rounded border border-white/15 bg-black/40 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
+          placeholder='[{"id":"g1","kind":"distance","indices":[0,1],"target":10,"compliance":0}] のような JSON 配列（kind は distance / volume / angle / anchor）'
+        />
+      </div>
+      <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+        ゴールは XPBD の投影として評価される定義の層です（第1段）。プロファイルは系統の共通登録の選択で、空の間は従来の系統別実行と同一です。ライブへの供給配線は後続段で行います。
+      </div>
     </div>
 
     {/* Rigid body solver (Phase AU) */}
@@ -847,7 +917,7 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
             <Slider label="Joint Angle Limit （角度制限・度）" value={config.gpgpuRigidJointAngleLimitDeg} min={0} max={180} step={1} onChange={(v) => updateConfig('gpgpuRigidJointAngleLimitDeg', Math.round(v))} />
           )}
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-            破砕ベイクのセル（最大256体）を永続剛体として CPU で解くソルバです（質量・球近似の慣性・逐次インパルス接触・接着と破断・スリープ／活性化）。モーフ点群が前提で、破砕の Cells / Seed がそのまま体の分割になります。有効中は年齢リスポーン／キル条件／スポーンゲート／モーフ引力／レプリカ独立 sim は体を守るため無効化され、Vellum より優先されます。衝突形状は既定ではセルのバウンディング球近似（開始時の重なりは初期距離を下限として許容）で、Convex Collision ON ではセルの有向箱（OBB）同士で解きます。メッシュ衝突は解きません。床とバウンス球には衝突します。地形床 ON のときは、侵食ベイクの高度場がある場面でのみ床がその地形になります（無い場面では平面の床のまま。地形との衝突は体の中心直下の高さで解くため、大きな体は急斜面の脇で地形にめり込むことがあります）。
+            破砕ベイクのセル（最大256体）を永続剛体として CPU で解くソルバです（質量・球近似の慣性・逐次インパルス接触・接着と破断・スリープ／活性化）。モーフ点群が前提で、破砕の Cells / Seed がそのまま体の分割になります。有効中は年齢リスポーン／キル条件／スポーンゲート／モーフ引力／レプリカ独立 sim は体を守るため無効化され、Hypha より優先されます。衝突形状は既定ではセルのバウンディング球近似（開始時の重なりは初期距離を下限として許容）で、Convex Collision ON ではセルの有向箱（OBB）同士で解きます。メッシュ衝突は解きません。床とバウンス球には衝突します。地形床 ON のときは、侵食ベイクの高度場がある場面でのみ床がその地形になります（無い場面では平面の床のまま。地形との衝突は体の中心直下の高さで解くため、大きな体は急斜面の脇で地形にめり込むことがあります）。
           </div>
         </>
       )}

@@ -349,7 +349,7 @@ function glslFactor(packed, count, rgba) {
   check('g passes fill the velocity table and hold its count at 0 without the attribute texture',
     passes.includes('velSimMat.uniforms.uLocalTimeEntries')
     && passes.includes('velSimMat.uniforms.uLocalTimeCount.value = attrTex ? localTime.entries.length : 0')
-    && passes.includes('|| localTime.active);'));
+    && passes.includes('|| localTime.active'));
   check('g passes fill the position table and suppress its count in replica stacks',
     passes.includes('posSimMat.uniforms.uLocalTimeEntries')
     && passes.includes('posSimMat.uniforms.uLocalTimeCount.value = !!args.attrTex && !args.suppressGroupKill ? localTime.entries.length : 0'));
@@ -372,7 +372,13 @@ function glslFactor(packed, count, rgba) {
     // Pin updated 2026-11-30 (WP12 phase C product integration: the adaptive substep
     // control was wired into the block under its opt-in key; new block sha pinned here —
     // the same value as the isolated tree's full-form pin).
-    sha256(liquidBlock) === '341a1f2570b9a1e3da629dfe8f0ff82138574fddc0107dbb10892bba1c1885b3', sha256(liquidBlock));
+    // Pin updated 2026-12-01 (GS-17 stage 2): the resolved effective
+    // clamp (ResolvedLiquid.maxSpeed) is handed to the pass right
+    // after resolveLiquid in runLiquidSolveStep
+    // (liquidPass.setMaxSpeed) — the GS-17 pin follow-up reached
+    // stage6-liquid-fps (d) but missed this test; same value as
+    // that pin.
+    sha256(liquidBlock) === '0c5e233d31f713b53111daf6bd7f72a0705b9e07037137dc2c9630fca595f7ac', sha256(liquidBlock));
   check('h the MainSphGrains shader file keeps its sha256 pin (untouched)',
     sha256(read('components/gpgpuShaderSimulationVelocityMainSphGrains.ts'))
       === '15941507f7c288f0f615b98d18aec35e566b545d22d6a2c95c21a69fbf0fa0ef');

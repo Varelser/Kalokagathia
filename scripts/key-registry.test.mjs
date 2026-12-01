@@ -30,13 +30,13 @@ await build({
 const M = await import(pathToFileURL(BUNDLE).href);
 try { unlinkSync(BUNDLE); } catch {}
 
-check('registry key count is 1767', M.KEY_REGISTRY_KEY_COUNT === 1767 && M.KEY_REGISTRY.length === 1767,
+check('registry key count is 1837', M.KEY_REGISTRY_KEY_COUNT === 1837 && M.KEY_REGISTRY.length === 1837,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (846914c4…)', M.KEY_REGISTRY_FINGERPRINT === '846914c42553a1c582fa3e39868f5be0da2b62216724a31c269bc7b2900828e3');
+check('fingerprint matches the product record (3c91147f…)', M.KEY_REGISTRY_FINGERPRINT === '3c91147f96dabb85ab9536a7d9345f769a6a64cada334e768d9c3af2cb1ed499');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 
 // Defaults of the keys added after v2.27.0 (liquid / strip / AA / BN / deterministic).
@@ -100,6 +100,16 @@ check('GS-01 numeric ranges come from the panel catalog', (() => {
   };
   return eq('gpgpuAudioSwirl', 0, 4, 0.05) && eq('gpgpuAudioTrebleBlast', 0, 4, 0.05);
 })());
+// Default + range of the GS-17 key (Golden Showcase GS-17: the
+// Froude similarity scale; every other liquid quantity is derived
+// from it in resolveLiquid, so the registry carries the scale only).
+{
+  const e = M.getKeyEntry('gpgpuLiquidFroudeScale');
+  check('default of gpgpuLiquidFroudeScale is 1', e !== undefined && e.default === 1, e ? JSON.stringify(e.default) : 'missing');
+  const r = e?.range;
+  check('GS-17 numeric range comes from the panel catalog',
+    !!r && r.min === 0.01 && r.max === 100 && r.step === 0.01, JSON.stringify(r));
+}
 // Default + range of the WP23 V5 key (radiative cooling of the
 // grid Pyro solver: the Stefan-Boltzmann step of the combined
 // cooling grammar in lib/pyroGrid.ts, guarded by > 0 so the
@@ -112,6 +122,29 @@ check('GS-01 numeric ranges come from the panel catalog', (() => {
   check('WP23 V5 numeric range comes from the panel catalog',
     !!r && r.min === 0 && r.max === 4 && r.step === 0.05, JSON.stringify(r));
 }
+// Default + range of the DEM plan-10 stage-1 key (the clump
+// template selector, model 7: 0 = legacy single sphere,
+// 1 = tetrahedron clump — the certified plan-10 configuration —
+// 2 = three-sphere chain; the model-5 dumbbell key is the
+// separate unit DEM-M5, registered in the block below).
+{
+  const e = M.getKeyEntry('gpgpuGrainsDemClumpShape');
+  check('default of gpgpuGrainsDemClumpShape is 0', e !== undefined && e.default === 0, e ? JSON.stringify(e.default) : 'missing');
+  const r = e?.range;
+  check('DEM plan-10 numeric range comes from the panel catalog',
+    !!r && r.min === 0 && r.max === 2 && r.step === 1, JSON.stringify(r));
+}
+// Default + range of the DEM-M5 key (the sphere-clump dumbbell
+// offset, model 5: 0 = single sphere — the legacy solver —
+// 1 = the widest dumbbell; aspect ratio = 1 + value. Wired into
+// resolveGrainsDemPlan by the DEM-M5 unit, 2026-12-01).
+{
+  const e = M.getKeyEntry('gpgpuGrainsDemClump');
+  check('default of gpgpuGrainsDemClump is 0', e !== undefined && e.default === 0, e ? JSON.stringify(e.default) : 'missing');
+  const r = e?.range;
+  check('DEM-M5 numeric range comes from the panel catalog',
+    !!r && r.min === 0 && r.max === 1 && r.step === 0.01, JSON.stringify(r));
+}
 // Default of the WP23-EMIT key (Pyro grid emission source
 // list: a JSON list key registered as type/default only after
 // the gpgpuEmitters precedent; the empty default = disabled,
@@ -121,6 +154,246 @@ check('GS-01 numeric ranges come from the panel catalog', (() => {
   check('default of gpgpuPyroSources is empty (disabled)', e !== undefined && e.default === '', e ? JSON.stringify(e.default) : 'missing');
   check('gpgpuPyroSources is a string key with no catalog range (JSON-list precedent)',
     e !== undefined && e.type === 'string' && e.range === null, e ? JSON.stringify(e.range) : 'missing');
+}
+// Default of the WP28 stage-1 key (named static lists: a
+// JSON list key registered as type/default only after the
+// gpgpuEmitters / gpgpuPyroSources precedent; the empty
+// default = no lists = the legacy authoring behaviour).
+{
+  const e = M.getKeyEntry('gpgpuNamedLists');
+  check('default of gpgpuNamedLists is empty (no lists)', e !== undefined && e.default === '', e ? JSON.stringify(e.default) : 'missing');
+  check('gpgpuNamedLists is a string key with no catalog range (JSON-list precedent)',
+    e !== undefined && e.type === 'string' && e.range === null, e ? JSON.stringify(e.range) : 'missing');
+}
+// Default of the WP28 stage-4 key (attribute definitions as
+// entities: a JSON list key registered as type/default only
+// after the gpgpuNamedLists precedent; the empty default =
+// no entity definitions = the legacy name lists read as
+// name-only definitions, i.e. the legacy 8 slots verbatim).
+{
+  const e = M.getKeyEntry('gpgpuAttrDefinitions');
+  check('default of gpgpuAttrDefinitions is empty (no entity definitions)', e !== undefined && e.default === '', e ? JSON.stringify(e.default) : 'missing');
+  check('gpgpuAttrDefinitions is a string key with no catalog range (JSON-list precedent)',
+    e !== undefined && e.type === 'string' && e.range === null, e ? JSON.stringify(e.range) : 'missing');
+}
+// Default of the PATH-CURVE key (versioned curve assets: the
+// path asset's fourth source; a JSON document key registered
+// as type/default only after the gpgpuAttrDefinitions
+// precedent; the empty default = no curves contribute = the
+// path asset resolution is the legacy one verbatim).
+{
+  const e = M.getKeyEntry('gpgpuCurveAssets');
+  check('default of gpgpuCurveAssets is empty (no curve assets)', e !== undefined && e.default === '', e ? JSON.stringify(e.default) : 'missing');
+  check('gpgpuCurveAssets is a string key with no catalog range (JSON-list precedent)',
+    e !== undefined && e.type === 'string' && e.range === null, e ? JSON.stringify(e.range) : 'missing');
+}
+// Defaults of the NODE-GLSL1 keys (node-to-GLSL stage 1: the
+// dedicated authoring graph whose compiled output replaces
+// the points colour decision while enabled. The entity key
+// is a JSON document key registered as type/default only
+// after the gpgpuCurveAssets precedent; the empty default =
+// no graph = no splice. The enable defaults to false and
+// joins the colour master's resolution; off / empty graph /
+// compile error all leave the points colour decision the
+// legacy one verbatim).
+{
+  const g = M.getKeyEntry('gpgpuNodeColorGraph');
+  check('default of gpgpuNodeColorGraph is empty (no node colour graph)', g !== undefined && g.default === '', g ? JSON.stringify(g.default) : 'missing');
+  check('gpgpuNodeColorGraph is a string key with no catalog range (JSON-list precedent)',
+    g !== undefined && g.type === 'string' && g.range === null, g ? JSON.stringify(g.range) : 'missing');
+  const en = M.getKeyEntry('gpgpuNodeColorEnabled');
+  check('default of gpgpuNodeColorEnabled is false (legacy colour decision)', en !== undefined && en.default === false, en ? JSON.stringify(en.default) : 'missing');
+  check('gpgpuNodeColorEnabled is a boolean key with no catalog range',
+    en !== undefined && en.type === 'boolean' && en.range === null, en ? JSON.stringify(en.range) : 'missing');
+}
+// Default of the NODE-REUSE key (node reuse grammar: the
+// versioned group-asset document; named cluster subgraphs
+// saved as assets and imported into other graphs by copy,
+// with provenance noted on the imported cluster. A JSON
+// document key registered as type/default only after the
+// gpgpuCurveAssets precedent; the empty default = no assets
+// = graph editing is the legacy one verbatim).
+{
+  const e = M.getKeyEntry('gpgpuPipelineGroupAssets');
+  check('default of gpgpuPipelineGroupAssets is empty (no group assets)', e !== undefined && e.default === '', e ? JSON.stringify(e.default) : 'missing');
+  check('gpgpuPipelineGroupAssets is a string key with no catalog range (JSON-list precedent)',
+    e !== undefined && e.type === 'string' && e.range === null, e ? JSON.stringify(e.range) : 'missing');
+}
+// Default of the FIELD-GEN key (field generation: the JSON
+// definition { v, generator, transforms } of how the scalar
+// field is generated; the TS and GLSL twins evaluate it
+// identically and the points draw consumes it at its three
+// sampling mouths. A JSON document key registered as
+// type/default only after the gpgpuCurveAssets precedent;
+// the empty default = no definition = the stock field,
+// i.e. the legacy field handling verbatim).
+{
+  const e = M.getKeyEntry('gpgpuFieldGen');
+  check('default of gpgpuFieldGen is empty (no field generation definition)', e !== undefined && e.default === '', e ? JSON.stringify(e.default) : 'missing');
+  check('gpgpuFieldGen is a string key with no catalog range (JSON-list precedent)',
+    e !== undefined && e.type === 'string' && e.range === null, e ? JSON.stringify(e.range) : 'missing');
+}
+// Default of the CLOTH-S1 key (cloth unit stage 1: the
+// topology source defaults to 'grid' = the legacy texel
+// adjacency verbatim; 'mesh' selects the connection table
+// built from a mesh. Registered as type/default only after
+// the gpgpuPyroSources precedent; no catalog range).
+{
+  const e = M.getKeyEntry('gpgpuVellumTopologySource');
+  check('default of gpgpuVellumTopologySource is grid (legacy adjacency)', e !== undefined && e.default === 'grid', e ? JSON.stringify(e.default) : 'missing');
+  check('gpgpuVellumTopologySource is a union string key with no catalog range',
+    e !== undefined && e.type === "'grid' | 'mesh'" && e.range === null, e ? JSON.stringify(e.range) : 'missing');
+}
+// Default of the CLOTH-S2 key (cloth unit stage 2: the
+// fracture surface defaults to false = no surface mesh is
+// generated and the state stays all-alive at tear 0, i.e.
+// the CLOTH-GPU behaviour verbatim. Registered as
+// type/default only after the gpgpuFieldGen precedent; no
+// catalog range).
+{
+  const e = M.getKeyEntry('gpgpuVellumFractureSurface');
+  check('default of gpgpuVellumFractureSurface is false (no fracture surface)', e !== undefined && e.default === false, e ? JSON.stringify(e.default) : 'missing');
+  check('gpgpuVellumFractureSurface is a boolean key with no catalog range',
+    e !== undefined && e.type === 'boolean' && e.range === null, e ? JSON.stringify(e.range) : 'missing');
+}
+// Defaults of the CLOTH-S3 keys (cloth unit stage 3: the
+// self-collision switch defaults to false = the splat and
+// solve passes never run and the behaviour is the CLOTH-S2
+// state verbatim; the thickness defaults to 0.05.
+// Registered as type/default only after the
+// gpgpuVellumFractureSurface precedent; no catalog range).
+{
+  const en = M.getKeyEntry('gpgpuVellumSelfCollide');
+  check('default of gpgpuVellumSelfCollide is false (no self-collision)', en !== undefined && en.default === false, en ? JSON.stringify(en.default) : 'missing');
+  check('gpgpuVellumSelfCollide is a boolean key with no catalog range',
+    en !== undefined && en.type === 'boolean' && en.range === null, en ? JSON.stringify(en.range) : 'missing');
+  const th = M.getKeyEntry('gpgpuVellumSelfThickness');
+  check('default of gpgpuVellumSelfThickness is 0.05', th !== undefined && th.default === 0.05, th ? JSON.stringify(th.default) : 'missing');
+  check('gpgpuVellumSelfThickness is a number key with no catalog range',
+    th !== undefined && th.type === 'number' && th.range === null, th ? JSON.stringify(th.range) : 'missing');
+}
+// Defaults of the FIBER-GUIDE keys (fiber bundle guide
+// generation: the source defaults to 'parametric' = the
+// legacy parametric generation path verbatim; the guide
+// radius defaults to 0.5. Registered as type/default only
+// after the gpgpuVellumFractureSurface precedent; no
+// catalog range).
+{
+  const so = M.getKeyEntry('gpgpuMorphFiberSource');
+  check("default of gpgpuMorphFiberSource is 'parametric' (legacy generation)", so !== undefined && so.default === 'parametric', so ? JSON.stringify(so.default) : 'missing');
+  check('gpgpuMorphFiberSource is a string-union key with no catalog range',
+    so !== undefined && so.type === "'parametric' | 'guide'" && so.range === null, so ? JSON.stringify(so.range) : 'missing');
+  const ra = M.getKeyEntry('gpgpuMorphFiberGuideRadius');
+  check('default of gpgpuMorphFiberGuideRadius is 0.5', ra !== undefined && ra.default === 0.5, ra ? JSON.stringify(ra.default) : 'missing');
+  check('gpgpuMorphFiberGuideRadius is a number key with no catalog range',
+    ra !== undefined && ra.type === 'number' && ra.range === null, ra ? JSON.stringify(ra.range) : 'missing');
+}
+// Default of the FIBER-BRUSH key (fiber bundle brush
+// grooming, consumer side: the groom map source defaults
+// to '' = no map = the legacy grooming path verbatim.
+// Registered as type/default only after the
+// gpgpuVellumFractureSurface precedent; no catalog range).
+{
+  const gm = M.getKeyEntry('gpgpuMorphFiberGroomMap');
+  check("default of gpgpuMorphFiberGroomMap is '' (no map, legacy grooming)", gm !== undefined && gm.default === '', gm ? JSON.stringify(gm.default) : 'missing');
+  check('gpgpuMorphFiberGroomMap is a string key with no catalog range',
+    gm !== undefined && gm.type === 'string' && gm.range === null, gm ? JSON.stringify(gm.range) : 'missing');
+}
+// Default of the COLOR-SH key (color extension bundle S5,
+// SH higher-order evaluation stage 1: the SH 1st-order
+// view-dependent color for ingested splats defaults to
+// false = off = the legacy color path verbatim, and is a
+// target of the color master resolution. Registered as
+// type/default only after the gpgpuVellumSelfCollide
+// precedent; no catalog range).
+{
+  const sh = M.getKeyEntry('gpgpuSplatSh1Enabled');
+  check('default of gpgpuSplatSh1Enabled is false (no SH color)', sh !== undefined && sh.default === false, sh ? JSON.stringify(sh.default) : 'missing');
+  check('gpgpuSplatSh1Enabled is a boolean key with no catalog range',
+    sh !== undefined && sh.type === 'boolean' && sh.range === null, sh ? JSON.stringify(sh.range) : 'missing');
+}
+// Defaults + ranges of the PATH-SWEEP keys (path bundle:
+// the sweep generator over curve assets — the enable
+// defaults to false = the sweep UI stays hidden and no
+// sweep runs, the radius to 0.05 and the sides to 8;
+// ranges from the panel catalog).
+{
+  const en = M.getKeyEntry('gpgpuCurveSweepEnabled');
+  check('default of gpgpuCurveSweepEnabled is false (no sweep)', en !== undefined && en.default === false, en ? JSON.stringify(en.default) : 'missing');
+  check('gpgpuCurveSweepEnabled is a boolean key with no catalog range',
+    en !== undefined && en.type === 'boolean' && en.range === null, en ? JSON.stringify(en.range) : 'missing');
+  const ra = M.getKeyEntry('gpgpuCurveSweepRadius');
+  check('default of gpgpuCurveSweepRadius is 0.05', ra !== undefined && ra.default === 0.05, ra ? JSON.stringify(ra.default) : 'missing');
+  const rr = ra?.range;
+  check('gpgpuCurveSweepRadius range comes from the panel catalog',
+    !!rr && rr.min === 0.01 && rr.max === 1 && rr.step === 0.01, JSON.stringify(rr));
+  const si = M.getKeyEntry('gpgpuCurveSweepSides');
+  check('default of gpgpuCurveSweepSides is 8', si !== undefined && si.default === 8, si ? JSON.stringify(si.default) : 'missing');
+  const sr = si?.range;
+  check('gpgpuCurveSweepSides range comes from the panel catalog',
+    !!sr && sr.min === 3 && sr.max === 12 && sr.step === 1, JSON.stringify(sr));
+}
+// Defaults + ranges of the PATH-FOLLOW keys (path bundle:
+// the body path-follow force, per-path speeds and the
+// attachment hold — both enables default to false = the
+// exact legacy path, the strengths to 1, the path index
+// to 0 and the per-path speed list to empty; ranges from
+// the panel catalog).
+{
+  const en = M.getKeyEntry('gpgpuPathFollowEnabled');
+  check('default of gpgpuPathFollowEnabled is false (no follow force)', en !== undefined && en.default === false, en ? JSON.stringify(en.default) : 'missing');
+  check('gpgpuPathFollowEnabled is a boolean key with no catalog range',
+    en !== undefined && en.type === 'boolean' && en.range === null, en ? JSON.stringify(en.range) : 'missing');
+  const st = M.getKeyEntry('gpgpuPathFollowStrength');
+  check('default of gpgpuPathFollowStrength is 1', st !== undefined && st.default === 1, st ? JSON.stringify(st.default) : 'missing');
+  const str = st?.range;
+  check('gpgpuPathFollowStrength range comes from the panel catalog',
+    !!str && str.min === 0 && str.max === 5 && str.step === 0.05, JSON.stringify(str));
+  const pi = M.getKeyEntry('gpgpuPathFollowPathIndex');
+  check('default of gpgpuPathFollowPathIndex is 0', pi !== undefined && pi.default === 0, pi ? JSON.stringify(pi.default) : 'missing');
+  const pir = pi?.range;
+  check('gpgpuPathFollowPathIndex range comes from the panel catalog',
+    !!pir && pir.min === 0 && pir.max === 7 && pir.step === 1, JSON.stringify(pir));
+  const sp = M.getKeyEntry('gpgpuPathFollowSpeeds');
+  check('default of gpgpuPathFollowSpeeds is [] (no per-path speeds)', sp !== undefined && Array.isArray(sp.default) && sp.default.length === 0, sp ? JSON.stringify(sp.default) : 'missing');
+  check('gpgpuPathFollowSpeeds is a number[] key with no catalog range',
+    sp !== undefined && sp.type === 'number[]' && sp.range === null, sp ? JSON.stringify(sp.range) : 'missing');
+  const ae = M.getKeyEntry('gpgpuPathFollowAttachEnabled');
+  check('default of gpgpuPathFollowAttachEnabled is false (no attachment hold)', ae !== undefined && ae.default === false, ae ? JSON.stringify(ae.default) : 'missing');
+  check('gpgpuPathFollowAttachEnabled is a boolean key with no catalog range',
+    ae !== undefined && ae.type === 'boolean' && ae.range === null, ae ? JSON.stringify(ae.range) : 'missing');
+  const as = M.getKeyEntry('gpgpuPathFollowAttachStrength');
+  check('default of gpgpuPathFollowAttachStrength is 1', as !== undefined && as.default === 1, as ? JSON.stringify(as.default) : 'missing');
+  const asr = as?.range;
+  check('gpgpuPathFollowAttachStrength range comes from the panel catalog',
+    !!asr && asr.min === 0 && asr.max === 5 && asr.step === 0.05, JSON.stringify(asr));
+}
+// Defaults + ranges of the SPAWN keys (same-system spawn:
+// the deterministic planner for births into the main pool's
+// free slots — the enable defaults to false = the exact
+// legacy path; this unit is the planning stage only, the
+// frame drive is a follow-on stage; ranges from the panel
+// catalog).
+{
+  const en = M.getKeyEntry('gpgpuSpawnKinEnabled');
+  check('default of gpgpuSpawnKinEnabled is false (no kin spawn)', en !== undefined && en.default === false, en ? JSON.stringify(en.default) : 'missing');
+  check('gpgpuSpawnKinEnabled is a boolean key with no catalog range',
+    en !== undefined && en.type === 'boolean' && en.range === null, en ? JSON.stringify(en.range) : 'missing');
+  const mt = M.getKeyEntry('gpgpuSpawnKinMaxTotal');
+  check('default of gpgpuSpawnKinMaxTotal is 4096', mt !== undefined && mt.default === 4096, mt ? JSON.stringify(mt.default) : 'missing');
+  const mtr = mt?.range;
+  check('gpgpuSpawnKinMaxTotal range comes from the panel catalog',
+    !!mtr && mtr.min === 0 && mtr.max === 1000000 && mtr.step === 1, JSON.stringify(mtr));
+  const pt = M.getKeyEntry('gpgpuSpawnKinPerTrigger');
+  check('default of gpgpuSpawnKinPerTrigger is 4', pt !== undefined && pt.default === 4, pt ? JSON.stringify(pt.default) : 'missing');
+  const ptr = pt?.range;
+  check('gpgpuSpawnKinPerTrigger range comes from the panel catalog',
+    !!ptr && ptr.min === 1 && ptr.max === 64 && ptr.step === 1, JSON.stringify(ptr));
+  const mg = M.getKeyEntry('gpgpuSpawnKinMaxGeneration');
+  check('default of gpgpuSpawnKinMaxGeneration is 1', mg !== undefined && mg.default === 1, mg ? JSON.stringify(mg.default) : 'missing');
+  const mgr = mg?.range;
+  check('gpgpuSpawnKinMaxGeneration range comes from the panel catalog',
+    !!mgr && mgr.min === 0 && mgr.max === 16 && mgr.step === 1, JSON.stringify(mgr));
 }
 // Defaults + range of the GS-07 keys (Golden Showcase GS-07
 // premise work: the optical flow force — the enable defaults
@@ -134,6 +407,295 @@ check('GS-01 numeric ranges come from the panel catalog', (() => {
   const r = st?.range;
   check('GS-07 numeric range comes from the panel catalog',
     !!r && r.min === 0 && r.max === 5 && r.step === 0.05, JSON.stringify(r));
+}
+// Defaults + ranges of the GS-03 unit-1 keys (Golden Showcase
+// GS-03 gap closure: the three slot inheritance rates default
+// to 1 = verbatim legacy inheritance, the lineage switch to
+// 0 = never generated; ranges from the panel catalog).
+{
+  const eq = (k, min, max, step) => {
+    const r = M.getKeyEntry(k)?.range;
+    return r && r.min === min && r.max === max && r.step === step;
+  };
+  for (const k of ['gpgpuAuxInheritSlot0Mix', 'gpgpuAuxInheritSlot1Mix', 'gpgpuAuxInheritSlot2Mix']) {
+    const e = M.getKeyEntry(k);
+    check(`default of ${k} is 1`, e !== undefined && e.default === 1, e ? JSON.stringify(e.default) : 'missing');
+  }
+  check('GS-03 slot-mix ranges come from the panel catalog',
+    eq('gpgpuAuxInheritSlot0Mix', 0, 1, 0.05) && eq('gpgpuAuxInheritSlot1Mix', 0, 1, 0.05) && eq('gpgpuAuxInheritSlot2Mix', 0, 1, 0.05));
+  const lin = M.getKeyEntry('gpgpuAuxLineageEnabled');
+  check('default of gpgpuAuxLineageEnabled is 0', lin !== undefined && lin.default === 0, lin ? JSON.stringify(lin.default) : 'missing');
+  check('GS-03 lineage range comes from the panel catalog', eq('gpgpuAuxLineageEnabled', 0, 1, 1));
+}
+// Default + range of the GS-03 unit-2 key (stage B: the
+// Aux-side REP switch defaults to 0 = the second instance
+// never stands; range from the panel catalog).
+{
+  const e = M.getKeyEntry('gpgpuAuxRulesEnabled');
+  check('default of gpgpuAuxRulesEnabled is 0', e !== undefined && e.default === 0, e ? JSON.stringify(e.default) : 'missing');
+  const r = e?.range;
+  check('GS-03 unit-2 range comes from the panel catalog',
+    !!r && r.min === 0 && r.max === 1 && r.step === 1, JSON.stringify(r));
+}
+// Default + range of the adaptive SPH stage-1 key
+// (foundation Ki-10 remainder: the grid neighbour supply
+// switch defaults to false = the exact legacy sampled
+// path; range from the panel catalog).
+{
+  const e = M.getKeyEntry('gpgpuSphAdaptiveEnabled');
+  check('default of gpgpuSphAdaptiveEnabled is false', e !== undefined && e.default === false, e ? JSON.stringify(e.default) : 'missing');
+  const r = e?.range;
+  check('adaptive SPH range comes from the panel catalog',
+    !!r && r.min === 0 && r.max === 1 && r.step === 1, JSON.stringify(r));
+}
+// Defaults + ranges of the CAMERA-PHYSICAL keys (physical
+// camera model: exposure and DOF bokeh resolve from the
+// aperture / shutter / ISO relation — the enable defaults
+// to false = the authored post values apply exactly as
+// before; ranges from the panel catalog).
+{
+  const en = M.getKeyEntry('cameraPhysicalEnabled');
+  check('default of cameraPhysicalEnabled is false (authored post values)', en !== undefined && en.default === false, en ? JSON.stringify(en.default) : 'missing');
+  check('cameraPhysicalEnabled is a boolean key with no catalog range',
+    en !== undefined && en.type === 'boolean' && en.range === null, en ? JSON.stringify(en.range) : 'missing');
+  const ap = M.getKeyEntry('cameraAperture');
+  check('default of cameraAperture is 2.8', ap !== undefined && ap.default === 2.8, ap ? JSON.stringify(ap.default) : 'missing');
+  const apr = ap?.range;
+  check('cameraAperture range comes from the panel catalog',
+    !!apr && apr.min === 0.95 && apr.max === 22 && apr.step === 0.05, JSON.stringify(apr));
+  const iso = M.getKeyEntry('cameraIso');
+  check('default of cameraIso is 100', iso !== undefined && iso.default === 100, iso ? JSON.stringify(iso.default) : 'missing');
+  const isor = iso?.range;
+  check('cameraIso range comes from the panel catalog',
+    !!isor && isor.min === 50 && isor.max === 102400 && isor.step === 10, JSON.stringify(isor));
+  const sh = M.getKeyEntry('cameraShutterSeconds');
+  check('default of cameraShutterSeconds is 0.008', sh !== undefined && sh.default === 0.008, sh ? JSON.stringify(sh.default) : 'missing');
+  const shr = sh?.range;
+  check('cameraShutterSeconds range comes from the panel catalog',
+    !!shr && shr.min === 0.000125 && shr.max === 30 && shr.step === 0.000125, JSON.stringify(shr));
+}
+// Defaults of the POST-BRUSH keys (brush accumulation style:
+// the blend mode defaults to 'max', the profile to 'flat' and
+// the field follow to 0 — the combination under which the
+// accumulation stage's formulas are the legacy ones verbatim.
+// Registered as type/default only after the CLOTH-S1
+// precedent; no catalog range — the brush-accum family is
+// not registered in the catalogs as a family, which is a
+// separate inventory item).
+{
+  const bl = M.getKeyEntry('layer1BrushAccumBlend');
+  check("default of layer1BrushAccumBlend is 'max' (legacy blend)", bl !== undefined && bl.default === 'max', bl ? JSON.stringify(bl.default) : 'missing');
+  check('layer1BrushAccumBlend is a union string key with no catalog range',
+    bl !== undefined && bl.type === "'max' | 'add' | 'screen'" && bl.range === null, bl ? JSON.stringify(bl.range) : 'missing');
+  const pr = M.getKeyEntry('layer1BrushAccumProfile');
+  check("default of layer1BrushAccumProfile is 'flat' (legacy profile)", pr !== undefined && pr.default === 'flat', pr ? JSON.stringify(pr.default) : 'missing');
+  check('layer1BrushAccumProfile is a union string key with no catalog range',
+    pr !== undefined && pr.type === "'flat' | 'round' | 'sharp'" && pr.range === null, pr ? JSON.stringify(pr.range) : 'missing');
+  const ff = M.getKeyEntry('layer1BrushAccumFieldFollow');
+  check('default of layer1BrushAccumFieldFollow is 0 (no field follow)', ff !== undefined && ff.default === 0, ff ? JSON.stringify(ff.default) : 'missing');
+  check('layer1BrushAccumFieldFollow is a number key with no catalog range',
+    ff !== undefined && ff.type === 'number' && ff.range === null, ff ? JSON.stringify(ff.range) : 'missing');
+}
+// Defaults of the POST-GLITCH keys (glitch extension: the
+// two-dimensional block displacement, the R/B channel shift
+// and the per-band channel drop all default to 0 — the
+// combination under which the glitch stage is the legacy
+// band displacement and row jitter verbatim. Ranges come
+// from the panel catalog, as for the sibling glitch keys).
+{
+  const bl = M.getKeyEntry('postGlitchBlocks');
+  check('default of postGlitchBlocks is 0 (no block displacement)', bl !== undefined && bl.default === 0, bl ? JSON.stringify(bl.default) : 'missing');
+  const blr = bl?.range;
+  check('postGlitchBlocks range comes from the panel catalog',
+    !!blr && blr.min === 0 && blr.max === 1 && blr.step === 0.01, JSON.stringify(blr));
+  const cs = M.getKeyEntry('postGlitchChannelShift');
+  check('default of postGlitchChannelShift is 0 (no channel shift)', cs !== undefined && cs.default === 0, cs ? JSON.stringify(cs.default) : 'missing');
+  const csr = cs?.range;
+  check('postGlitchChannelShift range comes from the panel catalog',
+    !!csr && csr.min === 0 && csr.max === 0.1 && csr.step === 0.002, JSON.stringify(csr));
+  const cd = M.getKeyEntry('postGlitchChannelDrop');
+  check('default of postGlitchChannelDrop is 0 (no channel drop)', cd !== undefined && cd.default === 0, cd ? JSON.stringify(cd.default) : 'missing');
+  const cdr = cd?.range;
+  check('postGlitchChannelDrop range comes from the panel catalog',
+    !!cdr && cdr.min === 0 && cdr.max === 1 && cdr.step === 0.01, JSON.stringify(cdr));
+}
+// Defaults of the TEXT-VERTICAL keys (text typesetting
+// stage 1: the writing mode, letter spacing, line pitch
+// and alignment under which the text layout is the legacy
+// horizontal layout exactly. The family form follows the
+// sibling gpgpuTextExtrude keys: no catalog range).
+{
+  const wm = M.getKeyEntry('gpgpuTextWritingMode');
+  check('default of gpgpuTextWritingMode is horizontal (legacy layout)', wm !== undefined && wm.default === 'horizontal', wm ? JSON.stringify(wm.default) : 'missing');
+  check('gpgpuTextWritingMode is the horizontal|vertical union',
+    wm !== undefined && wm.type === "'horizontal' | 'vertical'", wm ? wm.type : 'missing');
+  const ls = M.getKeyEntry('gpgpuTextLetterSpacing');
+  check('default of gpgpuTextLetterSpacing is 0 (font advance as-is)', ls !== undefined && ls.default === 0, ls ? JSON.stringify(ls.default) : 'missing');
+  check('gpgpuTextLetterSpacing is a number key with no catalog range',
+    ls !== undefined && ls.type === 'number' && ls.range === null, ls ? JSON.stringify(ls.range) : 'missing');
+  const lp = M.getKeyEntry('gpgpuTextLinePitch');
+  check('default of gpgpuTextLinePitch is 0 (automatic pitch)', lp !== undefined && lp.default === 0, lp ? JSON.stringify(lp.default) : 'missing');
+  check('gpgpuTextLinePitch is a number key with no catalog range',
+    lp !== undefined && lp.type === 'number' && lp.range === null, lp ? JSON.stringify(lp.range) : 'missing');
+  const al = M.getKeyEntry('gpgpuTextAlign');
+  check('default of gpgpuTextAlign is start', al !== undefined && al.default === 'start', al ? JSON.stringify(al.default) : 'missing');
+  check('gpgpuTextAlign is the start|center|end union',
+    al !== undefined && al.type === "'start' | 'center' | 'end'", al ? al.type : 'missing');
+}
+// Defaults of the WP27-OPACITY keys (WP27 opacity channel:
+// the geometry system's own opacity scalar, multiplying the
+// shared gpgpuOpacity, and the shared opacity map source.
+// Scalar 1 / no map (the defaults) = legacy behaviour in
+// every system; the map source is a free string key with
+// no catalog range, after the entity-string precedent).
+{
+  const go = M.getKeyEntry('gpgpuGeomOpacity');
+  check('default of gpgpuGeomOpacity is 1 (identity)', go !== undefined && go.default === 1, go ? JSON.stringify(go.default) : 'missing');
+  const gor = go?.range;
+  check('gpgpuGeomOpacity range comes from the panel catalog',
+    !!gor && gor.min === 0 && gor.max === 1 && gor.step === 0.01, JSON.stringify(gor));
+  const ms = M.getKeyEntry('gpgpuOpacityMapSource');
+  check('default of gpgpuOpacityMapSource is empty (no map)', ms !== undefined && ms.default === '', ms ? JSON.stringify(ms.default) : 'missing');
+  check('gpgpuOpacityMapSource is a string key with no catalog range',
+    ms !== undefined && ms.type === 'string' && ms.range === null, ms ? JSON.stringify(ms.range) : 'missing');
+}
+// Defaults of the CROWD-FLOW keys (crowd unit 1: the flow
+// field generated from a path asset and the Populate plan.
+// Off / empty (the defaults) = legacy behaviour; enabling
+// only stands a plan, the bake wiring is a follow-on stage.
+// The Populate definition is a JSON-list string key with
+// no catalog range, after the gpgpuPyroSources precedent).
+{
+  const fe = M.getKeyEntry('gpgpuCrowdFlowEnabled');
+  check('default of gpgpuCrowdFlowEnabled is false (off)', fe !== undefined && fe.default === false, fe ? JSON.stringify(fe.default) : 'missing');
+  const fs = M.getKeyEntry('gpgpuCrowdFlowStrength');
+  check('default of gpgpuCrowdFlowStrength is 1 (identity)', fs !== undefined && fs.default === 1, fs ? JSON.stringify(fs.default) : 'missing');
+  const fsr = fs?.range;
+  check('gpgpuCrowdFlowStrength range comes from the panel catalog',
+    !!fsr && fsr.min === 0 && fsr.max === 4 && fsr.step === 0.05, JSON.stringify(fsr));
+  const cp = M.getKeyEntry('gpgpuCrowdPopulate');
+  check('default of gpgpuCrowdPopulate is empty (no generation)', cp !== undefined && cp.default === '', cp ? JSON.stringify(cp.default) : 'missing');
+  check('gpgpuCrowdPopulate is a string key with no catalog range',
+    cp !== undefined && cp.type === 'string' && cp.range === null, cp ? JSON.stringify(cp.range) : 'missing');
+}
+// Defaults of the CONSTITUTIVE keys (solver constitutive
+// model: tetrahedral volume elements — block-to-tetrahedra
+// split, volume constraints and viscoelastic relaxation.
+// Off (the default) = legacy behaviour; enabling only
+// stands the constraint layer, the GPU substep splice is
+// a follow-on stage. This unit does not register into the
+// panel catalog, so the numeric keys carry no catalog
+// range, after the panel-only Vellum precedent).
+{
+  const te = M.getKeyEntry('gpgpuVellumTetEnabled');
+  check('default of gpgpuVellumTetEnabled is false (off)', te !== undefined && te.default === false, te ? JSON.stringify(te.default) : 'missing');
+  const tc = M.getKeyEntry('gpgpuVellumTetCompliance');
+  check('default of gpgpuVellumTetCompliance is 0 (rigid)', tc !== undefined && tc.default === 0, tc ? JSON.stringify(tc.default) : 'missing');
+  check('gpgpuVellumTetCompliance is a number key with no catalog range',
+    tc !== undefined && tc.type === 'number' && tc.range === null, tc ? JSON.stringify(tc.range) : 'missing');
+  const tr = M.getKeyEntry('gpgpuVellumTetRelaxSeconds');
+  check('default of gpgpuVellumTetRelaxSeconds is 0 (purely elastic)', tr !== undefined && tr.default === 0, tr ? JSON.stringify(tr.default) : 'missing');
+  check('gpgpuVellumTetRelaxSeconds is a number key with no catalog range',
+    tr !== undefined && tr.type === 'number' && tr.range === null, tr ? JSON.stringify(tr.range) : 'missing');
+}
+// Defaults of the CROWD-BEHAVIOR keys (crowd unit 2:
+// behaviour generalisation — the fixed target-selection
+// semantics, state definitions and transitions as an
+// entity key, group assignment via behaviorState, and the
+// individual-variation spread. Empty / 0 (the defaults) =
+// the legacy fixed state set; enabling only stands the
+// definition and evaluation layer, the live supply is a
+// follow-on wiring stage. The States definition is a
+// JSON string key with no catalog range, after the
+// gpgpuCrowdPopulate precedent).
+{
+  const cs = M.getKeyEntry('gpgpuCrowdStates');
+  check('default of gpgpuCrowdStates is empty (default definition)', cs !== undefined && cs.default === '', cs ? JSON.stringify(cs.default) : 'missing');
+  check('gpgpuCrowdStates is a string key with no catalog range',
+    cs !== undefined && cs.type === 'string' && cs.range === null, cs ? JSON.stringify(cs.range) : 'missing');
+  const cv = M.getKeyEntry('gpgpuCrowdVariation');
+  check('default of gpgpuCrowdVariation is 0 (no variation)', cv !== undefined && cv.default === 0, cv ? JSON.stringify(cv.default) : 'missing');
+  const cvr = cv?.range;
+  check('gpgpuCrowdVariation range comes from the panel catalog',
+    !!cvr && cvr.min === 0 && cvr.max === 1 && cvr.step === 0.01, JSON.stringify(cvr));
+}
+// Defaults of the OCEAN keys (ocean generator unit,
+// stage 1: a Phillips-spectrum sea-surface field in the
+// field system, generated through the FFT shared
+// component, with the sampling mouth to particles. Off
+// (the default) = no ocean field and the legacy
+// behaviour; the live per-frame supply to the particle
+// path and the surface's own rendering are later
+// stages. The grid size is a select-style panel value
+// and is not registered into the panel catalog, so it
+// carries no catalog range).
+{
+  const oe = M.getKeyEntry('gpgpuOceanEnabled');
+  check('default of gpgpuOceanEnabled is false (no ocean field)', oe !== undefined && oe.default === false, oe ? JSON.stringify(oe.default) : 'missing');
+  check('gpgpuOceanEnabled is a boolean key with no catalog range',
+    oe !== undefined && oe.type === 'boolean' && oe.range === null, oe ? JSON.stringify(oe.range) : 'missing');
+  const ws = M.getKeyEntry('gpgpuOceanWindSpeed');
+  check('default of gpgpuOceanWindSpeed is 10', ws !== undefined && ws.default === 10, ws ? JSON.stringify(ws.default) : 'missing');
+  const wsr = ws?.range;
+  check('gpgpuOceanWindSpeed range comes from the panel catalog',
+    !!wsr && wsr.min === 0.1 && wsr.max === 60 && wsr.step === 0.5, JSON.stringify(wsr));
+  const wd = M.getKeyEntry('gpgpuOceanWindDirection');
+  check('default of gpgpuOceanWindDirection is 0 (+x)', wd !== undefined && wd.default === 0, wd ? JSON.stringify(wd.default) : 'missing');
+  const wdr = wd?.range;
+  check('gpgpuOceanWindDirection range comes from the panel catalog',
+    !!wdr && wdr.min === 0 && wdr.max === 360 && wdr.step === 5, JSON.stringify(wdr));
+  const wh = M.getKeyEntry('gpgpuOceanWaveHeight');
+  check('default of gpgpuOceanWaveHeight is 0.5', wh !== undefined && wh.default === 0.5, wh ? JSON.stringify(wh.default) : 'missing');
+  const whr = wh?.range;
+  check('gpgpuOceanWaveHeight range comes from the panel catalog',
+    !!whr && whr.min === 0 && whr.max === 10 && whr.step === 0.05, JSON.stringify(whr));
+  const gs = M.getKeyEntry('gpgpuOceanGridSize');
+  check('default of gpgpuOceanGridSize is 128', gs !== undefined && gs.default === 128, gs ? JSON.stringify(gs.default) : 'missing');
+  check('gpgpuOceanGridSize is a number key with no catalog range (select-style panel value)',
+    gs !== undefined && gs.type === 'number' && gs.range === null, gs ? JSON.stringify(gs.range) : 'missing');
+  const ex = M.getKeyEntry('gpgpuOceanExtent');
+  check('default of gpgpuOceanExtent is 20', ex !== undefined && ex.default === 20, ex ? JSON.stringify(ex.default) : 'missing');
+  const exr = ex?.range;
+  check('gpgpuOceanExtent range comes from the panel catalog',
+    !!exr && exr.min === 1 && exr.max === 1000 && exr.step === 1, JSON.stringify(exr));
+}
+// Default of the GEOMETRY-REGION key (node geometry
+// region, stage 1: named shape assets stored as
+// generation recipes — each entry stores the pipeline
+// graph that produces it; point sets are regenerated
+// deterministically, never stored. Empty (the default)
+// = no graph shape assets and the legacy behaviour.
+// Stage 1 is the definition/evaluation layer only; the
+// bake supply and the shape stack's 'graph' source are
+// stage 2. Registered as type/default only after the
+// gpgpuCurveAssets precedent, so it carries no catalog
+// range).
+{
+  const sg = M.getKeyEntry('gpgpuShapeGraphAssets');
+  check('default of gpgpuShapeGraphAssets is empty (no graph shape assets)', sg !== undefined && sg.default === '', sg ? JSON.stringify(sg.default) : 'missing');
+  check('gpgpuShapeGraphAssets is a string key with no catalog range',
+    sg !== undefined && sg.type === 'string' && sg.range === null, sg ? JSON.stringify(sg.range) : 'missing');
+}
+// Defaults of the UNIFICATION keys (solver unification
+// framework, stage 1: Kangaroo goal definitions as data —
+// distance / volume / angle / anchor goals projected with
+// the shared XPBD machinery — and the Nucleus solver
+// profile selection. Empty (the default) = no goals and
+// the legacy per-family execution, bit-identical. Stage 1
+// is the definition/evaluation layer only; the unified
+// execution and the GPU connection are stage 2.
+// Registered as type/default only after the
+// gpgpuShapeGraphAssets precedent, so they carry no
+// catalog range).
+{
+  const xg = M.getKeyEntry('gpgpuXpbdGoals');
+  check('default of gpgpuXpbdGoals is empty (no XPBD goals)', xg !== undefined && xg.default === '', xg ? JSON.stringify(xg.default) : 'missing');
+  check('gpgpuXpbdGoals is a string key with no catalog range',
+    xg !== undefined && xg.type === 'string' && xg.range === null, xg ? JSON.stringify(xg.range) : 'missing');
+  const sp = M.getKeyEntry('gpgpuSolverProfile');
+  check('default of gpgpuSolverProfile is empty (legacy per-family execution)', sp !== undefined && sp.default === '', sp ? JSON.stringify(sp.default) : 'missing');
+  check('gpgpuSolverProfile is a string key with no catalog range',
+    sp !== undefined && sp.type === 'string' && sp.range === null, sp ? JSON.stringify(sp.range) : 'missing');
 }
 check('unknown key lookup is undefined', M.getKeyEntry('noSuchKeyAnywhere') === undefined && !M.hasKeyEntry('noSuchKeyAnywhere'));
 

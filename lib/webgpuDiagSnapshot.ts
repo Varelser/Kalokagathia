@@ -59,6 +59,37 @@ export const WEBGPU_DIAG_STALE_FRAME_LAG = 2;
  * regardless of frame lag — e.g. the tab was paused. */
 export const WEBGPU_DIAG_STALE_AGE_MS = 500;
 
+/** How a route-aware diagnostic readback (ETC-DIAG) is served.
+ * The readback instruments that return per-particle data —
+ * captureParticlesRaw, captureGrainsMetrics and the shared
+ * frame provider behind the deterministic capture — resolve
+ * their source through this one decision so the rule lives in
+ * exactly one place:
+ * - 'webgl': the caller reads the WebGL render targets (the
+ *   historical path, unchanged).
+ * - 'webgpu-snapshot': serve the latest completed WebGPU
+ *   diagnostic snapshot, with its freshness metadata.
+ * - 'webgpu-not-ready': no snapshot exists yet — the caller
+ *   must report not-ready, NEVER fall back to the WebGL
+ *   targets (on the WebGPU route they hold frozen pre-route
+ *   snapshots, which is the instrument hole this closes). */
+export type DiagReadbackResolution =
+  | { kind: 'webgl' }
+  | { kind: 'webgpu-snapshot'; snapshot: WebGPUDiagSnapshot; meta: WebGPUDiagSnapshotMeta }
+  | { kind: 'webgpu-not-ready'; meta: WebGPUDiagSnapshotMeta };
+
+export function resolveDiagReadback(
+  route: 'webgl' | 'webgpu',
+  snapshot: WebGPUDiagSnapshot | null,
+  latestFrame: number,
+  nowMs: number,
+): DiagReadbackResolution {
+  if (route !== 'webgpu') return { kind: 'webgl' };
+  const meta = describeWebGPUDiagSnapshot(snapshot, latestFrame, nowMs);
+  if (!snapshot) return { kind: 'webgpu-not-ready', meta };
+  return { kind: 'webgpu-snapshot', snapshot, meta };
+}
+
 export function describeWebGPUDiagSnapshot(
   snapshot: WebGPUDiagSnapshot | null,
   latestFrame: number,

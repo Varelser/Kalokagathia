@@ -140,7 +140,11 @@ export async function runDeterministicMeasurement(
       if (!provider) {
         throw new Error(`deterministic measurement: readback channel disconnected at step ${step}`);
       }
-      const snapshot = provider();
+      // ETC-DIAG: the provider may answer asynchronously
+      // (on the WebGPU route it awaits the step's diagnostic
+      // snapshot pair), so the sample is awaited like the
+      // capture job's per-frame snapshot is.
+      const snapshot = await provider();
       if (!snapshot) {
         throw new Error(`deterministic measurement: readback channel did not respond at step ${step}`);
       }

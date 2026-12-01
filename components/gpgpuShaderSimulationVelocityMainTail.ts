@@ -484,6 +484,14 @@ export interface VelocityTailVariantOptions {
   // right before the output write. Only in this variant;
   // the stock tail string is byte-identical.
   targetSpeed?: boolean;
+  // Action vocabulary expansion (GPU consumption stage):
+  // the rule velocity-effects block, spliced in right
+  // before the target-speed block (or the output write when
+  // target speed is off). Only in this variant; the
+  // material variant selects it while the velocity-effects
+  // pass stands (lib/gpgpuRuleVelEffects.ts — the sampler
+  // strategy accounting is in the preamble chunk).
+  ruleVelEffects?: boolean;
   // Grammar 2.0 stage 2 (slice B4): the age free curves —
   // the tail's 5-point evaluations for the velocity / force
   // targets are replaced by the free-curve evaluations
@@ -508,6 +516,43 @@ const VEL_FRAG_TAIL_AGE_CURVE5_VELOCITY_CALL = /* glsl */ `kaloEvalCurve5(ageNor
 const VEL_FRAG_TAIL_AGE_FREE_VELOCITY_CALL = /* glsl */ `kaloEvalAgeFreeVelocity(ageNorm)`;
 
 const VEL_FRAG_TAIL_OUTPUT_LINE = /* glsl */ `    gl_FragColor = vec4(vel, phaseState);`;
+
+const VEL_FRAG_TAIL_RULE_VEL_EFFECTS_BLOCK = /* glsl */ `    // Rule velocity effects (action vocabulary expansion,
+    // GPU consumption stage): the effects pass's aggregate
+    // for this particle (components/gpgpuRuleVelEffectsPass),
+    // applied in the twin's fixed order — scale, then cap,
+    // then align (the direction rotates toward the align
+    // direction by the amount; the speed is preserved).
+    // Placed before the target-speed block so the global
+    // target speed keeps the tail's final word on magnitude.
+    // TS twin: applyLiveRuleEffectsToVelocity in
+    // lib/gpgpuParticleRulesLive.ts. The aggregate rides
+    // ONE carrier texture (ETC-SAMPLER R1): part A in the
+    // carrier's bottom half, part B in its top half — the
+    // two reads below are the two halves of the one sampler
+    // the preamble declares.
+    if (uRuleVelFxEnabled) {
+      vec4 fxA = texture2D(uRuleVelFxTex, vec2(globalUv.x, globalUv.y * 0.5));
+      vec4 fxB = texture2D(uRuleVelFxTex, vec2(globalUv.x, globalUv.y * 0.5 + 0.5));
+      vel *= fxA.r;
+      float fxSpd = length(vel);
+      if (fxA.g < 1.0e29 && fxSpd > fxA.g && fxSpd > 0.0) {
+        vel *= fxA.g / fxSpd;
+        fxSpd = fxA.g;
+      }
+      if (fxA.b > 0.0 && fxSpd > 0.0) {
+        vec3 fxDir = fxB.xyz;
+        float fxDl = length(fxDir);
+        if (fxDl > 0.0) {
+          vec3 fxU = vel / fxSpd;
+          vec3 fxN = fxU + (fxDir / fxDl - fxU) * fxA.b;
+          float fxNl = length(fxN);
+          if (fxNl > 0.0) vel = (fxN / fxNl) * fxSpd;
+        }
+      }
+    }
+
+`;
 
 const VEL_FRAG_TAIL_FORCE_OVER_LIFETIME_ANCHOR = /* glsl */ `    // Force over Lifetime (Phase AC): scale only the built-in
 `;
@@ -577,10 +622,12 @@ export function buildVelocityTail(options?: VelocityTailVariantOptions): string 
   if (options?.rigidFree) {
     rest = rest.replace(VEL_FRAG_TAIL_FINAL_WRITE, VEL_FRAG_TAIL_RIGID_FREE + VEL_FRAG_TAIL_FINAL_WRITE);
   }
-  if (options?.targetSpeed) {
+  if (options?.targetSpeed || options?.ruleVelEffects) {
     rest = rest.replace(
       VEL_FRAG_TAIL_OUTPUT_LINE,
-      VEL_FRAG_TAIL_TARGET_SPEED_BLOCK + VEL_FRAG_TAIL_OUTPUT_LINE,
+      (options?.ruleVelEffects ? VEL_FRAG_TAIL_RULE_VEL_EFFECTS_BLOCK : '')
+      + (options?.targetSpeed ? VEL_FRAG_TAIL_TARGET_SPEED_BLOCK : '')
+      + VEL_FRAG_TAIL_OUTPUT_LINE,
     );
   }
   if (options?.ageFreeForce) {

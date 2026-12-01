@@ -64,10 +64,12 @@ export type PipelineValueType =
   | 'StateId'
   | 'Mask'
   | 'Group'
-  | 'Display';
+  | 'Display'
+  | 'List'
+  | 'Shape';
 
 export const PIPELINE_VALUE_TYPES: readonly PipelineValueType[] = [
-  'Scalar', 'Vec3', 'Bool', 'StateId', 'Mask', 'Group', 'Display',
+  'Scalar', 'Vec3', 'Bool', 'StateId', 'Mask', 'Group', 'Display', 'List', 'Shape',
 ];
 
 /** The only sanctioned implicit conversions (分岐D). */
@@ -104,7 +106,8 @@ export type PipelineNodeCategory =
   | 'conversion'
   | 'action'
   | 'pipeline'
-  | 'container';
+  | 'container'
+  | 'shape';
 
 export interface PipelineNodeDef {
   kind: string;
@@ -145,6 +148,21 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
       kind: 'hit', category: 'source', label: 'Contact',
       inputs: [], outputs: [port('hit', 'Bool'), port('hits', 'Scalar')],
     },
+    // -- static lists (WP28 stage 1; authoring-time values) ------------------
+    {
+      kind: 'list-named', category: 'source', label: 'Named List',
+      inputs: [], outputs: [port('list', 'List')],
+    },
+    {
+      kind: 'list-series', category: 'source', label: 'Series',
+      inputs: [port('start', 'Scalar'), port('step', 'Scalar'), port('count', 'Scalar')],
+      outputs: [port('list', 'List')],
+    },
+    {
+      kind: 'list-range', category: 'source', label: 'Range',
+      inputs: [port('lo', 'Scalar'), port('hi', 'Scalar'), port('count', 'Scalar')],
+      outputs: [port('list', 'List')],
+    },
     // -- container (分岐B) -----------------------------------------------------
     {
       kind: 'rule-box', category: 'container', label: 'Rule',
@@ -178,6 +196,11 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
       outputs: [port('value', 'Scalar'), port('centroid', 'Vec3')],
     },
     {
+      kind: 'data-match', category: 'condition', label: 'Data Match',
+      inputs: [port('a', 'Group'), port('b', 'Group')],
+      outputs: [port('pairs', 'Group')],
+    },
+    {
       kind: 'prev', category: 'condition', label: 'Previous Value',
       inputs: [port('value', 'Scalar')], outputs: [port('value', 'Scalar')],
     },
@@ -193,6 +216,23 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
     {
       kind: 'logic-not', category: 'logic', label: 'Not',
       inputs: [port('in', 'Bool')], outputs: [port('result', 'Bool')],
+    },
+    // -- list operations (WP28 stage 1; static, order is meaningful) ---------
+    {
+      kind: 'list-item', category: 'logic', label: 'List Item',
+      inputs: [port('list', 'List'), port('index', 'Scalar')], outputs: [port('value', 'Scalar')],
+    },
+    {
+      kind: 'list-shift', category: 'logic', label: 'List Shift',
+      inputs: [port('list', 'List'), port('offset', 'Scalar')], outputs: [port('list', 'List')],
+    },
+    {
+      kind: 'list-sort', category: 'logic', label: 'List Sort',
+      inputs: [port('list', 'List')], outputs: [port('list', 'List')],
+    },
+    {
+      kind: 'list-length', category: 'logic', label: 'List Length',
+      inputs: [port('list', 'List')], outputs: [port('value', 'Scalar')],
     },
     {
       kind: 'logic-xor', category: 'logic', label: 'Xor',
@@ -352,6 +392,36 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
     {
       kind: 'cluster-output', category: 'pipeline', label: 'Cluster Output',
       inputs: [port('value', 'Scalar')], outputs: [],
+    },
+    // Geometry region (shapes as values). A Shape value is a
+    // reference by construction: the graph carries the producing
+    // node, and the shape-graph evaluator (lib/gpgpuShapeGraph.ts)
+    // materialises the point set deterministically from the
+    // node recipe. No implicit conversions involve Shape.
+    {
+      kind: 'shape-from-curve', category: 'shape', label: 'Shape from Curve',
+      inputs: [], outputs: [port('shape', 'Shape')],
+    },
+    {
+      kind: 'shape-sweep', category: 'shape', label: 'Shape Sweep',
+      inputs: [], outputs: [port('shape', 'Shape')],
+    },
+    {
+      kind: 'shape-transform', category: 'shape', label: 'Shape Transform',
+      inputs: [port('shape', 'Shape')], outputs: [port('shape', 'Shape')],
+    },
+    {
+      kind: 'shape-displace', category: 'shape', label: 'Shape Displace',
+      inputs: [port('shape', 'Shape'), port('amount', 'Scalar', { required: false })],
+      outputs: [port('shape', 'Shape')],
+    },
+    {
+      kind: 'shape-merge', category: 'shape', label: 'Shape Merge',
+      inputs: [port('shape', 'Shape', { variadic: true })], outputs: [port('shape', 'Shape')],
+    },
+    {
+      kind: 'shape-output', category: 'shape', label: 'Shape Output',
+      inputs: [port('shape', 'Shape')], outputs: [port('shape', 'Shape')],
     },
   ]);
 

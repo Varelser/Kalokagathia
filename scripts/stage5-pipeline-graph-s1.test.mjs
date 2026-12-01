@@ -137,9 +137,9 @@ const graph = {
     P.pipelinePortType('force-gate', 'input', 'target') === 'Group');
   check('b5 display output is Display type',
     P.pipelinePortType('display', 'output', 'display') === 'Display');
-  check('b6 value types are exactly the seven of DESIGN §2',
+  check('b6 value types are the seven of DESIGN §2 plus List (WP28 stage 1) plus Shape (GEOMETRY-REGION)',
     sameJson([...P.PIPELINE_VALUE_TYPES],
-      ['Scalar', 'Vec3', 'Bool', 'StateId', 'Mask', 'Group', 'Display']));
+      ['Scalar', 'Vec3', 'Bool', 'StateId', 'Mask', 'Group', 'Display', 'List', 'Shape']));
   check('b7 force-chunk resolves a real chunk name',
     P.pipelineForceChunkName({ id: 'f', kind: 'force-chunk', label: 'F', enabled: true, params: { chunk: 'wind' } }) === 'wind');
   check('b8 force-chunk rejects an unknown chunk name',

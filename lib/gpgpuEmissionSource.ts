@@ -52,7 +52,7 @@ type EmissionConfig = Pick<ParticleConfig,
   | 'gpgpuEmitSource' | 'gpgpuEmitBitmapThreshold' | 'gpgpuEmitBitmapDepth' | 'gpgpuEmitBitmapInvert'
   | 'gpgpuEmitPathSpeed' | 'gpgpuEmitMaskEnabled'
   | 'gpgpuSteerSeekPath' | 'gpgpuSteerSeekPaths' | 'gpgpuSteerSeekPathSvg'
-  | 'gpgpuSteerSeekPathSvgScale' | 'gpgpuSteerSeekPathSlot'
+  | 'gpgpuSteerSeekPathSvgScale' | 'gpgpuSteerSeekPathSlot' | 'gpgpuCurveAssets'
   | 'gpgpuMaskMap' | 'gpgpuMaskMapWidth' | 'gpgpuMaskMapHeight'
   | 'gpgpuMaskMode' | 'gpgpuMaskThreshold' | 'gpgpuMaskInvert'>;
 

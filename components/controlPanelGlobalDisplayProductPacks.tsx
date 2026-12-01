@@ -2,6 +2,7 @@ import React from 'react';
 
 import { Toggle } from './controlPanelParts';
 import { PRODUCT_PACK_BUNDLES } from '../lib/productPackLibrary';
+import { coverageTargetKeyLabel, productPackFamilyLabel, specialistFamilyLabel } from '../lib/productPackLibraryTypes';
 import type { CustomProductPackRecord } from '../lib/productPackCustomLibrary';
 import { DETAIL_SECTION_SCOPES, type GlobalDisplayProductPackState, type ProductPackDetailControl, type ProductPackDetailGroup, type ProductPackDetailScope } from './useGlobalDisplayProductPacks';
 
@@ -95,22 +96,22 @@ export const GlobalDisplayProductPacksSection: React.FC<GlobalDisplayProductPack
             className={`rounded border px-2 py-2 text-left transition-colors ${active ? 'border-cyan-300/40 bg-cyan-400/10 text-cyan-100' : 'border-white/10 bg-black/10 text-white/70 hover:bg-white/5'}`}
           >
             <div className="flex items-center justify-between gap-2 text-[9px] uppercase tracking-widest"><span>{bundle.label}</span><span className="font-mono text-white/60">{scorecard ? `${scorecard.coverageScore}%` : '--'}</span></div>
-            <div className="mt-1 text-[9px] leading-relaxed text-white/45">{bundle.family} · {bundle.emphasis.join(' · ')}</div>
+            <div className="mt-1 text-[9px] leading-relaxed text-white/45">{productPackFamilyLabel(bundle.family)} · {bundle.emphasis.join(' · ')}</div>
             <div className="mt-1 text-[9px] text-white/30">solver · {bundle.solverFamilies.join(' · ')}</div>
-            <div className="mt-1 text-[9px] text-white/20">specialist · {bundle.specialistFamilies.join(' · ')}</div>
+            <div className="mt-1 text-[9px] text-white/20">specialist · {bundle.specialistFamilies.map(specialistFamilyLabel).join(' · ')}</div>
           </button>
         );
       })}
     </div>
     <div className="mt-2 text-[9px] text-white/40">
-      Product parity pack library for TouchDesigner / Trapcode / Universe / Houdini / Niagara / Geometry Nodes style bundles.
+      Product pack library — preset bundles of the Konis / Physis / Rhoe / Praxis / Tekton / Mechane / Kosmos families.
     </div>
     <div className="mt-3 grid grid-cols-2 gap-2">
       <div className="rounded border border-white/10 bg-black/20 p-2">
         <div className="text-[9px] uppercase tracking-widest text-white/40">Current coverage</div>
         <div className="mt-1 text-sm font-bold text-white/85">{currentCoverageProgress.coverageScore}%</div>
         <div className="mt-1 text-[9px] text-white/45">{currentCoverageProgress.targetHitCount}/{currentCoverageProgress.targetTotal} targets</div>
-        <div className="mt-1 text-[9px] text-white/30">specialist {coverageProfile.specialistFamilies.join(' · ') || 'none'}</div>
+        <div className="mt-1 text-[9px] text-white/30">specialist {coverageProfile.specialistFamilies.map(specialistFamilyLabel).join(' · ') || 'none'}</div>
         <div className="mt-1 text-[9px] text-white/25">physical {coverageProfile.physicalFamilies.join(' · ') || 'none'}</div>
         <div className="mt-1 text-[9px] text-white/25">geometry {coverageProfile.geometryFamilies.join(' · ') || 'none'}</div>
         <div className="mt-1 text-[9px] text-white/25">temporal {coverageProfile.temporalFamilies.join(' · ') || 'none'}</div>
@@ -130,8 +131,8 @@ export const GlobalDisplayProductPacksSection: React.FC<GlobalDisplayProductPack
       </div>
       <div className="text-[9px] text-white/45">
         {activeProductPackScorecard
-          ? `${activeProductPackScorecard.targetHitCount}/${activeProductPackScorecard.targetTotal} targets · solver ${activeProductPackScorecard.solverFamilies.join(' · ') || 'none'} · specialist ${activeProductPackScorecard.specialistFamilies.join(' · ') || 'none'} · physical ${activeProductPackScorecard.physicalFamilies.join(' · ') || 'none'} · geometry ${activeProductPackScorecard.geometryFamilies.join(' · ') || 'none'} · temporal ${activeProductPackScorecard.temporalFamilies.join(' · ') || 'none'} · missing ${activeProductPackScorecard.missingTargets.slice(0, 4).join(' · ') || 'none'}`
-          : `Custom config · ${currentCoverageProgress.gapTargets.slice(0, 4).join(' · ') || 'no gap preview'}`}
+          ? `${activeProductPackScorecard.targetHitCount}/${activeProductPackScorecard.targetTotal} targets · solver ${activeProductPackScorecard.solverFamilies.join(' · ') || 'none'} · specialist ${activeProductPackScorecard.specialistFamilies.map(specialistFamilyLabel).join(' · ') || 'none'} · physical ${activeProductPackScorecard.physicalFamilies.join(' · ') || 'none'} · geometry ${activeProductPackScorecard.geometryFamilies.join(' · ') || 'none'} · temporal ${activeProductPackScorecard.temporalFamilies.join(' · ') || 'none'} · missing ${activeProductPackScorecard.missingTargets.slice(0, 4).map(coverageTargetKeyLabel).join(' · ') || 'none'}`
+          : `Custom config · ${currentCoverageProgress.gapTargets.slice(0, 4).map(coverageTargetKeyLabel).join(' · ') || 'no gap preview'}`}
       </div>
     </div>
     <div className="mt-3 rounded border border-white/10 bg-black/20 p-2">

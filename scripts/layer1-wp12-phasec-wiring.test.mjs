@@ -265,8 +265,14 @@ try {
     // determination under the opt-in key — the minimal form's
     // "untouched" premise is superseded by that authorized change;
     // new block sha pinned here).
+    // Pin updated 2026-12-01 (GS-17 stage 2): the resolved effective
+    // clamp (ResolvedLiquid.maxSpeed) is handed to the pass right
+    // after resolveLiquid in runLiquidSolveStep
+    // (liquidPass.setMaxSpeed) — the GS-17 pin follow-up reached
+    // stage6-liquid-fps (d) but missed this test; same value as
+    // that pin.
     check('e invariance: the stage-6 liquid block keeps its sha256 pin (full-form value)',
-      sha256(liquidBlock) === '341a1f2570b9a1e3da629dfe8f0ff82138574fddc0107dbb10892bba1c1885b3',
+      sha256(liquidBlock) === '0c5e233d31f713b53111daf6bd7f72a0705b9e07037137dc2c9630fca595f7ac',
       sha256(liquidBlock));
     check('e invariance: the gated runner consumes none of the grammar modules',
       !passes.includes('decideAdaptiveStep') && !passes.includes('adaptiveStepParamsFromTolerance')

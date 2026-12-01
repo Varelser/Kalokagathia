@@ -3,6 +3,58 @@ import React from 'react';
 import { Slider, Toggle } from './controlPanelParts';
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
 import { OBJ_GEOM_TRIANGLE_BUDGET, describeObjGeomSource } from '../lib/objMesh';
+import { downscaledDataUrl, loadPickedImage } from './controlPanelGlobalDisplayGpgpuForcesMapBlocks';
+
+/** Opacity map row (WP27): a plain image pick for the
+ *  geometry opacity map — file to a downscaled data URL,
+ *  preview, clear. (The derived-source buttons of the
+ *  layer MapSourceBlock do not belong to this channel.) */
+const OpacityMapRow: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const source = config.gpgpuOpacityMapSource;
+  const handleFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const img = await loadPickedImage(file);
+      const url = downscaledDataUrl(img, 256);
+      if (url) updateConfig('gpgpuOpacityMapSource', url);
+    } catch {
+      // Unreadable file: keep the previous source untouched.
+    }
+  };
+  return (
+    <div className="mb-2 mt-2 rounded border border-white/10 bg-white/5 p-2">
+      <div className="mb-1 text-[9px] font-bold uppercase tracking-widest text-white/50">Opacity Map（不透明度マップ・WP27）</div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="cursor-pointer rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10">
+          画像を開く
+          <input
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(event) => {
+              void handleFile(event.target.files?.[0]);
+              event.target.value = '';
+            }}
+          />
+        </label>
+        {source && (
+          <>
+            <img src={source} alt="" className="h-8 w-8 rounded border border-white/20 object-cover" />
+            <button
+              onClick={() => updateConfig('gpgpuOpacityMapSource', '')}
+              className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
+            >
+              クリア
+            </button>
+          </>
+        )}
+      </div>
+      <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+        ジオメトリの最終的な不透明度に、マップの輝度（上面投影）を掛けます。未指定では従来どおりです。
+      </div>
+    </div>
+  );
+};
 
 export const GlobalDisplayGpgpuAdvancedRenderSection: React.FC<GlobalDisplayEffectsSharedProps> = ({
   config,
@@ -52,6 +104,8 @@ export const GlobalDisplayGpgpuAdvancedRenderSection: React.FC<GlobalDisplayEffe
           <Slider label="IBL Intensity （環境光・Phase AL）" value={config.gpgpuGeomIblIntensity} min={0} max={2} step={0.01} onChange={(v) => updateConfig('gpgpuGeomIblIntensity', v)} />
           <Slider label="Geom Metalness （金属度・Phase 16）" value={config.gpgpuGeomMetalness} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuGeomMetalness', v)} />
           <Slider label="Geom Roughness （粗さ・Phase 16）" value={config.gpgpuGeomRoughness} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuGeomRoughness', v)} />
+          <Slider label="Geom Opacity （不透明度・WP27）" value={config.gpgpuGeomOpacity} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuGeomOpacity', v)} />
+          <OpacityMapRow config={config} updateConfig={updateConfig} />
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
             背景（画像は equirect、グラデーションは環境ベイク）を照明としてサンプルし、拡散＋反射でジオメトリへ足します。0 の間は従来の見た目のままです。
           </div>

@@ -125,6 +125,17 @@ export function normalizeParticleContrast<T extends Pick<ParticleConfig, 'partic
 //   cluster colour    gpgpuRigidClusterColorEnabled
 //   aux inherit mix   gpgpuAuxInheritColor (> 0 is active)
 //
+// The slot inheritance rates (GS-03 gap 2: gpgpuAuxInherit-
+// Slot0Mix / Slot1Mix / Slot2Mix) are NOT colour features
+// and are never rewritten here, but their priority is fixed
+// by the same resolution order: they take effect only
+// through the inheritance colour read (auxInheritSlotMix-
+// Active in lib/auxInherit.ts requires the colour mix
+// active), so with the master off — which forces
+// gpgpuAuxInheritColor to 0 — the rates are inert, and with
+// gpgpuAuxInheritSlots at 0 (no inheritance texture) they
+// are inert regardless of the master.
+//
 // The master key gpgpuColorMasterEnabled sits in front of
 // all of them HERE, in the config resolution layer — not
 // inside the shader builders — so a resolved config with
@@ -168,9 +179,11 @@ export function resolveColorMaster(config: ParticleConfig): ParticleConfig {
   if (!config.gpgpuVelColorEnabled
     && !config.gpgpuAgeColorEnabled
     && !config.gpgpuGradEnabled
+    && !config.gpgpuNodeColorEnabled
     && !config.gpgpuAttrColorEnabled
     && !config.gpgpuGroupColorEnabled
     && !config.gpgpuRigidClusterColorEnabled
+    && !config.gpgpuSplatSh1Enabled
     && !(config.gpgpuAuxInheritColor > 0)) {
     return config;
   }
@@ -179,9 +192,11 @@ export function resolveColorMaster(config: ParticleConfig): ParticleConfig {
     gpgpuVelColorEnabled: false,
     gpgpuAgeColorEnabled: false,
     gpgpuGradEnabled: false,
+    gpgpuNodeColorEnabled: false,
     gpgpuAttrColorEnabled: false,
     gpgpuGroupColorEnabled: false,
     gpgpuRigidClusterColorEnabled: false,
+    gpgpuSplatSh1Enabled: false,
     gpgpuAuxInheritColor: 0,
   };
 }
@@ -202,11 +217,41 @@ export function resolveColorMaster(config: ParticleConfig): ParticleConfig {
  * linearity. No new persistent key: eligibility is derived
  * from the existing master and splat keys, so the key
  * fingerprint does not move.
+ *
+ * GS-15 branch: within this eligible state, when the
+ * columns payload carries a per-splat shY (file ingest
+ * only), the variant is the SH sub-variant instead — its
+ * output is the per-splat Y = shY * SH_DEGREE_0_BASIS + 0.5
+ * rather than the tint's luminance. Payload presence is
+ * not a config fact, so that half of the branch is the
+ * predicate splatColumnsShYActive in
+ * lib/gpgpuSplatColumns.ts (next to splatColumnsColorActive;
+ * this layer cannot import the columns store without a
+ * cycle), and the draw assets compose the two halves.
  */
 export function splatFastPathEligible(
   config: Pick<ParticleConfig, 'gpgpuColorMasterEnabled' | 'gpgpuSplatEnabled'>,
 ): boolean {
   return config.gpgpuSplatEnabled === true && !colorMasterEnabled(config);
+}
+
+/**
+ * GS-03 gap closure, unit 2 (stage B): the Aux-side REP is
+ * seeded from the stage-A lineage snapshot, so its enabling
+ * key cannot stand alone — wherever gpgpuAuxRulesEnabled is
+ * on, gpgpuAuxLineageEnabled is resolved on with it (the
+ * seed's source). A config with the rules key off is
+ * returned untouched, and an already-satisfied config is
+ * returned as-is. The runtime applies the same resolution
+ * at its allocation point (useGpgpuRuntime), so the lineage
+ * targets exist for every config view that has the rules
+ * key on.
+ */
+export function resolveAuxRulesLineage(config: ParticleConfig): ParticleConfig {
+  if (config.gpgpuAuxRulesEnabled === 0 || config.gpgpuAuxLineageEnabled === 1) {
+    return config;
+  }
+  return { ...config, gpgpuAuxLineageEnabled: 1 };
 }
 
 export function normalizeConfig(candidate: Partial<ParticleConfig> | null | undefined): ParticleConfig {
@@ -218,7 +263,7 @@ export function normalizeConfig(candidate: Partial<ParticleConfig> | null | unde
     mergedArrayConfig[key] = Array.isArray(value) ? [...value] : [...defaultArrayConfig[key]];
   }
   merged.synthPattern = normalizeSynthPattern(merged.synthPattern);
-  return normalizeParticleContrast(resolveColorMaster(merged));
+  return normalizeParticleContrast(resolveAuxRulesLineage(resolveColorMaster(merged)));
 }
 
 export function normalizeSequenceTransitionEasing(value: unknown): SequenceTransitionEasing {

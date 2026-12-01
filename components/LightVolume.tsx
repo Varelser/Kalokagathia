@@ -252,6 +252,18 @@ export const LightVolume: React.FC<{ config: ParticleConfig }> = ({ config }) =>
   useFrame(() => {
     if (!volumeMaterial) return;
     const u = volumeMaterial.uniforms;
+    // uResolution is the shared screen-space denominator for
+    // every fragment block that samples at gl_FragCoord (the
+    // depth occlusion / intersection blocks and the particle-
+    // density attenuation), so it is synced unconditionally:
+    // the density variant runs without a depth source, and
+    // while this sync lived inside the depth branch below the
+    // uniform kept its (1, 1) default there, pinning every
+    // fragment to the density field's corner texel
+    // (ClampToEdge) and flattening the attenuation to a
+    // screen-wide constant.
+    const size = gl.getDrawingBufferSize(new THREE.Vector2());
+    (u.uResolution.value as THREE.Vector2).set(Math.max(1, size.x), Math.max(1, size.y));
     const source = depthOcclusion > 0 || depthIntersectOn ? (depthSource ?? getSceneDepthSource()) : null;
     if (source) {
       u.uSceneDepth.value = source.texture;
@@ -260,8 +272,6 @@ export const LightVolume: React.FC<{ config: ParticleConfig }> = ({ config }) =>
       u.uDepthIntersect.value = depthIntersectStrength;
       u.uCamNear.value = source.near;
       u.uCamFar.value = source.far;
-      const size = gl.getDrawingBufferSize(new THREE.Vector2());
-      (u.uResolution.value as THREE.Vector2).set(Math.max(1, size.x), Math.max(1, size.y));
     } else {
       u.uSceneDepth.value = null;
       u.uDepthReady.value = 0;

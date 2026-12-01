@@ -79,6 +79,7 @@ import {
   OPERATOR_STARTER_PRESETS,
 } from './operatorGeneratedStarters';
 import { PRODUCT_PACK_BUNDLES } from './productPackLibrary';
+import { productPackFamilyLabel } from './productPackLibraryTypes';
 
 export const PRESET_HIERARCHY_VERSION = 1;
 
@@ -137,7 +138,7 @@ function productPackFamilies(): PresetHierarchyFamily[] {
   }
   return [...byFamily.entries()].map(([familyId, records]) => family(
     `packs-${familyId}`,
-    familyId.charAt(0).toUpperCase() + familyId.slice(1),
+    productPackFamilyLabel(familyId),
     records,
   ));
 }

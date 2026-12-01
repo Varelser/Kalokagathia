@@ -35,7 +35,7 @@ export type { GpgpuEmitShape };
  * The implementation lives in lib/seededRng.ts (2026-11-14 perf stage-2
  * split) and is re-exported here for existing importers. */
 import { createSeededRng } from './seededRng';
-import { directedInitialVelocity } from './gpgpuLifecycle';
+import { directedInitialVelocityEx } from './gpgpuLifecycle';
 export { createSeededRng };
 
 export interface GpgpuInitialData {
@@ -55,6 +55,21 @@ export interface GpgpuInitialData {
    * than dropping the lane silently.
    */
   orientData?: Float32Array;
+  /**
+   * Liquid q seed (BK-RF-FIX): per-particle parked DFSPH
+   * state, count x 2 (q_den, q_div interleaved) — the liquid
+   * solver's only frame-crossing state, restored from a
+   * state-cache frame's liquid q channel. Present only when
+   * the restored frame carried the channel; the seeded bake
+   * never produces it — a fresh pool's solver starts from
+   * q = 0 inside the liquid pass itself, exactly as before.
+   * The applier is the only consumer: it injects the lane
+   * into the liquid pass through the checkpoint bridge's
+   * live hooks and refuses an apply whose q it cannot place,
+   * rather than dropping the lane silently (the orientData
+   * discipline, applied to the solver half).
+   */
+  liquidQData?: Float32Array;
 }
 
 export interface GpgpuAgePhaseOptions {
@@ -83,7 +98,7 @@ export interface GpgpuEmitOptions {
    *  seeded RNG (and discarded), so the positions and ages are
    *  bit-identical to the cube bake — only the velocities
    *  differ. Null / absent = the legacy cube scatter. */
-  initialVelocity?: { dir: { x: number; y: number; z: number }; speed: number; spread: number } | null;
+  initialVelocity?: { dir: { x: number; y: number; z: number }; speed: number; spread: number; coneAngle?: number; speedWidth?: number } | null;
   /** Emission cloud (stage 2, E3): a baked sample cloud in
    *  the morph layout (texSize² × RGBA, world units) — the
    *  morph target's cloud or the bitmap cloud of
@@ -132,6 +147,17 @@ export interface GpgpuEmitOptions {
    *  exactly the legacy emitter, so routing it here also
    *  reproduces the legacy arrays bit for bit. */
   emitterList?: readonly ResolvedEmitter[] | null;
+  /** Per-element source clouds (EMIT-REF): sample clouds
+   *  built by lib/gpgpuEmitterSource.ts
+   *  buildEmitterSourceClouds, aligned with emitterList by
+   *  index. While an element's cloud is present, ITS
+   *  particles place from the cloud (the element transform
+   *  still frames the placement), superseding the pool-wide
+   *  cloud for those particles; null entries and elements
+   *  without a cloud keep the existing law. Cloud placement
+   *  consumes no draws, so ages and velocities stay
+   *  bit-identical. Null / absent = no per-element sources. */
+  emitterSources?: readonly (Float32Array | null)[] | null;
   /** Path emission (stage 2, E3): the resolved steering-path
    *  asset (lib/gpgpuEmissionSource.ts resolveEmissionPath).
    *  While present, each particle is placed on the polyline
@@ -205,10 +231,12 @@ export function buildGpgpuInitialData(
   const emitList = emitOptions?.emitterList && emitOptions.emitterList.length > 0
     ? emitOptions.emitterList
     : null;
+  const emitSources = emitOptions?.emitterSources ?? null;
   for (let i = 0; i < count; i++) {
     // The particle's own emitter (list route only): its law
     // supersedes the single-emitter inputs for this particle.
-    const ek = emitList ? emitList[emitterIndexForIndex(emitList, i, texSize)] : null;
+    const ekIndex = emitList ? emitterIndexForIndex(emitList, i, texSize) : -1;
+    const ek = emitList && ekIndex >= 0 ? emitList[ekIndex] : null;
     const pShape = ek ? ek.def.shape : shape;
     const pLightPos = ek ? ek.lightPos : emitOptions?.lightPos;
     const pTransform = ek ? ek.def.transform : transform;
@@ -235,7 +263,9 @@ export function buildGpgpuInitialData(
     let py = 0;
     let pz = 0;
     let pathTangent: [number, number, number] | null = null;
-    let cloudForParticle = emitCloud;
+    // EMIT-REF: the particle's own emitter source cloud
+    // supersedes the pool-wide cloud for this particle.
+    let cloudForParticle = (ekIndex >= 0 && emitSources ? emitSources[ekIndex] ?? null : null) ?? emitCloud;
     const attempts = emitMaskAccept ? 12 : 1;
     for (let attempt = 0; attempt < attempts; attempt++) {
       let [cx, cy, cz] = sampleEmitShape(pShape, random, r, pLightPos);
@@ -309,7 +339,10 @@ export function buildGpgpuInitialData(
     if (directed) {
       const u = ((i % texSize) + 0.5) / texSize;
       const v = (Math.floor(i / texSize) + 0.5) / texSize;
-      const vel = directedInitialVelocity(directed.dir, u, v, directed.speed, directed.spread);
+      // EMIT-VEL: the Ex law delegates to the legacy law
+      // verbatim while neither direct value is authored, so
+      // existing bakes stay bit-identical.
+      const vel = directedInitialVelocityEx(directed.dir, u, v, directed.speed, directed.spread, directed.coneAngle ?? 0, directed.speedWidth ?? 0);
       velData[i * 4] = vel.x;
       velData[i * 4 + 1] = vel.y;
       velData[i * 4 + 2] = vel.z;
@@ -370,13 +403,24 @@ export function buildGpgpuInitialDataFromStateFrame(args: {
    *  A present-but-mis-sized buffer refuses the whole
    *  conversion (null), like every other lane here. */
   orientations?: Float32Array;
+  /** Per-particle parked liquid q, count x 2 (q_den, q_div
+   *  interleaved), from a v1 cache frame's liquid q channel
+   *  (BK-RF-FIX). Optional under the same discipline as the
+   *  posture lane: absent = no solver state to restore (the
+   *  resume restarts the solver from q = 0, the pre-channel
+   *  behaviour); present-but-mis-sized refuses the whole
+   *  conversion (null). */
+  liquidQ?: Float32Array;
 }): GpgpuInitialData | null {
-  const { count, positions, velocities, ages, orientations } = args;
+  const { count, positions, velocities, ages, orientations, liquidQ } = args;
   if (!Number.isInteger(count) || count <= 0) return null;
   if (positions.length !== count * 3 || velocities.length !== count * 3 || ages.length !== count) {
     return null;
   }
   if (orientations !== undefined && orientations.length !== count * 4) {
+    return null;
+  }
+  if (liquidQ !== undefined && liquidQ.length !== count * 2) {
     return null;
   }
   const posData = new Float32Array(count * 4);
@@ -392,9 +436,18 @@ export function buildGpgpuInitialDataFromStateFrame(args: {
     // velData w (Kuramoto phase) stays 0 — the bake's seed
     // value, see the header note.
   }
-  if (orientations === undefined) return { posData, velData };
-  // Posture lane: copied verbatim (the stored shape IS the
-  // Orient target's shape, so no interleave is needed). The
-  // copy detaches the seed from the cache's frame buffer.
-  return { posData, velData, orientData: new Float32Array(orientations) };
+  const out: GpgpuInitialData = { posData, velData };
+  if (orientations !== undefined) {
+    // Posture lane: copied verbatim (the stored shape IS the
+    // Orient target's shape, so no interleave is needed). The
+    // copy detaches the seed from the cache's frame buffer.
+    out.orientData = new Float32Array(orientations);
+  }
+  if (liquidQ !== undefined) {
+    // Liquid q lane: copied verbatim (the stored interleaved
+    // shape is the lane's shape end to end). The copy
+    // detaches the seed from the cache's frame buffer.
+    out.liquidQData = new Float32Array(liquidQ);
+  }
+  return out;
 }

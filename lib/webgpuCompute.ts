@@ -36,15 +36,52 @@ import {
   GRAINS_DEM_DT,
   grainsDemAccumulate,
   grainsDemQualityStep,
+  type GrainsDemSubSphere,
 } from './gpgpuGrains';
 import type { WebGPUDiagSnapshot } from './webgpuDiagSnapshot';
 import { LIVE_RULE_MASK_FULL_PERMIT } from './gpgpuParticleRulesLive';
+import { noteCpuReadback } from './gpgpuReadbackCounter';
 import { createCapabilityRegistry, type CapabilityRegistry } from './capabilityRegistry';
 import {
+  createEntryPointBindGroupLayout,
   createWebgpuFreeList,
   destroyWebgpuFreeList,
+  encodeFreeListInit,
+  type FreeListBindingDecl,
   type WebgpuFreeListState,
 } from './webgpuFreeList';
+import {
+  buildSphGridVelWgsl,
+  consumeSphGridStatsReadback,
+  createWebgpuSphGrid,
+  destroyWebgpuSphGrid,
+  encodeSphGridBuild,
+  resolveSphGrid,
+  sphGridPlanKey,
+  type WebgpuSphGridState,
+} from './webgpuSphGrid';
+import {
+  consumeSphJudgeCountersReadback,
+  createWebgpuSphState,
+  destroyWebgpuSphState,
+  encodeSphJudge,
+  encodeSphStateInit,
+  type WebgpuSphStateState,
+} from './webgpuSphState';
+import {
+  createWebgpuSleeping,
+  destroyWebgpuSleeping,
+  encodeSleepingInit,
+  encodeSleepingStep,
+  type WebgpuSleepingState,
+} from './webgpuSleeping';
+import {
+  createWebgpuSleepingConsumer,
+  destroyWebgpuSleepingConsumer,
+  encodeSleepingAliveRebuild,
+  encodeSleepingAttrPublish,
+  type WebgpuSleepingConsumerState,
+} from './webgpuSleepingConsumer';
 
 const VEL_WGSL = /* wgsl */ `
 struct Uniforms {
@@ -1830,10 +1867,17 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // push-outs outside the substeps, as the design specifies.
 // ---------------------------------------------------------------------
 
-const DEM_UNIFORM_BYTES = 256;
+// 512 bytes (model 7): the struct itself is 384 bytes — the
+// legacy 60 slots plus the sub-sphere table (8 vec4f) and the
+// third principal inertia. The buffer size only needs to cover
+// the struct; 512 keeps 16-byte alignment headroom.
+const DEM_UNIFORM_BYTES = 512;
 // Storage buffers bound by the DEM force pass (uniform excluded):
-// pos, vel, angVel, hist, boundaryHist, force, torque, cellCount,
-// cellSlots, stats. The device must grant at least this many
+// pos, vel, angVel, hist, boundaryHist, contrib, cellCount,
+// cellSlots, stats, quat (model 5). Force and torque contributions
+// share ONE buffer (forces in the first N*S slots, torques in the
+// second N*S) because real devices can cap storage buffers per
+// shader stage at 10. The device must grant at least this many
 // storage buffers per shader stage (init requests the adapter
 // maximum; the step checks the granted limit before activating).
 const DEM_REQUIRED_STORAGE_BUFFERS = 10;
@@ -1895,6 +1939,13 @@ struct DemUniforms {
   emitLightPosY : f32,
   emitLightPosZ : f32,
   diameter : f32,
+  clumpOffset : f32,
+  inertiaPar : f32,
+  inertiaPerp : f32,
+  circumRadius : f32,
+  subCount : f32,
+  subTable : array<vec4f, 8>,
+  inertiaZ : f32,
 };
 @group(0) @binding(0) var<uniform> du : DemUniforms;
 
@@ -1915,6 +1966,36 @@ fn demCellCoord(idx: i32) -> vec3i {
   let y = idx / (dx * dz);
   return vec3i(x, y, z);
 }
+// Sphere clump (model 5): quaternion helpers, the WGSL twins of
+// lib/rigidBodies.ts (quat layout (x, y, z, w), Hamilton product).
+fn demQuatMul(a: vec4f, b: vec4f) -> vec4f {
+  return vec4f(
+    a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+    a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z);
+}
+fn demQuatConj(q: vec4f) -> vec4f { return vec4f(-q.xyz, q.w); }
+fn demQuatRotate(q: vec4f, v: vec3f) -> vec3f {
+  let t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
+}
+// Sub-spheres per grain (1 = single sphere, the legacy solver).
+fn demSubCount() -> u32 { return u32(du.subCount + 0.5); }
+// Sub-sphere table (model 7): the plan resolves the active
+// clump template into per-sub-sphere local centres (centroid-
+// relative, principal frame) and radii, uploaded as vec4f
+// (xyz = centre, w = radius). Shape 0 fills the table with the
+// model-5 dumbbell values — sub-sphere a at -/+ clumpOffset * R
+// on the local x axis with radius R, a single origin entry
+// while the clump is off — so this lookup is the one code path
+// for every shape and reproduces the legacy values.
+fn demSubLocalOffset(a: u32) -> vec3f {
+  return du.subTable[a].xyz;
+}
+fn demSubRadius(a: u32) -> f32 {
+  return du.subTable[a].w;
+}
 `;
 
 const DEM_GRID_WGSL = DEM_COMMON_WGSL + /* wgsl */ `
@@ -1922,15 +2003,24 @@ const DEM_GRID_WGSL = DEM_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(2) var<storage, read_write> cellCount : array<atomic<u32>>;
 @group(0) @binding(3) var<storage, read_write> cellSlots : array<u32>;
 @group(0) @binding(4) var<storage, read_write> dStats    : array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read>       dQuat     : array<vec4f>;
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
-  let i = gid.x;
-  if (i >= du.nPart) { return; }
-  let cell = demCellOf(dPos[i].xyz);
+  // One thread per SUB-SPHERE (model 5): the registered point is
+  // the sub-sphere's world centre and the stored id is the
+  // sub-sphere index (grain * S + a). With S = 1 this is exactly
+  // the legacy per-grain registration.
+  let sid = gid.x;
+  let S = demSubCount();
+  if (sid >= du.nPart * S) { return; }
+  let i = sid / S;
+  let a = sid % S;
+  let centre = dPos[i].xyz + demQuatRotate(dQuat[i], demSubLocalOffset(a));
+  let cell = demCellOf(centre);
   let slot = atomicAdd(&cellCount[cell], 1u);
   if (slot < du.cellCap) {
-    cellSlots[u32(cell) * du.cellCap + slot] = i;
+    cellSlots[u32(cell) * du.cellCap + slot] = sid;
   } else {
     // Cell overflow: the candidate is dropped for this substep
     // (counted; the design accepts the drop, never a wrap).
@@ -1947,29 +2037,37 @@ struct DemSlot { partner : i32, gen : u32, xi : vec3f, uroll : vec3f, };
 @group(0) @binding(4) var<storage, read_write> dHist    : array<DemSlot>;
 struct DemBoundaryHist { xi : vec3f, uroll : vec3f, };
 @group(0) @binding(5) var<storage, read_write> dBHist   : array<DemBoundaryHist>;
-@group(0) @binding(6) var<storage, read_write> dForce   : array<vec4f>;
-@group(0) @binding(7) var<storage, read_write> dTorque  : array<vec4f>;
-@group(0) @binding(8) var<storage, read_write> cellCount : array<atomic<u32>>;
-@group(0) @binding(9) var<storage, read>       cellSlots : array<u32>;
-@group(0) @binding(10) var<storage, read_write> dStats   : array<atomic<u32>>;
+// Force/torque contributions share one buffer (storage-buffer
+// count cap): forces at [0, N*S), torques at [N*S, 2*N*S).
+@group(0) @binding(6) var<storage, read_write> dContrib  : array<vec4f>;
+@group(0) @binding(7) var<storage, read_write> cellCount : array<atomic<u32>>;
+@group(0) @binding(8) var<storage, read>       cellSlots : array<u32>;
+@group(0) @binding(9) var<storage, read_write> dStats    : array<atomic<u32>>;
+@group(0) @binding(10) var<storage, read>      dQuat     : array<vec4f>;
 
 // One contact evaluation (the spike's contact law, verbatim in
 // structure). Accumulates force/torque on particle i in locals.
 // n points from i toward the other body. xi/ur are the history
 // state (tangential spring displacement / rolling spring
 // displacement), updated in place. trScale is the rolling torque
-// cap per unit normal force (pair: rolling * R; boundary:
-// 2 * rolling * R — the design's boundary doubling).
+// cap per unit normal force (pair: rolling * the harmonic
+// diameter 2 rI rJ / (rI + rJ) — rolling * R for equal radii;
+// boundary: 2 * rolling * rI — the design's boundary doubling).
+// rBar is the rolling spring's effective radius (the harmonic
+// mean rI rJ / (rI + rJ) for pairs, rI at boundaries). rI / rO are
+// the lever arms from each body's centre of mass to the contact
+// point (model 5 generalization: for a single sphere they are
+// R * n and -R * n, the legacy values; for a clump sub-sphere
+// they add the rotated centre offset).
 fn demContact(i: u32, n: vec3f, overlap: f32,
               vO: vec3f, wO: vec3f,
+              rI: vec3f, rO: vec3f,
               cn: f32, ct: f32, mu: f32, rBar: f32, trScale: f32,
               xiIn: vec3f, urIn: vec3f,
               F: ptr<function, vec3f>, T: ptr<function, vec3f>,
               xiOut: ptr<function, vec3f>, urOut: ptr<function, vec3f>) {
   let vI = dVel[i].xyz;
   let wI = dAngVel[i].xyz;
-  let rI = du.radius * n;
-  let rO = -du.radius * n;
   let vcI = vI + cross(wI, rI);
   let vcO = vO + cross(wO, rO);
   let vRel = vcO - vcI;
@@ -2010,11 +2108,21 @@ fn demContact(i: u32, n: vec3f, overlap: f32,
 
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
-  let i = gid.x;
-  if (i >= du.nPart) { return; }
-  let pI = dPos[i].xyz;
+  // One thread per SUB-SPHERE (model 5): grain i = sid / S,
+  // sub-sphere a = sid % S. The history rows, the boundary
+  // history and the force/torque contribution slot all belong
+  // to the sub-sphere; the cluster state (centre, velocity,
+  // spin, orientation) stays per grain.
+  let sid = gid.x;
+  let S = demSubCount();
+  if (sid >= du.nPart * S) { return; }
+  let i = sid / S;
+  let a = sid % S;
+  let offI = demQuatRotate(dQuat[i], demSubLocalOffset(a));
+  let rI = demSubRadius(a);
+  let pI = dPos[i].xyz + offI;
   let K = i32(du.historySlots);
-  // Load this particle's history slots into locals (only this
+  // Load this sub-sphere's history slots into locals (only this
   // thread ever touches them — the gather discipline).
   var partners: array<i32, 16>;
   var gens: array<u32, 16>;
@@ -2023,7 +2131,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   var seen: array<bool, 16>;
   for (var s = 0; s < DEM_MAX_SLOTS; s++) {
     if (s >= K) { break; }
-    let sl = dHist[i * u32(K) + u32(s)];
+    let sl = dHist[sid * u32(K) + u32(s)];
     partners[s] = sl.partner;
     gens[s] = sl.gen;
     xis[s] = sl.xi;
@@ -2033,7 +2141,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   var F = vec3f(0.0);
   var T = vec3f(0.0);
   let myCell = demCellCoord(demCellOf(pI));
-  let diam = 2.0 * du.radius;
   for (var dz = -1; dz <= 1; dz++) {
   for (var dy = -1; dy <= 1; dy++) {
   for (var dx = -1; dx <= 1; dx++) {
@@ -2042,25 +2149,32 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let cIdx = (cc.y * i32(du.gridDimZ) + cc.z) * i32(du.gridDimX) + cc.x;
     let cnt = min(atomicLoad(&cellCount[cIdx]), du.cellCap);
     for (var s2 = 0u; s2 < cnt; s2++) {
-      let j = cellSlots[u32(cIdx) * du.cellCap + s2];
+      let sJ = cellSlots[u32(cIdx) * du.cellCap + s2];
+      let j = sJ / S;
+      // Sub-spheres of the same clump never interact.
       if (j == i) { continue; }
-      let d = dPos[j].xyz - pI;
+      let b = sJ % S;
+      let rJ = demSubRadius(b);
+      let reach = rI + rJ;
+      let offJ = demQuatRotate(dQuat[j], demSubLocalOffset(b));
+      let d = (dPos[j].xyz + offJ) - pI;
       let dist2 = dot(d, d);
-      if (dist2 >= diam * diam || dist2 < 1e-12) { continue; }
+      if (dist2 >= reach * reach || dist2 < 1e-12) { continue; }
       let dist = sqrt(dist2);
       let n = d / dist;
-      let overlap = diam - dist;
+      let overlap = reach - dist;
       let genJ = u32(dAngVel[j].w + 0.5);
-      // Find the slot for partner j (generation must match — a
-      // respawned partner's old spring is void), else claim a
-      // free or stale slot, else count a slot overflow and
-      // evaluate the contact without history this substep.
+      // Find the slot for partner sub-sphere sJ (the key packs
+      // grain * S + sub; generation must match — a respawned
+      // partner's old spring is void), else claim a free or
+      // stale slot, else count a slot overflow and evaluate
+      // the contact without history this substep.
       var si = -1;
       var freeSi = -1;
       for (var s3 = 0; s3 < DEM_MAX_SLOTS; s3++) {
         if (s3 >= K) { break; }
-        if (partners[s3] == i32(j) && gens[s3] == genJ) { si = s3; break; }
-        if (freeSi < 0 && (partners[s3] < 0 || (partners[s3] == i32(j) && gens[s3] != genJ))) { freeSi = s3; }
+        if (partners[s3] == i32(sJ) && gens[s3] == genJ) { si = s3; break; }
+        if (freeSi < 0 && (partners[s3] < 0 || (partners[s3] == i32(sJ) && gens[s3] != genJ))) { freeSi = s3; }
       }
       var xi = vec3f(0.0);
       var ur = vec3f(0.0);
@@ -2068,7 +2182,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         xi = xis[si]; ur = urs[si];
       } else if (freeSi >= 0) {
         si = freeSi;
-        partners[si] = i32(j);
+        partners[si] = i32(sJ);
         gens[si] = genJ;
       } else {
         atomicAdd(&dStats[1], 1u);
@@ -2076,7 +2190,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       var xiO = xi;
       var urO = ur;
       demContact(i, n, overlap, dVel[j].xyz, dAngVel[j].xyz,
-                 du.cnPair, du.ctPair, du.muS, du.radius * 0.5, du.rolling * du.radius,
+                 offI + rI * n, offJ - rJ * n,
+                 du.cnPair, du.ctPair, du.muS, rI * rJ / reach, du.rolling * (2.0 * rI * rJ / reach),
                  xi, ur, &F, &T, &xiO, &urO);
       if (si >= 0) {
         xis[si] = xiO; urs[si] = urO; seen[si] = true;
@@ -2084,30 +2199,32 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
   }}}
   // Floor contact (boundary history slot 0, history included).
-  if (du.floorEnabled > 0.5 && pI.y - du.floorY < du.radius) {
-    var bh = dBHist[i * 2u];
+  if (du.floorEnabled > 0.5 && pI.y - du.floorY < rI) {
+    var bh = dBHist[sid * 2u];
     var xiO = bh.xi;
     var urO = bh.uroll;
-    demContact(i, vec3f(0.0, -1.0, 0.0), du.radius - (pI.y - du.floorY),
+    demContact(i, vec3f(0.0, -1.0, 0.0), rI - (pI.y - du.floorY),
                vec3f(0.0), vec3f(0.0),
-               du.cnFloor, du.ctFloor, du.muFloor, du.radius, 2.0 * du.rolling * du.radius,
+               offI + rI * vec3f(0.0, -1.0, 0.0), vec3f(0.0),
+               du.cnFloor, du.ctFloor, du.muFloor, rI, 2.0 * du.rolling * rI,
                bh.xi, bh.uroll, &F, &T, &xiO, &urO);
     bh.xi = xiO; bh.uroll = urO;
-    dBHist[i * 2u] = bh;
+    dBHist[sid * 2u] = bh;
   }
   // Bounce-sphere contact (boundary history slot 1).
   let distC = length(pI);
-  if (du.bounceRadius > 0.0 && distC > du.bounceRadius - du.radius && distC > 1e-6) {
+  if (du.bounceRadius > 0.0 && distC > du.bounceRadius - rI && distC > 1e-6) {
     let n = pI / distC;
-    var bh = dBHist[i * 2u + 1u];
+    var bh = dBHist[sid * 2u + 1u];
     var xiO = bh.xi;
     var urO = bh.uroll;
-    demContact(i, n, distC + du.radius - du.bounceRadius,
+    demContact(i, n, distC + rI - du.bounceRadius,
                vec3f(0.0), vec3f(0.0),
-               du.cnFloor, du.ctFloor, du.muFloor, du.radius, 2.0 * du.rolling * du.radius,
+               offI + rI * n, vec3f(0.0),
+               du.cnFloor, du.ctFloor, du.muFloor, rI, 2.0 * du.rolling * rI,
                bh.xi, bh.uroll, &F, &T, &xiO, &urO);
     bh.xi = xiO; bh.uroll = urO;
-    dBHist[i * 2u + 1u] = bh;
+    dBHist[sid * 2u + 1u] = bh;
   }
   // Free the slots whose contact ended this substep.
   for (var s = 0; s < DEM_MAX_SLOTS; s++) {
@@ -2117,10 +2234,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       xis[s] = vec3f(0.0);
       urs[s] = vec3f(0.0);
     }
-    dHist[i * u32(K) + u32(s)] = DemSlot(partners[s], gens[s], xis[s], urs[s]);
+    dHist[sid * u32(K) + u32(s)] = DemSlot(partners[s], gens[s], xis[s], urs[s]);
   }
-  dForce[i] = vec4f(F, 0.0);
-  dTorque[i] = vec4f(T, 0.0);
+  // This sub-sphere's contribution (torque about the cluster
+  // centre of mass — the lever arms already include the offset).
+  dContrib[sid] = vec4f(F, 0.0);
+  dContrib[du.nPart * S + sid] = vec4f(T, 0.0);
 }
 `;
 
@@ -2128,8 +2247,8 @@ const DEM_INTEGRATE_WGSL = DEM_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(1) var<storage, read_write> dPos    : array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> dVel    : array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> dAngVel : array<vec4f>;
-@group(0) @binding(4) var<storage, read>       dForce  : array<vec4f>;
-@group(0) @binding(5) var<storage, read>       dTorque : array<vec4f>;
+@group(0) @binding(4) var<storage, read>       dContrib : array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> dQuat    : array<vec4f>;
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -2138,8 +2257,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   var p = dPos[i];
   var v = dVel[i].xyz;
   var w = dAngVel[i].xyz;
-  var F = dForce[i].xyz;
-  var Tq = dTorque[i].xyz;
+  // Aggregate this cluster's sub-sphere contributions (model 5;
+  // with S = 1 the single slot is the legacy per-grain value).
+  let S = demSubCount();
+  var F = vec3f(0.0);
+  var Tq = vec3f(0.0);
+  for (var a = 0u; a < S; a++) {
+    F += dContrib[i * S + a].xyz;
+    Tq += dContrib[du.nPart * S + i * S + a].xyz;
+  }
   if (du.localDamping > 0.0) {
     // Cundall local damping: oppose motion with alpha * |net
     // force|, component-wise (the spike's form, verbatim).
@@ -2147,8 +2273,27 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     Tq = Tq - du.localDamping * abs(Tq) * sign(w);
   }
   v = v + (F / du.mass) * du.dt;
-  w = w + (Tq / du.inertia) * du.dt;
+  // Angular update in the body frame (the obbInertiaResponse
+  // chain): world torque/spin -> conjugate rotation -> per-axis
+  // division by the principal moments (I_par, I_perp, I_z) ->
+  // rotate back. On the legacy path I_z = I_perp (axis
+  // symmetry), and with all three equal to the legacy scalar
+  // this reduces to the legacy w += (Tq / inertia) * dt. No
+  // gyro term (v1 approximation, design section 3).
+  var q = dQuat[i];
+  let qc = demQuatConj(q);
+  var wBody = demQuatRotate(qc, w);
+  let tBody = demQuatRotate(qc, Tq);
+  wBody += tBody * vec3f(1.0 / du.inertiaPar, 1.0 / du.inertiaPerp, 1.0 / du.inertiaZ) * du.dt;
+  w = demQuatRotate(q, wBody);
   p = vec4f(p.xyz + v * du.dt, p.w);
+  // Orientation: q = normalize(q + 0.5 * dt * ([w, 0] * q)),
+  // the rigidBodies.ts substep form.
+  let dq = demQuatMul(vec4f(w, 0.0), q);
+  q = q + 0.5 * du.dt * dq;
+  let qLen = length(q);
+  if (qLen > 1e-12) { q = q / qLen; }
+  dQuat[i] = q;
   dPos[i] = p;
   dVel[i] = vec4f(v, dVel[i].w);
   dAngVel[i] = vec4f(w, dAngVel[i].w);
@@ -2163,6 +2308,7 @@ const DEM_LIFECYCLE_WGSL = DEM_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(5) var<storage, read_write> dHist   : array<DemSlot>;
 @group(0) @binding(6) var<storage, read_write> dBHist  : array<DemBoundaryHist>;
 @group(0) @binding(7) var<storage, read>       dPrevPos : array<vec4f>;
+@group(0) @binding(8) var<storage, read_write> dQuat   : array<vec4f>;
 struct DemSlot { partner : i32, gen : u32, xi : vec3f, uroll : vec3f, };
 struct DemBoundaryHist { xi : vec3f, uroll : vec3f, };
 
@@ -2173,6 +2319,21 @@ fn demHash11(n: f32) -> f32 {
 }
 fn demHash1Age(p: vec2f) -> f32 {
   return demHash11(p.x * 127.1 + p.y * 311.7);
+}
+// Deterministic scattered orientation for a grain (Shoemake's
+// uniform-quaternion construction from three hash values, keyed
+// by grain index and generation): respawns and the initial
+// scatter never share one fabric direction.
+fn demHashQuat(idx: u32, gen: f32) -> vec4f {
+  let s = f32(idx) * 17.17 + gen * 131.31;
+  let u1 = demHash11(s + 1.7);
+  let u2 = demHash11(s + 9.3);
+  let u3 = demHash11(s + 27.9);
+  let r1 = sqrt(max(1.0 - u1, 0.0));
+  let r2 = sqrt(u1);
+  let t1 = 6.2831853 * u2;
+  let t2 = 6.2831853 * u3;
+  return vec4f(r1 * sin(t1), r1 * cos(t1), r2 * sin(t2), r2 * cos(t2));
 }
 
 @compute @workgroup_size(256)
@@ -2222,11 +2383,20 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (clearAll) { w = vec3f(0.0); }
   if (clearHist) {
     let K = u32(du.historySlots);
-    for (var s = 0u; s < K; s++) {
-      dHist[idx * K + s] = DemSlot(-1, 0u, vec3f(0.0), vec3f(0.0));
+    let S = demSubCount();
+    for (var a = 0u; a < S; a++) {
+      let row = (idx * S + a) * K;
+      for (var s = 0u; s < K; s++) {
+        dHist[row + s] = DemSlot(-1, 0u, vec3f(0.0), vec3f(0.0));
+      }
+      dBHist[(idx * S + a) * 2u] = DemBoundaryHist(vec3f(0.0), vec3f(0.0));
+      dBHist[(idx * S + a) * 2u + 1u] = DemBoundaryHist(vec3f(0.0), vec3f(0.0));
     }
-    dBHist[idx * 2u] = DemBoundaryHist(vec3f(0.0), vec3f(0.0));
-    dBHist[idx * 2u + 1u] = DemBoundaryHist(vec3f(0.0), vec3f(0.0));
+    // Orientation restarts from the deterministic scatter —
+    // this is also what initialises dQuat on the first stepped
+    // frame (the buffer is zero-filled until then, and the
+    // init frame always takes the clear-all path above).
+    dQuat[idx] = demHashQuat(idx, gen);
   }
   dAngVel[idx] = vec4f(w, gen);
   // Product velocity (world per frame) -> physical (world/s).
@@ -2284,8 +2454,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   // Safety valves (positional, outside the substeps — the
   // design keeps terrain / Mesh SDF as push-outs, not DEM
   // contacts). Sphere clamp backstop: the legacy formula.
+  // Model 5: the valves stay centre-based but are widened by
+  // the clump's extra reach (circumRadius - radius, 0 while the
+  // clump is off, so every expression below is legacy-exact).
+  let extraR = du.circumRadius - du.radius;
   let dist = length(pos);
-  if (dist > du.bounceRadius * 1.05) { pos = normalize(pos) * du.bounceRadius * 1.05; }
+  let clampR = max(du.bounceRadius * 1.05 - extraR, 0.0);
+  if (dist > clampR) { pos = normalize(pos) * clampR; }
 
   // SDF collider push-out (same shapes as POS_WGSL).
   if (du.sdfEnabled > 0.5) {
@@ -2317,14 +2492,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       sd = length(dp) - du.sdfSize * 0.4;
       sn = normalize(dp + vec3f(0.0001));
     }
-    if (sd < 0.0) { pos -= sn * sd; }
+    if (sd < extraR) { pos -= sn * (sd - extraR); }
   }
 
   // Floor deep-penetration rescue (the sustained behaviour is
   // the DEM floor contact's; this only rescues a centre that
   // somehow crossed the plane itself).
   if (du.floorEnabled > 0.5 && pos.y < du.floorY) {
-    pos.y = du.floorY + du.radius;
+    pos.y = du.floorY + du.circumRadius;
   }
 
   // Pointer paint (ported from POS_WGSL): painted particles
@@ -2340,11 +2515,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       ) - 0.5;
       pos = vec3f(du.mousePosX, du.mousePosY, du.mousePosZ) + paintOffset * du.mouseRadius * 0.7;
       let K = u32(du.historySlots);
-      for (var s = 0u; s < K; s++) {
-        dHist[idx * K + s] = DemSlot(-1, 0u, vec3f(0.0), vec3f(0.0));
+      let S = demSubCount();
+      for (var a = 0u; a < S; a++) {
+        let row = (idx * S + a) * K;
+        for (var s = 0u; s < K; s++) {
+          dHist[row + s] = DemSlot(-1, 0u, vec3f(0.0), vec3f(0.0));
+        }
+        dBHist[(idx * S + a) * 2u] = DemBoundaryHist(vec3f(0.0), vec3f(0.0));
+        dBHist[(idx * S + a) * 2u + 1u] = DemBoundaryHist(vec3f(0.0), vec3f(0.0));
       }
-      dBHist[idx * 2u] = DemBoundaryHist(vec3f(0.0), vec3f(0.0));
-      dBHist[idx * 2u + 1u] = DemBoundaryHist(vec3f(0.0), vec3f(0.0));
       dAngVel[idx] = vec4f(0.0, 0.0, 0.0, dAngVel[idx].w);
     }
   }
@@ -2992,6 +3171,49 @@ export type WebGPUComputeState = {
    * ensured allocates nothing and dispatches nothing, and no
    * existing pass reads it yet — Ki-10 is the first consumer. */
   freeList: WebgpuFreeListState | null;
+  /** Foundation Ki-10 particle Sleeping state machine
+   * (wave C, see lib/webgpuSleeping.ts): lazily created on
+   * the first ensureWebGPUSleeping call; a state no
+   * consumer has ensured allocates nothing and dispatches
+   * nothing. Consumption is the sleepingConsumer stage
+   * below (wave C, lib/webgpuSleepingConsumer.ts). */
+  sleeping: WebgpuSleepingState | null;
+  /** Foundation Ki-10 consumption stage (wave C, see
+   * lib/webgpuSleepingConsumer.ts): the per-step wiring
+   * that lets the solver consume the Sleeping state —
+   * the state machine steps on the velocity pass's
+   * output and its apply pass zeroes sleeper velocities,
+   * the Ki-2 alive flags are rebuilt from the sleep
+   * state, and the read-only attribute-slot copy is
+   * republished. sleepingConsumption is the opt-in gate:
+   * it starts false and only
+   * enableWebGPUSleepingConsumption turns it on, so a
+   * state nobody enabled behaves exactly as before (the
+   * step's consumption block dispatches nothing).
+   * sleepingConsumer holds the stage's own GPU
+   * resources, created by the enable call, never by the
+   * frame loop. */
+  sleepingConsumption: boolean;
+  sleepingConsumer: WebgpuSleepingConsumerState | null;
+  /** Adaptive SPH stage 1 (foundation Ki-10 remainder):
+   * the SPH neighbour grid (lib/webgpuSphGrid.ts), created
+   * lazily by the step the first time a frame runs with
+   * SPH + the adaptive key on, and recreated when the
+   * grid plan changes. Null while no adaptive frame has
+   * run, so a state that never enables the key allocates
+   * nothing and dispatches nothing. */
+  sphGrid: WebgpuSphGridState | null;
+  /** The velocity pipeline for the grid variant shader
+   * (buildSphGridVelWgsl(VEL_WGSL, true)), created lazily
+   * on the first adaptive frame and reused after; the
+   * stock velPipeline serves every other frame. */
+  sphVelPipeline: GPUComputePipeline | null;
+  /** Adaptive SPH stage 2 (foundation Ki-10 remainder):
+   * the per-particle adaptive state and the split /
+   * merge judge (lib/webgpuSphState.ts), created lazily
+   * by the step on the same gate as the stage-1 grid.
+   * Null while no adaptive frame has run. */
+  sphState: WebgpuSphStateState | null;
 };
 
 type Flip3dPipelines = {
@@ -3067,10 +3289,22 @@ type GrainsDemState = {
   uData: Float32Array<ArrayBuffer>;
   /** xyz = angular velocity, w = generation counter. */
   angVelBuf: GPUBuffer;
+  /** Grain orientation quaternions (x, y, z, w), model 5. */
+  quatBuf: GPUBuffer;
+  /** Sub-spheres per grain the buffers were sized for. */
+  subCount: number;
+  /** Sub-sphere table the clump readback reconstructs centres
+   * from (model 7; refreshed from the params every stepped
+   * frame, so a same-signature table change — the shape-0
+   * clump offset — is picked up without a state recreation). */
+  subTable: readonly GrainsDemSubSphere[];
+  radius: number;
   histBuf: GPUBuffer;
   boundaryHistBuf: GPUBuffer;
-  forceBuf: GPUBuffer;
-  torqueBuf: GPUBuffer;
+  /** Force contributions in slots [0, N*S), torque contributions
+   * in [N*S, 2*N*S) — one buffer, to stay within the per-stage
+   * storage-buffer cap on real devices. */
+  contribBuf: GPUBuffer;
   cellCountBuf: GPUBuffer;
   cellSlotsBuf: GPUBuffer;
   statsBuf: GPUBuffer;
@@ -3440,6 +3674,12 @@ export async function initWebGPUCompute(
     flipGrid: null,
     dem: null,
     freeList: null,
+    sleeping: null,
+    sleepingConsumption: false,
+    sleepingConsumer: null,
+    sphGrid: null,
+    sphVelPipeline: null,
+    sphState: null,
   };
 }
 
@@ -3529,7 +3769,8 @@ function ensureGrainsDemState(
 ): GrainsDemState | null {
   const signature = [
     state.texSize, dem.historySlots, dem.gridDim,
-    dem.cellSize.toFixed(4), dem.radius.toFixed(4),
+    dem.cellSize.toFixed(4), dem.radius.toFixed(4), dem.subCount,
+    dem.clumpShape,
   ].join('|');
   if (state.dem && state.dem.signature === signature) return state.dem;
   if (state.dem) destroyGrainsDemState(state.dem);
@@ -3563,19 +3804,22 @@ function ensureGrainsDemState(
     state.dem = {
       signature,
       pipelines: {
-        grid: makePipeline(DEM_GRID_WGSL, [UN, RO, RW, RW, RW]),
-        force: makePipeline(DEM_FORCE_WGSL, [UN, RO, RO, RO, RW, RW, RW, RW, RW, RO, RW]),
-        integrate: makePipeline(DEM_INTEGRATE_WGSL, [UN, RW, RW, RW, RO, RO]),
-        lifecycle: makePipeline(DEM_LIFECYCLE_WGSL, [UN, RO, RW, RW, RW, RW, RW, RO]),
+        grid: makePipeline(DEM_GRID_WGSL, [UN, RO, RW, RW, RW, RO]),
+        force: makePipeline(DEM_FORCE_WGSL, [UN, RO, RO, RO, RW, RW, RW, RW, RO, RW, RO]),
+        integrate: makePipeline(DEM_INTEGRATE_WGSL, [UN, RW, RW, RW, RO, RW]),
+        lifecycle: makePipeline(DEM_LIFECYCLE_WGSL, [UN, RO, RW, RW, RW, RW, RW, RO, RW]),
         finalize: makePipeline(DEM_FINALIZE_WGSL, [UN, RW, RW, RW, RW, RW]),
       },
       uBuf: device.createBuffer({ size: DEM_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
       uData: new Float32Array(new ArrayBuffer(DEM_UNIFORM_BYTES)),
       angVelBuf: device.createBuffer(storageOpts(N * 16)),
-      histBuf: device.createBuffer(storageOpts(N * dem.historySlots * 48)),
-      boundaryHistBuf: device.createBuffer(storageOpts(N * 2 * 32)),
-      forceBuf: device.createBuffer(storageOpts(N * 16)),
-      torqueBuf: device.createBuffer(storageOpts(N * 16)),
+      quatBuf: device.createBuffer(storageOpts(N * 16)),
+      subCount: dem.subCount,
+      subTable: dem.subTable,
+      radius: dem.radius,
+      histBuf: device.createBuffer(storageOpts(N * dem.subCount * dem.historySlots * 48)),
+      boundaryHistBuf: device.createBuffer(storageOpts(N * dem.subCount * 2 * 32)),
+      contribBuf: device.createBuffer(storageOpts(2 * N * dem.subCount * 16)),
       cellCountBuf: device.createBuffer(storageOpts(cells * 4)),
       cellSlotsBuf: device.createBuffer(storageOpts(cells * GRAINS_DEM_CELL_CAPACITY * 4)),
       statsBuf: device.createBuffer(storageOpts(16)),
@@ -3607,10 +3851,10 @@ function ensureGrainsDemState(
 function destroyGrainsDemState(dem: GrainsDemState): void {
   dem.uBuf.destroy();
   dem.angVelBuf.destroy();
+  dem.quatBuf.destroy();
   dem.histBuf.destroy();
   dem.boundaryHistBuf.destroy();
-  dem.forceBuf.destroy();
-  dem.torqueBuf.destroy();
+  dem.contribBuf.destroy();
   dem.cellCountBuf.destroy();
   dem.cellSlotsBuf.destroy();
   dem.statsBuf.destroy();
@@ -3753,6 +3997,12 @@ export interface WebGPUForceParams {
   elasticEnabled: boolean; elasticStrength: number;
   magneticEnabled: boolean; magneticStrength: number; magneticBX: number; magneticBY: number; magneticBZ: number;
   sphEnabled: boolean; sphPressure: number; sphViscosity: number; sphRadius: number; sphRestDensity: number;
+  // Adaptive SPH stage 1 (foundation Ki-10 remainder):
+  // optional — when true (and sphEnabled), the step builds
+  // the SPH grid and runs the velocity pass's grid variant
+  // (lib/webgpuSphGrid.ts). Absent / false = the stock
+  // sampled supply, bit-identical. WebGPU route only.
+  sphAdaptiveEnabled?: boolean;
   vFieldEnabled: boolean; vFieldType: number; vFieldStrength: number; vFieldScale: number;
   springEnabled: boolean; springStrength: number;
   sdfEnabled: boolean; sdfShape: number; sdfX: number; sdfY: number; sdfZ: number; sdfSize: number; sdfBounce: number;
@@ -3851,6 +4101,29 @@ export interface WebGPUGrainsDemParams {
   radius: number;
   mass: number;
   inertia: number;
+  /** Sphere clump (model 5): sub-sphere centre offset in units
+   * of R on the local x axis; 0 = single sphere (legacy).
+   * Inert while clumpShape > 0. */
+  clumpOffset: number;
+  /** Clump template selector (model 7): 0 = legacy path,
+   * 1 = tetrahedron, 2 = three-sphere chain. Part of the DEM
+   * state signature: a change recreates the state (history
+   * reset), even when the sub-sphere count is unchanged. */
+  clumpShape: number;
+  /** Sub-spheres per grain (from the plan). */
+  subCount: number;
+  /** Sub-sphere table (model 7): centroid-relative local
+   * centres in the principal frame + radii, world units,
+   * subCount entries. Uploaded into the uniform every frame. */
+  subTable: readonly GrainsDemSubSphere[];
+  /** Body-frame inertia about the template x axis. */
+  inertiaPar: number;
+  /** Body-frame inertia about the template y axis. */
+  inertiaPerp: number;
+  /** Body-frame inertia about the template z axis (model 7). */
+  inertiaZ: number;
+  /** Circumscribed radius R * (1 + clumpOffset). */
+  circumRadius: number;
   kn: number;
   kt: number;
   cn: number;
@@ -4533,29 +4806,81 @@ export function stepWebGPUCompute(
     rep.steps++;
   }
 
+  // Adaptive SPH stage 1 (foundation Ki-10 remainder):
+  // with SPH on and the adaptive key on, build the SPH
+  // grid over the positions the velocity pass is about to
+  // read, so the pass's grid variant can scan true
+  // neighbours. With the key off (or SPH off) nothing is
+  // ensured, built, or dispatched and the velocity pass
+  // below is the stock one, bit-identical. The stats copy
+  // is queued only while no earlier readback is pending
+  // (the DEM stats rule) and consumed after the submit.
+  let sphGrid: WebgpuSphGridState | null = null;
+  let sphStatsCopyQueued = false;
+  let sphJudgeCountersCopyQueued = false;
+  if (f && f.sphEnabled && f.sphAdaptiveEnabled) {
+    sphGrid = ensureWebGPUSphGrid(state, f.sphRadius, bounceRadius);
+    if (sphGrid) {
+      sphStatsCopyQueued = !sphGrid.statsPending;
+      encodeSphGridBuild(sphGrid, enc, posIn, sphStatsCopyQueued);
+      // Adaptive SPH stage 2 (lib/webgpuSphState.ts):
+      // the split / merge judge runs over the grid just
+      // built and the positions it was built from, so
+      // its classification reads the same neighbour
+      // supply as the velocity pass below. The judge is
+      // classification only — nothing consumes its
+      // candidates until stage 3, and its counters are
+      // published through the diag surface
+      // (getWebGPUSphJudgeStats). The state init is
+      // encoded once, on the first adaptive frame,
+      // before the first judge. If the state cannot be
+      // created the step simply runs without the judge;
+      // the force path is unaffected either way.
+      const sphState = ensureWebGPUSphState(state, f.sphRadius);
+      if (sphState) {
+        if (!sphState.initialized) encodeSphStateInit(sphState, enc);
+        sphJudgeCountersCopyQueued = !sphState.countersPending;
+        encodeSphJudge(sphState, enc, sphGrid, posIn, sphJudgeCountersCopyQueued);
+      }
+    }
+  }
+
   // Velocity pass
+  const velEntries: GPUBindGroupEntry[] = [
+    { binding: 0, resource: { buffer: velUBuf } },
+    { binding: 1, resource: { buffer: posIn } },
+    { binding: 2, resource: { buffer: velIn } },
+    { binding: 3, resource: { buffer: velOut } },
+    { binding: 4, resource: { buffer: morphBuf } },
+    { binding: 5, resource: { buffer: morphNormalBuf } },
+    { binding: 6, resource: { buffer: initPosBuf } },
+    { binding: 7, resource: { buffer: particleLifeBuf } },
+    { binding: 8, resource: { buffer: fluidReadBuf } },
+    { binding: 9, resource: { buffer: state.fluidUBuf } },
+    { binding: 10, resource: (f3Grid ? f3Grid.coupleVelTex : state.flipDummyTex).createView() },
+    { binding: 11, resource: (f3Grid ? f3Grid.coupleBaseTex : state.flipDummyTex).createView() },
+    { binding: 12, resource: { buffer: state.flipVelUBuf } },
+    { binding: 13, resource: state.attrTexture.createView() },
+    { binding: 14, resource: (state.liveRep?.tex ?? state.liveDummyTex).createView() },
+  ];
+  let activeVelPipeline = velPipeline;
+  if (sphGrid) {
+    const variant = ensureWebGPUSphVelPipeline(state);
+    if (variant) {
+      activeVelPipeline = variant;
+      velEntries.push(
+        { binding: 15, resource: { buffer: sphGrid.cellCountBuf } },
+        { binding: 16, resource: { buffer: sphGrid.cellSlotsBuf } },
+        { binding: 17, resource: { buffer: sphGrid.paramsBuf } },
+      );
+    }
+  }
   const velBG = device.createBindGroup({
-    layout: velPipeline.getBindGroupLayout(0),
-    entries: [
-      { binding: 0, resource: { buffer: velUBuf } },
-      { binding: 1, resource: { buffer: posIn } },
-      { binding: 2, resource: { buffer: velIn } },
-      { binding: 3, resource: { buffer: velOut } },
-      { binding: 4, resource: { buffer: morphBuf } },
-      { binding: 5, resource: { buffer: morphNormalBuf } },
-      { binding: 6, resource: { buffer: initPosBuf } },
-      { binding: 7, resource: { buffer: particleLifeBuf } },
-      { binding: 8, resource: { buffer: fluidReadBuf } },
-      { binding: 9, resource: { buffer: state.fluidUBuf } },
-      { binding: 10, resource: (f3Grid ? f3Grid.coupleVelTex : state.flipDummyTex).createView() },
-      { binding: 11, resource: (f3Grid ? f3Grid.coupleBaseTex : state.flipDummyTex).createView() },
-      { binding: 12, resource: { buffer: state.flipVelUBuf } },
-      { binding: 13, resource: state.attrTexture.createView() },
-      { binding: 14, resource: (state.liveRep?.tex ?? state.liveDummyTex).createView() },
-    ],
+    layout: activeVelPipeline.getBindGroupLayout(0),
+    entries: velEntries,
   });
   const velPass = enc.beginComputePass();
-  velPass.setPipeline(velPipeline);
+  velPass.setPipeline(activeVelPipeline);
   velPass.setBindGroup(0, velBG);
   velPass.dispatchWorkgroups(Math.ceil(N / 64));
   velPass.end();
@@ -4564,6 +4889,38 @@ export function stepWebGPUCompute(
   // WebGL blit pass prepares from posIn before the step).
   if (f && f.verletEnabled) {
     enc.copyBufferToBuffer(posIn, 0, prevPosBuf, 0, N * 16);
+  }
+
+  // Foundation Ki-10 consumption (wave C, see
+  // lib/webgpuSleepingConsumer.ts): while a consumer has
+  // enabled it (enableWebGPUSleepingConsumption), the
+  // Sleeping state machine steps on this frame's
+  // velocity-pass output and its apply pass zeroes
+  // sleeper velocities in velOut, so every downstream
+  // reader (the position pass, the DEM group, the
+  // readback copies) sees sleepers as present but
+  // motionless — their positions still feed the density
+  // / neighbour terms on the next step, and with zero
+  // velocity the position pass does not move them (the
+  // integration skip). The Ki-2 alive flags are then
+  // rebuilt from the sleep state (awake = sleeping flag
+  // 0) and compacted, and the read-only attribute-slot
+  // copy is republished. Inputs the product does not
+  // have (external acceleration, a CSR neighbour list,
+  // impulse batches, boundary versions) are not passed —
+  // the state machine omits those phases, exactly as
+  // the CPU core omits them. The block is skipped on a
+  // zero-delta step (the state machine requires dt > 0).
+  // While the gate is off nothing here dispatches and
+  // default behaviour is unchanged.
+  if (state.sleepingConsumption && state.sleeping && state.sleepingConsumer && delta > 0) {
+    encodeSleepingStep(device, state.sleeping, enc, {
+      dt: delta, velocities: velOut, velOut,
+    });
+    if (state.freeList) {
+      encodeSleepingAliveRebuild(state.sleepingConsumer, state.freeList, enc);
+    }
+    encodeSleepingAttrPublish(state.sleepingConsumer, enc);
   }
 
   // Grains DEM (stage 2-1): while the DEM plan is active and
@@ -4582,6 +4939,10 @@ export function stepWebGPUCompute(
   if (demWanted && state.device.limits.maxStorageBuffersPerShaderStage >= DEM_REQUIRED_STORAGE_BUFFERS) {
     const ds = ensureGrainsDemState(state, dem!);
     if (ds) {
+      // The readback reconstructs from the state's table copy;
+      // refresh it from the live params (the signature already
+      // guarantees the sub-sphere count matches the buffers).
+      ds.subTable = dem!.subTable;
       // Preset-switch rule (design section 7): a config load
       // since the last stepped frame re-initialises the DEM
       // history, even when the load did not reseed particles.
@@ -4621,6 +4982,21 @@ export function stepWebGPUCompute(
         u[50] = dem!.emitLightEnabled ? 1 : 0;
         u[51] = dem!.emitLightPos.x; u[52] = dem!.emitLightPos.y; u[53] = dem!.emitLightPos.z;
         u[54] = dem!.radius * 2;
+        u[55] = dem!.clumpOffset; u[56] = dem!.inertiaPar; u[57] = dem!.inertiaPerp;
+        u[58] = dem!.circumRadius; u[59] = dem!.subCount;
+        // Sub-sphere table (model 7): eight vec4f slots from
+        // u[60] (xyz = local centre, w = radius). Entries past
+        // the active count are zeroed every frame — they are
+        // never indexed (every shader loop is bounded by
+        // subCount), the zeros just keep stale shapes out.
+        for (let a = 0; a < 8; a++) {
+          const s = dem!.subTable[a];
+          u[60 + a * 4] = s ? s.x : 0;
+          u[61 + a * 4] = s ? s.y : 0;
+          u[62 + a * 4] = s ? s.z : 0;
+          u[63 + a * 4] = s ? s.r : 0;
+        }
+        u[92] = dem!.inertiaZ;
         device.queue.writeBuffer(ds.uBuf, 0, u);
 
         const P = ds.pipelines;
@@ -4643,12 +5019,13 @@ export function stepWebGPUCompute(
           enc.copyBufferToBuffer(posIn, 0, ds.prevPosBuf, 0, N * 16);
           ds.prevSeeded = true;
         }
-        dispatchDem(P.lifecycle, [posIn, velOut, posOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.prevPosBuf], particleGroups256);
+        dispatchDem(P.lifecycle, [posIn, velOut, posOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.prevPosBuf, ds.quatBuf], particleGroups256);
+        const subTotal = N * dem!.subCount;
         for (let s = 0; s < acc.substeps; s++) {
           enc.clearBuffer(ds.cellCountBuf);
-          dispatchDem(P.grid, [posOut, ds.cellCountBuf, ds.cellSlotsBuf, ds.statsBuf], particleGroups256);
-          dispatchDem(P.force, [posOut, velOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.forceBuf, ds.torqueBuf, ds.cellCountBuf, ds.cellSlotsBuf, ds.statsBuf], Math.ceil(N / 128));
-          dispatchDem(P.integrate, [posOut, velOut, ds.angVelBuf, ds.forceBuf, ds.torqueBuf], particleGroups256);
+          dispatchDem(P.grid, [posOut, ds.cellCountBuf, ds.cellSlotsBuf, ds.statsBuf, ds.quatBuf], Math.ceil(subTotal / 256));
+          dispatchDem(P.force, [posOut, velOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.contribBuf, ds.cellCountBuf, ds.cellSlotsBuf, ds.statsBuf, ds.quatBuf], Math.ceil(subTotal / 128));
+          dispatchDem(P.integrate, [posOut, velOut, ds.angVelBuf, ds.contribBuf, ds.quatBuf], particleGroups256);
         }
         dispatchDem(P.finalize, [posOut, velOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf], particleGroups256);
         enc.copyBufferToBuffer(posOut, 0, ds.prevPosBuf, 0, N * 16);
@@ -4737,6 +5114,7 @@ export function stepWebGPUCompute(
   if (demStatsCopyQueued && state.dem) {
     const ds = state.dem;
     ds.statsPending = true;
+    noteCpuReadback('webgpu-dem-stats');
     ds.statsStagingBuf.mapAsync(GPUMapMode.READ, 0, 16)
       .then(() => {
         const view = new Uint32Array(ds.statsStagingBuf.getMappedRange(0, 16));
@@ -4746,6 +5124,24 @@ export function stepWebGPUCompute(
       })
       .catch(() => { /* keep the last known values */ })
       .finally(() => { ds.statsPending = false; });
+  }
+  // Adaptive SPH stage 1: consume the queued grid stats
+  // readback (overflow drops of the last build) into the
+  // grid state's cache, where the diag surface reads it
+  // (getWebGPUSphGridStats). Fire-and-forget like the DEM
+  // stats above; failures keep the last known values.
+  if (sphStatsCopyQueued && state.sphGrid) {
+    noteCpuReadback('webgpu-sph-grid-stats');
+    consumeSphGridStatsReadback(state.sphGrid);
+  }
+  // Adaptive SPH stage 2: consume the queued judge
+  // counters readback (candidate counts of the last
+  // judge run) into the state cache, where the diag
+  // surface reads it (getWebGPUSphJudgeStats).
+  // Fire-and-forget like the grid stats above.
+  if (sphJudgeCountersCopyQueued && state.sphState) {
+    noteCpuReadback('webgpu-sph-judge-counters');
+    consumeSphJudgeCountersReadback(state.sphState);
   }
   if (demQualityT0 > 0 && state.dem && dem && !state.dem.qualityMeasurePending) {
     const ds = state.dem;
@@ -4784,6 +5180,7 @@ export async function readbackWebGPUPositions(
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
   let timedOut = false;
 
+  noteCpuReadback('webgpu-positions');
   const mapPromise = state.stagingBuf.mapAsync(GPUMapMode.READ, 0, N * 16)
     .then(() => {
       if (timedOut) {
@@ -4836,6 +5233,7 @@ export async function readbackWebGPUVelocities(
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
   let timedOut = false;
 
+  noteCpuReadback('webgpu-velocities');
   const mapPromise = state.velStagingBuf.mapAsync(GPUMapMode.READ, 0, N * 16)
     .then(() => {
       if (timedOut) {
@@ -4893,13 +5291,15 @@ export function refreshWebGPUDiagSnapshot(state: WebGPUComputeState): void {
   state.readbackPending = true;
   state.velReadbackPending = true;
 
-  const mapOne = (buf: GPUBuffer): Promise<Float32Array> =>
-    buf.mapAsync(GPUMapMode.READ, 0, N * 16).then(() => {
+  const mapOne = (buf: GPUBuffer): Promise<Float32Array> => {
+    noteCpuReadback('webgpu-diag-snapshot');
+    return buf.mapAsync(GPUMapMode.READ, 0, N * 16).then(() => {
       const range = buf.getMappedRange(0, N * 16);
       const out = new Float32Array(range.slice(0));
       buf.unmap();
       return out;
     });
+  };
 
   Promise.all([mapOne(state.stagingBuf), mapOne(state.velStagingBuf)])
     .then(([positions, velocities]) => {
@@ -4911,6 +5311,38 @@ export function refreshWebGPUDiagSnapshot(state: WebGPUComputeState): void {
       state.readbackPending = false;
       state.velReadbackPending = false;
     });
+}
+
+/** Await the diagnostic pair staged by the latest stepped
+ * frame (ETC-DIAG). The shared frame provider behind the
+ * deterministic capture and the state-cache capture is called
+ * from the render job's awaited per-frame hook, right after a
+ * step: serving whichever snapshot happened to complete
+ * earlier would mislabel an older step's state as this step's
+ * sample, so this kicks the refresh and waits until the
+ * stored snapshot covers the frame staged at call time. The
+ * pair's frame label therefore names the step its bytes came
+ * from (at or after the staged frame — a later step may have
+ * staged a newer pair while waiting, which is still the
+ * current stepped state, never an older one). Returns null
+ * when nothing is staged or the readback does not complete
+ * within timeoutMs; callers must treat null as "no valid
+ * readback" and refuse, never as licence to read another
+ * route's targets. */
+export async function readbackWebGPUDiagSnapshotPair(
+  state: WebGPUComputeState,
+  timeoutMs = 20000,
+): Promise<WebGPUDiagSnapshot | null> {
+  const target = state.diagStagedFrame;
+  if (target < 0) return null;
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
+    refreshWebGPUDiagSnapshot(state);
+    const snap = state.diagSnapshot;
+    if (snap && snap.frame >= target) return snap;
+    if (performance.now() >= deadline) return null;
+    await new Promise((r) => setTimeout(r, 5));
+  }
 }
 
 /** Foundation Ki-2 (wave C): lazily create the GPU free list
@@ -4929,7 +5361,365 @@ export function getWebGPUFreeList(state: WebGPUComputeState): WebgpuFreeListStat
   return state.freeList;
 }
 
+/** Foundation Ki-10 (wave C): lazily create the particle
+ * Sleeping state machine state (capacity = the particle
+ * pool size, texSize^2; thresholds are the module's
+ * internal constants). No existing pass consumes it yet
+ * and the frame loop never ensures it, so a state whose
+ * consumers never call this allocates nothing and
+ * dispatches nothing. */
+export function ensureWebGPUSleeping(state: WebGPUComputeState): WebgpuSleepingState {
+  if (!state.sleeping) {
+    state.sleeping = createWebgpuSleeping(state.device, state.texSize * state.texSize);
+  }
+  return state.sleeping;
+}
+
+export function getWebGPUSleeping(state: WebGPUComputeState): WebgpuSleepingState | null {
+  return state.sleeping;
+}
+
+/** Adaptive SPH stage 1 (foundation Ki-10 remainder):
+ * the velocity shader's full binding table — the stock
+ * bindings 0..14 (identical to the hand-written velBGL
+ * in createWebGPUCompute) plus the grid variant's
+ * 15/16/17. The variant's bind group layout is built
+ * from this table with the Ki-2 table-driven builder;
+ * the variant's single entry point statically uses all
+ * eighteen, so the full table is its minimal layout. */
+const VEL_VARIANT_BINDINGS: readonly FreeListBindingDecl[] = [
+  { binding: 0, name: 'u', type: 'uniform' },
+  { binding: 1, name: 'posIn', type: 'read-only-storage' },
+  { binding: 2, name: 'velIn', type: 'read-only-storage' },
+  { binding: 3, name: 'velOut', type: 'storage' },
+  { binding: 4, name: 'morphIn', type: 'read-only-storage' },
+  { binding: 5, name: 'morphNormalIn', type: 'read-only-storage' },
+  { binding: 6, name: 'initPosIn', type: 'read-only-storage' },
+  { binding: 7, name: 'particleLifeIn', type: 'read-only-storage' },
+  { binding: 8, name: 'fluidIn', type: 'read-only-storage' },
+  { binding: 9, name: 'fu', type: 'uniform' },
+  { binding: 10, name: 'flipVelTex', type: 'texture' },
+  { binding: 11, name: 'flipBaseTex', type: 'texture' },
+  { binding: 12, name: 'f3u', type: 'uniform' },
+  { binding: 13, name: 'attrTex', type: 'texture' },
+  { binding: 14, name: 'liveTex', type: 'texture' },
+  { binding: 15, name: 'sphCellCount', type: 'read-only-storage' },
+  { binding: 16, name: 'sphCellSlots', type: 'read-only-storage' },
+  { binding: 17, name: 'sg', type: 'uniform' },
+];
+const VEL_VARIANT_USED_BINDINGS: readonly number[] =
+  VEL_VARIANT_BINDINGS.map((d) => d.binding);
+
+/** Create (once) the velocity pipeline for the grid
+ * variant shader. Returns null when the variant cannot
+ * be assembled or the pipeline cannot be created — the
+ * step then keeps the stock pipeline for that frame, so
+ * a variant failure degrades to the pre-stage-1
+ * behaviour instead of breaking the frame. */
+function ensureWebGPUSphVelPipeline(state: WebGPUComputeState): GPUComputePipeline | null {
+  if (state.sphVelPipeline) return state.sphVelPipeline;
+  try {
+    const layout = createEntryPointBindGroupLayout(
+      state.device,
+      VEL_VARIANT_BINDINGS,
+      VEL_VARIANT_USED_BINDINGS,
+    );
+    state.sphVelPipeline = state.device.createComputePipeline({
+      layout: state.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+      compute: {
+        module: state.device.createShaderModule({ code: buildSphGridVelWgsl(VEL_WGSL, true) }),
+        entryPoint: 'main',
+      },
+    });
+  } catch {
+    state.sphVelPipeline = null;
+  }
+  return state.sphVelPipeline;
+}
+
+/** Adaptive SPH stage 1: ensure the SPH grid state for
+ * this step's (sphRadius, bounceRadius), recreating it
+ * when the resolved plan changes (the DEM signature
+ * rule). Returns null when creation fails — the step
+ * then runs the stock velocity pass. */
+export function ensureWebGPUSphGrid(
+  state: WebGPUComputeState,
+  sphRadius: number,
+  bounceRadius: number,
+): WebgpuSphGridState | null {
+  const particleCount = state.texSize * state.texSize;
+  const plan = resolveSphGrid(sphRadius, bounceRadius, particleCount);
+  const key = sphGridPlanKey(plan, particleCount);
+  if (state.sphGrid && state.sphGrid.planKey === key) return state.sphGrid;
+  if (state.sphGrid) destroyWebgpuSphGrid(state.sphGrid);
+  try {
+    state.sphGrid = createWebgpuSphGrid(state.device, plan, particleCount);
+  } catch {
+    state.sphGrid = null;
+  }
+  return state.sphGrid;
+}
+
+export function getWebGPUSphGrid(state: WebGPUComputeState): WebgpuSphGridState | null {
+  return state.sphGrid;
+}
+
+/** The grid stats surface for the diag hook (the
+ * calibration ladder's L4 reads the overflow drop count
+ * from here): the last consumed readback of the grid's
+ * stats block, plus the plan it belongs to. Read-only —
+ * the values come from the fire-and-forget readback the
+ * step queues on adaptive frames; nothing here touches
+ * the GPU. `active` is false while no adaptive frame has
+ * built a grid on this state. */
+export function getWebGPUSphGridStats(state: WebGPUComputeState): {
+  active: boolean;
+  overflowDrops: number;
+  statsReadbacks: number;
+  cells: number;
+  cap: number;
+  capClampedByBudget: boolean;
+  particleCount: number;
+  planKey: string | null;
+} {
+  const grid = state.sphGrid;
+  if (!grid) {
+    return {
+      active: false,
+      overflowDrops: 0,
+      statsReadbacks: 0,
+      cells: 0,
+      cap: 0,
+      capClampedByBudget: false,
+      particleCount: state.texSize * state.texSize,
+      planKey: null,
+    };
+  }
+  return {
+    active: true,
+    overflowDrops: grid.statsCache.overflowDrops,
+    statsReadbacks: grid.statsCache.readbacks,
+    cells: grid.plan.cellCount,
+    cap: grid.plan.cap,
+    capClampedByBudget: grid.plan.capClampedByBudget,
+    particleCount: grid.particleCount,
+    planKey: grid.planKey,
+  };
+}
+
+/** Adaptive SPH stage 2: ensure the per-particle
+ * adaptive state (lib/webgpuSphState.ts) for this
+ * step. The pool size is fixed per compute state, so
+ * the state is created once and kept; `sphRadius` only
+ * seeds the initial per-particle h at creation (h is
+ * retained per particle afterwards). Returns null when
+ * creation fails — the step then runs without the
+ * judge, exactly as a grid failure runs the stock
+ * velocity pass. */
+export function ensureWebGPUSphState(
+  state: WebGPUComputeState,
+  sphRadius: number,
+): WebgpuSphStateState | null {
+  const particleCount = state.texSize * state.texSize;
+  if (state.sphState && state.sphState.particleCount === particleCount) {
+    return state.sphState;
+  }
+  if (state.sphState) destroyWebgpuSphState(state.sphState);
+  try {
+    state.sphState = createWebgpuSphState(state.device, particleCount, Math.max(sphRadius, 0.001));
+  } catch {
+    state.sphState = null;
+  }
+  return state.sphState;
+}
+
+export function getWebGPUSphState(state: WebGPUComputeState): WebgpuSphStateState | null {
+  return state.sphState;
+}
+
+/** The judge surface for the diag hook (the stage-4
+ * calibration ladder reads the candidate counts from
+ * here): the last consumed readback of the judge
+ * counters, plus the state's shape. Read-only — the
+ * values come from the fire-and-forget readback the
+ * step queues on adaptive frames; nothing here touches
+ * the GPU. `active` is false while no adaptive frame
+ * has created the state on this compute state. */
+export function getWebGPUSphJudgeStats(state: WebGPUComputeState): {
+  active: boolean;
+  splitCandidates: number;
+  mergeCandidates: number;
+  uncertain: number;
+  judgedAlive: number;
+  countersReadbacks: number;
+  particleCount: number;
+  initH: number;
+} {
+  const sphState = state.sphState;
+  if (!sphState) {
+    return {
+      active: false,
+      splitCandidates: 0,
+      mergeCandidates: 0,
+      uncertain: 0,
+      judgedAlive: 0,
+      countersReadbacks: 0,
+      particleCount: state.texSize * state.texSize,
+      initH: 0,
+    };
+  }
+  return {
+    active: true,
+    splitCandidates: sphState.countersCache.splitCandidates,
+    mergeCandidates: sphState.countersCache.mergeCandidates,
+    uncertain: sphState.countersCache.uncertain,
+    judgedAlive: sphState.countersCache.judgedAlive,
+    countersReadbacks: sphState.countersCache.readbacks,
+    particleCount: sphState.particleCount,
+    initH: sphState.initH,
+  };
+}
+
+/** Foundation Ki-10 consumption (wave C): turn the
+ * per-step Sleeping consumption on for this state (see
+ * lib/webgpuSleepingConsumer.ts). Ensures the Sleeping
+ * state and the Ki-2 free list, creates the consumer
+ * state, and initialises whichever of the two was fresh
+ * (Sleeping init zeroes the sleep state; Ki-2 init
+ * builds the full alive set — GPU buffers start zeroed,
+ * so the pre-init state already reads as all-awake and
+ * the first consumed step's alive-flag rebuild overwrites
+ * the flags wholesale either way). Idempotent: a repeat
+ * call only re-arms the gate. Until this is called the
+ * step's consumption block dispatches nothing and
+ * default behaviour is unchanged; the runtime does not
+ * call it yet, so enablement stays with the future
+ * consuming stage. */
+export function enableWebGPUSleepingConsumption(state: WebGPUComputeState): void {
+  const freshSleeping = state.sleeping === null;
+  const sl = ensureWebGPUSleeping(state);
+  const freshFreeList = state.freeList === null;
+  const fl = ensureWebGPUFreeList(state);
+  if (!state.sleepingConsumer) {
+    state.sleepingConsumer = createWebgpuSleepingConsumer(state.device, sl, fl);
+  }
+  if (freshSleeping || freshFreeList) {
+    const enc = state.device.createCommandEncoder();
+    if (freshSleeping) encodeSleepingInit(sl, enc);
+    if (freshFreeList) encodeFreeListInit(fl, enc);
+    state.device.queue.submit([enc.finish()]);
+  }
+  state.sleepingConsumption = true;
+}
+
+/** Turn the consumption gate off. The Sleeping and
+ * consumer states are kept (destroyed with the compute
+ * state); while the gate is off the state machine is
+ * frozen — nothing steps, rebuilds or republishes —
+ * and re-enabling resumes from the kept state. */
+export function disableWebGPUSleepingConsumption(state: WebGPUComputeState): void {
+  state.sleepingConsumption = false;
+}
+
+/** The read-only attribute-slot copy of the sleep state
+ * (lib/webgpuSleepingConsumer.ts: one vec4f per
+ * particle, .r = packed sleep state), or null while
+ * the consumption stage has never been enabled on this
+ * state. Attribute consumers (the Ki-3 view) bind it
+ * read-only; the frame loop refreshes it on every
+ * consumed step. */
+export function getWebGPUSleepingAttrCopy(state: WebGPUComputeState): GPUBuffer | null {
+  return state.sleepingConsumer ? state.sleepingConsumer.attrBuf : null;
+}
+
+/** Staging buffers for the clump readback, one per compute state. */
+const clumpQuatStagingBufs = new WeakMap<WebGPUComputeState, GPUBuffer>();
+
+/** Rotate a vector by a quaternion (x, y, z, w): the TS twin of
+ *  demQuatRotate / lib/rigidBodies.ts quatRotate. */
+function quatRotateVec4(
+  qx: number, qy: number, qz: number, qw: number,
+  vx: number, vy: number, vz: number,
+): [number, number, number] {
+  const tx = 2 * (qy * vz - qz * vy);
+  const ty = 2 * (qz * vx - qx * vz);
+  const tz = 2 * (qx * vy - qy * vx);
+  return [
+    vx + qw * tx + (qy * tz - qz * ty),
+    vy + qw * ty + (qz * tx - qx * tz),
+    vz + qw * tz + (qx * ty - qy * tx),
+  ];
+}
+
+/** Async readback of the DEM sub-sphere world centres (model 5,
+ * the gate yardstick): N * S vec4 entries in grain-major order
+ * (grain i's sub-spheres are consecutive), reconstructed on the
+ * CPU from the grain centres (the position readback) and the
+ * orientation buffer. The w component carries the grain's age,
+ * matching the position readback. While the clump is off (or no
+ * DEM state exists) this is exactly readbackWebGPUPositions. */
+export async function readbackWebGPUClumpPositions(
+  state: WebGPUComputeState,
+  lastResult?: Float32Array,
+): Promise<Float32Array> {
+  const centres = await readbackWebGPUPositions(state, lastResult);
+  const ds = state.dem;
+  const N = state.texSize * state.texSize;
+  if (!ds || ds.subCount <= 1) return centres;
+  const S = ds.subCount;
+  let staging = clumpQuatStagingBufs.get(state);
+  if (!staging) {
+    staging = state.device.createBuffer({
+      size: N * 16,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+    clumpQuatStagingBufs.set(state, staging);
+  }
+  if (staging.mapState !== 'unmapped') return centres;
+  const enc = state.device.createCommandEncoder();
+  enc.copyBufferToBuffer(ds.quatBuf, 0, staging, 0, N * 16);
+  state.device.queue.submit([enc.finish()]);
+  let quats: Float32Array;
+  try {
+    await staging.mapAsync(GPUMapMode.READ, 0, N * 16);
+    quats = new Float32Array(staging.getMappedRange(0, N * 16).slice(0));
+    staging.unmap();
+  } catch {
+    return centres;
+  }
+  const out = new Float32Array(N * S * 4);
+  for (let i = 0; i < N; i++) {
+    let qx = quats[i * 4];
+    let qy = quats[i * 4 + 1];
+    let qz = quats[i * 4 + 2];
+    let qw = quats[i * 4 + 3];
+    if (qx * qx + qy * qy + qz * qz + qw * qw < 0.5) {
+      // Uninitialised orientation (no DEM step yet): identity.
+      qx = 0; qy = 0; qz = 0; qw = 1;
+    }
+    const cx = centres[i * 4];
+    const cy = centres[i * 4 + 1];
+    const cz = centres[i * 4 + 2];
+    const age = centres[i * 4 + 3];
+    for (let a = 0; a < S; a++) {
+      // Table-based reconstruction (model 7): the state's table
+      // carries the same centroid-relative local centres the
+      // solver consumed (shape 0 = the model-5 dumbbell values).
+      const s = ds.subTable[a];
+      const [ox, oy, oz] = quatRotateVec4(qx, qy, qz, qw, s.x, s.y, s.z);
+      const o = (i * S + a) * 4;
+      out[o] = cx + ox;
+      out[o + 1] = cy + oy;
+      out[o + 2] = cz + oz;
+      out[o + 3] = age;
+    }
+  }
+  return out;
+}
+
 export function destroyWebGPUCompute(state: WebGPUComputeState): void {
+  clumpQuatStagingBufs.get(state)?.destroy();
+  clumpQuatStagingBufs.delete(state);
   state.posABuf.destroy();
   state.posBBuf.destroy();
   state.velABuf.destroy();
@@ -4956,4 +5746,8 @@ export function destroyWebGPUCompute(state: WebGPUComputeState): void {
   if (state.flipGrid) destroyFlip3dGrid(state.flipGrid);
   if (state.dem) destroyGrainsDemState(state.dem);
   if (state.freeList) destroyWebgpuFreeList(state.freeList);
+  if (state.sleepingConsumer) destroyWebgpuSleepingConsumer(state.sleepingConsumer);
+  if (state.sleeping) destroyWebgpuSleeping(state.sleeping);
+  if (state.sphGrid) destroyWebgpuSphGrid(state.sphGrid);
+  if (state.sphState) destroyWebgpuSphState(state.sphState);
 }

@@ -617,6 +617,51 @@ const DRAW_VERT_SPIN_COMPUTE = /* glsl */ `    // Spin channel (B3): the accumul
     // per-particle read above).
     vSpinAngle = texture2D(uSpinTex, particleUv).x;
 `;
+const DRAW_VERT_POSE_UNIFORMS = /* glsl */ `
+  // Rule pose (RULE-POSE): the velocity-effects carrier
+  // (components/gpgpuRuleVelEffectsPass.ts) — ONE texture,
+  // texSize wide and 2 * texSize tall: the bottom half is
+  // part A (velScale, velCap, alignAmount, poseSize), the
+  // top half part B (alignDir.xyz, poseAlign). The draw
+  // consumes only the pose components; the velocity tail
+  // consumes the vel-* components from the same carrier.
+  // SAMPLER ACCOUNTING (draw side): this variant spends
+  // exactly one vertex sampler and no fragment sampler
+  // (the angle is resolved in the vertex and carried by
+  // varyings) — see the census in the RULE-POSE test.
+  uniform sampler2D uRuleVelFxTex;
+  uniform bool      uRulePoseEnabled;
+`;
+const DRAW_VERT_POSE_VARYING = /* glsl */ `  varying float vPoseAngle;
+  varying float vPoseAlign;
+`;
+const DRAW_VERT_POSE_COMPUTE = /* glsl */ `    // Rule pose (RULE-POSE): the pose half of the fx
+    // aggregate for this particle (post-sort texel, like
+    // every other per-particle read above). A non-negative
+    // poseSize multiplies the point size — layered after
+    // the live display override, mirroring the frame order
+    // (the fx pass runs after the REP); the -1 sentinel
+    // keeps the stock size. While poseAlign stands, the
+    // sprite's up axis turns onto the composed align
+    // direction: the screen-space angle is resolved here,
+    // where the view matrix lives, and passed to the
+    // fragment as vPoseAngle (a direction pointing at the
+    // camera has no screen direction and never aligns).
+    vPoseAngle = 0.0;
+    vPoseAlign = 0.0;
+    if (uRulePoseEnabled) {
+      vec4 poseA = texture2D(uRuleVelFxTex, vec2(particleUv.x, particleUv.y * 0.5));
+      if (poseA.w >= 0.0) sizeMul *= poseA.w;
+      vec4 poseB = texture2D(uRuleVelFxTex, vec2(particleUv.x, particleUv.y * 0.5 + 0.5));
+      if (poseB.w > 0.5) {
+        vec2 poseDirScreen = (modelViewMatrix * vec4(poseB.xyz, 0.0)).xy;
+        if (length(poseDirScreen) > 1e-4) {
+          vPoseAngle = atan(poseDirScreen.x, poseDirScreen.y);
+          vPoseAlign = 1.0;
+        }
+      }
+    }
+`;
 // Sprite frame channel (Limit plan stage 4, S3): in 'channel'
 // frame mode the frame is decided HERE in the vertex — where
 // the velocity, the attribute texture and the REP texture
@@ -738,6 +783,13 @@ export interface DrawShaderVariantOptions {
    *  drive. Off (the default) assembles the stock strings
    *  byte-identically — no REP uniform appears. */
   ruleDisplay?: boolean;
+  /** Rule pose (RULE-POSE): splices the velocity-effects
+   *  carrier into the vertex (pose size + the align angle
+   *  varyings) and the pose override into the fragment's
+   *  sprite-rotation block. Off (the default) assembles
+   *  the stock strings byte-identically — no carrier
+   *  uniform appears. */
+  rulePose?: boolean;
   /** Merged supply (stage 2 texture-unit follow-up): the
    *  merged forms of the display uniforms + computation,
    *  gated identically (only while the merged supply stands;
@@ -777,9 +829,26 @@ export interface DrawShaderVariantOptions {
    *  stock strings byte-identically — no FreeT/FreeV uniform
    *  appears. */
   ageFreeSize?: boolean;
+  /** Field generation (field-generation unit): the
+   *  generated kaloFieldGen01 (lib/gpgpuFieldGen.ts). While
+   *  present, the field sampling mouths (vertex: size and
+   *  displacement; fragment: the gradient's noise driver)
+   *  read through it instead of the stock kaloNoiseMap01
+   *  calls. Absent = stock, byte for byte. */
+  fieldGenGlsl?: string;
   /** Age free curve, opacity (Grammar 2.0 stage 2, B4): the
    *  fragment-side counterpart for the opacity target. */
   ageFreeOpacity?: boolean;
+  /** Node colour graph (node bundle, node→GLSL stage 1):
+   *  the compiled `kaloNodeColor()` chunk (lib/
+   *  gpgpuNodeColorCompile.ts) spliced before main, with
+   *  its result replacing the colour decision after the
+   *  conventional colour paths. Absent (the default)
+   *  assembles the stock strings byte-identically. The
+   *  caller supplies the chunk only while the feature is
+   *  enabled AND the graph compiles — a failed compile is
+   *  never spliced (the editor shows the errors). */
+  nodeColorGlsl?: string;
   /** Weighted Blended OIT view depth (Wave C, foundation
    *  item 6, stage 1 — K6-6): splices the vViewDepth varying
    *  declaration into the vertex and the fragment, and writes
@@ -864,6 +933,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   const shadowTunnel = !!options?.shadowTunnel;
   const ruleDisplay = !!options?.ruleDisplay;
   const ruleDisplayMerged = ruleDisplay && !!options?.ruleDisplayMerged;
+  const rulePose = !!options?.rulePose;
   const lightUnits = !!options?.lightUnits;
   const spinChannel = !!options?.spinChannel;
   const spriteFrameChannel = !!options?.spriteFrameChannel;
@@ -878,6 +948,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
     + (ruleDisplay ? (ruleDisplayMerged ? DRAW_VERT_RULE_DISPLAY_UNIFORMS_MERGED : DRAW_VERT_RULE_DISPLAY_UNIFORMS) : '')
     + (lightUnits ? EXTRA_LIGHT_UNITS.map((n) => lightUnitUniformsGlsl(n)).join('') : '')
     + (spinChannel ? DRAW_VERT_SPIN_UNIFORMS : '')
+    + (rulePose ? DRAW_VERT_POSE_UNIFORMS : '')
     + (spriteFrameChannel ? DRAW_VERT_SPRITE_FRAME_UNIFORMS : '')
     + (spriteFrameChannel && !ruleDisplay ? DRAW_VERT_SPRITE_FRAME_REP_UNIFORMS : '')
     + (ageFreeSize ? ageFreeEvalGlsl('size') : '')
@@ -888,6 +959,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
     + (shadowMap ? LIGHT_SHADOW_GLSL : '')
     + (shadowTunnel ? DRAW_VERT_SHADOWTUNNEL_FN : '')
     + (spinChannel ? DRAW_VERT_SPIN_VARYING : '')
+    + (rulePose ? DRAW_VERT_POSE_VARYING : '')
     + (spriteFrameChannel ? DRAW_VERT_SPRITE_FRAME_VARYING : '')
     + (oitDepth ? DRAW_VERT_OIT_DEPTH_VARYING : '')
     + DRAW_VERT_MID_B
@@ -896,6 +968,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
     + (shadowMap ? DRAW_VERT_SHADOWMAP_COMPUTE : '')
     + (shadowTunnel ? DRAW_VERT_SHADOWTUNNEL_COMPUTE : '')
     + (ruleDisplay ? (ruleDisplayMerged ? DRAW_VERT_RULE_DISPLAY_COMPUTE_MERGED : DRAW_VERT_RULE_DISPLAY_COMPUTE) : '')
+    + (rulePose ? DRAW_VERT_POSE_COMPUTE : '')
     + (lightUnits ? EXTRA_LIGHT_UNITS.map((n) => lightUnitComputeGlsl(n)).join('') : '')
     + (spinChannel ? DRAW_VERT_SPIN_COMPUTE : '')
     + (spriteFrameChannel ? (ruleDisplayMerged ? DRAW_VERT_SPRITE_FRAME_COMPUTE_MERGED : DRAW_VERT_SPRITE_FRAME_COMPUTE) : '')
@@ -910,6 +983,18 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   // scope. The replace target is the stock line, verbatim,
   // occurring exactly once in the assembled vertex.
   if (oitDepth) out = out.replace(DRAW_VERT_TAIL_POSITION, DRAW_VERT_OIT_DEPTH_WRITE);
+  // Field generation: the generated function splices right
+  // after the noise chunk it builds on, and the vertex's two
+  // stock field calls swap to it.
+  if (options?.fieldGenGlsl) {
+    out = out.replace(
+      NOISE_MAP_GLSL,
+      `${NOISE_MAP_GLSL}\n${options.fieldGenGlsl}`,
+    );
+    out = out.split(
+      'kaloNoiseMap01(worldPos, uNoiseMapScale, uNoiseMapEvolve, uNoiseMapTime, uNoiseMapKind, uNoiseMapOctaves)',
+    ).join('kaloFieldGen01(worldPos)');
+  }
   return out;
 }
 
@@ -1110,6 +1195,14 @@ const DRAW_FRAG_CLUSTER_ASSIGN = /* glsl */ `    // Rigid cluster colouring (Pha
     // vertex resolved a cluster colour for this particle.
     if (vClusterOn > 0.5) col = vClusterColor;
 `;
+const DRAW_FRAG_NODE_COLOR_ASSIGN = /* glsl */ `    // Node colour graph (stage 1): the authored graph's
+    // result replaces the colour decision above (base /
+    // age / velocity / gradient). The shading multipliers
+    // below (particle-life brightness, crack, shadow,
+    // light) still apply — they are shading, not the
+    // colour decision.
+    col = kaloNodeColor();
+`;
 const DRAW_FRAG_MID_B = /* glsl */ `    if (uAgeColorEnabled) {
       col = mix(uAgeColorYoung, uAgeColorOld, vNormAge);
     } else if (uVelColorEnabled) {
@@ -1289,30 +1382,52 @@ const DRAW_FRAG_SPRITE_ROT_BLOCK_SPIN = /* glsl */ `    // Spin channel (Grammar
     // declared (the passes fill them) but drive nothing
     // while the channel stands.
     float spriteRotAngle = vSpinAngle;`;
+const DRAW_FRAG_POSE_VARYING = /* glsl */ `  varying float vPoseAngle;
+  varying float vPoseAlign;
+`;
+// Rule pose (RULE-POSE): appended to whichever rotation
+// block the fragment carries (analytic or spin channel) —
+// while the particle's pose aligns, the vertex-resolved
+// align angle replaces the sprite rotation outright.
+const DRAW_FRAG_POSE_OVERRIDE = /* glsl */ `
+    // Rule pose (RULE-POSE): while this particle's pose
+    // aligns, the composed align direction replaces the
+    // sprite rotation (analytic or spin-channel alike).
+    if (vPoseAlign > 0.5) spriteRotAngle = vPoseAngle;`;
 
 export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   const crack = !!options?.vellumCrack;
   const cluster = !!options?.clusterColor;
   const shadowMap = !!options?.shadowMap;
   const spinChannel = !!options?.spinChannel;
+  const rulePose = !!options?.rulePose;
   const spriteFrameChannel = !!options?.spriteFrameChannel;
   const ageFreeOpacity = !!options?.ageFreeOpacity;
   const oitAccum = !!options?.oitAccum;
   const oitDepth = !!options?.oitDepth || oitAccum;
-  const midA = spinChannel
-    ? DRAW_FRAG_MID_A.replace(DRAW_FRAG_SPRITE_ROT_BLOCK, DRAW_FRAG_SPRITE_ROT_BLOCK_SPIN)
-    : DRAW_FRAG_MID_A;
+  const nodeColorGlsl = typeof options?.nodeColorGlsl === 'string' && options.nodeColorGlsl.length > 0
+    ? options.nodeColorGlsl
+    : null;
+  let midA = DRAW_FRAG_MID_A;
+  if (spinChannel) midA = midA.replace(DRAW_FRAG_SPRITE_ROT_BLOCK, DRAW_FRAG_SPRITE_ROT_BLOCK_SPIN);
+  if (rulePose) {
+    const rotBlock = spinChannel ? DRAW_FRAG_SPRITE_ROT_BLOCK_SPIN : DRAW_FRAG_SPRITE_ROT_BLOCK;
+    midA = midA.replace(rotBlock, rotBlock + DRAW_FRAG_POSE_OVERRIDE);
+  }
   const frag = DRAW_FRAG_HEAD
     + (crack ? DRAW_FRAG_CRACK_VARYING : '')
     + (cluster ? DRAW_FRAG_CLUSTER_VARYING : '')
     + (shadowMap ? DRAW_FRAG_SHADOWMAP_VARYING : '')
     + (spinChannel ? DRAW_FRAG_SPIN_VARYING : '')
+    + (rulePose ? DRAW_FRAG_POSE_VARYING : '')
     + (spriteFrameChannel ? DRAW_FRAG_SPRITE_FRAME_VARYING : '')
     + (oitAccum ? DRAW_FRAG_OIT_ACCUM_CHUNK : (oitDepth ? DRAW_FRAG_OIT_DEPTH_VARYING : ''))
     + (ageFreeOpacity ? ageFreeEvalGlsl('opacity') : '')
+    + (nodeColorGlsl ? `\n${nodeColorGlsl}\n` : '')
     + midA
     + (cluster ? DRAW_FRAG_CLUSTER_ASSIGN : '')
     + DRAW_FRAG_MID_B
+    + (nodeColorGlsl ? DRAW_FRAG_NODE_COLOR_ASSIGN : '')
     + (crack ? DRAW_FRAG_CRACK_DARKEN : '')
     + (shadowMap ? DRAW_FRAG_SHADOWMAP_APPLY : '')
     + DRAW_FRAG_TAIL;
@@ -1331,6 +1446,18 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   // replace target is the stock call, verbatim, occurring
   // exactly once in the assembled fragment.
   if (spriteFrameChannel) out = out.replace(DRAW_FRAG_SPRITE_FRAME_CALL, DRAW_FRAG_SPRITE_FRAME_CALL_CHANNEL);
+  // Field generation: the generated function splices right
+  // after the noise chunk it builds on, and the gradient
+  // noise driver's stock field call swaps to it.
+  if (options?.fieldGenGlsl) {
+    out = out.replace(
+      NOISE_MAP_GLSL,
+      `${NOISE_MAP_GLSL}\n${options.fieldGenGlsl}`,
+    );
+    out = out.split(
+      'kaloNoiseMap01(vWorldPos, uNoiseMapScale, uNoiseMapEvolve, uNoiseMapTime, uNoiseMapKind, uNoiseMapOctaves)',
+    ).join('kaloFieldGen01(vWorldPos)');
+  }
   return out;
 }
 

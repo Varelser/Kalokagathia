@@ -34,7 +34,10 @@ import { getSceneDepthSource, useSceneDepthSource } from '../lib/sceneDepth';
 import { getDeterministicRotationFrame } from '../lib/sceneRotationDeterminism';
 import { blueNoiseTexture } from '../lib/blueNoise';
 import { resetSharedFrameIndex, resolveSharedFrameIndex } from '../lib/frameIndex';
-import { PYRO_VOLUME_FRAG, PYRO_VOLUME_VERT } from './gpgpuShaderPyroVolume';
+import { buildPyroVolumeFrag, PYRO_VOLUME_VERT } from './gpgpuShaderPyroVolume';
+import { resolveColorMaster } from '../lib/appStateConfigNormalization';
+import { pyroVolumeGradReaches } from '../lib/gpgpuColorRamp';
+import { createGradientLutTextureResolved, fillGradientLutDataResolved, gradientStopsLutKey } from '../lib/kinetixGradients';
 
 type Props = {
   config: ParticleConfig;
@@ -54,11 +57,17 @@ export const PyroVolumeSystem: React.FC<Props> = React.memo(({ config, pyroFeedR
   const halfExtent = config.gpgpuBounceRadius;
   const lightDir = normalizeLightDir(config.gpgpuLightDirX, config.gpgpuLightDirY, config.gpgpuLightDirZ);
 
+  // Colour ramp expansion: the gradient reaches the volume
+  // with the driver fixed to temperature, resolved from the
+  // colour-master-resolved config (master off = the stock
+  // fragment, byte-identical).
+  const gradTemp = pyroVolumeGradReaches(resolveColorMaster(config));
+
   const material = React.useMemo(() => {
     if (!active) return null;
     return new THREE.ShaderMaterial({
       vertexShader: PYRO_VOLUME_VERT,
-      fragmentShader: PYRO_VOLUME_FRAG,
+      fragmentShader: buildPyroVolumeFrag({ gradTemp }),
       transparent: true,
       depthWrite: false,
       side: THREE.BackSide,
@@ -95,10 +104,21 @@ export const PyroVolumeSystem: React.FC<Props> = React.memo(({ config, pyroFeedR
         // is not disposed with this material.
         uBlueNoise: { value: blueNoiseTexture() },
         uPyroFrame: { value: 0 },
+        // Colour ramp expansion: the shared gradient LUT
+        // (this material's own bake of the shared stops),
+        // read only by the gradTemp variant; rebaked per
+        // frame in useFrame on the points draw's key
+        // discipline. Null while the variant is off (the
+        // stock fragment declares no such uniform).
+        uGradLut: {
+          value: gradTemp
+            ? createGradientLutTextureResolved(config.gpgpuGradStart, config.gpgpuGradMid, config.gpgpuGradEnd, config.gpgpuGradQuarter, config.gpgpuGradThreeQuarter, config.gpgpuGradQuarterPos, config.gpgpuGradThreeQuarterPos, config.gpgpuGradStopPositions, config.gpgpuGradStopColors)
+            : null,
+        },
       },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, steps, density, shadowSteps, halfExtent]);
+  }, [active, steps, density, shadowSteps, halfExtent, gradTemp]);
 
   React.useEffect(() => () => { material?.dispose(); }, [material]);
 
@@ -131,6 +151,17 @@ export const PyroVolumeSystem: React.FC<Props> = React.memo(({ config, pyroFeedR
     u.uPyroVolumePhaseG.value = config.gpgpuPyroVolumePhaseG;
     u.uPyroVolumeMultiScatter.value = config.gpgpuPyroVolumeMultiScatter;
     u.uPyroVolumeMultiScatterCoef.value = PYRO_VOLUME_MULTI_SCATTER_COEF;
+    // Colour ramp expansion: rebake the volume's LUT when
+    // the stops change (the points draw's key discipline).
+    const pyroLut = u.uGradLut?.value as THREE.DataTexture | null;
+    if (pyroLut) {
+      const lutKey = `${config.gpgpuGradStart}|${config.gpgpuGradQuarter}|${config.gpgpuGradMid}|${config.gpgpuGradThreeQuarter}|${config.gpgpuGradEnd}|${config.gpgpuGradQuarterPos}|${config.gpgpuGradThreeQuarterPos}|${gradientStopsLutKey(config.gpgpuGradStopPositions, config.gpgpuGradStopColors)}`;
+      if (material.userData.pyroGradLutKey !== lutKey) {
+        material.userData.pyroGradLutKey = lutKey;
+        fillGradientLutDataResolved(pyroLut.image.data as Uint8Array, config.gpgpuGradStart, config.gpgpuGradMid, config.gpgpuGradEnd, config.gpgpuGradQuarter, config.gpgpuGradThreeQuarter, config.gpgpuGradQuarterPos, config.gpgpuGradThreeQuarterPos, config.gpgpuGradStopPositions, config.gpgpuGradStopColors);
+        pyroLut.needsUpdate = true;
+      }
+    }
     const feed = pyroFeedRef?.current;
     const layout = feed?.texture ? PYRO_GRID_LAYOUTS[feed.resolution] : undefined;
     const size = feed?.texture ? pyroGridAtlasSize(feed.resolution) : null;

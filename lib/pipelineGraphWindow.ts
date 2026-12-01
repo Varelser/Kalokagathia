@@ -38,6 +38,7 @@ export const PIPELINE_WINDOW_PRESET_STORAGE_KEY = 'kalokagathia.pipelineGraphWin
  *  reads for its save path and WebGPU coverage analysis. */
 export const PIPELINE_WINDOW_SLICE_KEYS = [
   'gpgpuPipelineGraph',
+  'gpgpuPipelineGroupAssets',
   'gpgpuParticleRulesLive',
   'gpgpuForceOrder',
   'gpgpuAttrNames',

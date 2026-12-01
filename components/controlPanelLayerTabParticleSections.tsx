@@ -103,7 +103,7 @@ export const SharedLayerTabParticleSections: React.FC<SharedLayerParticleSection
           </div>
           <div className="mt-4 border-t border-white/5 pt-2">
             <div className="flex items-center gap-2 text-[10px] uppercase font-bold text-white/60 mb-2">
-              <Network size={12} /> Nearby Connections / Plexus
+              <Network size={12} /> Nearby Connections / Plegma
             </div>
             <Toggle label="Draw Lines" value={read('ConnectionEnabled')} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => write('ConnectionEnabled', v)} />
             {read('ConnectionEnabled') && (

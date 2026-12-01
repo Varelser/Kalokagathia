@@ -58,7 +58,7 @@ const SOLVER_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'pbd-solver': {
     id: 'solver-pbd-detail-controls',
-    label: 'PBD / Vellum Controls',
+    label: 'PBD / Hypha Controls',
     summary: 'cloth / grain / elastic / SPH の拘束感を上から細かく制御します。',
     controls: [
       { kind: 'toggle', key: 'gpgpuElasticEnabled', label: 'Elastic Constraint', options: [{ label: 'On', val: true }, { label: 'Off', val: false }] },

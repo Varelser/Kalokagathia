@@ -1,6 +1,7 @@
 import React from 'react';
 import type { ParticleConfig, ProjectManifest } from '../types';
 import { getDepictionArchitecture, isProceduralLayerMode } from '../lib/depictionArchitecture';
+import { productPackFamilyLabel, specialistFamilyLabel } from '../lib/productPackLibraryTypes';
 
 export const StatChip: React.FC<{ label: string; value: number }> = ({ label, value }) => (
   <div className="rounded border border-white/10 bg-black/20 px-2 py-1">
@@ -25,13 +26,13 @@ export const ProductPackScorecardRow: React.FC<{
       {scorecards.map((scorecard) => (
         <div key={scorecard.id} className="rounded border border-white/10 bg-black/20 px-2 py-2">
           <div className="flex items-center justify-between gap-2 text-[9px] uppercase tracking-widest text-white/45">
-            <span>{scorecard.family}</span>
+            <span>{productPackFamilyLabel(scorecard.family)}</span>
             <span className="font-mono text-white/75">{scorecard.coverageScore}%</span>
           </div>
           <div className="mt-1 text-[10px] font-medium text-white/80">{scorecard.label}</div>
           <div className="mt-1 text-[9px] text-white/45">{scorecard.targetHitCount}/{scorecard.targetTotal} · {scorecard.emphasis.slice(0, 2).join(' · ') || 'No emphasis'}</div>
           <div className="mt-1 text-[9px] text-white/35">solver · {scorecard.solverFamilies.slice(0, 2).join(' · ') || 'none'}</div>
-          <div className="mt-1 text-[9px] text-white/30">specialist · {scorecard.specialistFamilies.slice(0, 2).join(' · ') || 'none'}</div>
+          <div className="mt-1 text-[9px] text-white/30">specialist · {scorecard.specialistFamilies.slice(0, 2).map(specialistFamilyLabel).join(' · ') || 'none'}</div>
           <div className="mt-1 text-[9px] text-white/25">physics · {scorecard.physicalFamilies.slice(0, 2).join(' · ') || 'none'}</div>
           <div className="mt-1 text-[9px] text-white/25">geometry · {scorecard.geometryFamilies.slice(0, 2).join(' · ') || 'none'}</div>
           <div className="mt-1 text-[9px] text-white/25">temporal · {scorecard.temporalFamilies.slice(0, 2).join(' · ') || 'none'}</div>
@@ -77,7 +78,7 @@ export const AugmentationSuggestionRow: React.FC<{
         {suggestions.map((suggestion) => (
           <div key={suggestion.id} className="rounded border border-white/10 bg-black/20 px-2 py-2">
             <div className="flex items-center justify-between gap-2 text-[9px] uppercase tracking-widest text-white/45">
-              <span>{suggestion.family}</span>
+              <span>{productPackFamilyLabel(suggestion.family)}</span>
               <span className="font-mono text-white/75">+{suggestion.coverageGain}</span>
             </div>
             <div className="mt-1 text-[10px] font-medium text-white/80">{suggestion.label}</div>

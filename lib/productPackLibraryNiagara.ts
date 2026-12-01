@@ -3,9 +3,9 @@ import type { ProductPackBundle } from './productPackLibraryTypes';
 export const NIAGARA_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
 {
     id: 'product-pack-niagara-stateless-orbit-mesh',
-    label: 'Niagara Stateless Orbit Mesh',
+    label: 'Rhoe Stateless Orbit Mesh',
     family: 'niagara',
-    summary: 'WebGPU instancing / ring orbit / stateless emitter 的な mesh-swarm を束ねた Niagara 系 pack です。',
+    summary: 'WebGPU instancing / ring orbit / stateless emitter 的な mesh-swarm を束ねた Rhoe 系 pack です。',
     emphasis: ['stateless emitters', 'mesh swarm', 'orbit field'],
     postStackId: 'post-stack-touch-smear',
     solverFamilies: ['system-emitter', 'gpu-vfx-graph'],
@@ -54,9 +54,9 @@ export const NIAGARA_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
   },
 {
     id: 'product-pack-niagara-collision-burst-field',
-    label: 'Niagara Collision Burst Field',
+    label: 'Rhoe Collision Burst Field',
     family: 'niagara',
-    summary: 'SDF collision / mouse impulse / burst trails を束ねた Niagara 系の collision-event pack です。',
+    summary: 'SDF collision / mouse impulse / burst trails を束ねた Rhoe 系の collision-event pack です。',
     emphasis: ['collision events', 'sdf field', 'burst trails'],
     postStackId: 'post-stack-particular-glow',
     solverFamilies: ['system-emitter', 'destruction-fracture'],
@@ -105,7 +105,7 @@ export const NIAGARA_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
   },
 {
     id: 'product-pack-niagara-chaos-magnetic-tubes',
-    label: 'Niagara Chaos Magnetic Tubes',
+    label: 'Rhoe Chaos Magnetic Tubes',
     family: 'niagara',
     summary: 'chaos attractor / boids swarm / magnetic drift / tube trails を束ねた motion-gap 補強 pack です。',
     emphasis: ['chaos attractor', 'boids swarm', 'magnetic tubes'],

@@ -61,7 +61,7 @@ export function getLayerPerformanceSummary(config: ParticleConfig, layerIndex: 2
   const suggestions = [
     count > (isLayer2 ? 90000 : 18000) ? 'Reduce particle count for iteration.' : null,
     fidelity > 4 ? 'Lower fidelity while designing.' : null,
-    linesEnabled ? 'Plexus lines are one of the bigger CPU-side costs.' : null,
+    linesEnabled ? 'Plegma lines are one of the bigger CPU-side costs.' : null,
     sparkEnabled || auxEnabled ? 'Secondary emitters add a noticeable fill-rate cost.' : null,
   ].filter(Boolean) as string[];
 

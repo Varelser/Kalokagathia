@@ -496,6 +496,41 @@ export const VEL_FRAG_EMITTER_LIST_FN = /* glsl */ `
     return dir * mag;
   }
 
+  // Emitter directed velocity with the direct
+  // specification (EMIT-VEL): the GLSL twin of
+  // directedInitialVelocityEx in lib/gpgpuLifecycle.ts.
+  // While the cone angle (degrees) is above 0 the direction
+  // is uniform in solid angle within the cone around the
+  // base axis; while the speed width is above 0 the
+  // magnitude is uniform over [speed x (1 - w), speed x
+  // (1 + w)]. The same three hash draws as the legacy law.
+  // With both at 0 this is kaloEmitterDirectedVelocity
+  // verbatim.
+  vec3 kaloEmitterDirectedVelocityEx(vec3 baseDir, float speed, float spread, float coneAngle, float speedWidth, vec2 uv) {
+    if (coneAngle <= 0.0 && speedWidth <= 0.0) return kaloEmitterDirectedVelocity(baseDir, speed, spread, uv);
+    float th = dmHash11(dot(uv + vec2(2.71, 6.13), vec2(127.1, 311.7))) * 6.28318530718;
+    float h2 = dmHash11(dot(uv + vec2(9.43, 4.29), vec2(127.1, 311.7)));
+    float magHash = dmHash11(dot(uv + vec2(7.77, 1.93), vec2(127.1, 311.7)));
+    vec3 dir;
+    if (coneAngle > 0.0) {
+      float cosT = cos(radians(clamp(coneAngle, 0.0, 180.0)));
+      float cosPhi = 1.0 - h2 * (1.0 - cosT);
+      float sinPhi = sqrt(max(0.0, 1.0 - cosPhi * cosPhi));
+      vec3 helper = abs(baseDir.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+      vec3 uAxis = normalize(cross(baseDir, helper));
+      vec3 wAxis = cross(baseDir, uAxis);
+      dir = baseDir * cosPhi + (uAxis * cos(th) + wAxis * sin(th)) * sinPhi;
+    } else {
+      float phi = acos(2.0 * h2 - 1.0);
+      vec3 randDir = vec3(sin(phi) * cos(th), sin(phi) * sin(th), cos(phi));
+      dir = normalize(mix(baseDir, randDir, spread));
+    }
+    float mag = speedWidth > 0.0
+      ? speed * (1.0 + (2.0 * magHash - 1.0) * speedWidth)
+      : speed * mix(1.0, 0.25 + 0.75 * magHash, spread);
+    return dir * mag;
+  }
+
   // The particle's own emitter's directed velocity (Layer 1
   // WP4, phase D3): the assignment walk over the weight
   // bands (the position pass's walk, phase D2), then the
@@ -516,7 +551,11 @@ export const VEL_FRAG_EMITTER_LIST_FN = /* glsl */ `
     if (kaloColFetch(emRec + 2.0).w < 0.5) return vec4(0.0);
     vec4 emT4 = kaloColFetch(emRec + 4.0);
     vec4 emT5 = kaloColFetch(emRec + 5.0);
-    return vec4(kaloEmitterDirectedVelocity(emT4.xyz, emT4.w, emT5.x, uv), 1.0);
+    vec4 emT6 = kaloColFetch(emRec + 6.0);
+    // EMIT-VEL: T5.w carries the cone angle, T6.w the
+    // speed width (both 0 for legacy elements — the Ex law
+    // then reduces to the legacy law verbatim).
+    return vec4(kaloEmitterDirectedVelocityEx(emT4.xyz, emT4.w, emT5.x, emT5.w, emT6.w, uv), 1.0);
   }
 `;
 
@@ -797,7 +836,72 @@ export const VEL_FRAG_FIELD_FN_EXT = /* glsl */ `
 // kaloGroupMembership), so it spends no sampler.
 const VEL_FRAG_LOCAL_TIME_FN = localTimeFactorGlsl();
 
-export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emitterList?: boolean; particleRulesLive?: boolean; fieldInstances?: boolean; fieldExt?: boolean; pathAssets?: boolean; crowdPathAssets?: boolean; mergedSupply?: boolean; localTime?: boolean; flowForce?: boolean }): string {
+const VEL_FRAG_PATH_FOLLOW_FN = /* glsl */ `
+  // Path follow over the column supply (PATH-FOLLOW): the
+  // point-at-arc walk and the follow-target walk over one
+  // path section of the shared column texture — the GLSL
+  // forms of lib/gpgpuPathFollow.ts's pathAttachPoint and
+  // pathAssetFollowTarget (open paths clamp at the ends,
+  // closed paths wrap). Spliced in only behind the
+  // pathFollow option, after the column fetch.
+  vec3 kaloPathPointAtArc(float pBase, int pCount, bool pClosed, float arc) {
+    int segCount = pClosed ? pCount : pCount - 1;
+    float total = 0.0;
+    for (int i = 0; i < 64; i++) {
+      if (i >= segCount) break;
+      int j = i + 1;
+      if (j >= pCount) j = 0;
+      vec3 pa = kaloColFetch(pBase + float(i)).xyz;
+      vec3 pb = kaloColFetch(pBase + float(j)).xyz;
+      total += length(pb - pa);
+    }
+    float targetArc = pClosed && total > 0.0 ? mod(arc, total) : clamp(arc, 0.0, total);
+    float walkArc = 0.0;
+    vec3 result = kaloColFetch(pBase).xyz;
+    for (int i = 0; i < 64; i++) {
+      if (i >= segCount) break;
+      int j = i + 1;
+      if (j >= pCount) j = 0;
+      vec3 pa = kaloColFetch(pBase + float(i)).xyz;
+      vec3 pb = kaloColFetch(pBase + float(j)).xyz;
+      float segLen = length(pb - pa);
+      if (targetArc <= walkArc + segLen || i == segCount - 1) {
+        float pt = segLen > 0.0 ? clamp((targetArc - walkArc) / segLen, 0.0, 1.0) : 0.0;
+        result = pa + (pb - pa) * pt;
+        break;
+      }
+      walkArc += segLen;
+    }
+    return result;
+  }
+
+  vec3 kaloPathFollowPoint(float pBase, int pCount, bool pClosed, vec3 pos, float lookAhead) {
+    int segCount = pClosed ? pCount : pCount - 1;
+    float bestDistSq = 1e30;
+    float bestArc = 0.0;
+    float arcBefore = 0.0;
+    for (int i = 0; i < 64; i++) {
+      if (i >= segCount) break;
+      int j = i + 1;
+      if (j >= pCount) j = 0;
+      vec3 pa = kaloColFetch(pBase + float(i)).xyz;
+      vec3 pb = kaloColFetch(pBase + float(j)).xyz;
+      vec3 ab = pb - pa;
+      float segLen = length(ab);
+      float lenSq = dot(ab, ab);
+      float pt = 0.0;
+      if (lenSq > 0.0) pt = clamp(dot(pos - pa, ab) / lenSq, 0.0, 1.0);
+      vec3 pq = pa + ab * pt;
+      vec3 pdq = pos - pq;
+      float distSq = dot(pdq, pdq);
+      if (distSq < bestDistSq) { bestDistSq = distSq; bestArc = arcBefore + segLen * pt; }
+      arcBefore += segLen;
+    }
+    return kaloPathPointAtArc(pBase, pCount, pClosed, bestArc + max(lookAhead, 0.0));
+  }
+`;
+
+export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emitterList?: boolean; particleRulesLive?: boolean; fieldInstances?: boolean; fieldExt?: boolean; pathAssets?: boolean; crowdPathAssets?: boolean; mergedSupply?: boolean; localTime?: boolean; flowForce?: boolean; ruleVelEffects?: boolean; pathFollow?: boolean }): string {
   // B1: the field variant derives the gate value exactly
   // like the live variant (its preamble dropped the order
   // sampler for the column texture — see the preamble note).
@@ -812,12 +916,17 @@ export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emit
   // GS-07: the flow variant spends the flow-field sampler
   // and its preamble gives the order unit back the same way
   // (2026-12-01 fix), so it derives the same way.
-  const base = options?.particleRulesLive || options?.fieldInstances || options?.fieldExt || options?.pathAssets || options?.crowdPathAssets || options?.emitterList || options?.flowForce
+  // RULE-ACTION-GPU enablement: the velocity-effects
+  // variant spends the carrier sampler and its preamble
+  // gives the order unit back the same way, so it derives
+  // the same way.
+  const base = options?.particleRulesLive || options?.fieldInstances || options?.fieldExt || options?.pathAssets || options?.crowdPathAssets || options?.emitterList || options?.flowForce || options?.ruleVelEffects || options?.pathFollow
     ? VEL_FRAG_HELPERS.replace(VEL_FRAG_SPAWN_GATE_READ_STOCK, VEL_FRAG_SPAWN_GATE_READ_LIVE)
     : VEL_FRAG_HELPERS;
   return base
     + (options?.emitterVelocity && !options?.emitterList ? VEL_FRAG_EMITTER_VELOCITY_FN : '')
-    + (options?.fieldInstances || options?.fieldExt || options?.pathAssets || options?.crowdPathAssets || options?.emitterList ? (options?.mergedSupply ? VEL_FRAG_COLUMN_FN_MERGED : VEL_FRAG_COLUMN_FN) : '')
+    + (options?.fieldInstances || options?.fieldExt || options?.pathAssets || options?.crowdPathAssets || options?.emitterList || options?.pathFollow ? (options?.mergedSupply ? VEL_FRAG_COLUMN_FN_MERGED : VEL_FRAG_COLUMN_FN) : '')
+    + (options?.pathFollow ? VEL_FRAG_PATH_FOLLOW_FN : '')
     + (options?.emitterList ? VEL_FRAG_EMITTER_LIST_FN : '')
     + (options?.fieldExt ? VEL_FRAG_FIELD_FN_EXT : options?.fieldInstances ? VEL_FRAG_FIELD_FN : '')
     + (options?.localTime ? VEL_FRAG_LOCAL_TIME_FN : '');

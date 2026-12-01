@@ -348,7 +348,7 @@ export function pyroSeedFromGridPackage(
 ): GridPackageResult<PyroSeed> {
   const n = options.resolution;
   if (!PYRO_GRID_RESOLUTIONS.includes(n)) {
-    return fail(`Pyro 解像度 ${n} は固定集合 {${PYRO_GRID_RESOLUTIONS.join(', ')}} にありません。`);
+    return fail(`Phlox 解像度 ${n} は固定集合 {${PYRO_GRID_RESOLUTIONS.join(', ')}} にありません。`);
   }
   const halfExtent = options.halfExtent;
   if (!Number.isFinite(halfExtent) || halfExtent <= 0) {

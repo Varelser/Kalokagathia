@@ -650,6 +650,30 @@ export function getTerrainColliderTexture(config: ParticleConfig): THREE.Texture
 }
 
 /**
+ * The collider bake for the slope force's derived read
+ * (ETC-SAMPLER R2 stage 2 — the rule velocity-effects
+ * variant returns the slope sampler and derives the slope
+ * force's vector from this bake's B/A gradient components;
+ * see VEL_FRAG_FORCE_SLOPE_DERIVED). The bake is the same
+ * cached texture getTerrainColliderTexture returns, but
+ * the gate is the terrain FIELD's liveness alone (mesh
+ * enabled, plane mode): the derivation needs the bake
+ * whenever the slope force resolves in that variant, even
+ * while the collider's own key is off. Generating it costs
+ * the one CPU bake the collider would have made anyway;
+ * the collider force itself stays governed by
+ * isTerrainColliderActive.
+ */
+export function getTerrainFieldColliderTexture(config: ParticleConfig): THREE.Texture | null {
+  if (!config.gpgpuTerrainMeshEnabled || config.gpgpuTerrainMeshTunnel) return null;
+  const entry = getTextureEntry(config);
+  if (!entry.colliderTex) {
+    entry.colliderTex = makeColliderDataTexture(entry.maps.collider, entry.maps.size);
+  }
+  return entry.colliderTex;
+}
+
+/**
  * Decode scale for the packed collider height, in world units:
  * world height = (packed × 2 − 1) × maxAbsHeight × worldScale.
  * 0 for a flat field (every packed value is then the midpoint and

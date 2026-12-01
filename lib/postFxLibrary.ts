@@ -76,8 +76,8 @@ export const POST_FX_STACK_BUNDLES: PostFxStackBundle[] = [
   },
   {
     id: 'post-stack-touch-smear',
-    label: 'Touch Smear',
-    summary: 'Feedback-like noise, bloom, and split-fringe order for TouchDesigner-style smearing.',
+    label: 'Praxis Smear',
+    summary: 'Feedback-like noise, bloom, and split-fringe order for Praxis-style smearing.',
     productFamily: 'touchdesigner',
     profile: 'touch-feedback',
     emphasis: ['feedback', 'smear', 'chromatic edge'],
@@ -100,8 +100,8 @@ export const POST_FX_STACK_BUNDLES: PostFxStackBundle[] = [
   },
   {
     id: 'post-stack-particular-glow',
-    label: 'Particular Glow',
-    summary: 'Bloom-first glow stack with light chromatic bleed for Trapcode-like particle emphasis.',
+    label: 'Konis Glow',
+    summary: 'Bloom-first glow stack with light chromatic bleed for Konis-like particle emphasis.',
     productFamily: 'red-giant',
     profile: 'particular-glow',
     emphasis: ['glow', 'particle lift', 'luma-first'],
@@ -126,7 +126,7 @@ export const POST_FX_STACK_BUNDLES: PostFxStackBundle[] = [
   {
     id: 'post-stack-retro-feedback',
     label: 'Retro Feedback',
-    summary: 'Noise-heavy retro stack with split fringe and darker vignette for Universe-like treatments.',
+    summary: 'Noise-heavy retro stack with split fringe and darker vignette for Kosmos-like treatments.',
     productFamily: 'red-giant',
     profile: 'retro-feedback',
     emphasis: ['retro', 'feedback', 'screen damage'],

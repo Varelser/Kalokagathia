@@ -118,7 +118,7 @@ export const GpgpuForceOrderGraph: React.FC<Props> = ({ config, updateConfig }) 
       })}
       <FixedBlock title="固定部品" detail="SPH / Grains / VField / Spring" />
       <Connector />
-      <FixedBlock title="固定末尾" detail="morph / Vellum / paint / FLIP / カスタムフォース / 速度クランプ" />
+      <FixedBlock title="固定末尾" detail="morph / Hypha / paint / FLIP / カスタムフォース / 速度クランプ" />
 
       {selectedMeta?.orderNote && (
         <div className="mt-4 rounded border border-amber-300/20 bg-amber-400/5 px-3 py-2 text-[11px] leading-relaxed text-amber-100/80">

@@ -257,7 +257,7 @@ export const DeterministicRenderControls: React.FC<{
         {([
           { val: 'opaque', label: '背景あり（従来）' },
           { val: 'transparent', label: '透過（PostFxなし）' },
-          { val: 'unmult', label: '透過 + PostFx（UnMult）' },
+          { val: 'unmult', label: '透過 + PostFx（Lysis）' },
         ] as const).map((option) => (
           <button
             key={option.val}
@@ -272,7 +272,7 @@ export const DeterministicRenderControls: React.FC<{
       </div>
       {backgroundMode === 'unmult' && (
         <p className="text-[11px] leading-relaxed text-white/45">
-          UnMult: 黒背景で PostFx 全段を効かせて描き、キャプチャ時に alpha = smoothstep(max(r,g,b)) を導出して非プリマルチプライで出します。Bloom の光も alpha 付きで残ります。PNG連番 ZIP 専用です。
+          Lysis: 黒背景で PostFx 全段を効かせて描き、キャプチャ時に alpha = smoothstep(max(r,g,b)) を導出して非プリマルチプライで出します。Bloom の光も alpha 付きで残ります。PNG連番 ZIP 専用です。
         </p>
       )}
       {backgroundMode === 'transparent' && (

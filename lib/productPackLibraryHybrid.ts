@@ -65,7 +65,7 @@ export const HYBRID_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
   },
 {
     id: 'product-pack-hybrid-pdg-variant-sweep',
-    label: 'Hybrid PDG Variant Sweep',
+    label: 'Hybrid Taxis Variant Sweep',
     family: 'hybrid',
     summary: 'growth grammar / crystal deposition / sequence drive を束ねた variant sweep 系 pack です。',
     emphasis: ['variant sweep', 'grammar growth', 'recipe branching'],

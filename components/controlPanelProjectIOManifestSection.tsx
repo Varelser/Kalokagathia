@@ -2,6 +2,7 @@ import React from 'react';
 import { Layers3 } from 'lucide-react';
 import type { ProjectManifest } from '../types';
 import { StatChip, CoverageRow, CoverageRollupRow, AugmentationSuggestionRow, ProductPackScorecardRow, LayerSummaryCard } from './controlPanelProjectIOShared';
+import { coverageTargetKeyLabel, specialistFamilyLabel } from '../lib/productPackLibraryTypes';
 
 const InlineTags: React.FC<{ values: string[]; emptyLabel?: string; tone?: 'neutral' | 'warning' }> = ({ values, emptyLabel = 'None', tone = 'neutral' }) => (
   <div className="flex flex-wrap gap-1">
@@ -78,7 +79,7 @@ export const ControlPanelProjectIOManifestSection: React.FC<{ projectManifest: P
           <CoverageRow label="Render families" values={projectManifest.coverage.renderFamilies} />
           <CoverageRow label="Post families" values={projectManifest.coverage.postFamilies} />
           <CoverageRow label="Solver families" values={projectManifest.coverage.solverFamilies} />
-          <CoverageRow label="Specialist families" values={projectManifest.coverage.specialistFamilies} />
+          <CoverageRow label="Specialist families" values={projectManifest.coverage.specialistFamilies.map(specialistFamilyLabel)} />
           <CoverageRow label="Physical subfamilies" values={projectManifest.coverage.physicalFamilies} />
           <CoverageRow label="Geometry subfamilies" values={projectManifest.coverage.geometryFamilies} />
           <CoverageRow label="Temporal subfamilies" values={projectManifest.coverage.temporalFamilies} />
@@ -87,7 +88,7 @@ export const ControlPanelProjectIOManifestSection: React.FC<{ projectManifest: P
           <CoverageRow label="Post stack templates" values={projectManifest.coverage.postStackTemplates} />
           <CoverageRow label="Active post stack" values={projectManifest.coverage.activePostStackId ? [projectManifest.coverage.activePostStackId] : []} />
           <CoverageRow label="Active product pack" values={projectManifest.coverage.activeProductPackId ? [projectManifest.coverage.activeProductPackId] : []} />
-          <CoverageRow label="Gap targets" values={projectManifest.coverage.gapTargets} />
+          <CoverageRow label="Gap targets" values={projectManifest.coverage.gapTargets.map(coverageTargetKeyLabel)} />
           <CoverageRollupRow rollup={projectManifest.coverage.coverageRollup} />
           <AugmentationSuggestionRow suggestions={projectManifest.coverage.augmentationSuggestions} />
           <ProductPackScorecardRow scorecards={projectManifest.coverage.productPackScorecards} />

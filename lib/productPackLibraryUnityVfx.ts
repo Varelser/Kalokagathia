@@ -3,9 +3,9 @@ import type { ProductPackBundle } from './productPackLibraryTypes';
 export const UNITY_VFX_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
 {
     id: 'product-pack-unity-vfx-gpu-sheet',
-    label: 'Unity VFX GPU Sheet',
+    label: 'Mechane GPU Sheet',
     family: 'unityvfx',
-    summary: 'GPU Event 的な薄膜 ribbon / tube / audio-reactive drive をまとめた Unity VFX Graph 系 pack です。',
+    summary: 'GPU Event 的な薄膜 ribbon / tube / audio-reactive drive をまとめた Mechane 系 pack です。',
     emphasis: ['gpu event', 'sheet ribbons', 'audio drive'],
     postStackId: 'post-stack-particular-glow',
     solverFamilies: ['system-emitter', 'gpu-vfx-graph'],

@@ -41,6 +41,13 @@ export interface ParticleConfigGpgpu {
   // with the monochrome Fast Path; off (the default) the
   // stock fragment renders byte-identically.
   gpgpuSplatAaEnabled: boolean;
+  // Degree-1 spherical-harmonics colour for ingested
+  // Gaussian splats (colour bundle S5, stage 1): the
+  // view-dependent evaluation of the PLY f_rest degree-1
+  // coefficients. A colour feature — the colour master
+  // resolution forces it off while the master is off.
+  // Default off renders the DC colour byte-identically.
+  gpgpuSplatSh1Enabled: boolean;
   // Global multiplier on the baked per-splat scale (also
   // scales the projected ellipse's cutoff radii).
   gpgpuSplatScale: number;
@@ -112,6 +119,13 @@ export interface ParticleConfigGpgpu {
   // Defaults metalness 0 / roughness 1 = legacy spec pow24*0.35 exactly.
   gpgpuGeomMetalness: number;
   gpgpuGeomRoughness: number;
+  // Opacity channel (WP27): the geometry system's own
+  // opacity scalar (multiplies the shared gpgpuOpacity;
+  // 1 = identity) and the shared opacity map source
+  // (an image data URL; '' = no map). The map's luminance
+  // multiplies the geometry fragment's final alpha.
+  gpgpuGeomOpacity: number;
+  gpgpuOpacityMapSource: string;
   // Scene IBL (Phase 16 stage 3): PMREM scene.environment for the
   // Standard family. 0 (default) = scene.environment never set.
   gpgpuSceneEnvIntensity: number;
@@ -250,6 +264,33 @@ export interface ParticleConfigGpgpu {
   // the shipped strings; the flag additionally requires an
   // effective live rule list with a spawn action.
   gpgpuSpawnRuleGateEnabled: boolean;
+  // Same-system spawn (SPAWN): the spawn pulse also plans
+  // births of NEW particles into the main pool's free slots
+  // (lib/gpgpuSpawnKin.ts — the foundation free list is the
+  // supply; a full pool births nothing and the unborn are
+  // counted). Caps: the per-scene total, the per-trigger
+  // count, and the generation depth. Off (default) = the
+  // legacy behaviour; the frame drive is a follow-on stage.
+  gpgpuSpawnKinEnabled: boolean;
+  gpgpuSpawnKinMaxTotal: number;
+  gpgpuSpawnKinPerTrigger: number;
+  gpgpuSpawnKinMaxGeneration: number;
+  // Crowd unit 1 (flow field and generation): the flow
+  // field is generated from a path asset and the Populate
+  // definition (a JSON list of {entryPath, flowPath,
+  // density, speed, spread}) plans flow-aligned emission
+  // (lib/gpgpuCrowdFlow.ts). Off / empty (defaults) = the
+  // legacy behaviour; the bake wiring is a follow-on stage.
+  gpgpuCrowdFlowEnabled: boolean;
+  gpgpuCrowdFlowStrength: number;
+  gpgpuCrowdPopulate: string;
+  // Crowd unit 2 (behaviour generalisation): the state
+  // definition entity key ('' = the default definition,
+  // which reproduces the legacy fixed set) and the
+  // individual-variation spread for behaviour strengths
+  // (lib/gpgpuCrowdBehavior.ts). 0 / '' = legacy.
+  gpgpuCrowdStates: string;
+  gpgpuCrowdVariation: number;
   // Emission curve (Phase AJ): a free control-point curve asset
   // (lib/freeCurve.ts, flat [t, v, …] pairs) whose value over a
   // repeating period gates the age respawn probabilistically, so
@@ -302,6 +343,12 @@ export interface ParticleConfigGpgpu {
   // slots-0..3 consumer are untouched; the drive selectors
   // below stay 0..3 in this stage.
   gpgpuAttrNames2: string[];
+  // Attribute definitions as entities (WP28 stage 4): a
+  // JSON list of {name, expression, stage} held under the
+  // designer section's management (lib/gpgpuAttrDefs.ts).
+  // Empty = the legacy name lists above read as name-only
+  // definitions, so the attribute set is the legacy 8 slots.
+  gpgpuAttrDefinitions: string;
   gpgpuAttrSources2: string[];
   gpgpuAttrExprs2: string[];
   // Attribute chain stage (Phase 18 stage 1): a second
@@ -350,6 +397,10 @@ export interface ParticleConfigGpgpu {
   // presets, never share links.
   gpgpuGroupsData: string;
   gpgpuGroupRef: string;
+  // Named static lists (WP28 stage 1): authoring-time lists as one
+  // serialised JSON string (lib/gpgpuNamedLists.ts; '' = no lists).
+  // Static grammar only: evaluated at authoring / compile time.
+  gpgpuNamedLists: string;
   // Particle rules (G10): the rule list as one serialised JSON
   // string (lib/gpgpuParticleRules.ts; '' = no rules = legacy
   // behaviour).
@@ -367,6 +418,11 @@ export interface ParticleConfigGpgpu {
   // (lib/pipelinePersist.ts; '' = no graph = legacy
   // row-list-only configuration).
   gpgpuPipelineGraph: string;
+  // Pipeline group assets (node bundle, reuse grammar):
+  // the versioned group-asset document (named cluster
+  // subgraphs, lib/pipelineGroupAssets.ts). Import is by
+  // copy; empty = no assets.
+  gpgpuPipelineGroupAssets: string;
   gpgpuRuleEvalInterval: number;
   // Phase DG: the named group referenced by gpgpuGroupRef also
   // drives two more consumers — a position-pass kill (non-members
@@ -486,6 +542,7 @@ export interface ParticleConfigGpgpu {
   gpgpuMagneticBZ: number;
   // SPH Fluid
   gpgpuSphEnabled: boolean;
+  gpgpuSphAdaptiveEnabled: boolean;
   gpgpuSphPressure: number;
   gpgpuSphViscosity: number;
   gpgpuSphRadius: number;
@@ -604,6 +661,20 @@ export interface ParticleConfigGpgpu {
   // the stage-1 spike's proven point rescaled to product units;
   // final calibration is stage 2-2 work.
   gpgpuGrainsDemRollingFriction: number;
+  // Sphere-clump offset (model 5): each grain is a rigid dumbbell
+  // of two sub-spheres of radius R centred at +/- this value x R
+  // on the grain's local x axis. 0 (default) = single sphere, the
+  // legacy solver. Range 0..1; aspect ratio = 1 + value.
+  // Registered by the DEM-M5 unit (2026-12-01).
+  gpgpuGrainsDemClump: number;
+  // Clump template selector (model 7): 0 = legacy path (single
+  // sphere / two-sphere dumbbell via gpgpuGrainsDemClump),
+  // 1 = tetrahedron clump (4 sub-spheres), 2 = three-sphere
+  // chain. Integer 0..2, default 0. While > 0 the Clump offset
+  // key is inert. Resolved in resolveGrainsDemPlan
+  // (lib/gpgpuGrains.ts); the solver consumes the resolved
+  // plan from stage 2 of the DEM plan-10 integration.
+  gpgpuGrainsDemClumpShape: number;
   // Cundall local (non-viscous) damping (default 0 = off).
   gpgpuGrainsDemLocalDamping: number;
   // Per-particle contact history slots K (4..16, default 12).
@@ -849,6 +920,42 @@ export interface ParticleConfigGpgpu {
   gpgpuSteerSeekPathSvg: string;
   gpgpuSteerSeekPathSvgScale: number;
   gpgpuSteerSeekPathSlot: number;
+  // Curve assets (path bundle): the versioned Bézier curve
+  // asset document (lib/gpgpuCurveAssets.ts), the path
+  // asset's fourth source. Empty = no curves contribute.
+  gpgpuCurveAssets: string;
+  // Shape graph assets (geometry region, stage 1): named
+  // shape assets as recipes — each entry stores the pipeline
+  // graph that produces it (lib/gpgpuShapeGraph.ts); point
+  // sets are regenerated deterministically, never stored.
+  // Empty = no graph shape assets. Definition/evaluation
+  // layer only in stage 1; bake supply is stage 2.
+  gpgpuShapeGraphAssets: string;
+  // XPBD goals (unification framework, stage 1): goal-based
+  // constraint definitions as data (lib/xpbdGoals.ts) —
+  // distance / volume / angle / anchor goals projected with
+  // the shared XPBD machinery. Empty = no goals. Definition
+  // and evaluation layer only in stage 1.
+  gpgpuXpbdGoals: string;
+  // Solver profile (unification framework, stage 1): the
+  // selected profile name from lib/solverFamilyRegistry.ts.
+  // Empty = legacy per-family execution (bit-identical).
+  gpgpuSolverProfile: string;
+  // Curve sweep (path bundle, sweep generator): the
+  // confirmed generation that sweeps the tube section
+  // grammar along every curve asset into a shape asset
+  // (OBJ text in the morph OBJ source). The enable key
+  // only gates the panel's generation control; generation
+  // itself is the explicit button press.
+  gpgpuCurveSweepEnabled: boolean;
+  gpgpuCurveSweepRadius: number;
+  gpgpuCurveSweepSides: number;
+  gpgpuPathFollowEnabled: boolean;
+  gpgpuPathFollowStrength: number;
+  gpgpuPathFollowPathIndex: number;
+  gpgpuPathFollowSpeeds: number[];
+  gpgpuPathFollowAttachEnabled: boolean;
+  gpgpuPathFollowAttachStrength: number;
   // Speed / relative drag / Spin (Grammar 2.0 stage 2, B3;
   // lib/gpgpuSpeedDragSpin.ts is the single resolution
   // point). Target speed: the velocity tail's final magnitude
@@ -910,6 +1017,12 @@ export interface ParticleConfigGpgpu {
   gpgpuLiquidCflNumber: number;
   gpgpuLiquidCflMinSubsteps: number;
   gpgpuLiquidAdaptiveEnabled: boolean;
+  // Froude scale λ (GS-17): the dimensionless length ratio
+  // against the λ=1 reference configuration. Only λ is
+  // stored; the dimensioned caps (speed clamp, explode
+  // threshold, substep dt cap) are derived by √λ at the
+  // single resolution point. 1 = stock behaviour.
+  gpgpuLiquidFroudeScale: number;
   // Spring (to spawn pos)
   gpgpuSpringEnabled: boolean;
   gpgpuSpringStrength: number;
@@ -1214,8 +1327,24 @@ export interface ParticleConfigGpgpu {
   // direction per root position (radial / swirl around Y / a trig
   // noise field at GroomFieldScale) — position functions only,
   // never rng draws, so strand picks stay identical.
-  gpgpuMorphFiberGroomField: 'uniform' | 'noise' | 'radial' | 'swirl';
+  gpgpuMorphFiberGroomField: 'uniform' | 'noise' | 'radial' | 'swirl' | 'map';
   gpgpuMorphFiberGroomFieldScale: number;
+  // Fiber generation source (fiber bundle, guide
+  // generation): 'parametric' (default) is the Phase AG
+  // path verbatim. 'guide' generates the strands by
+  // interpolating the curve assets' shapes at the roots
+  // (lib/guideFiber.ts) — a static generation evaluated
+  // per config state, never per frame. The guides are
+  // the curve assets (gpgpuCurveAssets); GuideRadius is
+  // the influence radius in world units (0 = nearest
+  // guide only).
+  gpgpuMorphFiberSource: 'parametric' | 'guide';
+  gpgpuMorphFiberGuideRadius: number;
+  // Groom map source (fiber bundle, brush grooming):
+  // an image source string in the product's map-source
+  // system. Read only while the groom field is 'map';
+  // empty / undecodable keeps the conventional field.
+  gpgpuMorphFiberGroomMap: string;
   // Shape stamping (Phase AA3, lib/stampPlacement.ts): path mode
   // 'stamp' places a small shape at equal arc-length intervals
   // along the authored path instead of distributing points along
@@ -1370,6 +1499,14 @@ export interface ParticleConfigGpgpu {
   // and no self-collision.
   gpgpuVellumEnabled: boolean;
   gpgpuVellumMode: 'sheet' | 'shell' | 'strip';
+  // Cloth topology source (cloth unit stage 1): 'grid' =
+  // the legacy texel adjacency above; 'mesh' = the cloth is
+  // an arbitrary mesh whose connection table is built at
+  // bake time (lib/vellumMeshTopology.ts). The mesh itself
+  // is designated through the existing mesh-asset selection;
+  // pins resolve from the vertex mask (the attribute/mask
+  // discipline). Default 'grid' = legacy verbatim.
+  gpgpuVellumTopologySource: 'grid' | 'mesh';
   gpgpuVellumStiffness: number;
   gpgpuVellumBend: number;
   gpgpuVellumSubsteps: number;
@@ -1407,6 +1544,29 @@ export interface ParticleConfigGpgpu {
   gpgpuVellumSolverMode: 'legacy' | 'xpbd';
   gpgpuVellumCompliance: number;
   gpgpuVellumBendCompliance: number;
+  // Fracture surface (cloth stage 2): while on (and the
+  // mesh topology supply stands with tearing live), a
+  // polygon surface is generated along chains of cut links
+  // on the draw side (lib/vellumMeshTearing.ts). False
+  // (default) = no surface is generated, legacy verbatim.
+  gpgpuVellumFractureSurface: boolean;
+  // Self-collision (cloth stage 3): node-node repulsion
+  // inside the mesh XPBD solve (lib/vellumMeshSelfCollision).
+  // Off (default) = no self-collision, legacy verbatim.
+  // Applies only while the mesh vertex count is within
+  // the solver cap (see the description text).
+  gpgpuVellumSelfCollide: boolean;
+  gpgpuVellumSelfThickness: number;
+  // Constitutive unit (solver grammar): volume-element
+  // (tetrahedral) constraints on a particle block, with
+  // physical compliance and a single viscoelastic
+  // relaxation time (lib/vellumTetTopology.ts /
+  // lib/vellumTetConstraints.ts). Off (default) = the
+  // legacy XPBD handling; the GPU substep splice is a
+  // follow-on stage.
+  gpgpuVellumTetEnabled: boolean;
+  gpgpuVellumTetCompliance: number;
+  gpgpuVellumTetRelaxSeconds: number;
   gpgpuVellumVolumeEnabled: boolean;
   gpgpuVellumVolumeRatio: number;
   gpgpuVellumVolumeCompliance: number;
@@ -1595,6 +1755,34 @@ export interface ParticleConfigGpgpu {
   gpgpuAuxInheritVelScale: number;
   gpgpuAuxInheritColor: number;
   gpgpuAuxInheritSlots: number;
+  // GS-03 gap closure, unit 1 (design:
+  // kalokagathia-pro/expanded-ruler/prep2/gs03-gaps-design-sheet.md):
+  // slot inheritance rates (gap 2) scale each inherited slot at
+  // the consumer's read — mix 1 (the default) is the legacy
+  // verbatim inheritance, mix 0 reads the no-inheritance base
+  // value. The lineage key (gap 1, stage A) stands a per-level
+  // lineage texture (parentId / birth REP .g snapshot / cohort
+  // key / generation) written sparsely on the spawn frame;
+  // default 0 = never generated, and the aux shader strings
+  // stay the legacy ones. Both families are inert while
+  // gpgpuAuxInheritSlots is 0 (no inheritance texture exists
+  // for the rates to scale, and lineage follows the same
+  // spawn-record discipline).
+  gpgpuAuxInheritSlot0Mix: number;
+  gpgpuAuxInheritSlot1Mix: number;
+  gpgpuAuxInheritSlot2Mix: number;
+  gpgpuAuxLineageEnabled: number;
+  // GS-03 gap closure, unit 2 (stage B): the Aux-side REP —
+  // each Aux chain level gains a REP ping-pong of its own,
+  // seeded at spawn from the stage-A lineage snapshot, and
+  // the live rule list is evaluated against the Aux textures
+  // as a second instance (only set-state / set-group act on
+  // Aux; see the enumeration in lib/gpgpuParticleRulesLive.ts).
+  // Default 0 = the instance never stands and behaviour is
+  // the legacy one. Enabling it resolves the lineage key on
+  // with it (the seed's source — resolveAuxRulesLineage in
+  // lib/appStateConfigNormalization.ts).
+  gpgpuAuxRulesEnabled: number;
   // Aux chain (Phase W1, grandchild emitters): the Aux pool's own
   // events can spawn a SECOND aux pool (level 2 = grandchildren),
   // and — at depth 3 — a third (level 3), each an identical 128x128
@@ -1657,7 +1845,7 @@ export interface ParticleConfigGpgpu {
   gpgpuScriptEnabled: boolean;
   // Where the script's output is consumed: the attribute
   // bake, initial-state generation, or a field bake.
-  gpgpuScriptTarget: 'attrBake' | 'initialState' | 'fieldBake';
+  gpgpuScriptTarget: 'attrBake' | 'initialState' | 'fieldBake' | 'emitterList';
   // Python source, capped at 32,000 characters and statically
   // checked on intake (import whitelist + forbidden patterns).
   gpgpuScriptSource: string;
@@ -1946,6 +2134,13 @@ export interface ParticleConfigGpgpu {
   // (or it is still loading) it falls back to the life driver, and
   // the UI says so explicitly.
   gpgpuGradEnabled: boolean;
+  // Node colour graph (node bundle, node→GLSL stage 1):
+  // the dedicated authoring graph whose compiled output
+  // replaces the points colour decision while enabled
+  // (lib/gpgpuNodeColorGraph.ts). The enable joins the
+  // colour master's resolution.
+  gpgpuNodeColorGraph: string;
+  gpgpuNodeColorEnabled: boolean;
   gpgpuGradDriver: 'life' | 'velocity' | 'spatial' | 'prism' | 'image' | 'blackbody' | 'height' | 'noise';
   gpgpuGradStart: string;
   gpgpuGradMid: string;
@@ -2121,6 +2316,26 @@ export interface ParticleConfigGpgpu {
   // the 'noise-field' map supply slice.
   gpgpuNoiseMapKind: string;
   gpgpuNoiseMapOctaves: number;
+  // Field generation (field-generation unit): the JSON
+  // definition { v, generator, transforms } of how the
+  // scalar field is generated (one generator over the noise
+  // field + a transform chain, lib/gpgpuFieldGen.ts). While
+  // it stands, the points shaders read the field through
+  // the generated kaloFieldGen01 at the stock sampling
+  // mouths. '' = no definition (the stock field).
+  gpgpuFieldGen: string;
+  // Ocean generator (ocean unit, stage 1): a sea-surface
+  // field in the field system — a Phillips spectrum
+  // authored by wind and wave height, generated through
+  // the FFT shared component (lib/gpgpuOcean.ts). Off
+  // (default) = no ocean field. The surface's own
+  // rendering and the F12 guide field are later stages.
+  gpgpuOceanEnabled: boolean;
+  gpgpuOceanWindSpeed: number;
+  gpgpuOceanWindDirection: number;
+  gpgpuOceanWaveHeight: number;
+  gpgpuOceanGridSize: number;
+  gpgpuOceanExtent: number;
   gpgpuMaskSource: string;
   gpgpuMaskMode: 'off' | 'clip' | 'shape';
   gpgpuMaskThreshold: number;
@@ -2156,6 +2371,14 @@ export interface ParticleConfigGpgpu {
   gpgpuTextExtrudeText: string;
   gpgpuTextExtrudeDepth: number;
   gpgpuTextExtrudeFlatness: number;
+  // Writing mode + typesetting (text grammar stage 1):
+  // the layout options the extrude button passes to
+  // layoutTextExtrudeContours. Defaults = the legacy
+  // horizontal layout exactly.
+  gpgpuTextWritingMode: 'horizontal' | 'vertical';
+  gpgpuTextLetterSpacing: number;
+  gpgpuTextLinePitch: number;
+  gpgpuTextAlign: 'start' | 'center' | 'end';
   // Path raster supply stroke width (Phase AF2): the stroke
   // radius of the 'path-raster' internal supply, in normalised
   // cloud units. 0.045 is the Phase AF fixed convention, so the

@@ -344,9 +344,13 @@ function glslApplyPacked(p0, packed, count, colData, ffdBase) {
     && spin.indexOf('mat3 rot = kaloQuatMat3(quat);') < spin.indexOf('uSpinTex, particleUv')
     && spin.includes('mat3(spinC, 0.0, spinS, 0.0, 1.0, 0.0, -spinS, 0.0, spinC) * rot'));
   const assets = read('components/useGpgpuDrawAssets.ts');
+  // Pin updated 2026-12-01 (COLOR-RAMP integration): the splat variant calls
+  // gained the colorRamp option; the wiring this check pins is unchanged.
+  // Pin updated 2026-12-01 (COLOR-SH integration): the calls further gained
+  // the sh1Path option (SH stage 1); the wiring pinned here is unchanged.
   check('g draw assets build the splat variant from the channel and swap it on flips',
-    assets.includes('buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig) })')
-    && assets.includes('splatMat.vertexShader = buildSplatVert({ spinChannel, monochromeFastPath: fastPath })'));
+    assets.includes('buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig), shYPath: splatFastPathEligible(drawConfig) && splatColumnsShYActive(drawConfig, splatColumns), colorRamp: splatColorRampVariantOn(drawConfig), sh1Path: splatSh1Active(drawConfig, splatColumns) })')
+    && assets.includes('splatMat.vertexShader = buildSplatVert({ spinChannel, monochromeFastPath: fastPath, shYPath, colorRamp, sh1Path })'));
   const updates = read('components/gpgpuVisualUpdates.ts');
   check('g visual updates bind the spin texture on the splat material (guarded)',
     updates.includes('if (splatMat.uniforms.uSpinTex) splatMat.uniforms.uSpinTex.value = args.spinTexture ?? null;'));
@@ -375,7 +379,13 @@ function glslApplyPacked(p0, packed, count, colData, ffdBase) {
     // Pin updated 2026-11-30 (WP12 phase C product integration: the adaptive substep
     // control was wired into the block under its opt-in key; new block sha pinned here —
     // the same value as the isolated tree's full-form pin).
-    sha256(liquidBlock) === '341a1f2570b9a1e3da629dfe8f0ff82138574fddc0107dbb10892bba1c1885b3', sha256(liquidBlock));
+    // Pin updated 2026-12-01 (GS-17 stage 2): the resolved effective
+    // clamp (ResolvedLiquid.maxSpeed) is handed to the pass right
+    // after resolveLiquid in runLiquidSolveStep
+    // (liquidPass.setMaxSpeed) — the GS-17 pin follow-up reached
+    // stage6-liquid-fps (d) but missed this test; same value as
+    // that pin.
+    sha256(liquidBlock) === '0c5e233d31f713b53111daf6bd7f72a0705b9e07037137dc2c9630fca595f7ac', sha256(liquidBlock));
   check('h the MainSphGrains shader file keeps its sha256 pin (untouched)',
     sha256(read('components/gpgpuShaderSimulationVelocityMainSphGrains.ts'))
       === '15941507f7c288f0f615b98d18aec35e566b545d22d6a2c95c21a69fbf0fa0ef');

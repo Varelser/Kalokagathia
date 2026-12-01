@@ -209,8 +209,11 @@ const INH_OFF = { ...INH_BASE, gpgpuAuxInheritColor: 0 };
 // --- 4. wiring pin ------------------------------------------------------
 {
   const src = readFileSync(join(ROOT, 'components', 'useGpgpuRuntime.ts'), 'utf8');
+  // Import pin updated for GS-03 unit 1 (2026-12-01): the
+  // runtime also imports auxLineageEnabled from the same
+  // lib (the lineage target allocation gate).
   check('4a runtime imports auxInheritAttrBakeStands from the inherit lib',
-    src.includes("import { auxInheritAttrBakeStands, auxInheritSlotsEnabled } from '../lib/auxInherit';"));
+    src.includes("import { auxInheritAttrBakeStands, auxInheritSlotsEnabled, auxLineageEnabled } from '../lib/auxInherit';"));
   check('4b runtime resolves inheritAttrStands through the shared predicate',
     src.includes('const inheritAttrStands = auxInheritAttrBakeStands(config);'));
   check('4c attrSignature standing condition includes inheritAttrStands',

@@ -232,7 +232,7 @@ export const TerrainTextureImageBlock: React.FC<GlobalDisplayEffectsSharedProps>
         {source
           ? '地形専用画像を設定済み: 背景画像より優先して面の map になります。画像は 256px 以下に縮小され、config に保持されます。'
           : fallback
-            ? '専用画像は未設定のため、Horizon 背景画像を流用しています。専用画像を設定するとそちらが優先されます。'
+            ? '専用画像は未設定のため、Terma 背景画像を流用しています。専用画像を設定するとそちらが優先されます。'
             : '専用画像も背景画像も未設定のため、設定されるまでは単色陰影で表示します。'}
       </div>
     </div>
@@ -288,7 +288,7 @@ export const ObjMeshBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config
           <Slider label="Rotation Y （回転°）" value={config.gpgpuObjMeshRotY} min={-180} max={180} step={5} onChange={(v) => updateConfig('gpgpuObjMeshRotY', v)} />
           <Slider label="Opacity （不透明度）" value={config.gpgpuObjMeshOpacity} min={0.05} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuObjMeshOpacity', v)} />
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-            取り込み済み OBJ をポリゴンメッシュとして描きます（Trapcode Mir 型）。正規化と寸法はモーフ点群と一致するため、点群と重ねて表示できます。Repeat は格子状の複製で、モーフの複製文法（Replicas）とは独立です。
+            取り込み済み OBJ をポリゴンメッシュとして描きます（Oros 型）。正規化と寸法はモーフ点群と一致するため、点群と重ねて表示できます。Repeat は格子状の複製で、モーフの複製文法（Replicas）とは独立です。
           </div>
         </>
       )}

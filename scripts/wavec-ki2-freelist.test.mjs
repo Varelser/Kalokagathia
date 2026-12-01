@@ -277,8 +277,29 @@ function mockDevice() {
   const stepStart = src.indexOf('export function stepWebGPUCompute(');
   const stepEnd = src.indexOf('export async function readbackWebGPUPositions', stepStart);
   const stepBody = src.slice(stepStart, stepEnd);
-  check('stepWebGPUCompute never touches the free list (default behaviour unchanged)',
-    stepStart > 0 && !stepBody.includes('freeList') && !stepBody.includes('FreeList'));
+  // Follow-up (2026-12-01, Ki-10 consumption stage,
+  // lib/webgpuSleepingConsumer.ts): the step now carries
+  // the Ki-10 consumption block, which rebuilds the
+  // alive flags through this free list — but only behind
+  // the default-off gate (state.sleepingConsumption,
+  // turned on solely by enableWebGPUSleepingConsumption),
+  // so the invariant this pin protects — default
+  // behaviour unchanged — is now the gate, not absence:
+  // every freeList mention in the step region must lie
+  // inside the gated block. The block's shape is pinned
+  // by scripts/wavec-ki10-sleeping-consumer.test.mjs.
+  const markerAt = stepBody.indexOf('// Foundation Ki-10 consumption');
+  const pubAt = stepBody.indexOf('encodeSleepingAttrPublish(state.sleepingConsumer, enc);');
+  const closeAt = pubAt >= 0 ? stepBody.indexOf('\n  }\n', pubAt) : -1;
+  const outsideBlock = markerAt >= 0 && closeAt >= 0
+    ? stepBody.slice(0, markerAt) + stepBody.slice(closeAt + 5)
+    : stepBody;
+  check('stepWebGPUCompute touches the free list only inside the default-off Ki-10 gate',
+    stepStart > 0 && markerAt >= 0 && closeAt >= 0
+    && stepBody.includes('if (state.sleepingConsumption && state.sleeping && state.sleepingConsumer && delta > 0)')
+    && stepBody.includes('if (state.freeList) {')
+    && src.includes('sleepingConsumption: false,')
+    && !outsideBlock.includes('freeList') && !outsideBlock.includes('FreeList'));
 }
 
 // ── Mechanism equivalence with the CPU twin ─────────────────

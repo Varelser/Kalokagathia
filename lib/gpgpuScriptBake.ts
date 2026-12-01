@@ -51,6 +51,13 @@ import {
   buildGpgpuInitialDataFromStateFrame,
   type GpgpuInitialData,
 } from './gpgpuInitialData';
+import { parseAttrDefinitions } from './gpgpuAttrDefs';
+import {
+  parseEmitterList,
+  serializeEmitterList,
+  type GpgpuEmitterListElement,
+} from './gpgpuEmitterList';
+import { PARAMETER_CATALOG } from './parameterCatalog';
 
 // ---------------------------------------------------------------------------
 // SHA-256 (synchronous, dependency-free)
@@ -219,7 +226,7 @@ export function staticCheckScript(source: unknown): ScriptCheckResult {
 // The six authoring keys (design §3) and their validation
 // ---------------------------------------------------------------------------
 
-export const SCRIPT_TARGETS = ['attrBake', 'initialState', 'fieldBake'] as const;
+export const SCRIPT_TARGETS = ['attrBake', 'initialState', 'fieldBake', 'emitterList'] as const;
 export type GpgpuScriptTarget = (typeof SCRIPT_TARGETS)[number];
 
 /** Save-format version. A different version is refused, not migrated (yet). */
@@ -566,4 +573,159 @@ export function scriptInitialStateFromOutputs(
   });
   if (!data) return { ok: false, error: '初期状態への変換が長さ不一致で拒否されました。' };
   return { ok: true, data };
+}
+
+// ---------------------------------------------------------------------------
+// Stage-1 connections (SCRIPT-API): attribute read, emission,
+// fields — every adoption passes an existing validation path
+// ---------------------------------------------------------------------------
+
+/**
+ * The declared channel names a script may read and write:
+ * the WP28 stage-4 attribute definitions (the
+ * gpgpuAttrDefinitions document) in declaration order,
+ * followed by any extra authored names, deduplicated. The
+ * attrBake connection's declared set is this list.
+ */
+export function scriptAttrDeclaredChannels(
+  attrDefinitionsData: string | null | undefined,
+  extra: readonly string[] = [],
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const def of parseAttrDefinitions(attrDefinitionsData)) {
+    if (!seen.has(def.name)) { seen.add(def.name); out.push(def.name); }
+  }
+  for (const name of extra) {
+    if (typeof name === 'string' && name !== '' && !seen.has(name)) { seen.add(name); out.push(name); }
+  }
+  return out;
+}
+
+export type ScriptAttrReadColumns =
+  | { ok: true; channels: Record<string, Float32Array> }
+  | { ok: false; error: string };
+
+/**
+ * The attribute READ side (the attrBake generalisation):
+ * pick the named columns out of an attribute record for
+ * the worker's inputs. A requested column that is missing,
+ * mis-sized or non-finite refuses the whole set — inputs
+ * are never padded, decimated or silently skipped.
+ */
+export function scriptAttrReadColumns(
+  columns: Record<string, Float32Array>,
+  count: number,
+  names: readonly string[],
+): ScriptAttrReadColumns {
+  if (!columns || typeof columns !== 'object') return { ok: false, error: '属性の記録がオブジェクトではありません。' };
+  const out: Record<string, Float32Array> = {};
+  for (const name of names) {
+    const col = columns[name];
+    if (!(col instanceof Float32Array)) {
+      return { ok: false, error: `読み取りを要求された属性 "${name}" がありません。` };
+    }
+    if (col.length !== count) {
+      return { ok: false, error: `属性 "${name}" の長さが一致しません (${col.length}、期待 ${count})。` };
+    }
+    for (let i = 0; i < col.length; i++) {
+      if (!Number.isFinite(col[i])) return { ok: false, error: `属性 "${name}" の要素 ${i} が NaN/Inf です。` };
+    }
+    out[name] = col;
+  }
+  return { ok: true, channels: out };
+}
+
+export type ScriptEmitterListAdoption =
+  | { ok: true; document: string; elements: GpgpuEmitterListElement[] }
+  | { ok: false; error: string };
+
+/**
+ * The emission connection (target 'emitterList'): the
+ * script writes ONE output, `emitters` — a Float32Array of
+ * UTF-16 code units holding an emitter-list JSON document.
+ * Adoption decodes it, requires a JSON array at the top,
+ * and passes it through the emitter list's own canonical
+ * parse + serialize round trip (lib/gpgpuEmitterList.ts);
+ * the adopted document is the canonical serialization, so
+ * what is stored is exactly what the list's validation
+ * produced. A non-integer or out-of-range code unit, a
+ * non-array document, or an over-cap element count refuses
+ * the adoption.
+ */
+export function scriptEmitterListFromOutputs(
+  outputs: Record<string, Float32Array>,
+): ScriptEmitterListAdoption {
+  if (!outputs || typeof outputs !== 'object') return { ok: false, error: '出力がオブジェクトではありません。' };
+  const codes = outputs.emitters;
+  if (!(codes instanceof Float32Array)) {
+    return { ok: false, error: '放出リストの生成には出力 "emitters" (Float32Array) が必要です。' };
+  }
+  const v = validateScriptOutputs(outputs, {});
+  if (!v.ok) return v;
+  let text = '';
+  for (let i = 0; i < codes.length; i++) {
+    const c = codes[i];
+    if (!Number.isInteger(c) || c < 0 || c > 0xffff) {
+      return { ok: false, error: `出力 "emitters" の要素 ${i} が文字コードとして不正です (${c})。` };
+    }
+    text += String.fromCharCode(c);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, error: '出力 "emitters" が JSON として読めません。' };
+  }
+  if (!Array.isArray(parsed)) return { ok: false, error: '放出リストの文書は配列である必要があります。' };
+  const elements = parseEmitterList(text);
+  return { ok: true, document: serializeEmitterList(elements), elements };
+}
+
+/** The field keys a script may patch: the numeric catalog's
+ *  gpgpu keys, with their authored panel ranges. */
+export function scriptFieldAllowedRanges(): Map<string, { min: number; max: number }> {
+  const out = new Map<string, { min: number; max: number }>();
+  for (const entry of PARAMETER_CATALOG) {
+    if (entry.key.startsWith('gpgpu')) out.set(entry.key, { min: entry.min, max: entry.max });
+  }
+  return out;
+}
+
+export type ScriptFieldOverrides =
+  | { ok: true; overrides: Record<string, number> }
+  | { ok: false; error: string };
+
+/**
+ * The field connection (target 'fieldBake'): the script
+ * writes `field:<key>` outputs, each a Float32Array(1)
+ * scalar. Adoption resolves every key through the numeric
+ * catalog's authored ranges — an unknown key, a mis-sized
+ * lane, or a value outside the panel range refuses the
+ * whole set (never a silent clamp). The caller applies
+ * the returned patch through the ordinary config path.
+ */
+export function scriptFieldOverridesFromOutputs(
+  outputs: Record<string, Float32Array>,
+  allowed: ReadonlyMap<string, { min: number; max: number }> = scriptFieldAllowedRanges(),
+): ScriptFieldOverrides {
+  if (!outputs || typeof outputs !== 'object') return { ok: false, error: '出力がオブジェクトではありません。' };
+  const v = validateScriptOutputs(outputs, {});
+  if (!v.ok) return v;
+  const overrides: Record<string, number> = {};
+  for (const [name, arr] of Object.entries(outputs)) {
+    if (!name.startsWith('field:')) {
+      return { ok: false, error: `場ベイクの出力 "${name}" は field:<キー> の形である必要があります。` };
+    }
+    const key = name.slice('field:'.length);
+    const range = allowed.get(key);
+    if (!range) return { ok: false, error: `場のキー "${key}" はスクリプトから操作できません。` };
+    if (arr.length !== 1) return { ok: false, error: `場の出力 "${name}" は長さ1である必要があります (${arr.length})。` };
+    const value = arr[0];
+    if (value < range.min || value > range.max) {
+      return { ok: false, error: `場のキー "${key}" の値 ${value} が範囲 [${range.min}, ${range.max}] の外です。` };
+    }
+    overrides[key] = value;
+  }
+  return { ok: true, overrides };
 }

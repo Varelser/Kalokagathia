@@ -53,6 +53,16 @@ export interface GpgpuGroupDef {
   id: string;
   name: string;
   source: GpgpuGroupSource;
+  /** Parent group id (WP28 stage 2: group hierarchy). Absent =
+   *  a top-level group — the backward-compatible reading for
+   *  every definition written before the hierarchy existed.
+   *  No new config key: the field rides gpgpuGroupsData. */
+  parentId?: string;
+  /** Crowd unit 2: the behaviour state this group assigns
+   *  to its members — a state name in the crowd behaviour
+   *  definition (lib/gpgpuCrowdBehavior.ts). Absent = no
+   *  assignment. Rides gpgpuGroupsData like parentId. */
+  behaviorState?: string;
 }
 
 /** Hard caps so a pasted or corrupted payload cannot grow the
@@ -129,11 +139,23 @@ export function parseGpgpuGroups(data: string): GpgpuGroupDef[] {
     const source = parseSource(d.source);
     if (!source) continue;
     seen.add(d.id);
-    out.push({
+    const def: GpgpuGroupDef = {
       id: d.id,
       name: typeof d.name === 'string' && d.name.length > 0 ? d.name.slice(0, 80) : d.id,
       source,
-    });
+    };
+    // WP28 stage 2: a parent reference is kept only when it is
+    // a well-formed id other than the definition's own. Deeper
+    // checks (unknown parent, cycles, caps) live in
+    // validateGroupHierarchy — parse stays permissive, as with
+    // the rest of this key.
+    if (typeof d.parentId === 'string' && GROUP_ID_RE.test(d.parentId) && d.parentId !== d.id) {
+      def.parentId = d.parentId;
+    }
+    if (typeof d.behaviorState === 'string' && d.behaviorState.length > 0) {
+      def.behaviorState = d.behaviorState.slice(0, 40);
+    }
+    out.push(def);
   }
   return out;
 }
@@ -148,6 +170,143 @@ export function serializeGpgpuGroups(defs: ReadonlyArray<GpgpuGroupDef>): string
 
 export function findGpgpuGroup(defs: ReadonlyArray<GpgpuGroupDef>, id: string): GpgpuGroupDef | null {
   return defs.find((d) => d.id === id) ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Hierarchy (WP28 stage 2)
+// ---------------------------------------------------------------------------
+
+/** Tree caps: depth is bounded so stage-3 matching stays cheap;
+ *  branching is bounded by the definition cap in practice and
+ *  pinned here so the validation states it explicitly. */
+export const GPGPU_GROUP_TREE_MAX_DEPTH = 8;
+export const GPGPU_GROUP_TREE_MAX_CHILDREN = 16;
+
+export type GroupHierarchyProblemKind =
+  | 'unknown-parent'
+  | 'cycle'
+  | 'depth-exceeded'
+  | 'children-exceeded';
+
+export interface GroupHierarchyProblem {
+  groupId: string;
+  kind: GroupHierarchyProblemKind;
+}
+
+/** Direct children of a group (definition order). */
+export function groupChildrenOf(
+  defs: ReadonlyArray<GpgpuGroupDef>,
+  id: string,
+): GpgpuGroupDef[] {
+  return defs.filter((d) => d.parentId === id);
+}
+
+/** Top-level groups (no parent), in definition order. */
+export function groupTreeRoots(defs: ReadonlyArray<GpgpuGroupDef>): GpgpuGroupDef[] {
+  return defs.filter((d) => d.parentId === undefined);
+}
+
+/** Depth of a group (top-level = 0). Cycle-safe: a cycle yields
+ *  the cap + 1 so validation can flag it by depth as well. */
+export function groupDepthOf(defs: ReadonlyArray<GpgpuGroupDef>, id: string): number {
+  const byId = new Map(defs.map((d) => [d.id, d]));
+  let depth = 0;
+  let cur = byId.get(id);
+  const seen = new Set<string>();
+  while (cur?.parentId !== undefined) {
+    if (seen.has(cur.id)) return GPGPU_GROUP_TREE_MAX_DEPTH + 1;
+    seen.add(cur.id);
+    depth += 1;
+    cur = byId.get(cur.parentId);
+    if (!cur) break;
+  }
+  return depth;
+}
+
+/** Path of ids from the root down to the group ('/a/b/c'). */
+export function groupPathOf(defs: ReadonlyArray<GpgpuGroupDef>, id: string): string {
+  const byId = new Map(defs.map((d) => [d.id, d]));
+  const parts: string[] = [];
+  let cur = byId.get(id);
+  const seen = new Set<string>();
+  while (cur) {
+    if (seen.has(cur.id)) break;
+    seen.add(cur.id);
+    parts.unshift(cur.id);
+    cur = cur.parentId !== undefined ? byId.get(cur.parentId) : undefined;
+  }
+  return `/${parts.join('/')}`;
+}
+
+/** Flatten: definitions in tree order (roots first, depth-first,
+ *  definition order within each level) — the Grasshopper Flatten
+ *  reading for the group tree. */
+export function flattenGroupTree(defs: ReadonlyArray<GpgpuGroupDef>): GpgpuGroupDef[] {
+  const out: GpgpuGroupDef[] = [];
+  const visit = (def: GpgpuGroupDef, guard: Set<string>) => {
+    if (guard.has(def.id)) return;
+    guard.add(def.id);
+    out.push(def);
+    for (const child of groupChildrenOf(defs, def.id)) visit(child, guard);
+  };
+  const guard = new Set<string>();
+  for (const root of groupTreeRoots(defs)) visit(root, guard);
+  // Anything unreachable from a root (unknown parent or cycle)
+  // is appended in definition order rather than dropped.
+  for (const def of defs) if (!guard.has(def.id)) out.push(def);
+  return out;
+}
+
+/** Summary for read-only displays (pipeline canvas section). */
+export function groupTreeSummary(defs: ReadonlyArray<GpgpuGroupDef>): {
+  roots: number;
+  depth: number;
+  maxChildren: number;
+} {
+  let depth = 0;
+  let maxChildren = 0;
+  for (const def of defs) {
+    depth = Math.max(depth, groupDepthOf(defs, def.id));
+    maxChildren = Math.max(maxChildren, groupChildrenOf(defs, def.id).length);
+  }
+  return { roots: groupTreeRoots(defs).length, depth, maxChildren };
+}
+
+/** Validate the hierarchy: unknown parents, cycles and the
+ *  caps. Reported, never silently repaired — the authoring
+ *  surface decides what to do with a problem. */
+export function validateGroupHierarchy(
+  defs: ReadonlyArray<GpgpuGroupDef>,
+): GroupHierarchyProblem[] {
+  const problems: GroupHierarchyProblem[] = [];
+  const byId = new Map(defs.map((d) => [d.id, d]));
+  for (const def of defs) {
+    if (def.parentId !== undefined && !byId.has(def.parentId)) {
+      problems.push({ groupId: def.id, kind: 'unknown-parent' });
+    }
+    // Cycle check: walk up; revisiting a node means a cycle.
+    const seen = new Set<string>([def.id]);
+    let cur = def;
+    let cyclic = false;
+    while (cur.parentId !== undefined) {
+      const parent = byId.get(cur.parentId);
+      if (!parent) break;
+      if (seen.has(parent.id)) {
+        cyclic = true;
+        break;
+      }
+      seen.add(parent.id);
+      cur = parent;
+    }
+    if (cyclic) problems.push({ groupId: def.id, kind: 'cycle' });
+    if (groupDepthOf(defs, def.id) > GPGPU_GROUP_TREE_MAX_DEPTH) {
+      problems.push({ groupId: def.id, kind: 'depth-exceeded' });
+    }
+    if (groupChildrenOf(defs, def.id).length > GPGPU_GROUP_TREE_MAX_CHILDREN) {
+      problems.push({ groupId: def.id, kind: 'children-exceeded' });
+    }
+  }
+  return problems;
 }
 
 /** A fresh, collision-free group id (timestamp + counter-free

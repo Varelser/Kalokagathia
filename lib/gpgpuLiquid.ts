@@ -71,7 +71,11 @@ export interface ResolvedLiquid {
   /** DFSPH divergence-solver iterations per substep, 1–8. */
   divergenceIterations: number;
   /** CFL cap on one substep, in seconds (design decision 2:
-   *  sub_dt ≤ 0.002s class). Always > 0 after resolution. */
+   *  sub_dt ≤ 0.002s class). Always > 0 after resolution.
+   *  GS-17: this is the EFFECTIVE value — the stored key is
+   *  the λ=1 cap and resolution multiplies it by √λ (the
+   *  Froude derivation), so the plan / CFL / adaptive paths
+   *  that read this field follow the scale unchanged. */
   substepMaxDt: number;
   /** Cap on the derived substep count, 1–16. */
   maxSubsteps: number;
@@ -123,6 +127,21 @@ export interface ResolvedLiquid {
    *  the tolerance has no "unset" state (phase C scope
    *  memo §2). */
   adaptiveEnabled: boolean;
+  /** Froude scale λ (GS-17): the dimensionless length
+   *  ratio stored by gpgpuLiquidFroudeScale, clamped to
+   *  LIQUID_FROUDE_SCALE_MIN..MAX at resolution. 1 at
+   *  rest, where every derivation below is the identity. */
+  froudeScale: number;
+  /** Effective speed clamp [m/s] (GS-17): LIQUID_MAX_SPEED
+   *  · √λ, derived at resolution. The paper-form stage-end
+   *  clamp, the saturation diagnostic and the GPU pass's
+   *  uMaxSpeed all read this value, never the raw constant.
+   *  At λ=1 it is LIQUID_MAX_SPEED exactly. */
+  maxSpeed: number;
+  /** Effective explode threshold [m/s] (GS-17):
+   *  LIQUID_EXPLODE_SPEED · √λ, derived at resolution.
+   *  At λ=1 it is LIQUID_EXPLODE_SPEED exactly. */
+  explodeSpeed: number;
 }
 
 export const LIQUID_ITERATIONS_MIN = 1;
@@ -152,6 +171,16 @@ export const LIQUID_CFL_NUMBER_DEFAULT = 0.4;
 export const LIQUID_CFL_MIN_SUBSTEPS_MIN = 1;
 export const LIQUID_CFL_MIN_SUBSTEPS_MAX = 16;
 export const LIQUID_CFL_MIN_SUBSTEPS_DEFAULT = 1;
+/** Froude scale λ bounds (GS-17): the scale key stores the
+ *  dimensionless length ratio against the λ=1 reference
+ *  configuration. 0.01–100 covers the registered
+ *  verification scales (0.01 / 1 / 10) with headroom on
+ *  both sides; the derived quantities (the speed caps and
+ *  the substep dt cap) follow by √λ at resolution (see
+ *  resolveLiquid). */
+export const LIQUID_FROUDE_SCALE_MIN = 0.01;
+export const LIQUID_FROUDE_SCALE_MAX = 100;
+export const LIQUID_FROUDE_SCALE_DEFAULT = 1;
 /** Step-down discipline of the CFL controller, taken from
  *  the B-2 prototype's minimum configuration (material
  *  §7.2): a one-step reduction must be comfortable by this
@@ -181,6 +210,11 @@ export function clampLiquidSubstepMaxDt(v: number): number {
   return Math.max(LIQUID_SUBSTEP_MAX_DT_MIN, Math.min(LIQUID_SUBSTEP_MAX_DT_MAX, v));
 }
 
+export function clampLiquidFroudeScale(v: number): number {
+  if (!Number.isFinite(v) || v <= 0) return LIQUID_FROUDE_SCALE_DEFAULT;
+  return Math.max(LIQUID_FROUDE_SCALE_MIN, Math.min(LIQUID_FROUDE_SCALE_MAX, v));
+}
+
 export function clampLiquidErrorTolerance(v: number): number {
   if (!Number.isFinite(v) || v <= 0) return LIQUID_ERROR_TOLERANCE_MIN;
   return Math.max(LIQUID_ERROR_TOLERANCE_MIN, Math.min(LIQUID_ERROR_TOLERANCE_MAX, v));
@@ -197,18 +231,31 @@ export function clampLiquidCflMinSubsteps(v: number): number {
 }
 
 export function resolveLiquid(
-  config: Pick<ParticleConfig, 'gpgpuLiquidDensityIterations' | 'gpgpuLiquidDivergenceIterations' | 'gpgpuLiquidSubstepMaxDt' | 'gpgpuLiquidMaxSubsteps' | 'gpgpuLiquidErrorTolerance' | 'gpgpuLiquidCflEnabled' | 'gpgpuLiquidCflNumber' | 'gpgpuLiquidCflMinSubsteps' | 'gpgpuLiquidAdaptiveEnabled'>,
+  config: Pick<ParticleConfig, 'gpgpuLiquidDensityIterations' | 'gpgpuLiquidDivergenceIterations' | 'gpgpuLiquidSubstepMaxDt' | 'gpgpuLiquidMaxSubsteps' | 'gpgpuLiquidErrorTolerance' | 'gpgpuLiquidCflEnabled' | 'gpgpuLiquidCflNumber' | 'gpgpuLiquidCflMinSubsteps' | 'gpgpuLiquidAdaptiveEnabled' | 'gpgpuLiquidFroudeScale'>,
 ): ResolvedLiquid {
+  // GS-17 Froude derivation: the scale key stores λ alone;
+  // every dimensioned cap follows by √λ here, at the single
+  // resolution point, so no consumer can assemble an
+  // inconsistent state. Gravity is NOT derived (Froude
+  // similarity fixes g across scales — exponent 0; the
+  // fixed-value judgement is registered in the GS-17
+  // preregistration). At λ=1 each derivation is the
+  // identity, byte for byte.
+  const froudeScale = clampLiquidFroudeScale(config.gpgpuLiquidFroudeScale ?? LIQUID_FROUDE_SCALE_DEFAULT);
+  const froudeSqrt = Math.sqrt(froudeScale);
   return {
     densityIterations: clampLiquidIterations(config.gpgpuLiquidDensityIterations ?? 2, 2),
     divergenceIterations: clampLiquidIterations(config.gpgpuLiquidDivergenceIterations ?? 2, 2),
-    substepMaxDt: clampLiquidSubstepMaxDt(config.gpgpuLiquidSubstepMaxDt ?? 0.002),
+    substepMaxDt: clampLiquidSubstepMaxDt((config.gpgpuLiquidSubstepMaxDt ?? 0.002) * froudeSqrt),
     maxSubsteps: clampLiquidMaxSubsteps(config.gpgpuLiquidMaxSubsteps ?? 12),
     errorTolerance: clampLiquidErrorTolerance(config.gpgpuLiquidErrorTolerance ?? 0.01),
     cflEnabled: !!config.gpgpuLiquidCflEnabled,
     cflNumber: clampLiquidCflNumber(config.gpgpuLiquidCflNumber ?? LIQUID_CFL_NUMBER_DEFAULT),
     cflMinSubsteps: clampLiquidCflMinSubsteps(config.gpgpuLiquidCflMinSubsteps ?? LIQUID_CFL_MIN_SUBSTEPS_DEFAULT),
     adaptiveEnabled: !!config.gpgpuLiquidAdaptiveEnabled,
+    froudeScale,
+    maxSpeed: LIQUID_MAX_SPEED * froudeSqrt,
+    explodeSpeed: LIQUID_EXPLODE_SPEED * froudeSqrt,
   };
 }
 
@@ -743,6 +790,13 @@ export const LIQUID_MAX_SPEED = 10;
 /** Above this speed a run counts as exploded (K1
  *  EXPLODE_SPEED; a metric-side judgement, not a clamp). */
 export const LIQUID_EXPLODE_SPEED = 20;
+/** GS-17: LIQUID_MAX_SPEED / LIQUID_EXPLODE_SPEED above stay
+ *  the λ=1 reference values and are not rewritten. The
+ *  values the paper form and the 3D metrics actually use
+ *  are the Froude derivations (× √λ) resolved once in
+ *  resolveLiquid and carried on ResolvedLiquid (maxSpeed /
+ *  explodeSpeed). The K1 (2D) twin below keeps reading the
+ *  raw constants (registered judgement J1). */
 /** Particle mass: SPACING², the scale at which a rest
  *  lattice's density is ≈ ρ0 after calibration (K1). */
 export const LIQUID_MASS = LIQUID_SCENE_SPACING * LIQUID_SCENE_SPACING;
@@ -1553,14 +1607,17 @@ function liquidPaperApplyOperator(
   return out;
 }
 
-function liquidPaperClampSpeed3D(velocities: Float64Array, particleCount: number): void {
+/** Stage-end speed clamp. The cap is the caller's resolved
+ *  effective value (ResolvedLiquid.maxSpeed — GS-17), never
+ *  the raw LIQUID_MAX_SPEED constant. */
+function liquidPaperClampSpeed3D(velocities: Float64Array, particleCount: number, maxSpeed: number): void {
   for (let i = 0; i < particleCount; i += 1) {
     const vx = velocities[3 * i];
     const vy = velocities[3 * i + 1];
     const vz = velocities[3 * i + 2];
     const speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
-    if (speed > LIQUID_MAX_SPEED) {
-      const scale = LIQUID_MAX_SPEED / speed;
+    if (speed > maxSpeed) {
+      const scale = maxSpeed / speed;
       velocities[3 * i] = vx * scale;
       velocities[3 * i + 1] = vy * scale;
       velocities[3 * i + 2] = vz * scale;
@@ -1591,6 +1648,7 @@ function liquidPaperPressureStage(
   suppress: Uint8Array | null,
   dtPower: 1 | 2,
   warm: Float64Array,
+  maxSpeed: number,
 ): Float64Array {
   const scaled = new Float64Array(particleCount);
   const dtScale = dtPower === 2 ? subDt * subDt : subDt;
@@ -1616,7 +1674,7 @@ function liquidPaperPressureStage(
     velocities[3 * i + 1] += subDt * accY[i];
     velocities[3 * i + 2] += subDt * accZ[i];
   }
-  liquidPaperClampSpeed3D(velocities, particleCount);
+  liquidPaperClampSpeed3D(velocities, particleCount, maxSpeed);
   return pressureRho2;
 }
 
@@ -1680,6 +1738,7 @@ function liquidPaperDfsphSubstep3D(
   supportRadius: number,
   box: { width: number; height: number; depth: number },
   pressureState: LiquidPaperPressureState,
+  maxSpeed: number,
 ): void {
   const pairs = liquidPaperBuildPairs3D(positions, particleCount, supportRadius);
   const { gradX, gradY, gradZ } = liquidPaperPairGradients(pairs, supportRadius);
@@ -1706,6 +1765,7 @@ function liquidPaperDfsphSubstep3D(
     pressureState.divergence = liquidPaperPressureStage(
       pairs, gradX, gradY, gradZ, volumes, factor, velocities, particleCount,
       subDt, divergenceIterations, source, suppress, 1, pressureState.divergence,
+      maxSpeed,
     );
   }
 
@@ -1721,6 +1781,7 @@ function liquidPaperDfsphSubstep3D(
     pressureState.density = liquidPaperPressureStage(
       pairs, gradX, gradY, gradZ, volumes, factor, velocities, particleCount,
       subDt, densityIterations, source, null, 2, pressureState.density,
+      maxSpeed,
     );
   }
 
@@ -1846,9 +1907,9 @@ export function liquidSceneFrame3D(scene: LiquidScene3DDefinition): LiquidSceneF
  *  the 2D twin (finite, no speed above EXPLODE_SPEED, no
  *  escaped particles) and, separately, the count of
  *  particles saturated at the speed clamp
- *  (|v| ≥ 0.999 · LIQUID_MAX_SPEED) — saturation is
- *  reported, not folded into `stable`, so a run can be
- *  stable yet visibly clamped. */
+ *  (|v| ≥ 0.999 · the resolved clamp — LIQUID_MAX_SPEED
+ *  at λ=1) — saturation is reported, not folded into
+ *  `stable`, so a run can be stable yet visibly clamped. */
 export interface LiquidFrameMetrics3D {
   densityErrMean: number;
   densityErrMax: number;
@@ -1860,7 +1921,18 @@ export interface LiquidFrameMetrics3D {
   stable: boolean;
 }
 
-export function liquidMeasureFrame3D(frame: LiquidSceneFrame3D): LiquidFrameMetrics3D {
+/** Frame metrics. The two thresholds are the resolved
+ *  effective values (GS-17, form A): clampSpeed is the
+ *  saturation diagnostic's reference (0.999 × the value the
+ *  stage-end clamp actually applies) and explodeSpeed is
+ *  the stable judgement's limit. Both default to the λ=1
+ *  constants, so existing callers and tests keep the
+ *  pre-GS-17 behaviour unchanged. */
+export function liquidMeasureFrame3D(
+  frame: LiquidSceneFrame3D,
+  clampSpeed: number = LIQUID_MAX_SPEED,
+  explodeSpeed: number = LIQUID_EXPLODE_SPEED,
+): LiquidFrameMetrics3D {
   const { positions, velocities, particleCount, mass, restDensity } = frame;
   const { supportRadius, box } = frame.scene;
   let finite = true;
@@ -1878,7 +1950,7 @@ export function liquidMeasureFrame3D(frame: LiquidSceneFrame3D): LiquidFrameMetr
       || !Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz)) finite = false;
     const speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
     if (speed > maxSpeed) maxSpeed = speed;
-    if (speed >= 0.999 * LIQUID_MAX_SPEED) saturatedParticles += 1;
+    if (speed >= 0.999 * clampSpeed) saturatedParticles += 1;
     if (x < -supportRadius || x > box.width + supportRadius
       || y < -supportRadius || y > box.height + supportRadius
       || z < -supportRadius || z > box.depth + supportRadius) escapedParticles += 1;
@@ -1909,7 +1981,7 @@ export function liquidMeasureFrame3D(frame: LiquidSceneFrame3D): LiquidFrameMetr
     maxSpeed,
     escapedParticles,
     saturatedParticles,
-    stable: finite && maxSpeed <= LIQUID_EXPLODE_SPEED && escapedParticles === 0,
+    stable: finite && maxSpeed <= explodeSpeed && escapedParticles === 0,
   };
 }
 
@@ -1955,7 +2027,7 @@ export function liquidPaperDfsphStepFrame(
         liquid.densityIterations, liquid.divergenceIterations,
         frame.mass, frame.restDensity, frame.particleCount,
         frame.scene.spacing, frame.scene.supportRadius, frame.scene.box,
-        state,
+        state, liquid.maxSpeed,
       );
     }
   }
@@ -1966,7 +2038,7 @@ export function liquidPaperDfsphStepFrame(
     pressureState: state,
     substeps: plan.count,
     capped: plan.capped,
-    metrics: liquidMeasureFrame3D(nextFrame),
+    metrics: liquidMeasureFrame3D(nextFrame, liquid.maxSpeed, liquid.explodeSpeed),
   };
 }
 
@@ -2075,6 +2147,7 @@ function liquidPaperPressureStageEta(
   suppress: Uint8Array | null,
   dtPower: 1 | 2,
   warm: Float64Array,
+  maxSpeed: number,
 ): LiquidPaperStageEtaOutcome {
   const scaled = new Float64Array(particleCount);
   const dtScale = dtPower === 2 ? subDt * subDt : subDt;
@@ -2119,7 +2192,7 @@ function liquidPaperPressureStageEta(
     velocities[3 * i + 1] += subDt * accY[i];
     velocities[3 * i + 2] += subDt * accZ[i];
   }
-  liquidPaperClampSpeed3D(velocities, particleCount);
+  liquidPaperClampSpeed3D(velocities, particleCount, maxSpeed);
   return { pressureRho2, iterations, residuals: Float64Array.from(residuals) };
 }
 
@@ -2162,6 +2235,7 @@ function liquidPaperDfsphSubstep3DEta(
   supportRadius: number,
   box: { width: number; height: number; depth: number },
   pressureState: LiquidPaperPressureState,
+  maxSpeed: number,
 ): LiquidPaperEtaSubstepRecord {
   const pairs = liquidPaperBuildPairs3D(positions, particleCount, supportRadius);
   const { gradX, gradY, gradZ } = liquidPaperPairGradients(pairs, supportRadius);
@@ -2188,6 +2262,7 @@ function liquidPaperDfsphSubstep3DEta(
     divergence = liquidPaperPressureStageEta(
       pairs, gradX, gradY, gradZ, volumes, factor, velocities, particleCount,
       subDt, cap, etaStop, source, suppress, 1, pressureState.divergence,
+      maxSpeed,
     );
     pressureState.divergence = divergence.pressureRho2;
   }
@@ -2204,6 +2279,7 @@ function liquidPaperDfsphSubstep3DEta(
     density = liquidPaperPressureStageEta(
       pairs, gradX, gradY, gradZ, volumes, factor, velocities, particleCount,
       subDt, cap, etaStop, source, null, 2, pressureState.density,
+      maxSpeed,
     );
     pressureState.density = density.pressureRho2;
   }
@@ -2286,7 +2362,7 @@ export function liquidPaperDfsphStepFrameEta(
         pos, vel, plan.subDt, cap, etaStop, etaLevels,
         frame.mass, frame.restDensity, frame.particleCount,
         frame.scene.spacing, frame.scene.supportRadius, frame.scene.box,
-        state,
+        state, liquid.maxSpeed,
       ));
     }
   }
@@ -2297,7 +2373,7 @@ export function liquidPaperDfsphStepFrameEta(
     pressureState: state,
     substeps: plan.count,
     capped: plan.capped,
-    metrics: liquidMeasureFrame3D(nextFrame),
+    metrics: liquidMeasureFrame3D(nextFrame, liquid.maxSpeed, liquid.explodeSpeed),
     etaRecords,
   };
 }

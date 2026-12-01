@@ -9,6 +9,7 @@ import { emitterRespawnShapeActive, emitterTransformActive, emitterVelocityDirec
 import { emitterListActive } from "../lib/gpgpuEmitterList";
 import { emissionCloudActive, emissionMaskVariantActive, emissionPathActive, emissionPathAssetActive } from "../lib/gpgpuEmissionSource";
 import { steeringPathAssetActive, steeringCrowdPathAssetActive } from "../lib/gpgpuPathAssets";
+import { pathFollowActive } from "../lib/gpgpuPathFollow";
 import { spawnAllocVariantActive, spawnEventDemandVariantActive, spawnRuleGateKeyOn } from "../lib/gpgpuSpawnAllocator";
 import { ageJitterVariantActive, genericSurfaceTensionActive } from "../lib/gpgpuLifecycle";
 import { fieldInstancesActive, fieldInstancesExtended } from "../lib/gpgpuFieldInstances";
@@ -23,6 +24,7 @@ const liveRulesPresent = (c: ParticleConfig): boolean => hasEffectiveLiveRules(c
 const liveSpawnPresent = (c: ParticleConfig): boolean => hasEffectiveLiveRules(c.gpgpuParticleRulesLive ?? '') || predationBirthActive(c);
 import { shaderSeedActive } from "../lib/gpgpuRandom";
 import { mergedSupplyActive } from "../lib/gpgpuMergedSupply";
+import { ruleVelEffectsActive } from "../lib/gpgpuRuleVelEffects";
 import { relDragActive, targetSpeedActive } from "../lib/gpgpuSpeedDragSpin";
 import { meanderStandaloneActive } from "../lib/gpgpuMeander";
 import { ageFreeVariantOn } from "../lib/gpgpuAgeFreeCurves";
@@ -31,7 +33,8 @@ import { grainsFullScanDowngradeApplies, resolveGrainsCellSortActive, setFlip3dG
 import { getMaxTextureImageUnits } from "../lib/gpuDiagnostics";
 import { resolveCrowd, resolveSteeringSeek } from "../lib/steering";
 import { SIM_VELLUM_PROJ_FRAG, SIM_VELLUM_STATE_FRAG, SIM_VELLUM_VEL_FRAG, SIM_VELLUM_VOLUME_APPLY_FRAG, SIM_VELLUM_VOLUME_PROJ_FRAG, SIM_VELLUM_VOLUME_REDUCE_FRAG, SIM_VELLUM_XPBD_CLEAR_FRAG, SIM_VELLUM_XPBD_LAMBDA_FRAG, SIM_VELLUM_XPBD_PROJ_FRAG, SIM_VELLUM_XPBD_VEL_FRAG } from "./gpgpuShaderSimulationVellum";
-import { buildAuxChainPosFrag, buildAuxChainVelFrag, buildAuxInheritFrag, buildAuxPosFrag, buildAuxVelFrag } from "./gpgpuShaderAux";
+import { SIM_VELLUM_MESH_APPLY_FRAG, SIM_VELLUM_MESH_COLLIDE_FRAG, SIM_VELLUM_MESH_LAMBDA_FRAG, SIM_VELLUM_MESH_SPLAT_FRAG, SIM_VELLUM_MESH_SPLAT_VERT, SIM_VELLUM_MESH_STATE_FRAG, SIM_VELLUM_MESH_VEL_FRAG } from "./gpgpuShaderVellumMesh";
+import { buildAuxChainPosFrag, buildAuxChainVelFrag, buildAuxInheritFrag, buildAuxLineageFrag, buildAuxPosFrag, buildAuxRepSeedFrag, buildAuxVelFrag } from "./gpgpuShaderAux";
 import type { AuxTrailAbStage } from "./gpgpuShaderAux";
 import { noteAuxTrailAbApplied, registerAuxTrailAbApplier } from "../lib/auxTrailAbDiag";
 import { auxSdfSplashActive } from "../lib/auxChain";
@@ -141,6 +144,13 @@ export function velocityVariantOptions(config: ParticleConfig, texSize?: number)
     // uniform set exist in the built string only while an
     // effective LIVE rule list exists (same discipline).
     particleRulesLive: liveRulesPresent(config),
+    // Action vocabulary expansion (GPU consumption stage):
+    // the rule velocity-effects carrier set + tail block
+    // exist in the built string only while the
+    // velocity-effects pass stands (lib/gpgpuRuleVelEffects
+    // — the R4 downgrade against the flow variant included;
+    // same discipline).
+    ruleVelEffects: ruleVelEffectsActive(config),
     // Grammar 2.0 stage 2 (slice E2): the spawn allocator's
     // gate line + uniform set exist in the built string only
     // while the absolute rate key is set or the envelope is
@@ -183,6 +193,11 @@ export function velocityVariantOptions(config: ParticleConfig, texSize?: number)
     // while steering follows an extended path asset (same
     // discipline).
     pathAssets: steeringPathAssetActive(config),
+    // PATH-FOLLOW: the main pool's own follow force chunk +
+    // uniform set exist in the built string only while the
+    // follow force or the attachment hold can act (same
+    // discipline; lib/gpgpuPathFollow.ts).
+    pathFollow: pathFollowActive(config),
     // Grammar 2.0 stage 2 (B2 crowd follow-up): the
     // crowd-asset variant of the steer-seek chunk, gated by
     // its own disjoint predicate (crowd in charge + the
@@ -449,6 +464,15 @@ export function createVelSimMaterial(texSize: number, config: ParticleConfig): T
       // texture is the exact legacy path.
       uFlowForceEnabled:  { value: false },
       uFlowForceStrength: { value: 1.0 },
+      uPathFollowEnabled:        { value: false },
+      uPathFollowStrength:       { value: 1.0 },
+      uPathFollowSpeed:          { value: 2.0 },
+      uPathFollowIndex:          { value: 0 },
+      uPathFollowLookAhead:      { value: 0.5 },
+      uPathFollowAttachEnabled:  { value: false },
+      uPathFollowAttachStrength: { value: 1.0 },
+      uPathFollowAttachArcSlot:  { value: -1 },
+      uPathFollowAttachPathSlot: { value: -1 },
       uFlowTex:           { value: null },
       uFlowExtent:        { value: 1.0 },
       // Terrain collider (Phase AI): disabled + no texture is
@@ -486,6 +510,13 @@ export function createVelSimMaterial(texSize: number, config: ParticleConfig): T
       // the merged plan per frame.
       uMergedTex:         { value: null },
       uMergedTexHeight:   { value: 1 },
+      // Rule velocity effects (action vocabulary expansion,
+      // GPU consumption stage): the effects pass's carrier
+      // texture + its resolved enable, set per frame in
+      // runSimulationPasses. Declared in the shader only in
+      // the ruleVelEffects variant string; inert otherwise.
+      uRuleVelFxTex:      { value: null },
+      uRuleVelFxEnabled:  { value: false },
       uWellEnabled:      { value: false },
       uWellStrength:     { value: 1.0 },
       uWellSoftening:    { value: 10.0 },
@@ -1034,11 +1065,80 @@ export function createVellumVolumeApplyMaterial(texSize: number): THREE.ShaderMa
     vertexShader: SIM_VERT, fragmentShader: SIM_VELLUM_VOLUME_APPLY_FRAG,
   });
 }
+// Vellum mesh-topology materials (CLOTH-GPU): the
+// connection-table form of the XPBD solve. Created always
+// like the grid XPBD shells; they RUN only while the mesh
+// supply stands (lib/vellumMeshGpuSupply.ts).
+export function createVellumMeshLambdaMaterial(texSize: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uPosTex: { value: null }, uLinkTex: { value: null }, uStateTex: { value: null }, uInvMassTex: { value: null },
+      uLinkSizeF: { value: new THREE.Vector2(1, 1) }, uTexSizeF: { value: texSize },
+      uAlphaTilde: { value: 0 }, uAlphaTildeBend: { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: SIM_VELLUM_MESH_LAMBDA_FRAG,
+  });
+}
+export function createVellumMeshApplyMaterial(texSize: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uPosTex: { value: null }, uVellumRestTex: { value: null },
+      uLinkTex: { value: null }, uLambdaTex: { value: null }, uStateTex: { value: null },
+      uAdjTex: { value: null }, uInvMassTex: { value: null },
+      uLinkSizeF: { value: new THREE.Vector2(1, 1) }, uTexSizeF: { value: texSize },
+      uAdjWidthF: { value: texSize }, uMaxDegree: { value: 0 },
+      uXpbdRelaxation: { value: 0.25 }, uVellumTearGap: { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: SIM_VELLUM_MESH_APPLY_FRAG,
+  });
+}
+export function createVellumMeshSplatMaterial(texSize: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uPosTex: { value: null }, uTexSizeF: { value: texSize },
+      uCellSize: { value: 0.05 },
+    },
+    vertexShader: SIM_VELLUM_MESH_SPLAT_VERT, fragmentShader: SIM_VELLUM_MESH_SPLAT_FRAG,
+    depthTest: false, depthWrite: false, transparent: false,
+  });
+}
+export function createVellumMeshCollideMaterial(texSize: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uPosTex: { value: null }, uHashTex: { value: null },
+      uLinkTex: { value: null }, uAdjTex: { value: null }, uInvMassTex: { value: null },
+      uLinkSizeF: { value: new THREE.Vector2(1, 1) }, uTexSizeF: { value: texSize },
+      uAdjWidthF: { value: texSize }, uMaxDegree: { value: 0 },
+      uVertexCountF: { value: 0 }, uThickness: { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: SIM_VELLUM_MESH_COLLIDE_FRAG,
+  });
+}
+export function createVellumMeshStateMaterial(texSize: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uPosTex: { value: null }, uLinkTex: { value: null }, uStateTex: { value: null },
+      uTexSizeF: { value: texSize },
+      uVellumTear: { value: 0 }, uStateInit: { value: 1 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: SIM_VELLUM_MESH_STATE_FRAG,
+  });
+}
+export function createVellumMeshVelMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uPosTex: { value: null }, uPrevPosTex: { value: null }, uVelTex: { value: null },
+      uInvMassTex: { value: null },
+      uDt: { value: 1 / 60 }, uSpeed: { value: 1 }, uVellumDamping: { value: 0.05 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: SIM_VELLUM_MESH_VEL_FRAG,
+  });
+}
 export function createVellumXpbdVelMaterial(texSize: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uPosTex: { value: null }, uPrevPosTex: { value: null }, uVelTex: { value: null },
-      uDt: { value: 1 / 60 }, uVellumDamping: { value: 0.05 },
+      uDt: { value: 1 / 60 }, uSpeed: { value: 1 }, uVellumDamping: { value: 0.05 },
       uVellumMode: { value: 0 }, uVellumPin: { value: 1 }, uVellumStripRows: { value: 0 }, uTexSizeF: { value: texSize },
     },
     vertexShader: SIM_VERT, fragmentShader: SIM_VELLUM_XPBD_VEL_FRAG,
@@ -1112,6 +1212,17 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
   const vellumVolumeApplyMat = useMemo(() => createVellumVolumeApplyMaterial(texSize), []);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const vellumXpbdVelMat = useMemo(() => createVellumXpbdVelMaterial(texSize), []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const vellumMeshLambdaMat = useMemo(() => createVellumMeshLambdaMaterial(texSize), []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const vellumMeshApplyMat = useMemo(() => createVellumMeshApplyMaterial(texSize), []);
+  const vellumMeshVelMat = useMemo(() => createVellumMeshVelMaterial(), []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const vellumMeshStateMat = useMemo(() => createVellumMeshStateMaterial(texSize), []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const vellumMeshSplatMat = useMemo(() => createVellumMeshSplatMaterial(texSize), []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const vellumMeshCollideMat = useMemo(() => createVellumMeshCollideMaterial(texSize), []);
 
   // Aux event emission materials (B3): the shared event uniforms are
   // declared in gpgpuShaderAux's AUX_EVENT_GLSL chunk; the passes in
@@ -1357,6 +1468,153 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uTime:         { value: 0 },
     },
     vertexShader: SIM_VERT, fragmentShader: buildAuxInheritFrag({ chain: true, emit: auxEmitChainActive(config) }),
+  }));
+
+  // Lineage write materials (GS-03 gap 1, stage A): the
+  // sparse-write pass that mirrors the velocity pass's spawn
+  // decision into the per-level lineage texture (parentId /
+  // birth REP .g / cohort key / generation). Assembled like
+  // the inheritance pair above — the level-1 material
+  // re-evaluates the level-1 event chunk and reads the
+  // parent's REP through uMainRepTex; the chain material
+  // re-evaluates the chain chunk and propagates the upper
+  // level's lineage texel. The passes in
+  // gpgpuSimulationPasses fill the uniforms per frame; the
+  // materials render only while the lineage key stands a
+  // target.
+  const [auxLineageMat, setAuxLineageMat] = useState(() => new THREE.ShaderMaterial({
+    uniforms: {
+      uAuxPosTex:    { value: null },
+      uAuxVelTex:    { value: null },
+      uMainPosTex:   { value: null },
+      uMainVelTex:   { value: null },
+      // The event chunk declares uMainRuleTex only in its
+      // ruleSpawn variant; the lineage write binds the same
+      // REP texture there too (its re-evaluation may carry
+      // the ruleSpawn branch).
+      uMainRuleTex:  { value: null },
+      uMainRepTex:   { value: null },
+      uMainTexSizeF: { value: texSize },
+      uAuxCount:     { value: 4096 },
+      uAuxMode:      { value: 0 },
+      uAuxIntensity: { value: 1.0 },
+      uAuxSpeed:     { value: 26.0 },
+      uAuxEmitRate:   { value: 30 },
+      uAuxEmitShape:  { value: 0 },
+      uAuxEmitSpread: { value: 0.5 },
+      uTrailEmitInterval: { value: 2 },
+      uTrailEmitRate:     { value: 1.0 },
+      uAgeEnabled:   { value: false },
+      uAgeMax:       { value: 8.0 },
+      uFloorEnabled: { value: false },
+      uFloorY:       { value: -110.0 },
+      uBounceRadius: { value: 150.0 },
+      uDelta:        { value: 0.016 },
+      uTime:         { value: 0 },
+      uSdfEnabled:   { value: false },
+      uSdfShape:     { value: 0 },
+      uSdfX:         { value: 0 },
+      uSdfY:         { value: 0 },
+      uSdfZ:         { value: 0 },
+      uSdfSize:      { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: buildAuxLineageFrag({ sdfSplash: auxSdfSplashActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config) }),
+  }));
+
+  const [auxChainLineageMat, setAuxChainLineageMat] = useState(() => new THREE.ShaderMaterial({
+    uniforms: {
+      uAuxPosTex:    { value: null },
+      uAuxVelTex:    { value: null },
+      uMainPosTex:   { value: null },
+      uMainVelTex:   { value: null },
+      uMainTexSizeF: { value: 128 },
+      uSrcCount:     { value: 4096 },
+      uAuxCount:     { value: 4096 },
+      uAuxMode:      { value: 0 },
+      uAuxIntensity: { value: 1.0 },
+      uAuxSpeed:     { value: 26.0 },
+      uAuxEmitRate:   { value: 30 },
+      uAuxEmitShape:  { value: 0 },
+      uAuxEmitSpread: { value: 0.5 },
+      uChainSalt:    { value: 0 },
+      uFloorEnabled: { value: false },
+      uFloorY:       { value: -110.0 },
+      uBounceRadius: { value: 150.0 },
+      uSrcLineageTex: { value: null },
+      uDelta:        { value: 0.016 },
+      uTime:         { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: buildAuxLineageFrag({ chain: true, emit: auxEmitChainActive(config) }),
+  }));
+
+  // Aux REP seed materials (GS-03 gap 1, stage B): the
+  // lineage pair's siblings — the same event re-evaluation,
+  // writing the fixed initial REP texel (mask 24351, .g =
+  // the birth snapshot) into the level's Aux REP read target
+  // on the spawn frame. Uniform sets mirror the lineage
+  // pair's exactly (same heads, same event chunks); the
+  // passes fill them alongside the lineage fill. The
+  // materials render only while the Aux rules key stands an
+  // Aux REP pass for the level.
+  const [auxRepSeedMat, setAuxRepSeedMat] = useState(() => new THREE.ShaderMaterial({
+    uniforms: {
+      uAuxPosTex:    { value: null },
+      uAuxVelTex:    { value: null },
+      uMainPosTex:   { value: null },
+      uMainVelTex:   { value: null },
+      uMainRuleTex:  { value: null },
+      uMainRepTex:   { value: null },
+      uMainTexSizeF: { value: texSize },
+      uAuxCount:     { value: 4096 },
+      uAuxMode:      { value: 0 },
+      uAuxIntensity: { value: 1.0 },
+      uAuxSpeed:     { value: 26.0 },
+      uAuxEmitRate:   { value: 30 },
+      uAuxEmitShape:  { value: 0 },
+      uAuxEmitSpread: { value: 0.5 },
+      uTrailEmitInterval: { value: 2 },
+      uTrailEmitRate:     { value: 1.0 },
+      uAgeEnabled:   { value: false },
+      uAgeMax:       { value: 8.0 },
+      uFloorEnabled: { value: false },
+      uFloorY:       { value: -110.0 },
+      uBounceRadius: { value: 150.0 },
+      uDelta:        { value: 0.016 },
+      uTime:         { value: 0 },
+      uSdfEnabled:   { value: false },
+      uSdfShape:     { value: 0 },
+      uSdfX:         { value: 0 },
+      uSdfY:         { value: 0 },
+      uSdfZ:         { value: 0 },
+      uSdfSize:      { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: buildAuxRepSeedFrag({ sdfSplash: auxSdfSplashActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config) }),
+  }));
+
+  const [auxChainRepSeedMat, setAuxChainRepSeedMat] = useState(() => new THREE.ShaderMaterial({
+    uniforms: {
+      uAuxPosTex:    { value: null },
+      uAuxVelTex:    { value: null },
+      uMainPosTex:   { value: null },
+      uMainVelTex:   { value: null },
+      uMainTexSizeF: { value: 128 },
+      uSrcCount:     { value: 4096 },
+      uAuxCount:     { value: 4096 },
+      uAuxMode:      { value: 0 },
+      uAuxIntensity: { value: 1.0 },
+      uAuxSpeed:     { value: 26.0 },
+      uAuxEmitRate:   { value: 30 },
+      uAuxEmitShape:  { value: 0 },
+      uAuxEmitSpread: { value: 0.5 },
+      uChainSalt:    { value: 0 },
+      uFloorEnabled: { value: false },
+      uFloorY:       { value: -110.0 },
+      uBounceRadius: { value: 150.0 },
+      uSrcLineageTex: { value: null },
+      uDelta:        { value: 0.016 },
+      uTime:         { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: buildAuxRepSeedFrag({ chain: true, emit: auxEmitChainActive(config) }),
   }));
 
   // Stage-4 gate fix round 2 (B2): publish the current Aux
@@ -1801,6 +2059,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     transparent: false,
   }), []);
 
+
   // Whitewater materials (Phase BC): the foam pool's two passes.
   // The shared field uniforms are declared in
   // gpgpuShaderWhitewater's WW_SPAWN_GLSL chunk; the passes in
@@ -1909,7 +2168,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
   // config's variant), so a variant-only change swaps the shader
   // through this same path and the mount behaviour is unchanged.
   const variantKeyOf = (opts: VelocityFragmentVariantOptions) =>
-    `${opts.grainsFullScan ? 1 : 0}${opts.flip3dCouple ? 1 : 0}${opts.steeringSeek ? 1 : 0}${opts.sphAkinci ? 1 : 0}${opts.attractor2 ? 1 : 0}${opts.attractor3 ? 1 : 0}${opts.attractor4 ? 1 : 0}${opts.grainsPileXsph ? 1 : 0}${opts.crowd ? 1 : 0}${opts.particleRules ? 1 : 0}${opts.particleRulesLive ? 1 : 0}${opts.spawnAlloc ? 1 : 0}${opts.spawnEventDemand ? 1 : 0}${opts.emitterVelocity ? 1 : 0}${opts.fieldInstances ? 1 : 0}${opts.pathAssets ? 1 : 0}${opts.crowdPathAssets ? 1 : 0}${opts.relDrag ? 1 : 0}${opts.targetSpeed ? 1 : 0}${opts.ageFreeVelocity ? 1 : 0}${opts.ageFreeForce ? 1 : 0}${opts.meanderStandalone ? 1 : 0}${opts.mergedSupply ? 1 : 0}${opts.emitterList ? 1 : 0}${opts.fieldExt ? 1 : 0}${opts.surfaceTension ? 1 : 0}${opts.localTime ? 1 : 0}${opts.rigidFree ? 1 : 0}${opts.audioSwirl ? 1 : 0}${opts.flowForce ? 1 : 0}`;
+    `${opts.grainsFullScan ? 1 : 0}${opts.flip3dCouple ? 1 : 0}${opts.steeringSeek ? 1 : 0}${opts.sphAkinci ? 1 : 0}${opts.attractor2 ? 1 : 0}${opts.attractor3 ? 1 : 0}${opts.attractor4 ? 1 : 0}${opts.grainsPileXsph ? 1 : 0}${opts.crowd ? 1 : 0}${opts.particleRules ? 1 : 0}${opts.particleRulesLive ? 1 : 0}${opts.spawnAlloc ? 1 : 0}${opts.spawnEventDemand ? 1 : 0}${opts.emitterVelocity ? 1 : 0}${opts.fieldInstances ? 1 : 0}${opts.pathAssets ? 1 : 0}${opts.crowdPathAssets ? 1 : 0}${opts.relDrag ? 1 : 0}${opts.targetSpeed ? 1 : 0}${opts.ageFreeVelocity ? 1 : 0}${opts.ageFreeForce ? 1 : 0}${opts.meanderStandalone ? 1 : 0}${opts.mergedSupply ? 1 : 0}${opts.emitterList ? 1 : 0}${opts.fieldExt ? 1 : 0}${opts.surfaceTension ? 1 : 0}${opts.localTime ? 1 : 0}${opts.rigidFree ? 1 : 0}${opts.audioSwirl ? 1 : 0}${opts.flowForce ? 1 : 0}${opts.ruleVelEffects ? 1 : 0}${opts.pathFollow ? 1 : 0}`;
   const appliedForceCodeRef = useRef<string | null>(
     `\n\n${variantKeyOf(velocityVariantOptions(config, texSize))}`,
   );
@@ -1968,7 +2227,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     velSimMat.needsUpdate = true;
     appliedForceCodeRef.current = appliedKey;
     setCustomForceStatus({ state: 'active' });
-  }, [config.gpgpuCustomForceEnabled, config.gpgpuCustomForceCode, config.gpgpuCustomForceCtrlValues, config.gpgpuForceOrder, config.gpgpuGrainsNeighborhood, config.gpgpuGrainsPileEnabled, config.gpgpuGrainsXsphStrength, config.gpgpuFlipMode, config.gpgpuFlipEnabled, config.gpgpuFluidEnabled, config.gpgpuAttractor2Enabled, config.gpgpuAttractor3Enabled, config.gpgpuAttractor4Enabled, config.gpgpuAudioSwirl, config.gpgpuParticleRules, config.gpgpuParticleRulesLive, config.gpgpuSpawnRateAbsolute, config.gpgpuSpawnEnvelopeEnabled, config.gpgpuSpawnEventEnabled, config.gpgpuSpawnEventTime, config.gpgpuSpawnEventCount, config.gpgpuEmitterVelMode, config.gpgpuEmitters, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuSteerSeekEnabled, config.gpgpuSteerSeekMode, config.gpgpuCrowdEnabled, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuTargetSpeed, config.gpgpuRelDragRate, config.gpgpuAgeCurveVelocityEnabled, config.gpgpuAgeCurveVelocityFreeEnabled, config.gpgpuAgeCurveForceEnabled, config.gpgpuAgeCurveForceFreeEnabled, config.gpgpuMeanderEnabled, config.gpgpuParticleLifeMeanderAmount, config.gpgpuPredationEnabled, config.gpgpuPredationOutcome, config.gpgpuPredationStrike, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuGroupsData, config.gpgpuGroupRef, config.gpgpuLocalTimeGroups, config.gpgpuSphEnabled, config.gpgpuSphSurfaceTensionAkinci, config.glslSharedSnippets, gl, velSimMat]);
+  }, [config.gpgpuCustomForceEnabled, config.gpgpuCustomForceCode, config.gpgpuCustomForceCtrlValues, config.gpgpuForceOrder, config.gpgpuGrainsNeighborhood, config.gpgpuGrainsPileEnabled, config.gpgpuGrainsXsphStrength, config.gpgpuFlipMode, config.gpgpuFlipEnabled, config.gpgpuFluidEnabled, config.gpgpuAttractor2Enabled, config.gpgpuAttractor3Enabled, config.gpgpuAttractor4Enabled, config.gpgpuAudioSwirl, config.gpgpuParticleRules, config.gpgpuParticleRulesLive, config.gpgpuSpawnRateAbsolute, config.gpgpuSpawnEnvelopeEnabled, config.gpgpuSpawnEventEnabled, config.gpgpuSpawnEventTime, config.gpgpuSpawnEventCount, config.gpgpuEmitterVelMode, config.gpgpuEmitters, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuSteerSeekEnabled, config.gpgpuSteerSeekMode, config.gpgpuCrowdEnabled, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuTargetSpeed, config.gpgpuRelDragRate, config.gpgpuAgeCurveVelocityEnabled, config.gpgpuAgeCurveVelocityFreeEnabled, config.gpgpuAgeCurveForceEnabled, config.gpgpuAgeCurveForceFreeEnabled, config.gpgpuMeanderEnabled, config.gpgpuParticleLifeMeanderAmount, config.gpgpuPredationEnabled, config.gpgpuPredationOutcome, config.gpgpuPredationStrike, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuGroupsData, config.gpgpuGroupRef, config.gpgpuLocalTimeGroups, config.gpgpuSphEnabled, config.gpgpuSphSurfaceTensionAkinci, config.gpgpuFlowForceEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.glslSharedSnippets, gl, velSimMat]);
 
   // Phase 19 gate fix: the position material's string variant
   // follows the Grains projection activity (the same condition
@@ -2087,12 +2346,22 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     setAuxChainPosMat(rebuildAuxMaterial(auxChainPosMat, buildAuxChainPosFrag({ emit: chainEmit })));
     setAuxInheritMat(rebuildAuxMaterial(auxInheritMat, buildAuxInheritFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb })));
     setAuxChainInheritMat(rebuildAuxMaterial(auxChainInheritMat, buildAuxInheritFrag({ chain: true, emit: chainEmit })));
+    // Lineage write (GS-03 gap 1, stage A): the lineage pair
+    // re-evaluates the same event chunks, so it rebuilds in
+    // step with the inheritance pair.
+    setAuxLineageMat(rebuildAuxMaterial(auxLineageMat, buildAuxLineageFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb })));
+    setAuxChainLineageMat(rebuildAuxMaterial(auxChainLineageMat, buildAuxLineageFrag({ chain: true, emit: chainEmit })));
+    // Aux REP seed write (GS-03 unit 2, stage B): the seed
+    // pair re-evaluates the same event chunks as the lineage
+    // pair, so it rebuilds in step with them.
+    setAuxRepSeedMat(rebuildAuxMaterial(auxRepSeedMat, buildAuxRepSeedFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb })));
+    setAuxChainRepSeedMat(rebuildAuxMaterial(auxChainRepSeedMat, buildAuxRepSeedFrag({ chain: true, emit: chainEmit })));
     // Report the A/B stage this rebuild carried, so the
     // diag hook can separate "requested" from "applied"
     // (only on an actual stage change — config-driven
     // rebuilds preserve the stage silently).
     if (trailAbChanged) noteAuxTrailAbApplied(trailAb);
-  }, [config.gpgpuSdfEnabled, config.gpgpuAuxMode, config.gpgpuAux2Mode, config.gpgpuAuxInheritSlots, config.gpgpuAuxInheritVelScale, config.gpgpuTrailEnabled, config.gpgpuTrailMode, auxTrailAbStage, auxVelMat, auxPosMat, auxChainVelMat, auxChainPosMat, auxInheritMat, auxChainInheritMat]);
+  }, [config.gpgpuSdfEnabled, config.gpgpuAuxMode, config.gpgpuAux2Mode, config.gpgpuAuxInheritSlots, config.gpgpuAuxInheritVelScale, config.gpgpuTrailEnabled, config.gpgpuTrailMode, auxTrailAbStage, auxVelMat, auxPosMat, auxChainVelMat, auxChainPosMat, auxInheritMat, auxChainInheritMat, auxLineageMat, auxChainLineageMat, auxRepSeedMat, auxChainRepSeedMat]);
 
   return {
     simMeshRef,
@@ -2108,12 +2377,22 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     vellumVolumeProjMat,
     vellumVolumeApplyMat,
     vellumXpbdVelMat,
+    vellumMeshLambdaMat,
+    vellumMeshApplyMat,
+    vellumMeshVelMat,
+    vellumMeshStateMat,
+    vellumMeshSplatMat,
+    vellumMeshCollideMat,
     auxVelMat,
     auxPosMat,
     auxChainVelMat,
     auxChainPosMat,
     auxInheritMat,
     auxChainInheritMat,
+    auxLineageMat,
+    auxChainLineageMat,
+    auxRepSeedMat,
+    auxChainRepSeedMat,
     wwVelMat,
     wwPosMat,
     blitMat,

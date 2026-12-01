@@ -37,7 +37,7 @@ void main() {
 }
 `;
 
-export const PYRO_VOLUME_FRAG = /* glsl */ `
+const PYRO_VOLUME_FRAG_STOCK = /* glsl */ `
 precision highp float;
 varying vec3 vWorldPos;
 uniform sampler2D uPyroAtlas;
@@ -234,3 +234,37 @@ void main() {
   gl_FragColor = vec4(color, alpha * uOpacity);
 }
 `;
+
+const PYRO_VOLUME_GRAD_UNIFORM = /* glsl */ `uniform sampler2D uGradLut;
+// Colour ramp expansion: the shared gradient LUT, driven
+// by temperature (the volume path's driver is fixed to
+// temperature, independent of the points driver key). The
+// LUT input is the sample's temperature over the shader's
+// own temperature saturation (3.0, the temperature term's
+// clamp), so the ramp spans exactly the range the legacy
+// temperature term saturates over.
+`;
+
+const PYRO_VOLUME_SAMPLE_COLOR_STOCK = /* glsl */ `      vec3 sampleColor = uColor * (0.35 + 0.65 * shade * phaseHG)
+        + uColor * min(s.g * fade, 3.0) * uPyroTempAmount;`;
+
+const PYRO_VOLUME_SAMPLE_COLOR_GRAD = /* glsl */ `      vec3 pyroBase = texture2D(uGradLut, vec2(clamp(s.g * fade / 3.0, 0.0, 1.0), 0.5)).rgb;
+      vec3 sampleColor = pyroBase * (0.35 + 0.65 * shade * phaseHG)
+        + uColor * min(s.g * fade, 3.0) * uPyroTempAmount;`;
+
+/**
+ * The volume fragment, stock or with the colour ramp
+ * expansion (gradient LUT driven by temperature). The
+ * variant replaces the flat base colour with the LUT
+ * colour; the temperature-brightness term keeps the flat
+ * colour's form. Off (the default) returns the stock
+ * string byte-identically.
+ */
+export function buildPyroVolumeFrag(options?: { gradTemp?: boolean }): string {
+  if (!options?.gradTemp) return PYRO_VOLUME_FRAG_STOCK;
+  return PYRO_VOLUME_FRAG_STOCK
+    .replace('uniform vec3 uColor;\n', 'uniform vec3 uColor;\n' + PYRO_VOLUME_GRAD_UNIFORM)
+    .replace(PYRO_VOLUME_SAMPLE_COLOR_STOCK, PYRO_VOLUME_SAMPLE_COLOR_GRAD);
+}
+
+export const PYRO_VOLUME_FRAG = buildPyroVolumeFrag();

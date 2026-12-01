@@ -3,9 +3,9 @@ import type { ProductPackBundle } from './productPackLibraryTypes';
 export const UNIVERSE_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
 {
     id: 'product-pack-universe-retro-feedback',
-    label: 'Universe Retro Feedback',
+    label: 'Kosmos Retro Feedback',
     family: 'universe',
-    summary: 'retro scanline / split fringe / static smoke を束ねた Universe 系の映像処理束です。',
+    summary: 'retro scanline / split fringe / static smoke を束ねた Kosmos 系の映像処理束です。',
     emphasis: ['retro scanline', 'fringe split', 'static smoke'],
     postStackId: 'post-stack-retro-feedback',
     solverFamilies: ['signal-image-field', 'simulation-zone'],
@@ -47,9 +47,9 @@ export const UNIVERSE_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
   },
 {
     id: 'product-pack-universe-broadcast-ghost',
-    label: 'Universe Broadcast Ghost',
+    label: 'Kosmos Broadcast Ghost',
     family: 'universe',
-    summary: 'broadcast ring / ghost persistence / scanline damage を強めた Universe 映像束です。',
+    summary: 'broadcast ring / ghost persistence / scanline damage を強めた Kosmos 映像束です。',
     emphasis: ['broadcast rings', 'ghost persistence', 'screen damage'],
     postStackId: 'post-stack-retro-feedback',
     solverFamilies: ['signal-image-field', 'simulation-zone'],

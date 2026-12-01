@@ -3,6 +3,7 @@ import { configUsesEdgeSupply } from './mapSourceSupply';
 import { validateCustomPostGlslCode } from './customPostGlsl';
 import { validatePostGlslReplacementCode } from './glslReplacementPoints';
 import { motionBlurOn } from './motionBlur';
+import { resolvePhysicalCamera } from './cameraPhysicalModel';
 
 export type PostFxStageId =
   | 'brightness-contrast'
@@ -225,8 +226,19 @@ export function getActivePostFxStageIds(config: ParticleConfig): PostFxStageId[]
   // other than 1.0, the ACES curve selected, the brand monochrome
   // duotone (Pro-2) enabled, or the reserved palette ramp
   // (Phase 15, ink) enabled. Defaults keep it off.
+  // Physical camera (defect E, 2026-12-01): while the physical
+  // camera is active it OWNS the exposure — the grade pass is
+  // fed resolvePhysicalExposure, which returns the physical
+  // resolution instead of the authored value — so the stage
+  // must also exist while the RESOLVED exposure would change
+  // a pixel. Without this term a physical-only configuration
+  // (authored exposure 1.0, legacy tone mapping) never
+  // inserted the stage and the physical settings silently
+  // changed nothing on screen.
+  const physicalCamera = resolvePhysicalCamera(config);
   if (
     Math.abs(config.postExposure - 1.0) > 0.001 ||
+    (physicalCamera.active && Math.abs(physicalCamera.exposure - 1.0) > 0.001) ||
     config.postToneMapping === 'aces' ||
     config.postToneMapping === 'silver' ||
     config.postBrandColorEnabled ||

@@ -5,7 +5,7 @@ import { createStarterPreset } from './starterLibraryCore';
 import { SAMPLE_SVG_STAR } from './svgMorph';
 
 export const STARTER_PRESET_EXTENSION_CHUNK_05_POST_FX: PresetRecord[] = [
-  createStarterPreset('starter-post-touch-smear-stack', 'Post Touch Smear Stack', {
+  createStarterPreset('starter-post-touch-smear-stack', 'Post Praxis Smear Stack', {
         layer1Enabled: true,
         layer2Enabled: true,
         layer2Type: 'signal_braid',
@@ -14,7 +14,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_POST_FX: PresetRecord[] = [
         screenPersistenceIntensity: 0.08,
         ...buildPostFxStackPatch('post-stack-touch-smear'),
       }),
-  createStarterPreset('starter-post-particular-glow-stack', 'Post Particular Glow Stack', {
+  createStarterPreset('starter-post-particular-glow-stack', 'Post Konis Glow Stack', {
         layer1Enabled: true,
         layer2Enabled: true,
         layer2Type: 'bloom_spores',
@@ -37,7 +37,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_POST_FX: PresetRecord[] = [
       }),
   // Phase D LightFX samples. Each isolates one sub-effect so the
   // look can be judged on its own; all ride on stock subjects.
-  createStarterPreset('starter-post-lightfx-shine-logo', 'Post LightFX Shine Logo Rays', {
+  createStarterPreset('starter-post-lightfx-shine-logo', 'Post LightFX Auge Logo Rays', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -72,7 +72,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_POST_FX: PresetRecord[] = [
         postShineLength: 0.65,
         postShineThreshold: 0.45,
       }),
-  createStarterPreset('starter-post-lightfx-starglow-field', 'Post LightFX Starglow Field', {
+  createStarterPreset('starter-post-lightfx-starglow-field', 'Post LightFX Aster Field', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -100,7 +100,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_POST_FX: PresetRecord[] = [
         postStarglowThreshold: 0.35,
         postStarglowDiagonal: true,
       }),
-  createStarterPreset('starter-post-lightfx-lux-spot', 'Post LightFX Lux Spotlight', {
+  createStarterPreset('starter-post-lightfx-lux-spot', 'Post LightFX Phos Spotlight', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -131,7 +131,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_POST_FX: PresetRecord[] = [
       }),
   // Phase I Horizon background samples: the gradient IS the subject
   // support — a calm monochrome subject over a two-colour backdrop.
-  createStarterPreset('starter-post-horizon-obsidian-fade', 'Post Horizon Obsidian Fade', {
+  createStarterPreset('starter-post-horizon-obsidian-fade', 'Post Terma Obsidian Fade', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -156,7 +156,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_POST_FX: PresetRecord[] = [
         backgroundGradientType: 'linear',
         backgroundGradientAngle: 90,
       }),
-  createStarterPreset('starter-post-horizon-mist-radial', 'Post Horizon Mist Radial', {
+  createStarterPreset('starter-post-horizon-mist-radial', 'Post Terma Mist Radial', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer3Enabled: false,
@@ -181,7 +181,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_POST_FX: PresetRecord[] = [
       }),
   // Phase M samples: Starglow shimmer (frame-count twinkle) and the
   // layer age gradient. Both strictly monochrome.
-  createStarterPreset('starter-post-lightfx-starglow-shimmer', 'Post LightFX Starglow Shimmer', {
+  createStarterPreset('starter-post-lightfx-starglow-shimmer', 'Post LightFX Aster Shimmer', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,

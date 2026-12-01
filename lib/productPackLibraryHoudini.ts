@@ -3,10 +3,10 @@ import type { ProductPackBundle } from './productPackLibraryTypes';
 export const HOUDINI_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
 {
     id: 'product-pack-houdini-pyro-vortex-column',
-    label: 'Houdini Pyro Vortex Column',
+    label: 'Phlox Vortex Column',
     family: 'houdini',
-    summary: 'vortex transport / condense field / sparse pyro 的なボリューム帯域を束ねた Houdini 系の volumetric pack です。',
-    emphasis: ['pyro volume', 'vortex transport', 'condense field'],
+    summary: 'vortex transport / condense field / sparse phlox 的なボリューム帯域を束ねた Physis 系の volumetric pack です。',
+    emphasis: ['phlox volume', 'vortex transport', 'condense field'],
     postStackId: 'post-stack-dream-smear',
     solverFamilies: ['volumetric-solver'],
     specialistFamilies: ['houdini-pyro-vortex-column'],
@@ -59,10 +59,10 @@ export const HOUDINI_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
   },
 {
     id: 'product-pack-houdini-vellum-granular-drape',
-    label: 'Houdini Vellum Granular Drape',
+    label: 'Hypha Granular Drape',
     family: 'houdini',
-    summary: 'cloth membrane と granular fall を重ね、布・粒・堆積の帯域をまとめた Houdini 系の PBD pack です。',
-    emphasis: ['vellum cloth', 'granular fall', 'deposition'],
+    summary: 'cloth membrane と granular fall を重ね、布・粒・堆積の帯域をまとめた Physis 系の PBD pack です。',
+    emphasis: ['hypha cloth', 'granular fall', 'deposition'],
     postStackId: 'post-stack-manual-neutral',
     solverFamilies: ['pbd-solver'],
     specialistFamilies: ['houdini-vellum-granular-drape'],
@@ -102,9 +102,9 @@ export const HOUDINI_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
   },
 {
     id: 'product-pack-houdini-growth-arbor',
-    label: 'Houdini Growth Arbor',
+    label: 'Growth Arbor',
     family: 'houdini',
-    summary: 'growth grammar / branch propagation / biofilm skin を束ね、成長ソルバ系の帯域を寄せた Houdini 系 pack です。',
+    summary: 'growth grammar / branch propagation / biofilm skin を束ね、成長ソルバ系の帯域を寄せた Physis 系 pack です。',
     emphasis: ['growth grammar', 'branch propagation', 'solver growth'],
     postStackId: 'post-stack-dream-smear',
     solverFamilies: ['task-graph'],
@@ -147,7 +147,7 @@ export const HOUDINI_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
   },
 {
     id: 'product-pack-houdini-mpm-slurry-stack',
-    label: 'Houdini MPM Slurry Stack',
+    label: 'MPM Slurry Stack',
     family: 'houdini',
     summary: '泥・堆積・粘性流を寄せた MPM / material behavior 系 pack です。',
     emphasis: ['slurry stack', 'viscous flow', 'sediment body'],
@@ -188,7 +188,7 @@ export const HOUDINI_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
   },
 {
     id: 'product-pack-houdini-destruction-fracture-debris',
-    label: 'Houdini Destruction Fracture Debris',
+    label: 'Destruction Fracture Debris',
     family: 'houdini',
     summary: 'fracture grammar / collapse / shard debris を束ねた destruction 系 pack です。',
     emphasis: ['fracture grammar', 'collapse field', 'shard debris'],
@@ -229,7 +229,7 @@ export const HOUDINI_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
   },
 {
     id: 'product-pack-houdini-shell-metaball-volume',
-    label: 'Houdini Shell Metaball Volume',
+    label: 'Shell Metaball Volume',
     family: 'houdini',
     summary: 'shell-volume source / metaball surface / volumetric density をまとめた render-gap 補強 pack です。',
     emphasis: ['shell volume', 'metaball iso-surface', 'density volume'],

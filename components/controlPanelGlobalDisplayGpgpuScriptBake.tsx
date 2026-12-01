@@ -2,43 +2,47 @@ import React from 'react';
 
 import { Toggle } from './controlPanelParts';
 import {
-  GpgpuScriptBakeStore,
-  SCRIPT_FORMAT_VERSION,
-  SCRIPT_SOURCE_MAX_LENGTH,
   SCRIPT_TARGETS,
   hashScriptSource,
-  staticCheckScript,
   validateScriptConfig,
   type GpgpuScriptConfigSlice,
   type GpgpuScriptTarget,
 } from '../lib/gpgpuScriptBake';
+import {
+  SCRIPT_BAKE_WINDOW_NAME,
+  buildScriptBakeWindowSlice,
+  buildScriptBakeWindowUrl,
+  createScriptBakeWindowSessionId,
+  isScriptBakeWindowClientMessage,
+  pickScriptBakeWindowPatch,
+  scriptBakeWindowFeatures,
+  type ScriptBakeWindowHostMessage,
+} from '../lib/scriptBakeWindow';
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
 
 const TARGET_LABELS: Record<GpgpuScriptTarget, string> = {
   attrBake: '属性ベイク',
   initialState: '初期状態生成',
   fieldBake: 'フィールドベイク',
+  emitterList: '放出リスト生成',
 };
 
-// Script bake (Layer 1 WP11, phases B/C): the authoring panel
-// for the six gpgpuScript* keys — the C1 (Pyodide) receptacle.
-// The script's role is bake-stage computation only (attribute
-// bake / initial-state generation / validation support); it
-// never enters a real-time shader path.
+// Script bake (Layer 1 WP11, phases B/C + the authoring
+// window unit): the panel side is now a SUMMARY only —
+// whether the script is enabled, its target, and whether
+// an output hash is recorded — plus the entry to the
+// authoring window (components/ScriptBakeWindow.tsx),
+// where the source editing, the checks and the results
+// live. This component is also the host side of the
+// window bridge: it owns the config, validates every
+// patch through the script contract (an invalid merged
+// slice is refused and the standing slice is echoed
+// back), and echoes external changes to the window.
 //
-// This panel is authoring + inspection only: source editing
-// under the same draft + Apply discipline as the GLSL blocks,
-// the static check and the whole-slice validation shown live,
-// and the recorded state (source hash / output hash / format
-// version). Running the script (the Worker) is the bake
-// side's responsibility and is NOT wired here — no execution
-// happens from this panel.
-//
-// The share contract (design §3) is displayed from the
-// validated store itself: a share payload excludes the source
-// by default, and a payload that includes it is marked
-// requiresRunConfirmation — the receiving side must confirm
-// before running.
+// The script's role is bake-stage computation only; it
+// never enters a real-time shader path. Running the
+// script (the Worker) is the bake side's responsibility
+// and is not wired from the panel or the window.
 export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
   const slice: GpgpuScriptConfigSlice = {
     gpgpuScriptEnabled: config.gpgpuScriptEnabled,
@@ -48,89 +52,167 @@ export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
     gpgpuScriptFormatVersion: config.gpgpuScriptFormatVersion,
     gpgpuScriptOutputHash: config.gpgpuScriptOutputHash,
   };
-  const [draft, setDraft] = React.useState(config.gpgpuScriptSource);
-  const dirty = draft !== config.gpgpuScriptSource;
-  const draftCheck = staticCheckScript(draft);
   const sliceValidation = validateScriptConfig(slice);
-  const shareInfo = React.useMemo(() => {
-    try {
-      const store = new GpgpuScriptBakeStore(slice);
-      return { excluded: store.toSharePayload(false), included: store.toSharePayload(true) };
-    } catch {
-      return null;
+  const [windowOpen, setWindowOpen] = React.useState(false);
+  const [status, setStatus] = React.useState('');
+  const windowRef = React.useRef<Window | null>(null);
+  const sessionRef = React.useRef<string | null>(null);
+  const openRef = React.useRef(false);
+  const sliceRef = React.useRef(slice);
+  sliceRef.current = slice;
+  const lastEchoedRef = React.useRef<string | null>(null);
+
+  const postToWindow = React.useCallback((message: ScriptBakeWindowHostMessage) => {
+    const target = windowRef.current;
+    if (!target || target.closed || typeof window === 'undefined') return;
+    target.postMessage(message, window.location.origin);
+  }, []);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (!isScriptBakeWindowClientMessage(event.data)) return;
+      if (event.data.sessionId !== sessionRef.current) return;
+      if (event.data.type === 'script-bake-window-ready') {
+        lastEchoedRef.current = JSON.stringify(sliceRef.current);
+        postToWindow({
+          type: 'script-bake-window-connect',
+          sessionId: event.data.sessionId,
+          slice: buildScriptBakeWindowSlice(sliceRef.current),
+        });
+      } else if (event.data.type === 'script-bake-window-patch') {
+        const patch = pickScriptBakeWindowPatch(event.data.patch);
+        const merged: GpgpuScriptConfigSlice = { ...sliceRef.current, ...patch };
+        const validation = validateScriptConfig(merged);
+        if (!validation.ok) {
+          // Refused: the standing slice is echoed back so
+          // the window shows what actually stands.
+          postToWindow({
+            type: 'script-bake-window-slice',
+            sessionId: event.data.sessionId,
+            slice: buildScriptBakeWindowSlice(sliceRef.current),
+          });
+          return;
+        }
+        lastEchoedRef.current = JSON.stringify(merged);
+        if (patch.gpgpuScriptEnabled !== undefined) updateConfig('gpgpuScriptEnabled', patch.gpgpuScriptEnabled);
+        if (patch.gpgpuScriptTarget !== undefined) updateConfig('gpgpuScriptTarget', patch.gpgpuScriptTarget);
+        if (patch.gpgpuScriptSource !== undefined) updateConfig('gpgpuScriptSource', patch.gpgpuScriptSource);
+        if (patch.gpgpuScriptSeed !== undefined) updateConfig('gpgpuScriptSeed', patch.gpgpuScriptSeed);
+      } else if (event.data.type === 'script-bake-window-closed') {
+        openRef.current = false;
+        setWindowOpen(false);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [postToWindow, updateConfig]);
+
+  const sliceJson = JSON.stringify(slice);
+  React.useEffect(() => {
+    if (!windowOpen) return;
+    if (lastEchoedRef.current === sliceJson) return;
+    lastEchoedRef.current = sliceJson;
+    if (!sessionRef.current) return;
+    postToWindow({
+      type: 'script-bake-window-slice',
+      sessionId: sessionRef.current,
+      slice: buildScriptBakeWindowSlice(sliceRef.current),
+    });
+  }, [windowOpen, sliceJson, postToWindow]);
+
+  React.useEffect(() => {
+    if (!windowOpen) return;
+    const timer = window.setInterval(() => {
+      if (windowRef.current?.closed) {
+        openRef.current = false;
+        setWindowOpen(false);
+      }
+    }, 600);
+    return () => window.clearInterval(timer);
+  }, [windowOpen]);
+
+  const openWindow = () => {
+    if (typeof window === 'undefined') return;
+    const existing = windowRef.current;
+    if (existing && !existing.closed) {
+      existing.focus();
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- slice は6キーの寄せ集めで毎レンダー新しい参照になるため、値で依存させる
-  }, [config.gpgpuScriptEnabled, config.gpgpuScriptTarget, config.gpgpuScriptSource, config.gpgpuScriptSeed, config.gpgpuScriptFormatVersion, config.gpgpuScriptOutputHash]);
+    const sessionId = sessionRef.current ?? createScriptBakeWindowSessionId();
+    sessionRef.current = sessionId;
+    const popup = window.open(
+      buildScriptBakeWindowUrl(window.location.href, sessionId),
+      SCRIPT_BAKE_WINDOW_NAME,
+      scriptBakeWindowFeatures(),
+    );
+    if (!popup) {
+      setStatus('ポップアップがブロックされました。ブラウザのアドレスバー付近でこのサイトのポップアップを許可してから、もう一度押してください。');
+      return;
+    }
+    windowRef.current = popup;
+    lastEchoedRef.current = null;
+    openRef.current = true;
+    setWindowOpen(true);
+    setStatus('');
+    popup.focus();
+  };
+
+  const closeWindow = () => {
+    windowRef.current?.close();
+    openRef.current = false;
+    setWindowOpen(false);
+  };
+
   return (
     <div className="mt-4 border-t border-white/10 pt-4">
       <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">Script Bake (Python / C1)</div>
       <Toggle label="Script Bake (Python)" value={config.gpgpuScriptEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuScriptEnabled', v)} />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        ベイク段の計算（属性ベイク／初期状態生成／検証支援）だけに使う Python スクリプトの受け皿です。リアルタイムのシェーダ経路には入りません。取り込み時に静的検査（import は計算系のホワイトリストのみ、os／sys／eval／exec／open 等は禁止）を行い、検査・実行に失敗した場合は直前の動作版のベイク出力を維持します。この面は著述と検査・状態の表示のみで、スクリプトの実行（Worker）はベイク側の担当として未接続です。
+        ベイク段の計算（属性ベイク／初期状態生成／検証支援）だけに使う Python スクリプトの受け皿です。ソースの編集・対象の選択・検証と結果の確認は別ウィンドウの著述面で行います（大きな編集面を格納に押し込まないため）。取り込み時に静的検査を行い、検査・実行に失敗した場合は直前の動作版のベイク出力を維持します。
       </div>
-      {config.gpgpuScriptEnabled && (
-        <>
-          <Toggle
-            label="Target (対象)"
-            value={config.gpgpuScriptTarget}
-            options={SCRIPT_TARGETS.map((target) => ({ label: TARGET_LABELS[target], val: target }))}
-            onChange={(v) => updateConfig('gpgpuScriptTarget', v)}
-          />
-          <div className="mb-4">
-            <div className="mb-2 text-[10px] uppercase tracking-widest font-medium text-white/65">Seed (シード)</div>
-            <input
-              type="number"
-              value={config.gpgpuScriptSeed}
-              min={0}
-              max={4294967295}
-              step={1}
-              onChange={(event) => {
-                const next = Math.floor(Number(event.target.value));
-                if (Number.isFinite(next)) updateConfig('gpgpuScriptSeed', Math.min(4294967295, Math.max(0, next)));
-              }}
-              className="w-full rounded bg-black/40 border border-white/15 px-2 py-1.5 font-mono text-[10px] text-white/85 outline-none focus:border-white/40"
-            />
-          </div>
-          <textarea
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            spellCheck={false}
-            rows={9}
-            className="mt-2 w-full rounded bg-black/40 border border-white/15 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
-            placeholder={'# 例: import math\n# 属性ベイクでは宣言チャンネルごとの列を返します'}
-          />
-          <div className="mt-1 text-[9px] text-white/40">
-            {draft.length} / {SCRIPT_SOURCE_MAX_LENGTH} 文字
-            {draftCheck.ok
-              ? ' ・ 静的検査: 合格'
-              : ` ・ 静的検査: ${draftCheck.error}`}
-          </div>
-          <div className="mt-2 flex items-center gap-2">
+      <div className="mt-2 flex items-center justify-between">
+        <span className="text-[11px] text-white/70">
+          対象: {TARGET_LABELS[config.gpgpuScriptTarget]} ／ 出力ハッシュ: {config.gpgpuScriptOutputHash ? '記録あり' : '未記録'}
+          {config.gpgpuScriptSource ? ` ／ ソース: ${hashScriptSource(config.gpgpuScriptSource).slice(0, 12)}…` : ' ／ ソース: 未記入'}
+        </span>
+        {windowOpen ? (
+          <span className="flex gap-1">
             <button
-              onClick={() => updateConfig('gpgpuScriptSource', draft)}
-              disabled={!dirty}
-              className="px-3 py-1.5 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors disabled:opacity-40"
+              type="button"
+              onClick={() => windowRef.current?.focus()}
+              className="px-2 py-0.5 text-[11px] rounded border border-white/25 text-white/85 hover:border-white/50"
             >
-              適用
+              著述ウィンドウへ
             </button>
-            {dirty && <span className="text-[10px] text-amber-200/80">未適用の変更があります</span>}
-          </div>
-          <div className="mt-3 text-[9px] leading-relaxed text-white/40">
-            <div>保存形式バージョン: {config.gpgpuScriptFormatVersion}（現行 {SCRIPT_FORMAT_VERSION}）</div>
-            <div>ソースのハッシュ (SHA-256): {config.gpgpuScriptSource ? hashScriptSource(config.gpgpuScriptSource) : '—'}</div>
-            <div>出力ハッシュ (gpgpuScriptOutputHash): {config.gpgpuScriptOutputHash || '—（まだベイク出力が記録されていません）'}</div>
-            {shareInfo && (
-              <div>
-                共有ペイロードの契約: 既定ではソースを含みません（含まれる場合の gpgpuScriptIncluded: {String(shareInfo.included.gpgpuScriptIncluded)}）。
-                ソースを含む場合は requiresRunConfirmation: {String(shareInfo.included.requiresRunConfirmation ?? false)} となり、受信側は実行前に確認が必要です。
-              </div>
-            )}
-            {!sliceValidation.ok && (
-              <div className="text-red-300/90">現在の設定が検証で拒否されています: {sliceValidation.error}</div>
-            )}
-          </div>
-        </>
+            <button
+              type="button"
+              onClick={closeWindow}
+              className="px-2 py-0.5 text-[11px] rounded border border-white/25 text-white/85 hover:border-white/50"
+            >
+              閉じる
+            </button>
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={openWindow}
+            className="px-2 py-0.5 text-[11px] rounded border border-white/25 text-white/85 hover:border-white/50"
+          >
+            別ウィンドウで編集
+          </button>
+        )}
+      </div>
+      {status && <div className="mt-1 text-[11px] text-amber-300">{status}</div>}
+      {!sliceValidation.ok && (
+        <div className="mt-1 text-[9px] leading-relaxed text-red-300/90">
+          現在の設定が検証で拒否されています: {sliceValidation.error}。ベイク側では最後に動いた版が立っています。
+        </div>
       )}
+      <div className="mt-1 text-[9px] text-white/35">
+        対象の選択肢: {SCRIPT_TARGETS.map((t) => TARGET_LABELS[t]).join(' / ')}
+      </div>
     </div>
   );
 };

@@ -484,6 +484,11 @@ export interface GeomShaderVariantOptions {
    *  ones. Off (the default) assembles the stock strings
    *  byte-identically — no FreeT/FreeV uniform appears. */
   ageFreeRotation?: boolean;
+  /** Opacity map (WP27): declares uOpacityMap and multiplies
+   *  the final alpha by the map's luminance at the world XY
+   *  projection. Off (the default) assembles the stock string
+   *  byte-identically. */
+  opacityMap?: boolean;
 }
 
 const GEOM_AGE_CURVE5_INTEGRAL_WHOLE_CALL = /* glsl */ `kaloCurveIntegral5(1.0, uAgeCurveRotation[0], uAgeCurveRotation[1], uAgeCurveRotation[2], uAgeCurveRotation[3], uAgeCurveRotation[4])`;
@@ -635,6 +640,22 @@ const GEOM_FRAG_SHADOWMAP_APPLY = /* glsl */ `    // True shadow map (Phase 24, 
 const GEOM_FRAG_TAIL = /* glsl */ `    gl_FragColor = vec4(col, uOpacity * vDensityMul);
   }
 `;
+// Opacity channel (WP27): the map variant declares the
+// map sampler in the head and multiplies the final alpha
+// by the map's luminance, sampled at the world XY
+// projection (the normalised morph space's top view — the
+// same projection the groom map's CPU sampling uses).
+// Final opacity = scalar (uOpacity, already the product
+// of the shared and per-system scalars) x map value.
+const GEOM_FRAG_OPACITY_MAP_UNIFORM = /* glsl */ `  uniform sampler2D uOpacityMap;
+`;
+const GEOM_FRAG_OPACITY_MAP_APPLY = /* glsl */ `    vec3 kaloOpacityMapTex = texture2D(uOpacityMap, vWorldPos.xy * 0.5 + 0.5).rgb;
+    float kaloOpacityMapFactor = dot(kaloOpacityMapTex, vec3(0.2126, 0.7152, 0.0722));
+`;
+const GEOM_FRAG_TAIL_OPACITY_MAP = /* glsl */ `    gl_FragColor = vec4(col, uOpacity * vDensityMul * kaloOpacityMapFactor);
+  }
+`;
+const GEOM_FRAG_TAIL_OPACITY_ANCHOR = '    gl_FragColor = vec4(col, uOpacity * vDensityMul * kaloOpacityMapFactor);';
 
 // ── Phase 19 gate fix: string-level shader variants ──
 // On the target GPU, ANY code-text change in these shaders
@@ -647,13 +668,16 @@ const GEOM_FRAG_TAIL = /* glsl */ `    gl_FragColor = vec4(col, uOpacity * vDens
 export function buildGeomFragShader(options?: GeomShaderVariantOptions): string {
   const crack = !!options?.vellumCrack;
   const shadowMap = !!options?.shadowMap;
+  const opacityMap = !!options?.opacityMap;
   return GEOM_FRAG_HEAD
     + (crack ? GEOM_FRAG_CRACK_VARYING : '')
     + (shadowMap ? GEOM_FRAG_SHADOWMAP_VARYING : '')
+    + (opacityMap ? GEOM_FRAG_OPACITY_MAP_UNIFORM : '')
     + GEOM_FRAG_MID
     + (crack ? GEOM_FRAG_CRACK_DARKEN : '')
     + (shadowMap ? GEOM_FRAG_SHADOWMAP_APPLY : '')
-    + GEOM_FRAG_TAIL;
+    + (opacityMap ? GEOM_FRAG_OPACITY_MAP_APPLY : '')
+    + (opacityMap ? GEOM_FRAG_TAIL_OPACITY_MAP : GEOM_FRAG_TAIL);
 }
 
 export const GEOM_FRAG = buildGeomFragShader();
@@ -706,6 +730,7 @@ export function buildGeomFrag(customFragCode: string, options?: GeomShaderVarian
 ${code}
     }
 `;
-  return base.replace(GEOM_FRAG_SEAM_ANCHOR, block + GEOM_FRAG_SEAM_ANCHOR);
+  const anchor = options?.opacityMap ? GEOM_FRAG_TAIL_OPACITY_ANCHOR : GEOM_FRAG_SEAM_ANCHOR;
+  return base.replace(anchor, block + anchor);
 }
 

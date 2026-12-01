@@ -3,7 +3,7 @@ import type { ProductPackDetailGroup } from './productPackDetailControlTypes';
 const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   'product-pack-touch-feedback-topology': {
     id: 'pack-touch-feedback-topology-detail-controls',
-    label: 'Touch Feedback Topology Controls',
+    label: 'Praxis Feedback Topology Controls',
     summary: 'feedback topology pack の persistence / split / interference を個別に追い込みます。',
     controls: [
       { kind: 'slider', key: 'screenPersistenceIntensity', label: 'Feedback Persistence', min: 0, max: 0.4, step: 0.01 },
@@ -14,7 +14,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-touch-pop-force-cloud': {
     id: 'pack-touch-pop-force-cloud-detail-controls',
-    label: 'Touch POP Force Cloud Controls',
+    label: 'Praxis STI Force Cloud Controls',
     summary: 'POP force cloud pack の密度・curl・vector field・instance を個別制御します。',
     controls: [
       { kind: 'slider', key: 'gpgpuCount', label: 'Particle Density', min: 1024, max: 1048576, step: 1024 },
@@ -25,7 +25,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-touch-curve-relief-feedback': {
     id: 'pack-touch-curve-relief-feedback-detail-controls',
-    label: 'Touch Curve Relief Feedback Controls',
+    label: 'Praxis Curve Relief Feedback Controls',
     summary: 'curve relief feedback pack の line flow と patch surface を個別制御します。',
     controls: [
       { kind: 'slider', key: 'layer2FlowAmplitude', label: 'Curve Flow Amplitude', min: 0, max: 100, step: 1 },
@@ -36,8 +36,8 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-trapcode-particular-noir': {
     id: 'pack-trapcode-particular-noir-detail-controls',
-    label: 'Trapcode Particular Noir Controls',
-    summary: 'Particular noir pack の blast / streak / age / glow を個別制御します。',
+    label: 'Konis Noir Controls',
+    summary: 'Konis noir pack の blast / streak / age / glow を個別制御します。',
     controls: [
       { kind: 'slider', key: 'gpgpuAudioBlast', label: 'Audio Blast', min: 0, max: 4, step: 0.05 },
       { kind: 'slider', key: 'gpgpuStreakLength', label: 'Streak Length', min: 1, max: 64, step: 1 },
@@ -47,7 +47,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-trapcode-particular-audio-sparks': {
     id: 'pack-trapcode-particular-audio-sparks-detail-controls',
-    label: 'Trapcode Particular Audio Sparks Controls',
+    label: 'Konis Audio Sparks Controls',
     summary: 'audio sparks pack の audio burst / ring / ribbon / pulse を個別制御します。',
     controls: [
       { kind: 'slider', key: 'gpgpuAudioBlast', label: 'Audio Blast', min: 0, max: 4, step: 0.05 },
@@ -58,7 +58,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-trapcode-form-lattice': {
     id: 'pack-trapcode-form-lattice-detail-controls',
-    label: 'Trapcode Form Lattice Controls',
+    label: 'Schema Lattice Controls',
     summary: 'form lattice pack の voxel / connection / braid を個別制御します。',
     controls: [
       { kind: 'slider', key: 'layer2VoxelDensity', label: 'Voxel Density', min: 0, max: 1, step: 0.01 },
@@ -69,7 +69,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-trapcode-form-sdf-swarm': {
     id: 'pack-trapcode-form-sdf-swarm-detail-controls',
-    label: 'Trapcode Form SDF Swarm Controls',
+    label: 'Schema SDF Swarm Controls',
     summary: 'form sdf swarm pack の instance / sdf / ribbon / vortex を個別制御します。',
     controls: [
       { kind: 'slider', key: 'gpgpuGeomScale', label: 'Instance Scale', min: 0.1, max: 5, step: 0.05 },
@@ -80,7 +80,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-universe-retro-feedback': {
     id: 'pack-universe-retro-feedback-detail-controls',
-    label: 'Universe Retro Feedback Controls',
+    label: 'Kosmos Retro Feedback Controls',
     summary: 'retro feedback pack の scanline / noise / ghost を個別制御します。',
     controls: [
       { kind: 'slider', key: 'screenScanlineIntensity', label: 'Scanline', min: 0, max: 1, step: 0.01 },
@@ -91,7 +91,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-universe-broadcast-ghost': {
     id: 'pack-universe-broadcast-ghost-detail-controls',
-    label: 'Universe Broadcast Ghost Controls',
+    label: 'Kosmos Broadcast Ghost Controls',
     summary: 'broadcast ghost pack の ripple / split / scanline damage を個別制御します。',
     controls: [
       { kind: 'slider', key: 'layer2FlowAmplitude', label: 'Ripple Amplitude', min: 0, max: 100, step: 1 },
@@ -113,7 +113,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-houdini-pyro-vortex-column': {
     id: 'pack-houdini-pyro-vortex-column-detail-controls',
-    label: 'Houdini Pyro Vortex Column Controls',
+    label: 'Phlox Vortex Column Controls',
     summary: 'pyro vortex pack の fog / condense / density volume を個別制御します。',
     controls: [
       { kind: 'slider', key: 'layer2FogDensity', label: 'Fog Density', min: 0, max: 1, step: 0.01 },
@@ -124,7 +124,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-houdini-vellum-granular-drape': {
     id: 'pack-houdini-vellum-granular-drape-detail-controls',
-    label: 'Houdini Vellum Granular Drape Controls',
+    label: 'Hypha Granular Drape Controls',
     summary: 'vellum granular drape pack の cloth / grain / fall を個別制御します。',
     controls: [
       { kind: 'slider', key: 'layer2SheetOpacity', label: 'Cloth Opacity', min: 0, max: 1, step: 0.01 },
@@ -135,7 +135,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-houdini-growth-arbor': {
     id: 'pack-houdini-growth-arbor-detail-controls',
-    label: 'Houdini Growth Arbor Controls',
+    label: 'Growth Arbor Controls',
     summary: 'growth arbor pack の grammar / branch / spread を個別制御します。',
     controls: [
       { kind: 'slider', key: 'layer2GrowthBranches', label: 'Growth Branches', min: 1, max: 16, step: 1 },
@@ -146,7 +146,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-niagara-stateless-orbit-mesh': {
     id: 'pack-niagara-stateless-orbit-mesh-detail-controls',
-    label: 'Niagara Stateless Orbit Mesh Controls',
+    label: 'Rhoe Stateless Orbit Mesh Controls',
     summary: 'stateless orbit mesh pack の orbit / well / instance / trail を個別制御します。',
     controls: [
       { kind: 'slider', key: 'gpgpuWellStrength', label: 'Well Strength', min: 0, max: 4, step: 0.05 },
@@ -157,7 +157,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-niagara-collision-burst-field': {
     id: 'pack-niagara-collision-burst-field-detail-controls',
-    label: 'Niagara Collision Burst Field Controls',
+    label: 'Rhoe Collision Burst Field Controls',
     summary: 'collision burst field pack の sdf / mouse / trail / streak を個別制御します。',
     controls: [
       { kind: 'slider', key: 'gpgpuSdfSize', label: 'SDF Size', min: 1, max: 32, step: 0.5 },
@@ -168,7 +168,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-geometrynodes-simulation-lattice': {
     id: 'pack-geometrynodes-simulation-lattice-detail-controls',
-    label: 'Geometry Nodes Simulation Lattice Controls',
+    label: 'Tekton Simulation Lattice Controls',
     summary: 'simulation lattice pack の voxel / recurrence / standing field を個別制御します。',
     controls: [
       { kind: 'slider', key: 'layer2VoxelDensity', label: 'Voxel Density', min: 0, max: 1, step: 0.01 },
@@ -179,7 +179,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-geometrynodes-reaction-growth-plate': {
     id: 'pack-geometrynodes-reaction-growth-plate-detail-controls',
-    label: 'Geometry Nodes Reaction Growth Plate Controls',
+    label: 'Tekton Reaction Growth Plate Controls',
     summary: 'reaction growth plate pack の feed / kill / branches / spread を個別制御します。',
     controls: [
       { kind: 'slider', key: 'layer2ReactionFeed', label: 'Reaction Feed', min: 0, max: 0.1, step: 0.001 },
@@ -190,7 +190,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-unity-vfx-gpu-sheet': {
     id: 'pack-unity-vfx-gpu-sheet-detail-controls',
-    label: 'Unity VFX GPU Sheet Controls',
+    label: 'Mechane GPU Sheet Controls',
     summary: 'unity vfx gpu sheet pack の sheet / ribbon / tube / bloom を個別制御します。',
     controls: [
       { kind: 'slider', key: 'layer2SheetOpacity', label: 'Sheet Opacity', min: 0, max: 1, step: 0.01 },
@@ -201,7 +201,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-houdini-mpm-slurry-stack': {
     id: 'pack-houdini-mpm-slurry-stack-detail-controls',
-    label: 'Houdini MPM Slurry Stack Controls',
+    label: 'MPM Slurry Stack Controls',
     summary: 'mpm slurry pack の viscous flow / sediment / fog depth を個別制御します。',
     controls: [
       { kind: 'slider', key: 'layer2SheetOpacity', label: 'Viscous Opacity', min: 0, max: 1, step: 0.01 },
@@ -212,7 +212,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-houdini-destruction-fracture-debris': {
     id: 'pack-houdini-destruction-fracture-debris-detail-controls',
-    label: 'Houdini Destruction Fracture Debris Controls',
+    label: 'Destruction Fracture Debris Controls',
     summary: 'destruction fracture debris pack の fracture / spark / collapse を個別制御します。',
     controls: [
       { kind: 'slider', key: 'layer2SparkCount', label: 'Fracture Spark Count', min: 0, max: 1024, step: 1 },
@@ -223,7 +223,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-touch-top-cop-signal-field': {
     id: 'pack-touch-top-cop-signal-field-detail-controls',
-    label: 'Touch TOP COP Signal Field Controls',
+    label: 'Praxis EIK SYN Signal Field Controls',
     summary: 'top cop signal field pack の signal rewrite / image feedback を個別制御します。',
     controls: [
       { kind: 'slider', key: 'screenPersistenceIntensity', label: 'Feedback Persistence', min: 0, max: 0.4, step: 0.01 },
@@ -234,7 +234,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-hybrid-pdg-variant-sweep': {
     id: 'pack-hybrid-pdg-variant-sweep-detail-controls',
-    label: 'Hybrid PDG Variant Sweep Controls',
+    label: 'Hybrid Taxis Variant Sweep Controls',
     summary: 'pdg variant sweep pack の sequence / grammar / crystal deposition を個別制御します。',
     controls: [
       { kind: 'toggle', key: 'screenSequenceDriveEnabled', label: 'Sequence Drive', options: [{ label: 'On', val: true }, { label: 'Off', val: false }] },
@@ -245,7 +245,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-niagara-chaos-magnetic-tubes': {
     id: 'pack-niagara-chaos-magnetic-tubes-detail-controls',
-    label: 'Niagara Chaos Magnetic Tubes Controls',
+    label: 'Rhoe Chaos Magnetic Tubes Controls',
     summary: 'chaos magnetic tubes pack の chaos / swarm / magnetic / tubes を個別制御します。',
     controls: [
       { kind: 'slider', key: 'gpgpuBoidsAlignment', label: 'Boids Alignment', min: 0, max: 2, step: 0.01 },
@@ -256,7 +256,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
   },
   'product-pack-houdini-shell-metaball-volume': {
     id: 'pack-houdini-shell-metaball-volume-detail-controls',
-    label: 'Houdini Shell Metaball Volume Controls',
+    label: 'Shell Metaball Volume Controls',
     summary: 'shell metaball volume pack の shell source / metaball / volumetric density を個別制御します。',
     controls: [
       { kind: 'slider', key: 'gpgpuGeomScale', label: 'Shell Instance Scale', min: 0.1, max: 5, step: 0.05 },

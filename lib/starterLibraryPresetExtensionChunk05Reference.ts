@@ -2,7 +2,7 @@ import type { PresetRecord } from '../types';
 import { createStarterPreset } from './starterLibraryCore';
 
 export const STARTER_PRESET_EXTENSION_CHUNK_05_REFERENCE: PresetRecord[] = [
-  createStarterPreset('starter-touch-feedback-topology', 'Touch Feedback Topology', {
+  createStarterPreset('starter-touch-feedback-topology', 'Praxis Feedback Topology', {
         renderQuality: 'balanced',
         cameraControlMode: 'manual',
         viewMode: 'orthographic',
@@ -36,7 +36,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_REFERENCE: PresetRecord[] = [
         postChromaticAberrationEnabled: true,
         postChromaticAberrationOffset: 0.0012,
       }),
-  createStarterPreset('starter-touch-pop-force-cloud', 'Touch POP Force Cloud', {
+  createStarterPreset('starter-touch-pop-force-cloud', 'Praxis STI Force Cloud', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -71,7 +71,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_REFERENCE: PresetRecord[] = [
         postBloomEnabled: true,
         postBloomIntensity: 0.26,
       }),
-  createStarterPreset('starter-trapcode-particular-noir', 'Trapcode Particular Noir', {
+  createStarterPreset('starter-trapcode-particular-noir', 'Konis Noir', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -107,7 +107,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_REFERENCE: PresetRecord[] = [
         postBloomIntensity: 0.28,
         postBloomRadius: 0.46,
       }),
-  createStarterPreset('starter-trapcode-form-lattice', 'Trapcode Form Lattice', {
+  createStarterPreset('starter-trapcode-form-lattice', 'Schema Lattice', {
         renderQuality: 'balanced',
         viewMode: 'orthographic',
         layer1Enabled: false,
@@ -137,7 +137,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_REFERENCE: PresetRecord[] = [
         screenScanlineIntensity: 0.14,
         screenInterferenceIntensity: 0.06,
       }),
-  createStarterPreset('starter-universe-retro-feedback', 'Universe Retro Feedback', {
+  createStarterPreset('starter-universe-retro-feedback', 'Kosmos Retro Feedback', {
         renderQuality: 'balanced',
         layer1Count: 7200,
         baseSize: 0.9,

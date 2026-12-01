@@ -140,11 +140,18 @@ const cfg = (over) => ({ ...M.DEFAULT_CONFIG, ...over });
     && frag.includes('vec3 kaloEmitterDirectedVelocity(vec3 baseDir, float speed, float spread, vec2 uv) {')
     && frag.includes('vec4 kaloEmitterVelocityList(vec2 uv) {')
     && frag.includes('if (kaloColFetch(uEmittersBase + float(emK * 7)).w > emHash) break;'));
-  check('b record reads present (T2.w mode gate / T4 dir+speed / T5.x spread)',
+  // PIN RE-RECORDED 2026-12-01 (EMIT-VEL): the return line
+  // now routes through kaloEmitterDirectedVelocityEx with
+  // the cone angle (T5.w) and the speed width (T6.w) — the
+  // Ex law reduces to kaloEmitterDirectedVelocity verbatim
+  // while both are 0, which every legacy element packs.
+  // Record: kalokagathia-pro/PIN_RERECORD_20261201_EMITVEL.md
+  check('b record reads present (T2.w mode gate / T4 dir+speed / T5.x spread+cone / T6.w width)',
     frag.includes('if (kaloColFetch(emRec + 2.0).w < 0.5) return vec4(0.0);')
     && frag.includes('vec4 emT4 = kaloColFetch(emRec + 4.0);')
     && frag.includes('vec4 emT5 = kaloColFetch(emRec + 5.0);')
-    && frag.includes('return vec4(kaloEmitterDirectedVelocity(emT4.xyz, emT4.w, emT5.x, uv), 1.0);'));
+    && frag.includes('vec4 emT6 = kaloColFetch(emRec + 6.0);')
+    && frag.includes('return vec4(kaloEmitterDirectedVelocityEx(emT4.xyz, emT4.w, emT5.x, emT5.w, emT6.w, uv), 1.0);'));
   check('b column fetch spliced exactly once, before the list function',
     count(frag, 'vec4 kaloColFetch(float idx) {') === 1
     && frag.indexOf('vec4 kaloColFetch(float idx) {') < frag.indexOf('vec4 kaloEmitterVelocityList(vec2 uv) {'));
@@ -319,7 +326,13 @@ const cfg = (over) => ({ ...M.DEFAULT_CONFIG, ...over });
     // Pin updated 2026-11-30 (WP12 phase C product integration: the adaptive substep
     // control was wired into the block under its opt-in key; new block sha pinned here —
     // the same value as the isolated tree's full-form pin).
-    sha256(liquidBlock) === '341a1f2570b9a1e3da629dfe8f0ff82138574fddc0107dbb10892bba1c1885b3');
+    // Pin updated 2026-12-01 (GS-17 stage 2): the resolved effective
+    // clamp (ResolvedLiquid.maxSpeed) is handed to the pass right
+    // after resolveLiquid in runLiquidSolveStep
+    // (liquidPass.setMaxSpeed) — the GS-17 pin follow-up reached
+    // stage6-liquid-fps (d) but missed this test; same value as
+    // that pin.
+    sha256(liquidBlock) === '0c5e233d31f713b53111daf6bd7f72a0705b9e07037137dc2c9630fca595f7ac');
 }
 
 console.log(`layer1-wp4-emitter-list-velocity: ${checks - failures}/${checks} checks passed`);

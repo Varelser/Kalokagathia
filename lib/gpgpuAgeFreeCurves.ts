@@ -118,6 +118,39 @@ export const AGE_CURVE_TARGET_KEYS: Record<AgeCurveTarget, AgeCurveTargetKeys> =
   },
 };
 
+/**
+ * Re-read a fixed 5-point age curve into the common free
+ * form (lifetime curve editor unit): the five values at
+ * their fixed positions t = 0 / .25 / .5 / .75 / 1 as free
+ * knots. Both evaluations are piecewise-linear through the
+ * same knots, so the re-read curve evaluates identically
+ * (the compatibility the placement sheet requires) — the
+ * 5-point asset itself is not migrated or rewritten.
+ */
+export function ageCurveToFreeCurvePoints(points: readonly number[]): number[] {
+  const clean = normalizeAgeCurvePoints(points);
+  const flat: number[] = [];
+  for (let i = 0; i < clean.length; i++) {
+    flat.push(i / (clean.length - 1), clean[i]);
+  }
+  return flat;
+}
+
+/**
+ * The target's effective curve in the common form: its
+ * free knots while free mode stands, otherwise the
+ * 5-point curve re-read into the common form. This is
+ * what summaries and the editor window display.
+ */
+export function effectiveAgeCurveFreePoints(
+  config: AgeFreeConfig,
+  target: AgeCurveTarget,
+): FreeCurvePoint[] {
+  const keys = AGE_CURVE_TARGET_KEYS[target];
+  if (config[keys.freeEnabled]) return normalizeFreeCurvePoints(config[keys.freePoints]);
+  return normalizeFreeCurvePoints(ageCurveToFreeCurvePoints(config[keys.points]));
+}
+
 export interface ResolvedAgeFreeCurve {
   /** Normalised knot list (2..FREE_CURVE_MAX_POINTS points). */
   points: FreeCurvePoint[];

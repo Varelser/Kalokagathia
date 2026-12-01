@@ -1,15 +1,18 @@
 /**
- * 基-1 統一連成 — 連成登録簿＋交換形式＋剛体⇄粒子 CPU twin（隔離実装）
+ * 基-1 統一連成 — 連成登録簿＋交換形式＋剛体⇄粒子 CPU twin
  *
  * 製品の既存個別連成3配線（rigidBodies.ts coupling stage 1/1b = 場→剛体、
  * stage 2 = 粒子⇄剛体押し出し、webgpuCompute.ts FLIP/Pyro = 格子→粒子）は
  * 共通の交換規約と登録簿を持たず、全て片方向か片側だけ補正する疑似双方向
- * である（lane2 基-1節）。本モジュールは製品の外で:
+ * である（lane2 基-1節）。本モジュールは:
  *   (1) 連成ペアの登録簿型と登録簿
  *   (2) 運動量・力の受け渡しを表す共通交換レコード
  *   (3) stage 2 の接触量（法線・貫入・相対速度）をそのまま使い、剛体側へ
  *       逆符号インパルスを返す「真の2-way」の CPU twin
- * を最小実装する。製品コードは変更しない。
+ * を実装する。隔離実装として作られ、波Bで製品ツリーへ移植された。
+ * 基-1 の残り（2026-12-01）で、field-rigid-curl の変換定数は
+ * rigidBodies.ts の実行側が本登録簿の calibration を正本として
+ * 参照する形へ寄せた（couplingCalibrationScale 経由）。
  *
  * 接触の粒子側の法則は製品の CPU twin `collideFreeParticleWithBodies`
  * （rigidBodies.ts）と同一: 球への押し出し＋接近時の速度反射（反発 bounce）。
@@ -130,10 +133,13 @@ export class CouplingRegistry {
 }
 
 /**
- * 製品の既存3配線を登録簿へ載せた姿（統合時の寄せ先の見本）。
+ * 製品の既存3配線を登録簿へ載せた姿。
  * 現行の性質を正直に写す: 3本とも one-way である。
  * 剛体⇄粒子だけは、本モジュールの twin が示す reaction 付き形を
  * 別 ID で two-way として併記する（現行配線の書き換えではない）。
+ * field-rigid-curl の calibration.scale は rigidBodies.ts の
+ * fillRigidCurlAccel／fillRigidCurlAngAccel が実行時に参照する正本
+ * （基-1 の残り、2026-12-01）。
  */
 export function productPairsAsRegistered(): CouplingPairRegistration[] {
   return [
@@ -179,7 +185,7 @@ export function productPairsAsRegistered(): CouplingPairRegistration[] {
       enabled: true,
       calibration: {
         scale: 1,
-        note: 'FLIP G2P / Pyro 格子連成キーの実物: 格子→粒子が主。粒子→格子は FLIP 内部 P2G 止まり',
+        note: 'FLIP G2P / Phlox 格子連成キーの実物: 格子→粒子が主。粒子→格子は FLIP 内部 P2G 止まり',
       },
     },
     {
@@ -200,6 +206,33 @@ export function productPairsAsRegistered(): CouplingPairRegistration[] {
       },
     },
   ];
+}
+
+// ---------------------------------------------------------------------------
+// 製品実行側からの参照口（基-1 の残り: 変換定数の寄せ）
+// ---------------------------------------------------------------------------
+
+let productRegistryCache: CouplingRegistry | null = null;
+
+/** 製品の既存配線を載せた登録簿（プロセス内で1回だけ構築する）。 */
+export function productCouplingRegistry(): CouplingRegistry {
+  if (!productRegistryCache) {
+    const reg = new CouplingRegistry();
+    for (const p of productPairsAsRegistered()) reg.register(p);
+    productRegistryCache = reg;
+  }
+  return productRegistryCache;
+}
+
+/**
+ * 登録簿に載ったペアの変換・校正係数（calibration.scale）を返す。
+ * 製品の実行側は変換定数を個別に持たず、ここを正本として参照する。
+ * 未登録の ID は黙って既定値へ落とさず例外にする（寄せ漏れの検出）。
+ */
+export function couplingCalibrationScale(id: string): number {
+  const pair = productCouplingRegistry().get(id);
+  if (!pair) throw new Error(`coupling pair not registered: ${id}`);
+  return pair.calibration.scale;
 }
 
 // ---------------------------------------------------------------------------

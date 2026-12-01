@@ -1,0 +1,275 @@
+import type { ParticleConfig } from '../types';
+import { fft2dInverse, isFftSize } from './gpgpuFft';
+
+/**
+ * Ocean generator (ocean unit, stage 1): a sea-surface
+ * field as one kind of field in the field system.
+ *
+ * The spectrum is the Phillips spectrum (the one
+ * representative distribution this stage starts with),
+ * authored by wind direction / wind speed / wave height;
+ * the displacement field is produced through the FFT
+ * shared component (lib/gpgpuFft.ts) and time advances as
+ * a field update (each component travels at the deep-
+ * water dispersion omega = sqrt(g * |k|)).
+ *
+ * Wave height is an honest control: the spectrum is
+ * normalised at build time so the generated height
+ * field's standard deviation equals the authored wave
+ * height (measured on the t = 0 field, then the spectrum
+ * is scaled once).
+ *
+ * Particle connection (the sampling mouths):
+ *   sampleOceanHeight — bilinear height, wrapped over
+ *     the patch;
+ *   sampleOceanSlope — the surface slope by central
+ *     differences on the grid;
+ *   oceanBuoyancy — the submerged depth of a point and
+ *     the upward supply it implies;
+ *   oceanSurfaceFlow — the surface flow supply: wind
+ *     drift plus a slope-following term (documented
+ *     approximation at this layer).
+ * The sea surface's own rendering is a later stage of
+ * the draw system, and the F12 guide field is not in
+ * this stage (per the placement sheet).
+ *
+ * Everything is deterministic: amplitudes come from a
+ * splitmix hash of the cell index, so a parameter set
+ * always generates the same sea.
+ */
+
+export const OCEAN_GRAVITY = 9.81;
+/** Wind-drift factor of the surface flow supply. */
+export const OCEAN_DRIFT_FACTOR = 0.03;
+
+export interface OceanParams {
+  /** FFT grid size (one of the FFT component's sizes). */
+  size: number;
+  /** World extent of the square patch. */
+  extent: number;
+  /** Wind speed (drives the spectrum's peak length). */
+  windSpeed: number;
+  /** Wind direction in degrees (0 = +x, toward +z at 90). */
+  windDirectionDeg: number;
+  /** Target standard deviation of the height field. */
+  waveHeight: number;
+  seed: number;
+}
+
+export interface OceanSpectrum {
+  params: OceanParams;
+  /** h0(k), interleaved complex, FFT grid order. */
+  h0: Float32Array;
+  /** Per-cell angular frequency omega. */
+  omega: Float32Array;
+  /** Per-cell wave vectors. */
+  kx: Float32Array;
+  kz: Float32Array;
+}
+
+function splitmix32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x9e3779b9) >>> 0;
+    let z = state;
+    z = Math.imul(z ^ (z >>> 16), 0x21f0aaad);
+    z = Math.imul(z ^ (z >>> 15), 0x735a2d97);
+    z = (z ^ (z >>> 15)) >>> 0;
+    return z / 4294967296;
+  };
+}
+
+const gridK = (index: number, size: number, extent: number): number => {
+  const n = index <= size / 2 ? index : index - size;
+  return (2 * Math.PI * n) / extent;
+};
+
+/** Build the spectrum for a parameter set (unnormalised
+ *  amplitudes first, then one normalising IFFT pass so
+ *  the height field's standard deviation equals the
+ *  authored wave height). */
+export function buildOceanSpectrum(params: OceanParams): OceanSpectrum {
+  const size = isFftSize(params.size) ? params.size : 128;
+  const extent = Math.max(1, params.extent);
+  const windSpeed = Math.max(0.1, params.windSpeed);
+  const dirRad = (params.windDirectionDeg * Math.PI) / 180;
+  const wx = Math.cos(dirRad);
+  const wz = Math.sin(dirRad);
+  const L = (windSpeed * windSpeed) / OCEAN_GRAVITY;
+  const smallL = extent * 0.001;
+  const h0 = new Float32Array(size * size * 2);
+  const omega = new Float32Array(size * size);
+  const kxArr = new Float32Array(size * size);
+  const kzArr = new Float32Array(size * size);
+  const rand = splitmix32((params.seed >>> 0) || 1);
+  for (let j = 0; j < size; j++) {
+    for (let i = 0; i < size; i++) {
+      const cell = j * size + i;
+      const kx = gridK(i, size, extent);
+      const kz = gridK(j, size, extent);
+      kxArr[cell] = kx;
+      kzArr[cell] = kz;
+      const k = Math.hypot(kx, kz);
+      omega[cell] = Math.sqrt(OCEAN_GRAVITY * k);
+      // Two deterministic gaussians (Box-Muller) per cell.
+      const u1 = Math.max(1e-12, rand());
+      const u2 = rand();
+      const gr = Math.sqrt(-2 * Math.log(u1));
+      const xiR = gr * Math.cos(2 * Math.PI * u2);
+      const xiI = gr * Math.sin(2 * Math.PI * u2);
+      if (k < 1e-6) continue;
+      const dot = (kx * wx + kz * wz) / k;
+      const phillips = (Math.exp(-1 / (k * k * L * L)) / (k * k * k * k))
+        * dot * dot
+        * Math.exp(-k * k * smallL * smallL);
+      const amp = Math.sqrt(Math.max(0, phillips)) / Math.SQRT2;
+      h0[cell * 2] = xiR * amp;
+      h0[cell * 2 + 1] = xiI * amp;
+    }
+  }
+  const spectrum: OceanSpectrum = { params: { ...params, size, extent }, h0, omega, kx: kxArr, kz: kzArr };
+  // Normalise: measure the t = 0 field's standard
+  // deviation and scale the spectrum once — including
+  // the target 0, which zeroes the spectrum (a flat sea).
+  const target = Math.max(0, params.waveHeight);
+  const field = oceanHeightFieldAt(spectrum, 0);
+  let mean = 0;
+  for (let i = 0; i < field.length; i++) mean += field[i];
+  mean /= field.length;
+  let variance = 0;
+  for (let i = 0; i < field.length; i++) variance += (field[i] - mean) * (field[i] - mean);
+  const std = Math.sqrt(variance / field.length);
+  if (std > 1e-9) {
+    const scale = target / std;
+    for (let i = 0; i < h0.length; i++) h0[i] *= scale;
+  }
+  return spectrum;
+}
+
+/** The height field at a time: evolve the spectrum by
+ *  the dispersion relation and invert through the FFT
+ *  component. Returns size*size heights, row-major over
+ *  (x, z). */
+export function oceanHeightFieldAt(spectrum: OceanSpectrum, timeSeconds: number): Float32Array {
+  const { size } = spectrum.params;
+  const spec = new Float32Array(size * size * 2);
+  for (let j = 0; j < size; j++) {
+    for (let i = 0; i < size; i++) {
+      const cell = j * size + i;
+      const mi = i === 0 ? 0 : size - i;
+      const mj = j === 0 ? 0 : size - j;
+      const mirror = mj * size + mi;
+      const phase = spectrum.omega[cell] * timeSeconds;
+      const cos = Math.cos(phase);
+      const sin = Math.sin(phase);
+      const ar = spectrum.h0[cell * 2];
+      const ai = spectrum.h0[cell * 2 + 1];
+      const br = spectrum.h0[mirror * 2];
+      const bi = -spectrum.h0[mirror * 2 + 1];
+      // h(k,t) = h0(k) e^{iwt} + conj(h0(-k)) e^{-iwt}
+      spec[cell * 2] = ar * cos - ai * sin + br * cos + bi * sin;
+      spec[cell * 2 + 1] = ar * sin + ai * cos - br * sin + bi * cos;
+    }
+  }
+  const spatial = fft2dInverse(spec, size);
+  const heights = new Float32Array(size * size);
+  for (let i = 0; i < size * size; i++) heights[i] = spatial[i * 2];
+  return heights;
+}
+
+const wrap01 = (v: number): number => v - Math.floor(v);
+
+/** Bilinear height at a world (x, z), wrapped over the
+ *  patch (the patch spans [-extent/2, extent/2)). */
+export function sampleOceanHeight(
+  field: Float32Array,
+  size: number,
+  extent: number,
+  x: number,
+  z: number,
+): number {
+  const u = wrap01((x + extent / 2) / extent) * size - 0.5;
+  const v = wrap01((z + extent / 2) / extent) * size - 0.5;
+  const x0 = Math.floor(u);
+  const z0 = Math.floor(v);
+  const fx = u - x0;
+  const fz = v - z0;
+  const at = (i: number, j: number) => field[(((j % size) + size) % size) * size + (((i % size) + size) % size)];
+  return at(x0, z0) * (1 - fx) * (1 - fz)
+    + at(x0 + 1, z0) * fx * (1 - fz)
+    + at(x0, z0 + 1) * (1 - fx) * fz
+    + at(x0 + 1, z0 + 1) * fx * fz;
+}
+
+/** The surface slope at a point, by central differences
+ *  on the grid (world units). */
+export function sampleOceanSlope(
+  field: Float32Array,
+  size: number,
+  extent: number,
+  x: number,
+  z: number,
+): { dx: number; dz: number } {
+  const cell = extent / size;
+  const hx1 = sampleOceanHeight(field, size, extent, x + cell, z);
+  const hx0 = sampleOceanHeight(field, size, extent, x - cell, z);
+  const hz1 = sampleOceanHeight(field, size, extent, x, z + cell);
+  const hz0 = sampleOceanHeight(field, size, extent, x, z - cell);
+  return { dx: (hx1 - hx0) / (2 * cell), dz: (hz1 - hz0) / (2 * cell) };
+}
+
+/** Buoyancy supply: how far a point sits below the
+ *  surface (positive = submerged) and the upward supply
+ *  it implies at the given strength. */
+export function oceanBuoyancy(
+  field: Float32Array,
+  size: number,
+  extent: number,
+  pos: { x: number; y: number; z: number },
+  strength: number,
+): { depth: number; forceY: number } {
+  const surface = sampleOceanHeight(field, size, extent, pos.x, pos.z);
+  const depth = surface - pos.y;
+  return { depth, forceY: Math.max(0, depth) * Math.max(0, strength) };
+}
+
+/** Surface flow supply: wind drift plus a slope-
+ *  following term (the documented approximation at this
+ *  layer). */
+export function oceanSurfaceFlow(
+  field: Float32Array,
+  size: number,
+  extent: number,
+  params: OceanParams,
+  x: number,
+  z: number,
+): { x: number; z: number } {
+  const dirRad = (params.windDirectionDeg * Math.PI) / 180;
+  const drift = Math.max(0, params.windSpeed) * OCEAN_DRIFT_FACTOR;
+  const slope = sampleOceanSlope(field, size, extent, x, z);
+  const follow = Math.max(0, params.waveHeight) * 0.5;
+  return {
+    x: Math.cos(dirRad) * drift - slope.dx * follow,
+    z: Math.sin(dirRad) * drift - slope.dz * follow,
+  };
+}
+
+/** Resolve the ocean parameters from the config (the
+ *  single resolution point for consumers). */
+export function resolveOceanParams(
+  config: Pick<ParticleConfig, 'gpgpuOceanWindSpeed' | 'gpgpuOceanWindDirection' | 'gpgpuOceanWaveHeight' | 'gpgpuOceanGridSize' | 'gpgpuOceanExtent' | 'gpgpuSeed'>,
+): OceanParams {
+  return {
+    size: isFftSize(config.gpgpuOceanGridSize) ? config.gpgpuOceanGridSize : 128,
+    extent: Math.min(1000, Math.max(1, config.gpgpuOceanExtent || 20)),
+    windSpeed: Math.min(60, Math.max(0.1, config.gpgpuOceanWindSpeed || 10)),
+    windDirectionDeg: ((config.gpgpuOceanWindDirection % 360) + 360) % 360,
+    waveHeight: Math.min(10, Math.max(0, config.gpgpuOceanWaveHeight || 0)),
+    seed: (config.gpgpuSeed ?? 1) >>> 0,
+  };
+}
+
+/** True while the ocean field stands. */
+export function oceanActive(config: Pick<ParticleConfig, 'gpgpuOceanEnabled'>): boolean {
+  return !!config.gpgpuOceanEnabled;
+}

@@ -50,6 +50,12 @@ export interface VelocityFragmentVariantOptions {
   // the 'flow' force chunk), spliced in in the same manner —
   // only while the gpgpuFlowForceEnabled key is on.
   flowForce?: boolean;
+  // PATH-FOLLOW: the main pool's path-follow force
+  // (preamble uniform set + the 'path-follow' force chunk
+  // over the shared column texture), spliced in in the same
+  // manner — only while the follow force or the attachment
+  // hold can act (lib/gpgpuPathFollow.ts).
+  pathFollow?: boolean;
   // Phase 20 stage 2: crowd steering ('steer-seek' chunk +
   // its preamble uniform set), spliced in in the Phase 19
   // manner — only while the steer-seek keys are on.
@@ -90,6 +96,13 @@ export interface VelocityFragmentVariantOptions {
   // spliced in in the same manner — only while an effective
   // LIVE rule list exists.
   particleRulesLive?: boolean;
+  // Action vocabulary expansion (GPU consumption stage):
+  // rule velocity effects (preamble carrier uniform set +
+  // the tail's effects block + the derived form of the
+  // slope chunk), spliced in in the same manner — only
+  // while the velocity-effects pass stands
+  // (lib/gpgpuRuleVelEffects.ts; implies particleRulesLive).
+  ruleVelEffects?: boolean;
   // Grammar 2.0 stage 2 (texture-unit follow-up): the merged
   // supply (preamble merged chunk + helpers merged fetch +
   // main-forces merged live segment), spliced in in the same
@@ -277,7 +290,7 @@ export function buildVelocityFragment(customCode: string, forceOrder?: string, o
   // Phase 19 gate fix: a Phase 19 variant option rebuilds the
   // affected chunks in their variant form. With no variant on,
   // the historical paths above are untouched.
-  const hasVariant = !!options?.grainsFullScan || !!options?.flip3dCouple || !!options?.audioSwirl || !!options?.steeringSeek || !!options?.sphAkinci || !!options?.attractor2 || !!options?.attractor3 || !!options?.attractor4 || !!options?.grainsPileXsph || !!options?.crowd || !!options?.particleRules || !!options?.particleRulesLive || !!options?.spawnAlloc || !!options?.spawnEventDemand || !!options?.emitterVelocity || !!options?.emitterList || !!options?.fieldInstances || !!options?.fieldExt || !!options?.surfaceTension || !!options?.pathAssets || !!options?.crowdPathAssets || !!options?.relDrag || !!options?.targetSpeed || !!options?.ageFreeVelocity || !!options?.ageFreeForce || !!options?.meanderStandalone || !!options?.liquidSolver || !!options?.localTime || !!options?.rigidFree || !!options?.flowForce;
+  const hasVariant = !!options?.grainsFullScan || !!options?.flip3dCouple || !!options?.audioSwirl || !!options?.steeringSeek || !!options?.sphAkinci || !!options?.attractor2 || !!options?.attractor3 || !!options?.attractor4 || !!options?.grainsPileXsph || !!options?.crowd || !!options?.particleRules || !!options?.particleRulesLive || !!options?.spawnAlloc || !!options?.spawnEventDemand || !!options?.emitterVelocity || !!options?.emitterList || !!options?.fieldInstances || !!options?.fieldExt || !!options?.surfaceTension || !!options?.pathAssets || !!options?.crowdPathAssets || !!options?.relDrag || !!options?.targetSpeed || !!options?.ageFreeVelocity || !!options?.ageFreeForce || !!options?.meanderStandalone || !!options?.liquidSolver || !!options?.localTime || !!options?.rigidFree || !!options?.flowForce || !!options?.ruleVelEffects || !!options?.pathFollow;
   const base = !hasVariant && (!forceOrder || isDefaultGpgpuForceOrder(forceOrder))
     ? SIM_VEL_FRAG
     : buildVelocityPreamble(options) + buildVelocityHelpers(options) + buildMainForcesFragment(forceOrder, options)

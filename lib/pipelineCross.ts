@@ -17,22 +17,16 @@
  * What the real code actually supplies (verified in this
  * slice — the prep inventory's §6.2 left this open):
  *
- * GROUP AGGREGATES. The REP condition supply is per-particle
- * only (vel / age / rad / t / state / den / sdf / hit / hits
- * / slots / g / x). There is NO group aggregate variable:
- * lib/gpgpuParticleRulesLive.ts records the design §5
- * downgrade explicitly — "group change is realised as
- * state-as-membership, group aggregates are out of scope".
- * What DOES exist is the CPU membership evaluation
- * (evaluateGpgpuGroup over the attribute bake), so the
- * aggregates in PIPELINE_GROUP_AGGREGATE_AVAILABILITY marked
- * 'twin' are computable on the CPU twin from membership +
- * per-particle rows — and only there. `centroid` is
- * 'unavailable': neither the twin inputs
- * (LiveRuleParticleInput carries slots + vars, no positions)
- * nor the REP supply carries particle positions. The
- * group-aggregate node's centroid output therefore has no
- * supply on either route and is reported, not faked.
+ * GROUP AGGREGATES. At S5 time the REP condition supply
+ * was per-particle only and group aggregates existed only
+ * here, on the CPU twin. WP28 stage 3 (2026-12-01) added
+ * the live supply: lib/pipelineAggregateSupply.ts computes
+ * the same aggregates over the pristine bake and exposes
+ * them to conditions as agg_<nodeId> variables (plus the
+ * centroid components aggx_/aggy_/aggz_<nodeId>), and the
+ * twin takes positions as an input so `centroid` computes
+ * here too (computePipelineGroupCentroid). The
+ * availability table below records the current state.
  *
  * SAME-EVALUATION TIMING. The REP fragment itself (GLSL
  * and WGSL twins alike) is snapshot-only: every condition
@@ -101,39 +95,39 @@ export type PipelineGroupAggregateKind =
   | 'count' | 'fraction' | 'mean-slot' | 'max-slot' | 'mean-var' | 'max-var' | 'centroid';
 
 export interface PipelineGroupAggregateAvailability {
-  status: 'twin' | 'unavailable';
+  status: 'live' | 'twin' | 'unavailable';
   reason: string;
 }
 
 export const PIPELINE_GROUP_AGGREGATE_AVAILABILITY:
 Readonly<Record<PipelineGroupAggregateKind, PipelineGroupAggregateAvailability>> = {
   count: {
-    status: 'twin',
-    reason: 'Membership sum over evaluateGpgpuGroup on the CPU twin; no REP supply.',
+    status: 'live',
+    reason: 'Membership sum over evaluateGpgpuGroup, supplied live by lib/pipelineAggregateSupply.ts (computed over the pristine bake, the same input as the twin).',
   },
   fraction: {
-    status: 'twin',
-    reason: 'count / particle count on the CPU twin; no REP supply.',
+    status: 'live',
+    reason: 'count / particle count, supplied live by lib/pipelineAggregateSupply.ts.',
   },
   'mean-slot': {
-    status: 'twin',
-    reason: 'Mean of a bake slot over the members, CPU twin only; no REP supply.',
+    status: 'live',
+    reason: 'Mean of a bake slot over the members, supplied live by lib/pipelineAggregateSupply.ts.',
   },
   'max-slot': {
-    status: 'twin',
-    reason: 'Max of a bake slot over the members, CPU twin only; no REP supply.',
+    status: 'live',
+    reason: 'Max of a bake slot over the members, supplied live by lib/pipelineAggregateSupply.ts.',
   },
   'mean-var': {
-    status: 'twin',
-    reason: 'Mean of a caller-supplied per-particle variable over the members, CPU twin only.',
+    status: 'live',
+    reason: 'Mean of a per-particle variable over the members; on the twin the caller supplies the rows, in a graph binding the variable names a primary bake slot (lib/pipelineAggregateSupply.ts).',
   },
   'max-var': {
-    status: 'twin',
-    reason: 'Max of a caller-supplied per-particle variable over the members, CPU twin only.',
+    status: 'live',
+    reason: 'Max of a per-particle variable over the members; graph bindings resolve the variable to a primary bake slot (lib/pipelineAggregateSupply.ts).',
   },
   centroid: {
-    status: 'unavailable',
-    reason: 'No position supply: twin inputs carry slots + vars only, and the REP reads no positions.',
+    status: 'live',
+    reason: 'Mean of member positions: the twin takes positions as an input (computePipelineGroupCentroid); live, positions arrive by throttled readback (lib/pipelineAggregateSupply.ts).',
   },
 };
 
@@ -156,7 +150,8 @@ export function computePipelineGroupAggregate(
   count: number,
   spec: PipelineGroupAggregateSpec,
 ): number | null {
-  if (PIPELINE_GROUP_AGGREGATE_AVAILABILITY[spec.kind].status !== 'twin') return null;
+  if (PIPELINE_GROUP_AGGREGATE_AVAILABILITY[spec.kind].status === 'unavailable') return null;
+  if (spec.kind === 'centroid') return null;
   const membership = evaluateGpgpuGroup(defs, groupId, attrData, count);
   if (!membership) return null;
   let members = 0;
@@ -184,6 +179,38 @@ export function computePipelineGroupAggregate(
     case 'max-var': return members > 0 ? max : null;
     default: return null;
   }
+}
+
+/**
+ * The centroid of one group: the mean of its members'
+ * positions (xyz triples, count * 3). Returns null when
+ * the group cannot be evaluated or has no members. This
+ * is the position input the placement sheet adds to the
+ * twin (WP28 stage 3c); live, the same computation runs
+ * over readback positions in lib/pipelineAggregateSupply.ts.
+ */
+export function computePipelineGroupCentroid(
+  defs: readonly GpgpuGroupDef[],
+  groupId: string,
+  attrData: Float32Array,
+  positions: Float32Array,
+  count: number,
+): [number, number, number] | null {
+  const membership = evaluateGpgpuGroup(defs, groupId, attrData, count);
+  if (!membership) return null;
+  let members = 0;
+  let sx = 0;
+  let sy = 0;
+  let sz = 0;
+  for (let i = 0; i < count; i += 1) {
+    if (membership[i] !== 1) continue;
+    members += 1;
+    sx += positions[i * 3] ?? 0;
+    sy += positions[i * 3 + 1] ?? 0;
+    sz += positions[i * 3 + 2] ?? 0;
+  }
+  if (members === 0) return null;
+  return [sx / members, sy / members, sz / members];
 }
 
 // ---------------------------------------------------------------------------
@@ -401,6 +428,8 @@ Readonly<Record<PipelineValueType, { supported: boolean; reason: string }>> = {
   Mask: { supported: true, reason: 'The aggregate mask (.r) is written by the WGSL REP.' },
   Group: { supported: true, reason: 'Predicate-source group targets only; snapshot / composite targets fall back to baked on both routes.' },
   Display: { supported: false, reason: 'Display values are produced (.a) but their consumer reads the WebGL REP texture.' },
+  List: { supported: false, reason: 'Lists are static authoring-time values (WP28 stage 1); they are expanded at compile time and never supplied to a live route.' },
+  Shape: { supported: false, reason: 'Shape values are authoring-time recipes (geometry region stage 1); the evaluator materialises point sets on the CPU and they are never supplied to a live route.' },
 };
 
 /** Condition variables with no WGSL home (the resolver in
@@ -505,23 +534,12 @@ export function analyzePipelineWebGpuCoverage(
   });
 
   // Graph nodes that produced no rule can still carry a
-  // route-relevant gap: a wired group-aggregate is twin-only
-  // on EVERY route (reported by the compiler as an issue).
-  for (const issue of compiled.issues) {
-    if (issue.reason !== 'group-aggregate-twin-only') continue;
-    if (nodes.some((n) => n.nodeId === issue.nodeId)) continue;
-    const node = graph.nodes.find((n) => n.id === issue.nodeId);
-    nodes.push({
-      nodeId: issue.nodeId,
-      kind: node?.kind ?? 'group-aggregate',
-      ruleId: null,
-      disabled: true,
-      reasons: [{
-        code: 'group-aggregate-twin-only', severity: 'disable',
-        message: 'Group aggregates have no live supply on either route; the aggregate exists on the CPU twin only (lib/pipelineCross.ts).',
-      }],
-    });
-  }
+  // route-relevant gap. A wired group-aggregate is no
+  // longer one of them: since WP28 stage 3 it has a live
+  // supply on the WebGL route (lib/pipelineAggregateSupply.ts)
+  // and the same values on the twin, so nothing is reported
+  // here. (Before stage 3 this loop surfaced the compiler's
+  // 'group-aggregate-twin-only' issue as a disable.)
 
   const coverable = liveRulesWgslCoverable(compiled.rules, {
     names, names2, groupDefs, densityAvailable: true,

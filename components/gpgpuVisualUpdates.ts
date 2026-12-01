@@ -7,6 +7,7 @@ import { MAX_TRAIL, TUBE_SIDES } from './gpgpuShaders';
 import { ATTRACTOR_RING_Z_SHIFT } from '../lib/attractorSpace';
 import { tubeLayerAlphaB1 as tubeLayerAlpha, trailDrawCount } from '../lib/trailAlpha';
 import { fillGradientLutDataResolved, gradientStopsLutKey } from '../lib/kinetixGradients';
+import { splatAgeColorReachesSplats, splatGradReachesSplats } from '../lib/gpgpuColorRamp';
 import { getGradImageTexture } from '../lib/gradImageTexture';
 import { resolveMapSourceTexture } from '../lib/terrainDerivedMaps';
 import { resolveMapSource } from '../lib/layerMask';
@@ -22,6 +23,7 @@ import { liveRulesHaveAction } from '../lib/gpgpuParticleRulesLive';
 import { resolveMergedSupplyPlan } from '../lib/gpgpuMergedSupply';
 import { parseGpgpuGroups, resolveGroupGate } from '../lib/gpgpuGroups';
 import { resolveIblEnvironment } from '../lib/iblEnvironment';
+import { getOpacityMapTexture, opacityMapActive, resolveGeomOpacityScalar } from '../lib/opacityMap';
 import { allocateSpeciesCounts } from '../lib/speciesAllocation';
 import { horizonEquirectYawRadians } from '../lib/horizonBackground';
 import { clampNoiseMapAmount, clampNoiseMapEvolve, clampNoiseMapOctaves, clampNoiseMapScale, noiseMapKindIndex, normalizeNoiseMapKind } from '../lib/noiseFieldMap';
@@ -275,6 +277,11 @@ export function syncVisualUniforms(args: {
   // REP output texture of this frame, or null — null keeps
   // the display supply off and the draw bit-identical.
   ruleLiveTexture?: THREE.Texture | null;
+  // Rule pose (RULE-POSE): the velocity-effects pass's
+  // carrier texture of this frame, or null — null keeps
+  // the pose supply off and the points draw on its stock
+  // size / rotation.
+  ruleVelFxTexture?: THREE.Texture | null;
   // Spin channel (Grammar 2.0 stage 2, B3): the spin pass's
   // latest state texture, or null while the channel is off —
   // null keeps both draw consumers on their analytic forms.
@@ -434,6 +441,18 @@ export function syncVisualUniforms(args: {
         drawMat.userData.gradLutKey = lutKey;
         fillGradientLutDataResolved(lut.image.data as Uint8Array, config.gpgpuGradStart, config.gpgpuGradMid, config.gpgpuGradEnd, config.gpgpuGradQuarter, config.gpgpuGradThreeQuarter, config.gpgpuGradQuarterPos, config.gpgpuGradThreeQuarterPos, config.gpgpuGradStopPositions, config.gpgpuGradStopColors);
         lut.needsUpdate = true;
+      }
+    }
+    // Node colour graph (stage 1): the ramp node's LUT is
+    // the same stops in its own texture, rebaked under the
+    // same key discipline.
+    const nodeLut = drawMat.uniforms.uNodeColorLut?.value as THREE.DataTexture | null;
+    if (nodeLut) {
+      const nodeLutKey = `${config.gpgpuGradStart}|${config.gpgpuGradQuarter}|${config.gpgpuGradMid}|${config.gpgpuGradThreeQuarter}|${config.gpgpuGradEnd}|${config.gpgpuGradQuarterPos}|${config.gpgpuGradThreeQuarterPos}|${gradientStopsLutKey(config.gpgpuGradStopPositions, config.gpgpuGradStopColors)}`;
+      if (drawMat.userData.nodeColorLutKey !== nodeLutKey) {
+        drawMat.userData.nodeColorLutKey = nodeLutKey;
+        fillGradientLutDataResolved(nodeLut.image.data as Uint8Array, config.gpgpuGradStart, config.gpgpuGradMid, config.gpgpuGradEnd, config.gpgpuGradQuarter, config.gpgpuGradThreeQuarter, config.gpgpuGradQuarterPos, config.gpgpuGradThreeQuarterPos, config.gpgpuGradStopPositions, config.gpgpuGradStopColors);
+        nodeLut.needsUpdate = true;
       }
     }
     // Image driver (Phase A): hand the decoded user image to the
@@ -673,6 +692,14 @@ export function syncVisualUniforms(args: {
     // the taller merged target (1.0 = the plain square).
     if (drawMat.uniforms.uLiveTexYScale) drawMat.uniforms.uLiveTexYScale.value = texSize ? (resolveMergedSupplyPlan(config, texSize)?.yScale ?? 1) : 1;
   }
+  // Rule pose (RULE-POSE): points draw only. Binds the fx
+  // carrier while the pass produced one this frame; the
+  // sentinel pose values (size -1, align 0) keep pose-less
+  // particles on the stock size / rotation.
+  if (drawMat.uniforms.uRulePoseEnabled) {
+    drawMat.uniforms.uRulePoseEnabled.value = !!args.ruleVelFxTexture;
+    if (drawMat.uniforms.uRuleVelFxTex) drawMat.uniforms.uRuleVelFxTex.value = args.ruleVelFxTexture ?? null;
+  }
   // Spin channel (Grammar 2.0 stage 2, B3): both rotation
   // consumers (points sprite rotation, geometry
   // self-rotation) read the same state texture. The uniforms
@@ -715,6 +742,8 @@ export function syncVisualUniforms(args: {
       if (splatMat.uniforms.uSplatParamTex) splatMat.uniforms.uSplatParamTex.value = splatColumnsTextures.paramTex;
       if (splatMat.uniforms.uSplatRotTex) splatMat.uniforms.uSplatRotTex.value = splatColumnsTextures.rotTex;
       if (splatMat.uniforms.uSplatColorTex) splatMat.uniforms.uSplatColorTex.value = splatColumnsTextures.colorTex;
+      if (splatMat.uniforms.uSplatSh1Tex) splatMat.uniforms.uSplatSh1Tex.value = splatColumnsTextures.sh1Tex;
+      if (splatMat.uniforms.uSplatSh1TexSize) splatMat.uniforms.uSplatSh1TexSize.value = splatColumnsTextures.colorTex.image.width;
       // The DC colour is a colour feature: the predicate
       // reads the colour master (this config is the resolved
       // one; the master key survives resolution), so master
@@ -758,6 +787,46 @@ export function syncVisualUniforms(args: {
           ?? (splatMat.userData.splatBakedRotTex as THREE.Texture | undefined)
           ?? splatMat.uniforms.uSplatRotTex.value;
       }
+    }
+    // Colour ramp expansion (gradient LUT + age colour on
+    // the splat path): supplied for BOTH input forms; the
+    // reachability resolution (lib/gpgpuColorRamp.ts) decides
+    // what engages — position drivers reach both forms, the
+    // life driver and the age colour reach only the pool
+    // form (the columns centre texture has no age supply,
+    // and nothing is substituted for it). The LUT rebake
+    // follows the points draw's key discipline, against
+    // this material's own LUT texture.
+    if (splatMat.uniforms.uGradEnabled) {
+      splatMat.uniforms.uGradEnabled.value = splatGradReachesSplats(config, splatColumnsActive);
+      if (splatMat.uniforms.uGradDriver) splatMat.uniforms.uGradDriver.value = GRAD_DRIVER_IDS[config.gpgpuGradDriver] ?? 0;
+      if (splatMat.uniforms.uGradSpatialScale) splatMat.uniforms.uGradSpatialScale.value = config.gpgpuGradSpatialScale;
+      const splatLut = splatMat.uniforms.uGradLut?.value as THREE.DataTexture | null;
+      if (splatLut) {
+        const lutKey = `${config.gpgpuGradStart}|${config.gpgpuGradQuarter}|${config.gpgpuGradMid}|${config.gpgpuGradThreeQuarter}|${config.gpgpuGradEnd}|${config.gpgpuGradQuarterPos}|${config.gpgpuGradThreeQuarterPos}|${gradientStopsLutKey(config.gpgpuGradStopPositions, config.gpgpuGradStopColors)}`;
+        if (splatMat.userData.splatGradLutKey !== lutKey) {
+          splatMat.userData.splatGradLutKey = lutKey;
+          fillGradientLutDataResolved(splatLut.image.data as Uint8Array, config.gpgpuGradStart, config.gpgpuGradMid, config.gpgpuGradEnd, config.gpgpuGradQuarter, config.gpgpuGradThreeQuarter, config.gpgpuGradQuarterPos, config.gpgpuGradThreeQuarterPos, config.gpgpuGradStopPositions, config.gpgpuGradStopColors);
+          splatLut.needsUpdate = true;
+        }
+      }
+      if (splatMat.uniforms.uGradImageTex) {
+        const imageState = config.gpgpuMapColorSource
+          ? resolveMapSourceTexture(resolveMapSource(config.gpgpuMapColorSource, config.gpgpuGradImageSource), config)
+          : getGradImageTexture(config.gpgpuGradImageSource);
+        splatMat.uniforms.uGradImageTex.value = imageState.texture;
+        if (splatMat.uniforms.uGradImageReady) splatMat.uniforms.uGradImageReady.value = imageState.ready;
+        if (splatMat.uniforms.uGradImageScale) {
+          splatMat.uniforms.uGradImageScale.value = 1 / (2 * Math.max(config.gpgpuBounceRadius, 1));
+        }
+      }
+    }
+    if (splatMat.uniforms.uAgeColorEnabled) {
+      splatMat.uniforms.uAgeColorEnabled.value = splatAgeColorReachesSplats(config, splatColumnsActive);
+      if (splatMat.uniforms.uAgeColorYoung) splatMat.uniforms.uAgeColorYoung.value.setStyle(config.gpgpuAgeColorYoung);
+      if (splatMat.uniforms.uAgeColorOld) splatMat.uniforms.uAgeColorOld.value.setStyle(config.gpgpuAgeColorOld);
+      if (splatMat.uniforms.uAgeEnabled) splatMat.uniforms.uAgeEnabled.value = config.gpgpuAgeEnabled;
+      if (splatMat.uniforms.uAgeMax) splatMat.uniforms.uAgeMax.value = config.gpgpuAgeMax;
     }
   }
   if (geomMat.uniforms.uVellumCrackEnabled) {
@@ -926,7 +995,9 @@ export function syncVisualUniforms(args: {
     geomMat.uniforms.uPosTex.value = posTexture;
     geomMat.uniforms.uVelTex.value = velTexture;
     geomMat.uniforms.uColor.value.setStyle(config.gpgpuColor);
-    geomMat.uniforms.uOpacity.value = config.gpgpuOpacity;
+    // Opacity channel (WP27): the geometry system's own
+    // scalar multiplies the shared particle opacity.
+    geomMat.uniforms.uOpacity.value = resolveGeomOpacityScalar(config);
     // Density compensation (Phase DN): solids draw, same
     // uniforms and formula as the points draw.
     if (geomMat.uniforms.uDensityCompEnabled) geomMat.uniforms.uDensityCompEnabled.value = config.gpgpuDensityCompEnabled;
@@ -959,6 +1030,13 @@ export function syncVisualUniforms(args: {
     }
     if (geomMat.uniforms.uMeshStretch) geomMat.uniforms.uMeshStretch.value = config.gpgpuGeomStretch;
     if (geomMat.uniforms.uEnvReflect) geomMat.uniforms.uEnvReflect.value = config.gpgpuGeomEnvReflect;
+    // Opacity map (WP27): bound only while a source is set
+    // (the fragment's map variant stands exactly then).
+    if (geomMat.uniforms.uOpacityMap) {
+      geomMat.uniforms.uOpacityMap.value = opacityMapActive(config)
+        ? getOpacityMapTexture(config.gpgpuOpacityMapSource).texture
+        : null;
+    }
     if (geomMat.uniforms.uMetalness) geomMat.uniforms.uMetalness.value = Math.max(0, Math.min(1, config.gpgpuGeomMetalness ?? 0));
     if (geomMat.uniforms.uRoughness) geomMat.uniforms.uRoughness.value = Math.max(0, Math.min(1, config.gpgpuGeomRoughness ?? 1));
     // Image-based lighting (Phase AL): intensity 0 keeps the map

@@ -191,10 +191,18 @@ const baseline = JSON.parse(readFileSync(join(ROOT, 'scripts', 'phase18-shader-h
   // Pin updated at stage-4 gate fix round 6 (STAGE4_FIX11_AUX_AB_RECORD):
   // the swap now also carries the diag-only trail A/B stage
   // (trailAb, 'A' = stock) and its state in the deps.
+  // Pin updated for GS-03 unit 1 (2026-12-01): the swap
+  // effect's deps gained the lineage material pair
+  // (auxLineageMat / auxChainLineageMat), which rebuild in
+  // step with the inherit pair. Assertion updated minimally.
+  // Pin updated for GS-03 unit 2 (2026-12-01): the deps
+  // gained the Aux REP seed material pair (auxRepSeedMat /
+  // auxChainRepSeedMat), which rebuild in step with the
+  // lineage pair. Assertion updated minimally.
   check('assets swap the Aux pair when the gate flips',
     assets.includes('setAuxVelMat(rebuildAuxMaterial(auxVelMat, buildAuxVelFrag({ sdfSplash, inheritVelScale, emit, ruleSpawn, trail, trailAb })));')
     && assets.includes('setAuxPosMat(rebuildAuxMaterial(auxPosMat, buildAuxPosFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb })));')
-    && assets.includes('[config.gpgpuSdfEnabled, config.gpgpuAuxMode, config.gpgpuAux2Mode, config.gpgpuAuxInheritSlots, config.gpgpuAuxInheritVelScale, config.gpgpuTrailEnabled, config.gpgpuTrailMode, auxTrailAbStage, auxVelMat, auxPosMat, auxChainVelMat, auxChainPosMat, auxInheritMat, auxChainInheritMat]'));
+    && assets.includes('[config.gpgpuSdfEnabled, config.gpgpuAuxMode, config.gpgpuAux2Mode, config.gpgpuAuxInheritSlots, config.gpgpuAuxInheritVelScale, config.gpgpuTrailEnabled, config.gpgpuTrailMode, auxTrailAbStage, auxVelMat, auxPosMat, auxChainVelMat, auxChainPosMat, auxInheritMat, auxChainInheritMat, auxLineageMat, auxChainLineageMat, auxRepSeedMat, auxChainRepSeedMat]'));
   const passes = readFileSync(join(ROOT, 'components', 'gpgpuSimulationPasses.ts'), 'utf8');
   check('passes fill the SDF uniforms (guarded) for both Aux passes',
     passes.includes('if (velU.uSdfEnabled) {')

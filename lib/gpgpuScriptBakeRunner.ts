@@ -51,12 +51,14 @@ import {
   hashScriptOutputs,
   resolveScriptBake,
   scriptAttrBakeColumns,
+  scriptEmitterListFromOutputs,
+  scriptFieldOverridesFromOutputs,
   scriptInitialStateFromOutputs,
-  validateScriptOutputs,
   type GpgpuScriptTarget,
   type ScriptBakeInputs,
   type ScriptGoodBake,
 } from './gpgpuScriptBake';
+import type { GpgpuEmitterListElement } from './gpgpuEmitterList';
 import type { GpgpuInitialData } from './gpgpuInitialData';
 
 /** Pyodide version the assets are pinned to (public/pyodide/<version>/). */
@@ -126,6 +128,12 @@ export type ScriptBakeSuccess = {
   channels?: Record<string, Float32Array>;
   /** Converted initial state (initialState target only). */
   initialState?: GpgpuInitialData;
+  /** Adopted emitter list (emitterList target only): the
+   *  canonical serialized document + its elements. */
+  emitterList?: { document: string; elements: GpgpuEmitterListElement[] };
+  /** Adopted field overrides (fieldBake target only): a
+   *  config patch of catalog-ranged values. */
+  fieldOverrides?: Record<string, number>;
   /** The recorded output hash (also store.current's output-hash key). */
   hash: string;
   pyodideVersion: string;
@@ -306,7 +314,7 @@ export class GpgpuScriptBakeRunner {
     target: GpgpuScriptTarget,
     outputs: Record<string, Float32Array>,
     request: ScriptBakeRequest,
-  ): { ok: true; channels?: Record<string, Float32Array>; initialState?: GpgpuInitialData } | { ok: false; error: string } {
+  ): { ok: true; channels?: Record<string, Float32Array>; initialState?: GpgpuInitialData; emitterList?: { document: string; elements: GpgpuEmitterListElement[] }; fieldOverrides?: Record<string, number> } | { ok: false; error: string } {
     const count = request.inputs.count;
     if (target === 'attrBake') {
       const cols = scriptAttrBakeColumns(outputs, count, request.declaredChannels ?? []);
@@ -318,12 +326,16 @@ export class GpgpuScriptBakeRunner {
       if (!st.ok) return st;
       return { ok: true, initialState: st.data };
     }
-    // fieldBake: no lib consumer exists yet in the tree; the
-    // outputs are validated against the generic rules and
-    // adopted as-is (the hash still records them).
-    const v = validateScriptOutputs(outputs, { count });
-    if (!v.ok) return v;
-    return { ok: true };
+    if (target === 'emitterList') {
+      const el = scriptEmitterListFromOutputs(outputs);
+      if (!el.ok) return el;
+      return { ok: true, emitterList: { document: el.document, elements: el.elements } };
+    }
+    // fieldBake (stage 1): the outputs resolve through the
+    // numeric catalog's authored ranges into a config patch.
+    const fo = scriptFieldOverridesFromOutputs(outputs);
+    if (!fo.ok) return fo;
+    return { ok: true, fieldOverrides: fo.overrides };
   }
 
   private async bakeOneInner(request: ScriptBakeRequest): Promise<ScriptBakeResult> {
@@ -361,6 +373,8 @@ export class GpgpuScriptBakeRunner {
       outputs,
       channels: adopted.channels,
       initialState: adopted.initialState,
+      emitterList: adopted.emitterList,
+      fieldOverrides: adopted.fieldOverrides,
       hash,
       pyodideVersion: reply.pyodideVersion ?? SCRIPT_PYODIDE_VERSION,
       workerExecMs: reply.workerExecMs ?? 0,
@@ -431,6 +445,8 @@ export class GpgpuScriptBakeRunner {
           outputs,
           channels: adopted.channels,
           initialState: adopted.initialState,
+          emitterList: adopted.emitterList,
+          fieldOverrides: adopted.fieldOverrides,
           hash: '', // filled below, once the whole sequence is known good
           pyodideVersion: reply.pyodideVersion ?? SCRIPT_PYODIDE_VERSION,
           workerExecMs: reply.workerExecMs ?? 0,

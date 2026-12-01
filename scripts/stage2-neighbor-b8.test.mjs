@@ -146,12 +146,20 @@ check('2 untouched density fragment keeps its pin',
   sha256(buildDensityFragment()) === '8592dd42678a069189e6fbdcf1e12e25d431dfc89cf5f0c5c28061d4c15285dd');
 check('2 pre-B8 sha256 pin: PHYSICS_MOTION_BRANCH_C',
   sha256(PHYSICS_MOTION_BRANCH_C) === 'a3f6bb6b7b58cba49724123a59ba7cfb1ccacad2226fd96c434457765df33521');
+// 2026-12-01 dmHash11 dedup fix: the BRUSH / LINE vertex pins
+// below moved deliberately. The pre-B8 strings defined dmHash11
+// twice (PHYSICS_LOGIC's BranchC copy + the line shaders' own
+// DM_HASH11_GLSL_INDENTED interpolation) and never compiled;
+// the fix removes only the duplicate interpolation. Old pins:
+// BRUSH 25b3919a…, LINE 0d402815…. See
+// scripts/dmhash11-line-shaders.test.mjs and
+// kalokagathia-pro/DMHASH11_FIX_RECORD.md.
 check('2 pre-B8 sha256 pin: BRUSH_LINE_VERTEX_SHADER',
-  sha256(BRUSH_LINE_VERTEX_SHADER) === '25b3919af83ef741b13b85cef9ca0832ab63e0c13406fb14208790d58e9a964c');
+  sha256(BRUSH_LINE_VERTEX_SHADER) === '52c506566c08aa2788bc227981b672ab356d9980292e462a7d159ae3e8b4a3e9');
 check('2 pre-B8 sha256 pin: BRUSH_LINE_FRAGMENT_SHADER',
   sha256(BRUSH_LINE_FRAGMENT_SHADER) === '5b9be28e2d6ef5746776cb20a4376e63dfc544678260c6214535533c49abab9a');
 check('2 pre-B8 sha256 pin: LINE_VERTEX_SHADER',
-  sha256(LINE_VERTEX_SHADER) === '0d402815c185d89ac94215d3255de7b1a359e647e7d41e4161e5176403ca73e7');
+  sha256(LINE_VERTEX_SHADER) === '2f28e600d71170fceb882bf054ad61d7d4f007cc98e772ba735523ddfd165c17');
 check('2 pre-B8 sha256 pin: LINE_FRAGMENT_SHADER',
   sha256(LINE_FRAGMENT_SHADER) === '90c83fee3cd290cf2c6c0fe8c2ed42328ce473ef7f7e2a7dcccd8676881e8d10');
 
@@ -211,11 +219,23 @@ for (const f of [
   'components/gpgpuShaderPoints.ts',
   'components/gpgpuHashGridDiagnostic.ts',
   'components/scenePhysicsMotionBranchC.ts',
-  'components/sceneShaderParticleLineBrush.ts',
-  'components/sceneShaderParticleLineClassic.ts',
 ]) {
   check(`5 no local dmHash11 body left in ${f.split('/').pop()}`,
     count(read(f), DM_BODY_LINE) === 0 && read(f).includes('gpgpuRandom'));
+}
+// 2026-12-01 dmHash11 dedup fix: the two line shaders no longer
+// interpolate (or import) the canonical text at all — their
+// assembled strings take the single definition from
+// PHYSICS_LOGIC (PHYSICS_MOTION_BRANCH_C's head). Before the
+// fix they interpolated DM_HASH11_GLSL_INDENTED on top of the
+// PHYSICS_LOGIC copy, the assembled vertex shaders defined
+// dmHash11 twice, and the line materials failed to compile.
+for (const f of [
+  'components/sceneShaderParticleLineBrush.ts',
+  'components/sceneShaderParticleLineClassic.ts',
+]) {
+  check(`5 line shader takes dmHash11 from PHYSICS_LOGIC only: ${f.split('/').pop()}`,
+    count(read(f), DM_BODY_LINE) === 0 && !read(f).includes('DM_HASH11_GLSL_INDENTED'));
 }
 check('5 assembled helpers / position / draw strings still define dmHash11 exactly once each',
   count(VEL_FRAG_HELPERS, 'float dmHash11(float n)') === 1

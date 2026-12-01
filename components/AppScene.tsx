@@ -39,6 +39,7 @@ import { AppSceneLayerContent } from './AppSceneLayerContent';
 import { EMPTY_PYRO_GRID_FOG_FEED, type PyroGridFogFeed } from '../lib/pyroGrid';
 import { AppScenePostFx } from './AppScenePostFx';
 import { SceneDepthCapture } from './SceneDepthCapture';
+import { PrevCameraMatrixCapture } from './PrevCameraMatrixCapture';
 import { OitAccumulationCapture } from './OitAccumulationCapture';
 import { LightShadowCapture } from './LightShadowCapture';
 import { ParticleVelocityCapture } from './ParticleVelocityCapture';
@@ -229,6 +230,13 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
         isInteractingRef={isInteractingRef}
         isPlaying={isPlaying}
       />
+      {/* Previous-frame camera matrix retention (Wave C,
+          foundation item 9 premise 2): mounted unconditionally
+          and immediately after the rig, whose output it records
+          — see components/PrevCameraMatrixCapture.tsx for the
+          hook-position and validity rules. Retention only: it
+          renders nothing and the render is unchanged. */}
+      <PrevCameraMatrixCapture />
       <ScreenshotManager config={effectiveConfig} saveTrigger={saveTrigger} />
       <DeterministicRenderManager />
       {dynResEnabled && <DynResController config={effectiveConfig} isPlaying={isPlaying} />}

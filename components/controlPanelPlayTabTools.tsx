@@ -7,6 +7,7 @@ import { parseDataTable, setDataTable, useDataTable } from '../lib/dataTable';
 import { parseAttrPointCloud, setAttrPointCloud, useAttrPointCloud } from '../lib/attrPointCloud';
 import { parseAttrPointCloudBin } from '../lib/attrPointCloudBin';
 import { buildSplatColumns, setSplatColumns, useSplatColumns } from '../lib/gpgpuSplatColumns';
+import { parseGaussianSplatFile, SPLAT_INGEST_MAX_SPLATS } from '../lib/gaussianSplatIngest';
 import {
   loadPointCacheFromFiles,
   setPointCache,
@@ -397,6 +398,32 @@ export const DataSourceSection: React.FC<{
       `属性点群として登録しました（BIN、${cloud.table.rows.length.toLocaleString()} 点）。Morph の Data ターゲットと、属性の Data 源で使えます。`,
     );
   };
+
+  // Gaussian splat files (GS-15 premise work): a .ply / .glb
+  // file picked in the same file input is dispatched by
+  // extension to the dedicated ingest (lib/gaussianSplat
+  // Ingest.ts), which applies the 3DGS conversion rules (PLY)
+  // or reuses the KHR reader (GLB) and lands in the same
+  // splat-columns store — with the per-splat shY the
+  // monochrome SH path consumes. Binary content cannot ride
+  // the text state, so registration happens here, at
+  // file-pick time (the BIN dispatch's shape).
+  const registerSplatGaussian = (buffer: ArrayBuffer, fileName: string) => {
+    if (isPublicLibrary) {
+      setStatus('公開ビルドでは適用できません。');
+      return;
+    }
+    const columns = parseGaussianSplatFile(buffer, fileName);
+    if (!columns) {
+      setStatus(`Gaussian スプラットとして読み取れませんでした。3DGS PLY（f_dc / scale / rot / opacity）または KHR_gaussian_splatting GLB で、${SPLAT_INGEST_MAX_SPLATS.toLocaleString()} 点までが対象です。`);
+      return;
+    }
+    setSplatColumns(columns);
+    setStatus(
+      `スプラット列として登録しました（Gaussian ${/\.glb$/i.test(fileName) ? 'GLB' : 'PLY'}、${columns.count.toLocaleString()} 点、shY あり）。スプラットの列形式の入力になります。`,
+    );
+  };
+
   // Splat columns (Layer 1 WP7 phase C): the same text, parsed
   // as a data table and converted into the splat column set —
   // the input port for the columns form of the splat supply
@@ -458,13 +485,18 @@ export const DataSourceSection: React.FC<{
         <input
           ref={fileRef}
           type="file"
-          accept=".csv,.tsv,.txt,.json,.bin"
+          accept=".csv,.tsv,.txt,.json,.bin,.ply,.glb"
           className="hidden"
           onChange={(event) => {
             const file = event.target.files?.[0];
             if (!file) return;
             if (/\.bin$/i.test(file.name)) {
               void file.arrayBuffer().then((buffer) => registerAttrCloudBin(buffer));
+              event.target.value = '';
+              return;
+            }
+            if (/\.(ply|glb)$/i.test(file.name)) {
+              void file.arrayBuffer().then((buffer) => registerSplatGaussian(buffer, file.name));
               event.target.value = '';
               return;
             }

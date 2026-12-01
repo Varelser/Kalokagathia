@@ -615,7 +615,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
   // Phase P terrain mesh: the polygon Mir landscape sharing the
   // point terrain's height field (same seed/params — ridges line
   // up), and the tunnel wrap viewed from inside. Both monochrome.
-  createStarterPreset('starter-terrain-mesh-range', 'Terrain Mesh Range (Mir)', {
+  createStarterPreset('starter-terrain-mesh-range', 'Terrain Mesh Range (Oros)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -651,7 +651,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
         gpgpuTrailLength: 8,
         gpgpuTrailFade: 0.74,
       }),
-  createStarterPreset('starter-terrain-mesh-tunnel', 'Terrain Mesh Tunnel (Mir)', {
+  createStarterPreset('starter-terrain-mesh-tunnel', 'Terrain Mesh Tunnel (Oros)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -1155,7 +1155,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
   // grid (2x2x2 copies) with the morph point cloud gathered onto
   // the centre copy — mesh and cloud share one data source and one
   // footprint. Monochrome.
-  createStarterPreset('starter-obj-mesh-knot-grid', 'OBJ Mesh Knot Grid (Mir)', {
+  createStarterPreset('starter-obj-mesh-knot-grid', 'OBJ Mesh Knot Grid (Oros)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -1187,7 +1187,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
       }),
   // Phase V terrain texture: the survey grid repeated 4x with a
   // quarter-period phase offset over the shared Mir landscape.
-  createStarterPreset('starter-terrain-texture-repeat', 'Terrain Texture Repeat (Mir)', {
+  createStarterPreset('starter-terrain-texture-repeat', 'Terrain Texture Repeat (Oros)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -1212,7 +1212,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
   // Phase V tunnel cruise: the Phase P grid tunnel in forward
   // flight — the terrain phase scrolls at 24 world units/sec, the
   // camera stays put.
-  createStarterPreset('starter-terrain-tunnel-cruise', 'Terrain Tunnel Cruise (Mir)', {
+  createStarterPreset('starter-terrain-tunnel-cruise', 'Terrain Tunnel Cruise (Oros)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -1858,7 +1858,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
   // Phase AA3: OBJ radial repetition — the knot mesh repeated on a
   // circle, each copy rotated by the chain step and shrinking by
   // the scale step, with the point cloud on the centre source.
-  createStarterPreset('starter-obj-mesh-radial-chain', 'OBJ Mesh Radial Chain (Mir)', {
+  createStarterPreset('starter-obj-mesh-radial-chain', 'OBJ Mesh Radial Chain (Oros)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -3013,7 +3013,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
   // and fluttering in the wind. The constraint projection is the
   // only thing holding it together; there is no morph or respawn
   // underneath (both are resolved off while the solver is on).
-  createStarterPreset('starter-vellum-silk-cloth', 'Vellum Silk Cloth (Constraint Solver)', {
+  createStarterPreset('starter-vellum-silk-cloth', 'Hypha Silk Cloth (Constraint Solver)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -3046,7 +3046,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
   // the normal-direction pressure force inflates it against the
   // distance constraints while a whisper of gravity keeps it
   // drifting instead of hanging mid-air.
-  createStarterPreset('starter-vellum-balloon', 'Vellum Balloon (Pressure Shell)', {
+  createStarterPreset('starter-vellum-balloon', 'Hypha Balloon (Pressure Shell)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -3080,7 +3080,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
   // gradient is age-driven, so it stays in sync with the
   // temperature by construction. This replaces the legacy
   // Kinetix starter's negative-gravity stand-in.
-  createStarterPreset('starter-pyro-smoke-column', 'Pyro Smoke Column (Buoyancy Solver)', {
+  createStarterPreset('starter-pyro-smoke-column', 'Phlox Smoke Column (Buoyancy Solver)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -3122,7 +3122,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
   // burst whose disturbance terms (Pyro's own stirring plus the
   // temperature link into the curl block) churn the smoke while
   // it is hot; as it cools the churn dies down with the rise.
-  createStarterPreset('starter-pyro-stirred-plume', 'Pyro Stirred Plume (Disturbance)', {
+  createStarterPreset('starter-pyro-stirred-plume', 'Phlox Stirred Plume (Disturbance)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -3169,7 +3169,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
   // coupled to the rising plume (PIC/FLIP blend), vorticity
   // confinement keeps the curl alive, and combustion burns the
   // fuel channel at the source for extra heat.
-  createStarterPreset('starter-pyro-grid-plume', 'Pyro Grid Plume (Grid Solver + Fog Feed)', {
+  createStarterPreset('starter-pyro-grid-plume', 'Phlox Grid Plume (Grid Solver + Fog Feed)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: true,
@@ -3357,7 +3357,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
   // contacts). Strong glue holds the ball together through the
   // fall; it lands on the floor as one tumbling assembly and
   // settles to sleep.
-  createStarterPreset('starter-rbd-glued-drop', 'RBD Glued Drop (Rigid Bodies Land Intact)', {
+  createStarterPreset('starter-rbd-glued-drop', 'Stereos Glued Drop (Rigid Bodies Land Intact)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -3396,7 +3396,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
   // the landing impact breaks the bonds, and the chunks pile up
   // as debris that collides, rolls and sleeps. Activation by
   // impact: still-sleeping chunks wake when debris hits them.
-  createStarterPreset('starter-rbd-shatter-pile', 'RBD Shatter Pile (Glue Breaks on Impact)', {
+  createStarterPreset('starter-rbd-shatter-pile', 'Stereos Shatter Pile (Glue Breaks on Impact)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -3701,7 +3701,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
   // on the carved slopes, tumbles into a hollow and sleeps
   // there. The terrain mesh shows the same field the floor
   // stands on. Strong glue keeps it one assembly.
-  createStarterPreset('starter-rbd-terrain-landing', 'RBD Terrain Landing (Bodies Rest on Eroded Ground)', {
+  createStarterPreset('starter-rbd-terrain-landing', 'Stereos Terrain Landing (Bodies Rest on Eroded Ground)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -3759,7 +3759,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
   // so the knot breaks on the eroded slopes and the chunks roll
   // downhill, pool in the carved valleys and sleep where the
   // terrain holds them.
-  createStarterPreset('starter-rbd-terrain-debris', 'RBD Terrain Debris (Chunks Settle in Eroded Valleys)', {
+  createStarterPreset('starter-rbd-terrain-debris', 'Stereos Terrain Debris (Chunks Settle in Eroded Valleys)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,
@@ -3820,7 +3820,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_GPGPU: PresetRecord[] = [
   // connected body instead of being re-posed by the projection
   // alone. Compare Stitch 0 (the AR behaviour) to feel the web
   // carry a pull from one corner to the other.
-  createStarterPreset('starter-vellum-stitched-cloth', 'Vellum Stitched Cloth (Force-Transmitting Seams)', {
+  createStarterPreset('starter-vellum-stitched-cloth', 'Hypha Stitched Cloth (Force-Transmitting Seams)', {
         renderQuality: 'balanced',
         layer1Enabled: false,
         layer2Enabled: false,

@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { useThree } from "@react-three/fiber";
 import type { ParticleConfig } from "../types";
 import { buildGeomFrag, buildGeomVert, buildVolumetricFrag, buildVolumetricVert } from "./gpgpuShaders";
-import { ageFreeRotationVariantOn, orientChannelVariantOn, shadowMapVariantOn, spinChannelVariantOn, vellumCrackVariantOn } from "./useGpgpuDrawAssets";
+import { ageFreeRotationVariantOn, opacityMapVariantOn, orientChannelVariantOn, shadowMapVariantOn, spinChannelVariantOn, vellumCrackVariantOn } from "./useGpgpuDrawAssets";
 import { buildObjGeomBaseData } from "../lib/objMesh";
 import { SHADOW_CASTER_GEOM_USERDATA } from "../lib/lightShadowMap";
 import { FOG_VOLUME_MULTI_SCATTER_COEF } from "../lib/shadowOcclusion";
@@ -104,7 +104,7 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
   // config's variants, and an empty snippet resolves to the
   // variant base string (default = v2.00 GEOM_VERT).
   const [geomVertShader, setGeomVertShader] = useState(() => buildGeomVert('', { vellumCrack: vellumCrackVariantOn(config), shadowMap: shadowMapVariantOn(config), spinChannel: spinChannelVariantOn(config), orientChannel: orientChannelVariantOn(config), ageFreeRotation: ageFreeRotationVariantOn(config) }));
-  const [geomFragShader, setGeomFragShader] = useState(() => buildGeomFrag('', { vellumCrack: vellumCrackVariantOn(config), shadowMap: shadowMapVariantOn(config) }));
+  const [geomFragShader, setGeomFragShader] = useState(() => buildGeomFrag('', { vellumCrack: vellumCrackVariantOn(config), shadowMap: shadowMapVariantOn(config), opacityMap: opacityMapVariantOn(config) }));
   const appliedGeomVertCodeRef = useRef<string | null>(null);
   const appliedGeomFragCodeRef = useRef<string | null>(null);
   useEffect(() => {
@@ -166,10 +166,11 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
     const code = resolution.code as string;
     const crack = vellumCrackVariantOn(config);
     const smap = shadowMapVariantOn(config);
-    const appliedKey = `${code}\n${crack ? 1 : 0}\n${smap ? 1 : 0}`;
+    const omap = opacityMapVariantOn(config);
+    const appliedKey = `${code}\n${crack ? 1 : 0}\n${smap ? 1 : 0}\n${omap ? 1 : 0}`;
     if (!code.trim()) {
       if (appliedGeomFragCodeRef.current !== appliedKey) {
-        setGeomFragShader(buildGeomFrag('', { vellumCrack: crack, shadowMap: smap }));
+        setGeomFragShader(buildGeomFrag('', { vellumCrack: crack, shadowMap: smap, opacityMap: omap }));
         appliedGeomFragCodeRef.current = appliedKey;
       }
       setGeomCustomFragmentGlslStatus({ state: 'inactive' });
@@ -190,10 +191,10 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
       setGeomCustomFragmentGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
       return;
     }
-    setGeomFragShader(buildGeomFrag(code, { vellumCrack: crack, shadowMap: smap }));
+    setGeomFragShader(buildGeomFrag(code, { vellumCrack: crack, shadowMap: smap, opacityMap: omap }));
     appliedGeomFragCodeRef.current = appliedKey;
     setGeomCustomFragmentGlslStatus({ state: 'active' });
-  }, [config.gpgpuGeomCustomFragmentEnabled, config.gpgpuGeomCustomFragmentCode, config.glslSharedSnippets, config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuShadowMapStrength, gl]);
+  }, [config.gpgpuGeomCustomFragmentEnabled, config.gpgpuGeomCustomFragmentCode, config.glslSharedSnippets, config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuShadowMapStrength, config.gpgpuOpacityMapSource, gl]);
 
   const instGeo = useMemo(() => {
     if (config.gpgpuGeomMode === 'point') return null;
@@ -250,6 +251,9 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
       uIblYaw:       { value: 0 },
       // PBR grammar (Phase 16 stage 2): legacy-neutral defaults.
       uMetalness:    { value: 0 },
+      // Opacity map (WP27): declared in the shader only in
+      // the map variant string; inert otherwise.
+      uOpacityMap:   { value: null },
       uRoughness:    { value: 1 },
       // Density compensation (Phase DN): same inert defaults as
       // the points draw; the per-frame sync supplies real values.
@@ -316,7 +320,7 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
     const speciesData = bakedSpecies.data;
     if (speciesData.length !== texSize * texSize) return null;
     const species = bakedSpecies.species;
-    const totals = new Array<number>(species).fill(0);
+    const totals = Array.from({ length: species }, () => 0);
     let hasSplit = false;
     for (let i = 0; i < speciesData.length; i++) {
       const z = Math.min(species - 1, speciesData[i]);

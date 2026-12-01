@@ -79,6 +79,9 @@ export const APP_STATE_DEFAULT_POST_AMBIENT: Partial<ParticleConfig> = {
   postGlitchAmount: 0.08,
   postGlitchBands: 24,
   postGlitchRate: 8,
+  postGlitchBlocks: 0,
+  postGlitchChannelShift: 0,
+  postGlitchChannelDrop: 0,
   postPixelSortEnabled: false,
   postPixelSortDirection: 'horizontal' as const,
   postPixelSortLow: 0.25,
@@ -115,6 +118,9 @@ export const APP_STATE_DEFAULT_POST_AMBIENT: Partial<ParticleConfig> = {
   layer1BrushAccumEnabled: false,
   layer1BrushAccumDecay: 0.92,
   layer1BrushAccumStrength: 1,
+  layer1BrushAccumBlend: 'max',
+  layer1BrushAccumProfile: 'flat',
+  layer1BrushAccumFieldFollow: 0,
   // Custom GLSL post (Phase BX): stage absent while disabled or
   // empty — the defaults keep the output unchanged.
   postCustomGlslEnabled: false,

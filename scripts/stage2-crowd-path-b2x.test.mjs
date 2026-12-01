@@ -121,8 +121,8 @@ const steerBase = { gpgpuSteerSeekEnabled: true, gpgpuSteerSeekMode: 'path', gpg
     occurrences(crowdAsset, 'uniform sampler2D uColTex;') === 1
     && !crowdAsset.includes('uniform sampler2D uSpawnOrderTex;'));
   const crowdAssetLive = buildVelocityFragment('', undefined, { steeringSeek: true, crowd: true, crowdPathAssets: true, particleRulesLive: true });
-  check('4 crowd + asset + live unmerged measures 17 (the recorded open combination)',
-    samplerCount(crowdAssetLive) === 17, String(samplerCount(crowdAssetLive)));
+  check('4 crowd + asset + live unmerged measures 16 (was 17, the recorded open combination; DEFECT-B closed it)',
+    samplerCount(crowdAssetLive) === 16, String(samplerCount(crowdAssetLive)));
   const crowdAssetMerged = buildVelocityFragment('', undefined, { steeringSeek: true, crowd: true, crowdPathAssets: true, particleRulesLive: true, mergedSupply: true });
   check('4 crowd + asset + live with the merged supply measures 16',
     samplerCount(crowdAssetMerged) === 16 && crowdAssetMerged.includes('uniform sampler2D uMergedTex;'),

@@ -855,6 +855,10 @@ export function stateCacheV2ToPointCacheData(cache: StateCacheDataV2):
     positions: cache.positions,
     velocities: cache.velocities,
     attrFrames: cache.attrFrames,
+    // The v2 format carries no liquid q channel, so the v1
+    // shape built here has none either (nothing is dropped:
+    // there was no q to carry).
+    liquidQ: null,
   };
   const conv = stateCacheToPointCacheData(v1Shape);
   if (!conv.ok) return conv;

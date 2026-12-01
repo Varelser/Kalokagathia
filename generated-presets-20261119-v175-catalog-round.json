@@ -7077,7 +7077,7 @@
   },
   {
    "id": "starter-pyro-grid-plume",
-   "name": "Pyro Grid Plume (Grid Solver + Fog Feed)",
+   "name": "Phlox Grid Plume (Grid Solver + Fog Feed)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,

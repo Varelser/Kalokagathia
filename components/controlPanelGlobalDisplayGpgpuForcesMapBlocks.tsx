@@ -101,7 +101,7 @@ export const AgeCurveBlock: React.FC<{
 };
 
 /** Load an image file element from a picked file (shared helper). */
-async function loadPickedImage(file: File): Promise<HTMLImageElement> {
+export async function loadPickedImage(file: File): Promise<HTMLImageElement> {
   const url = URL.createObjectURL(file);
   try {
     return await new Promise<HTMLImageElement>((resolve, reject) => {

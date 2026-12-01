@@ -719,16 +719,27 @@ export const SIM_VELLUM_VOLUME_APPLY_FRAG = /* glsl */ `
   }
 `;
 
-// XPBD velocity reconstruction: v = (x_new − x_frameStart) /
-// dt, with the Vellum damping key applied as the same
-// per-frame fraction the legacy path uses. Runs once after
-// the last substep, before the optional stitch sweep.
+// XPBD velocity reconstruction: v = (x_new − x_frameStart)
+// converted back through the engine's integration convention
+// (the position pass integrates pos += vel × dt × uSpeed ×
+// 60, so the stored velocity is a per-frame displacement at
+// dt = 1/60, uSpeed = 1 — the same inversion the grains
+// velocity update performs). Dividing by dt alone over-reads
+// the velocity by 60 × uSpeed every frame: any force seed
+// (gravity, turbulence) then explodes geometrically until
+// the domain boundary caps the displacement (defect C,
+// 2026-12-01: speeds 5,000–18,000 on the real GPU while the
+// zero-force scene stayed exactly still). The Vellum damping
+// key applies as the same per-frame fraction the legacy path
+// uses. Runs once after the last substep, before the
+// optional stitch sweep.
 export const SIM_VELLUM_XPBD_VEL_FRAG = /* glsl */ `
   precision highp float;
   uniform sampler2D uPosTex;
   uniform sampler2D uPrevPosTex;
   uniform sampler2D uVelTex;
   uniform float uDt;
+  uniform float uSpeed;
   uniform float uVellumDamping;
   uniform int   uVellumMode;
   uniform int   uVellumPin;
@@ -746,7 +757,7 @@ export const SIM_VELLUM_XPBD_VEL_FRAG = /* glsl */ `
     }
     vec3 pos = texture2D(uPosTex, vUv).xyz;
     vec3 prev = texture2D(uPrevPosTex, vUv).xyz;
-    vec3 vel = (pos - prev) / max(uDt, 0.000001);
+    vec3 vel = (pos - prev) / max(uDt * 60.0 * uSpeed, 0.000000001);
     vel *= (1.0 - uVellumDamping);
     gl_FragColor = vec4(vel, velData.w);
   }

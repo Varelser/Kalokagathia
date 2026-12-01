@@ -56,6 +56,14 @@ export interface ParticleConfigCore {
   cameraImpulseSpeed: number;
   cameraImpulseDrift: number;
   cameraBurstBoost: number;
+  // Physical camera model (rendering family): when enabled,
+  // the post DOF bokeh scale and the exposure resolve from
+  // the aperture / shutter / ISO relation instead of the
+  // authored post values (lib/cameraPhysicalModel.ts).
+  cameraPhysicalEnabled: boolean;
+  cameraAperture: number;
+  cameraIso: number;
+  cameraShutterSeconds: number;
   // Parallax (Phase AZ): per-group view-shift coefficients for
   // the scene's layer families. Each group is translated by
   // (camera position − the config's default camera position) *
@@ -268,6 +276,12 @@ export interface ParticleConfigCore {
   postGlitchAmount: number;
   postGlitchBands: number;
   postGlitchRate: number;
+  // Glitch extension (rendering family): 2D block
+  // corruption and per-channel corruption. All default
+  // to 0 = no corruption, keeping the legacy glitch.
+  postGlitchBlocks: number;
+  postGlitchChannelShift: number;
+  postGlitchChannelDrop: number;
   // Pixel sort (Phase AM): odd-even compare-exchange sorting of
   // the in-span pixels along rows / columns, stateless per
   // frame. Default off.
@@ -335,6 +349,14 @@ export interface ParticleConfigCore {
   layer1BrushAccumEnabled: boolean;
   layer1BrushAccumDecay: number;
   layer1BrushAccumStrength: number;
+  // Stroke style grammar (rendering family, brush unit):
+  // the accumulation's overlap mode, the stroke body
+  // profile, and how far the history follows the noise
+  // direction field. Defaults reproduce the legacy
+  // accumulation exactly.
+  layer1BrushAccumBlend: 'max' | 'add' | 'screen';
+  layer1BrushAccumProfile: 'flat' | 'round' | 'sharp';
+  layer1BrushAccumFieldFollow: number;
   // Custom GLSL post (Phase BX): the user's own GLSL snippet in a
   // fullscreen post stage immediately before 'output-grade',
   // registered on the shared injection foundation

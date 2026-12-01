@@ -83,7 +83,7 @@ check('b attrFinalTexture composes mapping ?? chain ?? dyn',
 check('b mapping input is the chain output (else stage-1, else bake)',
   src.includes('const chainAttrTex = attrChainTexture ?? attrDynTexture ?? attrTexRef.current;'));
 check('b rule-write joins the density-supply detection (a set-attr expression may read den)',
-  src.includes('ruleLiveFragment, ruleAttrWriteFragment]'));
+  src.includes('ruleLiveFragment, ruleAttrWriteFragment, ruleVelFxFragments?.fragmentA, ruleVelFxFragments?.fragmentB]'));
 
 // ── (c) consumers ────────────────────────────────────────
 check('c consumerAttrTex falls back to simAttrTex',

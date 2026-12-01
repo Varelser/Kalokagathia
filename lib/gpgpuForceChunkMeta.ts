@@ -20,6 +20,7 @@ import { fieldInstancesActive } from './gpgpuFieldInstances';
 import { relDragActive } from './gpgpuSpeedDragSpin';
 import { meanderStandaloneActive } from './gpgpuMeander';
 import { genericSurfaceTensionActive } from './gpgpuLifecycle';
+import { pathFollowActive } from './gpgpuPathFollow';
 
 export type ForceChunkActivity = 'active' | 'inactive' | 'derived';
 
@@ -36,7 +37,7 @@ const ASSIGN_NOTE = 'vel を代入で置き換えるため、このチャンク�
 const READ_NOTE = '現在の vel を読むため、前に置いたフォースの蓄積が効き方に影響します';
 
 export const GPGPU_FORCE_CHUNK_META: readonly GpgpuForceChunkMeta[] = [
-  { name: 'pyro-buoyancy', label: 'Pyro Buoyancy', variantGated: false },
+  { name: 'pyro-buoyancy', label: 'Phlox Buoyancy', variantGated: false },
   { name: 'turbulence', label: 'Turbulence', variantGated: false },
   { name: 'audio-blast', label: 'Audio Blast', variantGated: false },
   // Golden Showcase GS-01 (candidate E): the tangential
@@ -44,7 +45,7 @@ export const GPGPU_FORCE_CHUNK_META: readonly GpgpuForceChunkMeta[] = [
   { name: 'audio-swirl', label: 'Audio Swirl', variantGated: true },
   { name: 'nbody', label: 'N-Body', variantGated: false },
   { name: 'curl', label: 'Curl', variantGated: false },
-  { name: 'pyro-disturbance', label: 'Pyro Disturbance', variantGated: false },
+  { name: 'pyro-disturbance', label: 'Phlox Disturbance', variantGated: false },
   { name: 'boids', label: 'Boids', variantGated: false },
   { name: 'kuramoto', label: 'Kuramoto', variantGated: false },
   { name: 'particle-life', label: 'Particle Life', variantGated: false, orderNote: '蓄積した vel を減衰させ、上限を超えるとクランプします。前にあるフォースだけが対象になります' },
@@ -70,6 +71,14 @@ export const GPGPU_FORCE_CHUNK_META: readonly GpgpuForceChunkMeta[] = [
   // gpgpuFlowForceEnabled key (appended last, like every
   // variant-gated chunk before it).
   { name: 'flow', label: 'Optical Flow', variantGated: true },
+  // PATH-FOLLOW: the body path-follow chunk, gated by the
+  // gpgpuPathFollowEnabled / gpgpuPathFollowAttachEnabled
+  // keys (appended last, like every variant-gated chunk
+  // before it). The meta entry was added at integration:
+  // the PATH-FOLLOW manifest did not list this file, but
+  // the coverage invariant (phase34) requires the meta to
+  // cover exactly the resolver's chunk set.
+  { name: 'path-follow', label: 'Path Follow', variantGated: true },
 ];
 
 const META_BY_NAME = new Map(GPGPU_FORCE_CHUNK_META.map((m) => [m.name, m]));
@@ -119,6 +128,7 @@ export function resolveForceChunkActive(name: GpgpuForceChunkName, config: Parti
     // exist at runtime (an estimated flow field registered), so
     // the panel cannot decide activity from config alone.
     case 'flow': return 'derived';
+    case 'path-follow': return on(pathFollowActive(config));
     default: return 'inactive';
   }
 }

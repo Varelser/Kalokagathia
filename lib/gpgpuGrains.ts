@@ -955,6 +955,153 @@ export const GRAINS_DEM_QUALITY_UP_MS = 12;
 /** Auto-quality: consecutive frames past a threshold before a switch. */
 export const GRAINS_DEM_QUALITY_HYSTERESIS_FRAMES = 45;
 
+/** One clump sub-sphere: local centre (world units, centroid-
+ * relative, principal frame) and radius (world units). */
+export interface GrainsDemSubSphere {
+  x: number; y: number; z: number; r: number;
+}
+
+/**
+ * Clump templates (model 7), defined dimensionless in units of
+ * the grain radius R and normalised so the circumscribed radius
+ * is exactly R (the model-5 gate rule: total clump extent equals
+ * the sphere diameter, so the seeding lattice stays valid).
+ * Shape 1: four mutually tangent sub-spheres on the vertices of
+ * a regular tetrahedron — centroid->vertex distance
+ * 1 / (1 + sqrt(2/3)) R, sub radius sqrt(2/3) / (1 + sqrt(2/3)) R
+ * (edge length 2 * sub radius by construction). Shape 2: three
+ * overlapping sub-spheres of radius R/2 on the x axis at
+ * 0, +/- R/2 (total length 2R, the model-5 o = 1 outline with
+ * the waist filled). The plan derives mass / centroid / inertia
+ * from the table numerically (deriveDemClumpTemplate), so a new
+ * template is data only.
+ */
+const DEM_TETRA_VERTEX = 1 / (1 + Math.sqrt(2 / 3));
+const DEM_TETRA_SUB_R = Math.sqrt(2 / 3) * DEM_TETRA_VERTEX;
+const DEM_TETRA_K = DEM_TETRA_VERTEX / Math.sqrt(3);
+const DEM_CLUMP_TEMPLATES: Readonly<Record<number, readonly GrainsDemSubSphere[]>> = {
+  1: [
+    { x: DEM_TETRA_K, y: DEM_TETRA_K, z: DEM_TETRA_K, r: DEM_TETRA_SUB_R },
+    { x: DEM_TETRA_K, y: -DEM_TETRA_K, z: -DEM_TETRA_K, r: DEM_TETRA_SUB_R },
+    { x: -DEM_TETRA_K, y: DEM_TETRA_K, z: -DEM_TETRA_K, r: DEM_TETRA_SUB_R },
+    { x: -DEM_TETRA_K, y: -DEM_TETRA_K, z: DEM_TETRA_K, r: DEM_TETRA_SUB_R },
+  ],
+  2: [
+    { x: -0.5, y: 0, z: 0, r: 0.5 },
+    { x: 0, y: 0, z: 0, r: 0.5 },
+    { x: 0.5, y: 0, z: 0, r: 0.5 },
+  ],
+};
+
+/**
+ * Eigendecomposition of a symmetric 3x3 matrix by cyclic Jacobi
+ * rotations (exported for tests). Returns the eigenvalues and
+ * the eigenvector matrix V (columns are the eigenvectors, so
+ * V^T A V = diag(values)). The axis order is Jacobi's natural
+ * order (no sorting): the v1 templates are already diagonal in
+ * their natural frame, so V comes out as the identity there.
+ */
+export function demJacobiEigen3(
+  a00: number, a11: number, a22: number,
+  a01: number, a02: number, a12: number,
+): { values: [number, number, number]; vec: number[][] } {
+  const m = [[a00, a01, a02], [a01, a11, a12], [a02, a12, a22]];
+  const v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const pairs: ReadonlyArray<readonly [number, number]> = [[0, 1], [0, 2], [1, 2]];
+  for (let sweep = 0; sweep < 64; sweep++) {
+    const off = Math.abs(m[0][1]) + Math.abs(m[0][2]) + Math.abs(m[1][2]);
+    const scale = Math.abs(m[0][0]) + Math.abs(m[1][1]) + Math.abs(m[2][2]);
+    if (off <= 1e-13 * Math.max(scale, 1e-30)) break;
+    for (const [p, q] of pairs) {
+      const apq = m[p][q];
+      if (apq === 0) continue;
+      const theta = (m[q][q] - m[p][p]) / (2 * apq);
+      const t = (theta >= 0 ? 1 : -1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+      const c = 1 / Math.sqrt(t * t + 1);
+      const s = t * c;
+      const J = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+      J[p][p] = c; J[q][q] = c; J[p][q] = s; J[q][p] = -s;
+      // m <- J^T m J, v <- v J (3x3, unrolled through temporaries).
+      const mj = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+      for (let r = 0; r < 3; r++) {
+        for (let col = 0; col < 3; col++) {
+          mj[r][col] = m[r][0] * J[0][col] + m[r][1] * J[1][col] + m[r][2] * J[2][col];
+        }
+      }
+      for (let r = 0; r < 3; r++) {
+        for (let col = 0; col < 3; col++) {
+          m[r][col] = J[0][r] * mj[0][col] + J[1][r] * mj[1][col] + J[2][r] * mj[2][col];
+        }
+      }
+      for (let r = 0; r < 3; r++) {
+        const v0 = v[r][0], v1 = v[r][1], v2 = v[r][2];
+        v[r][0] = v0 * J[0][0] + v1 * J[1][0] + v2 * J[2][0];
+        v[r][1] = v0 * J[0][1] + v1 * J[1][1] + v2 * J[2][1];
+        v[r][2] = v0 * J[0][2] + v1 * J[1][2] + v2 * J[2][2];
+      }
+    }
+  }
+  return { values: [m[0][0], m[1][1], m[2][2]], vec: v };
+}
+
+/**
+ * Derive a template's dynamics from its table (model 7): each
+ * sub-sphere's mass is the unit sub-mass scaled by (r / R)^3,
+ * offsets are re-based to the mass centroid, the inertia tensor
+ * about the centroid (solid-sphere spin + parallel-axis terms)
+ * is diagonalised, and the table handed to the solver carries
+ * the centroid-relative offsets rotated into the principal
+ * frame plus the world-unit radii. The circumscribed radius is
+ * max(|offset| + r) over the table.
+ */
+export function deriveDemClumpTemplate(
+  defs: readonly GrainsDemSubSphere[], radius: number, subMass: number,
+): {
+  subTable: GrainsDemSubSphere[];
+  mass: number;
+  inertiaX: number; inertiaY: number; inertiaZ: number;
+  circumRadius: number;
+} {
+  const masses = defs.map((d) => subMass * Math.pow(d.r, 3));
+  const mass = masses.reduce((acc, m) => acc + m, 0);
+  let cx = 0, cy = 0, cz = 0;
+  defs.forEach((d, a) => { cx += masses[a] * d.x; cy += masses[a] * d.y; cz += masses[a] * d.z; });
+  cx /= mass; cy /= mass; cz /= mass;
+  let ixx = 0, iyy = 0, izz = 0, ixy = 0, ixz = 0, iyz = 0;
+  defs.forEach((d, a) => {
+    const m = masses[a];
+    const ox = (d.x - cx) * radius;
+    const oy = (d.y - cy) * radius;
+    const oz = (d.z - cz) * radius;
+    const rr = d.r * radius;
+    const spin = 0.4 * m * rr * rr;
+    ixx += spin + m * (oy * oy + oz * oz);
+    iyy += spin + m * (ox * ox + oz * oz);
+    izz += spin + m * (ox * ox + oy * oy);
+    ixy -= m * ox * oy;
+    ixz -= m * ox * oz;
+    iyz -= m * oy * oz;
+  });
+  const { values, vec } = demJacobiEigen3(ixx, iyy, izz, ixy, ixz, iyz);
+  const subTable = defs.map((d) => {
+    const ox = (d.x - cx) * radius;
+    const oy = (d.y - cy) * radius;
+    const oz = (d.z - cz) * radius;
+    return {
+      x: vec[0][0] * ox + vec[1][0] * oy + vec[2][0] * oz,
+      y: vec[0][1] * ox + vec[1][1] * oy + vec[2][1] * oz,
+      z: vec[0][2] * ox + vec[1][2] * oy + vec[2][2] * oz,
+      r: d.r * radius,
+    };
+  });
+  const circumRadius = Math.max(...subTable.map((s) => Math.hypot(s.x, s.y, s.z) + s.r));
+  return {
+    subTable, mass,
+    inertiaX: values[0], inertiaY: values[1], inertiaZ: values[2],
+    circumRadius,
+  };
+}
+
 export interface GrainsDemPlan {
   /** True when the DEM engine owns grains this frame. */
   active: boolean;
@@ -966,6 +1113,40 @@ export interface GrainsDemPlan {
   mass: number;
   /** Solid-sphere inertia (2/5) m R^2. */
   inertia: number;
+  /** Clump sub-sphere offset in units of R (model 5; 0 = sphere).
+   * The model-5 key belongs to a separate unit (QUEUE DEM-M5)
+   * and is not registered yet, so stage 1 of the plan-10
+   * integration always resolves this to 0; the closed form
+   * below already carries the offset so the key only has to
+   * be wired in. Inert while clumpShape > 0 (the template
+   * table rules). */
+  clumpOffset: number;
+  /** Clump template selector (model 7): 0 = legacy path
+   * (sphere / dumbbell), 1 = tetrahedron, 2 = three-sphere chain. */
+  clumpShape: number;
+  /** Sub-spheres per grain: 1 (single sphere), 2 (dumbbell) or
+   * the template's sub-sphere count (model 7). */
+  subCount: number;
+  /** Sub-sphere table (model 7): centroid-relative local centres
+   * in the principal frame + radii, world units, subCount
+   * entries. Shape 0 carries the model-5 dumbbell values, so the
+   * solver's table lookup reproduces the legacy offsets. */
+  subTable: GrainsDemSubSphere[];
+  /** Body-frame inertia about the template x axis: 0.4 * M * R^2
+   * for the dumbbell; the principal moment I_x for templates. */
+  inertiaPar: number;
+  /** Body-frame inertia about the template y axis:
+   *  M * R^2 * (0.4 + o^2) for the dumbbell; I_y for templates.
+   * Equals inertiaPar while the clump is off. */
+  inertiaPerp: number;
+  /** Body-frame inertia about the template z axis (model 7):
+   * equals inertiaPerp on the legacy path (axis symmetry);
+   * I_z for templates. */
+  inertiaZ: number;
+  /** Circumscribed radius R * (1 + clumpOffset) (R while off);
+   * for templates, max(|offset| + r) over the table (= R by the
+   * templates' normalisation). */
+  circumRadius: number;
   /** Normal stiffness kn = 20000 * mass * DemStiffness. */
   kn: number;
   /** Tangential stiffness kt = kn * DemTangentialRatio. */
@@ -1005,8 +1186,59 @@ function clampDem(value: number, lo: number, hi: number, fallback: number): numb
 export function resolveGrainsDemPlan(config: ParticleConfig): GrainsDemPlan {
   const radius = Math.max(Math.max(0.001, config.gpgpuGrainsSize || 0) / 2, 0.001);
   const volumeScale = Math.pow(radius / GRAINS_DEM_REFERENCE_RADIUS, 3);
-  const mass = Math.max(volumeScale, 1e-6);
-  const inertia = 0.4 * mass * radius * radius;
+  // Sphere clump (model 5): one sub-sphere of radius R carries
+  // the legacy single-sphere mass; the grain's total mass is
+  // S times that. S = 1 while the clump offset is 0, so every
+  // legacy number below is reproduced exactly. The offset is
+  // the gpgpuGrainsDemClump key (0..1, default 0), wired in by
+  // the DEM-M5 unit (2026-12-01); stage 1 of the plan-10
+  // integration carried the closed form with the offset pinned
+  // to 0 until the key was registered.
+  const subMass = Math.max(volumeScale, 1e-6);
+  const clumpOffset = clampDem(config.gpgpuGrainsDemClump, 0, 1, 0);
+  // Clump template (model 7): shape 0 keeps the model-5 path
+  // (and fills the sub-sphere table with its values, so the
+  // solver's table lookup is the single code path); shapes 1/2
+  // derive mass / inertia / circumscribed radius from the
+  // template table instead, and the Clump offset is inert.
+  const clumpShape = Math.round(clampDem(config.gpgpuGrainsDemClumpShape, 0, 2, 0));
+  const template = clumpShape > 0 ? DEM_CLUMP_TEMPLATES[clumpShape] : undefined;
+  let subCount: number;
+  let mass: number;
+  let inertiaPar: number;
+  let inertiaPerp: number;
+  let inertiaZ: number;
+  let circumRadius: number;
+  let subTable: GrainsDemSubSphere[];
+  if (template) {
+    const derived = deriveDemClumpTemplate(template, radius, subMass);
+    subCount = template.length;
+    mass = derived.mass;
+    inertiaPar = derived.inertiaX;
+    inertiaPerp = derived.inertiaY;
+    inertiaZ = derived.inertiaZ;
+    circumRadius = derived.circumRadius;
+    subTable = derived.subTable;
+  } else {
+    subCount = clumpOffset > 0 ? 2 : 1;
+    mass = subMass * subCount;
+    // Body-frame inertia of the dumbbell (parallel-axis theorem):
+    // about the clump axis I_par = 0.4 * M * R^2 (each sub-sphere
+    // contributes its own spin term only), perpendicular I_perp =
+    // M * R^2 * (0.4 + o^2). At o = 0 both reduce to the legacy
+    // solid-sphere scalar 0.4 * M * R^2.
+    inertiaPar = 0.4 * mass * radius * radius;
+    inertiaPerp = mass * radius * radius * (0.4 + clumpOffset * clumpOffset);
+    inertiaZ = inertiaPerp;
+    circumRadius = radius * (1 + clumpOffset);
+    subTable = subCount === 1
+      ? [{ x: 0, y: 0, z: 0, r: radius }]
+      : [
+        { x: -clumpOffset * radius, y: 0, z: 0, r: radius },
+        { x: clumpOffset * radius, y: 0, z: 0, r: radius },
+      ];
+  }
+  const inertia = inertiaPar;
   const stiffnessMul = clampDem(config.gpgpuGrainsDemStiffness, 0.05, 20, 1);
   const kn = GRAINS_DEM_KN_PER_MASS * mass * stiffnessMul;
   const kt = kn * clampDem(config.gpgpuGrainsDemTangentialRatio, 0, 2, 0.5);
@@ -1032,6 +1264,14 @@ export function resolveGrainsDemPlan(config: ParticleConfig): GrainsDemPlan {
     radius,
     mass,
     inertia,
+    clumpOffset,
+    clumpShape,
+    subCount,
+    subTable,
+    inertiaPar,
+    inertiaPerp,
+    inertiaZ,
+    circumRadius,
     kn,
     kt,
     cn,

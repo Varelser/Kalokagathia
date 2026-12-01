@@ -935,6 +935,7 @@ const POS_FRAG_PARTICLE_RULES_LIVE_TRUE_KILL_SEGMENT = /* glsl */ `
     }
 `;
 
+
 // Emitter respawn shape (Grammar 2.0 stage 2, slice E1):
 // while gpgpuRespawnShape names a shape (not 'auto'), the
 // shared respawn block places through the SAME sampling law

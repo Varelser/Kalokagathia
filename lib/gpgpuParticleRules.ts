@@ -100,8 +100,27 @@ export type ParticleRuleTarget =
 
 export type ParticleRuleAction =
   | { type: 'force-gate'; force: ParticleRuleForceTarget }
+  // Death (WP § Death finishing): a matched kill marks the
+  // particle dead through the kill bit; the dead particle is
+  // recycled by the existing respawn discipline. The death
+  // CONDITION is the rule's own condition — authored in the
+  // same expression grammar as every other rule (aligned with
+  // the WP28 condition generalisation); there is no separate
+  // death-condition language.
   | { type: 'kill' }
-  | { type: 'color'; color: [number, number, number] };
+  | { type: 'color'; color: [number, number, number] }
+  // Action vocabulary expansion (operator/rule grammar unit):
+  // velocity operations, per-target time and pose assignment.
+  // The semantics are fixed by the live twin
+  // (evaluateLiveRuleStep's `effects` in
+  // lib/gpgpuParticleRulesLive.ts); time-scale additionally
+  // resolves into the local-time table for group targets
+  // (lib/gpgpuLocalTime.ts).
+  | { type: 'vel-scale'; factor: number }
+  | { type: 'vel-cap'; max: number }
+  | { type: 'vel-align'; direction: [number, number, number]; amount: number }
+  | { type: 'time-scale'; factor: number }
+  | { type: 'pose'; size: number; align: boolean };
 
 export interface ParticleRule {
   id: string;
@@ -156,6 +175,38 @@ function parseAction(raw: unknown): ParticleRuleAction | null {
     return { type: 'force-gate', force: raw.force as ParticleRuleForceTarget };
   }
   if (raw.type === 'kill') return { type: 'kill' };
+  if (raw.type === 'vel-scale') {
+    if (typeof raw.factor !== 'number' || !Number.isFinite(raw.factor)) return null;
+    return { type: 'vel-scale', factor: Math.min(8, Math.max(0, raw.factor)) };
+  }
+  if (raw.type === 'vel-cap') {
+    if (typeof raw.max !== 'number' || !Number.isFinite(raw.max)) return null;
+    return { type: 'vel-cap', max: Math.max(0, raw.max) };
+  }
+  if (raw.type === 'vel-align') {
+    const direction = raw.direction;
+    if (!Array.isArray(direction) || direction.length !== 3) return null;
+    const dir: number[] = [];
+    for (const component of direction) {
+      if (typeof component !== 'number' || !Number.isFinite(component)) return null;
+      dir.push(component);
+    }
+    if (typeof raw.amount !== 'number' || !Number.isFinite(raw.amount)) return null;
+    return {
+      type: 'vel-align',
+      direction: [dir[0], dir[1], dir[2]],
+      amount: clamp01(raw.amount),
+    };
+  }
+  if (raw.type === 'time-scale') {
+    if (typeof raw.factor !== 'number' || !Number.isFinite(raw.factor)) return null;
+    // The local-time discipline's range (lib/gpgpuLocalTime.ts).
+    return { type: 'time-scale', factor: Math.min(4, Math.max(0, raw.factor)) };
+  }
+  if (raw.type === 'pose') {
+    if (typeof raw.size !== 'number' || !Number.isFinite(raw.size)) return null;
+    return { type: 'pose', size: Math.max(0, raw.size), align: raw.align === true };
+  }
   if (raw.type === 'color') {
     const color = raw.color;
     if (!Array.isArray(color) || color.length !== 3) return null;

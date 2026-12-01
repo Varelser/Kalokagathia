@@ -724,6 +724,9 @@ function assembleImportedCache(
     positions: frames.map((f) => f.positions),
     velocities: frames.map((f) => f.velocities),
     attrFrames: attributeNames.map((name) => frames.map((f) => f.attributes.get(name)!)),
+    // PRT carries no liquid solver state; the channel is
+    // absent, not zero-filled.
+    liquidQ: null,
   };
   return { ok: true, cache, report: mergedReport };
 }

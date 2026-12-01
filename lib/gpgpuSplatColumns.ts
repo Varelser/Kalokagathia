@@ -94,11 +94,32 @@ export interface SplatColumns {
   /** Rotation payload: quaternion (x, y, z, w) — the
    *  uSplatRotTex layout. */
   rotData: Float32Array;
-  /** DC colour payload: (r, g, b, 1), RAW authored values —
-   *  the uSplatColorTex layout. */
+  /** DC colour payload: (r, g, b, a), RAW authored values —
+   *  the uSplatColorTex layout. The fourth component is the
+   *  constant 1 for table-built sets; for file-ingested sets
+   *  (lib/gaussianSplatIngest.ts) it carries the per-splat
+   *  single-coefficient SH (shY, see hasShY) — the colour
+   *  shader reads .rgb only, so the carrier costs no extra
+   *  texture. */
   colorData: Float32Array;
   /** True when at least one colour column was present. */
   hasColor: boolean;
+  /** True when colorData's fourth component carries a real
+   *  per-splat shY (file ingest only; table-built sets never
+   *  carry one). Gates the SH monochrome draw variant
+   *  (splatColumnsShYActive). */
+  hasShY: boolean;
+  /** Degree-1 SH payload (colour bundle S5, stage 1):
+   *  three RGBA texels per splat in a (texSize * 3) ×
+   *  texSize grid — texel k holds coefficient k for
+   *  (R, G, B, 0), the transpose of the PLY f_rest order.
+   *  Null for sets without degree-1 coefficients
+   *  (table-built sets, DC-only files, GLB). */
+  sh1Data: Float32Array | null;
+  /** True when sh1Data carries real coefficients (file
+   *  ingest only). Gates the SH colour draw variant
+   *  (splatSh1Active). */
+  hasSh1: boolean;
   /** Bumped on every store write; texture / geometry
    *  signatures key off the object identity + this version. */
   version: number;
@@ -188,12 +209,85 @@ export function buildSplatColumns(table: DataTable, version = 0): SplatColumns |
   const colorGs = fillColumn(table, colorCols[1], rows, 1);
   const colorBs = fillColumn(table, colorCols[2], rows, 1);
 
+  const payloads = fillSplatPayloads(rows, {
+    xs: channelOf(xs), ys: channelOf(ys), zs: channelOf(zs),
+    scaleXs: channelOf(scaleXs), scaleYs: channelOf(scaleYs), scaleZs: channelOf(scaleZs),
+    quatXs: channelOf(quatXs), quatYs: channelOf(quatYs), quatZs: channelOf(quatZs), quatWs: channelOf(quatWs),
+    opacities: channelOf(opacities),
+    colorRs: channelOf(colorRs), colorGs: channelOf(colorGs), colorBs: channelOf(colorBs),
+    shY: null,
+  });
+
+  return {
+    table,
+    count: rows,
+    ...payloads,
+    hasColor,
+    hasShY: false,
+    hasSh1: false,
+    version,
+  };
+}
+
+/** One channel of the payload fill, read as
+ *  data[i * stride + offset] for splat i — a per-channel
+ *  array is (stride 1, offset 0), one component of an
+ *  interleaved array is (stride = components, offset =
+ *  component), and a constant is a length-1 array at
+ *  stride 0. `shY` is null for table-built sets — the colour
+ *  payload's fourth component then holds the constant 1; a
+ *  real shY channel is carried verbatim. */
+interface SplatPayloadChannel {
+  data: ArrayLike<number>;
+  stride: number;
+  offset: number;
+}
+
+interface SplatPayloadChannels {
+  xs: SplatPayloadChannel;
+  ys: SplatPayloadChannel;
+  zs: SplatPayloadChannel;
+  scaleXs: SplatPayloadChannel;
+  scaleYs: SplatPayloadChannel;
+  scaleZs: SplatPayloadChannel;
+  quatXs: SplatPayloadChannel;
+  quatYs: SplatPayloadChannel;
+  quatZs: SplatPayloadChannel;
+  quatWs: SplatPayloadChannel;
+  opacities: SplatPayloadChannel;
+  colorRs: SplatPayloadChannel;
+  colorGs: SplatPayloadChannel;
+  colorBs: SplatPayloadChannel;
+  shY: SplatPayloadChannel | null;
+}
+
+const channelOf = (data: ArrayLike<number>): SplatPayloadChannel => ({ data, stride: 1, offset: 0 });
+const channelAt = (data: ArrayLike<number>, stride: number, offset: number): SplatPayloadChannel => ({ data, stride, offset });
+const CONSTANT_ZERO: SplatPayloadChannel = { data: [0], stride: 0, offset: 0 };
+const CONSTANT_ONE: SplatPayloadChannel = { data: [1], stride: 0, offset: 0 };
+const readChannel = (ch: SplatPayloadChannel, i: number): number => ch.data[i * ch.stride + ch.offset];
+
+/**
+ * The shared payload fill: square textures of side
+ * ceil(√rows), texel i = splat i, texels past `rows`
+ * zero-filled (param opacity 0 / identity rotation, so a pad
+ * texel can never paint). Scales are floored at 0, opacity
+ * clamped to [0, 1], quaternions normalised (identity when
+ * degenerate) — the table builder's rules, applied identically
+ * to every input form.
+ */
+function fillSplatPayloads(rows: number, ch: SplatPayloadChannels, sh1?: Float32Array | null) {
   const texSize = splatColumnsTexSize(rows);
   const texels = texSize * texSize;
   const centerData = new Float32Array(texels * 4);
   const paramData = new Float32Array(texels * 4);
   const rotData = new Float32Array(texels * 4);
   const colorData = new Float32Array(texels * 4);
+  // Degree-1 SH payload: 3 texels per splat (see the
+  // SplatColumns.sh1Data layout). Pad texels stay zero,
+  // which evaluates to the DC colour — harmless even if
+  // a pad texel were ever sampled.
+  const sh1Data = sh1 ? new Float32Array(texels * 12) : null;
   for (let i = 0; i < texels; i++) {
     if (i >= rows) {
       // Padding texel: invisible (opacity 0), identity
@@ -202,18 +296,18 @@ export function buildSplatColumns(table: DataTable, version = 0): SplatColumns |
       rotData[i * 4 + 3] = 1;
       continue;
     }
-    centerData[i * 4] = xs[i];
-    centerData[i * 4 + 1] = ys[i];
-    centerData[i * 4 + 2] = zs[i];
+    centerData[i * 4] = readChannel(ch.xs, i);
+    centerData[i * 4 + 1] = readChannel(ch.ys, i);
+    centerData[i * 4 + 2] = readChannel(ch.zs, i);
     centerData[i * 4 + 3] = 1;
-    paramData[i * 4] = Math.max(scaleXs[i], 0);
-    paramData[i * 4 + 1] = Math.max(scaleYs[i], 0);
-    paramData[i * 4 + 2] = Math.max(scaleZs[i], 0);
-    paramData[i * 4 + 3] = clamp(opacities[i], 0, 1);
-    let qx = quatXs[i];
-    let qy = quatYs[i];
-    let qz = quatZs[i];
-    let qw = quatWs[i];
+    paramData[i * 4] = Math.max(readChannel(ch.scaleXs, i), 0);
+    paramData[i * 4 + 1] = Math.max(readChannel(ch.scaleYs, i), 0);
+    paramData[i * 4 + 2] = Math.max(readChannel(ch.scaleZs, i), 0);
+    paramData[i * 4 + 3] = clamp(readChannel(ch.opacities, i), 0, 1);
+    let qx = readChannel(ch.quatXs, i);
+    let qy = readChannel(ch.quatYs, i);
+    let qz = readChannel(ch.quatZs, i);
+    let qw = readChannel(ch.quatWs, i);
     const qLen = Math.hypot(qx, qy, qz, qw);
     if (qLen > 1e-12) {
       qx /= qLen;
@@ -231,21 +325,95 @@ export function buildSplatColumns(table: DataTable, version = 0): SplatColumns |
     rotData[i * 4 + 2] = qz;
     rotData[i * 4 + 3] = qw;
     // RAW colour values, never normalised (Phase CL rule).
-    colorData[i * 4] = colorRs[i];
-    colorData[i * 4 + 1] = colorGs[i];
-    colorData[i * 4 + 2] = colorBs[i];
-    colorData[i * 4 + 3] = 1;
+    colorData[i * 4] = readChannel(ch.colorRs, i);
+    colorData[i * 4 + 1] = readChannel(ch.colorGs, i);
+    colorData[i * 4 + 2] = readChannel(ch.colorBs, i);
+    colorData[i * 4 + 3] = ch.shY ? readChannel(ch.shY, i) : 1;
+    if (sh1Data) {
+      for (let k = 0; k < 3; k++) {
+        const texel = (i * 3 + k) * 4;
+        sh1Data[texel] = sh1![i * 9 + k];
+        sh1Data[texel + 1] = sh1![i * 9 + 3 + k];
+        sh1Data[texel + 2] = sh1![i * 9 + 6 + k];
+        sh1Data[texel + 3] = 0;
+      }
+    }
   }
+  return { texSize, centerData, paramData, rotData, colorData, sh1Data };
+}
+
+/** Typed-array channels for the sibling builder below. */
+export interface SplatColumnsChannels {
+  /** 3 per splat. */
+  positions: Float32Array;
+  /** 3 per splat, linear scale. */
+  scales: Float32Array;
+  /** 4 per splat, quaternion (x, y, z, w); absent = identity. */
+  rotations?: Float32Array | null;
+  /** 1 per splat, opacity in [0, 1] (clamped at build). */
+  opacities: Float32Array;
+  /** 3 per splat, RAW DC colour; absent = 1 per channel. */
+  colors?: Float32Array | null;
+  /** 1 per splat: the single-coefficient SH (shY), carried
+   *  in the colour payload's fourth component. */
+  shY?: Float32Array | null;
+  /** 9 per splat: the degree-1 SH coefficients in PLY
+   *  f_rest order (colour bundle S5, stage 1). */
+  sh1?: Float32Array | null;
+  /** The retained source table (may be a lazy row view —
+   *  the splat edit path consumes it row by row). */
+  table: DataTable;
+}
+
+/**
+ * Sibling builder for typed-array input forms (the file
+ * ingest path, lib/gaussianSplatIngest.ts): the same payload
+ * fill as the table builder, without the DataTable row-array
+ * retention or the SPLAT_COLUMNS_MAX_ROWS cap — the caller
+ * enforces its own path's cap and rejects over-cap input
+ * whole; this builder never truncates. Returns null on a
+ * channel length mismatch or an empty set.
+ */
+export function buildSplatColumnsFromChannels(
+  input: SplatColumnsChannels,
+  version = 0,
+): SplatColumns | null {
+  const count = input.opacities.length;
+  if (count <= 0) return null;
+  if (input.positions.length !== count * 3 || input.scales.length !== count * 3) return null;
+  if (input.rotations != null && input.rotations.length !== count * 4) return null;
+  if (input.colors != null && input.colors.length !== count * 3) return null;
+  if (input.shY != null && input.shY.length !== count) return null;
+  if (input.sh1 != null && input.sh1.length !== count * 9) return null;
+
+  const rotations = input.rotations ?? null;
+  const colors = input.colors ?? null;
+
+  const payloads = fillSplatPayloads(count, {
+    xs: channelAt(input.positions, 3, 0),
+    ys: channelAt(input.positions, 3, 1),
+    zs: channelAt(input.positions, 3, 2),
+    scaleXs: channelAt(input.scales, 3, 0),
+    scaleYs: channelAt(input.scales, 3, 1),
+    scaleZs: channelAt(input.scales, 3, 2),
+    quatXs: rotations ? channelAt(rotations, 4, 0) : CONSTANT_ZERO,
+    quatYs: rotations ? channelAt(rotations, 4, 1) : CONSTANT_ZERO,
+    quatZs: rotations ? channelAt(rotations, 4, 2) : CONSTANT_ZERO,
+    quatWs: rotations ? channelAt(rotations, 4, 3) : CONSTANT_ONE,
+    opacities: channelOf(input.opacities),
+    colorRs: colors ? channelAt(colors, 3, 0) : CONSTANT_ONE,
+    colorGs: colors ? channelAt(colors, 3, 1) : CONSTANT_ONE,
+    colorBs: colors ? channelAt(colors, 3, 2) : CONSTANT_ONE,
+    shY: input.shY ? channelOf(input.shY) : null,
+  }, input.sh1 ?? null);
 
   return {
-    table,
-    count: rows,
-    texSize,
-    centerData,
-    paramData,
-    rotData,
-    colorData,
-    hasColor,
+    table: input.table,
+    count,
+    ...payloads,
+    hasColor: colors != null,
+    hasShY: input.shY != null,
+    hasSh1: input.sh1 != null,
     version,
   };
 }
@@ -262,6 +430,9 @@ export interface SplatColumnsTextures {
   paramTex: THREE.DataTexture;
   rotTex: THREE.DataTexture;
   colorTex: THREE.DataTexture;
+  /** Degree-1 SH payload texture, (texSize * 3) × texSize;
+   *  null when the set carries no degree-1 coefficients. */
+  sh1Tex: THREE.DataTexture | null;
 }
 
 function makePayloadTexture(data: Float32Array, texSize: number): THREE.DataTexture {
@@ -272,13 +443,22 @@ function makePayloadTexture(data: Float32Array, texSize: number): THREE.DataText
   return tex;
 }
 
-/** The four payload DataTextures for a column set. */
+function makeWidePayloadTexture(data: Float32Array, texSize: number): THREE.DataTexture {
+  const tex = new THREE.DataTexture(data, texSize * 3, texSize, THREE.RGBAFormat, THREE.FloatType);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** The payload DataTextures for a column set. */
 export function createSplatColumnsTextures(columns: SplatColumns): SplatColumnsTextures {
   return {
     centerTex: makePayloadTexture(columns.centerData, columns.texSize),
     paramTex: makePayloadTexture(columns.paramData, columns.texSize),
     rotTex: makePayloadTexture(columns.rotData, columns.texSize),
     colorTex: makePayloadTexture(columns.colorData, columns.texSize),
+    sh1Tex: columns.sh1Data ? makeWidePayloadTexture(columns.sh1Data, columns.texSize) : null,
   };
 }
 
@@ -363,6 +543,48 @@ export function splatColumnsColorActive(
 ): boolean {
   return resolveSplatInputForm(config, columns) === 'columns'
     && !!columns?.hasColor
+    && colorMasterEnabled(config);
+}
+
+/**
+ * Whether the SH monochrome variant of the Fast Path
+ * applies (GS-15 premise work): the columns form holds, the
+ * payload carries a per-splat shY (file ingest only), and
+ * the colour master is OFF — the exact complement of
+ * splatColumnsColorActive over the master axis. This is the
+ * payload half of the eligibility branch whose config half
+ * is splatFastPathEligible (lib/appStateConfigNormalization
+ * .ts); the predicate lives here, next to its colour
+ * sibling, because the payload is this module's object (the
+ * normalisation layer cannot import the store without a
+ * cycle). The draw assets compose the two halves when
+ * selecting the splat vertex variant.
+ */
+export function splatColumnsShYActive(
+  config: ParticleConfig,
+  columns: SplatColumns | null,
+): boolean {
+  return resolveSplatInputForm(config, columns) === 'columns'
+    && !!columns?.hasShY
+    && !colorMasterEnabled(config);
+}
+
+/**
+ * Whether the degree-1 SH colour variant applies (colour
+ * bundle S5, stage 1): the columns form holds, the payload
+ * carries degree-1 coefficients (file ingest only), the
+ * enable key is on, and the colour master is on — the SH
+ * colour is a colour feature, so master-off resolution
+ * has already forced the key off; the explicit master
+ * check mirrors the colour sibling above.
+ */
+export function splatSh1Active(
+  config: ParticleConfig,
+  columns: SplatColumns | null,
+): boolean {
+  return resolveSplatInputForm(config, columns) === 'columns'
+    && !!columns?.hasSh1
+    && config.gpgpuSplatSh1Enabled === true
     && colorMasterEnabled(config);
 }
 

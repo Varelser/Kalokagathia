@@ -3,9 +3,9 @@ import type { ProductPackBundle } from './productPackLibraryTypes';
 export const TRAPCODE_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
 {
     id: 'product-pack-trapcode-particular-noir',
-    label: 'Trapcode Particular Noir',
+    label: 'Konis Noir',
     family: 'trapcode',
-    summary: 'cone emitter / age color / streak / glow をまとめた Particular 系の基準束です。',
+    summary: 'cone emitter / age color / streak / glow をまとめた Konis 系の基準束です。',
     emphasis: ['cone emitter', 'age color', 'glow trails'],
     postStackId: 'post-stack-particular-glow',
     solverFamilies: ['system-emitter'],
@@ -56,7 +56,7 @@ export const TRAPCODE_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
   },
 {
     id: 'product-pack-trapcode-particular-audio-sparks',
-    label: 'Trapcode Particular Audio Sparks',
+    label: 'Konis Audio Sparks',
     family: 'trapcode',
     summary: 'burst / ring emitter / audio blast / spark ribbon を強めた動的モーショングラフィックス束です。',
     emphasis: ['audio blast', 'ring emitter', 'spark ribbons'],
@@ -110,9 +110,9 @@ export const TRAPCODE_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
   },
 {
     id: 'product-pack-trapcode-form-lattice',
-    label: 'Trapcode Form Lattice',
+    label: 'Schema Lattice',
     family: 'trapcode',
-    summary: 'grid particle lattice / connection sheet / fiber overlay を束ねた Form 系の構造束です。',
+    summary: 'grid particle lattice / connection sheet / fiber overlay を束ねた Schema 系の構造束です。',
     emphasis: ['grid lattice', 'connection mesh', 'fiber overlay'],
     postStackId: 'post-stack-particular-glow',
     solverFamilies: ['system-emitter', 'simulation-zone'],
@@ -159,9 +159,9 @@ export const TRAPCODE_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
   },
 {
     id: 'product-pack-trapcode-form-sdf-swarm',
-    label: 'Trapcode Form SDF Swarm',
+    label: 'Schema SDF Swarm',
     family: 'trapcode',
-    summary: 'instanced object swarm / SDF collision / ribbon trails を束ねた Form 拡張束です。',
+    summary: 'instanced object swarm / SDF collision / ribbon trails を束ねた Schema 拡張束です。',
     emphasis: ['instanced swarm', 'SDF collision', 'ribbon trails'],
     postStackId: 'post-stack-particular-glow',
     solverFamilies: ['system-emitter', 'gpu-vfx-graph'],

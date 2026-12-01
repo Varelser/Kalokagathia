@@ -40,7 +40,7 @@ export const CustomForceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ co
             className="mt-2 w-full rounded bg-black/40 border border-white/15 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
             placeholder={'// 例: vel.y += sin(pos.x * 0.05 + uTime) * 20.0 * uDelta;'}
           />
-          <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">VEX Deform Presets (名前付き変形)</div>
+          <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">Logos Deform Presets (名前付き変形)</div>
           <div className="flex flex-wrap gap-2">
             {VEX_PRESETS.map((preset) => (
               <button
@@ -54,7 +54,7 @@ export const CustomForceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ co
             ))}
           </div>
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-            Kinetix の VEX 変形4種を Custom Force のプリセットとして読み込みます（押すと即適用）。変形先の位置へ速度を寄せる方式で、他のフォースと併用できます。
+            Kinetix の Logos 変形4種を Custom Force のプリセットとして読み込みます（押すと即適用）。変形先の位置へ速度を寄せる方式で、他のフォースと併用できます。
           </div>
           <div className="mt-2 flex items-center gap-2">
             <button

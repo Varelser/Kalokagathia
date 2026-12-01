@@ -2,8 +2,16 @@ import React from 'react';
 import { StandaloneSynthWindow } from './StandaloneSynthWindow';
 import { PipelineGraphWindow } from './PipelineGraphWindow';
 import { PyroSourcesWindow } from './PyroSourcesWindow';
+import { CurveAssetsWindow } from './CurveAssetsWindow';
+import { NodeColorWindow } from './NodeColorWindow';
+import { ScriptBakeWindow } from './ScriptBakeWindow';
+import { AgeCurveWindow } from './AgeCurveWindow';
 import { PIPELINE_WINDOW_MODE_VALUE } from '../lib/pipelineGraphWindow';
 import { PYRO_SOURCE_WINDOW_MODE_VALUE } from '../lib/pyroSourceWindow';
+import { CURVE_ASSET_WINDOW_MODE_VALUE } from '../lib/curveAssetWindow';
+import { NODE_COLOR_WINDOW_MODE_VALUE } from '../lib/nodeColorWindow';
+import { SCRIPT_BAKE_WINDOW_MODE_VALUE } from '../lib/scriptBakeWindow';
+import { AGE_CURVE_WINDOW_MODE_VALUE } from '../lib/ageCurveWindow';
 
 type AppModeGateProps = React.PropsWithChildren<{
   appModeParam: string;
@@ -22,6 +30,18 @@ export const AppModeGate: React.FC<AppModeGateProps> = ({ appModeParam, appModeV
   }
   if (appMode === PYRO_SOURCE_WINDOW_MODE_VALUE) {
     return <PyroSourcesWindow />;
+  }
+  if (appMode === CURVE_ASSET_WINDOW_MODE_VALUE) {
+    return <CurveAssetsWindow />;
+  }
+  if (appMode === NODE_COLOR_WINDOW_MODE_VALUE) {
+    return <NodeColorWindow />;
+  }
+  if (appMode === SCRIPT_BAKE_WINDOW_MODE_VALUE) {
+    return <ScriptBakeWindow />;
+  }
+  if (appMode === AGE_CURVE_WINDOW_MODE_VALUE) {
+    return <AgeCurveWindow />;
   }
   return <>{children}</>;
 };

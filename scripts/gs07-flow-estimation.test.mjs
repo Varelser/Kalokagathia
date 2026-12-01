@@ -342,7 +342,10 @@ check('estimator: pooled agreement >= 80% (the registered line, as ruler sanity)
   }
   check('texunit: flow delta is +0 samplers across non-sampler option sets', flowNetZero, flowNetDetail);
   const order = normalizeGpgpuForceOrder('');
-  check('force order: flow is appended last (append-only discipline)', order[order.length - 1] === 'flow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 1] === 'flow');
+  // PATH-FOLLOW (2026-12-01) appended 'path-follow' after
+  // 'flow' under the same append-only discipline; 'flow'
+  // itself did not move. (Pin re-recorded at integration.)
+  check('force order: flow keeps its place, path-follow appended last (append-only discipline)', order[order.length - 2] === 'flow' && order[order.length - 1] === 'path-follow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 2] === 'flow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 1] === 'path-follow');
   check('force order: default order keeps every chunk exactly once', order.length === GPGPU_FORCE_CHUNK_NAMES.length && new Set(order).size === order.length);
 }
 

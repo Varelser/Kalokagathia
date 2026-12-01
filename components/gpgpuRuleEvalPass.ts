@@ -75,6 +75,11 @@ export interface GpgpuRuleEvalBindings {
   /** Density supply, sampled only when the fragment declares
    *  uDenTex (a live condition reads `den`). */
   denTex?: THREE.Texture | null;
+  /** Group aggregate supply (WP28 stage 3): one vec4 per
+   *  binding — (value, centroid xyz) — read only when the
+   *  fragment declares uAggData (a live condition reads an
+   *  agg_<nodeId> variable). */
+  aggData?: readonly THREE.Vector4[] | null;
   /** Contact supply (the contact pass's latest record, or
    *  its zero texture while suppressed), sampled only when
    *  the fragment declares uHitTex (a live condition reads
@@ -226,6 +231,9 @@ export class GpgpuRuleEvalPass {
         uAgeDenom: { value: 1 },
         uRadiusDenom: { value: 1 },
         uDenTex: { value: null as THREE.Texture | null },
+        uAggData: {
+          value: Array.from({ length: 16 }, () => new THREE.Vector4()),
+        },
         uHitTex: { value: null as THREE.Texture | null },
         uPredHoldTex: { value: null as THREE.Texture | null },
         uPredActivationTime: { value: 0 },
@@ -325,6 +333,14 @@ export class GpgpuRuleEvalPass {
     if (typeof bindings.ageDenom === 'number') u.uAgeDenom.value = bindings.ageDenom;
     if (typeof bindings.radiusDenom === 'number') u.uRadiusDenom.value = bindings.radiusDenom;
     u.uDenTex.value = bindings.denTex ?? null;
+    if (bindings.aggData && Array.isArray(u.uAggData.value)) {
+      const target = u.uAggData.value as THREE.Vector4[];
+      for (let i = 0; i < target.length; i += 1) {
+        const src = bindings.aggData[i];
+        if (src) target[i].copy(src);
+        else target[i].set(0, 0, 0, 0);
+      }
+    }
     u.uHitTex.value = bindings.hitTex ?? null;
     u.uPredHoldTex.value = bindings.holdTex ?? null;
     if (bindings.sdf) {
@@ -363,6 +379,22 @@ export class GpgpuRuleEvalPass {
    */
   get currentTarget(): THREE.WebGLRenderTarget | null {
     return this.lastWrite;
+  }
+
+  /**
+   * The render target the NEXT run will read as its previous
+   * state (GS-03 unit 2: the Aux REP seed write lands here,
+   * so a freshly spawned particle's first evaluation reads
+   * the seeded state as the state it carried in). Writing
+   * into it between runs never disturbs the latest output —
+   * the ping-pong's read side is by definition not the last
+   * write. Note the lazy reset: a seed written before the
+   * pass was ever run or reset is overwritten by the first
+   * run's reset, so the wiring resets a fresh pass
+   * explicitly before any seed can land.
+   */
+  get readTarget(): THREE.WebGLRenderTarget {
+    return this.pingA ? this.rtA : this.rtB;
   }
 
   dispose(): void {

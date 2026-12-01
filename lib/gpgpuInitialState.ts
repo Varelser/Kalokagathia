@@ -71,7 +71,20 @@ import type { StateCacheDataV2 } from './gpgpuStateCacheV2';
  *
  * What is restored: positions, velocities and age (via
  * the 'age' column) — plus, through the v2 driver, the
- * accumulated posture. What is NOT, and why:
+ * accumulated posture, and — through this v1 driver, since
+ * BK-RF-FIX — the liquid solver's parked q when the cache
+ * carries the liquid q channel (lib/gpgpuStateCache.ts).
+ * The q pair is the DFSPH solver's only frame-crossing
+ * state; without it a resumed liquid restarted from q = 0
+ * and diverged from the uninterrupted run at the first
+ * step (triage:
+ * kalokagathia-pro/REALFLOW_RESUME_DIVERGENCE_TRIAGE_RECORD.md).
+ * A cache WITHOUT the channel applies exactly as before
+ * (the solver restarts from q = 0 — the pre-channel
+ * behaviour of every cache written before the channel
+ * existed); a cache whose manifest declares the channel
+ * but whose data is missing refuses, like the v2 driver's
+ * posture discipline. What is NOT restored, and why:
  * - The Kuramoto phase (velocity w lane): the format
  *   stores velocities as triplets, so the phase is not in
  *   the cache; the restored lane is 0, the bake's own seed
@@ -281,11 +294,27 @@ export function applyStateCacheFrameAsInitialState(args: {
       'このキャッシュには年齢（age）属性が無いため、初期状態として適用できません。年齢は位置テクスチャの w レーンであり、形式側では age 属性列としてのみ保持されます（無い状態を勝手に作ることはしません）。',
     );
   }
+  // The liquid q channel is whole or absent (the format's
+  // own discipline, BK-RF-FIX): a manifest that declares it
+  // but carries no data — or a frame missing from the
+  // channel — refuses instead of applying without the
+  // solver state. A cache with no channel at all applies
+  // exactly as before (the solver restarts from q = 0).
+  let liquidQ: Float32Array | undefined;
+  if (cache.liquidQ) {
+    liquidQ = cache.liquidQ[frameIndex];
+    if (!liquidQ) {
+      return fail(`フレーム ${frameIndex} の液体 q データが q チャンネルにありません。ソルバ状態なしで適用することはしません。`);
+    }
+  } else if (manifest.liquidQ) {
+    return fail('マニフェストは液体 q チャンネルを宣言していますが、q データがありません。ソルバ状態なしで適用することはしません。');
+  }
   const initialData = buildGpgpuInitialDataFromStateFrame({
     count: manifest.count,
     positions: cache.positions[frameIndex],
     velocities: cache.velocities[frameIndex],
     ages: cache.attrFrames[ageIndex][frameIndex],
+    liquidQ,
   });
   if (!initialData) {
     return fail(`フレーム ${frameIndex} のバッファ長が粒子数と一致しません。`);

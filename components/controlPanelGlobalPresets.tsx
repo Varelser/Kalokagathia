@@ -1,6 +1,6 @@
 import React from 'react';
 import { Bookmark, Pause, Save } from 'lucide-react';
-import { PRESET_CATEGORY_OPTIONS, getPresetCategories, getPresetPerformanceTier, getPresetSearchText } from '../lib/presetCatalog';
+import { PRESET_CATEGORY_OPTIONS, getPresetCategories, getPresetPerformanceTier, getPresetSearchText, presetCategoryLabel } from '../lib/presetCatalog';
 import { PRESET_HIERARCHY, filterPresetsByHierarchy, getPresetHierarchyPlacement } from '../lib/presetHierarchy';
 import { PARTIAL_GROUPS } from '../lib/presetPartial';
 import {
@@ -356,7 +356,7 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
                 : 'border-white/15 bg-transparent text-white/55 hover:border-white/35 hover:text-white/80'
             }`}
           >
-            {category}
+            {presetCategoryLabel(category)}
           </button>
         ))}
       </div>

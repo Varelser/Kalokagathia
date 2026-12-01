@@ -170,7 +170,7 @@ check('geom material carries the six shadow-map uniform entries',
 check('mesh-assets swap path evaluates the shadow-map predicate',
   meshAssetsSrc.includes('shadowMapVariantOn(config)')
   && meshAssetsSrc.includes('shadowMap: smap')
-  && meshAssetsSrc.includes('config.gpgpuShadowMapStrength, gl]'));
+  && meshAssetsSrc.includes('config.gpgpuShadowMapStrength, config.gpgpuOpacityMapSource, gl]'));
 const visualUpdatesSrc = readFileSync(join(ROOT, 'components', 'gpgpuVisualUpdates.ts'), 'utf8');
 check('per-frame sync writes the geom shadow uniforms under the guard',
   visualUpdatesSrc.includes('if (geomMat.uniforms.uShadowMapTex) {')

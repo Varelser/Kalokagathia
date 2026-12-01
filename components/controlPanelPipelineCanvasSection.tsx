@@ -11,8 +11,16 @@ import {
   type PipelineGraphNode,
 } from '../lib/pipelineGraph';
 import { GPGPU_FORCE_CHUNK_NAMES } from '../lib/gpgpuForceOrder';
+import {
+  groupAssetGraphOfNode,
+  instantiateGroupAsset,
+  parseGroupAssets,
+  removeGroupAsset,
+  serializeGroupAssets,
+  upsertGroupAsset,
+} from '../lib/pipelineGroupAssets';
 import { analyzePipelineWebGpuCoverage } from '../lib/pipelineCross';
-import { parseGpgpuGroups } from '../lib/gpgpuGroups';
+import { parseGpgpuGroups, groupTreeSummary } from '../lib/gpgpuGroups';
 import { normalizeAttrExprs } from '../lib/gpgpuAttributes';
 import {
   loadPipelineCore,
@@ -156,6 +164,8 @@ export const PipelineCanvasSection: React.FC<{
   const [openBoxes, setOpenBoxes] = React.useState<string[]>([]);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [paletteKind, setPaletteKind] = React.useState('expression');
+  const [assetName, setAssetName] = React.useState('');
+  const [assetPick, setAssetPick] = React.useState('');
   const [status, setStatus] = React.useState('');
   const [pending, setPending] = React.useState<{ proposal: PipelineConversionProposal; wire: Wire } | null>(null);
 
@@ -468,6 +478,64 @@ export const PipelineCanvasSection: React.FC<{
     commit(result.graph, `ノード「${result.node.label}」を追加しました。`);
   };
 
+  // -- group assets (node bundle, reuse grammar) -----------------------------
+  // Reuse is by copy: importing inserts a cluster node with
+  // a deep copy of the asset's subgraph plus a provenance
+  // note; saving reads the selected cluster's embedded
+  // graph into the asset document (same name = version +1).
+  const groupAssets = React.useMemo(
+    () => parseGroupAssets(config.gpgpuPipelineGroupAssets).assets,
+    [config.gpgpuPipelineGroupAssets],
+  );
+
+  const handleSaveAsset = () => {
+    const name = assetName.trim();
+    if (!selected || selected.kind !== 'cluster') {
+      setStatus('資産として保存できるのは、選択中のクラスタ（グループ）だけです。');
+      return;
+    }
+    if (!name) {
+      setStatus('資産の名前を入力してください。');
+      return;
+    }
+    const body = groupAssetGraphOfNode(selected);
+    if (!body) {
+      setStatus('選択中のクラスタに有効なサブグラフがありません。');
+      return;
+    }
+    const next = upsertGroupAsset(parseGroupAssets(config.gpgpuPipelineGroupAssets), name, body);
+    if (!next) {
+      setStatus('資産を保存できませんでした（件数の上限か、グラフが無効です）。');
+      return;
+    }
+    write('gpgpuPipelineGroupAssets', serializeGroupAssets(next));
+    const saved = next.assets.find((a) => a.name === name);
+    setStatus(`グループ資産「${name}」（版 ${saved?.version ?? 1}）を保存しました。`);
+  };
+
+  const handleImportAsset = () => {
+    const asset = groupAssets.find((a) => a.name === assetPick) ?? groupAssets[0];
+    if (!asset) {
+      setStatus('取り込めるグループ資産がありません。');
+      return;
+    }
+    const result = instantiateGroupAsset(graph, asset);
+    if (!result) {
+      setStatus('資産を取り込めませんでした（グラフの上限）。');
+      return;
+    }
+    setSelectedId(result.node.id);
+    commit(result.graph, `グループ資産「${asset.name}」（版 ${asset.version}）をコピーとして取り込みました。元の資産の変更は波及しません。`);
+  };
+
+  const handleRemoveAsset = () => {
+    const asset = groupAssets.find((a) => a.name === assetPick) ?? groupAssets[0];
+    if (!asset) return;
+    const next = removeGroupAsset(parseGroupAssets(config.gpgpuPipelineGroupAssets), asset.name);
+    write('gpgpuPipelineGroupAssets', serializeGroupAssets(next));
+    setStatus(`グループ資産「${asset.name}」を削除しました（取り込み済みのコピーには影響しません）。`);
+  };
+
   const handleRemove = (nodeId: string) => {
     const next = removePipelineNode(graph, nodeId);
     if (!next) return;
@@ -527,6 +595,29 @@ export const PipelineCanvasSection: React.FC<{
           ノード {graph.nodes.length} 件・配線 {graph.edges.length} 件
           {graph.nodes.length === 0 ? '（未使用：従来どおり）' : ''}
         </span>
+        {(() => {
+          // WP28 stage 2: read-only summary of the group tree
+          // (display only — authoring lives in the graph window).
+          const defs = parseGpgpuGroups(config.gpgpuGroupsData ?? '');
+          if (defs.length === 0 || !defs.some((d) => d.parentId !== undefined)) return null;
+          const summary = groupTreeSummary(defs);
+          return (
+            <span className="text-[10px] text-white/40">
+              グループの木: 最上位 {summary.roots} 件・深さ {summary.depth}・枝の最大 {summary.maxChildren} 件
+            </span>
+          );
+        })()}
+        {(() => {
+          // WP28 stage 3: read-only summary of the group
+          // aggregate supply state (display only).
+          const aggCount = graph.nodes.filter((n) => n.kind === 'group-aggregate').length;
+          if (aggCount === 0) return null;
+          return (
+            <span className="text-[10px] text-white/40">
+              集計の供給: 実行で有効（集計ノード {aggCount} 件）
+            </span>
+          );
+        })()}
         {!embeddedInGraphWindow && (
           <>
             <span className="flex-1" />
@@ -682,6 +773,26 @@ export const PipelineCanvasSection: React.FC<{
             <button onClick={handleAdd} disabled={isPublicLibrary} className={smallButtonClass}>+ ノード追加</button>
             <button onClick={() => { persistLayout({}); }} className={smallButtonClass}>自動整列</button>
             <span className="text-[9px] text-white/40">出力ポート（右の白丸）から入力ポート（左の丸）へドラッグして配線します</span>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-1">
+            <span className="text-[10px] text-white/60">グループ資産（コピーで再利用）:</span>
+            <select value={assetPick || groupAssets[0]?.name || ''} onChange={(event) => setAssetPick(event.target.value)}
+              disabled={isPublicLibrary || groupAssets.length === 0} aria-label="取り込むグループ資産"
+              className="rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40">
+              {groupAssets.map((asset) => (
+                <option key={asset.name} value={asset.name} className="bg-neutral-900">
+                  {asset.name}（版 {asset.version}）
+                </option>
+              ))}
+            </select>
+            <button onClick={handleImportAsset} disabled={isPublicLibrary || groupAssets.length === 0} className={smallButtonClass}>取り込む</button>
+            <button onClick={handleRemoveAsset} disabled={isPublicLibrary || groupAssets.length === 0} className={smallButtonClass}>資産を削除</button>
+            <input type="text" value={assetName} onChange={(event) => setAssetName(event.target.value)}
+              placeholder="資産名" aria-label="保存する資産の名前" disabled={isPublicLibrary}
+              className="w-28 rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40" />
+            <button onClick={handleSaveAsset} disabled={isPublicLibrary || !selected || selected.kind !== 'cluster'} className={smallButtonClass}>選択中のクラスタを資産として保存</button>
+            <span className="text-[9px] text-white/40">取り込みはコピーです（出典と版はノードに注記され、元の変更は波及しません）</span>
           </div>
 
           {graph.edges.length > 0 && (

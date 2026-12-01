@@ -5,6 +5,7 @@ import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDispla
 import { Slider, Toggle } from './controlPanelParts';
 import { KINETIX_COLOR_GRADIENTS, getKinetixGradientPreset, legacyGradientStopsList, resolveGradientStopsList } from '../lib/kinetixGradients';
 import { GradImageBlock } from './controlPanelGlobalDisplayGpgpuForcesMapBlocks';
+import { NodeColorRow } from './controlPanelNodeColorRow';
 
 /**
  * Arbitrary gradient stop list (Phase BE). While the config pair
@@ -194,20 +195,36 @@ export const GlobalDisplayGpgpuForcesAuxColorSection: React.FC<GlobalDisplayEffe
       )}
     </div>
 
+    {/* Node colour graph (node→GLSL stage 1): summary row
+        only — the editing surface is its own window. While
+        enabled and compiling, the graph replaces the points
+        colour decision (the age / gradient paths below). */}
+    <div className="mt-4 border-t border-white/10 pt-4">
+      <NodeColorRow config={config} updateConfig={updateConfig} />
+      <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+        有効化されコンパイルが通ったとき、点描画の色の決定がグラフの出力に置き換わります。エラーがある間は差し込まれません（エラーは編集ウィンドウとこの行に表示されます）。色マスターがオフのときは働きません。
+      </div>
+    </div>
+
     {/* Color over Lifetime */}
     <div className="mt-4 border-t border-white/10 pt-4">
       <Toggle label="Color over Lifetime" value={config.gpgpuAgeColorEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuAgeColorEnabled', v)} />
       {config.gpgpuAgeColorEnabled && (
-        <div className="flex gap-3 mt-2">
-          <div className="flex-1">
-            <div className="mb-1 text-[9px] opacity-60 uppercase tracking-widest">Young</div>
-            <input type="color" value={config.gpgpuAgeColorYoung} onChange={(e) => updateConfig('gpgpuAgeColorYoung', e.target.value)} className="h-8 w-full cursor-pointer rounded border border-white/20 bg-transparent p-0.5" />
+        <>
+          <div className="flex gap-3 mt-2">
+            <div className="flex-1">
+              <div className="mb-1 text-[9px] opacity-60 uppercase tracking-widest">Young</div>
+              <input type="color" value={config.gpgpuAgeColorYoung} onChange={(e) => updateConfig('gpgpuAgeColorYoung', e.target.value)} className="h-8 w-full cursor-pointer rounded border border-white/20 bg-transparent p-0.5" />
+            </div>
+            <div className="flex-1">
+              <div className="mb-1 text-[9px] opacity-60 uppercase tracking-widest">Old</div>
+              <input type="color" value={config.gpgpuAgeColorOld} onChange={(e) => updateConfig('gpgpuAgeColorOld', e.target.value)} className="h-8 w-full cursor-pointer rounded border border-white/20 bg-transparent p-0.5" />
+            </div>
           </div>
-          <div className="flex-1">
-            <div className="mb-1 text-[9px] opacity-60 uppercase tracking-widest">Old</div>
-            <input type="color" value={config.gpgpuAgeColorOld} onChange={(e) => updateConfig('gpgpuAgeColorOld', e.target.value)} className="h-8 w-full cursor-pointer rounded border border-white/20 bg-transparent p-0.5" />
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+            点描画とプール形式のスプラットに届きます。取り込み列のスプラットには年齢の供給が無いため届きません（代用はしません）。
           </div>
-        </div>
+        </>
       )}
     </div>
 
@@ -335,6 +352,9 @@ export const GlobalDisplayGpgpuForcesAuxColorSection: React.FC<GlobalDisplayEffe
               Noise Field は粒子の位置におけるノイズ場の値でグラデーションを引きます。年齢や乱数ではなく空間の場が色を決め、場の時間発展（Evolve）を上げると色がゆっくり流れます。場の細かさ・発展・サイズ／変位への供給は Layer Maps の「Noise Field Map」で制御します（場は Curl フォースと同じ vnoise です）。
             </div>
           )}
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+            適用範囲: 点描画のほか、スプラット描画（Spatial／Height／Image、プール形式では Life も）と Pyro 体積描画にも届きます。体積側のドライバは温度に固定です（この Driver 選択とは独立）。Velocity／Prism／Blackbody／Noise のドライバはスプラットには供給が無いため届きません。
+          </div>
         </>
       )}
       <div className="mt-3">

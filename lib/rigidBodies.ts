@@ -75,6 +75,7 @@ import { buildObbsForCells, obbBoxInertia, obbInertiaFactor, obbInertiaResponse,
 import type { RigidObb } from './rigidObb';
 import { sampleCurlFieldFast } from './fieldGlyphSampling';
 import type { CurlFieldParams } from './fieldGlyphSampling';
+import { couplingCalibrationScale } from './coupling';
 
 /** Hard body budget: the fracture clamp caps cells at this count.
  * Raised 64 → 256 in UE5 #35 G-B stage 2 (the B1 broadphase made
@@ -1950,6 +1951,22 @@ export function rigidCurlParamsFromConfig(config: ParticleConfig, time: number):
 }
 
 /**
+ * 基-1 (変換定数の連成登録簿への寄せ, 2026-12-01): the curl →
+ * rigid conversion factor 20.0 * 60.0 is owned by the coupling
+ * registry (lib/coupling.ts, pair 'field-rigid-curl',
+ * calibration.scale = 1200) and referenced from here instead of
+ * being restated at each call site. The evaluation order of the
+ * gain product (curlStrength * 20.0 * 60.0 * forceScale) is kept
+ * bit-exact: FIELD_RIGID_CURL_PER_STEP is scale / 60.0, which is
+ * exactly 20.0 (1200 / 60 is exact in IEEE 754), so the gain
+ * expression in the fillers below rounds identically to the
+ * pre-registry form. Bit-identity is pinned by
+ * scripts/wavec-ki1-calibration.test.mjs.
+ */
+const FIELD_RIGID_CURL_SCALE = couplingCalibrationScale('field-rigid-curl');
+const FIELD_RIGID_CURL_PER_STEP = FIELD_RIGID_CURL_SCALE / 60.0;
+
+/**
  * Fill `out` (3 floats per body) with the curl coupling
  * acceleration for every body, sampled at the body's centre of
  * mass (Round 84 gap 3, stage 1). The conversion follows the
@@ -1970,7 +1987,7 @@ export function fillRigidCurlAccel(
   forceScale: number,
   out: Float32Array,
 ): Float32Array {
-  const k = curlStrength * 20.0 * 60.0 * forceScale;
+  const k = curlStrength * FIELD_RIGID_CURL_PER_STEP * 60.0 * forceScale;
   const bodies = state.bodies;
   for (let i = 0; i < bodies.length; i++) {
     // The fast sampler returns a shared scratch — consumed
@@ -2002,7 +2019,7 @@ export function fillRigidCurlAngAccel(
   forceScale: number,
   out: Float32Array,
 ): Float32Array {
-  const k = curlStrength * 20.0 * 60.0 * forceScale;
+  const k = curlStrength * FIELD_RIGID_CURL_PER_STEP * 60.0 * forceScale;
   const bodies = state.bodies;
   for (let i = 0; i < bodies.length; i++) {
     const body = bodies[i];

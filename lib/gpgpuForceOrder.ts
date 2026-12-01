@@ -115,6 +115,14 @@ export const GPGPU_FORCE_CHUNK_NAMES = [
   // byte-identical. Appended last (the append-only discipline
   // again).
   'flow',
+  // PATH-FOLLOW: the main pool's own path-follow force over
+  // the shared path asset (lib/gpgpuPathFollow.ts), with the
+  // attachment hold on the same chunk. Variant-gated
+  // identically: spliced in only while the follow force or
+  // the hold can act, so the default-order assembly without
+  // the variant stays byte-identical. Appended last (the
+  // append-only discipline again).
+  'path-follow',
 ] as const;
 
 export type GpgpuForceChunkName = (typeof GPGPU_FORCE_CHUNK_NAMES)[number];

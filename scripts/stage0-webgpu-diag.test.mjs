@@ -31,7 +31,7 @@ const check = (name, cond, detail = '') => {
 await build({
   stdin: {
     contents: `
-      export { describeWebGPUDiagSnapshot, WEBGPU_DIAG_STALE_FRAME_LAG, WEBGPU_DIAG_STALE_AGE_MS } from './lib/webgpuDiagSnapshot.ts';
+      export { describeWebGPUDiagSnapshot, resolveDiagReadback, WEBGPU_DIAG_STALE_FRAME_LAG, WEBGPU_DIAG_STALE_AGE_MS } from './lib/webgpuDiagSnapshot.ts';
     `,
     resolveDir: ROOT, loader: 'ts',
   },
@@ -39,7 +39,7 @@ await build({
 });
 const lib = await import(pathToFileURL(BUNDLE).href);
 unlinkSync(BUNDLE);
-const { describeWebGPUDiagSnapshot, WEBGPU_DIAG_STALE_FRAME_LAG, WEBGPU_DIAG_STALE_AGE_MS } = lib;
+const { describeWebGPUDiagSnapshot, resolveDiagReadback, WEBGPU_DIAG_STALE_FRAME_LAG, WEBGPU_DIAG_STALE_AGE_MS } = lib;
 
 // ── Freshness contract ──────────────────────────────────────
 const snap = (frame, capturedAtMs) => ({
@@ -151,6 +151,72 @@ check('DiagnosticFrameContext carries the route',
   aovSrc.includes("route?: 'webgl' | 'webgpu';"));
 check('DiagnosticFrameContext carries the WebGPU state',
   aovSrc.includes('webgpuState?: WebGPUComputeState | null;'));
+
+// ── ETC-DIAG: route-aware readback resolution (pure) ───────
+const resWebgl = resolveDiagReadback('webgl', null, 7, 1000);
+check('resolve: webgl route reads the WebGL targets', resWebgl.kind === 'webgl');
+const resWebglSnap = resolveDiagReadback('webgl', snap(3, 900), 7, 1000);
+check('resolve: webgl route ignores any snapshot', resWebglSnap.kind === 'webgl');
+const resNone = resolveDiagReadback('webgpu', null, 7, 1000);
+check('resolve: webgpu without snapshot is not-ready (never frozen targets)', resNone.kind === 'webgpu-not-ready');
+check('resolve: not-ready meta reports unavailable + stale', resNone.meta.available === false && resNone.meta.stale === true);
+const snapObj = snap(10, 1000);
+const resSnap = resolveDiagReadback('webgpu', snapObj, 10, 1100);
+check('resolve: webgpu with snapshot serves the snapshot', resSnap.kind === 'webgpu-snapshot');
+check('resolve: served snapshot is the stored pair itself', resSnap.kind === 'webgpu-snapshot' && resSnap.snapshot === snapObj);
+check('resolve: served meta is fresh at the bound', resSnap.kind === 'webgpu-snapshot' && resSnap.meta.stale === false && resSnap.meta.frame === 10);
+const resStale = resolveDiagReadback('webgpu', snap(1, 1000), 99, 1000);
+check('resolve: a stale snapshot is still served, labelled stale', resStale.kind === 'webgpu-snapshot' && resStale.meta.stale === true);
+
+// ── ETC-DIAG wiring (string pins) ───────────────────────────
+check('pair readback for stepping callers is exported',
+  computeSrc.includes('export async function readbackWebGPUDiagSnapshotPair('));
+const pairBlock = computeSrc.slice(
+  computeSrc.indexOf('export async function readbackWebGPUDiagSnapshotPair('),
+  computeSrc.indexOf('export function ensureWebGPUFreeList'),
+);
+check('pair readback waits for the frame staged at call time',
+  pairBlock.includes('const target = state.diagStagedFrame;') && pairBlock.includes('snap.frame >= target'));
+check('pair readback kicks the snapshot refresh while waiting',
+  pairBlock.includes('refreshWebGPUDiagSnapshot(state);'));
+check('pair readback returns null instead of another route\'s data',
+  pairBlock.includes('if (target < 0) return null;') && pairBlock.includes('return null;'));
+
+check('shared route-aware pair helper exists in the scene system',
+  sceneSrc.includes('const readDiagFramePair = (ctx: DiagnosticFrameContext) => {'));
+check('shared helper resolves through the pure decision',
+  sceneSrc.includes('resolveDiagReadback('));
+const rawBlock = sceneSrc.slice(
+  sceneSrc.indexOf('captureParticlesRaw: () => {'),
+  sceneSrc.indexOf('runDeterministicCapture: async'),
+);
+check('captureParticlesRaw serves the route-aware pair', rawBlock.includes('readDiagFramePair(ctx)'));
+check('captureParticlesRaw reports not-ready on the WebGPU route',
+  rawBlock.includes("error: 'diag-snapshot-not-ready'"));
+const grainsBlock = sceneSrc.slice(
+  sceneSrc.indexOf('captureGrainsMetrics: (gd: number, floorY?: number) => {'),
+  sceneSrc.indexOf('saveCheckpoint: () => {'),
+);
+check('captureGrainsMetrics branches on the route', grainsBlock.includes("if (ctx.route === 'webgpu') {"));
+check('captureGrainsMetrics reports not-ready instead of measuring frozen data',
+  grainsBlock.includes("error: 'diag-snapshot-not-ready'"));
+check('captureGrainsMetrics still reads posOut on the WebGL route',
+  grainsBlock.includes('gl.readRenderTargetPixels(ctx.posOut, 0, 0, t, t, diagPosBufRef.current);'));
+check('frame provider is registered async (WebGPU pair is awaited)',
+  sceneSrc.includes('registerStateCacheFrameProvider(async () => {'));
+check('frame provider serves the WebGPU pair on the WebGPU route',
+  sceneSrc.includes('const pair = await readbackWebGPUDiagSnapshotPair(wg);'));
+check('frame provider refuses when no WebGPU pair completes',
+  sceneSrc.includes("error: 'webgpu-diag-readback-unavailable'"));
+
+const captureModSrc = readFileSync(join(ROOT, 'lib', 'gpgpuStateCacheCapture.ts'), 'utf8');
+check('frame provider type admits a promise',
+  captureModSrc.includes('| Promise<StateCacheFrameSnapshot | { error: string } | null>;'));
+check('capture job awaits the per-frame provider',
+  captureModSrc.includes('const snapshot = await currentProvider();'));
+const measureSrc = readFileSync(join(ROOT, 'lib', 'gpgpuDeterministicMeasure.ts'), 'utf8');
+check('deterministic measurement awaits the per-sample provider',
+  measureSrc.includes('const snapshot = await provider();'));
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

@@ -11,6 +11,14 @@ import {
   designerBlockModelEmitters,
   designerBlockModelHasDeformOps,
   designerBlockModelHasEmitters,
+  designerBlockModelHasNamedLists,
+  designerBlockModelNamedLists,
+  designerBlockModelHasAttrDefinitions,
+  designerBlockModelAttrDefinitions,
+  designerBlockModelHasCurveAssets,
+  designerBlockModelCurveAssets,
+  designerBlockModelHasGroupAssets,
+  designerBlockModelGroupAssets,
   designerBlockModelToConfigUpdates,
   layoutDesignerBlockModel,
   loadDesignerBlockRecords,
@@ -134,13 +142,21 @@ export const DesignerSection: React.FC<{
       gpgpuGroupsData: config.gpgpuGroupsData,
       gpgpuEmitters: config.gpgpuEmitters,
       gpgpuEmitDeform: config.gpgpuEmitDeform,
+      gpgpuNamedLists: config.gpgpuNamedLists,
+      gpgpuAttrDefinitions: config.gpgpuAttrDefinitions,
+      gpgpuCurveAssets: config.gpgpuCurveAssets,
+      gpgpuPipelineGroupAssets: config.gpgpuPipelineGroupAssets,
     }),
-    [config.gpgpuParticleRules, config.gpgpuGroupsData, config.gpgpuEmitters, config.gpgpuEmitDeform],
+    [config.gpgpuParticleRules, config.gpgpuGroupsData, config.gpgpuEmitters, config.gpgpuEmitDeform, config.gpgpuNamedLists, config.gpgpuAttrDefinitions, config.gpgpuCurveAssets, config.gpgpuPipelineGroupAssets],
   );
   const ruleCount = model.nodes.filter((node) => node.kind === 'rule').length;
   const groupCount = model.nodes.filter((node) => node.kind === 'group' && !node.dangling).length;
   const emitterCount = designerBlockModelEmitters(model).length;
   const deformCount = designerBlockModelDeformOps(model).length;
+  const namedListCount = designerBlockModelNamedLists(model).length;
+  const attrDefinitionCount = designerBlockModelAttrDefinitions(model).length;
+  const curveAssetCount = designerBlockModelCurveAssets(model).length;
+  const groupAssetCount = designerBlockModelGroupAssets(model).length;
 
   const persist = (next: DesignerBlockRecord[]): boolean => {
     const storage = defaultDesignerBlocksStorage();
@@ -168,6 +184,10 @@ export const DesignerSection: React.FC<{
       const attachments = [
         designerBlockModelHasEmitters(record.model) ? `エミッタ ${emitterCount} 件` : null,
         designerBlockModelHasDeformOps(record.model) ? `変形 ${deformCount} 件` : null,
+        designerBlockModelHasNamedLists(record.model) ? `列 ${namedListCount} 件` : null,
+        designerBlockModelHasAttrDefinitions(record.model) ? `属性定義 ${attrDefinitionCount} 件` : null,
+        designerBlockModelHasCurveAssets(record.model) ? `カーブ ${curveAssetCount} 件` : null,
+        designerBlockModelHasGroupAssets(record.model) ? `グループ資産 ${groupAssetCount} 件` : null,
       ].filter(Boolean).join('・');
       setStatus(`現在の構成を「${record.name}」として保存しました（ルール ${ruleCount} 件・グループ ${groupCount} 件${attachments ? `・${attachments}` : ''}）。`);
     }
@@ -194,6 +214,22 @@ export const DesignerSection: React.FC<{
       write('gpgpuEmitDeform', updates.gpgpuEmitDeform);
       wrote.push('変形スタック');
     }
+    if (updates.gpgpuNamedLists !== undefined) {
+      write('gpgpuNamedLists', updates.gpgpuNamedLists);
+      wrote.push('名前つき列');
+    }
+    if (updates.gpgpuAttrDefinitions !== undefined) {
+      write('gpgpuAttrDefinitions', updates.gpgpuAttrDefinitions);
+      wrote.push('属性定義');
+    }
+    if (updates.gpgpuCurveAssets !== undefined) {
+      write('gpgpuCurveAssets', updates.gpgpuCurveAssets);
+      wrote.push('カーブ資産');
+    }
+    if (updates.gpgpuPipelineGroupAssets !== undefined) {
+      write('gpgpuPipelineGroupAssets', updates.gpgpuPipelineGroupAssets);
+      wrote.push('グループ資産');
+    }
     setStatus(
       wrote.length > 0
         ? `「${record.name}」を適用しました。ルールとグループに加え、構成が持つ${wrote.join('と')}も書き戻されました。他の設定には触れていません。`
@@ -216,7 +252,7 @@ export const DesignerSection: React.FC<{
       <div className="mb-3">
         <FlowDiagram model={model} />
         <p className="text-[10px] text-white/35 mt-1">
-          ルール {ruleCount} 件・グループ {groupCount} 件{emitterCount > 0 ? `・エミッタ ${emitterCount} 件` : ''}{deformCount > 0 ? `・変形 ${deformCount} 件` : ''}。破線は参照（ルール→グループ／合成グループの構成元）、実線はデータの流れと評価順です。無効なルールと未定義のグループ参照は薄く表示されます。
+          ルール {ruleCount} 件・グループ {groupCount} 件{emitterCount > 0 ? `・エミッタ ${emitterCount} 件` : ''}{deformCount > 0 ? `・変形 ${deformCount} 件` : ''}{namedListCount > 0 ? `・列 ${namedListCount} 件` : ''}{attrDefinitionCount > 0 ? `・属性定義 ${attrDefinitionCount} 件` : ''}{groupAssetCount > 0 ? `・グループ資産 ${groupAssetCount} 件` : ''}。破線は参照（ルール→グループ／合成グループの構成元）、実線はデータの流れと評価順です。無効なルールと未定義のグループ参照は薄く表示されます。
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -243,11 +279,15 @@ export const DesignerSection: React.FC<{
             const groups = record.model.nodes.filter((node) => node.kind === 'group' && !node.dangling).length;
             const emitters = designerBlockModelHasEmitters(record.model) ? designerBlockModelEmitters(record.model).length : 0;
             const deformOps = designerBlockModelHasDeformOps(record.model) ? designerBlockModelDeformOps(record.model).length : 0;
+            const namedLists = designerBlockModelHasNamedLists(record.model) ? designerBlockModelNamedLists(record.model).length : 0;
+            const attrDefs = designerBlockModelHasAttrDefinitions(record.model) ? designerBlockModelAttrDefinitions(record.model).length : 0;
+            const curves = designerBlockModelHasCurveAssets(record.model) ? designerBlockModelCurveAssets(record.model).length : 0;
+            const groupAssets = designerBlockModelHasGroupAssets(record.model) ? designerBlockModelGroupAssets(record.model).length : 0;
             return (
               <div key={record.id} className="flex flex-wrap items-center gap-2 rounded border border-white/10 px-2 py-1.5">
                 <span className="text-[11px] text-white/85">{record.name}</span>
                 <span className="text-[10px] text-white/40">
-                  {record.kind === 'template' ? '雛形' : '構成'} · ルール {rules} · グループ {groups}{emitters > 0 ? ` · エミッタ ${emitters}` : ''}{deformOps > 0 ? ` · 変形 ${deformOps}` : ''} · {new Date(record.createdAt).toLocaleDateString()}
+                  {record.kind === 'template' ? '雛形' : '構成'} · ルール {rules} · グループ {groups}{emitters > 0 ? ` · エミッタ ${emitters}` : ''}{deformOps > 0 ? ` · 変形 ${deformOps}` : ''}{namedLists > 0 ? ` · 列 ${namedLists}` : ''}{attrDefs > 0 ? ` · 属性定義 ${attrDefs}` : ''}{curves > 0 ? ` · カーブ ${curves}` : ''}{groupAssets > 0 ? ` · グループ資産 ${groupAssets}` : ''} · {new Date(record.createdAt).toLocaleDateString()}
                 </span>
                 <span className="flex-1" />
                 <button

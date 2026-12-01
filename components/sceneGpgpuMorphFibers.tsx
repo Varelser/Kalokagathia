@@ -11,11 +11,14 @@
 // component mounts only when the fiber key is on, so the default
 // scene pays nothing for it.
 
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import { buildMorphFiberStrands } from '../lib/morphFiber';
+import { buildGuideFiberStrands, prepareGuideCurves } from '../lib/guideFiber';
+import { loadGroomMap, type GroomMapData } from '../lib/groomMap';
+import { curveAssetPaths } from '../lib/gpgpuCurveAssets';
 import { buildGpgpuInitialData } from '../lib/gpgpuInitialData';
 import { distributionActive, resolveDistributionOps } from '../lib/gpgpuDistribution';
 import { deformVariantActive, resolveConfigDeformOps } from '../lib/gpgpuDeformStack';
@@ -28,6 +31,21 @@ type Props = {
 const FIBER_BAKE_TEX_SIZE = 96;
 
 export const GpgpuMorphFibers: React.FC<Props> = React.memo(({ config }) => {
+  // Groom map (brush grooming): decoded asynchronously;
+  // until it lands the strands keep the conventional
+  // field, then rebuild once with the map applied.
+  const [groomMap, setGroomMap] = useState<GroomMapData | null>(null);
+  useEffect(() => {
+    if (config.gpgpuMorphFiberGroomField !== 'map' || !config.gpgpuMorphFiberGroomMap) {
+      setGroomMap(null);
+      return;
+    }
+    let live = true;
+    void loadGroomMap(config.gpgpuMorphFiberGroomMap).then((data) => {
+      if (live) setGroomMap(data);
+    });
+    return () => { live = false; };
+  }, [config.gpgpuMorphFiberGroomField, config.gpgpuMorphFiberGroomMap]);
   const strands = useMemo(() => {
     if (!config.gpgpuMorphFiberEnabled) return null;
     const count = FIBER_BAKE_TEX_SIZE * FIBER_BAKE_TEX_SIZE;
@@ -83,6 +101,24 @@ export const GpgpuMorphFibers: React.FC<Props> = React.memo(({ config }) => {
         normals[i * 3 + 2] = bake.normalData[i * 4 + 2];
       }
     }
+    // Generation source (fiber bundle, guide generation):
+    // 'guide' interpolates the curve assets' shapes at
+    // the roots instead of the parametric growth. The
+    // generation is this memo's static evaluation — it
+    // re-runs only when the config state changes.
+    if (config.gpgpuMorphFiberSource === 'guide') {
+      const guides = prepareGuideCurves(
+        curveAssetPaths(config.gpgpuCurveAssets),
+        Math.max(0.01, config.gpgpuBounceRadius),
+      );
+      if (guides.length === 0) return null;
+      return buildGuideFiberStrands(points, count, guides, {
+        count: config.gpgpuMorphFiberCount,
+        length: config.gpgpuMorphFiberLength * Math.max(0.01, config.gpgpuBounceRadius),
+        seed: config.gpgpuSeed,
+        radius: config.gpgpuMorphFiberGuideRadius,
+      });
+    }
     return buildMorphFiberStrands(points, normals, count, {
       count: config.gpgpuMorphFiberCount,
       length: config.gpgpuMorphFiberLength * Math.max(0.01, config.gpgpuBounceRadius),
@@ -95,8 +131,11 @@ export const GpgpuMorphFibers: React.FC<Props> = React.memo(({ config }) => {
       // Groom field (Phase 15): 'uniform' keeps the AL path identical.
       groomField: config.gpgpuMorphFiberGroomField,
       groomFieldScale: config.gpgpuMorphFiberGroomFieldScale,
+      groomMap: groomMap
+        ? { map: groomMap, radius: Math.max(0.01, config.gpgpuBounceRadius) }
+        : null,
     });
-  }, [config]);
+  }, [config, groomMap]);
 
   const geometry = useMemo(() => {
     if (!strands || strands.strandCount === 0) return null;

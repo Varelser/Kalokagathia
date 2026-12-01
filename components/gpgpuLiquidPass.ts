@@ -1132,6 +1132,18 @@ export class GpgpuLiquidPass {
     return this.stateA[this.readIdx].texture;
   }
 
+  /** Supply the resolved effective speed clamp (GS-17: the
+   *  Froude-derived ResolvedLiquid.maxSpeed). The apply
+   *  stage's uMaxSpeed is seeded with the λ=1 constant at
+   *  construction and has no other update path; the runner
+   *  calls this once per solve step with the current
+   *  resolution, so a λ≠1 configuration clamps on the GPU
+   *  path exactly as the twin does. Plain assignment, the
+   *  same discipline as setKernelUniforms. */
+  setMaxSpeed(maxSpeed: number): void {
+    this.applyMat.uniforms.uMaxSpeed.value = maxSpeed;
+  }
+
   /** Measure the maximum speed in a velocity texture (the
    *  CFL estimation's input): one reduction render into a
    *  1×1 target plus a 1-texel readback. The value is a

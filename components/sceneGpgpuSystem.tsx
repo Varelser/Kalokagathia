@@ -16,7 +16,8 @@ import {
   saveLiveCheckpoint,
 } from '../lib/gpgpuCheckpointBridge';
 import { runDeterministicMeasurement } from '../lib/gpgpuDeterministicMeasure';
-import { trailAuxActive } from '../lib/trailAux';
+import { resolveTrailAuxLifeSeconds, trailAuxActive } from '../lib/trailAux';
+import { auxRulesEnabled } from '../lib/auxRep';
 import { LodSystem } from '../lib/lodSystem';
 import { ATTRACTOR_RING_Z_SHIFT } from '../lib/attractorSpace';
 import { scaleFrameDelta } from '../lib/playbackTime';
@@ -37,8 +38,8 @@ import {
   captureDiagnosticState,
   type DiagnosticFrameContext,
 } from './gpgpuDiagnosticAov';
-import { refreshWebGPUDiagSnapshot } from '../lib/webgpuCompute';
-import { describeWebGPUDiagSnapshot } from '../lib/webgpuDiagSnapshot';
+import { getWebGPUSphGridStats, getWebGPUSphJudgeStats, readbackWebGPUDiagSnapshotPair, refreshWebGPUDiagSnapshot } from '../lib/webgpuCompute';
+import { describeWebGPUDiagSnapshot, resolveDiagReadback, type WebGPUDiagSnapshotMeta } from '../lib/webgpuDiagSnapshot';
 import { HashGridSampler } from './gpgpuHashGridDiagnostic';
 import {
   getMotionBlurPassDiagState,
@@ -48,6 +49,10 @@ import {
   setMotionSimFrameSource,
 } from '../lib/motionBlur';
 import { readbackWebGPUPositions } from '../lib/webgpuCompute';
+import {
+  emitterIndexForIndex,
+  resolveEmitterList,
+} from '../lib/gpgpuEmitterList';
 import { armAuxPassLandingProbe, getAuxPassDiagState } from '../lib/auxPassDiag';
 import { getAuxTrailAbDiagState, requestAuxTrailAbStage } from '../lib/auxTrailAbDiag';
 import {
@@ -55,7 +60,7 @@ import {
   getAuxTickProbeState,
   type AuxTickProbeSide,
 } from '../lib/auxTickProbeDiag';
-import { AUX_TRAIL_AB_STAGES } from './gpgpuShaderAux';
+import { AUX_TEX_SIZE, AUX_TRAIL_AB_STAGES } from './gpgpuShaderAux';
 import type { AuxTrailAbStage } from './gpgpuShaderAux';
 import {
   resolveGpgpuAudioBlast,
@@ -86,12 +91,18 @@ import { pyroGridCurrentScalarTexture, runPyroGridPasses } from './gpgpuPyroGrid
 import { applyFlip3dCoupleUniforms, runFlip3dPasses } from './gpgpuFlip3dPasses';
 import { EMPTY_PYRO_GRID_FOG_FEED, type PyroGridFogFeed } from '../lib/pyroGrid';
 import { labelVellumComponents } from '../lib/gpgpuVellum';
+import { buildVellumMeshGpuSupply, vellumMeshSupplySignature } from '../lib/vellumMeshGpuSupply';
+import { buildFractureSurface } from '../lib/vellumMeshTearing';
+import { SELF_COLLISION_MAX_VERTICES, SELF_COLLISION_TABLE_WIDTH } from '../lib/vellumMeshSelfCollision';
+import type { VellumMeshLink } from '../lib/vellumMeshTopology';
 import { GpgpuAttrDynPass } from './gpgpuAttrDynPass';
 import { GpgpuAttrDensityPass } from './gpgpuAttrDensityPass';
 import { GpgpuRuleEvalPass } from './gpgpuRuleEvalPass';
+import { GpgpuRuleVelEffectsPass } from './gpgpuRuleVelEffectsPass';
 import { GpgpuContactPass } from './gpgpuContactPass';
 import { GpgpuPredationHoldPass } from './gpgpuPredationHoldPass';
 import {
+  buildAuxRuleEvalFragment,
   buildRuleAttrWriteFragment,
   buildRuleEvalFragment,
   classifyLiveRules,
@@ -103,7 +114,14 @@ import {
   resolvePredation,
 } from '../lib/gpgpuPredation';
 import { resolveMergedSupplyPlan } from '../lib/gpgpuMergedSupply';
+import { buildRuleVelEffectsFragments, ruleVelEffectsActive } from '../lib/gpgpuRuleVelEffects';
 import { resolveRepTwoPhase } from '../lib/pipelineCross';
+import { parsePipelineGraph } from '../lib/pipelineGraph';
+import {
+  aggregateReadbackInterval,
+  collectPipelineAggregateBindings,
+  computeAggregateSupply,
+} from '../lib/pipelineAggregateSupply';
 import { getColumnSupply } from '../lib/gpgpuPathAssets';
 import {
   PARTICLE_DENSITY_SCALE,
@@ -232,7 +250,7 @@ void main() {
 `;
 
 export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config, isPlaying, posReadbackRef, pointCloudCaptureRef, pyroFeedRef }) => {
-  const { gl, camera } = useThree();
+  const { gl, camera, scene } = useThree();
   // Phase DH (DA3 path B): the latest frame's simulation targets,
   // published for the ?diag=1 diagnostic hook below. Inert unless
   // the hook is registered (URL parameter), and the ref itself is
@@ -287,6 +305,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   const diagPosBufRef = useRef<Float32Array | null>(null);
   const diagVelBufRef = useRef<Float32Array | null>(null);
   const diagOrientBufRef = useRef<Float32Array | null>(null);
+  // BK-RF-FIX: scratch for the state-cache provider's liquid
+  // stateB readback (the parked q pair), same reuse
+  // discipline as the buffers above.
+  const diagStateBBufRef = useRef<Float32Array | null>(null);
   const diagFluidBufRef = useRef<Float32Array | null>(null);
   // Layer 1 WP3 S0b: attribute readback buffer for the diag
   // hook's captureAttributesRaw (same reuse discipline as the
@@ -329,6 +351,57 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       pairKeysTruncated: boolean;
       ages: Float32Array;
     } | null = null;
+    // ETC-DIAG: the route-aware per-particle readback the
+    // hook's raw instruments share. On the WebGL route this is
+    // the historical readback pair into the diag buffers,
+    // unchanged. On the WebGPU route the WebGL targets hold
+    // frozen pre-route snapshots (they are never advanced by
+    // the simulation), so the latest completed WebGPU
+    // diagnostic snapshot is served instead — kicking its
+    // refresh first, the captureState discipline — and while
+    // none exists the resolution is not-ready and callers
+    // report it rather than returning frozen data. The
+    // decision itself is lib/webgpuDiagSnapshot's
+    // resolveDiagReadback, pinned by unit tests.
+    const readDiagFramePair = (ctx: DiagnosticFrameContext) => {
+      const wg = ctx.route === 'webgpu' ? ctx.webgpuState : null;
+      if (wg) refreshWebGPUDiagSnapshot(wg);
+      const resolved = resolveDiagReadback(
+        ctx.route ?? 'webgl',
+        wg ? wg.diagSnapshot : null,
+        wg ? wg.diagFrameCounter : 0,
+        performance.now(),
+      );
+      if (resolved.kind === 'webgpu-snapshot') {
+        return {
+          ok: true as const,
+          pos: resolved.snapshot.positions,
+          vel: resolved.snapshot.velocities,
+          meta: resolved.meta as WebGPUDiagSnapshotMeta | null,
+        };
+      }
+      if (resolved.kind === 'webgpu-not-ready') {
+        return { ok: false as const, pos: null, vel: null, meta: resolved.meta as WebGPUDiagSnapshotMeta | null };
+      }
+      const count = ctx.texSize * ctx.texSize;
+      if (!diagPosBufRef.current || diagPosBufRef.current.length !== count * 4) {
+        diagPosBufRef.current = new Float32Array(count * 4);
+      }
+      if (!diagVelBufRef.current || diagVelBufRef.current.length !== count * 4) {
+        diagVelBufRef.current = new Float32Array(count * 4);
+      }
+      gl.readRenderTargetPixels(ctx.posOut, 0, 0, ctx.texSize, ctx.texSize, diagPosBufRef.current);
+      readbackParticleVelocities({
+        gl,
+        velOut: ctx.velOut,
+        texSize: ctx.texSize,
+        velReadbackRef: diagVelBufRef,
+      });
+      const pos = diagPosBufRef.current;
+      const vel = diagVelBufRef.current;
+      if (!pos || !vel) return { ok: false as const, pos: null, vel: null, meta: null };
+      return { ok: true as const, pos, vel, meta: null };
+    };
     const hook = {
       captureState: () => {
         const ctx = diagFrameRef.current;
@@ -387,22 +460,17 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         const ctx = diagFrameRef.current;
         if (!ctx) return { error: 'no-frame-yet' };
         const count = ctx.texSize * ctx.texSize;
-        if (!diagPosBufRef.current || diagPosBufRef.current.length !== count * 4) {
-          diagPosBufRef.current = new Float32Array(count * 4);
+        // ETC-DIAG: route-aware source (readDiagFramePair) —
+        // on the WebGPU route the aggregates are computed over
+        // the diagnostic snapshot, never the frozen targets.
+        const frame = readDiagFramePair(ctx);
+        if (!frame.ok) {
+          return frame.meta
+            ? { error: 'diag-snapshot-not-ready', ...frame.meta }
+            : { error: 'readback-failed' };
         }
-        if (!diagVelBufRef.current || diagVelBufRef.current.length !== count * 4) {
-          diagVelBufRef.current = new Float32Array(count * 4);
-        }
-        gl.readRenderTargetPixels(ctx.posOut, 0, 0, ctx.texSize, ctx.texSize, diagPosBufRef.current);
-        readbackParticleVelocities({
-          gl,
-          velOut: ctx.velOut,
-          texSize: ctx.texSize,
-          velReadbackRef: diagVelBufRef,
-        });
-        const pos = diagPosBufRef.current;
-        const vel = diagVelBufRef.current;
-        if (!pos || !vel) return { error: 'readback-failed' };
+        const pos = frame.pos;
+        const vel = frame.vel;
         const radii = new Float32Array(count);
         let sumR = 0;
         let sumV = 0;
@@ -460,6 +528,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           out.angMomSignRate = angN ? angPos / angN : null;
           out.angMomCount = angN;
         }
+        if (frame.meta) Object.assign(out, frame.meta);
         return out;
       },
       // Layer 1 WP12 phase C (gate measurement support):
@@ -482,23 +551,17 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       captureConservation: (params?: ConservationParams) => {
         const ctx = diagFrameRef.current;
         if (!ctx) return { error: 'no-frame-yet' };
-        const count = ctx.texSize * ctx.texSize;
-        if (!diagPosBufRef.current || diagPosBufRef.current.length !== count * 4) {
-          diagPosBufRef.current = new Float32Array(count * 4);
+        // ETC-DIAG: route-aware source (readDiagFramePair) —
+        // on the WebGPU route the totals are computed over the
+        // diagnostic snapshot, never the frozen targets.
+        const frame = readDiagFramePair(ctx);
+        if (!frame.ok) {
+          return frame.meta
+            ? { error: 'diag-snapshot-not-ready', ...frame.meta }
+            : { error: 'readback-failed' };
         }
-        if (!diagVelBufRef.current || diagVelBufRef.current.length !== count * 4) {
-          diagVelBufRef.current = new Float32Array(count * 4);
-        }
-        gl.readRenderTargetPixels(ctx.posOut, 0, 0, ctx.texSize, ctx.texSize, diagPosBufRef.current);
-        readbackParticleVelocities({
-          gl,
-          velOut: ctx.velOut,
-          texSize: ctx.texSize,
-          velReadbackRef: diagVelBufRef,
-        });
-        const pos = diagPosBufRef.current;
-        const vel = diagVelBufRef.current;
-        if (!pos || !vel) return { error: 'readback-failed' };
+        const pos = frame.pos;
+        const vel = frame.vel;
         const snapshot = computeConservationTotals({ positions: pos, velocities: vel }, params ?? {});
         conservationSamples.push({ time: ctx.simTime, snapshot });
         return {
@@ -507,6 +570,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           snapshot,
           sampleCount: conservationSamples.length,
           drift: conservationSamples.length > 1 ? analyzeConservationDrift(conservationSamples) : null,
+          ...(frame.meta ? frame.meta : {}),
         };
       },
       resetConservationSamples: () => {
@@ -564,27 +628,22 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       // buffers captureState uses. For measurements the pass
       // stats cannot express (1-frame Δv, exact park fraction).
       // Read-only, diag-only like the rest of this hook.
+      // ETC-DIAG: the source is route-aware (readDiagFramePair)
+      // — on the WebGPU route the snapshot's arrays are served
+      // with their freshness metadata, and while no snapshot
+      // exists this reports 'diag-snapshot-not-ready' instead
+      // of the frozen WebGL targets it used to return.
       captureParticlesRaw: () => {
         const ctx = diagFrameRef.current;
         if (!ctx) return { error: 'no-frame-yet' };
-        const count = ctx.texSize * ctx.texSize;
-        if (!diagPosBufRef.current || diagPosBufRef.current.length !== count * 4) {
-          diagPosBufRef.current = new Float32Array(count * 4);
+        const frame = readDiagFramePair(ctx);
+        if (!frame.ok) {
+          return frame.meta
+            ? { error: 'diag-snapshot-not-ready', ...frame.meta }
+            : { error: 'readback-failed' };
         }
-        if (!diagVelBufRef.current || diagVelBufRef.current.length !== count * 4) {
-          diagVelBufRef.current = new Float32Array(count * 4);
-        }
-        gl.readRenderTargetPixels(ctx.posOut, 0, 0, ctx.texSize, ctx.texSize, diagPosBufRef.current);
-        readbackParticleVelocities({
-          gl,
-          velOut: ctx.velOut,
-          texSize: ctx.texSize,
-          velReadbackRef: diagVelBufRef,
-        });
-        const pos = diagPosBufRef.current;
-        const vel = diagVelBufRef.current;
-        if (!pos || !vel) return { error: 'readback-failed' };
-        return { texSize: ctx.texSize, pos: Array.from(pos), vel: Array.from(vel) };
+        const base = { texSize: ctx.texSize, pos: Array.from(frame.pos), vel: Array.from(frame.vel) };
+        return frame.meta ? { ...base, ...frame.meta } : base;
       },
       // Golden Showcase GS-04 (isolated tree, 2026-11-29):
       // deterministic measurement. Runs the deterministic
@@ -698,6 +757,84 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         const values = diagAttrBufRef.current;
         if (!values) return { error: 'readback-failed' };
         return { texSize: ctx.texSize, stage: resolved, values: Array.from(values) };
+      },
+      // Adaptive SPH stage 1 (foundation Ki-10 remainder):
+      // the SPH grid's stats surface — the calibration
+      // ladder's L4 (ADAPTIVE_SPH_GPU_LADDER_PREP.md) reads
+      // the grid build's overflow drop count here to prove
+      // the high-density scene actually overflowed cells.
+      // Read-only and diag-only like the rest of this
+      // hook: the values are the last consumed GPU stats
+      // readback on the live WebGPU state (refreshed by
+      // the step on adaptive frames); nothing here
+      // renders, writes, or changes what the consumers
+      // read. `active` is false until an adaptive frame
+      // has built a grid; `statsReadbacks` counts completed
+      // readbacks so a caller can wait for a fresh value.
+      getSphGridStats: () => {
+        const ctx = diagFrameRef.current;
+        if (!ctx) return { error: 'no-frame-yet' };
+        if (!ctx.webgpuState) return { error: 'no-webgpu-state' };
+        return getWebGPUSphGridStats(ctx.webgpuState);
+      },
+      // Adaptive SPH stage 2: the split / merge judge's
+      // counters surface — the stage-4 calibration
+      // ladder reads the candidate counts (and the
+      // uncertain count, the overflow declaration) here.
+      // Read-only and diag-only like the grid stats
+      // above: the values are the last consumed GPU
+      // counters readback on the live WebGPU state
+      // (refreshed by the step on adaptive frames).
+      // `active` is false until an adaptive frame has
+      // created the state; `countersReadbacks` counts
+      // completed readbacks so a caller can wait for a
+      // fresh value.
+      getSphJudgeStats: () => {
+        const ctx = diagFrameRef.current;
+        if (!ctx) return { error: 'no-frame-yet' };
+        if (!ctx.webgpuState) return { error: 'no-webgpu-state' };
+        return getWebGPUSphJudgeStats(ctx.webgpuState);
+      },
+      // Item 5(b) observable rebuild (2026-12-01): the slot →
+      // emitter assignment the product itself computes, read
+      // back for the gate measurement whose attribution moved
+      // from birth position to assignment (expanded-ruler/
+      // ITEM5B_OBSERVABLE_REBUILD.md §2). The assignment is a
+      // pure function of the live config and texSize — the
+      // same resolveEmitterList resolution the bake consumes
+      // (useGpgpuRuntime) and the column pack encodes
+      // (lib/gpgpuPathAssets.ts), walked per slot with the
+      // product's own emitterIndexForIndex. Read-only and
+      // diag-only like the rest of this hook: nothing here
+      // renders, writes, or changes what the consumers read,
+      // and the measurement script independently recomputes
+      // the rule from the authored config and refuses to
+      // measure unless the two agree on every slot.
+      captureEmitterAssignments: () => {
+        const ctx = diagFrameRef.current;
+        if (!ctx) return { error: 'no-frame-yet' };
+        const cfg = checkpointConfigRef.current;
+        const resolution = resolveEmitterList(cfg);
+        const texSize = ctx.texSize;
+        const count = texSize * texSize;
+        const assignments: number[] = [];
+        for (let i = 0; i < count; i += 1) {
+          assignments.push(emitterIndexForIndex(resolution.emitters, i, texSize));
+        }
+        const poolCounts = resolution.emitters.map(() => 0);
+        for (const a of assignments) poolCounts[a] += 1;
+        return {
+          texSize,
+          count,
+          listAuthored: resolution.listAuthored,
+          emitters: resolution.emitters.map((e) => ({
+            weight: e.weight,
+            share: e.share,
+            cumWeightEnd: e.cumWeightEnd,
+          })),
+          poolCounts,
+          assignments,
+        };
       },
       // Gate measurement support (stage-4 gate fix round 2):
       // the motion-blur velocity field, read back from the
@@ -1696,22 +1833,17 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         const ctx = diagFrameRef.current;
         if (!ctx) return { error: 'no-frame-yet' };
         const count = ctx.texSize * ctx.texSize;
-        if (!diagPosBufRef.current || diagPosBufRef.current.length !== count * 4) {
-          diagPosBufRef.current = new Float32Array(count * 4);
+        // ETC-DIAG: route-aware source (readDiagFramePair) —
+        // on the WebGPU route the probe reads the diagnostic
+        // snapshot, never the frozen targets.
+        const frame = readDiagFramePair(ctx);
+        if (!frame.ok) {
+          return frame.meta
+            ? { error: 'diag-snapshot-not-ready', ...frame.meta }
+            : { error: 'readback-failed' };
         }
-        if (!diagVelBufRef.current || diagVelBufRef.current.length !== count * 4) {
-          diagVelBufRef.current = new Float32Array(count * 4);
-        }
-        gl.readRenderTargetPixels(ctx.posOut, 0, 0, ctx.texSize, ctx.texSize, diagPosBufRef.current);
-        readbackParticleVelocities({
-          gl,
-          velOut: ctx.velOut,
-          texSize: ctx.texSize,
-          velReadbackRef: diagVelBufRef,
-        });
-        const pos = diagPosBufRef.current;
-        const vel = diagVelBufRef.current;
-        if (!pos || !vel) return { error: 'readback-failed' };
+        const pos = frame.pos;
+        const vel = frame.vel;
         const h = Math.max(0.001, radius);
         const h2 = h * h;
         let cx = 0; let cy = 0; let cz = 0;
@@ -1807,6 +1939,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           medianDensity: round(median),
           surface: { count: sCount, meanSpeed: round(sCount > 0 ? sSpeed / sCount : 0) },
           interior: { count: iCount, meanSpeed: round(iCount > 0 ? iSpeed / iCount : 0) },
+          ...(frame.meta ? frame.meta : {}),
         };
       },
       // Grains spike (Phase 31 prep): aggregate metrics for the
@@ -1837,11 +1970,37 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         if (!ctx) return { error: 'no-frame-yet' };
         const t = ctx.texSize;
         const count = t * t;
-        if (!diagPosBufRef.current || diagPosBufRef.current.length !== count * 4) {
-          diagPosBufRef.current = new Float32Array(count * 4);
+        // ETC-DIAG: route-aware positions source. On the
+        // WebGPU route the WebGL posOut target holds a frozen
+        // pre-route snapshot, so the diagnostic snapshot's
+        // positions are measured instead (refresh kicked, the
+        // captureState discipline); while none exists this
+        // reports not-ready instead of measuring frozen data.
+        let pos: Float32Array | null;
+        let webgpuMeta: WebGPUDiagSnapshotMeta | null = null;
+        if (ctx.route === 'webgpu') {
+          const wg = ctx.webgpuState;
+          if (wg) refreshWebGPUDiagSnapshot(wg);
+          const resolved = resolveDiagReadback(
+            ctx.route ?? 'webgl',
+            wg ? wg.diagSnapshot : null,
+            wg ? wg.diagFrameCounter : 0,
+            performance.now(),
+          );
+          if (resolved.kind === 'webgpu-not-ready') {
+            return { error: 'diag-snapshot-not-ready', ...resolved.meta };
+          }
+          if (resolved.kind !== 'webgpu-snapshot') return { error: 'readback-failed' };
+          pos = resolved.snapshot.positions;
+          webgpuMeta = resolved.meta;
+        } else {
+          if (!diagPosBufRef.current || diagPosBufRef.current.length !== count * 4) {
+            diagPosBufRef.current = new Float32Array(count * 4);
+          }
+          gl.readRenderTargetPixels(ctx.posOut, 0, 0, t, t, diagPosBufRef.current);
+          pos = diagPosBufRef.current;
         }
-        gl.readRenderTargetPixels(ctx.posOut, 0, 0, t, t, diagPosBufRef.current);
-        const pos = diagPosBufRef.current;
+        if (!pos) return { error: 'readback-failed' };
         const d = Math.max(0.001, Number.isFinite(gd) ? gd : 0);
         const gd2 = d * d;
         const round = (v: number) => Math.round(v * 10000) / 10000;
@@ -2014,6 +2173,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           age: { min: round(ageMin), max: round(ageMax), mean: round(ageSum / count) },
           pairKeysTruncated,
           deltaSincePrev,
+          ...(webgpuMeta ? webgpuMeta : {}),
         };
       },
       // RealFlow option 4: checkpoint save / restore, driven
@@ -2080,9 +2240,20 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // buffers because the diag buffers are reused by the next
   // call. Registered unconditionally (unlike the diag hook):
   // the only caller is the deterministic capture job, which
-  // is itself an explicit user action. Under the WebGPU
-  // backend this reads the WebGL-shaped targets, the same
-  // unconfirmed-equivalence caveat as the diag readback.
+  // is itself an explicit user action.
+  // ETC-DIAG: the provider is route-aware. On the WebGPU
+  // route the WebGL-shaped targets below are never advanced
+  // by the simulation (frozen pre-route snapshots), so the
+  // provider instead awaits the WebGPU diagnostic snapshot
+  // pair staged by the latest step
+  // (readbackWebGPUDiagSnapshotPair) and serves copies of it;
+  // when no pair completes it returns an error and the job
+  // refuses, rather than capturing frozen data under a live
+  // step's label. The posture / liquid-q channels are
+  // WebGL-pass channels and are not served on the WebGPU
+  // route (the passes that own their targets do not stand
+  // there), so a WebGPU-route take keeps the channel-less
+  // shape for every frame.
   // Bake v2 wiring: while the Orient channel stands, the
   // snapshot also carries the posture — read from the frame
   // context's published orient target (the pass's current
@@ -2091,11 +2262,31 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // the pass's own ping-pong state is the source, read
   // verbatim. While the channel is off the target is null
   // and the snapshot keeps its exact legacy shape.
+  // BK-RF-FIX: while the liquid pass stands, the snapshot
+  // also carries the solver's parked q — read from stateB's
+  // current read side (the same target and lanes the
+  // checkpoint bridge's readLiquidQ reads), packed as
+  // count x 2 (q_den, q_div interleaved). While no liquid
+  // pass stands there is no solver state to carry and the
+  // snapshot keeps its exact legacy shape.
   useEffect(
     () =>
-      registerStateCacheFrameProvider(() => {
+      registerStateCacheFrameProvider(async () => {
         const ctx = diagFrameRef.current;
         if (!ctx) return { error: 'no-frame-yet' };
+        // ETC-DIAG: WebGPU route — serve the compute state's
+        // own readback pair (see the block comment above).
+        if (ctx.route === 'webgpu') {
+          const wg = ctx.webgpuState;
+          if (!wg) return { error: 'no-webgpu-state' };
+          const pair = await readbackWebGPUDiagSnapshotPair(wg);
+          if (!pair) return { error: 'webgpu-diag-readback-unavailable' };
+          return {
+            texSize: ctx.texSize,
+            positions: pair.positions.slice(),
+            velocities: pair.velocities.slice(),
+          };
+        }
         const count = ctx.texSize * ctx.texSize;
         if (!diagPosBufRef.current || diagPosBufRef.current.length !== count * 4) {
           diagPosBufRef.current = new Float32Array(count * 4);
@@ -2113,6 +2304,22 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         const pos = diagPosBufRef.current;
         const vel = diagVelBufRef.current;
         if (!pos || !vel) return { error: 'readback-failed' };
+        let liquidQ: Float32Array | undefined;
+        const liquidPass = liquidPassRef.current;
+        if (liquidPass && liquidPass.stateBTarget.width === ctx.texSize) {
+          if (!diagStateBBufRef.current || diagStateBBufRef.current.length !== count * 4) {
+            diagStateBBufRef.current = new Float32Array(count * 4);
+          }
+          gl.readRenderTargetPixels(
+            liquidPass.stateBTarget, 0, 0, ctx.texSize, ctx.texSize, diagStateBBufRef.current,
+          );
+          const stateB = diagStateBBufRef.current;
+          liquidQ = new Float32Array(count * 2);
+          for (let i = 0; i < count; i++) {
+            liquidQ[i * 2] = stateB[i * 4 + 1];
+            liquidQ[i * 2 + 1] = stateB[i * 4 + 2];
+          }
+        }
         const orientTarget = ctx.orientTarget;
         if (orientTarget && orientTarget.width === ctx.texSize) {
           if (!diagOrientBufRef.current || diagOrientBufRef.current.length !== count * 4) {
@@ -2126,10 +2333,16 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
               positions: pos.slice(),
               velocities: vel.slice(),
               orientations: orient.slice(),
+              ...(liquidQ ? { liquidQ } : {}),
             };
           }
         }
-        return { texSize: ctx.texSize, positions: pos.slice(), velocities: vel.slice() };
+        return {
+          texSize: ctx.texSize,
+          positions: pos.slice(),
+          velocities: vel.slice(),
+          ...(liquidQ ? { liquidQ } : {}),
+        };
       }),
     [gl],
   );
@@ -2402,12 +2615,22 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     vellumVolumeProjMat,
     vellumVolumeApplyMat,
     vellumXpbdVelMat,
+    vellumMeshLambdaMat,
+    vellumMeshApplyMat,
+    vellumMeshVelMat,
+    vellumMeshStateMat,
+    vellumMeshSplatMat,
+    vellumMeshCollideMat,
     auxVelMat,
     auxPosMat,
     auxChainVelMat,
     auxChainPosMat,
     auxInheritMat,
     auxChainInheritMat,
+    auxLineageMat,
+    auxChainLineageMat,
+    auxRepSeedMat,
+    auxChainRepSeedMat,
     wwVelMat,
     wwPosMat,
     wwDrawMat,
@@ -2518,6 +2741,144 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   const liquidPassRef = useRef<GpgpuLiquidPass | null>(null);
   const liquidSignatureRef = useRef('');
   const liquidTextureRef = useRef<THREE.Texture | null>(null);
+  // CLOTH-GPU: the mesh topology supply for the XPBD table
+  // solve — DataTextures (link / adjacency / inverse mass)
+  // and the per-link λ target, rebuilt only when the supply
+  // signature changes. The supply itself is the same pure
+  // function the runtime bake uses, so the bake and the
+  // passes always describe the same mesh.
+  const vellumMeshSig = vellumMeshSupplySignature(config, texSize);
+  const vellumMeshRef = useRef<{
+    sig: string;
+    lambdaRT: THREE.WebGLRenderTarget;
+    linkTex: THREE.DataTexture;
+    adjTex: THREE.DataTexture;
+    invMassTex: THREE.DataTexture;
+    linkWidth: number;
+    linkHeight: number;
+    adjWidth: number;
+    maxDegree: number;
+    // Tear (cloth stage 2): the link state ping-pong and
+    // the topology the fracture surface builder reads.
+    stateA: THREE.WebGLRenderTarget;
+    stateB: THREE.WebGLRenderTarget;
+    statePing: { isA: boolean; needsInit: boolean };
+    links: readonly VellumMeshLink[];
+    indices: Uint32Array;
+    vertexCount: number;
+    // Self-collision (cloth stage 3): the hash target and
+    // the splat points (one per vertex).
+    hashRT: THREE.WebGLRenderTarget;
+    points: THREE.Points;
+  } | null>(null);
+  if (vellumMeshRef.current?.sig !== vellumMeshSig) {
+    const old = vellumMeshRef.current;
+    if (old) {
+      old.lambdaRT.dispose();
+      old.linkTex.dispose();
+      old.adjTex.dispose();
+      old.invMassTex.dispose();
+      old.stateA.dispose();
+      old.stateB.dispose();
+      old.hashRT.dispose();
+      old.points.geometry.dispose();
+      vellumMeshRef.current = null;
+    }
+    if (vellumMeshSig !== '') {
+      const supply = buildVellumMeshGpuSupply(config, texSize);
+      if (supply) {
+        const linkTex = new THREE.DataTexture(supply.linkData, supply.linkTexWidth, supply.linkTexHeight, THREE.RGBAFormat, THREE.FloatType);
+        linkTex.needsUpdate = true;
+        const adjTex = new THREE.DataTexture(supply.adjData, supply.adjTexWidth, supply.adjTexHeight, THREE.RGBAFormat, THREE.FloatType);
+        adjTex.needsUpdate = true;
+        const invMassTex = new THREE.DataTexture(supply.invMassData, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+        invMassTex.needsUpdate = true;
+        const rtOpts = {
+          minFilter: THREE.NearestFilter,
+          magFilter: THREE.NearestFilter,
+          format: THREE.RGBAFormat,
+          type: THREE.FloatType,
+          depthBuffer: false,
+          stencilBuffer: false,
+        } as const;
+        const lambdaRT = new THREE.WebGLRenderTarget(supply.linkTexWidth, supply.linkTexHeight, rtOpts);
+        const stateA = new THREE.WebGLRenderTarget(supply.linkTexWidth, supply.linkTexHeight, rtOpts);
+        const stateB = new THREE.WebGLRenderTarget(supply.linkTexWidth, supply.linkTexHeight, rtOpts);
+        const hashRT = new THREE.WebGLRenderTarget(SELF_COLLISION_TABLE_WIDTH, SELF_COLLISION_TABLE_WIDTH, rtOpts);
+        const pointsGeometry = new THREE.BufferGeometry();
+        {
+          const pos = new Float32Array(supply.vertexCount * 3);
+          const idx = new Float32Array(supply.vertexCount);
+          for (let v = 0; v < supply.vertexCount; v += 1) {
+            pos[v * 3] = v % texSize;
+            pos[v * 3 + 1] = Math.floor(v / texSize);
+            idx[v] = v;
+          }
+          pointsGeometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+          pointsGeometry.setAttribute('aVertexIndex', new THREE.BufferAttribute(idx, 1));
+        }
+        const points = new THREE.Points(pointsGeometry, vellumMeshSplatMat);
+        points.frustumCulled = false;
+        vellumMeshRef.current = {
+          sig: vellumMeshSig,
+          lambdaRT,
+          linkTex,
+          adjTex,
+          invMassTex,
+          linkWidth: supply.linkTexWidth,
+          linkHeight: supply.linkTexHeight,
+          adjWidth: supply.adjTexWidth,
+          maxDegree: supply.maxDegree,
+          stateA,
+          stateB,
+          statePing: { isA: true, needsInit: true },
+          links: supply.links,
+          indices: supply.indices,
+          vertexCount: supply.vertexCount,
+          hashRT,
+          points,
+        };
+      }
+    }
+  }
+  const vellumMeshPassSupply = vellumMeshRef.current
+    ? {
+        lambdaMat: vellumMeshLambdaMat,
+        applyMat: vellumMeshApplyMat,
+        velMat: vellumMeshVelMat,
+        lambdaRT: vellumMeshRef.current.lambdaRT,
+        linkTex: vellumMeshRef.current.linkTex,
+        adjTex: vellumMeshRef.current.adjTex,
+        invMassTex: vellumMeshRef.current.invMassTex,
+        linkWidth: vellumMeshRef.current.linkWidth,
+        linkHeight: vellumMeshRef.current.linkHeight,
+        adjWidth: vellumMeshRef.current.adjWidth,
+        maxDegree: vellumMeshRef.current.maxDegree,
+        stateMat: vellumMeshStateMat,
+        stateA: vellumMeshRef.current.stateA,
+        stateB: vellumMeshRef.current.stateB,
+        statePing: vellumMeshRef.current.statePing,
+        splatMat: vellumMeshSplatMat,
+        collideMat: vellumMeshCollideMat,
+        hashRT: vellumMeshRef.current.hashRT,
+        points: vellumMeshRef.current.points,
+        vertexCount: vellumMeshRef.current.vertexCount,
+        selfThickness: config.gpgpuVellumSelfCollide
+          && (config.gpgpuVellumSelfThickness || 0) > 0
+          && vellumMeshRef.current.vertexCount <= SELF_COLLISION_MAX_VERTICES
+          ? config.gpgpuVellumSelfThickness
+          : 0,
+      }
+    : null;
+
+  // Fracture surface (cloth stage 2): the draw-side mesh
+  // rebuilt from readback on the labelling cadence while
+  // the fracture key stands, plus its bookkeeping.
+  const fractureMeshRef = useRef<THREE.Mesh | null>(null);
+  const fractureFrameRef = useRef(0);
+  const fractureStateBufRef = useRef<Float32Array | null>(null);
+  const fracturePosBufRef = useRef<Float32Array | null>(null);
+
   // Vellum XPBD components (Phase 19 stage 3): throttled
   // readback bookkeeping for labelVellumComponents.
   const vellumComponentFrameRef = useRef(0);
@@ -2624,6 +2985,19 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // with predation off the merged list is the user's list
   // itself and the fragment is byte-identical to pre-B6.
   const ruleLiveRules = resolveLiveRulesWithPredation(config);
+  // WP28 stage 3: the group-aggregate supply. Bindings are
+  // collected from the stored pipeline graph; while any
+  // exist, the supply runs (values are computed in the REP
+  // block below from the pristine bake + throttled position
+  // readback) and rules reading agg_<nodeId> variables
+  // classify live.
+  const aggregateGraph = parsePipelineGraph(config.gpgpuPipelineGraph);
+  const aggregateBindings = aggregateGraph
+    ? collectPipelineAggregateBindings(aggregateGraph, normalizeAttrNames(config.gpgpuAttrNames)).bindings
+    : [];
+  const aggregateBindingsSignature = aggregateBindings
+    .map((b) => `${b.nodeId}:${b.kind}:${b.groupId}:${b.slot}`)
+    .join(',');
   const ruleLiveFragment = buildRuleEvalFragment(
     ruleLiveRules,
     {
@@ -2631,6 +3005,8 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       names2: config.gpgpuAttrNames2,
       groupDefs: ruleLiveGroupDefs,
       densityAvailable: true,
+      aggregateBindings,
+      aggregatesAvailable: aggregateBindings.length > 0,
     },
   );
   const ruleLiveInterval = resolveAttrDynInterval(config.gpgpuRuleEvalInterval);
@@ -2669,13 +3045,74 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     ? resolveMergedSupplyPlan(config, texSize)
     : null;
   const ruleLiveSignature = ruleLiveFragment
-    ? `rep|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${ruleLiveInterval}|${texSize}|merged${mergedPlan?.stripRows ?? 0}${ruleLiveTwoPhase ? '|x2' : ''}`
+    ? `rep|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${ruleLiveInterval}|${texSize}|merged${mergedPlan?.stripRows ?? 0}${ruleLiveTwoPhase ? '|x2' : ''}|agg:${aggregateBindingsSignature}`
     : '';
   const ruleEvalPassRef = useRef<GpgpuRuleEvalPass | null>(null);
   const ruleEvalSignatureRef = useRef('');
   const ruleEvalTextureRef = useRef<THREE.Texture | null>(null);
   const ruleEvalFrameRef = useRef(0);
+  // WP28 stage 3: the aggregate supply's held values (one
+  // Vector4 per binding slot, 16 slots), its bake signature
+  // and the readback scratch buffers.
+  const aggregateSupplyRef = useRef<{
+    signature: string;
+    vectors: THREE.Vector4[];
+    evalCount: number;
+    posRgba: Float32Array | null;
+    positions: Float32Array | null;
+  }>({
+    signature: '',
+    vectors: Array.from({ length: 16 }, () => new THREE.Vector4()),
+    evalCount: 0,
+    posRgba: null,
+    positions: null,
+  });
   const mergedBlitRef = useRef<{ pass: GpgpuRuleEvalPass; supply: object } | null>(null);
+
+  // Aux-side REP (GS-03 gap 1, stage B): the SAME merged
+  // rule list evaluated a second time against the Aux pools
+  // (buildAuxRuleEvalFragment — only set-state / set-group
+  // act on Aux, and only over the supplies an Aux particle
+  // has; see the enumeration in lib/gpgpuParticleRulesLive.ts).
+  // The fragment stands only while the stage-B key is on;
+  // null (key off, or no Aux-effective live rule) means no
+  // pass, no seed write, and the frame is the legacy one.
+  // The signature mirrors the REP's own inputs (rule text,
+  // predation parameters, groups, attribute names, the eval
+  // interval) — the Aux texture size is fixed at 128, so no
+  // texSize term. One pass per chain level; the lifecycle is
+  // below with the REP's, the evaluations run inside the Aux
+  // block after each level's passes.
+  const auxRepFragment = auxRulesEnabled(config)
+    ? buildAuxRuleEvalFragment(
+      ruleLiveRules,
+      {
+        names: config.gpgpuAttrNames,
+        names2: config.gpgpuAttrNames2,
+        groupDefs: ruleLiveGroupDefs,
+      },
+    )
+    : null;
+  const auxRepSignature = auxRepFragment
+    ? `auxrep|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${ruleLiveInterval}`
+    : '';
+  const auxRepPassRef = useRef<GpgpuRuleEvalPass | null>(null);
+  const aux2RepPassRef = useRef<GpgpuRuleEvalPass | null>(null);
+  const aux3RepPassRef = useRef<GpgpuRuleEvalPass | null>(null);
+  const auxRepSignatureRef = useRef('');
+  const auxRepFrameRef = useRef(0);
+  // The slot supply while a level has no inheritance
+  // texture: a 1x1 zero record — the no-inheritance reading
+  // (every slot 0), exactly the unit-1 base-value semantics.
+  const auxRepZeroTexRef = useRef<THREE.DataTexture | null>(null);
+  const auxRepZeroTexture = (): THREE.Texture => {
+    if (!auxRepZeroTexRef.current) {
+      const tex = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
+      tex.needsUpdate = true;
+      auxRepZeroTexRef.current = tex;
+    }
+    return auxRepZeroTexRef.current;
+  };
 
   // Layer 1 WP2 phase B3: the rule attribute-write stage.
   // While at least one live rule carries a set-attr action,
@@ -2707,6 +3144,35 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   const ruleAttrWritePassRef = useRef<GpgpuAttrDynPass | null>(null);
   const ruleAttrWriteSignatureRef = useRef('');
   const ruleAttrWriteTextureRef = useRef<THREE.Texture | null>(null);
+
+  // Rule velocity-effects stage (action vocabulary
+  // expansion, GPU consumption stage): while at least one
+  // live rule carries a velocity-effects action (vel-scale
+  // / vel-cap / vel-align / pose), a dedicated pass
+  // re-derives those rules' targets and conditions and
+  // composes the twin's effects aggregate onto one carrier
+  // texture for the velocity pass's tail block
+  // (lib/gpgpuRuleVelEffects.ts is the single resolution
+  // point — the R4 downgrade against the flow variant
+  // included). Null fragments (no live fx rule) mean the
+  // pass never exists and the velocity material is supplied
+  // a null texture with its enable off. The signature is
+  // INDEPENDENT of ruleLiveSignature and covers only what
+  // the fx fragments depend on, so a REP-only change never
+  // rebuilds it. Note the stage is NOT gated on the REP
+  // fragment: an fx-only rule list builds no REP fragment
+  // (the fx actions are not REP-consumed), yet the effects
+  // pass still stands — its `state` conditions then read
+  // the empty binding, as the pass's contract records.
+  const ruleVelFxFragments = buildRuleVelEffectsFragments(config);
+  const ruleVelFxStands = ruleVelEffectsActive(config);
+  const ruleVelFxSignature = ruleVelFxFragments && ruleVelFxStands
+    ? `fxv|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${texSize}|agg:${aggregateBindingsSignature}`
+    : '';
+  const ruleVelFxPassRef = useRef<GpgpuRuleVelEffectsPass | null>(null);
+  const ruleVelFxSignatureRef = useRef('');
+  const ruleVelFxTextureRef = useRef<THREE.Texture | null>(null);
+  const ruleVelFxFrameRef = useRef(0);
 
   // Contact supply (Grammar 2.0 stage 1, the slice-1B
   // follow-up): the contact pass stands only while the REP
@@ -2764,7 +3230,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // expressions resolve only `x` / `t`, so it can never emit
   // the simDen local. The rule-write fragment can (a set-attr
   // condition or value reading `den`), so it joins the list.
-  const attrUsesDen = [attrDynFragment, attrChainFragment, attrFeedbackFragment, ruleLiveFragment, ruleAttrWriteFragment]
+  const attrUsesDen = [attrDynFragment, attrChainFragment, attrFeedbackFragment, ruleLiveFragment, ruleAttrWriteFragment, ruleVelFxFragments?.fragmentA, ruleVelFxFragments?.fragmentB]
     .some((f) => typeof f === 'string' && f.includes('simDen'));
   const attrDensityPassRef = useRef<GpgpuAttrDensityPass | null>(null);
   const attrDensityTextureRef = useRef<THREE.Texture | null>(null);
@@ -2810,6 +3276,8 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     attrDensityPassRef.current = null;
     ruleEvalPassRef.current?.dispose();
     ruleEvalPassRef.current = null;
+    ruleVelFxPassRef.current?.dispose();
+    ruleVelFxPassRef.current = null;
     contactPassRef.current?.dispose();
     contactPassRef.current = null;
     predHoldPassRef.current?.dispose();
@@ -2864,6 +3332,9 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     auxInheritRtRef,
     aux2InheritRtRef,
     aux3InheritRtRef,
+    auxLineageRtRef,
+    aux2LineageRtRef,
+    aux3LineageRtRef,
     replicaStacksRef,
     vellumRestTexRef,
     vellumStateRtRef,
@@ -2943,7 +3414,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     timeRef.current += dt;
     if (config.autoLod) lodSystem.update(dt);
 
-    const { isA, posIn, posOut, velIn, velOut } = resolvePingPongTargets(rtRef.current, pingIsA.current);
+    const pingPongTargets = resolvePingPongTargets(rtRef.current, pingIsA.current);
+    const { isA, posIn, velIn } = pingPongTargets;
+    const posOut = pingPongTargets.posOut;
+    const velOut = pingPongTargets.velOut;
     const blast = resolveGpgpuAudioBlast(config, audioRef.current);
     // Golden Showcase GS-01, candidate E (isolated tree):
     // the tangential carrier of the same blast — exactly 0
@@ -3365,6 +3839,9 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         liquidPassRef.current = new GpgpuLiquidPass(texSize);
         liquidTextureRef.current = null;
       }
+      // GS-17: keep the pass's apply-stage clamp at the
+      // resolved effective value (λ=1 ⇒ the stock constant).
+      liquidPassRef.current.setMaxSpeed(resolveLiquid(config).maxSpeed);
       liquidTextureRef.current = liquidPassRef.current.run(glCtx, {
         posTex: posIn.texture,
         restDensity: config.gpgpuSphRestDensity ?? 2.0,
@@ -3525,6 +4002,59 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
             },
             time: timeRef.current,
           };
+          // WP28 stage 3: the aggregate supply values for
+          // this evaluation. Scalar aggregates recompute
+          // when the bake / groups / bindings change (they
+          // are functions of the pristine bake only); the
+          // centroid components refresh on the readback
+          // cadence for the pool size. While no binding
+          // exists nothing here runs and the REP bindings
+          // are exactly what they were before this stage.
+          if (aggregateBindings.length > 0) {
+            const bakeData = attrTexRef.current
+              ? (attrTexRef.current.image.data as Float32Array)
+              : null;
+            if (bakeData) {
+              const st = aggregateSupplyRef.current;
+              const count = texSize * texSize;
+              const sig = `${attrTexRef.current?.uuid ?? ''}|${config.gpgpuGroupsData ?? ''}|${aggregateBindingsSignature}`;
+              const needsCentroid = aggregateBindings.some((b) => b.kind === 'centroid');
+              const interval = aggregateReadbackInterval(count);
+              let positions: Float32Array | null = null;
+              if (needsCentroid && (st.signature !== sig || st.evalCount % interval === 0)) {
+                if (!st.posRgba || st.posRgba.length !== count * 4) {
+                  st.posRgba = new Float32Array(count * 4);
+                  st.positions = new Float32Array(count * 3);
+                }
+                glCtx.readRenderTargetPixels(posIn, 0, 0, texSize, texSize, st.posRgba);
+                for (let i = 0; i < count; i += 1) {
+                  st.positions![i * 3] = st.posRgba[i * 4];
+                  st.positions![i * 3 + 1] = st.posRgba[i * 4 + 1];
+                  st.positions![i * 3 + 2] = st.posRgba[i * 4 + 2];
+                }
+                positions = st.positions;
+              }
+              if (st.signature !== sig || positions !== null) {
+                const supply = computeAggregateSupply(aggregateBindings, {
+                  groupDefs: ruleLiveGroupDefs,
+                  attrData: bakeData,
+                  count,
+                  positions,
+                });
+                for (let i = 0; i < st.vectors.length; i += 1) {
+                  st.vectors[i].set(
+                    supply[i * 4] ?? 0,
+                    supply[i * 4 + 1] ?? 0,
+                    supply[i * 4 + 2] ?? 0,
+                    supply[i * 4 + 3] ?? 0,
+                  );
+                }
+                st.signature = sig;
+              }
+              st.evalCount += 1;
+              (ruleEvalBindings as { aggData?: readonly THREE.Vector4[] }).aggData = st.vectors;
+            }
+          }
           ruleEvalTextureRef.current = ruleEvalPass.run(glCtx, ruleEvalBindings);
           if (ruleLiveTwoPhase) {
             // Phase 2 of the same evaluation (same-evaluation
@@ -3605,6 +4135,143 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       // an activation had fractured part of it).
       runtime.resetLiveFracture();
     }
+
+    // Rule velocity-effects stage (action vocabulary
+    // expansion, GPU consumption stage): on the REP's
+    // evaluation cadence, immediately after the REP block
+    // above (and therefore after the attribute-write stage,
+    // which runs inside it), compose the fx aggregate onto
+    // the carrier for the sim passes below. Between
+    // evaluations the held carrier stands, exactly like the
+    // REP's output. The lifecycle is the stage's own — an
+    // fx-only rule list builds no REP fragment, yet the
+    // effects pass still stands — and gated on the single
+    // resolution in lib/gpgpuRuleVelEffects.ts (the R4
+    // downgrade included). The fx conditions' `state` reads
+    // take the REP's held output (ruleEvalTextureRef —
+    // null while no REP stands, the pass's recorded
+    // contract for that case).
+    let ruleVelFxTexture: THREE.Texture | null = null;
+    if (ruleVelFxFragments && ruleVelFxStands && !routing.useWebGPU) {
+      if (ruleVelFxSignatureRef.current !== ruleVelFxSignature || !ruleVelFxPassRef.current) {
+        ruleVelFxSignatureRef.current = ruleVelFxSignature;
+        ruleVelFxPassRef.current?.dispose();
+        ruleVelFxPassRef.current = new GpgpuRuleVelEffectsPass(texSize, ruleVelFxFragments.fragmentA, ruleVelFxFragments.fragmentB);
+        ruleVelFxTextureRef.current = null;
+        ruleVelFxFrameRef.current = 0;
+      }
+      const ruleVelFxPass = ruleVelFxPassRef.current;
+      if (ruleVelFxPass && simAttrTex) {
+        if (ruleVelFxFrameRef.current % ruleLiveInterval === 0) {
+          ruleVelFxTextureRef.current = ruleVelFxPass.run(glCtx, {
+            attrTex: simAttrTex,
+            extTex: attrTex2Ref.current,
+            posTex: posIn.texture,
+            velTex: velIn.texture,
+            ageDenom: Math.max(config.gpgpuAgeMax, 0.001),
+            radiusDenom: Math.max(config.gpgpuBounceRadius, 0.001),
+            denTex: attrDensityTextureRef.current,
+            // WP28 stage 3 aggregate supply (defect F,
+            // 2026-12-01): the same held vectors the REP
+            // evaluation above computes — an fx condition
+            // reading an aggregate variable reads them here.
+            aggData: aggregateBindings.length > 0 ? aggregateSupplyRef.current.vectors : null,
+            hitTex: contactPassRef.current?.texture ?? null,
+            holdTex: predHoldPassRef.current?.texture ?? null,
+            sdf: {
+              enabled: config.gpgpuSdfEnabled,
+              shape: SDF_SHAPE_IDS[config.gpgpuSdfShape] ?? 0,
+              x: config.gpgpuSdfX,
+              y: config.gpgpuSdfY,
+              z: config.gpgpuSdfZ,
+              size: config.gpgpuSdfSize,
+            },
+            predation: {
+              species: predationResolved.speciesCount,
+              range: predationResolved.range,
+              activationTime: predationActivationRef.current,
+            },
+            time: timeRef.current,
+          }, ruleEvalTextureRef.current);
+        }
+        ruleVelFxTexture = ruleVelFxTextureRef.current;
+      }
+      ruleVelFxFrameRef.current += 1;
+    } else if (ruleVelFxPassRef.current) {
+      ruleVelFxPassRef.current.dispose();
+      ruleVelFxPassRef.current = null;
+      ruleVelFxTextureRef.current = null;
+      ruleVelFxSignatureRef.current = '';
+      ruleVelFxFrameRef.current = 0;
+    }
+
+    // Aux-side REP (GS-03 gap 1, stage B) lifecycle: one
+    // pass per chain level (128x128 — the Aux texture size),
+    // standing only while the stage-B fragment stands on the
+    // WebGL route. A fresh pass is reset explicitly at
+    // build: the seed writes land in its read target between
+    // evaluations, and the pass's lazy first-run reset would
+    // erase a seed that arrived before the first evaluation
+    // (the contact pass's build-time reset is the same
+    // discipline). All three levels share the one fragment
+    // and signature; a level whose pool never runs simply
+    // never evaluates. The evaluations run inside the Aux
+    // block below, after each level's passes — their
+    // posOut / velOut are the evaluation's supplies, and the
+    // seed writes of the same frame are already in the read
+    // target, so a newborn's seeded state is the state its
+    // first evaluation reads.
+    if (auxRepFragment && !routing.useWebGPU) {
+      if (auxRepSignatureRef.current !== auxRepSignature || !auxRepPassRef.current) {
+        auxRepSignatureRef.current = auxRepSignature;
+        for (const ref of [auxRepPassRef, aux2RepPassRef, aux3RepPassRef]) {
+          ref.current?.dispose();
+          ref.current = new GpgpuRuleEvalPass(AUX_TEX_SIZE, auxRepFragment);
+          ref.current.reset(glCtx);
+        }
+        auxRepFrameRef.current = 0;
+      }
+    } else if (auxRepPassRef.current || aux2RepPassRef.current || aux3RepPassRef.current) {
+      for (const ref of [auxRepPassRef, aux2RepPassRef, aux3RepPassRef]) {
+        ref.current?.dispose();
+        ref.current = null;
+      }
+      auxRepSignatureRef.current = '';
+      auxRepFrameRef.current = 0;
+    }
+    // One Aux REP evaluation step for one level, on the
+    // REP's cadence (the shared auxRepFrameRef counter,
+    // advanced once per Aux-block frame below): the level's
+    // inheritance texture is the slot supply (the zero
+    // record while inheritance is off), the level's fresh
+    // sim outputs are the sim supplies, the SDF bundle is
+    // the velocity pass's own, exactly as the main REP
+    // receives it.
+    const runAuxRepEvaluation = (
+      pass: GpgpuRuleEvalPass | null,
+      attrTex: THREE.Texture,
+      posTex: THREE.Texture,
+      velTex: THREE.Texture,
+      ageDenom: number,
+    ): void => {
+      if (!pass || auxRepFrameRef.current % ruleLiveInterval !== 0) return;
+      pass.run(glCtx, {
+        attrTex,
+        posTex,
+        velTex,
+        ageDenom: Math.max(ageDenom, 0.001),
+        radiusDenom: Math.max(config.gpgpuBounceRadius, 0.001),
+        sdf: {
+          enabled: config.gpgpuSdfEnabled,
+          shape: SDF_SHAPE_IDS[config.gpgpuSdfShape] ?? 0,
+          x: config.gpgpuSdfX,
+          y: config.gpgpuSdfY,
+          z: config.gpgpuSdfZ,
+          size: config.gpgpuSdfSize,
+        },
+        time: timeRef.current,
+      });
+    };
 
     // Layer 1 WP2 phase B3: the consumer attribute
     // textures. simAttrTex above stays the REP's own input
@@ -3802,6 +4469,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         initPosTex: initPosTexRef.current,
         attrTex: consumerAttrTex,
         ruleLiveTex: ruleLiveTexture,
+        ruleVelFxTex: ruleVelFxTexture,
         contactPass: contactPassRef.current,
         morphTex: morphTexRef.current,
         emitCloudTex: emitCloudTexRef.current,
@@ -3833,6 +4501,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         vellumLambdaVolRT: vellumXpbdRtRef.current?.lambdaVol ?? null,
         vellumGradTex: vellumGradTexRef.current,
         vellumVolumeInfo: vellumVolumeInfoRef.current,
+        vellumMeshSupply: vellumMeshPassSupply,
         vellumStateIn,
         vellumStateOut,
         vellumSpareRT: prevPosRTRef.current,
@@ -3919,6 +4588,67 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           compTex.needsUpdate = true;
         }
       }
+      // Fracture surface (cloth stage 2): while the key
+      // stands over a live mesh supply with tearing on,
+      // read the link state + positions back on the same
+      // 30-frame cadence and rebuild the ribbon geometry
+      // along the cut chains (lib/vellumMeshTearing.ts).
+      // The mesh is a plain scene child owned by this
+      // block; it is removed and disposed as soon as the
+      // condition stops holding.
+      const fractureLive = config.gpgpuVellumFractureSurface
+        && !!vellumMeshRef.current
+        && config.gpgpuVellumEnabled && config.gpgpuVellumSolverMode === 'xpbd'
+        && (config.gpgpuVellumTear || 0) > 0;
+      if (fractureLive && vellumMeshRef.current) {
+        fractureFrameRef.current += 1;
+        if (fractureFrameRef.current % 30 === 1) {
+          const bundle = vellumMeshRef.current;
+          const linkCount = bundle.links.length;
+          const stateRT = bundle.statePing.isA ? bundle.stateA : bundle.stateB;
+          if (!fractureStateBufRef.current || fractureStateBufRef.current.length !== bundle.linkWidth * bundle.linkHeight * 4) {
+            fractureStateBufRef.current = new Float32Array(bundle.linkWidth * bundle.linkHeight * 4);
+          }
+          if (!fracturePosBufRef.current || fracturePosBufRef.current.length !== texSize * texSize * 4) {
+            fracturePosBufRef.current = new Float32Array(texSize * texSize * 4);
+          }
+          glCtx.readRenderTargetPixels(stateRT, 0, 0, bundle.linkWidth, bundle.linkHeight, fractureStateBufRef.current);
+          glCtx.readRenderTargetPixels(posOut, 0, 0, texSize, texSize, fracturePosBufRef.current);
+          const alive = new Float32Array(linkCount);
+          for (let li = 0; li < linkCount; li += 1) {
+            alive[li] = fractureStateBufRef.current[li * 4];
+          }
+          const positions = new Float32Array(bundle.vertexCount * 3);
+          for (let v = 0; v < bundle.vertexCount; v += 1) {
+            positions[v * 3] = fracturePosBufRef.current[v * 4];
+            positions[v * 3 + 1] = fracturePosBufRef.current[v * 4 + 1];
+            positions[v * 3 + 2] = fracturePosBufRef.current[v * 4 + 2];
+          }
+          const surface = buildFractureSurface(
+            bundle.links, bundle.indices, positions, alive, bundle.vertexCount,
+          );
+          if (!fractureMeshRef.current) {
+            const mesh = new THREE.Mesh(
+              new THREE.BufferGeometry(),
+              new THREE.MeshBasicMaterial({ color: 0xe8e8e8, side: THREE.DoubleSide }),
+            );
+            mesh.frustumCulled = false;
+            fractureMeshRef.current = mesh;
+            scene.add(mesh);
+          }
+          const mesh = fractureMeshRef.current;
+          const geometry = mesh.geometry as THREE.BufferGeometry;
+          geometry.setAttribute('position', new THREE.BufferAttribute(surface.positions, 3));
+          geometry.setIndex(new THREE.BufferAttribute(surface.indices, 1));
+          mesh.visible = surface.indices.length > 0;
+        }
+      } else if (fractureMeshRef.current) {
+        scene.remove(fractureMeshRef.current);
+        fractureMeshRef.current.geometry.dispose();
+        (fractureMeshRef.current.material as THREE.Material).dispose();
+        fractureMeshRef.current = null;
+        fractureFrameRef.current = 0;
+      }
     }
 
     // Pyro grid (Phase CA, WebGL path only — the WebGPU compute
@@ -3988,6 +4718,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         velTex: velIn.texture,
       });
     }
+
 
     // Fog feed (Phase CB): publish the scalar field the fog
     // layers sample. Cleared whenever the grid did not step
@@ -4086,8 +4817,34 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         inherit: auxInheritRtRef.current
           ? { target: auxInheritRtRef.current, mat: auxInheritMat, mainAttrTex: simAttrTex }
           : null,
+        // Lineage (GS-03 gap 1, stage A): the target exists
+        // only while the lineage key is on; the REP texture
+        // is the same latest output the ruleSpawn variant
+        // samples.
+        lineage: auxLineageRtRef.current
+          ? { target: auxLineageRtRef.current, mat: auxLineageMat, mainRepTex: ruleLiveTexture }
+          : null,
+        // Aux REP seed (GS-03 gap 1, stage B): writes this
+        // frame's birth snapshots into the level's Aux REP
+        // read target, right after the lineage write.
+        repSeed: auxRepPassRef.current
+          ? { target: auxRepPassRef.current.readTarget, mat: auxRepSeedMat, mainRepTex: ruleLiveTexture }
+          : null,
       });
       auxPingIsA.current = !auxPingIsA.current;
+      // Aux-side REP evaluation (GS-03 unit 2, stage B):
+      // this level's second instance steps on the REP
+      // cadence, over the level's fresh outputs; the age
+      // normaliser is the level's life (the trail-resolved
+      // life while the trail drives the pool, exactly the
+      // velocity pass's uAuxLife).
+      runAuxRepEvaluation(
+        auxRepPassRef.current,
+        auxInheritRtRef.current?.texture ?? auxRepZeroTexture(),
+        auxTargets.posOut.texture,
+        auxTargets.velOut.texture,
+        trailAuxActive(config) ? resolveTrailAuxLifeSeconds(config) : config.gpgpuAuxLife,
+      );
       auxDrawMat.uniforms.uAuxPosTex.value = auxTargets.posOut.texture;
       auxDrawMat.uniforms.uAuxVelTex.value = auxTargets.velOut.texture;
       if (auxDrawMat.uniforms.uAuxInheritTex && auxInheritRtRef.current) {
@@ -4095,6 +4852,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       }
       if (auxDrawMat.uniforms.uAuxInheritColor) {
         auxDrawMat.uniforms.uAuxInheritColor.value = config.gpgpuAuxInheritColor;
+      }
+      if (auxDrawMat.uniforms.uAuxInheritSlotMix) {
+        auxDrawMat.uniforms.uAuxInheritSlotMix.value.set(
+          config.gpgpuAuxInheritSlot0Mix, config.gpgpuAuxInheritSlot1Mix, config.gpgpuAuxInheritSlot2Mix);
       }
       // Child colour (Phase Q): an explicit child colour wins; the
       // empty default inherits the parent (main pool) colour exactly
@@ -4140,8 +4901,27 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           inherit: aux2InheritRtRef.current && auxInheritRtRef.current
             ? { target: aux2InheritRtRef.current, mat: auxChainInheritMat, srcInheritTex: auxInheritRtRef.current.texture }
             : null,
+          // Lineage (GS-03 gap 1, stage A): propagates
+          // level 1's lineage texels into this level's target.
+          lineage: aux2LineageRtRef.current && auxLineageRtRef.current
+            ? { target: aux2LineageRtRef.current, mat: auxChainLineageMat, srcLineageTex: auxLineageRtRef.current.texture }
+            : null,
+          // Aux REP seed (GS-03 gap 1, stage B): the seed
+          // state propagates from level 1's lineage texture,
+          // exactly as this level's lineage write reads it.
+          repSeed: aux2RepPassRef.current && auxLineageRtRef.current
+            ? { target: aux2RepPassRef.current.readTarget, mat: auxChainRepSeedMat, srcLineageTex: auxLineageRtRef.current.texture }
+            : null,
         });
         aux2PingIsA.current = !aux2PingIsA.current;
+        // Aux-side REP evaluation (GS-03 unit 2, stage B).
+        runAuxRepEvaluation(
+          aux2RepPassRef.current,
+          aux2InheritRtRef.current?.texture ?? auxRepZeroTexture(),
+          aux2Targets.posOut.texture,
+          aux2Targets.velOut.texture,
+          level2.life,
+        );
         aux2DrawMat.uniforms.uAuxPosTex.value = aux2Targets.posOut.texture;
         aux2DrawMat.uniforms.uAuxVelTex.value = aux2Targets.velOut.texture;
         if (aux2DrawMat.uniforms.uAuxInheritTex && aux2InheritRtRef.current) {
@@ -4149,6 +4929,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         }
         if (aux2DrawMat.uniforms.uAuxInheritColor) {
           aux2DrawMat.uniforms.uAuxInheritColor.value = config.gpgpuAuxInheritColor;
+        }
+        if (aux2DrawMat.uniforms.uAuxInheritSlotMix) {
+          aux2DrawMat.uniforms.uAuxInheritSlotMix.value.set(
+            config.gpgpuAuxInheritSlot0Mix, config.gpgpuAuxInheritSlot1Mix, config.gpgpuAuxInheritSlot2Mix);
         }
         aux2DrawMat.uniforms.uColor.value.setStyle(resolveAuxLevelColor(config, 2));
         aux2DrawMat.uniforms.uOpacity.value = config.gpgpuOpacity;
@@ -4182,8 +4966,26 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
             inherit: aux3InheritRtRef.current && aux2InheritRtRef.current
               ? { target: aux3InheritRtRef.current, mat: auxChainInheritMat, srcInheritTex: aux2InheritRtRef.current.texture }
               : null,
+            // Lineage (GS-03 gap 1, stage A): propagates
+            // level 2's lineage texels into this level's target.
+            lineage: aux3LineageRtRef.current && aux2LineageRtRef.current
+              ? { target: aux3LineageRtRef.current, mat: auxChainLineageMat, srcLineageTex: aux2LineageRtRef.current.texture }
+              : null,
+            // Aux REP seed (GS-03 gap 1, stage B): the seed
+            // state propagates from level 2's lineage texture.
+            repSeed: aux3RepPassRef.current && aux2LineageRtRef.current
+              ? { target: aux3RepPassRef.current.readTarget, mat: auxChainRepSeedMat, srcLineageTex: aux2LineageRtRef.current.texture }
+              : null,
           });
           aux3PingIsA.current = !aux3PingIsA.current;
+          // Aux-side REP evaluation (GS-03 unit 2, stage B).
+          runAuxRepEvaluation(
+            aux3RepPassRef.current,
+            aux3InheritRtRef.current?.texture ?? auxRepZeroTexture(),
+            aux3Targets.posOut.texture,
+            aux3Targets.velOut.texture,
+            level3.life,
+          );
           aux3DrawMat.uniforms.uAuxPosTex.value = aux3Targets.posOut.texture;
           aux3DrawMat.uniforms.uAuxVelTex.value = aux3Targets.velOut.texture;
           if (aux3DrawMat.uniforms.uAuxInheritTex && aux3InheritRtRef.current) {
@@ -4192,6 +4994,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           if (aux3DrawMat.uniforms.uAuxInheritColor) {
             aux3DrawMat.uniforms.uAuxInheritColor.value = config.gpgpuAuxInheritColor;
           }
+          if (aux3DrawMat.uniforms.uAuxInheritSlotMix) {
+            aux3DrawMat.uniforms.uAuxInheritSlotMix.value.set(
+              config.gpgpuAuxInheritSlot0Mix, config.gpgpuAuxInheritSlot1Mix, config.gpgpuAuxInheritSlot2Mix);
+          }
           aux3DrawMat.uniforms.uColor.value.setStyle(resolveAuxLevelColor(config, 3));
           aux3DrawMat.uniforms.uOpacity.value = config.gpgpuOpacity;
           aux3DrawMat.uniforms.uAuxSize.value = level3.size;
@@ -4199,6 +5005,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           aux3DrawMat.blending = auxDrawMat.blending;
         }
       }
+      // Aux-side REP cadence (GS-03 unit 2, stage B): one
+      // count per frame the Aux pool ran — the evaluations
+      // above share the REP's interval over this counter.
+      auxRepFrameRef.current += 1;
     }
 
     const finalSortTex = runDepthSortPass({
@@ -4522,6 +5332,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       // Grammar 2.0 1C: the REP output feeds the points
       // draw's live display override (null while no REP ran).
       ruleLiveTexture: ruleLiveTexture,
+      // Rule pose (RULE-POSE): the fx carrier of this frame
+      // for the points draw's pose consumption (null while
+      // the fx pass does not stand).
+      ruleVelFxTexture: ruleVelFxTexture,
       // Spin channel (B3): the spin pass's latest state
       // texture (null while the channel is off).
       spinTexture: spinTextureRef.current,

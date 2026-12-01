@@ -1,0 +1,528 @@
+import { parseGlb, readSplats, SH_DEGREE_0_BASIS } from './gaussianSplattingExport';
+import {
+  buildSplatColumnsFromChannels,
+  type SplatColumns,
+} from './gpgpuSplatColumns';
+import type { DataTable } from './dataTable';
+
+/**
+ * Gaussian splat file ingest (GS-15 premise work) — the
+ * Layer 3 input side for the splat columns form, sibling of
+ * lib/gpgpuSplatColumns.ts (which by its own scope statement
+ * reads no file formats). Two formats land in the same
+ * splat-columns store the table path feeds:
+ *
+ *   - Classical 3DGS PLY (ascii 1.0 or binary_little_endian
+ *     1.0): the only reader in the tree carrying the 3DGS
+ *     conversion rules — scale_* are LOG scales (exp),
+ *     opacity is a LOGIT (sigmoid), f_dc_* are SH degree-0
+ *     coefficients (colour = coef * SH_DEGREE_0_BASIS + 0.5),
+ *     and rot_* are stored w-first (rot_0 is the scalar
+ *     part, the Inria reference layout) while the payload
+ *     quaternion is (x, y, z, w).
+ *   - KHR_gaussian_splatting GLB: the existing reader
+ *     (lib/gaussianSplattingExport.ts parseGlb / readSplats)
+ *     reused as-is — the GLB form is linear-scale /
+ *     normalised-opacity already, so no exp / sigmoid
+ *     applies there.
+ *
+ * Both paths also derive the per-splat single-coefficient
+ * SH (shY) the GS-15 monochrome path consumes:
+ *
+ *   shY = 0.2126 * f_dc_0 + 0.7152 * f_dc_1 + 0.0722 * f_dc_2
+ *
+ * (the Rec.709-weighted sum of the degree-0 coefficients —
+ * i.e. (Y - 0.5) / SH_DEGREE_0_BASIS where Y is the Rec.709
+ * luminance of the reconstructed DC colour, so the draw
+ * variant recovers Y = shY * SH_DEGREE_0_BASIS + 0.5 and
+ * the colour / monochrome luminance agreement is zero by
+ * construction). shY rides the colour payload's fourth
+ * component (see SplatColumns.hasShY) — no extra texture.
+ *
+ * Retention: the payloads are the only per-splat arrays the
+ * built set keeps. The retained source table's rows are a
+ * LAZY VIEW over the payloads (the GS-14 BIN ingest's
+ * pattern in lib/attrPointCloudBin.ts): a row materialises
+ * from the payload texel on access, so no row arrays and no
+ * second copy of the channels are held. The table carries
+ * the CONVERTED values under the columns module's own names
+ * (x / y / z, scaleX.., quatX.., opacity, colorR.., shY), so
+ * the splat edit path reads it exactly like a table-built
+ * set's table.
+ *
+ * Limits and failure behaviour (the GS-14 discipline): the
+ * splat count is capped at SPLAT_INGEST_MAX_SPLATS and an
+ * over-cap file is REJECTED whole (null) — never silently
+ * truncated. A missing required property, a non-finite
+ * value in any required channel, an empty vertex element,
+ * and a structurally broken file are likewise rejected
+ * whole. SPLAT_COLUMNS_MAX_ROWS (8,192) does NOT apply
+ * here: it caps the DataTable path, whose retention is row
+ * arrays; this path's retention is the payloads only (64
+ * bytes per splat), so its cap is set by the payload /
+ * sort-grid scale instead (see the constant below).
+ */
+
+/** Ingest cap: the flagship texture capacity (1024 × 1024,
+ *  the GS-14 BIN precedent's ATTR_BIN_MAX_POINTS). At the
+ *  cap the four payloads hold 1,048,576 × 64 B = 64 MiB,
+ *  the payload side is 1024 and the pow2 sort side is 1024.
+ *  Standard 3DGS datasets (roughly 100k–1M splats) fit;
+ *  anything larger is rejected whole rather than cut. */
+export const SPLAT_INGEST_MAX_SPLATS = 1_048_576;
+
+/** Column names of the retained source table (the columns
+ *  module's conventions, plus the shY column). */
+export const GAUSSIAN_SPLAT_TABLE_COLUMNS: readonly string[] = [
+  'x', 'y', 'z',
+  'scaleX', 'scaleY', 'scaleZ',
+  'quatX', 'quatY', 'quatZ', 'quatW',
+  'opacity',
+  'colorR', 'colorG', 'colorB',
+  'shY',
+];
+
+const REC709 = [0.2126, 0.7152, 0.0722] as const;
+
+function sigmoid(v: number): number {
+  return 1 / (1 + Math.exp(-v));
+}
+
+/* ---------------- retained table (lazy rows) ---------------- */
+
+function rowIndex(prop: string | symbol, count: number): number {
+  if (typeof prop !== 'string') return -1;
+  const i = Number(prop);
+  return Number.isInteger(i) && i >= 0 && i < count && String(i) === prop ? i : -1;
+}
+
+/**
+ * The retained source table for an ingested set: real
+ * columns / mins / maxs, rows a lazy view over the built
+ * payloads (texel i = splat i). `holder.built` is set by
+ * the caller immediately after the build returns; rows are
+ * only ever read through the built set (the splat edit
+ * path), by which time the holder is filled. mins / maxs
+ * are filled in place from the payloads at the same moment
+ * (fillTableStats).
+ */
+function makeIngestedTable(count: number, holder: { built: SplatColumns | null }): DataTable {
+  const backing: (number[] | undefined)[] = Array.from({ length: count });
+  const rows = new Proxy(backing, {
+    get(target, prop, receiver) {
+      const i = rowIndex(prop, count);
+      if (i >= 0) {
+        const b = holder.built;
+        if (!b) return new Array(GAUSSIAN_SPLAT_TABLE_COLUMNS.length).fill(null);
+        const c = b.centerData;
+        const p = b.paramData;
+        const r = b.rotData;
+        const col = b.colorData;
+        return [
+          c[i * 4], c[i * 4 + 1], c[i * 4 + 2],
+          p[i * 4], p[i * 4 + 1], p[i * 4 + 2],
+          r[i * 4], r[i * 4 + 1], r[i * 4 + 2], r[i * 4 + 3],
+          p[i * 4 + 3],
+          col[i * 4], col[i * 4 + 1], col[i * 4 + 2],
+          col[i * 4 + 3],
+        ];
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+    has(target, prop) {
+      if (rowIndex(prop, count) >= 0) return true;
+      return Reflect.has(target, prop);
+    },
+  }) as unknown as (number | null)[][];
+  return {
+    columns: [...GAUSSIAN_SPLAT_TABLE_COLUMNS],
+    rows,
+    mins: new Array(GAUSSIAN_SPLAT_TABLE_COLUMNS.length).fill(0),
+    maxs: new Array(GAUSSIAN_SPLAT_TABLE_COLUMNS.length).fill(0),
+  };
+}
+
+/** Fill the retained table's mins / maxs from the payloads. */
+function fillTableStats(table: DataTable, built: SplatColumns): void {
+  const count = built.count;
+  const mins = table.mins;
+  const maxs = table.maxs;
+  mins.fill(Infinity);
+  maxs.fill(-Infinity);
+  const visit = (j: number, v: number) => {
+    if (v < mins[j]) mins[j] = v;
+    if (v > maxs[j]) maxs[j] = v;
+  };
+  for (let i = 0; i < count; i++) {
+    visit(0, built.centerData[i * 4]);
+    visit(1, built.centerData[i * 4 + 1]);
+    visit(2, built.centerData[i * 4 + 2]);
+    visit(3, built.paramData[i * 4]);
+    visit(4, built.paramData[i * 4 + 1]);
+    visit(5, built.paramData[i * 4 + 2]);
+    visit(6, built.rotData[i * 4]);
+    visit(7, built.rotData[i * 4 + 1]);
+    visit(8, built.rotData[i * 4 + 2]);
+    visit(9, built.rotData[i * 4 + 3]);
+    visit(10, built.paramData[i * 4 + 3]);
+    visit(11, built.colorData[i * 4]);
+    visit(12, built.colorData[i * 4 + 1]);
+    visit(13, built.colorData[i * 4 + 2]);
+    visit(14, built.colorData[i * 4 + 3]);
+  }
+  for (let j = 0; j < mins.length; j++) {
+    if (!Number.isFinite(mins[j])) mins[j] = 0;
+    if (!Number.isFinite(maxs[j])) maxs[j] = 0;
+  }
+}
+
+interface IngestChannels {
+  positions: Float32Array;
+  scales: Float32Array;
+  rotations: Float32Array;
+  opacities: Float32Array;
+  colors: Float32Array;
+  shY: Float32Array;
+  /** Degree-1 SH coefficients (9 per splat, PLY f_rest
+   *  order); null when the source carries none (colour
+   *  bundle S5, stage 1 — PLY only, GLB passes null). */
+  sh1: Float32Array | null;
+}
+
+/** Assemble the column set from converted channels. */
+function buildFromChannels(channels: IngestChannels, version: number): SplatColumns | null {
+  const count = channels.opacities.length;
+  const holder: { built: SplatColumns | null } = { built: null };
+  const table = makeIngestedTable(count, holder);
+  const built = buildSplatColumnsFromChannels({ ...channels, table }, version);
+  if (!built) return null;
+  holder.built = built;
+  fillTableStats(table, built);
+  return built;
+}
+
+/* ---------------- PLY ---------------- */
+
+type PlyScalarType = 'char' | 'uchar' | 'short' | 'ushort' | 'int' | 'uint' | 'float' | 'double';
+
+const PLY_TYPE_SIZES: Record<string, number> = {
+  char: 1, int8: 1, uchar: 1, uint8: 1,
+  short: 2, int16: 2, ushort: 2, uint16: 2,
+  int: 4, int32: 4, uint: 4, uint32: 4,
+  float: 4, float32: 4, double: 8, float64: 8,
+};
+
+interface PlyProperty {
+  name: string;
+  type: string;
+  isList: boolean;
+}
+
+interface PlyElement {
+  name: string;
+  count: number;
+  properties: PlyProperty[];
+}
+
+const PLY_REQUIRED_PROPS = [
+  'x', 'y', 'z',
+  'f_dc_0', 'f_dc_1', 'f_dc_2',
+  'opacity',
+  'scale_0', 'scale_1', 'scale_2',
+  'rot_0', 'rot_1', 'rot_2', 'rot_3',
+] as const;
+
+/** Locate the end of the ASCII header (the byte just past
+ *  the end_header line's newline), or -1. */
+function plyHeaderEnd(bytes: Uint8Array): number {
+  const marker = 'end_header';
+  const limit = Math.min(bytes.length, 65536);
+  outer: for (let i = 0; i + marker.length <= limit; i++) {
+    if (bytes[i] === 0x65 /* e */) {
+      for (let j = 0; j < marker.length; j++) {
+        if (bytes[i + j] !== marker.charCodeAt(j)) continue outer;
+      }
+      let k = i + marker.length;
+      while (k < bytes.length && bytes[k] !== 0x0a) k++;
+      return Math.min(k + 1, bytes.length);
+    }
+  }
+  return -1;
+}
+
+function readPlyScalar(view: DataView, offset: number, type: string): number {
+  switch (type) {
+    case 'char': case 'int8': return view.getInt8(offset);
+    case 'uchar': case 'uint8': return view.getUint8(offset);
+    case 'short': case 'int16': return view.getInt16(offset, true);
+    case 'ushort': case 'uint16': return view.getUint16(offset, true);
+    case 'int': case 'int32': return view.getInt32(offset, true);
+    case 'uint': case 'uint32': return view.getUint32(offset, true);
+    case 'float': case 'float32': return view.getFloat32(offset, true);
+    case 'double': case 'float64': return view.getFloat64(offset, true);
+    default: return NaN;
+  }
+}
+
+/**
+ * Parse a classical 3DGS PLY buffer (ascii 1.0 or
+ * binary_little_endian 1.0) into a splat column set with
+ * the conversion rules applied, or null when the file is
+ * not an acceptable 3DGS PLY (see the header note for the
+ * rejection discipline).
+ */
+export function parseGaussianSplatPly(buffer: ArrayBuffer, version = 0): SplatColumns | null {
+  if (!buffer || buffer.byteLength === 0) return null;
+  const bytes = new Uint8Array(buffer);
+  const headerEnd = plyHeaderEnd(bytes);
+  if (headerEnd < 0) return null;
+  let headerText = '';
+  for (let i = 0; i < headerEnd; i++) headerText += String.fromCharCode(bytes[i]);
+  const lines = headerText.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
+  if (lines[0] !== 'ply') return null;
+  const formatLine = lines.find((l) => l.startsWith('format '));
+  const isAscii = formatLine === 'format ascii 1.0';
+  const isBinaryLe = formatLine === 'format binary_little_endian 1.0';
+  if (!isAscii && !isBinaryLe) return null;
+
+  const elements: PlyElement[] = [];
+  let current: PlyElement | null = null;
+  for (const line of lines.slice(1)) {
+    if (line.startsWith('element ')) {
+      const parts = line.split(/\s+/);
+      const count = Number(parts[2]);
+      if (!parts[1] || !Number.isInteger(count) || count < 0) return null;
+      current = { name: parts[1], count, properties: [] };
+      elements.push(current);
+    } else if (line.startsWith('property ')) {
+      if (!current) return null;
+      const parts = line.split(/\s+/);
+      if (parts[1] === 'list') {
+        if (!PLY_TYPE_SIZES[parts[2]] || !PLY_TYPE_SIZES[parts[3]] || !parts[4]) return null;
+        current.properties.push({ name: parts[4], type: parts[3], isList: true });
+      } else {
+        if (!PLY_TYPE_SIZES[parts[1]] || !parts[2]) return null;
+        current.properties.push({ name: parts[2], type: parts[1] as PlyScalarType, isList: false });
+      }
+    }
+  }
+  const vertexIndex = elements.findIndex((e) => e.name === 'vertex');
+  if (vertexIndex < 0) return null;
+  const vertex = elements[vertexIndex];
+  if (vertex.count <= 0 || vertex.count > SPLAT_INGEST_MAX_SPLATS) return null;
+  if (vertex.properties.some((p) => p.isList)) return null;
+  const propIndex = new Map(vertex.properties.map((p, i) => [p.name, i]));
+  for (const name of PLY_REQUIRED_PROPS) {
+    if (!propIndex.has(name)) return null;
+  }
+  // Elements before the vertex element are skipped by size
+  // (binary) or by token count (ascii); a list property in
+  // any of them makes their extent unknowable here.
+  for (let e = 0; e < vertexIndex; e++) {
+    if (elements[e].properties.some((p) => p.isList)) return null;
+  }
+
+  const count = vertex.count;
+  const numProps = vertex.properties.length;
+  const raw = new Float64Array(count * PLY_REQUIRED_PROPS.length);
+  const requiredIdx = PLY_REQUIRED_PROPS.map((name) => propIndex.get(name) as number);
+  // Degree-1 SH (colour bundle S5, stage 1): f_rest_0..8,
+  // read only when all nine are present; a file with a
+  // partial set or any non-finite value is treated as
+  // DC-only rather than rejected (f_rest is optional
+  // data — the required set above already passed).
+  const restIdx: number[] = [];
+  for (let k = 0; k < 9; k++) {
+    const idx = propIndex.get(`f_rest_${k}`);
+    if (idx === undefined) break;
+    restIdx.push(idx);
+  }
+  const hasRest = restIdx.length === 9;
+  const rawRest = hasRest ? new Float64Array(count * 9) : null;
+
+  if (isBinaryLe) {
+    const rowSize = (el: PlyElement) => el.properties.reduce((sum, p) => sum + PLY_TYPE_SIZES[p.type], 0);
+    let offset = headerEnd;
+    for (let e = 0; e < vertexIndex; e++) offset += rowSize(elements[e]) * elements[e].count;
+    const vertexRowSize = rowSize(vertex);
+    if (offset + vertexRowSize * count > bytes.length) return null;
+    const propOffsets: number[] = [];
+    {
+      let acc = 0;
+      for (const p of vertex.properties) {
+        propOffsets.push(acc);
+        acc += PLY_TYPE_SIZES[p.type];
+      }
+    }
+    const allFloat32 = vertex.properties.every((p) => PLY_TYPE_SIZES[p.type] === 4 && (p.type === 'float' || p.type === 'float32'));
+    const platformLe = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 0x04;
+    if (allFloat32 && platformLe && offset % 4 === 0) {
+      const floats = new Float32Array(buffer, offset, vertexRowSize * count / 4);
+      for (let i = 0; i < count; i++) {
+        for (let r = 0; r < PLY_REQUIRED_PROPS.length; r++) {
+          raw[i * PLY_REQUIRED_PROPS.length + r] = floats[i * numProps + requiredIdx[r]];
+        }
+        if (rawRest) {
+          for (let k = 0; k < 9; k++) rawRest[i * 9 + k] = floats[i * numProps + restIdx[k]];
+        }
+      }
+    } else {
+      const view = new DataView(buffer);
+      for (let i = 0; i < count; i++) {
+        const rowStart = offset + i * vertexRowSize;
+        for (let r = 0; r < PLY_REQUIRED_PROPS.length; r++) {
+          const p = vertex.properties[requiredIdx[r]];
+          raw[i * PLY_REQUIRED_PROPS.length + r] = readPlyScalar(view, rowStart + propOffsets[requiredIdx[r]], p.type);
+        }
+        if (rawRest) {
+          for (let k = 0; k < 9; k++) {
+            const p = vertex.properties[restIdx[k]];
+            rawRest[i * 9 + k] = readPlyScalar(view, rowStart + propOffsets[restIdx[k]], p.type);
+          }
+        }
+      }
+    }
+  } else {
+    const body = new TextDecoder().decode(bytes.subarray(headerEnd));
+    const tokens = body.split(/\s+/).filter((t) => t.length > 0);
+    let cursor = 0;
+    const take = (): number => {
+      if (cursor >= tokens.length) return NaN;
+      return Number(tokens[cursor++]);
+    };
+    // Consume any elements before the vertex element.
+    for (let e = 0; e < vertexIndex; e++) {
+      const el = elements[e];
+      for (let row = 0; row < el.count; row++) {
+        for (const p of el.properties) {
+          if (p.isList) {
+            const n = take();
+            if (!Number.isInteger(n) || n < 0) return null;
+            for (let k = 0; k < n; k++) take();
+          } else {
+            take();
+          }
+        }
+      }
+    }
+    for (let i = 0; i < count; i++) {
+      const rowValues = new Float64Array(numProps);
+      for (let j = 0; j < numProps; j++) rowValues[j] = take();
+      for (let r = 0; r < PLY_REQUIRED_PROPS.length; r++) {
+        raw[i * PLY_REQUIRED_PROPS.length + r] = rowValues[requiredIdx[r]];
+      }
+      if (rawRest) {
+        for (let k = 0; k < 9; k++) rawRest[i * 9 + k] = rowValues[restIdx[k]];
+      }
+    }
+  }
+
+  for (let i = 0; i < raw.length; i++) {
+    if (!Number.isFinite(raw[i])) return null;
+  }
+
+  const R = PLY_REQUIRED_PROPS.length;
+  const positions = new Float32Array(count * 3);
+  const scales = new Float32Array(count * 3);
+  const rotations = new Float32Array(count * 4);
+  const opacities = new Float32Array(count);
+  const colors = new Float32Array(count * 3);
+  const shY = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const base = i * R;
+    positions[i * 3] = raw[base];
+    positions[i * 3 + 1] = raw[base + 1];
+    positions[i * 3 + 2] = raw[base + 2];
+    const fdc0 = raw[base + 3];
+    const fdc1 = raw[base + 4];
+    const fdc2 = raw[base + 5];
+    colors[i * 3] = fdc0 * SH_DEGREE_0_BASIS + 0.5;
+    colors[i * 3 + 1] = fdc1 * SH_DEGREE_0_BASIS + 0.5;
+    colors[i * 3 + 2] = fdc2 * SH_DEGREE_0_BASIS + 0.5;
+    shY[i] = REC709[0] * fdc0 + REC709[1] * fdc1 + REC709[2] * fdc2;
+    opacities[i] = sigmoid(raw[base + 6]);
+    scales[i * 3] = Math.exp(raw[base + 7]);
+    scales[i * 3 + 1] = Math.exp(raw[base + 8]);
+    scales[i * 3 + 2] = Math.exp(raw[base + 9]);
+    // PLY rot_* are w-first: rot_0 = w, rot_1..3 = x, y, z.
+    rotations[i * 4] = raw[base + 11];
+    rotations[i * 4 + 1] = raw[base + 12];
+    rotations[i * 4 + 2] = raw[base + 13];
+    rotations[i * 4 + 3] = raw[base + 10];
+  }
+
+  // Degree-1 coefficients: any non-finite value drops
+  // the whole set to DC-only (never a partial read).
+  let sh1: Float32Array | null = null;
+  if (rawRest) {
+    let finite = true;
+    for (let i = 0; i < rawRest.length; i++) {
+      if (!Number.isFinite(rawRest[i])) { finite = false; break; }
+    }
+    if (finite) sh1 = new Float32Array(rawRest);
+  }
+  return buildFromChannels({ positions, scales, rotations, opacities, colors, shY, sh1 }, version);
+}
+
+/* ---------------- GLB (KHR_gaussian_splatting) ---------------- */
+
+/**
+ * Parse a KHR_gaussian_splatting GLB buffer through the
+ * existing reader into a splat column set, or null when
+ * the reader rejects the file or the set is unacceptable
+ * (over cap / non-finite). The GLB form needs no conversion
+ * rules (linear scale, normalised opacity, SH degree-0
+ * coefficients read directly); shY is the Rec.709-weighted
+ * sum of the degree-0 coefficients, as in the PLY path.
+ */
+export function parseGaussianSplatGlb(buffer: ArrayBuffer, version = 0): SplatColumns | null {
+  if (!buffer || buffer.byteLength === 0) return null;
+  let read: ReturnType<typeof readSplats>;
+  try {
+    const { json, bin } = parseGlb(new Uint8Array(buffer));
+    read = readSplats(json, bin);
+  } catch {
+    return null;
+  }
+  const count = read.count;
+  if (count <= 0 || count > SPLAT_INGEST_MAX_SPLATS) return null;
+  for (const arr of [read.positions, read.scales, read.opacities, read.shDegree0, read.rotations]) {
+    for (let i = 0; i < arr.length; i++) {
+      if (!Number.isFinite(arr[i])) return null;
+    }
+  }
+  const shY = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    shY[i] = REC709[0] * read.shDegree0[i * 3]
+      + REC709[1] * read.shDegree0[i * 3 + 1]
+      + REC709[2] * read.shDegree0[i * 3 + 2];
+  }
+  return buildFromChannels({
+    positions: read.positions,
+    scales: read.scales,
+    rotations: read.rotations,
+    opacities: read.opacities,
+    colors: read.colors,
+    shY,
+    // glTF degree-1 coefficients are a later stage's
+    // question (the placement sheet's stated scope).
+    sh1: null,
+  }, version);
+}
+
+/* ---------------- dispatch ---------------- */
+
+/**
+ * Extension dispatch for the Data Source file input (the
+ * GS-14 BIN dispatch's shape): .ply goes to the 3DGS PLY
+ * reader, .glb to the KHR reader; anything else is null.
+ */
+export function parseGaussianSplatFile(
+  buffer: ArrayBuffer,
+  fileName: string,
+  version = 0,
+): SplatColumns | null {
+  if (/\.ply$/i.test(fileName)) return parseGaussianSplatPly(buffer, version);
+  if (/\.glb$/i.test(fileName)) return parseGaussianSplatGlb(buffer, version);
+  return null;
+}

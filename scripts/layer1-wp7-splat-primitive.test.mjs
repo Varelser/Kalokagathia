@@ -226,9 +226,12 @@ try {
   // WP8 Phase D (2026-11-28): the factory call now passes
   // the spin-channel variant option (default off = the same
   // string buildSplatVert() produced).
+  // Pin updated 2026-12-01 (COLOR-SH integration): the splat
+  // variant call gained the sh1Path option (SH stage 1);
+  // the wiring this check pins is unchanged.
   check('draw assets build the splat geometry and material',
     drawAssetsSrc.includes('splatGeo') && drawAssetsSrc.includes('splatMat')
-      && drawAssetsSrc.includes('buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig) })') && drawAssetsSrc.includes('buildSplatParamData')
+      && drawAssetsSrc.includes('buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig), shYPath: splatFastPathEligible(drawConfig) && splatColumnsShYActive(drawConfig, splatColumns), colorRamp: splatColorRampVariantOn(drawConfig), sh1Path: splatSh1Active(drawConfig, splatColumns) })') && drawAssetsSrc.includes('buildSplatParamData')
       && drawAssetsSrc.includes('THREE.NormalBlending'));
   const outputsSrc = readFileSync(join(ROOT, 'components', 'gpgpuRenderOutputs.tsx'), 'utf8');
   check('render outputs mount on plan.splats',

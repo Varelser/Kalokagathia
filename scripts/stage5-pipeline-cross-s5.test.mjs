@@ -7,13 +7,14 @@
 // compiler additions in lib/pipelineCompiler.ts).
 //
 // Pins:
-// (a) aggregate availability is the REAL supply: count /
-//     fraction / mean / max over the CPU membership are
-//     twin-computable; centroid is unavailable (no position
-//     supply) and computes to null; no REP variable exists
-//     for any of them (the compiler reports a wired
-//     group-aggregate with reason 'group-aggregate-twin-only'
-//     instead of silently ignoring the wire);
+// (a) aggregate availability: at S5 time count / fraction /
+//     mean / max were twin-only and centroid unavailable.
+//     WP28 stage 3 superseded that: every kind is 'live'
+//     (lib/pipelineAggregateSupply.ts), the compiler BINDS a
+//     wired group-aggregate instead of reporting it
+//     twin-only, and the centroid computes through
+//     computePipelineGroupCentroid over supplied positions.
+//     The a7/a8/a11/d14 checks below pin the CURRENT state;
 // (b) same-evaluation designation: graph params
 //     (crossImmediate / timing 'immediate') survive compile
 //     (immediateRuleIds) and the S3 persist round trip;
@@ -95,11 +96,14 @@ const box = (rule, extra = {}) => ({
   check('a4 max-slot', Math.abs(X.computePipelineGroupAggregate(defs, 'ga', attr, 4, { kind: 'max-slot', slot: 0 }) - 0.9) < 1e-6);
   check('a5 mean-var over caller rows', X.computePipelineGroupAggregate(defs, 'ga', attr, 4, { kind: 'mean-var', values: [10, 20, 30, 40] }) === 20);
   check('a6 max-var', X.computePipelineGroupAggregate(defs, 'ga', attr, 4, { kind: 'max-var', values: [10, 20, 30, 40] }) === 30);
-  check('a7 centroid is unavailable and computes null',
-    X.PIPELINE_GROUP_AGGREGATE_AVAILABILITY.centroid.status === 'unavailable'
+  // WP28 stage 3: every kind now has the live supply; the
+  // scalar entry point still refuses centroid (it is a
+  // vec3 — computePipelineGroupCentroid carries it).
+  check('a7 centroid is live via the centroid entry point, null as a scalar',
+    X.PIPELINE_GROUP_AGGREGATE_AVAILABILITY.centroid.status === 'live'
     && X.computePipelineGroupAggregate(defs, 'ga', attr, 4, { kind: 'centroid' }) === null);
-  check('a8 twin kinds are marked twin', X.PIPELINE_GROUP_AGGREGATE_AVAILABILITY.count.status === 'twin'
-    && X.PIPELINE_GROUP_AGGREGATE_AVAILABILITY['mean-var'].status === 'twin');
+  check('a8 kinds are marked live', X.PIPELINE_GROUP_AGGREGATE_AVAILABILITY.count.status === 'live'
+    && X.PIPELINE_GROUP_AGGREGATE_AVAILABILITY['mean-var'].status === 'live');
   check('a9 unknown group computes null', X.computePipelineGroupAggregate(defs, 'nope', attr, 4, { kind: 'count' }) === null);
   const emptyDefs = [{
     id: 'ge', name: 'E',
@@ -119,8 +123,11 @@ const box = (rule, extra = {}) => ({
     { id: 'e2', from: 'agg', to: 'act', kind: 'data', fromPort: 'value', toPort: 'condition' },
   ]);
   const compiled = C.compilePipelineGraphToLiveRules(graph);
-  check('a11 wired aggregate reported with reason',
-    compiled.issues.some((i) => i.nodeId === 'agg' && i.reason === 'group-aggregate-twin-only'));
+  // WP28 stage 3: a wired aggregate is BOUND for the live
+  // supply, not reported twin-only.
+  check('a11 wired aggregate is bound, not reported twin-only',
+    compiled.aggregateBindings.some((b) => b.nodeId === 'agg' && b.groupId === 'ga')
+    && !compiled.issues.some((i) => i.nodeId === 'agg' && i.reason === 'group-aggregate-twin-only'));
 }
 
 // ---- (b)+(c) cross timing: designation, twin contrast, diagnostic ----------------
@@ -250,8 +257,11 @@ const INPUT = { slots: [0, 0, 0, 0, 0, 0, 0, 0], vars: { vel: 0, age: 1, rad: 0,
     { id: 'e1', from: 'gdef', to: 'agg', kind: 'data', fromPort: 'group', toPort: 'group' },
     { id: 'e2', from: 'agg', to: 'act', kind: 'data', fromPort: 'value', toPort: 'condition' },
   ]), { names: NAMES, names2: NAMES2 });
-  check('d14 wired aggregate node is disabled with the twin-only code',
-    covAgg.nodes.some((n) => n.nodeId === 'agg' && n.disabled === true
+  // WP28 stage 3: the wired aggregate node is no longer
+  // disabled — the supply exists (WebGL route; the WGSL
+  // coverability computation speaks for its own route).
+  check('d14 wired aggregate node is not disabled as twin-only',
+    !covAgg.nodes.some((n) => n.nodeId === 'agg' && n.disabled === true
       && n.reasons.some((r) => r.code === 'group-aggregate-twin-only')));
 
   check('d15 type capability reflects the real WGSL supply',

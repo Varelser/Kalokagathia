@@ -30,6 +30,7 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   // Phase 3B): default off — the stock fragment renders
   // byte-identically until the user opts in.
   gpgpuSplatAaEnabled: false,
+  gpgpuSplatSh1Enabled: false,
   gpgpuSplatScale: 1,
   gpgpuSplatOpacity: 1,
   gpgpuSplatColor: '#ffffff',
@@ -68,6 +69,8 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuGeomIblIntensity: 0.0,
   gpgpuGeomMetalness: 0.0,
   gpgpuGeomRoughness: 1.0,
+  gpgpuGeomOpacity: 1.0,
+  gpgpuOpacityMapSource: '',
   gpgpuSceneEnvIntensity: 0.0,
   // GEOM custom GLSL (Phase 16 stage 4): off / empty = stock shaders.
   gpgpuGeomCustomVertexEnabled: false,
@@ -129,6 +132,15 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuSpawnEnvelopeStop: 0,
   gpgpuSpawnEnvelopeCurve: [0, 1, 1, 1],
   gpgpuSpawnRuleGateEnabled: false,
+  gpgpuSpawnKinEnabled: false,
+  gpgpuSpawnKinMaxTotal: 4096,
+  gpgpuSpawnKinPerTrigger: 4,
+  gpgpuSpawnKinMaxGeneration: 1,
+  gpgpuCrowdFlowEnabled: false,
+  gpgpuCrowdFlowStrength: 1,
+  gpgpuCrowdPopulate: '',
+  gpgpuCrowdStates: '',
+  gpgpuCrowdVariation: 0,
   // Emission curve (Phase AJ): disabled, identity curve, 8 s period.
   gpgpuFreeCurvePoints: [0, 1, 1, 1],
   gpgpuEmissionCurveEnabled: false,
@@ -157,6 +169,7 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   // pass reads an ext slot name the second texture is never
   // built, so these keys are inert at the defaults.
   gpgpuAttrNames2: ['i', 'j', 'k', 'l'],
+  gpgpuAttrDefinitions: '',
   gpgpuAttrSources2: ['hash', 'species', 'radius', 'height'],
   gpgpuAttrExprs2: ['', '', '', ''],
   // Attribute chain stage (Phase 18 stage 1): disabled and all
@@ -186,6 +199,7 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuGroupTarget: 'all' as const,
   gpgpuGroupInvert: false,
   gpgpuGroupsData: '',
+  gpgpuNamedLists: '',
   gpgpuParticleRules: '',
   gpgpuParticleRulesLive: '',
   // Pipeline graph (limit plan stage 5, slice S3): the
@@ -194,6 +208,7 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   // row-list keys alone are the configuration, exactly as
   // before this key existed.
   gpgpuPipelineGraph: '',
+  gpgpuPipelineGroupAssets: '',
   gpgpuRuleEvalInterval: 1,
   gpgpuGroupRef: '',
   gpgpuGroupKillEnabled: false,
@@ -291,6 +306,7 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuMagneticBZ: 0.0,
   // SPH Fluid
   gpgpuSphEnabled: false,
+  gpgpuSphAdaptiveEnabled: false,
   gpgpuSphPressure: 3.0,
   gpgpuSphViscosity: 0.5,
   gpgpuSphRadius: 40.0,
@@ -333,6 +349,8 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuGrainsDemStiffness: 1.0,
   gpgpuGrainsDemTangentialRatio: 0.5,
   gpgpuGrainsDemRollingFriction: 0.46,
+  gpgpuGrainsDemClump: 0,
+  gpgpuGrainsDemClumpShape: 0,
   gpgpuGrainsDemLocalDamping: 0,
   gpgpuGrainsDemHistorySlots: 12,
   gpgpuGrainsDemAutoQuality: true,
@@ -822,6 +840,19 @@ f 8 1 105`,
   gpgpuSteerSeekPathSvg: '',
   gpgpuSteerSeekPathSvgScale: 100,
   gpgpuSteerSeekPathSlot: -1,
+  gpgpuCurveAssets: '',
+  gpgpuShapeGraphAssets: '',
+  gpgpuXpbdGoals: '',
+  gpgpuSolverProfile: '',
+  gpgpuCurveSweepEnabled: false,
+  gpgpuCurveSweepRadius: 0.05,
+  gpgpuCurveSweepSides: 8,
+  gpgpuPathFollowEnabled: false,
+  gpgpuPathFollowStrength: 1,
+  gpgpuPathFollowPathIndex: 0,
+  gpgpuPathFollowSpeeds: [],
+  gpgpuPathFollowAttachEnabled: false,
+  gpgpuPathFollowAttachStrength: 1,
   // Speed / relative drag / Spin (stage 2, B3): all inert at
   // these defaults (target 0 = off, drag rate 0 = off, spin
   // disabled) — see lib/gpgpuSpeedDragSpin.ts.
@@ -860,6 +891,7 @@ f 8 1 105`,
   gpgpuLiquidCflNumber: 0.4,
   gpgpuLiquidCflMinSubsteps: 3,
   gpgpuLiquidAdaptiveEnabled: false,
+  gpgpuLiquidFroudeScale: 1,
   // Spring (to spawn pos)
   gpgpuSpringEnabled: false,
   gpgpuSpringStrength: 1.0,
@@ -985,6 +1017,9 @@ f 8 1 105`,
   gpgpuMorphFiberRootSource: 'morph' as const,
   gpgpuMorphFiberGroomField: 'uniform' as const,
   gpgpuMorphFiberGroomFieldScale: 1.0,
+  gpgpuMorphFiberSource: 'parametric' as const,
+  gpgpuMorphFiberGuideRadius: 0.5,
+  gpgpuMorphFiberGroomMap: '',
   // Shape stamping (Phase AA3): only read in path mode 'stamp'.
   gpgpuMorphStampSpacing: 0.125,
   gpgpuMorphStampSize: 0.18,
@@ -1047,6 +1082,7 @@ f 8 1 105`,
   // solver off and every legacy path verbatim.
   gpgpuVellumEnabled: false,
   gpgpuVellumMode: 'sheet' as const,
+  gpgpuVellumTopologySource: 'grid' as const,
   gpgpuVellumStiffness: 0.8,
   gpgpuVellumBend: 0.3,
   gpgpuVellumSubsteps: 2,
@@ -1068,6 +1104,12 @@ f 8 1 105`,
   gpgpuVellumVolumeRatio: 1,
   gpgpuVellumVolumeCompliance: 0,
   gpgpuVellumTearGap: 0,
+  gpgpuVellumFractureSurface: false,
+  gpgpuVellumSelfCollide: false,
+  gpgpuVellumSelfThickness: 0.05,
+  gpgpuVellumTetEnabled: false,
+  gpgpuVellumTetCompliance: 0,
+  gpgpuVellumTetRelaxSeconds: 0,
   // SDF Collider
   gpgpuSdfEnabled: false,
   gpgpuSdfShape: 'sphere' as const,
@@ -1163,6 +1205,16 @@ f 8 1 105`,
   gpgpuAuxInheritVelScale: 1.0,
   gpgpuAuxInheritColor: 0,
   gpgpuAuxInheritSlots: 1,
+  // GS-03 gap closure, unit 1: slot inheritance rates default
+  // to 1 (full verbatim inheritance, the legacy behaviour) and
+  // the lineage texture defaults to off (never generated).
+  gpgpuAuxInheritSlot0Mix: 1,
+  gpgpuAuxInheritSlot1Mix: 1,
+  gpgpuAuxInheritSlot2Mix: 1,
+  gpgpuAuxLineageEnabled: 0,
+  // GS-03 gap closure, unit 2: the Aux-side REP defaults to
+  // off (the second rule instance never stands).
+  gpgpuAuxRulesEnabled: 0,
   // Aux chain (Phase W1): depth 1 + Aux2 'none' = the legacy
   // single-pool chain. The Aux2 defaults mirror the level-1
   // defaults (intensity 1, life 0.75, speed 26, size 1.1, gravity
@@ -1349,6 +1401,8 @@ f 8 1 105`,
   // legacy colour behaviour is unchanged until the user opts in.
   // Default stops are the Kinetix 'nebula' gradient values.
   gpgpuGradEnabled: false,
+  gpgpuNodeColorGraph: '',
+  gpgpuNodeColorEnabled: false,
   gpgpuGradDriver: 'life' as const,
   gpgpuGradStart: '#e0f2fe',
   gpgpuGradMid: '#38bdf8',
@@ -1449,6 +1503,13 @@ f 8 1 105`,
   // octave are the Phase AY field exactly.
   gpgpuNoiseMapKind: 'perlin',
   gpgpuNoiseMapOctaves: 1,
+  gpgpuFieldGen: '',
+  gpgpuOceanEnabled: false,
+  gpgpuOceanWindSpeed: 10,
+  gpgpuOceanWindDirection: 0,
+  gpgpuOceanWaveHeight: 0.5,
+  gpgpuOceanGridSize: 128,
+  gpgpuOceanExtent: 20,
   gpgpuMaskSource: '',
   gpgpuMaskMode: 'off' as const,
   gpgpuMaskThreshold: 0.5,
@@ -1480,6 +1541,10 @@ f 8 1 105`,
   gpgpuTextExtrudeText: '',
   gpgpuTextExtrudeDepth: 0.4,
   gpgpuTextExtrudeFlatness: 0.001,
+  gpgpuTextWritingMode: 'horizontal',
+  gpgpuTextLetterSpacing: 0,
+  gpgpuTextLinePitch: 0,
+  gpgpuTextAlign: 'start',
   gpgpuPathRasterStrokeWidth: 0.045,
   // Mouse Force
   gpgpuMouseEnabled: false,

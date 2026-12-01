@@ -462,6 +462,88 @@ export function directedInitialVelocity(
 }
 
 /**
+ * The directed initial velocity with the direct
+ * specification (EMIT-VEL): while the cone angle or the
+ * speed width is authored (> 0), the direct law REPLACES
+ * the corresponding half of the legacy law — the sheet's
+ * resolution rule (the direct specification wins; the
+ * legacy law stays as the default it replaces).
+ *
+ * - Direction (coneAngle > 0): uniform in solid angle
+ *   within the cone of half-angle coneAngle (degrees)
+ *   around the base axis: cos(phi) = 1 - h x (1 - cos
+ *   (theta)) with h the legacy phi draw, azimuth the legacy
+ *   th draw — the same three hash draws as the legacy law,
+ *   so the draw discipline never changes.
+ * - Magnitude (speedWidth > 0): uniform over
+ *   [speed x (1 - w), speed x (1 + w)] on the legacy
+ *   magnitude draw (speed is the distribution's centre).
+ *
+ * With both at 0 the result is directedInitialVelocity
+ * verbatim. The GLSL twin is kaloEmitterDirectedVelocityEx
+ * in the velocity helpers (emitter-list chunk).
+ */
+export function directedInitialVelocityEx(
+  base: Vec3Like,
+  u: number,
+  v: number,
+  speed: number,
+  spread: number,
+  coneAngle: number,
+  speedWidth: number,
+): Vec3Like {
+  const cone = Number.isFinite(coneAngle) ? Math.max(0, Math.min(180, coneAngle)) : 0;
+  const width = Number.isFinite(speedWidth) ? Math.max(0, Math.min(1, speedWidth)) : 0;
+  if (cone <= 0 && width <= 0) return directedInitialVelocity(base, u, v, speed, spread);
+  const sp = clampSpawnEventSpeed(speed);
+  const sr = clampSpawnEventSpread(spread);
+  const th = eventHashOffset(u, v, 2.71, 6.13) * Math.PI * 2;
+  const h2 = eventHashOffset(u, v, 9.43, 4.29);
+  const magHash = eventHashOffset(u, v, 7.77, 1.93);
+  let dx: number;
+  let dy: number;
+  let dz: number;
+  if (cone > 0) {
+    const cosT = Math.cos((cone * Math.PI) / 180);
+    const cosPhi = 1 - h2 * (1 - cosT);
+    const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
+    // An orthonormal basis around the axis: u =
+    // normalize(cross(base, helper)), helper = (0, 1, 0) —
+    // or (1, 0, 0) where the base is near-vertical.
+    const hx = Math.abs(base.y) < 0.99 ? 0 : 1;
+    const hy = Math.abs(base.y) < 0.99 ? 1 : 0;
+    let ux = -base.z * hy;
+    let uy = base.z * hx;
+    let uz = base.x * hy - base.y * hx;
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    ux /= ul; uy /= ul; uz /= ul;
+    // w = cross(base, u)
+    const wx = base.y * uz - base.z * uy;
+    const wy = base.z * ux - base.x * uz;
+    const wz = base.x * uy - base.y * ux;
+    const c = Math.cos(th);
+    const s = Math.sin(th);
+    dx = base.x * cosPhi + (ux * c + wx * s) * sinPhi;
+    dy = base.y * cosPhi + (uy * c + wy * s) * sinPhi;
+    dz = base.z * cosPhi + (uz * c + wz * s) * sinPhi;
+  } else {
+    const phi = Math.acos(2 * h2 - 1);
+    const rx = Math.sin(phi) * Math.cos(th);
+    const ry = Math.sin(phi) * Math.sin(th);
+    const rz = Math.cos(phi);
+    dx = base.x + (rx - base.x) * sr;
+    dy = base.y + (ry - base.y) * sr;
+    dz = base.z + (rz - base.z) * sr;
+    const dl = Math.hypot(dx, dy, dz) || 1;
+    dx /= dl; dy /= dl; dz /= dl;
+  }
+  const mag = width > 0
+    ? sp * (1 + (2 * magHash - 1) * width)
+    : sp * (1 + (0.25 + 0.75 * magHash - 1) * sr);
+  return { x: dx * mag, y: dy * mag, z: dz * mag };
+}
+
+/**
  * The initial velocity the event hands one particle, as a pure
  * function of its position and texel UV (the GLSL twin in the
  * velocity pass uses the identical hash draws): the general

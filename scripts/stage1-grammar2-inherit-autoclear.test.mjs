@@ -107,8 +107,18 @@ siteIdx.forEach((idx, n) => {
 check('1c the discipline variable is used at exactly the two sites',
   passes.split('prevInheritAutoClear').length - 1 === 4,
   `found ${passes.split('prevInheritAutoClear').length - 1}`);
-check('1d toggling is scoped: autoClear=false appears only at the two wrapped sites + the pre-existing merge site',
-  passes.split(OFF).length - 1 === 3,
+// Count updated for GS-03 unit 1 (2026-12-01): the lineage
+// write (stage A) wraps its two renders in the same
+// save -> off -> render -> restore discipline (under its
+// own prevLineageAutoClear variable), so the scoped sites
+// are now the two inheritance sites + the two lineage
+// sites + the pre-existing merge site.
+// Count updated for GS-03 unit 2 (2026-12-01): the Aux REP
+// seed write (stage B) wraps its two renders the same way
+// (under its own prevRepSeedAutoClear variable), adding
+// the two seed sites.
+check('1d toggling is scoped: autoClear=false appears only at the wrapped sites + the pre-existing merge site',
+  passes.split(OFF).length - 1 === 7,
   `found ${passes.split(OFF).length - 1}`);
 
 // ── 2. guard pins ─────────────────────────────────────────

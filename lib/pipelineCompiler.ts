@@ -105,6 +105,14 @@ import {
   resolveAttrNameSlot,
 } from './gpgpuAttributes';
 import { DENSITY_VAR_NAME } from './gpgpuDensity';
+import {
+  collectPipelineAggregateBindings,
+  type PipelineAggregateBinding,
+} from './pipelineAggregateSupply';
+import {
+  collectPipelineMatchNodes,
+  type PipelineMatchNodeBinding,
+} from './pipelineMatching';
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -337,6 +345,14 @@ export interface PipelineRuleCompileResult {
    *  The row-list form cannot carry the designation; it
    *  lives in the graph params and surfaces here. */
   immediateRuleIds: string[];
+  /** WP28 stage 3: the group-aggregate bindings of the
+   *  graph (lib/pipelineAggregateSupply.ts) — the live
+   *  supply's index space. Empty when the graph carries
+   *  no aggregate node. */
+  aggregateBindings: PipelineAggregateBinding[];
+  /** WP28 stage 3: validated data-match nodes of the
+   *  graph (lib/pipelineMatching.ts), in document order. */
+  matchNodes: PipelineMatchNodeBinding[];
 }
 
 /**
@@ -440,7 +456,10 @@ function compileOpaqueNode(node: PipelineGraphNode, issues: PipelineCompileIssue
  * the caller keeps the graph nodes themselves, so nothing
  * is lost; this function never invents or drops silently.
  */
-export function compilePipelineGraphToLiveRules(graph: PipelineGraph): PipelineRuleCompileResult {
+export function compilePipelineGraphToLiveRules(
+  graph: PipelineGraph,
+  options?: { attrNames?: readonly string[] },
+): PipelineRuleCompileResult {
   // Cluster grammar (WP10 D2): clusters are inlined
   // before anything is compiled, so the rules below are
   // the expansion's rules — a cluster graph and its
@@ -503,22 +522,26 @@ export function compilePipelineGraphToLiveRules(graph: PipelineGraph): PipelineR
       push(node, compileActionNode(graph, node, issues));
     }
   }
-  // S5: a group-aggregate node wired into a rule's condition
-  // has NO live supply — the REP condition variables are
-  // per-particle only and group aggregates are out of scope
-  // there (see lib/pipelineCross.ts for the twin-level
-  // aggregates that DO exist). Report it with a reason
-  // instead of letting the wire be silently ignored.
-  for (const node of graph.nodes) {
-    if (node.kind !== 'group-aggregate') continue;
-    const wired = graph.edges.some((e) => e.from === node.id
-      && graph.nodes.some((n) => n.id === e.to
-        && (n.kind === 'rule-box' || PIPELINE_ACTION_NODE_KINDS.includes(n.kind))));
-    if (wired) {
-      issues.push({ nodeId: node.id, reason: 'group-aggregate-twin-only' });
-    }
+  // WP28 stage 3: group aggregates have a live supply now
+  // (lib/pipelineAggregateSupply.ts) — the S5-era
+  // 'group-aggregate-twin-only' report is gone. What the
+  // compiler still owes the author is validation of the
+  // bindings (a group must be wired or named, a mean-var
+  // variable must resolve, the cap holds) and validation
+  // of data-match nodes (lib/pipelineMatching.ts).
+  const aggregateCollection = collectPipelineAggregateBindings(graph, options?.attrNames ?? []);
+  for (const issue of aggregateCollection.issues) {
+    issues.push({ nodeId: issue.nodeId, reason: issue.reason });
   }
-  return { rules, opaqueNodeIds, issues, ruleNodeIds, immediateRuleIds };
+  const matchCollection = collectPipelineMatchNodes(graph);
+  for (const issue of matchCollection.issues) {
+    issues.push({ nodeId: issue.nodeId, reason: issue.reason });
+  }
+  return {
+    rules, opaqueNodeIds, issues, ruleNodeIds, immediateRuleIds,
+    aggregateBindings: aggregateCollection.bindings,
+    matchNodes: matchCollection.bindings,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -740,7 +763,9 @@ export function compilePipelineGraph(
 ): PipelineGraphCompileResult {
   const validated = validatePipelineGraph(graph);
   const valid = validated.ok ? validated.graph : graph;
-  const rulesResult = compilePipelineGraphToLiveRules(valid);
+  const rulesResult = compilePipelineGraphToLiveRules(valid, {
+    attrNames: Array.isArray(options?.attrNames) ? options.attrNames as readonly string[] : [],
+  });
   return {
     ...rulesResult,
     forceOrderKey: pipelineGraphToForceOrderKey(valid),

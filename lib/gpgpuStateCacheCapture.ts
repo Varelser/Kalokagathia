@@ -64,10 +64,13 @@ import { bakeChunkFileName } from './bakeV21Opfs';
  *   readback plumbing — the same readRenderTargetPixels
  *   positions + readbackParticleVelocities pair the ?diag=1
  *   hook's captureParticlesRaw uses. No new readback route
- *   is created (STAGE3_DESIGN 判断2). Under the WebGPU
- *   backend this is the WebGL-shaped readback, whose
- *   equivalence is the unconfirmed item carried since
- *   stage 2 — the provider does not claim otherwise.
+ *   is created (STAGE3_DESIGN 判断2). ETC-DIAG closed the
+ *   WebGPU half of the stage-2 caveat: on the WebGPU route
+ *   the provider now serves the compute state's own
+ *   diagnostic snapshot pair (awaited per frame, so the
+ *   provider may return a promise) and refuses when no pair
+ *   completes, instead of reading the WebGL-shaped targets
+ *   the simulation never advances there.
  * - A capture session: the pure collector that validates
  *   each snapshot (consistent texSize, full count x 4
  *   buffers, declared attributes present) and hands the
@@ -98,6 +101,18 @@ import { bakeChunkFileName } from './bakeV21Opfs';
  *   vanishes mid-capture is refused — the v2 format accepts
  *   an orientation channel only whole, and nothing is
  *   filled in here either.
+ * - The liquid q channel (BK-RF-FIX): when the provider
+ *   snapshots carry the liquid solver's parked q
+ *   (snapshot.liquidQ, read from stateB's current read side
+ *   — the same target the checkpoint bridge's readLiquidQ
+ *   reads), the session collects the channel whole under
+ *   the orientation channel's discipline and the v1 finish
+ *   stores it in the v1 format's liquid q channel, so a
+ *   resume through the v1 apply driver can hand the solver
+ *   its parked state back. A channel that appears or
+ *   vanishes mid-capture is refused. The v2 / v2.1 finishes
+ *   ignore the channel (their formats carry none yet), the
+ *   same asymmetry as the v1 finish ignoring posture.
  * - The v2 valid-count thinning (A-5 follow-up b): the job
  *   args may carry validCount — the scene's authored particle
  *   count (the panel passes min(gpgpuCount, texSize^2), the
@@ -147,12 +162,21 @@ export interface StateCacheFrameSnapshot {
    *  channel stands; the v1 finish ignores it, the v2
    *  finish requires it on EVERY frame or on none. */
   orientations?: Float32Array;
+  /** count x 2 parked liquid q (q_den, q_div interleaved —
+   *  the DFSPH solver's frame-crossing state, read from
+   *  stateB's y / z lanes). Present only while the liquid
+   *  pass stands; the v1 finish requires it on EVERY frame
+   *  or on none and stores it as the format's liquid q
+   *  channel (BK-RF-FIX), the v2 / v2.1 finishes ignore it
+   *  (their formats carry no such channel yet). */
+  liquidQ?: Float32Array;
 }
 
 export type StateCacheFrameProvider = () =>
   | StateCacheFrameSnapshot
   | { error: string }
-  | null;
+  | null
+  | Promise<StateCacheFrameSnapshot | { error: string } | null>;
 
 let provider: StateCacheFrameProvider | null = null;
 
@@ -238,6 +262,14 @@ export interface StateCacheCaptureSession {
    *  none does. A change mid-capture is refused in push —
    *  the v2 format takes the channel whole or not at all. */
   orientationChannel: boolean | null;
+  /** Per-frame liquid q buffers (count x 2), parallel to
+   *  frames; filled only while liquidQChannel is true. */
+  liquidQFrames: Float32Array[];
+  /** The liquid q channel's presence, decided by the first
+   *  pushed frame under the same whole-or-absent discipline
+   *  as the orientation channel: a channel appearing or
+   *  vanishing mid-capture is refused in push. */
+  liquidQChannel: boolean | null;
   /** Valid-count thinning for the v2 finish (A-5 b): store
    *  only this many leading particles per channel. Undefined
    *  = store the whole pool. Validated by the v2 assembly
@@ -264,6 +296,8 @@ export function createStateCacheCaptureSession(args: {
     frames: [],
     orientations: [],
     orientationChannel: null,
+    liquidQFrames: [],
+    liquidQChannel: null,
     validCount: args.validCount,
   };
 }
@@ -329,12 +363,35 @@ export function pushStateCacheCaptureFrame(
     }
     session.orientationChannel = false;
   }
+  // Liquid q channel (BK-RF-FIX): the same whole-or-absent
+  // discipline as the orientation channel above. The q pair
+  // is the liquid solver's parked state at THIS frame; a
+  // take whose solver starts or stops mid-capture cannot
+  // carry an honest channel, so the change refuses the
+  // frame instead of padding the missing side with zeros.
+  let liquidQ: Float32Array | null = null;
+  if (snapshot.liquidQ !== undefined && snapshot.liquidQ !== null) {
+    if (snapshot.liquidQ.length !== count * 2) {
+      return { ok: false, error: `フレーム ${frameIndex} の液体 q バッファ長が粒子数と一致しません（${snapshot.liquidQ.length}、期待 ${count * 2}）。` };
+    }
+    if (session.liquidQChannel === false) {
+      return { ok: false, error: `フレーム ${frameIndex} で液体 q チャンネルが現れました（撮影開始時は無し）。チャンネルの有無は撮影を通して固定です。` };
+    }
+    session.liquidQChannel = true;
+    liquidQ = new Float32Array(snapshot.liquidQ);
+  } else {
+    if (session.liquidQChannel === true) {
+      return { ok: false, error: `フレーム ${frameIndex} で液体 q チャンネルが消えました。q は全フレーム分が揃って初めてチャンネルとして保存できます（補完はしません）。` };
+    }
+    session.liquidQChannel = false;
+  }
   session.frames.push({
     positions: new Float32Array(snapshot.positions),
     velocities: new Float32Array(snapshot.velocities),
     attributes,
   });
   if (orientation) session.orientations.push(orientation);
+  if (liquidQ) session.liquidQFrames.push(liquidQ);
   return { ok: true };
 }
 
@@ -347,6 +404,10 @@ export function finishStateCacheCapture(session: StateCacheCaptureSession): Stat
     texSize: session.texSize,
     frames: session.frames,
     attributeNames: session.attributeNames,
+    // The liquid q channel rides only when the take carried
+    // it whole (BK-RF-FIX); a take without it assembles
+    // exactly as before.
+    liquidQ: session.liquidQChannel ? session.liquidQFrames : null,
     loop: session.loop,
     interpolation: session.interpolation,
   });
@@ -560,7 +621,7 @@ async function runCaptureSession(
       if (!currentProvider) {
         throw new Error(`フレーム ${index} で読み戻しチャネルが接続されていませんでした。`);
       }
-      const snapshot = currentProvider();
+      const snapshot = await currentProvider();
       if (!snapshot) {
         throw new Error(`フレーム ${index} で読み戻しチャネルが応答しませんでした。`);
       }

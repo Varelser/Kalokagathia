@@ -1314,6 +1314,196 @@ export const AUX_INHERIT_FRAG = buildAuxInheritFrag();
 export const AUX_INHERIT_FRAG_PHASE20 = buildAuxInheritFrag({ sdfSplash: true });
 export const AUX_CHAIN_INHERIT_FRAG = buildAuxInheritFrag({ chain: true });
 
+// ── Lineage write (GS-03 gap 1, stage A) ──
+//
+// A second sparse-write pass per level, assembled exactly
+// like the inheritance write above (same event chunk, same
+// source-capture splice, same frame-start re-evaluation) and
+// run under its own key (gpgpuAuxLineageEnabled): on the
+// spawn frame it records, into this level's lineage texture
+// (128x128 RGBA float, NOT ping-ponged), where the child
+// came from:
+//
+//   .r = the parent's index in its own pool (parentId)
+//   .g = the parent's REP .g value at birth (state id /
+//        group proxy snapshot)
+//   .b = the cohort key — the same birth group proxy value
+//   .a = the generation (1 at level 1)
+//
+// Level 1 reads the parent's REP through uMainRepTex (the
+// live REP's latest output, bound by the passes; black —
+// .g 0, the no-membership value — while no REP stands). The
+// uniform has its own name because the event chunk declares
+// uMainRuleTex only inside its ruleSpawn variant. Chain
+// levels read the parent's own lineage texel from the upper
+// level's lineage texture instead: the birth snapshot and
+// cohort key propagate down, the generation advances by
+// one. The pass is record-only — nothing reads the lineage
+// texture back into the simulation in this stage — and it
+// is absent entirely while the key is off (no target, no
+// pass, the frame is the legacy one). Semantics' source of
+// truth: lib/auxInherit.ts (auxLineageFromMain /
+// auxLineageFromParent).
+
+const AUX_LINEAGE_HEAD = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uAuxPosTex;
+  uniform sampler2D uAuxVelTex;
+  uniform sampler2D uMainRepTex;
+  uniform float uDelta;
+  uniform float uTime;
+  varying vec2 vUv;
+`;
+
+const AUX_LINEAGE_MAIN = /* glsl */ `
+  void main() {
+    vec4 auxPos = texture2D(uAuxPosTex, vUv);
+    vec4 auxVel = texture2D(uAuxVelTex, vUv);
+    float auxIdx = floor(vUv.y * 128.0) * 128.0 + floor(vUv.x * 128.0);
+    if (auxIdx >= uAuxCount) discard;
+    if (auxPos.w >= auxVel.w) {
+      vec4 ev = findAuxEvent(auxIdx, uDelta, uTime);
+      if (ev.w > 0.5) {
+        float parentIdx = floor(gAuxSpawnSrcUv.y * uMainTexSizeF) * uMainTexSizeF + floor(gAuxSpawnSrcUv.x * uMainTexSizeF);
+        float parentRepG = texture2D(uMainRepTex, gAuxSpawnSrcUv).g;
+        gl_FragColor = vec4(parentIdx, parentRepG, parentRepG, 1.0);
+        return;
+      }
+    }
+    discard;
+  }
+`;
+
+const AUX_LINEAGE_CHAIN_HEAD = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uAuxPosTex;
+  uniform sampler2D uAuxVelTex;
+  uniform sampler2D uSrcLineageTex;
+  uniform float uDelta;
+  uniform float uTime;
+  varying vec2 vUv;
+`;
+
+const AUX_LINEAGE_CHAIN_MAIN = /* glsl */ `
+  void main() {
+    vec4 auxPos = texture2D(uAuxPosTex, vUv);
+    vec4 auxVel = texture2D(uAuxVelTex, vUv);
+    float auxIdx = floor(vUv.y * 128.0) * 128.0 + floor(vUv.x * 128.0);
+    if (auxIdx >= uAuxCount) discard;
+    if (auxPos.w >= auxVel.w) {
+      vec4 ev = findAuxChainEvent(auxIdx, uDelta, uTime);
+      if (ev.w > 0.5) {
+        vec4 parentLineage = texture2D(uSrcLineageTex, gAuxSpawnSrcUv);
+        float parentIdx = floor(gAuxSpawnSrcUv.y * 128.0) * 128.0 + floor(gAuxSpawnSrcUv.x * 128.0);
+        gl_FragColor = vec4(parentIdx, parentLineage.g, parentLineage.b, parentLineage.a + 1.0);
+        return;
+      }
+    }
+    discard;
+  }
+`;
+
+export interface AuxLineageShaderVariantOptions {
+  // Same variant dimensions as the inheritance write: the
+  // lineage write re-evaluates the level's spawn decision,
+  // so it follows the pair's event variant exactly.
+  sdfSplash?: boolean;
+  chain?: boolean;
+  emit?: boolean;
+  ruleSpawn?: boolean;
+  trail?: boolean;
+  trailAb?: AuxTrailAbStage;
+}
+
+export function buildAuxLineageFrag(options?: AuxLineageShaderVariantOptions): string {
+  if (options?.chain) {
+    return AUX_LINEAGE_CHAIN_HEAD
+      + auxEventWithSrcCapture(buildAuxChainEventGlsl({ emit: !!options?.emit }))
+      + AUX_LINEAGE_CHAIN_MAIN;
+  }
+  return AUX_LINEAGE_HEAD
+    + auxEventWithSrcCapture(buildAuxEventGlsl({ sdfSplash: !!options?.sdfSplash, emit: !!options?.emit, ruleSpawn: !!options?.ruleSpawn, trail: !!options?.trail, trailAb: options?.trailAb }))
+    + AUX_LINEAGE_MAIN;
+}
+
+export const AUX_LINEAGE_FRAG = buildAuxLineageFrag();
+export const AUX_CHAIN_LINEAGE_FRAG = buildAuxLineageFrag({ chain: true });
+
+// ── Aux REP seed write (GS-03 gap 1, stage B) ──
+//
+// The lineage write's sibling, driven immediately after it
+// in the passes (same event chunk, same source capture, the
+// same spawn frame) under its own key
+// (gpgpuAuxRulesEnabled): on the spawn frame it writes the
+// fixed initial REP texel — mask = 24351.0
+// (LIVE_RULE_MASK_FULL_PERMIT, the REP targets' initial
+// value), .g = the birth snapshot (level 1: the parent's
+// REP .g; chain: the parent's lineage .g, propagated down
+// exactly as the lineage write propagates it), condition
+// bits 0, display 0 — into the level's Aux REP current read
+// target, so the first rule evaluation reads the seed as
+// the state the particle carried in. A slot that has never
+// spawned keeps the Aux REP targets' initial state (state
+// 0). Semantics' source of truth: lib/auxRep.ts
+// (auxRepSeedTexel / auxRepSeedFromParentLineage).
+
+const AUX_REP_SEED_MAIN = /* glsl */ `
+  void main() {
+    vec4 auxPos = texture2D(uAuxPosTex, vUv);
+    vec4 auxVel = texture2D(uAuxVelTex, vUv);
+    float auxIdx = floor(vUv.y * 128.0) * 128.0 + floor(vUv.x * 128.0);
+    if (auxIdx >= uAuxCount) discard;
+    if (auxPos.w >= auxVel.w) {
+      vec4 ev = findAuxEvent(auxIdx, uDelta, uTime);
+      if (ev.w > 0.5) {
+        float parentRepG = texture2D(uMainRepTex, gAuxSpawnSrcUv).g;
+        gl_FragColor = vec4(24351.0, parentRepG, 0.0, 0.0);
+        return;
+      }
+    }
+    discard;
+  }
+`;
+
+const AUX_REP_SEED_CHAIN_MAIN = /* glsl */ `
+  void main() {
+    vec4 auxPos = texture2D(uAuxPosTex, vUv);
+    vec4 auxVel = texture2D(uAuxVelTex, vUv);
+    float auxIdx = floor(vUv.y * 128.0) * 128.0 + floor(vUv.x * 128.0);
+    if (auxIdx >= uAuxCount) discard;
+    if (auxPos.w >= auxVel.w) {
+      vec4 ev = findAuxChainEvent(auxIdx, uDelta, uTime);
+      if (ev.w > 0.5) {
+        vec4 parentLineage = texture2D(uSrcLineageTex, gAuxSpawnSrcUv);
+        gl_FragColor = vec4(24351.0, parentLineage.g, 0.0, 0.0);
+        return;
+      }
+    }
+    discard;
+  }
+`;
+
+/**
+ * Build the Aux REP seed fragment: the lineage builder with
+ * the REP-texel output — same heads (the level-1 head reads
+ * the parent's REP through uMainRepTex, the chain head the
+ * parent's lineage texture), same event chunk and source
+ * capture, same variant dimensions as the lineage write.
+ */
+export function buildAuxRepSeedFrag(options?: AuxLineageShaderVariantOptions): string {
+  if (options?.chain) {
+    return AUX_LINEAGE_CHAIN_HEAD
+      + auxEventWithSrcCapture(buildAuxChainEventGlsl({ emit: !!options?.emit }))
+      + AUX_REP_SEED_CHAIN_MAIN;
+  }
+  return AUX_LINEAGE_HEAD
+    + auxEventWithSrcCapture(buildAuxEventGlsl({ sdfSplash: !!options?.sdfSplash, emit: !!options?.emit, ruleSpawn: !!options?.ruleSpawn, trail: !!options?.trail, trailAb: options?.trailAb }))
+    + AUX_REP_SEED_MAIN;
+}
+
+export const AUX_REP_SEED_FRAG = buildAuxRepSeedFrag();
+export const AUX_CHAIN_REP_SEED_FRAG = buildAuxRepSeedFrag({ chain: true });
+
 // ── Aux draw ──
 // ── Aux draw vertex (builder form, Phase 30 stage 3): the stock
 // string is the builder with no options — the shadow variant
@@ -1330,6 +1520,14 @@ export interface AuxDrawShaderVariantOptions {
   // AND the mix is above 0 (auxInheritColorActive), so at the
   // default the assembled strings are the stock ones.
   inherit?: boolean;
+  // Slot inheritance rates (GS-03 gap 2): the vertex's
+  // inherited-slot sample is mixed per slot toward the
+  // no-inheritance base value (0) by uAuxInheritSlotMix
+  // before the colour read's clamp. Selected only while the
+  // inherit variant stands AND at least one rate differs
+  // from 1 (auxInheritSlotMixActive), so at the rates'
+  // default the inherit strings stay the stock ones.
+  slotMix?: boolean;
 }
 
 const AUX_DRAW_VERT_HEAD = /* glsl */ `
@@ -1345,10 +1543,22 @@ const AUX_DRAW_VERT_INHERIT_HEAD = /* glsl */ `  uniform sampler2D uAuxInheritTe
   varying vec3 vInheritRgb;
 `;
 
+const AUX_DRAW_VERT_SLOTMIX_UNIFORM = /* glsl */ `  uniform vec3 uAuxInheritSlotMix;
+`;
+
 const AUX_DRAW_VERT_INHERIT_SAMPLE = /* glsl */ `    // Spawn inheritance (1D-1): the inherited slots, in the
     // design's simplified stage-1 form — clamped to [0, 1] and
     // read as rgb by the fragment's colour mix.
     vInheritRgb = clamp(texture2D(uAuxInheritTex, aTexCoord).rgb, 0.0, 1.0);
+`;
+
+const AUX_DRAW_VERT_INHERIT_SAMPLE_SLOTMIX = /* glsl */ `    // Slot inheritance rates (GS-03 gap 2): each inherited
+    // slot is mixed toward the no-inheritance base value (0)
+    // by its rate — the consumer-side mix of the
+    // auxInheritSlotMix twin (lib/auxInherit.ts) — then
+    // clamped to [0, 1] and read as rgb exactly as the stock
+    // sample above.
+    vInheritRgb = clamp(mix(vec3(0.0), texture2D(uAuxInheritTex, aTexCoord).rgb, uAuxInheritSlotMix), 0.0, 1.0);
 `;
 
 const AUX_DRAW_VERT_SHADOWMAP_VARYING = /* glsl */ `  varying float vShadowMapMul;
@@ -1380,12 +1590,14 @@ const AUX_DRAW_VERT_BODY_B = /* glsl */ `    vec4 mvPos = modelViewMatrix * vec4
 export function buildAuxDrawVert(options?: AuxDrawShaderVariantOptions): string {
   const shadowMap = !!options?.shadowMap;
   const inherit = !!options?.inherit;
+  const slotMix = inherit && !!options?.slotMix;
   return AUX_DRAW_VERT_HEAD
     + (inherit ? AUX_DRAW_VERT_INHERIT_HEAD : '')
+    + (slotMix ? AUX_DRAW_VERT_SLOTMIX_UNIFORM : '')
     + (shadowMap ? AUX_DRAW_VERT_SHADOWMAP_VARYING : '')
     + (shadowMap ? LIGHT_SHADOW_GLSL : '')
     + AUX_DRAW_VERT_BODY_A
-    + (inherit ? AUX_DRAW_VERT_INHERIT_SAMPLE : '')
+    + (inherit ? (slotMix ? AUX_DRAW_VERT_INHERIT_SAMPLE_SLOTMIX : AUX_DRAW_VERT_INHERIT_SAMPLE) : '')
     + (shadowMap ? AUX_DRAW_VERT_SHADOWMAP_COMPUTE : '')
     + AUX_DRAW_VERT_BODY_B;
 }

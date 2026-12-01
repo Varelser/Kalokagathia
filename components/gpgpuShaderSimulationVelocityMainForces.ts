@@ -19,6 +19,7 @@
 // scripts/phase18-emitter-force-order.test.mjs).
 import { normalizeGpgpuForceOrder } from '../lib/gpgpuForceOrder';
 import { NEIGHBOR_SELF_SKIP_GLSL, NEIGHBOR_STRIDE_OPEN_GLSL, NEIGHBOR_SUV_GLSL } from '../lib/gpgpuNeighborLoop';
+import { velocitySlopeSamplerReturned } from './gpgpuShaderSimulationVelocityPreamble';
 export const VEL_FRAG_MAIN_FORCES_HEAD = /* glsl */ `  void main() {
     vec4 posData = texture2D(uPosTex, vUv);
     vec4 velData = texture2D(uVelTex, vUv);
@@ -640,6 +641,33 @@ export const VEL_FRAG_FORCE_SLOPE = /* glsl */ `
       vel += vec3(downhill.x, 0.0, downhill.y) * (slopeSample.b * uSlopeForceStrength) * uDelta * 30.0;
     }
 `;
+export const VEL_FRAG_FORCE_SLOPE_DERIVED = /* glsl */ `
+    // Terrain slope flow, derived form (ETC-SAMPLER R2
+    // stage 2 — assembled only in the rule velocity-effects
+    // variant, whose preamble returns the slope sampler):
+    // the stock form's direction-times-magnitude product is
+    // -(dx, dz) / maxGradient, and the terrain collider
+    // bake carries exactly those components in its B/A
+    // channels (the two bakes share the grid and the
+    // maxGradient — lib/terrainDerivedMaps.ts), so the
+    // force is recovered from the collider texture the pass
+    // already samples. The extents agree: the passes set
+    // uSlopeExtent and uTerrainExtent from the same
+    // terrainSlopeWorldExtent. NOT byte-identical to the
+    // stock form: both bakes are 8-bit, the components are
+    // quantised before the stock form normalises them, and
+    // the collider bake is the nearest-filter one (absolute
+    // error within 2/255 of full scale, proportionally
+    // smaller where the gradient — and the force — is
+    // small). The wiring binds the collider bake for this
+    // read whenever the slope force resolves in this
+    // variant, even while the collider's own key is off.
+    if (uSlopeForceEnabled) {
+      vec2 slopeUv = clamp(pos.xz / (2.0 * max(uSlopeExtent, 0.001)) + 0.5, 0.0, 1.0);
+      vec2 slopeGrad = texture2D(uTerrainColliderTex, slopeUv).ba * 2.0 - 1.0;
+      vel += vec3(-slopeGrad.x, 0.0, -slopeGrad.y) * uSlopeForceStrength * uDelta * 30.0;
+    }
+`;
 export const VEL_FRAG_FORCE_FLOW = /* glsl */ `
     // Optical flow (GS-07 premise work): follow the media
     // source's estimated motion field, supplied through the
@@ -652,6 +680,58 @@ export const VEL_FRAG_FORCE_FLOW = /* glsl */ `
       vec3 flowSample = texture2D(uFlowTex, flowUv).rgb;
       vec2 flowDir = flowSample.rg * 2.0 - 1.0;
       vel += vec3(flowDir, 0.0) * (flowSample.b * uFlowForceStrength) * uDelta * 30.0;
+    }
+`;
+export const VEL_FRAG_FORCE_PATH_FOLLOW = /* glsl */ `
+    // Path follow (PATH-FOLLOW): the main pool follows ONE
+    // path of the shared path asset as a built-in force —
+    // independent of the steering / crowd specification
+    // (own selection uPathFollowIndex, own per-path speed
+    // uPathFollowSpeed, both resolved CPU-side in
+    // lib/gpgpuPathFollow.ts). The target is the asset
+    // follow walk (kaloPathFollowPoint in the helpers — the
+    // GLSL form of pathAssetFollowTarget): closest-segment
+    // projection advanced by the look-ahead arc. The force
+    // law is the seek form without a force clamp:
+    // vel += (desired - vel) * strength * uDelta * 60.
+    if (uPathFollowEnabled && uPathAssetCount > 0) {
+      int pfIdx = clamp(uPathFollowIndex, 0, uPathAssetCount - 1);
+      vec4 pfHdr = kaloColFetch(uColPathHeadersBase + float(pfIdx));
+      int pfCount = int(pfHdr.x + 0.5);
+      if (pfCount > 0) {
+        float pfBase = uColPathsBase + pfHdr.z;
+        bool pfClosed = pfHdr.y > 0.5;
+        vec3 pfTarget = pfCount == 1
+          ? kaloColFetch(pfBase).xyz
+          : kaloPathFollowPoint(pfBase, pfCount, pfClosed, pos, uPathFollowLookAhead);
+        vec3 pfTo = pfTarget - pos;
+        float pfDist = length(pfTo);
+        vec3 pfDesired = pfDist > 0.0 ? (pfTo / pfDist) * uPathFollowSpeed : vec3(0.0);
+        vel += (pfDesired - vel) * uPathFollowStrength * uDelta * 60.0;
+      }
+    }
+    // Attachment hold (PATH-FOLLOW): a particle whose
+    // attribute slots carry an attachment state (arc slot =
+    // the attribute named 'pathAttachArc', path slot =
+    // 'pathAttachPath' with value path index + 1, 0 =
+    // unattached — lib/gpgpuPathFollow.ts) is held to its
+    // point on the path by a spring term.
+    if (uPathFollowAttachEnabled && uAttrEnabled && uPathAssetCount > 0) {
+      float aPathValue = kaloAttrChannel(attrData, uPathFollowAttachPathSlot);
+      if (aPathValue >= 0.5) {
+        int aIdx = clamp(int(aPathValue + 0.5) - 1, 0, uPathAssetCount - 1);
+        vec4 aHdr = kaloColFetch(uColPathHeadersBase + float(aIdx));
+        int aCount = int(aHdr.x + 0.5);
+        if (aCount > 0) {
+          float aBase = uColPathsBase + aHdr.z;
+          bool aClosed = aHdr.y > 0.5;
+          float aArc = kaloAttrChannel(attrData, uPathFollowAttachArcSlot);
+          vec3 aPoint = aCount == 1
+            ? kaloColFetch(aBase).xyz
+            : kaloPathPointAtArc(aBase, aCount, aClosed, aArc);
+          vel += (aPoint - pos) * uPathFollowAttachStrength * uDelta * 60.0;
+        }
+      }
     }
 `;
 export const VEL_FRAG_FORCE_WELL = /* glsl */ `
@@ -1365,6 +1445,7 @@ export const VEL_FRAG_FORCE_CHUNKS: Record<string, string> = {
   'meander': VEL_FRAG_FORCE_MEANDER,
   'surface-tension': VEL_FRAG_FORCE_SURFACE_TENSION,
   'flow': VEL_FRAG_FORCE_FLOW,
+  'path-follow': VEL_FRAG_FORCE_PATH_FOLLOW,
 };
 /** Assemble head + force chunks in the given order (names are
  * normalised by lib/gpgpuForceOrder: unknown / duplicate names
@@ -1397,6 +1478,7 @@ const VEL_FRAG_PARTICLE_RULES_SEGMENT = /* glsl */ `
       grpMorph *= mod(floor(ruleMask / 16.0), 2.0);
     }
 `;
+
 
 // Live particle rules (Grammar 2.0 stage 1, slice 1A):
 // spliced in right after the baked segment, so the live
@@ -1537,6 +1619,10 @@ export interface MainForcesVariantOptions {
   // GS-07 premise work: the 'flow' chunk, spliced in only
   // while the gpgpuFlowForceEnabled key is on.
   flowForce?: boolean;
+  // PATH-FOLLOW: the 'path-follow' chunk, spliced in only
+  // while the follow force or the attachment hold can act
+  // (lib/gpgpuPathFollow.ts: pathFollowActive).
+  pathFollow?: boolean;
   // G10 stage 1: the particle-rule mask segment above is
   // spliced in only while an effective rule list exists.
   particleRules?: boolean;
@@ -1549,6 +1635,16 @@ export interface MainForcesVariantOptions {
   // while the merged supply stands; implies
   // particleRulesLive).
   mergedSupply?: boolean;
+  // Action vocabulary expansion (GPU consumption stage):
+  // while set, the 'slope' name assembles its derived form
+  // (the slope force reads the collider bake — ETC-SAMPLER
+  // R2 stage 2, the give-back this variant's carrier
+  // sampler is paid for with). Without it the assembly is
+  // byte-identical. Defect B (2026-12-01): the slope switch
+  // now resolves through velocitySlopeSamplerReturned (the
+  // preamble's shared predicate), so any pair of
+  // sampler-adding variants takes the same give-back.
+  ruleVelEffects?: boolean;
   // Round 84 gap 2: while set (AND steeringSeek), the
   // 'steer-seek' name assembles the crowd variant chunk and
   // the standalone 'steer-avoid' chunk is skipped — the state
@@ -1799,6 +1895,7 @@ export function buildMainForcesFragment(
     if (name === 'steer-seek' && !options?.steeringSeek) continue;
     if (name === 'audio-swirl' && !options?.audioSwirl) continue;
     if (name === 'flow' && !options?.flowForce) continue;
+    if (name === 'path-follow' && !options?.pathFollow) continue;
     if (name === 'steer-avoid' && crowdActive) continue;
     if (name === 'attractor-2' && !options?.attractor2) continue;
     if (name === 'attractor-3' && !options?.attractor3) continue;
@@ -1823,6 +1920,8 @@ export function buildMainForcesFragment(
           ? VEL_FRAG_FORCE_STEER_SEEK_ASSET
           : name === 'particle-life' && options?.meanderStandalone
             ? VEL_FRAG_FORCE_PARTICLE_LIFE_NO_MEANDER
+          : name === 'slope' && velocitySlopeSamplerReturned(options)
+            ? VEL_FRAG_FORCE_SLOPE_DERIVED
             : name === 'field-instances' && options?.fieldExt
               ? options?.particleRulesLive
                 ? VEL_FRAG_FORCE_FIELD_INSTANCES_EXT_LIVE

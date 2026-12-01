@@ -3,9 +3,9 @@ import type { ProductPackBundle } from './productPackLibraryTypes';
 export const GEOMETRY_NODES_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
 {
     id: 'product-pack-geometrynodes-simulation-lattice',
-    label: 'Geometry Nodes Simulation Lattice',
+    label: 'Tekton Simulation Lattice',
     family: 'geometrynodes',
-    summary: 'voxel lattice と standing interference を束ね、Simulation Zone 的な構造+振動帯域を寄せた Geometry Nodes 系 pack です。',
+    summary: 'voxel lattice と standing interference を束ね、Simulation Zone 的な構造+振動帯域を寄せた Tekton 系 pack です。',
     emphasis: ['simulation zone', 'lattice', 'oscillation'],
     postStackId: 'post-stack-manual-neutral',
     solverFamilies: ['simulation-zone'],
@@ -44,9 +44,9 @@ export const GEOMETRY_NODES_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
   },
 {
     id: 'product-pack-geometrynodes-reaction-growth-plate',
-    label: 'Geometry Nodes Reaction Growth Plate',
+    label: 'Tekton Reaction Growth Plate',
     family: 'geometrynodes',
-    summary: 'reaction diffusion と growth field を束ね、反応面と増殖面を往復する Geometry Nodes 系 pack です。',
+    summary: 'reaction diffusion と growth field を束ね、反応面と増殖面を往復する Tekton 系 pack です。',
     emphasis: ['reaction plate', 'growth field', 'surface recursion'],
     postStackId: 'post-stack-dream-smear',
     solverFamilies: ['simulation-zone', 'task-graph'],

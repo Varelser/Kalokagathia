@@ -269,6 +269,11 @@ check('e a non-object output set is refused without throwing',
   // よって言及集合は残りの8ファイルが正本になる (WP12 が
   // 入る統合で verificationFormat.ts が戻れば、この集合へ
   // 再び加えること).
+  // SCRIPT-WINDOW 統合 (2026-12-01): 著述ウィンドウの2ファイル
+  // (窓ブリッジ lib/scriptBakeWindow.ts と著述面
+  // components/ScriptBakeWindow.tsx) が言及集合へ加わる。
+  // どちらもキーの読み書きはスライス／パッチの契約経由で、
+  // Worker のベイク実行は窓から起動しない。
   const allowed = new Set([
     'lib/gpgpuScriptBake.ts',
     'lib/gpgpuScriptBakeRunner.ts',
@@ -278,6 +283,8 @@ check('e a non-object output set is refused without throwing',
     'lib/parameterDescriptions.ts',
     'types/configGpgpu.ts',
     'components/controlPanelGlobalDisplayGpgpuScriptBake.tsx',
+    'lib/scriptBakeWindow.ts',
+    'components/ScriptBakeWindow.tsx',
   ]);
   const found = [];
   const walk = (dir) => {

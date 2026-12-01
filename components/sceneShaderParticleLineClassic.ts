@@ -1,6 +1,15 @@
 import { PHYSICS_LOGIC } from './scenePhysicsLogic';
-import { DM_HASH11_GLSL_INDENTED } from '../lib/gpgpuRandom';
 
+// dmHash11 is defined ONCE by PHYSICS_LOGIC (the head of
+// PHYSICS_MOTION_BRANCH_C carries the canonical DM_HASH11_GLSL,
+// whose body applyMotionBranchC itself calls). This shader must
+// NOT interpolate its own copy: until 2026-12-01 it did, so the
+// assembled vertex shader defined dmHash11 twice and failed to
+// compile ('dmHash11' : function already has a body) whenever a
+// layer with connections rendered through the line system.
+// lineJitterOffset and the dash phase below call the
+// PHYSICS_LOGIC definition. Pinned by
+// scripts/dmhash11-line-shaders.test.mjs.
 export const LINE_VERTEX_SHADER = `
   precision highp float;
   // モーションタイプ関連定数
@@ -82,7 +91,7 @@ export const LINE_VERTEX_SHADER = `
     return burstEnvelope;
   }
 
-${DM_HASH11_GLSL_INDENTED}  vec3 lineJitterOffset(float phase, float random) {
+  vec3 lineJitterOffset(float phase, float random) {
     if (uLineJitter <= 0.0) return vec3(0.0);
     float scale = uLineJitter * max(uGlobalRadius, 1.0) * 0.02;
     vec3 h = vec3(

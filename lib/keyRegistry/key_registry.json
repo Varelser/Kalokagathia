@@ -1,23 +1,23 @@
 {
  "schemaVersion": "registry-0.2-phase1b-intake",
- "productVersion": "2.36.0",
+ "productVersion": "2.37.0",
  "generatedFrom": "/home/hatch/workspace/monosphere-audit/project",
  "generatedAt": "2026-11-30T05:35:34.852Z",
- "keyCount": 1767,
+ "keyCount": 1837,
  "legacyFingerprint": {
   "algorithm": "sha256(sorted keys joined by newline)",
-  "value": "846914c42553a1c582fa3e39868f5be0da2b62216724a31c269bc7b2900828e3",
-  "expected": "846914c42553a1c582fa3e39868f5be0da2b62216724a31c269bc7b2900828e3",
+  "value": "3c91147f96dabb85ab9536a7d9345f769a6a64cada334e768d9c3af2cb1ed499",
+  "expected": "070276b5010e62393d1d5cc4cb6fe6645a4d134a706b826327209afd9e0974c1",
   "match": true
  },
  "counts": {
-  "inDefaults": 1767,
-  "inTypes": 1767,
-  "inArrayKeys": 60,
+  "inDefaults": 1837,
+  "inTypes": 1837,
+  "inArrayKeys": 61,
   "tier1Candidates": 195,
-  "solverKeys": 196
+  "solverKeys": 197
  },
- "notes": "Regenerated 2026-11-29 by the integration channel: extraction against the current product tree (1,752 keys, fingerprint 4c36a8df) merged with the v227 enrichment. Carried keys keep their runtime-verified defaults from v227 (extraction refreshes tsType/sources only); the 14 keys added after v2.27.0 (liquid x9, vellum strip x1, splat AA x1, BN dither x1, deterministic x2) carry static-literal defaults verified against the product defaults files. Wave B (2026-11-29): 7 keys added for foundation Ki-6/Ki-7/Ki-3 (gpgpuOitEnabled, gpgpuOitWeightScale, gpgpuPyroVolumeMultiScatter, gpgpuPyroVolumePhaseG, gpgpuFogMultiScatter, gpgpuFogPhaseG, gpgpuAttrDebuggerEnabled) via extraction against the Wave B tree (1,759 keys, fingerprint 864159b4) merged with the same rules; new numeric ranges/labels come from lib/parameterCatalog.ts. WP12 phase C (2026-11-30): 1 key added for the liquid adaptive substep control (gpgpuLiquidAdaptiveEnabled) via extraction against the WP12 integration tree (1,760 keys) merged with the same rules; the bool carries a static-literal default verified against the product defaults files. WP12 phase C re-integration (2026-11-30): the phase C tree was merged onto the product state carrying the liquid sort-reuse key (gpgpuLiquidSortReuseXFrame, product fingerprint c70f15a2); this union registry carries 1,761 keys, merged with the same rules (both new keys keep their determined entries; extraction refreshed tsType/sources only). GS-01 (2026-11-30): 2 keys added for the Golden Showcase GS-01 audio swirl (gpgpuAudioSwirl, gpgpuAudioTrebleBlast) via extraction against the product tree (1,763 keys, fingerprint d9bf16fa) merged with the same rules; both numeric keys carry static-literal defaults verified against the product defaults files, with ranges from lib/parameterCatalog.ts. v2.36.0 ship merge (2026-12-01): 4 keys added via the same minimal merge (registry 1,767 keys) — WP23 V5 gpgpuPyroRadiativeCooling (static-literal default 0, range from lib/parameterCatalog.ts), GS-07 gpgpuFlowForceEnabled / gpgpuFlowForceStrength (static-literal defaults false / 1.0, numeric range from lib/parameterCatalog.ts), WP23-EMIT gpgpuPyroSources (static-literal default '', registered as type/default only after the JSON-list precedent of gpgpuEmitters, no catalog range). The fingerprint was recomputed over this registry key set. Keys of other lines in flight (the GS-06 seven, the GS-17 Froude scale and the GS-03 aux set) are not part of this shipment and were deliberately not absorbed.",
+ "notes": "Regenerated 2026-11-29 by the integration channel: extraction against the current product tree (1,752 keys, fingerprint 4c36a8df) merged with the v227 enrichment. Carried keys keep their runtime-verified defaults from v227 (extraction refreshes tsType/sources only); the 14 keys added after v2.27.0 (liquid x9, vellum strip x1, splat AA x1, BN dither x1, deterministic x2) carry static-literal defaults verified against the product defaults files. Wave B (2026-11-29): 7 keys added for foundation Ki-6/Ki-7/Ki-3 (gpgpuOitEnabled, gpgpuOitWeightScale, gpgpuPyroVolumeMultiScatter, gpgpuPyroVolumePhaseG, gpgpuFogMultiScatter, gpgpuFogPhaseG, gpgpuAttrDebuggerEnabled) via extraction against the Wave B tree (1,759 keys, fingerprint 864159b4) merged with the same rules; new numeric ranges/labels come from lib/parameterCatalog.ts. WP12 phase C (2026-11-30): 1 key added for the liquid adaptive substep control (gpgpuLiquidAdaptiveEnabled) via extraction against the WP12 integration tree (1,760 keys) merged with the same rules; the bool carries a static-literal default verified against the product defaults files. WP12 phase C re-integration (2026-11-30): the phase C tree was merged onto the product state carrying the liquid sort-reuse key (gpgpuLiquidSortReuseXFrame, product fingerprint c70f15a2); this union registry carries 1,761 keys, merged with the same rules (both new keys keep their determined entries; extraction refreshed tsType/sources only). GS-01 (2026-11-30): 2 keys added for the Golden Showcase GS-01 audio swirl (gpgpuAudioSwirl, gpgpuAudioTrebleBlast) via extraction against the product tree (1,763 keys, fingerprint d9bf16fa) merged with the same rules; both numeric keys carry static-literal defaults verified against the product defaults files, with ranges from lib/parameterCatalog.ts. 2026-12-01: Golden Showcase GS-17 (Froude similarity) key gpgpuLiquidFroudeScale added, 1,764 keys; the new key carries a static-literal default (1) verified against the product defaults files, with range from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set. The product source currently derives 1,771 keys; the 7-key difference (gpgpuBoundaryClampRadius and the six FLIP reseeding keys) is held unregistered by its owning lines and was deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. WP23 V5 (2026-12-01): 1 key added for the grid Pyro radiative cooling (gpgpuPyroRadiativeCooling) via the same minimal merge (registry 1,769 keys); the new key carries a static-literal default (0) verified against the product defaults files, with range from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set. Held keys of other lines (the GS-06 seven and the GS-07 flow-force pair) were deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. GS-07 (2026-12-01): 2 keys added for the optical flow force (gpgpuFlowForceEnabled, gpgpuFlowForceStrength) via the same minimal merge (registry 1,771 keys); the new keys carry static-literal defaults (false / 1.0) verified against the product defaults files, with the numeric range from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set. The product source currently derives 1,778 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. WP23-EMIT (2026-12-01): 1 key added for the Pyro grid emission source list (gpgpuPyroSources) via the same minimal merge (registry 1,772 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuEmitters (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,779 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. DEM plan-10 stage 1 (2026-12-01): 1 key added for the DEM clump template selector (gpgpuGrainsDemClumpShape, model 7; the certified plan-10 configuration's core key) via the same minimal merge (registry 1,774 keys); the new key carries a static-literal default (0) verified against the product defaults files, with range from lib/parameterCatalog.ts. The model-5 dumbbell key (gpgpuGrainsDemClump) is a separate unit (QUEUE DEM-M5) and was deliberately not registered here. The fingerprint was recomputed over this registry key set. Held keys of other lines (the GS-06 seven) were deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. DEM-M5 (2026-12-01): 1 key added for the DEM sphere-clump dumbbell offset (gpgpuGrainsDemClump, model 5) via the same minimal merge (registry 1,777 keys); the new key carries a static-literal default (0) verified against the product defaults files, with range from lib/parameterCatalog.ts. The plan resolver (lib/gpgpuGrains.ts) now reads the key where stage 1 of the plan-10 integration had pinned the offset to 0. The fingerprint was recomputed over this registry key set. Held keys of other lines (the GS-06 seven) were deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. Adaptive SPH stage 1 (2026-12-01): 1 key added for the adaptive SPH grid neighbour supply (gpgpuSphAdaptiveEnabled) via the same minimal merge (registry 1,778 keys); the new key carries a static-literal default (false) verified against the product defaults files, with range from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set. Held keys of other lines (the GS-06 seven) were deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. WP28 stage 4 (2026-12-01): 1 key added for the attribute definitions as entities (gpgpuAttrDefinitions) via the same minimal merge (registry 1,779 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuNamedLists (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,786 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. PATH-CURVE (2026-12-01): 1 key added for the versioned curve assets, the path asset's fourth source (gpgpuCurveAssets) via the same minimal merge (registry 1,780 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuAttrDefinitions (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,787 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. NODE-GLSL1 (2026-12-01): 2 keys added for the node-to-GLSL stage 1 unit (gpgpuNodeColorGraph, a JSON entity key carrying the node colour graph document, and gpgpuNodeColorEnabled, the enable flag defaulting to false that joins the colour master's resolution; registry 1,782 keys); both keys carry static-literal defaults ('' / false) verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuCurveAssets / gpgpuAttrDefinitions (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,789 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. NODE-REUSE (2026-12-01): 1 key added for the versioned pipeline group assets (node reuse grammar: named cluster subgraphs saved as assets and imported into other graphs by copy, the imported cluster carrying its provenance (asset name and version) in params.provenance; later edits or deletion of the source asset do not propagate to imported copies) (gpgpuPipelineGroupAssets) via the same minimal merge (registry 1,783 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuCurveAssets (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,790 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. FIELD-GEN (2026-12-01): 1 key added for the field generation definition (one generator over the noise field plus a transform chain; the TS and GLSL twins evaluate it identically and the points draw consumes it at its three sampling mouths) (gpgpuFieldGen) via the same minimal merge (registry 1,784 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuCurveAssets (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,791 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. CROWD-FLOW (2026-12-01): 3 keys added for the crowd unit 1 flow field and Populate plan (gpgpuCrowdFlowEnabled, gpgpuCrowdFlowStrength, gpgpuCrowdPopulate) via the same minimal merge (registry 1,823 keys); the new keys carry static-literal defaults (false / 1 / '') verified against the product defaults files, with the numeric range from lib/parameterCatalog.ts and the Populate string registered as type/default only after the JSON-list precedent of gpgpuPyroSources (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,830 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. CONSTITUTIVE (2026-12-01): 3 keys added for the solver constitutive model (tetrahedral volume elements: block-to-tetrahedra split, volume constraints and viscoelastic relaxation) (gpgpuVellumTetEnabled, gpgpuVellumTetCompliance, gpgpuVellumTetRelaxSeconds) via the same minimal merge (registry 1,826 keys); the new keys carry static-literal defaults (false / 0 / 0) verified against the product defaults files, registered as type/default only (this unit does not register into lib/parameterCatalog.ts, so no catalog range, after the precedent of the neighbouring panel-only Vellum keys such as gpgpuVellumSelfThickness). The fingerprint was recomputed over this registry key set. The product source currently derives 1,833 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. CROWD-BEHAVIOR (2026-12-01): 2 keys added for the crowd unit 2 behaviour generalisation (state definitions and transitions as an entity key, plus the individual-variation spread) (gpgpuCrowdStates, gpgpuCrowdVariation) via the same minimal merge (registry 1,828 keys); the new keys carry static-literal defaults ('' / 0) verified against the product defaults files, with the numeric range from lib/parameterCatalog.ts and the States string registered as type/default only after the JSON-list precedent of gpgpuCrowdPopulate (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,835 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. OCEAN (2026-12-01): 6 keys added for the ocean generator unit, stage 1 (a Phillips-spectrum sea-surface field generated through the FFT shared component, with the sampling mouth to particles) (gpgpuOceanEnabled, gpgpuOceanWindSpeed, gpgpuOceanWindDirection, gpgpuOceanWaveHeight, gpgpuOceanGridSize, gpgpuOceanExtent) via the same minimal merge (registry 1,834 keys); the new keys carry static-literal defaults (false / 10 / 0 / 0.5 / 128 / 20) verified against the product defaults files, with the numeric ranges from lib/parameterCatalog.ts for the four catalogued keys and the grid size registered as type/default only (it is a select-style panel value and is not registered into lib/parameterCatalog.ts). The fingerprint was recomputed over this registry key set. The product source currently derives 1,841 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. GEOMETRY-REGION (2026-12-01): 1 key added for the node geometry region stage 1 (shape graph assets: named shape assets stored as generation recipes — the pipeline graph that produces them; point sets are regenerated deterministically, never stored) (gpgpuShapeGraphAssets) via the same minimal merge (registry 1,835 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuCurveAssets (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,842 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. UNIFICATION (2026-12-01): 2 keys added for the solver unification framework stage 1 (Kangaroo goal definitions projected with the shared XPBD machinery, and the Nucleus solver-family profile selection) (gpgpuXpbdGoals, gpgpuSolverProfile) via the same minimal merge (registry 1,837 keys); the new keys carry static-literal defaults ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuShapeGraphAssets (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,844 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason.",
  "keys": [
   {
    "key": "ambientBaseSize",
@@ -2942,6 +2942,213 @@
    "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
   },
   {
+   "key": "cameraPhysicalEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "view_display",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultViewDisplay.ts",
+    "typesFile": "configCore.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "cameraAperture",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "view_display",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 2.8,
+   "defaultRaw": "2.8",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0.95,
+    "max": 22,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultViewDisplay.ts",
+    "typesFile": "configCore.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "cameraIso",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "view_display",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 100,
+   "defaultRaw": "100",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 50,
+    "max": 102400,
+    "step": 10
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultViewDisplay.ts",
+    "typesFile": "configCore.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "cameraShutterSeconds",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "view_display",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0.008,
+   "defaultRaw": "0.008",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0.000125,
+    "max": 30,
+    "step": 0.000125
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultViewDisplay.ts",
+    "typesFile": "configCore.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
    "key": "cameraControlMode",
    "canonicalPath": null,
    "inLegacyFingerprint": true,
@@ -5625,6 +5832,54 @@
    "reviewPriority": "P1-tier1",
    "defaultSource": "static_literal",
    "rangeSource": null
+  },
+  {
+   "key": "gpgpuAttrDefinitions",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
   },
   {
    "key": "gpgpuAttrDynEnabled",
@@ -8752,6 +9007,271 @@
    "tsType": "number",
    "default": 1,
    "defaultRaw": "1",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 1,
+    "step": 1
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuAuxInheritSlot0Mix",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 1,
+   "defaultRaw": "1",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 1,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuAuxInheritSlot1Mix",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 1,
+   "defaultRaw": "1",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 1,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuAuxInheritSlot2Mix",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 1,
+   "defaultRaw": "1",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 1,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuAuxLineageEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 1,
+    "step": 1
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuAuxRulesEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
    "defaultKind": "number",
    "unit": null,
    "range": {
@@ -12113,6 +12633,655 @@
    "defaultSource": "static_literal"
   },
   {
+   "key": "gpgpuCurveAssets",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuShapeGraphAssets",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuXpbdGoals",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuSolverProfile",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuCurveSweepEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuCurveSweepRadius",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0.05,
+   "defaultRaw": "0.05",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0.01,
+    "max": 1,
+    "step": 0.01
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuCurveSweepSides",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 8,
+   "defaultRaw": "8",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 3,
+    "max": 12,
+    "step": 1
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuPathFollowEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuPathFollowStrength",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 1,
+   "defaultRaw": "1",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 5,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuPathFollowPathIndex",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 7,
+    "step": 1
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuPathFollowSpeeds",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number[]",
+   "tsType": "number[]",
+   "default": [],
+   "defaultRaw": "[]",
+   "defaultKind": "array",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "array_via_normalization",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": "candidate:[]/{} (要レビュー確定)",
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": true
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuPathFollowAttachEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuPathFollowAttachStrength",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 1,
+   "defaultRaw": "1",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 5,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
    "key": "gpgpuCustomForceCode",
    "canonicalPath": null,
    "inLegacyFingerprint": true,
@@ -14134,6 +15303,362 @@
    },
    "reviewPriority": "P2",
    "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuFieldGen",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuOceanEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuOceanWindSpeed",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 10,
+   "defaultRaw": "10",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0.1,
+    "max": 60,
+    "step": 0.5
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuOceanWindDirection",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 360,
+    "step": 5
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuOceanWaveHeight",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0.5,
+   "defaultRaw": "0.5",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 10,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuOceanGridSize",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 128,
+   "defaultRaw": "128",
+   "defaultKind": "number",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuOceanExtent",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 20,
+   "defaultRaw": "20",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 1,
+    "max": 1000,
+    "step": 1
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
   },
   {
    "key": "gpgpuFieldGlyphEnabled",
@@ -16593,6 +18118,107 @@
    "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
   },
   {
+   "key": "gpgpuGeomOpacity",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 1,
+   "defaultRaw": "1.0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 1,
+    "step": 0.01
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (\u88fd\u54c1\u306e\u30d1\u30cd\u30eb\u7528\u30ab\u30bf\u30ed\u30b0)"
+  },
+  {
+   "key": "gpgpuOpacityMapSource",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
    "key": "gpgpuGeomScale",
    "canonicalPath": null,
    "inLegacyFingerprint": true,
@@ -17965,6 +19591,116 @@
      "lib/gpgpuGrains.ts"
     ]
    }
+  },
+  {
+   "key": "gpgpuGrainsDemClump",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 1,
+    "step": 0.01
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [
+    "solver:dem"
+   ],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": "global",
+    "label": "DEM Clump Offset",
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuGrainsDemClumpShape",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 2,
+    "step": 1
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [
+    "solver:dem"
+   ],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": "global",
+    "label": "DEM Clump Shape",
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
   },
   {
    "key": "gpgpuGrainsDemEnabled",
@@ -23207,6 +24943,59 @@
    "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
   },
   {
+   "key": "gpgpuLiquidFroudeScale",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 1,
+   "defaultRaw": "1",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0.01,
+    "max": 100,
+    "step": 0.01
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 1,
+    "disclosureTierConfidence": "heuristic",
+    "tab": "global",
+    "label": "Liquid Froude Scale",
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P1-tier1",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
    "key": "gpgpuLocalTimeGroups",
    "canonicalPath": null,
    "inLegacyFingerprint": true,
@@ -27025,6 +28814,54 @@
    "defaultSource": "static_literal"
   },
   {
+   "key": "gpgpuMorphFiberGroomMap",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
    "key": "gpgpuMorphFiberGroomX",
    "canonicalPath": null,
    "inLegacyFingerprint": true,
@@ -27184,6 +29021,54 @@
    "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
   },
   {
+   "key": "gpgpuMorphFiberGuideRadius",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0.5,
+   "defaultRaw": "0.5",
+   "defaultKind": "number",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
    "key": "gpgpuMorphFiberLength",
    "canonicalPath": null,
    "inLegacyFingerprint": true,
@@ -27300,6 +29185,54 @@
    "tsType": "'morph' | 'emit' | 'terrain'",
    "default": "morph",
    "defaultRaw": "'morph' as const",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuMorphFiberSource",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "'parametric' | 'guide'",
+   "tsType": "'parametric' | 'guide'",
+   "default": "parametric",
+   "defaultRaw": "'parametric' as const",
    "defaultKind": "string",
    "unit": null,
    "range": null,
@@ -31975,6 +33908,150 @@
    "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
   },
   {
+   "key": "gpgpuNamedLists",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuNodeColorEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 1,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P1-tier1",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuNodeColorGraph",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
    "key": "gpgpuNoiseFieldSupplyTime",
    "canonicalPath": null,
    "inLegacyFingerprint": true,
@@ -34736,6 +36813,54 @@
    "rangeSource": "lib/aiControlCatalog.ts AI_PARAM_SPECS"
   },
   {
+   "key": "gpgpuPipelineGroupAssets",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
    "key": "gpgpuPointShape",
    "canonicalPath": null,
    "inLegacyFingerprint": true,
@@ -35476,6 +37601,107 @@
    }
   },
   {
+   "key": "gpgpuPyroRadiativeCooling",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 4,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 1,
+    "disclosureTierConfidence": "heuristic",
+    "tab": "global",
+    "label": "Pyro Radiative Cooling",
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P1-tier1",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuPyroSources",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
    "key": "gpgpuPyroGridBlend",
    "canonicalPath": null,
    "inLegacyFingerprint": true,
@@ -35768,107 +37994,6 @@
      "components/gpgpuSimulationPasses.ts"
     ]
    }
-  },
-  {
-   "key": "gpgpuPyroRadiativeCooling",
-   "canonicalPath": null,
-   "inLegacyFingerprint": true,
-   "tier": "unclassified",
-   "module": "gpgpu",
-   "moduleConfidence": "heuristic",
-   "type": "number",
-   "tsType": "number",
-   "default": 0,
-   "defaultRaw": "0",
-   "defaultKind": "number",
-   "unit": null,
-   "range": {
-    "min": 0,
-    "max": 4,
-    "step": 0.05
-   },
-   "persistence": {
-    "storageType": "scalar",
-    "legacyStringEmptyDefault": false,
-    "policy": "config_first_ls_fallback",
-    "emptySentinel": null,
-    "emptySentinelConfirmed": false
-   },
-   "gpu": null,
-   "affects": [],
-   "ui": {
-    "control": null,
-    "disclosureTier": 1,
-    "disclosureTierConfidence": "heuristic",
-    "tab": "global",
-    "label": "Pyro Radiative Cooling",
-    "aliases": [],
-    "keywords": []
-   },
-   "lifecycle": {
-    "addedIn": null,
-    "deprecatedIn": null,
-    "replacedBy": null,
-    "transform": null
-   },
-   "sources": {
-    "defaultsFile": "appStateDefaultGpgpu.ts",
-    "typesFile": "configGpgpu.ts",
-    "inDefaults": true,
-    "inTypes": true,
-    "inArrayKeys": false
-   },
-   "reviewPriority": "P1-tier1",
-   "defaultSource": "static_literal",
-   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
-  },
-  {
-   "key": "gpgpuPyroSources",
-   "canonicalPath": null,
-   "inLegacyFingerprint": true,
-   "tier": "unclassified",
-   "module": "gpgpu",
-   "moduleConfidence": "heuristic",
-   "type": "string",
-   "tsType": "string",
-   "default": "",
-   "defaultRaw": "''",
-   "defaultKind": "string",
-   "unit": null,
-   "range": null,
-   "persistence": {
-    "storageType": "scalar",
-    "legacyStringEmptyDefault": true,
-    "policy": "config_first_ls_fallback",
-    "emptySentinel": null,
-    "emptySentinelConfirmed": false
-   },
-   "gpu": null,
-   "affects": [],
-   "ui": {
-    "control": null,
-    "disclosureTier": 2,
-    "disclosureTierConfidence": "heuristic",
-    "tab": null,
-    "label": null,
-    "aliases": [],
-    "keywords": []
-   },
-   "lifecycle": {
-    "addedIn": null,
-    "deprecatedIn": null,
-    "replacedBy": null,
-    "transform": null
-   },
-   "sources": {
-    "defaultsFile": "appStateDefaultGpgpu.ts",
-    "typesFile": "configGpgpu.ts",
-    "inDefaults": true,
-    "inTypes": true,
-    "inArrayKeys": false
-   },
-   "reviewPriority": "P2",
-   "defaultSource": "static_literal"
   },
   {
    "key": "gpgpuPyroTemperature",
@@ -38745,8 +40870,8 @@
    "tier": "unclassified",
    "module": "gpgpu",
    "moduleConfidence": "heuristic",
-   "type": "'attrBake' | 'initialState' | 'fieldBake'",
-   "tsType": "'attrBake' | 'initialState' | 'fieldBake'",
+   "type": "'attrBake' | 'initialState' | 'fieldBake' | 'emitterList'",
+   "tsType": "'attrBake' | 'initialState' | 'fieldBake' | 'emitterList'",
    "default": "attrBake",
    "defaultRaw": "'attrBake' as const",
    "defaultKind": "string",
@@ -41682,6 +43807,463 @@
    "rangeSource": "lib/aiControlCatalog.ts AI_PARAM_SPECS"
   },
   {
+   "key": "gpgpuSpawnKinEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuSpawnKinMaxTotal",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 4096,
+   "defaultRaw": "4096",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 1000000,
+    "step": 1
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuSpawnKinPerTrigger",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 4,
+   "defaultRaw": "4",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 1,
+    "max": 64,
+    "step": 1
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuSpawnKinMaxGeneration",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 1,
+   "defaultRaw": "1",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 16,
+    "step": 1
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuCrowdFlowEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuCrowdFlowStrength",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 1,
+   "defaultRaw": "1",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 4,
+    "step": 0.05
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuCrowdPopulate",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuCrowdStates",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "string",
+   "tsType": "string",
+   "default": "",
+   "defaultRaw": "''",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": true,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuCrowdVariation",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 1,
+    "step": 0.01
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
    "key": "gpgpuSpeed",
    "canonicalPath": null,
    "inLegacyFingerprint": true,
@@ -41733,6 +44315,68 @@
    "reviewPriority": "P2",
    "defaultSource": "static_literal",
    "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "gpgpuSphAdaptiveEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 1,
+    "step": 1
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [
+    "solver:sph"
+   ],
+   "ui": {
+    "control": null,
+    "disclosureTier": 1,
+    "disclosureTierConfidence": "reviewed-rule-v3",
+    "tab": null,
+    "label": "SPH の近傍供給をサンプリングから格子（セルリスト）へ切り替える適応SPHの有効化（WebGPU経路のみ）。既定は無効で、無効時は従来のサンプリング供給と同一。どのプリセットでも自動では有効にならない",
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P1-tier1",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)",
+   "attribution": {
+    "method": "stage2 reverse lookup: key family + direct config reads in solver files",
+    "confidence": "determined-single",
+    "evidenceFiles": [
+     "components/gpgpuSimulationPasses.ts"
+    ]
+   }
   },
   {
    "key": "gpgpuSphEnabled",
@@ -42538,6 +45182,54 @@
    "reviewPriority": "P1-tier1",
    "defaultSource": "static_literal",
    "rangeSource": null
+  },
+  {
+   "key": "gpgpuSplatSh1Enabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
   },
   {
    "key": "gpgpuSplatColor",
@@ -46141,6 +48833,198 @@
    "defaultSource": "static_literal"
   },
   {
+   "key": "gpgpuTextWritingMode",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "'horizontal' | 'vertical'",
+   "tsType": "'horizontal' | 'vertical'",
+   "default": "horizontal",
+   "defaultRaw": "'horizontal'",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuTextLetterSpacing",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuTextLinePitch",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuTextAlign",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "'start' | 'center' | 'end'",
+   "tsType": "'start' | 'center' | 'end'",
+   "default": "start",
+   "defaultRaw": "'start'",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
    "key": "gpgpuTrailAuxLife",
    "canonicalPath": null,
    "inLegacyFingerprint": true,
@@ -47736,6 +50620,294 @@
    }
   },
   {
+   "key": "gpgpuVellumFractureSurface",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuVellumSelfCollide",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuVellumSelfThickness",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0.05,
+   "defaultRaw": "0.05",
+   "defaultKind": "number",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuVellumTetEnabled",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "boolean",
+   "tsType": "boolean",
+   "default": false,
+   "defaultRaw": "false",
+   "defaultKind": "boolean",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuVellumTetCompliance",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "gpgpuVellumTetRelaxSeconds",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
    "key": "gpgpuVellumGlue",
    "canonicalPath": null,
    "inLegacyFingerprint": true,
@@ -48469,6 +51641,54 @@
      "lib/gpgpuVellum.ts"
     ]
    }
+  },
+  {
+   "key": "gpgpuVellumTopologySource",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "gpgpu",
+   "moduleConfidence": "heuristic",
+   "type": "'grid' | 'mesh'",
+   "tsType": "'grid' | 'mesh'",
+   "default": "grid",
+   "defaultRaw": "'grid' as const",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultGpgpu.ts",
+    "typesFile": "configGpgpu.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
   },
   {
    "key": "gpgpuVellumVolumeCompliance",
@@ -51381,6 +54601,150 @@
    "tsType": "number",
    "default": 1,
    "defaultRaw": "1",
+   "defaultKind": "number",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultPostAmbient.ts",
+    "typesFile": "configCore.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "layer1BrushAccumBlend",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "post_ambient",
+   "moduleConfidence": "heuristic",
+   "type": "'max' | 'add' | 'screen'",
+   "tsType": "'max' | 'add' | 'screen'",
+   "default": "max",
+   "defaultRaw": "'max'",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultPostAmbient.ts",
+    "typesFile": "configCore.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "layer1BrushAccumProfile",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "post_ambient",
+   "moduleConfidence": "heuristic",
+   "type": "'flat' | 'round' | 'sharp'",
+   "tsType": "'flat' | 'round' | 'sharp'",
+   "default": "flat",
+   "defaultRaw": "'flat'",
+   "defaultKind": "string",
+   "unit": null,
+   "range": null,
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultPostAmbient.ts",
+    "typesFile": "configCore.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal"
+  },
+  {
+   "key": "layer1BrushAccumFieldFollow",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "post_ambient",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
    "defaultKind": "number",
    "unit": null,
    "range": null,
@@ -85541,6 +88905,165 @@
     "min": 0.5,
     "max": 30,
     "step": 0.5
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultPostAmbient.ts",
+    "typesFile": "configCore.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "postGlitchBlocks",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "post_ambient",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 1,
+    "step": 0.01
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultPostAmbient.ts",
+    "typesFile": "configCore.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "postGlitchChannelShift",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "post_ambient",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 0.1,
+    "step": 0.002
+   },
+   "persistence": {
+    "storageType": "scalar",
+    "legacyStringEmptyDefault": false,
+    "policy": "config_first_ls_fallback",
+    "emptySentinel": null,
+    "emptySentinelConfirmed": false
+   },
+   "gpu": null,
+   "affects": [],
+   "ui": {
+    "control": null,
+    "disclosureTier": 2,
+    "disclosureTierConfidence": "heuristic",
+    "tab": null,
+    "label": null,
+    "aliases": [],
+    "keywords": []
+   },
+   "lifecycle": {
+    "addedIn": null,
+    "deprecatedIn": null,
+    "replacedBy": null,
+    "transform": null
+   },
+   "sources": {
+    "defaultsFile": "appStateDefaultPostAmbient.ts",
+    "typesFile": "configCore.ts",
+    "inDefaults": true,
+    "inTypes": true,
+    "inArrayKeys": false
+   },
+   "reviewPriority": "P2",
+   "defaultSource": "static_literal",
+   "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+  },
+  {
+   "key": "postGlitchChannelDrop",
+   "canonicalPath": null,
+   "inLegacyFingerprint": true,
+   "tier": "unclassified",
+   "module": "post_ambient",
+   "moduleConfidence": "heuristic",
+   "type": "number",
+   "tsType": "number",
+   "default": 0,
+   "defaultRaw": "0",
+   "defaultKind": "number",
+   "unit": null,
+   "range": {
+    "min": 0,
+    "max": 1,
+    "step": 0.01
    },
    "persistence": {
     "storageType": "scalar",

@@ -12,7 +12,9 @@ import { buildPointCache, POINT_CACHE_MAX_FRAMES, POINT_CACHE_MAX_POINTS, type P
  * Shape: a JSON manifest (this module's format, versioned) plus
  * ONE binary blob holding every frame back to back. Per frame:
  * positions (count x 3), velocities (count x 3), then one
- * count-wide column per declared attribute, all float32. The
+ * count-wide column per declared attribute, then — only while
+ * the manifest declares the liquid q channel — the q pairs
+ * (count x 2), all float32. The
  * capture side feeds the EXISTING readback buffers (the
  * captureState path: readRenderTargetPixels positions +
  * readbackParticleVelocities, both count x 4) — the w lane is
@@ -43,6 +45,28 @@ import { buildPointCache, POINT_CACHE_MAX_FRAMES, POINT_CACHE_MAX_POINTS, type P
  * codebase yet, so the gate is a single predicate the future
  * build wiring feeds: 'public' disables, anything else
  * (including unspecified) allows.
+ *
+ * Liquid q channel (BK-RF-FIX, 2026-12-01): the DFSPH liquid
+ * solver's ONLY frame-crossing state is the parked q pair
+ * (stateB.y = q_den, stateB.z = q_div — the header contract
+ * of components/gpgpuLiquidPass.ts). The original v1 layout
+ * carried positions / velocities / age only, so a resume
+ * through this format restarted the solver from q = 0 and
+ * the continuation diverged from the uninterrupted run at
+ * the very first step (triage:
+ * kalokagathia-pro/REALFLOW_RESUME_DIVERGENCE_TRIAGE_RECORD.md).
+ * The format therefore carries an OPTIONAL liquid q channel
+ * — per frame, count x 2 float32 (q_den, q_div interleaved),
+ * appended after the attribute columns and declared in the
+ * manifest (`liquidQ`), whole or absent exactly like the v2
+ * format's orientation channel. Caches written before this
+ * channel existed declare nothing and decode / apply exactly
+ * as before (their resume restarts the solver from q = 0 —
+ * the pre-existing behaviour, never silently upgraded); a
+ * cache that declares the channel but is missing its bytes
+ * is refused, never padded with zeros. While the channel is
+ * present the per-frame hash covers it too, so a corrupted
+ * q tail is caught by the same hash check as the positions.
  */
 
 export const STATE_CACHE_FORMAT = 'statecache-manifest-v1';
@@ -50,6 +74,13 @@ export const STATE_CACHE_VERSION = 1;
 export const STATE_CACHE_MAX_POINTS = 65536;
 export const STATE_CACHE_MAX_FRAMES = 3600;
 export const STATE_CACHE_MAX_ATTRIBUTE_COLUMNS = 8;
+/** The liquid q channel's only encoding: per particle, two
+ *  float32 values (q_den, q_div) interleaved. */
+export const STATE_CACHE_LIQUID_Q_ENCODING = 'float32x2';
+
+export interface StateCacheLiquidQDecl {
+  encoding: typeof STATE_CACHE_LIQUID_Q_ENCODING;
+}
 
 export interface StateCacheManifest {
   format: string;
@@ -64,6 +95,12 @@ export interface StateCacheManifest {
   coordinates: { up: string; unit: string };
   /** Attribute column names, in binary layout order. */
   attributes: string[];
+  /** The liquid q channel's declaration, or null when the
+   *  cache carries none (every cache written before the
+   *  channel existed, and any take whose liquid solver never
+   *  stood). Optional in the serialized manifest for the
+   *  same reason: an absent field IS the null declaration. */
+  liquidQ?: StateCacheLiquidQDecl | null;
   /** Per-frame FNV-1a hash over the stored buffers. */
   frameHashes: string[];
 }
@@ -76,6 +113,11 @@ export interface StateCacheData {
   velocities: Float32Array[];
   /** Per attribute (manifest order): per frame, count each. */
   attrFrames: Float32Array[][];
+  /** Liquid q channel: per frame, count x 2 (q_den, q_div
+   *  interleaved) — the DFSPH solver's parked frame-crossing
+   *  state, read from stateB's y / z lanes. null when the
+   *  manifest declares no channel. */
+  liquidQ: Float32Array[] | null;
 }
 
 /** One captured frame, in readback shape (count x 4 buffers). */
@@ -101,8 +143,16 @@ export function stateCacheExportAllowed(edition?: string): boolean {
 /** FNV-1a over the raw bytes of both buffers — the same
  *  algorithm as hashSimulationBuffers (diagnostic AOV), here
  *  over the stored triplet buffers so a decoded cache can be
- *  verified standalone. */
-export function hashStateCacheFrame(positions: Float32Array, velocities: Float32Array): string {
+ *  verified standalone. While the frame carries the liquid q
+ *  channel its bytes are mixed in too (after the velocities),
+ *  so the channel is verified by the same check; a frame
+ *  without the channel hashes exactly as before, which is
+ *  what keeps every pre-channel cache verifiable. */
+export function hashStateCacheFrame(
+  positions: Float32Array,
+  velocities: Float32Array,
+  liquidQ?: Float32Array | null,
+): string {
   let h = 0x811c9dc5;
   const mix = (buf: Float32Array) => {
     const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -113,6 +163,7 @@ export function hashStateCacheFrame(positions: Float32Array, velocities: Float32
   };
   mix(positions);
   mix(velocities);
+  if (liquidQ) mix(liquidQ);
   return ('0000000' + (h >>> 0).toString(16)).slice(-8);
 }
 
@@ -123,6 +174,12 @@ export function assembleStateCache(args: {
   texSize: number;
   frames: StateCacheFrameInput[];
   attributeNames?: string[];
+  /** Liquid q channel (BK-RF-FIX): per frame, count x 2
+   *  (q_den, q_div interleaved). Whole or absent — a partial
+   *  channel refuses the assembly, it is never padded. Omit
+   *  (or pass null) for a cache without the channel, which
+   *  assembles byte-identically to the pre-channel format. */
+  liquidQ?: Float32Array[] | null;
   startFrame?: number;
   loop?: boolean;
   interpolation?: 'linear' | 'nearest';
@@ -150,9 +207,14 @@ export function assembleStateCache(args: {
     if (seen.has(lowered)) return fail(`属性名 "${name}" が重複しています。`);
     seen.add(lowered);
   }
+  const hasLiquidQ = args.liquidQ !== undefined && args.liquidQ !== null;
+  if (hasLiquidQ && args.liquidQ!.length !== frames.length) {
+    return fail(`液体 q チャンネルは全フレーム分が必要です（${args.liquidQ!.length} フレーム分、期待 ${frames.length}）。一部のフレームだけ q がある状態は補完しません。`);
+  }
   const positions: Float32Array[] = [];
   const velocities: Float32Array[] = [];
   const attrFrames: Float32Array[][] = attributeNames.map(() => []);
+  const liquidQ: Float32Array[] | null = hasLiquidQ ? [] : null;
   const frameHashes: string[] = [];
   for (let f = 0; f < frames.length; f++) {
     const frame = frames[f];
@@ -171,7 +233,16 @@ export function assembleStateCache(args: {
     }
     positions.push(pos);
     velocities.push(vel);
-    frameHashes.push(hashStateCacheFrame(pos, vel));
+    let q: Float32Array | null = null;
+    if (hasLiquidQ) {
+      const src = args.liquidQ![f];
+      if (!src || src.length !== count * 2) {
+        return fail(`フレーム ${f} の液体 q バッファ長が粒子数と一致しません（${src?.length ?? 0}、期待 ${count * 2}）。`);
+      }
+      q = new Float32Array(src);
+      liquidQ!.push(q);
+    }
+    frameHashes.push(hashStateCacheFrame(pos, vel, q));
     for (let a = 0; a < attributeNames.length; a++) {
       const values = frame.attributes?.[attributeNames[a]];
       if (!values || values.length !== count) {
@@ -192,9 +263,10 @@ export function assembleStateCache(args: {
     interpolation: args.interpolation ?? 'linear',
     coordinates: { up: 'y', unit: 'm' },
     attributes: [...attributeNames],
+    liquidQ: hasLiquidQ ? { encoding: STATE_CACHE_LIQUID_Q_ENCODING } : null,
     frameHashes,
   };
-  return { ok: true, cache: { manifest, positions, velocities, attrFrames } };
+  return { ok: true, cache: { manifest, positions, velocities, attrFrames, liquidQ } };
 }
 
 /* ---------------- manifest ---------------- */
@@ -270,6 +342,19 @@ export function parseStateCacheManifest(text: string): { manifest: StateCacheMan
   if (attributes.length > STATE_CACHE_MAX_ATTRIBUTE_COLUMNS) {
     return { error: `上限超過のため読み込めません: 属性が ${attributes.length} 列あり、上限 ${STATE_CACHE_MAX_ATTRIBUTE_COLUMNS} 列を超えています。` };
   }
+  // Liquid q channel declaration (BK-RF-FIX): absent / null
+  // is the pre-channel manifest shape and stays valid; a
+  // present declaration must name the one known encoding —
+  // an unknown encoding is refused, never guessed at.
+  let liquidQ: StateCacheLiquidQDecl | null = null;
+  if (m.liquidQ !== undefined && m.liquidQ !== null) {
+    if (typeof m.liquidQ !== 'object') return { error: 'マニフェストの liquidQ が不正です。' };
+    const enc = (m.liquidQ as Record<string, unknown>).encoding;
+    if (enc !== STATE_CACHE_LIQUID_Q_ENCODING) {
+      return { error: `マニフェストの liquidQ.encoding は "${STATE_CACHE_LIQUID_Q_ENCODING}" が必要です（"${String(enc)}"）。未知の符号化は補完せず拒否します。` };
+    }
+    liquidQ = { encoding: STATE_CACHE_LIQUID_Q_ENCODING };
+  }
   const frameHashes = m.frameHashes;
   if (!Array.isArray(frameHashes) || frameHashes.length !== frameCount || frameHashes.some((h) => typeof h !== 'string')) {
     return { error: 'マニフェストの frameHashes が frameCount と一致しません。' };
@@ -277,7 +362,7 @@ export function parseStateCacheManifest(text: string): { manifest: StateCacheMan
   return {
     manifest: {
       format: STATE_CACHE_FORMAT, version: STATE_CACHE_VERSION, fps, count, texSize, frameCount,
-      startFrame, loop, interpolation, coordinates, attributes,
+      startFrame, loop, interpolation, coordinates, attributes, liquidQ,
       frameHashes: frameHashes as string[],
     },
   };
@@ -285,9 +370,13 @@ export function parseStateCacheManifest(text: string): { manifest: StateCacheMan
 
 /* ---------------- binary frames ---------------- */
 
-/** Floats per frame: positions + velocities + one column per attribute. */
+/** Floats per frame: positions + velocities + one column
+ *  per attribute + the liquid q channel's pair per particle
+ *  while the manifest declares it. A manifest without the
+ *  declaration yields exactly the pre-channel count, which
+ *  is what keeps pre-channel binaries decodable. */
 export function stateCacheFrameFloatCount(manifest: StateCacheManifest): number {
-  return manifest.count * (6 + manifest.attributes.length);
+  return manifest.count * (6 + manifest.attributes.length + (manifest.liquidQ ? 2 : 0));
 }
 
 export function encodeStateCacheFrames(cache: StateCacheData): ArrayBuffer {
@@ -300,6 +389,9 @@ export function encodeStateCacheFrames(cache: StateCacheData): ArrayBuffer {
     out.set(cache.velocities[f], o); o += manifest.count * 3;
     for (let a = 0; a < manifest.attributes.length; a++) {
       out.set(cache.attrFrames[a][f], o); o += manifest.count;
+    }
+    if (manifest.liquidQ) {
+      out.set(cache.liquidQ![f], o); o += manifest.count * 2;
     }
   }
   return out.buffer;
@@ -315,6 +407,7 @@ export function decodeStateCacheFrames(manifest: StateCacheManifest, buffer: Arr
   const positions: Float32Array[] = [];
   const velocities: Float32Array[] = [];
   const attrFrames: Float32Array[][] = manifest.attributes.map(() => []);
+  const liquidQ: Float32Array[] | null = manifest.liquidQ ? [] : null;
   for (let f = 0; f < manifest.frameCount; f++) {
     let o = f * perFrame;
     const pos = all.slice(o, o + manifest.count * 3); o += manifest.count * 3;
@@ -324,12 +417,17 @@ export function decodeStateCacheFrames(manifest: StateCacheManifest, buffer: Arr
     for (let a = 0; a < manifest.attributes.length; a++) {
       attrFrames[a].push(all.slice(o, o + manifest.count)); o += manifest.count;
     }
-    const hash = hashStateCacheFrame(pos, vel);
+    let q: Float32Array | null = null;
+    if (manifest.liquidQ) {
+      q = all.slice(o, o + manifest.count * 2); o += manifest.count * 2;
+      liquidQ!.push(q);
+    }
+    const hash = hashStateCacheFrame(pos, vel, q);
     if (hash !== manifest.frameHashes[f]) {
       return fail(`フレーム ${f} のハッシュが一致しません（データが壊れているか、マニフェストと対応していません）。`);
     }
   }
-  return { ok: true, cache: { manifest, positions, velocities, attrFrames } };
+  return { ok: true, cache: { manifest, positions, velocities, attrFrames, liquidQ } };
 }
 
 /* ---------------- playback sampling ---------------- */

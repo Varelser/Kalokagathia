@@ -23,9 +23,12 @@
  *    bit-identical (sha256 pins), the asset variants share
  *    the column texture (velocity stays at 16 units; the
  *    position asset variant adds exactly one), and the
- *    live-rules + path combination measures 17 — the same
+ *    live-rules + path combination measured 17 — the same
  *    unresolved combination B1 recorded for live + fields,
  *    pinned here as a known fact, not silently shipped.
+ *    (DEFECT-B, 2026-12-01: the slope return now composes, so
+ *    this pair measures 16 and the combination is closed;
+ *    the check below pins the current measured fact.)
  *  5 the capability split: an extended asset in use requests
  *    'path-assets' and it is reported unsupported; the
  *    defaults request nothing.
@@ -226,8 +229,8 @@ const LINE_SVG = '<svg viewBox="-1 -1 2 2"><path d="M -0.8 0 L 0.8 0"/></svg>';
     && occurrences(both, 'vec4 kaloColFetch(') === 1
     && occurrences(both, 'vec3 kaloFieldForce(') === 1 && occurrences(both, 'kaloFieldForce(') === 2);
   const live = buildVelocityFragment('', undefined, { steeringSeek: true, pathAssets: true, particleRulesLive: true });
-  check('live rules + paths measures 17 units unmerged — the combination B1 recorded, pinned as a fact',
-    samplerCount(live) === 17, String(samplerCount(live)));
+  check('live rules + paths measures 16 units unmerged — was 17 (the combination B1 recorded); DEFECT-B closed it, pinned as the current fact',
+    samplerCount(live) === 16, String(samplerCount(live)));
   const liveMerged = buildVelocityFragment('', undefined, { steeringSeek: true, pathAssets: true, particleRulesLive: true, mergedSupply: true });
   check('live rules + paths with the merged supply measures 16 units (stage 2 texture-unit follow-up)',
     samplerCount(liveMerged) === 16 && liveMerged.includes('uniform sampler2D uMergedTex;')

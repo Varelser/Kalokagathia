@@ -18,7 +18,7 @@ const FAMILY_DETAIL_GROUPS: Record<ProductPackFamily, ProductPackDetailGroup[]> 
   touchdesigner: [
     {
       id: 'family-touchdesigner-detail-controls',
-      label: 'TouchDesigner Family Controls',
+      label: 'Praxis Family Controls',
       summary: 'feedback / split / TOP-COP 的な滲みと場の再記述を上から細分化します。',
       controls: [
         { kind: 'slider', key: 'screenPersistenceIntensity', label: 'Feedback Persistence', min: 0, max: 0.4, step: 0.01 },
@@ -32,7 +32,7 @@ const FAMILY_DETAIL_GROUPS: Record<ProductPackFamily, ProductPackDetailGroup[]> 
   trapcode: [
     {
       id: 'family-trapcode-detail-controls',
-      label: 'Trapcode Family Controls',
+      label: 'Konis Family Controls',
       summary: 'burst / streak / glow / audio blast の量感を pack の上から追い込みます。',
       controls: [
         { kind: 'slider', key: 'gpgpuAudioBlast', label: 'Audio Blast', min: 0, max: 4, step: 0.05 },
@@ -46,7 +46,7 @@ const FAMILY_DETAIL_GROUPS: Record<ProductPackFamily, ProductPackDetailGroup[]> 
   universe: [
     {
       id: 'family-universe-detail-controls',
-      label: 'Universe Family Controls',
+      label: 'Kosmos Family Controls',
       summary: 'retro / broadcast / ghost / lens 的な画面処理を bundle を保ったまま細分化します。',
       controls: [
         { kind: 'slider', key: 'screenScanlineIntensity', label: 'Scanline', min: 0, max: 1, step: 0.01 },
@@ -73,7 +73,7 @@ const FAMILY_DETAIL_GROUPS: Record<ProductPackFamily, ProductPackDetailGroup[]> 
   houdini: [
     {
       id: 'family-houdini-detail-controls',
-      label: 'Houdini Family Controls',
+      label: 'Physis Family Controls',
       summary: 'pyro / vellum / mpm / fracture 寄りの束を solver 感を保ったまま細分化します。',
       controls: [
         { kind: 'toggle', key: 'gpgpuFluidEnabled', label: 'Fluid Solver', options: [{ label: 'On', val: true }, { label: 'Off', val: false }] },
@@ -87,7 +87,7 @@ const FAMILY_DETAIL_GROUPS: Record<ProductPackFamily, ProductPackDetailGroup[]> 
   niagara: [
     {
       id: 'family-niagara-detail-controls',
-      label: 'Niagara Family Controls',
+      label: 'Rhoe Family Controls',
       summary: 'orbit / magnetic / elastic / stateless emitter 系の動きを細かく刻みます。',
       controls: [
         { kind: 'slider', key: 'gpgpuNBodyStrength', label: 'N-Body Strength', min: 0, max: 10, step: 0.1 },
@@ -101,7 +101,7 @@ const FAMILY_DETAIL_GROUPS: Record<ProductPackFamily, ProductPackDetailGroup[]> 
   geometrynodes: [
     {
       id: 'family-geometrynodes-detail-controls',
-      label: 'Geometry Nodes Family Controls',
+      label: 'Tekton Family Controls',
       summary: 'simulation zone / lattice / surface patch / voxel の場を細かく追い込みます。',
       controls: [
         { kind: 'toggle', key: 'gpgpuVerletEnabled', label: 'Frame Carry Simulation', options: [{ label: 'On', val: true }, { label: 'Off', val: false }] },
@@ -115,7 +115,7 @@ const FAMILY_DETAIL_GROUPS: Record<ProductPackFamily, ProductPackDetailGroup[]> 
   unityvfx: [
     {
       id: 'family-unityvfx-detail-controls',
-      label: 'Unity VFX Family Controls',
+      label: 'Mechane Family Controls',
       summary: 'GPU graph / sheet / instance / velocity-driven FX をリアルタイム寄りに細分化します。',
       controls: [
         { kind: 'toggle', key: 'gpgpuWebGPUEnabled', label: 'WebGPU Backend', options: [{ label: 'On', val: true }, { label: 'Off', val: false }] },

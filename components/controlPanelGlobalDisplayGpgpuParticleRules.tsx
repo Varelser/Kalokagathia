@@ -168,6 +168,11 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
         force: rule.action.type === 'force-gate' ? rule.action.force : 'all',
       });
     } else if (type === 'kill') patchAction(rule.id, { type: 'kill' });
+    else if (type === 'vel-scale') patchAction(rule.id, { type: 'vel-scale', factor: 0.5 });
+    else if (type === 'vel-cap') patchAction(rule.id, { type: 'vel-cap', max: 20 });
+    else if (type === 'vel-align') patchAction(rule.id, { type: 'vel-align', direction: [0, 1, 0], amount: 0.5 });
+    else if (type === 'time-scale') patchAction(rule.id, { type: 'time-scale', factor: 0.5 });
+    else if (type === 'pose') patchAction(rule.id, { type: 'pose', size: 1, align: false });
     else patchAction(rule.id, { type: 'color', color: [1, 0.3, 0.1] });
   };
 
@@ -354,6 +359,11 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                     { label: 'フォースを許可', val: 'force-gate' },
                     { label: '消す（リスポーン）', val: 'kill' },
                     { label: '色を付ける', val: 'color' },
+                    { label: '速度の倍率', val: 'vel-scale' },
+                    { label: '速度の上限', val: 'vel-cap' },
+                    { label: '速度を方向へ寄せる', val: 'vel-align' },
+                    { label: '時間の倍率', val: 'time-scale' },
+                    { label: '大きさ・姿勢', val: 'pose' },
                   ]}
                   onChange={(v) => switchAction(rule, v)}
                 />
@@ -372,6 +382,78 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                       onChange={(e) => patchAction(rule.id, { type: 'color', color: hexToRgb(e.target.value) })}
                     />
                     {rgbToHex(rule.action.color)}
+                  </label>
+                )}
+                {(rule.action.type === 'vel-scale' || rule.action.type === 'time-scale') && (
+                  <label className="flex items-center gap-2 text-[11px] text-white/70">
+                    倍率
+                    <input
+                      type="number"
+                      step={0.05}
+                      min={0}
+                      max={rule.action.type === 'vel-scale' ? 8 : 4}
+                      value={rule.action.factor}
+                      onChange={(e) => patchAction(rule.id, { type: rule.action.type, factor: Number(e.target.value) } as ParticleRuleAction)}
+                      className="w-20 rounded bg-white/10 px-2 py-1 text-[11px]"
+                    />
+                  </label>
+                )}
+                {rule.action.type === 'vel-cap' && (
+                  <label className="flex items-center gap-2 text-[11px] text-white/70">
+                    上限
+                    <input
+                      type="number"
+                      step={1}
+                      min={0}
+                      value={rule.action.max}
+                      onChange={(e) => patchAction(rule.id, { type: 'vel-cap', max: Number(e.target.value) })}
+                      className="w-20 rounded bg-white/10 px-2 py-1 text-[11px]"
+                    />
+                  </label>
+                )}
+                {rule.action.type === 'vel-align' && (
+                  <label className="flex items-center gap-2 text-[11px] text-white/70">
+                    寄せる量
+                    <input
+                      type="number"
+                      step={0.05}
+                      min={0}
+                      max={1}
+                      value={rule.action.amount}
+                      onChange={(e) => {
+                        const a = rule.action;
+                        if (a.type === 'vel-align') patchAction(rule.id, { type: 'vel-align', direction: a.direction, amount: Number(e.target.value) });
+                      }}
+                      className="w-20 rounded bg-white/10 px-2 py-1 text-[11px]"
+                    />
+                    <span className="text-white/40">方向はルールのデータで保持（作成時は上向き）</span>
+                  </label>
+                )}
+                {rule.action.type === 'pose' && (
+                  <label className="flex items-center gap-2 text-[11px] text-white/70">
+                    大きさ
+                    <input
+                      type="number"
+                      step={0.1}
+                      min={0}
+                      value={rule.action.size}
+                      onChange={(e) => {
+                        const a = rule.action;
+                        if (a.type === 'pose') patchAction(rule.id, { type: 'pose', size: Number(e.target.value), align: a.align });
+                      }}
+                      className="w-20 rounded bg-white/10 px-2 py-1 text-[11px]"
+                    />
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={rule.action.align}
+                        onChange={(e) => {
+                          const a = rule.action;
+                          if (a.type === 'pose') patchAction(rule.id, { type: 'pose', size: a.size, align: e.target.checked });
+                        }}
+                      />
+                      進行方向へ整列
+                    </label>
                   </label>
                 )}
               </div>

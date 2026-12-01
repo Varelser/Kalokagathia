@@ -1135,6 +1135,12 @@ export const CsgSection: React.FC<{
       session.font,
       config.gpgpuTextExtrudeText,
       config.gpgpuTextExtrudeFlatness,
+      {
+        writingMode: config.gpgpuTextWritingMode,
+        letterSpacingEm: config.gpgpuTextLetterSpacing,
+        linePitchEm: config.gpgpuTextLinePitch,
+        align: config.gpgpuTextAlign,
+      },
     );
     if (!layoutRes.ok) {
       setTextStatus(layoutRes.reason);
@@ -1622,6 +1628,10 @@ export const CsgSection: React.FC<{
             />
             <Slider label="押し出しの深さ" value={config.gpgpuTextExtrudeDepth} min={0.05} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuTextExtrudeDepth', v)} />
             <Slider label="平坦化公差（em）" value={config.gpgpuTextExtrudeFlatness} min={0.0005} max={0.05} step={0.0005} onChange={(v) => updateConfig('gpgpuTextExtrudeFlatness', v)} />
+            <Toggle label="書字方向" value={config.gpgpuTextWritingMode} options={[{ label: '横書き', val: 'horizontal' }, { label: '縦書き', val: 'vertical' }]} onChange={(v) => updateConfig('gpgpuTextWritingMode', v)} />
+            <Slider label="字送り（em）" value={config.gpgpuTextLetterSpacing} min={-0.05} max={0.5} step={0.01} onChange={(v) => updateConfig('gpgpuTextLetterSpacing', v)} />
+            <Slider label="行・列の送り（em、0で自動）" value={config.gpgpuTextLinePitch} min={0} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuTextLinePitch', v)} />
+            <Toggle label="揃え" value={config.gpgpuTextAlign} options={[{ label: '先頭', val: 'start' }, { label: '中央', val: 'center' }, { label: '末尾', val: 'end' }]} onChange={(v) => updateConfig('gpgpuTextAlign', v)} />
             <div className="flex flex-wrap items-center gap-2 mt-2">
               <button
                 onClick={() => void runTextExtrude()}

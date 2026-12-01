@@ -265,13 +265,21 @@ const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
   check('f the post assembly mounts the shared-definitions block',
     postAssembly.includes('<GlslSharedSnippetsBlock'));
   const scriptPanel = read('components/controlPanelGlobalDisplayGpgpuScriptBake.tsx');
-  check('f the script panel edits the six script keys and shows contract + hash',
+  // SCRIPT-WINDOW 統合 (2026-12-01): パネルの編集欄は撤去され、
+  // 著述は別ウィンドウ (components/ScriptBakeWindow.tsx) へ移設。
+  // パネルはホストとして残り、窓からのパッチ (書き込み可能4キー)
+  // を updateConfig で適用し、出力ハッシュの要約を示す。契約の
+  // 確認表示 (requiresRunConfirmation) は著述ウィンドウ側にある。
+  const scriptWindow = read('components/ScriptBakeWindow.tsx');
+  check('f the script panel hosts the authoring window, applies its patch to the script keys and shows the hash summary',
     scriptPanel.includes("updateConfig('gpgpuScriptEnabled'")
     && scriptPanel.includes("updateConfig('gpgpuScriptTarget'")
     && scriptPanel.includes("updateConfig('gpgpuScriptSeed'")
     && scriptPanel.includes("updateConfig('gpgpuScriptSource'")
-    && scriptPanel.includes('requiresRunConfirmation')
-    && scriptPanel.includes('gpgpuScriptOutputHash'));
+    && scriptPanel.includes('pickScriptBakeWindowPatch')
+    && scriptPanel.includes('gpgpuScriptOutputHash')
+    && scriptWindow.includes('requiresRunConfirmation')
+    && scriptWindow.includes('gpgpuScriptOutputHash'));
   const postPanel = read('components/controlPanelGlobalDisplayPostFxCustom.tsx');
   check('f the post panel writes the replacement keys and reorders stages',
     postPanel.includes("updateConfig('postCustomGlslReplacementEnabled'")

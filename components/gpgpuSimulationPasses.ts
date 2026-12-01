@@ -27,6 +27,7 @@ import { meanderStandaloneActive } from '../lib/gpgpuMeander';
 import { COLUMN_TEX_WIDTH, FIELD_COLUMN_LAYOUT, fieldGroupGateActive, fieldInstancesExtended, fieldLayerSlotAttrActive } from '../lib/gpgpuFieldInstances';
 import { b3SlotAttrActive, resolveRelDrag, resolveTargetSpeed } from '../lib/gpgpuSpeedDragSpin';
 import { getColumnSupply, resolvePathAsset } from '../lib/gpgpuPathAssets';
+import { resolvePathFollow } from '../lib/gpgpuPathFollow';
 import { getFlowFieldTexture, resolveNoiseFieldDomainRadius } from '../lib/mapSourceSupply';
 import { resolveMergedSupplyPlan } from '../lib/gpgpuMergedSupply';
 import { normalizeAttrSlot, resolveAttrConsumers, resolveAttrDynInterval } from '../lib/gpgpuAttributes';
@@ -59,10 +60,13 @@ import {
   getTerrainSlopeGradientTexture,
   terrainSlopeWorldExtent,
   getTerrainColliderTexture,
+  getTerrainFieldColliderTexture,
+  isSlopeForceActive,
   terrainColliderHeightWorld,
   terrainColliderGradientScale,
   TERRAIN_DERIVED_SIZE,
 } from '../lib/terrainDerivedMaps';
+import { ruleVelEffectsActive } from '../lib/gpgpuRuleVelEffects';
 import {
   getMeshSdfCollider,
   getMeshSdfMultiCollider,
@@ -560,6 +564,13 @@ export function runSimulationPasses(args: {
   // live uniforms off and the consumers on their baked-only
   // path.
   ruleLiveTex?: THREE.Texture | null;
+  // Rule velocity effects (action vocabulary expansion,
+  // GPU consumption stage): the velocity-effects pass's
+  // held carrier texture, or null while the pass does not
+  // stand — null keeps the tail's enable off and the frame
+  // is the legacy one. The replica-stack runner passes
+  // none, like the REP texture's stack discipline.
+  ruleVelFxTex?: THREE.Texture | null;
   // Contact pass (Grammar 2.0 stage 1, the slice-1B
   // follow-up): the scene supplies the pass only while a
   // live rule condition reads hit / hits. The runner drives
@@ -694,6 +705,43 @@ export function runSimulationPasses(args: {
   vellumLambdaVolRT?: THREE.WebGLRenderTarget | null;
   vellumGradTex?: THREE.Texture | null;
   vellumVolumeInfo?: { restVolume: number; denom: number } | null;
+  // Vellum mesh topology (CLOTH-GPU): the connection-table
+  // form of the XPBD solve — three materials, the per-link λ
+  // target and the supply textures (lib/vellumMeshGpuSupply).
+  // Present only while the mesh supply stands; the XPBD block
+  // then runs the table solve instead of the grid one.
+  vellumMeshSupply?: {
+    lambdaMat: THREE.ShaderMaterial;
+    applyMat: THREE.ShaderMaterial;
+    velMat: THREE.ShaderMaterial;
+    lambdaRT: THREE.WebGLRenderTarget;
+    linkTex: THREE.Texture;
+    adjTex: THREE.Texture;
+    invMassTex: THREE.Texture;
+    linkWidth: number;
+    linkHeight: number;
+    adjWidth: number;
+    maxDegree: number;
+    // Tear (cloth stage 2): the link state ping-pong in
+    // link space. The ping object is shared with the
+    // scene: isA names the target holding the current
+    // flags; the state pass flips it after an update, and
+    // clears needsInit once the pair has been initialised.
+    stateMat: THREE.ShaderMaterial;
+    stateA: THREE.WebGLRenderTarget;
+    stateB: THREE.WebGLRenderTarget;
+    statePing: { isA: boolean; needsInit: boolean };
+    // Self-collision (cloth stage 3): the splat points,
+    // the hash target and the gather material. selfThickness
+    // > 0 is the live condition (the scene folds the key,
+    // the thickness and the vertex cap into it).
+    splatMat: THREE.ShaderMaterial;
+    collideMat: THREE.ShaderMaterial;
+    hashRT: THREE.WebGLRenderTarget;
+    points: THREE.Points;
+    vertexCount: number;
+    selfThickness: number;
+  } | null;
   // Rigid bodies (Phase AU): the per-particle cell texture and
   // the solver's body-state texture. The solver itself is stepped
   // CPU-side by the scene before this runner is called; these
@@ -902,6 +950,7 @@ export function runSimulationPasses(args: {
         sphViscosity: config.gpgpuSphViscosity,
         sphRadius: config.gpgpuSphRadius,
         sphRestDensity: config.gpgpuSphRestDensity,
+        sphAdaptiveEnabled: config.gpgpuSphAdaptiveEnabled,
         vFieldEnabled: config.gpgpuVFieldEnabled,
         vFieldType: { dipole: 0, saddle: 1, spiral: 2, source: 3, abc: 4, gyre: 5, worley: 6 }[config.gpgpuVFieldType] ?? 3,
         vFieldStrength: config.gpgpuVFieldStrength,
@@ -1009,6 +1058,14 @@ export function runSimulationPasses(args: {
           radius: demPlan.radius,
           mass: demPlan.mass,
           inertia: demPlan.inertia,
+          clumpOffset: demPlan.clumpOffset,
+          clumpShape: demPlan.clumpShape,
+          subCount: demPlan.subCount,
+          subTable: demPlan.subTable,
+          inertiaPar: demPlan.inertiaPar,
+          inertiaPerp: demPlan.inertiaPerp,
+          inertiaZ: demPlan.inertiaZ,
+          circumRadius: demPlan.circumRadius,
           kn: demPlan.kn,
           kt: demPlan.kt,
           cn: demPlan.cn,
@@ -1462,6 +1519,22 @@ export function runSimulationPasses(args: {
     if (fu.uColPathHeadersBase) fu.uColPathHeadersBase.value = fieldSupply ? fieldSupply.headersBase : 0;
     if (fu.uPathAssetCount) fu.uPathAssetCount.value = fieldSupply ? fieldSupply.pathCount : 0;
     if (fu.uPathAssetSlot) fu.uPathAssetSlot.value = resolvePathAsset(config).slot;
+    // Path follow (PATH-FOLLOW): the main pool's own follow
+    // force over the same supply — the resolved selection
+    // (index / per-path speed / look-ahead) and the
+    // attachment hold's set from lib/gpgpuPathFollow.ts.
+    // The hold additionally requires the attribute texture,
+    // the same discipline as the field layer slot above.
+    const pathFollow = resolvePathFollow(config);
+    if (fu.uPathFollowEnabled) fu.uPathFollowEnabled.value = pathFollow.active;
+    if (fu.uPathFollowStrength) fu.uPathFollowStrength.value = pathFollow.strength;
+    if (fu.uPathFollowSpeed) fu.uPathFollowSpeed.value = pathFollow.speed;
+    if (fu.uPathFollowIndex) fu.uPathFollowIndex.value = pathFollow.pathIndex;
+    if (fu.uPathFollowLookAhead) fu.uPathFollowLookAhead.value = pathFollow.lookAhead;
+    if (fu.uPathFollowAttachEnabled) fu.uPathFollowAttachEnabled.value = pathFollow.attach.active && !!args.attrTex;
+    if (fu.uPathFollowAttachStrength) fu.uPathFollowAttachStrength.value = pathFollow.attach.strength;
+    if (fu.uPathFollowAttachArcSlot) fu.uPathFollowAttachArcSlot.value = pathFollow.attach.arcSlot;
+    if (fu.uPathFollowAttachPathSlot) fu.uPathFollowAttachPathSlot.value = pathFollow.attach.pathSlot;
     // Emitter list (Layer 1 WP4, phase D3): the emitters
     // section of the same supply, read only by the list
     // variant of the emitter-velocity activation.
@@ -1516,8 +1589,19 @@ export function runSimulationPasses(args: {
   // here (shared by the replica-stack runner) means stacks
   // collide with the same terrain.
   const terrainColliderTex = getTerrainColliderTexture(config);
+  // Slope derivation (ETC-SAMPLER R2 stage 2): while the
+  // rule velocity-effects variant stands, its slope chunk
+  // derives the slope force's vector from this texture's
+  // B/A gradient components — so while the slope force
+  // resolves, the field's collider bake is bound even when
+  // the collider's own key is off. The enable below stays
+  // with the collider key alone, so the collider force
+  // itself does not engage on the derivation's account.
+  const slopeDerivationTex = !terrainColliderTex && ruleVelEffectsActive(config) && isSlopeForceActive(config)
+    ? getTerrainFieldColliderTexture(config)
+    : null;
   if (velSimMat.uniforms.uTerrainColliderEnabled) velSimMat.uniforms.uTerrainColliderEnabled.value = !!terrainColliderTex;
-  if (velSimMat.uniforms.uTerrainColliderTex) velSimMat.uniforms.uTerrainColliderTex.value = terrainColliderTex;
+  if (velSimMat.uniforms.uTerrainColliderTex) velSimMat.uniforms.uTerrainColliderTex.value = terrainColliderTex ?? slopeDerivationTex;
   if (velSimMat.uniforms.uTerrainExtent) velSimMat.uniforms.uTerrainExtent.value = Math.max(terrainSlopeWorldExtent(config), 0.001);
   if (velSimMat.uniforms.uTerrainHeightWorld) velSimMat.uniforms.uTerrainHeightWorld.value = terrainColliderTex ? terrainColliderHeightWorld(config) : 0;
   if (velSimMat.uniforms.uTerrainGradScale) velSimMat.uniforms.uTerrainGradScale.value = terrainColliderTex ? terrainColliderGradientScale(config) : 0;
@@ -1586,7 +1670,23 @@ export function runSimulationPasses(args: {
     // segment ANDs into the same grp* gates (design section 7).
     if (velSimMat.uniforms.uRuleLiveTex) velSimMat.uniforms.uRuleLiveTex.value = args.ruleLiveTex ?? null;
     if (velSimMat.uniforms.uRuleLiveEnabled) velSimMat.uniforms.uRuleLiveEnabled.value = !!args.ruleLiveTex && (liveRulesHaveConsumedAction(config.gpgpuParticleRulesLive ?? '') || predationActive(config));
-    if (velSimMat.uniforms.uAttrEnabled) velSimMat.uniforms.uAttrEnabled.value = !!attrTex && (attrConsumers.forceActive || attrConsumers.groupActive || attrConsumers.steerStateActive || particleRulesActive || fieldLayerSlotAttrActive(config) || b3SlotAttrActive(config) || fieldGroupGateActive(config) || localTime.active);
+    // Rule velocity effects (action vocabulary expansion,
+    // GPU consumption stage): the carrier texture + enable,
+    // resolved like the live pair — the tail's block runs
+    // exactly while the scene's effects pass stands and
+    // hands its held carrier over.
+    if (velSimMat.uniforms.uRuleVelFxTex) velSimMat.uniforms.uRuleVelFxTex.value = args.ruleVelFxTex ?? null;
+    if (velSimMat.uniforms.uRuleVelFxEnabled) velSimMat.uniforms.uRuleVelFxEnabled.value = !!args.ruleVelFxTex;
+    // Path follow attachment hold (PATH-FOLLOW, defect D
+    // 2026-12-01): the hold's shader block reads the two
+    // reserved attribute slots through attrData, which is
+    // sampled only while uAttrEnabled stands — the hold is
+    // therefore an uAttrEnabled consumer of its own, like
+    // the field layer slot above. Without this term the
+    // hold's enable could stand (it has its own uniform)
+    // while the attribute read stayed dark.
+    const pathFollowAttachAttrActive = resolvePathFollow(config).attach.active;
+    if (velSimMat.uniforms.uAttrEnabled) velSimMat.uniforms.uAttrEnabled.value = !!attrTex && (attrConsumers.forceActive || attrConsumers.groupActive || attrConsumers.steerStateActive || particleRulesActive || fieldLayerSlotAttrActive(config) || b3SlotAttrActive(config) || fieldGroupGateActive(config) || localTime.active || pathFollowAttachAttrActive);
     if (velSimMat.uniforms.uAttrForceEnabled) velSimMat.uniforms.uAttrForceEnabled.value = !!attrTex && attrConsumers.forceActive;
     if (velSimMat.uniforms.uAttrForceSlot) velSimMat.uniforms.uAttrForceSlot.value = normalizeAttrSlot(config.gpgpuAttrForceSlot);
     if (velSimMat.uniforms.uAttrForceAmount) velSimMat.uniforms.uAttrForceAmount.value = Math.max(0, Math.min(1, config.gpgpuAttrForceAmount ?? 1));
@@ -2441,6 +2541,11 @@ export function runSimulationPasses(args: {
     const xpbdReady = vellum.solverMode === 'xpbd'
       && args.vellumXpbdClearMat && args.vellumXpbdLambdaMat && args.vellumXpbdProjMat
       && args.vellumLambda0RT && args.vellumLambda1RT;
+    // CLOTH-GPU: the connection-table solve replaces the grid
+    // solve while the mesh supply stands. Volume (a shell
+    // grid feature) and the stitch sweep stay grid-only.
+    const meshSupply = args.vellumMeshSupply ?? null;
+    const meshReady = !!xpbdReady && !!meshSupply;
     if (xpbdReady) {
       // ── XPBD solve (Phase 19 stage 3) ──
       // Substeps are true XPBD substeps: dt_s = dt / substeps,
@@ -2452,7 +2557,7 @@ export function runSimulationPasses(args: {
       const dtSub = Math.max(args.dt, 1e-6) / vellum.substeps;
       const alphaTilde = vellum.compliance / (dtSub * dtSub);
       const alphaTildeBend = vellum.bendCompliance / (dtSub * dtSub);
-      const volumeEngaged = vellum.modeId === 1 && vellum.volumeEnabled
+      const volumeEngaged = !meshReady && vellum.modeId === 1 && vellum.volumeEnabled
         && args.vellumVolumeReduceMat && args.vellumVolumeProjMat && args.vellumVolumeApplyMat
         && args.vellumVolumeChain && args.vellumVolumeChain.length > 0
         && args.vellumLambdaVolRT && args.vellumGradTex && args.vellumVolumeInfo;
@@ -2489,7 +2594,99 @@ export function runSimulationPasses(args: {
         gl.setRenderTarget(dst);
         gl.render(simScene, simCamera);
       };
+      // Mesh link state update (cloth stage 2): once per
+      // frame before the substeps, from the frame's input
+      // positions — the grid state pass's place in the
+      // order. Runs while tearing is live, and once with
+      // the init flag when the pair is fresh.
+      let meshStateTex: THREE.Texture | null = null;
+      if (meshReady && meshSupply!.stateMat && meshSupply!.stateA && meshSupply!.stateB && meshSupply!.statePing) {
+        const ping = meshSupply!.statePing;
+        const stateIn = ping.isA ? meshSupply!.stateA : meshSupply!.stateB;
+        const stateOut = ping.isA ? meshSupply!.stateB : meshSupply!.stateA;
+        if (vellum.tear > 0 || ping.needsInit) {
+          const stU = meshSupply!.stateMat.uniforms;
+          stU.uPosTex.value = posOut.texture;
+          stU.uLinkTex.value = meshSupply!.linkTex;
+          stU.uStateTex.value = stateIn.texture;
+          stU.uTexSizeF.value = texSize;
+          stU.uVellumTear.value = vellum.tear;
+          stU.uStateInit.value = ping.needsInit ? 1 : 0;
+          renderTo(meshSupply!.stateMat, stateOut);
+          ping.isA = !ping.isA;
+          ping.needsInit = false;
+        }
+        meshStateTex = (ping.isA ? meshSupply!.stateA : meshSupply!.stateB).texture;
+      }
       for (let s = 0; s < vellum.substeps; s++) {
+        if (meshReady) {
+          // ── Mesh table solve (CLOTH-GPU) ──
+          // λ clears per substep like the grid solve; the λ
+          // pass renders over the LINK texture's layout into
+          // the per-link λ target, then the apply pass walks
+          // each pool texel's adjacency slots.
+          const mLamU = meshSupply!.lambdaMat.uniforms;
+          mLamU.uPosTex.value = cur.texture;
+          mLamU.uLinkTex.value = meshSupply!.linkTex;
+          mLamU.uStateTex.value = meshStateTex;
+          mLamU.uInvMassTex.value = meshSupply!.invMassTex;
+          (mLamU.uLinkSizeF.value as THREE.Vector2).set(meshSupply!.linkWidth, meshSupply!.linkHeight);
+          mLamU.uTexSizeF.value = texSize;
+          mLamU.uAlphaTilde.value = alphaTilde;
+          mLamU.uAlphaTildeBend.value = alphaTildeBend;
+          (clearU.uClearValue.value as THREE.Vector4).set(0, 0, 0, 0);
+          renderTo(args.vellumXpbdClearMat!, meshSupply!.lambdaRT);
+          renderTo(meshSupply!.lambdaMat, meshSupply!.lambdaRT);
+          const mAppU = meshSupply!.applyMat.uniforms;
+          mAppU.uPosTex.value = cur.texture;
+          mAppU.uVellumRestTex.value = args.vellumRestTex;
+          mAppU.uLinkTex.value = meshSupply!.linkTex;
+          mAppU.uLambdaTex.value = meshSupply!.lambdaRT.texture;
+          mAppU.uStateTex.value = meshStateTex;
+          mAppU.uVellumTearGap.value = vellum.tearGap;
+          mAppU.uAdjTex.value = meshSupply!.adjTex;
+          mAppU.uInvMassTex.value = meshSupply!.invMassTex;
+          (mAppU.uLinkSizeF.value as THREE.Vector2).set(meshSupply!.linkWidth, meshSupply!.linkHeight);
+          mAppU.uTexSizeF.value = texSize;
+          mAppU.uAdjWidthF.value = meshSupply!.adjWidth;
+          mAppU.uMaxDegree.value = meshSupply!.maxDegree;
+          mAppU.uXpbdRelaxation.value = XPBD_JACOBI_RELAXATION;
+          const mDst = cur === posOut ? args.vellumSpareRT! : posOut;
+          renderTo(meshSupply!.applyMat, mDst);
+          cur = mDst;
+          // Self-collision (cloth stage 3): rebuild the
+          // spatial hash from the applied positions and
+          // resolve node-node penetration, per substep.
+          if (meshSupply!.selfThickness > 0) {
+            (clearU.uClearValue.value as THREE.Vector4).set(0, 0, 0, 0);
+            renderTo(args.vellumXpbdClearMat!, meshSupply!.hashRT);
+            const spU = meshSupply!.splatMat.uniforms;
+            spU.uPosTex.value = cur.texture;
+            spU.uTexSizeF.value = texSize;
+            spU.uCellSize.value = meshSupply!.selfThickness;
+            args.simScene.add(meshSupply!.points);
+            args.simMesh.visible = false;
+            args.gl.setRenderTarget(meshSupply!.hashRT);
+            args.gl.render(args.simScene, args.simCamera);
+            args.simMesh.visible = true;
+            args.simScene.remove(meshSupply!.points);
+            const cU = meshSupply!.collideMat.uniforms;
+            cU.uPosTex.value = cur.texture;
+            cU.uHashTex.value = meshSupply!.hashRT.texture;
+            cU.uLinkTex.value = meshSupply!.linkTex;
+            cU.uAdjTex.value = meshSupply!.adjTex;
+            cU.uInvMassTex.value = meshSupply!.invMassTex;
+            (cU.uLinkSizeF.value as THREE.Vector2).set(meshSupply!.linkWidth, meshSupply!.linkHeight);
+            cU.uTexSizeF.value = texSize;
+            cU.uAdjWidthF.value = meshSupply!.adjWidth;
+            cU.uMaxDegree.value = meshSupply!.maxDegree;
+            cU.uVertexCountF.value = meshSupply!.vertexCount;
+            cU.uThickness.value = meshSupply!.selfThickness;
+            const cDst = cur === posOut ? args.vellumSpareRT! : posOut;
+            renderTo(meshSupply!.collideMat, cDst);
+            cur = cDst;
+          }
+        } else {
         // λ clear (both sets) — XPBD resets λ per substep.
         (clearU.uClearValue.value as THREE.Vector4).set(0, 0, 0, 0);
         renderTo(args.vellumXpbdClearMat!, args.vellumLambda0RT!);
@@ -2508,6 +2705,7 @@ export function runSimulationPasses(args: {
         xpU.uPosTex.value = cur.texture;
         renderTo(args.vellumXpbdProjMat!, dst);
         cur = dst;
+        }
         if (volumeEngaged) {
           // Reduction chain: level 0 builds the signed-volume
           // partials from the current positions, later levels
@@ -2561,12 +2759,31 @@ export function runSimulationPasses(args: {
       // Velocity reconstruction (XPBD): v = (x_new − x_start)
       // / dt over the whole frame, through the spare target —
       // then the stitch sweep below can still run on top.
-      if (args.vellumXpbdVelMat) {
+      if (meshReady) {
+        // Mesh velocity reconstruction (CLOTH-GPU): same
+        // formula, pins read from the inverse-mass texture.
+        const mvU = meshSupply!.velMat.uniforms;
+        mvU.uPosTex.value = posOut.texture;
+        mvU.uPrevPosTex.value = posIn.texture;
+        mvU.uVelTex.value = velOut.texture;
+        mvU.uInvMassTex.value = meshSupply!.invMassTex;
+        mvU.uDt.value = Math.max(args.dt, 1e-6);
+        mvU.uSpeed.value = config.gpgpuSpeed;
+        mvU.uVellumDamping.value = vellum.damping;
+        simMesh.material = meshSupply!.velMat;
+        gl.setRenderTarget(args.vellumSpareRT!);
+        gl.render(simScene, simCamera);
+        args.blitMat.uniforms.uTex.value = args.vellumSpareRT!.texture;
+        simMesh.material = args.blitMat;
+        gl.setRenderTarget(velOut);
+        gl.render(simScene, simCamera);
+      } else if (args.vellumXpbdVelMat) {
         const xvU = args.vellumXpbdVelMat.uniforms;
         xvU.uPosTex.value = posOut.texture;
         xvU.uPrevPosTex.value = posIn.texture;
         xvU.uVelTex.value = velOut.texture;
         xvU.uDt.value = Math.max(args.dt, 1e-6);
+        xvU.uSpeed.value = config.gpgpuSpeed;
         xvU.uVellumDamping.value = vellum.damping;
         xvU.uVellumMode.value = vellum.modeId;
         xvU.uVellumPin.value = vellum.pinId;
@@ -2617,7 +2834,7 @@ export function runSimulationPasses(args: {
     // transmission is part of the velocity every consumer and
     // the next frame's integration see. At stitch 0 (default)
     // the pass never runs and velOut is verbatim legacy.
-    if (vellum.stitch > 0 && args.vellumVelMat) {
+    if (!meshReady && vellum.stitch > 0 && args.vellumVelMat) {
       const velU = args.vellumVelMat.uniforms;
       velU.uVelTex.value = velOut.texture;
       velU.uVellumStateTex.value = stateTex;
@@ -2723,6 +2940,10 @@ function runLiquidSolveStep(args: {
 }): void {
   const { gl, simScene, simCamera, simMesh, config, dt, texSize, posIn, velOut, liquidPass, liquidSpare } = args;
   const liquid = resolveLiquid(config);
+  // GS-17: hand the pass the resolved effective clamp for
+  // this step's apply stage (λ=1 ⇒ the stock constant,
+  // byte-identical to the pre-derivation seeding).
+  liquidPass.setMaxSpeed(liquid.maxSpeed);
   const radius = Math.max(0.001, config.gpgpuSphRadius || 0);
   // The substep plan. At the key defaults (CFL estimation
   // off) this is planLiquidSubsteps verbatim — the fixed
@@ -3002,6 +3223,32 @@ export function runAuxSimulationPasses(args: {
     mat: THREE.ShaderMaterial;
     mainAttrTex: THREE.Texture | null;
   } | null;
+  // Lineage (GS-03 gap 1, stage A): the sparse-write pass
+  // into this level's lineage target, driven right after the
+  // inheritance write. Absent (key off / no target) the pass
+  // never runs. The REP texture is the same latest output
+  // the ruleSpawn variant samples (null while no live rule
+  // has run — the lineage then records the no-membership
+  // snapshot 0).
+  lineage?: {
+    target: THREE.WebGLRenderTarget;
+    mat: THREE.ShaderMaterial;
+    mainRepTex: THREE.Texture | null;
+  } | null;
+  // Aux REP seed (GS-03 gap 1, stage B): the lineage write's
+  // sibling, driven right after it — the same spawn decision
+  // re-evaluated once more, writing the fixed initial REP
+  // texel (mask 24351 / .g = the birth snapshot) into the
+  // level's Aux REP current read target for the slots that
+  // spawned. Absent (key off / no Aux REP pass for the
+  // level) the write never runs. The target is the pass's
+  // ping-pong read side, not a plain texture: the seed must
+  // land where the next evaluation reads its previous state.
+  repSeed?: {
+    target: THREE.WebGLRenderTarget;
+    mat: THREE.ShaderMaterial;
+    mainRepTex: THREE.Texture | null;
+  } | null;
 }): void {
   const {
     config,
@@ -3021,6 +3268,8 @@ export function runAuxSimulationPasses(args: {
     auxVelMat,
     auxPosMat,
     inherit,
+    lineage,
+    repSeed,
   } = args;
 
   // Trail mechanism (stage 4, S6): while the Aux-type trail
@@ -3166,6 +3415,111 @@ export function runAuxSimulationPasses(args: {
     gl.autoClear = false;
     gl.render(simScene, simCamera);
     gl.autoClear = prevInheritAutoClear;
+  }
+
+  // Lineage write (GS-03 gap 1, stage A): the same spawn
+  // decision re-evaluated once more, recording parentId /
+  // birth REP .g / cohort key / generation into the lineage
+  // target for the slots that spawned (all other texels
+  // discard, keeping their previous record). Independent of
+  // the inheritance write: it reads no attribute texture,
+  // so it runs whenever its own key stands a target.
+  if (lineage) {
+    const linU = lineage.mat.uniforms;
+    linU.uAuxPosTex.value = auxPosIn.texture;
+    linU.uAuxVelTex.value = auxVelIn.texture;
+    linU.uMainPosTex.value = mainPosTex;
+    linU.uMainVelTex.value = mainVelTex;
+    if (linU.uMainRuleTex) linU.uMainRuleTex.value = mainRuleTex;
+    linU.uMainRepTex.value = lineage.mainRepTex;
+    linU.uMainTexSizeF.value = texSize;
+    linU.uAuxCount.value = auxCount;
+    linU.uAuxMode.value = modeId;
+    linU.uAuxIntensity.value = config.gpgpuAuxIntensity;
+    linU.uAuxSpeed.value = config.gpgpuAuxSpeed;
+    if (linU.uAuxEmitRate) {
+      linU.uAuxEmitRate.value = config.gpgpuAuxEmitRate;
+      linU.uAuxEmitShape.value = AUX_EMIT_SHAPE_IDS[config.gpgpuAuxEmitShape] ?? 0;
+      linU.uAuxEmitSpread.value = config.gpgpuAuxEmitSpread;
+    }
+    if (linU.uTrailEmitInterval) {
+      linU.uTrailEmitInterval.value = resolveTrailEmitInterval(config.gpgpuTrailEmitInterval);
+      linU.uTrailEmitRate.value = resolveTrailEmitRate(config.gpgpuTrailEmitRate);
+    }
+    linU.uAgeEnabled.value = config.gpgpuAgeEnabled;
+    linU.uAgeMax.value = config.gpgpuAgeMax;
+    linU.uFloorEnabled.value = config.gpgpuFloorEnabled;
+    linU.uFloorY.value = config.gpgpuFloorY;
+    linU.uBounceRadius.value = config.gpgpuBounceRadius;
+    linU.uDelta.value = dt;
+    linU.uTime.value = time;
+    if (linU.uSdfEnabled) {
+      linU.uSdfEnabled.value = config.gpgpuSdfEnabled;
+      linU.uSdfShape.value = SDF_SHAPE_IDS[config.gpgpuSdfShape] ?? 0;
+      linU.uSdfX.value = config.gpgpuSdfX;
+      linU.uSdfY.value = config.gpgpuSdfY;
+      linU.uSdfZ.value = config.gpgpuSdfZ;
+      linU.uSdfSize.value = config.gpgpuSdfSize;
+    }
+    simMesh.material = lineage.mat;
+    gl.setRenderTarget(lineage.target);
+    // Sparse write, same discipline as the inheritance
+    // write above: autoClear off for this render.
+    const prevLineageAutoClear = gl.autoClear;
+    gl.autoClear = false;
+    gl.render(simScene, simCamera);
+    gl.autoClear = prevLineageAutoClear;
+  }
+
+  // Aux REP seed write (GS-03 gap 1, stage B): the lineage
+  // write's sibling — the same spawn decision, the same
+  // uniform fill (the seed heads and event chunks are the
+  // lineage pair's), writing the initial REP texel into the
+  // Aux REP's current read target for the slots that
+  // spawned. Sparse write: the same autoClear discipline.
+  if (repSeed) {
+    const seedU = repSeed.mat.uniforms;
+    seedU.uAuxPosTex.value = auxPosIn.texture;
+    seedU.uAuxVelTex.value = auxVelIn.texture;
+    seedU.uMainPosTex.value = mainPosTex;
+    seedU.uMainVelTex.value = mainVelTex;
+    if (seedU.uMainRuleTex) seedU.uMainRuleTex.value = mainRuleTex;
+    seedU.uMainRepTex.value = repSeed.mainRepTex;
+    seedU.uMainTexSizeF.value = texSize;
+    seedU.uAuxCount.value = auxCount;
+    seedU.uAuxMode.value = modeId;
+    seedU.uAuxIntensity.value = config.gpgpuAuxIntensity;
+    seedU.uAuxSpeed.value = config.gpgpuAuxSpeed;
+    if (seedU.uAuxEmitRate) {
+      seedU.uAuxEmitRate.value = config.gpgpuAuxEmitRate;
+      seedU.uAuxEmitShape.value = AUX_EMIT_SHAPE_IDS[config.gpgpuAuxEmitShape] ?? 0;
+      seedU.uAuxEmitSpread.value = config.gpgpuAuxEmitSpread;
+    }
+    if (seedU.uTrailEmitInterval) {
+      seedU.uTrailEmitInterval.value = resolveTrailEmitInterval(config.gpgpuTrailEmitInterval);
+      seedU.uTrailEmitRate.value = resolveTrailEmitRate(config.gpgpuTrailEmitRate);
+    }
+    seedU.uAgeEnabled.value = config.gpgpuAgeEnabled;
+    seedU.uAgeMax.value = config.gpgpuAgeMax;
+    seedU.uFloorEnabled.value = config.gpgpuFloorEnabled;
+    seedU.uFloorY.value = config.gpgpuFloorY;
+    seedU.uBounceRadius.value = config.gpgpuBounceRadius;
+    seedU.uDelta.value = dt;
+    seedU.uTime.value = time;
+    if (seedU.uSdfEnabled) {
+      seedU.uSdfEnabled.value = config.gpgpuSdfEnabled;
+      seedU.uSdfShape.value = SDF_SHAPE_IDS[config.gpgpuSdfShape] ?? 0;
+      seedU.uSdfX.value = config.gpgpuSdfX;
+      seedU.uSdfY.value = config.gpgpuSdfY;
+      seedU.uSdfZ.value = config.gpgpuSdfZ;
+      seedU.uSdfSize.value = config.gpgpuSdfSize;
+    }
+    simMesh.material = repSeed.mat;
+    gl.setRenderTarget(repSeed.target);
+    const prevRepSeedAutoClear = gl.autoClear;
+    gl.autoClear = false;
+    gl.render(simScene, simCamera);
+    gl.autoClear = prevRepSeedAutoClear;
   }
 
   const posU = auxPosMat.uniforms;
@@ -3431,6 +3785,27 @@ export function runAuxChainSimulationPasses(args: {
     mat: THREE.ShaderMaterial;
     srcInheritTex: THREE.Texture;
   } | null;
+  // Lineage (GS-03 gap 1, stage A): the sparse-write pass
+  // into this level's lineage target, propagating the upper
+  // level's lineage texel for the slots that spawned.
+  // Absent (key off / either target missing) the pass
+  // never runs.
+  lineage?: {
+    target: THREE.WebGLRenderTarget;
+    mat: THREE.ShaderMaterial;
+    srcLineageTex: THREE.Texture;
+  } | null;
+  // Aux REP seed (GS-03 gap 1, stage B): the chain lineage
+  // write's sibling — the same spawn decision, writing the
+  // initial REP texel (.g = the parent's lineage .g) into
+  // this level's Aux REP current read target. Absent (key
+  // off / no Aux REP pass / no parent lineage texture) the
+  // write never runs.
+  repSeed?: {
+    target: THREE.WebGLRenderTarget;
+    mat: THREE.ShaderMaterial;
+    srcLineageTex: THREE.Texture;
+  } | null;
 }): void {
   const {
     config,
@@ -3451,6 +3826,8 @@ export function runAuxChainSimulationPasses(args: {
     auxChainVelMat,
     auxChainPosMat,
     inherit,
+    lineage,
+    repSeed,
   } = args;
 
   const modeId = AUX_MODE_IDS[level.mode] ?? 0;
@@ -3529,6 +3906,80 @@ export function runAuxChainSimulationPasses(args: {
     gl.autoClear = false;
     gl.render(simScene, simCamera);
     gl.autoClear = prevInheritAutoClear;
+  }
+
+  // Lineage write (GS-03 gap 1, stage A): same placement as
+  // the inheritance write — right after this level's
+  // velocity pass, propagating the upper level's lineage
+  // texel for spawned slots.
+  if (lineage) {
+    const linU = lineage.mat.uniforms;
+    linU.uAuxPosTex.value = auxPosIn.texture;
+    linU.uAuxVelTex.value = auxVelIn.texture;
+    linU.uMainPosTex.value = srcPosTex;
+    linU.uMainVelTex.value = srcVelTex;
+    linU.uMainTexSizeF.value = AUX_TEX_SIZE;
+    linU.uSrcCount.value = srcCount;
+    linU.uAuxCount.value = auxCount;
+    linU.uAuxMode.value = modeId;
+    linU.uAuxIntensity.value = level.intensity;
+    linU.uAuxSpeed.value = level.speed;
+    if (linU.uAuxEmitRate) {
+      linU.uAuxEmitRate.value = level.emitRate;
+      linU.uAuxEmitShape.value = AUX_EMIT_SHAPE_IDS[level.emitShape] ?? 0;
+      linU.uAuxEmitSpread.value = level.emitSpread;
+    }
+    linU.uChainSalt.value = level.salt;
+    linU.uFloorEnabled.value = config.gpgpuFloorEnabled;
+    linU.uFloorY.value = config.gpgpuFloorY;
+    linU.uBounceRadius.value = config.gpgpuBounceRadius;
+    linU.uSrcLineageTex.value = lineage.srcLineageTex;
+    linU.uDelta.value = dt;
+    linU.uTime.value = time;
+    simMesh.material = lineage.mat;
+    gl.setRenderTarget(lineage.target);
+    // Sparse write, same discipline as above: autoClear off.
+    const prevLineageAutoClear = gl.autoClear;
+    gl.autoClear = false;
+    gl.render(simScene, simCamera);
+    gl.autoClear = prevLineageAutoClear;
+  }
+
+  // Aux REP seed write (GS-03 gap 1, stage B): the chain
+  // lineage write's sibling — the same spawn decision and
+  // uniform fill, writing the initial REP texel into this
+  // level's Aux REP current read target. Sparse write: the
+  // same autoClear discipline.
+  if (repSeed) {
+    const seedU = repSeed.mat.uniforms;
+    seedU.uAuxPosTex.value = auxPosIn.texture;
+    seedU.uAuxVelTex.value = auxVelIn.texture;
+    seedU.uMainPosTex.value = srcPosTex;
+    seedU.uMainVelTex.value = srcVelTex;
+    seedU.uMainTexSizeF.value = AUX_TEX_SIZE;
+    seedU.uSrcCount.value = srcCount;
+    seedU.uAuxCount.value = auxCount;
+    seedU.uAuxMode.value = modeId;
+    seedU.uAuxIntensity.value = level.intensity;
+    seedU.uAuxSpeed.value = level.speed;
+    if (seedU.uAuxEmitRate) {
+      seedU.uAuxEmitRate.value = level.emitRate;
+      seedU.uAuxEmitShape.value = AUX_EMIT_SHAPE_IDS[level.emitShape] ?? 0;
+      seedU.uAuxEmitSpread.value = level.emitSpread;
+    }
+    seedU.uChainSalt.value = level.salt;
+    seedU.uFloorEnabled.value = config.gpgpuFloorEnabled;
+    seedU.uFloorY.value = config.gpgpuFloorY;
+    seedU.uBounceRadius.value = config.gpgpuBounceRadius;
+    seedU.uSrcLineageTex.value = repSeed.srcLineageTex;
+    seedU.uDelta.value = dt;
+    seedU.uTime.value = time;
+    simMesh.material = repSeed.mat;
+    gl.setRenderTarget(repSeed.target);
+    const prevRepSeedAutoClear = gl.autoClear;
+    gl.autoClear = false;
+    gl.render(simScene, simCamera);
+    gl.autoClear = prevRepSeedAutoClear;
   }
 
   const posU = auxChainPosMat.uniforms;

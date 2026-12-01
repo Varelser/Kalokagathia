@@ -12,6 +12,7 @@
 // display grammar only — nothing feeds back into the simulation.
 
 import { mulberry32 } from './lSystem';
+import { sampleGroomMap, type GroomMapData, type GroomMapSample } from './groomMap';
 
 export interface MorphFiberOptions {
   /** Requested strand count (clamped to 1..4000 and to the point count). */
@@ -48,9 +49,16 @@ export interface MorphFiberOptions {
    * groomFieldScale. Field modes are pure functions of position
    * (no rng draws), so root picks and phases never shift.
    */
-  groomField?: 'uniform' | 'noise' | 'radial' | 'swirl';
+  groomField?: 'uniform' | 'noise' | 'radial' | 'swirl' | 'map';
   /** Spatial frequency of the 'noise' groom field (default 1). */
   groomFieldScale?: number;
+  /**
+   * Decoded groom map for the 'map' field mode (fiber
+   * bundle, brush grooming): sampled per root by
+   * top-down projection over the cloud radius. Null /
+   * absent keeps the conventional field behaviour.
+   */
+  groomMap?: { map: GroomMapData; radius: number } | null;
 }
 
 export function clampMorphFiberCount(v: number): number {
@@ -186,6 +194,15 @@ export function buildMorphFiberStrands(
     // used verbatim otherwise.
     let dirX = nx; let dirY = ny; let dirZ = nz;
     let tanX = tx; let tanY = ty; let tanZ = tz;
+    // Groom map (brush grooming): sampled once per root —
+    // a pure function of the root position, so picks and
+    // phases never shift. A null sample (outside the
+    // projection, degenerate colour, no map) leaves this
+    // strand entirely on the conventional path.
+    const mapSample: GroomMapSample | null =
+      groomField === 'map' && options.groomMap
+        ? sampleGroomMap(options.groomMap.map, px, pz, options.groomMap.radius)
+        : null;
     if (grooming) {
       // Groom direction for this strand: the global vector, or —
       // in a field mode — a pure function of the root position
@@ -194,7 +211,13 @@ export function buildMorphFiberStrands(
       let dx = gx; let dy = gy; let dz = gz;
       if (useField) {
         let fx = 0; let fy = 0; let fz = 0;
-        if (groomField === 'radial') {
+        if (groomField === 'map') {
+          // No sample: fx/fy/fz stay zero and the global
+          // groom vector below remains in force.
+          if (mapSample) {
+            fx = mapSample.dirX; fy = mapSample.dirY; fz = mapSample.dirZ;
+          }
+        } else if (groomField === 'radial') {
           fx = px - cx; fy = py - cy; fz = pz - cz;
         } else if (groomField === 'swirl') {
           fx = pz - cz; fy = 0; fz = -(px - cx);
@@ -235,12 +258,20 @@ export function buildMorphFiberStrands(
       const lr = rng();
       strandLength = length * (1 + (2 * lr - 1) * lengthVar * 0.5);
     }
+    // Groom map modulation: the alpha scales this
+    // strand's length, the luminance its curl. Applied
+    // only with a live sample — no rng draws either way.
+    let strandCurl = curl;
+    if (mapSample) {
+      strandLength *= mapSample.lengthFactor;
+      strandCurl = curl * mapSample.curlFactor;
+    }
     // Polyline: step along the growth direction, bend
     // quadratically toward the tangent.
     let prevX = px; let prevY = py; let prevZ = pz;
     for (let k = 1; k <= segsPerStrand; k++) {
       const f = k / segsPerStrand;
-      const bend = curl * strandLength * 0.5 * f * f;
+      const bend = strandCurl * strandLength * 0.5 * f * f;
       const qx = px + dirX * (strandLength * f) + tanX * bend;
       const qy = py + dirY * (strandLength * f) + tanY * bend;
       const qz = pz + dirZ * (strandLength * f) + tanZ * bend;

@@ -13,10 +13,14 @@
  *
  *   gpgpuEmitters: JSON array of
  *     { shape, respawnShape ('auto' = the legacy placement),
+ *       srcKind ('shape' | 'surface' | 'texture' | 'line' |
+ *       'text', EMIT-REF), srcRef (asset identifier),
  *       pos: [x, y, z], rot: [x, y, z] (Euler degrees),
  *       scale,
  *       velMode ('cube' | 'directed'), velDir: [x, y, z],
  *       velSpeed, velSpread,
+ *       velConeAngle (degrees, optional, EMIT-VEL),
+ *       velSpeedWidth (0..1, optional, EMIT-VEL),
  *       weight (>= 0, default 1), lightUnit (1..4,
  *       default 1), weightFromLight (bool, default false) }
  *
@@ -65,8 +69,12 @@
  *   T2 = (m01, m11, m21, velMode)        column 1; 0 cube / 1 directed
  *   T3 = (m02, m12, m22, lightUnit)      column 2
  *   T4 = (velDir.x, velDir.y, velDir.z, velSpeed)  (normalised dir)
- *   T5 = (velSpread, weight, respawnShapeId, 0)   'auto' = -1
- *   T6 = (lightPos.x, lightPos.y, lightPos.z, 0)  (resolved unit pos)
+ *   T5 = (velSpread, weight, respawnShapeId, velConeAngle)   'auto' = -1
+ *   T6 = (lightPos.x, lightPos.y, lightPos.z, velSpeedWidth)  (resolved unit pos)
+ * (EMIT-VEL: the two trailing zeros became the direct cone
+ * angle and the speed-distribution width — the record stays
+ * 7 texels and legacy elements pack 0 in both, so existing
+ * packs are byte-identical.)
  * No new sampler: the column texture is the one the passes
  * already upload (phase C's texture-budget discipline).
  *
@@ -86,7 +94,9 @@
 import type { ParticleConfig } from '../types';
 import { dmHash11 } from './gpgpuRandom';
 import {
+  clampEmitterVelConeAngle,
   clampEmitterVelSpeed,
+  clampEmitterVelSpeedWidth,
   clampEmitterVelSpread,
   emitterRotScaleElements,
   resolveEmitterDef,
@@ -124,10 +134,28 @@ export interface GpgpuEmitterListElement {
   rot: [number, number, number];
   /** Transform uniform scale. */
   scale: number;
+  /** Emission source reference (EMIT-REF): 'shape' (the
+   *  default) keeps the analytic shape law; the other kinds
+   *  name an asset system whose sampled point cloud places
+   *  this element's particles at bake time (lib/
+   *  gpgpuEmitterSource.ts). The element holds only the
+   *  reference — the asset itself stays with its own
+   *  system. */
+  srcKind: 'shape' | 'surface' | 'texture' | 'line' | 'text';
+  /** The referenced asset's identifier (EMIT-REF): for
+   *  line / text, the curve asset's name; for surface /
+   *  texture, '' (the current asset of that system). */
+  srcRef: string;
   velMode: 'cube' | 'directed';
   velDir: [number, number, number];
   velSpeed: number;
   velSpread: number;
+  /** Direct cone half-angle in degrees (EMIT-VEL). 0 = the
+   *  legacy spread direction law. */
+  velConeAngle: number;
+  /** Speed distribution's relative half-width around
+   *  velSpeed (EMIT-VEL). 0 = the legacy magnitude law. */
+  velSpeedWidth: number;
   /** Birth share weight (>= 0). 0 = never assigned. */
   weight: number;
   /** Light unit (1..4) the 'light' shape / 'auto' light
@@ -159,7 +187,7 @@ export interface ResolvedEmitter {
    *  or null while the element's velocity mode is 'cube'.
    *  Derived from def.initialVelocity at resolve time so
    *  the bake consumes one shape on both routes. */
-  velocity: { dir: LightUnitPos; speed: number; spread: number } | null;
+  velocity: { dir: LightUnitPos; speed: number; spread: number; coneAngle: number; speedWidth: number } | null;
 }
 
 export interface EmitterListResolution {
@@ -239,8 +267,14 @@ export function parseEmitterList(data: string | undefined): GpgpuEmitterListElem
       scale: finiteOr(d.scale, 1),
       velMode: d.velMode === 'directed' ? 'directed' : 'cube',
       velDir: vec3Or(d.velDir, [0, 1, 0]),
+      srcKind: d.srcKind === 'surface' || d.srcKind === 'texture' || d.srcKind === 'line' || d.srcKind === 'text'
+        ? d.srcKind
+        : 'shape',
+      srcRef: typeof d.srcRef === 'string' ? d.srcRef.slice(0, 128) : '',
       velSpeed: clampEmitterVelSpeed(finiteOr(d.velSpeed, 2)),
       velSpread: clampEmitterVelSpread(finiteOr(d.velSpread, 0.5)),
+      velConeAngle: clampEmitterVelConeAngle(finiteOr(d.velConeAngle, 0)),
+      velSpeedWidth: clampEmitterVelSpeedWidth(finiteOr(d.velSpeedWidth, 0)),
       weight: Math.max(0, finiteOr(d.weight, 1)),
       lightUnit: clampLightUnitIndex(typeof d.lightUnit === 'number' ? d.lightUnit : undefined),
       weightFromLight: d.weightFromLight === true,
@@ -268,7 +302,7 @@ export function emitterElementToDef(el: GpgpuEmitterListElement): GpgpuEmitterDe
       scale: el.scale,
     },
     initialVelocity: el.velMode === 'directed'
-      ? { mode: 'directed', dirX: el.velDir[0], dirY: el.velDir[1], dirZ: el.velDir[2], speed: el.velSpeed, spread: el.velSpread }
+      ? { mode: 'directed', dirX: el.velDir[0], dirY: el.velDir[1], dirZ: el.velDir[2], speed: el.velSpeed, spread: el.velSpread, coneAngle: el.velConeAngle, speedWidth: el.velSpeedWidth }
       : { mode: 'cube', speed: 2 },
   };
 }
@@ -288,10 +322,14 @@ export function emitterDefToListElement(config: EmitterListConfigSlice): GpgpuEm
     pos: [t.posX, t.posY, t.posZ],
     rot: [t.rotX, t.rotY, t.rotZ],
     scale: t.scale,
+    srcKind: 'shape',
+    srcRef: '',
     velMode: 'cube',
     velDir: [0, 1, 0],
     velSpeed: 2,
     velSpread: 0.5,
+    velConeAngle: 0,
+    velSpeedWidth: 0,
     weight: 1,
     lightUnit: resolveEmitLightUnit(config),
     weightFromLight: false,
@@ -301,6 +339,8 @@ export function emitterDefToListElement(config: EmitterListConfigSlice): GpgpuEm
     base.velDir = [def.initialVelocity.dirX, def.initialVelocity.dirY, def.initialVelocity.dirZ];
     base.velSpeed = def.initialVelocity.speed;
     base.velSpread = def.initialVelocity.spread;
+    base.velConeAngle = def.initialVelocity.coneAngle;
+    base.velSpeedWidth = def.initialVelocity.speedWidth;
   }
   return base;
 }
@@ -330,7 +370,7 @@ function resolveOne(
     lightUnit,
     lightPos,
     velocity: def.initialVelocity.mode === 'directed'
-      ? { dir: defBaseDirection(def), speed: def.initialVelocity.speed, spread: def.initialVelocity.spread }
+      ? { dir: defBaseDirection(def), speed: def.initialVelocity.speed, spread: def.initialVelocity.spread, coneAngle: def.initialVelocity.coneAngle, speedWidth: def.initialVelocity.speedWidth }
       : null,
   };
 }
@@ -469,13 +509,16 @@ export function packEmitterColumnData(
     // defaults while the mode is 'cube').
     data[a + 16] = dir.x; data[a + 17] = dir.y; data[a + 18] = dir.z;
     data[a + 19] = iv.mode === 'directed' ? iv.speed : 2;
-    // T5: spread / effective weight / respawn shape id.
+    // T5: spread / effective weight / respawn shape id /
+    // cone angle (EMIT-VEL; 0 while cube or unauthored).
     data[a + 20] = iv.mode === 'directed' ? iv.spread : 0;
     data[a + 21] = e.weight;
     data[a + 22] = e.def.respawnShape === 'auto' ? -1 : EMIT_SHAPE_IDS[e.def.respawnShape];
-    data[a + 23] = 0;
-    // T6: the resolved light position.
-    data[a + 24] = e.lightPos.x; data[a + 25] = e.lightPos.y; data[a + 26] = e.lightPos.z; data[a + 27] = 0;
+    data[a + 23] = iv.mode === 'directed' ? iv.coneAngle : 0;
+    // T6: the resolved light position / speed width
+    // (EMIT-VEL; 0 while cube or unauthored).
+    data[a + 24] = e.lightPos.x; data[a + 25] = e.lightPos.y; data[a + 26] = e.lightPos.z;
+    data[a + 27] = iv.mode === 'directed' ? iv.speedWidth : 0;
   });
   return { emittersBase, emitterCount: resolution.emitters.length };
 }

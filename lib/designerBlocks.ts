@@ -79,6 +79,27 @@ import {
   parseDeformOps,
   type DeformOp,
 } from './gpgpuDeformStack';
+import {
+  parseNamedLists,
+  serializeNamedLists,
+  type NamedListDef,
+} from './gpgpuNamedLists';
+import {
+  parseAttrDefinitions,
+  serializeAttrDefinitions,
+  type AttrDefinition,
+} from './gpgpuAttrDefs';
+import {
+  CURVE_ASSET_FORMAT_VERSION,
+  parseCurveAsset,
+  serializeCurveAsset,
+  type CurveDef,
+} from './gpgpuCurveAssets';
+import {
+  parseGroupAssets,
+  serializeGroupAssets,
+  type GroupAssetDef,
+} from './pipelineGroupAssets';
 
 // ---------------------------------------------------------------------------
 // Model
@@ -142,11 +163,30 @@ export const designerRuleNodeId = (ruleId: string): string => `rule:${ruleId}`;
 export interface DesignerBlockAttachments {
   emitters?: string | readonly GpgpuEmitterListElement[];
   deformOps?: string | null;
+  /** Named static lists (WP28 stage 1): the `gpgpuNamedLists`
+   *  value (or its parsed definitions), carried the same way
+   *  as the emitter configuration. */
+  namedLists?: string | readonly NamedListDef[];
+  /** Attribute definitions (WP28 stage 4): the
+   *  `gpgpuAttrDefinitions` value (or its parsed
+   *  definitions), carried the same way. */
+  attrDefinitions?: string | readonly AttrDefinition[];
+  /** Curve assets (path bundle): the `gpgpuCurveAssets`
+   *  document (or its parsed curves), carried the same way. */
+  curveAssets?: string | readonly CurveDef[];
+  /** Pipeline group assets (node bundle): the
+   *  `gpgpuPipelineGroupAssets` document (or its parsed
+   *  assets), carried the same way. */
+  groupAssets?: string | readonly GroupAssetDef[];
 }
 
 /** Field names under the source node's `params`. */
 export const DESIGNER_SOURCE_PARAM_EMITTERS = 'emitters';
 export const DESIGNER_SOURCE_PARAM_DEFORM_OPS = 'deformOps';
+export const DESIGNER_SOURCE_PARAM_NAMED_LISTS = 'namedLists';
+export const DESIGNER_SOURCE_PARAM_ATTR_DEFINITIONS = 'attrDefinitions';
+export const DESIGNER_SOURCE_PARAM_CURVE_ASSETS = 'curveAssets';
+export const DESIGNER_SOURCE_PARAM_GROUP_ASSETS = 'groupAssets';
 
 /**
  * Build the source node's `params` from the attachments.
@@ -168,6 +208,34 @@ function buildDesignerSourceParams(
       ? parseEmitterList(attachments.emitters)
       : parseEmitterList(serializeEmitterList(attachments.emitters));
     if (elements.length > 0) params[DESIGNER_SOURCE_PARAM_EMITTERS] = elements;
+  }
+
+  if (attachments.namedLists !== undefined) {
+    const defs = typeof attachments.namedLists === 'string'
+      ? parseNamedLists(attachments.namedLists)
+      : parseNamedLists(serializeNamedLists(attachments.namedLists));
+    if (defs.length > 0) params[DESIGNER_SOURCE_PARAM_NAMED_LISTS] = defs;
+  }
+
+  if (attachments.attrDefinitions !== undefined) {
+    const defs = typeof attachments.attrDefinitions === 'string'
+      ? parseAttrDefinitions(attachments.attrDefinitions)
+      : parseAttrDefinitions(serializeAttrDefinitions(attachments.attrDefinitions));
+    if (defs.length > 0) params[DESIGNER_SOURCE_PARAM_ATTR_DEFINITIONS] = defs;
+  }
+
+  if (attachments.curveAssets !== undefined) {
+    const curves = typeof attachments.curveAssets === 'string'
+      ? parseCurveAsset(attachments.curveAssets).curves
+      : parseCurveAsset(serializeCurveAsset({ v: CURVE_ASSET_FORMAT_VERSION, curves: attachments.curveAssets })).curves;
+    if (curves.length > 0) params[DESIGNER_SOURCE_PARAM_CURVE_ASSETS] = curves;
+  }
+
+  if (attachments.groupAssets !== undefined) {
+    const assets = typeof attachments.groupAssets === 'string'
+      ? parseGroupAssets(attachments.groupAssets).assets
+      : parseGroupAssets(serializeGroupAssets({ v: 1, assets: attachments.groupAssets })).assets;
+    if (assets.length > 0) params[DESIGNER_SOURCE_PARAM_GROUP_ASSETS] = assets;
   }
 
   if (typeof attachments.deformOps === 'string' && attachments.deformOps.length > 0) {
@@ -291,6 +359,10 @@ export function buildDesignerBlockModelFromConfig(config: {
   gpgpuGroupsData?: string | null;
   gpgpuEmitters?: string | null;
   gpgpuEmitDeform?: string | null;
+  gpgpuNamedLists?: string | null;
+  gpgpuAttrDefinitions?: string | null;
+  gpgpuCurveAssets?: string | null;
+  gpgpuPipelineGroupAssets?: string | null;
 }): DesignerBlockModel {
   return buildDesignerBlockModel(
     parseParticleRules(config.gpgpuParticleRules),
@@ -298,6 +370,10 @@ export function buildDesignerBlockModelFromConfig(config: {
     {
       emitters: config.gpgpuEmitters ?? undefined,
       deformOps: config.gpgpuEmitDeform ?? undefined,
+      namedLists: config.gpgpuNamedLists ?? undefined,
+      attrDefinitions: config.gpgpuAttrDefinitions ?? undefined,
+      curveAssets: config.gpgpuCurveAssets ?? undefined,
+      groupAssets: config.gpgpuPipelineGroupAssets ?? undefined,
     },
   );
 }
@@ -336,6 +412,72 @@ function designerSourceNode(model: DesignerBlockModel): DesignerBlockNode | unde
 export function designerBlockModelHasEmitters(model: DesignerBlockModel): boolean {
   const params = designerSourceNode(model)?.params;
   return !!params && Array.isArray(params[DESIGNER_SOURCE_PARAM_EMITTERS]);
+}
+
+/** True when the composition speaks for the named lists
+ *  (WP28 stage 1; same discipline as the emitter field). */
+export function designerBlockModelHasNamedLists(model: DesignerBlockModel): boolean {
+  const params = designerSourceNode(model)?.params;
+  return !!params && Array.isArray(params[DESIGNER_SOURCE_PARAM_NAMED_LISTS]);
+}
+
+/** The named lists a model stands for, validated by the
+ *  entity's own parser ([] when not carried). */
+export function designerBlockModelNamedLists(model: DesignerBlockModel): NamedListDef[] {
+  const params = designerSourceNode(model)?.params;
+  if (!params || !Array.isArray(params[DESIGNER_SOURCE_PARAM_NAMED_LISTS])) return [];
+  return parseNamedLists(JSON.stringify(params[DESIGNER_SOURCE_PARAM_NAMED_LISTS]));
+}
+
+/** True when the composition speaks for the attribute
+ *  definitions (WP28 stage 4; same discipline). */
+export function designerBlockModelHasAttrDefinitions(model: DesignerBlockModel): boolean {
+  const params = designerSourceNode(model)?.params;
+  return !!params && Array.isArray(params[DESIGNER_SOURCE_PARAM_ATTR_DEFINITIONS]);
+}
+
+/** The attribute definitions a model stands for, validated
+ *  by the entity's own parser ([] when not carried). */
+export function designerBlockModelAttrDefinitions(model: DesignerBlockModel): AttrDefinition[] {
+  const params = designerSourceNode(model)?.params;
+  if (!params || !Array.isArray(params[DESIGNER_SOURCE_PARAM_ATTR_DEFINITIONS])) return [];
+  return parseAttrDefinitions(JSON.stringify(params[DESIGNER_SOURCE_PARAM_ATTR_DEFINITIONS]));
+}
+
+/** True when the composition speaks for the curve assets
+ *  (path bundle; same discipline). */
+export function designerBlockModelHasCurveAssets(model: DesignerBlockModel): boolean {
+  const params = designerSourceNode(model)?.params;
+  return !!params && Array.isArray(params[DESIGNER_SOURCE_PARAM_CURVE_ASSETS]);
+}
+
+/** The curves a model stands for, validated by the entity's
+ *  own parser ([] when not carried). */
+export function designerBlockModelCurveAssets(model: DesignerBlockModel): CurveDef[] {
+  const params = designerSourceNode(model)?.params;
+  if (!params || !Array.isArray(params[DESIGNER_SOURCE_PARAM_CURVE_ASSETS])) return [];
+  return parseCurveAsset(JSON.stringify({
+    v: CURVE_ASSET_FORMAT_VERSION,
+    curves: params[DESIGNER_SOURCE_PARAM_CURVE_ASSETS],
+  })).curves;
+}
+
+/** True when the composition speaks for the pipeline group
+ *  assets (node bundle; same discipline). */
+export function designerBlockModelHasGroupAssets(model: DesignerBlockModel): boolean {
+  const params = designerSourceNode(model)?.params;
+  return !!params && Array.isArray(params[DESIGNER_SOURCE_PARAM_GROUP_ASSETS]);
+}
+
+/** The group assets a model stands for, validated by the
+ *  entity's own parser ([] when not carried). */
+export function designerBlockModelGroupAssets(model: DesignerBlockModel): GroupAssetDef[] {
+  const params = designerSourceNode(model)?.params;
+  if (!params || !Array.isArray(params[DESIGNER_SOURCE_PARAM_GROUP_ASSETS])) return [];
+  return parseGroupAssets(JSON.stringify({
+    v: 1,
+    assets: params[DESIGNER_SOURCE_PARAM_GROUP_ASSETS],
+  })).assets;
 }
 
 /** True when the composition speaks for the deform stack. */
@@ -385,18 +527,41 @@ export function designerBlockModelToConfigUpdates(model: DesignerBlockModel): {
   gpgpuGroupsData: string | null;
   gpgpuEmitters?: string;
   gpgpuEmitDeform?: string;
+  gpgpuNamedLists?: string;
+  gpgpuAttrDefinitions?: string;
+  gpgpuCurveAssets?: string;
+  gpgpuPipelineGroupAssets?: string;
 } {
   const updates: {
     gpgpuParticleRules: string;
     gpgpuGroupsData: string | null;
     gpgpuEmitters?: string;
     gpgpuEmitDeform?: string;
+    gpgpuNamedLists?: string;
+    gpgpuAttrDefinitions?: string;
+    gpgpuCurveAssets?: string;
+    gpgpuPipelineGroupAssets?: string;
   } = {
     gpgpuParticleRules: serializeParticleRules(designerBlockModelRules(model)),
     gpgpuGroupsData: serializeGpgpuGroups(designerBlockModelGroups(model)),
   };
   if (designerBlockModelHasEmitters(model)) {
     updates.gpgpuEmitters = serializeEmitterList(designerBlockModelEmitters(model));
+  }
+  if (designerBlockModelHasNamedLists(model)) {
+    updates.gpgpuNamedLists = serializeNamedLists(designerBlockModelNamedLists(model));
+  }
+  if (designerBlockModelHasAttrDefinitions(model)) {
+    updates.gpgpuAttrDefinitions = serializeAttrDefinitions(designerBlockModelAttrDefinitions(model));
+  }
+  if (designerBlockModelHasCurveAssets(model)) {
+    updates.gpgpuCurveAssets = serializeCurveAsset({
+      v: CURVE_ASSET_FORMAT_VERSION,
+      curves: designerBlockModelCurveAssets(model),
+    });
+  }
+  if (designerBlockModelHasGroupAssets(model)) {
+    updates.gpgpuPipelineGroupAssets = serializeGroupAssets({ v: 1, assets: designerBlockModelGroupAssets(model) });
   }
   if (designerBlockModelHasDeformOps(model)) {
     updates.gpgpuEmitDeform = JSON.stringify(designerBlockModelDeformEntries(model));

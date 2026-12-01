@@ -4,19 +4,24 @@ import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import { buildGpgpuInitialData } from '../lib/gpgpuInitialData';
 import { registerStateCacheInitialStateApplier } from '../lib/gpgpuInitialState';
+import { getCheckpointLiveHooks } from '../lib/gpgpuCheckpointBridge';
 import { orientChannelActive } from '../lib/gpgpuOrient';
 import { requestPendingOrientSeed, type GpgpuOrientPass } from './gpgpuOrientPass';
 import { resolveGpgpuExecutionFoundation } from '../lib/gpgpuExecutionFoundation';
 import { resolvePingPongTargets } from './gpgpuExecutionRouting';
 import { clampEmitterVelSpeed, clampEmitterVelSpread, emitterTransformActive, emitterVelocityDirectedActive, resolveEmitterBaseDirection, resolveEmitterTransform } from '../lib/gpgpuEmitter';
 import { emitterListActive, resolveEmitterList } from '../lib/gpgpuEmitterList';
+import { buildEmitterSourceClouds } from '../lib/gpgpuEmitterSource';
 import { resolveEmitLightPos } from '../lib/gpgpuLightUnits';
 import { fieldLayerSlotAttrActive } from '../lib/gpgpuFieldInstances';
 import { b3SlotAttrActive } from '../lib/gpgpuSpeedDragSpin';
+import { ruleVelEffectsActive } from '../lib/gpgpuRuleVelEffects';
+import { resolvePathFollow } from '../lib/gpgpuPathFollow';
 import { distributionActive, resolveDistributionOps } from '../lib/gpgpuDistribution';
 import { deformVariantActive, resolveConfigDeformOps } from '../lib/gpgpuDeformStack';
 import { buildSpawnDistanceValues, spawnDistanceMaxValue } from '../lib/gpgpuLifecycle';
 import { buildVellumBakeData, buildVellumVolumeGradientData, vellumStatePoolActive, vellumVolumeActive, vellumXpbdPoolActive, type VellumComponent } from '../lib/gpgpuVellum';
+import { buildVellumMeshGpuSupply } from '../lib/vellumMeshGpuSupply';
 import { buildGpgpuMorphTargetDataWithNormals } from '../lib/gpgpuMorphTargets';
 import { setBakedSpeciesData } from '../lib/speciesAllocation';
 import { planVerticalTextOnPath, splitTextOnPathGlyphs, type TextGlyphRaster } from '../lib/gpgpuTextOnPath';
@@ -62,7 +67,8 @@ import { FLUID_SIZE } from './gpgpuShaders';
 import { AUX_TEX_SIZE } from './gpgpuShaderAux';
 import { WW_TEX_SIZE } from './gpgpuShaderWhitewater';
 import { clampAuxDepth } from '../lib/auxChain';
-import { auxInheritAttrBakeStands, auxInheritSlotsEnabled } from '../lib/auxInherit';
+import { auxInheritAttrBakeStands, auxInheritSlotsEnabled, auxLineageEnabled } from '../lib/auxInherit';
+import { resolveAuxRulesLineage } from '../lib/appStateConfigNormalization';
 import { getMaxGpgpuTexSize } from '../lib/gpuTier';
 import {
   replicaBlockRange,
@@ -591,6 +597,11 @@ export type GpgpuRuntimeRefs = {
   auxInheritRtRef: MutableRefObject<THREE.WebGLRenderTarget | null>;
   aux2InheritRtRef: MutableRefObject<THREE.WebGLRenderTarget | null>;
   aux3InheritRtRef: MutableRefObject<THREE.WebGLRenderTarget | null>;
+  // Lineage targets (GS-03 gap 1, stage A): one per chain
+  // level, present only while gpgpuAuxLineageEnabled is on.
+  auxLineageRtRef: MutableRefObject<THREE.WebGLRenderTarget | null>;
+  aux2LineageRtRef: MutableRefObject<THREE.WebGLRenderTarget | null>;
+  aux3LineageRtRef: MutableRefObject<THREE.WebGLRenderTarget | null>;
   replicaStacksRef: MutableRefObject<ReplicaStack[] | null>;
   // Vellum (Phase AR): the static rest-pose texture (the grid
   // bake itself) and the tear link-survival ping-pong pair
@@ -1114,6 +1125,9 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   const auxInheritRtRef = useRef<THREE.WebGLRenderTarget | null>(null);
   const aux2InheritRtRef = useRef<THREE.WebGLRenderTarget | null>(null);
   const aux3InheritRtRef = useRef<THREE.WebGLRenderTarget | null>(null);
+  const auxLineageRtRef = useRef<THREE.WebGLRenderTarget | null>(null);
+  const aux2LineageRtRef = useRef<THREE.WebGLRenderTarget | null>(null);
+  const aux3LineageRtRef = useRef<THREE.WebGLRenderTarget | null>(null);
   const replicaStacksRef = useRef<ReplicaStack[] | null>(null);
   const vellumRestTexRef = useRef<THREE.DataTexture | null>(null);
   const vellumStateRtRef = useRef<{ a: THREE.WebGLRenderTarget; b: THREE.WebGLRenderTarget } | null>(null);
@@ -1222,8 +1236,43 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
         : null;
     const emitPathData = resolveEmissionPath(config);
     const emitMaskPredicate = buildEmissionMaskPredicate(config);
+    // Emitter source references (EMIT-REF): the resolved
+    // list is built once here and shared by the bake's
+    // emitterList input and the per-element source clouds
+    // (sampled once at this bake step from the referenced
+    // assets; unresolvable references fall back to the
+    // element's shape and are listed in the builder's
+    // issues). Null while no element is authored.
+    const emitListResolution = emitterListActive(config) ? resolveEmitterList(config) : null;
+    const emitSourceClouds = emitListResolution
+      ? buildEmitterSourceClouds(config, emitListResolution, {
+          objText: config.gpgpuMorphObjSource,
+          curveData: config.gpgpuCurveAssets,
+          lumaMap: {
+            data: config.layer2MediaLumaMap,
+            width: config.layer2MediaMapWidth,
+            height: config.layer2MediaMapHeight,
+          },
+        }, {
+          count: texSize * texSize,
+          seed: config.gpgpuSeed,
+          bounceRadius: config.gpgpuBounceRadius,
+          bitmap: resolveBitmapEmission(config),
+          bitmapWorldScale: config.gpgpuMorphScale * config.gpgpuBounceRadius * 0.48,
+        }).clouds
+      : null;
+    // CLOTH-GPU: while the mesh topology supply stands, the
+    // bake IS the mesh (vertex order, dormant texels pinned
+    // at vertex 0) and doubles as the rest texture below,
+    // exactly like the grid bake. The supply is a pure
+    // function of (config, texSize) — the scene builds the
+    // same supply for its pass textures, so the two cannot
+    // drift apart.
+    const vellumMeshSupply = vellumOn ? buildVellumMeshGpuSupply(config, texSize) : null;
     const { posData, velData } = vellumOn
-      ? buildVellumBakeData(texSize, config.gpgpuVellumMode, config.gpgpuBounceRadius, config.gpgpuSeed, config.gpgpuAgeMax, config.gpgpuVellumStripRows ?? 4)
+      ? vellumMeshSupply
+        ? { posData: vellumMeshSupply.posData, velData: vellumMeshSupply.velData }
+        : buildVellumBakeData(texSize, config.gpgpuVellumMode, config.gpgpuBounceRadius, config.gpgpuSeed, config.gpgpuAgeMax, config.gpgpuVellumStripRows ?? 4)
       : buildGpgpuInitialData(
         texSize,
         config.gpgpuBounceRadius,
@@ -1278,7 +1327,11 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
               // frame-0 placement follows the same list law
               // (null while no element is authored — the legacy
               // single-emitter bake, bit-identical).
-              emitterList: emitterListActive(config) ? resolveEmitterList(config).emitters : null,
+              emitterList: emitListResolution ? emitListResolution.emitters : null,
+              // Emitter source references (EMIT-REF): the
+              // per-element sample clouds aligned with the
+              // list above (null entries place by shape).
+              emitterSources: emitSourceClouds,
             }
           : null,
       );
@@ -1632,6 +1685,19 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // BEFORE any target is written, so a refused apply leaves
   // the sim untouched, and posture is never dropped
   // silently: no Orient channel, no apply.
+  //
+  // Liquid q (BK-RF-FIX): when the restored frame carries
+  // the DFSPH solver's parked q (initialData.liquidQData,
+  // from a v1 cache's liquid q channel), the applier also
+  // parks it in the liquid pass's stateB — through the
+  // checkpoint bridge's live hooks (the pass is the scene
+  // system's, and injectLiquidQ is its one restore port),
+  // standing the pass early via ensureLiquidPass when the
+  // apply lands before its first solver frame (the capture
+  // job's remount case). The same refusal discipline as
+  // posture: every check runs BEFORE any target is written,
+  // and q is never dropped silently: no place for the q,
+  // no apply.
   useEffect(() => registerStateCacheInitialStateApplier(({ texSize: dataTexSize, initialData }) => {
     if (dataTexSize !== texSize) {
       return {
@@ -1670,6 +1736,48 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
         ok: false,
         error: 'WebGPU 経路では初期状態の適用は未対応です（WebGPU 側の状態はベイクから別途シードされるため、WebGL 側への書き込みでは再開できません）。WebGL 経路に切り替えてお試しください。',
       };
+    }
+    // Liquid q (BK-RF-FIX): when the restored frame carries
+    // the solver's parked q (initialData.liquidQData, from a
+    // v1 cache's liquid q channel), the applier hands it to
+    // the liquid pass through the checkpoint bridge's live
+    // hooks — the pass lives in the scene system, not in
+    // this runtime, and the bridge's injectLiquidQ is the
+    // one existing port into stateB. Every refusal is
+    // checked BEFORE any target is written, exactly like
+    // the posture lane above: no live hooks, or a scene
+    // whose liquid solver cannot stand, refuses the apply
+    // instead of dropping the q silently. ensureLiquidPass
+    // stands the pass early (the capture job's remount case:
+    // the re-apply lands before the fresh scene's first
+    // solver frame), building exactly what that frame would
+    // build.
+    const { liquidQData } = initialData;
+    let liquidHooks: ReturnType<typeof getCheckpointLiveHooks> = null;
+    if (liquidQData !== undefined) {
+      if (liquidQData.length !== texSize * texSize * 2) {
+        return {
+          ok: false,
+          error: `液体 q データの長さ（${liquidQData.length}）が粒子数と一致しないため、初期状態として適用できません。`,
+        };
+      }
+      liquidHooks = getCheckpointLiveHooks();
+      if (!liquidHooks) {
+        return {
+          ok: false,
+          error: 'このフレームには液体ソルバの駐機状態（q）が含まれていますが、液体ソルバへの接続（チェックポイント橋のライブフック）が登録されていないため、q を復元できません。q を黙って落とすことはしません。',
+        };
+      }
+      // The bridge restore's own discipline: ask for the
+      // early stand (optional hook), then refuse only when
+      // no pass stands afterwards.
+      liquidHooks.ensureLiquidPass?.();
+      if (!liquidHooks.hasLiquidPass()) {
+        return {
+          ok: false,
+          error: 'このフレームには液体ソルバの駐機状態（q）が含まれていますが、現在の設定では液体ソルバが無効なため、q を復元できません。q を黙って落とすことはしません。液体ソルバを有効にしてから適用してください。',
+        };
+      }
     }
     const rt = rtRef.current;
     const prevPos = prevPosRTRef.current;
@@ -1727,6 +1835,27 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
         requestPendingOrientSeed(orientData, dataTexSize);
       }
     }
+    // Liquid q injection (validated above, before any
+    // write): unpack the interleaved lane into the bridge
+    // hook's pair shape and park it in stateB through the
+    // pass's restore port, so the solver's first step after
+    // the resume continues from the saved q instead of
+    // re-solving from q = 0.
+    if (liquidQData !== undefined && liquidHooks) {
+      const count = texSize * texSize;
+      const qDen = new Float32Array(count);
+      const qDiv = new Float32Array(count);
+      for (let i = 0; i < count; i++) {
+        qDen[i] = liquidQData[i * 2];
+        qDiv[i] = liquidQData[i * 2 + 1];
+      }
+      if (!liquidHooks.injectLiquidQ(qDen, qDiv)) {
+        return {
+          ok: false,
+          error: '液体ソルバの駐機状態（q）を液体パスへ注入できませんでした。',
+        };
+      }
+    }
     return { ok: true };
   }), [gl, texSize, config, getOrientPass]);
 
@@ -1780,6 +1909,42 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       aux3InheritRtRef.current = null;
     };
   }, [gl, auxDepth, auxInheritOn]);
+
+  // Lineage targets (GS-03 gap 1, stage A): the same
+  // allocation pattern as the inheritance targets above —
+  // one 128x128 target per chain level, present only while
+  // the lineage key is on (and, for levels >= 2, while the
+  // chain depth reaches them). The target factory is shared
+  // with inheritance: a single non-ping-pong float target,
+  // zero-initialised ("never spawned"). With the key off no
+  // target exists and no pass runs.
+  // GS-03 unit 2 (stage B): the Aux-side REP seeds from
+  // the lineage snapshot, so the lineage allocation follows
+  // the resolved config — with the Aux rules key on, the
+  // lineage targets exist even if the raw lineage key is
+  // off (resolveAuxRulesLineage; the draw-assets colour
+  // resolution is the same consumption-point pattern).
+  const auxLineageOn = auxLineageEnabled(resolveAuxRulesLineage(config));
+  useEffect(() => {
+    auxLineageRtRef.current?.dispose();
+    auxLineageRtRef.current = auxLineageOn ? createAuxInheritTarget(gl) : null;
+    return () => {
+      auxLineageRtRef.current?.dispose();
+      auxLineageRtRef.current = null;
+    };
+  }, [gl, auxLineageOn]);
+  useEffect(() => {
+    aux2LineageRtRef.current?.dispose();
+    aux3LineageRtRef.current?.dispose();
+    aux2LineageRtRef.current = auxLineageOn && auxDepth >= 2 ? createAuxInheritTarget(gl) : null;
+    aux3LineageRtRef.current = auxLineageOn && auxDepth >= 3 ? createAuxInheritTarget(gl) : null;
+    return () => {
+      aux2LineageRtRef.current?.dispose();
+      aux2LineageRtRef.current = null;
+      aux3LineageRtRef.current?.dispose();
+      aux3LineageRtRef.current = null;
+    };
+  }, [gl, auxDepth, auxLineageOn]);
 
   // Pyro grid (Phase CA): the target set exists only while the
   // grid key is on AND the diagnostics gate has confirmed float
@@ -2938,7 +3103,33 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // stand while one is active with a slot. Same discipline as
   // the field layers above: only the standing switch changes.
   const b3AttrStands = b3SlotAttrActive(config);
-  const attrSignature = (attrConsumers.anyActive || particleRules.length > 0 || liveRepStands || inheritAttrStands || fieldLayerAttrStands || b3AttrStands)
+  // Rule velocity effects (RULE-ACTION-GPU): the fx stage in
+  // the scene runs against the final attribute texture (its
+  // variable bindings read attribute slots), and the scene
+  // suppresses the stage while that texture is null — so the
+  // fx pass is an attribute consumer of its own, by the same
+  // reasoning as the rule lists above. Resolved through the
+  // scene's own predicate (fragments exist AND the R4
+  // downgrade does not apply), so the standing condition
+  // cannot drift from the consumption side. Without it an
+  // fx-only config leaves attrTexRef null and the effects
+  // silently never apply (column-11 item 1 finding, defect A).
+  // The bake's data does not depend on the fx keys, so only
+  // the standing switch changes.
+  const ruleVelFxAttrStands = ruleVelEffectsActive(config);
+  // Path follow attachment hold (PATH-FOLLOW, defect D
+  // 2026-12-01): the hold reads the two reserved attribute
+  // slots (arc / path) per particle in the velocity pass, so
+  // it is an attribute consumer of its own — without this
+  // term an attach-only configuration never stands the bake
+  // and the hold silently cannot act (its enable in the
+  // passes also requires the texture). The predicate is the
+  // resolver's own attach resolution, the same value the
+  // passes hand to the shader. Only the standing switch
+  // changes; the bake's data does not depend on the hold's
+  // keys.
+  const pathFollowAttachAttrStands = resolvePathFollow(config).attach.active;
+  const attrSignature = (attrConsumers.anyActive || particleRules.length > 0 || liveRepStands || inheritAttrStands || fieldLayerAttrStands || b3AttrStands || ruleVelFxAttrStands || pathFollowAttachAttrStands)
     ? [
       texSize,
       config.gpgpuSeed,
@@ -3254,6 +3445,9 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     auxInheritRtRef,
     aux2InheritRtRef,
     aux3InheritRtRef,
+    auxLineageRtRef,
+    aux2LineageRtRef,
+    aux3LineageRtRef,
     replicaStacksRef,
     vellumRestTexRef,
     vellumStateRtRef,

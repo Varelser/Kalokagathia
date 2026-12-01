@@ -76,7 +76,23 @@ export interface GpgpuEmitterDef {
    */
   initialVelocity:
     | { mode: 'cube'; speed: number }
-    | { mode: 'directed'; dirX: number; dirY: number; dirZ: number; speed: number; spread: number };
+    | {
+        mode: 'directed'; dirX: number; dirY: number; dirZ: number; speed: number; spread: number;
+        /** Direct cone specification (EMIT-VEL): the cone
+         *  half-angle in degrees around the axis. While > 0
+         *  the direction law is the cone distribution and
+         *  the spread blend does not apply to direction.
+         *  0 = the legacy spread law. Only the emitter LIST
+         *  authors it; the single-emitter keys resolve 0. */
+        coneAngle: number;
+        /** Direct speed distribution (EMIT-VEL): the
+         *  relative half-width around `speed` (the centre).
+         *  While > 0 the magnitude is uniform over
+         *  [speed x (1 - w), speed x (1 + w)] and the legacy
+         *  spread-coupled magnitude factor does not apply.
+         *  0 = the legacy law. List-authored like the cone. */
+        speedWidth: number;
+      };
 }
 
 type EmitterConfig = Pick<ParticleConfig,
@@ -116,6 +132,21 @@ export function clampEmitterVelSpread(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
+/** Emitter velocity cone-angle clamp (EMIT-VEL): degrees,
+ *  0 (the fallback) keeps the legacy spread law. */
+export function clampEmitterVelConeAngle(v: number): number {
+  if (!Number.isFinite(v)) return 0;
+  return Math.max(0, Math.min(180, v));
+}
+
+/** Emitter velocity speed-width clamp (EMIT-VEL): the
+ *  relative half-width, 0 (the fallback) keeps the legacy
+ *  magnitude law; 1 spans [0, 2 x centre]. */
+export function clampEmitterVelSpeedWidth(v: number): number {
+  if (!Number.isFinite(v)) return 0;
+  return Math.max(0, Math.min(1, v));
+}
+
 /** The full emitter definition for a config. */
 export function resolveEmitterDef(config: EmitterConfig): GpgpuEmitterDef {
   return {
@@ -130,6 +161,12 @@ export function resolveEmitterDef(config: EmitterConfig): GpgpuEmitterDef {
           dirZ: finiteOr(config.gpgpuEmitterVelDirZ ?? 0, 0),
           speed: clampEmitterVelSpeed(config.gpgpuEmitterVelSpeed ?? 2),
           spread: clampEmitterVelSpread(config.gpgpuEmitterVelSpread ?? 0.5),
+          // EMIT-VEL: the direct cone / distribution
+          // specification is authored through the emitter
+          // list only — the single-emitter keys resolve the
+          // legacy law (both 0).
+          coneAngle: 0,
+          speedWidth: 0,
         }
       : { mode: 'cube', speed: 2 },
   };

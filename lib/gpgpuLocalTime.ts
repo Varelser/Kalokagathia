@@ -130,7 +130,7 @@ import {
   GPGPU_GROUP_BAKED_SLOT,
   type GpgpuGroupPredicate,
 } from './gpgpuGroups';
-import { hasEffectiveParticleRules } from './gpgpuParticleRules';
+import { hasEffectiveParticleRules, parseParticleRules } from './gpgpuParticleRules';
 
 /** Entries the shader table carries (uniform array size). */
 export const LOCAL_TIME_MAX_ENTRIES = 4;
@@ -226,7 +226,15 @@ export interface ResolvedLocalTimeEntry {
   baked: boolean;
 }
 
-export type LocalTimeDropReason = 'group-not-found' | 'baked-not-resident' | 'identity-factor';
+export type LocalTimeDropReason =
+  | 'group-not-found'
+  | 'baked-not-resident'
+  | 'identity-factor'
+  // Action vocabulary expansion: rule-derived entries that
+  // the group-table form cannot carry.
+  | 'rule-has-condition'
+  | 'rule-target-not-group'
+  | 'table-full';
 
 export interface LocalTimeResolution {
   /** Shader-ready entries, in authored (first-match) order. */
@@ -255,6 +263,27 @@ export interface LocalTimeResolution {
 export function resolveLocalTime(config: LocalTimeConfig): LocalTimeResolution {
   const authored = parseLocalTimeEntries(config.gpgpuLocalTimeGroups ?? '');
   const dropped: Array<{ group: string; reason: LocalTimeDropReason }> = [];
+  // Action vocabulary expansion: time-scale RULES with a
+  // group target and no condition resolve into entries of
+  // this same table, appended after the authored entries
+  // (first-match wins, so authored entries keep precedence).
+  // A rule carrying a condition, or targeting anything but a
+  // group, has no entry form here and is reported in
+  // `dropped` — never silently ignored. The passes call this
+  // resolution with the whole config, so rule-derived entries
+  // reach the shader table through the existing path.
+  for (const rule of parseParticleRules(config.gpgpuParticleRules ?? '')) {
+    if (!rule.enabled || rule.action.type !== 'time-scale') continue;
+    if (rule.target.type !== 'group') {
+      dropped.push({ group: rule.id, reason: 'rule-target-not-group' });
+      continue;
+    }
+    if (rule.condition.trim().length > 0) {
+      dropped.push({ group: rule.target.id, reason: 'rule-has-condition' });
+      continue;
+    }
+    authored.push({ group: rule.target.id, factor: rule.action.factor });
+  }
   if (authored.length === 0) return { entries: [], active: false, dropped };
   const defs = parseGpgpuGroups(config.gpgpuGroupsData ?? '');
   const ref = config.gpgpuGroupRef ?? '';
@@ -268,6 +297,10 @@ export function resolveLocalTime(config: LocalTimeConfig): LocalTimeResolution {
   }
   const entries: ResolvedLocalTimeEntry[] = [];
   for (const entry of authored) {
+    if (entries.length >= LOCAL_TIME_MAX_ENTRIES) {
+      dropped.push({ group: entry.group, reason: 'table-full' });
+      continue;
+    }
     if (entry.factor === 1) {
       dropped.push({ group: entry.group, reason: 'identity-factor' });
       continue;

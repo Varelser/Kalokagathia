@@ -4,9 +4,26 @@ import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDispla
 
 import { Slider, Toggle } from './controlPanelParts';
 import { AgeCurveBlock, MapSourceBlock, MaskSourceBlock } from './controlPanelGlobalDisplayGpgpuForcesMapBlocks';
-import { FreeCurveEditor } from './controlPanelGlobalDisplayGpgpuForcesCore';
 import { flattenFreeCurvePoints, normalizeFreeCurvePoints } from '../lib/freeCurve';
+import {
+  AGE_CURVE_TARGET_KEYS,
+  AGE_CURVE_TARGETS,
+  ageCurveToFreeCurvePoints,
+} from '../lib/gpgpuAgeFreeCurves';
+import {
+  AGE_CURVE_WINDOW_NAME,
+  ageCurveWindowFeatures,
+  buildAgeCurveWindowSlice,
+  buildAgeCurveWindowUrl,
+  createAgeCurveWindowSessionId,
+  isAgeCurveWindowClientMessage,
+  pickAgeCurveWindowPatch,
+  type AgeCurveWindowHostMessage,
+} from '../lib/ageCurveWindow';
+import { AgeCurveSparkline } from './AgeCurveWindow';
 import { CustomForceBlock, SimpleLfoBlock } from './controlPanelGlobalDisplayGpgpuForcesCustom';
+import { FieldGenRow } from './controlPanelFieldGenRow';
+import { OceanRow } from './controlPanelOceanRow';
 import { ParticleVertexGlslBlock } from './controlPanelGlobalDisplayParticleVertexCustom';
 import { ParticleFragmentGlslBlock } from './controlPanelGlobalDisplayParticleFragmentCustom';
 import { VolumeFogGlslBlock } from './controlPanelGlobalDisplayVolumeFogCustom';
@@ -15,36 +32,158 @@ import { GlslSharedSnippetsBlock } from './controlPanelGlobalDisplayGlslSharedSn
 import { ScriptBakeBlock } from './controlPanelGlobalDisplayGpgpuScriptBake';
 
 /** Age free curve (Grammar 2.0 stage 2, B4): one target's
- *  free-mode switch + the shared FreeCurveEditor (Phase AJ).
- *  While the free mode is on, the target's evaluation source
- *  is this free control-point asset instead of its 5 points;
- *  the editor is the same component the emission gate and
- *  the tube profiles use. Rendered only while the target
- *  itself is enabled. */
-
-/** Age free curve (Grammar 2.0 stage 2, B4): one target's
- *  free-mode switch + the shared FreeCurveEditor (Phase AJ).
- *  While the free mode is on, the target's evaluation source
- *  is this free control-point asset instead of its 5 points;
- *  the editor is the same component the emission gate and
- *  the tube profiles use. Rendered only while the target
- *  itself is enabled. */
+ *  free-mode switch. While the free mode is on, the target's
+ *  evaluation source is its free control-point asset
+ *  instead of its 5 points. The editing surface itself
+ *  lives in the Age Curves window (lifetime curve editor
+ *  unit); this block is the summary form. Rendered only
+ *  while the target itself is enabled. */
 const AgeFreeCurveBlock: React.FC<{
   freeEnabled: boolean;
   freePoints: number[];
+  points5: number[];
   onFreeToggle: (v: boolean) => void;
-  onFreePoints: (v: number[]) => void;
-}> = ({ freeEnabled, freePoints, onFreeToggle, onFreePoints }) => (
-  <div className="mb-3 ml-3 border-l border-white/10 pl-3">
-    <Toggle label="Free Curve（自由制御点で置き換え）" value={freeEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={onFreeToggle} />
-    {freeEnabled && (
-      <FreeCurveEditor
-        points={normalizeFreeCurvePoints(freePoints)}
-        onChange={(pts) => onFreePoints(flattenFreeCurvePoints(pts))}
-      />
-    )}
-  </div>
-);
+}> = ({ freeEnabled, freePoints, points5, onFreeToggle }) => {
+  // Summary only (lifetime curve editor unit): the editing
+  // surface moved to the Age Curves window; the panel shows
+  // the effective curve's shape and the free point count.
+  const effective = freeEnabled
+    ? normalizeFreeCurvePoints(freePoints)
+    : normalizeFreeCurvePoints(ageCurveToFreeCurvePoints(points5));
+  return (
+    <div className="mb-3 ml-3 border-l border-white/10 pl-3">
+      <Toggle label="Free Curve（自由制御点で置き換え）" value={freeEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={onFreeToggle} />
+      <div className="mt-1 flex items-center gap-3">
+        <AgeCurveSparkline flatPoints={flattenFreeCurvePoints(effective)} />
+        <div className="text-[9px] leading-relaxed text-white/40">
+          {freeEnabled
+            ? `自由曲線（制御点 ${effective.length} 点）が有効です。編集は上の「別ウィンドウで編集」から。`
+            : '5点カーブが有効です。自由曲線の編集は上の「別ウィンドウで編集」から。'}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * The Age Curves window host (lifetime curve editor unit):
+ * owns the bridge to the editor popup. The host stays the
+ * single source of truth — patches are picked down to the
+ * ten writable free-curve keys and applied through
+ * updateConfig; external changes echo back to the window.
+ */
+const AgeCurveWindowHost: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const slice = buildAgeCurveWindowSlice(config as unknown as Record<string, unknown>);
+  const [windowOpen, setWindowOpen] = React.useState(false);
+  const [status, setStatus] = React.useState('');
+  const windowRef = React.useRef<Window | null>(null);
+  const sessionRef = React.useRef<string | null>(null);
+  const openRef = React.useRef(false);
+  const sliceRef = React.useRef(slice);
+  sliceRef.current = slice;
+  const configRef = React.useRef(config);
+  configRef.current = config;
+  const lastEchoedRef = React.useRef<string | null>(null);
+
+  const postToWindow = React.useCallback((message: AgeCurveWindowHostMessage) => {
+    const target = windowRef.current;
+    if (!target || target.closed || typeof window === 'undefined') return;
+    target.postMessage(message, window.location.origin);
+  }, []);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (!isAgeCurveWindowClientMessage(event.data)) return;
+      if (event.data.sessionId !== sessionRef.current) return;
+      if (event.data.type === 'age-curve-window-ready') {
+        lastEchoedRef.current = JSON.stringify(sliceRef.current);
+        postToWindow({
+          type: 'age-curve-window-connect',
+          sessionId: event.data.sessionId,
+          slice: buildAgeCurveWindowSlice(configRef.current as unknown as Record<string, unknown>),
+        });
+      } else if (event.data.type === 'age-curve-window-patch') {
+        const patch = pickAgeCurveWindowPatch(event.data.patch);
+        for (const target of AGE_CURVE_TARGETS) {
+          const entry = patch[target];
+          if (!entry) continue;
+          const keys = AGE_CURVE_TARGET_KEYS[target];
+          if (entry.freeEnabled !== undefined) updateConfig(keys.freeEnabled, entry.freeEnabled);
+          if (entry.freePoints !== undefined) updateConfig(keys.freePoints, entry.freePoints);
+        }
+      } else if (event.data.type === 'age-curve-window-closed') {
+        openRef.current = false;
+        setWindowOpen(false);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [postToWindow, updateConfig]);
+
+  const sliceJson = JSON.stringify(slice);
+  React.useEffect(() => {
+    if (!windowOpen) return;
+    if (lastEchoedRef.current === sliceJson) return;
+    lastEchoedRef.current = sliceJson;
+    if (!sessionRef.current) return;
+    postToWindow({
+      type: 'age-curve-window-slice',
+      sessionId: sessionRef.current,
+      slice: buildAgeCurveWindowSlice(configRef.current as unknown as Record<string, unknown>),
+    });
+  }, [windowOpen, sliceJson, postToWindow]);
+
+  React.useEffect(() => {
+    if (!windowOpen) return;
+    const timer = window.setInterval(() => {
+      if (windowRef.current?.closed) {
+        openRef.current = false;
+        setWindowOpen(false);
+      }
+    }, 600);
+    return () => window.clearInterval(timer);
+  }, [windowOpen]);
+
+  const openWindow = () => {
+    if (typeof window === 'undefined') return;
+    const existing = windowRef.current;
+    if (existing && !existing.closed) {
+      existing.focus();
+      return;
+    }
+    const sessionId = sessionRef.current ?? createAgeCurveWindowSessionId();
+    sessionRef.current = sessionId;
+    const popup = window.open(
+      buildAgeCurveWindowUrl(window.location.href, sessionId),
+      AGE_CURVE_WINDOW_NAME,
+      ageCurveWindowFeatures(),
+    );
+    if (!popup) {
+      setStatus('ポップアップがブロックされました。ブラウザのアドレスバー付近でこのサイトのポップアップを許可してから、もう一度押してください。');
+      return;
+    }
+    windowRef.current = popup;
+    lastEchoedRef.current = null;
+    openRef.current = true;
+    setWindowOpen(true);
+    setStatus('');
+    popup.focus();
+  };
+
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-2">
+      <button
+        onClick={openWindow}
+        className="rounded-full border border-white/25 px-3 py-1.5 text-[9px] font-bold uppercase tracking-widest text-white/75 hover:bg-white/10"
+      >
+        {windowOpen ? '寿命カーブの窓（開いています）' : '寿命カーブを別ウィンドウで編集'}
+      </button>
+      {status && <span className="text-[9px] text-amber-200/80">{status}</span>}
+    </div>
+  );
+};
 
 export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsSharedProps> = ({
   config,
@@ -56,6 +195,7 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
         a flat curve changes nothing. */}
     <div className="mt-4 border-t border-white/10 pt-4">
       <div className="mb-2 text-[10px] font-bold uppercase tracking-widest text-white/70">Age Curves（年齢カーブ・5点）</div>
+      <AgeCurveWindowHost config={config} updateConfig={updateConfig} />
       <AgeCurveBlock
         title="Size Curve（サイズ）"
         enabled={config.gpgpuAgeCurveSizeEnabled}
@@ -67,8 +207,8 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
         <AgeFreeCurveBlock
           freeEnabled={config.gpgpuAgeCurveSizeFreeEnabled}
           freePoints={config.gpgpuAgeCurveSizeFreePoints}
+          points5={config.gpgpuAgeCurveSizePoints}
           onFreeToggle={(v) => updateConfig('gpgpuAgeCurveSizeFreeEnabled', v)}
-          onFreePoints={(v) => updateConfig('gpgpuAgeCurveSizeFreePoints', v)}
         />
       )}
       <AgeCurveBlock
@@ -82,8 +222,8 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
         <AgeFreeCurveBlock
           freeEnabled={config.gpgpuAgeCurveOpacityFreeEnabled}
           freePoints={config.gpgpuAgeCurveOpacityFreePoints}
+          points5={config.gpgpuAgeCurveOpacityPoints}
           onFreeToggle={(v) => updateConfig('gpgpuAgeCurveOpacityFreeEnabled', v)}
-          onFreePoints={(v) => updateConfig('gpgpuAgeCurveOpacityFreePoints', v)}
         />
       )}
       <AgeCurveBlock
@@ -97,8 +237,8 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
         <AgeFreeCurveBlock
           freeEnabled={config.gpgpuAgeCurveVelocityFreeEnabled}
           freePoints={config.gpgpuAgeCurveVelocityFreePoints}
+          points5={config.gpgpuAgeCurveVelocityPoints}
           onFreeToggle={(v) => updateConfig('gpgpuAgeCurveVelocityFreeEnabled', v)}
-          onFreePoints={(v) => updateConfig('gpgpuAgeCurveVelocityFreePoints', v)}
         />
       )}
       <AgeCurveBlock
@@ -112,8 +252,8 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
         <AgeFreeCurveBlock
           freeEnabled={config.gpgpuAgeCurveForceFreeEnabled}
           freePoints={config.gpgpuAgeCurveForceFreePoints}
+          points5={config.gpgpuAgeCurveForcePoints}
           onFreeToggle={(v) => updateConfig('gpgpuAgeCurveForceFreeEnabled', v)}
-          onFreePoints={(v) => updateConfig('gpgpuAgeCurveForceFreePoints', v)}
         />
       )}
       <AgeCurveBlock
@@ -127,8 +267,8 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
         <AgeFreeCurveBlock
           freeEnabled={config.gpgpuAgeCurveRotationFreeEnabled}
           freePoints={config.gpgpuAgeCurveRotationFreePoints}
+          points5={config.gpgpuAgeCurveRotationPoints}
           onFreeToggle={(v) => updateConfig('gpgpuAgeCurveRotationFreeEnabled', v)}
-          onFreePoints={(v) => updateConfig('gpgpuAgeCurveRotationFreePoints', v)}
         />
       )}
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
@@ -210,6 +350,19 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
       <Slider label="Noise Displace Amount" value={config.gpgpuNoiseMapDisplaceAmount} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuNoiseMapDisplaceAmount', v)} />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
         画像ではなく空間ノイズ場そのものをマップ源にします。粒子は自分の位置の場の値（0〜1）を引き、サイズ倍率・半径方向の変位に使います。色は Color Gradient の Driver を Noise Field にすると同じ場で決まります。Kind は場の読み方（Perlin＝通常／Ridge＝尾根／Turbulence＝乱流）、Octaves は細部の重ね数（fBm）で、Perlin＋1 では従来の場そのものです。Evolve は場の時間発展で、0 では静止した場、上げるほど色・大きさ・変位がゆっくり流れます（決定レンダーでも同じ時刻で同じ場になります）。変位は画像変位（上の Map Displace）が有効な間はそちらが優先されます。同じ場は内部供給「ノイズ場（静的スライス）」としてマスクや各 Map の源にも選べます（そちらは Scale／Kind／Octaves で決まる静止した断面で、Evolve は効きません）。
+      </div>
+      {/* Field generation (field-generation unit): a
+          definition of how the field is generated (one
+          generator + a transform chain). While it stands,
+          the sampling mouths above read the generated field
+          instead of the stock one. */}
+      <div className="mt-3 border-t border-white/5 pt-3">
+        <FieldGenRow config={config} updateConfig={updateConfig} />
+      </div>
+      {/* Ocean generator (ocean unit): the sea-surface
+          field as one kind of field, beside field gen. */}
+      <div className="mt-3 border-t border-white/5 pt-3">
+        <OceanRow config={config} updateConfig={updateConfig} />
       </div>
     </div>
 

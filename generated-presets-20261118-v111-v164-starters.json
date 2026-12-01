@@ -97815,7 +97815,7 @@
   },
   {
    "id": "starter-obj-mesh-knot-grid",
-   "name": "OBJ Mesh Knot Grid (Mir)",
+   "name": "OBJ Mesh Knot Grid (Oros)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -99194,7 +99194,7 @@
   },
   {
    "id": "starter-obj-mesh-radial-chain",
-   "name": "OBJ Mesh Radial Chain (Mir)",
+   "name": "OBJ Mesh Radial Chain (Oros)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -104710,7 +104710,7 @@
   },
   {
    "id": "starter-post-horizon-mist-radial",
-   "name": "Post Horizon Mist Radial",
+   "name": "Post Terma Mist Radial",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -106089,7 +106089,7 @@
   },
   {
    "id": "starter-post-horizon-obsidian-fade",
-   "name": "Post Horizon Obsidian Fade",
+   "name": "Post Terma Obsidian Fade",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -107468,7 +107468,7 @@
   },
   {
    "id": "starter-post-lightfx-starglow-shimmer",
-   "name": "Post LightFX Starglow Shimmer",
+   "name": "Post LightFX Aster Shimmer",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -110226,7 +110226,7 @@
   },
   {
    "id": "starter-pyro-smoke-column",
-   "name": "Pyro Smoke Column (Buoyancy Solver)",
+   "name": "Phlox Smoke Column (Buoyancy Solver)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -111605,7 +111605,7 @@
   },
   {
    "id": "starter-pyro-stirred-plume",
-   "name": "Pyro Stirred Plume (Disturbance)",
+   "name": "Phlox Stirred Plume (Disturbance)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -112984,7 +112984,7 @@
   },
   {
    "id": "starter-rbd-glued-drop",
-   "name": "RBD Glued Drop (Rigid Bodies Land Intact)",
+   "name": "Stereos Glued Drop (Rigid Bodies Land Intact)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -114363,7 +114363,7 @@
   },
   {
    "id": "starter-rbd-shatter-pile",
-   "name": "RBD Shatter Pile (Glue Breaks on Impact)",
+   "name": "Stereos Shatter Pile (Glue Breaks on Impact)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -115742,7 +115742,7 @@
   },
   {
    "id": "starter-rbd-terrain-debris",
-   "name": "RBD Terrain Debris (Chunks Settle in Eroded Valleys)",
+   "name": "Stereos Terrain Debris (Chunks Settle in Eroded Valleys)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -117121,7 +117121,7 @@
   },
   {
    "id": "starter-rbd-terrain-landing",
-   "name": "RBD Terrain Landing (Bodies Rest on Eroded Ground)",
+   "name": "Stereos Terrain Landing (Bodies Rest on Eroded Ground)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -128153,7 +128153,7 @@
   },
   {
    "id": "starter-terrain-mesh-range",
-   "name": "Terrain Mesh Range (Mir)",
+   "name": "Terrain Mesh Range (Oros)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -129532,7 +129532,7 @@
   },
   {
    "id": "starter-terrain-mesh-tunnel",
-   "name": "Terrain Mesh Tunnel (Mir)",
+   "name": "Terrain Mesh Tunnel (Oros)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -133669,7 +133669,7 @@
   },
   {
    "id": "starter-terrain-texture-repeat",
-   "name": "Terrain Texture Repeat (Mir)",
+   "name": "Terrain Texture Repeat (Oros)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -135048,7 +135048,7 @@
   },
   {
    "id": "starter-terrain-tunnel-cruise",
-   "name": "Terrain Tunnel Cruise (Mir)",
+   "name": "Terrain Tunnel Cruise (Oros)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -140564,7 +140564,7 @@
   },
   {
    "id": "starter-vellum-balloon",
-   "name": "Vellum Balloon (Pressure Shell)",
+   "name": "Hypha Balloon (Pressure Shell)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -141943,7 +141943,7 @@
   },
   {
    "id": "starter-vellum-silk-cloth",
-   "name": "Vellum Silk Cloth (Constraint Solver)",
+   "name": "Hypha Silk Cloth (Constraint Solver)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,
@@ -143322,7 +143322,7 @@
   },
   {
    "id": "starter-vellum-stitched-cloth",
-   "name": "Vellum Stitched Cloth (Force-Transmitting Seams)",
+   "name": "Hypha Stitched Cloth (Force-Transmitting Seams)",
    "config": {
     "viewMode": "perspective",
     "timeScale": 1,

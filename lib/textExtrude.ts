@@ -274,6 +274,54 @@ export type TextExtrudeLayoutResult =
   | { ok: true; layout: TextExtrudeLayout }
   | { ok: false; reason: string };
 
+// ── Writing mode + typesetting (text grammar, stage 1) ──
+// The layout's advancing axis is generalised: horizontal
+// (the legacy model, the default) or vertical — glyphs
+// advance downward and columns progress right to left.
+// Stage 1 covers the basic stacking form, the punctuation
+// advance adjustment, letter spacing, the line/column
+// pitch and the alignment. Tate-chu-yoko, punctuation
+// rotation and kinsoku rules are NOT in stage 1.
+
+export interface TextLayoutOptions {
+  writingMode?: 'horizontal' | 'vertical';
+  /** Added between glyphs along the advancing axis, em. */
+  letterSpacingEm?: number;
+  /** The line (horizontal) or column (vertical) pitch, em.
+   *  0 / absent = TEXT_EXTRUDE_LINE_HEIGHT_EM. */
+  linePitchEm?: number;
+  align?: 'start' | 'center' | 'end';
+}
+
+/** Punctuation whose advance is compressed in vertical
+ *  writing (the stage-1 advance adjustment). */
+export const TEXT_VERTICAL_PUNCTUATION = new Set(Array.from('、。・：；！？‥…「」『』（）【】｛｝〈〉《》.,:;!?'));
+export const TEXT_VERTICAL_PUNCT_ADVANCE_SCALE = 0.5;
+
+export function isVerticalPunctuation(ch: string): boolean {
+  return TEXT_VERTICAL_PUNCTUATION.has(ch);
+}
+
+interface ResolvedTextLayoutOptions {
+  vertical: boolean;
+  letterSpacingEm: number;
+  linePitchEm: number;
+  alignFactor: number;
+}
+
+export function resolveTextLayoutOptions(options?: TextLayoutOptions): ResolvedTextLayoutOptions {
+  const spacing = options?.letterSpacingEm;
+  const pitch = options?.linePitchEm;
+  return {
+    vertical: options?.writingMode === 'vertical',
+    letterSpacingEm: Number.isFinite(spacing) ? Math.min(0.5, Math.max(-0.05, spacing as number)) : 0,
+    linePitchEm: Number.isFinite(pitch) && (pitch as number) > 0
+      ? Math.min(4, pitch as number)
+      : TEXT_EXTRUDE_LINE_HEIGHT_EM,
+    alignFactor: options?.align === 'center' ? 0.5 : options?.align === 'end' ? 1 : 0,
+  };
+}
+
 function fmtNum(v: number): string {
   // Shortest round-trip form: reparsing reproduces the exact
   // double, so the contour set is a pure function of the input.
@@ -294,25 +342,57 @@ export function layoutTextExtrudeContours(
   font: Font,
   text: string,
   flatness: number = TEXT_EXTRUDE_DEFAULT_FLATNESS,
+  options?: TextLayoutOptions,
 ): TextExtrudeLayoutResult {
   if (!text || !text.trim()) {
     return { ok: false, reason: '押し出すテキストが空です。' };
   }
   const tol = Number.isFinite(flatness) && flatness > 0 ? flatness : TEXT_EXTRUDE_DEFAULT_FLATNESS;
   const upm = font.unitsPerEm;
+  const opts = resolveTextLayoutOptions(options);
   const lines = text.split(/\r\n|\r|\n/);
   const subpaths: Pt[][] = [];
   let glyphCount = 0;
   let advanceEm = 0;
   try {
+    // Pass 1: each line's glyph entries along the advancing
+    // axis (u), with kerning, letter spacing and — in
+    // vertical writing — the punctuation advance
+    // adjustment applied to the advances.
+    interface PlacedGlyph { glyph: Glyph; u: number }
+    const laidLines: { entries: PlacedGlyph[]; advance: number }[] = [];
     for (let li = 0; li < lines.length; li++) {
-      const baseline = li * TEXT_EXTRUDE_LINE_HEIGHT_EM; // y-down em space
-      let x = 0;
+      const chars = Array.from(lines[li]);
+      const entries: PlacedGlyph[] = [];
+      let u = 0;
       let prev: Glyph | null = null;
-      for (const ch of Array.from(lines[li])) {
-        const glyph = font.charToGlyph(ch);
-        if (prev) x += font.getKerningValue(prev, glyph) / upm;
-        const path = glyph.getPath(x, baseline, 1);
+      for (let ci = 0; ci < chars.length; ci++) {
+        const glyph = font.charToGlyph(chars[ci]);
+        if (prev) u += font.getKerningValue(prev, glyph) / upm;
+        entries.push({ glyph, u });
+        let adv = glyph.advanceWidth / upm;
+        if (opts.vertical && isVerticalPunctuation(chars[ci])) adv *= TEXT_VERTICAL_PUNCT_ADVANCE_SCALE;
+        u += adv;
+        if (ci < chars.length - 1) u += opts.letterSpacingEm;
+        prev = glyph;
+      }
+      laidLines.push({ entries, advance: u });
+      if (u > advanceEm) advanceEm = u;
+    }
+    // Pass 2: place the glyphs. Horizontal keeps the legacy
+    // coordinates exactly (baseline = line x pitch, u along
+    // x). Vertical swaps the advancing axis: u runs
+    // downward from the column top (the baseline sits one
+    // ascent below the glyph's u so the glyph's box starts
+    // at u), and columns step left (right to left).
+    const ascentEm = Number.isFinite(font.ascender) && font.ascender > 0 ? font.ascender / upm : 0.8;
+    for (let li = 0; li < laidLines.length; li++) {
+      const { entries, advance } = laidLines[li];
+      const offset = (advanceEm - advance) * opts.alignFactor;
+      for (const { glyph, u } of entries) {
+        const path = opts.vertical
+          ? glyph.getPath(-li * opts.linePitchEm, u + offset + ascentEm, 1)
+          : glyph.getPath(u + offset, li * opts.linePitchEm, 1);
         const subs = flattenGlyphCommands(path.commands, tol);
         let added = false;
         for (const sub of subs) {
@@ -322,10 +402,7 @@ export function layoutTextExtrudeContours(
           }
         }
         if (added) glyphCount += 1;
-        x += glyph.advanceWidth / upm;
-        prev = glyph;
       }
-      if (x > advanceEm) advanceEm = x;
     }
   } catch {
     return { ok: false, reason: 'フォントから字形の輪郭を取得できませんでした。別のフォントで試してください。' };

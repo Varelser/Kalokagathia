@@ -71,11 +71,19 @@ export type FreeListEntryPoint =
   | 'compact'
   | 'indirect';
 
-/** One storage binding of the free list module. */
+/** One binding of a module using the table-driven layout
+ * builder. Buffer bindings carry their buffer type;
+ * 'texture' declares a sampled float texture entry (the
+ * product's compute-texture form: unfilterable-float,
+ * 2d). The 'uniform' / 'texture' forms were added for
+ * Ki-10 adaptive SPH stage 1, whose velocity variant
+ * mixes uniforms and textures into the same table; the
+ * free list's own declarations use only the storage
+ * forms and are unaffected. */
 export interface FreeListBindingDecl {
   binding: number;
   name: string;
-  type: 'storage' | 'read-only-storage';
+  type: 'storage' | 'read-only-storage' | 'uniform' | 'texture';
 }
 
 /** The full binding declaration table (WGSL group 0). */
@@ -127,6 +135,13 @@ export function createEntryPointBindGroupLayout(
     entries: usedBindings.map((binding) => {
       const decl = byBinding.get(binding);
       if (!decl) throw new Error(`freeList: unknown binding ${binding}`);
+      if (decl.type === 'texture') {
+        return {
+          binding,
+          visibility: GPUShaderStage.COMPUTE,
+          texture: { sampleType: 'unfilterable-float' as const, viewDimension: '2d' as const },
+        };
+      }
       return {
         binding,
         visibility: GPUShaderStage.COMPUTE,

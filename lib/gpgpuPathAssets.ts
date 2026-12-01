@@ -64,6 +64,7 @@ import {
   type Vec3Like,
 } from './steering';
 import { parseSvgPathGeometry, pointAtArcLength } from './pathGeometry';
+import { curveAssetPaths } from './gpgpuCurveAssets';
 import {
   buildColumnLayout,
   columnSectionOffset,
@@ -136,7 +137,7 @@ export interface PathAssetResolution {
 
 export type PathAssetConfigSlice = Pick<ParticleConfig,
   | 'gpgpuSteerSeekPath' | 'gpgpuSteerSeekPaths' | 'gpgpuSteerSeekPathSvg'
-  | 'gpgpuSteerSeekPathSvgScale' | 'gpgpuSteerSeekPathSlot'>;
+  | 'gpgpuSteerSeekPathSvgScale' | 'gpgpuSteerSeekPathSlot' | 'gpgpuCurveAssets'>;
 
 type FieldConfigSlice = Pick<ParticleConfig, 'gpgpuFieldInstances' | 'gpgpuFieldLayers'>;
 export type ColumnConfigSlice = PathAssetConfigSlice & FieldConfigSlice & EmitterListConfigSlice
@@ -264,13 +265,14 @@ let pathAssetCache: { signature: string; resolution: PathAssetResolution } | nul
 
 /**
  * The single resolution every consumer shares: compose the
- * asset (legacy, then JSON, then SVG; capped), resolve the
- * selection slot, and decide extended-ness. Extended-ness is
- * the variant gate for the whole slice — a legacy-only asset
- * is NOT extended even though it resolves, so every legacy
- * supply path stays in charge. Memoised on the five key
- * strings (the terrain-cache discipline): the SVG parse is
- * the expensive part and consumers resolve per frame.
+ * asset (legacy, then JSON, then SVG, then curves; capped),
+ * resolve the selection slot, and decide extended-ness.
+ * Extended-ness is the variant gate for the whole slice — a
+ * legacy-only asset is NOT extended even though it resolves,
+ * so every legacy supply path stays in charge. Memoised on
+ * the key strings (the terrain-cache discipline): the SVG
+ * parse is the expensive part and consumers resolve per
+ * frame.
  */
 export function resolvePathAsset(config: PathAssetConfigSlice): PathAssetResolution {
   const signature = [
@@ -279,6 +281,7 @@ export function resolvePathAsset(config: PathAssetConfigSlice): PathAssetResolut
     config.gpgpuSteerSeekPathSvg ?? '',
     String(config.gpgpuSteerSeekPathSvgScale ?? ''),
     String(config.gpgpuSteerSeekPathSlot ?? ''),
+    config.gpgpuCurveAssets ?? '',
   ].join('\n');
   if (pathAssetCache && pathAssetCache.signature === signature) return pathAssetCache.resolution;
   const resolution = resolvePathAssetUncached(config);
@@ -302,8 +305,14 @@ function resolvePathAssetUncached(config: PathAssetConfigSlice): PathAssetResolu
     clampNum(config.gpgpuSteerSeekPathSvgScale ?? 100, 0.001, 1e6, 100),
   );
   paths.push(...svgPaths);
+  // Fourth source: the curve assets (authored Bézier
+  // curves, sampled to polylines by lib/gpgpuCurveAssets.ts
+  // and given arc-length tables here like every source).
+  const curvePaths = curveAssetPaths(config.gpgpuCurveAssets)
+    .map((c) => makePath(c.name, c.points, c.closed));
+  paths.push(...curvePaths);
   const capped = paths.slice(0, PATH_ASSET_MAX_PATHS);
-  const contributed = jsonPaths.length > 0 || svgPaths.length > 0;
+  const contributed = jsonPaths.length > 0 || svgPaths.length > 0 || curvePaths.length > 0;
   const extended = capped.length > 0 && (contributed
     || capped.length > 1
     || capped.some((p) => p.closed || p.points.length > 8));

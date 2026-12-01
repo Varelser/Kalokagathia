@@ -23,6 +23,10 @@ export const APP_STATE_DEFAULT_VIEW_DISPLAY: Partial<ParticleConfig> = {
   cameraImpulseSpeed: 1.1,
   cameraImpulseDrift: 0.2,
   cameraBurstBoost: 0.35,
+  cameraPhysicalEnabled: false,
+  cameraAperture: 2.8,
+  cameraIso: 100,
+  cameraShutterSeconds: 0.008,
   // Parallax (Phase AZ): all five group factors default to 0 —
   // no group shifts and the render is the legacy one exactly.
   parallaxLayer1: 0,

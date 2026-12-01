@@ -38,7 +38,9 @@
 //      the profile record's design estimate (335);
 //  (d) the layer-1 liquid block sha moved to the new
 //      pinned value (the CFL wiring of FPS round 2
-//      superseded the FPS-round value in turn).
+//      superseded the FPS-round value in turn; the GS-17
+//      Froude clamp wiring superseded the WP12 phase C
+//      value in turn).
 import { build } from 'esbuild';
 import { readFileSync, unlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -179,9 +181,14 @@ try {
   // determination under the opt-in key gpgpuLiquidAdaptiveEnabled —
   // the block sha 341a1f25… is the isolated tree's full-form pin
   // verbatim, which the transplant reproduces byte for byte.
-  check('(d) the liquid block sha is the new pinned value (CFL floor wiring superseded by the WP12 phase C adaptive wiring)',
-    blockSha === '341a1f2570b9a1e3da629dfe8f0ff82138574fddc0107dbb10892bba1c1885b3'
-    && blockSha !== 'c0d0a981003ba0fd7bc5ab117711d0b7a8f1826046030c75ede69e469d962a3d',
+  // Pin updated 2026-12-01 (GS-17): the resolved effective clamp
+  // (ResolvedLiquid.maxSpeed) is handed to the pass at the head of
+  // runLiquidSolveStep (liquidPass.setMaxSpeed) — a plain assignment
+  // under the Froude scale key; at λ=1 the value is the stock
+  // constant, so the solve's arithmetic is unchanged.
+  check('(d) the liquid block sha is the new pinned value (WP12 phase C adaptive wiring superseded by the GS-17 Froude clamp wiring)',
+    blockSha === '0c5e233d31f713b53111daf6bd7f72a0705b9e07037137dc2c9630fca595f7ac'
+    && blockSha !== '341a1f2570b9a1e3da629dfe8f0ff82138574fddc0107dbb10892bba1c1885b3',
     blockSha);
   console.log(`INFO  liquid block sha256 (layer-1 pin candidate): ${blockSha}`);
 

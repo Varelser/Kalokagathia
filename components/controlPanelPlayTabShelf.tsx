@@ -1,7 +1,7 @@
 import React from 'react';
 import { Library, Minus, Plus, Sparkles } from 'lucide-react';
 import type { PresetRecord } from '../types';
-import { PRESET_CATEGORY_OPTIONS, getPresetCategories, getPresetPerformanceTier, getPresetSearchText } from '../lib/presetCatalog';
+import { PRESET_CATEGORY_OPTIONS, getPresetCategories, getPresetPerformanceTier, getPresetSearchText, presetCategoryLabel } from '../lib/presetCatalog';
 import { deriveGeneratedSeries, generatedSeriesLabel, loadGeneratedCollectionIndex, probeGeneratedCollectionAvailable, type GeneratedPresetEntry } from '../lib/generatedCollection';
 import { getPresetTagCounts, getPresetTags } from '../lib/presetTags';
 import { SectionTitle } from './controlPanelPlayTabShared';
@@ -415,7 +415,7 @@ export const PresetShelf: React.FC<{
                   key={category}
                   className="px-1.5 py-0.5 rounded bg-white/8 border border-white/10 text-[9px] uppercase tracking-wider text-white/55"
                 >
-                  {category}
+                  {presetCategoryLabel(category)}
                 </span>
               ))}
           </div>
@@ -491,7 +491,7 @@ export const PresetShelf: React.FC<{
                   : 'border-white/15 text-white/55 hover:border-white/35 hover:text-white'
               }`}
             >
-              {category}
+              {presetCategoryLabel(category)}
             </button>
           );
         })}

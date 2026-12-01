@@ -553,6 +553,33 @@ const VEL_FRAG_PREAMBLE_MERGED = /* glsl */ `  // Merged supply (Grammar 2.0 sta
   uniform float uColWidth;
   uniform bool  uRuleLiveEnabled;
 `;
+const VEL_FRAG_PREAMBLE_RULE_VEL_FX = /* glsl */ `  // Rule velocity effects (action vocabulary expansion,
+  // GPU consumption stage): the velocity-effects pass's
+  // output, carried on ONE texture (components/
+  // gpgpuRuleVelEffectsPass.ts): the carrier is texSize
+  // wide and 2 * texSize tall — the bottom half is part A
+  // (velScale, velCap, alignAmount, poseSize), the top half
+  // is part B (alignDir.xyz, poseAlign) — so the two logical
+  // effect textures ride a single sampler (ETC-SAMPLER R1,
+  // the merged-supply atlas form). Spliced in only behind
+  // this option, in the Phase 19 manner — the default
+  // preamble stays byte-identical. TEXTURE-UNIT ACCOUNTING:
+  // this variant spends the one carrier sampler and gives
+  // TWO units back — the spawn-order unit (R2 stage 1,
+  // shared with the live variant, which always stands
+  // alongside: an fx rule is a live rule) and the slope
+  // unit (R2 stage 2: the slope declaration is returned
+  // below and the slope force derives its vector from the
+  // collider bake — see VEL_FRAG_FORCE_SLOPE_DERIVED in
+  // the main-forces module). Every combination this
+  // variant stands in therefore stays at the 16-unit
+  // floor; combined with the flow variant the count would
+  // still reach 17, so the resolution drops this variant
+  // while the flow force stands on a <=16-unit GPU
+  // (ETC-SAMPLER R4 — lib/gpgpuRuleVelEffects.ts).
+  uniform sampler2D uRuleVelFxTex;
+  uniform bool  uRuleVelFxEnabled;
+`;
 const VEL_FRAG_PREAMBLE_SPAWN_ALLOC = /* glsl */ `  // Spawn allocator (Grammar 2.0 stage 2, slice E2): the
   // gate's effective rate (the absolute rate's fraction
   // equivalent, or the legacy fraction) and the envelope
@@ -653,6 +680,27 @@ const VEL_FRAG_PREAMBLE_PATHS = /* glsl */ `  // Path assets (Grammar 2.0 stage 
   uniform float uColPathHeadersBase;
   uniform int   uPathAssetCount;
   uniform int   uPathAssetSlot;
+`;
+const VEL_FRAG_PREAMBLE_PATH_FOLLOW = /* glsl */ `  // Path follow (PATH-FOLLOW): the main pool's own follow
+  // force over the shared column texture's path sections —
+  // the enable + strength + the CPU-resolved selection
+  // (index, per-path speed, look-ahead = speed x 0.25 s),
+  // and the attachment hold's set (enable, spring strength,
+  // the two attribute slots carrying the state, resolved by
+  // name in lib/gpgpuPathFollow.ts). Floats / bools / ints
+  // only — the sampler is the shared column texture above,
+  // whose give-back this variant shares. Spliced in only
+  // behind this option, after the B2 path set — the default
+  // preamble stays byte-identical.
+  uniform bool  uPathFollowEnabled;
+  uniform float uPathFollowStrength;
+  uniform float uPathFollowSpeed;
+  uniform int   uPathFollowIndex;
+  uniform float uPathFollowLookAhead;
+  uniform bool  uPathFollowAttachEnabled;
+  uniform float uPathFollowAttachStrength;
+  uniform int   uPathFollowAttachArcSlot;
+  uniform int   uPathFollowAttachPathSlot;
 `;
 const VEL_FRAG_PREAMBLE_REL_DRAG = /* glsl */ `  // Relative-velocity drag (Grammar 2.0 stage 2, B3): the
   // wind velocity vector (legacy wind direction keys at the
@@ -791,6 +839,11 @@ export interface VelocityPreambleVariantOptions {
   // in only behind this option, in the Phase 19 manner — the
   // default preamble stays byte-identical.
   flowForce?: boolean;
+  // PATH-FOLLOW: the path-follow uniform set (over the
+  // shared column texture — the column chunk and the B2
+  // path set splice alongside it). Gated identically (only
+  // while the follow force or the attachment hold can act).
+  pathFollow?: boolean;
   // Phase 20 stage 2: crowd steering uniform set. Spliced in
   // only behind this option, in the Phase 19 manner — the
   // default preamble stays byte-identical to v2.00.
@@ -831,6 +884,12 @@ export interface VelocityPreambleVariantOptions {
   // supply stands — implies particleRulesLive AND a column
   // consumer; resolved by lib/gpgpuMergedSupply.ts).
   mergedSupply?: boolean;
+  // Action vocabulary expansion (GPU consumption stage): the
+  // rule velocity-effects uniform set, gated identically
+  // (only while the velocity-effects pass stands — resolved
+  // by lib/gpgpuRuleVelEffects.ts; implies
+  // particleRulesLive).
+  ruleVelEffects?: boolean;
   // Grammar 2.0 stage 2 (slice E2): the spawn allocator's
   // effective rate + envelope clock, gated identically (only
   // while the absolute rate key is set or the envelope is on).
@@ -923,6 +982,81 @@ export interface VelocityPreambleVariantOptions {
 export const VEL_FRAG_SPAWN_ORDER_DECL_STOCK = '  uniform sampler2D uSpawnOrderTex;';
 export const VEL_FRAG_SPAWN_ORDER_DECL_LIVE = '  uniform float uSpawnOrderMaxDist;';
 
+/**
+ * Slope give-back (ETC-SAMPLER R2 stage 2, applied by the
+ * rule velocity-effects variant): the slope texture's only
+ * velocity read (the slope force's downhill vector times
+ * its magnitude) is derivable from the terrain collider
+ * bake the pass already samples — the two bakes come from
+ * the same grid and the same maxGradient
+ * (lib/terrainDerivedMaps.ts), the gradient bake's
+ * (direction, magnitude) pair multiplies out to
+ * -(dx, dz) / maxGradient, and the collider bake carries
+ * exactly those components in its B/A channels — so in
+ * this variant the slope sampler declaration is replaced
+ * by the note below and the slope force chunk assembles
+ * its derived form (VEL_FRAG_FORCE_SLOPE_DERIVED). The
+ * derivation is NOT byte-identical: both bakes are 8-bit
+ * and the components are quantised before the stock form
+ * normalises them (absolute error within 2/255 of full
+ * scale, and proportionally smaller where the gradient —
+ * and therefore the force — is small; see
+ * kalokagathia-pro/GS07_TEXTURE_UNITS_FIX_RECORD.md §3).
+ * The stock preamble is untouched.
+ */
+export const VEL_FRAG_SLOPE_DECL_STOCK = '  uniform sampler2D uSlopeTex;';
+export const VEL_FRAG_SLOPE_DECL_DERIVED = '  // (uSlopeTex returned — ETC-SAMPLER R2 stage 2: the slope force derives from uTerrainColliderTex)';
+
+/**
+ * Slope give-back, compositional form (ETC-SAMPLER R2,
+ * defect B 2026-12-01): the sampler-adding variants all pay
+ * for their sampler with the SAME spawn-order give-back, so
+ * two additions standing together measure 17 units and fail
+ * validation on a 16-unit GPU — the flow + live pair was
+ * the confirmed case (column-11 item 1: shader error, all
+ * velocities zero). The additions are: the flow sampler,
+ * the live-rule sampler, and the column sampler — the five
+ * column variants (field instances / path assets / crowd
+ * path assets / emitter list / path follow) SHARE the one
+ * column sampler, so any number of them is a single
+ * addition, and while the merged supply stands it covers
+ * the live and column additions with its one sampler. The
+ * slope give-back is the ladder's second rung, so it is
+ * taken whenever the spawn-order give-back alone cannot
+ * pay: the velocity-effects variant (which pre-pays it, as
+ * before) or any two additions standing together. Three
+ * additions still exceed the floor even with both
+ * give-backs (unless the merged supply folds two of them);
+ * that class needs a further rung or a resolution
+ * downgrade and is recorded as a known remainder, not
+ * silently fixed here. Both switch points (the preamble
+ * declaration and the slope force chunk) resolve through
+ * this one predicate so they cannot drift apart.
+ */
+export function velocitySlopeSamplerReturned(options?: {
+  ruleVelEffects?: boolean;
+  flowForce?: boolean;
+  particleRulesLive?: boolean;
+  mergedSupply?: boolean;
+  fieldInstances?: boolean;
+  pathAssets?: boolean;
+  crowdPathAssets?: boolean;
+  emitterList?: boolean;
+  pathFollow?: boolean;
+}): boolean {
+  if (options?.ruleVelEffects) return true;
+  let additions = 0;
+  if (options?.flowForce) additions += 1;
+  if (options?.mergedSupply) {
+    additions += 1;
+  } else {
+    if (options?.particleRulesLive) additions += 1;
+    if (options?.fieldInstances || options?.pathAssets || options?.crowdPathAssets
+      || options?.emitterList || options?.pathFollow) additions += 1;
+  }
+  return additions >= 2;
+}
+
 export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions): string {
   const assembled = VEL_FRAG_PREAMBLE_HEAD
     + (options?.grainsFullScan ? VEL_FRAG_PREAMBLE_GRAINS_SCAN + VEL_FRAG_PREAMBLE_GRAINS_CELL : '')
@@ -941,14 +1075,16 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
     + (options?.rigidFree ? VEL_FRAG_PREAMBLE_RIGID_FREE : '')
     + (options?.mergedSupply ? VEL_FRAG_PREAMBLE_MERGED : '')
     + (options?.particleRulesLive && !options?.mergedSupply ? VEL_FRAG_PREAMBLE_RULE_LIVE : '')
+    + (options?.ruleVelEffects ? VEL_FRAG_PREAMBLE_RULE_VEL_FX : '')
     + (options?.spawnAlloc ? VEL_FRAG_PREAMBLE_SPAWN_ALLOC : '')
     + (options?.spawnEventDemand ? VEL_FRAG_PREAMBLE_SPAWN_EVENT_DEMAND : '')
     + (options?.emitterVelocity && !options?.emitterList ? VEL_FRAG_PREAMBLE_EMITTER_VEL : '')
-    + ((options?.fieldInstances || options?.pathAssets || options?.crowdPathAssets || options?.emitterList) && !options?.mergedSupply ? VEL_FRAG_PREAMBLE_COLUMN : '')
+    + ((options?.fieldInstances || options?.pathAssets || options?.crowdPathAssets || options?.emitterList || options?.pathFollow) && !options?.mergedSupply ? VEL_FRAG_PREAMBLE_COLUMN : '')
     + (options?.emitterList ? VEL_FRAG_PREAMBLE_EMITTER_LIST : '')
     + (options?.fieldInstances ? VEL_FRAG_PREAMBLE_FIELDS : '')
     + (options?.fieldExt ? VEL_FRAG_PREAMBLE_FIELDS_EXT : '')
-    + (options?.pathAssets || options?.crowdPathAssets ? VEL_FRAG_PREAMBLE_PATHS : '')
+    + (options?.pathAssets || options?.crowdPathAssets || options?.pathFollow ? VEL_FRAG_PREAMBLE_PATHS : '')
+    + (options?.pathFollow ? VEL_FRAG_PREAMBLE_PATH_FOLLOW : '')
     + (options?.relDrag ? VEL_FRAG_PREAMBLE_REL_DRAG : '')
     + (options?.targetSpeed ? VEL_FRAG_PREAMBLE_TARGET_SPEED : '')
     + (options?.ageFreeVelocity ? VEL_FRAG_PREAMBLE_AGE_FREE_VELOCITY : '')
@@ -980,9 +1116,28 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
   // GS-07: the flow variant spends the flow-field sampler,
   // so it gives the unit back the same way (2026-12-01 fix —
   // without it the flow program measured 17 units).
-  return options?.particleRulesLive || options?.fieldInstances || options?.pathAssets || options?.crowdPathAssets || options?.emitterList || options?.flowForce
+  // RULE-ACTION-GPU enablement: the velocity-effects
+  // variant spends the one carrier sampler, so it gives
+  // the unit back the same way — and takes the slope
+  // give-back (R2 stage 2) on top, because the live
+  // variant always stands alongside it and the spawn-order
+  // give-back is therefore already spent (see
+  // VEL_FRAG_SLOPE_DECL_STOCK).
+  // Defect B (2026-12-01): the same arithmetic applies to
+  // every pair of sampler ADDITIONS (the flow sampler, the
+  // live sampler, the shared column sampler) — they all
+  // spend the one spawn-order give-back, so two additions
+  // (flow + live was the confirmed case) measured 17. The
+  // slope give-back is now taken compositionally whenever
+  // the spawn-order give-back cannot pay alone
+  // (velocitySlopeSamplerReturned).
+  const spawnOrderReturned = options?.particleRulesLive || options?.fieldInstances || options?.pathAssets || options?.crowdPathAssets || options?.emitterList || options?.flowForce || options?.ruleVelEffects || options?.pathFollow;
+  const withSpawnOrder = spawnOrderReturned
     ? assembled.replace(VEL_FRAG_SPAWN_ORDER_DECL_STOCK, VEL_FRAG_SPAWN_ORDER_DECL_LIVE)
     : assembled;
+  return velocitySlopeSamplerReturned(options)
+    ? withSpawnOrder.replace(VEL_FRAG_SLOPE_DECL_STOCK, VEL_FRAG_SLOPE_DECL_DERIVED)
+    : withSpawnOrder;
 }
 
 export const VEL_FRAG_PREAMBLE = buildVelocityPreamble();

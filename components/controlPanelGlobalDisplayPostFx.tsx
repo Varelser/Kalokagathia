@@ -74,8 +74,8 @@ export const GlobalDisplayPostFxSection: React.FC<GlobalDisplayEffectsSharedProp
           value={config.postFxStackProfile}
           options={[
             { label: 'Manual', val: 'manual' },
-            { label: 'Touch', val: 'touch-feedback' },
-            { label: 'Particular', val: 'particular-glow' },
+            { label: 'Praxis', val: 'touch-feedback' },
+            { label: 'Konis', val: 'particular-glow' },
             { label: 'Retro', val: 'retro-feedback' },
             { label: 'Dream', val: 'dream-smear' },
           ]}
@@ -292,6 +292,9 @@ export const GlobalDisplayPostFxSection: React.FC<GlobalDisplayEffectsSharedProp
             <Slider label="Glitch Amount" value={config.postGlitchAmount} min={0} max={0.25} step={0.005} onChange={(v) => updateConfig('postGlitchAmount', v)} />
             <Slider label="Glitch Bands" value={config.postGlitchBands} min={2} max={128} step={1} onChange={(v) => updateConfig('postGlitchBands', Math.round(v))} />
             <Slider label="Glitch Rate" value={config.postGlitchRate} min={0.5} max={30} step={0.5} onChange={(v) => updateConfig('postGlitchRate', v)} />
+            <Slider label="Glitch Blocks （二次元ブロックの崩れ）" value={config.postGlitchBlocks} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postGlitchBlocks', v)} />
+            <Slider label="Glitch Channel Shift （色チャンネルのずれ）" value={config.postGlitchChannelShift} min={0} max={0.1} step={0.002} onChange={(v) => updateConfig('postGlitchChannelShift', v)} />
+            <Slider label="Glitch Channel Drop （色チャンネルの欠落）" value={config.postGlitchChannelDrop} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postGlitchChannelDrop', v)} />
             <div className="mt-1 text-[9px] leading-relaxed text-white/40">
               横バンドの一部を決定的ハッシュで水平にずらします（データモッシュ＝フレーム間の動き転送は対象外）。パターン時間はパス内部のフレームカウンタで量子化するため、決定的レンダーで再現します。
             </div>
@@ -362,41 +365,41 @@ export const GlobalDisplayPostFxSection: React.FC<GlobalDisplayEffectsSharedProp
         {config.postRadialBlurEnabled && (
           <Slider label="Radial Blur Strength" value={config.postRadialBlurStrength} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postRadialBlurStrength', v)} />
         )}
-        <div className="mb-1 mt-4 text-[9px] uppercase tracking-widest opacity-60">LightFX (Shine / Starglow / Lux)</div>
+        <div className="mb-1 mt-4 text-[9px] uppercase tracking-widest opacity-60">LightFX (Auge / Aster / Phos)</div>
         <div className="mt-1 text-[9px] leading-relaxed text-white/40">
           光源位置（画面UV）を共有する光のポスト段（Phase D）。筋とグリントは画面自身の高輝度部から抽出するのでモノクロのまま色は付かず、ブランド単色やグラデーションの色はそのまま受け継ぎます。全て既定 OFF で、OFF の間は段自体が無く従来出力と同一です。
         </div>
         <Slider label="Light Position X" value={config.postLightX} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postLightX', v)} />
         <Slider label="Light Position Y" value={config.postLightY} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postLightY', v)} />
         <Toggle
-          label="Shine (放射光)"
+          label="Auge (放射光)"
           value={config.postShineEnabled}
           options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
           onChange={(v) => updateConfig('postShineEnabled', v)}
         />
         {config.postShineEnabled && (
           <>
-            <Slider label="Shine Intensity" value={config.postShineIntensity} min={0} max={3} step={0.05} onChange={(v) => updateConfig('postShineIntensity', v)} />
-            <Slider label="Shine Length" value={config.postShineLength} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postShineLength', v)} />
-            <Slider label="Shine Threshold" value={config.postShineThreshold} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postShineThreshold', v)} />
-            <Slider label="Shine Density Attenuation" value={config.postShineDensity} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postShineDensity', v)} />
+            <Slider label="Auge Intensity" value={config.postShineIntensity} min={0} max={3} step={0.05} onChange={(v) => updateConfig('postShineIntensity', v)} />
+            <Slider label="Auge Length" value={config.postShineLength} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postShineLength', v)} />
+            <Slider label="Auge Threshold" value={config.postShineThreshold} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postShineThreshold', v)} />
+            <Slider label="Auge Density Attenuation" value={config.postShineDensity} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postShineDensity', v)} />
           </>
         )}
         <Toggle
-          label="Starglow (十字グリント)"
+          label="Aster (十字グリント)"
           value={config.postStarglowEnabled}
           options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
           onChange={(v) => updateConfig('postStarglowEnabled', v)}
         />
         {config.postStarglowEnabled && (
           <>
-            <Slider label="Starglow Intensity" value={config.postStarglowIntensity} min={0} max={3} step={0.05} onChange={(v) => updateConfig('postStarglowIntensity', v)} />
-            <Slider label="Starglow Length" value={config.postStarglowLength} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postStarglowLength', v)} />
-            <Slider label="Starglow Threshold" value={config.postStarglowThreshold} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postStarglowThreshold', v)} />
-            <Slider label="Starglow Shimmer (きらめき)" value={config.postStarglowShimmer} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postStarglowShimmer', v)} />
-            <Slider label="Starglow Shimmer Speed" value={config.postStarglowShimmerSpeed} min={0.1} max={4} step={0.05} onChange={(v) => updateConfig('postStarglowShimmerSpeed', v)} />
+            <Slider label="Aster Intensity" value={config.postStarglowIntensity} min={0} max={3} step={0.05} onChange={(v) => updateConfig('postStarglowIntensity', v)} />
+            <Slider label="Aster Length" value={config.postStarglowLength} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postStarglowLength', v)} />
+            <Slider label="Aster Threshold" value={config.postStarglowThreshold} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postStarglowThreshold', v)} />
+            <Slider label="Aster Shimmer (きらめき)" value={config.postStarglowShimmer} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postStarglowShimmer', v)} />
+            <Slider label="Aster Shimmer Speed" value={config.postStarglowShimmerSpeed} min={0.1} max={4} step={0.05} onChange={(v) => updateConfig('postStarglowShimmerSpeed', v)} />
             <Toggle
-              label="Starglow Diagonal (8方向)"
+              label="Aster Diagonal (8方向)"
               value={config.postStarglowDiagonal}
               options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
               onChange={(v) => updateConfig('postStarglowDiagonal', v)}
@@ -404,7 +407,7 @@ export const GlobalDisplayPostFxSection: React.FC<GlobalDisplayEffectsSharedProp
           </>
         )}
         <Toggle
-          label="Lux (光源の可視化)"
+          label="Phos (光源の可視化)"
           value={config.postLuxEnabled}
           options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
           onChange={(v) => updateConfig('postLuxEnabled', v)}
@@ -635,6 +638,9 @@ export const GlobalDisplayPostFxSection: React.FC<GlobalDisplayEffectsSharedProp
           <>
             <Slider label="Decay （残像の減衰）" value={config.layer1BrushAccumDecay} min={0} max={0.99} step={0.01} onChange={(v) => updateConfig('layer1BrushAccumDecay', v)} />
             <Slider label="Strength （蓄積の強さ）" value={config.layer1BrushAccumStrength} min={0} max={2} step={0.05} onChange={(v) => updateConfig('layer1BrushAccumStrength', v)} />
+            <Toggle label="Overlap （重ね方）" value={config.layer1BrushAccumBlend} options={[{ label: 'Max', val: 'max' }, { label: 'Add', val: 'add' }, { label: 'Screen', val: 'screen' }]} onChange={(v) => updateConfig('layer1BrushAccumBlend', v)} />
+            <Toggle label="Profile （筆の形）" value={config.layer1BrushAccumProfile} options={[{ label: 'Flat', val: 'flat' }, { label: 'Round', val: 'round' }, { label: 'Sharp', val: 'sharp' }]} onChange={(v) => updateConfig('layer1BrushAccumProfile', v)} />
+            <Slider label="Field Follow （場への追従）" value={config.layer1BrushAccumFieldFollow} min={0} max={1} step={0.01} onChange={(v) => updateConfig('layer1BrushAccumFieldFollow', v)} />
             <div className="mt-1 text-[9px] leading-relaxed text-white/40">
               ブラシ線（レイヤー2のブラシ接続スタイル）だけを専用の蓄積バッファに残し、筆が通った跡が残って重なっていく段です。ライブ表示専用で、決定論書き出しには入りません（フィードバック段と同じ扱い）。OFF の間は段自体が無く、出力は従来と完全一致します。
             </div>

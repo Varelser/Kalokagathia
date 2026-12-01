@@ -2,6 +2,8 @@ import React from 'react';
 
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
 import { PyroSourcesRow } from './controlPanelPyroSourcesRow';
+import { CurveAssetsRow } from './controlPanelCurveAssetsRow';
+import { StrokePresetRow } from './controlPanelStrokePresetRow';
 
 import { Slider, Toggle } from './controlPanelParts';
 import {
@@ -472,7 +474,7 @@ const PathAssetSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, u
     <div className="mt-3">
       <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">Path Assets （パス資産・第2段B2）</div>
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        パスを「点列の資産」として扱います。上の Path 文字列が資産のパス0、その後に JSON リストと SVG のサブパスが続きます（合計8本まで、各64点まで、closed で閉ループ）。現在 {resolved.paths.length} 本のパスが有効です{resolved.extended ? '（拡張資産：列テクスチャ供給）' : ''}。Path Slot（0〜3）を指定すると、粒子は属性スロットの値でパスを選びます（-1 は全員パス0）。発生源（Emission Source）の path は資産のパス0を使います。
+        パスを「点列の資産」として扱います。上の Path 文字列が資産のパス0、その後に JSON リスト、SVG のサブパス、カーブ資産のカーブが続きます（合計8本まで、各64点まで、closed で閉ループ）。現在 {resolved.paths.length} 本のパスが有効です{resolved.extended ? '（拡張資産：列テクスチャ供給）' : ''}。Path Slot（0〜3）を指定すると、粒子は属性スロットの値でパスを選びます（-1 は全員パス0）。発生源（Emission Source）の path は資産のパス0を使います。
       </div>
       <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">Paths (JSON)</div>
       <textarea
@@ -493,6 +495,7 @@ const PathAssetSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, u
         </button>
       )}
       <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">Authored Path (SVG)</div>
+      <StrokePresetRow value={svgDraft ?? config.gpgpuSteerSeekPathSvg} onPick={(svg) => setSvgDraft(svg)} />
       <textarea
         value={svgDraft ?? config.gpgpuSteerSeekPathSvg}
         onChange={(event) => setSvgDraft(event.target.value)}
@@ -514,6 +517,66 @@ const PathAssetSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, u
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
         SVG はモーフと同じ正規化空間で読み、サブパスごとに弧長で32点にサンプリングして z=0 平面へ置きます。空欄が従来同一（資産は Path 文字列のみ）です。群衆（Crowd）が有効な間、拡張資産はレガシーの8点供給のままになります。
       </div>
+      <CurveAssetsRow config={config} updateConfig={updateConfig} />
+    </div>
+  );
+};
+
+/** Path follow for the main pool (PATH-FOLLOW): the asset's
+ *  follow walk as a built-in force with its OWN selection
+ *  and per-path speeds (independent of the steering / crowd
+ *  specification above), plus the attachment hold whose
+ *  state lives in two attribute slots named pathAttachArc /
+ *  pathAttachPath. The speeds list is edited as a draft
+ *  text (comma-separated, one per path index), the same
+ *  draft + apply discipline as the path list. */
+const PathFollowSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const [speedsDraft, setSpeedsDraft] = React.useState<string | null>(null);
+  const resolved = resolvePathAsset(config);
+  const speedsText = (config.gpgpuPathFollowSpeeds ?? []).join(', ');
+  return (
+    <div className="mt-4 border-t border-white/10 pt-4">
+      <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">Path Follow （本体パス追従・PATH-FOLLOW）</div>
+      <Toggle label="Path Follow （パス資産を本体フォースで追従）" value={config.gpgpuPathFollowEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuPathFollowEnabled', v)} />
+      {config.gpgpuPathFollowEnabled && (
+        <>
+          <Slider label="Strength （強さ）" value={config.gpgpuPathFollowStrength} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuPathFollowStrength', v)} />
+          <Slider label="Path Index （追従するパスの番号）" value={config.gpgpuPathFollowPathIndex} min={0} max={7} step={1} onChange={(v) => updateConfig('gpgpuPathFollowPathIndex', Math.round(v))} />
+          <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">Speeds （パスごとの速度・カンマ区切り）</div>
+          <input
+            value={speedsDraft ?? speedsText}
+            onChange={(event) => setSpeedsDraft(event.target.value)}
+            spellCheck={false}
+            className="mt-1 w-full rounded bg-black/40 border border-white/15 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
+            placeholder="2, 3.5, 1"
+          />
+          {speedsDraft !== null && speedsDraft !== speedsText && (
+            <button
+              type="button"
+              onClick={() => {
+                const parsed = speedsDraft.split(',').map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0);
+                updateConfig('gpgpuPathFollowSpeeds', parsed);
+                setSpeedsDraft(null);
+              }}
+              className="mt-1 rounded border border-white/25 px-2 py-1 text-[10px] text-white/85 hover:border-white/50"
+            >
+              速度リストを適用
+            </button>
+          )}
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+            現在 {resolved.paths.length} 本のパスが有効です。番号が範囲外なら最後のパスに丸めます。速度の無い番号は既定速度2で追従します。先読み距離は速度×0.25秒の法則で決まります。ステアリング／群衆のパス指定とは独立です。
+          </div>
+        </>
+      )}
+      <Toggle label="Path Attach （付着の保持）" value={config.gpgpuPathFollowAttachEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuPathFollowAttachEnabled', v)} />
+      {config.gpgpuPathFollowAttachEnabled && (
+        <>
+          <Slider label="Attach Strength （保持の強さ）" value={config.gpgpuPathFollowAttachStrength} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuPathFollowAttachStrength', v)} />
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+            付着状態は属性スロットに持ちます。第1属性セット（Attr Names）のいずれかのスロット名を pathAttachArc（弧位置）と pathAttachPath（パス番号+1、0で未付着）にすると、その値を持つ粒子がパスの点へ保持されます。第2属性セットのスロットは速度パスから読めないため保持は効きません。
+          </div>
+        </>
+      )}
     </div>
   );
 };
@@ -741,6 +804,48 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
           ライブルールの spawn アクションに一致した主プール粒子が、その場で再発生します（Aux の ruleSpawn が子を生む信号と同じ REP bit13 を主プール側で消費）。spawn アクションを含むライブルールが必要です。
         </div>
       )}
+      <Toggle label="Kin Spawn （同系スポーン — 主プールへの生成）" value={config.gpgpuSpawnKinEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuSpawnKinEnabled', v)} />
+      {config.gpgpuSpawnKinEnabled && (
+        <>
+          <Slider label="Kin Spawn Max Total （総量上限・場面全体の子の総数）" value={config.gpgpuSpawnKinMaxTotal} min={0} max={1000000} step={1} onChange={(v) => updateConfig('gpgpuSpawnKinMaxTotal', Math.round(v))} />
+          <Slider label="Kin Spawn Per Trigger （契機ごとの上限）" value={config.gpgpuSpawnKinPerTrigger} min={1} max={64} step={1} onChange={(v) => updateConfig('gpgpuSpawnKinPerTrigger', Math.round(v))} />
+          <Slider label="Kin Spawn Max Generation （世代の深さの上限）" value={config.gpgpuSpawnKinMaxGeneration} min={0} max={16} step={1} onChange={(v) => updateConfig('gpgpuSpawnKinMaxGeneration', Math.round(v))} />
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+            同じ spawn 信号の第三の消費です。一致した粒子が、主プールの空きスロットへ子を生みます（子は同じプールの完全な粒子）。空きが無ければ生まず、生めなかった数は数えて示します。既存粒子を置き換えてまで生むことはしません。子の世代は親+1で、深さの上限を超える生成は止まります。
+          </div>
+        </>
+      )}
+      <Toggle label="Crowd Flow （群衆フロー場 — パスから生成）" value={config.gpgpuCrowdFlowEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuCrowdFlowEnabled', v)} />
+      {config.gpgpuCrowdFlowEnabled && (
+        <>
+          <Slider label="Crowd Flow Strength （フロー場の強さ）" value={config.gpgpuCrowdFlowStrength} min={0} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuCrowdFlowStrength', v)} />
+          <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">Crowd Populate （集団の生成定義・JSON）</div>
+          <textarea
+            value={config.gpgpuCrowdPopulate}
+            onChange={(e) => updateConfig('gpgpuCrowdPopulate', e.target.value)}
+            rows={4}
+            spellCheck={false}
+            placeholder='[{"entryPath":0,"flowPath":0,"density":40,"speed":1,"spread":0.05}]'
+            className="mt-1 w-full rounded border border-white/15 bg-black/40 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
+          />
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+            入口パス（entryPath）に沿って密度（density＝長さあたりの個数）で生成し、初速はフローパス（flowPath）から生成した場に沿わせます。生成の計画は決定的に計算されます（ベイクへの接続は後段）。
+          </div>
+        </>
+      )}
+      <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">Crowd States （群衆の状態定義・単位2）</div>
+      <textarea
+        value={config.gpgpuCrowdStates}
+        onChange={(e) => updateConfig('gpgpuCrowdStates', e.target.value)}
+        rows={4}
+        spellCheck={false}
+        placeholder='{"states":[{"name":"wander","pursue":0,"evade":0,"meander":1}],"transitions":[]}'
+        className="mt-1 w-full rounded border border-white/15 bg-black/40 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
+      />
+      <Slider label="Crowd Variation （行動の個体差・広がり）" value={config.gpgpuCrowdVariation} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuCrowdVariation', v)} />
+      <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+        状態の定義が空の間は従来の固定の状態集合（うろつき／追跡／逃避）が既定の定義として働きます。遷移の条件の指標は WP28 の条件側が供給します。グループ定義の behaviorState で集団ごとに状態を割り当てられます。
+      </div>
       <Toggle label="Boundary Kill （境界キル）" value={config.gpgpuKillBoundary} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuKillBoundary', v)} />
       <Toggle label="Mask Kill （マスクキル）" value={config.gpgpuKillMask} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuKillMask', v)} />
       <Slider label="Collision Life Loss （衝突の寿命消費・接触1秒あたり）" value={config.gpgpuCollisionLifeLoss} min={0} max={10} step={0.1} onChange={(v) => updateConfig('gpgpuCollisionLifeLoss', v)} />
@@ -1121,6 +1226,9 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
       )}
     </div>
 
+    {/* Path follow for the main pool (PATH-FOLLOW) */}
+    <PathFollowSection config={config} updateConfig={updateConfig} />
+
     {/* Field instances + layers (Grammar 2.0 stage 2, B1) */}
     <FieldInstancesSection config={config} updateConfig={updateConfig} />
 
@@ -1223,11 +1331,13 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
               <Slider label="DEM Stiffness （法線バネ剛性の倍率）" value={config.gpgpuGrainsDemStiffness} min={0.05} max={20} step={0.05} onChange={(v) => updateConfig('gpgpuGrainsDemStiffness', v)} />
               <Slider label="DEM Tangential Ratio （接線剛性比 kt/kn）" value={config.gpgpuGrainsDemTangentialRatio} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuGrainsDemTangentialRatio', v)} />
               <Slider label="DEM Rolling Friction （転がり抵抗）" value={config.gpgpuGrainsDemRollingFriction} min={0} max={4} step={0.01} onChange={(v) => updateConfig('gpgpuGrainsDemRollingFriction', v)} />
+              <Slider label="DEM Clump Offset （2球ダンベル: 0=単一球、値=小球中心のずらし）" value={config.gpgpuGrainsDemClump} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuGrainsDemClump', v)} />
+              <Slider label="DEM Clump Shape （粒の形状: 0=球、1=四面体、2=三連鎖）" value={config.gpgpuGrainsDemClumpShape} min={0} max={2} step={1} onChange={(v) => updateConfig('gpgpuGrainsDemClumpShape', v)} />
               <Slider label="DEM Local Damping （局所減衰）" value={config.gpgpuGrainsDemLocalDamping} min={0} max={0.9} step={0.01} onChange={(v) => updateConfig('gpgpuGrainsDemLocalDamping', v)} />
               <Slider label="DEM History Slots （接触履歴数 K）" value={config.gpgpuGrainsDemHistorySlots} min={4} max={16} step={1} onChange={(v) => updateConfig('gpgpuGrainsDemHistorySlots', v)} />
               <Toggle label="DEM Auto Quality （自動でサブステップ調整）" value={config.gpgpuGrainsDemAutoQuality} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuGrainsDemAutoQuality', v)} />
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                DEM が有効な間は WebGPU 経路で解かれ、上の山ソルバ系キー（剛性・凝集・投影・XSPH・速度更新など）と Pile は働きません。粒径・摩擦・反発は共通です。安息角を指定すると、実測の較正テーブルから摩擦と転がり抵抗の組が引かれます（較正場面での到達範囲は約17〜33度）。WebGPU が使えない環境では従来の解法に自動で戻ります。
+                DEM が有効な間は WebGPU 経路で解かれ、上の山ソルバ系キー（剛性・凝集・投影・XSPH・速度更新など）と Pile は働きません。粒径・摩擦・反発は共通です。安息角を指定すると、実測の較正テーブルから摩擦と転がり抵抗の組が引かれます（球形の粒での較正場面の到達範囲は約17〜33度）。より急な山は DEM Clump Shape で粒を非球形にすると得られ、四面体（1）は安息角40度帯の認定構成（第10案）です。WebGPU が使えない環境では従来の解法に自動で戻ります。
               </div>
             </>
           )}
@@ -1237,7 +1347,7 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
 
     {/* Pyro (Phase AS): particle-side temperature / buoyancy */}
     <div className="mt-4 border-t border-white/10 pt-4">
-      <Toggle label="Pyro （温度・浮力ソルバ）" value={config.gpgpuPyroEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuPyroEnabled', v)} />
+      <Toggle label="Phlox （温度・浮力ソルバ）" value={config.gpgpuPyroEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuPyroEnabled', v)} />
       {config.gpgpuPyroEnabled && (
         <>
           <Slider label="Temperature （放出温度）" value={config.gpgpuPyroTemperature} min={0} max={3} step={0.05} onChange={(v) => updateConfig('gpgpuPyroTemperature', v)} />
@@ -1256,7 +1366,7 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
         temperature / pressure projection on a real 3D grid, fog
         feed, particle coupling, vorticity, combustion. */}
     <div className="mt-4 border-t border-white/10 pt-4">
-      <Toggle label="Pyro Grid （グリッドソルバ）" value={config.gpgpuPyroGridEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuPyroGridEnabled', v)} />
+      <Toggle label="Phlox Grid （グリッドソルバ）" value={config.gpgpuPyroGridEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuPyroGridEnabled', v)} />
       {config.gpgpuPyroGridEnabled && (
         <>
           <Toggle
@@ -1288,7 +1398,7 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
             </>
           )}
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-            密度・温度をフォグ層へ供給し（レイヤー側の Pyro 量で効きます）、粒子結合は Blend が 0 より大きいときだけ働きます。ε と燃料は 0 で従来同一です。Raymarch はグリッドの密度場そのものをドメイン箱の視線積分で描く経路で、ステップ数はグリッド解像度とは独立に効きます（既定は Fog で従来同一）。
+            密度・温度をフォグ層へ供給し（レイヤー側の Phlox 量で効きます）、粒子結合は Blend が 0 より大きいときだけ働きます。ε と燃料は 0 で従来同一です。Raymarch はグリッドの密度場そのものをドメイン箱の視線積分で描く経路で、ステップ数はグリッド解像度とは独立に効きます（既定は Fog で従来同一）。
           </div>
         </>
       )}

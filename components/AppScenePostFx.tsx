@@ -29,6 +29,8 @@ import { RadialBlurPass } from './radialBlurPass';
 import { MotionBlurPass } from './motionBlurPass';
 import { resolveMotionBlurSettings } from '../lib/motionBlur';
 import { resolveEffectiveDofFocusDistance, useDofFocusSource } from '../lib/dofTracking';
+import { resolvePhysicalBokehScale, resolvePhysicalExposure } from '../lib/cameraPhysicalModel';
+import { resolveBrushAccumStyle } from '../lib/brushAccumStyle';
 import { LightFxPass } from './lightFxPass';
 import { OutputGradePass } from './outputGradePass';
 import { ChromaKeyPass } from './chromaKeyPass';
@@ -45,6 +47,7 @@ import { PixelSortPass } from './pixelSortPass';
 import { CellularPass } from './cellularPass';
 import { MoirePass } from './moirePass';
 import { getGradImageTexture } from '../lib/gradImageTexture';
+import { clampGlitchBlocks, clampGlitchChannelDrop, clampGlitchChannelShift } from '../lib/glitchField';
 import { resolveMapSourceTexture } from '../lib/terrainDerivedMaps';
 import { displaceChannelIndex } from '../lib/postFxMath';
 import { afMapSource, parseAfMapSource, resolveAfMapSourceTexture } from '../lib/mapSourceSupply';
@@ -152,11 +155,17 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
   React.useEffect(() => () => brushAccumPass.dispose(), [brushAccumPass]);
   brushAccumPass.decay = config.layer1BrushAccumDecay;
   brushAccumPass.strength = config.layer1BrushAccumStrength;
+  {
+    const brushStyle = resolveBrushAccumStyle(config);
+    brushAccumPass.blendMode = brushStyle.blendIndex;
+    brushAccumPass.profileMode = brushStyle.profileIndex;
+    brushAccumPass.fieldFollow = brushStyle.fieldFollow;
+  }
   brushAccumPass.sceneRoot = useThree((state) => state.scene);
   brushAccumPass.viewCamera = useThree((state) => state.camera);
   const outputGradePass = React.useMemo(() => new OutputGradePass(), []);
   React.useEffect(() => () => outputGradePass.dispose(), [outputGradePass]);
-  outputGradePass.exposure = config.postExposure;
+  outputGradePass.exposure = resolvePhysicalExposure(config);
   outputGradePass.aces = config.postToneMapping === 'aces';
   outputGradePass.silver = config.postToneMapping === 'silver';
   outputGradePass.silverMono = !colorMasterEnabled(config);
@@ -237,6 +246,9 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
   glitchPass.amount = config.postGlitchAmount;
   glitchPass.bands = config.postGlitchBands;
   glitchPass.rate = config.postGlitchRate;
+  glitchPass.blocks = clampGlitchBlocks(config.postGlitchBlocks);
+  glitchPass.channelShift = clampGlitchChannelShift(config.postGlitchChannelShift);
+  glitchPass.channelDrop = clampGlitchChannelDrop(config.postGlitchChannelDrop);
   // Pixel sort (Phase AM): stateless across frames.
   const pixelSortPass = React.useMemo(() => new PixelSortPass(), []);
   React.useEffect(() => () => pixelSortPass.dispose(), [pixelSortPass]);
@@ -416,7 +428,7 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
                 key={stage}
                 focusDistance={effectiveDofFocusDistance}
                 focalLength={config.postDofFocalLength}
-                bokehScale={config.postDofBokehScale}
+                bokehScale={resolvePhysicalBokehScale(config)}
               />
             );
           case 'motion-blur':

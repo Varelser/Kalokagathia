@@ -1,4 +1,6 @@
 import { SPLAT_CUTOFF_SIGMA } from "../lib/gpgpuSplat";
+import { SH_DEGREE_0_BASIS } from "../lib/gaussianSplattingExport";
+import { SH_DEGREE_1_BASIS } from "../lib/gpgpuSplatSh";
 import { OIT_ACCUM_UNIFORMS_GLSL, OIT_WEIGHT_GLSL } from "../lib/oitComposite";
 import { SCENE_DEPTH_GLSL } from "../lib/sceneDepth";
 
@@ -40,6 +42,11 @@ import { SCENE_DEPTH_GLSL } from "../lib/sceneDepth";
 // enables it only while the colour master is on
 // (splatColumnsColorActive in lib/gpgpuSplatColumns.ts);
 // with the master off the columns splat also keeps its tint.
+// GS-15 premise work adds one Fast Path sub-variant for
+// exactly that master-off state: when the columns payload
+// carries a per-splat shY (file ingest only), the vertex
+// composes the colour from Y = shY · SH_DEGREE_0_BASIS + 0.5
+// instead of the tint's luminance (the shYPath option).
 
 const CUTOFF = SPLAT_CUTOFF_SIGMA.toFixed(1);
 const CUTOFF_SQ = (SPLAT_CUTOFF_SIGMA * SPLAT_CUTOFF_SIGMA).toFixed(1);
@@ -130,6 +137,19 @@ const SPLAT_VERT_HEAD_FAST_PREEXPOSURE = /* glsl */ `uniform float uPreExposure;
 const SPLAT_VERT_HEAD_FAST = SPLAT_VERT_HEAD_CORE
   + SPLAT_VERT_HEAD_VARYING + SPLAT_VERT_HEAD_QUAT
   + SPLAT_VERT_HEAD_FAST_PREEXPOSURE;
+
+// SH monochrome head (GS-15 premise work): the Fast Path
+// head plus the one uniform the SH variant reads — the
+// columns colour payload, whose fourth component carries
+// the per-splat shY for ingested sets (SplatColumns.hasShY).
+// Only the SH variant declares it; the Fast Path string
+// above stays byte-identical.
+const SPLAT_VERT_HEAD_FAST_SHY = /* glsl */ `  uniform sampler2D uSplatColorTex;
+`;
+
+const SPLAT_VERT_HEAD_FAST_SH = SPLAT_VERT_HEAD_CORE
+  + SPLAT_VERT_HEAD_VARYING + SPLAT_VERT_HEAD_QUAT
+  + SPLAT_VERT_HEAD_FAST_PREEXPOSURE + SPLAT_VERT_HEAD_FAST_SHY;
 
 const SPLAT_VERT_BODY_MAIN = /* glsl */ `
   void main() {
@@ -229,9 +249,57 @@ const SPLAT_VERT_BODY_FAST_TAIL = /* glsl */ `    float splatLuma = dot(uColor, 
   }
 `;
 
+// SH monochrome body tail (GS-15 premise work): instead of
+// the tint's luminance, the colour is composed from the
+// per-splat single-coefficient SH carried in the colour
+// payload's fourth component — Y = shY * SH_DEGREE_0_BASIS
+// + 0.5, the degree-0 reconstruction (the same constant the
+// GLB reader reconstructs colours with). shY itself is the
+// Rec.709-weighted sum of the splat's degree-0 coefficients
+// (lib/gaussianSplatIngest.ts), so this variant's output is
+// the colour path's Rec.709 luminance of the DC colour by
+// construction — the GS-15 gate-2 equivalence's object. The
+// fragment side is unchanged (the luminance rides vColor,
+// so the analytic-AA variant serves as-is).
+const SPLAT_VERT_BODY_FAST_SH_TAIL = /* glsl */ `    float splatY = texture2D(uSplatColorTex, particleUv).a * ${SH_DEGREE_0_BASIS} + 0.5;
+    vColor = vec4(vec3(splatY * uPreExposure), opacity);
+  }
+`;
+
+// Degree-1 SH colour (colour bundle S5, stage 1): the
+// uniforms the SH colour variant reads — the coefficient
+// payload texture ((texSize * 3) × texSize, texel k of a
+// splat holds coefficient k for R/G/B) and the payload
+// grid side. Only the SH colour variant declares them.
+const SPLAT_VERT_SH1_UNIFORMS = /* glsl */ `  uniform sampler2D uSplatSh1Tex;
+  uniform float uSplatSh1TexSize;
+`;
+
+// The colour-enabled block's SH form: the DC colour the
+// payload carries is extended by the degree-1 term for
+// the view direction (camera to splat centre, in the
+// drawn world frame — modelMatrix carries the centre
+// there). Term for term the twin in lib/gpgpuSplatSh.ts,
+// including the clamp at zero.
+const SPLAT_VERT_BODY_COLOR_SH1_BLOCK = /* glsl */ `    vec3 splatColor = uColor;
+    if (uSplatColorEnabled) {
+      vec3 dcColor = texture2D(uSplatColorTex, particleUv).rgb;
+      vec3 shDir = normalize((modelMatrix * vec4(center, 1.0)).xyz - cameraPosition);
+      float shTexelX = floor(particleUv.x * uSplatSh1TexSize) * 3.0;
+      float shRowY = (floor(particleUv.y * uSplatSh1TexSize) + 0.5) / uSplatSh1TexSize;
+      vec3 shC0 = texture2D(uSplatSh1Tex, vec2((shTexelX + 0.5) / (uSplatSh1TexSize * 3.0), shRowY)).rgb;
+      vec3 shC1 = texture2D(uSplatSh1Tex, vec2((shTexelX + 1.5) / (uSplatSh1TexSize * 3.0), shRowY)).rgb;
+      vec3 shC2 = texture2D(uSplatSh1Tex, vec2((shTexelX + 2.5) / (uSplatSh1TexSize * 3.0), shRowY)).rgb;
+      vec3 shColor = max(dcColor + ${SH_DEGREE_1_BASIS} * (-shDir.y * shC0 + shDir.z * shC1 - shDir.x * shC2), vec3(0.0));
+      splatColor *= shColor;
+    }
+`;
+
 const SPLAT_VERT_BODY = SPLAT_VERT_BODY_MAIN + SPLAT_VERT_BODY_COLOR;
 
 const SPLAT_VERT_BODY_FAST = SPLAT_VERT_BODY_MAIN + SPLAT_VERT_BODY_FAST_TAIL;
+
+const SPLAT_VERT_BODY_FAST_SH = SPLAT_VERT_BODY_MAIN + SPLAT_VERT_BODY_FAST_SH_TAIL;
 
 const SPLAT_FRAG_BODY = /* glsl */ `
   precision highp float;
@@ -335,6 +403,29 @@ export interface SplatShaderOptions {
    */
   monochromeFastPath?: boolean;
   /**
+   * SH monochrome variant (GS-15 premise work): a Fast Path
+   * sub-variant whose vertex composes the colour from the
+   * per-splat shY (the colour payload's fourth component)
+   * instead of the tint's luminance. Only ever selected
+   * while splatColumnsShYActive holds (columns form, shY
+   * payload present, colour master off — the Fast Path's
+   * own eligibility included), where the colour drives are
+   * inactive exactly as on the Fast Path. Off (the default)
+   * assembles the existing strings byte-identically.
+   */
+  shYPath?: boolean;
+  /**
+   * Degree-1 SH colour variant (colour bundle S5, stage
+   * 1): the colour path's DC texture read is replaced by
+   * the view-dependent degree-1 evaluation over the
+   * payload the ingest built (lib/gpgpuSplatSh.ts is the
+   * CPU twin). Only ever selected while splatSh1Active
+   * holds (columns form, degree-1 payload present, enable
+   * key on, colour master on). Off (the default)
+   * assembles the existing strings byte-identically.
+   */
+  sh1Path?: boolean;
+  /**
    * Weighted Blended OIT view depth (Wave C, item 6, stage
    * 1 — K6-6): declares vViewDepth and writes -mvCenter.z
    * after the clip line. Off (the default) assembles the
@@ -349,13 +440,99 @@ export interface SplatShaderOptions {
    * capture's private material ever builds this variant.
    */
   oitAccum?: boolean;
+  /**
+   * Colour ramp variant (gradient LUT + age colour on the
+   * splat path): declares the ramp uniforms and splices the
+   * ramp segment into the colour assembly. Selected only
+   * while the master-resolved config has the gradient or
+   * the age colour on (splatColorRampVariantOn in
+   * lib/gpgpuColorRamp.ts) — never with the Fast Path /
+   * SH variants (the master is off there by construction).
+   * Off (the default) assembles the existing strings
+   * byte-identically.
+   */
+  colorRamp?: boolean;
 }
+
+const SPLAT_VERT_COLOR_RAMP_UNIFORMS = /* glsl */ `  // Colour ramp expansion (gradient LUT + age colour on
+  // the splat path): the same uniform set the points draw's
+  // gradient / age colour read, minus the drivers the splat
+  // vertex cannot feed (velocity / prism / blackbody /
+  // noise — lib/gpgpuColorRamp.ts states the reachability;
+  // the supply enables uGradEnabled only for the drivers
+  // that reach). Declared only in this variant; the stock
+  // string stays byte-identical.
+  uniform bool      uGradEnabled;
+  uniform int       uGradDriver;
+  uniform sampler2D uGradLut;
+  uniform float     uGradSpatialScale;
+  uniform sampler2D uGradImageTex;
+  uniform bool      uGradImageReady;
+  uniform float     uGradImageScale;
+  uniform bool      uAgeColorEnabled;
+  uniform vec3      uAgeColorYoung;
+  uniform vec3      uAgeColorOld;
+  uniform bool      uAgeEnabled;
+  uniform float     uAgeMax;
+`;
+
+const SPLAT_VERT_COLOR_RAMP_SEGMENT = /* glsl */ `    // Colour ramp expansion: the points draw's priority
+    // order — the age colour replaces the assembled colour,
+    // then the gradient replaces above it. splatNormAge
+    // mirrors the points vertex exactly (the centre texel's
+    // w over uAgeMax, 0.5 while age is off); the supply
+    // enables the age-dependent features only while the age
+    // supply stands (the pool form — the columns centre
+    // texture's w is a constant 1, no age).
+    float splatNormAge = uAgeEnabled ? clamp(centerTexelW / max(uAgeMax, 0.001), 0.0, 1.0) : 0.5;
+    if (uAgeColorEnabled) {
+      splatColor = mix(uAgeColorYoung, uAgeColorOld, splatNormAge);
+    }
+    if (uGradEnabled) {
+      if (uGradDriver == 4 && uGradImageReady) {
+        vec2 rampImageUv = clamp(center.xy * uGradImageScale + 0.5, 0.0, 1.0);
+        splatColor = texture2D(uGradImageTex, rampImageUv).rgb;
+      } else {
+        float gt = splatNormAge;
+        if (uGradDriver == 2) {
+          gt = clamp(length(center) * uGradSpatialScale, 0.0, 1.0);
+        } else if (uGradDriver == 6) {
+          gt = clamp(0.5 + center.y * uGradSpatialScale, 0.0, 1.0);
+        }
+        splatColor = texture2D(uGradLut, vec2(gt, 0.5)).rgb;
+      }
+    }
+`;
 
 export function buildSplatVert(options?: SplatShaderOptions): string {
   const fastPath = options?.monochromeFastPath === true;
-  const head = fastPath ? SPLAT_VERT_HEAD_FAST : SPLAT_VERT_HEAD;
-  let body = fastPath ? SPLAT_VERT_BODY_FAST : SPLAT_VERT_BODY;
+  const shYPath = options?.shYPath === true;
+  const head = shYPath ? SPLAT_VERT_HEAD_FAST_SH : fastPath ? SPLAT_VERT_HEAD_FAST : SPLAT_VERT_HEAD;
+  let body = shYPath ? SPLAT_VERT_BODY_FAST_SH : fastPath ? SPLAT_VERT_BODY_FAST : SPLAT_VERT_BODY;
   let out = head;
+  if (options?.sh1Path && !fastPath && !shYPath) {
+    out += SPLAT_VERT_SH1_UNIFORMS;
+    body = body.replace(
+      '    vec3 splatColor = uColor;\n'
+      + '    if (uSplatColorEnabled) {\n'
+      + '      splatColor *= texture2D(uSplatColorTex, particleUv).rgb;\n'
+      + '    }\n',
+      SPLAT_VERT_BODY_COLOR_SH1_BLOCK,
+    );
+  }
+  if (options?.colorRamp && !fastPath && !shYPath) {
+    out += SPLAT_VERT_COLOR_RAMP_UNIFORMS;
+    body = body.replace(
+      '    vec3 center = texture2D(uCenterTex, particleUv).xyz;\n',
+      '    vec4 centerTexel = texture2D(uCenterTex, particleUv);\n'
+      + '    vec3 center = centerTexel.xyz;\n'
+      + '    float centerTexelW = centerTexel.w;\n',
+    );
+    body = body.replace(
+      '    vColor = vec4(splatColor, opacity);\n',
+      SPLAT_VERT_COLOR_RAMP_SEGMENT + '    vColor = vec4(splatColor, opacity);\n',
+    );
+  }
   if (options?.spinChannel) {
     out += SPLAT_VERT_SPIN_UNIFORMS;
     body = body.replace(

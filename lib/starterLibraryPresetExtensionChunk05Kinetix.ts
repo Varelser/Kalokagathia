@@ -405,7 +405,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_KINETIX: PresetRecord[] = [
         postExposure: 1.08,
         postToneMapping: 'aces',
       }),
-  createStarterPreset('starter-kinetix-plexus-neural', 'Kinetix Plexus Network', {
+  createStarterPreset('starter-kinetix-plexus-neural', 'Kinetix Plegma Network', {
         renderQuality: 'balanced',
         cameraControlMode: 'auto',
         layer1Enabled: false,
@@ -923,7 +923,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_KINETIX: PresetRecord[] = [
         synthTempo: 126,
         audioSensitivity: 1.4,
       }),
-  createStarterPreset('starter-kinetix-houdini-pyro', 'Kinetix Pyro Explosion Plume', {
+  createStarterPreset('starter-kinetix-houdini-pyro', 'Kinetix Phlox Explosion Plume', {
         renderQuality: 'balanced',
         cameraControlMode: 'auto',
         layer1Enabled: false,
@@ -980,7 +980,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_KINETIX: PresetRecord[] = [
         postExposure: 1.08,
         postToneMapping: 'aces',
       }),
-  createStarterPreset('starter-kinetix-houdini-pop-grains', 'Kinetix POP Grains & SDF', {
+  createStarterPreset('starter-kinetix-houdini-pop-grains', 'Kinetix STI Grains & SDF', {
         renderQuality: 'balanced',
         cameraControlMode: 'auto',
         layer1Enabled: false,
@@ -1041,7 +1041,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_KINETIX: PresetRecord[] = [
         postExposure: 1.08,
         postToneMapping: 'aces',
       }),
-  createStarterPreset('starter-kinetix-houdini-vex-shards', 'Kinetix VEX Copy Shards', {
+  createStarterPreset('starter-kinetix-houdini-vex-shards', 'Kinetix Logos Copy Shards', {
         renderQuality: 'balanced',
         cameraControlMode: 'auto',
         layer1Enabled: false,
@@ -1095,7 +1095,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_KINETIX: PresetRecord[] = [
         postExposure: 1.08,
         postToneMapping: 'aces',
       }),
-  createStarterPreset('starter-kinetix-houdini-boids-flock', 'Kinetix POP Boids Flock', {
+  createStarterPreset('starter-kinetix-houdini-boids-flock', 'Kinetix STI Boids Flock', {
         renderQuality: 'balanced',
         cameraControlMode: 'auto',
         layer1Enabled: false,
@@ -1165,7 +1165,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_KINETIX: PresetRecord[] = [
         postExposure: 1.08,
         postToneMapping: 'aces',
       }),
-  createStarterPreset('starter-kinetix-houdini-aizawa-vex', 'Kinetix Aizawa VEX Trails', {
+  createStarterPreset('starter-kinetix-houdini-aizawa-vex', 'Kinetix Aizawa Logos Trails', {
         renderQuality: 'balanced',
         cameraControlMode: 'auto',
         layer1Enabled: false,
@@ -1222,7 +1222,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_KINETIX: PresetRecord[] = [
         postExposure: 1.08,
         postToneMapping: 'aces',
       }),
-  createStarterPreset('starter-kinetix-houdini-vellum-silk', 'Kinetix Vellum Silk Whip', {
+  createStarterPreset('starter-kinetix-houdini-vellum-silk', 'Kinetix Hypha Silk Whip', {
         renderQuality: 'balanced',
         cameraControlMode: 'auto',
         layer1Enabled: false,

@@ -30,11 +30,42 @@ const ACCUM_FRAG = /* glsl */ `
 uniform sampler2D tLines;
 uniform sampler2D tAccum;
 uniform float uDecay;
+uniform int uBlendMode;
+uniform int uProfileMode;
+uniform float uFieldFollow;
+uniform vec2 uTexelSize;
 varying vec2 vUv;
+float brushHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+float brushNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(brushHash(i), brushHash(i + vec2(1.0, 0.0)), u.x),
+    mix(brushHash(i + vec2(0.0, 1.0)), brushHash(i + vec2(1.0, 1.0)), u.x),
+    u.y);
+}
+vec2 brushCurl(vec2 p) {
+  float e = 0.35;
+  float n1 = brushNoise(p + vec2(0.0, e));
+  float n2 = brushNoise(p - vec2(0.0, e));
+  float n3 = brushNoise(p + vec2(e, 0.0));
+  float n4 = brushNoise(p - vec2(e, 0.0));
+  vec2 g = vec2(n1 - n2, n4 - n3);
+  g.x += 1e-5;
+  return g / max(length(g), 1e-6);
+}
 void main() {
   vec3 lines = texture2D(tLines, vUv).rgb;
-  vec3 prev = texture2D(tAccum, vUv).rgb * uDecay;
-  gl_FragColor = vec4(max(lines, prev), 1.0);
+  if (uProfileMode == 1) lines = sqrt(max(lines, vec3(0.0)));
+  else if (uProfileMode == 2) lines = lines * lines;
+  vec2 offset = brushCurl(vUv * 6.0) * (uFieldFollow * 24.0) * uTexelSize;
+  vec3 prev = texture2D(tAccum, vUv + offset).rgb * uDecay;
+  vec3 combined;
+  if (uBlendMode == 1) combined = lines + prev;
+  else if (uBlendMode == 2) combined = 1.0 - (1.0 - lines) * (1.0 - prev);
+  else combined = max(lines, prev);
+  gl_FragColor = vec4(combined, 1.0);
 }
 `;
 
@@ -65,6 +96,14 @@ export class BrushAccumPass extends Pass {
 
   strength = 1;
 
+  /** Stroke style (lib/brushAccumStyle.ts): the defaults
+   *  reproduce the legacy accumulation exactly. */
+  blendMode = 0;
+
+  profileMode = 0;
+
+  fieldFollow = 0;
+
   /** Host-wired each frame: the live scene and camera. */
   sceneRoot: THREE.Scene | null = null;
 
@@ -94,6 +133,10 @@ export class BrushAccumPass extends Pass {
         tLines: { value: null },
         tAccum: { value: null },
         uDecay: { value: this.decay },
+        uBlendMode: { value: this.blendMode },
+        uProfileMode: { value: this.profileMode },
+        uFieldFollow: { value: this.fieldFollow },
+        uTexelSize: { value: new THREE.Vector2(1, 1) },
       },
       depthTest: false,
       depthWrite: false,
@@ -163,6 +206,9 @@ export class BrushAccumPass extends Pass {
     accumUniforms.tLines.value = this.scratchTarget.texture;
     accumUniforms.tAccum.value = this.readTarget.texture;
     accumUniforms.uDecay.value = this.decay;
+    accumUniforms.uBlendMode.value = this.blendMode;
+    accumUniforms.uProfileMode.value = this.profileMode;
+    accumUniforms.uFieldFollow.value = this.fieldFollow;
     this.fullscreenMaterial = this.accumMaterial;
     renderer.setRenderTarget(this.writeTarget);
     renderer.render(this.scene, this.camera);
@@ -188,6 +234,8 @@ export class BrushAccumPass extends Pass {
     this.scratchTarget.setSize(width, height);
     this.readTarget.setSize(width, height);
     this.writeTarget.setSize(width, height);
+    (this.accumMaterial.uniforms.uTexelSize.value as THREE.Vector2)
+      .set(width > 0 ? 1 / width : 1, height > 0 ? 1 / height : 1);
   }
 
   override dispose(): void {

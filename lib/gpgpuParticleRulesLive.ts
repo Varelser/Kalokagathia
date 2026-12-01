@@ -410,7 +410,21 @@ export type LiveParticleRuleAction =
   // the live condition variable set. Consumed by the
   // attribute-write pass (buildRuleAttrWriteFragment), not
   // by the REP itself.
-  | { type: 'set-attr'; slot: string; expr: string };
+  | { type: 'set-attr'; slot: string; expr: string }
+  // Action vocabulary expansion (operator/rule grammar unit):
+  // velocity operations, per-target time and pose assignment —
+  // the same shapes as the baked grammar
+  // (lib/gpgpuParticleRules.ts). Consumed by the twin's
+  // `effects` aggregate (evaluateLiveRuleStep); time-scale is
+  // additionally consumed by the local-time resolution for
+  // group targets (lib/gpgpuLocalTime.ts). The velocity
+  // pass's own consumption of vel-* / pose is a separate
+  // shader stage (see the unit's implementation record).
+  | { type: 'vel-scale'; factor: number }
+  | { type: 'vel-cap'; max: number }
+  | { type: 'vel-align'; direction: [number, number, number]; amount: number }
+  | { type: 'time-scale'; factor: number }
+  | { type: 'pose'; size: number; align: boolean };
 
 /** Action kinds slice 1A consumes in the REP mask. */
 export const LIVE_RULE_CONSUMED_ACTIONS_1A: readonly string[] = ['force-gate', 'kill'];
@@ -548,6 +562,37 @@ function parseAction(raw: unknown): LiveParticleRuleAction | null {
       if (typeof raw.slot !== 'string' || raw.slot.length === 0 || raw.slot.length > 64) return null;
       if (typeof raw.expr !== 'string') return null;
       return { type: 'set-attr', slot: raw.slot, expr: raw.expr };
+    }
+    case 'vel-scale': {
+      if (typeof raw.factor !== 'number' || !Number.isFinite(raw.factor)) return null;
+      return { type: 'vel-scale', factor: Math.min(8, Math.max(0, raw.factor)) };
+    }
+    case 'vel-cap': {
+      if (typeof raw.max !== 'number' || !Number.isFinite(raw.max)) return null;
+      return { type: 'vel-cap', max: Math.max(0, raw.max) };
+    }
+    case 'vel-align': {
+      const direction = raw.direction;
+      if (!Array.isArray(direction) || direction.length !== 3) return null;
+      const dir: number[] = [];
+      for (const component of direction) {
+        if (typeof component !== 'number' || !Number.isFinite(component)) return null;
+        dir.push(component);
+      }
+      if (typeof raw.amount !== 'number' || !Number.isFinite(raw.amount)) return null;
+      return {
+        type: 'vel-align',
+        direction: [dir[0], dir[1], dir[2]],
+        amount: clamp01(raw.amount),
+      };
+    }
+    case 'time-scale': {
+      if (typeof raw.factor !== 'number' || !Number.isFinite(raw.factor)) return null;
+      return { type: 'time-scale', factor: Math.min(4, Math.max(0, raw.factor)) };
+    }
+    case 'pose': {
+      if (typeof raw.size !== 'number' || !Number.isFinite(raw.size)) return null;
+      return { type: 'pose', size: Math.max(0, raw.size), align: raw.align === true };
     }
     default:
       return null;
@@ -976,8 +1021,12 @@ export function importLiveRuleSet(
 export function liveRuleConditionVariables(
   names: readonly string[],
   names2: readonly string[],
+  aggregateBindings?: readonly LiveAggregateBindingLike[],
 ): string[] {
   const vars = new Set<string>();
+  if (aggregateBindings) {
+    for (const name of liveAggregateVariableNames(aggregateBindings)) vars.add(name);
+  }
   for (const name of [...normalizeAttrNames(names), ...normalizeAttrNames2(names2)]) {
     vars.add(name.toLowerCase());
   }
@@ -1063,9 +1112,14 @@ export function classifyLiveRules(
     names2: readonly string[];
     groupDefs?: readonly GpgpuGroupDef[];
     densityAvailable?: boolean;
+    aggregateBindings?: readonly LiveAggregateBindingLike[];
+    aggregatesAvailable?: boolean;
   },
 ): LiveRuleClassification[] {
-  const extraVars = liveRuleConditionVariables(options.names, options.names2);
+  const extraVars = liveRuleConditionVariables(options.names, options.names2, options.aggregateBindings);
+  const aggResolve = options.aggregateBindings
+    ? liveAggregateGlslResolver(options.aggregateBindings)
+    : null;
   const groupDefs = options.groupDefs ?? [];
   return rules.filter((rule) => rule.enabled).map((rule) => {
     let conditionAst: CompiledAst | null = null;
@@ -1123,8 +1177,13 @@ export function classifyLiveRules(
     if (conditionAst && astUsesDensityVar(conditionAst) && !options.densityAvailable) {
       return fallback('den-without-density-pass');
     }
+    if (conditionAst && options.aggregateBindings
+      && astUsesAggregateVar(conditionAst, options.aggregateBindings)
+      && !options.aggregatesAvailable) {
+      return fallback('agg-without-supply');
+    }
     if (conditionAst) {
-      const glsl = liveConditionGlsl(conditionAst, 'tgt', options.names, options.names2);
+      const glsl = liveConditionGlsl(conditionAst, 'tgt', options.names, options.names2, aggResolve);
       if (glsl === null) {
         return fallback('glsl-unrepresentable');
       }
@@ -1138,6 +1197,16 @@ export function classifyLiveRules(
       // pred / predhold / predage) makes the rule 'never',
       // even though the REP could have evaluated the
       // condition.
+      // WP28 stage 3: aggregate variables have no supply
+      // in the attribute-write pass (it re-derives the
+      // match from its own bindings), so a set-attr rule
+      // reading one — in its condition or its value —
+      // falls back even while the REP supply runs.
+      if (options.aggregateBindings
+        && ((conditionAst && astUsesAggregateVar(conditionAst, options.aggregateBindings))
+          || astUsesAggregateVar(setAttrExprAst, options.aggregateBindings))) {
+        return fallback('agg-without-supply');
+      }
       if (conditionAst && liveAttrWriteGlsl(conditionAst, 'tgt', options.names, options.names2) === null) {
         return fallback('glsl-unrepresentable');
       }
@@ -1225,6 +1294,7 @@ export function liveConditionGlsl(
   targetLocal: string,
   names: readonly string[],
   names2: readonly string[],
+  aggResolve?: ((name: string) => string | null) | null,
 ): string | null {
   const lowerNames = [...normalizeAttrNames(names), ...normalizeAttrNames2(names2)]
     .map((name) => name.toLowerCase());
@@ -1246,6 +1316,10 @@ export function liveConditionGlsl(
     if (name === 'predage') return 'simPredAge';
     const sim = simVarToGlsl(name);
     if (sim !== null) return sim;
+    if (aggResolve) {
+      const agg = aggResolve(name);
+      if (agg !== null) return agg;
+    }
     if (/^slot[0-7]$/.test(name)) return slotLocal(Number(name.slice(4)));
     const target = slotByName.get(name);
     return target === undefined ? null : slotLocal(target);
@@ -1417,6 +1491,71 @@ export interface RuleEvalFragmentOptions {
   names2: readonly string[];
   groupDefs?: readonly GpgpuGroupDef[];
   densityAvailable?: boolean;
+  /** WP28 stage 3: the graph's group-aggregate bindings
+   *  (lib/pipelineAggregateSupply.ts collects them; the
+   *  structural shape is all this module needs). */
+  aggregateBindings?: readonly LiveAggregateBindingLike[];
+  /** Whether the aggregate supply actually runs (the
+   *  scene supplies values). A rule reading an aggregate
+   *  variable classifies live only while this is true,
+   *  mirroring `den` / densityAvailable. */
+  aggregatesAvailable?: boolean;
+}
+
+/**
+ * The structural minimum of an aggregate binding this
+ * module needs: the node's id, its scalar variable name
+ * (agg_<id>) and its index in the supply array. The full
+ * binding type lives in lib/pipelineAggregateSupply.ts.
+ */
+export interface LiveAggregateBindingLike {
+  nodeId: string;
+  varName: string;
+  index: number;
+}
+
+/** The supply array size; mirrors PIPELINE_AGGREGATE_MAX
+ *  in lib/pipelineAggregateSupply.ts. */
+export const LIVE_AGGREGATE_MAX = 16;
+
+export const AGG_UNIFORM_LINES: readonly string[] = [
+  `uniform vec4 uAggData[${LIVE_AGGREGATE_MAX}];`,
+];
+
+/** Every condition variable a binding set exposes. */
+export function liveAggregateVariableNames(
+  bindings: readonly LiveAggregateBindingLike[],
+): string[] {
+  const out: string[] = [];
+  for (const b of bindings) {
+    const san = b.varName.slice('agg_'.length);
+    out.push(b.varName, `aggx_${san}`, `aggy_${san}`, `aggz_${san}`);
+  }
+  return out;
+}
+
+/** GLSL resolver for aggregate variables: the scalar reads
+ *  the vec4's .x, the centroid components .y/.z/.w. */
+export function liveAggregateGlslResolver(
+  bindings: readonly LiveAggregateBindingLike[],
+): (name: string) => string | null {
+  const byName = new Map<string, string>();
+  for (const b of bindings) {
+    const san = b.varName.slice('agg_'.length);
+    byName.set(b.varName, `uAggData[${b.index}].x`);
+    byName.set(`aggx_${san}`, `uAggData[${b.index}].y`);
+    byName.set(`aggy_${san}`, `uAggData[${b.index}].z`);
+    byName.set(`aggz_${san}`, `uAggData[${b.index}].w`);
+  }
+  return (name) => byName.get(name) ?? null;
+}
+
+export function astUsesAggregateVar(
+  ast: CompiledAst,
+  bindings: readonly LiveAggregateBindingLike[],
+): boolean {
+  return liveAggregateVariableNames(bindings)
+    .some((name) => astReferencesVariable(ast, name));
 }
 
 /**
@@ -1461,10 +1600,15 @@ export function buildRuleEvalFragment(
   let usesPrey = false;
   let usesPredHold = false;
   let usesPredAge = false;
+  let usesAgg = false;
+  const aggResolve = options.aggregateBindings
+    ? liveAggregateGlslResolver(options.aggregateBindings)
+    : null;
   for (const entry of live) {
     if (!entry.conditionAst) continue;
     if (astUsesSimVar(entry.conditionAst)) usesSim = true;
     if (astUsesDensityVar(entry.conditionAst)) usesDen = true;
+    if (options.aggregateBindings && astUsesAggregateVar(entry.conditionAst, options.aggregateBindings)) usesAgg = true;
     if (astReferencesVariable(entry.conditionAst, 'sdf')) usesSdf = true;
     if (liveConditionUsesContactVars(entry.conditionAst)) usesHit = true;
     if (liveConditionUsesPredationVars(entry.conditionAst)) usesPrey = true;
@@ -1517,7 +1661,7 @@ export function buildRuleEvalFragment(
     const lines: string[] = [];
     lines.push(`  float ${tgt} = ${targetGlsl(rule.target, options.groupDefs ?? [])};`);
     if (entry.conditionAst) {
-      const glsl = liveConditionGlsl(entry.conditionAst, tgt, options.names, options.names2);
+      const glsl = liveConditionGlsl(entry.conditionAst, tgt, options.names, options.names2, aggResolve);
       if (glsl === null) return; // classified live above; defensive
       lines.push(`  float cond${index} = ${glsl};`);
       lines.push(`  float ${matched} = (${tgt} > 0.5 && cond${index} == cond${index} && abs(cond${index}) < 1.0e30 && cond${index} != 0.0) ? 1.0 : 0.0;`);
@@ -1593,6 +1737,7 @@ export function buildRuleEvalFragment(
     ...(usesSim ? ATTR_SIM_UNIFORM_LINES : []),
     ...(usesSdf && !usesSim ? ['uniform sampler2D uPosTex;'] : []),
     ...(usesDen ? ATTR_DEN_UNIFORM_LINES : []),
+    ...(usesAgg ? AGG_UNIFORM_LINES : []),
     ...(usesSdf ? REP_SDF_UNIFORM_LINES : []),
     ...(usesPrey && !usesSim && !usesSdf ? ['uniform sampler2D uPosTex;'] : []),
     ...(usesPrey ? REP_PREY_UNIFORM_LINES : []),
@@ -1663,6 +1808,197 @@ export function buildRuleEvalFragment(
     `  liveTrueKill = max(liveTrueKill, mod(floor(prev.r / ${fmtNum(LIVE_RULE_TRUE_KILL_BIT)}), 2.0));`,
     `  float liveMask = ${maskTerms.join(' + ')} + liveKill * ${fmtNum(LIVE_RULE_KILL_BIT)} + liveTrueKill * ${fmtNum(LIVE_RULE_TRUE_KILL_BIT)} + liveFracture * ${fmtNum(LIVE_RULE_FRACTURE_BIT)} + liveSpawn * ${fmtNum(LIVE_RULE_SPAWN_BIT)};`,
     '  gl_FragColor = vec4(liveMask, nextState / 255.0, condBits, liveDisplay);',
+    '}',
+    '',
+  ].join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// Velocity-effects fragment builder (action vocabulary
+// expansion, GPU consumption stage)
+// ---------------------------------------------------------------------------
+
+/** The actions the velocity-effects pass consumes. Their
+ *  semantics are the twin's `effects` aggregate
+ *  (evaluateLiveRuleStep); time-scale is NOT here — it is
+ *  consumed through the local-time resolution instead. */
+export const LIVE_RULE_CONSUMED_ACTIONS_FX: readonly string[] = [
+  'vel-scale', 'vel-cap', 'vel-align', 'pose',
+];
+
+/** True when the serialised live rule list carries any
+ *  velocity-effects action (regardless of route). */
+export function liveRulesHaveVelEffectsAction(data: string | null | undefined): boolean {
+  return resolveLiveParticleRules(data).some(
+    (rule) => LIVE_RULE_CONSUMED_ACTIONS_FX.includes(rule.action.type),
+  );
+}
+
+/**
+ * Build the velocity-effects pass's fragment shader for one
+ * output part, or null when the pass must not exist for that
+ * part: no effective rule classifies live with a
+ * velocity-effects action.
+ *
+ * The pass re-derives every fx rule's target / match itself
+ * (the REP output texture is never read for the effects —
+ * the set-attr pass's discipline), and composes the twin's
+ * effects aggregate in GLSL: vel-scale multiplies, vel-cap
+ * takes the minimum, vel-align and pose are last-wins. The
+ * aggregate is split across two render targets because one
+ * vec4 cannot hold it:
+ *   part 0: (velScale, velCap, alignAmount, poseSize)
+ *           — velCap's no-cap sentinel is 1e30, poseSize's
+ *           no-override sentinel is -1;
+ *   part 1: (alignDir.xyz, poseAlign ? 1 : 0).
+ * The velocity pass's tail block consumes both textures
+ * (VEL_FRAG_TAIL_RULE_VEL_EFFECTS_BLOCK) applying the twin's
+ * order: scale → cap → align.
+ */
+export function buildRuleVelEffectsFragment(
+  rulesInput: readonly LiveParticleRule[],
+  options: RuleEvalFragmentOptions & { part: 0 | 1 },
+): string | null {
+  const classified = classifyLiveRules(rulesInput, options);
+  const live = classified.filter((entry) => entry.route === 'live');
+  const fx = live.filter((entry) => LIVE_RULE_CONSUMED_ACTIONS_FX.includes(entry.rule.action.type));
+  if (fx.length === 0) return null;
+
+  let usesSim = false;
+  let usesDen = false;
+  let usesExt = false;
+  let usesSdf = false;
+  let usesHit = false;
+  let usesPrey = false;
+  let usesPredHold = false;
+  let usesPredAge = false;
+  let usesAgg = false;
+  const aggResolve = options.aggregateBindings
+    ? liveAggregateGlslResolver(options.aggregateBindings)
+    : null;
+  for (const entry of fx) {
+    if (!entry.conditionAst) continue;
+    if (astUsesSimVar(entry.conditionAst)) usesSim = true;
+    if (astUsesDensityVar(entry.conditionAst)) usesDen = true;
+    if (options.aggregateBindings && astUsesAggregateVar(entry.conditionAst, options.aggregateBindings)) usesAgg = true;
+    if (astReferencesVariable(entry.conditionAst, 'sdf')) usesSdf = true;
+    if (liveConditionUsesContactVars(entry.conditionAst)) usesHit = true;
+    if (liveConditionUsesPredationVars(entry.conditionAst)) usesPrey = true;
+    if (liveConditionUsesPredholdVar(entry.conditionAst)) usesPredHold = true;
+    if (liveConditionUsesPredageVar(entry.conditionAst)) usesPredAge = true;
+    for (let slot = 4; slot < ATTR_SLOT_COUNT_TOTAL; slot++) {
+      if (astReferencesVariable(entry.conditionAst, `slot${slot}`)) usesExt = true;
+    }
+    const lowerNames = [...normalizeAttrNames(options.names), ...normalizeAttrNames2(options.names2)]
+      .map((name) => name.toLowerCase());
+    for (let slot = 4; slot < ATTR_SLOT_COUNT_TOTAL; slot++) {
+      if (astReferencesVariable(entry.conditionAst, lowerNames[slot])) usesExt = true;
+    }
+  }
+
+  const blocks: string[] = [];
+  fx.forEach((entry, index) => {
+    const { rule } = entry;
+    const tgt = `tgt${index}`;
+    const matched = `matched${index}`;
+    const lines: string[] = [];
+    lines.push(`  float ${tgt} = ${targetGlsl(rule.target, options.groupDefs ?? [])};`);
+    if (entry.conditionAst) {
+      const glsl = liveConditionGlsl(entry.conditionAst, tgt, options.names, options.names2, aggResolve);
+      if (glsl === null) return; // classified live above; defensive
+      lines.push(`  float cond${index} = ${glsl};`);
+      lines.push(`  float ${matched} = (${tgt} > 0.5 && cond${index} == cond${index} && abs(cond${index}) < 1.0e30 && cond${index} != 0.0) ? 1.0 : 0.0;`);
+    } else {
+      lines.push(`  float ${matched} = (${tgt} > 0.5) ? 1.0 : 0.0;`);
+    }
+    if (rule.action.type === 'vel-scale') {
+      lines.push(`  fxScale *= (${matched} > 0.5) ? ${fmtNum(rule.action.factor)} : 1.0;`);
+    } else if (rule.action.type === 'vel-cap') {
+      lines.push(`  fxCap = (${matched} > 0.5) ? min(fxCap, ${fmtNum(rule.action.max)}) : fxCap;`);
+    } else if (rule.action.type === 'vel-align') {
+      lines.push(`  fxAlignDir = (${matched} > 0.5) ? vec3(${fmtNum(rule.action.direction[0])}, ${fmtNum(rule.action.direction[1])}, ${fmtNum(rule.action.direction[2])}) : fxAlignDir;`);
+      lines.push(`  fxAlignAmt = (${matched} > 0.5) ? ${fmtNum(rule.action.amount)} : fxAlignAmt;`);
+    } else if (rule.action.type === 'pose') {
+      lines.push(`  fxPoseSize = (${matched} > 0.5) ? ${fmtNum(rule.action.size)} : fxPoseSize;`);
+      lines.push(`  fxPoseAlign = (${matched} > 0.5) ? ${rule.action.align ? '1.0' : '0.0'} : fxPoseAlign;`);
+    }
+    blocks.push(lines.join('\n'));
+  });
+
+  return [
+    'precision highp float;',
+    'varying vec2 vUv;',
+    'uniform sampler2D uAttrTex;',
+    ...(usesExt ? ['uniform sampler2D uExtTex;'] : []),
+    ...(usesSim ? ATTR_SIM_UNIFORM_LINES : []),
+    ...(usesSdf && !usesSim ? ['uniform sampler2D uPosTex;'] : []),
+    ...(usesDen ? ATTR_DEN_UNIFORM_LINES : []),
+    ...(usesAgg ? AGG_UNIFORM_LINES : []),
+    ...(usesSdf ? REP_SDF_UNIFORM_LINES : []),
+    ...(usesPrey && !usesSim && !usesSdf ? ['uniform sampler2D uPosTex;'] : []),
+    ...(usesPrey ? REP_PREY_UNIFORM_LINES : []),
+    'uniform sampler2D uPrevTex;',
+    ...(usesHit ? ['uniform sampler2D uHitTex;'] : []),
+    ...(usesPredHold ? ['uniform sampler2D uPredHoldTex;'] : []),
+    ...(usesPredAge ? ['uniform float uPredActivationTime;'] : []),
+    'uniform float uTime;',
+    'float kaloAttrChannel(vec4 a, int slot) {',
+    '  if (slot == 0) return a.r;',
+    '  if (slot == 1) return a.g;',
+    '  if (slot == 2) return a.b;',
+    '  return a.a;',
+    '}',
+    'float kaloGroupMembership(float av, int mode, float low, float high, bool invert) {',
+    '  float m;',
+    '  if (mode == 0) m = step(av, high);',
+    '  else if (mode == 1) m = step(low, av);',
+    '  else m = step(low, av) * step(av, high);',
+    '  return invert ? 1.0 - m : m;',
+    '}',
+    ...(usesSdf ? REP_SDF_FUNCTION_LINES : []),
+    ...(usesPrey ? [DM_HASH11_GLSL.trimEnd()] : []),
+    ...(usesPrey ? REP_PREY_FUNCTION_LINES : []),
+    'void main() {',
+    '  vec4 attrData = texture2D(uAttrTex, vUv);',
+    '  float v0 = attrData.r;',
+    '  float v1 = attrData.g;',
+    '  float v2 = attrData.b;',
+    '  float v3 = attrData.a;',
+    ...(usesExt ? [
+      '  vec4 extData = texture2D(uExtTex, vUv);',
+      '  float w0 = extData.r;',
+      '  float w1 = extData.g;',
+      '  float w2 = extData.b;',
+      '  float w3 = extData.a;',
+    ] : []),
+    ...(usesSim ? ATTR_SIM_MAIN_LINES : []),
+    ...(usesDen ? ATTR_DEN_MAIN_LINES : []),
+    ...(usesSdf && !usesSim ? ['  vec4 simPos = texture2D(uPosTex, vUv);'] : []),
+    ...(usesSdf ? ['  float simSdf = uSdfEnabled ? repSdfDistance(simPos.xyz) : 1.0e6;'] : []),
+    '  vec4 prev = texture2D(uPrevTex, vUv);',
+    '  float prevState = floor(prev.g * 255.0 + 0.5);',
+    ...(usesHit ? [
+      '  vec4 hitData = texture2D(uHitTex, vUv);',
+      '  float simHits = hitData.r;',
+      '  float simHit = hitData.g;',
+    ] : []),
+    ...(usesPredHold ? [
+      '  float simPredHold = texture2D(uPredHoldTex, vUv).r;',
+    ] : []),
+    ...(usesPredAge ? [
+      '  float simPredAge = uTime - uPredActivationTime;',
+    ] : []),
+    ...(usesPrey ? REP_PREY_MAIN_LINES : []),
+    '  float fxScale = 1.0;',
+    '  float fxCap = 1.0e30;',
+    '  vec3 fxAlignDir = vec3(0.0, 1.0, 0.0);',
+    '  float fxAlignAmt = 0.0;',
+    '  float fxPoseSize = -1.0;',
+    '  float fxPoseAlign = 0.0;',
+    ...blocks,
+    options.part === 0
+      ? '  gl_FragColor = vec4(fxScale, fxCap, fxAlignAmt, fxPoseSize);'
+      : '  gl_FragColor = vec4(fxAlignDir, fxPoseAlign);',
     '}',
     '',
   ].join('\n');
@@ -1864,11 +2200,78 @@ export interface LiveRuleParticleInput {
  * wins), a non-finite result keeps the slot's current value
  * (an earlier write this step, or no write at all).
  */
+/** The composed effects of the matched vel-* / time-scale /
+ *  pose rules for one particle (action vocabulary expansion).
+ *  The identity aggregate — velScale 1, velCap +∞, velAlign
+ *  null, timeFactor 1, poseSize null, poseAlign false — is
+ *  exactly the legacy behaviour. */
+export interface LiveRuleEffects {
+  velScale: number;
+  velCap: number;
+  velAlign: { direction: [number, number, number]; amount: number } | null;
+  timeFactor: number;
+  poseSize: number | null;
+  poseAlign: boolean;
+}
+
+/** Apply the velocity effects to a velocity vector, in the
+ *  fixed order scale → cap → align (the twin's semantics; a
+ *  future velocity-pass consumer must match this order). */
+export function applyLiveRuleEffectsToVelocity(
+  effects: LiveRuleEffects,
+  vel: readonly [number, number, number],
+): [number, number, number] {
+  let [x, y, z] = vel;
+  x *= effects.velScale;
+  y *= effects.velScale;
+  z *= effects.velScale;
+  const speed = Math.hypot(x, y, z);
+  if (Number.isFinite(effects.velCap) && speed > effects.velCap && speed > 0) {
+    const k = effects.velCap / speed;
+    x *= k;
+    y *= k;
+    z *= k;
+  }
+  if (effects.velAlign && effects.velAlign.amount > 0) {
+    const [dx, dy, dz] = effects.velAlign.direction;
+    const dl = Math.hypot(dx, dy, dz);
+    if (dl > 0) {
+      const s = Math.hypot(x, y, z);
+      if (s > 0) {
+        const ux = x / s;
+        const uy = y / s;
+        const uz = z / s;
+        const a = effects.velAlign.amount;
+        let nx = ux + (dx / dl - ux) * a;
+        let ny = uy + (dy / dl - uy) * a;
+        let nz = uz + (dz / dl - uz) * a;
+        const nl = Math.hypot(nx, ny, nz);
+        if (nl > 0) {
+          nx /= nl;
+          ny /= nl;
+          nz /= nl;
+          x = nx * s;
+          y = ny * s;
+          z = nz * s;
+        }
+      }
+    }
+  }
+  return [x, y, z];
+}
+
 export function evaluateLiveRuleStep(
   classified: readonly LiveRuleClassification[],
   input: LiveRuleParticleInput,
   groupDefs: readonly GpgpuGroupDef[] = [],
-): { mask: number; state: number; matched: string[]; display: number; attrWrites: (number | null)[] } {
+): {
+  mask: number;
+  state: number;
+  matched: string[];
+  display: number;
+  attrWrites: (number | null)[];
+  effects: LiveRuleEffects;
+} {
   const live = classified.filter((entry) => entry.route === 'live');
   const restricted: Record<LiveRuleForceName, boolean> = {
     gravity: false, turbulence: false, curl: false, wind: false, morph: false,
@@ -1903,6 +2306,20 @@ export function evaluateLiveRuleStep(
   if (!restrictedMeander) mask |= LIVE_RULE_MEANDER_FORCE_BIT;
   let display = 0;
   const attrWrites: (number | null)[] = [null, null, null, null];
+  // Action vocabulary expansion: the composed per-particle
+  // effects of the matched vel-* / time-scale / pose rules.
+  // Composition (rule order): vel-scale multiplies, vel-cap
+  // takes the minimum, vel-align and pose are last-wins,
+  // time-scale is last-wins. The identity aggregate (no such
+  // rule matched) is exactly the legacy behaviour.
+  const effects: LiveRuleEffects = {
+    velScale: 1,
+    velCap: Number.POSITIVE_INFINITY,
+    velAlign: null,
+    timeFactor: 1,
+    poseSize: null,
+    poseAlign: false,
+  };
   const matched: string[] = [];
   const vars: Record<string, number> = { ...input.vars };
   let state = typeof vars.state === 'number' && Number.isFinite(vars.state) ? vars.state : 0;
@@ -1953,6 +2370,17 @@ export function evaluateLiveRuleStep(
       state = rule.action.state;
     } else if (rule.action.type === 'set-group') {
       state = liveGroupStateValue(live.map((e) => e.rule), rule.action.id);
+    } else if (rule.action.type === 'vel-scale') {
+      effects.velScale *= rule.action.factor;
+    } else if (rule.action.type === 'vel-cap') {
+      effects.velCap = Math.min(effects.velCap, rule.action.max);
+    } else if (rule.action.type === 'vel-align') {
+      effects.velAlign = { direction: rule.action.direction, amount: rule.action.amount };
+    } else if (rule.action.type === 'time-scale') {
+      effects.timeFactor = rule.action.factor;
+    } else if (rule.action.type === 'pose') {
+      effects.poseSize = rule.action.size;
+      effects.poseAlign = rule.action.align;
     } else if (rule.action.type === 'set-attr') {
       // Layer 1 WP2 phase B1: the value expression reads
       // the same snapshot environment as the condition
@@ -1982,7 +2410,7 @@ export function evaluateLiveRuleStep(
   if (typeof input.prevMask === 'number' && (input.prevMask & LIVE_RULE_TRUE_KILL_BIT) !== 0) {
     mask |= LIVE_RULE_TRUE_KILL_BIT;
   }
-  return { mask, state, matched, display, attrWrites };
+  return { mask, state, matched, display, attrWrites, effects };
 }
 
 /**
@@ -1996,6 +2424,342 @@ export function evaluateLiveRuleMask(
 ): { mask: number; matched: string[] } {
   const { mask, matched } = evaluateLiveRuleStep(classified, input, groupDefs);
   return { mask, matched };
+}
+
+// ---------------------------------------------------------------------------
+// Aux-side REP (GS-03 gap 1, stage B): the SAME live rule
+// list evaluated a second time, against the Aux pools'
+// textures — one ping-pong REP per chain level (128x128,
+// the layout of the main REP: .r mask / .g state id (/255) /
+// .b condition bits / .a display), seeded at spawn from the
+// stage-A lineage snapshot (the parent's REP .g at birth;
+// lib/auxRep.ts owns the seed form). Design:
+// kalokagathia-pro/expanded-ruler/prep2/gs03-gaps-design-
+// sheet.md §1.1 (stage B) / §6 (the second-instance decision
+// and its reservation). The instance stands only while
+// gpgpuAuxRulesEnabled is on (default 0 — no pass, no
+// target, and the frame is the legacy one), and enabling it
+// pulls stage A on with it (the seed's source;
+// resolveAuxRulesLineage in lib/appStateConfigNormalization.ts).
+//
+// THE AUX ACTION ENUMERATION (fixed before implementation,
+// per the §6 reservation — an effect not listed here is
+// treated as invalid on the Aux instance: the rule is kept
+// in the list, it simply does not act on Aux particles):
+//
+//   EFFECTIVE on Aux (the action's consequence lives in the
+//   Aux REP itself and is read back by later evaluations):
+//     set-state — writes the Aux REP .g; later conditions
+//       read it through `state`, group targets through the
+//       membership the .g carries.
+//     set-group — the same .g write, with the proxy value
+//       derived from the FULL live list (liveGroupStateValue
+//       over every live rule, exactly as the main REP
+//       derives it), so a numeric value names the same
+//       group in both pools — the property the stage-A
+//       seeding relies on (§6 reason 1). A set-group rule
+//       that is itself not Aux-representable still occupies
+//       its proxy index; it merely never fires on Aux.
+//
+//   NOT effective on Aux (no consumer exists on the Aux
+//   side; the bits are not wired to anything):
+//     force-gate permits — bits 0..4 (gravity / turbulence /
+//       curl / wind / morph), bits 8..11 (drag / vortex /
+//       attractor / well), bit 12 (custom), bit 14
+//       (meander): the permits gate forces in the MAIN
+//       velocity pass, read from the MAIN REP. Aux particles
+//       are moved by the Aux velocity pass, which reads no
+//       REP and applies the level's own physics keys.
+//     kill (bit 5) / true-kill (bit 6): consumed by the MAIN
+//       position pass from the MAIN REP. The Aux position
+//       pass reads no REP — an Aux particle's death is its
+//       life expiry — so neither bit acts on Aux (and the
+//       true-kill latch has nothing to latch onto).
+//     fracture (bit 7): consumed by the main REP's readback
+//       / re-bake gate. No Aux readback exists.
+//     spawn (bit 13): consumed by the level-1 event chunk
+//       sampling the MAIN REP. The chain event builders
+//       carry no ruleSpawn variant (lib/auxRuleSpawn.ts:
+//       level 1 only, structural), so an Aux particle's own
+//       spawn bit has no sampler.
+//     display (.a): consumed by the main points draw. The
+//       Aux draw reads no REP.
+//     color: unconsumed on the main side too.
+//     set-attr: its consumer is the attribute-write pass
+//       over the MAIN attribute texture. Aux particles have
+//       no dyn attribute texture (their slots live in the
+//       spawn-time inheritance record), so there is nothing
+//       for the write to land on.
+//
+// CONDITION / TARGET REPRESENTABILITY on Aux: a set-state /
+// set-group rule joins the Aux instance only when its
+// condition and target resolve against the supplies an Aux
+// particle actually has:
+//   - slot0..slot2 (and names resolving to them): the
+//     level's inheritance texture (.r/.g/.b). While
+//     inheritance is off the texture does not exist and the
+//     read is the zero record (the no-inheritance value),
+//     exactly the unit-1 base-value reading.
+//   - vel / age / rad: the level's position / velocity
+//     textures (age normalised by the level's life).
+//   - state: the Aux REP's own previous .g. t: the sim
+//     clock. sdf: the analytic collider, computed from the
+//     level's position texture with the velocity pass's
+//     bundle, exactly as the main REP computes it.
+//   - g / x and predicate / group targets over slots 0..2.
+// NOT representable (the rule never fires on Aux): slot3
+// (the inheritance .a is the species, not slot 3), slots
+// 4..7 and names resolving to them (no ext texture), den
+// (the density pass is main-pool only), hit / hits (the
+// contact pass replays the MAIN position pass), prey / pred
+// (the neighbourhood sampling is defined over the main
+// pool's species derivation), predhold / predage (main-pool
+// supplies), and targets over slot 3.
+//
+// The Aux aggregate's .r is written as the full-permit
+// initial value (LIVE_RULE_MASK_FULL_PERMIT) at every
+// evaluation: no Aux consumer reads it, and the value states
+// exactly that — nothing is restricted on the Aux side.
+// ---------------------------------------------------------------------------
+
+/** Action kinds whose effect is meaningful on the Aux
+ *  instance (the enumeration above): the two .g writers. */
+export const AUX_REP_EFFECTIVE_ACTIONS: readonly string[] = ['set-state', 'set-group'];
+
+/** Is this action kind's effect meaningful on the Aux
+ *  instance? See the enumeration above. */
+export function liveRuleActionEffectiveOnAux(actionType: string): boolean {
+  return AUX_REP_EFFECTIVE_ACTIONS.includes(actionType);
+}
+
+/** Condition variables with no Aux supply (see the
+ *  enumeration above): the density, contact, predation and
+ *  hold supplies are all main-pool machinery. */
+const AUX_REP_FORBIDDEN_VARS: readonly string[] = [
+  'hit', 'hits', 'prey', 'pred', 'predhold', 'predage',
+];
+
+/**
+ * Can this live-classified rule be evaluated on the Aux
+ * instance (beyond its action being effective)? Its
+ * condition must reference only Aux-suppliable variables
+ * and its target must resolve over slots 0..2. Mirrors the
+ * fragment builder's inclusion test — builder and twin both
+ * go through resolveAuxRepEntries, so they cannot drift.
+ */
+export function liveRuleAuxRepresentable(
+  entry: LiveRuleClassification,
+  options: RuleEvalFragmentOptions,
+): boolean {
+  const { rule } = entry;
+  if (rule.target.type === 'predicate' && rule.target.slot > 2) return false;
+  if (rule.target.type === 'group') {
+    const targetId = rule.target.id;
+    const def = (options.groupDefs ?? []).find((d) => d.id === targetId);
+    if (!def || def.source.kind !== 'predicate' || def.source.predicate.slot > 2) return false;
+  }
+  const ast = entry.conditionAst;
+  if (!ast) return true;
+  for (const name of AUX_REP_FORBIDDEN_VARS) {
+    if (astReferencesVariable(ast, name)) return false;
+  }
+  if (astReferencesVariable(ast, DENSITY_VAR_NAME)) return false;
+  // WP28 stage 3: aggregate variables have no supply in
+  // the aux REP either (same exclusion as `den`).
+  if (options.aggregateBindings && astUsesAggregateVar(ast, options.aggregateBindings)) return false;
+  for (let slot = 3; slot < ATTR_SLOT_COUNT_TOTAL; slot++) {
+    if (astReferencesVariable(ast, `slot${slot}`)) return false;
+  }
+  const lowerNames = [...normalizeAttrNames(options.names), ...normalizeAttrNames2(options.names2)]
+    .map((name) => name.toLowerCase());
+  for (let slot = 3; slot < ATTR_SLOT_COUNT_TOTAL; slot++) {
+    const name = lowerNames[slot];
+    if (name && astReferencesVariable(ast, name)) return false;
+  }
+  return true;
+}
+
+/**
+ * The entries of a classified rule list that the Aux
+ * instance evaluates: live-classified, an Aux-effective
+ * action, and Aux-representable. Proxy values are NOT
+ * derived from this subset — set-group writes resolve
+ * through liveGroupStateValue over the full live list, as
+ * on the main side.
+ */
+export function resolveAuxRepEntries(
+  classified: readonly LiveRuleClassification[],
+  options: RuleEvalFragmentOptions,
+): LiveRuleClassification[] {
+  return classified.filter((entry) => entry.route === 'live'
+    && liveRuleActionEffectiveOnAux(entry.rule.action.type)
+    && liveRuleAuxRepresentable(entry, options));
+}
+
+/**
+ * Build the Aux REP's fragment shader, or null when the Aux
+ * instance must not exist: no live rule is both Aux-
+ * effective and Aux-representable. The fragment is the main
+ * REP fragment's sibling in form — same snapshot semantics
+ * (every condition reads the state carried in, transitions
+ * land in the output in rule order, last wins), same target
+ * / condition GLSL — over the Aux supplies: uAttrTex is the
+ * level's inheritance texture, uPosTex / uVelTex the level's
+ * sim textures, uPrevTex the level's own Aux REP. Supplies
+ * with no Aux home are never declared (the conditional-
+ * emission discipline): no ext, density, contact, predation
+ * or hold uniforms appear. The output layout is the REP's;
+ * .r is the full-permit constant (see the enumeration), .a
+ * is 0 (display has no Aux consumer).
+ */
+export function buildAuxRuleEvalFragment(
+  rulesInput: readonly LiveParticleRule[],
+  options: RuleEvalFragmentOptions,
+): string | null {
+  const classified = classifyLiveRules(rulesInput, options);
+  const live = classified.filter((entry) => entry.route === 'live');
+  const included = resolveAuxRepEntries(classified, options);
+  if (included.length === 0) return null;
+
+  let usesSim = false;
+  let usesSdf = false;
+  for (const entry of included) {
+    if (!entry.conditionAst) continue;
+    if (astUsesSimVar(entry.conditionAst)) usesSim = true;
+    if (astReferencesVariable(entry.conditionAst, 'sdf')) usesSdf = true;
+  }
+
+  const blocks: string[] = [];
+  included.forEach((entry, index) => {
+    const { rule } = entry;
+    const tgt = `tgt${index}`;
+    const matched = `matched${index}`;
+    const lines: string[] = [];
+    lines.push(`  float ${tgt} = ${targetGlsl(rule.target, options.groupDefs ?? [])};`);
+    if (entry.conditionAst) {
+      const glsl = liveConditionGlsl(entry.conditionAst, tgt, options.names, options.names2);
+      if (glsl === null) return; // classified live + representable above; defensive
+      lines.push(`  float cond${index} = ${glsl};`);
+      lines.push(`  float ${matched} = (${tgt} > 0.5 && cond${index} == cond${index} && abs(cond${index}) < 1.0e30 && cond${index} != 0.0) ? 1.0 : 0.0;`);
+    } else {
+      lines.push(`  float ${matched} = (${tgt} > 0.5) ? 1.0 : 0.0;`);
+    }
+    if (index < 8) lines.push(`  condBits += ${matched} * ${fmtNum(2 ** index)};`);
+    if (rule.action.type === 'set-state') {
+      // Snapshot semantics, as on the main side: the write
+      // lands in nextState only; later matching transitions
+      // overwrite earlier ones (rule order, last wins).
+      lines.push(`  nextState = (${matched} > 0.5) ? ${fmtNum(rule.action.state)} : nextState;`);
+    } else if (rule.action.type === 'set-group') {
+      // The proxy derives from the FULL live list, so the
+      // value names the same group as on the main side.
+      const proxy = liveGroupStateValue(live.map((e) => e.rule), rule.action.id);
+      lines.push(`  nextState = (${matched} > 0.5) ? ${fmtNum(proxy)} : nextState;`);
+    }
+    blocks.push(lines.join('\n'));
+  });
+
+  return [
+    'precision highp float;',
+    'varying vec2 vUv;',
+    'uniform sampler2D uAttrTex;',
+    ...(usesSim ? ATTR_SIM_UNIFORM_LINES : []),
+    ...(usesSdf && !usesSim ? ['uniform sampler2D uPosTex;'] : []),
+    ...(usesSdf ? REP_SDF_UNIFORM_LINES : []),
+    'uniform sampler2D uPrevTex;',
+    'uniform float uTime;',
+    'float kaloAttrChannel(vec4 a, int slot) {',
+    '  if (slot == 0) return a.r;',
+    '  if (slot == 1) return a.g;',
+    '  if (slot == 2) return a.b;',
+    '  return a.a;',
+    '}',
+    'float kaloGroupMembership(float av, int mode, float low, float high, bool invert) {',
+    '  float m;',
+    '  if (mode == 0) m = step(av, high);',
+    '  else if (mode == 1) m = step(low, av);',
+    '  else m = step(low, av) * step(av, high);',
+    '  return invert ? 1.0 - m : m;',
+    '}',
+    ...(usesSdf ? REP_SDF_FUNCTION_LINES : []),
+    'void main() {',
+    '  vec4 attrData = texture2D(uAttrTex, vUv);',
+    '  float v0 = attrData.r;',
+    '  float v1 = attrData.g;',
+    '  float v2 = attrData.b;',
+    '  float v3 = attrData.a;',
+    ...(usesSim ? ATTR_SIM_MAIN_LINES : []),
+    ...(usesSdf && !usesSim ? ['  vec4 simPos = texture2D(uPosTex, vUv);'] : []),
+    ...(usesSdf ? ['  float simSdf = uSdfEnabled ? repSdfDistance(simPos.xyz) : 1.0e6;'] : []),
+    '  vec4 prev = texture2D(uPrevTex, vUv);',
+    '  float prevState = floor(prev.g * 255.0 + 0.5);',
+    '  float nextState = prevState;',
+    '  float condBits = 0.0;',
+    ...blocks,
+    `  gl_FragColor = vec4(${fmtNum(LIVE_RULE_MASK_FULL_PERMIT)}, nextState / 255.0, condBits, 0.0);`,
+    '}',
+    '',
+  ].join('\n');
+}
+
+/**
+ * The CPU twin of the Aux REP fragment (the state half of
+ * evaluateLiveRuleStep, restricted to the Aux instance):
+ * one step for one Aux particle. Only the entries
+ * resolveAuxRepEntries selects are evaluated — targets and
+ * conditions read the carried-in snapshot (slots 0..2 in
+ * `input.slots`, the carried state in `vars.state`),
+ * matched set-state / set-group actions apply in rule order
+ * (last wins) to the returned state only, and set-group
+ * resolves through the full live list's proxy derivation,
+ * exactly as the fragment does. Group targets resolve
+ * through the predicate def's membership over the slot
+ * values (the fragment's kaloGroupMembership form).
+ */
+export function evaluateAuxRuleStep(
+  classified: readonly LiveRuleClassification[],
+  input: LiveRuleParticleInput,
+  options: RuleEvalFragmentOptions,
+): { state: number; matched: string[] } {
+  const live = classified.filter((entry) => entry.route === 'live');
+  const liveRules = live.map((entry) => entry.rule);
+  const included = resolveAuxRepEntries(classified, options);
+  const groupDefs = options.groupDefs ?? [];
+  const matched: string[] = [];
+  const vars: Record<string, number> = { ...input.vars };
+  let state = typeof vars.state === 'number' && Number.isFinite(vars.state) ? vars.state : 0;
+  for (const entry of included) {
+    const { rule } = entry;
+    let target = 0;
+    if (rule.target.type === 'all') {
+      target = 1;
+    } else if (rule.target.type === 'predicate') {
+      const p = rule.target;
+      target = groupMembership(input.slots[p.slot] ?? 0, p.mode, p.low, p.high, p.invert);
+    } else if (rule.target.type === 'group') {
+      const targetId = rule.target.id;
+      const def = groupDefs.find((d) => d.id === targetId);
+      if (def && def.source.kind === 'predicate') {
+        const p = def.source.predicate;
+        target = groupMembership(input.slots[p.slot] ?? 0, p.mode, p.low, p.high, p.invert);
+      }
+    }
+    if (target === 0) continue;
+    if (entry.conditionAst) {
+      for (let s = 0; s < ATTR_SLOT_COUNT_TOTAL; s++) vars[`slot${s}`] = input.slots[s] ?? 0;
+      vars.g = target;
+      vars.x = target;
+      const value = evaluateCompiledExpressionWithVars(entry.conditionAst, vars);
+      if (!Number.isFinite(value) || value === 0) continue;
+    }
+    matched.push(rule.id);
+    if (rule.action.type === 'set-state') {
+      state = rule.action.state;
+    } else if (rule.action.type === 'set-group') {
+      state = liveGroupStateValue(liveRules, rule.action.id);
+    }
+  }
+  return { state, matched };
 }
 
 // ---------------------------------------------------------------------------
