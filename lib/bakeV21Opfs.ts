@@ -97,8 +97,16 @@ async function readFile(dir: OpfsDirHandleLike, name: string): Promise<Uint8Arra
     const handle = await dir.getFileHandle(name);
     const file = await handle.getFile();
     return new Uint8Array(await file.arrayBuffer());
-  } catch {
-    return null;
+  } catch (e) {
+    // Only a genuinely absent file reads as null. Any
+    // other failure (a transient I/O error above all)
+    // must propagate: recoverBakeV21 treats two
+    // unreadable manifest slots as "fresh bake" and, with
+    // discardOrphans, would delete every committed chunk
+    // on the strength of a read that never happened
+    // (FIX-S2-OPFS, review S2 #6).
+    if ((e as { name?: unknown } | null)?.name === 'NotFoundError') return null;
+    throw e;
   }
 }
 

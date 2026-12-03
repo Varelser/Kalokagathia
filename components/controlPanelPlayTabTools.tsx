@@ -2,6 +2,7 @@ import React from 'react';
 import { Camera, Database, Film, Gamepad2, Grid3x3, History, Search } from 'lucide-react';
 import type { ParticleConfig } from '../types';
 import { PARAMETER_CATALOG, searchParameters, type ParameterCatalogEntry } from '../lib/parameterCatalog';
+import { formatUiTime } from '../lib/i18n';
 import { buildDataLumaMap, buildSampleDataPoints, getDataSourceUpdates, parseDataPoints, type ParsedData } from '../lib/dataSource';
 import { parseDataTable, setDataTable, useDataTable } from '../lib/dataTable';
 import { parseAttrPointCloud, setAttrPointCloud, useAttrPointCloud } from '../lib/attrPointCloud';
@@ -271,7 +272,7 @@ export const HistorySection: React.FC<{
       <div className="flex gap-2 overflow-x-auto pb-2">
         {ordered.map((entry) => {
           const isCurrent = entry.json === currentJson;
-          const time = new Date(entry.capturedAt).toLocaleTimeString('ja-JP', { hour12: false });
+          const time = formatUiTime(entry.capturedAt, undefined, { hour12: false });
           return (
             <button
               key={entry.id}

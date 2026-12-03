@@ -81,7 +81,11 @@ export const GRAINS_VELOCITY_UPDATE_FRAG = /* glsl */ `
       bool ageOk = !(ageOut < ageIn) && abs(ageOut - ageIn - uDt) <= 2.0 * uDt;
       vec3 disp = posOut.xyz - posIn.xyz;
       float teleport = max(uGrainsSize, 0.001) * 8.0;
-      if (ageOk && length(disp) <= teleport) {
+      // FIX-S1-E4: uSpeed <= 0 keeps the velocity untouched
+      // (the reconstruction denominator floors at 1e-9 and
+      // would amplify any displacement by up to ~1e9). The
+      // TS twin carries the same guard.
+      if (ageOk && length(disp) <= teleport && uSpeed > 0.0) {
         vec3 recon = disp / max(uDt * 60.0 * uSpeed, 0.000000001);
         // 案E: extra damping where the lambda pass's density
         // marks the pile interior (rho at/above rest density).

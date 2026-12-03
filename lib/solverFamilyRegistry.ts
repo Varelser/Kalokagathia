@@ -122,3 +122,20 @@ export function validateSolverProfile(
   }
   return { ok: problems.length === 0, problems, overlaps };
 }
+
+/** Stage 2 (unified execution): resolve the authored
+ *  profile name to the set of families it bundles. An
+ *  empty or unknown name resolves to null — the legacy
+ *  per-family execution, untouched. While a set stands,
+ *  the table families (vellum-mesh / vellum-tet /
+ *  xpbd-goals) run only when the set contains them; their
+ *  own toggles and authoring arm them, the profile is the
+ *  execution gate. particle-life carries no constraints
+ *  and is never gated. */
+export function resolveProfileFamilies(
+  profileName: string | null | undefined,
+): ReadonlySet<string> | null {
+  const profile = solverProfile(profileName ?? '');
+  if (!profile) return null;
+  return new Set(profile.entries.map((e) => e.familyId));
+}

@@ -29,6 +29,7 @@ import { applyDistributionOps } from './gpgpuDistribution';
 import type { DeformOp } from './gpgpuDeformStack';
 import { applyDeformOps } from './gpgpuDeformStack';
 import type { EmissionPathResolved } from './gpgpuEmissionSource';
+import type { CrowdSpawn } from './gpgpuCrowdFlow';
 export type { GpgpuEmitShape };
 
 /** mulberry32: small, fast, seedable PRNG with a uniform [0, 1) output.
@@ -179,6 +180,19 @@ export interface GpgpuEmitOptions {
    *  roll from the seeded stream. Null / absent = no gating,
    *  and the placement consumes exactly the legacy draws. */
   maskAccept?: ((nx: number, ny: number, roll: number) => boolean) | null;
+  /** Crowd populate plan (CROWD-FLOW stage 2): the spawns
+   *  planned by lib/gpgpuCrowdFlow.ts planCrowdPopulate.
+   *  While present, the pool's first spawns.length particles
+   *  take their initial position AND initial velocity from
+   *  the plan (in plan order); the rest of the pool keeps
+   *  the legacy bake. The override consumes NO draws — the
+   *  legacy placement, age and velocity draws all run first,
+   *  exactly like the path-emission velocity override — so
+   *  every particle outside the plan, and every age inside
+   *  it, stays bit-identical. A plan longer than the pool is
+   *  cut at the pool size. Null / absent / empty = the
+   *  legacy bake, bit-identical. */
+  crowdSpawns?: readonly CrowdSpawn[] | null;
 }
 
 export function buildGpgpuInitialData(
@@ -232,6 +246,11 @@ export function buildGpgpuInitialData(
     ? emitOptions.emitterList
     : null;
   const emitSources = emitOptions?.emitterSources ?? null;
+  // Crowd populate (CROWD-FLOW stage 2): the plan resolved
+  // once; while absent the loop below is the legacy bake.
+  const emitCrowd = emitOptions?.crowdSpawns && emitOptions.crowdSpawns.length > 0
+    ? emitOptions.crowdSpawns
+    : null;
   for (let i = 0; i < count; i++) {
     // The particle's own emitter (list route only): its law
     // supersedes the single-emitter inputs for this particle.
@@ -314,6 +333,17 @@ export function buildGpgpuInitialData(
     if (emitDeform) {
       [px, py, pz] = applyDeformOps(emitDeform, px, py, pz);
     }
+    // Crowd populate (CROWD-FLOW stage 2): the plan's spawn
+    // point replaces the placed point for the pool's first
+    // spawns — authored initial state, applied last (the
+    // Initial State position). Every draw above already ran,
+    // so the stream discipline is untouched.
+    const crowdSpawn = emitCrowd && i < emitCrowd.length ? emitCrowd[i] : null;
+    if (crowdSpawn) {
+      px = crowdSpawn.position.x;
+      py = crowdSpawn.position.y;
+      pz = crowdSpawn.position.z;
+    }
     posData[i * 4] = px;
     posData[i * 4 + 1] = py;
     posData[i * 4 + 2] = pz;
@@ -362,6 +392,17 @@ export function buildGpgpuInitialData(
       velData[i * 4] = pathTangent[0] * emitPath.speed;
       velData[i * 4 + 1] = pathTangent[1] * emitPath.speed;
       velData[i * 4 + 2] = pathTangent[2] * emitPath.speed;
+    }
+    // Crowd populate (CROWD-FLOW stage 2): the plan's
+    // initial velocity — the flow field's direction at the
+    // spawn point, scaled by the entry — replaces every
+    // other velocity law for the planned particles. The
+    // draws above were still consumed, so the stream (and
+    // therefore every position and age) is unchanged.
+    if (crowdSpawn) {
+      velData[i * 4] = crowdSpawn.velocity.x;
+      velData[i * 4 + 1] = crowdSpawn.velocity.y;
+      velData[i * 4 + 2] = crowdSpawn.velocity.z;
     }
   }
   return { posData, velData };

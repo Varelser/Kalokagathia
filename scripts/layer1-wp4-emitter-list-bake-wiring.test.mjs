@@ -37,8 +37,12 @@ const check = (name, cond, detail = '') => {
 // ── (a) source pins ────────────────────────────────────────
 {
   const runtime = readFileSync(join(ROOT, 'components', 'useGpgpuRuntime.ts'), 'utf8');
+  // PIN RE-RECORDED 2026-12-02 (item 5(b) fix): the
+  // runtime also imports emitterAssignmentValues for the
+  // spawn-order texture's G channel. Record:
+  // kalokagathia-pro/expanded-ruler/item5b-assignment-fix-implementation-record-20261202.md
   check('a runtime: imports the list predicate + resolver',
-    runtime.includes("import { emitterListActive, resolveEmitterList } from '../lib/gpgpuEmitterList';"));
+    runtime.includes("import { emitterAssignmentValues, emitterListActive, resolveEmitterList } from '../lib/gpgpuEmitterList';"));
   check('a runtime: the bake options gate carries the list predicate',
     runtime.includes('|| deformVariantActive(config) || emitterListActive(config)'));
   // PIN RE-RECORDED 2026-12-01 (EMIT-REF): the resolution is

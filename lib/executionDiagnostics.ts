@@ -32,6 +32,34 @@ export interface ExecutionDiagnosticEntry {
   sceneBranches: string[];
 }
 
+/**
+ * UI shell stage 3c: one-line summary of the effective engines for the
+ * top bar's 「実効: ○○」 label. The single source is the same routing
+ * resolution the diagnostics overlay reads (getExecutionDiagnostics),
+ * so the bar and the diagnostics can never disagree. Vocabulary follows
+ * the confirmed prototype: WebGL / 一部WebGPU / WebGPU / CPU /
+ * WebGL + CPU. 'hybrid-runtime' counts as WebGPU-family (part of the
+ * stack runs on the WebGPU path), which is what makes a mixed
+ * resolution read as 一部WebGPU.
+ */
+export function summarizeExecutionEngines(config: ParticleConfig): string {
+  const entries = getExecutionDiagnostics(config);
+  const families = new Set<'webgl' | 'webgpu' | 'cpu'>();
+  entries.forEach((entry) => {
+    const engine = entry.engine;
+    if (engine.includes('webgpu') || engine === 'hybrid-runtime') families.add('webgpu');
+    else if (engine.startsWith('webgl')) families.add('webgl');
+    else if (engine.startsWith('cpu')) families.add('cpu');
+  });
+  if (families.size === 0) return 'WebGL';
+  if (families.has('webgpu') && families.has('webgl')) return '一部WebGPU';
+  if (families.has('webgpu') && families.has('cpu')) return '一部WebGPU';
+  if (families.has('webgpu')) return 'WebGPU';
+  if (families.has('webgl') && families.has('cpu')) return 'WebGL + CPU';
+  if (families.has('cpu')) return 'CPU';
+  return 'WebGL';
+}
+
 export function getExecutionDiagnostics(config: ParticleConfig): ExecutionDiagnosticEntry[] {
   const routing = buildProjectExecutionRouting(config);
   const layerEntries: ExecutionDiagnosticEntry[] = ([2, 3] as const).map((layerIndex): ExecutionDiagnosticEntry => {

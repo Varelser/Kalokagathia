@@ -235,7 +235,12 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
     // unrecognised value keeps the AM fallback to the text
     // supply, exactly as the original ternary resolved it).
     const afKind = parseAfMapSource(config.postCompositeSource) ?? 'text';
-    const layerState = resolveAfMapSourceTexture(afMapSource(afKind), config);
+    // E02: the reaction kind carries its layer in the stored
+    // string's suffix (reaction-field:layer3) — resolve the
+    // stored string itself instead of collapsing it through
+    // afMapSource, which would always land on layer 2. Every
+    // other kind resolves exactly as before.
+    const layerState = resolveAfMapSourceTexture(afKind === 'reaction' ? config.postCompositeSource : afMapSource(afKind), config);
     compositePass.sourceTexture = layerState && layerState.ready ? layerState.texture : null;
   } else {
     compositePass.sourceTexture = null;

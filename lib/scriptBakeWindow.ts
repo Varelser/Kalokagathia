@@ -69,11 +69,13 @@ export function pickScriptBakeWindowPatch(patch: ScriptBakeWindowPatch): ScriptB
 
 export type ScriptBakeWindowHostMessage =
   | { type: 'script-bake-window-connect'; sessionId: string; slice: ScriptBakeWindowSlice }
-  | { type: 'script-bake-window-slice'; sessionId: string; slice: ScriptBakeWindowSlice };
+  | { type: 'script-bake-window-slice'; sessionId: string; slice: ScriptBakeWindowSlice }
+  | { type: 'script-bake-window-bake-result'; sessionId: string; ok: boolean; summary: string; outputHash: string };
 
 export type ScriptBakeWindowClientMessage =
   | { type: 'script-bake-window-ready'; sessionId: string }
   | { type: 'script-bake-window-patch'; sessionId: string; patch: ScriptBakeWindowPatch }
+  | { type: 'script-bake-window-run-bake'; sessionId: string; source: string }
   | { type: 'script-bake-window-closed'; sessionId: string };
 
 export function isScriptBakeWindowHostMessage(value: unknown): value is ScriptBakeWindowHostMessage {
@@ -82,7 +84,8 @@ export function isScriptBakeWindowHostMessage(value: unknown): value is ScriptBa
   return typeof v.type === 'string'
     && v.type.startsWith('script-bake-window-')
     && typeof v.sessionId === 'string'
-    && (v.type === 'script-bake-window-connect' || v.type === 'script-bake-window-slice');
+    && (v.type === 'script-bake-window-connect' || v.type === 'script-bake-window-slice'
+      || v.type === 'script-bake-window-bake-result');
 }
 
 export function isScriptBakeWindowClientMessage(value: unknown): value is ScriptBakeWindowClientMessage {
@@ -93,6 +96,7 @@ export function isScriptBakeWindowClientMessage(value: unknown): value is Script
     && typeof v.sessionId === 'string'
     && (v.type === 'script-bake-window-ready'
       || v.type === 'script-bake-window-patch'
+      || v.type === 'script-bake-window-run-bake'
       || v.type === 'script-bake-window-closed');
 }
 

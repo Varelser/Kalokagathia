@@ -467,6 +467,9 @@ const VEL_FRAG_TAIL_RIGID_FREE = /* glsl */ `    if (rigidFree) {
 // strings (both pinned by scripts/phase18-shader-hash.mjs).
 export interface VelocityTailVariantOptions {
   flip3dCouple?: boolean;
+  // Ocean live supply (OCEAN stage 2): the buoyancy /
+  // surface-flow block, spliced before the final write.
+  ocean?: boolean;
   // Coupling stage 2: the free-particle reflection segment,
   // gated identically (only while the free-particles key is
   // on). Assumes the main-forces rigidFree splice declared
@@ -516,6 +519,22 @@ const VEL_FRAG_TAIL_AGE_CURVE5_VELOCITY_CALL = /* glsl */ `kaloEvalCurve5(ageNor
 const VEL_FRAG_TAIL_AGE_FREE_VELOCITY_CALL = /* glsl */ `kaloEvalAgeFreeVelocity(ageNorm)`;
 
 const VEL_FRAG_TAIL_OUTPUT_LINE = /* glsl */ `    gl_FragColor = vec4(vel, phaseState);`;
+
+const VEL_FRAG_TAIL_OCEAN_BLOCK = /* glsl */ `    { // Ocean live supply (OCEAN stage 2): the stage-1
+      // mouths' law (lib/gpgpuOcean.ts) — depth below the
+      // sampled surface drives buoyancy, and a submerged
+      // particle's horizontal velocity relaxes toward the
+      // packed surface flow.
+      vec2 oceanUv = fract((pos.xz + uOceanExtent * 0.5) / uOceanExtent);
+      vec4 oceanSample = texture2D(uOceanTex, oceanUv);
+      float oceanDepth = oceanSample.x - pos.y;
+      if (oceanDepth > 0.0) {
+        vel.y += oceanDepth * uOceanBuoyancy * uDelta;
+        vec2 oceanFlow = oceanSample.yz;
+        vel.xz += (oceanFlow - vel.xz) * min(1.0, uDelta * 2.0) * 0.5;
+      }
+    }
+`;
 
 const VEL_FRAG_TAIL_RULE_VEL_EFFECTS_BLOCK = /* glsl */ `    // Rule velocity effects (action vocabulary expansion,
     // GPU consumption stage): the effects pass's aggregate
@@ -628,6 +647,12 @@ export function buildVelocityTail(options?: VelocityTailVariantOptions): string 
       (options?.ruleVelEffects ? VEL_FRAG_TAIL_RULE_VEL_EFFECTS_BLOCK : '')
       + (options?.targetSpeed ? VEL_FRAG_TAIL_TARGET_SPEED_BLOCK : '')
       + VEL_FRAG_TAIL_OUTPUT_LINE,
+    );
+  }
+  if (options?.ocean) {
+    rest = rest.replace(
+      VEL_FRAG_TAIL_OUTPUT_LINE,
+      VEL_FRAG_TAIL_OCEAN_BLOCK + VEL_FRAG_TAIL_OUTPUT_LINE,
     );
   }
   if (options?.ageFreeForce) {

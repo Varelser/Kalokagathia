@@ -25,7 +25,20 @@ const check = (name, cond, detail = '') => {
 
 const pos = readFileSync(join(ROOT, 'components/gpgpuShaderSimulationPosition.ts'), 'utf8');
 check('uniforms declared', pos.includes('uniform float uCollisionLifeLoss;') && pos.includes('uniform bool  uCollisionKill;'));
-check('contact recorded at 7 sites', (pos.match(/collisionContact = true/g) ?? []).length === 7,
+// Pin updated 2026-12-02 (GS-06 registry registration stage):
+// GS-06 Plan B added two verbatim boundary-clamp blocks
+// (POS_FRAG_BOUNDARY_CLAMP_STOCK / _SEGMENT) whose text carries
+// two more 'collisionContact = true' sites (7 -> 9) — the
+// follow-up deferred to the GS-06 line by
+// GS17_PIN_FOLLOWUP_6.md §3, applied now that the GS-06 keys
+// are registered.
+// Pin updated 2026-12-03 (GS-06S integration): the domain
+// floor adds two more 'collisionContact = true' sites
+// (9 -> 11) — the verbatim B3 floor-clamp anchor block
+// (POS_FRAG_FLOOR_CLAMP_BLOCK) and the domain-floor segment
+// itself (POS_FRAG_DOMAIN_FLOOR_SEGMENT), which records
+// contact when collisionTrack is live, by design.
+check('contact recorded at 11 sites', (pos.match(/collisionContact = true/g) ?? []).length === 11,
   `sites=${(pos.match(/collisionContact = true/g) ?? []).length}`);
 check('tracking gated on an option being live', pos.includes('bool collisionTrack = uCollisionKill || uCollisionLifeLoss > 0.0;'));
 const lossIdx = pos.indexOf('age += uCollisionLifeLoss * uDelta;');

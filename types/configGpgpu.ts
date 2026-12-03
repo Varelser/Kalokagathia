@@ -5,6 +5,16 @@ export interface ParticleConfigGpgpu {
   gpgpuTurbulence: number;
   gpgpuBounce: number;
   gpgpuBounceRadius: number;
+  // Boundary clamp radius override (Golden Showcase GS-06,
+  // plan 1 option B): while above zero, the position pass's
+  // boundary-sphere clamp reads this radius directly instead
+  // of gpgpuBounceRadius * 1.05. Zero (the default) keeps the
+  // legacy clamp and the position shader's default string —
+  // the variant is not selected. This key moves ONLY the
+  // clamp: the FLIP grid half extent (gpgpuBounceRadius *
+  // gpgpuFluidScale), the 2D field / Whitewater extents and
+  // every other gpgpuBounceRadius consumer are untouched.
+  gpgpuBoundaryClampRadius: number;
   gpgpuSeed: number;
   gpgpuCustomForceEnabled: boolean;
   gpgpuCustomForceCode: string;
@@ -682,6 +692,74 @@ export interface ParticleConfigGpgpu {
   // Auto quality: drop the substep cap 64 -> 48 -> 32 when the
   // GPU frame time stays high (default on).
   gpgpuGrainsDemAutoQuality: boolean;
+  // MPM sand solver (GS-18 W2): a Drucker–Prager sand solver
+  // in the stress-space form (dpv=6), implemented as a WGSL
+  // compute path group that replaces the position update
+  // while active (the DEM replacement shape). Default OFF
+  // everywhere; no preset enables it. While MPM is active the
+  // other force keys are inert and gravity is added inside
+  // the solver's grid update. WebGPU route only. Resolved in
+  // resolveMpm / planMpmSubsteps (lib/gpgpuMpm.ts); design of
+  // record: kalokagathia-pro/showcase-stage1/
+  // work-gs18-w2-prep-design.md, placement sheet
+  // work-gs18-w3-placement-sheet-final.md.
+  gpgpuMpmEnabled: boolean;
+  // Grid resolution: cell count of the domain's longest axis
+  // (32..256, default 128); the other axes derive from the
+  // domain aspect (the domain is a cube, so all axes match),
+  // with a node-count cap applied at resolution.
+  gpgpuMpmGridResolution: number;
+  // Scene-fixed substep count per frame (1..240, default 64),
+  // guarded by the CFL pair below.
+  gpgpuMpmSubsteps: number;
+  // Material preset (enum; 0 = sand, the only value in scope —
+  // any other value resolves the solver inactive).
+  gpgpuMpmMaterialPreset: number;
+  // Internal friction angle phi (5..60 degrees, default 35).
+  // The scene-level effective angle reads ~3-5 degrees below
+  // the input phi (registered characteristic; the conversion
+  // note travels with every phi exposure).
+  gpgpuMpmPhi: number;
+  // Tensile cutoff (stress units, default 0 = the PoC's
+  // original apex condition P < 0).
+  gpgpuMpmTensileCutoff: number;
+  // Hardening coefficient (default 0). For sand Jp never
+  // updates, so the factor stays 1; the key is registered
+  // because the GS-18 registration names it.
+  gpgpuMpmHardening: number;
+  // Young's modulus E (1e4..1e7 Pa, default 1.0e5 — the PoC's
+  // sand value).
+  gpgpuMpmYoungsModulus: number;
+  // Poisson ratio nu (0..0.49, default 0.3).
+  gpgpuMpmPoissonRatio: number;
+  // Density (100..5000 kg/m^3, default 1000).
+  gpgpuMpmDensity: number;
+  // Cone calibration multiplier on eta (0.5..3.0, default
+  // 1.0). TEMPORARY key: it exists for the W2-internal A/C
+  // re-measurement and returns to an internal constant once
+  // the calibration is settled (placement sheet point 2).
+  gpgpuMpmAlphaScale: number;
+  // Domain size: the domain cube's side = its longest-axis
+  // extent (0.1..100 solver units, default 2.0).
+  gpgpuMpmDomainSize: number;
+  // CFL guard pair (with MaxSubsteps): the per-substep dt
+  // ceiling from which a substep-count floor is derived
+  // (default 2.5e-4 s, the MPM dt level — not the liquid
+  // solver's 0.002).
+  gpgpuMpmSubstepMaxDt: number;
+  // CFL guard pair: the substep-count ceiling (1..960,
+  // default 240).
+  gpgpuMpmMaxSubsteps: number;
+  // Floor weak form (GS-18 premise retake §7, the settled
+  // form of record-gs18-floor-weak-form.md): when ON, the
+  // grid update additionally zeroes the tangential velocity
+  // components (vx, vz) at the lowest stencil node layer
+  // (y = 2) after the normal-component removal — the weakest
+  // no-slip form that reaches the particles, whose g2p clamp
+  // keeps them at min + 3*dx. Default OFF = the shipped
+  // floor form verbatim (no-slip at the y = 0 layer only,
+  // which no particle stencil reaches).
+  gpgpuMpmFloorNoslipLowest: boolean;
   // Pyro (Phase AS): a particle-side temperature / buoyancy
   // solver in the velocity pass. Each particle's temperature is
   // derived deterministically from its normalised age —
@@ -1345,6 +1423,18 @@ export interface ParticleConfigGpgpu {
   // system. Read only while the groom field is 'map';
   // empty / undecodable keeps the conventional field.
   gpgpuMorphFiberGroomMap: string;
+  // Dynamic strands (E03 stage 1): XPBD chains stepped on the
+  // CPU (lib/gpgpuStrandXpbd.ts) and drawn as line segments.
+  // Purely additive rendering — the simulation never reads it.
+  // Default off = nothing drawn, bit-identical.
+  gpgpuStrandEnabled: boolean;
+  gpgpuStrandCount: number;
+  gpgpuStrandSegments: number;
+  gpgpuStrandLength: number;
+  gpgpuStrandRootSpacing: number;
+  gpgpuStrandStretch: number;
+  gpgpuStrandBend: number;
+  gpgpuStrandDamping: number;
   // Shape stamping (Phase AA3, lib/stampPlacement.ts): path mode
   // 'stamp' places a small shape at equal arc-length intervals
   // along the authored path instead of distributing points along
@@ -1991,6 +2081,67 @@ export interface ParticleConfigGpgpu {
   gpgpuLight4PosZ: number;
   gpgpuLight4Intensity: number;
   gpgpuLight4Radius: number;
+  // PBR material (PBR-1): the Principled BSDF core of
+  // lib/gpgpuPbrMaterial.ts applied to the points draw and/or
+  // the geometry draw. Disabled by default; while disabled no
+  // shader variant stands and the render is bit-identical.
+  // The direct light reuses the Phase T light's position /
+  // intensity / radius (gpgpuLight*); the environment term is
+  // the prototype's procedural environment.
+  gpgpuPbrEnabled: boolean;
+  /** Which draws the material shades: points, geometry, or both. */
+  gpgpuPbrTarget: 'points' | 'geometry' | 'both';
+  /** Base colour (albedo) as an sRGB hex string. */
+  gpgpuPbrBaseColor: string;
+  gpgpuPbrMetallic: number;
+  gpgpuPbrRoughness: number;
+  /** Dielectric F0 scale: F0 = 0.08 * level (0.5 = the classic 0.04). */
+  gpgpuPbrSpecularLevel: number;
+  gpgpuPbrClearcoat: number;
+  gpgpuPbrClearcoatRoughness: number;
+  gpgpuPbrSubsurface: number;
+  gpgpuPbrEnvIntensity: number;
+  // PBR export renderer (PBR-2): the WebGPU path tracer of
+  // lib/gpgpuPbrRender.ts (AOVs and video renders included).
+  // The manifest's names renderPbrFull / renderQuality /
+  // renderSamples land with the gpgpuPbr prefix — renderQuality
+  // already exists as an unrelated view_display key, and PBR-1
+  // set the prefix precedent. Disabled by default; while
+  // disabled the renderer never mounts and the product is
+  // bit-identical. Quality is the prototype's tier (1-4).
+  gpgpuPbrRenderFull: boolean;
+  gpgpuPbrRenderQuality: number;
+  gpgpuPbrRenderSamples: number;
+  // PBR-3 extensions of the export renderer (PT拡張群 B1〜B9、
+  // 置き場所シート PBR3_SHEET): all opt-in; every default is
+  // the PBR-2 behaviour. SSS / textures live on the material
+  // side (質感), the render-quality / AOV switches on the
+  // export side (書き出し), lights + fog on the environment
+  // side (環境／ライト). The light editor is a separate
+  // window (sheet decision); only the preset + scene data
+  // path lands here.
+  gpgpuPbrSssEnabled: boolean;
+  gpgpuPbrSssRadius: number;
+  gpgpuPbrTexMode: 'none' | 'checker' | 'bands';
+  gpgpuPbrTexScale: number;
+  gpgpuPbrTexStrength: number;
+  gpgpuPbrRenderAdaptive: boolean;
+  gpgpuPbrRenderAdaptiveTau: number;
+  gpgpuPbrRenderDenoise: boolean;
+  gpgpuPbrRenderSpectral: boolean;
+  gpgpuPbrRenderDispersion: number;
+  gpgpuPbrRenderCryptomatte: boolean;
+  gpgpuPbrRenderRestir: boolean;
+  gpgpuPbrRenderCausticMode: 'approx' | 'physical' | 'off';
+  gpgpuPbrRenderCausticScale: number;
+  gpgpuPbrLightPreset: 'single' | 'studio';
+  gpgpuPbrFogEnabled: boolean;
+  /** Fog (medium) colour as an sRGB hex string; a dedicated
+   * key — no existing environment-colour key means the
+   * medium's scattering colour (PBR_3_INTEGRATION_RECORD). */
+  gpgpuPbrFogColor: string;
+  gpgpuPbrFogDensity: number;
+  gpgpuPbrFogAnisotropy: number;
   // Which light unit the 'light' emit shape places around
   // (1-4, default 1 = the legacy light position). A pure
   // position reference like the legacy behaviour: the named
@@ -2451,6 +2602,37 @@ export interface ParticleConfigGpgpu {
   // (default) = neither the curvature nor the force pass
   // exists. 3D mode only.
   gpgpuFlipSurfaceTension: number;
+  // Reseeding (Golden Showcase GS-06): deterministic
+  // redistribution of particles from over-full grid cells to
+  // under-full ones inside the surface band, fired at the
+  // tail of a FLIP 3D step (live WebGL path only). All five
+  // keys are inert unless the enable key is on: with it off
+  // (default) no reseed target is allocated, no reseed pass
+  // is drawn and the frame is bit-identical to the legacy
+  // path. Interval / target / max move are the operation
+  // parameters fixed by the GS-06 appendix (adopted defaults
+  // 10 / 8 / 0.25).
+  gpgpuFlipReseedEnabled: boolean;
+  gpgpuFlipReseedInterval: number;
+  gpgpuFlipReseedTarget: number;
+  gpgpuFlipReseedMaxMove: number;
+  // Firing guard (GS-06 appendix addendum): while on, a
+  // firing whose closing 40-step window of the grid field's
+  // time-change mean reads "still" is skipped (the firing
+  // counter does not advance). The window length and the
+  // threshold are internal mechanism constants, not keys.
+  // Inert unless reseeding itself is enabled.
+  gpgpuFlipReseedGuardEnabled: boolean;
+  // Parked hold (GS-06, judgment 2): a scene-construction
+  // key, independent of the reseeding enable key. While on,
+  // the parked-hold variant stands in the position and
+  // velocity passes, so texels authored on the parked
+  // sentinel position (0, -99999, 0) stay parked whether or
+  // not reseeding runs — a reseeding measurement's OFF
+  // control then keeps the identical scene and differs only
+  // in reseeding. Default off: the variant is never
+  // selected and every output is the legacy one.
+  gpgpuFlipParkedHoldEnabled: boolean;
   gpgpuDensityCompEnabled: boolean;
   gpgpuDensityCompTarget: number;
   // Whitewater (Phase BC): foam points derived from the FLIP

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Layer2Type, ParticleConfig } from '../types';
 import { normalizeParticleContrast } from '../lib/appState';
+import { getUiLanguageNow, uiLocale } from '../lib/i18n';
 import { type ScreenFxPreset } from './controlPanelParts';
 
 type LayerLockState = { layer1: boolean; layer2: boolean; layer3: boolean };
@@ -232,7 +233,7 @@ export function useControlPanelConfigHelpers({
     if (Number.isNaN(date.getTime())) {
       return '--';
     }
-    return date.toLocaleString('ja-JP', {
+    return date.toLocaleString(uiLocale(getUiLanguageNow()), {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',

@@ -5,6 +5,107 @@ import { PRESET_CATEGORY_OPTIONS, getPresetCategories, getPresetPerformanceTier,
 import { deriveGeneratedSeries, generatedSeriesLabel, loadGeneratedCollectionIndex, probeGeneratedCollectionAvailable, type GeneratedPresetEntry } from '../lib/generatedCollection';
 import { getPresetTagCounts, getPresetTags } from '../lib/presetTags';
 import { SectionTitle } from './controlPanelPlayTabShared';
+import { loadRecentItems, subscribeRecentItems, type RecentItem } from '../lib/recentItems';
+
+/**
+ * UI shell stage 3a + D-06 idea 2: the よく使う (frequently used) tab
+ * of the right-edge shelf panel. Two groups under summary headings,
+ * both folded by default state = visible without scrolling:
+ * - ピン留め (manual): the existing pins (kalokagathia.pins.v1),
+ *   rendered with the same chips as the shelf's classic pins block.
+ * - 最近使った (automatic): lib/recentItems — presets, generated
+ *   presets, depiction modes and macros in one most-recent-first
+ *   list; clicking an entry re-applies it through the same handlers
+ *   the original surfaces use.
+ * The group lives at the head of the shelf per the D-06 decision; the
+ * mode/macro entries are the cross-edge part of that decision (their
+ * home surfaces are the top bar / transport, the favorites mechanism
+ * reaches them from here).
+ */
+export const ShelfFavorites: React.FC<{
+  presets: PresetRecord[];
+  activePresetId: string | null;
+  onLoadPreset: (presetId: string) => void;
+  onLoadGeneratedPreset?: (presetId: string) => Promise<boolean>;
+  onApplyMode: (viewMode: 'perspective' | 'orthographic') => void;
+  onApplyMacro: (macroId: string, position: number) => void;
+  /** Re-read pins/recents when the tab becomes visible (the sibling
+   *  preset tab can change pins while this tab is mounted). */
+  active: boolean;
+}> = ({ presets, activePresetId, onLoadPreset, onLoadGeneratedPreset, onApplyMode, onApplyMacro, active }) => {
+  const [pins, setPins] = React.useState<string[]>(loadPins);
+  const [recents, setRecents] = React.useState<RecentItem[]>(loadRecentItems);
+  React.useEffect(() => subscribeRecentItems(() => setRecents(loadRecentItems())), []);
+  React.useEffect(() => {
+    if (active) {
+      setPins(loadPins());
+      setRecents(loadRecentItems());
+    }
+  }, [active]);
+  const pinnedPresets = presets.filter((preset) => pins.includes(preset.id));
+  const kindLabel = (item: RecentItem): string => {
+    if (item.kind === 'preset') return 'プリセット';
+    if (item.kind === 'generated') return '生成';
+    if (item.kind === 'mode') return 'モード';
+    return 'マクロ';
+  };
+  const applyRecent = (item: RecentItem) => {
+    if (item.kind === 'preset') onLoadPreset(item.id);
+    else if (item.kind === 'generated') void onLoadGeneratedPreset?.(item.id);
+    else if (item.kind === 'mode') onApplyMode(item.id === 'orthographic' ? 'orthographic' : 'perspective');
+    else onApplyMacro(item.id, item.macroPosition ?? 0.5);
+  };
+  return (
+    <div data-testid="shelf-favorites">
+      <div className="mb-2 text-[9px] uppercase tracking-widest text-amber-200/70">★ ピン留め</div>
+      {pinnedPresets.length === 0 ? (
+        <p className="mb-4 text-[11px] leading-relaxed text-white/40">
+          ピン留めはまだありません。プリセットのタブでカードの ☆ を押すと、ここに集まります。
+        </p>
+      ) : (
+        <div className="mb-4 flex flex-wrap gap-1.5">
+          {pinnedPresets.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => onLoadPreset(preset.id)}
+              className={`rounded-full border px-2.5 py-1 text-[10px] tracking-wide transition-colors ${
+                preset.id === activePresetId
+                  ? 'border-amber-200/70 bg-amber-200/15 text-amber-100'
+                  : 'border-white/15 text-white/70 hover:border-amber-200/40 hover:text-white'
+              }`}
+            >
+              ★ {preset.name}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="mb-2 text-[9px] uppercase tracking-widest text-white/45">最近使った</div>
+      {recents.length === 0 ? (
+        <p className="text-[11px] leading-relaxed text-white/40">
+          プリセット・描写モード・マクロを使うと、ここに自動で並びます。
+        </p>
+      ) : (
+        <div className="flex flex-col gap-1">
+          {recents.map((item) => (
+            <button
+              key={`${item.kind}:${item.id}`}
+              type="button"
+              data-testid={`shelf-recent-${item.kind}-${item.id}`}
+              onClick={() => applyRecent(item)}
+              className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-left transition-colors hover:bg-white/10"
+            >
+              <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-white/55">
+                {kindLabel(item)}
+              </span>
+              <span className="min-w-0 truncate text-[11px] tracking-wide text-white/80">{item.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const PIN_STORAGE_KEY = 'kalokagathia.pins.v1';
 export const loadPins = (): string[] => {
@@ -73,7 +174,18 @@ export const PresetShelf: React.FC<{
   /** Four-edge layout: render without the section title when the shelf
    * lives in the right-edge panel, which carries its own header. */
   bare?: boolean;
-}> = ({ presets, activePresetId, onLoadPreset, onLoadGeneratedPreset, bare = false }) => {
+  /** UI shell stage 3a: the pins block moves to the shelf panel's
+   * よく使う tab (D-06 idea 2); the preset tab passes false so the
+   * pinned group is not duplicated in two tabs. */
+  showPinsBlock?: boolean;
+  /** D-06 idea 4: hover-preview reporting. The preview frame itself
+   * lives in the shelf panel's fixed header zone — outside this
+   * component's scroll content — and is owned by ControlPanelShelf;
+   * the shelf only reports which card the pointer is over. */
+  onHoverPreset?: (preset: PresetRecord) => void;
+  onHoverGenerated?: (entry: GeneratedPresetEntry) => void;
+  onHoverClear?: () => void;
+}> = ({ presets, activePresetId, onLoadPreset, onLoadGeneratedPreset, bare = false, showPinsBlock = true, onHoverPreset, onHoverGenerated, onHoverClear }) => {
   const [pins, setPins] = React.useState<string[]>(loadPins);
   const togglePin = (id: string) => {
     setPins((prev) => {
@@ -332,6 +444,8 @@ export const PresetShelf: React.FC<{
         data-generated-card={entry.id}
         data-testid={`generated-card-${entry.id}`}
         onClick={() => handleGeneratedCard(entry)}
+        onMouseEnter={() => onHoverGenerated?.(entry)}
+        onMouseLeave={onHoverClear}
         className={`h-full w-full text-left rounded-xl border p-3 transition-colors ${
           isActive ? 'border-white/40 bg-white/12' : 'border-white/10 bg-white/5 hover:bg-white/10'
         }`}
@@ -382,7 +496,7 @@ export const PresetShelf: React.FC<{
     const tier = getPresetPerformanceTier(preset);
     const isPinned = pins.includes(preset.id);
     return (
-      <div key={preset.id} className="relative">
+      <div key={preset.id} className="relative" onMouseEnter={() => onHoverPreset?.(preset)} onMouseLeave={onHoverClear}>
         <button
           onClick={() => onLoadPreset(preset.id)}
           className={`h-full w-full text-left rounded-xl border p-3 transition-colors ${
@@ -450,7 +564,7 @@ export const PresetShelf: React.FC<{
   return (
     <section>
       {!bare && <SectionTitle icon={<Library size={12} />}>Preset Shelf · プリセット棚</SectionTitle>}
-      {pinnedPresets.length > 0 && (
+      {showPinsBlock && pinnedPresets.length > 0 && (
         <div className="mb-4">
           <div className="mb-2 text-[9px] uppercase tracking-widest text-amber-200/70">★ ピン留め</div>
           <div className="flex flex-wrap gap-1.5">

@@ -12,10 +12,11 @@ import { getGradImageTexture } from '../lib/gradImageTexture';
 import { resolveMapSourceTexture } from '../lib/terrainDerivedMaps';
 import { resolveMapSource } from '../lib/layerMask';
 import { getSpriteImageTexture } from '../lib/spriteImageTexture';
-import { normalizeSpriteFrameChannel, normalizeSpriteFrameFps, normalizeSpriteFrameRange, normalizeSpriteFrameSlot, normalizeSpriteSheetDimension, spriteFrameChannelIndex, spriteFrameModeIndex } from '../lib/spriteSheet';
+import { normalizeSpriteFrameChannel, normalizeSpriteFrameFps, normalizeSpriteFrameRange, normalizeSpriteFrameSlot, normalizeSpriteSheetDimension, resolveSpriteFrameDrive, spriteFrameChannelActive, spriteFrameChannelIndex, spriteFrameModeIndex } from '../lib/spriteSheet';
 import { normalizeAgeCurvePoints } from '../lib/ageCurve';
 import { ageCurveTargetSuppressed, resolveAgeFreeCurve } from '../lib/gpgpuAgeFreeCurves';
 import { normalizeLightDir } from '../lib/gpgpuLight';
+import { resolvePbrMaterial } from '../lib/gpgpuPbrMaterial';
 import { bakeShadowOcclusionMap, bakeTunnelShadowOcclusionMap, buildShadowScene, FOG_VOLUME_MULTI_SCATTER_COEF } from '../lib/shadowOcclusion';
 import { getLightShadowSource } from '../lib/lightShadowMap';
 import { normalizeAttrNames, normalizeAttrSlot, resolveAttrColorSlots, resolveAttrConsumers } from '../lib/gpgpuAttributes';
@@ -360,7 +361,17 @@ export function syncVisualUniforms(args: {
     const attrConsumers = resolveAttrConsumers(config);
     const attrTexture = args.attrTexture ?? null;
     if (drawMat.uniforms.uAttrTex) drawMat.uniforms.uAttrTex.value = attrTexture;
-    if (drawMat.uniforms.uAttrEnabled) drawMat.uniforms.uAttrEnabled.value = !!attrTexture && (attrConsumers.sizeActive || attrConsumers.brightActive || attrConsumers.colorActive);
+    // Sprite frame attr channel (gap H, 2026-12-01
+    // crosscheck): the vertex shader's attr frame branch
+    // reads the texture only while this same enable is up,
+    // so the drive is a draw-side consumer of its own —
+    // without this term the branch stays dark even when
+    // another consumer stood the bake. The predicate is
+    // the same one the bake's standing condition uses.
+    const spriteFrameAttrStands = spriteFrameChannelActive(config)
+      && resolveSpriteFrameDrive(config).channel === 'attr'
+      && resolveSpriteFrameDrive(config).slot >= 0;
+    if (drawMat.uniforms.uAttrEnabled) drawMat.uniforms.uAttrEnabled.value = !!attrTexture && (attrConsumers.sizeActive || attrConsumers.brightActive || attrConsumers.colorActive || spriteFrameAttrStands);
     if (drawMat.uniforms.uAttrSizeSlot) drawMat.uniforms.uAttrSizeSlot.value = normalizeAttrSlot(config.gpgpuAttrSizeSlot);
     if (drawMat.uniforms.uAttrSizeAmount) drawMat.uniforms.uAttrSizeAmount.value = Math.max(0, Math.min(1, config.gpgpuAttrSizeAmount ?? 1));
     if (drawMat.uniforms.uAttrBrightSlot) drawMat.uniforms.uAttrBrightSlot.value = normalizeAttrSlot(config.gpgpuAttrBrightSlot);
@@ -611,6 +622,25 @@ export function syncVisualUniforms(args: {
       (rec[`${p}PosX`] as number) ?? 0, (rec[`${p}PosY`] as number) ?? 0, (rec[`${p}PosZ`] as number) ?? 0);
     if (drawMat.uniforms[`uLight${n}Intensity`]) drawMat.uniforms[`uLight${n}Intensity`].value = (rec[`${p}Intensity`] as number) ?? 1;
     if (drawMat.uniforms[`uLight${n}Radius`]) drawMat.uniforms[`uLight${n}Radius`].value = (rec[`${p}Radius`] as number) ?? 3;
+  }
+  // PBR material (PBR-1): the entries exist on the material
+  // from creation; only the pbr variant's shader declares
+  // them — hence the guarded writes. The direct light reuses
+  // the Phase T light keys; while that light is disabled the
+  // PBR direct term is zero (the environment term remains).
+  if (drawMat.uniforms.uPbrBaseColor) {
+    const pbr = resolvePbrMaterial(config);
+    (drawMat.uniforms.uPbrBaseColor.value as THREE.Vector3).set(pbr.baseColor[0], pbr.baseColor[1], pbr.baseColor[2]);
+    if (drawMat.uniforms.uPbrMetallic) drawMat.uniforms.uPbrMetallic.value = pbr.metallic;
+    if (drawMat.uniforms.uPbrRoughness) drawMat.uniforms.uPbrRoughness.value = pbr.roughness;
+    if (drawMat.uniforms.uPbrSpecularLevel) drawMat.uniforms.uPbrSpecularLevel.value = pbr.specularLevel;
+    if (drawMat.uniforms.uPbrClearcoat) drawMat.uniforms.uPbrClearcoat.value = pbr.clearcoat;
+    if (drawMat.uniforms.uPbrClearcoatRoughness) drawMat.uniforms.uPbrClearcoatRoughness.value = pbr.clearcoatRoughness;
+    if (drawMat.uniforms.uPbrSubsurface) drawMat.uniforms.uPbrSubsurface.value = pbr.subsurface;
+    if (drawMat.uniforms.uPbrEnvIntensity) drawMat.uniforms.uPbrEnvIntensity.value = pbr.envIntensity;
+    if (drawMat.uniforms.uPbrLightPos) (drawMat.uniforms.uPbrLightPos.value as THREE.Vector3).set(config.gpgpuLightPosX, config.gpgpuLightPosY, config.gpgpuLightPosZ);
+    if (drawMat.uniforms.uPbrLightIntensity) drawMat.uniforms.uPbrLightIntensity.value = config.gpgpuLightEnabled ? config.gpgpuLightIntensity : 0;
+    if (drawMat.uniforms.uPbrLightRadius) drawMat.uniforms.uPbrLightRadius.value = config.gpgpuLightRadius;
   }
   // Occlusion-map shadow (Phase Z): the baked grid for the point
   // receiver. Inactive (no texture) yields exactly 1.0 in the
@@ -1039,6 +1069,23 @@ export function syncVisualUniforms(args: {
     }
     if (geomMat.uniforms.uMetalness) geomMat.uniforms.uMetalness.value = Math.max(0, Math.min(1, config.gpgpuGeomMetalness ?? 0));
     if (geomMat.uniforms.uRoughness) geomMat.uniforms.uRoughness.value = Math.max(0, Math.min(1, config.gpgpuGeomRoughness ?? 1));
+    // PBR material (PBR-1): same guarded fill as the points
+    // draw — the entries exist from creation, only the pbr
+    // variant's shader declares them.
+    if (geomMat.uniforms.uPbrBaseColor) {
+      const pbr = resolvePbrMaterial(config);
+      (geomMat.uniforms.uPbrBaseColor.value as THREE.Vector3).set(pbr.baseColor[0], pbr.baseColor[1], pbr.baseColor[2]);
+      if (geomMat.uniforms.uPbrMetallic) geomMat.uniforms.uPbrMetallic.value = pbr.metallic;
+      if (geomMat.uniforms.uPbrRoughness) geomMat.uniforms.uPbrRoughness.value = pbr.roughness;
+      if (geomMat.uniforms.uPbrSpecularLevel) geomMat.uniforms.uPbrSpecularLevel.value = pbr.specularLevel;
+      if (geomMat.uniforms.uPbrClearcoat) geomMat.uniforms.uPbrClearcoat.value = pbr.clearcoat;
+      if (geomMat.uniforms.uPbrClearcoatRoughness) geomMat.uniforms.uPbrClearcoatRoughness.value = pbr.clearcoatRoughness;
+      if (geomMat.uniforms.uPbrSubsurface) geomMat.uniforms.uPbrSubsurface.value = pbr.subsurface;
+      if (geomMat.uniforms.uPbrEnvIntensity) geomMat.uniforms.uPbrEnvIntensity.value = pbr.envIntensity;
+      if (geomMat.uniforms.uPbrLightPos) (geomMat.uniforms.uPbrLightPos.value as THREE.Vector3).set(config.gpgpuLightPosX, config.gpgpuLightPosY, config.gpgpuLightPosZ);
+      if (geomMat.uniforms.uPbrLightIntensity) geomMat.uniforms.uPbrLightIntensity.value = config.gpgpuLightEnabled ? config.gpgpuLightIntensity : 0;
+      if (geomMat.uniforms.uPbrLightRadius) geomMat.uniforms.uPbrLightRadius.value = config.gpgpuLightRadius;
+    }
     // Image-based lighting (Phase AL): intensity 0 keeps the map
     // unbound and the fragment branch closed (legacy verbatim).
     if (geomMat.uniforms.uIblIntensity) {

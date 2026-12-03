@@ -1,70 +1,7 @@
 import type { ParticleConfig, SequenceDriveMode, SequenceDriveStrengthMode, SequenceTransitionEasing, SynthScale } from '../types';
 import { DEFAULT_CONFIG } from './appStateConfigDefaults';
 
-const CONFIG_ARRAY_KEYS = [
-  'gpgpuMaskMap',
-  'gpgpuMaskBoolOperandMap',
-  'gpgpuAgeCurveSizePoints',
-  'gpgpuAgeCurveOpacityPoints',
-  'gpgpuAgeCurveVelocityPoints',
-  'gpgpuAgeCurveForcePoints',
-  'gpgpuAgeCurveRotationPoints',
-  'gpgpuAgeCurveSizeFreePoints',
-  'gpgpuAgeCurveOpacityFreePoints',
-  'gpgpuAgeCurveVelocityFreePoints',
-  'gpgpuAgeCurveForceFreePoints',
-  'gpgpuAgeCurveRotationFreePoints',
-  'gpgpuFreeCurvePoints',
-  'pointCacheRetimerSpeedCurvePoints',
-  'gpgpuSmoothTubeSectionProfile',
-  'gpgpuSmoothTubeWidthProfile',
-  'gpgpuSmoothTubeHeightProfile',
-  'gpgpuAttrNames',
-  'gpgpuAttrSources',
-  'gpgpuAttrExprs',
-  'gpgpuAttrNames2',
-  'gpgpuAttrSources2',
-  'gpgpuAttrExprs2',
-  'gpgpuAttrChainExprs',
-  'gpgpuGradStopPositions',
-  'gpgpuGradStopColors',
-  'synthPattern',
-  'layer1SourcePositions',
-  'layer1SourceParents',
-  'layer1Counts',
-  'layer1Radii',
-  'layer1Volumes',
-  'layer1Jitters',
-  'layer1Sizes',
-  'layer1PulseSpeeds',
-  'layer1PulseAmps',
-  'layer2SourcePositions',
-  'layer2SourceParents',
-  'layer2Motions',
-  'layer2MotionChain',
-  'layer2MotionGraph',
-  'layer2MotionDag',
-  'layer2Counts',
-  'layer2Sizes',
-  'layer2RadiusScales',
-  'layer2FlowSpeeds',
-  'layer2FlowAmps',
-  'layer2FlowFreqs',
-  'layer3SourcePositions',
-  'layer3SourceParents',
-  'layer3Motions',
-  'layer3MotionChain',
-  'layer3MotionGraph',
-  'layer3MotionDag',
-  'layer3Counts',
-  'layer3Sizes',
-  'layer3RadiusScales',
-  'layer3FlowSpeeds',
-  'layer3FlowAmps',
-  'layer3FlowFreqs',
-] as const satisfies readonly (keyof ParticleConfig)[];
 
-type ConfigArrayKey = typeof CONFIG_ARRAY_KEYS[number];
 
 const DEFAULT_SYNTH_PATTERN = DEFAULT_CONFIG.synthPattern;
 
@@ -86,7 +23,9 @@ export function normalizeSynthPattern(candidate: unknown): number[] {
 
   return Array.from({ length: DEFAULT_SYNTH_PATTERN.length }, (_, index) => {
     const value = candidate[index];
-    return typeof value === 'number' ? Math.max(0, Math.min(15, Math.round(value))) : DEFAULT_SYNTH_PATTERN[index];
+    return typeof value === 'number' && Number.isFinite(value)
+      ? Math.max(0, Math.min(15, Math.round(value)))
+      : DEFAULT_SYNTH_PATTERN[index];
   });
 }
 
@@ -248,7 +187,16 @@ export function splatFastPathEligible(
  * key on.
  */
 export function resolveAuxRulesLineage(config: ParticleConfig): ParticleConfig {
-  if (config.gpgpuAuxRulesEnabled === 0 || config.gpgpuAuxLineageEnabled === 1) {
+  // "On" is a finite non-zero number — the reading auxRep
+  // applies (`!== 0`) — but an absent or non-finite rules key
+  // must not force the lineage on: the old guard treated
+  // anything that was not === 0 (undefined, NaN) as "on"
+  // (FIX-S8-NORMALIZE).
+  const rulesOn =
+    typeof config.gpgpuAuxRulesEnabled === 'number' &&
+    Number.isFinite(config.gpgpuAuxRulesEnabled) &&
+    config.gpgpuAuxRulesEnabled !== 0;
+  if (!rulesOn || config.gpgpuAuxLineageEnabled === 1) {
     return config;
   }
   return { ...config, gpgpuAuxLineageEnabled: 1 };
@@ -256,11 +204,29 @@ export function resolveAuxRulesLineage(config: ParticleConfig): ParticleConfig {
 
 export function normalizeConfig(candidate: Partial<ParticleConfig> | null | undefined): ParticleConfig {
   const merged = { ...DEFAULT_CONFIG, ...(candidate ?? {}) } as ParticleConfig;
-  const mergedArrayConfig = merged as unknown as Record<string, unknown>;
-  const defaultArrayConfig = DEFAULT_CONFIG as ParticleConfig & Record<ConfigArrayKey, unknown[]>;
-  for (const key of CONFIG_ARRAY_KEYS) {
-    const value = mergedArrayConfig[key];
-    mergedArrayConfig[key] = Array.isArray(value) ? [...value] : [...defaultArrayConfig[key]];
+  // Validate the merged values against DEFAULT_CONFIG, whose
+  // value types are the schema: an array default requires an
+  // array, a number default requires a finite number, and a
+  // boolean / string default requires the same type. Anything
+  // else — a wrong type, NaN / Infinity, an explicit undefined
+  // overwriting the default — falls back to the default. The
+  // old body only re-checked the hand-listed array keys and
+  // let every scalar through untouched (FIX-S8-NORMALIZE).
+  // Null defaults (the route-from keys) and the one object
+  // default (gpgpuCustomForceCtrlValues) have no scalar
+  // contract to validate against and keep the merged value.
+  const mergedRecord = merged as unknown as Record<string, unknown>;
+  const defaultRecord = DEFAULT_CONFIG as unknown as Record<string, unknown>;
+  for (const key of Object.keys(defaultRecord)) {
+    const defaultValue = defaultRecord[key];
+    const value = mergedRecord[key];
+    if (Array.isArray(defaultValue)) {
+      mergedRecord[key] = Array.isArray(value) ? [...value] : [...defaultValue];
+    } else if (typeof defaultValue === 'number') {
+      if (typeof value !== 'number' || !Number.isFinite(value)) mergedRecord[key] = defaultValue;
+    } else if (typeof defaultValue === 'boolean' || typeof defaultValue === 'string') {
+      if (typeof value !== typeof defaultValue) mergedRecord[key] = defaultValue;
+    }
   }
   merged.synthPattern = normalizeSynthPattern(merged.synthPattern);
   return normalizeParticleContrast(resolveAuxRulesLineage(resolveColorMaster(merged)));
@@ -285,13 +251,13 @@ export function normalizeSequenceDriveStrengthMode(value: unknown): SequenceDriv
 }
 
 export function normalizeSequenceDriveStrengthOverride(value: unknown) {
-  return typeof value === 'number'
+  return typeof value === 'number' && Number.isFinite(value)
     ? Math.max(0, Math.min(1.5, value))
     : null;
 }
 
 export function normalizeSequenceDriveMultiplier(value: unknown) {
-  return typeof value === 'number'
+  return typeof value === 'number' && Number.isFinite(value)
     ? Math.max(0, Math.min(2, value))
     : DEFAULT_SEQUENCE_DRIVE_MULTIPLIER;
 }

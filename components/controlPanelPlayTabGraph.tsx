@@ -2,6 +2,7 @@ import React from 'react';
 import { Box, FileDown, Keyboard, Network, Sparkles } from 'lucide-react';
 import type { Layer2Type, MotionDagNode, MotionGraphStep, ParticleConfig, PresetRecord } from '../types';
 import { MOTION_GROUPS } from '../lib/motionGrouping';
+import { formatUiDateTime } from '../lib/i18n';
 import { isDedicatedSystemMotionType, isPlacementMotionType } from '../lib/motionChain';
 import { PARAMETER_CATALOG } from '../lib/parameterCatalog';
 import { DEFAULT_GRAPH_LAYOUT, GRAPH_CONNECTION_OPTIONS, GRAPH_EDGES, GRAPH_EMIT_SHAPE_OPTIONS, GRAPH_NODE_WIDTH, GRAPH_SOURCE_OPTIONS, GRAPH_SPRITE_OPTIONS, loadGraphLayout, saveGraphLayout, type GraphNodeId, type GraphOption } from '../lib/graphModel';
@@ -1058,7 +1059,7 @@ export const CsgSection: React.FC<{
         'gpgpuCsgHistoryJson',
         appendCsgHistory(
           config.gpgpuCsgHistoryJson,
-          buildCsgHistoryEntry(out, config.gpgpuCsgOperation, `${opLabel} · ${new Date().toLocaleString('ja-JP')}`),
+          buildCsgHistoryEntry(out, config.gpgpuCsgOperation, `${opLabel} · ${formatUiDateTime(new Date())}`),
         ),
       );
       setStatus(

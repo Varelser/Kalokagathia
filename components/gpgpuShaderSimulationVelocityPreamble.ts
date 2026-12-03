@@ -462,6 +462,31 @@ const VEL_FRAG_PREAMBLE_AUDIO_SWIRL = /* glsl */ `  // Audio swirl (Golden Showc
   // float, no sampler: the texture-unit count is unchanged.
   uniform float uAudioSwirl;
 `;
+const VEL_FRAG_PREAMBLE_SPAWN_KIN = /* glsl */ `  // Same-system spawn (SPAWN stage 2): the frame drive's
+  // birth-velocity supply (lib/gpgpuSpawnKinDrive.ts) —
+  // xyz the child's velocity, w the birth flag (1 on the
+  // one step the birth applies).
+  uniform sampler2D uSpawnKinBirthVelTex;
+  uniform bool uSpawnKinBirthEnabled;
+`;
+const VEL_FRAG_PREAMBLE_CROWD_BEHAVIOR = /* glsl */ `  // Crowd behaviour (CROWD-BEHAVIOR stage 2): the
+  // per-particle multipliers for the particle-life
+  // behaviour terms — rgb = (pursue, evade, meander)
+  // scales (state strengths x individual variation),
+  // baked over the attribute data by
+  // lib/gpgpuCrowdBehavior.ts.
+  uniform sampler2D uCrowdBehaviorTex;
+`;
+const VEL_FRAG_PREAMBLE_OCEAN = /* glsl */ `  // Ocean live supply (OCEAN stage 2): the per-frame
+  // height / surface-flow texture (lib/gpgpuOcean.ts
+  // buildOceanTextureData) — R height, G flow x, B flow z.
+  // One sampler, paid for by the spawn-order give-back
+  // (and the slope give-back in combination —
+  // velocitySlopeSamplerReturned counts it as an addition).
+  uniform sampler2D uOceanTex;
+  uniform float uOceanExtent;
+  uniform float uOceanBuoyancy;
+`;
 const VEL_FRAG_PREAMBLE_FLOW = /* glsl */ `  // Optical flow (GS-07 premise work): the media flow field
   // supplied through lib/mapSourceSupply ('flow-field') —
   // RG = unit direction in world XY, B = speed normalised by
@@ -839,6 +864,51 @@ export interface VelocityPreambleVariantOptions {
   // in only behind this option, in the Phase 19 manner — the
   // default preamble stays byte-identical.
   flowForce?: boolean;
+  // Same-system spawn (SPAWN stage 2): the frame drive's
+  // birth-velocity supply set. Spliced in only behind this
+  // option, in the Phase 19 manner — the default preamble
+  // stays byte-identical. The set spends one sampler, paid
+  // for by the spawn-order give-back (and the slope
+  // give-back when it combines with another addition —
+  // velocitySlopeSamplerReturned counts it as an addition).
+  spawnKin?: boolean;
+  // CROWD-BEHAVIOR stage 2: the per-particle behaviour
+  // multiplier supply (lib/gpgpuCrowdBehavior.ts). One
+  // sampler, paid for like the spawn supply (spawn-order
+  // give-back alone, slope give-back when combined —
+  // velocitySlopeSamplerReturned counts it as an addition).
+  crowdBehavior?: boolean;
+  // Ocean live supply (OCEAN stage 2): the height / flow
+  // texture set. Same discipline — the default preamble
+  // stays byte-identical.
+  ocean?: boolean;
+  // B-REM-2 (defect B remainder, 2026-12-02): the mesh SDF
+  // sampler give-back. The resident preamble declares
+  // uMeshSdfTex unconditionally, but the sampler is only
+  // ever sampled while a mesh SDF collider is requested
+  // (lib/meshSdfCollider.ts: isMeshSdfRequested — the
+  // enable key AND an OBJ source); every other scene pays
+  // one texture unit for a sampler nothing reads. While
+  // this option stands, the declaration is returned (the
+  // helpers' mesh SDF queries resolve to their absent-value
+  // stubs — buildVelocityHelpers, same option) and one
+  // unit frees, which closes every three-addition
+  // combination that does not itself request the mesh SDF
+  // (17 -> 16). Resolved in velocityVariantOptions as
+  // !isMeshSdfRequested(config): the option flips only on
+  // config changes, which the existing variant rebuild
+  // path already covers, and while a bake is still pending
+  // the sampler simply stands (the per-frame uniform
+  // resolution is unchanged). Behaviour is unchanged: in
+  // exactly the configurations that build this variant,
+  // uMeshSdfEnabled and uCrowdMultiObstacleEnabled
+  // resolve false, so the stubbed queries are never
+  // sampled at runtime — and their absent values (+1e6
+  // distance, +Y normal) are the values the stock queries
+  // return for a missing body. Four additions still
+  // exceed the floor; that class stays a recorded
+  // remainder (B-REM-1 / B-REM-3 territory).
+  meshSdfSamplerReturned?: boolean;
   // PATH-FOLLOW: the path-follow uniform set (over the
   // shared column texture — the column chunk and the B2
   // path set splice alongside it). Gated identically (only
@@ -1005,6 +1075,24 @@ export const VEL_FRAG_SPAWN_ORDER_DECL_LIVE = '  uniform float uSpawnOrderMaxDis
  * The stock preamble is untouched.
  */
 export const VEL_FRAG_SLOPE_DECL_STOCK = '  uniform sampler2D uSlopeTex;';
+
+/**
+ * Mesh SDF give-back (B-REM-2, defect B remainder
+ * 2026-12-02): while no mesh SDF collider is requested,
+ * the resident sampler3D declaration is replaced by the
+ * note below and the helpers' mesh SDF queries are
+ * stubbed (buildVelocityHelpers resolves through the
+ * same option, so the two switch points cannot drift
+ * apart). The stock preamble — and therefore every
+ * string built without the option — is untouched.
+ */
+export const VEL_FRAG_MESH_SDF_DECL_STOCK = '  uniform sampler3D uMeshSdfTex;';
+export const VEL_FRAG_MESH_SDF_DECL_RETURNED = '  // (uMeshSdfTex returned — B-REM-2: declared only while a mesh SDF collider is requested)';
+export function velocityMeshSdfSamplerReturned(options?: {
+  meshSdfSamplerReturned?: boolean;
+}): boolean {
+  return !!options?.meshSdfSamplerReturned;
+}
 export const VEL_FRAG_SLOPE_DECL_DERIVED = '  // (uSlopeTex returned — ETC-SAMPLER R2 stage 2: the slope force derives from uTerrainColliderTex)';
 
 /**
@@ -1024,7 +1112,15 @@ export const VEL_FRAG_SLOPE_DECL_DERIVED = '  // (uSlopeTex returned — ETC-SAM
  * slope give-back is the ladder's second rung, so it is
  * taken whenever the spawn-order give-back alone cannot
  * pay: the velocity-effects variant (which pre-pays it, as
- * before) or any two additions standing together. Three
+ * before) or any two additions standing together. The
+ * emitter-list variant is a special case (item 5(b) fix,
+ * 2026-12-02): it no longer gives the spawn-order unit
+ * back — the order texture's G channel carries its baked
+ * assignment — so while no co-standing variant spends the
+ * spawn-order unit, it pre-pays this give-back the same
+ * way; while one does, it falls back to the hash walk and
+ * the additions arithmetic decides, as for any column
+ * variant. Three
  * additions still exceed the floor even with both
  * give-backs (unless the merged supply folds two of them);
  * that class needs a further rung or a resolution
@@ -1043,10 +1139,30 @@ export function velocitySlopeSamplerReturned(options?: {
   crowdPathAssets?: boolean;
   emitterList?: boolean;
   pathFollow?: boolean;
+  spawnKin?: boolean;
+  crowdBehavior?: boolean;
+  ocean?: boolean;
 }): boolean {
   if (options?.ruleVelEffects) return true;
+  // Item 5(b) fix (2026-12-02): the emitter-list variant
+  // keeps the spawn-order sampler (its G channel carries
+  // the baked assignment), so while no co-standing variant
+  // spends that unit it pays for its column sampler here.
+  if (options?.emitterList
+    && !options?.particleRulesLive && !options?.fieldInstances && !options?.pathAssets
+    && !options?.crowdPathAssets && !options?.flowForce && !options?.pathFollow) return true;
   let additions = 0;
   if (options?.flowForce) additions += 1;
+  // Same-system spawn (SPAWN stage 2): the birth-velocity
+  // sampler is one more addition in the same arithmetic —
+  // alone it is paid by the spawn-order give-back; combined
+  // with any other addition the slope give-back pays the
+  // second unit, exactly as for the existing additions.
+  // Three additions still exceed the floor even with both
+  // give-backs — the known-remainder class above.
+  if (options?.spawnKin) additions += 1;
+  if (options?.crowdBehavior) additions += 1;
+  if (options?.ocean) additions += 1;
   if (options?.mergedSupply) {
     additions += 1;
   } else {
@@ -1055,6 +1171,47 @@ export function velocitySlopeSamplerReturned(options?: {
       || options?.emitterList || options?.pathFollow) additions += 1;
   }
   return additions >= 2;
+}
+
+/**
+ * 5B-REM-0 (2026-12-02): the single source for the
+ * spawn-order give-back set. The preamble drops the
+ * uSpawnOrderTex declaration while any of these variants
+ * stands, and the velocity helpers must derive every
+ * spawn-order consumer (the spawn-gate read and the
+ * emitter-list law's baked-assignment form) from the
+ * same answer. The second-stage variants (spawnKin /
+ * crowdBehavior / ocean) joined this set on the
+ * preamble side only and the helpers' hand-mirrored
+ * set drifted, assembling fragments that sample an
+ * undeclared uSpawnOrderTex (compile failure). Both
+ * builders resolve through this predicate now; there
+ * is no mirror left to drift.
+ */
+export function velocitySpawnOrderSamplerReturned(options?: {
+  particleRulesLive?: boolean;
+  fieldInstances?: boolean;
+  pathAssets?: boolean;
+  crowdPathAssets?: boolean;
+  flowForce?: boolean;
+  ruleVelEffects?: boolean;
+  pathFollow?: boolean;
+  spawnKin?: boolean;
+  crowdBehavior?: boolean;
+  ocean?: boolean;
+}): boolean {
+  return !!(
+    options?.particleRulesLive ||
+    options?.fieldInstances ||
+    options?.pathAssets ||
+    options?.crowdPathAssets ||
+    options?.flowForce ||
+    options?.ruleVelEffects ||
+    options?.pathFollow ||
+    options?.spawnKin ||
+    options?.crowdBehavior ||
+    options?.ocean
+  );
 }
 
 export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions): string {
@@ -1073,6 +1230,9 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
     + (options?.attractor4 ? VEL_FRAG_PREAMBLE_ATTRACTOR4 : '')
     + (options?.crowd ? VEL_FRAG_PREAMBLE_CROWD : '')
     + (options?.rigidFree ? VEL_FRAG_PREAMBLE_RIGID_FREE : '')
+    + (options?.spawnKin ? VEL_FRAG_PREAMBLE_SPAWN_KIN : '')
+    + (options?.crowdBehavior ? VEL_FRAG_PREAMBLE_CROWD_BEHAVIOR : '')
+    + (options?.ocean ? VEL_FRAG_PREAMBLE_OCEAN : '')
     + (options?.mergedSupply ? VEL_FRAG_PREAMBLE_MERGED : '')
     + (options?.particleRulesLive && !options?.mergedSupply ? VEL_FRAG_PREAMBLE_RULE_LIVE : '')
     + (options?.ruleVelEffects ? VEL_FRAG_PREAMBLE_RULE_VEL_FX : '')
@@ -1113,6 +1273,22 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
   // D3: the emitter-list variant spends the same column
   // sampler, so it gives the unit back the same way (the
   // merged form is covered by particleRulesLive above).
+  // Item 5(b) fix (2026-12-02): the emitter-list variant
+  // NO LONGER gives the order unit back — the order
+  // texture's G channel now carries the twin's baked
+  // per-index emitter assignment, and the list velocity
+  // law reads the assignment from it as data instead of
+  // re-evaluating the float32 assignment hash (which
+  // diverges from the float64 twin). The variant pays
+  // for its column sampler with the slope give-back
+  // (R2 stage 2) instead, taken alongside the
+  // velocity-effects one below. While another variant
+  // that does give the order unit back stands alongside
+  // the list (live / flow / field / …), the declaration
+  // is still dropped and the list law falls back to the
+  // hash walk — that combination's budget has no second
+  // give-back left; it is recorded as a remainder in the
+  // item 5(b) fix record, unchanged from before.
   // GS-07: the flow variant spends the flow-field sampler,
   // so it gives the unit back the same way (2026-12-01 fix —
   // without it the flow program measured 17 units).
@@ -1131,13 +1307,19 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
   // slope give-back is now taken compositionally whenever
   // the spawn-order give-back cannot pay alone
   // (velocitySlopeSamplerReturned).
-  const spawnOrderReturned = options?.particleRulesLive || options?.fieldInstances || options?.pathAssets || options?.crowdPathAssets || options?.emitterList || options?.flowForce || options?.ruleVelEffects || options?.pathFollow;
+  const spawnOrderReturned = velocitySpawnOrderSamplerReturned(options);
   const withSpawnOrder = spawnOrderReturned
     ? assembled.replace(VEL_FRAG_SPAWN_ORDER_DECL_STOCK, VEL_FRAG_SPAWN_ORDER_DECL_LIVE)
     : assembled;
-  return velocitySlopeSamplerReturned(options)
+  const withSlope = velocitySlopeSamplerReturned(options)
     ? withSpawnOrder.replace(VEL_FRAG_SLOPE_DECL_STOCK, VEL_FRAG_SLOPE_DECL_DERIVED)
     : withSpawnOrder;
+  // B-REM-2: the mesh SDF give-back (see the option note).
+  // The replace target is the stock declaration line,
+  // which occurs exactly once in the assembled preamble.
+  return velocityMeshSdfSamplerReturned(options)
+    ? withSlope.replace(VEL_FRAG_MESH_SDF_DECL_STOCK, VEL_FRAG_MESH_SDF_DECL_RETURNED)
+    : withSlope;
 }
 
 export const VEL_FRAG_PREAMBLE = buildVelocityPreamble();

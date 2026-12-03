@@ -4,15 +4,18 @@ import type { ParticleConfig } from '../types';
 import {
   stepWebGPUCompute,
   readbackWebGPUPositions,
+  readbackWebGPUVelocities,
 } from '../lib/webgpuCompute';
 import { particleLifeUniformArray } from '../lib/gpgpuParticleLife';
 import { EMIT_SHAPE_IDS } from '../lib/gpgpuEmitShapes';
 import { clampEmitterVelSpeed, clampEmitterVelSpread, emitterRotScaleElements, resolveEmitterBaseDirection, resolveEmitterTransform } from '../lib/gpgpuEmitter';
 import { resolveSpawnRateEff, spawnEventDemandFracAt } from '../lib/gpgpuSpawnAllocator';
+import { spawnKinActive } from '../lib/gpgpuSpawnKin';
 import { clampAgeMaxJitter } from '../lib/gpgpuLifecycle';
 import { clampVellumStripRows, resolveVellum } from '../lib/gpgpuVellum';
 import { XPBD_JACOBI_RELAXATION } from '../lib/xpbdConstraints';
 import { effectiveGrainsFriction, grainsCellGrid, grainsDemConfigEpochValue, grainsNeighborhoodMode, grainsProjectionActive, resolveGrainsDemGrid, resolveGrainsDemPlan, resolveGrainsPilePlan, resolveGrainsProjection, GRAINS_VELOCITY_DENSE_DAMP, GRAINS_VELOCITY_DENSE_HI, GRAINS_VELOCITY_DENSE_LO, type GrainsCellGrid } from '../lib/gpgpuGrains';
+import { planMpmSubsteps, resolveMpm } from '../lib/gpgpuMpm';
 import { resolveGrainsCellSortActive, resolveGrainsNeighborhoodMode } from '../lib/flip3dAtlasDowngrade';
 import { getMaxTextureImageUnits } from '../lib/gpuDiagnostics';
 import { resolveRigid } from '../lib/rigidBodies';
@@ -29,6 +32,8 @@ import { b3SlotAttrActive, resolveRelDrag, resolveTargetSpeed } from '../lib/gpg
 import { getColumnSupply, resolvePathAsset } from '../lib/gpgpuPathAssets';
 import { resolvePathFollow } from '../lib/gpgpuPathFollow';
 import { getFlowFieldTexture, resolveNoiseFieldDomainRadius } from '../lib/mapSourceSupply';
+import { getOceanTexture } from '../lib/gpgpuOceanSupply';
+import { OCEAN_SUPPLY_BUOYANCY, resolveOceanParams } from '../lib/gpgpuOcean';
 import { resolveMergedSupplyPlan } from '../lib/gpgpuMergedSupply';
 import { normalizeAttrSlot, resolveAttrConsumers, resolveAttrDynInterval } from '../lib/gpgpuAttributes';
 import { parseGpgpuGroups, resolveGroupGate } from '../lib/gpgpuGroups';
@@ -564,6 +569,18 @@ export function runSimulationPasses(args: {
   // live uniforms off and the consumers on their baked-only
   // path.
   ruleLiveTex?: THREE.Texture | null;
+  // Same-system spawn (SPAWN stage 2): the frame drive's
+  // birth supply textures for THIS step (birth position
+  // for the position pass, birth velocity for the velocity
+  // pass), or null on steps the drive did not birth —
+  // null keeps both enables off. The runtime clears the
+  // supply right after the step, so it applies once.
+  spawnKinBirthPosTex?: THREE.Texture | null;
+  spawnKinBirthVelTex?: THREE.Texture | null;
+  // CROWD-BEHAVIOR stage 2: the behaviour multiplier bake
+  // for the velocity pass, or null while the supply is
+  // down (the variant is off then, so nothing reads it).
+  crowdBehaviorTex?: THREE.Texture | null;
   // Rule velocity effects (action vocabulary expansion,
   // GPU consumption stage): the velocity-effects pass's
   // held carrier texture, or null while the pass does not
@@ -587,6 +604,11 @@ export function runSimulationPasses(args: {
   // variant of the position fragment. The replica-stack
   // runner passes none — stacks never emit from a cloud.
   emitCloudTex?: THREE.Texture | null;
+  // EMIT-REF stage 2: the combined per-element reference
+  // cloud texture, or null while no element carries a
+  // cloud — null keeps the reference placements on their
+  // analytic law.
+  emitRefCloudTex?: THREE.Texture | null;
   morphNormalTex: THREE.Texture | null;
   morphKickStart: number;
   prevPosTex: THREE.Texture | null;
@@ -741,6 +763,50 @@ export function runSimulationPasses(args: {
     points: THREE.Points;
     vertexCount: number;
     selfThickness: number;
+  } | null;
+  // Vellum tet volume (CONSTITUTIVE stage 2): the tet
+  // payload splice — three materials, the per-tet λ target,
+  // the supply textures and the viscoelastic target
+  // ping-pong (lib/vellumTetGpuSupply.ts). Present only
+  // while the tet supply stands; the XPBD block then adds
+  // the volume-constraint pair to every substep.
+  vellumTetSupply?: {
+    lambdaMat: THREE.ShaderMaterial;
+    applyMat: THREE.ShaderMaterial;
+    relaxMat: THREE.ShaderMaterial;
+    lambdaRT: THREE.WebGLRenderTarget;
+    tetTex: THREE.Texture;
+    adjTex: THREE.Texture;
+    invMassTex: THREE.Texture;
+    restTex: THREE.Texture;
+    targetA: THREE.WebGLRenderTarget;
+    targetB: THREE.WebGLRenderTarget;
+    targetPing: { isA: boolean; needsInit: boolean };
+    tetWidth: number;
+    tetHeight: number;
+    adjWidth: number;
+    maxDegree: number;
+    compliance: number;
+    relaxSeconds: number;
+  } | null;
+  // XPBD goals (UNIFICATION stage 2): the authored goals'
+  // GPU splice — two materials, the per-goal λ target and
+  // the supply textures (lib/xpbdGoalsGpuSupply.ts).
+  // Present only while the goals supply stands AND the
+  // solver profile (when one is set) bundles the family.
+  xpbdGoalsSupply?: {
+    lambdaMat: THREE.ShaderMaterial;
+    applyMat: THREE.ShaderMaterial;
+    lambdaRT: THREE.WebGLRenderTarget;
+    goalTex: THREE.Texture;
+    paramTex: THREE.Texture;
+    anchorTex: THREE.Texture;
+    adjTex: THREE.Texture;
+    invMassTex: THREE.Texture;
+    goalWidth: number;
+    goalHeight: number;
+    adjWidth: number;
+    maxGoalDegree: number;
   } | null;
   // Rigid bodies (Phase AU): the per-particle cell texture and
   // the solver's body-state texture. The solver itself is stepped
@@ -1104,15 +1170,61 @@ export function runSimulationPasses(args: {
           configEpoch: grainsDemConfigEpochValue(),
         };
       })(),
+      // MPM sand solver (GS-18 W2): the resolved plan from the
+      // single resolution points in lib/gpgpuMpm.ts
+      // (resolveMpm + planMpmSubsteps, the CFL guard pair
+      // applied). While the plan is inactive the step receives
+      // active:false and the MPM group never engages; while it
+      // is active the MPM group replaces the position pass
+      // (DEM takes precedence if both plans are active — the
+      // step enforces that). The config-load epoch is shared
+      // with the DEM rule: a config (re)load re-initialises
+      // the MPM solver state too.
+      (() => {
+        const mpmPlan = resolveMpm(config);
+        const mpmSteps = planMpmSubsteps(dt, mpmPlan);
+        return {
+          active: mpmPlan.active,
+          substeps: mpmSteps.count,
+          subDt: mpmSteps.subDt,
+          mu: mpmPlan.mu,
+          bulkK: mpmPlan.bulkK,
+          eta: mpmPlan.eta,
+          etaPsi: mpmPlan.etaPsi,
+          tensileCutoff: mpmPlan.tensileCutoff,
+          hardening: mpmPlan.hardening,
+          particleMass: mpmPlan.particleMass,
+          particleVolume: mpmPlan.particleVolume,
+          gridDimX: mpmPlan.gridDim.x,
+          gridDimY: mpmPlan.gridDim.y,
+          gridDimZ: mpmPlan.gridDim.z,
+          domainMinX: mpmPlan.domainMin.x,
+          domainMinY: mpmPlan.domainMin.y,
+          domainMinZ: mpmPlan.domainMin.z,
+          dx: mpmPlan.dx,
+          floorNoslipLowest: mpmPlan.floorNoslipLowest,
+          configEpoch: grainsDemConfigEpochValue(),
+        };
+      })(),
     );
     webgpuPingIsARef.current = !webgpuPingIsARef.current;
     if (webgpuPosTex) {
       const posTex = webgpuPosTex;
       readbackWebGPUPositions(webgpuState).then((data) => {
         const target = posTex.image.data;
-        if (!target) return;
-        target.set(data);
-        posTex.needsUpdate = true;
+        if (target) {
+          target.set(data);
+          posTex.needsUpdate = true;
+        }
+        // DEM S62 supply fix: while a diagnostic pair is
+        // wanted, take the velocity mirror in the same cycle
+        // so the pair can be assembled from the two mirror
+        // reads (see captureDiagMirrorHalf in
+        // lib/webgpuCompute.ts). The capture happens inside
+        // the readback itself; the returned array is unused.
+        if (webgpuState.diagPairWanted) {
+          void readbackWebGPUVelocities(webgpuState);
+        }
       });
     }
     return;
@@ -1581,6 +1693,13 @@ export function runSimulationPasses(args: {
   if (velSimMat.uniforms.uFlowForceEnabled) velSimMat.uniforms.uFlowForceEnabled.value = !!flowTex;
   if (velSimMat.uniforms.uFlowForceStrength) velSimMat.uniforms.uFlowForceStrength.value = Math.max(0, config.gpgpuFlowForceStrength ?? 1);
   if (velSimMat.uniforms.uFlowTex) velSimMat.uniforms.uFlowTex.value = flowTex;
+  // Ocean live supply (OCEAN stage 2): the registry's
+  // texture, resolved like the flow field — null while
+  // the ocean is off or no field has been registered.
+  const oceanTex = getOceanTexture(config);
+  if (velSimMat.uniforms.uOceanTex) velSimMat.uniforms.uOceanTex.value = oceanTex;
+  if (velSimMat.uniforms.uOceanExtent) velSimMat.uniforms.uOceanExtent.value = Math.max(resolveOceanParams(config).extent, 0.001);
+  if (velSimMat.uniforms.uOceanBuoyancy) velSimMat.uniforms.uOceanBuoyancy.value = OCEAN_SUPPLY_BUOYANCY;
   if (velSimMat.uniforms.uFlowExtent) velSimMat.uniforms.uFlowExtent.value = Math.max(resolveNoiseFieldDomainRadius(config.gpgpuBounceRadius), 0.001);
   // Terrain collider (Phase AI): resolved CPU-side like the
   // slope force — the texture getter returns null unless the
@@ -1670,6 +1789,14 @@ export function runSimulationPasses(args: {
     // segment ANDs into the same grp* gates (design section 7).
     if (velSimMat.uniforms.uRuleLiveTex) velSimMat.uniforms.uRuleLiveTex.value = args.ruleLiveTex ?? null;
     if (velSimMat.uniforms.uRuleLiveEnabled) velSimMat.uniforms.uRuleLiveEnabled.value = !!args.ruleLiveTex && (liveRulesHaveConsumedAction(config.gpgpuParticleRulesLive ?? '') || predationActive(config));
+    // Same-system spawn (SPAWN stage 2): the birth-velocity
+    // supply + its enable, resolved like the live pair —
+    // the handover runs exactly on the step the drive
+    // handed a supply over.
+    if (velSimMat.uniforms.uSpawnKinBirthVelTex) velSimMat.uniforms.uSpawnKinBirthVelTex.value = args.spawnKinBirthVelTex ?? null;
+    if (velSimMat.uniforms.uSpawnKinBirthEnabled) velSimMat.uniforms.uSpawnKinBirthEnabled.value = !!args.spawnKinBirthVelTex && spawnKinActive(config);
+    // CROWD-BEHAVIOR stage 2: the multiplier bake.
+    if (velSimMat.uniforms.uCrowdBehaviorTex) velSimMat.uniforms.uCrowdBehaviorTex.value = args.crowdBehaviorTex ?? null;
     // Rule velocity effects (action vocabulary expansion,
     // GPU consumption stage): the carrier texture + enable,
     // resolved like the live pair — the tail's block runs
@@ -1974,6 +2101,16 @@ export function runSimulationPasses(args: {
   // and the pass is byte-for-byte the stock behaviour.
   posSimMat.uniforms.uSpeed.value = liquidIntegrate ? 1 / 60 : config.gpgpuSpeed;
   posSimMat.uniforms.uBounceRadius.value = config.gpgpuBounceRadius;
+  // Boundary clamp override (GS-06 plan 1, option B): read
+  // only by the position fragment's boundary-clamp variant;
+  // the value is the clamp radius itself (no 1.05 factor).
+  if (posSimMat.uniforms.uBoundaryClampRadius) posSimMat.uniforms.uBoundaryClampRadius.value = config.gpgpuBoundaryClampRadius;
+  // Domain floor (GS-06 separation fix, B2): read only by
+  // the position fragment's domain-floor variant; the
+  // value is the grid domain's lower bound — the negative
+  // of the FLIP half extent, a mechanism quantity, never
+  // a scene number.
+  if (posSimMat.uniforms.uDomainFloorY) posSimMat.uniforms.uDomainFloorY.value = -flip3dHalfExtent(config);
   // Vellum (Phase AR): age advance is resolved off while the
   // solver is active (a respawn would shred the grid), and the
   // paint gate flag follows the same resolution. Rigid bodies
@@ -2159,6 +2296,7 @@ export function runSimulationPasses(args: {
   // texture for the emission gate too), suppressed under
   // vellum / rigid like the other kills.
   if (posSimMat.uniforms.uEmitCloudTex) posSimMat.uniforms.uEmitCloudTex.value = args.emitCloudTex ?? null;
+  if (posSimMat.uniforms.uEmitRefCloudTex) posSimMat.uniforms.uEmitRefCloudTex.value = args.emitRefCloudTex ?? null;
   {
     const emitPath = resolveEmissionPath(config);
     if (posSimMat.uniforms.uEmitPathCount) posSimMat.uniforms.uEmitPathCount.value = emitPath ? emitPath.points.length : 0;
@@ -2313,6 +2451,12 @@ export function runSimulationPasses(args: {
       && (liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'spawn') || predationBirthActive(config))
       && !vellum.active && !rigidActive && !args.suppressGroupKill;
     if (posSimMat.uniforms.uSpawnRuleGateEnabled) posSimMat.uniforms.uSpawnRuleGateEnabled.value = spawnRuleGateOn;
+    // Same-system spawn (SPAWN stage 2): the birth-position
+    // supply + its enable, resolved like the spawn gate —
+    // the respawn override runs exactly on the step the
+    // drive handed a supply over.
+    if (posSimMat.uniforms.uSpawnKinBirthTex) posSimMat.uniforms.uSpawnKinBirthTex.value = args.spawnKinBirthPosTex ?? null;
+    if (posSimMat.uniforms.uSpawnKinBirthEnabled) posSimMat.uniforms.uSpawnKinBirthEnabled.value = !!args.spawnKinBirthPosTex && spawnKinActive(config);
     if (posSimMat.uniforms.uRuleLiveTex) posSimMat.uniforms.uRuleLiveTex.value = args.ruleLiveTex ?? null;
     // Merged supply (stage 2 texture-unit follow-up): the
     // live reads' y scale while the bound REP texture is the
@@ -2546,6 +2690,10 @@ export function runSimulationPasses(args: {
     // grid feature) and the stitch sweep stay grid-only.
     const meshSupply = args.vellumMeshSupply ?? null;
     const meshReady = !!xpbdReady && !!meshSupply;
+    const tetSupply = args.vellumTetSupply ?? null;
+    const tetReady = !!xpbdReady && !!tetSupply;
+    const goalsSupply = args.xpbdGoalsSupply ?? null;
+    const goalsReady = !!xpbdReady && !!goalsSupply;
     if (xpbdReady) {
       // ── XPBD solve (Phase 19 stage 3) ──
       // Substeps are true XPBD substeps: dt_s = dt / substeps,
@@ -2617,6 +2765,34 @@ export function runSimulationPasses(args: {
           ping.needsInit = false;
         }
         meshStateTex = (ping.isA ? meshSupply!.stateA : meshSupply!.stateB).texture;
+      }
+      // Tet target volumes (CONSTITUTIVE stage 2): with a
+      // relaxation time, the viscoelastic targets creep
+      // once per frame from the frame's input positions;
+      // at tau = 0 the targets are the rest volumes and no
+      // pass runs. The current target texture is resolved
+      // here and read by every substep's λ pass.
+      let tetTargetTex: THREE.Texture | null = null;
+      if (tetReady) {
+        const ping = tetSupply!.targetPing;
+        if (tetSupply!.relaxSeconds > 0) {
+          const targetIn = ping.isA ? tetSupply!.targetA : tetSupply!.targetB;
+          const targetOut = ping.isA ? tetSupply!.targetB : tetSupply!.targetA;
+          const rU = tetSupply!.relaxMat.uniforms;
+          rU.uPosTex.value = posOut.texture;
+          rU.uTetTex.value = tetSupply!.tetTex;
+          rU.uTargetPrevTex.value = targetIn.texture;
+          rU.uRestTex.value = tetSupply!.restTex;
+          rU.uTexSizeF.value = texSize;
+          rU.uRelaxK.value = 1 - Math.exp(-Math.max(args.dt, 1e-6) / tetSupply!.relaxSeconds);
+          rU.uTargetInit.value = ping.needsInit ? 1 : 0;
+          renderTo(tetSupply!.relaxMat, targetOut);
+          ping.isA = !ping.isA;
+          ping.needsInit = false;
+          tetTargetTex = (ping.isA ? tetSupply!.targetA : tetSupply!.targetB).texture;
+        } else {
+          tetTargetTex = tetSupply!.restTex;
+        }
       }
       for (let s = 0; s < vellum.substeps; s++) {
         if (meshReady) {
@@ -2748,6 +2924,71 @@ export function runSimulationPasses(args: {
           const vDst = cur === posOut ? args.vellumSpareRT! : posOut;
           renderTo(args.vellumVolumeApplyMat!, vDst);
           cur = vDst;
+        }
+        if (tetReady) {
+          // ── Tet volume solve (CONSTITUTIVE stage 2) ──
+          // The volume pair runs after the distance solve
+          // in the same substep, over the same position
+          // ping-pong: λ over the tet layout from the
+          // substep's current positions, then the apply.
+          const tLamU = tetSupply!.lambdaMat.uniforms;
+          tLamU.uPosTex.value = cur.texture;
+          tLamU.uTetTex.value = tetSupply!.tetTex;
+          tLamU.uTargetTex.value = tetTargetTex;
+          tLamU.uInvMassTex.value = tetSupply!.invMassTex;
+          (tLamU.uTetSizeF.value as THREE.Vector2).set(tetSupply!.tetWidth, tetSupply!.tetHeight);
+          tLamU.uTexSizeF.value = texSize;
+          tLamU.uAlphaTilde.value = tetSupply!.compliance / (dtSub * dtSub);
+          (clearU.uClearValue.value as THREE.Vector4).set(0, 0, 0, 0);
+          renderTo(args.vellumXpbdClearMat!, tetSupply!.lambdaRT);
+          renderTo(tetSupply!.lambdaMat, tetSupply!.lambdaRT);
+          const tAppU = tetSupply!.applyMat.uniforms;
+          tAppU.uPosTex.value = cur.texture;
+          tAppU.uTetTex.value = tetSupply!.tetTex;
+          tAppU.uLambdaTex.value = tetSupply!.lambdaRT.texture;
+          tAppU.uAdjTex.value = tetSupply!.adjTex;
+          tAppU.uInvMassTex.value = tetSupply!.invMassTex;
+          (tAppU.uTetSizeF.value as THREE.Vector2).set(tetSupply!.tetWidth, tetSupply!.tetHeight);
+          tAppU.uTexSizeF.value = texSize;
+          tAppU.uAdjWidthF.value = tetSupply!.adjWidth;
+          tAppU.uMaxDegree.value = tetSupply!.maxDegree;
+          tAppU.uXpbdRelaxation.value = XPBD_JACOBI_RELAXATION;
+          const tDst = cur === posOut ? args.vellumSpareRT! : posOut;
+          renderTo(tetSupply!.applyMat, tDst);
+          cur = tDst;
+        }
+        if (goalsReady) {
+          // ── XPBD goals solve (UNIFICATION stage 2) ──
+          // After the distance solve in the same substep,
+          // over the same position ping-pong: λ over the
+          // goal layout, then the apply over the pool.
+          const gLamU = goalsSupply!.lambdaMat.uniforms;
+          gLamU.uPosTex.value = cur.texture;
+          gLamU.uGoalTex.value = goalsSupply!.goalTex;
+          gLamU.uParamTex.value = goalsSupply!.paramTex;
+          gLamU.uAnchorTex.value = goalsSupply!.anchorTex;
+          gLamU.uInvMassTex.value = goalsSupply!.invMassTex;
+          gLamU.uTexSizeF.value = texSize;
+          gLamU.uDtSub.value = dtSub;
+          (clearU.uClearValue.value as THREE.Vector4).set(0, 0, 0, 0);
+          renderTo(args.vellumXpbdClearMat!, goalsSupply!.lambdaRT);
+          renderTo(goalsSupply!.lambdaMat, goalsSupply!.lambdaRT);
+          const gAppU = goalsSupply!.applyMat.uniforms;
+          gAppU.uPosTex.value = cur.texture;
+          gAppU.uGoalTex.value = goalsSupply!.goalTex;
+          gAppU.uParamTex.value = goalsSupply!.paramTex;
+          gAppU.uAnchorTex.value = goalsSupply!.anchorTex;
+          gAppU.uLambdaTex.value = goalsSupply!.lambdaRT.texture;
+          gAppU.uAdjTex.value = goalsSupply!.adjTex;
+          gAppU.uInvMassTex.value = goalsSupply!.invMassTex;
+          (gAppU.uGoalSizeF.value as THREE.Vector2).set(goalsSupply!.goalWidth, goalsSupply!.goalHeight);
+          gAppU.uTexSizeF.value = texSize;
+          gAppU.uAdjWidthF.value = goalsSupply!.adjWidth;
+          gAppU.uMaxGoalDegree.value = goalsSupply!.maxGoalDegree;
+          gAppU.uXpbdRelaxation.value = XPBD_JACOBI_RELAXATION;
+          const gDst = cur === posOut ? args.vellumSpareRT! : posOut;
+          renderTo(goalsSupply!.applyMat, gDst);
+          cur = gDst;
         }
       }
       if (cur !== posOut) {

@@ -5,15 +5,20 @@ import type { ParticleConfig } from '../types';
 import { buildGpgpuInitialData } from '../lib/gpgpuInitialData';
 import { registerStateCacheInitialStateApplier } from '../lib/gpgpuInitialState';
 import { getCheckpointLiveHooks } from '../lib/gpgpuCheckpointBridge';
-import { orientChannelActive } from '../lib/gpgpuOrient';
+import { orientChannelActive, resolveOrient } from '../lib/gpgpuOrient';
+import { resolveSpriteFrameDrive, spriteFrameChannelActive } from '../lib/spriteSheet';
 import { requestPendingOrientSeed, type GpgpuOrientPass } from './gpgpuOrientPass';
 import { resolveGpgpuExecutionFoundation } from '../lib/gpgpuExecutionFoundation';
 import { resolvePingPongTargets } from './gpgpuExecutionRouting';
 import { clampEmitterVelSpeed, clampEmitterVelSpread, emitterTransformActive, emitterVelocityDirectedActive, resolveEmitterBaseDirection, resolveEmitterTransform } from '../lib/gpgpuEmitter';
-import { emitterListActive, resolveEmitterList } from '../lib/gpgpuEmitterList';
-import { buildEmitterSourceClouds } from '../lib/gpgpuEmitterSource';
+import { emitterAssignmentValues, emitterListActive, resolveEmitterList } from '../lib/gpgpuEmitterList';
+import { buildEmitterSourceClouds, combineEmitterSourceClouds } from '../lib/gpgpuEmitterSource';
+import { crowdPopulateActive, planCrowdPopulate } from '../lib/gpgpuCrowdFlow';
+import { resolvePathAsset } from '../lib/gpgpuPathAssets';
 import { resolveEmitLightPos } from '../lib/gpgpuLightUnits';
-import { fieldLayerSlotAttrActive } from '../lib/gpgpuFieldInstances';
+import { fieldGroupGateActive, fieldLayerSlotAttrActive } from '../lib/gpgpuFieldInstances';
+import { localTimeVariantActive } from '../lib/gpgpuLocalTime';
+import { buildCrowdBehaviorMultipliers, crowdBehaviorSupplyStands } from '../lib/gpgpuCrowdBehavior';
 import { b3SlotAttrActive } from '../lib/gpgpuSpeedDragSpin';
 import { ruleVelEffectsActive } from '../lib/gpgpuRuleVelEffects';
 import { resolvePathFollow } from '../lib/gpgpuPathFollow';
@@ -22,6 +27,8 @@ import { deformVariantActive, resolveConfigDeformOps } from '../lib/gpgpuDeformS
 import { buildSpawnDistanceValues, spawnDistanceMaxValue } from '../lib/gpgpuLifecycle';
 import { buildVellumBakeData, buildVellumVolumeGradientData, vellumStatePoolActive, vellumVolumeActive, vellumXpbdPoolActive, type VellumComponent } from '../lib/gpgpuVellum';
 import { buildVellumMeshGpuSupply } from '../lib/vellumMeshGpuSupply';
+import { buildVellumTetGpuSupply } from '../lib/vellumTetGpuSupply';
+import { resolveProfileFamilies } from '../lib/solverFamilyRegistry';
 import { buildGpgpuMorphTargetDataWithNormals } from '../lib/gpgpuMorphTargets';
 import { setBakedSpeciesData } from '../lib/speciesAllocation';
 import { planVerticalTextOnPath, splitTextOnPathGlyphs, type TextGlyphRaster } from '../lib/gpgpuTextOnPath';
@@ -99,6 +106,7 @@ import {
   disposeFlip3dTargets,
   type Flip3dTargets,
 } from './gpgpuFlip3dPasses';
+import { createFlip3dReseedState } from './gpgpuFlip3dReseedPasses';
 import {
   buildAttributeData,
   buildAttributeDataExt,
@@ -307,6 +315,8 @@ function createFlip3dTargets(
     velPingIsA: true,
     phiPingIsA: true,
     framesStepped: 0,
+    reseed: null,
+    reseedState: createFlip3dReseedState(),
   };
   const zeroData = new Float32Array(size.width * size.height * 4);
   const zeroTex = new THREE.DataTexture(zeroData, size.width, size.height, THREE.RGBAFormat, THREE.FloatType);
@@ -557,6 +567,16 @@ export type GpgpuRuntimeRefs = {
   // cloud), published by the morph / bitmap bake effects and
   // read by the position pass's cloud variant.
   emitCloudTexRef: MutableRefObject<THREE.DataTexture | null>;
+  // EMIT-REF stage 2: the per-element reference clouds
+  // combined into one pool-sized texture, published by the
+  // bake and read by the position pass's list / cloud
+  // placements (null while no element carries a cloud).
+  emitRefCloudTexRef: MutableRefObject<THREE.DataTexture | null>;
+  // CROWD-BEHAVIOR stage 2: the per-particle behaviour
+  // multipliers (state strengths x individual variation),
+  // baked over the attribute data and read by the velocity
+  // pass's behaviour block (null while the supply is down).
+  crowdBehaviorTexRef: MutableRefObject<THREE.DataTexture | null>;
   attrTexRef: MutableRefObject<THREE.DataTexture | null>;
   attrTex2Ref: MutableRefObject<THREE.DataTexture | null>;
   fluidRTARef: MutableRefObject<THREE.WebGLRenderTarget | null>;
@@ -1050,6 +1070,8 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   const morphTexRef = useRef<THREE.DataTexture | null>(null);
   const morphNormalTexRef = useRef<THREE.DataTexture | null>(null);
   const emitCloudTexRef = useRef<THREE.DataTexture | null>(null);
+  const crowdBehaviorTexRef = useRef<THREE.DataTexture | null>(null);
+  const emitRefCloudTexRef = useRef<THREE.DataTexture | null>(null);
   // Live fracture consumption (Grammar 2.0 stage 1, fracture
   // follow-up): the trigger gate the scene's REP readback
   // feeds, and the bake version an activation bumps. The
@@ -1248,6 +1270,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       ? buildEmitterSourceClouds(config, emitListResolution, {
           objText: config.gpgpuMorphObjSource,
           curveData: config.gpgpuCurveAssets,
+          shapeGraphData: config.gpgpuShapeGraphAssets,
           lumaMap: {
             data: config.layer2MediaLumaMap,
             width: config.layer2MediaMapWidth,
@@ -1268,9 +1291,26 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     // function of (config, texSize) — the scene builds the
     // same supply for its pass textures, so the two cannot
     // drift apart.
-    const vellumMeshSupply = vellumOn ? buildVellumMeshGpuSupply(config, texSize) : null;
+    // UNIFICATION stage 2: while a solver profile stands,
+    // a table family the profile does not bundle does not
+    // bake either — the bake falls back to the grid form,
+    // matching the scene's execution gate. The gate applies
+    // to the mesh supply and the tet supply alike.
+    const profileFamilies = resolveProfileFamilies(config.gpgpuSolverProfile);
+    const vellumMeshSupply = vellumOn && (!profileFamilies || profileFamilies.has('vellum-mesh'))
+      ? buildVellumMeshGpuSupply(config, texSize)
+      : null;
+    // CONSTITUTIVE stage 2: while the tet supply stands the
+    // bake IS the tet grid block (the explicit tet toggle
+    // takes precedence over the mesh supply — the two
+    // topologies cannot share one bake).
+    const vellumTetSupply = vellumOn && (!profileFamilies || profileFamilies.has('vellum-tet'))
+      ? buildVellumTetGpuSupply(config, texSize)
+      : null;
     const { posData, velData } = vellumOn
-      ? vellumMeshSupply
+      ? vellumTetSupply
+        ? { posData: vellumTetSupply.posData, velData: vellumTetSupply.velData }
+        : vellumMeshSupply
         ? { posData: vellumMeshSupply.posData, velData: vellumMeshSupply.velData }
         : buildVellumBakeData(texSize, config.gpgpuVellumMode, config.gpgpuBounceRadius, config.gpgpuSeed, config.gpgpuAgeMax, config.gpgpuVellumStripRows ?? 4)
       : buildGpgpuInitialData(
@@ -1293,7 +1333,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
         // and the seeded arrays are the legacy ones byte for byte.
         config.gpgpuEmitShape === 'light' || emitterTransformActive(config) || emitterVelocityDirectedActive(config)
           || emitCloudData !== null || emitPathData !== null || emitMaskPredicate !== null || distributionActive(config)
-          || deformVariantActive(config) || emitterListActive(config)
+          || deformVariantActive(config) || emitterListActive(config) || crowdPopulateActive(config)
           ? {
               lightPos: emitLightPos,
               transform: emitterTransformActive(config) ? resolveEmitterTransform(config) : null,
@@ -1332,6 +1372,15 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
               // per-element sample clouds aligned with the
               // list above (null entries place by shape).
               emitterSources: emitSourceClouds,
+              // Crowd populate (CROWD-FLOW stage 2): the
+              // plan over the resolved path asset, seeded
+              // with the bake's seed — the pool's first
+              // spawns take their initial position and
+              // velocity from it (null while the unit is
+              // off or the definition is empty).
+              crowdSpawns: crowdPopulateActive(config)
+                ? planCrowdPopulate(config, resolvePathAsset(config).paths, config.gpgpuSeed)
+                : null,
             }
           : null,
       );
@@ -1353,10 +1402,38 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       const distValues = buildSpawnDistanceValues(posData, false);
       spawnOrderMaxRef.current = spawnDistanceMaxValue(posData);
       const orderData = new Float32Array(texSize * texSize * 4);
-      for (let i = 0; i < distValues.length; i++) orderData[i * 4] = distValues[i];
+      // Item 5(b) fix: the G channel carries the twin's
+      // per-index emitter assignment (emitterAssignmentValues
+      // in lib/gpgpuEmitterList.ts; -1 while no list stands),
+      // so the GPU passes read the assignment as data
+      // instead of re-evaluating the float32 hash.
+      const assignValues = emitterAssignmentValues(
+        emitListResolution ? emitListResolution.emitters : null,
+        distValues.length,
+        texSize,
+      );
+      for (let i = 0; i < distValues.length; i++) {
+        orderData[i * 4] = distValues[i];
+        orderData[i * 4 + 1] = assignValues[i];
+      }
       const orderTex = new THREE.DataTexture(orderData, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
       orderTex.needsUpdate = true;
       spawnOrderTexRef.current = orderTex;
+    }
+    // EMIT-REF stage 2: publish the per-element reference
+    // clouds combined into one pool-sized texture for the
+    // respawn (the bake's per-particle resolution as data).
+    // Rebuilt with every bake like the order texture above;
+    // null while no element carries a cloud.
+    emitRefCloudTexRef.current?.dispose();
+    emitRefCloudTexRef.current = null;
+    if (emitSourceClouds && emitListResolution) {
+      const combinedRefCloud = combineEmitterSourceClouds(emitListResolution, emitSourceClouds, texSize);
+      if (combinedRefCloud) {
+        const refCloudTex = new THREE.DataTexture(combinedRefCloud, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+        refCloudTex.needsUpdate = true;
+        emitRefCloudTexRef.current = refCloudTex;
+      }
     }
 
     const copyScene = new THREE.Scene();
@@ -3129,7 +3206,73 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // changes; the bake's data does not depend on the hold's
   // keys.
   const pathFollowAttachAttrStands = resolvePathFollow(config).attach.active;
-  const attrSignature = (attrConsumers.anyActive || particleRules.length > 0 || liveRepStands || inheritAttrStands || fieldLayerAttrStands || b3AttrStands || ruleVelFxAttrStands || pathFollowAttachAttrStands)
+  // Orientation slot modulation (attr-consumer enumeration
+  // crosscheck 2026-12-01, gap G): the orient pass reads
+  // the final attribute texture for its slot modulation
+  // (uAttrEnabled = !!attrTex && slot >= 0 in
+  // GpgpuOrientPass), so it is an attribute consumer of
+  // its own — without this term an orient + slot-only
+  // configuration never stands the bake and the
+  // modulation silently stays at coefficient 1 while the
+  // orient channel itself works. The predicate mirrors
+  // the consumption side: the channel stands and the
+  // resolved slot is non-negative. Only the standing
+  // switch changes; the bake's data does not depend on
+  // the orient keys.
+  const orientAttrStands = orientChannelActive(config) && resolveOrient(config).slot >= 0;
+  // Sprite frame attr channel (attr-consumer enumeration
+  // crosscheck 2026-12-01, gap H): in channel mode with
+  // the 'attr' channel, the points vertex shader reads
+  // the frame value from an attribute slot of the final
+  // attribute texture — so the drive is an attribute
+  // consumer of its own. Without this term a
+  // sprite-frame-only configuration never stands the
+  // bake and every particle silently stays on frame 0.
+  // The predicate mirrors the consumption side (channel
+  // variant stands, channel resolves to 'attr', slot
+  // non-negative); the draw-side enable in
+  // gpgpuVisualUpdates carries the same term, because
+  // this consumer is gated at both doors. Only the
+  // standing switch changes; the bake's data does not
+  // depend on the sprite frame keys.
+  const spriteFrameAttrStands = spriteFrameChannelActive(config)
+    && resolveSpriteFrameDrive(config).channel === 'attr'
+    && resolveSpriteFrameDrive(config).slot >= 0;
+  // Field group gates (attr-consumer enumeration
+  // crosscheck 2026-12-01, gap I): a field instance or
+  // layer whose group gate resolves to a real gate makes
+  // the velocity pass read the final attribute texture
+  // (its uAttrEnabled already carries fieldGroupGateActive)
+  // — so the gate is an attribute consumer of its own.
+  // Without this term a gate-only configuration never
+  // stands the bake and the gate silently cannot act.
+  // The predicate is the field module's own resolution,
+  // the same value the passes consult. The layer-slot
+  // term above is a different condition (a layer naming
+  // a slot) and does not cover this one. Only the
+  // standing switch changes; the bake's data does not
+  // depend on the field keys.
+  const fieldGroupGateAttrStands = fieldGroupGateActive(config);
+  // Local time table (attr-consumer enumeration
+  // crosscheck 2026-12-01, gap J): while the table has
+  // an effective entry, the velocity and position
+  // passes read the final attribute texture to decide
+  // each particle's group membership, and both passes
+  // zero their table count while the texture is null —
+  // so the table is an attribute consumer of its own.
+  // Without this term a table-only configuration never
+  // stands the bake and the whole table silently does
+  // nothing. The predicate is the local-time module's
+  // own variant resolution, the same value that stands
+  // the shader variants. Only the standing switch
+  // changes; the bake's data does not depend on the
+  // local-time keys.
+  const localTimeAttrStands = localTimeVariantActive(config);
+  // CROWD-BEHAVIOR stage 2: the behaviour supply is baked
+  // over the attribute data (group membership reads it), so
+  // the bake stands while the supply stands.
+  const crowdBehaviorAttrStands = crowdBehaviorSupplyStands(config);
+  const attrSignature = (attrConsumers.anyActive || particleRules.length > 0 || liveRepStands || inheritAttrStands || fieldLayerAttrStands || b3AttrStands || ruleVelFxAttrStands || pathFollowAttachAttrStands || orientAttrStands || spriteFrameAttrStands || fieldGroupGateAttrStands || localTimeAttrStands || crowdBehaviorAttrStands)
     ? [
       texSize,
       config.gpgpuSeed,
@@ -3169,11 +3312,18 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       particleRules.length > 0 && particleRulesReferenceExtSlots(particleRules, config.gpgpuAttrNames, config.gpgpuAttrNames2)
         ? JSON.stringify([config.gpgpuAttrNames2, config.gpgpuAttrSources2, config.gpgpuAttrExprs2])
         : '',
+      // CROWD-BEHAVIOR stage 2: the behaviour definition,
+      // the variation and the group definitions are inputs
+      // of the multiplier bake — only while the supply
+      // stands, so legacy signatures stay untouched.
+      crowdBehaviorAttrStands ? JSON.stringify([config.gpgpuCrowdStates ?? '', config.gpgpuCrowdVariation ?? 0, config.gpgpuGroupsData ?? '']) : '',
     ].join('|')
     : '';
   useEffect(() => {
     attrTexRef.current?.dispose();
     attrTexRef.current = null;
+    crowdBehaviorTexRef.current?.dispose();
+    crowdBehaviorTexRef.current = null;
     if (!attrSignature || !initDataRef.current) {
       // Phase 28 (9-5): no bake — the WGSL mirror must read
       // zeros again (the WebGL passes see a null texture and
@@ -3297,6 +3447,15 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     const tex = new THREE.DataTexture(texData, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
     tex.needsUpdate = true;
     attrTexRef.current = tex;
+    // CROWD-BEHAVIOR stage 2: the behaviour multipliers
+    // over this bake (group membership reads the stage-1
+    // attribute data, the shared evaluator's input).
+    const crowdMultipliers = buildCrowdBehaviorMultipliers(config, data, texSize * texSize);
+    if (crowdMultipliers) {
+      const crowdTex = new THREE.DataTexture(crowdMultipliers, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+      crowdTex.needsUpdate = true;
+      crowdBehaviorTexRef.current = crowdTex;
+    }
     // Phase 28 (9-5): mirror the same array into the WebGPU
     // attribute texture (the WGSL steering state mode reads
     // it). If the state has not landed yet, the init
@@ -3308,6 +3467,10 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     return () => {
       tex.dispose();
       if (attrTexRef.current === tex) attrTexRef.current = null;
+      if (crowdBehaviorTexRef.current) {
+        crowdBehaviorTexRef.current.dispose();
+        crowdBehaviorTexRef.current = null;
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attrSignature]);
@@ -3421,6 +3584,8 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     morphTexRef,
     morphNormalTexRef,
     emitCloudTexRef,
+    emitRefCloudTexRef,
+    crowdBehaviorTexRef,
     attrTexRef,
     attrTex2Ref,
     fluidRTARef,

@@ -42,7 +42,8 @@
 import type { ParticleConfig } from '../types';
 import { curveAssetPaths } from './gpgpuCurveAssets';
 import { buildBitmapEmissionCloud, buildPathArcTable, samplePathAt } from './gpgpuEmissionSource';
-import { parseEmitterList, type EmitterListResolution, type GpgpuEmitterListElement } from './gpgpuEmitterList';
+import { emitterIndexForIndex, parseEmitterList, type EmitterListResolution, type GpgpuEmitterListElement } from './gpgpuEmitterList';
+import { resolveGraphShapePoints } from './gpgpuShapeGraph';
 import { sampleObjPointCloud } from './objMorph';
 
 /** The asset systems a reference can draw on, as the bake
@@ -52,6 +53,9 @@ export interface EmitterSourceAssets {
   objText?: string | null;
   /** The curve asset document (gpgpuCurveAssets). */
   curveData?: string | null;
+  /** The shape graph asset document
+   *  (gpgpuShapeGraphAssets; GEOMETRY-REGION stage 2). */
+  shapeGraphData?: string | null;
   /** The image density grid (the layer-2 media luma map). */
   lumaMap?: { data: ArrayLike<number> | undefined; width: number; height: number } | null;
 }
@@ -161,6 +165,39 @@ function sampleTextureCloud(
  * is not authored the single fallback element never
  * references a source, so every cloud is null.
  */
+/**
+ * Graph source (GEOMETRY-REGION stage 2): the named shape
+ * graph asset's regenerated point set, cycled into the
+ * pool-sized RGBA cloud (w = 1). The recipe's own point
+ * count fixes the cycle; the set is deterministic, so the
+ * bake and the respawn agree point for point.
+ */
+function sampleGraphCloud(
+  element: GpgpuEmitterListElement,
+  assets: EmitterSourceAssets,
+  options: EmitterSourceSamplingOptions,
+): { cloud: Float32Array | null; reason?: string } {
+  const set = resolveGraphShapePoints(element.srcRef, assets.shapeGraphData, assets.curveData);
+  if (!set || set.positions.length < 3) {
+    return {
+      cloud: null,
+      reason: element.srcRef
+        ? `shape graph asset '${element.srcRef}' not found or unresolved`
+        : 'the graph source names no shape graph asset',
+    };
+  }
+  const setCount = Math.floor(set.positions.length / 3);
+  const out = new Float32Array(options.count * 4);
+  for (let i = 0; i < options.count; i++) {
+    const s = i % setCount;
+    out[i * 4] = set.positions[s * 3];
+    out[i * 4 + 1] = set.positions[s * 3 + 1];
+    out[i * 4 + 2] = set.positions[s * 3 + 2];
+    out[i * 4 + 3] = 1;
+  }
+  return { cloud: out };
+}
+
 export function buildEmitterSourceClouds(
   config: Pick<ParticleConfig, 'gpgpuEmitters'>,
   resolution: EmitterListResolution,
@@ -180,6 +217,10 @@ export function buildEmitterSourceClouds(
     if (element.srcKind === 'surface') {
       cloud = sampleSurfaceCloud(assets, options);
       if (!cloud) reason = 'the mesh asset (gpgpuMorphObjSource) is empty or has no usable geometry';
+    } else if (element.srcKind === 'graph') {
+      const sampled = sampleGraphCloud(element, assets, options);
+      cloud = sampled.cloud;
+      reason = sampled.reason;
     } else if (element.srcKind === 'line' || element.srcKind === 'text') {
       const sampled = sampleLineCloud(element, assets, options);
       cloud = sampled.cloud;
@@ -195,4 +236,40 @@ export function buildEmitterSourceClouds(
     }
   });
   return { clouds, issues };
+}
+
+/**
+ * EMIT-REF stage 2: combine the per-element clouds into
+ * the single pool-sized texture data the respawn consumes.
+ * Each particle takes its own element's cloud point at its
+ * own texel — the bake's per-particle resolution
+ * (lib/gpgpuInitialData.ts reads emitSources[ekIndex] at
+ * the same index) carried into data: xyz the cloud point,
+ * w = 1 while the particle's element carries a cloud,
+ * w = 0 (and xyz 0) otherwise, so the shader falls back to
+ * its analytic law exactly where the bake falls back to
+ * the shape sample. The element transform is NOT applied
+ * here — the respawn applies it after the placement, like
+ * the bake. Returns null while no element carries a cloud
+ * (the supply does not stand).
+ */
+export function combineEmitterSourceClouds(
+  resolution: EmitterListResolution,
+  clouds: readonly (Float32Array | null)[],
+  texSize: number,
+): Float32Array | null {
+  if (!clouds.some((c) => c)) return null;
+  const size = Math.max(1, Math.floor(texSize));
+  const count = size * size;
+  const out = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    const el = emitterIndexForIndex(resolution.emitters, i, size);
+    const cloud = el >= 0 ? clouds[el] ?? null : null;
+    if (!cloud) continue;
+    out[i * 4] = cloud[i * 4];
+    out[i * 4 + 1] = cloud[i * 4 + 1];
+    out[i * 4 + 2] = cloud[i * 4 + 2];
+    out[i * 4 + 3] = 1;
+  }
+  return out;
 }

@@ -64,16 +64,15 @@ export function stateHash(value) {
 // Frame-time statistics
 // ---------------------------------------------------------------------------
 
-// Percentile with linear interpolation between closest ranks.
+// Percentile as a discrete rank — the shared definition with the
+// in-product bench (lib/benchPack.ts) and the contamination guard:
+// sorted[min(n-1, floor(p/100 * n))]. p99 in particular is an actual
+// observed frame, never an interpolation between two frames, so the
+// same samples yield the same p99 in every tool.
 export function percentile(sorted, p) {
   if (sorted.length === 0) return NaN;
-  if (sorted.length === 1) return sorted[0];
-  const idx = (p / 100) * (sorted.length - 1);
-  const lo = Math.floor(idx);
-  const hi = Math.ceil(idx);
-  if (lo === hi) return sorted[lo];
-  const frac = idx - lo;
-  return sorted[lo] * (1 - frac) + sorted[hi] * frac;
+  const idx = Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length));
+  return sorted[idx];
 }
 
 const round4 = (n) => Math.round(n * 10000) / 10000;
@@ -83,6 +82,9 @@ export function computeStats(samples) {
   if (clean.length === 0) {
     throw new Error('no finite numeric samples');
   }
+  // Dropped samples are reported, not silently swallowed: count is
+  // the number actually measured, inputCount what was handed in.
+  const dropped = samples.length - clean.length;
   const sorted = [...clean].sort((a, b) => a - b);
   const sum = clean.reduce((acc, n) => acc + n, 0);
   const mean = sum / clean.length;
@@ -93,6 +95,8 @@ export function computeStats(samples) {
   const min = sorted[0];
   return {
     count: clean.length,
+    inputCount: samples.length,
+    dropped,
     frameMs: {
       mean: round4(mean),
       p50: round4(p50),
@@ -184,7 +188,7 @@ export function buildRunRecord({ samples, samplesSource, state = null, stateSour
           hash: stateHash(state),
           canonicalBytes: Buffer.byteLength(canonicalJson(state), 'utf8'),
         },
-    samples: { source: samplesSource, count: stats.count },
+    samples: { source: samplesSource, count: stats.count, inputCount: stats.inputCount, dropped: stats.dropped },
     frameMs: stats.frameMs,
     cliff: stats.cliff,
     approxFpsFromMean: stats.approxFpsFromMean,
@@ -228,8 +232,17 @@ function extractSamples(parsed, path) {
   return arr;
 }
 
+// Flags that must carry a value. parseArgs yields boolean true for a
+// value-less flag; treating that as "not provided" silently fell back
+// to generated samples, so a mistyped invocation looked like a real
+// measurement. Reject it as bad input instead.
+const VALUE_FLAGS = ['samples', 'state', 'env-extra', 'out', 'label', 'frames', 'seed'];
+
 export function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
+  for (const key of VALUE_FLAGS) {
+    if (args[key] === true) throw new Error(`--${key} requires a value`);
+  }
 
   let samples;
   let samplesSource;
@@ -239,6 +252,8 @@ export function main(argv = process.argv.slice(2)) {
   } else {
     const seed = args.seed !== undefined ? Number(args.seed) : 1;
     const frames = args.frames !== undefined ? Number(args.frames) : 300;
+    if (!Number.isFinite(seed)) throw new Error(`--seed must be a number, got ${args.seed}`);
+    if (!Number.isInteger(frames) || frames <= 0) throw new Error(`--frames must be a positive integer, got ${args.frames}`);
     samples = generateSamples({ seed, frames });
     samplesSource = `generated(seed=${seed},frames=${frames})`;
   }
@@ -260,6 +275,10 @@ export function main(argv = process.argv.slice(2)) {
     label: typeof args.label === 'string' ? args.label : null,
     envExtra,
   });
+
+  if (record.samples.dropped > 0) {
+    console.error(`bench-harness: warning: dropped ${record.samples.dropped} of ${record.samples.inputCount} samples (non-finite or non-numeric)`);
+  }
 
   const text = `${JSON.stringify(record, null, 2)}\n`;
   if (typeof args.out === 'string') {

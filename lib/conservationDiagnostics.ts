@@ -221,7 +221,15 @@ export interface ConservationSample {
   snapshot: ConservationSnapshot;
 }
 
-export type ConservationDriftTrend = 'constant' | 'increasing' | 'decreasing' | 'non-monotone';
+export type ConservationDriftTrend =
+  | 'constant'
+  | 'increasing'
+  | 'decreasing'
+  | 'non-monotone'
+  /** The series contains a NaN or infinite value: no drift claim
+   *  is made (relatives are NaN), so a broken or diverged series
+   *  can never be reported as conserved. */
+  | 'non-finite';
 
 export interface ConservationDriftEntry {
   quantity: string;
@@ -258,7 +266,12 @@ export interface ConservationDriftReport {
  * to the scale, default 1e-6) of zero count as flat; a series
  * whose differences never exceed the flat band is 'constant',
  * one that only rises is 'increasing', only falls 'decreasing',
- * anything else 'non-monotone'. Pure.
+ * anything else 'non-monotone'. A series containing a non-finite
+ * value (NaN or ±Infinity — e.g. a diverged simulation) reports
+ * trend 'non-finite' and NaN relatives instead: without this, the
+ * NaN would poison the scale and the entry would read as drift 0
+ * / 'constant', i.e. a divergence masquerading as perfect
+ * conservation. Pure.
  */
 export function analyzeConservationDrift(
   samples: readonly ConservationSample[],
@@ -273,6 +286,18 @@ export function analyzeConservationDrift(
     const values = samples.map((s) => conservationQuantityValue(s.snapshot, quantity.id));
     const initial = values[0];
     const final = values[values.length - 1];
+    if (!values.every((v) => Number.isFinite(v))) {
+      return {
+        quantity: quantity.id,
+        initial,
+        final,
+        absoluteChange: final - initial,
+        relativeChange: NaN,
+        maxRelativeDrift: NaN,
+        trend: 'non-finite' as const,
+        driftPerSecond: NaN,
+      };
+    }
     let peak = 0;
     for (const v of values) peak = Math.max(peak, Math.abs(v));
     const scale = Math.max(Math.abs(initial), peak);

@@ -66,16 +66,35 @@ export const BAKE_V21_CHUNK_ALIGNMENT = 16;
 
 const align16 = (n: number): number => Math.ceil(n / BAKE_V21_CHUNK_ALIGNMENT) * BAKE_V21_CHUNK_ALIGNMENT;
 
+/** The orientation kind a manifest declares, resolved from a
+ *  single source (MED-01): the top-level `manifest.orientation`
+ *  and `encoding.orientation` are two spellings of the same
+ *  fact written by the encoder; if they disagree the manifest
+ *  is corrupt or foreign, and any layout derived from it would
+ *  silently mis-split the frame bytes — so refuse. Returns
+ *  null when the bake carries no orientation block. */
+export function bakeV21ChunkOrientationKind(
+  manifest: BakeV21Manifest,
+): 'smallest-three-u32' | 'smallest-three-u48' | null {
+  const top = manifest.orientation ? manifest.orientation.encoding : null;
+  const enc = manifest.encoding.orientation ? manifest.encoding.orientation.kind : null;
+  if (top !== enc) {
+    throw new Error(
+      `マニフェストの orientation 宣言が一致しません (manifest.orientation=${String(top)} / encoding.orientation=${String(enc)})。`,
+    );
+  }
+  return top;
+}
+
 /** Channel block sizes (bytes) of one frame, in write order:
  *  position, orientation, velocity, scalars. */
 export function bakeV21FrameBlockSizes(manifest: BakeV21Manifest): number[] {
   const enc = manifest.encoding;
   const stored = manifest.validCount ?? manifest.count;
   const sizes = [stored * 6];
-  if (manifest.orientation) {
-    sizes.push(stored * bakeV21OrientationBytes(
-      enc.orientation ? enc.orientation.kind : null,
-    ));
+  const oriKind = bakeV21ChunkOrientationKind(manifest);
+  if (oriKind) {
+    sizes.push(stored * bakeV21OrientationBytes(oriKind));
   }
   if (enc.velocity) sizes.push(stored * 6);
   for (let c = 0; c < enc.scalars.length; c++) sizes.push(stored * 2);
@@ -84,16 +103,16 @@ export function bakeV21FrameBlockSizes(manifest: BakeV21Manifest): number[] {
 
 function channelMask(manifest: BakeV21Manifest): number {
   let mask = 0x1; // position
-  if (manifest.orientation) mask |= 0x2;
+  if (bakeV21ChunkOrientationKind(manifest)) mask |= 0x2;
   if (manifest.encoding.velocity) mask |= 0x4;
   for (let c = 0; c < manifest.encoding.scalars.length; c++) mask |= (0x8 << c);
   return mask >>> 0;
 }
 
 function orientationProfileCode(manifest: BakeV21Manifest): number {
-  const ori = manifest.encoding.orientation;
+  const ori = bakeV21ChunkOrientationKind(manifest);
   if (!ori) return 0;
-  return ori.kind === 'smallest-three-u48' ? 2 : 1;
+  return ori === 'smallest-three-u48' ? 2 : 1;
 }
 
 /* ---------------- writer ---------------- */
@@ -278,7 +297,26 @@ export function readBakeV21Chunk(bytes: Uint8Array): BakeV21ChunkReadResult {
       if (crc32Bytes(region) !== entry.frameCrc32) {
         throw new Error(`フレーム ${entry.frameIndex} の CRC32 が一致しません。`);
       }
+      // Manifest integrity (MED-01): the block layout comes
+      // from the caller's manifest, the bytes from this chunk.
+      // If the two disagree (wrong or corrupted manifest), the
+      // reassembly below would truncate via subarray and
+      // zero-fill via set, returning corrupt data as valid.
+      // Refuse instead: the stored particle count and the
+      // padded block total must match the directory entry.
+      const stored = manifest.validCount ?? manifest.count;
+      if (entry.validCount !== stored) {
+        throw new Error(
+          `フレーム ${entry.frameIndex} の粒子数がマニフェストと一致しません (chunk=${entry.validCount} / manifest=${stored})。`,
+        );
+      }
       const blockSizes = bakeV21FrameBlockSizes(manifest);
+      const paddedTotal = blockSizes.reduce((a, b) => a + align16(b), 0);
+      if (paddedTotal !== entry.frameByteLength) {
+        throw new Error(
+          `フレーム ${entry.frameIndex} のブロック構成がマニフェストと一致しません (chunk=${entry.frameByteLength}B / manifest=${paddedTotal}B)。`,
+        );
+      }
       const logical = new Uint8Array(blockSizes.reduce((a, b) => a + b, 0));
       let readOff = 0;
       let writeOff = 0;

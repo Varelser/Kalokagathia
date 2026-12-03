@@ -47,6 +47,19 @@ export interface XpbdGoal {
 
 export const XPBD_GOAL_MAX = 512;
 
+/** Stable numeric ids for the goal kinds (the GPU
+ *  supply's parameter texture carries these). */
+export const XPBD_GOAL_KIND_IDS: Record<XpbdGoalKind, number> = {
+  distance: 0,
+  volume: 1,
+  angle: 2,
+  anchor: 3,
+};
+
+export function xpbdGoalKindId(kind: XpbdGoalKind): number {
+  return XPBD_GOAL_KIND_IDS[kind];
+}
+
 const GOAL_INDEX_COUNT: Record<XpbdGoalKind, number> = {
   distance: 2, volume: 4, angle: 3, anchor: 1,
 };

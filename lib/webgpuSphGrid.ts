@@ -304,7 +304,13 @@ export const SPH_GRID_VEL_BLOCK_WGSL = /* wgsl */ `
     for (var dz = -1; dz <= 1; dz++) {
       for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
-          let cc = clamp(cell + vec3i(dx, dy, dz), vec3i(0), dimMax);
+          let cc = cell + vec3i(dx, dy, dz);
+          // FIX-S1-E1: out-of-range cells are skipped, not
+          // clamped onto the boundary cell (clamping scanned
+          // the same boundary cell 2x on a face, 4x on an edge
+          // and 8x on a corner, multiplying its summed
+          // contributions by the same factor).
+          if (any(cc < vec3i(0)) || any(cc > dimMax)) { continue; }
           let ci = u32((cc.y * i32(sg.dimZ) + cc.z) * i32(sg.dimX) + cc.x);
           let cnt = min(sphCellCount[ci], sg.cap);
           for (var s = 0u; s < cnt; s++) {
@@ -327,7 +333,13 @@ export const SPH_GRID_VEL_BLOCK_WGSL = /* wgsl */ `
     for (var dz = -1; dz <= 1; dz++) {
       for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
-          let cc = clamp(cell + vec3i(dx, dy, dz), vec3i(0), dimMax);
+          let cc = cell + vec3i(dx, dy, dz);
+          // FIX-S1-E1: out-of-range cells are skipped, not
+          // clamped onto the boundary cell (clamping scanned
+          // the same boundary cell 2x on a face, 4x on an edge
+          // and 8x on a corner, multiplying its summed
+          // contributions by the same factor).
+          if (any(cc < vec3i(0)) || any(cc > dimMax)) { continue; }
           let ci = u32((cc.y * i32(sg.dimZ) + cc.z) * i32(sg.dimX) + cc.x);
           let cnt = min(sphCellCount[ci], sg.cap);
           for (var s = 0u; s < cnt; s++) {

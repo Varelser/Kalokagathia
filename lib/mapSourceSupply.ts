@@ -52,6 +52,19 @@
  *    is a snapshot by design: the live, evolving field stays
  *    with the points draw's own consumers, and the slice is
  *    regenerated only when a field definition key changes.
+ *  - `reaction-field` (E02) exposes the reaction-diffusion
+ *    field itself: the layer-2 simulation's current texture,
+ *    registered every frame by its runtime (and the layer-3
+ *    field under the suffix variant `reaction-field:layer3`,
+ *    the path fill variants' suffix convention). Unlike the
+ *    noise slice the supplied field is LIVE — it evolves with
+ *    the simulation, and consumers sample the current
+ *    ping-pong target (at most one frame of lag, the edge
+ *    supply's terms). Channels are the field's own: for
+ *    Gray-Scott R = substrate A, G = concentration B. While
+ *    no RD layer is mounted nothing is registered and the
+ *    supply reports NOT_READY, so selecting it changes
+ *    nothing until a field actually exists.
  *
  * Row conventions mirror lib/mapImageTexture.ts: texture data
  * row 0 is the v = 0 (bottom) row, so a supplied texture samples
@@ -91,6 +104,20 @@ export const NOISE_FIELD_SOURCE = 'noise-field';
  *  XY, B = normalised speed). */
 export const FLOW_FIELD_SOURCE = 'flow-field';
 
+/** Reaction-diffusion field supply (E02): the RD simulation's
+ *  current field texture, registered every frame by the RD
+ *  runtime (components/sceneReactionDiffusionSystemRuntime.ts).
+ *  A sentinel on the standing convention — no new source key.
+ *  The layer-3 field is the suffix variant below, following the
+ *  path-raster fill variants' convention. */
+export const REACTION_FIELD_SOURCE = 'reaction-field';
+export const REACTION_FIELD_LAYER3_SOURCE = 'reaction-field:layer3';
+
+/** Which RD layer a reaction-field source string asks for. */
+export function parseReactionFieldLayer(source: string): 2 | 3 {
+  return source === REACTION_FIELD_LAYER3_SOURCE ? 3 : 2;
+}
+
 /** Fill modes of the path raster supply (Phase AF2), carried as
  *  source-string suffixes on the path-raster sentinel — the AE
  *  sentinel convention, so no new source key is needed. The bare
@@ -105,7 +132,7 @@ export function parsePathRasterFillMode(source: string): PathFillMode {
   return 'none';
 }
 
-export type AfMapSourceKind = 'text' | 'path' | 'edge' | 'noise' | 'flow';
+export type AfMapSourceKind = 'text' | 'path' | 'edge' | 'noise' | 'flow' | 'reaction';
 
 export function parseAfMapSource(source: string): AfMapSourceKind | null {
   if (source === TEXT_RASTER_SOURCE) return 'text';
@@ -115,6 +142,7 @@ export function parseAfMapSource(source: string): AfMapSourceKind | null {
   if (source === EDGE_OUTPUT_SOURCE) return 'edge';
   if (source === NOISE_FIELD_SOURCE) return 'noise';
   if (source === FLOW_FIELD_SOURCE) return 'flow';
+  if (source === REACTION_FIELD_SOURCE || source === REACTION_FIELD_LAYER3_SOURCE) return 'reaction';
   return null;
 }
 
@@ -127,6 +155,7 @@ export function afMapSource(kind: AfMapSourceKind): string {
     : kind === 'path' ? PATH_RASTER_SOURCE
     : kind === 'noise' ? NOISE_FIELD_SOURCE
     : kind === 'flow' ? FLOW_FIELD_SOURCE
+    : kind === 'reaction' ? REACTION_FIELD_SOURCE
     : EDGE_OUTPUT_SOURCE;
 }
 
@@ -783,6 +812,31 @@ export function getFlowFieldTexture(config: ParticleConfig): THREE.Texture | nul
 }
 
 // ---------------------------------------------------------------------------
+// Reaction-diffusion field supply (registered by the RD runtime, E02)
+
+const reactionFieldTextures: { 2: THREE.Texture | null; 3: THREE.Texture | null } = { 2: null, 3: null };
+
+/** Publish one RD layer's current field texture (or clear that
+ *  layer's supply with null on unmount). Registration follows
+ *  the edge supply's discipline: only a real, existing field is
+ *  ever registered — never an empty placeholder. Layers other
+ *  than 2 and 3 have no RD simulation and are ignored. */
+export function registerReactionFieldTexture(layerIndex: number, texture: THREE.Texture | null): void {
+  if (layerIndex === 2 || layerIndex === 3) reactionFieldTextures[layerIndex] = texture;
+}
+
+export function getReactionFieldTextureState(layerIndex: number): MapImageTextureState {
+  const texture = layerIndex === 2 || layerIndex === 3 ? reactionFieldTextures[layerIndex] : null;
+  // The field texture is a render-target texture, not a
+  // DataTexture; consumers only bind it as a sampler, so it is
+  // handed over through the shared state shape as-is (the edge
+  // supply's shape).
+  return texture
+    ? { texture: texture as THREE.DataTexture, ready: true }
+    : NOT_READY;
+}
+
+// ---------------------------------------------------------------------------
 // Resolution delegation (called from resolveMapSourceTexture)
 
 /** Returns the supply state for an AF sentinel, or null when the
@@ -794,5 +848,6 @@ export function resolveAfMapSourceTexture(source: string, config: ParticleConfig
   if (kind === 'edge') return getEdgeCaptureTextureState();
   if (kind === 'noise') return getNoiseFieldTexture(config);
   if (kind === 'flow') return getFlowFieldTextureState();
+  if (kind === 'reaction') return getReactionFieldTextureState(parseReactionFieldLayer(source));
   return null;
 }

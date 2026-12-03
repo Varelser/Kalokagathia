@@ -337,18 +337,34 @@ export class GpgpuScriptBakeStore {
   }
 
   applyConfig(candidate: Partial<GpgpuScriptConfigSlice>): ScriptConfigValidation & { retained?: GpgpuScriptConfigSlice } {
-    const v = validateScriptConfig(candidate);
+    // A patch is partial by contract: merge it over the
+    // current slice before validating. Validating the raw
+    // candidate let validateScriptConfig fill every
+    // unmentioned key from the DEFAULTS, silently
+    // resetting the rest of the configuration
+    // (FIX-S2-CONFIG, review S2 #8).
+    const v = validateScriptConfig({ ...this.current, ...candidate });
     if (!v.ok) return { ok: false, error: v.error, retained: this.current };
     this.current = v.config;
     return { ok: true, config: this.current };
   }
 
-  recordGoodBake(outputs: Record<string, Float32Array>, hash: string): ScriptGoodBake {
+  recordGoodBake(
+    outputs: Record<string, Float32Array>,
+    hash: string,
+    provenance?: { sourceHash: string; target: GpgpuScriptTarget },
+  ): ScriptGoodBake {
+    // Provenance (MED-03, review S2 #11): the caller that ran
+    // the bake passes the executed plan's source hash and
+    // target, so a config applied while the bake was in
+    // flight cannot rewrite what the recorded bake claims to
+    // be. Without provenance the current config is used,
+    // exactly as before.
     this.lastGoodBake = {
       outputs,
       hash,
-      sourceHash: hashScriptSource(this.current.gpgpuScriptSource),
-      target: this.current.gpgpuScriptTarget,
+      sourceHash: provenance?.sourceHash ?? hashScriptSource(this.current.gpgpuScriptSource),
+      target: provenance?.target ?? this.current.gpgpuScriptTarget,
     };
     this.current = { ...this.current, gpgpuScriptOutputHash: hash };
     return this.lastGoodBake;

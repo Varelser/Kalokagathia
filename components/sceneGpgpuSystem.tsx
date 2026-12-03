@@ -26,7 +26,9 @@ import { getTexSize, useGpgpuRuntime } from './useGpgpuRuntime';
 import { emissionMaskVariantActive } from '../lib/gpgpuEmissionSource';
 import { GpgpuRenderOutputs } from './gpgpuRenderOutputs';
 import { GpgpuFieldGlyphs } from './sceneGpgpuFieldGlyphs';
+import { OceanSurfaceMesh } from './sceneOceanSurface';
 import { GpgpuMorphFibers } from './sceneGpgpuMorphFibers';
+import { GpgpuStrands } from './sceneGpgpuStrands';
 import {
   createGpgpuFrameDiagnosticSnapshot,
   readbackParticlePositions,
@@ -38,7 +40,7 @@ import {
   captureDiagnosticState,
   type DiagnosticFrameContext,
 } from './gpgpuDiagnosticAov';
-import { getWebGPUSphGridStats, getWebGPUSphJudgeStats, readbackWebGPUDiagSnapshotPair, refreshWebGPUDiagSnapshot } from '../lib/webgpuCompute';
+import { captureWebGPUDiagSnapshotOnDemand, getWebGPUSphGridStats, getWebGPUSphJudgeStats, readbackWebGPUDiagSnapshotPair, refreshWebGPUDiagSnapshot, writeWebGPUParticlePlacement } from '../lib/webgpuCompute';
 import { describeWebGPUDiagSnapshot, resolveDiagReadback, type WebGPUDiagSnapshotMeta } from '../lib/webgpuDiagSnapshot';
 import { HashGridSampler } from './gpgpuHashGridDiagnostic';
 import {
@@ -49,6 +51,12 @@ import {
   setMotionSimFrameSource,
 } from '../lib/motionBlur';
 import { readbackWebGPUPositions } from '../lib/webgpuCompute';
+import {
+  getCpuReadbackCounts,
+  noteCpuReadback,
+  resetCpuReadbackCounts,
+  setCpuReadbackCounterEnabled,
+} from '../lib/gpgpuReadbackCounter';
 import {
   emitterIndexForIndex,
   resolveEmitterList,
@@ -89,9 +97,13 @@ import {
 import { REPLICA_MERGE_FRAG } from './gpgpuShaderReplica';
 import { pyroGridCurrentScalarTexture, runPyroGridPasses } from './gpgpuPyroGridPasses';
 import { applyFlip3dCoupleUniforms, runFlip3dPasses } from './gpgpuFlip3dPasses';
+import { runFlip3dReseedPasses } from './gpgpuFlip3dReseedPasses';
 import { EMPTY_PYRO_GRID_FOG_FEED, type PyroGridFogFeed } from '../lib/pyroGrid';
 import { labelVellumComponents } from '../lib/gpgpuVellum';
 import { buildVellumMeshGpuSupply, vellumMeshSupplySignature } from '../lib/vellumMeshGpuSupply';
+import { buildVellumTetGpuSupply, vellumTetSupplySignature } from '../lib/vellumTetGpuSupply';
+import { buildXpbdGoalsGpuSupply, xpbdGoalsSupplySignature } from '../lib/xpbdGoalsGpuSupply';
+import { resolveProfileFamilies } from '../lib/solverFamilyRegistry';
 import { buildFractureSurface } from '../lib/vellumMeshTearing';
 import { SELF_COLLISION_MAX_VERTICES, SELF_COLLISION_TABLE_WIDTH } from '../lib/vellumMeshSelfCollision';
 import type { VellumMeshLink } from '../lib/vellumMeshTopology';
@@ -162,6 +174,14 @@ import { parseGpgpuGroups, resolveGroupGate } from '../lib/gpgpuGroups';
 import { SIM_VERT } from './gpgpuShaders';
 import { clampAuxDepth, resolveAuxChainLevels, resolveAuxLevelColor } from '../lib/auxChain';
 import { advanceSpawnEnvelopeClock, resolveSpawnEnvelope } from '../lib/gpgpuSpawnAllocator';
+import { spawnKinActive } from '../lib/gpgpuSpawnKin';
+import {
+  buildOceanSpectrum, oceanActive, oceanHeightFieldAt, oceanSupplySignature,
+  packOceanTextureData, resolveOceanParams, OCEAN_SUPPLY_CADENCE,
+  type OceanSpectrum,
+} from '../lib/gpgpuOcean';
+import { clearOceanSupply, registerOceanSupply } from '../lib/gpgpuOceanSupply';
+import { createSpawnKinDriveState, runSpawnKinDriveCycle, SPAWN_KIN_DRIVE_CADENCE, type SpawnKinDriveState } from '../lib/gpgpuSpawnKinDrive';
 import { drainRigidContactEvents, fillRigidCurlAccel, fillRigidCurlAngAccel, resolveRigid, rigidCurlParamsFromConfig, stepRigidBodies, writeRigidBodyTexture, RIGID_BODY_MAX } from '../lib/rigidBodies';
 import { fireEventRulesLive, getEventRuleActionPerformer } from '../lib/eventRules';
 import { getTerrainHeightfield } from '../lib/terrainHeightfield';
@@ -188,6 +208,18 @@ type GpgpuSystemProps = {
   // Phase CB: the Pyro grid fog feed this system publishes to
   // (read by the volume-fog layers).
   pyroFeedRef?: MutableRefObject<PyroGridFogFeed>;
+  // FIX-B2-FRAMEPROVIDER: whether this system claims the
+  // module-global state-cache frame provider
+  // (lib/gpgpuStateCacheCapture.ts keeps exactly one). Default
+  // true — the main scene's system is the registrant.
+  // Display-only preview scenes pass false (threaded from
+  // AppScene's stateCacheFrameProviderEnabled prop): a preview
+  // mount used to overwrite the main scene's registration and
+  // its unmount cleanup then nulled it, so the state-cache
+  // capture job (and the deterministic measurement, which reads
+  // the same provider) lost its provider for the rest of the
+  // session.
+  stateCacheFrameProviderEnabled?: boolean;
 };
 
 // Shine density splat (Phase 22 stage 2): the main layer's
@@ -249,7 +281,7 @@ void main() {
 }
 `;
 
-export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config, isPlaying, posReadbackRef, pointCloudCaptureRef, pyroFeedRef }) => {
+export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config, isPlaying, posReadbackRef, pointCloudCaptureRef, pyroFeedRef, stateCacheFrameProviderEnabled = true }) => {
   const { gl, camera, scene } = useThree();
   // Phase DH (DA3 path B): the latest frame's simulation targets,
   // published for the ?diag=1 diagnostic hook below. Inert unless
@@ -322,6 +354,23 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (new URLSearchParams(window.location.search).get('diag') !== '1') return;
+    // Golden Showcase GS-03 S1 (preregistration premise (2)):
+    // the CPU readback counter (lib/gpgpuReadbackCounter.ts).
+    // Enabled only for this hook's lifetime and fed by
+    // wrapping the renderer's readRenderTargetPixels — the
+    // single method every WebGL readback in the app goes
+    // through — so the count covers the simulation's own
+    // readbacks and this hook's alike; the WebGPU route's
+    // readback helpers note themselves. The wrap is restored
+    // and the counter disabled in the cleanup below, and a
+    // non-diag run never reaches any of this.
+    setCpuReadbackCounterEnabled(true);
+    resetCpuReadbackCounts();
+    const originalReadRenderTargetPixels = gl.readRenderTargetPixels.bind(gl);
+    gl.readRenderTargetPixels = ((...args: Parameters<typeof originalReadRenderTargetPixels>) => {
+      noteCpuReadback('webgl');
+      return originalReadRenderTargetPixels(...args);
+    }) as typeof originalReadRenderTargetPixels;
     let aov: DiagnosticAovRenderer | null = null;
     let aovTexSize = 0;
     // Gate measurement support (2026-11-27 re-gate): last fresh
@@ -366,6 +415,15 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     const readDiagFramePair = (ctx: DiagnosticFrameContext) => {
       const wg = ctx.route === 'webgpu' ? ctx.webgpuState : null;
       if (wg) refreshWebGPUDiagSnapshot(wg);
+      // Freshness floor (DEM S62 follow-up): when the
+      // served snapshot is missing or stale, kick an
+      // on-demand capture so polling consumers converge
+      // to a current pair even in heavy scenes where the
+      // staged / mirror routes starve.
+      if (wg && ctx.webgpuPingIsA !== undefined) {
+        const meta = describeWebGPUDiagSnapshot(wg.diagSnapshot, wg.diagFrameCounter, performance.now());
+        if (meta.stale) void captureWebGPUDiagSnapshotOnDemand(wg, ctx.webgpuPingIsA);
+      }
       const resolved = resolveDiagReadback(
         ctx.route ?? 'webgl',
         wg ? wg.diagSnapshot : null,
@@ -758,6 +816,24 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         if (!values) return { error: 'readback-failed' };
         return { texSize: ctx.texSize, stage: resolved, values: Array.from(values) };
       },
+      // Golden Showcase GS-03 S1 (preregistration premise
+      // (2)): the CPU readback counter's runner surface. The
+      // GS-03 layer-1 gate's item (iv) — zero CPU readbacks
+      // during the evaluation window — is proven by resetting
+      // the counter at the window's start and reading it at
+      // the end; any readback anywhere in the app (the
+      // simulation's own included) in between raises the
+      // count. Aggregation reads stay outside the window by
+      // the preregistration's own rule (§3), and they count
+      // too when called, so a script that breaks the rule is
+      // visible in the count rather than silently exempt.
+      // Read-only apart from the reset, diag-only like the
+      // rest of this hook.
+      getReadbackCounts: () => getCpuReadbackCounts(),
+      resetReadbackCounts: () => {
+        resetCpuReadbackCounts();
+        return getCpuReadbackCounts();
+      },
       // Adaptive SPH stage 1 (foundation Ki-10 remainder):
       // the SPH grid's stats surface — the calibration
       // ladder's L4 (ADAPTIVE_SPH_GPU_LADDER_PREP.md) reads
@@ -794,6 +870,31 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         if (!ctx) return { error: 'no-frame-yet' };
         if (!ctx.webgpuState) return { error: 'no-webgpu-state' };
         return getWebGPUSphJudgeStats(ctx.webgpuState);
+      },
+      // DEM angle re-measure premise work (registration
+      // DEM_PLAN10_ANGLE_REMEASURE section 3, placement
+      // sheet approved 2026-12-01): the diagnostic
+      // placement write port. Writes positions and
+      // velocities (product units, world per frame) for
+      // a slot range into the current ping's input
+      // buffers, and zeroes the DEM angular velocity xyz
+      // for the range (generation counter in w preserved,
+      // verified on the device). Diag-only: nothing in
+      // the production path calls this, and the P1 pour
+      // driver reaches it only through this hook. The
+      // written particles meet the lifecycle's teleport
+      // rule on the next step (history clear + orientation
+      // re-init), confirmed by premise check 6-1.
+      writeParticlePlacement: (
+        start: number,
+        positions: ArrayLike<number>,
+        velocities: ArrayLike<number>,
+      ) => {
+        const ctx = diagFrameRef.current;
+        if (!ctx) return Promise.resolve({ ok: false as const, error: 'no-frame-yet' });
+        if (!ctx.webgpuState) return Promise.resolve({ ok: false as const, error: 'no-webgpu-state' });
+        if (ctx.webgpuPingIsA === undefined) return Promise.resolve({ ok: false as const, error: 'no-webgpu-ping' });
+        return writeWebGPUParticlePlacement(ctx.webgpuState, ctx.webgpuPingIsA, start, positions, velocities);
       },
       // Item 5(b) observable rebuild (2026-12-01): the slot →
       // emitter assignment the product itself computes, read
@@ -2226,6 +2327,11 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     (window as unknown as { __kaloDiag?: typeof hook }).__kaloDiag = hook;
     return () => {
       delete (window as unknown as { __kaloDiag?: typeof hook }).__kaloDiag;
+      // GS-03 S1 readback counter: restore the renderer's
+      // original readRenderTargetPixels (the bound reference
+      // captured at install time) and disable counting.
+      gl.readRenderTargetPixels = originalReadRenderTargetPixels;
+      setCpuReadbackCounterEnabled(false);
       aov?.dispose();
       hashGrid?.dispose();
     };
@@ -2238,9 +2344,15 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // readRenderTargetPixels on the published frame context,
   // velocities via readbackParticleVelocities), copying both
   // buffers because the diag buffers are reused by the next
-  // call. Registered unconditionally (unlike the diag hook):
-  // the only caller is the deterministic capture job, which
-  // is itself an explicit user action.
+  // call. Registered by the main scene (unlike the diag hook
+  // it needs no ?diag=1 gate): the only caller is the
+  // deterministic capture job, which is itself an explicit
+  // user action. FIX-B2-FRAMEPROVIDER: display-only preview
+  // scenes pass stateCacheFrameProviderEnabled={false} and
+  // never register — the module keeps exactly one provider,
+  // so a preview mount used to overwrite the main scene's
+  // registration and its unmount cleanup then nulled it for
+  // the rest of the session.
   // ETC-DIAG: the provider is route-aware. On the WebGPU
   // route the WebGL-shaped targets below are never advanced
   // by the simulation (frozen pre-route snapshots), so the
@@ -2269,83 +2381,82 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // count x 2 (q_den, q_div interleaved). While no liquid
   // pass stands there is no solver state to carry and the
   // snapshot keeps its exact legacy shape.
-  useEffect(
-    () =>
-      registerStateCacheFrameProvider(async () => {
-        const ctx = diagFrameRef.current;
-        if (!ctx) return { error: 'no-frame-yet' };
-        // ETC-DIAG: WebGPU route — serve the compute state's
-        // own readback pair (see the block comment above).
-        if (ctx.route === 'webgpu') {
-          const wg = ctx.webgpuState;
-          if (!wg) return { error: 'no-webgpu-state' };
-          const pair = await readbackWebGPUDiagSnapshotPair(wg);
-          if (!pair) return { error: 'webgpu-diag-readback-unavailable' };
-          return {
-            texSize: ctx.texSize,
-            positions: pair.positions.slice(),
-            velocities: pair.velocities.slice(),
-          };
-        }
-        const count = ctx.texSize * ctx.texSize;
-        if (!diagPosBufRef.current || diagPosBufRef.current.length !== count * 4) {
-          diagPosBufRef.current = new Float32Array(count * 4);
-        }
-        if (!diagVelBufRef.current || diagVelBufRef.current.length !== count * 4) {
-          diagVelBufRef.current = new Float32Array(count * 4);
-        }
-        gl.readRenderTargetPixels(ctx.posOut, 0, 0, ctx.texSize, ctx.texSize, diagPosBufRef.current);
-        readbackParticleVelocities({
-          gl,
-          velOut: ctx.velOut,
-          texSize: ctx.texSize,
-          velReadbackRef: diagVelBufRef,
-        });
-        const pos = diagPosBufRef.current;
-        const vel = diagVelBufRef.current;
-        if (!pos || !vel) return { error: 'readback-failed' };
-        let liquidQ: Float32Array | undefined;
-        const liquidPass = liquidPassRef.current;
-        if (liquidPass && liquidPass.stateBTarget.width === ctx.texSize) {
-          if (!diagStateBBufRef.current || diagStateBBufRef.current.length !== count * 4) {
-            diagStateBBufRef.current = new Float32Array(count * 4);
-          }
-          gl.readRenderTargetPixels(
-            liquidPass.stateBTarget, 0, 0, ctx.texSize, ctx.texSize, diagStateBBufRef.current,
-          );
-          const stateB = diagStateBBufRef.current;
-          liquidQ = new Float32Array(count * 2);
-          for (let i = 0; i < count; i++) {
-            liquidQ[i * 2] = stateB[i * 4 + 1];
-            liquidQ[i * 2 + 1] = stateB[i * 4 + 2];
-          }
-        }
-        const orientTarget = ctx.orientTarget;
-        if (orientTarget && orientTarget.width === ctx.texSize) {
-          if (!diagOrientBufRef.current || diagOrientBufRef.current.length !== count * 4) {
-            diagOrientBufRef.current = new Float32Array(count * 4);
-          }
-          gl.readRenderTargetPixels(orientTarget, 0, 0, ctx.texSize, ctx.texSize, diagOrientBufRef.current);
-          const orient = diagOrientBufRef.current;
-          if (orient) {
-            return {
-              texSize: ctx.texSize,
-              positions: pos.slice(),
-              velocities: vel.slice(),
-              orientations: orient.slice(),
-              ...(liquidQ ? { liquidQ } : {}),
-            };
-          }
-        }
+  useEffect(() => {
+    if (!stateCacheFrameProviderEnabled) return undefined;
+    return registerStateCacheFrameProvider(async () => {
+      const ctx = diagFrameRef.current;
+      if (!ctx) return { error: 'no-frame-yet' };
+      // ETC-DIAG: WebGPU route — serve the compute state's
+      // own readback pair (see the block comment above).
+      if (ctx.route === 'webgpu') {
+        const wg = ctx.webgpuState;
+        if (!wg) return { error: 'no-webgpu-state' };
+        const pair = await readbackWebGPUDiagSnapshotPair(wg, 20000, ctx.webgpuPingIsA);
+        if (!pair) return { error: 'webgpu-diag-readback-unavailable' };
         return {
           texSize: ctx.texSize,
-          positions: pos.slice(),
-          velocities: vel.slice(),
-          ...(liquidQ ? { liquidQ } : {}),
+          positions: pair.positions.slice(),
+          velocities: pair.velocities.slice(),
         };
-      }),
-    [gl],
-  );
+      }
+      const count = ctx.texSize * ctx.texSize;
+      if (!diagPosBufRef.current || diagPosBufRef.current.length !== count * 4) {
+        diagPosBufRef.current = new Float32Array(count * 4);
+      }
+      if (!diagVelBufRef.current || diagVelBufRef.current.length !== count * 4) {
+        diagVelBufRef.current = new Float32Array(count * 4);
+      }
+      gl.readRenderTargetPixels(ctx.posOut, 0, 0, ctx.texSize, ctx.texSize, diagPosBufRef.current);
+      readbackParticleVelocities({
+        gl,
+        velOut: ctx.velOut,
+        texSize: ctx.texSize,
+        velReadbackRef: diagVelBufRef,
+      });
+      const pos = diagPosBufRef.current;
+      const vel = diagVelBufRef.current;
+      if (!pos || !vel) return { error: 'readback-failed' };
+      let liquidQ: Float32Array | undefined;
+      const liquidPass = liquidPassRef.current;
+      if (liquidPass && liquidPass.stateBTarget.width === ctx.texSize) {
+        if (!diagStateBBufRef.current || diagStateBBufRef.current.length !== count * 4) {
+          diagStateBBufRef.current = new Float32Array(count * 4);
+        }
+        gl.readRenderTargetPixels(
+          liquidPass.stateBTarget, 0, 0, ctx.texSize, ctx.texSize, diagStateBBufRef.current,
+        );
+        const stateB = diagStateBBufRef.current;
+        liquidQ = new Float32Array(count * 2);
+        for (let i = 0; i < count; i++) {
+          liquidQ[i * 2] = stateB[i * 4 + 1];
+          liquidQ[i * 2 + 1] = stateB[i * 4 + 2];
+        }
+      }
+      const orientTarget = ctx.orientTarget;
+      if (orientTarget && orientTarget.width === ctx.texSize) {
+        if (!diagOrientBufRef.current || diagOrientBufRef.current.length !== count * 4) {
+          diagOrientBufRef.current = new Float32Array(count * 4);
+        }
+        gl.readRenderTargetPixels(orientTarget, 0, 0, ctx.texSize, ctx.texSize, diagOrientBufRef.current);
+        const orient = diagOrientBufRef.current;
+        if (orient) {
+          return {
+            texSize: ctx.texSize,
+            positions: pos.slice(),
+            velocities: vel.slice(),
+            orientations: orient.slice(),
+            ...(liquidQ ? { liquidQ } : {}),
+          };
+        }
+      }
+      return {
+        texSize: ctx.texSize,
+        positions: pos.slice(),
+        velocities: vel.slice(),
+        ...(liquidQ ? { liquidQ } : {}),
+      };
+    });
+  }, [gl, stateCacheFrameProviderEnabled]);
   const mouseNDC = useRef(new THREE.Vector2(0, 0));
   // Multi-pointer tracking (Phase AO): insertion-ordered set of
   // live pointers. The FIRST entry drives mouseNDC / mouseWorld
@@ -2617,6 +2728,11 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     vellumXpbdVelMat,
     vellumMeshLambdaMat,
     vellumMeshApplyMat,
+    vellumTetLambdaMat,
+    vellumTetApplyMat,
+    vellumTetRelaxMat,
+    xpbdGoalsLambdaMat,
+    xpbdGoalsApplyMat,
     vellumMeshVelMat,
     vellumMeshStateMat,
     vellumMeshSplatMat,
@@ -2674,6 +2790,29 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     flip3dVorticityForceMat,
     flip3dClearMat,
     flip3dAtlasCopyMat,
+    flip3dReseedFillMat,
+    flip3dReseedCountMat,
+    flip3dReseedDeficitMat,
+    flip3dReseedTauInitMat,
+    flip3dReseedTauMidMat,
+    flip3dReseedTauUpdateMat,
+    flip3dReseedTauFinalMat,
+    flip3dReseedTauCountMat,
+    flip3dReseedStateInitMat,
+    flip3dReseedPreselectMat,
+    flip3dReseedFillSplatMat,
+    flip3dReseedFillMarkMat,
+    flip3dReseedClaimMat,
+    flip3dReseedElectMat,
+    flip3dReseedElectResolveMat,
+    flip3dReseedAccCountMat,
+    flip3dReseedCapInitMat,
+    flip3dReseedCapFinalMat,
+    flip3dReseedWritePosMat,
+    flip3dReseedWriteVelMat,
+    flip3dReseedGuardDiffMat,
+    flip3dReseedReduceMat,
+    flip3dReseedCopyMat,
     ww3VelMat,
     ww3PosMat,
     drawGeo,
@@ -2841,7 +2980,176 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       }
     }
   }
-  const vellumMeshPassSupply = vellumMeshRef.current
+  // UNIFICATION stage 2: the profile bundle gate. While a
+  // profile stands, the table families run only when the
+  // profile contains them (their toggles arm, the profile
+  // executes). Null = the legacy per-family execution.
+  const profileFamilies = resolveProfileFamilies(config.gpgpuSolverProfile);
+  const familyAllowed = (id: string): boolean => !profileFamilies || profileFamilies.has(id);
+  // XPBD goals supply (UNIFICATION stage 2): the same pure
+  // function on both sides; the inverse masses prefer the
+  // tet, then the mesh supply's texture so dormant texels
+  // stay dormant (merge note: tet -> mesh -> own).
+  const xpbdGoalsSig = xpbdGoalsSupplySignature(config, texSize);
+  const xpbdGoalsRef = useRef<{
+    sig: string;
+    lambdaRT: THREE.WebGLRenderTarget;
+    goalTex: THREE.DataTexture;
+    paramTex: THREE.DataTexture;
+    anchorTex: THREE.DataTexture;
+    adjTex: THREE.DataTexture;
+    invMassTex: THREE.DataTexture;
+    goalWidth: number;
+    goalHeight: number;
+    adjWidth: number;
+    maxGoalDegree: number;
+  } | null>(null);
+  if (xpbdGoalsRef.current?.sig !== xpbdGoalsSig) {
+    const old = xpbdGoalsRef.current;
+    if (old) {
+      old.lambdaRT.dispose();
+      old.goalTex.dispose();
+      old.paramTex.dispose();
+      old.anchorTex.dispose();
+      old.adjTex.dispose();
+      old.invMassTex.dispose();
+      xpbdGoalsRef.current = null;
+    }
+    if (xpbdGoalsSig !== '') {
+      const supply = buildXpbdGoalsGpuSupply(config, texSize);
+      if (supply) {
+        const rtOpts = {
+          minFilter: THREE.NearestFilter,
+          magFilter: THREE.NearestFilter,
+          format: THREE.RGBAFormat,
+          type: THREE.FloatType,
+          depthBuffer: false,
+          stencilBuffer: false,
+        } as const;
+        const mkTex = (data: Float32Array, w: number, h: number) => {
+          const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType);
+          t.needsUpdate = true;
+          return t;
+        };
+        xpbdGoalsRef.current = {
+          sig: xpbdGoalsSig,
+          lambdaRT: new THREE.WebGLRenderTarget(supply.goalTexWidth, supply.goalTexHeight, rtOpts),
+          goalTex: mkTex(supply.goalData, supply.goalTexWidth, supply.goalTexHeight),
+          paramTex: mkTex(supply.paramData, supply.goalTexWidth, supply.goalTexHeight),
+          anchorTex: mkTex(supply.anchorData, supply.goalTexWidth, supply.goalTexHeight),
+          adjTex: mkTex(supply.adjData, supply.adjTexWidth, supply.adjTexHeight),
+          invMassTex: mkTex(supply.invMassData, texSize, texSize),
+          goalWidth: supply.goalTexWidth,
+          goalHeight: supply.goalTexHeight,
+          adjWidth: supply.adjTexWidth,
+          maxGoalDegree: supply.maxGoalDegree,
+        };
+      }
+    }
+  }
+  // CONSTITUTIVE stage 2: the tet volume supply — the same
+  // pure function the runtime bake uses, plus the per-tet λ
+  // target and the viscoelastic target ping-pong.
+  const vellumTetSig = vellumTetSupplySignature(config, texSize);
+  const vellumTetRef = useRef<{
+    sig: string;
+    lambdaRT: THREE.WebGLRenderTarget;
+    tetTex: THREE.DataTexture;
+    adjTex: THREE.DataTexture;
+    invMassTex: THREE.DataTexture;
+    restTex: THREE.DataTexture;
+    targetA: THREE.WebGLRenderTarget;
+    targetB: THREE.WebGLRenderTarget;
+    targetPing: { isA: boolean; needsInit: boolean };
+    tetWidth: number;
+    tetHeight: number;
+    adjWidth: number;
+    maxDegree: number;
+  } | null>(null);
+  if (vellumTetRef.current?.sig !== vellumTetSig) {
+    const old = vellumTetRef.current;
+    if (old) {
+      old.lambdaRT.dispose();
+      old.tetTex.dispose();
+      old.adjTex.dispose();
+      old.invMassTex.dispose();
+      old.restTex.dispose();
+      old.targetA.dispose();
+      old.targetB.dispose();
+      vellumTetRef.current = null;
+    }
+    if (vellumTetSig !== '') {
+      const supply = buildVellumTetGpuSupply(config, texSize);
+      if (supply) {
+        const rtOpts = {
+          minFilter: THREE.NearestFilter,
+          magFilter: THREE.NearestFilter,
+          format: THREE.RGBAFormat,
+          type: THREE.FloatType,
+          depthBuffer: false,
+          stencilBuffer: false,
+        } as const;
+        const mkTex = (data: Float32Array, w: number, h: number) => {
+          const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType);
+          t.needsUpdate = true;
+          return t;
+        };
+        vellumTetRef.current = {
+          sig: vellumTetSig,
+          lambdaRT: new THREE.WebGLRenderTarget(supply.tetTexWidth, supply.tetTexHeight, rtOpts),
+          tetTex: mkTex(supply.tetData, supply.tetTexWidth, supply.tetTexHeight),
+          adjTex: mkTex(supply.adjData, supply.adjTexWidth, supply.adjTexHeight),
+          invMassTex: mkTex(supply.invMassData, texSize, texSize),
+          restTex: mkTex(supply.restData, supply.tetTexWidth, supply.tetTexHeight),
+          targetA: new THREE.WebGLRenderTarget(supply.tetTexWidth, supply.tetTexHeight, rtOpts),
+          targetB: new THREE.WebGLRenderTarget(supply.tetTexWidth, supply.tetTexHeight, rtOpts),
+          targetPing: { isA: true, needsInit: true },
+          tetWidth: supply.tetTexWidth,
+          tetHeight: supply.tetTexHeight,
+          adjWidth: supply.adjTexWidth,
+          maxDegree: supply.maxDegree,
+        };
+      }
+    }
+  }
+  const vellumTetPassSupply = vellumTetRef.current && familyAllowed('vellum-tet')
+    ? {
+        lambdaMat: vellumTetLambdaMat,
+        applyMat: vellumTetApplyMat,
+        relaxMat: vellumTetRelaxMat,
+        lambdaRT: vellumTetRef.current.lambdaRT,
+        tetTex: vellumTetRef.current.tetTex,
+        adjTex: vellumTetRef.current.adjTex,
+        invMassTex: vellumTetRef.current.invMassTex,
+        restTex: vellumTetRef.current.restTex,
+        targetA: vellumTetRef.current.targetA,
+        targetB: vellumTetRef.current.targetB,
+        targetPing: vellumTetRef.current.targetPing,
+        tetWidth: vellumTetRef.current.tetWidth,
+        tetHeight: vellumTetRef.current.tetHeight,
+        adjWidth: vellumTetRef.current.adjWidth,
+        maxDegree: vellumTetRef.current.maxDegree,
+        compliance: Math.max(0, config.gpgpuVellumTetCompliance ?? 0),
+        relaxSeconds: Math.max(0, config.gpgpuVellumTetRelaxSeconds ?? 0),
+      }
+    : null;
+  const xpbdGoalsPassSupply = xpbdGoalsRef.current && familyAllowed('xpbd-goals')
+    ? {
+        lambdaMat: xpbdGoalsLambdaMat,
+        applyMat: xpbdGoalsApplyMat,
+        lambdaRT: xpbdGoalsRef.current.lambdaRT,
+        goalTex: xpbdGoalsRef.current.goalTex,
+        paramTex: xpbdGoalsRef.current.paramTex,
+        anchorTex: xpbdGoalsRef.current.anchorTex,
+        adjTex: xpbdGoalsRef.current.adjTex,
+        invMassTex: vellumTetRef.current?.invMassTex ?? vellumMeshRef.current?.invMassTex ?? xpbdGoalsRef.current.invMassTex,
+        goalWidth: xpbdGoalsRef.current.goalWidth,
+        goalHeight: xpbdGoalsRef.current.goalHeight,
+        adjWidth: xpbdGoalsRef.current.adjWidth,
+        maxGoalDegree: xpbdGoalsRef.current.maxGoalDegree,
+      }
+    : null;
+  const vellumMeshPassSupply = vellumMeshRef.current && familyAllowed('vellum-mesh')
     ? {
         lambdaMat: vellumMeshLambdaMat,
         applyMat: vellumMeshApplyMat,
@@ -3051,6 +3359,40 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   const ruleEvalSignatureRef = useRef('');
   const ruleEvalTextureRef = useRef<THREE.Texture | null>(null);
   const ruleEvalFrameRef = useRef(0);
+  // Same-system spawn (SPAWN stage 2): the frame drive's
+  // state (planner + age baseline + readback scratch + the
+  // birth supply textures) and the supply standing for the
+  // next step. The state is rebuilt whenever the pool is
+  // re-baked (the initial-position texture's identity
+  // changes) or the size changes, so a stale age baseline
+  // can never free a living slot.
+  const spawnKinDriveRef = useRef<{
+    texSize: number;
+    initPosTex: THREE.Texture | null;
+    state: SpawnKinDriveState;
+    posData: Float32Array;
+    velData: Float32Array;
+    posTex: THREE.DataTexture;
+    velTex: THREE.DataTexture;
+    repBuf: Float32Array;
+    posBuf: Float32Array;
+    velBuf: Float32Array;
+    frame: number;
+  } | null>(null);
+  const spawnKinSupplyRef = useRef<{
+    posTex: THREE.DataTexture;
+    velTex: THREE.DataTexture;
+    posData: Float32Array;
+    velData: Float32Array;
+  } | null>(null);
+  // Ocean live supply (OCEAN stage 2): the held spectrum
+  // (rebuilt on a parameter-signature change) and the
+  // regeneration cadence counter.
+  const oceanSupplyRef = useRef<{
+    signature: string;
+    spectrum: OceanSpectrum | null;
+    frame: number;
+  } | null>(null);
   // WP28 stage 3: the aggregate supply's held values (one
   // Vector4 per binding slot, 16 slots), its bake signature
   // and the readback scratch buffers.
@@ -3308,6 +3650,8 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     morphTexRef,
     morphNormalTexRef,
     emitCloudTexRef,
+    emitRefCloudTexRef,
+    crowdBehaviorTexRef,
     attrTexRef,
     attrTex2Ref,
     fluidRTARef,
@@ -3416,8 +3760,13 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
 
     const pingPongTargets = resolvePingPongTargets(rtRef.current, pingIsA.current);
     const { isA, posIn, velIn } = pingPongTargets;
-    const posOut = pingPongTargets.posOut;
-    const velOut = pingPongTargets.velOut;
+    // posOut/velOut are `let` for the GS-06 reseeding
+    // write-back: on a firing frame the reseated state lands
+    // in the posIn/velIn targets, which then ARE the frame-end
+    // state (and the frame-end ping-pong flip is skipped).
+    let posOut = pingPongTargets.posOut;
+    let velOut = pingPongTargets.velOut;
+    let flipReseeded = false;
     const blast = resolveGpgpuAudioBlast(config, audioRef.current);
     // Golden Showcase GS-01, candidate E (isolated tree):
     // the tangential carrier of the same blast — exactly 0
@@ -4447,6 +4796,32 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         targets: flip3dRef.current,
         useWebGPU: routing.useWebGPU,
       });
+      // Same-system spawn (SPAWN stage 2): hand this step
+      // the birth supply the frame drive packed after the
+      // previous step (null on steps without one).
+      const spawnKinSupply = spawnKinSupplyRef.current;
+      // Ocean live supply (OCEAN stage 2): regenerate the
+      // field on the supply cadence and register it for
+      // the velocity pass and the surface mesh (the field
+      // is generated once and shared by both).
+      if (oceanActive(config)) {
+        const oceanParams = resolveOceanParams(config);
+        const oceanSig = oceanSupplySignature(oceanParams);
+        let oceanSupply = oceanSupplyRef.current;
+        if (!oceanSupply || oceanSupply.signature !== oceanSig) {
+          oceanSupply = { signature: oceanSig, spectrum: buildOceanSpectrum(oceanParams), frame: 0 };
+          oceanSupplyRef.current = oceanSupply;
+        }
+        if (oceanSupply.spectrum && oceanSupply.frame % OCEAN_SUPPLY_CADENCE === 0) {
+          const oceanField = oceanHeightFieldAt(oceanSupply.spectrum, timeRef.current);
+          const packed = packOceanTextureData(oceanSupply.spectrum, oceanField);
+          registerOceanSupply(packed.data, oceanField, packed.size);
+        }
+        oceanSupply.frame += 1;
+      } else if (oceanSupplyRef.current) {
+        oceanSupplyRef.current = null;
+        clearOceanSupply();
+      }
       runSimulationPasses({
         useWebGPU: routing.useWebGPU,
         config,
@@ -4469,10 +4844,14 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         initPosTex: initPosTexRef.current,
         attrTex: consumerAttrTex,
         ruleLiveTex: ruleLiveTexture,
+        spawnKinBirthPosTex: spawnKinSupply?.posTex ?? null,
+        spawnKinBirthVelTex: spawnKinSupply?.velTex ?? null,
         ruleVelFxTex: ruleVelFxTexture,
         contactPass: contactPassRef.current,
         morphTex: morphTexRef.current,
         emitCloudTex: emitCloudTexRef.current,
+        emitRefCloudTex: emitRefCloudTexRef.current,
+        crowdBehaviorTex: crowdBehaviorTexRef.current,
         morphNormalTex: morphNormalTexRef.current,
         morphKickStart: morphKickStartRef.current,
         prevPosTex: prevPosRTRef.current?.texture ?? null,
@@ -4502,6 +4881,8 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         vellumGradTex: vellumGradTexRef.current,
         vellumVolumeInfo: vellumVolumeInfoRef.current,
         vellumMeshSupply: vellumMeshPassSupply,
+        vellumTetSupply: vellumTetPassSupply,
+        xpbdGoalsSupply: xpbdGoalsPassSupply,
         vellumStateIn,
         vellumStateOut,
         vellumSpareRT: prevPosRTRef.current,
@@ -4536,6 +4917,73 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         webgpuPosTex: webgpuPosTexRef.current,
         webgpuPingIsARef,
       });
+      // Same-system spawn (SPAWN stage 2): the step above
+      // consumed any standing supply — clear it so a birth
+      // can never apply twice. Then run the frame drive on
+      // its cadence: read the REP output and the fresh
+      // pos/vel targets back, plan this cycle's births
+      // (lib/gpgpuSpawnKinDrive.ts) and pack the supply the
+      // NEXT step consumes. The drive stands only on the
+      // WebGL route with a REP present; while it does not
+      // stand, its state is dropped so a later re-enable
+      // starts from a fresh age baseline.
+      if (spawnKinSupply) {
+        spawnKinSupply.posData.fill(0);
+        spawnKinSupply.velData.fill(0);
+        spawnKinSupply.posTex.needsUpdate = true;
+        spawnKinSupply.velTex.needsUpdate = true;
+        spawnKinSupplyRef.current = null;
+      }
+      if (!routing.useWebGPU && spawnKinActive(config) && ruleEvalPassRef.current) {
+        const repReadTarget = ruleEvalPassRef.current.readTarget;
+        let sk = spawnKinDriveRef.current;
+        if (!sk || sk.texSize !== texSize || sk.initPosTex !== initPosTexRef.current) {
+          const capacity = texSize * texSize;
+          const posData = new Float32Array(capacity * 4);
+          const velData = new Float32Array(capacity * 4);
+          const posTex = new THREE.DataTexture(posData, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+          posTex.minFilter = THREE.NearestFilter;
+          posTex.magFilter = THREE.NearestFilter;
+          posTex.needsUpdate = true;
+          const velTex = new THREE.DataTexture(velData, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+          velTex.minFilter = THREE.NearestFilter;
+          velTex.magFilter = THREE.NearestFilter;
+          velTex.needsUpdate = true;
+          const alive: number[] = [];
+          for (let i = 0; i < capacity; i++) alive.push(i);
+          sk = {
+            texSize,
+            initPosTex: initPosTexRef.current,
+            state: createSpawnKinDriveState(capacity, alive),
+            posData,
+            velData,
+            posTex,
+            velTex,
+            repBuf: new Float32Array(capacity * 4),
+            posBuf: new Float32Array(capacity * 4),
+            velBuf: new Float32Array(capacity * 4),
+            frame: 0,
+          };
+          spawnKinDriveRef.current = sk;
+        }
+        sk.frame += 1;
+        if (sk.frame % SPAWN_KIN_DRIVE_CADENCE === 0) {
+          glCtx.readRenderTargetPixels(repReadTarget, 0, 0, texSize, texSize, sk.repBuf);
+          glCtx.readRenderTargetPixels(posOut, 0, 0, texSize, texSize, sk.posBuf);
+          glCtx.readRenderTargetPixels(velOut, 0, 0, texSize, texSize, sk.velBuf);
+          const driveResult = runSpawnKinDriveCycle(sk.state, config, { rep: sk.repBuf, pos: sk.posBuf, vel: sk.velBuf });
+          if (driveResult && driveResult.plan.births.length > 0) {
+            sk.posData.set(driveResult.birthPosData);
+            sk.velData.set(driveResult.birthVelData);
+            sk.posTex.needsUpdate = true;
+            sk.velTex.needsUpdate = true;
+            spawnKinSupplyRef.current = { posTex: sk.posTex, velTex: sk.velTex, posData: sk.posData, velData: sk.velData };
+          }
+        }
+      } else if (spawnKinDriveRef.current) {
+        spawnKinDriveRef.current = null;
+        spawnKinSupplyRef.current = null;
+      }
       // The state pass inside wrote stateOut; make it next
       // frame's input (only when it actually ran — the tear
       // rule, or Phase BB's glue-break rule).
@@ -4719,6 +5167,63 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       });
     }
 
+    // FLIP 3D Reseeding (GS-06, live WebGL form): runs at the
+    // tail of the step that just completed, inside the same
+    // WebGL-route guard. The runner draws nothing while the
+    // key is off, while no step completed, on non-opportunity
+    // steps and on guard-suppressed opportunities — the
+    // default-off path is structurally untouched. On a firing
+    // frame the reseated state is written into this frame's
+    // posIn/velIn targets; the locals are re-pointed at them
+    // so the rest of the frame (diag publication included)
+    // sees the reseated state, and the frame-end flip below
+    // is skipped so the next frame reads it as its input.
+    if (!routing.useWebGPU && flip3dRef.current && simMeshRef.current) {
+      const reseedResult = runFlip3dReseedPasses({
+        config,
+        targets: flip3dRef.current,
+        materials: {
+          flip3dReseedFillMat,
+          flip3dReseedCountMat,
+          flip3dReseedDeficitMat,
+          flip3dReseedTauInitMat,
+          flip3dReseedTauMidMat,
+          flip3dReseedTauUpdateMat,
+          flip3dReseedTauFinalMat,
+          flip3dReseedTauCountMat,
+          flip3dReseedStateInitMat,
+          flip3dReseedPreselectMat,
+          flip3dReseedFillSplatMat,
+          flip3dReseedFillMarkMat,
+          flip3dReseedClaimMat,
+          flip3dReseedElectMat,
+          flip3dReseedElectResolveMat,
+          flip3dReseedAccCountMat,
+          flip3dReseedCapInitMat,
+          flip3dReseedCapFinalMat,
+          flip3dReseedWritePosMat,
+          flip3dReseedWriteVelMat,
+          flip3dReseedGuardDiffMat,
+          flip3dReseedReduceMat,
+          flip3dReseedCopyMat,
+        },
+        simMesh: simMeshRef.current,
+        gl: glCtx,
+        simScene,
+        simCamera,
+        splatPoints: flip3dPoints,
+        posIn,
+        posOut,
+        velIn,
+        velOut,
+        texSize,
+      });
+      if (reseedResult.fired) {
+        posOut = posIn;
+        velOut = velIn;
+        flipReseeded = true;
+      }
+    }
 
     // Fog feed (Phase CB): publish the scalar field the fog
     // layers sample. Cleared whenever the grid did not step
@@ -5171,6 +5676,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       // on the WebGPU route.
       route: routing.useWebGPU ? 'webgpu' : 'webgl',
       webgpuState: routing.useWebGPU ? webgpuStateRef.current : null,
+      webgpuPingIsA: routing.useWebGPU ? webgpuPingIsARef.current : undefined,
       ruleLiveTarget: ruleEvalPassRef.current?.currentTarget ?? null,
       contactTarget: contactPassRef.current?.currentTarget ?? null,
       contactSuppressed: contactPassRef.current?.isSuppressed ?? false,
@@ -5258,7 +5764,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     // tail, where the completed frame is published.
     noteCheckpointFrame(dt);
 
-    pingIsA.current = !isA;
+    // GS-06: on a reseeding firing frame the frame-end state
+    // already sits in the input targets, so the orientation
+    // is kept instead of flipped.
+    pingIsA.current = flipReseeded ? isA : !isA;
 
     const activeCount = applyLodPolicy({
       config,
@@ -5484,6 +5993,12 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       )}
       {config.gpgpuMorphFiberEnabled && (
         <GpgpuMorphFibers config={config} />
+      )}
+      {config.gpgpuStrandEnabled && (
+        <GpgpuStrands config={config} />
+      )}
+      {config.gpgpuOceanEnabled && (
+        <OceanSurfaceMesh config={config} />
       )}
     </>
   );

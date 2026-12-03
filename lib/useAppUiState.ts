@@ -3,7 +3,11 @@ import type { ComparePreviewOrientation, LayerFocusMode, LayerToggleState } from
 
 export function useAppUiState() {
   const [isPlaying, setIsPlaying] = useState(true);
-  const [isPanelOpen, setIsPanelOpen] = useState(true);
+  // A1 (shell block side task, commander decision 2026-12-01/2026-12-02):
+  // the detail sheet also starts stored away, matching the shell rule that
+  // every edge starts closed. A stored project value still wins on restore
+  // (parseProjectData), so projects saved with the sheet open reopen open.
+  const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [saveTrigger, setSaveTrigger] = useState(0);
   const [isPresetTransitioning, setIsPresetTransitioning] = useState(false);
   const [videoExportMode, setVideoExportMode] = useState<'current' | 'sequence'>('sequence');

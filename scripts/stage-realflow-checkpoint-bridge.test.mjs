@@ -218,14 +218,16 @@ delete ckptPartialOrient.particles.extra.orientZ;
 delete ckptPartialOrient.particles.extra.orientW;
 const partialPlan = planCheckpointRestore(ckptPartialOrient, { texSize: TEX, route: 'webgl' });
 check('restore refusal: partial posture extras', !partialPlan.ok && /姿勢/.test(partialPlan.error));
-// The format's parser trusts the caller's count (it will
-// reinterpret a foreign payload at the wrong stride), so
-// the count gate lives in the bridge's restore: a
-// re-serialization byte comparison, exercised in the
-// orchestration section below.
+// The format's parser validates the structure against the
+// caller's count (MED-02): every per-particle section's
+// length is an exact function of the count, so a file
+// written for a different count fails to parse at this
+// count. The count gate therefore lives in the parser
+// itself, and the bridge's restore delegates to the parse
+// result (exercised in the orchestration section below).
 const parsedWrongCount = parseBakeV21Checkpoint(bytes, 25);
-check('format note: parse alone trusts the caller count (bridge gates it)',
-  parsedWrongCount.ok === true);
+check('format note: parse rejects a mismatched caller count (parser gates it)',
+  parsedWrongCount.ok === false);
 const lyingCheckpoint = {
   meta: {
     frameIndex: 0, totalSubsteps: 0, simTimeSec: 0, dtPrev: 0, substepResidualTime: 0,
@@ -384,8 +386,9 @@ const refusedSave = saveLiveCheckpoint();
 check('orchestration: save refusal surfaces the reason', !refusedSave.ok && /CFL/.test(refusedSave.error));
 saveCtx = { ...saveCtx, cflEnabled: false };
 // Particle-count gate: the same bytes against a pool of a
-// different size refuse in the bridge (the re-serialization
-// byte comparison), before the applier is touched.
+// different size refuse in the bridge (the parser's
+// structural count validation, delegated by the bridge),
+// before the applier is touched.
 fakeTexSize = 5;
 appliedRequest = null;
 if (savedLive.ok) {

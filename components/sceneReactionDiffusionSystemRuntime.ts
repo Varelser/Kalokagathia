@@ -16,6 +16,7 @@ import {
 } from './sceneReactionDiffusionSystemShared';
 import { buildLeniaKernelTexture } from './sceneReactionDiffusionLeniaKernel';
 import { audioSceneOutputSum } from '../lib/audioSceneGraph';
+import { registerReactionFieldTexture } from '../lib/mapSourceSupply';
 
 export function useReactionDiffusionRuntime({ config, layerIndex, audioRef, isPlaying }: ReactionDiffusionSystemProps) {
   const size = 256;
@@ -201,16 +202,22 @@ export function useReactionDiffusionRuntime({ config, layerIndex, audioRef, isPl
     }
     gl.setRenderTarget(prev);
     displayMaterial.uniforms.reactionTexture.value = targetsRef.current.current.texture;
+    // E02 supply: publish the current field so map / mask /
+    // composite source slots can select it (reaction-field).
+    // Registration only — the simulation and display above are
+    // unchanged, and nothing is registered before seeding.
+    registerReactionFieldTexture(layerIndex, targetsRef.current.current.texture);
   });
 
   React.useEffect(() => () => {
+    registerReactionFieldTexture(layerIndex, null);
     simScene.remove(simQuad);
     simQuad.geometry.dispose();
     simMaterial.dispose();
     displayMaterial.dispose();
     seedTexture.dispose();
     leniaKernelTexture.dispose();
-  }, [displayMaterial, leniaKernelTexture, seedTexture, simMaterial, simQuad, simScene]);
+  }, [displayMaterial, layerIndex, leniaKernelTexture, seedTexture, simMaterial, simQuad, simScene]);
 
   const planeSize = Math.max(config.sphereRadius * 1.55, params.spread * 1.45, 180) * Math.max(0.6, params.scale);
   const zOffset = config.sphereRadius * (layerIndex === 2 ? -0.58 : 0.58);

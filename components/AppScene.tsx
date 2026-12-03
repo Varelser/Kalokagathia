@@ -47,6 +47,7 @@ import { DofTrackCapture } from './DofTrackCapture';
 import { motionBlurOn } from '../lib/motionBlur';
 import { dofTrackOn } from '../lib/dofTracking';
 import { DynResController } from './DynResController';
+import { HudCameraProbe } from './AppSceneHudProbe';
 import { useAppSceneTemporalConfig } from './useAppSceneTemporalConfig';
 import type { AppSceneProps } from './AppSceneTypes';
 
@@ -95,6 +96,8 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
   transparentBackground = false,
   backgroundOverrideColor,
   dynResEnabled = false,
+  deterministicRenderEnabled = true,
+  stateCacheFrameProviderEnabled = true,
 }) => {
   const controlsRef = React.useRef<OrbitControlsImpl | null>(null);
   const isInteractingRef = React.useRef(false);
@@ -155,6 +158,10 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
       }}
     >
       <BenchProbe />
+      {/* UI shell stage 4: read-only camera observation for the
+          auto-dismiss HUD's zoom channel. Never writes the camera
+          or the controls (see AppSceneHudProbe). */}
+      <HudCameraProbe controlsRef={controlsRef} />
       <SceneEnvironmentSync config={effectiveConfig} />
       {/* Scene depth base (Phase 16 stage 1): mounted only while
           the depth occlusion strength is positive; at the default
@@ -238,7 +245,10 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
           renders nothing and the render is unchanged. */}
       <PrevCameraMatrixCapture />
       <ScreenshotManager config={effectiveConfig} saveTrigger={saveTrigger} />
-      <DeterministicRenderManager />
+      {/* FIX-B2-PREVIEWREG: only the main scene registers the
+          deterministic render handler; preview scenes pass
+          deterministicRenderEnabled={false} and never claim it. */}
+      {deterministicRenderEnabled && <DeterministicRenderManager />}
       {dynResEnabled && <DynResController config={effectiveConfig} isPlaying={isPlaying} />}
       <StartupFrameSignals onFxReady={handleFxReady} />
       <OrbitControls
@@ -275,6 +285,7 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
         metaballPosRef={metaballPosRef}
         pointCloudCaptureRef={pointCloudCaptureRef}
         pyroFeedRef={pyroFeedRef}
+        stateCacheFrameProviderEnabled={stateCacheFrameProviderEnabled}
       />
       <ScreenOverlay
         audioRef={audioRef}

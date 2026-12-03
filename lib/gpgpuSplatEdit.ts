@@ -2,6 +2,7 @@ import type { DataTable } from './dataTable';
 import { ATTR_COLOR_COLUMN_NAMES } from './attrPointCloud';
 import {
   buildSplatColumns,
+  SPLAT_COLUMNS_MAX_ROWS,
   type SplatColumns,
 } from './gpgpuSplatColumns';
 
@@ -278,7 +279,15 @@ function makeDataTable(columns: string[], rows: (number | null)[][]): DataTable 
 function finishEdit(source: SplatColumns, table: WorkingTable): SplatColumns | null {
   const dataTable = makeDataTable(table.columns, table.rows);
   if (!dataTable) return null;
-  return buildSplatColumns(dataTable, source.version + 1);
+  // FIX-S3-SHEDIT: the table-intake cap must not truncate
+  // an edited set — an ingested source can hold far more
+  // rows than SPLAT_COLUMNS_MAX_ROWS, and an edit used to
+  // cut it down to the cap silently. The rebuild cap is
+  // the larger of the intake cap and the source's own
+  // count, so an edit never drops a row the source held;
+  // growth past both (duplication) is still capped.
+  const rowCap = Math.max(SPLAT_COLUMNS_MAX_ROWS, source.count);
+  return buildSplatColumns(dataTable, source.version + 1, rowCap);
 }
 
 /** The resolved per-row values of one payload channel
@@ -308,8 +317,11 @@ export function deleteSplatRows(columns: SplatColumns, selection: SplatSelection
 
 /**
  * Append a copy of each selected row (in row order) at the
- * end of the table. The rebuild applies the row cap, so
- * duplicating at the cap keeps the count at the cap.
+ * end of the table. The rebuild applies the edit row cap
+ * (the larger of the table-intake cap and the source
+ * count), so duplicating at that cap keeps the count
+ * there — and an ingested set past the intake cap is
+ * never cut down to it (FIX-S3-SHEDIT).
  */
 export function duplicateSplatRows(columns: SplatColumns, selection: SplatSelection): SplatColumns | null {
   const chosen = sanitizeSplatSelection(columns, selection);

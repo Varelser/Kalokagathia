@@ -30,13 +30,27 @@ await build({
 const M = await import(pathToFileURL(BUNDLE).href);
 try { unlinkSync(BUNDLE); } catch {}
 
-check('registry key count is 1837', M.KEY_REGISTRY_KEY_COUNT === 1837 && M.KEY_REGISTRY.length === 1837,
+// PIN RE-RECORDED by PBR-3 (2026-12-02): 1864 → 1883 (the 19
+// PBR-3 extension keys below; the increment is the unit's own
+// legitimate registration, recorded in
+// PBR_3_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by GS-06R (2026-12-02): 1883 → 1890 (the 7
+// GS-06 keys below; the increment is the unit's own legitimate
+// registration, recorded in GS_06R_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by E03-S1b (2026-12-03): 1890 → 1898 (the 8
+// gpgpuStrand keys below; the increment is the unit's own legitimate
+// registration, recorded in E03_S1B_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by GS-18-FLOOR (2026-12-03): 1898 → 1899
+// (the one opt-in floor weak-form key below; the increment
+// is the unit's own legitimate registration, recorded in
+// GS18_FLOOR_INTEGRATION_RECORD.md).
+check('registry key count is 1899', M.KEY_REGISTRY_KEY_COUNT === 1899 && M.KEY_REGISTRY.length === 1899,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (3c91147f…)', M.KEY_REGISTRY_FINGERPRINT === '3c91147f96dabb85ab9536a7d9345f769a6a64cada334e768d9c3af2cb1ed499');
+check('fingerprint matches the product record (a6fb8b10…)', M.KEY_REGISTRY_FINGERPRINT === 'a6fb8b1090270b2999e1302da8b39040d7eea709d671efc1f6e795d886d51cf6');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 
 // Defaults of the keys added after v2.27.0 (liquid / strip / AA / BN / deterministic).
@@ -54,6 +68,52 @@ for (const [k, v] of Object.entries(newDefaults)) {
 check('CflMinSubsteps range comes from the panel catalog', (() => {
   const r = M.getKeyEntry('gpgpuLiquidCflMinSubsteps')?.range;
   return r && r.min === 1 && r.max === 16 && r.step === 1;
+})());
+// Defaults + ranges of the GS-18 W2 MPM keys (minimal merge 2026-12-02).
+const mpmDefaults = {
+  gpgpuMpmEnabled: false, gpgpuMpmGridResolution: 128, gpgpuMpmSubsteps: 64,
+  gpgpuMpmMaterialPreset: 0, gpgpuMpmPhi: 35, gpgpuMpmTensileCutoff: 0,
+  gpgpuMpmHardening: 0, gpgpuMpmYoungsModulus: 100000, gpgpuMpmPoissonRatio: 0.3,
+  gpgpuMpmDensity: 1000, gpgpuMpmAlphaScale: 1, gpgpuMpmDomainSize: 2,
+  gpgpuMpmSubstepMaxDt: 0.00025, gpgpuMpmMaxSubsteps: 240,
+};
+for (const [k, v] of Object.entries(mpmDefaults)) {
+  const e = M.getKeyEntry(k);
+  check(`default of ${k} is ${JSON.stringify(v)}`, e !== undefined && e.default === v, e ? JSON.stringify(e.default) : 'missing');
+}
+check('MpmPhi range comes from the panel catalog', (() => {
+  const r = M.getKeyEntry('gpgpuMpmPhi')?.range;
+  return r && r.min === 5 && r.max === 60 && r.step === 0.5;
+})());
+// Default + range of the GS-18-FLOOR key (the opt-in floor
+// weak form: the default false keeps the shipped floor form
+// verbatim; range from the panel catalog).
+{
+  const e = M.getKeyEntry('gpgpuMpmFloorNoslipLowest');
+  check('default of gpgpuMpmFloorNoslipLowest is false', e !== undefined && e.default === false, e ? JSON.stringify(e.default) : 'missing');
+  const r = e?.range;
+  check('GS-18-FLOOR numeric range comes from the panel catalog',
+    !!r && r.min === 0 && r.max === 1 && r.step === 1, JSON.stringify(r));
+}
+// Defaults + ranges of the E03-S1b dynamic strand keys (minimal merge 2026-12-03).
+const strandDefaults = {
+  gpgpuStrandEnabled: false, gpgpuStrandCount: 64, gpgpuStrandSegments: 8,
+  gpgpuStrandLength: 80, gpgpuStrandRootSpacing: 12, gpgpuStrandStretch: 1,
+  gpgpuStrandBend: 0.9, gpgpuStrandDamping: 0.01,
+};
+for (const [k, v] of Object.entries(strandDefaults)) {
+  const e = M.getKeyEntry(k);
+  check(`default of ${k} is ${JSON.stringify(v)}`, e !== undefined && e.default === v, e ? JSON.stringify(e.default) : 'missing');
+}
+check('Strand numeric ranges come from the panel catalog', (() => {
+  const eq = (k, min, max, step) => {
+    const r = M.getKeyEntry(k)?.range;
+    return r && r.min === min && r.max === max && r.step === step;
+  };
+  return eq('gpgpuStrandCount', 1, 512, 1) && eq('gpgpuStrandSegments', 2, 24, 1)
+    && eq('gpgpuStrandLength', 8, 400, 1) && eq('gpgpuStrandRootSpacing', 1, 60, 0.5)
+    && eq('gpgpuStrandStretch', 0, 1, 0.01) && eq('gpgpuStrandBend', 0, 1, 0.01)
+    && eq('gpgpuStrandDamping', 0, 0.1, 0.005);
 })());
 // Defaults + ranges of the Wave B keys (foundation Ki-6 / Ki-7 / Ki-3).
 const waveBDefaults = {
@@ -110,6 +170,83 @@ check('GS-01 numeric ranges come from the panel catalog', (() => {
   check('GS-17 numeric range comes from the panel catalog',
     !!r && r.min === 0.01 && r.max === 100 && r.step === 0.01, JSON.stringify(r));
 }
+// Defaults + ranges of the PBR-1 keys (the Principled BSDF
+// core of lib/gpgpuPbrMaterial.ts: enabled defaults OFF, so no
+// shader variant stands and the render is bit-identical).
+const pbr1Defaults = {
+  gpgpuPbrEnabled: false, gpgpuPbrTarget: 'points', gpgpuPbrBaseColor: '#9e9ea3',
+  gpgpuPbrMetallic: 0, gpgpuPbrRoughness: 0.35, gpgpuPbrSpecularLevel: 0.5,
+  gpgpuPbrClearcoat: 0.25, gpgpuPbrClearcoatRoughness: 0.25,
+  gpgpuPbrSubsurface: 0.15, gpgpuPbrEnvIntensity: 0.9,
+};
+for (const [k, v] of Object.entries(pbr1Defaults)) {
+  const e = M.getKeyEntry(k);
+  check(`default of ${k} is ${JSON.stringify(v)}`, e !== undefined && e.default === v, e ? JSON.stringify(e.default) : 'missing');
+}
+check('PBR-1 numeric ranges come from the panel catalog', (() => {
+  const eq = (k, min, max, step) => {
+    const r = M.getKeyEntry(k)?.range;
+    return r && r.min === min && r.max === max && r.step === step;
+  };
+  return eq('gpgpuPbrMetallic', 0, 1, 0.01) && eq('gpgpuPbrRoughness', 0, 1, 0.01)
+    && eq('gpgpuPbrSpecularLevel', 0, 1, 0.01) && eq('gpgpuPbrClearcoat', 0, 1, 0.01)
+    && eq('gpgpuPbrClearcoatRoughness', 0, 1, 0.01) && eq('gpgpuPbrSubsurface', 0, 1, 0.01)
+    && eq('gpgpuPbrEnvIntensity', 0, 2, 0.05);
+})());
+check('PBR target type is the points/geometry/both union',
+  M.getKeyEntry('gpgpuPbrTarget')?.tsType === "'points' | 'geometry' | 'both'");
+// Defaults + ranges of the PBR-2 keys (the WebGPU export path
+// tracer of lib/gpgpuPbrRender.ts: full defaults OFF, so the
+// renderer never mounts and the product is bit-identical).
+const pbr2Defaults = {
+  gpgpuPbrRenderFull: false, gpgpuPbrRenderQuality: 3, gpgpuPbrRenderSamples: 256,
+};
+for (const [k, v] of Object.entries(pbr2Defaults)) {
+  const e = M.getKeyEntry(k);
+  check(`default of ${k} is ${JSON.stringify(v)}`, e !== undefined && e.default === v, e ? JSON.stringify(e.default) : 'missing');
+}
+check('PBR-2 numeric ranges come from the panel catalog', (() => {
+  const eq = (k, min, max, step) => {
+    const r = M.getKeyEntry(k)?.range;
+    return r && r.min === min && r.max === max && r.step === step;
+  };
+  return eq('gpgpuPbrRenderQuality', 1, 4, 1) && eq('gpgpuPbrRenderSamples', 4, 4096, 4);
+})());
+// Defaults + ranges of the PBR-3 keys (the Phase B extensions
+// of lib/gpgpuPbrRender.ts, placement sheet PBR3_SHEET: every
+// default is the PBR-2 behaviour; the fog colour is a new
+// dedicated key — no existing environment-colour key means the
+// medium's scattering colour).
+const pbr3Defaults = {
+  gpgpuPbrSssEnabled: false, gpgpuPbrSssRadius: 1.2,
+  gpgpuPbrTexMode: 'none', gpgpuPbrTexScale: 2, gpgpuPbrTexStrength: 0.35,
+  gpgpuPbrRenderAdaptive: false, gpgpuPbrRenderAdaptiveTau: 0.03,
+  gpgpuPbrRenderDenoise: false, gpgpuPbrRenderSpectral: false,
+  gpgpuPbrRenderDispersion: 1, gpgpuPbrRenderCryptomatte: false,
+  gpgpuPbrRenderRestir: false, gpgpuPbrRenderCausticMode: 'approx',
+  gpgpuPbrRenderCausticScale: 1450, gpgpuPbrLightPreset: 'single',
+  gpgpuPbrFogEnabled: false, gpgpuPbrFogColor: '#f4f6f9',
+  gpgpuPbrFogDensity: 0.03, gpgpuPbrFogAnisotropy: 0,
+};
+for (const [k, v] of Object.entries(pbr3Defaults)) {
+  const e = M.getKeyEntry(k);
+  check(`default of ${k} is ${JSON.stringify(v)}`, e !== undefined && e.default === v, e ? JSON.stringify(e.default) : 'missing');
+}
+check('PBR-3 numeric ranges come from the panel catalog', (() => {
+  const eq = (k, min, max, step) => {
+    const r = M.getKeyEntry(k)?.range;
+    return r && r.min === min && r.max === max && r.step === step;
+  };
+  return eq('gpgpuPbrSssRadius', 0.05, 10, 0.05) && eq('gpgpuPbrTexScale', 0.1, 20, 0.1)
+    && eq('gpgpuPbrTexStrength', 0, 1, 0.01) && eq('gpgpuPbrRenderAdaptiveTau', 0.005, 0.2, 0.005)
+    && eq('gpgpuPbrRenderDispersion', 0, 3, 0.05) && eq('gpgpuPbrRenderCausticScale', 0, 10000, 10)
+    && eq('gpgpuPbrFogDensity', 0, 0.5, 0.005) && eq('gpgpuPbrFogAnisotropy', -0.95, 0.95, 0.01);
+})());
+check('PBR-3 enum types are the sheet unions',
+  M.getKeyEntry('gpgpuPbrTexMode')?.tsType === "'none' | 'checker' | 'bands'"
+  && M.getKeyEntry('gpgpuPbrRenderCausticMode')?.tsType === "'approx' | 'physical' | 'off'"
+  && M.getKeyEntry('gpgpuPbrLightPreset')?.tsType === "'single' | 'studio'"
+  && M.getKeyEntry('gpgpuPbrFogColor')?.tsType === 'string');
 // Default + range of the WP23 V5 key (radiative cooling of the
 // grid Pyro solver: the Stefan-Boltzmann step of the combined
 // cooling grammar in lib/pyroGrid.ts, guarded by > 0 so the
@@ -697,6 +834,35 @@ check('GS-01 numeric ranges come from the panel catalog', (() => {
   check('gpgpuSolverProfile is a string key with no catalog range',
     sp !== undefined && sp.type === 'string' && sp.range === null, sp ? JSON.stringify(sp.range) : 'missing');
 }
+// Defaults + ranges of the GS-06 keys (Golden Showcase GS-06:
+// the FLIP 3D reseeding set and the Plan B boundary clamp,
+// held unregistered by their owning line since 2026-12-01 and
+// registered once the GS-06 measurements and judgements were
+// complete. At these defaults no reseeding pass runs (both
+// enables are false) and the boundary clamp is disabled (0),
+// so the registered defaults change no product behaviour).
+const gs06Defaults = {
+  gpgpuFlipReseedEnabled: false, gpgpuFlipReseedInterval: 10,
+  gpgpuFlipReseedTarget: 8, gpgpuFlipReseedMaxMove: 0.25,
+  gpgpuFlipReseedGuardEnabled: false, gpgpuFlipParkedHoldEnabled: false,
+  gpgpuBoundaryClampRadius: 0,
+};
+for (const [k, v] of Object.entries(gs06Defaults)) {
+  const e = M.getKeyEntry(k);
+  check(`default of ${k} is ${JSON.stringify(v)}`, e !== undefined && e.default === v, e ? JSON.stringify(e.default) : 'missing');
+}
+check('GS-06 numeric ranges come from the panel catalog', (() => {
+  const eq = (k, min, max, step) => {
+    const r = M.getKeyEntry(k)?.range;
+    return r && r.min === min && r.max === max && r.step === step;
+  };
+  return eq('gpgpuFlipReseedInterval', 1, 240, 1) && eq('gpgpuFlipReseedTarget', 1, 32, 1)
+    && eq('gpgpuFlipReseedMaxMove', 0, 1, 0.01);
+})());
+check('gpgpuBoundaryClampRadius is a number key with no catalog range (registered as type/default only)', (() => {
+  const e = M.getKeyEntry('gpgpuBoundaryClampRadius');
+  return e !== undefined && e.type === 'number' && e.range === null;
+})());
 check('unknown key lookup is undefined', M.getKeyEntry('noSuchKeyAnywhere') === undefined && !M.hasKeyEntry('noSuchKeyAnywhere'));
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);

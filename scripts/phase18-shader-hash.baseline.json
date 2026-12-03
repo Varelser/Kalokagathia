@@ -264,6 +264,26 @@
     "buildVelocitySphGrains(liquid-only)": {
       "length": 10619,
       "sha256": "725d690b683ec359445531be1995fb00153893da0ca7fde3838543762a76278b"
+    },
+    "buildPositionFragment(parkedHold)": {
+      "length": 31329,
+      "sha256": "806bd52815c9c8ee1ba3d0b814c7058612e7d4c91b5e852fb07e7fe7103a762c"
+    },
+    "buildMainForcesFragment(parkedHold)": {
+      "length": 26817,
+      "sha256": "4de7f3f566adbc4ed2eb7d39d00c82fa78b1c6ec53b6b7939e6ce68e27f6514b"
+    },
+    "buildVelocityFragment(parkedHold)": {
+      "length": 91723,
+      "sha256": "74a0a7df4257bb275aeb653c5d69dab372b874ae9206466f43de0cd28c80381f"
+    },
+    "buildPositionFragment(boundaryClamp)": {
+      "length": 31140,
+      "sha256": "5c53e5351d68989aedfaa4d57c790ab45841bbc361640bdc3eda92ce52d80eda"
+    },
+    "buildPositionFragment(domainFloor)": {
+      "length": 31765,
+      "sha256": "0f04cb25cfbac829ba8dabf17733bef82fcaae2fd6f2b4837c8081a2521160c1"
     }
   }
 }

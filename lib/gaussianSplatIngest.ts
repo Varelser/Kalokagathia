@@ -46,9 +46,11 @@ import type { DataTable } from './dataTable';
  * from the payload texel on access, so no row arrays and no
  * second copy of the channels are held. The table carries
  * the CONVERTED values under the columns module's own names
- * (x / y / z, scaleX.., quatX.., opacity, colorR.., shY), so
- * the splat edit path reads it exactly like a table-built
- * set's table.
+ * (x / y / z, scaleX.., quatX.., opacity, colorR.., shY —
+ * plus sh1_0..8 when the file carried degree-1
+ * coefficients), so the splat edit path reads it exactly
+ * like a table-built set's table and an edit rebuild
+ * carries the SH channels instead of dropping them.
  *
  * Limits and failure behaviour (the GS-14 discipline): the
  * splat count is capped at SPLAT_INGEST_MAX_SPLATS and an
@@ -82,6 +84,17 @@ export const GAUSSIAN_SPLAT_TABLE_COLUMNS: readonly string[] = [
   'shY',
 ];
 
+/** Degree-1 SH coefficient columns, appended to the
+ *  retained table's columns when the source carried
+ *  coefficients (FIX-S3-SHEDIT: without them an edit
+ *  rebuild had no way to carry sh1 and dropped it
+ *  silently). Names are the sh1 channel indices in the
+ *  payload's f_rest order. */
+export const GAUSSIAN_SPLAT_TABLE_SH1_COLUMNS: readonly string[] = [
+  'sh1_0', 'sh1_1', 'sh1_2', 'sh1_3', 'sh1_4',
+  'sh1_5', 'sh1_6', 'sh1_7', 'sh1_8',
+];
+
 const REC709 = [0.2126, 0.7152, 0.0722] as const;
 
 function sigmoid(v: number): number {
@@ -106,19 +119,22 @@ function rowIndex(prop: string | symbol, count: number): number {
  * are filled in place from the payloads at the same moment
  * (fillTableStats).
  */
-function makeIngestedTable(count: number, holder: { built: SplatColumns | null }): DataTable {
+function makeIngestedTable(count: number, holder: { built: SplatColumns | null }, hasSh1 = false): DataTable {
+  const columns = hasSh1
+    ? [...GAUSSIAN_SPLAT_TABLE_COLUMNS, ...GAUSSIAN_SPLAT_TABLE_SH1_COLUMNS]
+    : [...GAUSSIAN_SPLAT_TABLE_COLUMNS];
   const backing: (number[] | undefined)[] = Array.from({ length: count });
   const rows = new Proxy(backing, {
     get(target, prop, receiver) {
       const i = rowIndex(prop, count);
       if (i >= 0) {
         const b = holder.built;
-        if (!b) return new Array(GAUSSIAN_SPLAT_TABLE_COLUMNS.length).fill(null);
+        if (!b) return new Array(columns.length).fill(null);
         const c = b.centerData;
         const p = b.paramData;
         const r = b.rotData;
         const col = b.colorData;
-        return [
+        const row: (number | null)[] = [
           c[i * 4], c[i * 4 + 1], c[i * 4 + 2],
           p[i * 4], p[i * 4 + 1], p[i * 4 + 2],
           r[i * 4], r[i * 4 + 1], r[i * 4 + 2], r[i * 4 + 3],
@@ -126,6 +142,16 @@ function makeIngestedTable(count: number, holder: { built: SplatColumns | null }
           col[i * 4], col[i * 4 + 1], col[i * 4 + 2],
           col[i * 4 + 3],
         ];
+        if (hasSh1) {
+          // Undo the payload's texel transpose: coefficient
+          // j (f_rest order) sits at texel (j % 3), component
+          // floor(j / 3) of the splat's 3 sh1 texels.
+          const sh1 = b.sh1Data;
+          for (let j = 0; j < 9; j++) {
+            row.push(sh1 ? sh1[(i * 3 + (j % 3)) * 4 + Math.floor(j / 3)] : null);
+          }
+        }
+        return row;
       }
       return Reflect.get(target, prop, receiver);
     },
@@ -135,10 +161,10 @@ function makeIngestedTable(count: number, holder: { built: SplatColumns | null }
     },
   }) as unknown as (number | null)[][];
   return {
-    columns: [...GAUSSIAN_SPLAT_TABLE_COLUMNS],
+    columns,
     rows,
-    mins: new Array(GAUSSIAN_SPLAT_TABLE_COLUMNS.length).fill(0),
-    maxs: new Array(GAUSSIAN_SPLAT_TABLE_COLUMNS.length).fill(0),
+    mins: new Array(columns.length).fill(0),
+    maxs: new Array(columns.length).fill(0),
   };
 }
 
@@ -191,9 +217,29 @@ interface IngestChannels {
 
 /** Assemble the column set from converted channels. */
 function buildFromChannels(channels: IngestChannels, version: number): SplatColumns | null {
+  // FIX-S3-INGEST: the raw-side finiteness checks run on
+  // the pre-conversion values (Float64 PLY rows, stored
+  // GLB arrays), but the conversions themselves can
+  // produce non-finite Float32 values from finite inputs:
+  // exp() of a log-scale, a Float64 magnitude beyond the
+  // Float32 range, the Rec.709 sum at the range edge.
+  // Those used to flow into the column build, where an
+  // infinite quaternion became NaN rotation data.
+  // Re-validate every converted channel here, at the one
+  // point both parse paths pass through, with the same
+  // rejection posture as the raw checks (null).
+  for (const arr of [
+    channels.positions, channels.scales, channels.rotations,
+    channels.opacities, channels.colors, channels.shY,
+    ...(channels.sh1 ? [channels.sh1] : []),
+  ]) {
+    for (let i = 0; i < arr.length; i++) {
+      if (!Number.isFinite(arr[i])) return null;
+    }
+  }
   const count = channels.opacities.length;
   const holder: { built: SplatColumns | null } = { built: null };
-  const table = makeIngestedTable(count, holder);
+  const table = makeIngestedTable(count, holder, channels.sh1 != null);
   const built = buildSplatColumnsFromChannels({ ...channels, table }, version);
   if (!built) return null;
   holder.built = built;
@@ -237,17 +283,85 @@ const PLY_REQUIRED_PROPS = [
 function plyHeaderEnd(bytes: Uint8Array): number {
   const marker = 'end_header';
   const limit = Math.min(bytes.length, 65536);
-  outer: for (let i = 0; i + marker.length <= limit; i++) {
-    if (bytes[i] === 0x65 /* e */) {
+  // FIX-S3-ASCII: the marker must BE a header line (its
+  // trimmed content), not a substring anywhere in the
+  // first 64 KiB — a comment mentioning end_header used
+  // to terminate the header early and misplace the body.
+  let lineStart = 0;
+  while (lineStart < limit) {
+    let lineEnd = lineStart;
+    while (lineEnd < bytes.length && bytes[lineEnd] !== 0x0a) lineEnd++;
+    let s = lineStart;
+    let e = lineEnd;
+    while (s < e && (bytes[s] === 0x20 || bytes[s] === 0x09 || bytes[s] === 0x0d)) s++;
+    while (e > s && (bytes[e - 1] === 0x20 || bytes[e - 1] === 0x09 || bytes[e - 1] === 0x0d)) e--;
+    if (e - s === marker.length) {
+      let ok = true;
       for (let j = 0; j < marker.length; j++) {
-        if (bytes[i + j] !== marker.charCodeAt(j)) continue outer;
+        if (bytes[s + j] !== marker.charCodeAt(j)) { ok = false; break; }
       }
-      let k = i + marker.length;
-      while (k < bytes.length && bytes[k] !== 0x0a) k++;
-      return Math.min(k + 1, bytes.length);
+      if (ok) return Math.min(lineEnd + 1, bytes.length);
     }
+    if (lineEnd >= bytes.length) break;
+    lineStart = lineEnd + 1;
   }
   return -1;
+}
+
+/**
+ * FIX-S3-ASCII: a streaming token source over the ASCII
+ * body. The previous reader decoded the whole body into
+ * one string and split it into an array of every token
+ * (count x properties strings held at once — a memory
+ * blow-up on large ASCII files). This reader decodes in
+ * 1 MiB chunks and yields one token at a time; the only
+ * retained text is the current chunk plus the token
+ * being assembled. Returns null at end of input.
+ */
+function makeAsciiTokenReader(bytes: Uint8Array, start: number): () => string | null {
+  const decoder = new TextDecoder();
+  const CHUNK = 1 << 20;
+  const isSpace = (code: number) =>
+    code === 0x20 || code === 0x09 || code === 0x0a
+    || code === 0x0d || code === 0x0b || code === 0x0c;
+  let offset = start;
+  let text = '';
+  let pos = 0;
+  let flushed = false;
+  return () => {
+    const parts: string[] = [];
+    let begin = -1;
+    for (;;) {
+      while (pos < text.length) {
+        if (isSpace(text.charCodeAt(pos))) {
+          if (begin >= 0) {
+            parts.push(text.slice(begin, pos));
+            pos++;
+            return parts.join('');
+          }
+          pos++;
+        } else {
+          if (begin < 0) begin = pos;
+          pos++;
+        }
+      }
+      if (begin >= 0) {
+        parts.push(text.slice(begin));
+        begin = 0;
+      }
+      if (flushed) return parts.length > 0 ? parts.join('') : null;
+      text = '';
+      pos = 0;
+      if (offset < bytes.length) {
+        const end = Math.min(bytes.length, offset + CHUNK);
+        text = decoder.decode(bytes.subarray(offset, end), { stream: true });
+        offset = end;
+      } else {
+        text = decoder.decode();
+        flushed = true;
+      }
+    }
+  };
 }
 
 function readPlyScalar(view: DataView, offset: number, type: string): number {
@@ -326,16 +440,31 @@ export function parseGaussianSplatPly(buffer: ArrayBuffer, version = 0): SplatCo
   const numProps = vertex.properties.length;
   const raw = new Float64Array(count * PLY_REQUIRED_PROPS.length);
   const requiredIdx = PLY_REQUIRED_PROPS.map((name) => propIndex.get(name) as number);
-  // Degree-1 SH (colour bundle S5, stage 1): f_rest_0..8,
-  // read only when all nine are present; a file with a
-  // partial set or any non-finite value is treated as
-  // DC-only rather than rejected (f_rest is optional
-  // data — the required set above already passed).
+  // Degree-1 SH (colour bundle S5, stage 1): the first
+  // three coefficients of each channel, read only when
+  // the file's f_rest set is complete for a known degree.
+  // The PLY layout is channel-major over ALL of a
+  // channel's coefficients: degree 1 stores 3 per channel
+  // (f_rest_0..8 in R,G,B order), degree 2 stores 8 per
+  // channel (24 total), degree 3 stores 15 per channel
+  // (45 total) — so a higher-degree file's G/B degree-1
+  // coefficients sit at the channel stride, NOT at
+  // f_rest_3..8 (FIX-S3-SHREAD: reading 0..8 verbatim
+  // mixed R's higher coefficients into G/B). A file with
+  // a partial or unknown-degree set, or any non-finite
+  // value, is treated as DC-only rather than rejected
+  // (f_rest is optional data — the required set above
+  // already passed).
+  let restCount = 0;
+  while (propIndex.get(`f_rest_${restCount}`) !== undefined) restCount++;
+  const restPerChannel = restCount === 9 ? 3 : restCount === 24 ? 8 : restCount === 45 ? 15 : 0;
   const restIdx: number[] = [];
-  for (let k = 0; k < 9; k++) {
-    const idx = propIndex.get(`f_rest_${k}`);
-    if (idx === undefined) break;
-    restIdx.push(idx);
+  if (restPerChannel > 0) {
+    for (let c = 0; c < 3; c++) {
+      for (let k = 0; k < 3; k++) {
+        restIdx.push(propIndex.get(`f_rest_${c * restPerChannel + k}`) as number);
+      }
+    }
   }
   const hasRest = restIdx.length === 9;
   const rawRest = hasRest ? new Float64Array(count * 9) : null;
@@ -383,12 +512,10 @@ export function parseGaussianSplatPly(buffer: ArrayBuffer, version = 0): SplatCo
       }
     }
   } else {
-    const body = new TextDecoder().decode(bytes.subarray(headerEnd));
-    const tokens = body.split(/\s+/).filter((t) => t.length > 0);
-    let cursor = 0;
+    const nextToken = makeAsciiTokenReader(bytes, headerEnd);
     const take = (): number => {
-      if (cursor >= tokens.length) return NaN;
-      return Number(tokens[cursor++]);
+      const token = nextToken();
+      return token === null ? NaN : Number(token);
     };
     // Consume any elements before the vertex element.
     for (let e = 0; e < vertexIndex; e++) {

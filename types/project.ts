@@ -220,4 +220,12 @@ export interface ProjectData {
   ui: ProjectUiState;
   serialization: ProjectSerializationSnapshot;
   manifest: ProjectManifest;
+  /** UI shell stage 5 (D-06 idea 8): named workspaces (UI state +
+   *  config snapshots) bundled with the project file. Optional and
+   *  additive: files without it load unchanged, and applying a
+   *  bundled workspace is always an explicit settings-page action. */
+  workspaces?: {
+    version: number;
+    items: Record<string, { savedAt: string; ui: unknown; config: unknown }>;
+  };
 }

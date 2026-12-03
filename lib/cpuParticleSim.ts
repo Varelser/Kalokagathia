@@ -331,6 +331,20 @@ function cpuSourceHash(text: string | undefined): string {
   return `${s.length}:${(h >>> 0).toString(36)}`;
 }
 
+/** FNV-1a over a numeric grid (mask maps, erosion mask
+ * grids), in the same length:hash form as cpuSourceHash.
+ * Values are quantised to 1e-4 before hashing so float
+ * noise from re-serialisation does not churn the hash. */
+function cpuArrayHash(values: readonly number[] | undefined): string {
+  const a = values || [];
+  let h = 0x811c9dc5;
+  for (let i = 0; i < a.length; i += 1) {
+    h ^= (Math.round(a[i] * 1e4) | 0) & 0xffff;
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${a.length}:${(h >>> 0).toString(36)}`;
+}
+
 /**
  * A cheap signature of the config fields that determine the particle
  * population and its home shape. The renderer rebuilds its state when
@@ -386,6 +400,46 @@ export function cpuShapeSignature(config: ParticleConfig): string {
     // at the end like the AM fields were).
     config.gpgpuMorphPolygonSides,
     config.layer1LineJitterPaths ? config.layer1LineJitter : 0,
+    ].join(',')}`;
+  }
+  // Terrain kind / erosion / scatter / mask (FIX-S1-E3): these
+  // are bake inputs of buildCpuMorphData that the morph block
+  // above never carried, so changing them alone left the baked
+  // shape stale (no rebuild). Each family joins as its own
+  // suffix block, gated on the family being in play, keeping
+  // the legacy morph string untouched for configs that use
+  // none of them — the same convention as the age block.
+  if (isCpuMorphActive(config) && config.gpgpuMorphTarget === 'terrain') {
+    sig += `|terrain2:${[
+      config.gpgpuMorphTerrainKind, config.gpgpuMorphTerrainTerraceSteps,
+      config.gpgpuMorphTerrainErosionDroplets, config.gpgpuMorphTerrainErosionSeed,
+      config.gpgpuMorphTerrainErosionWater, config.gpgpuMorphTerrainErosionThermal,
+      config.gpgpuMorphTerrainErosionThermalPasses, config.gpgpuMorphTerrainErosionTalus,
+      config.gpgpuMorphTerrainErosionDeposit,
+      config.gpgpuMorphTerrainErosionMaskMode, config.gpgpuMorphTerrainErosionMaskStrength,
+      config.gpgpuMorphTerrainErosionMaskInvert ? 1 : 0,
+      config.gpgpuMorphTerrainErosionMaskLow, config.gpgpuMorphTerrainErosionMaskHigh,
+      cpuArrayHash(config.gpgpuMorphTerrainErosionMaskImageGrid),
+      cpuArrayHash(config.gpgpuMorphTerrainErosionMaskDrawnGrid),
+      config.gpgpuTerrainMeshTunnel ? 1 : 0,
+    ].join(',')}`;
+  }
+  if (isCpuMorphActive(config) && config.gpgpuMorphScatterEnabled) {
+    sig += `|scatter:${[
+      config.gpgpuMorphScatterDensity, config.gpgpuMorphScatterHeightMin,
+      config.gpgpuMorphScatterHeightMax, config.gpgpuMorphScatterSlopeMax,
+      config.gpgpuMorphScatterAlignNormal, config.gpgpuMorphScatterSpecies,
+      config.gpgpuMorphScatterScaleRandom, config.gpgpuMorphScatterRotRandom,
+      config.gpgpuMorphScatterBend,
+      config.gpgpuPcgGraphEnabled ? 1 : 0, cpuSourceHash(config.gpgpuPcgGraphData),
+    ].join(',')}`;
+  }
+  if (isCpuMorphActive(config) && config.gpgpuMaskMode !== 'off'
+    && config.gpgpuMaskMap && config.gpgpuMaskMap.length > 0) {
+    sig += `|mask:${[
+      config.gpgpuMaskMode, config.gpgpuMaskThreshold, config.gpgpuMaskInvert ? 1 : 0,
+      config.gpgpuMaskMapWidth, config.gpgpuMaskMapHeight,
+      cpuArrayHash(config.gpgpuMaskMap),
     ].join(',')}`;
   }
   // Age lifecycle (Phase X2): the initial age scatter is part of the
@@ -761,22 +815,17 @@ export function stepCpuParticles(
         vel[i3 + 1] = dvScratch[2] * strength;
         vel[i3 + 2] = dvScratch[1] * strength;
       }
-      pos[i3] += vel[i3] * step;
-      pos[i3 + 1] += vel[i3 + 1] * step;
-      pos[i3 + 2] += vel[i3 + 2] * step;
-      // Safety net: a particle that escapes the attractor volume is
-      // pulled softly back toward the core instead of flying off.
-      const d2 = pos[i3] * pos[i3] + pos[i3 + 1] * pos[i3 + 1] + pos[i3 + 2] * pos[i3 + 2];
-      if (d2 > bound * bound) {
-        const s = bound / Math.sqrt(d2);
-        pos[i3] *= s; pos[i3 + 1] *= s; pos[i3 + 2] *= s;
-        vel[i3] *= 0.4; vel[i3 + 1] *= 0.4; vel[i3 + 2] *= 0.4;
-      }
       // Morph inside attractor mode (Phase X2): the same relaxation
       // as the free-flight branch, evaluated in attractor units (the
       // normalised target scaled by the render divisor) against the
       // start-of-step position, then the OBJ normal kick — the order
-      // the velocity shader applies them in.
+      // the velocity shader applies them in. FIX-S1-E2: this block
+      // runs BEFORE the integration below, as in the free-flight
+      // branch; it used to run after it, so in the spread / frame
+      // space modes — whose loop head overwrites the velocity
+      // outright — the relaxation and the kick were discarded
+      // before they could ever move a particle, and in legacy /
+      // ring they landed a frame late.
       if (morphOn && morphTarget) {
         const i4 = i * 4;
         const ang = morphAngBase + morphTarget[i4 + 3] * morphPhaseGain;
@@ -790,6 +839,17 @@ export function stepCpuParticles(
         vel[i3 + 1] += (vwy - vel[i3 + 1]) * morphBlend;
         vel[i3 + 2] += (vwz - vel[i3 + 2]) * morphBlend;
         applyObjNormalKick(i, i3, ca, sa, extent);
+      }
+      pos[i3] += vel[i3] * step;
+      pos[i3 + 1] += vel[i3 + 1] * step;
+      pos[i3 + 2] += vel[i3 + 2] * step;
+      // Safety net: a particle that escapes the attractor volume is
+      // pulled softly back toward the core instead of flying off.
+      const d2 = pos[i3] * pos[i3] + pos[i3 + 1] * pos[i3 + 1] + pos[i3 + 2] * pos[i3 + 2];
+      if (d2 > bound * bound) {
+        const s = bound / Math.sqrt(d2);
+        pos[i3] *= s; pos[i3 + 1] *= s; pos[i3 + 2] *= s;
+        vel[i3] *= 0.4; vel[i3 + 1] *= 0.4; vel[i3 + 2] *= 0.4;
       }
     }
   } else {

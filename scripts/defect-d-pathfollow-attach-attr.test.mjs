@@ -62,8 +62,12 @@ check('attach slots resolve to the authored positions',
 const runtime = readFileSync(join(ROOT, 'components', 'useGpgpuRuntime.ts'), 'utf8');
 check('standing: the runtime resolves the attach predicate',
   runtime.includes('const pathFollowAttachAttrStands = resolvePathFollow(config).attach.active;'));
+// PIN RE-RECORDED 2026-12-02 (gap G): the orient term
+// (orientAttrStands) was appended after the attach term,
+// so the attach term is no longer the last one. The pin
+// now requires the term's presence, not its position.
 check('standing: the signature carries the attach term',
-  /const attrSignature = \([^)]*\|\| pathFollowAttachAttrStands\)/.test(runtime));
+  /const attrSignature = \([^)]*\|\| pathFollowAttachAttrStands(\s*\|\||\))/.test(runtime));
 
 // -- wiring point (b): the velocity pass's uAttrEnabled ---------------------------
 const passes = readFileSync(join(ROOT, 'components', 'gpgpuSimulationPasses.ts'), 'utf8');

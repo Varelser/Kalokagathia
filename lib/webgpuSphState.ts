@@ -274,7 +274,11 @@ fn sph_judge_main(@builtin(global_invocation_id) gid: vec3u) {
   for (var dz = -SPH_JUDGE_SCAN_CELLS; dz <= SPH_JUDGE_SCAN_CELLS; dz++) {
     for (var dy = -SPH_JUDGE_SCAN_CELLS; dy <= SPH_JUDGE_SCAN_CELLS; dy++) {
       for (var dx = -SPH_JUDGE_SCAN_CELLS; dx <= SPH_JUDGE_SCAN_CELLS; dx++) {
-        let cc = clamp(cell + vec3i(dx, dy, dz), vec3i(0), dimMax);
+        let cc = cell + vec3i(dx, dy, dz);
+        // FIX-S1-E1: same skip as the force path (values
+        // here are min / OR only, so this is cost and
+        // consistency, not a value change).
+        if (any(cc < vec3i(0)) || any(cc > dimMax)) { continue; }
         let ci = u32((cc.y * i32(gp.dimZ) + cc.z) * i32(gp.dimX) + cc.x);
         let rawCount = cellCount[ci];
         if (rawCount > gp.cap) { uncertain = true; }

@@ -56,6 +56,18 @@ export interface VelocityFragmentVariantOptions {
   // manner — only while the follow force or the attachment
   // hold can act (lib/gpgpuPathFollow.ts).
   pathFollow?: boolean;
+  // Same-system spawn (SPAWN stage 2): the birth-velocity
+  // supply (preamble uniform set + the birth handover
+  // segment in the main forces head), spliced in in the
+  // same manner — only while the mechanism stands
+  // (lib/gpgpuSpawnKin.ts: spawnKinActive).
+  spawnKin?: boolean;
+  // CROWD-BEHAVIOR stage 2: the behaviour multiplier
+  // supply stands (lib/gpgpuCrowdBehavior.ts:
+  // crowdBehaviorSupplyStands).
+  crowdBehavior?: boolean;
+  // Ocean live supply (OCEAN stage 2).
+  ocean?: boolean;
   // Phase 20 stage 2: crowd steering ('steer-seek' chunk +
   // its preamble uniform set), spliced in in the Phase 19
   // manner — only while the steer-seek keys are on.
@@ -91,6 +103,11 @@ export interface VelocityFragmentVariantOptions {
   // reflection segment), spliced in in the same manner — only
   // while the free-particles key is on.
   rigidFree?: boolean;
+  // Golden Showcase GS-06 (plan A, item 2): parked hold
+  // (main-forces hold segment keyed on the parked sentinel
+  // position), spliced in in the same manner — only while
+  // the FLIP reseeding key is on.
+  parkedHold?: boolean;
   // Grammar 2.0 stage 1 (slice 1A): live particle rules
   // (preamble uniform set + the main-forces live segment),
   // spliced in in the same manner — only while an effective
@@ -201,6 +218,12 @@ export interface VelocityFragmentVariantOptions {
   // localTimeVariantActive). The preamble set spends no
   // sampler, so the texture-unit count is unchanged.
   localTime?: boolean;
+  // B-REM-2 (defect B remainder, 2026-12-02): the mesh SDF
+  // sampler give-back — forwarded to buildVelocityPreamble
+  // and buildVelocityHelpers (see the preamble option note
+  // for the full design). Resolved in
+  // velocityVariantOptions as !isMeshSdfRequested(config).
+  meshSdfSamplerReturned?: boolean;
 }
 
 export const SIM_VEL_FRAG_PHASE19 =
@@ -290,7 +313,7 @@ export function buildVelocityFragment(customCode: string, forceOrder?: string, o
   // Phase 19 gate fix: a Phase 19 variant option rebuilds the
   // affected chunks in their variant form. With no variant on,
   // the historical paths above are untouched.
-  const hasVariant = !!options?.grainsFullScan || !!options?.flip3dCouple || !!options?.audioSwirl || !!options?.steeringSeek || !!options?.sphAkinci || !!options?.attractor2 || !!options?.attractor3 || !!options?.attractor4 || !!options?.grainsPileXsph || !!options?.crowd || !!options?.particleRules || !!options?.particleRulesLive || !!options?.spawnAlloc || !!options?.spawnEventDemand || !!options?.emitterVelocity || !!options?.emitterList || !!options?.fieldInstances || !!options?.fieldExt || !!options?.surfaceTension || !!options?.pathAssets || !!options?.crowdPathAssets || !!options?.relDrag || !!options?.targetSpeed || !!options?.ageFreeVelocity || !!options?.ageFreeForce || !!options?.meanderStandalone || !!options?.liquidSolver || !!options?.localTime || !!options?.rigidFree || !!options?.flowForce || !!options?.ruleVelEffects || !!options?.pathFollow;
+  const hasVariant = !!options?.grainsFullScan || !!options?.flip3dCouple || !!options?.audioSwirl || !!options?.steeringSeek || !!options?.sphAkinci || !!options?.attractor2 || !!options?.attractor3 || !!options?.attractor4 || !!options?.grainsPileXsph || !!options?.crowd || !!options?.particleRules || !!options?.particleRulesLive || !!options?.spawnAlloc || !!options?.spawnEventDemand || !!options?.emitterVelocity || !!options?.emitterList || !!options?.fieldInstances || !!options?.fieldExt || !!options?.surfaceTension || !!options?.pathAssets || !!options?.crowdPathAssets || !!options?.relDrag || !!options?.targetSpeed || !!options?.ageFreeVelocity || !!options?.ageFreeForce || !!options?.meanderStandalone || !!options?.liquidSolver || !!options?.localTime || !!options?.rigidFree || !!options?.parkedHold || !!options?.flowForce || !!options?.ruleVelEffects || !!options?.pathFollow || !!options?.spawnKin || !!options?.crowdBehavior || !!options?.ocean || !!options?.meshSdfSamplerReturned;
   const base = !hasVariant && (!forceOrder || isDefaultGpgpuForceOrder(forceOrder))
     ? SIM_VEL_FRAG
     : buildVelocityPreamble(options) + buildVelocityHelpers(options) + buildMainForcesFragment(forceOrder, options)

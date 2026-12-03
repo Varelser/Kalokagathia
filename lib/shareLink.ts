@@ -90,6 +90,40 @@ async function pipeThrough(bytes: Uint8Array, stream: AnyCompressionStream): Pro
   return new Uint8Array(buf);
 }
 
+/**
+ * Inflate deflate-raw bytes with a hard cap on the EXPANDED size,
+ * enforced while streaming: the read aborts as soon as the running
+ * total passes `cap`, so a deflate bomb is rejected having
+ * allocated at most one chunk beyond the cap instead of the whole
+ * expansion. Returns null when the cap is exceeded; stream errors
+ * propagate to the caller.
+ */
+async function inflateRawCapped(bytes: Uint8Array, cap: number): Promise<Uint8Array | null> {
+  const transform = new DecompressionStream('deflate-raw') as unknown as TransformStream<Uint8Array, Uint8Array>;
+  const reader = new Blob([bytes as BlobPart]).stream().pipeThrough(transform).getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value && value.byteLength > 0) {
+      total += value.byteLength;
+      if (total > cap) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 export async function encodeConfigPayload(
   name: string,
   config: unknown,
@@ -171,8 +205,8 @@ export async function decodeConfigPayload(
     if (typeof DecompressionStream === 'undefined') return null;
     const packed = base64UrlToBytes(payload);
     if (packed.length > 200_000) return null;
-    const raw = await pipeThrough(packed, new DecompressionStream('deflate-raw'));
-    if (raw.length > 2_000_000) return null;
+    const raw = await inflateRawCapped(packed, 2_000_000);
+    if (raw === null) return null;
     // Forward/backward compatibility rests on this decoder reading
     // only the fields it knows: unknown JSON fields are ignored, so
     // an older build reads a new link's config exactly as before,

@@ -520,11 +520,21 @@ const EXT_CFG = cfg({ gpgpuFieldInstances: INSTANCES_JSON, gpgpuFieldLayers: LAY
   const assets = readFileSync(join(ROOT, 'components', 'useGpgpuSimulationAssets.ts'), 'utf8');
   // Pin updated 2026-11-29 (Layer 1 WP11 phase C added config.glslSharedSnippets
   // to this dependency array; the field-ext entries themselves are unchanged).
+  // Pin updated 2026-12-02 (GS-06 registry registration stage):
+  // the velocity material effect's dependency array gained
+  // config.gpgpuFlipParkedHoldEnabled (GS-06 Plan A2, decision
+  // 2) — the follow-up deferred to the GS-06 line by
+  // GS17_PIN_FOLLOWUP_6.md §2.2, applied now that the GS-06
+  // keys are registered. The pinned tail is the measured
+  // current value; the entries between the GS-06 key and
+  // config.glslSharedSnippets (flow force, path follow, curve
+  // assets, attribute names) were inserted by their own lines
+  // after that follow-up was written.
   check('f assets: variant resolution + uniform entries wired',
     assets.includes('fieldExt: fieldInstancesExtended(config)')
     && assets.includes('surfaceTension: genericSurfaceTensionActive(config)')
     && assets.includes('uColFieldExtBase:      { value: 0 }')
-    && assets.includes('config.gpgpuSphSurfaceTensionAkinci, config.glslSharedSnippets, gl, velSimMat]'));
+    && assets.includes('config.gpgpuSphSurfaceTensionAkinci, config.gpgpuFlipParkedHoldEnabled, config.gpgpuFlowForceEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.glslSharedSnippets, gl, velSimMat]'));
 }
 
 console.log(`\n${checks} checks, ${failures} failures`);

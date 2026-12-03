@@ -5,6 +5,7 @@ import {
 import { IBL_GLSL_HELPERS } from "../lib/iblGlsl";
 import { LIGHT_SHADOW_GLSL } from "../lib/lightShadowMap";
 import { ageFreeEvalGlsl, ageFreeIntegralGlsl } from "../lib/gpgpuAgeFreeCurves";
+import { PBR_MATERIAL_GLSL, PBR_GEOM_APPLY_GLSL } from "../lib/gpgpuPbrMaterial";
 
 // ── Volumetric sphere sprite vertex ──
 // ── Volumetric sphere sprite vertex (builder form, Phase 30
@@ -489,6 +490,14 @@ export interface GeomShaderVariantOptions {
    *  projection. Off (the default) assembles the stock string
    *  byte-identically. */
   opacityMap?: boolean;
+  /** PBR material (PBR-1): splices the Principled BSDF core
+   *  (lib/gpgpuPbrMaterial.ts) into the fragment and shades
+   *  the interpolated surface normal with it right after
+   *  GEOM_FRAG_MID, replacing the stock colour sum (the
+   *  crack / shadow-map / opacity stages still apply after).
+   *  Stands only while pbrGeometryActive(config); off (the
+   *  default) assembles the stock strings byte-identically. */
+  pbr?: boolean;
 }
 
 const GEOM_AGE_CURVE5_INTEGRAL_WHOLE_CALL = /* glsl */ `kaloCurveIntegral5(1.0, uAgeCurveRotation[0], uAgeCurveRotation[1], uAgeCurveRotation[2], uAgeCurveRotation[3], uAgeCurveRotation[4])`;
@@ -669,11 +678,14 @@ export function buildGeomFragShader(options?: GeomShaderVariantOptions): string 
   const crack = !!options?.vellumCrack;
   const shadowMap = !!options?.shadowMap;
   const opacityMap = !!options?.opacityMap;
+  const pbr = !!options?.pbr;
   return GEOM_FRAG_HEAD
     + (crack ? GEOM_FRAG_CRACK_VARYING : '')
     + (shadowMap ? GEOM_FRAG_SHADOWMAP_VARYING : '')
     + (opacityMap ? GEOM_FRAG_OPACITY_MAP_UNIFORM : '')
+    + (pbr ? PBR_MATERIAL_GLSL : '')
     + GEOM_FRAG_MID
+    + (pbr ? PBR_GEOM_APPLY_GLSL : '')
     + (crack ? GEOM_FRAG_CRACK_DARKEN : '')
     + (shadowMap ? GEOM_FRAG_SHADOWMAP_APPLY : '')
     + (opacityMap ? GEOM_FRAG_OPACITY_MAP_APPLY : '')

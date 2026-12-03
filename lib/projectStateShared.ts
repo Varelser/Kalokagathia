@@ -22,7 +22,9 @@ export const PROJECT_SERIALIZATION_SCHEMA_VERSION = 2;
 
 export const DEFAULT_PROJECT_UI: ProjectUiState = {
   isPlaying: true,
-  isPanelOpen: true,
+  // isPanelOpen defaults to false (A1): the fallback only applies when a
+  // stored project carries no boolean value; stored values restore as-is.
+  isPanelOpen: false,
   videoExportMode: 'sequence',
   videoDurationSeconds: 8,
   videoFps: 30,

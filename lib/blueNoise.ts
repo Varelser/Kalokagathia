@@ -18,12 +18,17 @@ export const BLUE_NOISE_SIZE = 128;
 
 // Temporal rotation of the field (Wave C, foundation item 9
 // premise 1): sampling the field at a per-frame offset rotates
-// the sampling phase frame to frame, so a time series of frames
-// visits the whole field per pixel and averages converge. The
-// steps are coprime with the field size, so the offset sequence
-// has the full 128-frame period before it repeats.
+// the sampling phase frame to frame, so each pixel's time series
+// walks 128 distinct texels spread over the field and averages
+// converge. The steps are coprime with the field size, so the
+// offset sequence has the full 128-frame period before it
+// repeats. The steps must not sum to a multiple of the field
+// size: 37 + 91 = 128 pinned (x + y) mod 128 to 0 for every
+// frame and degenerated the walk onto one anti-diagonal
+// (FIX-S8-NOISE). 37 + 31 = 68 and 37 - 31 = 6, so both
+// diagonal coordinates move (32 and 64 residues).
 export const BLUE_NOISE_FRAME_STEP_X = 37;
-export const BLUE_NOISE_FRAME_STEP_Y = 91;
+export const BLUE_NOISE_FRAME_STEP_Y = 31;
 export const BLUE_NOISE_FRAME_PERIOD = BLUE_NOISE_SIZE;
 
 export function blueNoiseFrameOffset(frame: number): { x: number; y: number } {

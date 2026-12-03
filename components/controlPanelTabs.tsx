@@ -18,7 +18,6 @@ import { ControlPanelContentProps } from './controlPanelTabsShared';
 import { PARAMETER_CATALOG } from '../lib/parameterCatalog';
 import { BASIC_PRIMARY_KEYS, basicAppliesTo } from '../lib/basicPrimaryParameters';
 import { isSharedView, subscribeSharedView } from '../lib/shareLink';
-import { getParameterDescription } from '../lib/parameterDescriptions';
 import { NOTE_GUIDE_URL, NOTE_LINK_BY_KEY } from '../lib/noteBacklinks';
 import {
   CONTROL_KEY_DESCRIPTIONS,
@@ -26,6 +25,8 @@ import {
   getControlDescription,
   getControlNoteLink,
 } from '../lib/controlDescriptions';
+import { CONTROL_KEY_DESCRIPTIONS_EN, getControlDescriptionEn } from '../lib/controlDescriptionsEn';
+import { catalogDescription, useT, useUiLanguage } from '../lib/i18n';
 
 const FOLD_STORAGE_KEY = 'kalokagathia.folds.v1';
 type FoldMap = Record<string, boolean>;
@@ -62,6 +63,18 @@ export const loadDeckMode = (): DeckMode => {
 
 export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) => {
   const { activeTab, isPublicLibrary, config, activePresetId, isPresetTransitioning } = props;
+  // Stage 7: tooltip text follows the UI language; the passes below
+  // re-run when it changes so visible tips swap in place.
+  const language = useUiLanguage();
+  const t = useT();
+  const controlDescription = React.useCallback(
+    (label: string): string | undefined =>
+      language === 'en'
+        ? getControlDescriptionEn(label) ?? getControlDescription(label)
+        : getControlDescription(label),
+    [language],
+  );
+  const keyDescriptions = language === 'en' ? CONTROL_KEY_DESCRIPTIONS_EN : CONTROL_KEY_DESCRIPTIONS;
   const rootRef = React.useRef<HTMLDivElement>(null);
   const [changedOnly, setChangedOnly] = React.useState(false);
   const [audioView, setAudioView] = React.useState<TabView>(loadAudioView);
@@ -93,12 +106,17 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
     }
   }, [activePresetId, config, isPresetTransitioning]);
 
-  const changedKeys = React.useMemo(() => {
+  const localChangedKeys = React.useMemo(() => {
     const base = baselineRef.current;
     if (!base) return [] as string[];
     const cfg = config as unknown as Record<string, unknown>;
     return PARAMETER_CATALOG.filter((e) => cfg[e.key] !== base.snap[e.key]).map((e) => e.key);
   }, [config]);
+  // UI shell stage 5: ControlPanel lifts this same computation and
+  // passes it down, so the panel and the settings page share ONE
+  // changed-keys source (D-06 idea 3: no double management). The
+  // local computation remains only as the standalone fallback.
+  const changedKeys = props.changedKeys ?? localChangedKeys;
   const changedInTab = React.useMemo(
     () => PARAMETER_CATALOG.filter((e) => e.tab === activeTab && changedKeys.includes(e.key)).length,
     [activeTab, changedKeys],
@@ -135,7 +153,7 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
       const on = changed.has(entry.key);
       row.classList.toggle('mg-dot-on', on);
       row.classList.toggle('mg-dot-off', !on);
-      const desc = getParameterDescription(entry.key);
+      const desc = catalogDescription(entry.key, language);
       const note = NOTE_LINK_BY_KEY[entry.key];
       // Phase 4 guard: a catalog tip must never land on (or inside) a
       // segmented Toggle root — that element is a different control and gets
@@ -152,7 +170,7 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
         else delete row.dataset.note;
       }
     });
-  }, [activeTab]);
+  }, [activeTab, language]);
 
   // --- Control tooltips (Renewal Phase 4) ------------------------------------
   // The catalog pass above only covers numeric slider rows. This pass gives
@@ -169,7 +187,7 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
       const node = el as HTMLElement;
       if (node.dataset.tip) return;
       const label = node.getAttribute('data-control-tip-label') || '';
-      const desc = getControlDescription(label);
+      const desc = controlDescription(label);
       if (!desc) return;
       node.dataset.tip = desc;
       const note = getControlNoteLink(label);
@@ -179,8 +197,8 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
       const node = sel as HTMLSelectElement;
       if (node.dataset.tip) return;
       const aria = node.getAttribute('aria-label') || '';
-      if (aria && CONTROL_KEY_DESCRIPTIONS[aria]) {
-        node.dataset.tip = CONTROL_KEY_DESCRIPTIONS[aria];
+      if (aria && keyDescriptions[aria]) {
+        node.dataset.tip = keyDescriptions[aria];
         const note = CONTROL_KEY_NOTE_LINKS[aria];
         if (note) node.dataset.note = note;
         return;
@@ -199,7 +217,7 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
         el = el.parentElement;
       }
       if (!label) return;
-      const desc = getControlDescription(label);
+      const desc = controlDescription(label);
       if (!desc) return;
       node.dataset.tip = desc;
       const note = getControlNoteLink(label);
@@ -211,13 +229,13 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
       if (node.closest('[data-tip]') || node.closest('[data-control-tip-label]')) return;
       const text = (node.textContent || '').trim();
       if (!text || text.length > 40) return;
-      const desc = getControlDescription(text);
+      const desc = controlDescription(text);
       if (!desc) return;
       node.dataset.tip = desc;
       const note = getControlNoteLink(text);
       if (note) node.dataset.note = note;
     });
-  }, []);
+  }, [controlDescription, keyDescriptions]);
 
   // --- Basic (simple) mode ---------------------------------------------------
   // DOM post-processing pass in the same spirit as folds/change-dots: rows
@@ -346,9 +364,9 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
     };
     PARAMETER_CATALOG.filter((e) => e.tab === activeTab
       || (activeTab === 'ambient' && e.tab === 'audio' && e.key.startsWith('ambient'))).forEach((entry) => {
-      const desc = getParameterDescription(entry.key);
+      const desc = catalogDescription(entry.key, language);
       if (!desc) return;
-      const gloss = desc.split('。')[0].trim();
+      const gloss = desc.split(/[。.]/)[0].trim();
       if (!gloss) return;
       const label = entry.label.trim().toLowerCase();
       let hitEl: Element | undefined;
@@ -380,7 +398,7 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
       target.setAttribute('data-jp', gloss);
       target.setAttribute('data-jp-key', entry.key);
     });
-  }, [activeTab]);
+  }, [activeTab, language]);
 
   const applyFolds = React.useCallback(() => {
     const root = rootRef.current;
@@ -772,10 +790,10 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
           }}
           className="rounded-md px-3 py-1.5 text-[10px] tracking-wider text-[#a3a3a3] transition-colors hover:bg-white/[0.08] hover:text-white"
         >
-          すべて閉じる
+          {t('tabs.closeAll')}
         </button>
         {activeTab === 'audio' && (
-          <span className="flex items-center gap-1 rounded-md bg-[#171717] p-1" title="Audio タブの表示: 節（スライダ）/ グラフ（配線）">
+          <span className="flex items-center gap-1 rounded-md bg-[#171717] p-1" title={t('tabs.audioViewTitle')}>
             {(['panel', 'graph'] as TabView[]).map((view) => (
               <button
                 key={view}
@@ -785,7 +803,7 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
                   audioView === view ? 'bg-white/[0.14] text-white' : 'text-[#a3a3a3] hover:text-white'
                 }`}
               >
-                {view === 'panel' ? '節' : 'グラフ'}
+                {view === 'panel' ? t('tabs.viewPanel') : t('tabs.viewGraph')}
               </button>
             ))}
           </span>
@@ -797,14 +815,14 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
           className={`rounded-md px-3 py-1.5 text-[10px] tracking-wider transition-colors ${
             changedOnly ? 'bg-sky-300/15 text-sky-200' : 'text-[#a3a3a3] hover:bg-white/[0.08] hover:text-white'
           }`}
-          title="読み込んだプリセットから変更した項目だけを表示（水色ドットが変更印）"
+          title={t('tabs.changedOnlyTitle')}
         >
-          変更だけ表示{changedInTab > 0 ? ` (${changedInTab})` : ''}
+          {t('tabs.changedOnly')}{changedInTab > 0 ? ` (${changedInTab})` : ''}
         </button>
         {deckMode === 'basic' && basicAppliesTo(activeTab) && basicHiddenCount > 0 ? (
-          <span className="text-[10px] tracking-wider text-white/45">Basic表示中: {basicHiddenCount} 件の詳細設定を非表示（Pro 詳細で全て表示）</span>
+          <span className="text-[10px] tracking-wider text-white/45">{t('tabs.basicNote', { count: basicHiddenCount })}</span>
         ) : null}
-        {sharedView ? <span className="text-[10px] tracking-wider text-amber-200/80">共有リンクで表示中（AIオフ）</span> : null}
+        {sharedView ? <span className="text-[10px] tracking-wider text-amber-200/80">{t('tabs.sharedViewNote')}</span> : null}
       </div>
       <div className="mg-flow w-full" data-tab={activeTab}>
         <React.Suspense fallback={null}>

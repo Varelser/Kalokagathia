@@ -126,10 +126,20 @@ const cfg = (over) => ({ ...M.DEFAULT_CONFIG, ...over });
     count(frag, 'uniform sampler2D uColTex;') === 1
     && count(frag, 'uniform float uColWidth;') === 1
     && count(frag, 'uniform float uColHeight;') === 1);
-  check('b spawn-order give-back applied (sampler returned, normaliser declared)',
-    !frag.includes('uniform sampler2D uSpawnOrderTex;')
-    && count(frag, 'uniform float uSpawnOrderMaxDist;') === 1
-    && frag.includes('float v = clamp(length(texture2D(uInitPosTex, uv).xyz) / max(uSpawnOrderMaxDist, 1.0e-6), 0.0, 1.0);'));
+  // PIN RE-RECORDED 2026-12-02 (item 5(b) fix): the list
+  // variant no longer gives the spawn-order unit back —
+  // the order texture's G channel carries the twin's
+  // baked assignment, so the sampler stays, the gate
+  // read is the stock .r read, and the variant pays for
+  // its column sampler with the slope give-back instead
+  // (no uSlopeTex declaration). The give-back form
+  // returns only while a co-standing variant (live /
+  // flow / …) spends the unit. Record:
+  // kalokagathia-pro/expanded-ruler/item5b-assignment-fix-implementation-record-20261202.md
+  check('b spawn-order sampler kept, stock gate read, slope give-back applied',
+    count(frag, 'uniform sampler2D uSpawnOrderTex;') === 1
+    && frag.includes('float v = texture2D(uSpawnOrderTex, uv).r;')
+    && !frag.includes('uniform sampler2D uSlopeTex;'));
   check('b single-emitter law absent (uniforms, function, handover)',
     !frag.includes('uEmitterVelDir') && !frag.includes('vec3 kaloEmitterVelocity(vec2 uv) {')
     && !frag.includes('vel = kaloEmitterVelocity(vUv);'));

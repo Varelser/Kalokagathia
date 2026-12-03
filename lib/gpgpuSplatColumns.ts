@@ -159,8 +159,8 @@ function clamp(value: number, lo: number, hi: number): number {
  * null when the table carries no usable position columns or
  * no real (x, y) point (the attrPointCloud validity rule).
  */
-export function buildSplatColumns(table: DataTable, version = 0): SplatColumns | null {
-  const rows = Math.min(table.rows.length, SPLAT_COLUMNS_MAX_ROWS);
+export function buildSplatColumns(table: DataTable, version = 0, rowCap = SPLAT_COLUMNS_MAX_ROWS): SplatColumns | null {
+  const rows = Math.min(table.rows.length, rowCap);
   const cols = table.columns.length;
   if (rows === 0 || cols < 2) return null;
   const find = (name: string) => table.columns.findIndex((c) => c.trim().toLowerCase() === name);
@@ -209,22 +209,42 @@ export function buildSplatColumns(table: DataTable, version = 0): SplatColumns |
   const colorGs = fillColumn(table, colorCols[1], rows, 1);
   const colorBs = fillColumn(table, colorCols[2], rows, 1);
 
+  // FIX-S3-SHEDIT: the SH channels ride the table when it
+  // carries them — an ingested set's retained table has an
+  // shY column (and sh1_0..8 columns when the file carried
+  // degree-1 coefficients), so an edit rebuild through
+  // this builder used to drop both silently (shY: null,
+  // hasShY / hasSh1 hard-coded false). Read them when the
+  // full column set is present; absent columns keep the
+  // previous behaviour exactly.
+  const shYCol = find('shy');
+  const shYValues = shYCol >= 0 ? fillColumn(table, shYCol, rows, 1) : null;
+  const sh1Cols = Array.from({ length: 9 }, (_, k) => find(`sh1_${k}`));
+  let sh1Values: Float32Array | null = null;
+  if (sh1Cols.every((c) => c >= 0)) {
+    sh1Values = new Float32Array(rows * 9);
+    for (let k = 0; k < 9; k++) {
+      const colValues = fillColumn(table, sh1Cols[k], rows, 0);
+      for (let i = 0; i < rows; i++) sh1Values[i * 9 + k] = colValues[i];
+    }
+  }
+
   const payloads = fillSplatPayloads(rows, {
     xs: channelOf(xs), ys: channelOf(ys), zs: channelOf(zs),
     scaleXs: channelOf(scaleXs), scaleYs: channelOf(scaleYs), scaleZs: channelOf(scaleZs),
     quatXs: channelOf(quatXs), quatYs: channelOf(quatYs), quatZs: channelOf(quatZs), quatWs: channelOf(quatWs),
     opacities: channelOf(opacities),
     colorRs: channelOf(colorRs), colorGs: channelOf(colorGs), colorBs: channelOf(colorBs),
-    shY: null,
-  });
+    shY: shYValues ? channelOf(shYValues) : null,
+  }, sh1Values);
 
   return {
     table,
     count: rows,
     ...payloads,
     hasColor,
-    hasShY: false,
-    hasSh1: false,
+    hasShY: shYValues !== null,
+    hasSh1: sh1Values !== null,
     version,
   };
 }
@@ -309,7 +329,11 @@ function fillSplatPayloads(rows: number, ch: SplatPayloadChannels, sh1?: Float32
     let qz = readChannel(ch.quatZs, i);
     let qw = readChannel(ch.quatWs, i);
     const qLen = Math.hypot(qx, qy, qz, qw);
-    if (qLen > 1e-12) {
+    // FIX-S3-INGEST: a non-finite component makes qLen
+    // infinite, and Inf/Inf would write NaN into rotData;
+    // fall through to the identity branch instead (the
+    // NaN case already landed there via the comparison).
+    if (Number.isFinite(qLen) && qLen > 1e-12) {
       qx /= qLen;
       qy /= qLen;
       qz /= qLen;

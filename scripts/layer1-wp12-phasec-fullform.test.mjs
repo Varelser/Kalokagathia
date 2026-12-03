@@ -366,10 +366,17 @@ try {
     // Pin updated 2026-11-30 (GS-01 integration): the audio swirl
     // pair (gpgpuAudioSwirl / gpgpuAudioTrebleBlast) joined;
     // 1,761 -> 1,763 keys, fingerprint 16b0dc5f -> d9bf16fa.
-    check('e record: the fingerprint record reads 1,763 keys including the new key',
-      record.keyCount === 1763 && record.keyCount === record.keys.length
+    // Pin updated 2026-12-02 (GS-06R integration): the record was
+    // re-recorded (the GS-06 seven registered);
+    // 1,763 -> 1,890 keys, fingerprint d9bf16fa -> e18dbfa8.
+    // Pin updated 2026-12-03 (E03-S1b integration): the record was
+    // re-recorded (the eight gpgpuStrand keys registered);
+    // 1,890 -> 1,898 keys, fingerprint e18dbfa8 -> 83775d44;
+  // re-pinned by GS-18-FLOOR (2026-12-03): 1,898 -> 1,899 keys, fingerprint 83775d44 -> a6fb8b10.
+    check('e record: the fingerprint record reads 1,898 keys including the new key',
+      record.keyCount === 1899 && record.keyCount === record.keys.length
       && record.keys.includes('gpgpuLiquidAdaptiveEnabled')
-      && record.fingerprint === 'd9bf16fac7ac2721ef1f7b213a2783e2efc50d4c68abe7ad8f047fbb43fb8f30',
+      && record.fingerprint === 'a6fb8b1090270b2999e1302da8b39040d7eea709d671efc1f6e795d886d51cf6',
       `keyCount=${record.keyCount} fingerprint=${record.fingerprint}`);
   }
 

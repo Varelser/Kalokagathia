@@ -182,8 +182,11 @@ const N = S * S;
   const frag = readFileSync(join(ROOT, 'components', 'gpgpuShaderPyroVolume.ts'), 'utf8');
   check('fragment declares the shared field texture', frag.includes('uniform sampler2D uBlueNoise;'));
   check('fragment declares the frame uniform', frag.includes('uniform float uPyroFrame;'));
+  // PIN RE-RECORDED 2026-12-02 (FIX-S8-NOISE): step Y 91 -> 31 in both
+  // the TS constants and the GLSL mirror (91 summed with 37 to the
+  // field size and degenerated the rotation onto one anti-diagonal).
   check('fragment offset formula mirrors blueNoiseFrameOffset',
-    frag.includes('mod(f * 37.0, 128.0)') && frag.includes('mod(f * 91.0, 128.0)') && frag.includes('/ 128.0'));
+    frag.includes('mod(f * 37.0, 128.0)') && frag.includes('mod(f * 31.0, 128.0)') && frag.includes('/ 128.0'));
   check('fragment samples the field for the jitter', frag.includes('texture2D(uBlueNoise, uv).r'));
   check('old sin hash is gone', !frag.includes('43758.5453'));
   check('march still offsets by the jitter', frag.includes('pyroVolumeJitter(gl_FragCoord.xy)'));

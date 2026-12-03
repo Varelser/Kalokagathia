@@ -175,8 +175,14 @@ const pairBlock = computeSrc.slice(
   computeSrc.indexOf('export async function readbackWebGPUDiagSnapshotPair('),
   computeSrc.indexOf('export function ensureWebGPUFreeList'),
 );
-check('pair readback waits for the frame staged at call time',
-  pairBlock.includes('const target = state.diagStagedFrame;') && pairBlock.includes('snap.frame >= target'));
+// PIN RE-RECORDED 2026-12-02 (DEM S62 supply fix): the pair
+// target is the frame staged at call time when one is staged,
+// and the latest stepped frame otherwise (heavy scenes
+// invalidate the staging almost every step, so waiting only
+// for a staged frame never completes there). The wait still
+// requires snap.frame >= target.
+check('pair readback waits for a snapshot covering the target frame',
+  pairBlock.includes('const target = stagedAtEntry >= 0 ? stagedAtEntry : state.diagFrameCounter;') && pairBlock.includes('snap.frame >= target'));
 check('pair readback kicks the snapshot refresh while waiting',
   pairBlock.includes('refreshWebGPUDiagSnapshot(state);'));
 check('pair readback returns null instead of another route\'s data',
@@ -205,7 +211,7 @@ check('captureGrainsMetrics still reads posOut on the WebGL route',
 check('frame provider is registered async (WebGPU pair is awaited)',
   sceneSrc.includes('registerStateCacheFrameProvider(async () => {'));
 check('frame provider serves the WebGPU pair on the WebGPU route',
-  sceneSrc.includes('const pair = await readbackWebGPUDiagSnapshotPair(wg);'));
+  sceneSrc.includes('const pair = await readbackWebGPUDiagSnapshotPair(wg, 20000, ctx.webgpuPingIsA);')); // PIN RE-RECORDED 2026-12-02 (DEM freshness fix: the provider passes the ping side so the waiter can drive the on-demand capture floor)
 check('frame provider refuses when no WebGPU pair completes',
   sceneSrc.includes("error: 'webgpu-diag-readback-unavailable'"));
 

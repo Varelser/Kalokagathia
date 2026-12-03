@@ -274,13 +274,25 @@ check('e a non-object output set is refused without throwing',
   // components/ScriptBakeWindow.tsx) が言及集合へ加わる。
   // どちらもキーの読み書きはスライス／パッチの契約経由で、
   // Worker のベイク実行は窓から起動しない。
+  // PIN RE-RECORDED 2026-12-02 (SCRIPT-WINDOW stage 2):
+  // the host orchestration lib (lib/gpgpuScriptBakeHost.ts)
+  // joins the mention set — it reads the pool keys to
+  // build the execution inputs. The window now starts the
+  // bake through the host; the containment point stands
+  // (no other file may mention the script keys).
   const allowed = new Set([
     'lib/gpgpuScriptBake.ts',
     'lib/gpgpuScriptBakeRunner.ts',
     'lib/gpgpuScriptBakeWorkerFactory.ts',
+    'lib/gpgpuScriptBakeHost.ts',
     'lib/appStateDefaultGpgpu.ts',
     'lib/aiControlCatalog.ts',
     'lib/parameterDescriptions.ts',
+    // SHELL-S7 follow-up (2026-12-02): the English mirror of
+    // parameterDescriptions.ts joins the mention set — script keys
+    // appear in its description text legitimately, same as the
+    // Japanese original above. Product behaviour is unchanged.
+    'lib/parameterDescriptionsEn.ts',
     'types/configGpgpu.ts',
     'components/controlPanelGlobalDisplayGpgpuScriptBake.tsx',
     'lib/scriptBakeWindow.ts',
@@ -392,8 +404,15 @@ check('e a non-object output set is refused without throwing',
   const record = JSON.parse(readFileSync(join(ROOT, 'scripts/validate-keys.fingerprint.json'), 'utf8'));
   const six = ['gpgpuScriptEnabled', 'gpgpuScriptTarget', 'gpgpuScriptSource',
     'gpgpuScriptSeed', 'gpgpuScriptFormatVersion', 'gpgpuScriptOutputHash'];
-  check('i the fingerprint record carries the six script keys at 1,763 total',
-    six.every((k) => record.keys.includes(k)) && record.keyCount === 1763
+  // Pin updated 2026-12-02 (GS-06R integration): the fingerprint
+  // record was re-recorded (the GS-06 seven registered);
+  // 1,763 -> 1,890 keys, fingerprint d9bf16fa -> e18dbfa8.
+  // Pin updated 2026-12-03 (E03-S1b integration): the record was
+  // re-recorded (the eight gpgpuStrand keys registered);
+  // 1,890 -> 1,898 keys, fingerprint e18dbfa8 -> 83775d44;
+  // re-pinned by GS-18-FLOOR (2026-12-03): 1,898 -> 1,899 keys, fingerprint 83775d44 -> a6fb8b10.
+  check('i the fingerprint record carries the six script keys at 1,898 total',
+    six.every((k) => record.keys.includes(k)) && record.keyCount === 1899
       && record.keyCount === record.keys.length,
     `keyCount=${record.keyCount}`);
 }

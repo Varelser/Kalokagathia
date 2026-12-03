@@ -19,6 +19,8 @@ import {
   type ScriptBakeWindowHostMessage,
 } from '../lib/scriptBakeWindow';
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
+import { buildScriptBakeInputsForConfig, executeScriptBakeRun } from '../lib/gpgpuScriptBakeHost';
+import { createDefaultScriptBakeRunner } from '../lib/gpgpuScriptBakeWorkerFactory';
 
 const TARGET_LABELS: Record<GpgpuScriptTarget, string> = {
   attrBake: '属性ベイク',
@@ -41,8 +43,11 @@ const TARGET_LABELS: Record<GpgpuScriptTarget, string> = {
 //
 // The script's role is bake-stage computation only; it
 // never enters a real-time shader path. Running the
-// script (the Worker) is the bake side's responsibility
-// and is not wired from the panel or the window.
+// script (the Worker) is wired from the authoring window
+// through this host (SCRIPT-WINDOW stage 2): the window
+// asks, the host builds the inputs from the config's own
+// initial data, runs the bake, records the output hash
+// in the config, and returns the result to the window.
 export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
   const slice: GpgpuScriptConfigSlice = {
     gpgpuScriptEnabled: config.gpgpuScriptEnabled,
@@ -60,6 +65,8 @@ export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
   const openRef = React.useRef(false);
   const sliceRef = React.useRef(slice);
   sliceRef.current = slice;
+  const configRef = React.useRef(config);
+  configRef.current = config;
   const lastEchoedRef = React.useRef<string | null>(null);
 
   const postToWindow = React.useCallback((message: ScriptBakeWindowHostMessage) => {
@@ -100,6 +107,47 @@ export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
         if (patch.gpgpuScriptTarget !== undefined) updateConfig('gpgpuScriptTarget', patch.gpgpuScriptTarget);
         if (patch.gpgpuScriptSource !== undefined) updateConfig('gpgpuScriptSource', patch.gpgpuScriptSource);
         if (patch.gpgpuScriptSeed !== undefined) updateConfig('gpgpuScriptSeed', patch.gpgpuScriptSeed);
+      } else if (event.data.type === 'script-bake-window-run-bake') {
+        // SCRIPT-WINDOW stage 2: the window asks for a
+        // Worker bake of the draft it shows. The executed
+        // source stands in the config first (through the
+        // same validation as a patch), then the host runs
+        // the bake and returns the result.
+        const sessionId = event.data.sessionId;
+        const runSlice: GpgpuScriptConfigSlice = { ...sliceRef.current, gpgpuScriptSource: event.data.source };
+        const runValidation = validateScriptConfig(runSlice);
+        if (!runValidation.ok) {
+          postToWindow({
+            type: 'script-bake-window-bake-result',
+            sessionId,
+            ok: false,
+            summary: `ベイク実行: 失敗 — 設定全体の検証: ${runValidation.error}`,
+            outputHash: '',
+          });
+          return;
+        }
+        if (event.data.source !== sliceRef.current.gpgpuScriptSource) {
+          lastEchoedRef.current = JSON.stringify(runSlice);
+          updateConfig('gpgpuScriptSource', event.data.source);
+        }
+        setStatus('スクリプトベイクを実行中…');
+        void (async () => {
+          const inputs = buildScriptBakeInputsForConfig(configRef.current);
+          const outcome = await executeScriptBakeRun({
+            slice: runSlice,
+            inputs,
+            createRunner: createDefaultScriptBakeRunner,
+          });
+          if (outcome.ok) updateConfig('gpgpuScriptOutputHash', outcome.outputHash);
+          setStatus(outcome.summary.split('\n')[0] ?? '');
+          postToWindow({
+            type: 'script-bake-window-bake-result',
+            sessionId,
+            ok: outcome.ok,
+            summary: outcome.summary,
+            outputHash: outcome.outputHash,
+          });
+        })();
       } else if (event.data.type === 'script-bake-window-closed') {
         openRef.current = false;
         setWindowOpen(false);

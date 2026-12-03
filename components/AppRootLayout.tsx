@@ -4,8 +4,10 @@ import { AppScene } from './AppScene';
 import { CpuFallbackScene } from './CpuFallbackScene';
 import { setCpuFallbackSetting, useCpuFallback } from '../lib/cpuFallback';
 import { bootSafeMode, resetSafeMode, useSafeMode } from '../lib/safeMode';
+import { useT } from '../lib/i18n';
 import { FLIP3D_GRAINS_DOWNGRADE_NOTICE, useFlip3dGrainsDowngrade } from '../lib/flip3dAtlasDowngrade';
 import { AppComparePreview } from './AppComparePreview';
+import { ControlPanelHud } from './controlPanelHud';
 import { AppExecutionDiagnosticsOverlay } from './AppExecutionDiagnosticsOverlay';
 import { CanvasStreamWidget } from './canvasStreamWidget';
 import { getInterLayerContactAmount } from '../lib/appState';
@@ -24,12 +26,20 @@ import type { AudioLevels } from '../lib/audioControllerTypes';
 
 /**
  * UI shell stage 1 (2026-11-30): the four-edge open/close state and the
- * detail-sheet height live at the layout root now, not in ControlPanel,
+ * detail-sheet height live at the layout root, not in ControlPanel,
  * because the root grid tracks are driven by them. They are passed down
- * to the deck through ControlPanel's `shell` prop. Storage keys, value
- * shapes and defaults are unchanged from the ControlPanel era
- * (kalokagathia.edges.v1 / kalokagathia.sheetHeight.v1), so saved user
- * settings carry over as-is.
+ * to the deck through ControlPanel's `shell` prop.
+ *
+ * UI shell stage 2 (2026-12-01, prototype): the edges open on hover and
+ * can be pinned open with a click; the effective open state is
+ * pinned OR hovered. The stage-1 persisted key
+ * (kalokagathia.edges.v1) is intentionally NOT read any more
+ * (branch-1 decision (i): read-and-discard) — everyone starts
+ * all-closed with handles only, and only edges the user explicitly
+ * pins come back on the next load. Pin state is UI state, so it lives
+ * in a new small localStorage key (kalokagathia.edgePins.v1); no
+ * config keys are added and the sheet height key is unchanged
+ * (kalokagathia.sheetHeight.v1).
  */
 export interface ShellEdgeState {
   header: boolean;
@@ -37,21 +47,21 @@ export interface ShellEdgeState {
   shelf: boolean;
 }
 
-const EDGES_STORAGE_KEY = 'kalokagathia.edges.v1';
-const loadEdges = (): ShellEdgeState => {
-  const fallback: ShellEdgeState = {
-    header: true,
-    rail: true,
-    shelf: typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
-  };
+/** Edges that can report hover: the three pinnable edges plus the
+ *  bottom sheet (whose pin is App-owned isOpen, so it only hovers). */
+export type ShellHoverEdge = keyof ShellEdgeState | 'sheet';
+
+const EDGE_PINS_STORAGE_KEY = 'kalokagathia.edgePins.v1';
+const loadEdgePins = (): ShellEdgeState => {
+  const fallback: ShellEdgeState = { header: false, rail: false, shelf: false };
   try {
-    const raw = localStorage.getItem(EDGES_STORAGE_KEY);
+    const raw = localStorage.getItem(EDGE_PINS_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<ShellEdgeState>;
     return {
-      header: typeof parsed.header === 'boolean' ? parsed.header : fallback.header,
-      rail: typeof parsed.rail === 'boolean' ? parsed.rail : fallback.rail,
-      shelf: typeof parsed.shelf === 'boolean' ? parsed.shelf : fallback.shelf,
+      header: parsed.header === true,
+      rail: parsed.rail === true,
+      shelf: parsed.shelf === true,
     };
   } catch {
     return fallback;
@@ -106,6 +116,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   sequenceStepProgress,
   pointCloudCaptureRef,
 }) => {
+  const t = useT();
   // Perf stage 4: two-phase mount. The scene canvas mounts and paints
   // first; the control deck (top bar / rail / shelf / sheet / transport)
   // mounts after the first frame plus an idle window (Phase DK step A),
@@ -149,27 +160,110 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // mounted at all and the Canvas 2D degraded renderer takes its place.
   // The deck, shelf and transport below are untouched either way.
   const cpuFallback = useCpuFallback();
-  // UI shell stage 1: edge open/close state (persisted in
-  // kalokagathia.edges.v1) and the detail-sheet height override
-  // (kalokagathia.sheetHeight.v1) are owned here; the deck receives them
-  // via ControlPanel's shell prop. Plain setState on toggle — layout
-  // open/close no longer runs inside a View Transition (stage-1 sheet
-  // decision 6); the grid track transition animates instead.
-  const [edges, setEdges] = React.useState<ShellEdgeState>(loadEdges);
-  const toggleEdge = React.useCallback((key: keyof ShellEdgeState) => {
-    setEdges((prev) => {
+  // UI shell stage 2: the root owns the pin state (persisted in
+  // kalokagathia.edgePins.v1) and the transient hover state for all
+  // four edges; the effective open state handed to the deck and used
+  // for the grid tracks is pinned OR hovered. The sheet's pin is the
+  // App-owned isOpen (controlPanelProps), so the sheet only gains a
+  // hover term here. Plain setState on toggle — layout open/close
+  // does not run inside a View Transition (stage-1 sheet decision 6);
+  // the grid track transition animates instead.
+  const [edgePins, setEdgePins] = React.useState<ShellEdgeState>(loadEdgePins);
+  const [edgeHover, setEdgeHover] = React.useState<Record<ShellHoverEdge, boolean>>({
+    header: false,
+    rail: false,
+    shelf: false,
+    sheet: false,
+  });
+  const edgeCloseTimers = React.useRef<Partial<Record<ShellHoverEdge, number>>>({});
+  const handleEdgeHoverChange = React.useCallback((edge: ShellHoverEdge, hovering: boolean) => {
+    // Hover-open is a desktop behaviour: at ≤640px the deck is the
+    // touch overlay and its edges stay click-driven, exactly as in
+    // stage 1 (a tap has no reliable enter/leave pair).
+    if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 641px)').matches) return;
+    const timers = edgeCloseTimers.current;
+    if (timers[edge]) {
+      window.clearTimeout(timers[edge]);
+      timers[edge] = undefined;
+    }
+    if (hovering) {
+      setEdgeHover((prev) => (prev[edge] ? prev : { ...prev, [edge]: true }));
+    } else {
+      // Delayed close (320ms — the confirmed prototype's value):
+      // skimming an edge or crossing between handle and panel must
+      // not slam it shut.
+      timers[edge] = window.setTimeout(() => {
+        setEdgeHover((prev) => (prev[edge] ? { ...prev, [edge]: false } : prev));
+      }, 320);
+    }
+  }, []);
+  // UI shell stage 3c: the top panel (camera / background quick
+  // groups under the always bar) is transient UI state owned here
+  // because it sizes the top grid track. It is not persisted and no
+  // config key is involved; closing all edges (Esc) also closes it.
+  const [topPanelOpen, setTopPanelOpen] = React.useState(false);
+  const toggleTopPanel = React.useCallback(() => {
+    setTopPanelOpen((prev) => !prev);
+  }, []);
+  const toggleEdgePin = React.useCallback((key: keyof ShellEdgeState) => {
+    setEdgePins((prev) => {
       const next = { ...prev, [key]: !prev[key] };
       try {
-        localStorage.setItem(EDGES_STORAGE_KEY, JSON.stringify(next));
+        localStorage.setItem(EDGE_PINS_STORAGE_KEY, JSON.stringify(next));
       } catch {
         /* storage unavailable */
       }
       return next;
     });
   }, []);
+  const setSheetOpenRef = React.useRef(controlPanelProps.setIsOpen);
+  setSheetOpenRef.current = controlPanelProps.setIsOpen;
+  // Esc closes everything (stage-2 acceptance): hover opens end, pins
+  // are released and the sheet closes — the confirmed prototype's
+  // semantics. Pin state after Esc is the all-unpinned state, which is
+  // also what gets persisted.
+  const closeAllEdges = React.useCallback(() => {
+    Object.values(edgeCloseTimers.current).forEach((timer) => {
+      if (timer) window.clearTimeout(timer);
+    });
+    edgeCloseTimers.current = {};
+    setTopPanelOpen(false);
+    setEdgeHover({ header: false, rail: false, shelf: false, sheet: false });
+    setEdgePins((prev) => {
+      if (!prev.header && !prev.rail && !prev.shelf) return prev;
+      const next: ShellEdgeState = { header: false, rail: false, shelf: false };
+      try {
+        localStorage.setItem(EDGE_PINS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        /* storage unavailable */
+      }
+      return next;
+    });
+    setSheetOpenRef.current(false);
+  }, []);
+  const closeAllEdgesRef = React.useRef(closeAllEdges);
+  closeAllEdgesRef.current = closeAllEdges;
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) return;
+      closeAllEdgesRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+  React.useEffect(() => () => {
+    Object.values(edgeCloseTimers.current).forEach((timer) => {
+      if (timer) window.clearTimeout(timer);
+    });
+  }, []);
+  const edges: ShellEdgeState = {
+    header: edgePins.header || edgeHover.header,
+    rail: edgePins.rail || edgeHover.rail,
+    shelf: edgePins.shelf || edgeHover.shelf,
+  };
   const [sheetHeightVh, setSheetHeightVh] = React.useState<number | null>(loadSheetHeight);
   const [sheetDragging, setSheetDragging] = React.useState(false);
-  const sheetOpen = controlPanelProps.isOpen;
+  const sheetOpen = controlPanelProps.isOpen || edgeHover.sheet;
   // Delayed follow (stage-1 sheet, item 4): while the grid tracks
   // animate (0.22s) the scene wrapper keeps its current pixel size, so
   // the WebGL / CPU canvases are not re-allocated mid-animation; when
@@ -179,7 +273,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // freeze alive until 280ms after the last move.
   const sceneFreezeRef = React.useRef<HTMLDivElement>(null);
   const [frozenSceneSize, setFrozenSceneSize] = React.useState<{ width: number; height: number } | null>(null);
-  const layoutSignature = `${edges.header}|${edges.rail}|${edges.shelf}|${sheetOpen}|${sheetHeightVh}`;
+  const layoutSignature = `${edges.header}|${edges.rail}|${edges.shelf}|${sheetOpen}|${sheetHeightVh}|${topPanelOpen}`;
   const layoutSignatureRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (layoutSignatureRef.current === layoutSignature) return;
@@ -201,14 +295,21 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // full geometry (root pad 12 + panel + gap 8); closed edges take a
   // zero track and their collapsed strip overflows it. The sheet track
   // mirrors the panel height rule (min(--mg-sheet-h, 880px)) plus its
-  // 8px top margin; the transport is in-flow only while the sheet is
-  // open (8 + 48 + 12).
+  // 8px top margin. The transport track is permanently 68px
+  // (8 + 48 + 12), sheet open or closed (S2-E2-FIX, 2026-12-02): the
+  // stage-1 form made it in-flow only while the sheet was open and let
+  // the scene cell span down over it while closed, which the E-2 rule
+  // (the transport never overlaps the canvas, even stowed) forbids —
+  // the shipcheck measured a 48.0px overlap on the real GPU.
   const shellTrackStyle = {
-    '--mg-track-top': edges.header ? '60px' : '0px',
+    // Stage 3c: the top track grows by the top panel's height when
+    // the panel is open (measured in the stage-3 probe; the panel is
+    // one wrapped row of segment groups under the 40px bar).
+    '--mg-track-top': edges.header ? (topPanelOpen ? '118px' : '60px') : '0px',
     '--mg-track-rail': edges.rail ? '72px' : '0px',
     '--mg-track-shelf': edges.shelf ? '340px' : '0px',
     '--mg-track-sheet': sheetOpen ? `calc(min(${sheetHeightVh != null ? `${sheetHeightVh}dvh` : '30dvh'}, 880px) + 8px)` : '0px',
-    '--mg-track-transport': sheetOpen ? '68px' : '0px',
+    '--mg-track-transport': '68px',
     ...(config.backgroundHex ? { backgroundColor: config.backgroundHex } : {}),
   } as React.CSSProperties;
   // Safe mode (Phase 15, Abyssal B): boot the crash-flag ladder
@@ -301,14 +402,16 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     {safeMode.level > 0 && (
       <div className="absolute left-1/2 top-2 z-[999] flex -translate-x-1/2 items-center gap-3 rounded border border-amber-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-amber-200">
         <span>
-          {safeMode.crashedLastTime ? '前回のセッションが異常終了したため、' : ''}セーフモード（段階 {safeMode.level}/3: {safeMode.step.name}）で起動しています
+          {safeMode.crashedLastTime
+            ? `${t('app.safeModePrefix')}${t('app.safeModeBanner', { level: safeMode.level, step: safeMode.step.name })}`
+            : t('app.safeModeBannerPlain', { level: safeMode.level, step: safeMode.step.name })}
         </span>
         <button
           type="button"
           className="underline"
           onClick={() => { resetSafeMode(); window.location.reload(); }}
         >
-          通常モードに戻す
+          {t('app.returnToNormal')}
         </button>
       </div>
     )}
@@ -352,6 +455,11 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
         sequenceStepProgress={sequenceStepProgress}
       />
       </div>
+      {/* UI shell stage 4: the auto-dismiss HUD lives in the scene
+          cell (not the freeze wrapper, whose size is held during
+          track animations) so it always hugs the visible scene
+          area. Display-only, pointer-events:none. */}
+      <ControlPanelHud />
     </div>
     {panelReady && (
       <React.Suspense fallback={null}>
@@ -359,7 +467,12 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
           {...controlPanelProps}
           shell={{
             edges,
-            onToggleEdge: toggleEdge,
+            pinnedEdges: edgePins,
+            onTogglePin: toggleEdgePin,
+            onEdgeHoverChange: handleEdgeHoverChange,
+            topPanelOpen,
+            onToggleTopPanel: toggleTopPanel,
+            sheetPeekOpen: edgeHover.sheet,
             sheetHeightVh,
             onSheetHeightVhChange: setSheetHeightVh,
             onSheetDragActiveChange: setSheetDragging,
@@ -371,7 +484,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     <AppExecutionDiagnosticsOverlay config={config} />
     {cinema && hint && (
       <div className="mg-cinema-hint pointer-events-none absolute bottom-6 left-1/2 z-[90] -translate-x-1/2 rounded-full border border-white/20 bg-black/55 px-4 py-2 text-[11px] tracking-wider text-white/85 backdrop-blur-md">
-        鑑賞モード — H / Esc（モバイルは画面タップ）でUIを戻す
+        {t('app.viewingModeHint')}
       </div>
     )}
   </div>

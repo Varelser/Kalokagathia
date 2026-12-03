@@ -107,6 +107,7 @@ import {
   type PathGeometry,
 } from './pathGeometry';
 import { layoutTextExtrudeContours } from './textExtrude';
+import { resolveGraphShapePoints } from './gpgpuShapeGraph';
 import type { VectorContour } from './vectorBoolean';
 import {
   applyDeformOps,
@@ -119,7 +120,7 @@ import {
   type DistOp,
 } from './gpgpuDistribution';
 
-export type ShapeStackSourceKind = 'emit' | 'shape' | 'path' | 'text';
+export type ShapeStackSourceKind = 'emit' | 'shape' | 'path' | 'text' | 'graph';
 
 /**
  * One source description, in the fat-interface style of the
@@ -150,6 +151,9 @@ export interface ShapeStackSourceSpec {
   /** text: glyph flattening tolerance; 0 = the text
    *  pipeline's own default. */
   flatness: number;
+  /** graph: the shape graph asset's name
+   *  (GEOMETRY-REGION stage 2). */
+  graphName: string;
 }
 
 /** The authored stack: one source plus the two columns. */
@@ -182,6 +186,13 @@ export interface ShapeStackSupply {
    *  holds it the same way); null / absent = a text source
    *  cannot resolve. */
   font?: Font | null;
+  /** The shape graph asset document, for the graph source
+   *  (session-supplied like the font); null / absent = a
+   *  graph source cannot resolve. */
+  shapeGraphAssets?: string | null;
+  /** The curve asset document the graph recipes may draw
+   *  on, for the graph source. */
+  curveAssets?: string | null;
 }
 
 /** The resolved point set, in the bake lanes' conventions. */
@@ -197,7 +208,7 @@ export interface ShapeStackPoints {
   alpha: Float32Array | null;
 }
 
-const SOURCE_KINDS: ReadonlySet<string> = new Set(['emit', 'shape', 'path', 'text']);
+const SOURCE_KINDS: ReadonlySet<string> = new Set(['emit', 'shape', 'path', 'text', 'graph']);
 const SUBPATH_MODES: ReadonlySet<string> = new Set(['proportional', 'even', 'first']);
 
 function finiteOr(value: unknown, fallback: number): number {
@@ -222,6 +233,7 @@ function baseSource(kind: ShapeStackSourceKind): ShapeStackSourceSpec {
     subpathMode: 'proportional',
     text: '',
     flatness: 0,
+    graphName: '',
   };
 }
 
@@ -296,11 +308,14 @@ export function parseShapeStack(raw: string | null | undefined): ShapeStackSpec 
     if (typeof mode === 'string' && SUBPATH_MODES.has(mode)) {
       source.subpathMode = mode as MorphPathSubpathMode;
     }
-  } else {
-    // text
+  } else if (kind === 'text') {
     if (typeof s.text !== 'string' || s.text.length === 0) return null;
     source.text = s.text;
     source.flatness = positiveOr(s.flatness, 0);
+  } else {
+    // graph
+    if (typeof s.graphName !== 'string' || s.graphName.length === 0) return null;
+    source.graphName = s.graphName;
   }
   return {
     source,
@@ -500,6 +515,28 @@ export function resolveShapeStackPoints(
       normals: null,
       alpha: null,
     };
+  } else if (src.kind === 'graph') {
+    // graph: the asset documents come from the supply
+    // (session material, like the font); the recipe's
+    // point set cycles to the requested count and its
+    // normals ride along.
+    const set = resolveGraphShapePoints(src.graphName, supply.shapeGraphAssets, supply.curveAssets);
+    if (!set || set.positions.length < 3) return null;
+    const setCount = Math.floor(set.positions.length / 3);
+    const positions = new Float32Array(count * 3);
+    const normals = set.normals ? new Float32Array(count * 3) : null;
+    for (let i = 0; i < count; i++) {
+      const sIdx = i % setCount;
+      positions[i * 3] = set.positions[sIdx * 3];
+      positions[i * 3 + 1] = set.positions[sIdx * 3 + 1];
+      positions[i * 3 + 2] = set.positions[sIdx * 3 + 2];
+      if (normals && set.normals) {
+        normals[i * 3] = set.normals[sIdx * 3];
+        normals[i * 3 + 1] = set.normals[sIdx * 3 + 1];
+        normals[i * 3 + 2] = set.normals[sIdx * 3 + 2];
+      }
+    }
+    base = { count, positions, normals, alpha: null };
   } else {
     // text: the font comes from the supply (session
     // material, never authored); without it the source

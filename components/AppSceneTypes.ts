@@ -47,4 +47,27 @@ export type AppSceneProps = {
    *  enables it; embed / compare scenes keep the static DPR range
    *  from getAdaptiveDprRange() exactly as before. */
   dynResEnabled?: boolean;
+  /** FIX-B2-PREVIEWREG: whether this scene's DeterministicRenderManager
+   *  claims the module-global deterministic render handler
+   *  (lib/deterministicRender.ts keeps exactly one). Default true --
+   *  the main scene is the registrant. Display-only preview scenes
+   *  (the shelf hover preview and the compare preview) pass false:
+   *  a preview mount used to overwrite the main scene's registration
+   *  and its unmount cleanup then nulled it, so every deterministic
+   *  caller (wedge sweep, Render-tab export, state-cache capture)
+   *  failed with 'deterministic renderer is not ready' for the
+   *  rest of the session. */
+  deterministicRenderEnabled?: boolean;
+  /** FIX-B2-FRAMEPROVIDER: whether this scene's GPGPU system
+   *  claims the module-global state-cache frame provider
+   *  (lib/gpgpuStateCacheCapture.ts keeps exactly one). Default
+   *  true — the main scene is the registrant. Display-only
+   *  preview scenes (the shelf hover preview and the compare
+   *  preview) pass false, for the same reason as
+   *  deterministicRenderEnabled above: a preview mount used to
+   *  overwrite the main scene's registration and its unmount
+   *  cleanup then nulled it, so the state-cache capture job
+   *  (Play tab) and the deterministic measurement lost their
+   *  provider for the rest of the session. */
+  stateCacheFrameProviderEnabled?: boolean;
 };

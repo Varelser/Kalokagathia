@@ -610,7 +610,13 @@ export function grainsApplyVelocityUpdate(
   opts: { dt: number; speed: number; blend: number; grainsSize: number; rho?: number; rho0?: number },
 ): GrainsVec3 {
   const { dt, speed, blend, grainsSize } = opts;
-  if (!(blend > 0) || !(dt > 0)) return vel;
+  // FIX-S1-E4: speed <= 0 (a stopped simulation or a zero
+  // speed scale) must not reach the reconstruction: its
+  // denominator floors at 1e-9, so any sub-teleport
+  // displacement would be amplified by up to ~1e9 into the
+  // velocity. A non-finite speed is rejected the same way.
+  // The GLSL twin carries the same guard (uSpeed > 0.0).
+  if (!(blend > 0) || !(dt > 0) || !(speed > 0) || !Number.isFinite(speed)) return vel;
   if (posIn.y <= GRAINS_PARKED_Y || posOut.y <= GRAINS_PARKED_Y) return vel;
   if (posOut.age < posIn.age) return vel;
   if (Math.abs(posOut.age - posIn.age - dt) > 2 * dt) return vel;
@@ -786,7 +792,14 @@ export function grainsComputeDensityLambdas(
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
       cnt++;
       r += grainsPoly6(d, h);
-      const gc = (spikyCoef * (h - d) * (h - d)) / d;
+      // FIX-S1-C2: the gradient denominator is floored at
+      // 1e-4 — the same regularisation the GLSL twin's
+      // grainsSpikyFactor already carries. Without it, a
+      // near-coincident pair (d ~ 1e-12) makes gc overflow
+      // to Infinity, gsq becomes Inf/Inf and lambda comes
+      // out NaN, which then propagates to every neighbour.
+      // For d >= 1e-4 the value is bit-identical to before.
+      const gc = (spikyCoef * (h - d) * (h - d)) / Math.max(d, 0.0001);
       const gx = gc * dx; const gy = gc * dy; const gz = gc * dz;
       gsx += gx; gsy += gy; gsz += gz;
       gsq += gx * gx + gy * gy + gz * gz;
@@ -820,12 +833,20 @@ export function grainsDensityCorrection(
     const dy = positions[index].y - positions[j].y;
     const dz = positions[index].z - positions[j].z;
     const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const gc = (spikyCoef * (h - d) * (h - d)) / d;
+    // FIX-S1-C2: same floored gradient denominator as the
+    // lambda twin above (mirrors grainsSpikyFactor).
+    const gc = (spikyCoef * (h - d) * (h - d)) / Math.max(d, 0.0001);
     const s = ((lambdas[index] + lambdas[j]) / r0) * gc;
     cx += s * dx; cy += s * dy; cz += s * dz;
   }
   cx *= stiffness; cy *= stiffness; cz *= stiffness;
   const len = Math.sqrt(cx * cx + cy * cy + cz * cz);
+  // FIX-S1-C2: a non-finite length (e.g. a NaN lambda
+  // arriving from any upstream source) must not slip past
+  // the cap — `len > cap` is false for NaN, which used to
+  // let NaN coordinates straight through. No correction
+  // is the safe output.
+  if (!Number.isFinite(len)) return { x: 0, y: 0, z: 0 };
   const cap = gd / 2;
   if (len > cap) { const k = cap / len; cx *= k; cy *= k; cz *= k; }
   return { x: cx, y: cy, z: cz };

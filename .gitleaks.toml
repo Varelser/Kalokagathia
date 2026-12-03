@@ -91,3 +91,66 @@ fingerprints = [
 paths = [
   "lib/keyRegistry/key_registry\\.json",
 ]
+
+# Exception 3 (added 2026-12-04, v2.38.0 shipment):
+#   components/controlPanelPlayTabShelf.tsx lines 110 and 132,
+#   components/controlPanelTabs.tsx line 31,
+#   lib/recentItems.ts line 30,
+#   lib/aiControlCatalog.ts line 1251.
+#   The first four flagged lines are localStorage key NAME constants
+#     PIN_STORAGE_KEY = 'kalokagathia.pins.v1'
+#     SHELF_FOLD_STORAGE_KEY = 'kalokagathia.folds.v1'
+#     FOLD_STORAGE_KEY = 'kalokagathia.folds.v1'
+#     RECENT_ITEMS_STORAGE_KEY = 'kalokagathia.recentPresets.v1'
+#   and the fifth is a product parameter key NAME
+#     { key: 'gpgpuAux2EmitShape' }
+#   in the AI control catalog. None of them is a credential, token or
+#   API key; the generic-api-key rule matched the identifier/value
+#   shape only. False positives, verified by reading every flagged
+#   line (full-tree scan of the shipment set: 47 generic-api-key
+#   findings, all audited as this same class; the remaining 42 are
+#   already covered by Exceptions 1 and 2). The staged-diff scan of
+#   the v2.38.0 commit surfaced only lib/recentItems.ts:30 (a new
+#   file); the other four lines sit in unchanged regions of modified
+#   files and are allowlisted here so future scans stay clean.
+
+[[allowlists]]
+description = "Audited false positives: localStorage key names in components/controlPanelPlayTabShelf.tsx (not credentials)."
+condition = "AND"
+fingerprints = [
+  "components/controlPanelPlayTabShelf.tsx:generic-api-key:110",
+  "components/controlPanelPlayTabShelf.tsx:generic-api-key:132",
+]
+paths = [
+  "components/controlPanelPlayTabShelf\\.tsx",
+]
+
+[[allowlists]]
+description = "Audited false positive: localStorage key name in components/controlPanelTabs.tsx (not a credential)."
+condition = "AND"
+fingerprints = [
+  "components/controlPanelTabs.tsx:generic-api-key:31",
+]
+paths = [
+  "components/controlPanelTabs\\.tsx",
+]
+
+[[allowlists]]
+description = "Audited false positive: localStorage key name in lib/recentItems.ts (not a credential)."
+condition = "AND"
+fingerprints = [
+  "lib/recentItems.ts:generic-api-key:30",
+]
+paths = [
+  "lib/recentItems\\.ts",
+]
+
+[[allowlists]]
+description = "Audited false positive: product parameter key name in lib/aiControlCatalog.ts (not a credential)."
+condition = "AND"
+fingerprints = [
+  "lib/aiControlCatalog.ts:generic-api-key:1251",
+]
+paths = [
+  "lib/aiControlCatalog\\.ts",
+]

@@ -38,6 +38,8 @@ export const AppComparePreview: React.FC<AppComparePreviewProps> = ({
         <AppScene
           audioRef={audioRef}
           config={compareConfig}
+          deterministicRenderEnabled={false}
+          stateCacheFrameProviderEnabled={false}
           interLayerContactAmount={getInterLayerContactAmount(compareConfig)}
           isPlaying={isPlaying}
           isSequencePlaying={isSequencePlaying}

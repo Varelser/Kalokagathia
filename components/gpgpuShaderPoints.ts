@@ -5,6 +5,7 @@ import { ageFreeEvalGlsl } from '../lib/gpgpuAgeFreeCurves';
 import { EXTRA_LIGHT_UNITS, lightUnitComputeGlsl, lightUnitUniformsGlsl } from '../lib/gpgpuLightUnits';
 import { OIT_ACCUM_UNIFORMS_GLSL, OIT_WEIGHT_GLSL } from '../lib/oitComposite';
 import { SCENE_DEPTH_GLSL } from '../lib/sceneDepth';
+import { PBR_MATERIAL_GLSL, PBR_POINTS_APPLY_GLSL } from '../lib/gpgpuPbrMaterial';
 
 // Sprite sheet (Phase AD): GLSL twins of lib/spriteSheet.ts
 // (spriteFrameIndex / spriteSheetUv — same formulas, so the
@@ -869,6 +870,13 @@ export interface DrawShaderVariantOptions {
    *  off (the default) assembles the stock strings
    *  byte-identically. */
   oitAccum?: boolean;
+  /** PBR material (PBR-1): the fragment gains the Principled
+   *  BSDF core (lib/gpgpuPbrMaterial.ts) and the point sprite
+   *  is shaded as a sphere, replacing the stock colour right
+   *  before the output line. Stands only while
+   *  pbrPointsActive(config); off (the default) assembles the
+   *  stock strings byte-identically. */
+  pbr?: boolean;
 }
 
 const DRAW_AGE_CURVE5_SIZE_CALL = /* glsl */ `kaloEvalCurve5(vNormAge, uAgeCurveSize[0], uAgeCurveSize[1], uAgeCurveSize[2], uAgeCurveSize[3], uAgeCurveSize[4])`;
@@ -1405,6 +1413,7 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   const ageFreeOpacity = !!options?.ageFreeOpacity;
   const oitAccum = !!options?.oitAccum;
   const oitDepth = !!options?.oitDepth || oitAccum;
+  const pbr = !!options?.pbr;
   const nodeColorGlsl = typeof options?.nodeColorGlsl === 'string' && options.nodeColorGlsl.length > 0
     ? options.nodeColorGlsl
     : null;
@@ -1424,12 +1433,14 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
     + (oitAccum ? DRAW_FRAG_OIT_ACCUM_CHUNK : (oitDepth ? DRAW_FRAG_OIT_DEPTH_VARYING : ''))
     + (ageFreeOpacity ? ageFreeEvalGlsl('opacity') : '')
     + (nodeColorGlsl ? `\n${nodeColorGlsl}\n` : '')
+    + (pbr ? PBR_MATERIAL_GLSL : '')
     + midA
     + (cluster ? DRAW_FRAG_CLUSTER_ASSIGN : '')
     + DRAW_FRAG_MID_B
     + (nodeColorGlsl ? DRAW_FRAG_NODE_COLOR_ASSIGN : '')
     + (crack ? DRAW_FRAG_CRACK_DARKEN : '')
     + (shadowMap ? DRAW_FRAG_SHADOWMAP_APPLY : '')
+    + (pbr ? PBR_POINTS_APPLY_GLSL : '')
     + DRAW_FRAG_TAIL;
   // Age free curve (B4): the opacity target's evaluation
   // swaps to the free curve while the variant stands. The

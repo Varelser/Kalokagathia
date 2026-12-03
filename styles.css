@@ -388,6 +388,17 @@
    and the transport overlays that bottom edge exactly as before.
    At ≤640px none of this applies: the deck stays the overlay it was,
    and the scene cell keeps the absolute inset-0 base rule below.
+
+   S2-E2-FIX (2026-12-02): the transport paragraph above is superseded.
+   The pre-ship real-GPU check (S2-1) measured the stowed transport
+   overlapping the canvas bottom by 48.0px, which the E-2 rule (the
+   transport never overlaps the canvas, even stowed) forbids. The
+   transport track is now permanently 68px and the scene cell always
+   stays in its own row, so the all-closed canvas is the viewport
+   minus the transport track. The rail / shelf bottom margins that
+   existed to clear the overlay band are reduced to match, and the
+   stage-4 HUD lift is kept only at ≤640px, where the deck is still
+   an overlay. At ≤640px this block still does not apply.
    ========================================================================== */
 .mg-scene-cell { position: absolute; inset: 0; }
 .mg-scene-freeze { position: absolute; inset: 0; }
@@ -418,11 +429,17 @@
     min-width: 0;
     min-height: 0;
   }
-  /* Sheet closed: the scene reaches the viewport bottom and the
-     transport overlays its bottom edge, exactly as before stage 1. */
-  .mg-root:not(.mg-sheet-open) .mg-scene-cell { grid-row: 2 / -1; }
+  /* The scene cell always stays in the scene row (S2-E2-FIX,
+     2026-12-02): the stage-1 span rule that stretched it over the
+     sheet and transport rows while the sheet was closed is removed,
+     because the transport now permanently owns the bottom track and
+     the E-2 rule forbids the canvas under it. */
   .mg-topbar { grid-area: top; align-self: start; margin: 12px 12px 8px; z-index: 50; }
-  .mg-rail { grid-area: rail; margin: 48px 8px 68px 12px; z-index: 50; }
+  /* Bottom margin 12px (was 68px): the 68px inset existed to clear
+     the transport overlay band; the transport now sits in its own
+     track below this row (S2-E2-FIX, 2026-12-02), so the inset only
+     needs to match the other edges. */
+  .mg-rail { grid-area: rail; margin: 48px 8px 12px 12px; z-index: 50; }
   .mg-root.mg-header-open .mg-rail { margin-top: 0; }
   .mg-root.mg-sheet-open .mg-rail { margin-bottom: 0; }
   .mg-shelf-anchor {
@@ -430,7 +447,9 @@
     grid-row: 2 / span 2;
     position: static;
     justify-self: end;
-    margin: 48px 12px 68px 8px;
+    /* Bottom margin 12px (was 68px), same reason as the rail above:
+       the transport overlay band it cleared is now a grid track. */
+    margin: 48px 12px 12px 8px;
   }
   .mg-root.mg-header-open .mg-shelf-anchor { margin-top: 0; }
   .mg-root.mg-sheet-open .mg-shelf-anchor { margin-bottom: 0; }
@@ -451,6 +470,42 @@
 }
 @media (min-width: 641px) and (prefers-reduced-motion: reduce) {
   .mg-root { transition: none; }
+}
+
+/* ==========================================================================
+   UI shell stage 4 (2026-12-02): the auto-dismiss HUD. The layer sits
+   inside the scene cell, above the canvas, and is pointer-events:none
+   end to end so it can never intercept scene input. Two channels,
+   mirroring the confirmed shell prototype: the value readout at the
+   bottom-left (30px light numerals + letterspaced caption) and the
+   preset toast at the top-center. While the sheet is closed the
+   transport overlays the scene's bottom edge, so the value readout
+   lifts above that band; with the sheet open the scene cell ends
+   above the transport and the readout hugs the cell's own bottom.
+   (S2-E2-FIX, 2026-12-02: at ≥641px the transport now permanently
+   owns its grid track, so the cell always ends above it and the
+   readout always hugs the cell bottom; the lift below survives only
+   at ≤640px, where the deck is still an overlay.)
+   Cinema mode hides the layer entirely. Text carries a soft dark
+   shadow instead of a background plate (the prototype's form); on
+   very bright scenes the shadow halo keeps it legible — a contrast
+   pass belongs to stage 6.
+   ========================================================================== */
+.mg-hud-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 30; }
+.mg-hud-value-wrap { position: absolute; left: 24px; bottom: 24px; opacity: 0; transition: opacity 0.18s ease; }
+@media (max-width: 640px) {
+  .mg-root:not(.mg-sheet-open) .mg-hud-value-wrap { bottom: 88px; }
+}
+.mg-hud-value-wrap.mg-hud-show { opacity: 1; }
+.mg-hud-value { font-size: 30px; font-weight: 300; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; line-height: 1.05; color: rgba(255, 255, 255, 0.95); text-shadow: 0 1px 14px rgba(0, 0, 0, 0.55), 0 0 2px rgba(0, 0, 0, 0.35); }
+.mg-hud-label { font-size: 10px; letter-spacing: 0.24em; text-transform: uppercase; color: rgba(255, 255, 255, 0.55); margin-top: 4px; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.55); }
+.mg-hud-toast { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); max-width: 80%; text-align: center; opacity: 0; transition: opacity 0.25s ease; }
+.mg-hud-toast.mg-hud-show { opacity: 1; }
+.mg-hud-toast-name { font-size: 15px; font-weight: 300; letter-spacing: 0.14em; color: rgba(255, 255, 255, 0.92); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 14px rgba(0, 0, 0, 0.55), 0 0 2px rgba(0, 0, 0, 0.35); }
+.mg-hud-toast-sub { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: rgba(255, 255, 255, 0.5); margin-top: 3px; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.55); }
+.mg-cinema .mg-hud-layer { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .mg-hud-value-wrap, .mg-hud-toast { transition: none; }
 }
 
 /* ==========================================================================
@@ -499,11 +554,51 @@
      between the root's own padding, above the other edges. Closed, the
      anchor is just the handle strip on the right edge. */
   .mg-deck .mg-shelf-anchor {
-    top: 8px;
+    /* B6-FIX H1 (2026-12-03): the small-screen override used to pull
+       the anchor's top to 8px, which stretched the closed handle
+       strip over the stowed top bar and blocked the top-expand
+       button's click (shipcheck S3-2). The top now keeps the base
+       rule's origin — below the bar (root pad + bar height + gap:
+       44px stowed, 56px with the header open) — so the handle never
+       overlaps the bar. The drawer is 36px shorter than before;
+       on small screens it is an overlay either way. */
     bottom: calc(8px + env(safe-area-inset-bottom, 0px));
     z-index: 60;
   }
   .mg-deck .mg-shelf-anchor-open { left: 8px; width: auto; max-width: 400px; }
+
+  /* --- 1b. B6: top-bar switch reachability at the 390px floor --------
+     案A (commander decision, 2026-12-03): at ≤640px the opened
+     header's first row wraps instead of scrolling. The switch band
+     (.mg-topbar-scroll) drops to its own full-width line and wraps
+     at segment-group granularity (each TextSeg group is one flex
+     item, so groups never split), the action cluster wraps below
+     it, and the node-graph entrance — display:none below md in the
+     component classes — is shown so all nine B6 switches are
+     reachable with no horizontal scroll. Every rule here is inside
+     max-width:640px, so the ≥641px shell form is untouched. */
+  .mg-deck .mg-topbar > div:first-of-type {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 40px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  .mg-deck .mg-topbar-scroll {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    overflow-y: visible;
+  }
+  .mg-deck .mg-topbar > div:first-of-type > div:last-of-type {
+    /* The action cluster takes its own full-width line and wraps
+       inside it; as a shrink-0 content-width item it would overflow
+       the row and push its tail (share / embed / stream / collapse)
+       off-screen even with flex-wrap on. */
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+  .mg-deck [data-testid="top-node-graph"] { display: block; }
 
   /* Compact footer so the scrollable content keeps usable height. */
   .mg-deck .mg-footer { padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }
@@ -617,3 +712,135 @@
   }
   .mg-diagnostics { top: 64px; left: 10px; bottom: auto; }
 }
+
+/* UI shell stage 5 (2026-12-02, prototype): settings page (index
+   surface). The page itself is laid out with Tailwind utilities in
+   controlPanelSettingsPage.tsx; only the rules utilities cannot
+   express live here. */
+/* D-09 §3-1: numeric text follows the UI font pairing only for IBM
+   Plex Sans JP (its family has a real mono sibling). Other fonts
+   keep the product's existing numeric rendering. */
+.mg-deck[data-font='ibm-plex-sans-jp'] .font-mono,
+.mg-deck[data-font='ibm-plex-sans-jp'] .tabular-nums {
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+/* The settings scroll area keeps rows cheap to paint while jumping
+   through search results. */
+.mg-settings-scroll [data-settings-anchor] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+}
+
+/* ==========================================================================
+   UI shell stage 6 (2026-12-02, prototype): the finish — visual density
+   reflection, binary monochrome by token thresholding, HUD bright-scene
+   inversion. All rules are scoped to the deck root's data attributes
+   (ControlPanel.tsx); the canvas subtree is never touched.
+   ========================================================================== */
+
+/* --- Visual density (D-06 idea 7, the visual axis) -----------------------
+   "compact" tightens the vertical rhythm of panel content: section
+   headers, row padding, block margins and gaps. Font sizes are NOT
+   scaled — the 11px readability floor (Phase 4 rules above) holds in
+   both densities — and the shell track dimensions (--mg-track-*) are
+   untouched, so stage-2 open/close geometry is unchanged. Unlayered
+   author rules beat Tailwind's layered utilities; that is the same
+   mechanism the font floor relies on, so no component class strings
+   needed editing. */
+.mg-deck[data-density="compact"] .mg-h { padding-top: 5px; padding-bottom: 5px; }
+.mg-deck[data-density="compact"] .py-1\.5 { padding-top: 3px; padding-bottom: 3px; }
+.mg-deck[data-density="compact"] .py-2 { padding-top: 4px; padding-bottom: 4px; }
+.mg-deck[data-density="compact"] .py-2\.5 { padding-top: 5px; padding-bottom: 5px; }
+.mg-deck[data-density="compact"] .py-3 { padding-top: 6px; padding-bottom: 6px; }
+.mg-deck[data-density="compact"] .mb-2 { margin-bottom: 4px; }
+.mg-deck[data-density="compact"] .mb-3 { margin-bottom: 6px; }
+.mg-deck[data-density="compact"] .mb-4 { margin-bottom: 8px; }
+.mg-deck[data-density="compact"] .mb-5 { margin-bottom: 10px; }
+.mg-deck[data-density="compact"] .gap-2 { gap: 4px; }
+.mg-deck[data-density="compact"] .gap-3 { gap: 6px; }
+
+/* --- Binary monochrome (純白黒) by thresholding --------------------------
+   Stage 5 approximated this mode with a deck-wide CSS filter, which
+   greyed semantic colours along with everything else. Stage 6
+   thresholds instead: design tokens snap to pure black / pure white,
+   the glass gradient flattens to solid black, slider tracks invert,
+   and the prevalent neutral utilities snap by role — text (foreground)
+   to white, white fills below 50% to black and at/above 50% to white,
+   black fills to black, borders to white. Anything not matched keeps
+   its colour, which is exactly how semantic colours (error red,
+   warning amber, success emerald, info cyan, the sky changed-dot)
+   survive this mode. Shelf thumbnails and other <img> content keep
+   their colours too: they are content previews, not UI chrome. */
+.mg-deck[data-mono="binary"] {
+  --mg-panel-border: #ffffff;
+  --mg-control-bg: #000000;
+  --mg-control-bg-hover: #000000;
+  --mg-muted: #ffffff;
+  --mg-muted-2: #ffffff;
+  --mg-shadow: 0 25px 50px -12px rgba(0, 0, 0, 1);
+}
+.mg-deck[data-mono="binary"] .mg-edge,
+.mg-deck[data-mono="binary"] .mg-sheet-panel {
+  background-image: none !important;
+  background-color: #000000 !important;
+}
+.mg-deck[data-mono="binary"] h3 { color: #ffffff; }
+.mg-deck[data-mono="binary"] .mg-h { background: #000000; }
+.mg-deck[data-mono="binary"] :is(
+  [class~="text-white/20"], [class~="text-white/25"], [class~="text-white/30"],
+  [class~="text-white/35"], [class~="text-white/40"], [class~="text-white/42"],
+  [class~="text-white/45"], [class~="text-white/46"], [class~="text-white/50"],
+  [class~="text-white/55"], [class~="text-white/58"], [class~="text-white/60"],
+  [class~="text-white/65"], [class~="text-white/68"], [class~="text-white/70"],
+  [class~="text-white/72"], [class~="text-white/75"], [class~="text-white/78"],
+  [class~="text-white/80"], [class~="text-white/85"], [class~="text-white/90"]
+) { color: #ffffff; }
+.mg-deck[data-mono="binary"] :is(
+  [class~="bg-white/5"], [class~="bg-white/8"], [class~="bg-white/10"],
+  [class~="bg-white/12"], [class~="bg-white/15"], [class~="bg-white/20"],
+  [class~="bg-white/25"], [class~="bg-white/35"], [class~="bg-white/40"],
+  [class~="bg-white/45"]
+) { background-color: #000000; }
+.mg-deck[data-mono="binary"] :is(
+  [class~="bg-white/50"], [class~="bg-white/55"], [class~="bg-white/60"],
+  [class~="bg-white/70"], [class~="bg-white/80"], [class~="bg-white/85"]
+) { background-color: #ffffff; }
+.mg-deck[data-mono="binary"] :is(
+  [class~="bg-black/10"], [class~="bg-black/20"], [class~="bg-black/25"],
+  [class~="bg-black/30"], [class~="bg-black/35"], [class~="bg-black/40"],
+  [class~="bg-black/45"], [class~="bg-black/50"], [class~="bg-black/55"],
+  [class~="bg-black/60"], [class~="bg-black/70"], [class~="bg-black/75"],
+  [class~="bg-black/85"]
+) { background-color: #000000; }
+.mg-deck[data-mono="binary"] :is(
+  [class~="border-white/5"], [class~="border-white/8"], [class~="border-white/10"],
+  [class~="border-white/12"], [class~="border-white/15"], [class~="border-white/20"],
+  [class~="border-white/25"], [class~="border-white/30"], [class~="border-white/35"],
+  [class~="border-white/40"], [class~="border-white/45"], [class~="border-white/50"],
+  [class~="border-white/60"], [class~="border-white/70"], [class~="border-white/85"]
+) { border-color: #ffffff; }
+.mg-deck[data-mono="binary"] input[type="range"]::-webkit-slider-runnable-track { background: #ffffff; }
+.mg-deck[data-mono="binary"] input[type="range"]:hover::-webkit-slider-runnable-track,
+.mg-deck[data-mono="binary"] input[type="range"]:focus-visible::-webkit-slider-runnable-track { background: #ffffff; }
+.mg-deck[data-mono="binary"] input[type="range"]::-webkit-slider-thumb {
+  width: 10px; height: 10px; margin-top: -3px;
+  background: #000000; border: 2px solid #ffffff;
+}
+.mg-deck[data-mono="binary"] input[type="range"]::-moz-range-track { background: #ffffff; }
+.mg-deck[data-mono="binary"] input[type="range"]:hover::-moz-range-track,
+.mg-deck[data-mono="binary"] input[type="range"]:focus-visible::-moz-range-track { background: #ffffff; }
+.mg-deck[data-mono="binary"] input[type="range"]::-moz-range-thumb {
+  width: 10px; height: 10px;
+  background: #000000; border: 2px solid #ffffff;
+}
+
+/* --- HUD on bright scenes (stage 4 handover) ------------------------------
+   The HUD is board-less white text; on a bright scene it washed out
+   (stage 4 report, item 2). mix-blend-mode: difference inverts it
+   against whatever the scene shows: white text over a white scene
+   renders black, over a dark scene it stays white, and legibility no
+   longer depends on the drop shadow — the shadow is dropped for the
+   blended text because the shadow would blend along and halo. The
+   blend is on the wrap elements so value + label invert together. */
+.mg-hud-value-wrap, .mg-hud-toast { mix-blend-mode: difference; }
+.mg-hud-value, .mg-hud-label, .mg-hud-toast-name, .mg-hud-toast-sub { text-shadow: none; }

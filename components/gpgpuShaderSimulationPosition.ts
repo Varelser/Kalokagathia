@@ -935,6 +935,30 @@ const POS_FRAG_PARTICLE_RULES_LIVE_TRUE_KILL_SEGMENT = /* glsl */ `
     }
 `;
 
+// Parked hold (Golden Showcase GS-06, plan A item 2): the
+// position-keyed counterpart of the true-kill parking above.
+// A particle whose loaded position IS the parked sentinel
+// (0, -99999, 0) — the state-cache convention for a
+// not-yet-live texel — is written back verbatim (position
+// and age) and returns before advection, the projection
+// segment and the whole TAIL, so the tail's sphere clamp can
+// never pull it back into the domain. The segment is spliced
+// into the MID right after the spawn gate (the same anchor
+// as the true-kill segment), where pos / age are still the
+// loaded values. Unlike the spawn gate (a texel-hash test
+// that only stands while burst < 1), this test keys on the
+// position itself, so it also covers the burst = 1
+// configuration the gate leaves open. In a scene without
+// parked particles the test never fires and the output is
+// the stock computation.
+const POS_FRAG_PARKED_HOLD_SEGMENT = /* glsl */ `
+    // Parked hold (GS-06 plan A, item 2): the sentinel
+    // position is written back verbatim, age frozen.
+    if (pos == vec3(0.0, -99999.0, 0.0)) {
+      gl_FragColor = vec4(0.0, -99999.0, 0.0, age);
+      return;
+    }
+`;
 
 // Emitter respawn shape (Grammar 2.0 stage 2, slice E1):
 // while gpgpuRespawnShape names a shape (not 'auto'), the
@@ -1185,6 +1209,45 @@ const POS_FRAG_SPAWN_RULE_GATE_SEGMENT = /* glsl */ `    // Rule spawn gate (Gra
       if (mod(floor(spawnGateMask / 8192.0), 2.0) > 0.5) doRespawn = true;
     }
 `;
+// Same-system spawn (SPAWN stage 2): the frame drive
+// (lib/gpgpuSpawnKinDrive.ts) packs each planned birth
+// into a data texture — xyz the birth position, w the
+// child's generation + 1, so w > 0.5 is the birth flag.
+// The gate segment stands a flagged slot's respawn; the
+// override segment, spliced at the respawn block's close,
+// replaces the placement with the birth position and
+// restarts the age at exactly 0 (a birth is a new life,
+// not a lifecycle respawn — no replica phase offset).
+// The supply is consumed by one step and then cleared by
+// the runtime, so a birth applies exactly once. The
+// enabled flag is resolved CPU-side with the same
+// suppression discipline as the spawn gate (supply
+// texture present AND the mechanism on).
+const POS_FRAG_SPAWN_KIN_UNIFORMS = /* glsl */ `
+uniform sampler2D uSpawnKinBirthTex;
+uniform bool uSpawnKinBirthEnabled;
+`;
+const POS_FRAG_SPAWN_KIN_GATE_SEGMENT = /* glsl */ `    // Same-system spawn (SPAWN stage 2): a slot the frame
+    // drive birthed this step re-births through the shared
+    // respawn block below, at the packed birth position.
+    if (uSpawnKinBirthEnabled) {
+      if (texture2D(uSpawnKinBirthTex, vUv).a > 0.5) doRespawn = true;
+    }
+`;
+const POS_FRAG_RESPAWN_CLOSE_ANCHOR = /* glsl */ `        age += uReplicaAgeBase;
+    }`;
+const POS_FRAG_RESPAWN_CLOSE_SPAWN_KIN = /* glsl */ `        age += uReplicaAgeBase;
+        // Same-system spawn (SPAWN stage 2): the birth
+        // position replaces the placement wholesale and
+        // the age restarts at 0.
+        if (uSpawnKinBirthEnabled) {
+          vec4 kinBirth = texture2D(uSpawnKinBirthTex, vUv);
+          if (kinBirth.a > 0.5) {
+            pos = kinBirth.xyz;
+            age = 0.0;
+          }
+        }
+    }`;
 const POS_FRAG_EMITTER_TRANSFORM_SEGMENT = /* glsl */ `        // Emitter transform (stage 2, E0): scale / rotation /
         // translation of the emitter frame — the bake twin is
         // applyEmitterTransform in lib/gpgpuEmitter.ts.
@@ -1208,6 +1271,25 @@ const POS_FRAG_RESPAWN_PLACEMENT_CLOUD = /* glsl */ `        // Emission cloud (
         // morph target's cloud or the bitmap cloud) — the
         // same texture contract the morph force reads.
         pos = texture2D(uEmitCloudTex, vUv).xyz;
+`;
+// EMIT-REF stage 2: the combined per-element reference
+// cloud (lib/gpgpuEmitterSource.ts:
+// combineEmitterSourceClouds) — xyz the particle's own
+// element cloud point in element space, w the flag (1
+// while its element carries a cloud). The override segment
+// rides right after the pool cloud placement: the
+// element's cloud supersedes the pool cloud, the bake's
+// precedence; the list transform segment then applies as
+// usual. The list placement reads the same texture inside
+// its own branch (emitterListPlacement).
+const POS_FRAG_EMIT_REF_CLOUD_UNIFORMS = /* glsl */ `
+uniform sampler2D uEmitRefCloudTex;
+`;
+const POS_FRAG_EMIT_REF_CLOUD_OVERRIDE_SEGMENT = /* glsl */ `        // Referenced source (EMIT-REF stage 2): the
+        // particle's own element cloud supersedes the
+        // pool-wide cloud for this particle.
+        vec4 emRefC = texture2D(uEmitRefCloudTex, vUv);
+        if (emRefC.a > 0.5) pos = emRefC.xyz;
 `;
 const POS_FRAG_EMITTER_PATH_UNIFORMS = /* glsl */ `
 uniform vec3 uEmitPath[${8}];
@@ -1283,30 +1365,82 @@ const POS_FRAG_EMITTER_LIST_SEGMENT = /* glsl */ `  // Emitter list (Layer 1 WP4
   }
 
 `;
-function emitterListPlacement(dist: boolean, seed: boolean): string {
+function emitterListPlacement(dist: boolean, seed: boolean, baked = false, refCloud = false): string {
   // Shader seed (stage 2, B5): while the opt-in stands,
   // every placement draw carries the seed phase, exactly
   // like the single-law seed forms.
   const ph = seed ? ' + uShaderSeedPhase' : '';
+  // EMIT-REF stage 2: while the reference supply stands,
+  // the distribution applies only to the analytic sample —
+  // a referenced cloud point replaces the sample AFTER the
+  // distribution in the bake, so it is never distributed.
   const distLine = dist
-    ? /* glsl */ `        // Distribution layer (stage 2, B5): inside the
+    ? refCloud
+      ? /* glsl */ `        // Distribution layer (stage 2, B5): inside the
+        // element frame, before the element transform — the
+        // bake's order. Skipped for a referenced cloud
+        // point (EMIT-REF stage 2: the bake replaces the
+        // distributed sample with the cloud point).
+        if (emRef.a <= 0.5) pos = kaloDistApply(pos, uBounceRadius);
+`
+      : /* glsl */ `        // Distribution layer (stage 2, B5): inside the
         // element frame, before the element transform — the
         // bake's order.
         pos = kaloDistApply(pos, uBounceRadius);
 `
     : '';
-  return /* glsl */ `        // Emitter list (Layer 1 WP4, phase D2): the
-        // assignment walk over the weight bands, then the
-        // element record (T0 pos + cumEnd / T1..T3 matrix
-        // columns + shape / velMode / lightUnit / T5
-        // respawn shape / T6 light position).
-        float emHash = emitterAssignHash(vUv);
+  // EMIT-REF stage 2: the particle's own element cloud,
+  // combined into one pool-sized texture by
+  // combineEmitterSourceClouds (lib/gpgpuEmitterSource.ts);
+  // w is the per-particle flag (1 while its element carries
+  // a cloud). The point is in element space — the element
+  // transform below closes the placement, like the bake.
+  const refFetch = refCloud
+    ? /* glsl */ `        vec4 emRef = texture2D(uEmitRefCloudTex, vUv);
+`
+    : '';
+  const lawOpen = refCloud
+    ? /* glsl */ `        if (emRef.a > 0.5) {
+          // Referenced source (EMIT-REF stage 2): the
+          // element's sampled cloud point replaces the
+          // analytic law for this particle.
+          pos = emRef.xyz;
+        } else if (emT5.z < -0.5) {`
+    : /* glsl */ `        if (emT5.z < -0.5) {`;
+  // Item 5(b) fix (2026-12-02): while the order sampler
+  // declaration stands, the assignment is the twin's,
+  // read from the order texture's G channel as data
+  // (emitterAssignmentValues in lib/gpgpuEmitterList.ts);
+  // the float32 hash walk below diverges from the twin
+  // and remains only as the fallback — for a negative G
+  // (no assignment baked) and for the variants whose
+  // sampler budget drops the declaration (live / field).
+  const assignBlock = baked
+    ? /* glsl */ `        int emIdx = 0;
+        float bakedAssign = texture2D(uSpawnOrderTex, vUv).g;
+        if (bakedAssign > -0.5) {
+          emIdx = int(bakedAssign + 0.5);
+        } else {
+          float emHash = emitterAssignHash(vUv);
+          for (int emK = 0; emK < 8; emK++) {
+            if (emK >= uEmitterCount) break;
+            emIdx = emK;
+            if (kaloEmitterColFetch(uEmittersBase + float(emK * 7)).w > emHash) break;
+          }
+        }`
+    : /* glsl */ `        float emHash = emitterAssignHash(vUv);
         int emIdx = 0;
         for (int emK = 0; emK < 8; emK++) {
           if (emK >= uEmitterCount) break;
           emIdx = emK;
           if (kaloEmitterColFetch(uEmittersBase + float(emK * 7)).w > emHash) break;
-        }
+        }`;
+  return /* glsl */ `        // Emitter list (Layer 1 WP4, phase D2): the
+        // assignment walk over the weight bands, then the
+        // element record (T0 pos + cumEnd / T1..T3 matrix
+        // columns + shape / velMode / lightUnit / T5
+        // respawn shape / T6 light position).
+${assignBlock}
         float emRec = uEmittersBase + float(emIdx * 7);
         vec4 emT0 = kaloEmitterColFetch(emRec);
         vec4 emT1 = kaloEmitterColFetch(emRec + 1.0);
@@ -1314,7 +1448,7 @@ function emitterListPlacement(dist: boolean, seed: boolean): string {
         vec4 emT3 = kaloEmitterColFetch(emRec + 3.0);
         vec4 emT5 = kaloEmitterColFetch(emRec + 5.0);
         vec4 emT6 = kaloEmitterColFetch(emRec + 6.0);
-        if (emT5.z < -0.5) {
+${refFetch}${lawOpen}
           // Respawn shape 'auto': the legacy ball inside
           // this element's frame — the element's light ball
           // for the 'light' shape (id 6 in T1.w), the origin
@@ -1357,6 +1491,35 @@ const POS_FRAG_EMITTER_LIST_TRANSFORM_SEGMENT = /* glsl */ `        // Emitter l
         vec3 emC2T = kaloEmitterColFetch(emRecT + 3.0).xyz;
         pos = emT0T.xyz + mat3(emC0T, emC1T, emC2T) * pos;
 `;
+// Item 5(b) fix (2026-12-02): the baked-assignment form
+// of the transform segment — same replacement as the
+// placement (see emitterListPlacement): the index is
+// read from the order texture's G channel while that
+// sampler's declaration stands, with the hash walk kept
+// as the negative-G fallback.
+export const POS_FRAG_EMITTER_LIST_WALK_T = /* glsl */ `        float emHashT = emitterAssignHash(vUv);
+        int emIdxT = 0;
+        for (int emKT = 0; emKT < 8; emKT++) {
+          if (emKT >= uEmitterCount) break;
+          emIdxT = emKT;
+          if (kaloEmitterColFetch(uEmittersBase + float(emKT * 7)).w > emHashT) break;
+        }`;
+export const POS_FRAG_EMITTER_LIST_BAKED_T = /* glsl */ `        int emIdxT = 0;
+        float bakedAssignT = texture2D(uSpawnOrderTex, vUv).g;
+        if (bakedAssignT > -0.5) {
+          emIdxT = int(bakedAssignT + 0.5);
+        } else {
+          float emHashT = emitterAssignHash(vUv);
+          for (int emKT = 0; emKT < 8; emKT++) {
+            if (emKT >= uEmitterCount) break;
+            emIdxT = emKT;
+            if (kaloEmitterColFetch(uEmittersBase + float(emKT * 7)).w > emHashT) break;
+          }
+        }`;
+export const POS_FRAG_EMITTER_LIST_TRANSFORM_SEGMENT_BAKED = POS_FRAG_EMITTER_LIST_TRANSFORM_SEGMENT.replace(
+  POS_FRAG_EMITTER_LIST_WALK_T,
+  POS_FRAG_EMITTER_LIST_BAKED_T,
+);
 // Emission mask (stage 2, E3): while the mask gate is live,
 // the placement — whichever law produced it — is tested
 // against the mask texture with the KILL mask's own UV rule
@@ -1510,7 +1673,58 @@ const POS_FRAG_RIGID_FREE_SEGMENT = /* glsl */ `    if (rigidFree) {
     }
 
 `;
+// Boundary clamp override (GS-06 plan 1, option B): the
+// stock clamp block at the head of POS_FRAG_TAIL, verbatim.
+// The boundaryClamp variant replaces exactly this block with
+// the dedicated-uniform form below, so the clamp radius can
+// move without touching gpgpuBounceRadius (whose product
+// with gpgpuFluidScale fixes the FLIP grid half extent, the
+// 2D field and the Whitewater extents by design).
+const POS_FRAG_BOUNDARY_CLAMP_STOCK = /* glsl */ `    float dist = length(pos);
+    if (dist > uBounceRadius * 1.05) {
+      pos = normalize(pos) * uBounceRadius * 1.05;
+      if (collisionTrack) collisionContact = true;
+    }
+`;
+const POS_FRAG_BOUNDARY_CLAMP_SEGMENT = /* glsl */ `    float dist = length(pos);
+    if (dist > uBoundaryClampRadius) {
+      pos = normalize(pos) * uBoundaryClampRadius;
+      if (collisionTrack) collisionContact = true;
+    }
+`;
+const POS_FRAG_BOUNDARY_CLAMP_UNIFORMS = /* glsl */ `
+uniform float uBoundaryClampRadius;
+`;
 const POS_FRAG_FLOOR_CLAMP_OPEN = '    // Floor clamp (B3): Kinetix resolves penetration as';
+// Domain floor (GS-06 separation fix, B2): the stock B3
+// floor block above, verbatim — the domainFloor variant
+// splices its clause immediately after this block, so the
+// guarantee applies to the position the sphere clamp, the
+// SDF push-outs and the B3 floor have already resolved.
+const POS_FRAG_FLOOR_CLAMP_BLOCK = /* glsl */ `    // Floor clamp (B3): Kinetix resolves penetration as
+    // floorY + (floorY - y) * 0.1; the velocity pass owns the bounce.
+    if (uFloorEnabled && pos.y < uFloorY) {
+      pos.y = uFloorY + (uFloorY - pos.y) * 0.1;
+      if (collisionTrack) collisionContact = true;
+    }
+`;
+const POS_FRAG_DOMAIN_FLOOR_SEGMENT = /* glsl */ `    // Domain floor (GS-06 separation fix, B2): while the
+    // FLIP 3D solver is live, no particle ends the step
+    // below the grid domain's lower face. The plane is a
+    // mechanism quantity — the domain lower bound
+    // -(bounceRadius * fluidScale), supplied per frame as
+    // uDomainFloorY — never a scene number. Spliced in only
+    // behind the domainFloor builder option, which the
+    // assets resolve from flip3dActive, so configurations
+    // without the 3D solver keep the shipped string.
+    if (pos.y < uDomainFloorY) {
+      pos.y = uDomainFloorY;
+      if (collisionTrack) collisionContact = true;
+    }
+`;
+const POS_FRAG_DOMAIN_FLOOR_UNIFORMS = /* glsl */ `
+uniform float uDomainFloorY;
+`;
 
 export interface PositionFragmentVariantOptions {
   grainsProjection?: boolean;
@@ -1522,6 +1736,31 @@ export interface PositionFragmentVariantOptions {
   // gated identically (only while the free-particles key is
   // on).
   rigidFree?: boolean;
+  // Golden Showcase GS-06 (plan A, item 2): the parked-hold
+  // segment, spliced in only while the FLIP reseeding key is
+  // on (the measurement configuration that parks the surplus
+  // texels on the sentinel position).
+  parkedHold?: boolean;
+  // Golden Showcase GS-06 (plan 1, option B): the boundary
+  // sphere clamp in the TAIL reads the dedicated
+  // uBoundaryClampRadius uniform instead of
+  // uBounceRadius * 1.05, spliced in only while the
+  // gpgpuBoundaryClampRadius key is above zero. The grid
+  // half extent (bounceRadius * fluidScale) and every other
+  // uBounceRadius use in this shader (respawn placement,
+  // kill boundary, mask UV) stay on the stock value.
+  boundaryClamp?: boolean;
+  // Golden Showcase GS-06 (separation fix, B2): the domain
+  // floor clause, spliced in right after the stock B3 floor
+  // block only while the FLIP 3D solver is live (the assets
+  // resolve this from flip3dActive — a mechanism condition,
+  // not a config key, so the floor cannot be switched off).
+  // The plane is the grid domain's lower bound,
+  // -(bounceRadius * fluidScale), supplied per frame as
+  // uDomainFloorY; the FLIP 3D solver itself carries no
+  // floor, so without this clause a particle the grid field
+  // drifts below the domain never stops sinking.
+  domainFloor?: boolean;
   // Grammar 2.0 stage 1 (slice 1A): live-rule kill segment,
   // spliced in only while an effective LIVE rule list exists.
   particleRulesLive?: boolean;
@@ -1559,6 +1798,15 @@ export interface PositionFragmentVariantOptions {
   // the gate key is on and an effective LIVE rule list
   // exists (it shares the live variant's REP texture).
   spawnRuleGate?: boolean;
+  // Same-system spawn (SPAWN stage 2): the frame drive's
+  // birth supply — a flagged slot respawns at the birth
+  // position the drive packed (lib/gpgpuSpawnKinDrive.ts).
+  // Spliced in only while the mechanism stands
+  // (lib/gpgpuSpawnKin.ts: spawnKinActive). This pass has
+  // sampler headroom (stock 10 of 16 measured 2026-12-02),
+  // so the variant spends its sampler directly — the
+  // budget arithmetic lives on the velocity pass.
+  spawnKin?: boolean;
   // Layer 1 WP4 (phase D2): the emitter list placement —
   // per-element assignment, record fetch and transform over
   // the shared column texture, spliced in only while
@@ -1570,6 +1818,13 @@ export interface PositionFragmentVariantOptions {
   // stands, the mask branch keeps its single-law behaviour
   // (composition deferred).
   emitterList?: boolean;
+  // EMIT-REF stage 2: the per-element reference clouds,
+  // combined into one pool-sized texture, supply the
+  // respawn placement — spliced into the list placement
+  // (and over the pool-wide cloud placement) only while an
+  // element references a source
+  // (lib/gpgpuEmitterList.ts: emitterRefSourceStands).
+  emitterRefCloud?: boolean;
   // Grammar 2.0 stage 2 (slice E3): respawn placement from
   // the emission cloud texture, spliced in only while the
   // emission source is 'morph' or 'bitmap'.
@@ -1652,15 +1907,22 @@ const POS_FRAG_SPAWN_RULE_GATE_SEGMENT_MERGED = scaleLiveRead(POS_FRAG_SPAWN_RUL
 export function buildPositionFragment(options?: PositionFragmentVariantOptions): string {
   const projection = !!options?.grainsProjection;
   const cell = projection && !!options?.grainsCellSort;
-  let tail = options?.particleRules || options?.particleRulesLive || options?.spawnRuleGate
+  let tail = options?.particleRules || options?.particleRulesLive || options?.spawnRuleGate || options?.spawnKin
     ? POS_FRAG_TAIL.replace(
         POS_FRAG_GROUP_KILL_BLOCK,
         POS_FRAG_GROUP_KILL_BLOCK
           + (options?.particleRules ? POS_FRAG_PARTICLE_RULES_SEGMENT : '')
           + (options?.particleRulesLive ? (options?.particleRulesLiveMerged ? POS_FRAG_PARTICLE_RULES_LIVE_SEGMENT_MERGED : POS_FRAG_PARTICLE_RULES_LIVE_SEGMENT) : '')
-          + (options?.spawnRuleGate ? (options?.particleRulesLiveMerged ? POS_FRAG_SPAWN_RULE_GATE_SEGMENT_MERGED : POS_FRAG_SPAWN_RULE_GATE_SEGMENT) : ''),
+          + (options?.spawnRuleGate ? (options?.particleRulesLiveMerged ? POS_FRAG_SPAWN_RULE_GATE_SEGMENT_MERGED : POS_FRAG_SPAWN_RULE_GATE_SEGMENT) : '')
+          + (options?.spawnKin ? POS_FRAG_SPAWN_KIN_GATE_SEGMENT : ''),
       )
     : POS_FRAG_TAIL;
+  // Same-system spawn (SPAWN stage 2): the birth position
+  // override at the respawn block's close. Only in this
+  // variant — the default TAIL is the shipped string.
+  if (options?.spawnKin) {
+    tail = tail.replace(POS_FRAG_RESPAWN_CLOSE_ANCHOR, POS_FRAG_RESPAWN_CLOSE_SPAWN_KIN);
+  }
   if (options?.rigidFree) {
     tail = tail.replace(
       POS_FRAG_FLOOR_CLAMP_OPEN,
@@ -1682,6 +1944,20 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
       .replace(POS_FRAG_AGE_BLOCK_ANCHOR, POS_FRAG_LOCAL_TIME_FACTOR_SEGMENT + POS_FRAG_AGE_BLOCK_ANCHOR)
       .replace(POS_FRAG_AGE_COLLISION_LINE, POS_FRAG_AGE_COLLISION_LINE_LOCAL)
       .replace(POS_FRAG_AGE_ADVANCE_LINE, POS_FRAG_AGE_ADVANCE_LINE_LOCAL);
+  }
+  // Boundary clamp override (GS-06 plan 1, option B): the
+  // TAIL's sphere clamp reads the dedicated uniform. Only in
+  // this variant — the default TAIL is the shipped string.
+  if (options?.boundaryClamp) {
+    tail = tail.replace(POS_FRAG_BOUNDARY_CLAMP_STOCK, POS_FRAG_BOUNDARY_CLAMP_SEGMENT);
+  }
+  // Domain floor (GS-06 separation fix, B2): the clause
+  // lands immediately after the stock B3 floor block, so it
+  // is the last word on the step's lower extent among the
+  // clamps. Only in this variant — the default TAIL is the
+  // shipped string.
+  if (options?.domainFloor) {
+    tail = tail.replace(POS_FRAG_FLOOR_CLAMP_BLOCK, POS_FRAG_FLOOR_CLAMP_BLOCK + POS_FRAG_DOMAIN_FLOOR_SEGMENT);
   }
   // Emitter variants (stage 2, E0+E1): the shape law replaces
   // the legacy placement wholesale; the transform statement
@@ -1708,19 +1984,33 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
   // transform are inside its block, so the standalone
   // splices below must not fire for it.
   const emitterListStands = !!options?.emitterList && !options?.emitterMask && !options?.emitterCloud && !options?.emitterPath && !options?.emitterPathAsset;
+  // Item 5(b) fix: the baked assignment is readable
+  // exactly while the order sampler declaration stands —
+  // the same condition that swaps the declaration out
+  // below (live / field variants derive the gate value
+  // instead and keep the hash walk).
+  const spawnOrderSamplerStands = !(options?.particleRulesLive || options?.fieldInstances);
   if (options?.emitterMask) {
     tail = tail.replace(
       POS_FRAG_RESPAWN_PLACEMENT_LEGACY,
       emitMaskPlacement(emitLaw, options?.emitterShape ? 'shape' : 'legacy', !!options?.emitterTransform, !!options?.emitDistribution, !!options?.shaderSeed),
     );
   } else if (options?.emitterCloud) {
-    tail = tail.replace(POS_FRAG_RESPAWN_PLACEMENT_LEGACY, POS_FRAG_RESPAWN_PLACEMENT_CLOUD);
+    // EMIT-REF stage 2: while a list stands over the pool
+    // cloud, the particle's own element cloud supersedes
+    // the pool cloud — the bake's precedence (the path
+    // source below keeps its bake precedence and takes no
+    // override).
+    tail = tail.replace(
+      POS_FRAG_RESPAWN_PLACEMENT_LEGACY,
+      POS_FRAG_RESPAWN_PLACEMENT_CLOUD + (options?.emitterList && options?.emitterRefCloud ? POS_FRAG_EMIT_REF_CLOUD_OVERRIDE_SEGMENT : ''),
+    );
   } else if (options?.emitterPath || options?.emitterPathAsset) {
     tail = tail.replace(POS_FRAG_RESPAWN_PLACEMENT_LEGACY, options?.shaderSeed ? POS_FRAG_RESPAWN_PLACEMENT_PATH_SEED : POS_FRAG_RESPAWN_PLACEMENT_PATH);
   } else if (emitterListStands) {
     tail = tail.replace(
       POS_FRAG_RESPAWN_PLACEMENT_LEGACY,
-      emitterListPlacement(!!options?.emitDistribution, !!options?.shaderSeed),
+      emitterListPlacement(!!options?.emitDistribution, !!options?.shaderSeed, spawnOrderSamplerStands, !!options?.emitterRefCloud),
     );
   } else if (options?.emitterShape) {
     tail = tail.replace(POS_FRAG_RESPAWN_PLACEMENT_LEGACY, options?.shaderSeed ? POS_FRAG_RESPAWN_PLACEMENT_SHAPE_SEED : POS_FRAG_RESPAWN_PLACEMENT_SHAPE);
@@ -1735,7 +2025,7 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
     // whenever the list stands).
     tail = tail.replace(
       POS_FRAG_RESPAWN_AGE_ANCHOR,
-      POS_FRAG_EMITTER_LIST_TRANSFORM_SEGMENT + POS_FRAG_RESPAWN_AGE_ANCHOR,
+      (spawnOrderSamplerStands ? POS_FRAG_EMITTER_LIST_TRANSFORM_SEGMENT_BAKED : POS_FRAG_EMITTER_LIST_TRANSFORM_SEGMENT) + POS_FRAG_RESPAWN_AGE_ANCHOR,
     );
   } else if (options?.emitterTransform && !options?.emitterMask && !options?.emitterList) {
     tail = tail.replace(
@@ -1798,6 +2088,19 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
       POS_FRAG_SPAWN_GATE_ANCHOR + (options?.particleRulesLiveMerged ? POS_FRAG_PARTICLE_RULES_LIVE_TRUE_KILL_SEGMENT_MERGED : POS_FRAG_PARTICLE_RULES_LIVE_TRUE_KILL_SEGMENT),
     );
   }
+  if (options?.parkedHold) {
+    // Parked hold (GS-06 plan A, item 2): splice the hold
+    // segment right after the spawn gate, on the same anchor
+    // as the true-kill segment above. When both stand, this
+    // replace lands the hold between the anchor and the
+    // true-kill segment — both are early-return guards on
+    // disjoint conditions (sentinel position vs REP bit),
+    // so the order between them is immaterial.
+    mid = mid.replace(
+      POS_FRAG_SPAWN_GATE_ANCHOR,
+      POS_FRAG_SPAWN_GATE_ANCHOR + POS_FRAG_PARKED_HOLD_SEGMENT,
+    );
+  }
   // Spawn allocator (stage 2, E2): the gate's two threshold
   // expressions read the effective rate over the envelope
   // clock. Only in this variant — the default MID is the
@@ -1845,8 +2148,11 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
     + (options?.rigidFree ? POS_FRAG_RIGID_FREE_UNIFORMS : '')
     + (options?.particleRulesLive || options?.spawnRuleGate ? (options?.particleRulesLiveMerged ? POS_FRAG_PARTICLE_RULES_LIVE_UNIFORMS_MERGED : POS_FRAG_PARTICLE_RULES_LIVE_UNIFORMS) : '')
     + (options?.spawnAlloc ? POS_FRAG_SPAWN_ALLOC_UNIFORMS : '')
+    + (options?.boundaryClamp ? POS_FRAG_BOUNDARY_CLAMP_UNIFORMS : '')
+    + (options?.domainFloor ? POS_FRAG_DOMAIN_FLOOR_UNIFORMS : '')
     + (options?.spawnEventDemand ? POS_FRAG_SPAWN_EVENT_DEMAND_UNIFORMS : '')
     + (options?.spawnRuleGate ? POS_FRAG_SPAWN_RULE_GATE_UNIFORMS : '')
+    + (options?.spawnKin ? POS_FRAG_SPAWN_KIN_UNIFORMS : '')
     + (options?.emitterShape ? POS_FRAG_EMITTER_SHAPE_UNIFORMS : '')
     + (options?.emitterShape || options?.emitterList ? EMIT_SHAPE_GLSL : '')
     + (options?.emitterTransform ? POS_FRAG_EMITTER_TRANSFORM_UNIFORMS : '')
@@ -1855,6 +2161,7 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
     + (options?.emitterPathAsset ? POS_FRAG_EMITTER_PATH_ASSET_UNIFORMS : '')
     + (options?.emitterList && !options?.emitterPathAsset ? POS_FRAG_EMIT_COL_UNIFORMS : '')
     + (options?.emitterList ? POS_FRAG_EMITTER_LIST_UNIFORMS : '')
+    + (options?.emitterList && options?.emitterRefCloud ? POS_FRAG_EMIT_REF_CLOUD_UNIFORMS : '')
     + (options?.emitterMask ? POS_FRAG_EMITTER_MASK_UNIFORMS : '')
     + (options?.emitDistribution ? POS_FRAG_DIST_UNIFORMS : '')
     + (options?.emitDeform && options?.emitDeformFfd ? POS_FRAG_DEFORM_COL_UNIFORMS : '')

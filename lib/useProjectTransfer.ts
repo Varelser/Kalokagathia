@@ -10,6 +10,7 @@ import {
 } from './projectTransferShared';
 import type { Notice } from './audioControllerTypes';
 import { saveBlobFile } from './platformFeatures';
+import { mergeWorkspaceBundle } from './workspaces';
 
 type UseProjectTransferArgs = {
   activePresetId: string | null;
@@ -121,10 +122,68 @@ export function useProjectTransfer({
     };
   }, [config, presets, presetSequence]);
 
+  // Perf stage 5 (GS-07 write-cost defect): the autosave used to run the
+  // full project rebuild (normalizeConfig over every library preset) plus
+  // a ~34MB JSON.stringify synchronously on EVERY config change, because
+  // buildSnapshot depends on config. One key write cost ~0.9s of main
+  // thread, which also starved any continuous writer (the 24fps media
+  // sampler collapsed to ~1 sample/s). It now follows the same shape as
+  // the display manifest above: debounced 300ms after the inputs settle,
+  // reading the latest snapshot builder from a ref, so a burst of writes
+  // coalesces into a single save of the latest state. A pending save is
+  // flushed when the page hides or unloads, so the debounce window never
+  // loses the tail of an edit session. Save format and destination are
+  // unchanged.
+  const autosaveSnapshotRef = useRef(buildSnapshot);
+  autosaveSnapshotRef.current = buildSnapshot;
+  const autosavePublicModeRef = useRef(isPublicLibraryMode);
+  autosavePublicModeRef.current = isPublicLibraryMode;
+  const autosaveTimerRef = useRef<number | null>(null);
+  const autosavePendingRef = useRef(false);
+
+  const flushAutosave = useCallback(() => {
+    if (!autosavePendingRef.current) return;
+    autosavePendingRef.current = false;
+    if (autosaveTimerRef.current !== null) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    if (autosavePublicModeRef.current) return;
+    saveProjectData(autosaveSnapshotRef.current('Autosave Project'));
+  }, []);
+
   useEffect(() => {
     if (isPublicLibraryMode) return;
-    saveProjectData(buildSnapshot('Autosave Project'));
+    autosavePendingRef.current = true;
+    if (autosaveTimerRef.current !== null) {
+      window.clearTimeout(autosaveTimerRef.current);
+    }
+    autosaveTimerRef.current = window.setTimeout(() => {
+      autosaveTimerRef.current = null;
+      autosavePendingRef.current = false;
+      saveProjectData(autosaveSnapshotRef.current('Autosave Project'));
+    }, 300);
+    return () => {
+      if (autosaveTimerRef.current !== null) {
+        window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+    };
   }, [buildSnapshot, isPublicLibraryMode]);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushAutosave();
+    };
+    window.addEventListener('pagehide', flushAutosave);
+    window.addEventListener('beforeunload', flushAutosave);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushAutosave);
+      window.removeEventListener('beforeunload', flushAutosave);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [flushAutosave]);
 
   const handleExportProject = useCallback(async () => {
     if (isPublicLibraryMode) {
@@ -165,6 +224,14 @@ export function useProjectTransfer({
       const prepared = prepareImportedProjectData(parsed, {
         importMode: 'replace',
       });
+
+      // UI shell stage 5: merge any workspaces bundled in the file
+      // into the local store (same names are overwritten by the
+      // imported copy). Importing never switches the environment —
+      // applying one stays an explicit settings-page action.
+      if (parsed.workspaces) {
+        mergeWorkspaceBundle(parsed.workspaces);
+      }
 
       setPresets(prepared.importedPresets);
       setPresetSequence(prepared.importedSequence);

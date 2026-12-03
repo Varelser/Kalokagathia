@@ -15,6 +15,7 @@ import {
   rasterizePathGeometryLuma,
   PATH_RASTER_FILL_EVENODD_SOURCE,
   PATH_RASTER_FILL_NONZERO_SOURCE,
+  REACTION_FIELD_LAYER3_SOURCE,
   type AfMapSourceKind,
 } from '../lib/mapSourceSupply';
 import {
@@ -185,9 +186,13 @@ const AF_SOURCE_KIND_LABELS: Record<AfMapSourceKind, string> = {
   // through the supply but is not offered in the scalar source
   // picker (AF_SOURCE_KINDS below stays unchanged).
   flow: '映像フロー場',
+  // E02: the reaction-diffusion field is a LIVE supply (the
+  // simulation's current texture), offered in the picker; the
+  // layer-3 variant rides the extra button below.
+  reaction: '反応拡散場',
 };
 
-const AF_SOURCE_KINDS: readonly AfMapSourceKind[] = ['text', 'path', 'edge', 'noise'];
+const AF_SOURCE_KINDS: readonly AfMapSourceKind[] = ['text', 'path', 'edge', 'noise', 'reaction'];
 
 /** Internal supply picker (Phase AF): the current text, the
  *  authored SVG path and the post chain's edge field as map /
@@ -204,12 +209,17 @@ const AfSourceButtons: React.FC<{
    *  blocks that cannot capture a numeric grid for the fill
    *  still offer them through the plain source string. */
   onPickFill?: (mode: 'evenodd' | 'nonzero') => void;
-}> = ({ source, onPick, onPickFill }) => (
+  /** E02: the layer-3 variant of the reaction field supply.
+   *  Optional like the fill variants — blocks pass it to offer
+   *  the second RD layer's field. */
+  onPickReactionLayer3?: () => void;
+}> = ({ source, onPick, onPickFill, onPickReactionLayer3 }) => (
   <div className="mt-2 flex flex-wrap items-center gap-1.5">
     <span className="text-[9px] font-bold uppercase tracking-widest text-white/40">内部供給</span>
     {AF_SOURCE_KINDS.map((kind) => {
       const active = parseAfMapSource(source) === kind
-        && (kind !== 'path' || parsePathRasterFillMode(source) === 'none');
+        && (kind !== 'path' || parsePathRasterFillMode(source) === 'none')
+        && (kind !== 'reaction' || source !== REACTION_FIELD_LAYER3_SOURCE);
       return (
         <button
           key={kind}
@@ -220,6 +230,14 @@ const AfSourceButtons: React.FC<{
         </button>
       );
     })}
+    {onPickReactionLayer3 && (
+      <button
+        onClick={onPickReactionLayer3}
+        className={`rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-widest transition-colors ${source === REACTION_FIELD_LAYER3_SOURCE ? 'border-white/70 bg-white/20 text-white' : 'border-white/15 text-white/60 hover:bg-white/10'}`}
+      >
+        反応拡散場（レイヤー3）
+      </button>
+    )}
     {onPickFill && (
       <>
         {(['evenodd', 'nonzero'] as const).map((mode) => {
@@ -426,6 +444,7 @@ export const MapSourceBlock: React.FC<{
         source={source}
         onPick={(kind) => onSource(afMapSource(kind))}
         onPickFill={(mode) => onSource(mode === 'evenodd' ? PATH_RASTER_FILL_EVENODD_SOURCE : PATH_RASTER_FILL_NONZERO_SOURCE)}
+        onPickReactionLayer3={() => onSource(REACTION_FIELD_LAYER3_SOURCE)}
       />
       {parseAfMapSource(source) === 'path' && (
         <Slider label="Path Stroke Width （パスの線幅）" value={config.gpgpuPathRasterStrokeWidth} min={0.005} max={0.2} step={0.005} onChange={(v) => updateConfig('gpgpuPathRasterStrokeWidth', v)} />
@@ -444,6 +463,10 @@ export const MapSourceBlock: React.FC<{
                 : 'パスラスタを設定済み: 現在の SVG パス（モーフの SVG ソース）に追随する内部供給です。SVG が未設定の間は効きません。'
               : parseAfMapSource(source) === 'noise'
               ? 'ノイズ場（静的スライス）を設定済み: ノイズ場マップの定義（Scale／Kind／Octaves）で決まる静止した断面を供給する内部供給です。式ではなく場の定義キーで形が決まり、Evolve（時間発展）は供給には効きません。'
+              : parseAfMapSource(source) === 'reaction'
+              ? source === REACTION_FIELD_LAYER3_SOURCE
+                ? '反応拡散場（レイヤー3）を設定済み: レイヤー3の反応拡散シミュレーションの現在の場に追随する内部供給です。場は時間発展し、供給は最大1フレーム遅れます。RD レイヤーが無い間は効きません。'
+                : '反応拡散場を設定済み: レイヤー2の反応拡散シミュレーションの現在の場に追随する内部供給です。場は時間発展し、供給は最大1フレーム遅れます。RD レイヤーが無い間は効きません。'
               : 'エッジ出力を設定済み: ポストの輪郭（前フレームのエッジ場）を供給する内部供給です。エッジ表示の ON/OFF とは独立に働きます。'
           : source ? '専用画像を設定済み: このプロパティは共通マップではなくこの画像を使います。' : '未設定: このプロパティは共通マップを使います。'}
       </div>
@@ -594,6 +617,16 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
       updateConfig('gpgpuMaskMapWidth', 0);
       updateConfig('gpgpuMaskMapHeight', 0);
     }
+  };
+  // Reaction field, layer-3 variant (E02): a live field has no
+  // static luma to capture (the edge supply's terms), so the
+  // numeric grid is cleared exactly as applyAf's else branch
+  // leaves it for edge.
+  const applyAfReactionLayer3 = () => {
+    updateConfig('gpgpuMaskSource', REACTION_FIELD_LAYER3_SOURCE);
+    updateConfig('gpgpuMaskMap', []);
+    updateConfig('gpgpuMaskMapWidth', 0);
+    updateConfig('gpgpuMaskMapHeight', 0);
   };
   // Boolean operand capture (Phase BF): the same capture paths
   // as the mask supplies above, writing the operand grid (B)
@@ -762,7 +795,7 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
         )}
       </div>
       <DerivedSourceButtons source={source} onPick={applyDerived} onPickHandDrawn={applyHandDrawn} onPickGeneralized={applyGeneralized} />
-      <AfSourceButtons source={source} onPick={applyAf} onPickFill={applyAfFill} />
+      <AfSourceButtons source={source} onPick={applyAf} onPickFill={applyAfFill} onPickReactionLayer3={applyAfReactionLayer3} />
       {parseAfMapSource(source) === 'path' && (
         <Slider label="Path Stroke Width （パスの線幅）" value={config.gpgpuPathRasterStrokeWidth} min={0.005} max={0.2} step={0.005} onChange={(v) => updateConfig('gpgpuPathRasterStrokeWidth', v)} />
       )}
@@ -784,6 +817,10 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
                 : 'パスラスタをマスクに供給中: ただし SVG ソースが未設定（または図形なし）のため、パスが設定されるまでマスクは効きません。'
               : parseAfMapSource(source) === 'noise'
               ? `ノイズ場（静的スライス）をマスクに供給中: 描画 clip と Kill はノイズ場マップの定義（Scale／Kind／Octaves）に追随し、輝度マップ（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}）はベイク用に選択時点の場から抽出済みです。場の定義を変えたら選び直してください。供給は静止した断面で、Evolve は効きません。`
+              : parseAfMapSource(source) === 'reaction'
+              ? source === REACTION_FIELD_LAYER3_SOURCE
+                ? '反応拡散場（レイヤー3）をマスクに供給中: 描画 clip と Kill はレイヤー3の反応拡散シミュレーションの現在の場に追随します。生きた場由来のため輝度マップは無く、ベイクとメディア配置には効きません。供給は最大1フレーム遅れます。'
+                : '反応拡散場をマスクに供給中: 描画 clip と Kill はレイヤー2の反応拡散シミュレーションの現在の場に追随します。生きた場由来のため輝度マップは無く、ベイクとメディア配置には効きません。供給は最大1フレーム遅れます。'
               : 'エッジ出力をマスクに供給中: 描画 clip と Kill はポストの輪郭（前フレームのエッジ場、閾値はエッジ表示と共用）に追随します。生きたフレーム由来のため輝度マップは無く、ベイクとメディア配置には効きません。エッジ表示の ON/OFF とは独立です。'
           : source
           ? `マスク設定済み（輝度マップ ${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight} を取り込み時に抽出）。白い領域が残り、黒い領域が間引かれます。`

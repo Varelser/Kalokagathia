@@ -36,9 +36,9 @@ const TARGET_LABELS: Record<GpgpuScriptTarget, string> = {
  * check, the whole-slice validation, the recorded hashes —
  * and names the standing state plainly: while the current
  * slice fails validation, the last working version is what
- * stands. The Worker execution itself stays on the bake
- * side (no production caller exists yet); what the window
- * runs on demand is the validation pass.
+ * stands. The validation pass runs locally; the Worker
+ * bake runs on the host side at the window's request
+ * (SCRIPT-WINDOW stage 2) and its result returns here.
  */
 export const ScriptBakeWindow: React.FC = () => {
   const sessionId = React.useMemo(() => {
@@ -50,6 +50,7 @@ export const ScriptBakeWindow: React.FC = () => {
   const [slice, setSlice] = React.useState<GpgpuScriptConfigSlice>({ ...SCRIPT_CONFIG_DEFAULTS });
   const [draft, setDraft] = React.useState(SCRIPT_CONFIG_DEFAULTS.gpgpuScriptSource);
   const [runResult, setRunResult] = React.useState<string | null>(null);
+  const [bakeRunning, setBakeRunning] = React.useState(false);
   const lastSliceRef = React.useRef<string>('');
   const draftDirtyRef = React.useRef(false);
 
@@ -70,6 +71,12 @@ export const ScriptBakeWindow: React.FC = () => {
       if (event.origin !== window.location.origin) return;
       if (!isScriptBakeWindowHostMessage(event.data)) return;
       if (event.data.sessionId !== sessionId) return;
+      if (event.data.type === 'script-bake-window-bake-result') {
+        setBakeRunning(false);
+        setRunResult(event.data.summary);
+        setConnected(true);
+        return;
+      }
       const incoming = event.data.slice;
       const key = JSON.stringify(incoming);
       if (key !== lastSliceRef.current) {
@@ -121,6 +128,18 @@ export const ScriptBakeWindow: React.FC = () => {
       return null;
     }
   }, [slice]);
+
+  const runBake = () => {
+    // SCRIPT-WINDOW stage 2: the host runs the Worker
+    // bake (this window owns no Worker); the result comes
+    // back as a bake-result message.
+    if (!postToHost({ type: 'script-bake-window-run-bake', sessionId, source: draft })) {
+      setRunResult('ベイク実行: ホスト（本体の画面）と接続していないため実行できません。');
+      return;
+    }
+    setBakeRunning(true);
+    setRunResult('ベイク実行中…（ホスト側で Worker が実行しています）');
+  };
 
   const runValidation = () => {
     const lines: string[] = [];
@@ -217,7 +236,15 @@ export const ScriptBakeWindow: React.FC = () => {
           >
             検証を実行
           </button>
-          <span className="text-[10px] text-white/45">静的検査と設定全体の検証を、いまの入力に対して実行します（Worker のベイク実行はベイク側の担当で、この窓からは起動しません）。</span>
+          <button
+            type="button"
+            onClick={runBake}
+            disabled={bakeRunning}
+            className="px-3 py-1.5 rounded border border-white/30 text-[11px] hover:border-white/60 disabled:opacity-40"
+          >
+            ベイク実行
+          </button>
+          <span className="text-[10px] text-white/45">検証は静的検査と設定全体の検証をいまの入力に対して実行します。ベイク実行はホスト側で Worker を起動し、いまの下書きのソースでベイクして結果と出力ハッシュを返します。</span>
         </div>
         {runResult && (
           <pre className="rounded bg-black/40 border border-white/15 p-2 font-mono text-[11px] whitespace-pre-wrap">{runResult}</pre>

@@ -652,6 +652,22 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
               </>
             )}
           </>
+          <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">Dynamic Strands （動的ストランド）</div>
+          <Toggle label="Dynamic Strands （動的ストランド）" value={config.gpgpuStrandEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuStrandEnabled', v)} />
+          {config.gpgpuStrandEnabled && (
+            <>
+              <Slider label="Strand Count （本数）" value={config.gpgpuStrandCount} min={1} max={512} step={1} onChange={(v) => updateConfig('gpgpuStrandCount', Math.round(v))} />
+              <Slider label="Segments （セグメント数）" value={config.gpgpuStrandSegments} min={2} max={24} step={1} onChange={(v) => updateConfig('gpgpuStrandSegments', Math.round(v))} />
+              <Slider label="Strand Length （全長）" value={config.gpgpuStrandLength} min={8} max={400} step={1} onChange={(v) => updateConfig('gpgpuStrandLength', v)} />
+              <Slider label="Root Spacing （根の間隔）" value={config.gpgpuStrandRootSpacing} min={1} max={60} step={0.5} onChange={(v) => updateConfig('gpgpuStrandRootSpacing', v)} />
+              <Slider label="Stretch （伸び剛性）" value={config.gpgpuStrandStretch} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuStrandStretch', v)} />
+              <Slider label="Bend （曲げ剛性）" value={config.gpgpuStrandBend} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuStrandBend', v)} />
+              <Slider label="Damping （減衰）" value={config.gpgpuStrandDamping} min={0} max={0.1} step={0.005} onChange={(v) => updateConfig('gpgpuStrandDamping', v)} />
+              <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+                XPBD の鎖で解く動的なストランド束です。根は格子状に固定され、全体風と風ボリューム（フォース側の風設定）を受けて揺れます。描画のみの重ね表示で、シミュレーションには影響しません。
+              </div>
+            </>
+          )}
           <Slider label="Strength" value={config.gpgpuMorphStrength} min={0} max={10} step={0.1} onChange={(v) => updateConfig('gpgpuMorphStrength', v)} />
           <Slider label="Scale" value={config.gpgpuMorphScale} min={0.1} max={3} step={0.05} onChange={(v) => updateConfig('gpgpuMorphScale', v)} />
           <Slider label="Jitter" value={config.gpgpuMorphJitter} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuMorphJitter', v)} />

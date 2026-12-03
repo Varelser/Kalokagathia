@@ -1479,6 +1479,25 @@ const VEL_FRAG_PARTICLE_RULES_SEGMENT = /* glsl */ `
     }
 `;
 
+// Parked hold (Golden Showcase GS-06, plan A item 2):
+// spliced in right after the head, in the same slot as the
+// rule segments above, only while the parkedHold option
+// stands. A particle sitting exactly on the parked sentinel
+// position (0, -99999, 0) — the state-cache convention for a
+// not-yet-live texel — keeps zero velocity and its phase
+// state verbatim, and returns before every force chunk, so
+// no force (gravity included: the head's gravity line writes
+// into vel, which this fixed return supersedes whole) can
+// move it. In a scene without parked particles the test
+// never fires and the output is the stock computation.
+const VEL_FRAG_PARKED_HOLD_SEGMENT = /* glsl */ `
+    // Parked hold (GS-06 plan A, item 2): the sentinel
+    // position is held at zero velocity, phase preserved.
+    if (posData.xyz == vec3(0.0, -99999.0, 0.0)) {
+      gl_FragColor = vec4(0.0, 0.0, 0.0, phaseState);
+      return;
+    }
+`;
 
 // Live particle rules (Grammar 2.0 stage 1, slice 1A):
 // spliced in right after the baked segment, so the live
@@ -1623,6 +1642,13 @@ export interface MainForcesVariantOptions {
   // while the follow force or the attachment hold can act
   // (lib/gpgpuPathFollow.ts: pathFollowActive).
   pathFollow?: boolean;
+  // Same-system spawn (SPAWN stage 2): the birth-velocity
+  // handover segment, spliced in only while the mechanism
+  // stands (lib/gpgpuSpawnKin.ts: spawnKinActive).
+  spawnKin?: boolean;
+  // CROWD-BEHAVIOR stage 2: the behaviour multiplier
+  // supply stands (lib/gpgpuCrowdBehavior.ts).
+  crowdBehavior?: boolean;
   // G10 stage 1: the particle-rule mask segment above is
   // spliced in only while an effective rule list exists.
   particleRules?: boolean;
@@ -1722,6 +1748,11 @@ export interface MainForcesVariantOptions {
   // guard, gated identically (only while the free-particles
   // key is on).
   rigidFree?: boolean;
+  // Golden Showcase GS-06 (plan A, item 2): the parked-hold
+  // segment, spliced in only while the FLIP reseeding key is
+  // on (the measurement configuration that parks the surplus
+  // texels on the sentinel position).
+  parkedHold?: boolean;
 }
 
 // Coupling stage 2 (rigid ⇄ particle): the free-particle
@@ -1768,6 +1799,27 @@ const VEL_SPAWN_GATE_LINE_ALLOC = /* glsl */ `      float sThr = min(1.0, uSpawn
 const VEL_SPAWN_GATE_LINE_DEMAND = /* glsl */ `      float sThr = min(1.0, uSpawnBurst + uSpawnRate * spawnPulseTimeEx(uSpawnTime) + uSpawnEventDueFrac);`;
 const VEL_SPAWN_GATE_LINE_ALLOC_DEMAND = /* glsl */ `      float sThr = min(1.0, uSpawnBurst + uSpawnRateEff * spawnPulseTimeEx(uSpawnClockTime) + uSpawnEventDueFrac);`;
 const VEL_SPAWN_EVENT_ANCHOR = /* glsl */ `    // Spawn burst event (Phase AX): on the single frame the`;
+const VEL_REPLICA_ANCHOR = /* glsl */ `    // Replica independent simulation (Phase W2): in stack mode`;
+/**
+ * The same-system spawn birth handover (SPAWN stage 2),
+ * spliced into the head right AFTER the spawn event block
+ * (before the replica segment): on the one step the frame
+ * drive's supply stands, a birthed slot is handed the
+ * child's velocity, replacing whatever it carried — the
+ * emitter handover and the event block run before it, so
+ * the birth wins its frame; the forces below then act on
+ * it as usual. The supply is cleared after that step, so
+ * the handover applies exactly once.
+ */
+const VEL_FRAG_SPAWN_KIN_BIRTH_SEGMENT = /* glsl */ `    // Same-system spawn (SPAWN stage 2): a slot the frame
+    // drive birthed this step is handed the child's
+    // velocity, replacing whatever it carried.
+    if (uSpawnKinBirthEnabled) {
+      vec4 kinBirthVel = texture2D(uSpawnKinBirthVelTex, vUv);
+      if (kinBirthVel.a > 0.5) vel = kinBirthVel.xyz;
+    }
+
+`;
 /**
  * The emitter-velocity activation segment (stage 2, E2),
  * spliced into the head right BEFORE the spawn event block:
@@ -1884,13 +1936,22 @@ export function buildMainForcesFragment(
       emitterVelocitySegment(!!options?.spawnAlloc, !!options?.spawnEventDemand, !!options?.emitterList) + VEL_SPAWN_EVENT_ANCHOR,
     );
   }
+  // Same-system spawn (SPAWN stage 2): the birth handover
+  // lands after the event block, so the birth wins its
+  // frame over the emitter handover and the event cohort.
+  if (options?.spawnKin) {
+    head = head.replace(
+      VEL_REPLICA_ANCHOR,
+      VEL_FRAG_SPAWN_KIN_BIRTH_SEGMENT + VEL_REPLICA_ANCHOR,
+    );
+  }
   if (rulesGated) {
     head = head.replace(VEL_GRAVITY_LINE, '');
   }
   if (options?.rigidFree) {
     head = head.replace(RIGID_BRANCH_OPEN, RIGID_BRANCH_OPEN_FREE);
   }
-  let out = head + (options?.particleRules ? VEL_FRAG_PARTICLE_RULES_SEGMENT : '') + (options?.particleRulesLive ? (options?.mergedSupply ? VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT_MERGED : VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT) : '') + (rulesGated ? VEL_FRAG_GRAVITY_SEGMENT : '');
+  let out = head + (options?.particleRules ? VEL_FRAG_PARTICLE_RULES_SEGMENT : '') + (options?.particleRulesLive ? (options?.mergedSupply ? VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT_MERGED : VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT) : '') + (rulesGated ? VEL_FRAG_GRAVITY_SEGMENT : '') + (options?.parkedHold ? VEL_FRAG_PARKED_HOLD_SEGMENT : '');
   for (const name of names) {
     if (name === 'steer-seek' && !options?.steeringSeek) continue;
     if (name === 'audio-swirl' && !options?.audioSwirl) continue;
@@ -1929,6 +1990,26 @@ export function buildMainForcesFragment(
               : options?.particleRulesLive && VEL_FRAG_FORCE_CHUNKS_LIVE[name]
                 ? VEL_FRAG_FORCE_CHUNKS_LIVE[name]
                 : VEL_FRAG_FORCE_CHUNKS[name];
+  }
+  if (options?.crowdBehavior) {
+    // CROWD-BEHAVIOR stage 2: the behaviour multipliers
+    // scale the particle-life behaviour terms. The sample
+    // is declared ahead of the chunks (main scope), the
+    // pursue / evade line is unique in the assembled
+    // string, and every meander application of the same
+    // amount uniform takes the meander scale — the stock,
+    // live-gated and standalone forms alike.
+    out = out.replace(
+      'if (sees) behForce += dir * (uParticleLifePursue * pc - uParticleLifeEvade * ec) * band;',
+      'if (sees) behForce += dir * (uParticleLifePursue * crowdMult.r * pc - uParticleLifeEvade * crowdMult.g * ec) * band;',
+    );
+    out = out.split('uParticleLifeMeanderAmount * uDelta * 30.0').join('uParticleLifeMeanderAmount * crowdMult.b * uDelta * 30.0');
+    const anchor = 'void main() {';
+    const anchorAt = out.indexOf(anchor);
+    if (anchorAt >= 0) {
+      const insertAt = anchorAt + anchor.length;
+      out = out.slice(0, insertAt) + '\n  vec3 crowdMult = texture2D(uCrowdBehaviorTex, vUv).rgb;' + out.slice(insertAt);
+    }
   }
   return out;
 }

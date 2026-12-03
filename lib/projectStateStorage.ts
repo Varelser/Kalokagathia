@@ -22,6 +22,7 @@ import {
 import { buildProjectManifest, normalizeProjectManifest } from './projectStateManifest';
 import { buildProjectSerializationSnapshot, normalizeProjectSerializationSnapshot } from './projectSerializationSnapshot';
 import { getHydratedPayload, isIndexedDbAvailable, isStorageHydrationSettled, putStoragePayload } from './storageDb';
+import { getWorkspaceBundleForExport } from './workspaces';
 
 
 const PRESET_STORAGE_KEY = 'monosphere-presets-v1';
@@ -246,6 +247,18 @@ export function parseProjectData(payload: unknown): ProjectData | null {
     schema.serializationSchemaVersion,
   );
 
+  // UI shell stage 5: bundled workspaces pass through structurally;
+  // entries are sanitized when merged into the local store
+  // (lib/workspaces mergeWorkspaceBundle), never applied here.
+  const workspacesPayload = isPlainObject(projectPayload.workspaces) ? projectPayload.workspaces : null;
+  const workspaces: ProjectData['workspaces'] =
+    workspacesPayload && isPlainObject(workspacesPayload.items)
+      ? {
+          version: 1,
+          items: workspacesPayload.items as NonNullable<ProjectData['workspaces']>['items'],
+        }
+      : undefined;
+
   return {
     version: schema.projectDataVersion,
     schema,
@@ -260,6 +273,7 @@ export function parseProjectData(payload: unknown): ProjectData | null {
     ui,
     serialization,
     manifest,
+    workspaces,
   };
 }
 
@@ -301,6 +315,9 @@ export function buildProjectData(input: {
     },
     serialization: buildProjectSerializationSnapshot(normalizedConfig, schema.serializationSchemaVersion),
     manifest,
+    // UI shell stage 5: bundle the saved workspaces (when any) so a
+    // project file carries its environments with it (D-06 idea 8).
+    workspaces: getWorkspaceBundleForExport() ?? undefined,
   };
 }
 

@@ -459,6 +459,16 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
                   <Slider label="3D Viscosity" value={config.gpgpuFlipViscosity} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuFlipViscosity', v)} />
                   <Slider label="3D Surface Tension" value={config.gpgpuFlipSurfaceTension} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuFlipSurfaceTension', v)} />
                   <div className="mt-1 text-[9px] text-white/40">3D grid FLIP: y-pressure + free surface solved on the atlas grid; viscosity / surface tension are opt-in (0 = their passes do not exist). The grid-&gt;particle scale conversion differs from 2D, so 3D is aimed at new presets — existing presets keep the 2D mode. Whitewater follows this mode (foam spawns on the 3D free surface).</div>
+                  <Toggle label="3D Reseeding" value={config.gpgpuFlipReseedEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuFlipReseedEnabled', v)} />
+                  {config.gpgpuFlipReseedEnabled && (
+                    <>
+                      <Slider label="Reseed Interval (steps)" value={config.gpgpuFlipReseedInterval} min={1} max={240} step={1} onChange={(v) => updateConfig('gpgpuFlipReseedInterval', Math.round(v))} />
+                      <Slider label="Reseed Target (per cell)" value={config.gpgpuFlipReseedTarget} min={1} max={32} step={1} onChange={(v) => updateConfig('gpgpuFlipReseedTarget', Math.round(v))} />
+                      <Slider label="Reseed Max Move" value={config.gpgpuFlipReseedMaxMove} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuFlipReseedMaxMove', v)} />
+                      <Toggle label="Reseed Firing Guard" value={config.gpgpuFlipReseedGuardEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuFlipReseedGuardEnabled', v)} />
+                      <div className="mt-1 text-[9px] text-white/40">Reseeding (GS-06): every Interval steps, particles are deterministically redistributed from over-full cells toward Target per cell inside the surface band; Max Move caps one firing&apos;s share of the pool. Moved particles take the projected grid velocity at their new position (PIC). The firing guard skips a firing whose recent field history reads still. Off = the passes do not exist and the step is bit-identical.</div>
+                    </>
+                  )}
                 </>
               )}
               <Toggle label="Vorticity Confinement" value={config.gpgpuFlipVorticityEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuFlipVorticityEnabled', v)} />

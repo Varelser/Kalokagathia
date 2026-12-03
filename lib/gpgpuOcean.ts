@@ -273,3 +273,60 @@ export function resolveOceanParams(
 export function oceanActive(config: Pick<ParticleConfig, 'gpgpuOceanEnabled'>): boolean {
   return !!config.gpgpuOceanEnabled;
 }
+
+// ── Live supply (stage 2) ────────────────────────────────
+
+/** The fixed buoyancy gain of the live supply (the
+ *  oceanBuoyancy mouth's strength at this layer). */
+export const OCEAN_SUPPLY_BUOYANCY = 2;
+
+/** Regeneration cadence of the live supply, in frames
+ *  (the field generation cost at the largest grid is
+ *  measured in the stage-2 record). */
+export const OCEAN_SUPPLY_CADENCE = 2;
+
+/** A cheap signature of the parameters that rebuild the
+ *  spectrum (everything resolveOceanParams returns). */
+export function oceanSupplySignature(params: OceanParams): string {
+  return [params.size, params.extent, params.windSpeed, params.windDirectionDeg, params.waveHeight, params.seed].join('|');
+}
+
+/**
+ * The live supply's texture data at a time: RGBA per
+ * texel = (height, surface flow x, surface flow z, 1).
+ * The flow is the stage-1 mouth (oceanSurfaceFlow)
+ * evaluated per texel — its cell centre in the patch
+ * frame — so the shader needs no slope taps of its own.
+ * Deterministic in (spectrum, time).
+ */
+export function buildOceanTextureData(
+  spectrum: OceanSpectrum,
+  timeSeconds: number,
+): { data: Float32Array; size: number } {
+  return packOceanTextureData(spectrum, oceanHeightFieldAt(spectrum, timeSeconds));
+}
+
+/** Pack an already-generated height field into the
+ *  supply's texture data (the scene's frame loop uses
+ *  this form so the field is generated once and shared
+ *  with the display). */
+export function packOceanTextureData(
+  spectrum: OceanSpectrum,
+  field: Float32Array,
+): { data: Float32Array; size: number } {
+  const { size, extent } = spectrum.params;
+  const data = new Float32Array(size * size * 4);
+  for (let j = 0; j < size; j++) {
+    for (let i = 0; i < size; i++) {
+      const cell = j * size + i;
+      const x = ((i + 0.5) / size) * extent - extent / 2;
+      const z = ((j + 0.5) / size) * extent - extent / 2;
+      const flow = oceanSurfaceFlow(field, size, extent, spectrum.params, x, z);
+      data[cell * 4] = field[cell];
+      data[cell * 4 + 1] = flow.x;
+      data[cell * 4 + 2] = flow.z;
+      data[cell * 4 + 3] = 1;
+    }
+  }
+  return { data, size };
+}

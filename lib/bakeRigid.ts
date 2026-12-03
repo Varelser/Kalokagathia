@@ -249,17 +249,38 @@ export function rigidStateFromCheckpoint(
   }
   const ageIdx = m.attributes.findIndex((d) => d.name === 'age');
   if (ageIdx < 0) return fail('チェックポイントに age 属性がありません。');
+  // FIX-S2-RIGID (review S2 #2): validate every consumed
+  // length against the manifest count before use — a
+  // malformed checkpoint must fail here, not read out of
+  // range into NaN downstream. The stored cache shape is
+  // xyz-packed (count * 3) for positions / velocities —
+  // assembleStateCacheV2 unpacks the RGBA readback when
+  // storing, and the file reader allocates the same shape
+  // — and count * 4 for orientations.
+  const pos = checkpoint.positions[0];
+  const vel = checkpoint.velocities[0];
+  const quat = checkpoint.orientations[0];
+  if (!pos || pos.length !== count * 3) return fail(`チェックポイントの位置配列の長さ (${pos?.length}) が粒子数 ${count} の仕様と一致しません。`);
+  if (!vel || vel.length !== count * 3) return fail(`チェックポイントの速度配列の長さ (${vel?.length}) が粒子数 ${count} の仕様と一致しません。`);
+  if (!quat || quat.length !== count * 4) return fail(`チェックポイントの姿勢配列の長さ (${quat?.length}) が粒子数 ${count} の仕様と一致しません。`);
+  for (let a = 0; a < ANGVEL_ATTRS.length; a++) {
+    if (!ang[a] || ang[a].length !== count) return fail(`チェックポイントの属性 "${ANGVEL_ATTRS[a]}" の長さ (${ang[a]?.length}) が粒子数 ${count} と一致しません。`);
+  }
+  const ageArr = checkpoint.attrFrames[ageIdx][0];
+  if (!ageArr || ageArr.length !== count) return fail(`チェックポイントの age 属性の長さ (${ageArr?.length}) が粒子数 ${count} と一致しません。`);
+  if (radii.length !== count) return fail(`半径の数 (${radii.length}) が粒子数 ${count} と一致しません。`);
+  if (invMasses.length !== count) return fail(`逆質量の数 (${invMasses.length}) が粒子数 ${count} と一致しません。`);
   return {
     ok: true,
     state: {
       count,
-      positions: new Float32Array(checkpoint.positions[0]),
-      velocities: new Float32Array(checkpoint.velocities[0]),
-      quats: new Float32Array(checkpoint.orientations[0]),
+      positions: new Float32Array(pos),
+      velocities: new Float32Array(vel),
+      quats: new Float32Array(quat),
       angVels: (() => { const a = new Float32Array(count * 3); for (let i = 0; i < count; i++) { a[i * 3] = ang[0][i]; a[i * 3 + 1] = ang[1][i]; a[i * 3 + 2] = ang[2][i]; } return a; })(),
       radii: new Float32Array(radii),
       invMasses: new Float32Array(invMasses),
-      ages: new Float32Array(checkpoint.attrFrames[ageIdx][0]),
+      ages: new Float32Array(ageArr),
     },
   };
 }
@@ -291,6 +312,9 @@ export function runRigidBakeJob(args: {
   } else {
     if (!args.checkpoint || !args.radii || !args.invMasses) return fail(`ジョブ "${job.jobId}" は fromCheckpoint ですがチェックポイント／半径／逆質量が渡されていません。`);
     const cp = args.checkpoint;
+    if (cp.manifest.count !== count) {
+      return fail(`ジョブ "${job.jobId}" のチェックポイントの粒子数 ${cp.manifest.count} がテクスチャ粒子数 ${count} と一致しません。`);
+    }
     if (cp.manifest.startFrame !== job.checkpointRef!.frameIndex) {
       return fail(`ジョブ "${job.jobId}" のチェックポイントのフレーム番号 (${cp.manifest.startFrame}) が checkpointRef (${job.checkpointRef!.frameIndex}) と一致しません。`);
     }

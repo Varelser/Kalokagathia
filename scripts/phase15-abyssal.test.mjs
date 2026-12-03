@@ -71,7 +71,13 @@ try {
 const root = readFileSync(join(ROOT, 'components/AppRootLayout.tsx'), 'utf8');
 check('B wiring: root boots the ladder', root.includes('bootSafeMode()'));
 check('B wiring: level 3 forces the CPU fallback', root.includes('safeMode.step.fallback'));
-check('B wiring: banner offers a way back', root.includes('通常モードに戻す'));
+check('B wiring: banner offers a way back', root.includes("t('app.returnToNormal')"));
+// SHELL-S7 follow-up (2026-12-02): the banner label moved into the
+// stage-7 dictionary (lib/uiStrings.ts, key app.returnToNormal) and
+// the banner renders it via t(); the Japanese literal lives in the
+// dictionary now. The way back itself is unchanged.
+const uiStrings = readFileSync(join(ROOT, 'lib/uiStrings.ts'), 'utf8');
+check('B wiring: return-to-normal label lives in the dictionary', uiStrings.includes("'app.returnToNormal': { ja: '通常モードに戻す'"));
 const scene = readFileSync(join(ROOT, 'components/AppScene.tsx'), 'utf8');
 check('B wiring: DPR range scaled by pixCap', scene.includes('safeMode.step.pixCap'));
 check('C wiring: bench probe is diag-gated', scene.includes("get('diag') === '1'") && scene.includes('pushBenchFrame(delta * 1000)'));

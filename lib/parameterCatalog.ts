@@ -1,6 +1,7 @@
 import type { ParticleConfig } from '../types';
 import type { ControlPanelTab } from '../components/controlPanelParts';
 import { getParameterDescription } from './parameterDescriptions';
+import { catalogMatchesSearch } from './i18n';
 
 /**
  * Numeric parameter catalog for the Play tab search (roadmap 6D) and XY pad (7C).
@@ -145,6 +146,9 @@ export const PARAMETER_CATALOG: ParameterCatalogEntry[] = [
   { key: 'gpgpuFlipTransfer', label: "FLIP Transfer", tab: 'global', min: 0, max: 1, step: 0.01 },
   { key: 'gpgpuFlipVorticityEpsilon', label: "FLIP Vorticity ε", tab: 'global', min: 0, max: 4, step: 0.05 },
   { key: 'gpgpuFlip3dResolution', label: "FLIP 3D Resolution (0=Auto)", tab: 'global', min: 0, max: 96, step: 1 },
+  { key: 'gpgpuFlipReseedInterval', label: "FLIP 3D Reseed Interval", tab: 'global', min: 1, max: 240, step: 1 },
+  { key: 'gpgpuFlipReseedMaxMove', label: "FLIP 3D Reseed Max Move", tab: 'global', min: 0, max: 1, step: 0.01 },
+  { key: 'gpgpuFlipReseedTarget', label: "FLIP 3D Reseed Target", tab: 'global', min: 1, max: 32, step: 1 },
   { key: 'gpgpuFlipViscosity', label: "FLIP 3D Viscosity", tab: 'global', min: 0, max: 2, step: 0.05 },
   { key: 'gpgpuFlipSurfaceTension', label: "FLIP 3D Surface Tension", tab: 'global', min: 0, max: 2, step: 0.05 },
   { key: 'gpgpuDensityCompTarget', label: "Density Comp Target ρ", tab: 'global', min: 0.05, max: 1, step: 0.01 },
@@ -168,6 +172,23 @@ export const PARAMETER_CATALOG: ParameterCatalogEntry[] = [
   { key: 'gpgpuGeomIblIntensity', label: "IBL Intensity", tab: 'global', min: 0, max: 2, step: 0.01 },
   { key: 'gpgpuGeomMetalness', label: "Geom Metalness", tab: 'global', min: 0, max: 1, step: 0.01 },
   { key: 'gpgpuGeomRoughness', label: "Geom Roughness", tab: 'global', min: 0, max: 1, step: 0.01 },
+  { key: 'gpgpuPbrMetallic', label: "PBR Metallic", tab: 'global', min: 0, max: 1, step: 0.01 },
+  { key: 'gpgpuPbrRoughness', label: "PBR Roughness", tab: 'global', min: 0, max: 1, step: 0.01 },
+  { key: 'gpgpuPbrSpecularLevel', label: "PBR Specular Level", tab: 'global', min: 0, max: 1, step: 0.01 },
+  { key: 'gpgpuPbrClearcoat', label: "PBR Clearcoat", tab: 'global', min: 0, max: 1, step: 0.01 },
+  { key: 'gpgpuPbrClearcoatRoughness', label: "PBR Clearcoat Roughness", tab: 'global', min: 0, max: 1, step: 0.01 },
+  { key: 'gpgpuPbrSubsurface', label: "PBR Subsurface", tab: 'global', min: 0, max: 1, step: 0.01 },
+  { key: 'gpgpuPbrEnvIntensity', label: "PBR Env Intensity", tab: 'global', min: 0, max: 2, step: 0.05 },
+  { key: 'gpgpuPbrRenderQuality', label: "PBR Render Quality", tab: 'global', min: 1, max: 4, step: 1 },
+  { key: 'gpgpuPbrRenderSamples', label: "PBR Render Samples", tab: 'global', min: 4, max: 4096, step: 4 },
+  { key: 'gpgpuPbrSssRadius', label: "PBR SSS Radius", tab: 'global', min: 0.05, max: 10, step: 0.05 },
+  { key: 'gpgpuPbrTexScale', label: "PBR Texture Scale", tab: 'global', min: 0.1, max: 20, step: 0.1 },
+  { key: 'gpgpuPbrTexStrength', label: "PBR Texture Strength", tab: 'global', min: 0, max: 1, step: 0.01 },
+  { key: 'gpgpuPbrRenderAdaptiveTau', label: "PBR Adaptive Tau", tab: 'global', min: 0.005, max: 0.2, step: 0.005 },
+  { key: 'gpgpuPbrRenderDispersion', label: "PBR Spectral Dispersion", tab: 'global', min: 0, max: 3, step: 0.05 },
+  { key: 'gpgpuPbrRenderCausticScale', label: "PBR Caustic Scale", tab: 'global', min: 0, max: 10000, step: 10 },
+  { key: 'gpgpuPbrFogDensity', label: "PBR Fog Density", tab: 'global', min: 0, max: 0.5, step: 0.005 },
+  { key: 'gpgpuPbrFogAnisotropy', label: "PBR Fog Anisotropy", tab: 'global', min: -0.95, max: 0.95, step: 0.01 },
   { key: 'gpgpuGeomOpacity', label: "Geom Opacity", tab: 'global', min: 0, max: 1, step: 0.01 },
   { key: 'gpgpuSceneEnvIntensity', label: "Scene Env Intensity", tab: 'global', min: 0, max: 2, step: 0.01 },
   { key: 'gpgpuDepthOcclusion', label: "Depth Occlusion", tab: 'global', min: 0, max: 1, step: 0.01 },
@@ -217,6 +238,21 @@ export const PARAMETER_CATALOG: ParameterCatalogEntry[] = [
   { key: 'gpgpuGrainsDemLocalDamping', label: "DEM Local Damping", tab: 'global', min: 0, max: 0.9, step: 0.01 },
   { key: 'gpgpuGrainsDemHistorySlots', label: "DEM History Slots", tab: 'global', min: 4, max: 16, step: 1 },
   { key: 'gpgpuGrainsDemAutoQuality', label: "DEM Auto Quality (0=Off, 1=On)", tab: 'global', min: 0, max: 1, step: 1 },
+  { key: 'gpgpuMpmEnabled', label: "MPM Sand Solver (0=Off, 1=On)", tab: 'global', min: 0, max: 1, step: 1 },
+  { key: 'gpgpuMpmGridResolution', label: "MPM Grid Resolution (Longest Axis)", tab: 'global', min: 32, max: 256, step: 1 },
+  { key: 'gpgpuMpmSubsteps', label: "MPM Substeps", tab: 'global', min: 1, max: 240, step: 1 },
+  { key: 'gpgpuMpmMaterialPreset', label: "MPM Material Preset (0=Sand)", tab: 'global', min: 0, max: 0, step: 1 },
+  { key: 'gpgpuMpmPhi', label: "MPM Friction Angle φ (°)", tab: 'global', min: 5, max: 60, step: 0.5 },
+  { key: 'gpgpuMpmTensileCutoff', label: "MPM Tensile Cutoff", tab: 'global', min: 0, max: 100000, step: 50 },
+  { key: 'gpgpuMpmHardening', label: "MPM Hardening", tab: 'global', min: 0, max: 100, step: 0.1 },
+  { key: 'gpgpuMpmYoungsModulus', label: "MPM Young's Modulus (Pa)", tab: 'global', min: 10000, max: 10000000, step: 1000 },
+  { key: 'gpgpuMpmPoissonRatio', label: "MPM Poisson Ratio", tab: 'global', min: 0, max: 0.49, step: 0.01 },
+  { key: 'gpgpuMpmDensity', label: "MPM Density (kg/m³)", tab: 'global', min: 100, max: 5000, step: 10 },
+  { key: 'gpgpuMpmAlphaScale', label: "MPM Cone Calibration (Temporary)", tab: 'global', min: 0.5, max: 3, step: 0.01 },
+  { key: 'gpgpuMpmDomainSize', label: "MPM Domain Size (Longest Axis)", tab: 'global', min: 0.1, max: 100, step: 0.1 },
+  { key: 'gpgpuMpmSubstepMaxDt', label: "MPM Substep Max Dt (s)", tab: 'global', min: 0.00001, max: 0.01, step: 0.00001 },
+  { key: 'gpgpuMpmMaxSubsteps', label: "MPM Max Substeps (CFL Guard)", tab: 'global', min: 1, max: 960, step: 1 },
+  { key: 'gpgpuMpmFloorNoslipLowest', label: "MPM Floor No-Slip at Lowest Node Layer (0=Off, 1=On)", tab: 'global', min: 0, max: 1, step: 1 },
   { key: 'gpgpuPyroTemperature', label: "Phlox Temperature", tab: 'global', min: 0, max: 3, step: 0.05 },
   { key: 'gpgpuPyroBuoyancy', label: "Phlox Buoyancy", tab: 'global', min: 0, max: 4, step: 0.05 },
   { key: 'gpgpuPyroCooling', label: "Phlox Cooling", tab: 'global', min: 0, max: 4, step: 0.05 },
@@ -311,6 +347,13 @@ export const PARAMETER_CATALOG: ParameterCatalogEntry[] = [
   { key: 'gpgpuMorphFiberGroomZ', label: "Fiber Groom Z", tab: 'global', min: -1, max: 1, step: 0.05 },
   { key: 'gpgpuMorphFiberGroomAlign', label: "Fiber Groom Align", tab: 'global', min: 0, max: 1, step: 0.01 },
   { key: 'gpgpuMorphFiberLengthVar', label: "Fiber Length Var", tab: 'global', min: 0, max: 1, step: 0.01 },
+  { key: 'gpgpuStrandCount', label: "Strand Count", tab: 'global', min: 1, max: 512, step: 1 },
+  { key: 'gpgpuStrandSegments', label: "Strand Segments", tab: 'global', min: 2, max: 24, step: 1 },
+  { key: 'gpgpuStrandLength', label: "Strand Length", tab: 'global', min: 8, max: 400, step: 1 },
+  { key: 'gpgpuStrandRootSpacing', label: "Strand Root Spacing", tab: 'global', min: 1, max: 60, step: 0.5 },
+  { key: 'gpgpuStrandStretch', label: "Strand Stretch", tab: 'global', min: 0, max: 1, step: 0.01 },
+  { key: 'gpgpuStrandBend', label: "Strand Bend", tab: 'global', min: 0, max: 1, step: 0.01 },
+  { key: 'gpgpuStrandDamping', label: "Strand Damping", tab: 'global', min: 0, max: 0.1, step: 0.005 },
   { key: 'gpgpuSpawnKinMaxTotal', label: "Kin Spawn Max Total", tab: 'global', min: 0, max: 1000000, step: 1 },
   { key: 'gpgpuSpawnKinPerTrigger', label: "Kin Spawn Per Trigger", tab: 'global', min: 1, max: 64, step: 1 },
   { key: 'gpgpuSpawnKinMaxGeneration', label: "Kin Spawn Max Generation", tab: 'global', min: 0, max: 16, step: 1 },
@@ -870,10 +913,9 @@ for (const entry of PARAMETER_CATALOG) {
 export function searchParameters(query: string, limit = 30): ParameterCatalogEntry[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
-  return PARAMETER_CATALOG.filter(
-    (entry) =>
-      entry.label.toLowerCase().includes(needle) ||
-      entry.key.toLowerCase().includes(needle) ||
-      (entry.description ?? '').includes(query.trim()),
-  ).slice(0, limit);
+  // Stage 7: search matches both languages (English label, key,
+  // Japanese label, Japanese and English descriptions) regardless of
+  // the display language — the palette and the settings index both
+  // resolve their display text through lib/i18n.ts.
+  return PARAMETER_CATALOG.filter((entry) => catalogMatchesSearch(entry.key, entry.label, query)).slice(0, limit);
 }

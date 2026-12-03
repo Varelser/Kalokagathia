@@ -8,6 +8,11 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuTurbulence: 0.4,
   gpgpuBounce: 0.65,
   gpgpuBounceRadius: 150,
+  // Boundary clamp radius override (GS-06 plan 1 option B):
+  // 0 = off, the legacy bounceRadius * 1.05 clamp applies and
+  // the position variant is never selected. See
+  // types/configGpgpu.ts.
+  gpgpuBoundaryClampRadius: 0,
   gpgpuSeed: 1,
   gpgpuCustomForceEnabled: false,
   gpgpuCustomForceCode: '',
@@ -354,6 +359,24 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuGrainsDemLocalDamping: 0,
   gpgpuGrainsDemHistorySlots: 12,
   gpgpuGrainsDemAutoQuality: true,
+  // MPM sand solver (GS-18 W2): off by default — no preset
+  // enables it, and an off config is bit-identical to before.
+  // Resolved in lib/gpgpuMpm.ts (resolveMpm).
+  gpgpuMpmEnabled: false,
+  gpgpuMpmGridResolution: 128,
+  gpgpuMpmSubsteps: 64,
+  gpgpuMpmMaterialPreset: 0,
+  gpgpuMpmPhi: 35,
+  gpgpuMpmTensileCutoff: 0,
+  gpgpuMpmHardening: 0,
+  gpgpuMpmYoungsModulus: 100000,
+  gpgpuMpmPoissonRatio: 0.3,
+  gpgpuMpmDensity: 1000,
+  gpgpuMpmAlphaScale: 1.0,
+  gpgpuMpmDomainSize: 2.0,
+  gpgpuMpmSubstepMaxDt: 0.00025,
+  gpgpuMpmMaxSubsteps: 240,
+  gpgpuMpmFloorNoslipLowest: false,
   // Pyro (Phase AS, particle-side temperature / buoyancy solver):
   // disabled = off. Buoyancy is in gravity units (1.2 at full
   // temperature out-lifts the default gravity 0.2 and gravity 1.0
@@ -1020,6 +1043,16 @@ f 8 1 105`,
   gpgpuMorphFiberSource: 'parametric' as const,
   gpgpuMorphFiberGuideRadius: 0.5,
   gpgpuMorphFiberGroomMap: '',
+  // Dynamic strands (E03 stage 1): defaults reproduce the S1a
+  // twin's registered scenario; Enabled false = inert.
+  gpgpuStrandEnabled: false,
+  gpgpuStrandCount: 64,
+  gpgpuStrandSegments: 8,
+  gpgpuStrandLength: 80,
+  gpgpuStrandRootSpacing: 12,
+  gpgpuStrandStretch: 1.0,
+  gpgpuStrandBend: 0.9,
+  gpgpuStrandDamping: 0.01,
   // Shape stamping (Phase AA3): only read in path mode 'stamp'.
   gpgpuMorphStampSpacing: 0.125,
   gpgpuMorphStampSize: 0.18,
@@ -1342,6 +1375,48 @@ f 8 1 105`,
   gpgpuLight4PosZ: 0,
   gpgpuLight4Intensity: 1,
   gpgpuLight4Radius: 3,
+  // PBR material (PBR-1): disabled by default — while off, no
+  // shader variant stands and the render is bit-identical.
+  // Defaults mirror the prototype's material (base colour
+  // [0.62, 0.62, 0.64] as sRGB hex, roughness 0.35, env 0.9).
+  gpgpuPbrEnabled: false,
+  gpgpuPbrTarget: 'points' as const,
+  gpgpuPbrBaseColor: '#9e9ea3',
+  gpgpuPbrMetallic: 0,
+  gpgpuPbrRoughness: 0.35,
+  gpgpuPbrSpecularLevel: 0.5,
+  gpgpuPbrClearcoat: 0.25,
+  gpgpuPbrClearcoatRoughness: 0.25,
+  gpgpuPbrSubsurface: 0.15,
+  gpgpuPbrEnvIntensity: 0.9,
+  // PBR export renderer (PBR-2): off by default — while off,
+  // the path tracer never mounts and the product is
+  // bit-identical. Quality 3 and 256 samples are the
+  // prototype's defaults.
+  gpgpuPbrRenderFull: false,
+  gpgpuPbrRenderQuality: 3,
+  gpgpuPbrRenderSamples: 256,
+  // PBR-3 extensions (PT拡張群 B1〜B9): all defaults are the
+  // PBR-2 behaviour (every extension off / conventional).
+  gpgpuPbrSssEnabled: false,
+  gpgpuPbrSssRadius: 1.2,
+  gpgpuPbrTexMode: 'none' as const,
+  gpgpuPbrTexScale: 2,
+  gpgpuPbrTexStrength: 0.35,
+  gpgpuPbrRenderAdaptive: false,
+  gpgpuPbrRenderAdaptiveTau: 0.03,
+  gpgpuPbrRenderDenoise: false,
+  gpgpuPbrRenderSpectral: false,
+  gpgpuPbrRenderDispersion: 1,
+  gpgpuPbrRenderCryptomatte: false,
+  gpgpuPbrRenderRestir: false,
+  gpgpuPbrRenderCausticMode: 'approx' as const,
+  gpgpuPbrRenderCausticScale: 1450,
+  gpgpuPbrLightPreset: 'single' as const,
+  gpgpuPbrFogEnabled: false,
+  gpgpuPbrFogColor: '#f4f6f9',
+  gpgpuPbrFogDensity: 0.03,
+  gpgpuPbrFogAnisotropy: 0,
   // Emit light unit (stage 2, E4): 1 = the legacy light
   // position, so 'light'-shape bakes stay bit-identical.
   gpgpuEmitLightUnit: 1,
@@ -1577,6 +1652,16 @@ f 8 1 105`,
   gpgpuFlip3dResolution: 0,
   gpgpuFlipViscosity: 0,
   gpgpuFlipSurfaceTension: 0,
+  // Reseeding (GS-06): off by default — identity. The numeric
+  // defaults are the appendix's adopted operation parameters.
+  gpgpuFlipReseedEnabled: false,
+  gpgpuFlipReseedInterval: 10,
+  gpgpuFlipReseedTarget: 8,
+  gpgpuFlipReseedMaxMove: 0.25,
+  gpgpuFlipReseedGuardEnabled: false,
+  // Parked hold (GS-06, judgment 2): scene construction,
+  // independent of reseeding — off by default (identity).
+  gpgpuFlipParkedHoldEnabled: false,
   gpgpuDensityCompEnabled: false,
   gpgpuDensityCompTarget: 0.5,
   // Whitewater (Phase BC): off by default — identity.

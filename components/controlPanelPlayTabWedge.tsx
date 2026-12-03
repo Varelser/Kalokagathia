@@ -15,7 +15,11 @@ import {
   type WedgeQueueSnapshot,
 } from '../lib/wedge';
 import { computeFrameStats } from '../lib/wedgeFrameStats';
-import { renderDeterministicSequence, type DeterministicSequencePart } from '../lib/deterministicRender';
+import {
+  renderDeterministicSequence,
+  type DeterministicRenderJob,
+  type DeterministicSequencePart,
+} from '../lib/deterministicRender';
 import { useCpuFallback } from '../lib/cpuFallback';
 import { KALOKAGATHIA_APP_VERSION } from './controlPanelPlayTabRender';
 import { SectionTitle } from './controlPanelPlayTabShared';
@@ -101,6 +105,41 @@ async function frameStatsFromBlob(blob: Blob): Promise<Record<string, number>> {
   return { ...computeFrameStats(ctx.getImageData(0, 0, targetW, targetH).data) };
 }
 
+/** How a cell waits for the deterministic render handler after a
+ * config apply (poll interval / overall deadline). Applying a
+ * config remounts the scene — and with it the deterministic render
+ * manager — which unregisters the handler until the fresh mount
+ * registers it again. The manager's own internal waits use a 10s
+ * deadline; registration has to cover a full remount on a heavy
+ * scene, so the deadline is three times that. When it expires the
+ * cell fails with the timeout error below instead of the raw
+ * not-ready error. */
+const DETERMINISTIC_READY_TIMEOUT_MS = 30000;
+const DETERMINISTIC_READY_POLL_MS = 50;
+
+async function renderDeterministicSequenceWhenReady(
+  job: DeterministicRenderJob,
+): Promise<DeterministicSequencePart[]> {
+  const deadline = Date.now() + DETERMINISTIC_READY_TIMEOUT_MS;
+  for (;;) {
+    try {
+      return await renderDeterministicSequence(job, () => {});
+    } catch (err) {
+      // The not-ready throw happens before the sequence produces
+      // anything (the handler check is its first step), so retrying
+      // it is side-effect free. Any other error is the job's own
+      // and propagates unchanged.
+      if (!(err instanceof Error) || err.message !== 'deterministic renderer is not ready') throw err;
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `決定的レンダラの準備がタイムアウトしました（${DETERMINISTIC_READY_TIMEOUT_MS / 1000}秒待ってもハンドラが登録されませんでした）`,
+        );
+      }
+      await delay(DETERMINISTIC_READY_POLL_MS);
+    }
+  }
+}
+
 const formatCellValue = (value: unknown): string => {
   if (typeof value === 'number') return Number.isInteger(value) ? String(value) : value.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
   if (typeof value === 'boolean') return value ? 'On' : 'Off';
@@ -169,12 +208,12 @@ export const WedgeSection: React.FC<{
       buildCellConfig(base as unknown as Record<string, unknown>, cell) as unknown as Partial<ParticleConfig>,
     );
     onApplyConfig(cellConfig);
-    // Let the config flush into the scene before the manager
-    // remounts from it at job start.
-    await delay(250);
-    const parts = await renderDeterministicSequence(
+    // The config flush remounts the scene — and with it the
+    // deterministic render manager — so wait for the manager's
+    // handler to be registered again instead of racing a fixed
+    // delay (see renderDeterministicSequenceWhenReady).
+    const parts = await renderDeterministicSequenceWhenReady(
       { fps: 30, frames: 4, warmupFrames: 4, appVersion: KALOKAGATHIA_APP_VERSION },
-      () => {},
     );
     const blob = await lastFrameBlob(parts);
     const stats = await frameStatsFromBlob(blob);

@@ -633,12 +633,19 @@ function restoreCheckpointObject(
       };
     }
   }
-  const applied: InitialStateResult = applyInitialDataAsInitialState({
-    texSize,
-    frameIndex: plan.frameIndex,
-    initialData: plan.initialData,
-  });
-  if (!applied.ok) return applied;
+  // Inject the q BEFORE applying the particles
+  // (FIX-S2-BRIDGE, review S2 #7): the previous order
+  // applied the particle state first, so a failed
+  // injection left the scene holding checkpoint particles
+  // under the old clock and the old q — a partial
+  // application the caller could not undo. The pass's
+  // restore port only parks the q in stateB, which the
+  // particle apply does not touch, and restores run at a
+  // frame boundary, so the order is safe. The previous q
+  // is read first so the one remaining failure path
+  // (the particle apply refusing after the injection)
+  // can put it back.
+  const prevQ = liquidStands ? hooks.readLiquidQ() : null;
   if (liquidStands) {
     // Stored values, or zeros for a zeroed-at-boundary
     // checkpoint — injected either way, so a stale q from
@@ -647,9 +654,22 @@ function restoreCheckpointObject(
     if (!hooks.injectLiquidQ(plan.qDen, plan.qDiv)) {
       return {
         ok: false,
-        error: '粒子状態は適用しましたが、液体の継続状態（q）の注入に失敗しました（液体ソルバが立っていません）。',
+        error: '液体の継続状態（q）の注入に失敗したため、復元しませんでした（粒子状態は変更していません）。',
       };
     }
+  }
+  const applied: InitialStateResult = applyInitialDataAsInitialState({
+    texSize,
+    frameIndex: plan.frameIndex,
+    initialData: plan.initialData,
+  });
+  if (!applied.ok) {
+    if (liquidStands && prevQ) {
+      // Roll the q back: the restore is refused, so the
+      // parked state must remain the pre-restore one.
+      hooks.injectLiquidQ(prevQ.qDen, prevQ.qDiv);
+    }
+    return applied;
   }
   hooks.setSimTimeSec(plan.simTimeSec);
   clock = {
@@ -663,14 +683,17 @@ function restoreCheckpointObject(
 
 /**
  * Restore a checkpoint from its serialized bytes. The
- * format's parser needs the particle count up front and
- * trusts the caller's count — it will happily reinterpret
- * a foreign file's payload at the wrong stride — so the
- * parsed checkpoint is re-serialized and compared byte for
- * byte with the input: the particles section grows
- * strictly with the count, so a count mismatch can never
- * round-trip. Only a byte-exact round trip proceeds (the
- * plan's own count check covers hand-built objects).
+ * particle count is verified STRUCTURALLY by the parser
+ * (MED-02): every per-particle section's length is an exact
+ * function of the count, so a file written for a different
+ * count fails to parse at this pool's count, and the meta
+ * fields that flow into the live clock are validated on the
+ * way in. The previous byte-exact re-serialization check is
+ * gone: it rejected valid files whose section order differed
+ * from the serializer's, and reported them as count
+ * mismatches. (Hand-built objects go through
+ * restoreCheckpointObject, whose plan carries its own count
+ * check.)
  */
 export function restoreLiveCheckpoint(bytes: Uint8Array, sourceName = 'checkpoint'): CheckpointRestoreResult {
   const hooks = liveHooks;
@@ -680,16 +703,13 @@ export function restoreLiveCheckpoint(bytes: Uint8Array, sourceName = 'checkpoin
   const texSize = hooks.getTexSize();
   const parsed = parseBakeV21Checkpoint(bytes, texSize * texSize);
   if (!parsed.ok) {
+    if (parsed.error.includes('粒子数')) {
+      return {
+        ok: false,
+        error: `チェックポイントの粒子数が現在のプール（${texSize * texSize}）と一致しないため、復元できません。粒子数のリサンプルはしません。`,
+      };
+    }
     return { ok: false, error: `チェックポイントを読み取れませんでした: ${parsed.error}` };
-  }
-  const reserialized = serializeBakeV21Checkpoint(parsed.checkpoint);
-  const roundTrips = reserialized.length === bytes.length
-    && reserialized.every((value, index) => value === bytes[index]);
-  if (!roundTrips) {
-    return {
-      ok: false,
-      error: `チェックポイントの粒子数が現在のプール（${texSize * texSize}）と一致しないため、復元できません。粒子数のリサンプルはしません。`,
-    };
   }
   return restoreCheckpointObject(parsed.checkpoint, sourceName, bytes.length);
 }

@@ -103,6 +103,15 @@ export interface DiagnosticFrameContext {
    */
   webgpuState?: WebGPUComputeState | null;
   /**
+   * DEM premise work (2026-12-02): the WebGPU ping
+   * selector as published at this frame's build — the
+   * flip for the next step has already run by then, so
+   * this names the NEXT step's input side, which is
+   * what the diag placement write must target between
+   * frames. Absent off the WebGPU route.
+   */
+  webgpuPingIsA?: boolean;
+  /**
    * Gate measurement support (2026-11-27 re-gate): the REP's
    * latest output target (.b = condBits), or null while no REP
    * stood this frame.

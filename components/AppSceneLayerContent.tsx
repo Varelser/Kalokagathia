@@ -87,6 +87,10 @@ type LayerContentProps = {
   metaballPosRef: React.MutableRefObject<Float32Array | null>;
   pointCloudCaptureRef?: React.RefObject<PointCloudCaptureState>;
   pyroFeedRef?: React.MutableRefObject<PyroGridFogFeed>;
+  // FIX-B2-FRAMEPROVIDER: threaded from AppScene — false for
+  // display-only preview scenes so their GpgpuSystem never
+  // claims the module-global state-cache frame provider.
+  stateCacheFrameProviderEnabled?: boolean;
 };
 
 export const AppSceneLayerContent: React.FC<LayerContentProps> = ({
@@ -97,6 +101,7 @@ export const AppSceneLayerContent: React.FC<LayerContentProps> = ({
   metaballPosRef,
   pointCloudCaptureRef,
   pyroFeedRef,
+  stateCacheFrameProviderEnabled,
 }) => {
   const layer2Plan = getLayerSceneRenderPlan(config, 2);
   const layer3Plan = getLayerSceneRenderPlan(config, 3);
@@ -305,7 +310,7 @@ export const AppSceneLayerContent: React.FC<LayerContentProps> = ({
         </>
       )}
       {gpgpuPlan.core && (
-        <GpgpuSystem config={config} audioRef={audioRef} isPlaying={isPlaying} posReadbackRef={metaballPosRef} pointCloudCaptureRef={pointCloudCaptureRef} pyroFeedRef={pyroFeedRef} />
+        <GpgpuSystem config={config} audioRef={audioRef} isPlaying={isPlaying} posReadbackRef={metaballPosRef} pointCloudCaptureRef={pointCloudCaptureRef} pyroFeedRef={pyroFeedRef} stateCacheFrameProviderEnabled={stateCacheFrameProviderEnabled} />
       )}
       {/* Pyro volume raymarch (Phase 19 stage 4): sibling of
           the GPGPU system — the grid belongs to no layer. The

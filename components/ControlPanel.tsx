@@ -14,9 +14,9 @@ import {
   type PanelTier,
 } from './controlPanelChrome';
 import { ControlPanelContent, DECK_MODE_STORAGE_KEY, loadDeckMode, type DeckMode } from './controlPanelTabs';
-import { CommandPalette } from './CommandPalette';
+import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { ControlPanelProps } from './controlPanelTypes';
-import type { ShellEdgeState } from './AppRootLayout';
+import type { ShellEdgeState, ShellHoverEdge } from './AppRootLayout';
 import { useControlPanelState } from './useControlPanelState';
 import { toggleFullscreen } from '../lib/platformFeatures';
 import { encodeConfigPayload } from '../lib/shareLink';
@@ -25,6 +25,37 @@ import { filterGpgpuGroupsForLink, parseGpgpuGroups, serializeGpgpuGroups } from
 import { buildEmbedSnippet } from '../lib/embedMode';
 import { buildStreamUrl } from '../lib/streamMode';
 import { normalizeConfig } from '../lib/appStateConfig';
+import type { ParticleConfig } from '../types';
+import { recordRecentItem } from '../lib/recentItems';
+import { publishHud } from '../lib/hudState';
+import { MACRO_DEFINITIONS, getMacroUpdates } from '../lib/macroControls';
+import { ControlPanelSettingsPage } from './controlPanelSettingsPage';
+import type { ControlPanelTab } from './controlPanelParts';
+import { PARAMETER_CATALOG, type ParameterCatalogEntry } from '../lib/parameterCatalog';
+import {
+  fontStackFor,
+  loadUiFont,
+  loadUiLanguage,
+  loadUiMonochrome,
+  loadUiVisualDensity,
+  monochromeFilterFor,
+  saveUiFont,
+  saveUiLanguage,
+  saveUiMonochrome,
+  saveUiVisualDensity,
+  type UiFontId,
+  type UiLanguage,
+  type UiMonochrome,
+  type UiVisualDensity,
+} from '../lib/uiAppearance';
+import { setUiLanguageNow, t as tShell } from '../lib/i18n';
+import {
+  loadWorkspaces,
+  saveWorkspaces,
+  sanitizeWorkspaceConfig,
+  type WorkspaceDictionary,
+  type WorkspaceEntry,
+} from '../lib/workspaces';
 
 /**
  * Four-edge layout (2026-11-13): persisted collapse state for the
@@ -33,12 +64,16 @@ import { normalizeConfig } from '../lib/appStateConfig';
  * Defaults: header + rail open; the shelf starts open on wide screens
  * (≥1024px, where it costs little canvas) and closed on narrow ones.
  *
- * UI shell stage 1 (2026-11-30): the state itself — and its
- * kalokagathia.edges.v1 persistence — moved up to AppRootLayout, which
- * owns the root grid tracks the edges drive. ControlPanel receives the
- * state and the toggle through the `shell` prop (see
- * ControlPanelShellProps below); keys, shapes and defaults are
- * unchanged.
+ * UI shell stage 1 (2026-11-30): the state itself moved up to
+ * AppRootLayout, which owns the root grid tracks the edges drive.
+ * ControlPanel receives the state and the toggle through the `shell`
+ * prop (see ControlPanelShellProps below).
+ *
+ * UI shell stage 2 (2026-12-01, prototype): the edges open on hover
+ * and can be pinned open; the default is all-closed and the stage-1
+ * kalokagathia.edges.v1 key is no longer read (branch-1 decision
+ * (i)). Pin state persists in kalokagathia.edgePins.v1, owned by
+ * AppRootLayout like the rest of the shell state.
  */
 
 /**
@@ -88,10 +123,26 @@ const runDeckTransition = (update: () => void) => {
  * height state (a React.Dispatch so the drag handlers can keep using
  * updater functions); `onSheetDragActiveChange` lets the layout root
  * suspend the grid track transition while the sheet height is dragged.
+ *
+ * UI shell stage 2 (prototype): `edges` is now the EFFECTIVE open
+ * state (pinned OR hovered) computed by the root. The deck reports
+ * per-edge hover through `onEdgeHoverChange` (the root applies the
+ * 320ms delayed close), toggles pins through `onTogglePin`, and reads
+ * `pinnedEdges` to mark the pin toggles. The bottom sheet's pin stays
+ * the App-owned isOpen; `sheetPeekOpen` tells the deck the sheet is
+ * visible only because the transport/sheet zone is hovered.
  */
 export interface ControlPanelShellProps {
   edges: ShellEdgeState;
-  onToggleEdge: (key: keyof ShellEdgeState) => void;
+  pinnedEdges: ShellEdgeState;
+  onTogglePin: (key: keyof ShellEdgeState) => void;
+  onEdgeHoverChange: (edge: ShellHoverEdge, hovering: boolean) => void;
+  /** UI shell stage 3c: the top panel (camera / background groups)
+   *  under the always bar; owned by AppRootLayout because it sizes
+   *  the top grid track. */
+  topPanelOpen: boolean;
+  onToggleTopPanel: () => void;
+  sheetPeekOpen: boolean;
   sheetHeightVh: number | null;
   onSheetHeightVhChange: React.Dispatch<React.SetStateAction<number | null>>;
   onSheetDragActiveChange: (active: boolean) => void;
@@ -104,13 +155,13 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // (App-owned) is the detail sheet's expanded state. The Basic/Pro deck
   // mode is lifted here so the top header can switch it at any time —
   // same state, same localStorage key ControlPanelContent has always
-  // used. Edge collapse state persists in kalokagathia.edges.v1.
-  // UI shell stage 1: the edge collapse state and the sheet height are
-  // owned by AppRootLayout (they drive the root grid tracks) and arrive
-  // via the shell prop. Behaviour is unchanged: edge toggles persist in
-  // kalokagathia.edges.v1, the sheet height in kalokagathia.sheetHeight.v1.
+  // used. UI shell stage 1: the edge collapse state and the sheet
+  // height are owned by AppRootLayout (they drive the root grid
+  // tracks) and arrive via the shell prop. UI shell stage 2: `edges`
+  // is the effective open state (pinned OR hovered); the deck reports
+  // hover and pin toggles back through the same prop.
   const edges = props.shell.edges;
-  const toggleEdge = props.shell.onToggleEdge;
+  const togglePin = props.shell.onTogglePin;
   // Detail-sheet height override (null = CSS default 30dvh / 45dvh).
   const sheetHeightVh = props.shell.sheetHeightVh;
   const setSheetHeightVh = props.shell.onSheetHeightVhChange;
@@ -171,6 +222,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
       /* storage unavailable */
     }
   }, []);
+
   const [deckHover, setDeckHover] = React.useState(true);
   const [deckFocus, setDeckFocus] = React.useState(false);
   // Gloss auto-adjust (idea 6): sample the scene behind the deck and deepen the
@@ -299,7 +351,230 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     runDeckTransition(() => jumpToTab(tab));
   };
 
+  /* Stage 5: keep the ref pointed at the current render's jumpToTab
+   * (see the declaration near the settings-page state above). */
+  /* jumpToTab is defined further down this component; the stage-5
+   * callbacks reach it through this always-current ref instead of
+   * capturing a stale render's closure. */
+  const jumpToTabRef = React.useRef<((tab: ControlPanelTab) => void) | null>(null);
+  jumpToTabRef.current = jumpToTab;
+
+  /* UI shell stage 5 (2026-12-02, prototype): the settings page
+   * (index surface) and everything it needs from here.
+   *
+   * - The changed-vs-baseline keys are computed HERE (lifted from
+   *   ControlPanelContent, identical logic) and passed to both the
+   *   panel content and the settings page: one source, no double
+   *   management (D-06 idea 3). The panel keeps its own computation
+   *   only as a fallback when the prop is absent.
+   * - Appearance (font / monochrome / language / visual density) is
+   *   display-only state in localStorage (lib/uiAppearance); the
+   *   font stack and the monochrome filter apply to the deck root
+   *   only — the canvas is never filtered (D-09 §2).
+   * - Workspaces (lib/workspaces) snapshot UI state + config;
+   *   applying writes through the same setConfig + normalizeConfig
+   *   path as every other restore. */
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const baselineRef = React.useRef<{ id: string | null; snap: Record<string, unknown> } | null>(null);
+  const baselineTransRef = React.useRef(false);
+  React.useEffect(() => {
+    const wasTransitioning = baselineTransRef.current;
+    baselineTransRef.current = props.isPresetTransitioning;
+    const base = baselineRef.current;
+    if (
+      (!base || base.id !== props.activePresetId || (wasTransitioning && !props.isPresetTransitioning)) &&
+      !props.isPresetTransitioning
+    ) {
+      baselineRef.current = {
+        id: props.activePresetId,
+        snap: { ...(config as unknown as Record<string, unknown>) },
+      };
+    }
+  }, [props.activePresetId, config, props.isPresetTransitioning]);
+  const changedKeys = React.useMemo(() => {
+    const base = baselineRef.current;
+    if (!base) return [] as string[];
+    const cfg = config as unknown as Record<string, unknown>;
+    return PARAMETER_CATALOG.filter((e) => cfg[e.key] !== base.snap[e.key]).map((e) => e.key);
+  }, [config]);
+
+  const [uiFont, setUiFontState] = React.useState<UiFontId | null>(() => loadUiFont());
+  const [uiMonochrome, setUiMonochromeState] = React.useState<UiMonochrome>(() => loadUiMonochrome());
+  const [uiLanguage, setUiLanguageState] = React.useState<UiLanguage>(() => loadUiLanguage());
+  const [uiDensity, setUiDensityState] = React.useState<UiVisualDensity>(() => loadUiVisualDensity());
+  const changeUiFont = React.useCallback((font: UiFontId) => {
+    setUiFontState(font);
+    saveUiFont(font);
+  }, []);
+  const changeUiMonochrome = React.useCallback((mode: UiMonochrome) => {
+    setUiMonochromeState(mode);
+    saveUiMonochrome(mode);
+  }, []);
+  const changeUiLanguage = React.useCallback((language: UiLanguage) => {
+    setUiLanguageState(language);
+    saveUiLanguage(language);
+    // Stage 7: push the choice into the reactive dictionary store so
+    // every subscribed surface re-renders in the new language in
+    // place — no reload, no scene remount.
+    setUiLanguageNow(language);
+  }, []);
+
+  // Stage 7: keep the document language in step (screen readers,
+  // browser UI, and any locale-sensitive defaults follow it).
+  React.useEffect(() => {
+    document.documentElement.lang = uiLanguage === 'ja' ? 'ja' : 'en';
+  }, [uiLanguage]);
+  const changeUiDensity = React.useCallback((density: UiVisualDensity) => {
+    setUiDensityState(density);
+    saveUiVisualDensity(density);
+  }, []);
+
+  const [workspaceDict, setWorkspaceDict] = React.useState<WorkspaceDictionary>(() => loadWorkspaces());
+  const persistWorkspaces = React.useCallback((next: WorkspaceDictionary) => {
+    setWorkspaceDict(next);
+    saveWorkspaces(next);
+  }, []);
+  const handleSaveWorkspace = React.useCallback(
+    (name: string) => {
+      const entry: WorkspaceEntry = {
+        savedAt: new Date().toISOString(),
+        ui: {
+          deckMode,
+          edgePins: { ...props.shell.pinnedEdges },
+          sheetHeightVh,
+          activeTab,
+        },
+        config: JSON.parse(JSON.stringify(config)) as ParticleConfig,
+      };
+      persistWorkspaces({
+        ...workspaceDict,
+        current: name,
+        items: { ...workspaceDict.items, [name]: entry },
+      });
+    },
+    [config, deckMode, props.shell.pinnedEdges, sheetHeightVh, activeTab, workspaceDict, persistWorkspaces],
+  );
+  const handleApplyWorkspace = React.useCallback(
+    (name: string): string[] => {
+      const entry = workspaceDict.items[name];
+      if (!entry) return [];
+      const { config: cleanConfig, skippedKeys } = sanitizeWorkspaceConfig(entry.config);
+      setConfig(normalizeConfig(cleanConfig));
+      chooseDeckMode(entry.ui.deckMode);
+      (Object.keys(entry.ui.edgePins) as (keyof ShellEdgeState)[]).forEach((edge) => {
+        if (props.shell.pinnedEdges[edge] !== entry.ui.edgePins[edge]) togglePin(edge);
+      });
+      setSheetHeightVh(entry.ui.sheetHeightVh);
+      try {
+        if (entry.ui.sheetHeightVh == null) window.localStorage.removeItem(SHEET_HEIGHT_STORAGE_KEY);
+        else window.localStorage.setItem(SHEET_HEIGHT_STORAGE_KEY, String(Math.round(entry.ui.sheetHeightVh * 10) / 10));
+      } catch {
+        /* storage unavailable */
+      }
+      const validTabs = getTabsForTier('lab').map((t) => t.id);
+      if ((validTabs as string[]).includes(entry.ui.activeTab)) {
+        setIsOpen(true);
+        jumpToTabRef.current?.(entry.ui.activeTab as ControlPanelTab);
+      }
+      persistWorkspaces({ ...workspaceDict, current: name });
+      return skippedKeys;
+    },
+    // jumpToTab is defined below in this component; it is only
+    // called from inside the callback body (after first render),
+    // so it is intentionally not a dependency here.
+    [workspaceDict, persistWorkspaces, setConfig, chooseDeckMode, props.shell.pinnedEdges, togglePin],
+  );
+  const handleDeleteWorkspace = React.useCallback(
+    (name: string) => {
+      const items = { ...workspaceDict.items };
+      delete items[name];
+      persistWorkspaces({
+        ...workspaceDict,
+        current: workspaceDict.current === name ? null : workspaceDict.current,
+        items,
+      });
+    },
+    [workspaceDict, persistWorkspaces],
+  );
+  const handleClearPins = React.useCallback(() => {
+    (Object.keys(props.shell.pinnedEdges) as (keyof ShellEdgeState)[]).forEach((edge) => {
+      if (props.shell.pinnedEdges[edge]) togglePin(edge);
+    });
+  }, [props.shell.pinnedEdges, togglePin]);
+
+  /* Reveal from the settings page goes through the exact same path
+   * CommandPalette uses (open sheet, jump tab, pending reveal +
+   * event), so there is one reveal mechanism, not two. */
+  const dispatchReveal = React.useCallback(
+    (detail: { key?: string; tab: ControlPanelTab; label: string }) => {
+      setSettingsOpen(false);
+      setIsOpen(true);
+      jumpToTabRef.current?.(detail.tab);
+      (window as unknown as Record<string, unknown>).__mgPendingReveal = { ...detail, at: Date.now() };
+      window.dispatchEvent(new CustomEvent('kalokagathia:reveal-setting', { detail }));
+    },
+    // jumpToTab: see the note on handleApplyWorkspace above.
+    [],
+  );
+  const handleSettingsRevealEntry = React.useCallback(
+    (entry: ParameterCatalogEntry) => {
+      dispatchReveal({ key: entry.key as string, tab: entry.tab, label: entry.label });
+    },
+    [dispatchReveal],
+  );
+  const handleSettingsRevealKey = React.useCallback(
+    (key: string, tab: ControlPanelTab, label: string) => {
+      dispatchReveal({ key, tab, label });
+    },
+    [dispatchReveal],
+  );
+  const handleSettingsRevealSection = React.useCallback(
+    (tab: ControlPanelTab, label: string) => {
+      dispatchReveal({ tab, label });
+    },
+    [dispatchReveal],
+  );
+
   const activePresetName = props.presets.find((preset) => preset.id === props.activePresetId)?.name ?? null;
+
+  // UI shell stage 3a / D-06 idea 2: preset loads are recorded into
+  // the shared recent-items list (the automatic half of よく使う).
+  // The wrappers keep every load path (shelf, palette, sheet
+  // sections, [ ] keys) recording identically; the underlying App
+  // handlers are untouched.
+  const handleLoadPresetRecorded = React.useCallback((presetId: string) => {
+    const preset = props.presets.find((entry) => entry.id === presetId);
+    recordRecentItem({ kind: 'preset', id: presetId, label: preset?.name ?? presetId });
+    // UI shell stage 4: the preset-switch notification (the shell
+    // prototype's toast). Published on the same wrapper every load
+    // path funnels through, so shelf / palette / [ ] keys all
+    // notify identically. Display-only; the load itself is below.
+    publishHud({ kind: 'preset', label: tShell('chrome.presetHudLabel'), value: preset?.name ?? presetId });
+    props.onLoadPreset(presetId);
+  }, [props.presets, props.onLoadPreset]);
+  const handleLoadGeneratedPresetRecorded = React.useCallback(async (presetId: string): Promise<boolean> => {
+    if (!props.onLoadGeneratedPreset) return false;
+    const ok = await props.onLoadGeneratedPreset(presetId);
+    if (ok) {
+      recordRecentItem({ kind: 'generated', id: presetId, label: presetId });
+      publishHud({ kind: 'preset', label: tShell('chrome.presetHudLabel'), value: presetId, sub: tShell('chrome.generatedCollection') });
+    }
+    return ok;
+  }, [props.onLoadGeneratedPreset]);
+  // Depiction-mode switches (top bar segment + favorites re-apply)
+  // record as mode items; the write itself is the ordinary key.
+  const handleViewModeSelect = React.useCallback((mode: 'perspective' | 'orthographic') => {
+    updateConfig('viewMode', mode);
+    recordRecentItem({ kind: 'mode', id: mode, label: mode === 'perspective' ? '3D (Persp)' : '2D (Ortho)' });
+  }, [updateConfig]);
+  // Favorites re-apply for macros: the same derived writes the
+  // transport MacroStrip performs.
+  const handleApplyMacro = React.useCallback((macroId: string, position: number) => {
+    const definition = MACRO_DEFINITIONS.find((entry) => entry.id === macroId);
+    if (!definition) return;
+    const write = updateConfig as (key: keyof ParticleConfig, value: number) => void;
+    getMacroUpdates(definition, position).forEach(({ key, value }) => write(key, value));
+  }, [updateConfig]);
 
   // Share (four-edge layout: the action lives in the top header now; the
   // logic is unchanged from the deck-header era). Builds the cleanest
@@ -364,7 +639,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     const origin = window.location.origin;
     const resolved = await resolveSceneLink();
     if (!resolved) {
-      setShareNote('共有リンクを作れませんでした');
+      setShareNote(tShell('chrome.shareFailed'));
       return;
     }
     const url = resolved.catalogClean && activePresetId
@@ -377,7 +652,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     if (typeof navWithShare.share === 'function') {
       try {
         await navWithShare.share({ title: 'Kalokagathia', url });
-        setShareNote('共有しました');
+        setShareNote(tShell('chrome.shared'));
         window.setTimeout(() => setShareNote(''), 3000);
         return;
       } catch (error) {
@@ -389,9 +664,9 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     }
     try {
       await navigator.clipboard.writeText(url);
-      setShareNote('共有リンクをコピーしました');
+      setShareNote(tShell('chrome.shareCopied'));
     } catch {
-      window.prompt('共有リンク', url);
+      window.prompt(tShell('chrome.sharePrompt'), url);
       setShareNote('');
       return;
     }
@@ -406,16 +681,16 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   const handleCopyEmbed = async () => {
     const resolved = await resolveSceneLink();
     if (!resolved) {
-      setShareNote('埋め込みコードを作れませんでした');
+      setShareNote(tShell('chrome.embedFailed'));
       window.setTimeout(() => setShareNote(''), 3000);
       return;
     }
     const snippet = buildEmbedSnippet(window.location.origin, resolved.hash);
     try {
       await navigator.clipboard.writeText(snippet);
-      setShareNote('埋め込みコードをコピーしました');
+      setShareNote(tShell('chrome.embedCopied'));
     } catch {
-      window.prompt('埋め込みコード', snippet);
+      window.prompt(tShell('chrome.embedPrompt'), snippet);
       setShareNote('');
       return;
     }
@@ -430,16 +705,16 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   const handleCopyStream = async () => {
     const resolved = await resolveSceneLink();
     if (!resolved) {
-      setShareNote('配信URLを作れませんでした');
+      setShareNote(tShell('chrome.streamFailed'));
       window.setTimeout(() => setShareNote(''), 3000);
       return;
     }
     const url = buildStreamUrl(window.location.origin, resolved.hash);
     try {
       await navigator.clipboard.writeText(url);
-      setShareNote('配信URLをコピーしました');
+      setShareNote(tShell('chrome.streamCopied'));
     } catch {
-      window.prompt('配信URL', url);
+      window.prompt(tShell('chrome.streamPrompt'), url);
       setShareNote('');
       return;
     }
@@ -448,14 +723,25 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
 
   // Deck-wide hover/focus tracking for the idle auto-fade: every edge
   // panel spreads these handlers and shares the faded state.
-  const edgeFx: EdgeFxProps = {
-    onMouseEnter: () => setDeckHover(true),
-    onMouseLeave: () => setDeckHover(false),
+  // UI shell stage 2: the handlers are built per edge, so the same
+  // enter/leave/focus events also drive the root's hover-open state
+  // for that edge (focus opens an edge for keyboard users; blur to
+  // outside the edge releases it, with the root's delayed close).
+  const makeEdgeFx = (edge: ShellHoverEdge): EdgeFxProps => ({
+    onMouseEnter: () => { setDeckHover(true); props.shell.onEdgeHoverChange(edge, true); },
+    onMouseLeave: () => { setDeckHover(false); props.shell.onEdgeHoverChange(edge, false); },
     onPointerDown: () => setDeckHover(true),
-    onFocusCapture: (e) => { const t = e.target as HTMLElement; setDeckFocus(t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable); },
-    onBlurCapture: (e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDeckFocus(false); },
-  };
+    onFocusCapture: (e) => { const t = e.target as HTMLElement; setDeckFocus(t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable); props.shell.onEdgeHoverChange(edge, true); },
+    onBlurCapture: (e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) { setDeckFocus(false); props.shell.onEdgeHoverChange(edge, false); } },
+  });
+  const headerFx = makeEdgeFx('header');
+  const railFx = makeEdgeFx('rail');
+  const shelfFx = makeEdgeFx('shelf');
+  const sheetFx = makeEdgeFx('sheet');
   const deckFaded = !deckActive;
+  // The sheet is rendered when pinned open (App-owned isOpen) or when
+  // the bottom zone is hovered (stage-2 peek).
+  const sheetVisible = isOpen || props.shell.sheetPeekOpen;
 
   const handleSelectBarTab = (tab: typeof activeTab) => {
     if (isOpen) {
@@ -479,14 +765,14 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   const shortcutStateRef = React.useRef({
     activePresetId: props.activePresetId,
     isOpen,
-    onLoadPreset: props.onLoadPreset,
+    onLoadPreset: handleLoadPresetRecorded,
     presets: props.presets,
     togglePlay: props.togglePlay,
   });
   shortcutStateRef.current = {
     activePresetId: props.activePresetId,
     isOpen,
-    onLoadPreset: props.onLoadPreset,
+    onLoadPreset: handleLoadPresetRecorded,
     presets: props.presets,
     togglePlay: props.togglePlay,
   };
@@ -528,15 +814,44 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [setIsOpen]);
 
+  // D-06 idea 1 (Sugi 2026-12-01): operation commands are palette
+  // search targets too. Every `run` below is the exact handler the
+  // visible top-bar control uses — the palette adds no second
+  // execution path. Titles come from the shell dictionary (current
+  // UI language); keywords carry both languages' terms.
+  const paletteCommands: PaletteCommand[] = [
+    { id: 'settings', title: tShell('palette.cmdSettings'), keywords: 'settings config 設定 せってい セッティング', run: () => setSettingsOpen(true) },
+    { id: 'node-graph', title: tShell('palette.cmdNodeGraph'), keywords: 'node graph wiring pipeline ノードグラフ 配線', run: () => { setIsOpen(true); jumpToTab('play'); } },
+    { id: 'camera-background', title: tShell('palette.cmdCameraBackground'), keywords: 'camera background カメラ 背景', run: () => props.shell.onToggleTopPanel() },
+    { id: 'undo', title: tShell('palette.cmdUndo'), keywords: 'undo 元に戻す アンドゥ', run: () => props.onUndoConfig?.() },
+    { id: 'redo', title: tShell('palette.cmdRedo'), keywords: 'redo やり直す リドゥ', run: () => props.onRedoConfig?.() },
+    { id: 'share', title: tShell('palette.cmdShare'), keywords: 'share link 共有 リンク', run: () => { void handleShare(); } },
+    { id: 'embed', title: tShell('palette.cmdEmbed'), keywords: 'embed iframe 埋め込み コード', run: () => { void handleCopyEmbed(); } },
+    { id: 'stream', title: tShell('palette.cmdStream'), keywords: 'stream obs url 配信', run: () => { void handleCopyStream(); } },
+  ];
+
   return (
-    <div style={sheetHeightVh == null ? undefined : ({ '--mg-sheet-h': `${sheetHeightVh}dvh` } as React.CSSProperties)} className={`mg-deck pointer-events-none absolute inset-0 z-50 flex flex-col gap-2 p-2 text-white sm:p-3 ${edges.header ? 'mg-header-open' : ''}`}>
-      <CommandPalette presets={props.presets} onLoadPreset={props.onLoadPreset} onJumpToTab={(tab) => { setIsOpen(true); jumpToTab(tab); }} onRevealParameter={(entry) => { (window as unknown as { __mgPendingReveal?: unknown }).__mgPendingReveal = { ...entry, at: Date.now() }; window.dispatchEvent(new CustomEvent('kalokagathia:reveal-setting', { detail: entry })); }} />
+    <div
+      data-font={uiFont ?? undefined}
+      data-density={uiDensity}
+      data-mono={uiMonochrome}
+      style={
+        {
+          ...(sheetHeightVh == null ? {} : { '--mg-sheet-h': `${sheetHeightVh}dvh` }),
+          ...(uiFont ? { fontFamily: fontStackFor(uiFont) } : {}),
+          ...(monochromeFilterFor(uiMonochrome) ? { filter: monochromeFilterFor(uiMonochrome) } : {}),
+        } as React.CSSProperties
+      }
+      className={`mg-deck pointer-events-none absolute inset-0 z-50 flex flex-col gap-2 p-2 text-white sm:p-3 ${edges.header ? 'mg-header-open' : ''}`}
+    >
+      <CommandPalette presets={props.presets} commands={paletteCommands} onLoadPreset={handleLoadPresetRecorded} onJumpToTab={(tab) => { setIsOpen(true); jumpToTab(tab); }} onRevealParameter={(entry) => { (window as unknown as { __mgPendingReveal?: unknown }).__mgPendingReveal = { ...entry, at: Date.now() }; window.dispatchEvent(new CustomEvent('kalokagathia:reveal-setting', { detail: entry })); }} />
       <ControlPanelTopBar
         activePresetName={activePresetName}
         collapsed={!edges.header}
+        config={config}
         deckMode={deckMode}
         faded={deckFaded}
-        fx={edgeFx}
+        fx={headerFx}
         glossBoost={glossBoost}
         isPublicLibrary={isPublicLibrary}
         onDeckModeChange={chooseDeckMode}
@@ -544,13 +859,21 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         onShare={() => { void handleShare(); }}
         onCopyEmbed={() => { void handleCopyEmbed(); }}
         onCopyStream={() => { void handleCopyStream(); }}
-        onToggleCollapsed={() => toggleEdge('header')}
+        onToggleCollapsed={() => togglePin('header')}
+        pinned={props.shell.pinnedEdges.header}
         shareNote={shareNote}
         tier={panelTier}
+        topPanelOpen={props.shell.topPanelOpen}
+        onToggleTopPanel={props.shell.onToggleTopPanel}
+        onOpenNodeGraph={() => { setIsOpen(true); jumpToTab('play'); }}
+        onViewModeSelect={handleViewModeSelect}
+        updateConfig={updateConfig}
         canRedo={props.canRedoConfig ?? false}
         canUndo={props.canUndoConfig ?? false}
         onRedo={props.onRedoConfig}
         onUndo={props.onUndoConfig}
+        onOpenSettings={() => setSettingsOpen(true)}
+        workspaceName={workspaceDict.current}
       />
       {/* UI shell stage 1: at ≥641px the deck root and this middle row
           are both display:contents (styles.css), so the rail becomes a
@@ -561,13 +884,16 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         <ControlPanelRail
           activeTab={activeTab}
           collapsed={!edges.rail}
+          config={config}
           faded={deckFaded}
-          fx={edgeFx}
+          fx={railFx}
           glossBoost={glossBoost}
           isPlaying={props.isPlaying}
           onSelectTab={handleSelectBarTab}
-          onToggleCollapsed={() => toggleEdge('rail')}
+          onToggleCollapsed={() => togglePin('rail')}
+          pinned={props.shell.pinnedEdges.rail}
           tier={panelTier}
+          updateConfig={updateConfig}
         />
         <div className="mg-deck-spacer min-w-0 flex-1" aria-hidden="true" />
       </div>
@@ -576,20 +902,25 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
           activePresetId={props.activePresetId}
           config={config}
           faded={deckFaded}
-          fx={edgeFx}
+          fx={shelfFx}
           glossBoost={glossBoost}
           isPublicLibrary={isPublicLibrary}
-          onLoadPreset={props.onLoadPreset}
-          onLoadGeneratedPreset={props.onLoadGeneratedPreset}
+          onLoadPreset={handleLoadPresetRecorded}
+          onLoadGeneratedPreset={handleLoadGeneratedPresetRecorded}
           onSave={props.onSave}
-          onToggleOpen={() => toggleEdge('shelf')}
+          onToggleOpen={() => togglePin('shelf')}
           open={edges.shelf}
+          pinned={props.shell.pinnedEdges.shelf}
           presets={props.presets}
           updateConfig={updateConfig}
+          userPresets={props.userPresets}
+          formatPresetDate={formatPresetDate}
+          onApplyMode={handleViewModeSelect}
+          onApplyMacro={handleApplyMacro}
         />
       </div>
-      {isOpen && (
-        <div {...edgeFx} className={`mg-sheet w-full shrink-0 ${mgFadeClass(deckFaded)}`}>
+      {sheetVisible && (
+        <div {...sheetFx} className={`mg-sheet w-full shrink-0 ${mgFadeClass(deckFaded)}`}>
           <div style={mgGlassStyle(glossBoost)} className={`mg-sheet-panel mg-panel-open ${MG_EDGE_PANEL_CLASS} flex w-full flex-col`}>
               <div
                 id="sheet-resize-handle"
@@ -597,8 +928,8 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                 className="mg-sheet-resize"
                 role="separator"
                 aria-orientation="horizontal"
-                aria-label="シートの高さをドラッグで調整（ダブルクリックで既定に戻す）"
-                title="ドラッグで高さ調整 · ダブルクリックで既定に戻す"
+                aria-label={tShell('chrome.sheetResizeAria')}
+                title={tShell('chrome.sheetResizeTitle')}
                 onPointerDown={handleSheetResizeStart}
                 onPointerMove={handleSheetResizeMove}
                 onPointerUp={handleSheetResizeEnd}
@@ -607,9 +938,37 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
               >
                 <span className="mg-sheet-resize-grip" aria-hidden="true" />
               </div>
+              {/* UI shell stage 3b: the sheet carries its own tab
+                  strip (the tier's tabs, text-only form), so the
+                  open sheet is self-contained — switching inside
+                  the sheet and selecting from the rail drive the
+                  same activeTab state, and the tier / Basic-Pro
+                  filtering is unchanged. The sections themselves
+                  are moved as-is; nothing inside them is touched. */}
+              <div className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-white/10 px-3 py-1" role="tablist" aria-label={tShell('tabs.sheetTabsAria')}>
+                {getTabsForTier(panelTier).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === tab.id}
+                    data-testid={`sheet-tab-${tab.id}`}
+                    onClick={() => handleSelectBarTab(tab.id)}
+                    title={tab.description}
+                    className={`px-1.5 py-1 text-[11px] tracking-wider transition-colors ${
+                      activeTab === tab.id
+                        ? 'font-semibold text-white underline decoration-white/70 underline-offset-4'
+                        : 'text-white/45 hover:text-white/85'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
               <ControlPanelContent
                 activeTab={activeTab}
                 config={config}
+                changedKeys={changedKeys}
                 contactAmount={contactAmount}
                 deckMode={deckMode}
                 onDeckModeChange={chooseDeckMode}
@@ -712,7 +1071,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                 setEditingPresetName={setEditingPresetName}
                 handleSubmitRename={handleSubmitRename}
                 handleStartRename={handleStartRename}
-                onLoadPreset={props.onLoadPreset}
+                onLoadPreset={handleLoadPresetRecorded}
                 onRandomize={props.onRandomize}
                 onApplyConfig={props.onApplyConfig}
                 userPresets={props.userPresets}
@@ -750,7 +1109,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         config={config}
         expanded={isOpen}
         faded={deckFaded}
-        fx={edgeFx}
+        fx={sheetFx}
         glossBoost={glossBoost}
         isPlaying={props.isPlaying}
         isPublicLibrary={isPublicLibrary}
@@ -760,6 +1119,53 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         togglePlay={props.togglePlay}
         updateConfig={updateConfig}
       />
+      {/* UI shell stage 5: the settings page (index surface). It is
+          an overlay INSIDE the deck root, so the appearance settings
+          (font / monochrome) apply to it too; the canvas behind it
+          is never covered by a *panel* — this is a modal page the
+          user explicitly opened, closed with × / Esc. */}
+      {settingsOpen && (
+        <ControlPanelSettingsPage
+          config={config}
+          updateConfig={updateConfig}
+          isPublicLibrary={isPublicLibrary}
+          changedKeys={changedKeys}
+          deckMode={deckMode}
+          onDeckModeChange={chooseDeckMode}
+          pinnedEdges={props.shell.pinnedEdges}
+          onClearPins={handleClearPins}
+          onResetSheetHeight={handleSheetResizeReset}
+          appearance={{
+            font: uiFont,
+            onFontChange: changeUiFont,
+            monochrome: uiMonochrome,
+            onMonochromeChange: changeUiMonochrome,
+            language: uiLanguage,
+            onLanguageChange: changeUiLanguage,
+            visualDensity: uiDensity,
+            onVisualDensityChange: changeUiDensity,
+          }}
+          workspaceNames={Object.keys(workspaceDict.items).sort()}
+          currentWorkspace={workspaceDict.current}
+          workspaceSavedAt={Object.fromEntries(
+            Object.entries(workspaceDict.items).map(([name, entry]) => [name, entry.savedAt.slice(0, 10)]),
+          )}
+          onSaveWorkspace={handleSaveWorkspace}
+          onApplyWorkspace={handleApplyWorkspace}
+          onDeleteWorkspace={handleDeleteWorkspace}
+          applyPerformancePreset={applyPerformancePreset}
+          videoFps={props.videoFps}
+          onVideoFpsChange={props.onVideoFpsChange}
+          videoDurationSeconds={props.videoDurationSeconds}
+          onVideoDurationSecondsChange={props.onVideoDurationSecondsChange}
+          videoExportMode={props.videoExportMode}
+          onVideoExportModeChange={props.onVideoExportModeChange}
+          onClose={() => setSettingsOpen(false)}
+          onRevealCatalogEntry={handleSettingsRevealEntry}
+          onRevealKey={handleSettingsRevealKey}
+          onRevealSection={handleSettingsRevealSection}
+        />
+      )}
     </div>
   );
 };

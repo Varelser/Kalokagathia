@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Bot,
+  Search,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -17,13 +18,17 @@ import {
   LucideIcon,
   Maximize,
   Minimize,
+  Minus,
   Moon,
   Music,
   Pause,
   PictureInPicture2,
   Play,
+  Plus,
   Redo2,
   RefreshCw,
+  Scan,
+  Settings,
   Share2,
   Shuffle,
   SlidersHorizontal,
@@ -44,8 +49,16 @@ import {
 import { useWakeLock } from '../lib/useWakeLock';
 import { MACRO_DEFINITIONS, getMacroUpdates, getMacroValue } from '../lib/macroControls';
 import { NOTE_GUIDE_URL } from '../lib/noteBacklinks';
-import { PresetShelf } from './controlPanelPlayTab';
+import { PresetShelf, ShelfFavorites } from './controlPanelPlayTab';
+import { ShelfPreviewFrame } from './controlPanelShelfPreview';
+import type { GeneratedPresetEntry } from '../lib/generatedCollection';
+import { ControlPanelUserPresets } from './controlPanelUserPresets';
+import type { UseUserPresetsResult } from '../lib/useUserPresets';
+import { summarizeExecutionEngines } from '../lib/executionDiagnostics';
+import { recordRecentItem } from '../lib/recentItems';
+import { hudZoomPercent, publishHud } from '../lib/hudState';
 import { setCaptureExportOptions } from './sceneCapture';
+import { useT } from '../lib/i18n';
 import {
   CAPTURE_ASPECT_PRESETS,
   CAPTURE_IMAGE_FORMATS,
@@ -129,16 +142,70 @@ export const mgFadeClass = (faded: boolean): string =>
   `transition-opacity duration-500 ${faded ? 'opacity-[0.22]' : 'opacity-100'}`;
 
 /**
+ * UI shell stage 3c: a text-only segment control for the top bar —
+ * no box, no frame (branch-4 decision). The selected option reads by
+ * three cues together: full-white text, semibold, and an underline;
+ * unselected options sit at 45% white and brighten on hover. The hit
+ * area stays button-sized even though the visible form is just text.
+ */
+const TextSeg: React.FC<{
+  caption?: string;
+  options: { value: string; label: string; testid?: string }[];
+  value: string;
+  onChange: (value: string) => void;
+  title?: string;
+}> = ({ caption, options, value, onChange, title }) => (
+  <div className="flex shrink-0 items-center gap-1" title={title}>
+    {caption && <span className="mr-0.5 text-[9px] uppercase tracking-[0.14em] text-white/35">{caption}</span>}
+    {options.map((option, index) => (
+      <React.Fragment key={option.value}>
+        {index > 0 && <span className="text-[10px] text-white/20" aria-hidden="true">|</span>}
+        <button
+          type="button"
+          data-testid={option.testid}
+          aria-pressed={value === option.value}
+          onClick={() => onChange(option.value)}
+          className={`px-1 py-1 text-[11px] tracking-wider transition-colors ${
+            value === option.value
+              ? 'font-semibold text-white underline decoration-white/70 underline-offset-4'
+              : 'text-white/45 hover:text-white/85'
+          }`}
+        >
+          {option.label}
+        </button>
+      </React.Fragment>
+    ))}
+  </div>
+);
+
+const TopSegDivider: React.FC = () => <span className="h-4 shrink-0 border-l border-white/10" aria-hidden="true" />;
+
+/**
  * TOP edge — the slim header bar (~40px). Carries the scope/title, the
  * active preset name, the Play/Design/Lab tier switch, the Basic/Pro
  * deck-mode switch and the share action (moved out of the content
  * header). Collapsed it shrinks to a slim strip with just the title and
  * a restore chevron. The middle cluster scrolls horizontally when the
  * bar is too narrow; the title and the action cluster never scroll away.
+ *
+ * UI shell stage 3c (branch-4 candidate A, decided): the always-bar is
+ * the exhaustive home of the root depiction switches, all in the
+ * text-only form — tier, Basic/Pro, [3D|2D] (config.viewMode),
+ * [WebGL|WebGPU] (wired to the gpgpuWebGPUEnabled sub-switch: the
+ * first-move form; the wiring destination stays a §6 small decision,
+ * recorded in the stage-3 report), the 「実効: ○○」 label (summarized
+ * from the same execution routing the diagnostics read, so the two
+ * can never disagree), and render quality. The node-graph entrance
+ * also lives here (its window itself is the separate PipelineGraph
+ * feature). The カメラ・背景 toggle opens the top panel: a second row
+ * of summary-headed groups (camera control, background + dependents,
+ * deterministic background) whose details stay in the classic
+ * sections — the panel carries entrances and quick switches only.
  */
 export const ControlPanelTopBar: React.FC<{
   activePresetName: string | null;
   collapsed: boolean;
+  config: ParticleConfig;
   deckMode: 'basic' | 'pro';
   faded: boolean;
   fx: EdgeFxProps;
@@ -154,17 +221,36 @@ export const ControlPanelTopBar: React.FC<{
    *  current scene. Optional, same pattern as onCopyEmbed. */
   onCopyStream?: () => void;
   onToggleCollapsed: () => void;
+  /** UI shell stage 2: whether this edge is pinned open (the toggle
+   *  button now toggles the pin, not a plain collapse). */
+  pinned: boolean;
   shareNote: string;
   tier: PanelTier;
+  /** UI shell stage 3c: the top panel (camera / background groups). */
+  topPanelOpen: boolean;
+  onToggleTopPanel: () => void;
+  /** Node-graph entrance: reveals the Play tab section that owns the
+   *  separate-window launcher (the window itself is not duplicated). */
+  onOpenNodeGraph: () => void;
+  /** View-mode switch with recent-items recording (D-06 idea 2). */
+  onViewModeSelect: (mode: 'perspective' | 'orthographic') => void;
+  updateConfig: UpdateConfig;
   /** Global config undo/redo (ultimate Wave 2). Optional: when the
    *  handlers are absent the buttons are not rendered at all. */
   canRedo?: boolean;
   canUndo?: boolean;
   onRedo?: () => void;
   onUndo?: () => void;
+  /** UI shell stage 5: settings page (index surface) entrance and
+   *  the current workspace name shown as text on the top bar
+   *  (D-06 idea 8: environment name display lives on the top bar,
+   *  save/apply controls live on the settings page S1). */
+  onOpenSettings?: () => void;
+  workspaceName?: string | null;
 }> = ({
   activePresetName,
   collapsed,
+  config,
   deckMode,
   faded,
   fx,
@@ -176,13 +262,23 @@ export const ControlPanelTopBar: React.FC<{
   onCopyEmbed,
   onCopyStream,
   onToggleCollapsed,
+  pinned,
   shareNote,
   tier,
+  topPanelOpen,
+  onToggleTopPanel,
+  onOpenNodeGraph,
+  onViewModeSelect,
+  updateConfig,
   canRedo = false,
   canUndo = false,
   onRedo,
   onUndo,
+  onOpenSettings,
+  workspaceName,
 }) => {
+  const t = useT();
+  const effectiveEngines = React.useMemo(() => summarizeExecutionEngines(config), [config]);
   if (collapsed) {
     return (
       <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-topbar ${MG_EDGE_PANEL_CLASS} ${mgFadeClass(faded)} flex h-7 shrink-0 items-center gap-2 px-3`}>
@@ -194,7 +290,7 @@ export const ControlPanelTopBar: React.FC<{
           data-testid="top-expand"
           onClick={onToggleCollapsed}
           className="flex items-center justify-center rounded-md p-1 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
-          title="ヘッダーを開く"
+          title={t('chrome.openHeader')}
         >
           <ChevronDown size={14} />
         </button>
@@ -202,7 +298,8 @@ export const ControlPanelTopBar: React.FC<{
     );
   }
   return (
-    <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-topbar ${MG_EDGE_PANEL_CLASS} ${mgFadeClass(faded)} flex h-10 shrink-0 items-center gap-2 px-3 sm:px-4`}>
+    <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-topbar ${MG_EDGE_PANEL_CLASS} ${mgFadeClass(faded)} flex shrink-0 flex-col`}>
+      <div className="flex h-10 items-center gap-2 px-3 sm:px-4">
       <div className="flex shrink-0 items-center gap-2">
         <span className="h-1.5 w-1.5 rounded-full bg-[#9cffc1]" aria-hidden="true" />
         <span className="hidden text-[10px] uppercase tracking-[0.18em] text-white/45 min-[420px]:block">
@@ -216,48 +313,119 @@ export const ControlPanelTopBar: React.FC<{
         </div>
       )}
       <div className="mg-topbar-scroll flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
-        <div className="flex shrink-0 items-center gap-1 rounded-md bg-[#171717] p-1" title="表示階層（Play / Design / Lab）">
-          {PANEL_TIERS.map((entry) => (
-            <button
-              key={entry.id}
-              onClick={() => onSelectTier(entry.id)}
-              data-testid={`top-tier-${entry.id}`}
-              className={`rounded px-2 py-1 text-[10px] uppercase tracking-[0.14em] transition-all ${
-                tier === entry.id ? 'bg-[#f5f5f5] font-semibold text-black' : 'text-[#737373] hover:text-white'
-              }`}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
-        <div
-          className="flex shrink-0 items-center gap-1 rounded-md bg-[#171717] p-1"
-          title="Basic: 主要な設定だけ表示 / Pro: 全ての設定を表示（従来どおり）"
+        <TextSeg
+          title={t('chrome.tierTitle')}
+          value={tier}
+          onChange={(value) => onSelectTier(value as PanelTier)}
+          options={PANEL_TIERS.map((entry) => ({ value: entry.id, label: entry.label, testid: `top-tier-${entry.id}` }))}
+        />
+        <TopSegDivider />
+        <TextSeg
+          title={t('chrome.deckModeTitle')}
+          value={deckMode}
+          onChange={(value) => onDeckModeChange(value as 'basic' | 'pro')}
+          options={[
+            { value: 'basic', label: t('chrome.deckBasic'), testid: 'top-mode-basic' },
+            { value: 'pro', label: t('chrome.deckPro'), testid: 'top-mode-pro' },
+          ]}
+        />
+        <TopSegDivider />
+        <TextSeg
+          caption={t('chrome.captionView')}
+          title={t('chrome.viewModeTitle')}
+          value={config.viewMode}
+          onChange={(value) => onViewModeSelect(value as 'perspective' | 'orthographic')}
+          options={[
+            { value: 'perspective', label: '3D', testid: 'top-view-3d' },
+            { value: 'orthographic', label: '2D', testid: 'top-view-2d' },
+          ]}
+        />
+        <TopSegDivider />
+        <TextSeg
+          caption={t('chrome.captionExecution')}
+          title={t('chrome.backendTitle')}
+          value={config.gpgpuWebGPUEnabled ? 'webgpu' : 'webgl'}
+          onChange={(value) => updateConfig('gpgpuWebGPUEnabled', value === 'webgpu')}
+          options={[
+            { value: 'webgl', label: 'WebGL', testid: 'top-backend-webgl' },
+            { value: 'webgpu', label: 'WebGPU', testid: 'top-backend-webgpu' },
+          ]}
+        />
+        <span
+          data-testid="top-effective-label"
+          className="shrink-0 whitespace-nowrap text-[11px] tracking-wider text-white/60"
+          title={t('chrome.effectiveTitle')}
         >
-          <button
-            type="button"
-            data-testid="top-mode-basic"
-            onClick={() => onDeckModeChange('basic')}
-            className={`rounded px-2 py-1 text-[10px] tracking-wider transition-colors ${
-              deckMode === 'basic' ? 'bg-[#f5f5f5] text-black' : 'text-[#a3a3a3] hover:text-white'
-            }`}
-          >
-            Basic 基本
-          </button>
-          <button
-            type="button"
-            data-testid="top-mode-pro"
-            onClick={() => onDeckModeChange('pro')}
-            className={`rounded px-2 py-1 text-[10px] tracking-wider transition-colors ${
-              deckMode === 'pro' ? 'bg-[#f5f5f5] text-black' : 'text-[#a3a3a3] hover:text-white'
-            }`}
-          >
-            Pro 詳細
-          </button>
-        </div>
+          {t('chrome.effective', { engines: effectiveEngines })}
+        </span>
+        <TopSegDivider />
+        <TextSeg
+          caption={t('chrome.captionQuality')}
+          title={t('chrome.qualityTitle')}
+          value={config.renderQuality}
+          onChange={(value) => updateConfig('renderQuality', value as ParticleConfig['renderQuality'])}
+          options={[
+            { value: 'draft', label: 'Draft', testid: 'top-quality-draft' },
+            { value: 'balanced', label: 'Balanced', testid: 'top-quality-balanced' },
+            { value: 'cinematic', label: 'Cinematic', testid: 'top-quality-cinematic' },
+          ]}
+        />
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          data-testid="top-node-graph"
+          onClick={onOpenNodeGraph}
+          className="hidden px-1 py-1 text-[11px] tracking-wider text-white/55 transition-colors hover:text-white md:block"
+          title={t('chrome.nodeGraphTitle')}
+        >
+          {t('chrome.nodeGraph')}
+        </button>
+        <button
+          type="button"
+          data-testid="top-panel-toggle"
+          aria-expanded={topPanelOpen}
+          onClick={onToggleTopPanel}
+          className={`flex items-center gap-0.5 px-1 py-1 text-[11px] tracking-wider transition-colors hover:text-white ${
+            topPanelOpen ? 'font-semibold text-white underline decoration-white/70 underline-offset-4' : 'text-white/55'
+          }`}
+          title={t('chrome.cameraBackgroundTitle')}
+        >
+          {t('chrome.cameraBackground')}
+          {topPanelOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+        </button>
         {shareNote && <span className="hidden text-[10px] tracking-wider text-emerald-300/90 lg:inline">{shareNote}</span>}
+        <button
+          type="button"
+          data-testid="top-search"
+          onClick={() => window.dispatchEvent(new CustomEvent('kalokagathia:open-palette'))}
+          className="flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+          title={t('chrome.searchTitle')}
+        >
+          <Search size={14} />
+        </button>
+        {onOpenSettings && (
+          <>
+            <button
+              type="button"
+              data-testid="top-workspace-name"
+              onClick={onOpenSettings}
+              className="hidden max-w-[140px] truncate px-1 py-1 text-[11px] tracking-wider text-white/55 transition-colors hover:text-white md:block"
+              title={t('chrome.workspaceTitle')}
+            >
+              {workspaceName ?? t('chrome.noWorkspace')}
+            </button>
+            <button
+              type="button"
+              data-testid="top-settings"
+              onClick={onOpenSettings}
+              className="flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+              title={t('chrome.settingsTitle')}
+            >
+              <Settings size={14} />
+            </button>
+          </>
+        )}
         {onUndo && (
           <button
             type="button"
@@ -265,7 +433,7 @@ export const ControlPanelTopBar: React.FC<{
             onClick={onUndo}
             disabled={!canUndo}
             className="flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-white/75"
-            title="元に戻す (Ctrl/Cmd+Z)"
+            title={t('chrome.undoTitle')}
           >
             <Undo2 size={14} />
           </button>
@@ -277,7 +445,7 @@ export const ControlPanelTopBar: React.FC<{
             onClick={onRedo}
             disabled={!canRedo}
             className="flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-white/75"
-            title="やり直す (Ctrl/Cmd+Shift+Z)"
+            title={t('chrome.redoTitle')}
           >
             <Redo2 size={14} />
           </button>
@@ -287,10 +455,10 @@ export const ControlPanelTopBar: React.FC<{
           data-testid="top-share"
           onClick={onShare}
           className="flex items-center justify-center gap-1.5 rounded-md bg-[#171717] px-2.5 py-1.5 text-[10px] tracking-wider text-white/75 transition-colors hover:bg-[#f5f5f5] hover:text-black"
-          title="いまのプリセット（または調整した設定）へのリンクを共有します（対応環境では共有シート、なければコピー）"
+          title={t('chrome.shareTitle')}
         >
           <Share2 size={13} />
-          <span className="hidden sm:inline">共有</span>
+          <span className="hidden sm:inline">{t('chrome.share')}</span>
         </button>
         {onCopyEmbed && (
           <button
@@ -298,10 +466,10 @@ export const ControlPanelTopBar: React.FC<{
             data-testid="top-embed"
             onClick={onCopyEmbed}
             className="flex items-center justify-center gap-1.5 rounded-md bg-[#171717] px-2.5 py-1.5 text-[10px] tracking-wider text-white/75 transition-colors hover:bg-[#f5f5f5] hover:text-black"
-            title="いまのシーンを外部サイト（note・ブログ等）に貼るための埋め込みコード（iframe）をコピーします"
+            title={t('chrome.embedTitle')}
           >
             <Code size={13} />
-            <span className="hidden sm:inline">埋め込み</span>
+            <span className="hidden sm:inline">{t('chrome.embed')}</span>
           </button>
         )}
         {onCopyStream && (
@@ -310,22 +478,99 @@ export const ControlPanelTopBar: React.FC<{
             data-testid="top-stream"
             onClick={onCopyStream}
             className="flex items-center justify-center gap-1.5 rounded-md bg-[#171717] px-2.5 py-1.5 text-[10px] tracking-wider text-white/75 transition-colors hover:bg-[#f5f5f5] hover:text-black"
-            title="いまのシーンの配信URL（OBSのブラウザソース用・背景透過）をコピーします。クロマキー合成にしたい場合はURLに &bg=key を付けると緑背景＋フルPostFxになります"
+            title={t('chrome.streamTitle')}
           >
             <Clapperboard size={13} />
-            <span className="hidden sm:inline">配信</span>
+            <span className="hidden sm:inline">{t('chrome.stream')}</span>
           </button>
         )}
         <button
           type="button"
           data-testid="top-collapse"
+          aria-pressed={pinned}
           onClick={onToggleCollapsed}
-          className="flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
-          title="ヘッダーをたたむ"
+          className={`flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white ${pinned ? 'bg-white/15 text-white' : ''}`}
+          title={pinned ? t('common.unpin') : t('common.pin')}
         >
           <ChevronUp size={15} />
         </button>
       </div>
+      </div>
+      {topPanelOpen && (
+        <div
+          data-testid="top-panel"
+          className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-white/10 px-3 py-2 sm:px-4"
+        >
+          <TextSeg
+            caption={t('chrome.captionCamera')}
+            title={t('chrome.cameraModeTitle')}
+            value={config.cameraControlMode}
+            onChange={(value) => updateConfig('cameraControlMode', value as ParticleConfig['cameraControlMode'])}
+            options={[
+              { value: 'auto', label: 'Auto', testid: 'top-camera-auto' },
+              { value: 'hybrid', label: 'Hybrid', testid: 'top-camera-hybrid' },
+              { value: 'manual', label: 'Manual', testid: 'top-camera-manual' },
+            ]}
+          />
+          <TopSegDivider />
+          <TextSeg
+            caption={t('chrome.captionBackground')}
+            title={t('chrome.backgroundTitle')}
+            value={config.backgroundMode}
+            onChange={(value) => updateConfig('backgroundMode', value as ParticleConfig['backgroundMode'])}
+            options={[
+              { value: 'solid', label: t('chrome.bgSolid'), testid: 'top-bg-solid' },
+              { value: 'gradient', label: t('chrome.bgGradient'), testid: 'top-bg-gradient' },
+              { value: 'image', label: t('chrome.bgImage'), testid: 'top-bg-image' },
+            ]}
+          />
+          {config.backgroundMode === 'gradient' && (
+            <TextSeg
+              caption={t('chrome.captionShape')}
+              value={config.backgroundGradientType}
+              onChange={(value) => updateConfig('backgroundGradientType', value as ParticleConfig['backgroundGradientType'])}
+              options={[
+                { value: 'linear', label: t('chrome.gradLinear'), testid: 'top-bg-grad-linear' },
+                { value: 'radial', label: t('chrome.gradRadial'), testid: 'top-bg-grad-radial' },
+              ]}
+            />
+          )}
+          {config.backgroundMode === 'image' && (
+            <>
+              <TextSeg
+                caption={t('chrome.captionFit')}
+                value={config.backgroundImageFit}
+                onChange={(value) => updateConfig('backgroundImageFit', value as ParticleConfig['backgroundImageFit'])}
+                options={[
+                  { value: 'cover', label: 'Cover', testid: 'top-bg-fit-cover' },
+                  { value: 'fit', label: 'Fit', testid: 'top-bg-fit-fit' },
+                ]}
+              />
+              <TextSeg
+                caption={t('chrome.captionProjection')}
+                value={config.backgroundImageProjection}
+                onChange={(value) => updateConfig('backgroundImageProjection', value as ParticleConfig['backgroundImageProjection'])}
+                options={[
+                  { value: 'flat', label: t('chrome.projFlat'), testid: 'top-bg-proj-flat' },
+                  { value: 'equirect', label: '360°', testid: 'top-bg-proj-equirect' },
+                ]}
+              />
+            </>
+          )}
+          <TopSegDivider />
+          <TextSeg
+            caption={t('chrome.captionDetBg')}
+            title={t('chrome.detBgTitle')}
+            value={config.deterministicBackgroundMode}
+            onChange={(value) => updateConfig('deterministicBackgroundMode', value as ParticleConfig['deterministicBackgroundMode'])}
+            options={[
+              { value: 'opaque', label: t('common.opaque'), testid: 'top-detbg-opaque' },
+              { value: 'transparent', label: t('common.transparent'), testid: 'top-detbg-transparent' },
+              { value: 'unmult', label: 'UnMult', testid: 'top-detbg-unmult' },
+            ]}
+          />
+        </div>
+      )}
     </div>
   );
 };
@@ -341,14 +586,19 @@ export const ControlPanelTopBar: React.FC<{
 export const ControlPanelRail: React.FC<{
   activeTab: ControlPanelTab;
   collapsed: boolean;
+  config: ParticleConfig;
   faded: boolean;
   fx: EdgeFxProps;
   glossBoost: number;
   isPlaying: boolean;
   onSelectTab: (tab: ControlPanelTab) => void;
   onToggleCollapsed: () => void;
+  /** UI shell stage 2: whether this edge is pinned open. */
+  pinned: boolean;
   tier: PanelTier;
-}> = ({ activeTab, collapsed, faded, fx, glossBoost, isPlaying, onSelectTab, onToggleCollapsed, tier }) => {
+  updateConfig: UpdateConfig;
+}> = ({ activeTab, collapsed, config, faded, fx, glossBoost, isPlaying, onSelectTab, onToggleCollapsed, pinned, tier, updateConfig }) => {
+  const t = useT();
   // Platform tech batch (2026-11-13): wake lock follows playback, the PiP
   // button mirrors the canvas into a Document PiP window, and the
   // fullscreen button tracks fullscreenchange. Each control hides itself
@@ -377,7 +627,7 @@ export const ControlPanelRail: React.FC<{
           data-testid="rail-expand"
           onClick={onToggleCollapsed}
           className="flex items-center justify-center rounded-md p-1 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
-          title="レールを開く"
+          title={t('chrome.openRail')}
         >
           <ChevronRight size={14} />
         </button>
@@ -393,9 +643,10 @@ export const ControlPanelRail: React.FC<{
       <button
         type="button"
         data-testid="rail-collapse"
+        aria-pressed={pinned}
         onClick={onToggleCollapsed}
-        className="mb-1 flex shrink-0 items-center justify-center rounded-md p-1 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
-        title="レールをたたむ"
+        className={`mb-1 flex shrink-0 items-center justify-center rounded-md p-1 text-white/60 transition-colors hover:bg-white/10 hover:text-white ${pinned ? 'bg-white/15 text-white' : ''}`}
+        title={pinned ? t('common.unpin') : t('common.pin')}
       >
         <ChevronLeft size={14} />
       </button>
@@ -413,12 +664,64 @@ export const ControlPanelRail: React.FC<{
                 ? 'bg-[#f5f5f5] font-semibold text-black'
                 : 'text-[#a3a3a3] hover:bg-white/[0.08] hover:text-white'
             }`}
-            title={tab.description}
+            title={tab.id === 'ai' ? t('chrome.aiTabDescription') : tab.description}
           >
             <tab.icon size={15} />
             <span className="hidden text-[9px] uppercase tracking-wider min-[641px]:block">{tab.shortLabel}</span>
           </button>
         ))}
+      </div>
+      {/* UI shell stage 3d: the display cluster (zoom) is aggregated
+          on the left edge. The rail's role is destination selection
+          plus display utilities; the content itself lives in the
+          sheet / shelf panels. Zoom writes go through the ordinary
+          cameraDistance config key (the v2.30.1 rig adopts external
+          movement into its base, so button zoom and wheel zoom stay
+          in step), clamped to the same 10..5200 range as the
+          OrbitControls limits. The readout is relative to the
+          default distance (60 = 100%). */}
+      <div className="flex shrink-0 flex-col items-center gap-0.5 border-t border-white/10 pt-1.5" title={t('chrome.zoomGroupTitle')}>
+        <button
+          type="button"
+          data-testid="rail-zoom-in"
+          onClick={() => {
+            const next = Math.max(10, Math.round(config.cameraDistance * 0.8 * 10) / 10);
+            updateConfig('cameraDistance', next);
+            publishHud({ kind: 'zoom', label: t('chrome.zoomLabel'), value: `${hudZoomPercent(next)}%` });
+          }}
+          className="flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+          title={t('chrome.zoomInTitle')}
+        >
+          <Plus size={14} />
+        </button>
+        <span data-testid="rail-zoom-label" className="text-[9px] tabular-nums tracking-wide text-white/55">
+          {Math.round((60 / Math.max(10, config.cameraDistance)) * 100)}%
+        </span>
+        <button
+          type="button"
+          data-testid="rail-zoom-out"
+          onClick={() => {
+            const next = Math.min(5200, Math.round(config.cameraDistance * 1.25 * 10) / 10);
+            updateConfig('cameraDistance', next);
+            publishHud({ kind: 'zoom', label: t('chrome.zoomLabel'), value: `${hudZoomPercent(next)}%` });
+          }}
+          className="flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+          title={t('chrome.zoomOutTitle')}
+        >
+          <Minus size={14} />
+        </button>
+        <button
+          type="button"
+          data-testid="rail-zoom-reset"
+          onClick={() => {
+            updateConfig('cameraDistance', 60);
+            publishHud({ kind: 'zoom', label: t('chrome.zoomLabel'), value: '100%' });
+          }}
+          className="flex items-center justify-center rounded-md p-1.5 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+          title={t('chrome.zoomResetTitle')}
+        >
+          <Scan size={13} />
+        </button>
       </div>
       <div className="flex shrink-0 flex-col items-center gap-1 pt-1">
         {wakeLock.supported && (
@@ -428,7 +731,7 @@ export const ControlPanelRail: React.FC<{
             aria-pressed={wakeLock.enabled}
             onClick={wakeLock.toggle}
             className={utilityButtonClass(wakeLock.enabled)}
-            title={wakeLock.enabled ? '画面スリープ防止：オン（再生中のみ有効）' : '画面スリープ防止：オフ'}
+            title={wakeLock.enabled ? t('chrome.wakeLockOn') : t('chrome.wakeLockOff')}
           >
             <Moon size={16} />
           </button>
@@ -440,7 +743,7 @@ export const ControlPanelRail: React.FC<{
             aria-pressed={pipOpen}
             onClick={() => { void handlePipToggle(); }}
             className={utilityButtonClass(pipOpen)}
-            title="ミニ表示（Picture-in-Picture）"
+            title={t('chrome.pipTitle')}
           >
             <PictureInPicture2 size={16} />
           </button>
@@ -451,7 +754,7 @@ export const ControlPanelRail: React.FC<{
           aria-pressed={isFullscreen}
           onClick={toggleFullscreen}
           className={utilityButtonClass(isFullscreen)}
-          title={isFullscreen ? '全画面を終了' : '全画面表示'}
+          title={isFullscreen ? t('chrome.fullscreenExit') : t('chrome.fullscreenEnter')}
         >
           {isFullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
         </button>
@@ -460,7 +763,7 @@ export const ControlPanelRail: React.FC<{
           data-testid="cinema-toggle"
           onClick={() => window.dispatchEvent(new CustomEvent('kalokagathia:toggle-cinema'))}
           className="flex items-center justify-center rounded-md p-2 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
-          title="鑑賞モード（UIを隠す）— 画面タップで戻る"
+          title={t('chrome.viewingModeTitle')}
         >
           <Clapperboard size={16} />
         </button>
@@ -480,12 +783,28 @@ const MacroStrip: React.FC<{
   isPublicLibrary: boolean;
   updateConfig: UpdateConfig;
 }> = ({ config, isPublicLibrary, updateConfig }) => {
+  const t = useT();
+  const macroRecordRef = React.useRef<Record<string, number>>({});
   const applyMacro = React.useCallback(
     (definitionId: string, position: number) => {
       const definition = MACRO_DEFINITIONS.find((entry) => entry.id === definitionId);
       if (!definition) return;
       const write = updateConfig as (key: keyof ParticleConfig, value: number) => void;
       getMacroUpdates(definition, position).forEach(({ key, value }) => write(key, value));
+      // UI shell stage 4: macro operations are slider operations —
+      // echo the position to the auto-dismiss HUD on every move (the
+      // recent-items recording below keeps its own throttle).
+      publishHud({ kind: 'value', label: definition.label, value: `${Math.round(position * 100)}%` });
+      // D-06 idea 2: macros are one of the よく使う targets — record
+      // the application (with its position, so re-applying from the
+      // favorites tab reproduces it) in the shared recent list. A
+      // slider drag fires continuously, so recording is throttled to
+      // meaningful moves (≥0.05 from the last recorded position).
+      const last = macroRecordRef.current[definition.id];
+      if (last === undefined || Math.abs(last - position) >= 0.05) {
+        macroRecordRef.current[definition.id] = position;
+        recordRecentItem({ kind: 'macro', id: definition.id, label: `${definition.label} · ${definition.gloss}`, macroPosition: position });
+      }
     },
     [updateConfig],
   );
@@ -493,7 +812,7 @@ const MacroStrip: React.FC<{
     <div
       data-testid="transport-macros"
       className={`mg-macro-scroll flex min-w-0 flex-1 items-center gap-4 overflow-x-auto px-1 ${isPublicLibrary ? 'pointer-events-none opacity-50' : ''}`}
-      title="マクロつまみ：大きな知覚単位のつまみです。裏では複数の詳細パラメータが連動して動きます。"
+      title={t('chrome.macroTitle')}
     >
       {MACRO_DEFINITIONS.map((definition) => (
         <label
@@ -550,7 +869,9 @@ export const ControlPanelTransportBar: React.FC<{
   onToggleExpanded,
   togglePlay,
   updateConfig,
-}) => (
+}) => {
+  const t = useT();
+  return (
   <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-transportbar ${MG_EDGE_PANEL_CLASS} ${mgFadeClass(faded)} flex h-12 shrink-0 items-center gap-2 px-3 sm:px-4`}>
     <button
       onClick={togglePlay}
@@ -590,13 +911,14 @@ export const ControlPanelTransportBar: React.FC<{
       aria-expanded={expanded}
       onClick={onToggleExpanded}
       className="flex shrink-0 items-center justify-center gap-1 rounded-md p-2 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
-      title={expanded ? '詳細パネルをたたむ' : '詳細パネルを開く'}
+      title={expanded ? t('chrome.collapseSheetTitle') : t('chrome.expandSheetTitle')}
     >
       {expanded ? <ChevronDown size={18} /> : <ChevronUp size={18} />}
-      <span className="hidden text-[11px] tracking-wider sm:inline">{expanded ? 'たたむ' : '詳細'}</span>
+      <span className="hidden text-[11px] tracking-wider sm:inline">{expanded ? t('chrome.collapse') : t('chrome.details')}</span>
     </button>
   </div>
-);
+  );
+};
 
 /**
  * RIGHT edge — the preset shelf as its own collapsible side panel
@@ -619,8 +941,17 @@ export const ControlPanelShelf: React.FC<{
   onSave: () => void;
   onToggleOpen: () => void;
   open: boolean;
+  /** UI shell stage 2: whether this edge is pinned open. */
+  pinned: boolean;
   presets: PresetRecord[];
   updateConfig: UpdateConfig;
+  /** UI shell stage 3a: the ユーザー tab hosts the existing user
+   *  presets block (public build only, same guard as the Main tab). */
+  userPresets?: UseUserPresetsResult;
+  formatPresetDate?: (value: string) => string;
+  /** D-06 idea 2: re-apply targets for the よく使う tab. */
+  onApplyMode: (mode: 'perspective' | 'orthographic') => void;
+  onApplyMacro: (macroId: string, position: number) => void;
 }> = ({
   activePresetId,
   config,
@@ -633,9 +964,54 @@ export const ControlPanelShelf: React.FC<{
   onSave,
   onToggleOpen,
   open,
+  pinned,
   presets,
   updateConfig,
+  userPresets,
+  formatPresetDate,
+  onApplyMode,
+  onApplyMacro,
 }) => {
+  const t = useT();
+  // UI shell stage 3a: the shelf panel's contents are reorganized
+  // into tabs — よく使う (D-06: pins + recent, the head group) /
+  // プリセット (the classic shelf) / ユーザー (user presets). The
+  // tab choice is transient UI state; nothing is persisted and no
+  // config key is involved.
+  const [shelfTab, setShelfTab] = React.useState<'favorites' | 'presets' | 'user'>('favorites');
+  // D-06 idea 4: hover preview for the preset shelf. The state lives
+  // here, on the panel side, because the preview frame sits in the
+  // panel's fixed header zone (below the tab bar, OUTSIDE the
+  // scrollable shelf content), so the shelf's scroll length never
+  // grows by the frame. Hover intent is debounced both ways so
+  // sweeping across the card grid does not thrash the preview
+  // scene; the shelf itself only reports hovers via callbacks.
+  const [hoverPreview, setHoverPreview] = React.useState<
+    | { type: 'preset'; preset: PresetRecord }
+    | { type: 'generated'; entry: GeneratedPresetEntry }
+    | null
+  >(null);
+  const hoverTimerRef = React.useRef<number | null>(null);
+  const scheduleHover = React.useCallback((next: typeof hoverPreview, delay: number) => {
+    if (hoverTimerRef.current != null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(() => setHoverPreview(next), delay);
+  }, []);
+  const hoverPreset = React.useCallback((preset: PresetRecord) => scheduleHover({ type: 'preset', preset }, 120), [scheduleHover]);
+  const hoverGenerated = React.useCallback((entry: GeneratedPresetEntry) => scheduleHover({ type: 'generated', entry }, 120), [scheduleHover]);
+  const clearHover = React.useCallback(() => scheduleHover(null, 200), [scheduleHover]);
+  const shelfActivePreset = React.useMemo(
+    () => presets.find((preset) => preset.id === activePresetId) ?? null,
+    [presets, activePresetId],
+  );
+  // Leaving the presets tab drops any pending/shown hover: the
+  // frame unmounts with the tab, and a stale hover must not greet
+  // the user when the tab is opened again.
+  React.useEffect(() => {
+    if (shelfTab !== 'presets') {
+      if (hoverTimerRef.current != null) window.clearTimeout(hoverTimerRef.current);
+      setHoverPreview(null);
+    }
+  }, [shelfTab]);
   if (!open) {
     return (
       <button
@@ -645,7 +1021,7 @@ export const ControlPanelShelf: React.FC<{
         data-testid="shelf-open"
         onClick={onToggleOpen}
         className={`mg-edge mg-shelf-handle ${MG_EDGE_PANEL_CLASS} ${mgFadeClass(faded)} flex h-full w-full flex-col items-center gap-2 py-3 text-white/70 transition-colors hover:text-white`}
-        title="プリセット棚を開く"
+        title={t('chrome.openShelf')}
       >
         <ChevronLeft size={14} />
         <Library size={15} />
@@ -657,7 +1033,7 @@ export const ControlPanelShelf: React.FC<{
     <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-shelf-panel ${MG_EDGE_PANEL_CLASS} ${mgFadeClass(faded)} flex h-full w-full flex-col`}>
       <div className="flex shrink-0 items-center gap-2 border-b border-white/10 bg-white/[0.02] px-4 py-2.5">
         <Library size={13} className="shrink-0 text-white/50" />
-        <span className="min-w-0 text-[11px] font-semibold uppercase leading-[1.3] tracking-[0.14em] text-white/75">Preset Shelf · プリセット棚</span>
+        <span className="min-w-0 text-[11px] font-semibold uppercase leading-[1.3] tracking-[0.14em] text-white/75">{t('chrome.shelfHeading')}</span>
         <span className="flex-1" />
         <a
           href="/catalog/"
@@ -665,7 +1041,7 @@ export const ControlPanelShelf: React.FC<{
           rel="noreferrer"
           data-testid="shelf-catalog-link"
           className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 text-[10px] uppercase tracking-[0.14em] text-white/55 transition-colors hover:bg-white/10 hover:text-white"
-          title="生成プリセットのカタログ（ギャラリー）を新しいタブで開く"
+          title={t('chrome.catalogTitle')}
         >
           Catalog
           <ExternalLink size={12} />
@@ -673,15 +1049,70 @@ export const ControlPanelShelf: React.FC<{
         <button
           type="button"
           data-testid="shelf-close"
+          aria-pressed={pinned}
           onClick={onToggleOpen}
-          className="flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
-          title="プリセット棚をたたむ"
+          className={`flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white ${pinned ? 'bg-white/15 text-white' : ''}`}
+          title={pinned ? t('common.unpin') : t('common.pin')}
         >
           <ChevronRight size={15} />
         </button>
       </div>
+      <div className="flex shrink-0 items-center gap-1 border-b border-white/10 px-4 py-1.5" role="tablist" aria-label={t('chrome.shelfTabsAria')}>
+        {([
+          { id: 'favorites', label: t('chrome.shelfFavorites') },
+          { id: 'presets', label: t('chrome.shelfPresets') },
+          { id: 'user', label: t('chrome.shelfUser') },
+        ] as const).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={shelfTab === tab.id}
+            data-testid={`shelf-tab-${tab.id}`}
+            onClick={() => setShelfTab(tab.id)}
+            className={`px-1.5 py-1 text-[11px] tracking-wider transition-colors ${
+              shelfTab === tab.id
+                ? 'font-semibold text-white underline decoration-white/70 underline-offset-4'
+                : 'text-white/45 hover:text-white/85'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+      {shelfTab === 'presets' && (
+        <div className="shrink-0 px-4 pt-3">
+          <ShelfPreviewFrame
+            preset={hoverPreview?.type === 'preset' ? hoverPreview.preset : shelfActivePreset}
+            note={hoverPreview?.type === 'generated' ? 'このプリセットは読み込む時に取得するため、ホバーだけでは描画できません' : null}
+            noteTitle={hoverPreview?.type === 'generated' ? hoverPreview.entry.name : null}
+          />
+        </div>
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        <PresetShelf bare presets={presets} activePresetId={activePresetId} onLoadPreset={onLoadPreset} onLoadGeneratedPreset={onLoadGeneratedPreset} />
+        {shelfTab === 'favorites' && (
+          <ShelfFavorites
+            presets={presets}
+            activePresetId={activePresetId}
+            onLoadPreset={onLoadPreset}
+            onLoadGeneratedPreset={onLoadGeneratedPreset}
+            onApplyMode={onApplyMode}
+            onApplyMacro={onApplyMacro}
+            active={open}
+          />
+        )}
+        {shelfTab === 'presets' && (
+          <PresetShelf bare showPinsBlock={false} presets={presets} activePresetId={activePresetId} onLoadPreset={onLoadPreset} onLoadGeneratedPreset={onLoadGeneratedPreset} onHoverPreset={hoverPreset} onHoverGenerated={hoverGenerated} onHoverClear={clearHover} />
+        )}
+        {shelfTab === 'user' && (
+          isPublicLibrary && userPresets && formatPresetDate ? (
+            <ControlPanelUserPresets formatPresetDate={formatPresetDate} userPresetsApi={userPresets} />
+          ) : (
+            <p className="text-[11px] leading-relaxed text-white/40">
+              {t('chrome.userPresetsPublicNote')}
+            </p>
+          )
+        )}
       </div>
       <ControlPanelFooter config={config} isPublicLibrary={isPublicLibrary} onSave={onSave} updateConfig={updateConfig} />
     </div>
@@ -694,6 +1125,7 @@ export const ControlPanelFooter: React.FC<{
   onSave: () => void;
   updateConfig: <K extends keyof ParticleConfig>(key: K, value: ParticleConfig[K]) => void;
 }> = ({ config, isPublicLibrary, onSave, updateConfig }) => {
+  const t = useT();
   // Copy PNG (tech batch): rendered only where ClipboardItem PNG writes
   // exist. The capture itself runs inside the R3F ScreenshotManager, which
   // listens for the event and reports the outcome back.
@@ -715,12 +1147,12 @@ export const ControlPanelFooter: React.FC<{
     if (!copySupported) return undefined;
     const onResult = (event: Event) => {
       const ok = (event as CustomEvent<{ ok?: boolean }>).detail?.ok;
-      setCopyNote(ok ? 'PNGをコピーしました' : 'コピーできませんでした');
+      setCopyNote(ok ? t('chrome.pngCopied') : t('chrome.copyFailed'));
       window.setTimeout(() => setCopyNote(''), 3000);
     };
     window.addEventListener('kalokagathia:copy-png-result', onResult);
     return () => window.removeEventListener('kalokagathia:copy-png-result', onResult);
-  }, [copySupported]);
+  }, [copySupported, t]);
   return (
   <div className="mg-footer border-t border-white/10 bg-black/30 px-5 py-5 sm:px-6">
     <button
@@ -736,11 +1168,11 @@ export const ControlPanelFooter: React.FC<{
           type="button"
           data-testid="deck-copy-png"
           onClick={() => {
-            setCopyNote('コピー中…');
+            setCopyNote(t('chrome.copying'));
             window.dispatchEvent(new CustomEvent('kalokagathia:copy-png'));
           }}
           className="flex items-center justify-center gap-2 rounded-lg border border-white/25 px-4 py-2 text-[11px] tracking-wider text-white/80 transition-colors hover:bg-white/10 hover:text-white"
-          title="いまの画面をPNG画像としてクリップボードにコピーします"
+          title={t('chrome.copyPngTitle')}
         >
           <ClipboardCopy size={14} /> Copy PNG
         </button>
@@ -774,7 +1206,7 @@ export const ControlPanelFooter: React.FC<{
         <span className="flex items-center gap-2">
           <select
             data-testid="deck-capture-format"
-            aria-label="静止画の形式"
+            aria-label={t('chrome.stillFormatAria')}
             disabled={isPublicLibrary}
             value={captureFormat}
             onChange={(event) => setCaptureFormat(event.target.value as CaptureImageFormat)}
@@ -790,7 +1222,7 @@ export const ControlPanelFooter: React.FC<{
             <span className="flex items-center gap-1.5 normal-case tracking-normal">
               <input
                 data-testid="deck-capture-quality"
-                aria-label="静止画の品質"
+                aria-label={t('chrome.stillQualityAria')}
                 type="range"
                 min={0.5}
                 max={1}
@@ -809,7 +1241,7 @@ export const ControlPanelFooter: React.FC<{
         <span>Aspect</span>
         <select
           data-testid="deck-capture-aspect"
-          aria-label="静止画のアスペクト比"
+          aria-label={t('chrome.stillAspectAria')}
           disabled={isPublicLibrary}
           value={captureAspect}
           onChange={(event) => setCaptureAspect(event.target.value as CaptureAspectPreset)}
@@ -830,7 +1262,7 @@ export const ControlPanelFooter: React.FC<{
         rel="noreferrer"
         className="text-[10px] tracking-wider text-white/45 underline decoration-white/25 underline-offset-4 transition-colors hover:text-white"
       >
-        技術・機能の網羅解説（note）→
+        {t('chrome.noteGuide')}
       </a>
     </div>
   </div>

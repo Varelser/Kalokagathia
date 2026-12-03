@@ -29,6 +29,11 @@ export interface ControlPanelContentProps {
    * falls back to its own state (same localStorage key) when not provided. */
   deckMode?: 'basic' | 'pro';
   onDeckModeChange?: (mode: 'basic' | 'pro') => void;
+  /** UI shell stage 5: changed-vs-baseline keys computed once in
+   *  ControlPanel and shared with the settings page (single source).
+   *  Optional: ControlPanelContent falls back to its own identical
+   *  computation when not provided. */
+  changedKeys?: string[];
   config: ParticleConfig;
   contactAmount: number;
   isPublicLibrary: boolean;

@@ -95,8 +95,15 @@ check('a normalizeConfig passes authored strings through verbatim',
     'particlePointsFragmentGlslReplacementEnabled', 'particlePointsFragmentGlslReplacementCode',
     'volumeFogGlslReplacementEnabled', 'volumeFogGlslReplacementCode'];
   // Re-pinned 2026-11-29: 第45期統合の固定値 (keyCount 1,738、液体統合で 1,747 へ再ピン).
-  check('a fingerprint record carries the seven phase-C keys at 1,763 total',
-    seven.every((k) => record.keys.includes(k)) && record.keyCount === 1763
+  // Pin updated 2026-12-02 (GS-06R integration): the fingerprint
+  // record was re-recorded (the GS-06 seven registered);
+  // 1,763 -> 1,890 keys, fingerprint d9bf16fa -> e18dbfa8.
+  // Pin updated 2026-12-03 (E03-S1b integration): the record was
+  // re-recorded (the eight gpgpuStrand keys registered);
+  // 1,890 -> 1,898 keys, fingerprint e18dbfa8 -> 83775d44;
+  // re-pinned by GS-18-FLOOR (2026-12-03): 1,898 -> 1,899 keys, fingerprint 83775d44 -> a6fb8b10.
+  check('a fingerprint record carries the seven phase-C keys at 1,898 total',
+    seven.every((k) => record.keys.includes(k)) && record.keyCount === 1899
       && record.keyCount === record.keys.length,
     `keyCount=${record.keyCount}`);
 }

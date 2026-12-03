@@ -54,7 +54,7 @@ await build({
       export { SIM_VEL_FRAG, SIM_VEL_FRAG_PHASE19, SIM_VEL_FRAG_PHASE20, SIM_VEL_FRAG_PHASE24, SIM_VEL_FRAG_PHASE27, SIM_VEL_FRAG_PHASE29, SIM_VEL_FRAG_STAGE6, buildVelocityFragment } from './components/gpgpuShaderSimulationVelocity.ts';
       export { VEL_FRAG_PREAMBLE, VEL_FRAG_PREAMBLE_PHASE19, VEL_FRAG_PREAMBLE_PHASE20, VEL_FRAG_PREAMBLE_PHASE24, VEL_FRAG_PREAMBLE_PHASE27, VEL_FRAG_PREAMBLE_PHASE29, VEL_FRAG_PREAMBLE_STAGE6 } from './components/gpgpuShaderSimulationVelocityPreamble.ts';
       export { VEL_FRAG_HELPERS } from './components/gpgpuShaderSimulationVelocityHelpers.ts';
-      export { VEL_FRAG_MAIN_FORCES } from './components/gpgpuShaderSimulationVelocityMainForces.ts';
+      export { VEL_FRAG_MAIN_FORCES, buildMainForcesFragment } from './components/gpgpuShaderSimulationVelocityMainForces.ts';
       export { VEL_FRAG_MAIN_SPH_GRAINS, VEL_FRAG_MAIN_SPH_GRAINS_PHASE19, VEL_FRAG_MAIN_SPH_GRAINS_PHASE24, VEL_FRAG_MAIN_SPH_GRAINS_STAGE6, buildVelocitySphGrains } from './components/gpgpuShaderSimulationVelocityMainSphGrains.ts';
       export { VEL_FRAG_MAIN_TAIL, VEL_FRAG_MAIN_TAIL_PHASE19 } from './components/gpgpuShaderSimulationVelocityMainTail.ts';
       export { SIM_POS_FRAG, SIM_POS_FRAG_PHASE19, SIM_POS_FRAG_PHASE19_CELL, buildPositionFragment } from './components/gpgpuShaderSimulationPosition.ts';
@@ -182,6 +182,32 @@ const parts = {
   'buildVelocityFragment(stage6)': lib.buildVelocityFragment('', '', { grainsFullScan: true, flip3dCouple: true, steeringSeek: true, sphAkinci: true, attractor2: true, attractor3: true, attractor4: true, liquidSolver: true }),
   'buildVelocityFragment(liquid-only)': lib.buildVelocityFragment('', '', { liquidSolver: true }),
   'buildVelocitySphGrains(liquid-only)': lib.buildVelocitySphGrains({ liquidSolver: true }),
+  // GS-06 (plan A, item 2) string variants: the parked-hold
+  // additions (sentinel-position hold segments in the position
+  // builder and the velocity main-forces chunk) splice in only
+  // behind the parkedHold builder option; every part above
+  // stays at its shipped hash. Appended for GS-06 — the
+  // existing baseline entries were verified unchanged
+  // (--check) before these were recorded.
+  'buildPositionFragment(parkedHold)': lib.buildPositionFragment({ parkedHold: true }),
+  'buildMainForcesFragment(parkedHold)': lib.buildMainForcesFragment(undefined, { parkedHold: true }),
+  'buildVelocityFragment(parkedHold)': lib.buildVelocityFragment('', '', { parkedHold: true }),
+  // GS-06 (plan 1, option B) string variant: the boundary
+  // clamp override (the TAIL's sphere clamp reads the
+  // dedicated uBoundaryClampRadius uniform) splices in only
+  // behind the boundaryClamp builder option; every part
+  // above stays at its shipped hash. Appended for GS-06 —
+  // the existing baseline entries were verified unchanged
+  // (--check) before this was recorded.
+  'buildPositionFragment(boundaryClamp)': lib.buildPositionFragment({ boundaryClamp: true }),
+  // GS-06 (separation fix, B2) string variant: the domain
+  // floor clause (the step's lower extent is the grid
+  // domain's lower bound while the FLIP 3D solver is live)
+  // splices in only behind the domainFloor builder option;
+  // every part above stays at its shipped hash. Appended
+  // for GS-06 — the existing baseline entries were verified
+  // unchanged (--check) before this was recorded.
+  'buildPositionFragment(domainFloor)': lib.buildPositionFragment({ domainFloor: true }),
 };
 const report = { version: 1, parts: {} };
 for (const [name, s] of Object.entries(parts)) report.parts[name] = measure(s);
@@ -217,6 +243,11 @@ const invariants = {
   stage6SnippetIsVariant: lib.buildVelocityFragment('', '', { grainsFullScan: true, flip3dCouple: true, steeringSeek: true, sphAkinci: true, attractor2: true, attractor3: true, attractor4: true, liquidSolver: true }) === lib.SIM_VEL_FRAG_STAGE6,
   liquidOnlyDiffersFromStock: lib.buildVelocityFragment('', '', { liquidSolver: true }) !== lib.SIM_VEL_FRAG,
   liquidSphGrainsIsVariant: lib.buildVelocitySphGrains({ grainsFullScan: true, sphAkinci: true, liquidSolver: true }) === lib.VEL_FRAG_MAIN_SPH_GRAINS_STAGE6,
+  parkedHoldPositionDiffersFromStock: lib.buildPositionFragment({ parkedHold: true }) !== lib.SIM_POS_FRAG,
+  parkedHoldMainForcesDiffersFromStock: lib.buildMainForcesFragment(undefined, { parkedHold: true }) !== lib.VEL_FRAG_MAIN_FORCES,
+  parkedHoldVelocityDiffersFromStock: lib.buildVelocityFragment('', '', { parkedHold: true }) !== lib.SIM_VEL_FRAG,
+  boundaryClampPositionDiffersFromStock: lib.buildPositionFragment({ boundaryClamp: true }) !== lib.SIM_POS_FRAG,
+  domainFloorPositionDiffersFromStock: lib.buildPositionFragment({ domainFloor: true }) !== lib.SIM_POS_FRAG,
 };
 
 console.log('phase18-shader-hash: GPGPU simulation shader byte identity');
@@ -245,6 +276,11 @@ console.log(`  invariant buildAuxVelFrag(sdf)/buildAuxPosFrag(sdf) === PHASE20 p
 console.log(`  invariant buildVelocityFragment(stage6) === SIM_VEL_FRAG_STAGE6: ${invariants.stage6SnippetIsVariant}`);
 console.log(`  invariant buildVelocityFragment(liquid-only) !== SIM_VEL_FRAG: ${invariants.liquidOnlyDiffersFromStock}`);
 console.log(`  invariant buildVelocitySphGrains(stage6) === VEL_FRAG_MAIN_SPH_GRAINS_STAGE6: ${invariants.liquidSphGrainsIsVariant}`);
+console.log(`  invariant buildPositionFragment(parkedHold) !== SIM_POS_FRAG: ${invariants.parkedHoldPositionDiffersFromStock}`);
+console.log(`  invariant buildMainForcesFragment(parkedHold) !== VEL_FRAG_MAIN_FORCES: ${invariants.parkedHoldMainForcesDiffersFromStock}`);
+console.log(`  invariant buildVelocityFragment(parkedHold) !== SIM_VEL_FRAG: ${invariants.parkedHoldVelocityDiffersFromStock}`);
+console.log(`  invariant buildPositionFragment(boundaryClamp) !== SIM_POS_FRAG: ${invariants.boundaryClampPositionDiffersFromStock}`);
+console.log(`  invariant buildPositionFragment(domainFloor) !== SIM_POS_FRAG: ${invariants.domainFloorPositionDiffersFromStock}`);
 if (!invariants.concatenationMatches || !invariants.emptySnippetIsStock
   || !invariants.phase19SnippetIsVariant || !invariants.positionDefaultIsStock
   || !invariants.positionPhase19IsVariant || !invariants.positionCellIsVariant
@@ -257,7 +293,12 @@ if (!invariants.concatenationMatches || !invariants.emptySnippetIsStock
   || !invariants.geomShadowMapIsVariant
   || !invariants.auxDefaultIsStock || !invariants.auxPhase20IsVariant
   || !invariants.stage6SnippetIsVariant || !invariants.liquidOnlyDiffersFromStock
-  || !invariants.liquidSphGrainsIsVariant) {
+  || !invariants.liquidSphGrainsIsVariant
+  || !invariants.parkedHoldPositionDiffersFromStock
+  || !invariants.parkedHoldMainForcesDiffersFromStock
+  || !invariants.parkedHoldVelocityDiffersFromStock
+  || !invariants.boundaryClampPositionDiffersFromStock
+  || !invariants.domainFloorPositionDiffersFromStock) {
   console.error('  result: FAIL — structural invariant broken');
   process.exit(1);
 }

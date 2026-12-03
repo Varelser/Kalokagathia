@@ -360,8 +360,11 @@ const cfg = (over) => ({ ...M.DEFAULT_CONFIG, ...over });
 {
   const assets = readFileSync(join(ROOT, 'components', 'useGpgpuSimulationAssets.ts'), 'utf8');
   const passes = readFileSync(join(ROOT, 'components', 'gpgpuSimulationPasses.ts'), 'utf8');
+  // Pin re-recorded 2026-12-02 (EMIT-REF-S2 integration): the
+  // import now also brings in the stage-2 predicate from the
+  // same module; the list predicate import itself is unchanged.
   check('e assets: imports the list predicate',
-    assets.includes("import { emitterListActive } from \"../lib/gpgpuEmitterList\";"));
+    assets.includes("import { emitterListActive, emitterRefSourceStands } from \"../lib/gpgpuEmitterList\";"));
   // Pin update (2026-11-28, Layer 1 WP4 phase D3): the
   // velocity variant options resolve the same predicate
   // (the third site), so the count is 3.
@@ -369,8 +372,20 @@ const cfg = (over) => ({ ...M.DEFAULT_CONFIG, ...over });
     count(assets, 'emitterList: emitterListActive(config),') === 3);
   check('e assets: variant key carries the list flag',
     assets.includes('${shaderSeedActive(c)}:${emitterListActive(c)}'));
+  // Pin updated 2026-12-02 (GS-06 registry registration stage):
+  // the swap effect's dependency array gained
+  // config.gpgpuFlipParkedHoldEnabled (GS-06 Plan A2, decision 2)
+  // and config.gpgpuBoundaryClampRadius (GS-06 Plan B) — the
+  // follow-up deferred to the GS-06 line by
+  // GS17_PIN_FOLLOWUP_6.md §2.1, applied now that the GS-06
+  // keys are registered.
+  // Pin updated 2026-12-03 (GS-06S integration): the swap
+  // effect's dependency array gained the three FLIP 3D
+  // liveness keys (config.gpgpuFlipMode / gpgpuFlipEnabled /
+  // gpgpuFluidEnabled) because the domain-floor variant is
+  // resolved by flip3dActive(config) in that effect.
   check('e assets: swap effect depends on the list key',
-    assets.includes('config.gpgpuEmitters, posSimMat]'));
+    assets.includes('config.gpgpuEmitters, config.gpgpuFlipParkedHoldEnabled, config.gpgpuBoundaryClampRadius, config.gpgpuFlipMode, config.gpgpuFlipEnabled, config.gpgpuFluidEnabled, posSimMat]'));
   // Pin update (2026-11-28, Layer 1 WP4 phase D3): the
   // velocity material pre-declares the same pair (one entry
   // per material), so the counts are 2.

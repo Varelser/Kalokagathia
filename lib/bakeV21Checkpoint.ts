@@ -210,6 +210,14 @@ export function serializeBakeV21Checkpoint(ckpt: BakeV21Checkpoint): Uint8Array 
     sections.push({ name: 'flip', data });
   }
   if (s.xpbd) {
+    // Shape validation (MED-02): the prefix derives rigidCount
+    // as rigidQuat.length / 4 — a length that is not a multiple
+    // of 4 would silently truncate a component, and a mismatched
+    // rigidOmega would desynchronise the section layout.
+    if (s.xpbd.rigidQuat.length % 4 !== 0
+      || s.xpbd.rigidOmega.length !== (s.xpbd.rigidQuat.length / 4) * 3) {
+      throw new Error('xpbd の rigidQuat／rigidOmega の長さが不正です（quat は 4 の倍数、omega は剛体数×3 が必要です）。');
+    }
     // 8-byte prefix (lambdaCount, rigidCount) so the reader
     // can split the three arrays back apart.
     const head = new Uint8Array(8);
@@ -268,6 +276,7 @@ export function parseBakeV21Checkpoint(
     return fail('チェックポイントのヘッダ CRC32 が一致しません。');
   }
   const sections = new Map<string, Uint8Array>();
+  const ranges: { name: string; at: number; end: number }[] = [];
   for (let i = 0; i < sectionCount; i++) {
     const dOff = HEADER_BYTES + i * DIR_ENTRY_BYTES;
     const name = new TextDecoder().decode(bytes.subarray(dOff, dOff + 16)).replace(/\0+$/, '');
@@ -277,15 +286,47 @@ export function parseBakeV21Checkpoint(
     const data = bytes.subarray(at, at + length);
     if (data.length !== length) return fail(`セクション ${name} がファイル長を超えています。`);
     if (crc32Bytes(data) !== crc) return fail(`セクション ${name} の CRC32 が一致しません。`);
+    // Structural validation (MED-02): a duplicate name used to
+    // silently overwrite the earlier section (last wins), and
+    // overlapping ranges let one section's bytes alias another's.
+    if (sections.has(name)) return fail(`セクション ${name} が重複しています。`);
+    if (at < HEADER_BYTES + dirBytes) return fail(`セクション ${name} がヘッダ領域と重なっています。`);
     sections.set(name, data);
+    ranges.push({ name, at, end: at + length });
+  }
+  ranges.sort((a, b) => a.at - b.at);
+  for (let i = 1; i < ranges.length; i++) {
+    if (ranges[i].at < ranges[i - 1].end) {
+      return fail(`セクション ${ranges[i].name} が ${ranges[i - 1].name} と重なっています。`);
+    }
   }
   const metaRaw = sections.get('meta');
   if (!metaRaw) return fail('meta セクションがありません。');
-  const meta = JSON.parse(new TextDecoder().decode(metaRaw)) as BakeV21CheckpointMeta;
+  let meta: BakeV21CheckpointMeta;
+  try {
+    meta = JSON.parse(new TextDecoder().decode(metaRaw)) as BakeV21CheckpointMeta;
+  } catch {
+    return fail('meta セクションの JSON が不正です。');
+  }
+  // Meta validation (MED-02): the mode selects the dfsph branch
+  // below — an unrecognised value used to fall into the zeroed
+  // branch silently — and the numeric fields flow unvalidated
+  // into the live clock (setSimTimeSec) on restore.
+  if (meta.dfsphWarmStartMode !== 'stored' && meta.dfsphWarmStartMode !== 'zeroed-at-boundary') {
+    return fail(`dfsphWarmStartMode が不正です: ${String(meta.dfsphWarmStartMode)}`);
+  }
+  if (!Number.isInteger(meta.frameIndex) || meta.frameIndex < 0
+    || !Number.isInteger(meta.totalSubsteps) || meta.totalSubsteps < 0
+    || !Number.isFinite(meta.simTimeSec)
+    || !Number.isFinite(meta.dtPrev)
+    || !Number.isFinite(meta.substepResidualTime)) {
+    return fail('meta の数値フィールドが不正です（frameIndex／totalSubsteps は 0 以上の整数、時刻系は有限数が必要です）。');
+  }
 
   const prngRaw = sections.get('prng');
   if (!prngRaw) return fail('prng セクションがありません。');
   const nameLen = new DataView(prngRaw.buffer, prngRaw.byteOffset).getUint32(0, true);
+  if (prngRaw.length !== 4 + nameLen + 12) return fail('prng セクションの長さが不正です。');
   const algorithm = new TextDecoder().decode(prngRaw.subarray(4, 4 + nameLen));
   const pv = new DataView(prngRaw.buffer, prngRaw.byteOffset + 4 + nameLen);
   const prng: BakeV21PrngState = {
@@ -298,9 +339,28 @@ export function parseBakeV21Checkpoint(
   const partRaw = sections.get('particles');
   if (!partRaw) return fail('particles セクションがありません。');
   const headLen = new DataView(partRaw.buffer, partRaw.byteOffset).getUint32(0, true);
-  const { extraNames } = JSON.parse(
-    new TextDecoder().decode(partRaw.subarray(4, 4 + headLen)),
-  ) as { extraNames: string[] };
+  if (4 + headLen > partRaw.length) return fail('particles セクションのヘッダが不正です。');
+  let extraNames: string[];
+  try {
+    const head = JSON.parse(
+      new TextDecoder().decode(partRaw.subarray(4, 4 + headLen)),
+    ) as { extraNames: string[] };
+    if (!Array.isArray(head.extraNames) || !head.extraNames.every((n) => typeof n === 'string')) {
+      return fail('particles セクションの extraNames が不正です。');
+    }
+    extraNames = head.extraNames;
+  } catch {
+    return fail('particles セクションのヘッダ JSON が不正です。');
+  }
+  // Exact-length check (MED-02): the section layout is a strict
+  // function of the particle count, so a file written for a
+  // different count can never satisfy it — this is what makes
+  // the restore-side count verification structural instead of
+  // a byte-exact round-trip.
+  const expectedParticles = 4 + headLen + particleCount * 44 + extraNames.length * particleCount * 4;
+  if (partRaw.length !== expectedParticles) {
+    return fail(`particles セクションの長さが粒子数 ${particleCount} と一致しません。`);
+  }
   let o = 4 + headLen;
   const idCopy = new Uint8Array(particleCount * 4);
   idCopy.set(partRaw.subarray(o, o + particleCount * 4));
@@ -326,6 +386,9 @@ export function parseBakeV21Checkpoint(
   if (meta.dfsphWarmStartMode === 'stored') {
     const raw = sections.get('dfsph');
     if (!raw) return fail('dfsphWarmStartMode が "stored" なのに dfsph セクションがありません。');
+    if (raw.length !== particleCount * 8) {
+      return fail(`dfsph セクションの長さが粒子数 ${particleCount} と一致しません。`);
+    }
     solvers.dfsph = {
       kappa: readF32(raw, 0, particleCount),
       kappaV: readF32(raw, particleCount * 4, particleCount),
@@ -344,6 +407,9 @@ export function parseBakeV21Checkpoint(
   }
   const mpmRaw = sections.get('mpm');
   if (mpmRaw) {
+    if (mpmRaw.length !== particleCount * 76) {
+      return fail(`mpm セクションの長さが粒子数 ${particleCount} と一致しません。`);
+    }
     solvers.mpm = {
       fp: readF32(mpmRaw, 0, particleCount * 9),
       cp: readF32(mpmRaw, particleCount * 36, particleCount * 9),
@@ -356,7 +422,7 @@ export function parseBakeV21Checkpoint(
     const cp = readF32(flipRaw, 4, particleCount * 9);
     if (hasGrid) {
       const gridLen = (flipRaw.length - 4 - particleCount * 36) / 3;
-      if (!Number.isInteger(gridLen) || gridLen < 0) return fail('flip グリッド節の長さが不正です。');
+      if (!Number.isInteger(gridLen) || gridLen < 0 || gridLen % 4 !== 0) return fail('flip グリッド節の長さが不正です。');
       solvers.flip = {
         cp,
         gridU: readF32(flipRaw, 4 + particleCount * 36, gridLen / 4),
@@ -364,6 +430,9 @@ export function parseBakeV21Checkpoint(
         gridW: readF32(flipRaw, 4 + particleCount * 36 + gridLen * 2, gridLen / 4),
       };
     } else {
+      if (flipRaw.length !== 4 + particleCount * 36) {
+        return fail(`flip セクションの長さが粒子数 ${particleCount} と一致しません。`);
+      }
       solvers.flip = { cp };
     }
   }
@@ -374,6 +443,12 @@ export function parseBakeV21Checkpoint(
     const xHead = new DataView(xpbdRaw.buffer, xpbdRaw.byteOffset);
     const lambdaCount = xHead.getUint32(0, true);
     const rigidCount = xHead.getUint32(4, true);
+    // Exact-length check (MED-02): the prefix counts fully
+    // determine the section length; a short section used to be
+    // zero-filled silently by the f32 reads below.
+    if (xpbdRaw.length !== 8 + (lambdaCount + rigidCount * 7) * 4) {
+      return fail('xpbd セクションの長さが接頭辞の件数と一致しません。');
+    }
     solvers.xpbd = {
       lambda: readF32(xpbdRaw, 8, lambdaCount),
       rigidQuat: readF32(xpbdRaw, 8 + lambdaCount * 4, rigidCount * 4),

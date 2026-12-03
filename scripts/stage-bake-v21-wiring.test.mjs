@@ -177,16 +177,20 @@ class FakeFile {
 }
 class FakeDir {
   constructor() { this.files = new Map(); this.dirs = new Map(); }
+  // NOTE (FIX-S2-OPFS integration): the real OPFS API rejects a missing
+  // handle with a DOMException named 'NotFoundError', and bakeV21Opfs now
+  // keys on that name (only NotFoundError reads as absent). This fake
+  // models the real contract, same as fix-s2-opfs-recovery.test.mjs.
   async getDirectoryHandle(name, options) {
     if (!this.dirs.has(name)) {
-      if (!options?.create) throw new Error('not found');
+      if (!options?.create) { const e = new Error('not found'); e.name = 'NotFoundError'; throw e; }
       this.dirs.set(name, new FakeDir());
     }
     return this.dirs.get(name);
   }
   async getFileHandle(name, options) {
     if (!this.files.has(name)) {
-      if (!options?.create) throw new Error('not found');
+      if (!options?.create) { const e = new Error('not found'); e.name = 'NotFoundError'; throw e; }
       this.files.set(name, new FakeFile());
     }
     return this.files.get(name);

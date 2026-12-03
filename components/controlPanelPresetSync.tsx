@@ -1,6 +1,7 @@
 import React from 'react';
 import { Copy, Download, RefreshCw, Upload } from 'lucide-react';
 import type { PresetRecord } from '../types';
+import { formatUiDateTime, useT } from '../lib/i18n';
 import type { Notice } from '../lib/audioControllerTypes';
 import {
   computeDeletedIds,
@@ -28,6 +29,7 @@ type PresetSyncSectionProps = {
 };
 
 export const PresetSyncSection: React.FC<PresetSyncSectionProps> = ({ presets, onApplyPresets, onNotice }) => {
+  const t = useT();
   const [state, setState] = React.useState<SyncState>(() => (
     typeof window === 'undefined' ? { enabled: false, code: null, lastSyncAt: null, syncedUpdatedAt: {} } : loadSyncState(window.localStorage)
   ));
@@ -184,7 +186,7 @@ export const PresetSyncSection: React.FC<PresetSyncSectionProps> = ({ presets, o
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[9px] uppercase tracking-widest text-white/35">
-              {state.lastSyncAt ? `最終同期: ${new Date(state.lastSyncAt).toLocaleString('ja-JP')}` : 'まだ同期していません'}
+              {state.lastSyncAt ? t('app.lastSync', { time: formatUiDateTime(state.lastSyncAt) }) : t('app.notSyncedYet')}
             </span>
             <span className="flex gap-2">
               <button type="button" onClick={handleDisable} className="text-[9px] uppercase tracking-widest text-white/40 hover:text-white/75">

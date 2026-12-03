@@ -23,10 +23,10 @@
 //              assembly path, on a stubbed 16-unit GPU (the
 //              §4.3 floor case). There the downgrade resolves
 //              grainsFullScan away whenever flip3d stands, so
-//              flip3d+grains measures 16.
+//              flip3d+grains measures 15.
 // The assertion is on the RESOLVED count; the raw count is
 // pinned alongside it so the size of the downgrade's effect
-// (17 raw vs 16 resolved) stays visible and cannot silently
+// (17 raw vs 15 resolved) stays visible and cannot silently
 // shrink or grow.
 import { build } from 'esbuild';
 import { readFileSync, unlinkSync } from 'node:fs';
@@ -112,8 +112,12 @@ const expectedRawCount = (grainsFullScan) => 16 + (grainsFullScan ? 1 : 0);
 // by E3, Grains Stage B): the full scan never survives
 // resolution on a 16-unit GPU — the variant needs 17 units
 // with or without flip3d, so the downgrade resolves it to
-// subsample in both cases.
-const expectedResolvedCount = (grainsFullScan, flip3dCouple) => 16;
+// subsample in both cases. The resolved count itself is 15
+// since B-REM-2: none of these configurations requests
+// mesh SDF, so the uMeshSdfTex declaration is returned
+// (meshSdfSamplerReturned) and the resident count sits one
+// below the pre-B-REM-2 value of 16.
+const expectedResolvedCount = (grainsFullScan, flip3dCouple) => 15;
 // The config velocityVariantOptions resolves each requested
 // combination from. Every resolved dimension is driven by
 // its own config keys, mirroring how the product builds it.

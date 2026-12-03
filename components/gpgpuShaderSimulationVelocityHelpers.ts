@@ -6,6 +6,132 @@
 // string is pinned byte-for-byte by phaseav_test.mjs.
 import { DM_HASH11_GLSL_INDENTED } from '../lib/gpgpuRandom';
 import { localTimeFactorGlsl } from '../lib/gpgpuLocalTime';
+import { velocitySpawnOrderSamplerReturned } from './gpgpuShaderSimulationVelocityPreamble';
+// Mesh SDF query set (Phase BY + multi-body atlas), held in
+// its own constant so buildVelocityHelpers can swap it for
+// the absent-value stub while the mesh SDF sampler is
+// returned (B-REM-2, defect B remainder 2026-12-02 — see
+// gpgpuShaderSimulationVelocityPreamble.ts). Interpolated
+// into VEL_FRAG_HELPERS below; the assembled stock string
+// is byte-identical to the pre-extraction form.
+export const VEL_FRAG_MESH_SDF_FNS = /* glsl */ `  // Mesh SDF (Phase BY): the baked grid's query, under the same
+  // contract as abSdfDistance / abSdfNormal (negative = inside,
+  // world units, degenerate normal = +Y). The texture holds
+  // normalised distances. An identical copy lives in the
+  // position pass.
+  // Domain extension (Gate 58h fix, 2026-11-27): outside the
+  // domain cube the query returns the boundary sample plus the
+  // Euclidean distance to the cube, instead of the +1e6 it
+  // returned before. The bake domain is sized for the
+  // collision contract (the mesh sits inside the cube with a
+  // margin band), but steering reads the same field out to
+  // its avoid range (Rout), where +1e6 made the body vanish
+  // from the min(sd) synthesis (diagnosis:
+  // GATE58H_BAKE_SDF_DIAGNOSIS — the switch point against the
+  // analytic primitive sat on the cube face, not at the
+  // midpoint). The extension keeps the field in the same
+  // units and continuous across the face, and it is always
+  // positive outside (the boundary sample of a mesh baked
+  // strictly inside the cube is positive), so the position
+  // push-out (sd < 0) can never fire on an extended value and
+  // every in-domain value is bit-identical to before.
+  float meshSdfDistance(vec3 p) {
+    vec3 q = (p - uMeshSdfOrigin) / uMeshSdfDomainWorld;
+    if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z < 0.0 || q.z > 1.0) {
+      vec3 qc = clamp(q, vec3(0.0), vec3(1.0));
+      return texture2D(uMeshSdfTex, qc).r * uMeshSdfScale
+        + length((q - qc) * uMeshSdfDomainWorld);
+    }
+    return texture2D(uMeshSdfTex, q).r * uMeshSdfScale;
+  }
+  vec3 meshSdfNormal(vec3 p) {
+    float e = uMeshSdfVoxelWorld * 0.5;
+    vec3 g = vec3(
+      meshSdfDistance(p + vec3(e, 0.0, 0.0)) - meshSdfDistance(p - vec3(e, 0.0, 0.0)),
+      meshSdfDistance(p + vec3(0.0, e, 0.0)) - meshSdfDistance(p - vec3(0.0, e, 0.0)),
+      meshSdfDistance(p + vec3(0.0, 0.0, e)) - meshSdfDistance(p - vec3(0.0, 0.0, e)));
+    float gl = length(g);
+    return gl > 0.0001 ? g / gl : vec3(0.0, 1.0, 0.0);
+  }
+
+  // Multi-body mesh SDF: per-body query into the 2x2 atlas held
+  // in uMeshSdfTex. q is clamped to the body's own texel centres
+  // (half a voxel in UV) before the cell offset is applied, so
+  // trilinear filtering can never bleed into a neighbouring
+  // cell. Outside the body's domain the query applies the
+  // domain extension documented on meshSdfDistance above (the
+  // boundary sample of the body's own cell, plus the distance
+  // to the domain cube); an absent body (domain <= 0) stays
+  // +1e6.
+  float meshSdfBodyDistance(int i, vec3 p) {
+    float domain = uMeshSdfBodyDomain[i];
+    if (domain <= 0.0) return 1.0e6;
+    vec3 q = (p - uMeshSdfBodyOrigin[i]) / domain;
+    float eps = 0.5 * uMeshSdfBodyVoxel[i] / domain;
+    if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z < 0.0 || q.z > 1.0) {
+      vec3 qo = clamp(q, vec3(0.0), vec3(1.0));
+      vec3 qc = clamp(qo, vec3(eps), vec3(1.0 - eps));
+      vec3 aq = vec3(uMeshSdfBodyCell[i] + qc.xy * 0.5, qc.z);
+      return texture2D(uMeshSdfTex, aq).r * uMeshSdfBodyScale[i]
+        + length((q - qo) * domain);
+    }
+    vec3 qc = clamp(q, vec3(eps), vec3(1.0 - eps));
+    vec3 aq = vec3(uMeshSdfBodyCell[i] + qc.xy * 0.5, qc.z);
+    return texture2D(uMeshSdfTex, aq).r * uMeshSdfBodyScale[i];
+  }
+  vec3 meshSdfBodyNormal(int i, vec3 p) {
+    float e = uMeshSdfBodyVoxel[i] * 0.5;
+    // Domain extension (Gate 58h fix): for a point outside the
+    // domain, the clamped taps below would all land on the same
+    // face point and collapse the gradient, so take unclamped
+    // taps on the extended distance instead — the extension
+    // made the field continuous across the face, so the
+    // differences are well defined there. In-domain points
+    // keep the clamped-tap path below, bit-identical.
+    if (uMeshSdfBodyDomain[i] > 0.0) {
+      vec3 domLo = uMeshSdfBodyOrigin[i];
+      vec3 domHi = domLo + vec3(uMeshSdfBodyDomain[i]);
+      if (any(lessThan(p, domLo)) || any(greaterThan(p, domHi))) {
+        vec3 g = vec3(
+          meshSdfBodyDistance(i, p + vec3(e, 0.0, 0.0)) - meshSdfBodyDistance(i, p - vec3(e, 0.0, 0.0)),
+          meshSdfBodyDistance(i, p + vec3(0.0, e, 0.0)) - meshSdfBodyDistance(i, p - vec3(0.0, e, 0.0)),
+          meshSdfBodyDistance(i, p + vec3(0.0, 0.0, e)) - meshSdfBodyDistance(i, p - vec3(0.0, 0.0, e)));
+        float gl = length(g);
+        return gl > 0.0001 ? g / gl : vec3(0.0, 1.0, 0.0);
+      }
+    }
+    // Defect fix 2026-11-27: clamp the taps into the domain box
+    // (shrunk by e) before sampling. When the distance function
+    // returned 1e6 outside the domain, an unclamped tap within
+    // e of a face collapsed the gradient onto the face axis —
+    // reachable at small scales, where the velocity pass already
+    // engages at sd < 2 near the boundary. The clamp is kept for
+    // in-domain points so their gradients stay bit-identical;
+    // outside points take the unclamped branch above.
+    vec3 nLo = uMeshSdfBodyOrigin[i] + vec3(e);
+    vec3 nHi = max(nLo, uMeshSdfBodyOrigin[i] + vec3(uMeshSdfBodyDomain[i] - e));
+    vec3 g = vec3(
+      meshSdfBodyDistance(i, clamp(p + vec3(e, 0.0, 0.0), nLo, nHi)) - meshSdfBodyDistance(i, clamp(p - vec3(e, 0.0, 0.0), nLo, nHi)),
+      meshSdfBodyDistance(i, clamp(p + vec3(0.0, e, 0.0), nLo, nHi)) - meshSdfBodyDistance(i, clamp(p - vec3(0.0, e, 0.0), nLo, nHi)),
+      meshSdfBodyDistance(i, clamp(p + vec3(0.0, 0.0, e), nLo, nHi)) - meshSdfBodyDistance(i, clamp(p - vec3(0.0, 0.0, e), nLo, nHi)));
+    float gl = length(g);
+    return gl > 0.0001 ? g / gl : vec3(0.0, 1.0, 0.0);
+  }
+
+`;
+export const VEL_FRAG_MESH_SDF_FNS_STUB = /* glsl */ `  // (mesh SDF queries stubbed — B-REM-2: while no mesh SDF
+  // collider is requested the sampler is not declared, and
+  // the queries return the absent values the stock forms
+  // return for a missing body: distance +1e6, degenerate
+  // normal +Y. The callers are additionally gated by
+  // uMeshSdfEnabled / uCrowdMultiObstacleEnabled, which
+  // resolve false in exactly these configurations.)
+  float meshSdfDistance(vec3 p) { return 1.0e6; }
+  vec3 meshSdfNormal(vec3 p) { return vec3(0.0, 1.0, 0.0); }
+  float meshSdfBodyDistance(int i, vec3 p) { return 1.0e6; }
+  vec3 meshSdfBodyNormal(int i, vec3 p) { return vec3(0.0, 1.0, 0.0); }
+
+`;
 export const VEL_FRAG_HELPERS = /* glsl */ `${DM_HASH11_GLSL_INDENTED}  vec3 hash3(vec3 p) {
     p = vec3(dot(p,vec3(127.1,311.7,74.7)),dot(p,vec3(269.5,183.3,246.1)),dot(p,vec3(113.5,271.9,124.6)));
     return -1.0 + 2.0 * vec3(dmHash11(p.x), dmHash11(p.y), dmHash11(p.z));
@@ -237,111 +363,7 @@ export const VEL_FRAG_HELPERS = /* glsl */ `${DM_HASH11_GLSL_INDENTED}  vec3 has
     return gl > 0.0001 ? g / gl : vec3(0.0, 1.0, 0.0);
   }
 
-  // Mesh SDF (Phase BY): the baked grid's query, under the same
-  // contract as abSdfDistance / abSdfNormal (negative = inside,
-  // world units, degenerate normal = +Y). The texture holds
-  // normalised distances. An identical copy lives in the
-  // position pass.
-  // Domain extension (Gate 58h fix, 2026-11-27): outside the
-  // domain cube the query returns the boundary sample plus the
-  // Euclidean distance to the cube, instead of the +1e6 it
-  // returned before. The bake domain is sized for the
-  // collision contract (the mesh sits inside the cube with a
-  // margin band), but steering reads the same field out to
-  // its avoid range (Rout), where +1e6 made the body vanish
-  // from the min(sd) synthesis (diagnosis:
-  // GATE58H_BAKE_SDF_DIAGNOSIS — the switch point against the
-  // analytic primitive sat on the cube face, not at the
-  // midpoint). The extension keeps the field in the same
-  // units and continuous across the face, and it is always
-  // positive outside (the boundary sample of a mesh baked
-  // strictly inside the cube is positive), so the position
-  // push-out (sd < 0) can never fire on an extended value and
-  // every in-domain value is bit-identical to before.
-  float meshSdfDistance(vec3 p) {
-    vec3 q = (p - uMeshSdfOrigin) / uMeshSdfDomainWorld;
-    if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z < 0.0 || q.z > 1.0) {
-      vec3 qc = clamp(q, vec3(0.0), vec3(1.0));
-      return texture2D(uMeshSdfTex, qc).r * uMeshSdfScale
-        + length((q - qc) * uMeshSdfDomainWorld);
-    }
-    return texture2D(uMeshSdfTex, q).r * uMeshSdfScale;
-  }
-  vec3 meshSdfNormal(vec3 p) {
-    float e = uMeshSdfVoxelWorld * 0.5;
-    vec3 g = vec3(
-      meshSdfDistance(p + vec3(e, 0.0, 0.0)) - meshSdfDistance(p - vec3(e, 0.0, 0.0)),
-      meshSdfDistance(p + vec3(0.0, e, 0.0)) - meshSdfDistance(p - vec3(0.0, e, 0.0)),
-      meshSdfDistance(p + vec3(0.0, 0.0, e)) - meshSdfDistance(p - vec3(0.0, 0.0, e)));
-    float gl = length(g);
-    return gl > 0.0001 ? g / gl : vec3(0.0, 1.0, 0.0);
-  }
-
-  // Multi-body mesh SDF: per-body query into the 2x2 atlas held
-  // in uMeshSdfTex. q is clamped to the body's own texel centres
-  // (half a voxel in UV) before the cell offset is applied, so
-  // trilinear filtering can never bleed into a neighbouring
-  // cell. Outside the body's domain the query applies the
-  // domain extension documented on meshSdfDistance above (the
-  // boundary sample of the body's own cell, plus the distance
-  // to the domain cube); an absent body (domain <= 0) stays
-  // +1e6.
-  float meshSdfBodyDistance(int i, vec3 p) {
-    float domain = uMeshSdfBodyDomain[i];
-    if (domain <= 0.0) return 1.0e6;
-    vec3 q = (p - uMeshSdfBodyOrigin[i]) / domain;
-    float eps = 0.5 * uMeshSdfBodyVoxel[i] / domain;
-    if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0 || q.z < 0.0 || q.z > 1.0) {
-      vec3 qo = clamp(q, vec3(0.0), vec3(1.0));
-      vec3 qc = clamp(qo, vec3(eps), vec3(1.0 - eps));
-      vec3 aq = vec3(uMeshSdfBodyCell[i] + qc.xy * 0.5, qc.z);
-      return texture2D(uMeshSdfTex, aq).r * uMeshSdfBodyScale[i]
-        + length((q - qo) * domain);
-    }
-    vec3 qc = clamp(q, vec3(eps), vec3(1.0 - eps));
-    vec3 aq = vec3(uMeshSdfBodyCell[i] + qc.xy * 0.5, qc.z);
-    return texture2D(uMeshSdfTex, aq).r * uMeshSdfBodyScale[i];
-  }
-  vec3 meshSdfBodyNormal(int i, vec3 p) {
-    float e = uMeshSdfBodyVoxel[i] * 0.5;
-    // Domain extension (Gate 58h fix): for a point outside the
-    // domain, the clamped taps below would all land on the same
-    // face point and collapse the gradient, so take unclamped
-    // taps on the extended distance instead — the extension
-    // made the field continuous across the face, so the
-    // differences are well defined there. In-domain points
-    // keep the clamped-tap path below, bit-identical.
-    if (uMeshSdfBodyDomain[i] > 0.0) {
-      vec3 domLo = uMeshSdfBodyOrigin[i];
-      vec3 domHi = domLo + vec3(uMeshSdfBodyDomain[i]);
-      if (any(lessThan(p, domLo)) || any(greaterThan(p, domHi))) {
-        vec3 g = vec3(
-          meshSdfBodyDistance(i, p + vec3(e, 0.0, 0.0)) - meshSdfBodyDistance(i, p - vec3(e, 0.0, 0.0)),
-          meshSdfBodyDistance(i, p + vec3(0.0, e, 0.0)) - meshSdfBodyDistance(i, p - vec3(0.0, e, 0.0)),
-          meshSdfBodyDistance(i, p + vec3(0.0, 0.0, e)) - meshSdfBodyDistance(i, p - vec3(0.0, 0.0, e)));
-        float gl = length(g);
-        return gl > 0.0001 ? g / gl : vec3(0.0, 1.0, 0.0);
-      }
-    }
-    // Defect fix 2026-11-27: clamp the taps into the domain box
-    // (shrunk by e) before sampling. When the distance function
-    // returned 1e6 outside the domain, an unclamped tap within
-    // e of a face collapsed the gradient onto the face axis —
-    // reachable at small scales, where the velocity pass already
-    // engages at sd < 2 near the boundary. The clamp is kept for
-    // in-domain points so their gradients stay bit-identical;
-    // outside points take the unclamped branch above.
-    vec3 nLo = uMeshSdfBodyOrigin[i] + vec3(e);
-    vec3 nHi = max(nLo, uMeshSdfBodyOrigin[i] + vec3(uMeshSdfBodyDomain[i] - e));
-    vec3 g = vec3(
-      meshSdfBodyDistance(i, clamp(p + vec3(e, 0.0, 0.0), nLo, nHi)) - meshSdfBodyDistance(i, clamp(p - vec3(e, 0.0, 0.0), nLo, nHi)),
-      meshSdfBodyDistance(i, clamp(p + vec3(0.0, e, 0.0), nLo, nHi)) - meshSdfBodyDistance(i, clamp(p - vec3(0.0, e, 0.0), nLo, nHi)),
-      meshSdfBodyDistance(i, clamp(p + vec3(0.0, 0.0, e), nLo, nHi)) - meshSdfBodyDistance(i, clamp(p - vec3(0.0, 0.0, e), nLo, nHi)));
-    float gl = length(g);
-    return gl > 0.0001 ? g / gl : vec3(0.0, 1.0, 0.0);
-  }
-
-  // Particle Life species: fixed per particle, derived from the texel
+${VEL_FRAG_MESH_SDF_FNS}  // Particle Life species: fixed per particle, derived from the texel
   // index with the same hash the points readout uses, so sim and draw
   // always agree on which species a particle belongs to.
   float plHash(float n) {
@@ -558,6 +580,44 @@ export const VEL_FRAG_EMITTER_LIST_FN = /* glsl */ `
     return vec4(kaloEmitterDirectedVelocityEx(emT4.xyz, emT4.w, emT5.x, emT5.w, emT6.w, uv), 1.0);
   }
 `;
+
+// Item 5(b) fix (2026-12-02): the baked-assignment form of
+// the list law. The assignment walk above re-evaluates
+// emitterAssignHash in float32 GLSL, which diverges from
+// the float64 twin (emitterIndexForIndex in
+// lib/gpgpuEmitterList.ts) for roughly a quarter of all
+// indices — the bake and the diagnostics assign by the
+// twin, so the handover silently followed a different
+// assignment. The bake now writes the twin's assignment
+// into the order texture's G channel
+// (emitterAssignmentValues), and while the order sampler
+// declaration stands (see buildVelocityHelpers for the
+// variant predicate) the law reads the index as data.
+// A negative G (no assignment baked) falls back to the
+// walk, so the form is safe against a stale texture.
+export const VEL_FRAG_EMITTER_LIST_WALK = /* glsl */ `    float emHash = emitterAssignHash(uv);
+    int emIdx = 0;
+    for (int emK = 0; emK < 8; emK++) {
+      if (emK >= uEmitterCount) break;
+      emIdx = emK;
+      if (kaloColFetch(uEmittersBase + float(emK * 7)).w > emHash) break;
+    }`;
+export const VEL_FRAG_EMITTER_LIST_BAKED = /* glsl */ `    int emIdx = 0;
+    float bakedAssign = texture2D(uSpawnOrderTex, uv).g;
+    if (bakedAssign > -0.5) {
+      emIdx = int(bakedAssign + 0.5);
+    } else {
+      float emHash = emitterAssignHash(uv);
+      for (int emK = 0; emK < 8; emK++) {
+        if (emK >= uEmitterCount) break;
+        emIdx = emK;
+        if (kaloColFetch(uEmittersBase + float(emK * 7)).w > emHash) break;
+      }
+    }`;
+export const VEL_FRAG_EMITTER_LIST_FN_BAKED = VEL_FRAG_EMITTER_LIST_FN.replace(
+  VEL_FRAG_EMITTER_LIST_WALK,
+  VEL_FRAG_EMITTER_LIST_BAKED,
+);
 
 /**
  * Texture-unit fix (Grammar 2.0 stage 1): in the live-rules
@@ -901,7 +961,7 @@ const VEL_FRAG_PATH_FOLLOW_FN = /* glsl */ `
   }
 `;
 
-export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emitterList?: boolean; particleRulesLive?: boolean; fieldInstances?: boolean; fieldExt?: boolean; pathAssets?: boolean; crowdPathAssets?: boolean; mergedSupply?: boolean; localTime?: boolean; flowForce?: boolean; ruleVelEffects?: boolean; pathFollow?: boolean }): string {
+export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emitterList?: boolean; particleRulesLive?: boolean; fieldInstances?: boolean; fieldExt?: boolean; pathAssets?: boolean; crowdPathAssets?: boolean; mergedSupply?: boolean; localTime?: boolean; flowForce?: boolean; ruleVelEffects?: boolean; pathFollow?: boolean; spawnKin?: boolean; crowdBehavior?: boolean; ocean?: boolean; meshSdfSamplerReturned?: boolean }): string {
   // B1: the field variant derives the gate value exactly
   // like the live variant (its preamble dropped the order
   // sampler for the column texture — see the preamble note).
@@ -913,6 +973,23 @@ export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emit
   // texture and the same give-back, so it derives the same
   // way; while it stands it replaces the single-emitter
   // function (the list function below carries the law).
+  // Item 5(b) fix (2026-12-02): the list variant no
+  // longer gives the order unit back by itself (see the
+  // preamble note) — it derives the gate value only
+  // while a co-standing variant gives the unit back,
+  // and the list law takes its baked-assignment form
+  // (VEL_FRAG_EMITTER_LIST_FN_BAKED) exactly while the
+  // order sampler declaration stands.
+  // 5B-REM-0 (2026-12-02): both predicates below resolve
+  // through the preamble's exported
+  // velocitySpawnOrderSamplerReturned — the earlier
+  // hand-mirrored set missed the second-stage variants
+  // (spawnKin / crowdBehavior / ocean), so those
+  // fragments sampled an undeclared uSpawnOrderTex
+  // (compile failure). fieldExt stays OR-ed in for the
+  // gate read: it implies fieldInstances at the
+  // resolver, but direct helper callers may pass it
+  // alone.
   // GS-07: the flow variant spends the flow-field sampler
   // and its preamble gives the order unit back the same way
   // (2026-12-01 fix), so it derives the same way.
@@ -920,14 +997,22 @@ export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emit
   // variant spends the carrier sampler and its preamble
   // gives the order unit back the same way, so it derives
   // the same way.
-  const base = options?.particleRulesLive || options?.fieldInstances || options?.fieldExt || options?.pathAssets || options?.crowdPathAssets || options?.emitterList || options?.flowForce || options?.ruleVelEffects || options?.pathFollow
-    ? VEL_FRAG_HELPERS.replace(VEL_FRAG_SPAWN_GATE_READ_STOCK, VEL_FRAG_SPAWN_GATE_READ_LIVE)
+  // B-REM-2: while the mesh SDF sampler is returned, the
+  // mesh SDF query set is swapped for its absent-value
+  // stub (the preamble drops the declaration through the
+  // same option — velocityMeshSdfSamplerReturned).
+  const helpersStock = options?.meshSdfSamplerReturned
+    ? VEL_FRAG_HELPERS.replace(VEL_FRAG_MESH_SDF_FNS, VEL_FRAG_MESH_SDF_FNS_STUB)
     : VEL_FRAG_HELPERS;
+  const base = velocitySpawnOrderSamplerReturned(options) || options?.fieldExt
+    ? helpersStock.replace(VEL_FRAG_SPAWN_GATE_READ_STOCK, VEL_FRAG_SPAWN_GATE_READ_LIVE)
+    : helpersStock;
+  const spawnOrderSamplerStands = !velocitySpawnOrderSamplerReturned(options);
   return base
     + (options?.emitterVelocity && !options?.emitterList ? VEL_FRAG_EMITTER_VELOCITY_FN : '')
     + (options?.fieldInstances || options?.fieldExt || options?.pathAssets || options?.crowdPathAssets || options?.emitterList || options?.pathFollow ? (options?.mergedSupply ? VEL_FRAG_COLUMN_FN_MERGED : VEL_FRAG_COLUMN_FN) : '')
     + (options?.pathFollow ? VEL_FRAG_PATH_FOLLOW_FN : '')
-    + (options?.emitterList ? VEL_FRAG_EMITTER_LIST_FN : '')
+    + (options?.emitterList ? (spawnOrderSamplerStands ? VEL_FRAG_EMITTER_LIST_FN_BAKED : VEL_FRAG_EMITTER_LIST_FN) : '')
     + (options?.fieldExt ? VEL_FRAG_FIELD_FN_EXT : options?.fieldInstances ? VEL_FRAG_FIELD_FN : '')
     + (options?.localTime ? VEL_FRAG_LOCAL_TIME_FN : '');
 }

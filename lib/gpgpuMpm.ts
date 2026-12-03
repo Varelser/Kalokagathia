@@ -1,0 +1,1023 @@
+// GS-18 W2 — MPM (material point method) solver, product form.
+//
+// A Drucker–Prager sand solver in the stress-space form (the PoC's
+// dpv=6: Hencky-stress yield, non-associated return solved inside
+// the projection, apex treatment by the tensile cutoff), ported
+// from the proven PoC (kalokagathia-pro/mpm-poc/mpm.js dpv=6 and
+// mpm3d.js) into the product as a WGSL compute path group next to
+// the FLIP 3D and Grains DEM dedicated solvers. Design of record:
+// kalokagathia-pro/showcase-stage1/work-gs18-w2-prep-design.md and
+// the W3 placement sheet (work-gs18-w3-placement-sheet-final.md).
+// Registration: expanded-ruler/GOLDEN_SHOWCASE_STAGE1_PREREG_GS18.md.
+//
+// This module is the single resolution point (the liquid solver's
+// lib/gpgpuLiquid.ts shape): key clamps, the plan derivation
+// (grid, domain, substeps with the CFL guard pair), the activity
+// verdict, and the CPU twin of the WGSL solver. The twin carries
+// the premise-stage element regression (the D-1 single-element
+// suite driven through the twin's constitutive function) and the
+// small-scene re-measurement of the cone alignment (A / C); the
+// WGSL passes in lib/webgpuCompute.ts implement the same formulas.
+//
+// Frame shape while MPM is active (replacement form, the DEM
+// shape): the MPM pass group owns the shared ping-pong posOut /
+// velOut and the standard position pass is skipped; the standard
+// velocity pass's forces do not act on the particles that frame
+// (gravity is added inside the MPM grid update from the shared
+// gravity key, exactly the acceleration the velocity pass would
+// have applied: gravity × 9.8 downward). Other force keys are
+// inert while MPM is active (stopping point 6, judged form).
+//
+// Determinism: the grid accumulation is i32 fixed-point atomic
+// adds at scale 1e9 everywhere (the 3D PoC's measured requirement:
+// at 1e6 most momentum contributions round to zero and particles
+// freeze). No f32 atomic adds anywhere on the path. The twin
+// mirrors the quantisation so its grid values agree with the
+// WGSL path's up to the f32/f64 arithmetic difference.
+
+import type { ParticleConfig } from '../types';
+
+/** Feature name requested on the WebGPU compute route while the
+ *  MPM plan is active (lib/webgpuComputeFoundation.ts). MPM is a
+ *  WebGPU-only solver: there is no WebGL counterpart. */
+export const MPM_FEATURE = 'mpm';
+
+/** Fixed-point scale of the grid atomics (design §1.4; the 3D
+ *  PoC's measured value). Single scale for mass and momentum
+ *  (stopping point 8, settled at implementation start: the
+ *  measured headroom at the registered scene's scale is ~200x —
+ *  see the twin's overflow diagnostics — so no split is taken). */
+export const MPM_FIXED_SCALE = 1e9;
+
+/** Node-count cap of the grid resolution (design §1.3). A plan
+ *  whose derived node count exceeds the cap reduces its
+ *  effective resolution uniformly at resolution time (the FLIP
+ *  resolution form); the plan exposes both the requested and
+ *  the effective values so a scene record can pin both. */
+export const MPM_NODE_CAP = 2 ** 19;
+
+/** Reference substep dt of the PoC / registered scene family
+ *  (E = 1e5 Pa, rho = 1000, dx ~ 1/128). The CFL guard pair's
+ *  default max-dt is taken from this level (placement sheet
+ *  §3 #13: the liquid default 0.002 s is NOT carried over). */
+export const MPM_REFERENCE_DT = 2.5e-4;
+
+// ── Key clamps (placement sheet §3) ─────────────────────────
+
+export const MPM_GRID_RESOLUTION_MIN = 32;
+export const MPM_GRID_RESOLUTION_MAX = 256;
+export const MPM_GRID_RESOLUTION_DEFAULT = 128;
+export const MPM_SUBSTEPS_MIN = 1;
+export const MPM_SUBSTEPS_MAX = 240;
+export const MPM_SUBSTEPS_DEFAULT = 64;
+export const MPM_PHI_MIN = 5;
+export const MPM_PHI_MAX = 60;
+export const MPM_PHI_DEFAULT = 35;
+export const MPM_E_MIN = 1e4;
+export const MPM_E_MAX = 1e7;
+export const MPM_E_DEFAULT = 1.0e5;
+export const MPM_NU_MIN = 0;
+export const MPM_NU_MAX = 0.49;
+export const MPM_NU_DEFAULT = 0.3;
+export const MPM_DENSITY_MIN = 100;
+export const MPM_DENSITY_MAX = 5000;
+export const MPM_DENSITY_DEFAULT = 1000;
+export const MPM_ALPHA_SCALE_MIN = 0.5;
+export const MPM_ALPHA_SCALE_MAX = 3.0;
+export const MPM_ALPHA_SCALE_DEFAULT = 1.0;
+export const MPM_DOMAIN_SIZE_MIN = 0.1;
+export const MPM_DOMAIN_SIZE_MAX = 100;
+export const MPM_DOMAIN_SIZE_DEFAULT = 2.0;
+export const MPM_SUBSTEP_MAX_DT_MIN = 1e-5;
+export const MPM_SUBSTEP_MAX_DT_MAX = 0.01;
+export const MPM_SUBSTEP_MAX_DT_DEFAULT = MPM_REFERENCE_DT;
+export const MPM_MAX_SUBSTEPS_MIN = 1;
+export const MPM_MAX_SUBSTEPS_MAX = 960;
+export const MPM_MAX_SUBSTEPS_DEFAULT = 240;
+
+function clampMpm(value: number, lo: number, hi: number, fallback: number): number {
+  return Number.isFinite(value) ? Math.min(hi, Math.max(lo, value)) : fallback;
+}
+function clampMpmInt(value: number, lo: number, hi: number, fallback: number): number {
+  return Number.isFinite(value) ? Math.min(hi, Math.max(lo, Math.round(value))) : fallback;
+}
+
+// ── Cone alignment (stopping point 1: the A / C choice is the
+// commander's, after the W2-internal re-measurement; the plan
+// carries the alignment so both forms run without code changes) ──
+
+/** Drucker–Prager cone alignment of the yield invariant
+ *  eta = eta(phi):
+ *    A — plane-strain match:      eta = 3 sinφ / sqrt(3 + sin²φ)
+ *    B — triaxial-compression:    eta = 6 sinφ / (3 − sinφ)  (the PoC / D-1 base form)
+ *    C — triaxial-extension:      eta = 6 sinφ / (3 + sinφ)
+ *  eta_psi uses the same form at psi = max(0, phi − 30°). */
+export type MpmAlignment = 'A' | 'B' | 'C';
+
+export function mpmEta(alignment: MpmAlignment, sinAngle: number): number {
+  const s = sinAngle;
+  if (alignment === 'A') return (3 * s) / Math.sqrt(3 + s * s);
+  if (alignment === 'C') return (6 * s) / (3 + s);
+  return (6 * s) / (3 - s);
+}
+
+/** The cone alignment the shipped plan resolves to until the
+ *  re-measurement is judged. B is the PoC / D-1 base form (the
+ *  registered characteristic note — effective angle ~3–5° below
+ *  the input phi — was recorded against this family); the
+ *  re-measurement compares A and C against it. Changing this
+ *  constant is the calibration act that retires the temporary
+ *  alpha-scale key (placement sheet §3 #11). */
+export const MPM_DEFAULT_ALIGNMENT: MpmAlignment = 'B';
+
+// ── Plan ────────────────────────────────────────────────────
+
+export type MpmConfigSlice = Pick<ParticleConfig,
+  'gpgpuMpmEnabled' | 'gpgpuMpmGridResolution' | 'gpgpuMpmSubsteps'
+  | 'gpgpuMpmMaterialPreset' | 'gpgpuMpmPhi' | 'gpgpuMpmTensileCutoff'
+  | 'gpgpuMpmHardening' | 'gpgpuMpmYoungsModulus' | 'gpgpuMpmPoissonRatio'
+  | 'gpgpuMpmDensity' | 'gpgpuMpmAlphaScale' | 'gpgpuMpmDomainSize'
+  | 'gpgpuMpmSubstepMaxDt' | 'gpgpuMpmMaxSubsteps'
+  | 'gpgpuMpmFloorNoslipLowest'>;
+
+export interface ResolvedMpm {
+  /** True when the MPM solver owns the particle update. */
+  active: boolean;
+  /** Why the solver is inactive (diagnostics; empty when active). */
+  inactiveReason: string;
+  /** Material preset (0 = sand; the only value in W2 scope —
+   *  any other value resolves inactive, stopping point 9). */
+  materialPreset: number;
+  /** Internal friction angle phi (degrees, key value clamped). */
+  phiDeg: number;
+  /** Dilatancy psi = max(0, phi − 30°) (derived, never a key). */
+  psiDeg: number;
+  /** Tensile cutoff (stress units); apex projection fires when
+   *  the trial pressure P < −cutoff (the PoC's pCut form). */
+  tensileCutoff: number;
+  /** Hardening coefficient. For sand Jp never updates, so the
+   *  factor exp(hardening × (1 − Jp)) stays 1 — the key is
+   *  registered because the registration names it (sheet §3 #7). */
+  hardening: number;
+  /** Lamé parameters and bulk modulus from E / nu. */
+  mu: number;
+  lambda: number;
+  bulkK: number;
+  density: number;
+  /** Cone factors at the resolved alignment, alpha applied to
+   *  eta only (the flow potential etaPsi is not scaled: alpha
+   *  calibrates the yield cone's size, psi governs dilatancy). */
+  alignment: MpmAlignment;
+  alphaScale: number;
+  eta: number;
+  etaPsi: number;
+  /** Domain: the cube centred on the origin whose side is the
+   *  domain-size key (the longest-axis extent; placement sheet
+   *  §8-2's form is recorded in the W2 implementation record as
+   *  the implementation form taken, pending ratification).
+   *  The floor is the domain's bottom face (no-slip, registered
+   *  §2 skeleton); particles rest at min + 3·dx by the g2p clamp,
+   *  the same effective floor as the PoC (floorY = 3/grid). */
+  domainSize: number;
+  domainMin: { x: number; y: number; z: number };
+  /** Grid: requested longest-axis cell count (key), effective
+   *  count after the node cap, per-axis counts, cell size. */
+  gridResolution: number;
+  gridResolutionEffective: number;
+  resolutionCapped: boolean;
+  gridDim: { x: number; y: number; z: number };
+  nodeCount: number;
+  dx: number;
+  invDx: number;
+  /** Particle volume / mass of the solver's own derivation:
+   *  spacing = dx/2, pVol = spacing³, pMass = pVol × density
+   *  (the PoC's placement). */
+  particleSpacing: number;
+  particleVolume: number;
+  particleMass: number;
+  /** Substep guard pair (placement sheet §3 #13/#14). */
+  substeps: number;
+  substepMaxDt: number;
+  maxSubsteps: number;
+  /** Floor weak form (GS-18 premise retake §7): when true,
+   *  the grid update zeroes the tangential components at the
+   *  lowest stencil node layer (y = 2) after the normal
+   *  removal. False (the key's default) keeps the shipped
+   *  floor form verbatim. */
+  floorNoslipLowest: boolean;
+}
+
+export function resolveMpm(
+  config: MpmConfigSlice,
+  alignment: MpmAlignment = MPM_DEFAULT_ALIGNMENT,
+): ResolvedMpm {
+  const enabled = Boolean(config.gpgpuMpmEnabled);
+  // The preset resolves over a wide range on purpose: the
+  // panel catalog offers only 0 (sand), but a stored value
+  // outside the scope must survive to the inactivity check
+  // below instead of being clamped into scope.
+  const materialPreset = clampMpmInt(config.gpgpuMpmMaterialPreset ?? 0, 0, 999, 0);
+  const phiDeg = clampMpm(config.gpgpuMpmPhi ?? MPM_PHI_DEFAULT, MPM_PHI_MIN, MPM_PHI_MAX, MPM_PHI_DEFAULT);
+  const psiDeg = Math.max(0, phiDeg - 30);
+  const E = clampMpm(config.gpgpuMpmYoungsModulus ?? MPM_E_DEFAULT, MPM_E_MIN, MPM_E_MAX, MPM_E_DEFAULT);
+  const nu = clampMpm(config.gpgpuMpmPoissonRatio ?? MPM_NU_DEFAULT, MPM_NU_MIN, MPM_NU_MAX, MPM_NU_DEFAULT);
+  const mu = E / (2 * (1 + nu));
+  const lambda = (E * nu) / ((1 + nu) * (1 - 2 * nu));
+  const bulkK = lambda + (2 * mu) / 3;
+  const density = clampMpm(config.gpgpuMpmDensity ?? MPM_DENSITY_DEFAULT, MPM_DENSITY_MIN, MPM_DENSITY_MAX, MPM_DENSITY_DEFAULT);
+  const alphaScale = clampMpm(config.gpgpuMpmAlphaScale ?? MPM_ALPHA_SCALE_DEFAULT, MPM_ALPHA_SCALE_MIN, MPM_ALPHA_SCALE_MAX, MPM_ALPHA_SCALE_DEFAULT);
+  const sinPhi = Math.sin((phiDeg * Math.PI) / 180);
+  const sinPsi = Math.sin((psiDeg * Math.PI) / 180);
+  const eta = alphaScale * mpmEta(alignment, sinPhi);
+  const etaPsi = mpmEta(alignment, sinPsi);
+
+  const domainSize = clampMpm(config.gpgpuMpmDomainSize ?? MPM_DOMAIN_SIZE_DEFAULT, MPM_DOMAIN_SIZE_MIN, MPM_DOMAIN_SIZE_MAX, MPM_DOMAIN_SIZE_DEFAULT);
+  const gridResolution = clampMpmInt(config.gpgpuMpmGridResolution ?? MPM_GRID_RESOLUTION_DEFAULT, MPM_GRID_RESOLUTION_MIN, MPM_GRID_RESOLUTION_MAX, MPM_GRID_RESOLUTION_DEFAULT);
+  // Node cap (design §1.3): the cube grid's node count is
+  // (res+1)^3 in node terms; the cap is applied to the cell
+  // count res^3 as the design's accounting (192×112×12 cells
+  // ≈ 2^18). Reduce the effective resolution uniformly.
+  let gridResolutionEffective = gridResolution;
+  while (
+    gridResolutionEffective > MPM_GRID_RESOLUTION_MIN
+    && gridResolutionEffective ** 3 > MPM_NODE_CAP
+  ) {
+    gridResolutionEffective -= 1;
+  }
+  const resolutionCapped = gridResolutionEffective !== gridResolution;
+  const dx = domainSize / gridResolutionEffective;
+  const particleSpacing = dx / 2;
+  const particleVolume = particleSpacing ** 3;
+  const substeps = clampMpmInt(config.gpgpuMpmSubsteps ?? MPM_SUBSTEPS_DEFAULT, MPM_SUBSTEPS_MIN, MPM_SUBSTEPS_MAX, MPM_SUBSTEPS_DEFAULT);
+
+  let inactiveReason = '';
+  if (!enabled) inactiveReason = 'enable key off';
+  else if (materialPreset !== 0) inactiveReason = 'material preset out of scope (sand only)';
+
+  return {
+    active: inactiveReason === '',
+    inactiveReason,
+    materialPreset,
+    phiDeg,
+    psiDeg,
+    tensileCutoff: Math.max(0, clampMpm(config.gpgpuMpmTensileCutoff ?? 0, 0, Number.MAX_VALUE, 0)),
+    hardening: Math.max(0, clampMpm(config.gpgpuMpmHardening ?? 0, 0, Number.MAX_VALUE, 0)),
+    mu,
+    lambda,
+    bulkK,
+    density,
+    alignment,
+    alphaScale,
+    eta,
+    etaPsi,
+    domainSize,
+    domainMin: { x: -domainSize / 2, y: -domainSize / 2, z: -domainSize / 2 },
+    gridResolution,
+    gridResolutionEffective,
+    resolutionCapped,
+    gridDim: { x: gridResolutionEffective, y: gridResolutionEffective, z: gridResolutionEffective },
+    nodeCount: gridResolutionEffective ** 3,
+    dx,
+    invDx: 1 / dx,
+    particleSpacing,
+    particleVolume,
+    particleMass: particleVolume * density,
+    substeps,
+    substepMaxDt: clampMpm(config.gpgpuMpmSubstepMaxDt ?? MPM_SUBSTEP_MAX_DT_DEFAULT, MPM_SUBSTEP_MAX_DT_MIN, MPM_SUBSTEP_MAX_DT_MAX, MPM_SUBSTEP_MAX_DT_DEFAULT),
+    maxSubsteps: clampMpmInt(config.gpgpuMpmMaxSubsteps ?? MPM_MAX_SUBSTEPS_DEFAULT, MPM_MAX_SUBSTEPS_MIN, MPM_MAX_SUBSTEPS_MAX, MPM_MAX_SUBSTEPS_DEFAULT),
+    floorNoslipLowest: Boolean(config.gpgpuMpmFloorNoslipLowest),
+  };
+}
+
+/** The MPM solver stands only while its enable key is on and
+ *  the material preset is in scope (sand). Mirrors
+ *  liquidSolverActive's single-verdict shape. */
+export function mpmActive(config: MpmConfigSlice): boolean {
+  return resolveMpm(config).active;
+}
+
+// ── Substep plan (the CFL guard pair, stopping point 5) ─────
+
+export interface MpmSubstepPlan {
+  /** Effective substeps this frame. */
+  count: number;
+  /** frameDt / count. */
+  subDt: number;
+  /** The scene-fixed requested count (key #3, clamped). */
+  requested: number;
+  /** CFL floor: ceil(frameDt / substepMaxDt). */
+  cflFloor: number;
+  /** True when the guard pair changed the count away from the
+   *  requested value (floor raised it, or the cap cut it). The
+   *  registered scene's premise check requires this to be
+   *  false at the scene's fixed values (placement sheet §7). */
+  guardFired: boolean;
+  /** True when the cap bit and subDt still exceeds the max-dt
+   *  (recorded, never silently stretched — the liquid form). */
+  capped: boolean;
+}
+
+export function planMpmSubsteps(frameDt: number, mpm: ResolvedMpm): MpmSubstepPlan {
+  const dt = Number.isFinite(frameDt) && frameDt > 0 ? frameDt : 0;
+  const requested = mpm.substeps;
+  if (dt === 0) {
+    return { count: requested, subDt: 0, requested, cflFloor: 0, guardFired: false, capped: false };
+  }
+  const cflFloor = Math.max(1, Math.ceil(dt / mpm.substepMaxDt));
+  const wanted = Math.max(requested, cflFloor);
+  const count = Math.max(1, Math.min(mpm.maxSubsteps, wanted));
+  const subDt = dt / count;
+  return {
+    count,
+    subDt,
+    requested,
+    cflFloor,
+    guardFired: count !== requested,
+    capped: subDt > mpm.substepMaxDt,
+  };
+}
+
+// ── Constitutive step (dpv=6, stress-space Drucker–Prager) ──
+//
+// One particle's return mapping in principal Hencky (log-strain)
+// space, tension-positive strains, pressure P compression-
+// positive — the PoC dpv=6 formulas verbatim, in 3D invariants:
+//   s_i = 2μ (e_i − trE/3),  P = −K trE,  q = sqrt(1.5 s·s)
+//   τ_i = s_i − P,           f = q − η P
+//   f ≤ 0            → elastic: τ and e pass through.
+//   P < −cutoff      → apex: τ = 0, e = 0 (the PoC's pCut form).
+//   otherwise        → dg = f / (3μ + η K η_ψ),
+//                      q_n = q − 3μ dg,  P_n = P + K η_ψ dg,
+//                      s_n = s (q_n/q),  e_n,i = s_n,i/(2μ) − P_n/(3K),
+//                      τ_n,i = s_n,i − P_n.
+// The return is closed-form (no iteration), so there is no
+// non-convergence failure mode (design §3.1). The WGSL p2g pass
+// implements this same function on the SVD frame's singular
+// values; the element regression (premise §6-2) drives THIS
+// function, and the twin/WGSL agreement is a premise-stage item.
+
+export interface MpmConstitutiveParams {
+  mu: number;
+  bulkK: number;
+  eta: number;
+  etaPsi: number;
+  tensileCutoff: number;
+}
+
+export interface MpmConstitutiveResult {
+  /** Principal Kirchhoff (Hencky) stresses, tension-positive. */
+  tau: [number, number, number];
+  /** Returned principal log strains (the elastic part the
+   *  solver rebuilds F from). */
+  eNew: [number, number, number];
+  /** Yield value after the return (≈ 0 when projected). */
+  fAfter: number;
+  projected: boolean;
+  apex: boolean;
+}
+
+export function mpmConstitutiveStep(
+  e: readonly [number, number, number],
+  p: MpmConstitutiveParams,
+): MpmConstitutiveResult {
+  const trE = e[0] + e[1] + e[2];
+  const s: [number, number, number] = [
+    2 * p.mu * (e[0] - trE / 3),
+    2 * p.mu * (e[1] - trE / 3),
+    2 * p.mu * (e[2] - trE / 3),
+  ];
+  const P = -p.bulkK * trE;
+  const q = Math.sqrt(1.5 * (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]));
+  const tauTrial: [number, number, number] = [s[0] - P, s[1] - P, s[2] - P];
+  const f = q - p.eta * P;
+  if (f <= 0) {
+    return { tau: tauTrial, eNew: [e[0], e[1], e[2]], fAfter: f, projected: false, apex: false };
+  }
+  if (P < -p.tensileCutoff) {
+    return { tau: [0, 0, 0], eNew: [0, 0, 0], fAfter: 0, projected: false, apex: true }; // apex branch: fAfter is zero (integration rewrite of the erasing-op literal '-p.eta * 0', value identical)
+  }
+  const dg = f / (3 * p.mu + p.eta * p.bulkK * p.etaPsi);
+  const qn = q - 3 * p.mu * dg;
+  const Pn = P + p.bulkK * p.etaPsi * dg;
+  const ratio = q > 1e-12 ? qn / q : 0;
+  const sn: [number, number, number] = [s[0] * ratio, s[1] * ratio, s[2] * ratio];
+  const eNew: [number, number, number] = [
+    sn[0] / (2 * p.mu) - Pn / (3 * p.bulkK),
+    sn[1] / (2 * p.mu) - Pn / (3 * p.bulkK),
+    sn[2] / (2 * p.mu) - Pn / (3 * p.bulkK),
+  ];
+  const tau: [number, number, number] = [sn[0] - Pn, sn[1] - Pn, sn[2] - Pn];
+  return { tau, eNew, fAfter: qn - p.eta * Pn, projected: true, apex: false };
+}
+
+// ── SVD3 (Jacobi eigendecomposition + polar factor) ─────────
+//
+// The 3D PoC's form (mpm3d.js): fixed 10 sweeps over the three
+// index pairs of B = FᵀF, V from the accumulated rotations,
+// sigma = sqrt(eigenvalues), U = (F · V Σ⁻¹ Vᵀ) · V. Fixed
+// sweep count (stopping point 7, settled at implementation
+// start): the iteration count never depends on the input, so
+// the cost is predictable and the result is a deterministic
+// function of the input on a given device. Matrices are
+// row-major number[9] (m[r*3+c]); the WGSL twin works on
+// mat3x3 columns with the same arithmetic.
+
+export interface MpmSvd3 {
+  U: number[];
+  sig: [number, number, number];
+  V: number[];
+}
+
+export function svd3(F: readonly number[]): MpmSvd3 {
+  // B = Fᵀ F (symmetric PSD), stored as 3 columns of vec3.
+  const b00 = F[0] * F[0] + F[3] * F[3] + F[6] * F[6];
+  const b01 = F[0] * F[1] + F[3] * F[4] + F[6] * F[7];
+  const b02 = F[0] * F[2] + F[3] * F[5] + F[6] * F[8];
+  const b11 = F[1] * F[1] + F[4] * F[4] + F[7] * F[7];
+  const b12 = F[1] * F[2] + F[4] * F[5] + F[7] * F[8];
+  const b22 = F[2] * F[2] + F[5] * F[5] + F[8] * F[8];
+  // a = columns of B; v = columns of the accumulated rotation.
+  const a = [
+    [b00, b01, b02],
+    [b01, b11, b12],
+    [b02, b12, b22],
+  ];
+  const v = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ];
+  const pairs: Array<[number, number]> = [[0, 1], [0, 2], [1, 2]];
+  for (let sweep = 0; sweep < 10; sweep++) {
+    for (const [p, q] of pairs) {
+      const apq = a[q][p];
+      if (Math.abs(apq) < 1e-12) continue;
+      const app = a[p][p];
+      const aqq = a[q][q];
+      const tau = (aqq - app) / (2 * apq);
+      const t = tau >= 0
+        ? 1 / (tau + Math.sqrt(1 + tau * tau))
+        : -1 / (-tau + Math.sqrt(1 + tau * tau));
+      const c = 1 / Math.sqrt(1 + t * t);
+      const s = t * c;
+      // J (matrix entries): J[p][p]=J[q][q]=c, J[p][q]=s,
+      // J[q][p]=−s — the rotation that zeroes a[p][q] under
+      // a ← Jᵀ (a J) for tau = (aqq − app) / (2 apq). The PoC
+      // writes the same entries in column-array indexing
+      // (J[q][p] there names the (row p, col q) entry); the
+      // WGSL twin keeps the column form verbatim.
+      // The update is applied directly to the p/q columns and
+      // rows (the classical two-sided Jacobi update — the same
+      // arithmetic as the full products, arranged to touch
+      // only the rotated plane; the twin's scene cost is
+      // dominated by this loop).
+      for (let r = 0; r < 3; r++) {
+        const arp = a[r][p], arq = a[r][q];
+        a[r][p] = c * arp - s * arq;
+        a[r][q] = s * arp + c * arq;
+      }
+      for (let cc = 0; cc < 3; cc++) {
+        const pac = a[p][cc], qac = a[q][cc];
+        a[p][cc] = c * pac - s * qac;
+        a[q][cc] = s * pac + c * qac;
+      }
+      // v ← v J (columns p and q, same column form).
+      for (let r = 0; r < 3; r++) {
+        const vrp = v[r][p], vrq = v[r][q];
+        v[r][p] = c * vrp - s * vrq;
+        v[r][q] = s * vrp + c * vrq;
+      }
+    }
+  }
+  const sig: [number, number, number] = [
+    Math.sqrt(Math.max(a[0][0], 0)),
+    Math.sqrt(Math.max(a[1][1], 0)),
+    Math.sqrt(Math.max(a[2][2], 0)),
+  ];
+  // V as row-major matrix (columns are the eigenvectors).
+  const V = [
+    v[0][0], v[0][1], v[0][2],
+    v[1][0], v[1][1], v[1][2],
+    v[2][0], v[2][1], v[2][2],
+  ];
+  // Sinv = V diag(1/sig) Vᵀ; R = F · Sinv; U = R · V.
+  const sigInv = sig.map((s) => (s > 1e-5 ? 1 / s : 0));
+  const Sinv = Array.from({ length: 9 }, () => 0);
+  for (let r = 0; r < 3; r++) {
+    for (let cc = 0; cc < 3; cc++) {
+      let sum = 0;
+      for (let k = 0; k < 3; k++) sum += V[r * 3 + k] * sigInv[k] * V[cc * 3 + k];
+      Sinv[r * 3 + cc] = sum;
+    }
+  }
+  const R = Array.from({ length: 9 }, () => 0);
+  for (let r = 0; r < 3; r++) {
+    for (let cc = 0; cc < 3; cc++) {
+      let sum = 0;
+      for (let k = 0; k < 3; k++) sum += F[r * 3 + k] * Sinv[k * 3 + cc];
+      R[r * 3 + cc] = sum;
+    }
+  }
+  const U = Array.from({ length: 9 }, () => 0);
+  for (let r = 0; r < 3; r++) {
+    for (let cc = 0; cc < 3; cc++) {
+      let sum = 0;
+      for (let k = 0; k < 3; k++) sum += R[r * 3 + k] * V[k * 3 + cc];
+      U[r * 3 + cc] = sum;
+    }
+  }
+  return { U, sig, V };
+}
+
+// ── CPU twin of the WGSL solver ─────────────────────────────
+//
+// A full f64 mirror of the WGSL pass group (p2g / gridUpdate /
+// g2p) over an explicit grid, with the grid accumulation
+// quantised to i32 fixed point at MPM_FIXED_SCALE exactly as
+// the WGSL atomics do (integer sums are order-independent, so
+// the twin's grid state is the WGSL path's grid state up to the
+// f32 rounding of the per-particle terms). The twin exists for
+// the premise-stage element regression and the W2-internal
+// small-scene re-measurement; it is not a runtime fallback (the
+// solver is WebGPU-only).
+
+export interface MpmTwinGrid {
+  dim: { x: number; y: number; z: number };
+  /** Domain min corner (solver units). */
+  min: { x: number; y: number; z: number };
+  dx: number;
+}
+
+export interface MpmTwinState {
+  count: number;
+  pos: Float64Array;
+  vel: Float64Array;
+  F: Float64Array;
+  C: Float64Array;
+  Jp: Float64Array;
+  grid: MpmTwinGrid;
+  /** Quantised grid accumulation (integer-valued f64). */
+  gridMomMass: Float64Array;
+  gridVel: Float64Array;
+  projCount: number;
+  apexCount: number;
+  /** Fixed-point headroom diagnostics (stopping point 8): the
+   *  largest scaled node mass / momentum seen, and whether any
+   *  accumulation exceeded the i32 range. */
+  maxScaledMass: number;
+  maxScaledMom: number;
+  overflowEvents: number;
+}
+
+export function createMpmTwinState(
+  positions: ArrayLike<number>,
+  grid: MpmTwinGrid,
+): MpmTwinState {
+  const count = Math.floor(positions.length / 3);
+  const pos = new Float64Array(count * 3);
+  const view = (positions as Float64Array).subarray
+    ? (positions as Float64Array).subarray(0, count * 3)
+    : Array.from(positions).slice(0, count * 3);
+  pos.set(view);
+  const F = new Float64Array(count * 9);
+  for (let i = 0; i < count; i++) {
+    F[i * 9 + 0] = 1;
+    F[i * 9 + 4] = 1;
+    F[i * 9 + 8] = 1;
+  }
+  const nodes = grid.dim.x * grid.dim.y * grid.dim.z;
+  return {
+    count,
+    pos,
+    vel: new Float64Array(count * 3),
+    F,
+    C: new Float64Array(count * 9),
+    Jp: new Float64Array(count).fill(1),
+    grid,
+    gridMomMass: new Float64Array(nodes * 4),
+    gridVel: new Float64Array(nodes * 3),
+    projCount: 0,
+    apexCount: 0,
+    maxScaledMass: 0,
+    maxScaledMom: 0,
+    overflowEvents: 0,
+  };
+}
+
+function mpmWeights1(f: number): [number, number, number] {
+  return [
+    0.5 * (1.5 - f) * (1.5 - f),
+    0.75 - (f - 1) * (f - 1),
+    0.5 * (f - 0.5) * (f - 0.5),
+  ];
+}
+
+export interface MpmTwinStepParams {
+  dt: number;
+  mu: number;
+  bulkK: number;
+  eta: number;
+  etaPsi: number;
+  tensileCutoff: number;
+  hardening: number;
+  particleMass: number;
+  particleVolume: number;
+  /** Signed vertical acceleration (gravity × −9.8 in product
+   *  terms; the twin takes the resolved value). */
+  gravityAccel: number;
+  /** Floor weak form (GS-18 premise retake §7): when true,
+   *  gridUpdate zeroes the tangential components (vx, vz) at
+   *  the lowest stencil node layer (y = 2) after the normal
+   *  removal — the twin-side floorNoslipLowest variant of
+   *  record-gs18-floor-weak-form.md. Absent / false keeps
+   *  the shipped floor form bit-identical. */
+  floorNoslipLowest?: boolean;
+}
+
+/** One substep of the twin: p2g (F update + constitutive +
+ *  quantised scatter), gridUpdate (normalise, gravity, boundary
+ *  rules), g2p (APIC gather, advect, clamp). Mirrors the WGSL
+ *  pass group formula for formula. */
+export function stepMpmTwin(state: MpmTwinState, p: MpmTwinStepParams): void {
+  const { dim, min, dx } = state.grid;
+  const invDx = 1 / dx;
+  const nodes = dim.x * dim.y * dim.z;
+  const mm = state.gridMomMass;
+  mm.fill(0);
+  const scale = MPM_FIXED_SCALE;
+  const coef = 4 * p.particleVolume * invDx * invDx;
+  const nodeId = (x: number, y: number, z: number) => x + dim.x * (y + dim.y * z);
+  const i32 = (v: number) => {
+    const r = Math.round(v);
+    if (r > 2147483647 || r < -2147483648) state.overflowEvents += 1;
+    return Math.max(-2147483648, Math.min(2147483647, r));
+  };
+
+  // p2g
+  for (let i = 0; i < state.count; i++) {
+    const b3 = i * 3;
+    const b9 = i * 9;
+    const px = state.pos[b3], py = state.pos[b3 + 1], pz = state.pos[b3 + 2];
+    const vx = state.vel[b3], vy = state.vel[b3 + 1], vz = state.vel[b3 + 2];
+    const Cold = Array.from(state.C.subarray(b9, b9 + 9));
+    const Fold = Array.from(state.F.subarray(b9, b9 + 9));
+    // F ← (I + dt·C)·F
+    const F = Array.from({ length: 9 }, () => 0);
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        let sum = Fold[r * 3 + c];
+        for (let k = 0; k < 3; k++) sum += p.dt * Cold[r * 3 + k] * Fold[k * 3 + c];
+        F[r * 3 + c] = sum;
+      }
+    }
+    const sv = svd3(F);
+    const e: [number, number, number] = [
+      Math.log(Math.max(sv.sig[0], 1e-6)),
+      Math.log(Math.max(sv.sig[1], 1e-6)),
+      Math.log(Math.max(sv.sig[2], 1e-6)),
+    ];
+    const harden = Math.exp(p.hardening * (1 - state.Jp[i]));
+    const res = mpmConstitutiveStep(e, {
+      mu: p.mu * harden,
+      bulkK: p.bulkK * harden,
+      eta: p.eta,
+      etaPsi: p.etaPsi,
+      tensileCutoff: p.tensileCutoff,
+    });
+    if (res.projected) state.projCount += 1;
+    if (res.apex) state.apexCount += 1;
+    // F ← U diag(exp(eNew)) Vᵀ
+    const sigN = res.eNew.map((v) => Math.exp(v));
+    const Fnew = Array.from({ length: 9 }, () => 0);
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        let sum = 0;
+        for (let k = 0; k < 3; k++) sum += sv.U[r * 3 + k] * sigN[k] * sv.V[c * 3 + k];
+        Fnew[r * 3 + c] = sum;
+      }
+    }
+    state.F.set(Fnew, b9);
+    // Kirchhoff stress tensor τ = U diag(tau) Uᵀ
+    const tauT = Array.from({ length: 9 }, () => 0);
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        let sum = 0;
+        for (let k = 0; k < 3; k++) sum += sv.U[r * 3 + k] * res.tau[k] * sv.U[c * 3 + k];
+        tauT[r * 3 + c] = sum;
+      }
+    }
+    // affine = −dt · coef · τ + pMass · C
+    const aff = Array.from({ length: 9 }, () => 0);
+    for (let k = 0; k < 9; k++) aff[k] = -p.dt * coef * tauT[k] + p.particleMass * Cold[k];
+
+    const gx = (px - min.x) * invDx, gy = (py - min.y) * invDx, gz = (pz - min.z) * invDx;
+    const baseX = Math.floor(gx - 0.5), baseY = Math.floor(gy - 0.5), baseZ = Math.floor(gz - 0.5);
+    const fx = gx - baseX, fy = gy - baseY, fz = gz - baseZ;
+    const wx = mpmWeights1(fx), wy = mpmWeights1(fy), wz = mpmWeights1(fz);
+    for (let ox = 0; ox < 3; ox++) {
+      for (let oy = 0; oy < 3; oy++) {
+        for (let oz = 0; oz < 3; oz++) {
+          const nx = baseX + ox, ny = baseY + oy, nz = baseZ + oz;
+          if (nx < 0 || ny < 0 || nz < 0 || nx >= dim.x || ny >= dim.y || nz >= dim.z) continue;
+          const w = wx[ox] * wy[oy] * wz[oz];
+          const dpx = (ox - fx) * dx, dpy = (oy - fy) * dx, dpz = (oz - fz) * dx;
+          // (affine · dpos): affine is row-major; (A d)_r = Σ_c A[r*3+c] d_c
+          const adx = aff[0] * dpx + aff[1] * dpy + aff[2] * dpz;
+          const ady = aff[3] * dpx + aff[4] * dpy + aff[5] * dpz;
+          const adz = aff[6] * dpx + aff[7] * dpy + aff[8] * dpz;
+          const id = nodeId(nx, ny, nz) * 4;
+          mm[id + 0] += i32(w * (p.particleMass * vx + adx) * scale);
+          mm[id + 1] += i32(w * (p.particleMass * vy + ady) * scale);
+          mm[id + 2] += i32(w * (p.particleMass * vz + adz) * scale);
+          mm[id + 3] += i32(w * p.particleMass * scale);
+        }
+      }
+    }
+  }
+  for (let n = 0; n < nodes; n++) {
+    const m = Math.abs(mm[n * 4 + 3]);
+    if (m > state.maxScaledMass) state.maxScaledMass = m;
+    for (let c = 0; c < 3; c++) {
+      const v = Math.abs(mm[n * 4 + c]);
+      if (v > state.maxScaledMom) state.maxScaledMom = v;
+    }
+  }
+
+  // gridUpdate
+  const gv = state.gridVel;
+  for (let z = 0; z < dim.z; z++) {
+    for (let y = 0; y < dim.y; y++) {
+      for (let x = 0; x < dim.x; x++) {
+        const n = nodeId(x, y, z);
+        const id4 = n * 4;
+        const id3 = n * 3;
+        let vx = 0, vy = 0, vz = 0;
+        const mass = mm[id4 + 3];
+        if (mass !== 0) {
+          vx = mm[id4 + 0] / mass;
+          vy = mm[id4 + 1] / mass;
+          vz = mm[id4 + 2] / mass;
+        }
+        vy += p.dt * p.gravityAccel;
+        // Boundary rules (design §1.2): the floor layer is
+        // no-slip (velocity fixed to 0); every face removes the
+        // outward normal component within the PoC's 3-node band.
+        if (y === 0) {
+          vx = 0; vy = 0; vz = 0;
+        } else {
+          if (x < 3 && vx < 0) vx = 0;
+          if (x > dim.x - 4 && vx > 0) vx = 0;
+          if (y < 3 && vy < 0) vy = 0;
+          if (y > dim.y - 4 && vy > 0) vy = 0;
+          if (z < 3 && vz < 0) vz = 0;
+          if (z > dim.z - 4 && vz > 0) vz = 0;
+          // Floor weak form (opt-in, GS-18 premise retake
+          // §7): at the lowest stencil node layer (y = 2 —
+          // particles clamp to min + 3*dx, so no stencil
+          // reaches y = 0/1), zero the tangential components
+          // after the normal removal above.
+          if (p.floorNoslipLowest === true && y === 2) {
+            vx = 0; vz = 0;
+          }
+        }
+        gv[id3] = vx; gv[id3 + 1] = vy; gv[id3 + 2] = vz;
+      }
+    }
+  }
+
+  // g2p
+  const lo = { x: min.x + 3 * dx, y: min.y + 3 * dx, z: min.z + 3 * dx };
+  const hi = {
+    x: min.x + dim.x * dx - 3 * dx,
+    y: min.y + dim.y * dx - 3 * dx,
+    z: min.z + dim.z * dx - 3 * dx,
+  };
+  for (let i = 0; i < state.count; i++) {
+    const b3 = i * 3;
+    const b9 = i * 9;
+    const px = state.pos[b3], py = state.pos[b3 + 1], pz = state.pos[b3 + 2];
+    const gx = (px - min.x) * invDx, gy = (py - min.y) * invDx, gz = (pz - min.z) * invDx;
+    const baseX = Math.floor(gx - 0.5), baseY = Math.floor(gy - 0.5), baseZ = Math.floor(gz - 0.5);
+    const fx = gx - baseX, fy = gy - baseY, fz = gz - baseZ;
+    const wx = mpmWeights1(fx), wy = mpmWeights1(fy), wz = mpmWeights1(fz);
+    let vx = 0, vy = 0, vz = 0;
+    const Cn = Array.from({ length: 9 }, () => 0);
+    const factor = 4 * invDx * invDx;
+    for (let ox = 0; ox < 3; ox++) {
+      for (let oy = 0; oy < 3; oy++) {
+        for (let oz = 0; oz < 3; oz++) {
+          const nx = baseX + ox, ny = baseY + oy, nz = baseZ + oz;
+          if (nx < 0 || ny < 0 || nz < 0 || nx >= dim.x || ny >= dim.y || nz >= dim.z) continue;
+          const w = wx[ox] * wy[oy] * wz[oz];
+          const dpx = (ox - fx) * dx, dpy = (oy - fy) * dx, dpz = (oz - fz) * dx;
+          const id3 = nodeId(nx, ny, nz) * 3;
+          const gvx = gv[id3], gvy = gv[id3 + 1], gvz = gv[id3 + 2];
+          vx += w * gvx; vy += w * gvy; vz += w * gvz;
+          // C += factor · w · (gv ⊗ dpos)  (row-major: C[r*3+c] += f·w·gv_r·d_c)
+          Cn[0] += factor * w * gvx * dpx; Cn[1] += factor * w * gvx * dpy; Cn[2] += factor * w * gvx * dpz;
+          Cn[3] += factor * w * gvy * dpx; Cn[4] += factor * w * gvy * dpy; Cn[5] += factor * w * gvy * dpz;
+          Cn[6] += factor * w * gvz * dpx; Cn[7] += factor * w * gvz * dpy; Cn[8] += factor * w * gvz * dpz;
+        }
+      }
+    }
+    state.vel[b3] = vx; state.vel[b3 + 1] = vy; state.vel[b3 + 2] = vz;
+    state.pos[b3] = Math.min(hi.x, Math.max(lo.x, px + p.dt * vx));
+    state.pos[b3 + 1] = Math.min(hi.y, Math.max(lo.y, py + p.dt * vy));
+    state.pos[b3 + 2] = Math.min(hi.z, Math.max(lo.z, pz + p.dt * vz));
+    state.C.set(Cn, b9);
+  }
+}
+
+// ── Scene recipe + deposit ruler (W4 materials) ─────────────
+//
+// The column-collapse scene recipe (registered §2): a regular
+// lattice at the solver's particle spacing (dx/2) filling a
+// column of half-width L0 and height H0 = a · L0 on the domain
+// floor, thin in z (plane strain by scene construction: the
+// slab is a few layers thick and the domain's z faces are its
+// walls). Deterministic: no jitter (the registration's
+// reproducibility reading — identical recipe values and keys).
+
+export interface MpmColumnScene {
+  positions: Float64Array;
+  count: number;
+  /** Initial half-width L0 (recipe value). */
+  halfWidth: number;
+  /** Initial height H0 = a · L0. */
+  height: number;
+  aspect: number;
+  /** Effective floor for particles (domain min y + 3·dx, the
+   *  g2p clamp bound — the PoC's floorY convention). */
+  floorY: number;
+  spacing: number;
+}
+
+export function buildMpmColumnScene(args: {
+  grid: MpmTwinGrid;
+  /** Column half-width L0 (solver units). */
+  halfWidth: number;
+  /** Aspect ratio a = H0 / L0. */
+  aspect: number;
+  /** Column centre x (default: domain centre x). */
+  centerX?: number;
+  /** Slab layers in z (plane strain: 4–8 by the design). */
+  zLayers?: number;
+}): MpmColumnScene {
+  const { grid } = args;
+  const spacing = grid.dx / 2;
+  const floorY = grid.min.y + 3 * grid.dx;
+  const cx = args.centerX ?? grid.min.x + (grid.dim.x * grid.dx) / 2;
+  const cz = grid.min.z + (grid.dim.z * grid.dx) / 2;
+  const L0 = args.halfWidth;
+  const H0 = args.aspect * L0;
+  const zLayers = Math.max(1, Math.floor(args.zLayers ?? 6));
+  const nx = Math.max(1, Math.floor((2 * L0) / spacing));
+  const ny = Math.max(1, Math.floor(H0 / spacing));
+  const positions = new Float64Array(nx * ny * zLayers * 3);
+  let w = 0;
+  for (let iz = 0; iz < zLayers; iz++) {
+    for (let iy = 0; iy < ny; iy++) {
+      for (let ix = 0; ix < nx; ix++) {
+        positions[w++] = cx - L0 + (ix + 0.5) * spacing;
+        positions[w++] = floorY + (iy + 0.5) * spacing;
+        positions[w++] = cz + (iz - (zLayers - 1) / 2) * spacing;
+      }
+    }
+  }
+  return {
+    positions,
+    count: nx * ny * zLayers,
+    halfWidth: L0,
+    height: H0,
+    aspect: args.aspect,
+    floorY,
+    spacing,
+  };
+}
+
+/** Max particle speed in a twin state (the settle reading's
+ *  numerator; registered §5: settle = every particle's speed
+ *  at or below the script's threshold). */
+export function mpmMaxSpeed(state: MpmTwinState): number {
+  let max = 0;
+  for (let i = 0; i < state.count; i++) {
+    const vx = state.vel[i * 3], vy = state.vel[i * 3 + 1], vz = state.vel[i * 3 + 2];
+    const sp = Math.sqrt(vx * vx + vy * vy + vz * vz);
+    if (sp > max) max = sp;
+  }
+  return max;
+}
+
+export function mpmHasNaN(state: MpmTwinState): boolean {
+  for (let i = 0; i < state.pos.length; i++) {
+    if (!Number.isFinite(state.pos[i]) || !Number.isFinite(state.vel[i])) return true;
+  }
+  return false;
+}
+
+// ── Deposit ruler (the D-2 form, generalised) ───────────────
+//
+// The PoC's established ruler (mpm.js, D-2): per-x-bin surface
+// = the 95th percentile of particle heights in the bin; the
+// repose angle is a least-squares line fit over the flank bins
+// whose surface height above the floor lies between 80% and
+// 30% of the peak height, fitted per side (a side with fewer
+// than 3 usable bins is "flank not established"); the reading
+// is the mean of the established sides. Runout: the toe is the
+// outermost bin centre whose surface exceeds the floor by at
+// least 2% of the peak height; R = (Lf − L0) / L0 with Lf the
+// toe's distance from the column centre. The definitive ruler
+// parameters are fixed by the measurement script (registered
+// §5); this is the prototype form the W4 script starts from.
+
+export interface MpmDepositReading {
+  reposeDeg: number | null;
+  flankLeftDeg: number | null;
+  flankRightDeg: number | null;
+  bothFlanks: boolean;
+  peakHeight: number;
+  toeX: number;
+  runoutRatio: number;
+  surface: Float64Array;
+}
+
+export function measureMpmDeposit(
+  positions: ArrayLike<number>,
+  opts: {
+    xMin: number;
+    xMax: number;
+    floorY: number;
+    bins?: number;
+    percentile?: number;
+    columnCenterX: number;
+    halfWidth: number;
+  },
+): MpmDepositReading {
+  const bins = opts.bins ?? 48;
+  const pct = opts.percentile ?? 95;
+  const binW = (opts.xMax - opts.xMin) / bins;
+  const binYs: number[][] = Array.from({ length: bins }, () => []);
+  const count = Math.floor(positions.length / 3);
+  for (let i = 0; i < count; i++) {
+    const x = positions[i * 3];
+    const y = positions[i * 3 + 1];
+    const bin = Math.max(0, Math.min(bins - 1, Math.floor((x - opts.xMin) / binW)));
+    binYs[bin].push(y);
+  }
+  const surface = new Float64Array(bins);
+  for (let i = 0; i < bins; i++) {
+    const arr = binYs[i].slice().sort((a, b) => a - b);
+    if (arr.length === 0) {
+      surface[i] = opts.floorY;
+      continue;
+    }
+    surface[i] = arr[Math.min(arr.length - 1, Math.ceil((pct / 100) * arr.length) - 1)];
+  }
+  let peakBin = 0;
+  for (let i = 1; i < bins; i++) if (surface[i] > surface[peakBin]) peakBin = i;
+  const peakY = surface[peakBin];
+  const H = peakY - opts.floorY;
+  const flank = (side: -1 | 1): { deg: number; bins: number } | null => {
+    const pts: Array<[number, number]> = [];
+    for (let i = peakBin + side; i >= 0 && i < bins; i += side) {
+      const h = surface[i] - opts.floorY;
+      if (h > 0.8 * H) continue;
+      if (h < 0.3 * H) break;
+      pts.push([opts.xMin + (i + 0.5) * binW, surface[i]]);
+    }
+    if (pts.length < 3) return null;
+    const m = pts.length;
+    let mx = 0, my = 0;
+    for (const [x, y] of pts) { mx += x; my += y; }
+    mx /= m; my /= m;
+    let sxy = 0, sxx = 0;
+    for (const [x, y] of pts) { sxy += (x - mx) * (y - my); sxx += (x - mx) * (x - mx); }
+    const slope = sxx > 0 ? sxy / sxx : 0;
+    return { deg: (Math.atan(Math.abs(slope)) * 180) / Math.PI, bins: m };
+  };
+  const flL = flank(-1);
+  const flR = flank(1);
+  const vals: number[] = [];
+  if (flL) vals.push(flL.deg);
+  if (flR) vals.push(flR.deg);
+  // Toe: outermost bin (from the peak outward, both sides; the
+  // runout reads the farther toe) above floor + 2% of peak.
+  const toeThresh = opts.floorY + 0.02 * H;
+  let toeDist = 0;
+  for (let i = 0; i < bins; i++) {
+    if (surface[i] > toeThresh) {
+      const d = Math.abs(opts.xMin + (i + 0.5) * binW - opts.columnCenterX);
+      if (d > toeDist) toeDist = d;
+    }
+  }
+  return {
+    reposeDeg: vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null,
+    flankLeftDeg: flL ? flL.deg : null,
+    flankRightDeg: flR ? flR.deg : null,
+    bothFlanks: Boolean(flL && flR),
+    peakHeight: H,
+    toeX: toeDist,
+    runoutRatio: (toeDist - opts.halfWidth) / opts.halfWidth,
+    surface,
+  };
+}

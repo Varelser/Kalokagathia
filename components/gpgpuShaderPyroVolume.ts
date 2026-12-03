@@ -95,13 +95,15 @@ vec2 pyroVolumeBoxInterval(vec3 ro, vec3 rd, vec3 center, float halfExtent) {
 // the phase rotates frame to frame and time-averaged renders
 // converge instead of baking in one fixed pattern. The CPU
 // twin is pyroVolumeJitter in lib/pyroVolumeMath.ts; both
-// sides read the same bytes. The offset steps 37 / 91 are
+// sides read the same bytes. The offset steps 37 / 31 are
 // coprime with the field size 128 (full 128-frame period) and
 // must stay in lockstep with blueNoiseFrameOffset in
-// lib/blueNoise.ts.
+// lib/blueNoise.ts. (37 + 31 is not a multiple of 128: the old
+// 37 / 91 pair summed to exactly 128 and pinned the walk to
+// one anti-diagonal — FIX-S8-NOISE.)
 vec2 pyroBlueNoiseOffset(float frame) {
   float f = mod(frame, 128.0);
-  return vec2(mod(f * 37.0, 128.0), mod(f * 91.0, 128.0));
+  return vec2(mod(f * 37.0, 128.0), mod(f * 31.0, 128.0));
 }
 
 float pyroVolumeJitter(vec2 fragCoord) {

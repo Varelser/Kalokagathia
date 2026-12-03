@@ -6,6 +6,7 @@ import {
 } from './gpgpuAttributes';
 import { flip3dMode } from './flip3d';
 import { GRAINS_DEM_FEATURE, resolveGrainsDemPlan } from './gpgpuGrains';
+import { MPM_FEATURE, mpmActive } from './gpgpuMpm';
 import { hasEffectiveParticleRules } from './gpgpuParticleRules';
 import {
   hasEffectiveLiveRules,
@@ -102,6 +103,14 @@ export const WEBGPU_COMPUTE_SUPPORTED_FEATURES = [
   // does this); the runtime disables DEM when the granted limit
   // is still too small.
   'grains-dem',
+  // MPM sand solver (GS-18 W2): the WGSL MPM path group in
+  // lib/webgpuCompute.ts (init / p2g / grid / g2p substeps with
+  // fixed-point grid accumulation). While the MPM plan is
+  // active the group replaces the standard position pass (the
+  // DEM replacement shape; DEM takes precedence if both plans
+  // are somehow active). Requested only while the plan
+  // resolves active — see the request logic below.
+  'mpm',
   // Particle rules (G10 stage 3): the WGSL velocity pass now
   // multiplies the five forces by the baked permit mask (slot
   // 3 of the attribute texture, bits 0-4) and the WGSL position
@@ -495,6 +504,12 @@ function getRequestedGpgpuFeatures(config: ParticleConfig): string[] {
   if (config.gpgpuGrainsEnabled) {
     features.push(resolveGrainsDemPlan(config).active ? GRAINS_DEM_FEATURE : 'grains');
   }
+  // GS-18 W2: while the MPM plan resolves active, the config
+  // requests the WGSL 'mpm' feature so an MPM config stays on
+  // the WebGPU route and the MPM path group owns the solve.
+  // The plan (lib/gpgpuMpm.ts) is the only solver of the
+  // switch — the foundation never duplicates its checks.
+  if (mpmActive(config)) features.push(MPM_FEATURE);
   // Vellum (Phase AR): the constraint projection pass, the tear
   // state pass and the structured grid bake live on the WebGL
   // path only — declaring it routes to WebGL (the CPU fallback

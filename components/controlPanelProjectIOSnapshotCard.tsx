@@ -1,6 +1,7 @@
 import React from 'react';
 import { Camera } from 'lucide-react';
 import type { SnapshotSlot } from './controlPanelTypes';
+import { formatUiTime } from '../lib/i18n';
 
 export const SnapshotCard: React.FC<{
   slotIndex: number;
@@ -28,7 +29,7 @@ export const SnapshotCard: React.FC<{
           placeholder={`Snapshot ${String.fromCharCode(65 + slotIndex)}`}
         />
         <div className="mb-2 text-[10px] text-white/45">
-          {new Date(slot.capturedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+          {formatUiTime(slot.capturedAt, undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
         </div>
         <textarea
           value={slot.note}

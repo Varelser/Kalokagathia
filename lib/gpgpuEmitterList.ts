@@ -141,10 +141,12 @@ export interface GpgpuEmitterListElement {
    *  gpgpuEmitterSource.ts). The element holds only the
    *  reference — the asset itself stays with its own
    *  system. */
-  srcKind: 'shape' | 'surface' | 'texture' | 'line' | 'text';
+  srcKind: 'shape' | 'surface' | 'texture' | 'line' | 'text' | 'graph';
   /** The referenced asset's identifier (EMIT-REF): for
-   *  line / text, the curve asset's name; for surface /
-   *  texture, '' (the current asset of that system). */
+   *  line / text, the curve asset's name; for graph, the
+   *  shape graph asset's name (GEOMETRY-REGION stage 2);
+   *  for surface / texture, '' (the current asset of that
+   *  system). */
   srcRef: string;
   velMode: 'cube' | 'directed';
   velDir: [number, number, number];
@@ -267,7 +269,7 @@ export function parseEmitterList(data: string | undefined): GpgpuEmitterListElem
       scale: finiteOr(d.scale, 1),
       velMode: d.velMode === 'directed' ? 'directed' : 'cube',
       velDir: vec3Or(d.velDir, [0, 1, 0]),
-      srcKind: d.srcKind === 'surface' || d.srcKind === 'texture' || d.srcKind === 'line' || d.srcKind === 'text'
+      srcKind: d.srcKind === 'surface' || d.srcKind === 'texture' || d.srcKind === 'line' || d.srcKind === 'text' || d.srcKind === 'graph'
         ? d.srcKind
         : 'shape',
       srcRef: typeof d.srcRef === 'string' ? d.srcRef.slice(0, 128) : '',
@@ -419,6 +421,17 @@ export function emitterListActive(config: Pick<ParticleConfig, 'gpgpuEmitters'>)
   return parseEmitterList(config.gpgpuEmitters ?? '').length > 0;
 }
 
+/** EMIT-REF stage 2: the respawn reference-supply predicate
+ *  — a list is authored AND at least one element references
+ *  a source (any srcKind other than the analytic 'shape').
+ *  Purely config-side, like emitterListActive: whether the
+ *  references actually resolve is data (the combined
+ *  cloud's per-particle flag carries it), so the variant
+ *  stands on authorship and the passes resolve the rest. */
+export function emitterRefSourceStands(config: Pick<ParticleConfig, 'gpgpuEmitters'>): boolean {
+  return parseEmitterList(config.gpgpuEmitters ?? '').some((e) => e.srcKind !== 'shape');
+}
+
 // ── Assignment (dedicated hash, weight bands) ───────────────
 //
 // The GLSL transcription lives in the module header; keep
@@ -458,6 +471,33 @@ export function emitterIndexForIndex(
   texSize: number,
 ): number {
   return emitterIndexForHash(emitters, emitterHashForIndex(index, texSize));
+}
+
+/** Per-index assignment values for the spawn-order
+ *  texture's G channel (item 5(b) fix, 2026-12-02): the
+ *  twin's assignment for every pool index, or -1 while no
+ *  list stands. The GPU passes read this as DATA instead
+ *  of re-evaluating the assignment hash in float32 GLSL —
+ *  the shader-side dmHash11 evaluation diverges from this
+ *  float64 twin for roughly a quarter of all indices
+ *  (measured in the item 5(b) observable rebuild), which
+ *  silently handed initial velocities out by a different
+ *  assignment than the bake / diagnostics use. Baking the
+ *  assignment makes the twin the single source of truth;
+ *  the hash walk remains only as the fallback for variant
+ *  combinations whose sampler budget cannot keep the
+ *  order texture (see the velocity preamble note). */
+export function emitterAssignmentValues(
+  emitters: ReadonlyArray<Pick<ResolvedEmitter, 'cumWeightEnd'>> | null,
+  count: number,
+  texSize: number,
+): Float32Array {
+  const out = new Float32Array(Math.max(0, count)).fill(-1);
+  if (!emitters || emitters.length === 0) return out;
+  for (let i = 0; i < out.length; i++) {
+    out[i] = emitterIndexForIndex(emitters, i, texSize);
+  }
+  return out;
 }
 
 // ── Column-data pack (D2's supply groundwork) ───────────────

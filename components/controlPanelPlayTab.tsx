@@ -11,7 +11,7 @@ import { DataSourceSection, HistorySection, ParameterSearchSection, PointCacheSe
 import { WedgeSection } from './controlPanelPlayTabWedge';
 import { DesignerSection } from './controlPanelDesignerSection';
 import { PipelineCanvasSection } from './controlPanelPipelineCanvasSection';
-export { PresetShelf } from './controlPanelPlayTabShelf';
+export { PresetShelf, ShelfFavorites } from './controlPanelPlayTabShelf';
 /**
  * Play tab (roadmap Phase 6A / 6C / 7A).
  *

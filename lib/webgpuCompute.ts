@@ -38,7 +38,8 @@ import {
   grainsDemQualityStep,
   type GrainsDemSubSphere,
 } from './gpgpuGrains';
-import type { WebGPUDiagSnapshot } from './webgpuDiagSnapshot';
+import { MPM_FIXED_SCALE } from './gpgpuMpm';
+import { assembleWebGPUDiagPair, type WebGPUDiagMirrorHalf, type WebGPUDiagSnapshot } from './webgpuDiagSnapshot';
 import { LIVE_RULE_MASK_FULL_PERMIT } from './gpgpuParticleRulesLive';
 import { noteCpuReadback } from './gpgpuReadbackCounter';
 import { createCapabilityRegistry, type CapabilityRegistry } from './capabilityRegistry';
@@ -2535,6 +2536,375 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 }
 `;
 
+// ---------------------------------------------------------------------
+// MPM sand solver (GS-18 W2): a Drucker–Prager sand solver in
+// the stress-space form (the PoC's dpv=6), ported from the
+// proven PoC (kalokagathia-pro/mpm-poc/mpm.js dpv=6 + mpm3d.js)
+// as a dedicated WGSL pass group. Design of record:
+// kalokagathia-pro/showcase-stage1/work-gs18-w2-prep-design.md;
+// the resolution point / CPU twin is lib/gpgpuMpm.ts.
+//
+// Frame shape while MPM is active (replacement form, the DEM
+// shape): the velocity pass's forces do not act on the
+// particles that frame — the step seeds posOut / velOut from
+// posIn / velIn, then runs S substeps of
+//   clear (enc.clearBuffer) -> p2g -> gridUpdate -> g2p
+// and the standard position pass is skipped. Gravity is added
+// inside gridUpdate (the shared gravity key, applied as
+// gravity x 9.8 downward — the velocity pass's own law).
+//
+// Determinism: the grid accumulation is i32 fixed-point atomic
+// adds at scale 1e9 (the 3D PoC's measured requirement); no f32
+// atomic adds anywhere on the path. The constitutive return is
+// closed-form (no iteration). The floor layer of the grid is
+// no-slip (the registered scene's skeleton); every face
+// removes the outward normal component within a 3-node band
+// (the PoC's rule).
+// ---------------------------------------------------------------------
+
+const MPM_UNIFORM_BYTES = 256;
+// Storage buffers bound by the widest MPM pass (p2g: pos, vel,
+// stateF, stateC, gridMomMass, stats). The device must grant
+// at least this many per shader stage (init requests the
+// adapter maximum; the step checks before engaging).
+const MPM_REQUIRED_STORAGE_BUFFERS = 6;
+
+const MPM_COMMON_WGSL = /* wgsl */ `
+struct MpmUniforms {
+  nPart : u32,
+  gridDimX : u32,
+  gridDimY : u32,
+  gridDimZ : u32,
+  dt : f32,
+  mu : f32,
+  bulkK : f32,
+  eta : f32,
+  etaPsi : f32,
+  tensileCutoff : f32,
+  hardening : f32,
+  pMass : f32,
+  pVol : f32,
+  gravityAccel : f32,
+  invDx : f32,
+  dx : f32,
+  domainMinX : f32,
+  domainMinY : f32,
+  domainMinZ : f32,
+  scale : f32,
+  floorNoslipLowest : u32,
+};
+@group(0) @binding(0) var<uniform> u : MpmUniforms;
+
+fn mpmNodeId(x: i32, y: i32, z: i32) -> u32 {
+  return u32(x + i32(u.gridDimX) * (y + i32(u.gridDimY) * z));
+}
+fn mpmWeights1(f: f32) -> vec3f {
+  return vec3f(
+    0.5 * (1.5 - f) * (1.5 - f),
+    0.75 - (f - 1.0) * (f - 1.0),
+    0.5 * (f - 0.5) * (f - 0.5));
+}
+// Matrix helpers on the array-of-columns form (the 3D PoC's
+// aMul / aTrans, verbatim in structure).
+fn mpmMul(A: array<vec3f, 3>, B: array<vec3f, 3>) -> array<vec3f, 3> {
+  var C: array<vec3f, 3>;
+  for (var j = 0; j < 3; j++) {
+    C[j] = A[0] * B[j].x + A[1] * B[j].y + A[2] * B[j].z;
+  }
+  return C;
+}
+fn mpmTrans(A: array<vec3f, 3>) -> array<vec3f, 3> {
+  return array<vec3f, 3>(
+    vec3f(A[0].x, A[1].x, A[2].x),
+    vec3f(A[0].y, A[1].y, A[2].y),
+    vec3f(A[0].z, A[1].z, A[2].z));
+}
+fn mpmIdent() -> array<vec3f, 3> {
+  return array<vec3f, 3>(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0));
+}
+struct MpmSvd { U: array<vec3f, 3>, sig: vec3f, V: array<vec3f, 3> };
+fn mpmSvd3(F: array<vec3f, 3>) -> MpmSvd {
+  // Jacobi eigendecomposition of B = F^T F (the 3D PoC's form):
+  // fixed 10 sweeps over the three index pairs.
+  var a = mpmMul(mpmTrans(F), F);
+  var v = mpmIdent();
+  for (var sweep = 0; sweep < 10; sweep++) {
+    for (var pair = 0; pair < 3; pair++) {
+      var p = 0; var q = 1;
+      if (pair == 1) { p = 0; q = 2; }
+      if (pair == 2) { p = 1; q = 2; }
+      let apq = a[q][p];
+      if (abs(apq) < 1e-12) { continue; }
+      let app = a[p][p];
+      let aqq = a[q][q];
+      let tau = (aqq - app) / (2.0 * apq);
+      var t: f32;
+      if (tau >= 0.0) { t = 1.0 / (tau + sqrt(1.0 + tau * tau)); }
+      else { t = -1.0 / (-tau + sqrt(1.0 + tau * tau)); }
+      let c = 1.0 / sqrt(1.0 + t * t);
+      let s = t * c;
+      var J = mpmIdent();
+      J[p][p] = c; J[q][q] = c; J[q][p] = s; J[p][q] = -s;
+      a = mpmMul(mpmTrans(J), mpmMul(a, J));
+      v = mpmMul(v, J);
+    }
+  }
+  let evals = vec3f(a[0][0], a[1][1], a[2][2]);
+  let sig = sqrt(max(evals, vec3f(0.0, 0.0, 0.0)));
+  let sigInv = vec3f(
+    select(0.0, 1.0 / sig.x, sig.x > 1e-5),
+    select(0.0, 1.0 / sig.y, sig.y > 1e-5),
+    select(0.0, 1.0 / sig.z, sig.z > 1e-5));
+  var diagInv = mpmIdent();
+  diagInv[0] = vec3f(sigInv.x, 0.0, 0.0);
+  diagInv[1] = vec3f(0.0, sigInv.y, 0.0);
+  diagInv[2] = vec3f(0.0, 0.0, sigInv.z);
+  let Sinv = mpmMul(v, mpmMul(diagInv, mpmTrans(v)));
+  let R = mpmMul(F, Sinv);
+  var out: MpmSvd;
+  out.U = mpmMul(R, v);
+  out.sig = sig;
+  out.V = v;
+  return out;
+}
+struct MpmConstResult { tau: vec3f, eNew: vec3f, projected: u32, apex: u32 };
+// The dpv=6 return mapping in principal Hencky space (the CPU
+// twin is mpmConstitutiveStep in lib/gpgpuMpm.ts — same
+// formulas): s = 2 mu (e - tr/3), P = -K tr, q = sqrt(1.5 s.s),
+// f = q - eta P; apex when P < -cutoff; otherwise the closed-
+// form radial return with the non-associated potential etaPsi.
+fn mpmConstitutive(e: vec3f, mu: f32, bulkK: f32) -> MpmConstResult {
+  let trE = e.x + e.y + e.z;
+  let s = 2.0 * mu * (e - vec3f(trE / 3.0));
+  let P = -bulkK * trE;
+  let q = sqrt(1.5 * dot(s, s));
+  var out: MpmConstResult;
+  out.tau = s - vec3f(P);
+  out.eNew = e;
+  out.projected = 0u;
+  out.apex = 0u;
+  let f = q - u.eta * P;
+  if (f <= 0.0) { return out; }
+  if (P < -u.tensileCutoff) {
+    out.tau = vec3f(0.0);
+    out.eNew = vec3f(0.0);
+    out.apex = 1u;
+    return out;
+  }
+  out.projected = 1u;
+  let dg = f / (3.0 * mu + u.eta * bulkK * u.etaPsi);
+  let qn = q - 3.0 * mu * dg;
+  let Pn = P + bulkK * u.etaPsi * dg;
+  var sn = vec3f(0.0);
+  if (q > 1e-12) { sn = s * (qn / q); }
+  out.eNew = sn / (2.0 * mu) - vec3f(Pn / (3.0 * bulkK));
+  out.tau = sn - vec3f(Pn);
+  return out;
+}
+`;
+
+const MPM_INIT_WGSL = MPM_COMMON_WGSL + /* wgsl */ `
+@group(0) @binding(1) var<storage, read_write> stateF : array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> stateC : array<vec4f>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= u.nPart) { return; }
+  // State layout per particle (3 vec4f each): stateF rows of F
+  // in row-major order with Jp in slot 0's w:
+  //   [F00 F01 F02 Jp] [F10 F11 F12 -] [F20 F21 F22 -]
+  // stateC rows of C likewise (w unused). Init: F = I, Jp = 1,
+  // C = 0 (design section 1.3).
+  stateF[i * 3u + 0u] = vec4f(1.0, 0.0, 0.0, 1.0);
+  stateF[i * 3u + 1u] = vec4f(0.0, 1.0, 0.0, 0.0);
+  stateF[i * 3u + 2u] = vec4f(0.0, 0.0, 1.0, 0.0);
+  stateC[i * 3u + 0u] = vec4f(0.0);
+  stateC[i * 3u + 1u] = vec4f(0.0);
+  stateC[i * 3u + 2u] = vec4f(0.0);
+}
+`;
+
+const MPM_P2G_WGSL = MPM_COMMON_WGSL + /* wgsl */ `
+@group(0) @binding(1) var<storage, read>       mPos      : array<vec4f>;
+@group(0) @binding(2) var<storage, read>       mVel      : array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> stateF    : array<vec4f>;
+@group(0) @binding(4) var<storage, read>       stateC    : array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> gridMomMass : array<atomic<i32>>;
+@group(0) @binding(6) var<storage, read_write> mpmStats  : array<atomic<u32>>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= u.nPart) { return; }
+  let pos = mPos[i].xyz;
+  let vel = mVel[i].xyz;
+  let f0 = stateF[i * 3u + 0u];
+  let f1 = stateF[i * 3u + 1u];
+  let f2 = stateF[i * 3u + 2u];
+  let Jp = f0.w;
+  // F / C as column arrays: column c = (F0c, F1c, F2c).
+  var F = array<vec3f, 3>(
+    vec3f(f0.x, f1.x, f2.x), vec3f(f0.y, f1.y, f2.y), vec3f(f0.z, f1.z, f2.z));
+  let c0 = stateC[i * 3u + 0u];
+  let c1 = stateC[i * 3u + 1u];
+  let c2 = stateC[i * 3u + 2u];
+  let C = array<vec3f, 3>(
+    vec3f(c0.x, c1.x, c2.x), vec3f(c0.y, c1.y, c2.y), vec3f(c0.z, c1.z, c2.z));
+  // F update (MPM88 order, at P2G): F = (I + dt C) F.
+  var incr = mpmIdent();
+  for (var cc = 0; cc < 3; cc++) { incr[cc] = incr[cc] + u.dt * C[cc]; }
+  F = mpmMul(incr, F);
+  let sv = mpmSvd3(F);
+  let e = log(max(sv.sig, vec3f(1e-6)));
+  let harden = exp(u.hardening * (1.0 - Jp));
+  let res = mpmConstitutive(e, u.mu * harden, u.bulkK * harden);
+  if (res.projected != 0u) { atomicAdd(&mpmStats[0], 1u); }
+  if (res.apex != 0u) { atomicAdd(&mpmStats[1], 1u); }
+  // F = U diag(exp(eNew)) V^T; stress tau = U diag(tau) U^T
+  // (the returned Hencky stress — reading it back through a
+  // fixed-corotational formula would distort it, the PoC's
+  // measured rule).
+  var diagSig = mpmIdent();
+  let sigN = exp(res.eNew);
+  diagSig[0] = vec3f(sigN.x, 0.0, 0.0);
+  diagSig[1] = vec3f(0.0, sigN.y, 0.0);
+  diagSig[2] = vec3f(0.0, 0.0, sigN.z);
+  let Fn = mpmMul(sv.U, mpmMul(diagSig, mpmTrans(sv.V)));
+  stateF[i * 3u + 0u] = vec4f(Fn[0].x, Fn[1].x, Fn[2].x, Jp);
+  stateF[i * 3u + 1u] = vec4f(Fn[0].y, Fn[1].y, Fn[2].y, 0.0);
+  stateF[i * 3u + 2u] = vec4f(Fn[0].z, Fn[1].z, Fn[2].z, 0.0);
+  var diagTau = mpmIdent();
+  diagTau[0] = vec3f(res.tau.x, 0.0, 0.0);
+  diagTau[1] = vec3f(0.0, res.tau.y, 0.0);
+  diagTau[2] = vec3f(0.0, 0.0, res.tau.z);
+  let tauT = mpmMul(sv.U, mpmMul(diagTau, mpmTrans(sv.U)));
+  // affine = -dt * (4 pVol invDx^2) * tau + pMass * C
+  let coef = 4.0 * u.pVol * u.invDx * u.invDx;
+  var aff: array<vec3f, 3>;
+  for (var cc = 0; cc < 3; cc++) {
+    aff[cc] = (-u.dt * coef) * tauT[cc] + u.pMass * C[cc];
+  }
+  let dmin = vec3f(u.domainMinX, u.domainMinY, u.domainMinZ);
+  let gx = (pos - dmin) * u.invDx;
+  let base = vec3i(floor(gx - 0.5));
+  let fx = gx - vec3f(base);
+  let wx = mpmWeights1(fx.x); let wy = mpmWeights1(fx.y); let wz = mpmWeights1(fx.z);
+  for (var ox = 0; ox < 3; ox++) {
+    for (var oy = 0; oy < 3; oy++) {
+      for (var oz = 0; oz < 3; oz++) {
+        let node = base + vec3i(ox, oy, oz);
+        if (node.x < 0 || node.y < 0 || node.z < 0
+          || node.x >= i32(u.gridDimX) || node.y >= i32(u.gridDimY) || node.z >= i32(u.gridDimZ)) { continue; }
+        let dpos = (vec3f(f32(ox), f32(oy), f32(oz)) - fx) * u.dx;
+        let weight = wx[ox] * wy[oy] * wz[oz];
+        let mom = weight * (u.pMass * vel + aff[0] * dpos.x + aff[1] * dpos.y + aff[2] * dpos.z);
+        let id = mpmNodeId(node.x, node.y, node.z) * 4u;
+        atomicAdd(&gridMomMass[id + 0u], i32(round(mom.x * u.scale)));
+        atomicAdd(&gridMomMass[id + 1u], i32(round(mom.y * u.scale)));
+        atomicAdd(&gridMomMass[id + 2u], i32(round(mom.z * u.scale)));
+        atomicAdd(&gridMomMass[id + 3u], i32(round(weight * u.pMass * u.scale)));
+      }
+    }
+  }
+}
+`;
+
+const MPM_GRID_WGSL = MPM_COMMON_WGSL + /* wgsl */ `
+@group(0) @binding(1) var<storage, read_write> gridMomMass : array<atomic<i32>>;
+@group(0) @binding(2) var<storage, read_write> gridVel : array<vec4f>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let id = gid.x;
+  let total = u.gridDimX * u.gridDimY * u.gridDimZ;
+  if (id >= total) { return; }
+  let mass = atomicLoad(&gridMomMass[id * 4u + 3u]);
+  var v = vec3f(0.0);
+  if (mass != 0) {
+    v = vec3f(
+      f32(atomicLoad(&gridMomMass[id * 4u + 0u])),
+      f32(atomicLoad(&gridMomMass[id * 4u + 1u])),
+      f32(atomicLoad(&gridMomMass[id * 4u + 2u]))) / f32(mass);
+  }
+  v.y += u.dt * u.gravityAccel;
+  let gx = i32(u.gridDimX); let gy = i32(u.gridDimY); let gz = i32(u.gridDimZ);
+  let x = i32(id % u.gridDimX);
+  let y = i32((id / u.gridDimX) % u.gridDimY);
+  let z = i32(id / (u.gridDimX * u.gridDimY));
+  // Boundary rules (design section 1.2): the floor layer is
+  // no-slip (registered section 2 skeleton); every face
+  // removes the outward normal component within the PoC's
+  // 3-node band.
+  if (y == 0) {
+    v = vec3f(0.0);
+  } else {
+    if (x < 3 && v.x < 0.0) { v.x = 0.0; }
+    if (x > gx - 4 && v.x > 0.0) { v.x = 0.0; }
+    if (y < 3 && v.y < 0.0) { v.y = 0.0; }
+    if (y > gy - 4 && v.y > 0.0) { v.y = 0.0; }
+    if (z < 3 && v.z < 0.0) { v.z = 0.0; }
+    if (z > gz - 4 && v.z > 0.0) { v.z = 0.0; }
+    // Floor weak form (opt-in, GS-18 premise retake
+    // section 7): at the lowest stencil node layer
+    // (y == 2), zero the tangential components after
+    // the normal removal above.
+    if (u.floorNoslipLowest != 0u && y == 2) { v.x = 0.0; v.z = 0.0; }
+  }
+  gridVel[id] = vec4f(v, 0.0);
+}
+`;
+
+const MPM_G2P_WGSL = MPM_COMMON_WGSL + /* wgsl */ `
+@group(0) @binding(1) var<storage, read>       gridVel : array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> stateC  : array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> mPos    : array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> mVel    : array<vec4f>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= u.nPart) { return; }
+  let posW = mPos[i].w;
+  let velW = mVel[i].w;
+  var pos = mPos[i].xyz;
+  let dmin = vec3f(u.domainMinX, u.domainMinY, u.domainMinZ);
+  let gx = (pos - dmin) * u.invDx;
+  let base = vec3i(floor(gx - 0.5));
+  let fx = gx - vec3f(base);
+  let wx = mpmWeights1(fx.x); let wy = mpmWeights1(fx.y); let wz = mpmWeights1(fx.z);
+  var vel = vec3f(0.0);
+  var C: array<vec3f, 3>;
+  C[0] = vec3f(0.0); C[1] = vec3f(0.0); C[2] = vec3f(0.0);
+  let factor = 4.0 * u.invDx * u.invDx;
+  for (var ox = 0; ox < 3; ox++) {
+    for (var oy = 0; oy < 3; oy++) {
+      for (var oz = 0; oz < 3; oz++) {
+        let node = base + vec3i(ox, oy, oz);
+        if (node.x < 0 || node.y < 0 || node.z < 0
+          || node.x >= i32(u.gridDimX) || node.y >= i32(u.gridDimY) || node.z >= i32(u.gridDimZ)) { continue; }
+        let dpos = (vec3f(f32(ox), f32(oy), f32(oz)) - fx) * u.dx;
+        let weight = wx[ox] * wy[oy] * wz[oz];
+        let gv = gridVel[mpmNodeId(node.x, node.y, node.z)].xyz;
+        vel += weight * gv;
+        C[0] += factor * weight * gv * dpos.x;
+        C[1] += factor * weight * gv * dpos.y;
+        C[2] += factor * weight * gv * dpos.z;
+      }
+    }
+  }
+  pos += u.dt * vel;
+  let lo = dmin + vec3f(3.0 * u.dx);
+  let hi = dmin + vec3f(f32(u.gridDimX) * u.dx, f32(u.gridDimY) * u.dx, f32(u.gridDimZ) * u.dx) - vec3f(3.0 * u.dx);
+  pos = clamp(pos, lo, hi);
+  mPos[i] = vec4f(pos, posW);
+  mVel[i] = vec4f(vel, velW);
+  stateC[i * 3u + 0u] = vec4f(C[0].x, C[1].x, C[2].x, 0.0);
+  stateC[i * 3u + 1u] = vec4f(C[0].y, C[1].y, C[2].y, 0.0);
+  stateC[i * 3u + 2u] = vec4f(C[0].z, C[1].z, C[2].z, 0.0);
+}
+`;
+
 // Fluid field advection (Phase 25): the WGSL twin of
 // FLUID_ADVECT_FRAG (components/gpgpuShaderSimulationFluid.ts) —
 // Semi-Lagrangian backward trace + 5-point Laplacian diffusion +
@@ -3114,6 +3484,30 @@ export type WebGPUComputeState = {
    * diagSnapshot is the latest completed pair readback. */
   diagFrameCounter: number;
   diagStagedFrame: number;
+  /** Per-buffer staged frames (DEM S62 supply fix): the
+   * frame whose copy most recently landed in stagingBuf /
+   * velStagingBuf, recorded independently at copy time.
+   * diagStagedFrame above keeps its pair meaning; these two
+   * survive asymmetric steps so a mirror read can be
+   * labelled with the step its bytes came from. */
+  diagPosFrame: number;
+  diagVelFrame: number;
+  /** Pair halves captured from the display mirror's own
+   * readbacks (DEM S62 supply fix). Promoted into
+   * diagSnapshot by captureDiagMirrorHalf when both halves
+   * carry the same frame. Only ever filled from a real map
+   * result — a timed-out mirror read contributes nothing. */
+  diagMirrorPos: WebGPUDiagMirrorHalf | null;
+  diagMirrorVel: WebGPUDiagMirrorHalf | null;
+  /** True once a diagnostic consumer has asked for the
+   * pair (refresh / pair readback). While true, the step's
+   * mirror site also takes the velocity mirror read so the
+   * pair can be assembled; production frames without a
+   * diagnostic hook never set it and see no extra read. */
+  diagPairWanted: boolean;
+  /** An on-demand paired capture (captureWebGPUDiagSnapshotOnDemand)
+   * is in flight. Collapses concurrent kicks into one capture. */
+  diagOnDemandPending: boolean;
   diagSnapshot: WebGPUDiagSnapshot | null;
   /** A diagnostic pair mapAsync is in flight. While true both
    * readbackPending flags are held so the display mirror cannot
@@ -3165,6 +3559,10 @@ export type WebGPUComputeState = {
    * first DEM-active step (see ensureGrainsDemState); a
    * DEM-off state allocates nothing and dispatches nothing. */
   dem: GrainsDemState | null;
+  /** MPM sand solver (GS-18 W2): lazily created on the first
+   * MPM-active step (see ensureMpmState); an MPM-off state
+   * allocates nothing and dispatches nothing. */
+  mpm: MpmState | null;
   /** Foundation Ki-2 GPU free list / alive list (wave C, see
    * lib/webgpuFreeList.ts): lazily created on the first
    * ensureWebGPUFreeList call; a state no consumer has
@@ -3331,6 +3729,49 @@ type GrainsDemState = {
   substepsLastFrame: number;
   statsPending: boolean;
   statsCache: { cellOverflow: number; slotOverflow: number };
+};
+
+/** MPM sand solver state (GS-18 W2): the pass pipelines, the
+ * shared uniform block, and the solver-owned buffers — the
+ * per-particle deformation state (F + Jp, and the APIC affine
+ * matrix C), the fixed-point grid accumulation and grid
+ * velocity, and the projection / apex counters. Positions and
+ * velocities stay in the shared ping-pong buffers: the MPM
+ * passes work on posOut / velOut in place and the standard
+ * position pass is skipped while MPM is active. */
+type MpmState = {
+  /** texSize | grid dims | dx signature; a change recreates. */
+  signature: string;
+  pipelines: {
+    init: GPUComputePipeline;
+    p2g: GPUComputePipeline;
+    grid: GPUComputePipeline;
+    g2p: GPUComputePipeline;
+  };
+  uBuf: GPUBuffer;
+  uData: Float32Array<ArrayBuffer>;
+  /** Per particle 3 vec4f: rows of F, Jp in slot 0's w. */
+  stateFBuf: GPUBuffer;
+  /** Per particle 3 vec4f: rows of C. */
+  stateCBuf: GPUBuffer;
+  /** Per node 4 i32: momentum xyz + mass, fixed-point atomic. */
+  gridMomMassBuf: GPUBuffer;
+  /** Per node vec4f grid velocity. */
+  gridVelBuf: GPUBuffer;
+  /** Projection / apex counters (2 u32 atomics). */
+  statsBuf: GPUBuffer;
+  statsStagingBuf: GPUBuffer;
+  /** State init (F = I, C = 0, Jp = 1) pending: set at
+   * creation and on every off->on transition. */
+  needsInit: boolean;
+  /** MPM was active on the previous stepped frame. */
+  wasActive: boolean;
+  /** Config-load epoch the state was initialised under. */
+  configEpoch: number;
+  framesStepped: number;
+  substepsLastFrame: number;
+  statsPending: boolean;
+  statsCache: { projCount: number; apexCount: number };
 };
 
 /** WGSL REP state (Grammar 2.0 stage 1, WGSL slice): the
@@ -3664,6 +4105,7 @@ export async function initWebGPUCompute(
     lastParticleLifeMatrix: null, readbackPending: false,
     velReadbackPending: false,
     diagFrameCounter: 0, diagStagedFrame: -1, diagSnapshot: null, diagReadbackPending: false,
+    diagPosFrame: -1, diagVelFrame: -1, diagMirrorPos: null, diagMirrorVel: null, diagPairWanted: false, diagOnDemandPending: false,
     fluidPipeline, fluidUBuf, fluidUData, fluidDummyBuf,
     fluidABuf: null, fluidBBuf: null, fluidPingIsA: true,
     flip3dPipelines, flipUBuf, flipUData, flipVelUBuf, flipVelUData,
@@ -3673,6 +4115,7 @@ export async function initWebGPUCompute(
     liveRep: null,
     flipGrid: null,
     dem: null,
+    mpm: null,
     freeList: null,
     sleeping: null,
     sleepingConsumption: false,
@@ -3860,6 +4303,92 @@ function destroyGrainsDemState(dem: GrainsDemState): void {
   dem.statsBuf.destroy();
   dem.statsStagingBuf.destroy();
   dem.prevPosBuf.destroy();
+}
+
+/** Create the MPM solver state on first use and recreate it
+ * when its signature (pool size, grid dims, cell size)
+ * changes — recreation is a full state-init trigger, as are
+ * state creation itself and an MPM off->on transition (both
+ * set needsInit, which the next step's init dispatch
+ * consumes). Buffers are WebGPU zero-initialised; the init
+ * dispatch writes F = I / C = 0 / Jp = 1 before any p2g pass
+ * reads them. */
+function ensureMpmState(
+  state: WebGPUComputeState,
+  mpm: WebGPUMpmParams,
+): MpmState | null {
+  const signature = [
+    state.texSize, mpm.gridDimX, mpm.gridDimY, mpm.gridDimZ,
+    mpm.dx.toFixed(6), mpm.domainMinX.toFixed(4), mpm.domainMinY.toFixed(4), mpm.domainMinZ.toFixed(4),
+  ].join('|');
+  if (state.mpm && state.mpm.signature === signature) return state.mpm;
+  if (state.mpm) destroyMpmState(state.mpm);
+  const { device } = state;
+  const N = state.texSize * state.texSize;
+  const nodes = mpm.gridDimX * mpm.gridDimY * mpm.gridDimZ;
+  const makePipeline = (
+    code: string,
+    types: Array<'uniform' | 'read-only-storage' | 'storage'>,
+  ): GPUComputePipeline => {
+    const layout = device.createBindGroupLayout({
+      entries: types.map((type, binding) => ({
+        binding,
+        visibility: GPUShaderStage.COMPUTE,
+        buffer: { type },
+      })),
+    });
+    return device.createComputePipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+      compute: { module: device.createShaderModule({ code }), entryPoint: 'main' },
+    });
+  };
+  const RO = 'read-only-storage' as const;
+  const RW = 'storage' as const;
+  const UN = 'uniform' as const;
+  const storageOpts = (size: number): GPUBufferDescriptor => ({
+    size,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+  });
+  try {
+    state.mpm = {
+      signature,
+      pipelines: {
+        init: makePipeline(MPM_INIT_WGSL, [UN, RW, RW]),
+        p2g: makePipeline(MPM_P2G_WGSL, [UN, RO, RO, RW, RO, RW, RW]),
+        grid: makePipeline(MPM_GRID_WGSL, [UN, RW, RW]),
+        g2p: makePipeline(MPM_G2P_WGSL, [UN, RO, RW, RW, RW]),
+      },
+      uBuf: device.createBuffer({ size: MPM_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+      uData: new Float32Array(new ArrayBuffer(MPM_UNIFORM_BYTES)),
+      stateFBuf: device.createBuffer(storageOpts(N * 48)),
+      stateCBuf: device.createBuffer(storageOpts(N * 48)),
+      gridMomMassBuf: device.createBuffer(storageOpts(nodes * 16)),
+      gridVelBuf: device.createBuffer(storageOpts(nodes * 16)),
+      statsBuf: device.createBuffer(storageOpts(16)),
+      statsStagingBuf: device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }),
+      needsInit: true,
+      wasActive: false,
+      configEpoch: -1,
+      framesStepped: 0,
+      substepsLastFrame: 0,
+      statsPending: false,
+      statsCache: { projCount: 0, apexCount: 0 },
+    };
+  } catch {
+    state.mpm = null;
+    return null;
+  }
+  return state.mpm;
+}
+
+function destroyMpmState(mpm: MpmState): void {
+  mpm.uBuf.destroy();
+  mpm.stateFBuf.destroy();
+  mpm.stateCBuf.destroy();
+  mpm.gridMomMassBuf.destroy();
+  mpm.gridVelBuf.destroy();
+  mpm.statsBuf.destroy();
+  mpm.statsStagingBuf.destroy();
 }
 
 /** Create the resident fluid grid on first use and seed both
@@ -4193,6 +4722,75 @@ export function getWebGPUGrainsDemStats(state: WebGPUComputeState): WebGPUGrains
   };
 }
 
+/** Per-frame MPM parameters for stepWebGPUCompute (GS-18 W2):
+ * the resolved plan values from resolveMpm / planMpmSubsteps
+ * (lib/gpgpuMpm.ts). `active` is the plan's verdict; the step
+ * additionally checks the device storage-buffer limit and the
+ * DEM precedence (the two replacement solvers never own the
+ * same frame — DEM, the older certified path, wins) before
+ * running the MPM group. */
+export interface WebGPUMpmParams {
+  active: boolean;
+  /** Substeps this frame and their dt (the caller's
+   * planMpmSubsteps result, guard pair applied). */
+  substeps: number;
+  subDt: number;
+  /** Lamé mu and bulk modulus K (hardening applies inside the
+   * constitutive via Jp). */
+  mu: number;
+  bulkK: number;
+  /** Cone factors at the plan's alignment (alpha applied). */
+  eta: number;
+  etaPsi: number;
+  tensileCutoff: number;
+  hardening: number;
+  particleMass: number;
+  particleVolume: number;
+  gridDimX: number;
+  gridDimY: number;
+  gridDimZ: number;
+  domainMinX: number;
+  domainMinY: number;
+  domainMinZ: number;
+  dx: number;
+  /** Floor weak form (GS-18 premise retake §7): when true,
+   *  the grid pass zeroes the tangential components at the
+   *  lowest stencil node layer (y = 2) after the normal
+   *  removal. False keeps the shipped floor form verbatim. */
+  floorNoslipLowest: boolean;
+  /** Config-load epoch (the DEM rule): a change since the
+   * state was initialised re-initialises the solver state.
+   * Optional: absent means the epoch rule never fires. */
+  configEpoch?: number;
+}
+
+/** Live MPM statistics for diagnostics / gates: the cumulative
+ * projection / apex counters (read back asynchronously; values
+ * lag by a frame or two) plus the CPU-side stepping state.
+ * The firing rates are counters / (framesStepped x substeps
+ * x N) at the caller's accounting. */
+export interface WebGPUMpmStats {
+  active: boolean;
+  framesStepped: number;
+  substepsLastFrame: number;
+  projCount: number;
+  apexCount: number;
+}
+
+export function getWebGPUMpmStats(state: WebGPUComputeState): WebGPUMpmStats {
+  const mpm = state.mpm;
+  if (!mpm) {
+    return { active: false, framesStepped: 0, substepsLastFrame: 0, projCount: 0, apexCount: 0 };
+  }
+  return {
+    active: mpm.wasActive,
+    framesStepped: mpm.framesStepped,
+    substepsLastFrame: mpm.substepsLastFrame,
+    projCount: mpm.statsCache.projCount,
+    apexCount: mpm.statsCache.apexCount,
+  };
+}
+
 
 /** The steering subset stepWebGPUCompute consumes (Phase 20). */
 export interface WebGPUSteeringParams {
@@ -4287,6 +4885,7 @@ export function stepWebGPUCompute(
   fluid?: WebGPUFluidParams | null,
   flip3d?: WebGPUFlip3dParams | null,
   dem?: WebGPUGrainsDemParams | null,
+  mpm?: WebGPUMpmParams | null,
 ): void {
   const { device, velPipeline, posPipeline, posABuf, posBBuf, velABuf, velBBuf, morphBuf, morphNormalBuf, initPosBuf, prevPosBuf, particleLifeBuf, velUBuf, posUBuf, texSize } = state;
   const N = texSize * texSize;
@@ -5043,8 +5642,90 @@ export function stepWebGPUCompute(
     }
   }
 
-  // Position pass (skipped while the DEM group ran).
-  if (!demRan) {
+  // MPM sand solver (GS-18 W2): while the MPM plan is active
+  // and the device granted enough storage buffers, the MPM
+  // pass group REPLACES the standard position pass — the same
+  // replacement shape as DEM. The two replacement solvers
+  // never own the same frame: DEM (the older certified path)
+  // takes precedence, so the MPM group engages only when DEM
+  // was not wanted at all. The velocity pass above already
+  // ran, but the MPM group does not consume its output: it
+  // seeds posOut / velOut from posIn / velIn and adds gravity
+  // itself inside gridUpdate (stopping point 6, the judged
+  // replacement form — other force keys are inert while MPM
+  // is active). Any failure to engage falls through to the
+  // standard position pass, so an MPM config can never end up
+  // with an unwritten posOut.
+  const mpmWanted = Boolean(mpm && mpm.active) && !demWanted;
+  if (!mpmWanted && state.mpm) state.mpm.wasActive = false;
+  let mpmRan = false;
+  let mpmStatsCopyQueued = false;
+  if (mpmWanted && state.device.limits.maxStorageBuffersPerShaderStage >= MPM_REQUIRED_STORAGE_BUFFERS) {
+    const ms = ensureMpmState(state, mpm!);
+    if (ms && mpm!.substeps > 0 && mpm!.subDt > 0) {
+      if (mpm!.configEpoch !== undefined && mpm!.configEpoch !== ms.configEpoch) {
+        ms.configEpoch = mpm!.configEpoch;
+        ms.needsInit = true;
+      }
+      const u = ms.uData;
+      const u32 = new Uint32Array(u.buffer);
+      u32[0] = N; u32[1] = mpm!.gridDimX; u32[2] = mpm!.gridDimY; u32[3] = mpm!.gridDimZ;
+      u[4] = mpm!.subDt; u[5] = mpm!.mu; u[6] = mpm!.bulkK; u[7] = mpm!.eta;
+      u[8] = mpm!.etaPsi; u[9] = mpm!.tensileCutoff; u[10] = mpm!.hardening;
+      u[11] = mpm!.particleMass; u[12] = mpm!.particleVolume;
+      // The shared gravity key, applied exactly as the
+      // velocity pass applies it (gravity x 9.8, downward).
+      u[13] = -9.8 * gravity;
+      u[14] = 1 / mpm!.dx; u[15] = mpm!.dx;
+      u[16] = mpm!.domainMinX; u[17] = mpm!.domainMinY; u[18] = mpm!.domainMinZ;
+      u[19] = MPM_FIXED_SCALE;
+      u32[20] = mpm!.floorNoslipLowest ? 1 : 0;
+      device.queue.writeBuffer(ms.uBuf, 0, u);
+
+      const P = ms.pipelines;
+      const dispatchMpm = (pipeline: GPUComputePipeline, bufs: GPUBuffer[], groups: number) => {
+        const bg = device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: ms.uBuf } },
+            ...bufs.map((buffer, i) => ({ binding: i + 1, resource: { buffer } })),
+          ],
+        });
+        const pass = enc.beginComputePass();
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(groups);
+        pass.end();
+      };
+      const particleGroups64 = Math.ceil(N / 64);
+      // Seed the owned buffers from the frame-start state
+      // (the DEM lifecycle's seeding role).
+      enc.copyBufferToBuffer(posIn, 0, posOut, 0, N * 16);
+      enc.copyBufferToBuffer(velIn, 0, velOut, 0, N * 16);
+      if (ms.needsInit || !ms.wasActive) {
+        dispatchMpm(P.init, [ms.stateFBuf, ms.stateCBuf], particleGroups64);
+        ms.needsInit = false;
+      }
+      const nodeGroups256 = Math.ceil((mpm!.gridDimX * mpm!.gridDimY * mpm!.gridDimZ) / 256);
+      for (let s = 0; s < mpm!.substeps; s++) {
+        enc.clearBuffer(ms.gridMomMassBuf);
+        dispatchMpm(P.p2g, [posOut, velOut, ms.stateFBuf, ms.stateCBuf, ms.gridMomMassBuf, ms.statsBuf], particleGroups64);
+        dispatchMpm(P.grid, [ms.gridMomMassBuf, ms.gridVelBuf], nodeGroups256);
+        dispatchMpm(P.g2p, [ms.gridVelBuf, ms.stateCBuf, posOut, velOut], particleGroups64);
+      }
+      mpmRan = true;
+      ms.framesStepped += 1;
+      ms.substepsLastFrame = mpm!.substeps;
+      ms.wasActive = true;
+      if (!ms.statsPending && ms.statsStagingBuf.mapState === 'unmapped') {
+        enc.copyBufferToBuffer(ms.statsBuf, 0, ms.statsStagingBuf, 0, 16);
+        mpmStatsCopyQueued = true;
+      }
+    }
+  }
+
+  // Position pass (skipped while the DEM or MPM group ran).
+  if (!demRan && !mpmRan) {
     const posBG = device.createBindGroup({
       layout: posPipeline.getBindGroupLayout(0),
       entries: [
@@ -5099,6 +5780,8 @@ export function stepWebGPUCompute(
   if (velCopyQueued) {
     enc.copyBufferToBuffer(velOut, 0, state.velStagingBuf, 0, N * 16);
   }
+  if (posCopyQueued) state.diagPosFrame = diagStepFrame;
+  if (velCopyQueued) state.diagVelFrame = diagStepFrame;
   if (posCopyQueued && velCopyQueued) {
     state.diagStagedFrame = diagStepFrame;
   } else if (posCopyQueued !== velCopyQueued) {
@@ -5124,6 +5807,24 @@ export function stepWebGPUCompute(
       })
       .catch(() => { /* keep the last known values */ })
       .finally(() => { ds.statsPending = false; });
+  }
+  // MPM (GS-18 W2): consume the queued projection / apex
+  // counter readback into the state cache, where the diag
+  // surface reads it (getWebGPUMpmStats). Fire-and-forget
+  // like the DEM stats above; failures keep the last values.
+  if (mpmStatsCopyQueued && state.mpm) {
+    const ms = state.mpm;
+    ms.statsPending = true;
+    noteCpuReadback('webgpu-mpm-stats');
+    ms.statsStagingBuf.mapAsync(GPUMapMode.READ, 0, 16)
+      .then(() => {
+        const view = new Uint32Array(ms.statsStagingBuf.getMappedRange(0, 16));
+        ms.statsCache.projCount = view[0];
+        ms.statsCache.apexCount = view[1];
+        ms.statsStagingBuf.unmap();
+      })
+      .catch(() => { /* keep the last known values */ })
+      .finally(() => { ms.statsPending = false; });
   }
   // Adaptive SPH stage 1: consume the queued grid stats
   // readback (overflow drops of the last build) into the
@@ -5161,6 +5862,33 @@ export function stepWebGPUCompute(
   }
 }
 
+/** DEM S62 supply fix: capture one half of the diagnostic
+ * pair from a display mirror readback's real map result.
+ * `frame` is the staged-frame record read when the mirror
+ * call started; it cannot advance while that staging buffer
+ * is mapped or a readback is pending (the step queues no
+ * copy then), so it names the step `data` came from. When
+ * both halves carry the same frame they are promoted into
+ * diagSnapshot and cleared. Called ONLY from the mirror
+ * readbacks' real-map path — a timed-out or failed read
+ * never reaches here, so no substitute data can promote. */
+function captureDiagMirrorHalf(
+  state: WebGPUComputeState,
+  kind: 'pos' | 'vel',
+  frame: number,
+  data: Float32Array,
+): void {
+  if (frame < 0) return;
+  if (kind === 'pos') state.diagMirrorPos = { frame, data };
+  else state.diagMirrorVel = { frame, data };
+  const snap = assembleWebGPUDiagPair(state.diagMirrorPos, state.diagMirrorVel, performance.now());
+  if (snap && (!state.diagSnapshot || snap.frame > state.diagSnapshot.frame)) {
+    state.diagSnapshot = snap;
+    state.diagMirrorPos = null;
+    state.diagMirrorVel = null;
+  }
+}
+
 /** Async readback of position data. Returns Float32Array (RGBA per particle).
  *  lastResult: 前フレームのデータ。mapAsyncがタイムアウトした場合に返すフォールバック。
  */
@@ -5175,6 +5903,7 @@ export async function readbackWebGPUPositions(
   if (state.readbackPending || state.stagingBuf.mapState !== 'unmapped') {
     return fallback;
   }
+  const stagedFrameAtEntry = state.diagPosFrame;
 
   state.readbackPending = true;
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -5193,6 +5922,7 @@ export async function readbackWebGPUPositions(
       const range = state.stagingBuf.getMappedRange(0, N * 16);
       const result = new Float32Array(range.slice(0));
       state.stagingBuf.unmap();
+      captureDiagMirrorHalf(state, 'pos', stagedFrameAtEntry, result);
       return result;
     })
     .catch(() => fallback)
@@ -5228,6 +5958,7 @@ export async function readbackWebGPUVelocities(
   if (state.velReadbackPending || state.velStagingBuf.mapState !== 'unmapped') {
     return fallback;
   }
+  const stagedFrameAtEntry = state.diagVelFrame;
 
   state.velReadbackPending = true;
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -5246,6 +5977,7 @@ export async function readbackWebGPUVelocities(
       const range = state.velStagingBuf.getMappedRange(0, N * 16);
       const result = new Float32Array(range.slice(0));
       state.velStagingBuf.unmap();
+      captureDiagMirrorHalf(state, 'vel', stagedFrameAtEntry, result);
       return result;
     })
     .catch(() => fallback)
@@ -5279,6 +6011,7 @@ export async function readbackWebGPUVelocities(
  * Called from the ?diag=1 hook's captureState(); a no-op cost
  * when no hook asks. */
 export function refreshWebGPUDiagSnapshot(state: WebGPUComputeState): void {
+  state.diagPairWanted = true;
   if (state.diagReadbackPending) return;
   const frame = state.diagStagedFrame;
   if (frame < 0) return;
@@ -5313,6 +6046,73 @@ export function refreshWebGPUDiagSnapshot(state: WebGPUComputeState): void {
     });
 }
 
+/** On-demand diagnostic pair capture (DEM S62 follow-up:
+ * snapshot freshness defect, column 12 attempt 1). The two
+ * older routes can starve in heavy scenes: the staged-pair
+ * refresh needs both shared staging buffers free at call
+ * time, and the mirror assembly needs the two mirror maps
+ * to land on the same step — under a 16k-particle DEM load
+ * the mirror maps time out or skew across steps, so no new
+ * pair ever promotes and consumers keep serving the last
+ * one. This route is the floor that always progresses: it
+ * copies the CURRENT ping buffers (pingIsA selects them,
+ * exactly as the next step will read them) into throwaway
+ * staging buffers and maps both, never touching the shared
+ * staging pair or the mirror cadence. The copies queue
+ * after every step submitted so far, so the bytes are the
+ * output of the step the frame label names
+ * (state.diagFrameCounter, read in the same synchronous
+ * run as the submit, so no step can interleave between
+ * the label and the copies). A failed or contended attempt
+ * keeps the previous snapshot. Concurrent kicks collapse
+ * through diagOnDemandPending. */
+export async function captureWebGPUDiagSnapshotOnDemand(
+  state: WebGPUComputeState,
+  pingIsA: boolean,
+): Promise<WebGPUDiagSnapshot | null> {
+  if (state.diagOnDemandPending) return state.diagSnapshot;
+  const frame = state.diagFrameCounter;
+  if (frame < 0) return state.diagSnapshot;
+  if (state.diagSnapshot && state.diagSnapshot.frame >= frame) return state.diagSnapshot;
+  state.diagOnDemandPending = true;
+  const N = state.texSize * state.texSize;
+  const posBuf = pingIsA ? state.posABuf : state.posBBuf;
+  const velBuf = pingIsA ? state.velABuf : state.velBBuf;
+  let stagingPos: GPUBuffer | undefined;
+  let stagingVel: GPUBuffer | undefined;
+  try {
+    stagingPos = state.device.createBuffer({
+      size: N * 16,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    stagingVel = state.device.createBuffer({
+      size: N * 16,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const enc = state.device.createCommandEncoder();
+    enc.copyBufferToBuffer(posBuf, 0, stagingPos, 0, N * 16);
+    enc.copyBufferToBuffer(velBuf, 0, stagingVel, 0, N * 16);
+    state.device.queue.submit([enc.finish()]);
+    const read = async (buf: GPUBuffer): Promise<Float32Array> => {
+      await buf.mapAsync(GPUMapMode.READ, 0, N * 16);
+      const out = new Float32Array(buf.getMappedRange(0, N * 16).slice(0));
+      buf.unmap();
+      return out;
+    };
+    const [positions, velocities] = await Promise.all([read(stagingPos), read(stagingVel)]);
+    if (!state.diagSnapshot || frame >= state.diagSnapshot.frame) {
+      state.diagSnapshot = { positions, velocities, frame, capturedAtMs: performance.now() };
+    }
+    return state.diagSnapshot;
+  } catch {
+    return state.diagSnapshot;
+  } finally {
+    stagingPos?.destroy();
+    stagingVel?.destroy();
+    state.diagOnDemandPending = false;
+  }
+}
+
 /** Await the diagnostic pair staged by the latest stepped
  * frame (ETC-DIAG). The shared frame provider behind the
  * deterministic capture and the state-cache capture is called
@@ -5320,20 +6120,35 @@ export function refreshWebGPUDiagSnapshot(state: WebGPUComputeState): void {
  * step: serving whichever snapshot happened to complete
  * earlier would mislabel an older step's state as this step's
  * sample, so this kicks the refresh and waits until the
- * stored snapshot covers the frame staged at call time. The
+ * stored snapshot covers the target frame — the frame
+ * staged at call time, or the latest stepped frame when
+ * nothing is staged (DEM S62 supply fix). The
  * pair's frame label therefore names the step its bytes came
- * from (at or after the staged frame — a later step may have
+ * from (at or after the target frame — a later step may have
  * staged a newer pair while waiting, which is still the
  * current stepped state, never an older one). Returns null
- * when nothing is staged or the readback does not complete
- * within timeoutMs; callers must treat null as "no valid
+ * when no pair covering the target completes within
+ * timeoutMs; callers must treat null as "no valid
  * readback" and refuse, never as licence to read another
  * route's targets. */
 export async function readbackWebGPUDiagSnapshotPair(
   state: WebGPUComputeState,
   timeoutMs = 20000,
+  pingIsA?: boolean,
 ): Promise<WebGPUDiagSnapshot | null> {
-  const target = state.diagStagedFrame;
+  state.diagPairWanted = true;
+  // DEM S62 supply fix: the target is the frame staged at
+  // call time when one is staged. In heavy scenes the
+  // staging is invalidated by asymmetric steps almost
+  // immediately, so when nothing is staged the target is
+  // the latest stepped frame and the wait below is served
+  // by the mirror-read assembly (captureDiagMirrorHalf):
+  // the pair is built from the display mirror's own
+  // readbacks, keyed by the per-buffer staged-frame
+  // records, instead of depending on a staged pair
+  // surviving in the buffers until a consumer arrives.
+  const stagedAtEntry = state.diagStagedFrame;
+  const target = stagedAtEntry >= 0 ? stagedAtEntry : state.diagFrameCounter;
   if (target < 0) return null;
   const deadline = performance.now() + timeoutMs;
   for (;;) {
@@ -5341,8 +6156,166 @@ export async function readbackWebGPUDiagSnapshotPair(
     const snap = state.diagSnapshot;
     if (snap && snap.frame >= target) return snap;
     if (performance.now() >= deadline) return null;
-    await new Promise((r) => setTimeout(r, 5));
+    if (pingIsA !== undefined) {
+      // Freshness floor: when the staged / mirror routes
+      // do not serve the target (heavy scenes starve both),
+      // capture the pair on demand from the current ping
+      // buffers instead of only polling.
+      await captureWebGPUDiagSnapshotOnDemand(state, pingIsA);
+    } else {
+      await new Promise((r) => setTimeout(r, 5));
+    }
   }
+}
+
+/** Diagnostic placement write port (DEM angle re-measure
+ * premise work, registration DEM_PLAN10_ANGLE_REMEASURE
+ * section 3; placement sheet approved 2026-12-01).
+ * Diag-only: the only caller is the ?diag=1 hook's
+ * writeParticlePlacement entry; no production path calls
+ * this and no config key gates it.
+ *
+ * Writes positions and velocities for the slot range
+ * [start, start + count) into the CURRENT PING'S INPUT
+ * buffers (pingIsA selects them, exactly as the next
+ * step will read them), so the write lands before the
+ * next step's lifecycle pass. Velocities are PRODUCT
+ * units (world per frame): the lifecycle pass converts
+ * dVel by (speed x 60) itself, so callers author values
+ * in the same units the config uses (the P1 pour's
+ * vel.y = -0.55 is such a value).
+ *
+ * DEM angular velocity (approved form (a)): while a DEM
+ * state exists, the range's angular velocity xyz is
+ * zeroed in the same call — the teleport rule clears
+ * history and re-inits orientation on displacement but
+ * does not zero spin, and the registration's premise
+ * check 6-1 expects the zeroing. The generation counter
+ * in w is preserved exactly (read-modify-write), and a
+ * post-write readback verifies both facts on the device
+ * before returning; the before/after w samples are
+ * returned as evidence for small ranges.
+ *
+ * The written particles are then ordinary particles:
+ * on the next step the lifecycle's teleport rule sees
+ * the displacement against prevPos and clears their
+ * contact history and re-inits their orientation. */
+export async function writeWebGPUParticlePlacement(
+  state: WebGPUComputeState,
+  pingIsA: boolean,
+  start: number,
+  positions: ArrayLike<number>,
+  velocities: ArrayLike<number>,
+): Promise<
+  | {
+      ok: true;
+      start: number;
+      count: number;
+      demActive: boolean;
+      angVelZeroed: boolean | null;
+      genPreserved: boolean | null;
+      angVelWBefore: number[] | null;
+      angVelWAfter: number[] | null;
+      /** Device readback of the input pos/vel range from
+       *  before the write (first slot, xyz). The
+       *  lifecycle's teleport rule measures displacement
+       *  against the previous frame's final positions,
+       *  so this is the value the written position is
+       *  compared against on the next step. */
+      posBefore: number[] | null;
+      /** Largest |readback - authored| across the whole
+       *  pos/vel range after the write; 0 means the
+       *  buffers the next step will read hold exactly
+       *  the authored values (premise check 6-1's
+       *  readback confirmation, taken on the device
+       *  because the diag snapshot pair does not
+       *  complete in live DEM scenes). */
+      posVelMaxDeviation: number | null;
+    }
+  | { ok: false; error: string }
+> {
+  const N = state.texSize * state.texSize;
+  if (!Number.isInteger(start) || start < 0 || start >= N) {
+    return { ok: false, error: `start ${start} out of range [0, ${N})` };
+  }
+  if (positions.length !== velocities.length || positions.length % 4 !== 0) {
+    return { ok: false, error: 'positions and velocities must be equal-length xyzw arrays' };
+  }
+  const count = positions.length / 4;
+  if (count < 1 || start + count > N) {
+    return { ok: false, error: `range [${start}, ${start + count}) exceeds particle count ${N}` };
+  }
+  const posData = Float32Array.from(positions as ArrayLike<number>);
+  const velData = Float32Array.from(velocities as ArrayLike<number>);
+  const posBuf = pingIsA ? state.posABuf : state.posBBuf;
+  const velBuf = pingIsA ? state.velABuf : state.velBBuf;
+  const byteOffset = start * 16;
+  // Device readback of a slot range of any state buffer
+  // (copy + map through a throwaway staging buffer).
+  const readRange = async (buf: GPUBuffer): Promise<Float32Array | null> => {
+    const staging = state.device.createBuffer({
+      size: count * 16,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    try {
+      const enc = state.device.createCommandEncoder();
+      enc.copyBufferToBuffer(buf, byteOffset, staging, 0, count * 16);
+      state.device.queue.submit([enc.finish()]);
+      await staging.mapAsync(GPUMapMode.READ, 0, count * 16);
+      const out = new Float32Array(staging.getMappedRange(0, count * 16).slice(0));
+      staging.unmap();
+      return out;
+    } catch {
+      return null;
+    } finally {
+      staging.destroy();
+    }
+  };
+  const posBeforeRead = await readRange(posBuf);
+  const posBefore = posBeforeRead ? [posBeforeRead[0], posBeforeRead[1], posBeforeRead[2]] : null;
+  state.device.queue.writeBuffer(posBuf, byteOffset, posData.buffer as ArrayBuffer, posData.byteOffset, posData.byteLength);
+  state.device.queue.writeBuffer(velBuf, byteOffset, velData.buffer as ArrayBuffer, velData.byteOffset, velData.byteLength);
+  const posAfterRead = await readRange(posBuf);
+  const velAfterRead = await readRange(velBuf);
+  let posVelMaxDeviation: number | null = null;
+  if (posAfterRead && velAfterRead) {
+    posVelMaxDeviation = 0;
+    for (let i = 0; i < count * 4; i++) {
+      posVelMaxDeviation = Math.max(
+        posVelMaxDeviation,
+        Math.abs(posAfterRead[i] - posData[i]),
+        Math.abs(velAfterRead[i] - velData[i]),
+      );
+    }
+  }
+
+  const dem = state.dem;
+  if (!dem) {
+    return { ok: true, start, count, demActive: false, angVelZeroed: null, genPreserved: null, angVelWBefore: null, angVelWAfter: null, posBefore, posVelMaxDeviation };
+  }
+  // Read-modify-write the angular velocity range: zero
+  // xyz, preserve w (the generation counter) exactly.
+  const readAngVelRange = (): Promise<Float32Array | null> => readRange(dem.angVelBuf);
+  const before = await readAngVelRange();
+  if (!before) return { ok: false, error: 'angVel readback failed before write' };
+  const zeroed = new Float32Array(count * 4);
+  const wBefore: number[] = [];
+  for (let i = 0; i < count; i++) {
+    zeroed[i * 4 + 3] = before[i * 4 + 3];
+    if (i < 8) wBefore.push(before[i * 4 + 3]);
+  }
+  state.device.queue.writeBuffer(dem.angVelBuf, byteOffset, zeroed.buffer as ArrayBuffer, zeroed.byteOffset, zeroed.byteLength);
+  const after = await readAngVelRange();
+  if (!after) return { ok: false, error: 'angVel readback failed after write' };
+  let angVelZeroed = true;
+  let genPreserved = true;
+  const wAfter: number[] = [];
+  for (let i = 0; i < count; i++) {
+    if (after[i * 4] !== 0 || after[i * 4 + 1] !== 0 || after[i * 4 + 2] !== 0) angVelZeroed = false;
+    if (after[i * 4 + 3] !== before[i * 4 + 3]) genPreserved = false;
+    if (i < 8) wAfter.push(after[i * 4 + 3]);
+  }
+  return { ok: true, start, count, demActive: true, angVelZeroed, genPreserved, angVelWBefore: wBefore, angVelWAfter: wAfter, posBefore, posVelMaxDeviation };
 }
 
 /** Foundation Ki-2 (wave C): lazily create the GPU free list
@@ -5745,6 +6718,7 @@ export function destroyWebGPUCompute(state: WebGPUComputeState): void {
   if (state.liveRep) destroyLiveRepState(state.liveRep);
   if (state.flipGrid) destroyFlip3dGrid(state.flipGrid);
   if (state.dem) destroyGrainsDemState(state.dem);
+  if (state.mpm) destroyMpmState(state.mpm);
   if (state.freeList) destroyWebgpuFreeList(state.freeList);
   if (state.sleepingConsumer) destroyWebgpuSleepingConsumer(state.sleepingConsumer);
   if (state.sleeping) destroyWebgpuSleeping(state.sleeping);

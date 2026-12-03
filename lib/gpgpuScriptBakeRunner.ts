@@ -49,6 +49,7 @@
 import {
   GpgpuScriptBakeStore,
   hashScriptOutputs,
+  hashScriptSource,
   resolveScriptBake,
   scriptAttrBakeColumns,
   scriptEmitterListFromOutputs,
@@ -184,6 +185,7 @@ export class GpgpuScriptBakeRunner {
   private readonly totalTimeoutMs: number;
   private worker: ScriptBakeWorkerLike | null = null;
   private readyPromise: Promise<WorkerReadyReply> | null = null;
+  private readySettle: ((reply: WorkerReadyReply) => void) | null = null;
   private startupMsValue = 0;
   private seq = 0;
   private pending = new Map<number, (reply: WorkerBakeReply) => void>();
@@ -208,26 +210,47 @@ export class GpgpuScriptBakeRunner {
     return this.startupMsValue;
   }
 
+  /** Settle the ready handshake exactly once (FIX-S2-RUNNER,
+   *  review S2 #3): every exit path of a Worker — error,
+   *  termination, a failed handshake — must settle it, or
+   *  ensureReady waiters hang forever. */
+  private settleReady(reply: WorkerReadyReply): void {
+    const settle = this.readySettle;
+    this.readySettle = null;
+    if (settle) settle(reply);
+  }
+
   private spawn(): ScriptBakeWorkerLike {
     const w = this.workerFactory();
     const t0 = performance.now();
     this.readyPromise = new Promise<WorkerReadyReply>((resolve) => {
+      this.readySettle = resolve;
       w.onmessage = (e: MessageEvent) => {
         const m = e.data as WorkerReadyReply | null;
         if (m && typeof m === 'object' && 'ready' in m) {
           this.startupMsValue = performance.now() - t0;
-          resolve(m); // a Promise resolves once; later messages fall through
+          this.settleReady(m); // settles once; later messages fall through
         }
         this.dispatch(e);
       };
     });
     w.onerror = () => {
+      this.settleReady({ ready: false, error: 'Worker でエラーが発生しました。' });
       for (const [, p] of this.pending) p({ id: -1, ok: false, error: 'Worker でエラーが発生しました。' });
       this.pending.clear();
       if (this.worker === w) this.worker = null;
     };
-    w.postMessage({ kind: 'init', indexURL: this.assetIndexUrl });
     this.worker = w;
+    try {
+      w.postMessage({ kind: 'init', indexURL: this.assetIndexUrl });
+    } catch {
+      // A synchronous throw here (a non-cloneable init
+      // payload cannot occur today, but the factory surface
+      // allows it) must not leave a half-spawned Worker
+      // whose handshake never settles.
+      this.settleReady({ ready: false, error: 'Worker の初期化メッセージを送信できませんでした。' });
+      if (this.worker === w) this.worker = null;
+    }
     return w;
   }
 
@@ -241,6 +264,10 @@ export class GpgpuScriptBakeRunner {
   }
 
   private killWorker(): void {
+    // Settle any in-flight handshake first: a waiter in
+    // ensureReady must observe the termination, not hang
+    // on a promise nobody will resolve (FIX-S2-RUNNER).
+    this.settleReady({ ready: false, error: 'Worker が終了されました。' });
     if (this.worker) {
       try { this.worker.terminate(); } catch { /* already gone */ }
       this.worker = null;
@@ -260,6 +287,10 @@ export class GpgpuScriptBakeRunner {
     if (!this.worker) this.spawn();
     const ready = await (this.readyPromise as Promise<WorkerReadyReply>);
     if (!ready.ready) {
+      // Drop the failed Worker so the NEXT call respawns
+      // instead of reusing a settled failure forever
+      // (FIX-S2-RUNNER, review S2 #3).
+      this.killWorker();
       return { ok: false, error: `Worker の初期化に失敗しました: ${ready.error ?? 'unknown'}` };
     }
     return { ok: true };
@@ -274,7 +305,8 @@ export class GpgpuScriptBakeRunner {
   private async callWorker(
     plan: { source: string; seed: number },
     request: ScriptBakeRequest,
-  ): Promise<{ reply: WorkerBakeReply; timedOut: boolean }> {
+    budgetMs?: number,
+  ): Promise<{ reply: WorkerBakeReply; timedOut: boolean; timeoutStage?: 'frame' | 'total' }> {
     const ready = await this.ensureReady();
     if (!ready.ok) {
       return { reply: { id: -1, ok: false, error: ready.error }, timedOut: false };
@@ -287,25 +319,49 @@ export class GpgpuScriptBakeRunner {
       vel: { buffer: sliceBuffer(inputs.vel), shape: [inputs.count, 3] },
       age: { buffer: sliceBuffer(inputs.age), shape: [inputs.count] },
     };
+    // The binding cap is the frame cap, tightened by the
+    // caller's remaining total budget when one is supplied
+    // (MED-03, review S2 #11): a total overrun is now detected
+    // when the budget runs out, not only after the frame cap
+    // or the call returns.
+    const capMs = budgetMs !== undefined
+      ? Math.min(this.frameTimeoutMs, Math.max(0, budgetMs))
+      : this.frameTimeoutMs;
+    const capStage: 'frame' | 'total' =
+      budgetMs !== undefined && budgetMs < this.frameTimeoutMs ? 'total' : 'frame';
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         this.killWorker();
         resolve({
-          reply: { id, ok: false, error: `フレーム実行時間が上限 ${this.frameTimeoutMs}ms を超えたため Worker を終了しました。` },
+          reply: { id, ok: false, error: capStage === 'total'
+            ? `呼び出し全体の実行時間が上限 ${this.totalTimeoutMs}ms を超えたため Worker を終了しました。`
+            : `フレーム実行時間が上限 ${this.frameTimeoutMs}ms を超えたため Worker を終了しました。` },
           timedOut: true,
+          timeoutStage: capStage,
         });
-      }, this.frameTimeoutMs);
+      }, capMs);
       this.pending.set(id, (reply) => { clearTimeout(timer); resolve({ reply, timedOut: false }); });
-      w.postMessage({
-        id,
-        source: plan.source,
-        seed: plan.seed,
-        count: inputs.count,
-        params: request.params ?? {},
-        declaredChannels: [...(request.declaredChannels ?? [])],
-        inputs: wireInputs,
-      });
+      try {
+        w.postMessage({
+          id,
+          source: plan.source,
+          seed: plan.seed,
+          count: inputs.count,
+          params: request.params ?? {},
+          declaredChannels: [...(request.declaredChannels ?? [])],
+          inputs: wireInputs,
+        });
+      } catch {
+        // A synchronous postMessage throw (DataCloneError
+        // on an uncloneable payload) must disarm the cap
+        // timer and the pending entry here: a leaked timer
+        // would fire later and kill whatever Worker is
+        // current then (FIX-S2-RUNNER, review S2 #4).
+        clearTimeout(timer);
+        this.pending.delete(id);
+        resolve({ reply: { id, ok: false, error: 'Worker へのメッセージ送信に失敗しました。' }, timedOut: false });
+      }
     });
   }
 
@@ -352,21 +408,24 @@ export class GpgpuScriptBakeRunner {
     // The total cap's clock starts here — after the ready
     // handshake — so startup is outside it.
     const deadline = performance.now() + this.totalTimeoutMs;
-    const { reply, timedOut } = await this.callWorker(plan, request);
-    if (timedOut) return fail(reply.error ?? 'フレーム実行時間が上限を超えました。', { timedOut: true, timeoutStage: 'frame' });
+    const { reply, timedOut, timeoutStage } = await this.callWorker(plan, request, deadline - performance.now());
+    if (timedOut) {
+      return timeoutStage === 'total'
+        ? fail(`呼び出し全体の実行時間が上限 ${this.totalTimeoutMs}ms を超えました。`, { timedOut: true, timeoutStage: 'total' })
+        : fail(reply.error ?? 'フレーム実行時間が上限を超えました。', { timedOut: true, timeoutStage: 'frame' });
+    }
     if (!reply.ok) return fail(reply.error ?? 'Worker 実行に失敗しました。');
     if (performance.now() > deadline) {
       this.killWorker();
       return fail(`呼び出し全体の実行時間が上限 ${this.totalTimeoutMs}ms を超えました。`, { timedOut: true, timeoutStage: 'total' });
     }
-    const outputs: Record<string, Float32Array> = {};
-    for (const [name, buf] of Object.entries(reply.outputs ?? {})) {
-      outputs[name] = new Float32Array(buf);
-    }
+    const decoded = decodeWorkerOutputs(reply.outputs);
+    if (!decoded.ok) return fail(decoded.error);
+    const outputs = decoded.outputs;
     const adopted = this.adopt(plan.target, outputs, request);
     if (!adopted.ok) return fail(adopted.error);
     const hash = hashScriptOutputs(outputs);
-    this.store.recordGoodBake(outputs, hash);
+    this.store.recordGoodBake(outputs, hash, { sourceHash: hashScriptSource(plan.source), target: plan.target });
     return {
       ok: true,
       target: plan.target,
@@ -424,19 +483,20 @@ export class GpgpuScriptBakeRunner {
       const frames: ScriptBakeSuccess[] = [];
       for (let i = 0; i < requests.length; i++) {
         const request = requests[i];
-        const { reply, timedOut } = await this.callWorker(plan, request);
+        const { reply, timedOut, timeoutStage } = await this.callWorker(plan, request, deadline - performance.now());
         if (timedOut) {
-          return fail(`フレーム ${i} の実行時間が上限 ${this.frameTimeoutMs}ms を超えたため Worker を終了しました。`, { timedOut: true, timeoutStage: 'frame' });
+          return timeoutStage === 'total'
+            ? fail(`呼び出し全体の実行時間が上限 ${this.totalTimeoutMs}ms を超えました (フレーム ${i})。`, { timedOut: true, timeoutStage: 'total' })
+            : fail(`フレーム ${i} の実行時間が上限 ${this.frameTimeoutMs}ms を超えたため Worker を終了しました。`, { timedOut: true, timeoutStage: 'frame' });
         }
         if (!reply.ok) return fail(reply.error ?? 'Worker 実行に失敗しました。');
         if (performance.now() > deadline) {
           this.killWorker();
           return fail(`呼び出し全体の実行時間が上限 ${this.totalTimeoutMs}ms を超えました (フレーム ${i})。`, { timedOut: true, timeoutStage: 'total' });
         }
-        const outputs: Record<string, Float32Array> = {};
-        for (const [name, buf] of Object.entries(reply.outputs ?? {})) {
-          outputs[name] = new Float32Array(buf);
-        }
+        const decoded = decodeWorkerOutputs(reply.outputs);
+        if (!decoded.ok) return fail(decoded.error);
+        const outputs = decoded.outputs;
         const adopted = this.adopt(plan.target, outputs, request);
         if (!adopted.ok) return fail(adopted.error);
         frames.push({
@@ -460,7 +520,7 @@ export class GpgpuScriptBakeRunner {
       for (const frame of frames) {
         lastHash = hashScriptOutputs(frame.outputs);
         frame.hash = lastHash;
-        this.store.recordGoodBake(frame.outputs, lastHash);
+        this.store.recordGoodBake(frame.outputs, lastHash, { sourceHash: hashScriptSource(plan.source), target: plan.target });
       }
       return { ok: true, frames, hash: lastHash, startupMs: startedBefore ? 0 : this.startupMsValue };
     });
@@ -472,6 +532,26 @@ export class GpgpuScriptBakeRunner {
   dispose(): void {
     this.killWorker();
   }
+}
+
+/**
+ * Decode a Worker reply's output buffers. A corrupt reply
+ * (a buffer whose byte length is not a multiple of 4, or not
+ * an ArrayBuffer at all) must become a clean bake failure,
+ * not a RangeError escaping the call (MED-03, review S2 #11).
+ */
+function decodeWorkerOutputs(
+  raw: Record<string, ArrayBuffer> | undefined,
+): { ok: true; outputs: Record<string, Float32Array> } | { ok: false; error: string } {
+  const outputs: Record<string, Float32Array> = {};
+  for (const [name, buf] of Object.entries(raw ?? {})) {
+    if (!(buf instanceof ArrayBuffer) || buf.byteLength % 4 !== 0) {
+      const size = buf instanceof ArrayBuffer ? `${buf.byteLength}` : '?';
+      return { ok: false, error: `Worker の応答に壊れた出力が含まれています (${name}: ${size} バイト)。` };
+    }
+    outputs[name] = new Float32Array(buf);
+  }
+  return { ok: true, outputs };
 }
 
 function sliceBuffer(a: Float32Array): ArrayBuffer {

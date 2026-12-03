@@ -385,6 +385,168 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
               )}
             </div>
             <div className="mt-3 border-t border-white/10 pt-3">
+              <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">PBR Material (PBR-1)</div>
+              <Toggle
+                label="PBR Enabled"
+                value={config.gpgpuPbrEnabled}
+                options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+                onChange={(v) => updateConfig('gpgpuPbrEnabled', v)}
+              />
+              <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+                Principled BSDFコア（GGX＋Schlick＋クリアコート＋表面下散乱＋手続き環境IBL）で対象の描画をシェーディングします。直接光は上の 3D ライト（位置・強さ・半径）を使います。既定OFFで、OFFの間は従来と完全同一です。
+              </div>
+              {config.gpgpuPbrEnabled && (
+                <>
+                  <Toggle
+                    label="PBR Target"
+                    value={config.gpgpuPbrTarget}
+                    options={[{ label: 'Points', val: 'points' as const }, { label: 'Geometry', val: 'geometry' as const }, { label: 'Both', val: 'both' as const }]}
+                    onChange={(v) => updateConfig('gpgpuPbrTarget', v)}
+                  />
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] opacity-70">Base Color</span>
+                    <input
+                      type="color"
+                      value={config.gpgpuPbrBaseColor}
+                      onChange={(e) => updateConfig('gpgpuPbrBaseColor', e.target.value)}
+                      className="h-8 w-12 cursor-pointer rounded border border-white/20 bg-transparent p-0.5"
+                    />
+                    <span className="font-mono text-[10px] opacity-60">{config.gpgpuPbrBaseColor.toUpperCase()}</span>
+                    <button onClick={() => updateConfig('gpgpuPbrBaseColor', '#9e9ea3')} className="ml-auto rounded border border-white/15 bg-white/5 px-2 py-1 text-[9px] uppercase hover:bg-white/10">Reset</button>
+                  </div>
+                  <Slider label="PBR Metallic" value={config.gpgpuPbrMetallic} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrMetallic', v)} />
+                  <Slider label="PBR Roughness" value={config.gpgpuPbrRoughness} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrRoughness', v)} />
+                  <Slider label="PBR Specular Level" value={config.gpgpuPbrSpecularLevel} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrSpecularLevel', v)} />
+                  <Slider label="PBR Clearcoat" value={config.gpgpuPbrClearcoat} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrClearcoat', v)} />
+                  <Slider label="PBR Clearcoat Roughness" value={config.gpgpuPbrClearcoatRoughness} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrClearcoatRoughness', v)} />
+                  <Slider label="PBR Subsurface" value={config.gpgpuPbrSubsurface} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrSubsurface', v)} />
+                  <Slider label="PBR Env Intensity" value={config.gpgpuPbrEnvIntensity} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuPbrEnvIntensity', v)} />
+                </>
+              )}
+            </div>
+            <div className="mt-3 border-t border-white/10 pt-3">
+              <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">PBR Render (PBR-2)</div>
+              <Toggle
+                label="Render Full (PT書き出し)"
+                value={config.gpgpuPbrRenderFull}
+                options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+                onChange={(v) => updateConfig('gpgpuPbrRenderFull', v)}
+              />
+              <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+                書き出しにWebGPUパストレーシング（球＋地面／粒子クラウド、AOV 6種、動画の回転＋モーションブラー）を使います。マテリアルとライトは上の PBR Material と 3D ライトを使います。既定OFFで、OFFの間は従来と完全同一です。
+              </div>
+              {config.gpgpuPbrRenderFull && (
+                <>
+                  <Slider label="Render Quality (tier)" value={config.gpgpuPbrRenderQuality} min={1} max={4} step={1} onChange={(v) => updateConfig('gpgpuPbrRenderQuality', v)} />
+                  <Slider label="Render Samples" value={config.gpgpuPbrRenderSamples} min={4} max={4096} step={4} onChange={(v) => updateConfig('gpgpuPbrRenderSamples', v)} />
+                </>
+              )}
+            </div>
+            <div className="mt-3 border-t border-white/10 pt-3">
+              <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">PBR Extensions (PBR-3)</div>
+              <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+                書き出しレンダーの拡張群（PT拡張 B1〜B9）です。全て既定で従来形（PBR-2の振る舞い）になり、ONにしたものだけが効きます。ライトの個別編集は別ウィンドウで行います（この節はプリセットまで）。
+              </div>
+              <div className="mt-2 text-[9px] uppercase tracking-widest opacity-60">表面下・表面模様（質感）</div>
+              <Toggle
+                label="SSS Enabled（表面下散乱）"
+                value={config.gpgpuPbrSssEnabled}
+                options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+                onChange={(v) => updateConfig('gpgpuPbrSssEnabled', v)}
+              />
+              {config.gpgpuPbrSssEnabled && (
+                <Slider label="SSS Radius" value={config.gpgpuPbrSssRadius} min={0.05} max={10} step={0.05} onChange={(v) => updateConfig('gpgpuPbrSssRadius', v)} />
+              )}
+              <Toggle
+                label="Texture Mode（表面模様）"
+                value={config.gpgpuPbrTexMode}
+                options={[{ label: 'None', val: 'none' as const }, { label: 'Checker', val: 'checker' as const }, { label: 'Bands', val: 'bands' as const }]}
+                onChange={(v) => updateConfig('gpgpuPbrTexMode', v)}
+              />
+              {config.gpgpuPbrTexMode !== 'none' && (
+                <>
+                  <Slider label="Texture Scale" value={config.gpgpuPbrTexScale} min={0.1} max={20} step={0.1} onChange={(v) => updateConfig('gpgpuPbrTexScale', v)} />
+                  <Slider label="Texture Strength" value={config.gpgpuPbrTexStrength} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrTexStrength', v)} />
+                </>
+              )}
+              <div className="mt-2 text-[9px] uppercase tracking-widest opacity-60">品質・AOV（書き出し）</div>
+              <Toggle
+                label="Adaptive Sampling（適応）"
+                value={config.gpgpuPbrRenderAdaptive}
+                options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+                onChange={(v) => updateConfig('gpgpuPbrRenderAdaptive', v)}
+              />
+              {config.gpgpuPbrRenderAdaptive && (
+                <Slider label="Adaptive Tau" value={config.gpgpuPbrRenderAdaptiveTau} min={0.005} max={0.2} step={0.005} onChange={(v) => updateConfig('gpgpuPbrRenderAdaptiveTau', v)} />
+              )}
+              <Toggle
+                label="Denoise（à-trous）"
+                value={config.gpgpuPbrRenderDenoise}
+                options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+                onChange={(v) => updateConfig('gpgpuPbrRenderDenoise', v)}
+              />
+              <Toggle
+                label="Spectral（ヒーロー波長）"
+                value={config.gpgpuPbrRenderSpectral}
+                options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+                onChange={(v) => updateConfig('gpgpuPbrRenderSpectral', v)}
+              />
+              {config.gpgpuPbrRenderSpectral && (
+                <Slider label="Dispersion" value={config.gpgpuPbrRenderDispersion} min={0} max={3} step={0.05} onChange={(v) => updateConfig('gpgpuPbrRenderDispersion', v)} />
+              )}
+              <Toggle
+                label="Cryptomatte AOV"
+                value={config.gpgpuPbrRenderCryptomatte}
+                options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+                onChange={(v) => updateConfig('gpgpuPbrRenderCryptomatte', v)}
+              />
+              <Toggle
+                label="ReSTIR Direct（リザーバ核）"
+                value={config.gpgpuPbrRenderRestir}
+                options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+                onChange={(v) => updateConfig('gpgpuPbrRenderRestir', v)}
+              />
+              <Toggle
+                label="Caustic Mode"
+                value={config.gpgpuPbrRenderCausticMode}
+                options={[{ label: 'Approx', val: 'approx' as const }, { label: 'Physical', val: 'physical' as const }, { label: 'Off', val: 'off' as const }]}
+                onChange={(v) => updateConfig('gpgpuPbrRenderCausticMode', v)}
+              />
+              {config.gpgpuPbrRenderCausticMode === 'physical' && (
+                <Slider label="Caustic Scale" value={config.gpgpuPbrRenderCausticScale} min={0} max={10000} step={10} onChange={(v) => updateConfig('gpgpuPbrRenderCausticScale', v)} />
+              )}
+              <div className="mt-2 text-[9px] uppercase tracking-widest opacity-60">環境／ライト</div>
+              <Toggle
+                label="Light Preset"
+                value={config.gpgpuPbrLightPreset}
+                options={[{ label: 'Single', val: 'single' as const }, { label: 'Studio', val: 'studio' as const }]}
+                onChange={(v) => updateConfig('gpgpuPbrLightPreset', v)}
+              />
+              <Toggle
+                label="Fog Enabled（霧・媒質）"
+                value={config.gpgpuPbrFogEnabled}
+                options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+                onChange={(v) => updateConfig('gpgpuPbrFogEnabled', v)}
+              />
+              {config.gpgpuPbrFogEnabled && (
+                <>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] opacity-70">Fog Color</span>
+                    <input
+                      type="color"
+                      value={config.gpgpuPbrFogColor}
+                      onChange={(e) => updateConfig('gpgpuPbrFogColor', e.target.value)}
+                      className="h-8 w-12 cursor-pointer rounded border border-white/20 bg-transparent p-0.5"
+                    />
+                    <span className="font-mono text-[10px] opacity-60">{config.gpgpuPbrFogColor.toUpperCase()}</span>
+                    <button onClick={() => updateConfig('gpgpuPbrFogColor', '#f4f6f9')} className="ml-auto rounded border border-white/15 bg-white/5 px-2 py-1 text-[9px] uppercase hover:bg-white/10">Reset</button>
+                  </div>
+                  <Slider label="Fog Density" value={config.gpgpuPbrFogDensity} min={0} max={0.5} step={0.005} onChange={(v) => updateConfig('gpgpuPbrFogDensity', v)} />
+                  <Slider label="Fog Anisotropy" value={config.gpgpuPbrFogAnisotropy} min={-0.95} max={0.95} step={0.01} onChange={(v) => updateConfig('gpgpuPbrFogAnisotropy', v)} />
+                </>
+              )}
+            </div>
+            <div className="mt-3 border-t border-white/10 pt-3">
               <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">Shadow / Fog Self-Shadow (Phase Z)</div>
               <Toggle
                 label="Shadow Enabled (シャドウ（遮蔽マップ近似）)"

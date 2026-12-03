@@ -238,7 +238,8 @@ export function parseBridgeMessage(input: unknown): BridgeMessage | null {
     return m as unknown as AckMessage;
   }
   if (m.type === 'nack') {
-    if (!isNonEmptyString(m.id) || !isValidBridgeChannel(m.channel)) return null;
+    if (!isNonEmptyString(m.id) || !isValidBridgeChannel(m.channel) || !isGeneration(m.generation))
+      return null;
     const reasons: NackReason[] = [
       'unknown-channel',
       'stale-generation',
@@ -247,6 +248,16 @@ export function parseBridgeMessage(input: unknown): BridgeMessage | null {
       'wrong-sink-kind',
     ];
     if (!reasons.includes(m.reason as NackReason)) return null;
+    // currentGeneration は送信側の採番表へ採用される値なので、
+    // 世代として妥当な形（0以上の整数）でなければメッセージ自体を弾く。
+    // Infinity や小数が入り込むと以降の採番が恒久的に壊れる。
+    if (
+      m.currentGeneration !== undefined &&
+      (typeof m.currentGeneration !== 'number' ||
+        !Number.isInteger(m.currentGeneration) ||
+        m.currentGeneration < 0)
+    )
+      return null;
     return m as unknown as NackMessage;
   }
   return null;
@@ -486,12 +497,25 @@ export class BridgeSender {
       this.pending.delete(res.id);
       return;
     }
-    if (res.reason === 'stale-generation' && typeof res.currentGeneration === 'number') {
+    if (
+      res.reason === 'stale-generation' &&
+      typeof res.currentGeneration === 'number' &&
+      Number.isInteger(res.currentGeneration) &&
+      res.currentGeneration >= 0
+    ) {
       this.pending.delete(res.id);
       const cur = this.generations.get(res.channel) ?? 0;
       if (res.currentGeneration > cur) this.generations.set(res.channel, res.currentGeneration);
     }
     // それ以外の nack は pending に残す（payload を直して同じ世代で送り直す判断は呼び出し側）。
+    // 送り直さないと判断した場合は dropPending で取り下げること。
+  }
+
+  /** 未確認の差し替えを取り下げる。resendPending の対象から外れる。
+   *  戻り値は「その id の pending が実在して消えたか」。
+   *  差し替えは「新しいメッセージを build してから古い方を drop」する形で行う。 */
+  dropPending(id: string): boolean {
+    return this.pending.delete(id);
   }
 
   /** ack が来ていない差し替えを、同じ id・同じ世代のまま再送する。 */

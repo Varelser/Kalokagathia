@@ -6,7 +6,7 @@ import {
   type ParticleLifeBehaviorOptions,
   type Vec3Like,
 } from './particleLifeBehavior';
-import type { GpgpuGroupDef } from './gpgpuGroups';
+import { evaluateGpgpuGroup, parseGpgpuGroups, type GpgpuGroupDef } from './gpgpuGroups';
 
 /**
  * Crowd authoring unit 2 (behaviour generalisation): the
@@ -231,4 +231,91 @@ export function crowdVariationFactor(index: number, variation: number): number {
   if (v === 0) return 1;
   const h = dmHash11((index + 17.17) * 3.71 + 17.17);
   return 1 + v * (h * 2 - 1);
+}
+
+// ── Live supply (stage 2) ──────────────────────────────
+//
+// The per-particle multipliers the velocity pass consumes:
+// (pursue, evade, meander) scales for the particle-life
+// behaviour terms. A particle's current state is the one
+// its group assignment names (transitions need caller-
+// supplied metrics — the WP28 condition side — and never
+// fire without them, so the assigned state stands). An
+// unassigned particle keeps multipliers (1, 1, 1): the
+// global behaviour terms reach it exactly as before, so
+// authoring a definition alone changes nothing. Every
+// multiplier carries the individual-variation factor.
+
+/** The config slice the supply reads. */
+export interface CrowdBehaviorSupplyConfig {
+  gpgpuCrowdStates?: string;
+  gpgpuCrowdVariation?: number;
+  gpgpuGroupsData?: string;
+}
+
+/** The group assignments that resolve: group id → state,
+ *  in authoring order. */
+export function crowdBehaviorAssignments(
+  config: CrowdBehaviorSupplyConfig,
+): Array<{ groupId: string; state: CrowdStateDef }> {
+  const definition = parseCrowdBehavior(config.gpgpuCrowdStates);
+  const groups = parseGpgpuGroups(config.gpgpuGroupsData ?? '');
+  const out: Array<{ groupId: string; state: CrowdStateDef }> = [];
+  for (const group of groups) {
+    if (!group.behaviorState) continue;
+    const state = resolveCrowdState(definition, group.behaviorState);
+    if (state) out.push({ groupId: group.id, state });
+  }
+  return out;
+}
+
+/**
+ * Whether the live supply stands at all: individual
+ * variation above zero, or at least one group assignment
+ * that resolves. Otherwise the frame is the legacy one
+ * and no supply is built.
+ */
+export function crowdBehaviorSupplyStands(config: CrowdBehaviorSupplyConfig): boolean {
+  const variation = Number.isFinite(config.gpgpuCrowdVariation) ? Math.max(0, config.gpgpuCrowdVariation ?? 0) : 0;
+  if (variation > 0) return true;
+  return crowdBehaviorAssignments(config).length > 0;
+}
+
+/**
+ * The multiplier bake over the attribute data (RGBA
+ * interleaved, `count` particles): the first assignment
+ * (authoring order) whose membership covers the particle
+ * decides its state; membership uses the shared group
+ * evaluator, so it agrees with every other group consumer.
+ * Returns null when the supply does not stand.
+ */
+export function buildCrowdBehaviorMultipliers(
+  config: CrowdBehaviorSupplyConfig,
+  attrData: Float32Array,
+  count: number,
+): Float32Array | null {
+  if (!crowdBehaviorSupplyStands(config)) return null;
+  const variation = Number.isFinite(config.gpgpuCrowdVariation) ? Math.max(0, config.gpgpuCrowdVariation ?? 0) : 0;
+  const groups = parseGpgpuGroups(config.gpgpuGroupsData ?? '');
+  const assignments = crowdBehaviorAssignments(config);
+  const memberships = assignments.map((a) => evaluateGpgpuGroup(groups, a.groupId, attrData, count));
+  const out = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    let r = 1, g = 1, b = 1;
+    for (let k = 0; k < assignments.length; k++) {
+      const membership = memberships[k];
+      if (membership && membership[i] === 1) {
+        r = assignments[k].state.pursue;
+        g = assignments[k].state.evade;
+        b = assignments[k].state.meander;
+        break;
+      }
+    }
+    const factor = crowdVariationFactor(i, variation);
+    out[i * 4] = r * factor;
+    out[i * 4 + 1] = g * factor;
+    out[i * 4 + 2] = b * factor;
+    out[i * 4 + 3] = 1;
+  }
+  return out;
 }

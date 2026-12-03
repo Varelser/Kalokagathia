@@ -37,6 +37,11 @@ import {
   setFlip3dRuntimeStatus,
 } from '../lib/flip3d';
 import { pyroGridVelScale } from '../lib/pyroGrid';
+import {
+  disposeFlip3dReseedTargets,
+  type Flip3dReseedState,
+  type Flip3dReseedTargets,
+} from './gpgpuFlip3dReseedPasses';
 
 export type Flip3dTargets = {
   velA: THREE.WebGLRenderTarget;
@@ -74,6 +79,13 @@ export type Flip3dTargets = {
   velPingIsA: boolean;
   phiPingIsA: boolean;
   framesStepped: number;
+  // GS-06 reseeding targets, allocated lazily by the reseed
+  // runner on its first enabled call (null while reseeding
+  // has never run on this target set).
+  reseed: Flip3dReseedTargets | null;
+  // GS-06 reseeding runner state (event counter, guard
+  // window); fresh per target set.
+  reseedState: Flip3dReseedState;
 };
 
 export type Flip3dMaterials = {
@@ -345,6 +357,7 @@ export function flip3dCurrentVelTexture(targets: Flip3dTargets): THREE.Texture {
 
 export function disposeFlip3dTargets(targets: Flip3dTargets | null): void {
   if (!targets) return;
+  disposeFlip3dReseedTargets(targets);
   targets.velA.dispose();
   targets.velB.dispose();
   targets.presA.dispose();
