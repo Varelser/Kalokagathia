@@ -23,7 +23,7 @@ export const ScreenOverlay: React.FC<{ audioRef: React.MutableRefObject<{ bass: 
     const trebleDrive = config.audioEnabled ? screenParts.treble * config.audioScreenScale : 0;
     const burstDriveAmount = getBurstDriveEnergy(config, clock.getElapsedTime(), isPlaying, config.audioEnabled ? audioSceneOutputSum(config, audioRef.current, 'burst') * config.audioBurstScale : 0) * config.screenBurstDrive;
     material.uniforms.uColor.value.set(config.particleColor);
-    material.uniforms.uScanlineIntensity.value = Math.min(1.25, config.screenScanlineIntensity + screenImpactBoost * 0.18 + sequenceDriveAmount * 0.08 + pulseDrive * 0.1);
+    material.uniforms.uScanlineIntensity.value = config.screenScanlineEnabled ? Math.min(1.25, config.screenScanlineIntensity + screenImpactBoost * 0.18 + sequenceDriveAmount * 0.08 + pulseDrive * 0.1) : 0;
     material.uniforms.uScanlineDensity.value = config.screenScanlineDensity + sequenceDriveAmount * 180.0;
     material.uniforms.uNoiseIntensity.value = Math.min(1.5, config.screenNoiseIntensity + screenImpactBoost * 0.45 + sequenceDriveAmount * 0.18 + burstDriveAmount * config.screenBurstNoiseBoost * 0.35 + trebleDrive * 0.3);
     material.uniforms.uVignetteIntensity.value = Math.min(1.5, config.screenVignetteIntensity + screenImpactBoost * 0.35 + sequenceDriveAmount * 0.08 + burstDriveAmount * 0.06);
@@ -41,7 +41,7 @@ export const ScreenOverlay: React.FC<{ audioRef: React.MutableRefObject<{ bass: 
   });
 
   if (
-    config.screenScanlineIntensity <= 0.001 &&
+    (config.screenScanlineIntensity <= 0.001 || !config.screenScanlineEnabled) &&
     config.screenNoiseIntensity <= 0.001 &&
     config.screenVignetteIntensity <= 0.001 &&
     config.screenPulseIntensity <= 0.001 &&
@@ -74,7 +74,7 @@ export const ScreenOverlay: React.FC<{ audioRef: React.MutableRefObject<{ bass: 
         uniforms={{
           uTime: { value: 0 },
           uColor: { value: new THREE.Color(config.particleColor) },
-          uScanlineIntensity: { value: Math.min(1.25, config.screenScanlineIntensity + screenImpactBoost * 0.18 + sequenceDriveAmount * 0.08 + initialPulseDrive * 0.1) },
+          uScanlineIntensity: { value: config.screenScanlineEnabled ? Math.min(1.25, config.screenScanlineIntensity + screenImpactBoost * 0.18 + sequenceDriveAmount * 0.08 + initialPulseDrive * 0.1) : 0 },
           uScanlineDensity: { value: config.screenScanlineDensity + sequenceDriveAmount * 180.0 },
           uNoiseIntensity: { value: Math.min(1.5, config.screenNoiseIntensity + screenImpactBoost * 0.45 + sequenceDriveAmount * 0.18 + burstDriveAmount * config.screenBurstNoiseBoost * 0.35 + initialTrebleDrive * 0.3) },
           uVignetteIntensity: { value: Math.min(1.5, config.screenVignetteIntensity + screenImpactBoost * 0.35 + sequenceDriveAmount * 0.08 + burstDriveAmount * 0.06) },

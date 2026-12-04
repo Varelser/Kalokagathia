@@ -30,6 +30,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_POST_FX: PresetRecord[] = [
         layer2ConnectionEnabled: true,
         screenPersistenceIntensity: 0.12,
         screenPersistenceLayers: 3,
+        screenScanlineEnabled: false,
         screenScanlineIntensity: 0.18,
         screenInterferenceIntensity: 0.12,
         screenSplitIntensity: 0.1,

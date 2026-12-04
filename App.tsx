@@ -28,6 +28,7 @@ import {
   loadInitialPrivateConfig,
   loadPresetSequence,
   normalizeConfig,
+  presetSequenceEquals,
   PUBLIC_PRESET_LIBRARY,
 } from './lib/appState';
 import { loadStarterPresetLibrary, useStarterPresetLibrary } from './lib/lazyStarterLibrary';
@@ -168,6 +169,13 @@ const AppBody: React.FC = () => {
     setConfig,
   });
 
+  // Latest valid preset ids, mirrored into a ref for the starter
+  // fill-in effect below: that effect must not re-run when presets are
+  // added or removed (REVIEW2 S5/B-6), so it reads the ids from here
+  // instead of listing them as a dependency.
+  const validPresetIdsRef = useRef(validPresetIds);
+  validPresetIdsRef.current = validPresetIds;
+
   const {
     applyConfigInstant,
     applyConfigMorph,
@@ -197,22 +205,46 @@ const AppBody: React.FC = () => {
   // Share links: /#p=<presetId> applies a preset (local library first, then
   // /presets/<id>.json), /#c=<payload> applies an inline config snapshot.
   // Opening via a share link enters shared view (AI relay off) — see lib/shareLink.
-  const shareHandledRef = useRef(false);
+  // REVIEW2 S5/B-7: the handled marker used to be a boolean set at the
+  // top of the effect, so the first run consumed the link even while
+  // its async work was still in flight — under a React StrictMode
+  // remount the surviving run was the skipped one — and hash changes
+  // after startup were never seen at all. The marker now records WHICH
+  // hash was fully handled, every async continuation checks a
+  // cancellation flag cleared by the effect cleanup, and a hashchange
+  // subscription re-runs the effect when a new link arrives.
+  const shareHandledHashRef = useRef<string | null>(null);
+  const [shareHash, setShareHash] = useState(() => window.location.hash);
   useEffect(() => {
-    if (shareHandledRef.current) return;
-    shareHandledRef.current = true;
-    const parsed = parseShareHash(window.location.hash);
-    if (!parsed) return;
+    const onHashChange = () => setShareHash(window.location.hash);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+  useEffect(() => {
+    if (shareHandledHashRef.current === shareHash) return;
+    const parsed = parseShareHash(shareHash);
+    if (!parsed) {
+      shareHandledHashRef.current = shareHash;
+      return;
+    }
+    let cancelled = false;
     enterSharedView();
     if (parsed.kind === 'config') {
       decodeConfigPayload(parsed.payload).then((data) => {
+        if (cancelled) return;
+        shareHandledHashRef.current = shareHash;
         if (data?.config) applyConfigMorph(data.config as unknown as ParticleConfig, presetBlendDuration, null);
         // Phase 18 stage 5: bundled declarations become the
         // session-only overlay (never localStorage); exitSharedView
         // discards them.
         if (data?.userParameters && data.userParameters.length > 0) setSessionUserParameters(data.userParameters);
-      }).catch(() => { /* malformed payload: keep the default scene */ });
-      return;
+      }).catch(() => {
+        // Malformed payload: keep the default scene. The hash still
+        // counts as handled — otherwise every later effect re-run
+        // would retry the same broken payload.
+        if (!cancelled) shareHandledHashRef.current = shareHash;
+      });
+      return () => { cancelled = true; };
     }
     // Phase 21 stage 1 (#p= propagation): declarations bundled in
     // the resolved preset record become the session-only overlay,
@@ -226,6 +258,7 @@ const AppBody: React.FC = () => {
     if (local) {
       applyConfigMorph(local.config, presetBlendDuration, local.id);
       applyPresetDeclarations(local);
+      shareHandledHashRef.current = shareHash;
       return;
     }
     // Perf stage 4: the starter library now loads on an idle schedule,
@@ -237,19 +270,26 @@ const AppBody: React.FC = () => {
       if (!isPublicLibraryMode) {
         try {
           const starter = await loadStarterPresetLibrary();
+          if (cancelled) return;
           const hit = starter.presets.find((preset) => preset.id === parsed.id);
           if (hit) {
             setPresets((prev) => (prev.some((preset) => preset.id === hit.id) ? prev : [...prev, hit]));
             applyConfigMorph(hit.config, presetBlendDuration, hit.id);
             applyPresetDeclarations(hit);
+            shareHandledHashRef.current = shareHash;
             return;
           }
         } catch {
           /* starter load failed: fall through to the catalog fetch */
         }
       }
+      if (cancelled) return;
       fetchCatalogPreset(parsed.id)
         .then((rec) => {
+          if (cancelled) return;
+          // The link counts as handled even when the id resolves to
+          // nothing: the default scene stays, as before.
+          shareHandledHashRef.current = shareHash;
           if (rec) {
             setPresets((prev) => (prev.some((preset) => preset.id === rec.id) ? prev : [...prev, rec]));
             applyConfigMorph(rec.config, presetBlendDuration, rec.id);
@@ -258,7 +298,8 @@ const AppBody: React.FC = () => {
         })
         .catch(() => { /* unknown preset id: keep the default scene */ });
     })();
-  }, [applyConfigMorph, isPublicLibraryMode, presetBlendDuration, presets, setPresets]);
+    return () => { cancelled = true; };
+  }, [applyConfigMorph, isPublicLibraryMode, presetBlendDuration, presets, setPresets, shareHash]);
 
   if (initialPresetSequenceRef.current === null) {
     initialPresetSequenceRef.current = isPublicLibraryMode
@@ -388,6 +429,16 @@ const AppBody: React.FC = () => {
   // while it is still the untouched initial placeholder, and the sequence
   // only while it still equals its initial value, so anything the visitor
   // (or a share link) changed in the meantime is kept.
+  //
+  // REVIEW2 S5/B-6: this effect used to list validPresetIds as a
+  // dependency, so adding or removing a preset re-ran the fill-in, and
+  // its "untouched" test compared sequence ids only — edits to an
+  // item's label, hold / transition seconds, easing, drive fields or
+  // keyframe config were invisible to it and could be overwritten by
+  // the starter sequence on such a re-run. The fill-in is a one-shot
+  // on starter arrival: the latest valid ids are read through
+  // validPresetIdsRef instead of a dependency, and the untouched test
+  // compares full item content (presetSequenceEquals).
   useEffect(() => {
     if (isPublicLibraryMode || !starterLibrary) {
       return;
@@ -403,17 +454,15 @@ const AppBody: React.FC = () => {
       // preset ids — the starter ids themselves when presets also came from
       // the starter fallback, otherwise the persisted library's ids.
       const filterIds = hadPersistedPresetsRef.current
-        ? validPresetIds
+        ? validPresetIdsRef.current
         : new Set(starterLibrary.presets.map((preset) => preset.id));
       const starterSequence = loadPresetSequence(filterIds, starterLibrary);
       setPresetSequence((prev) => {
         const initial = initialPresetSequenceRef.current ?? [];
-        const untouched = prev.length === initial.length
-          && prev.every((item, index) => item.id === initial[index]?.id);
-        return untouched ? starterSequence : prev;
+        return presetSequenceEquals(prev, initial) ? starterSequence : prev;
       });
     }
-  }, [isPublicLibraryMode, starterLibrary, setConfig, setPresetSequence, validPresetIds]);
+  }, [isPublicLibraryMode, starterLibrary, setConfig, setPresetSequence]);
 
   // REVIEW2-ZOOM-FIX (finding 3): restore the autosaved
   // currentConfig at boot. The autosave (useProjectTransfer) has

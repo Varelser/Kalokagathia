@@ -49,8 +49,10 @@ export function normalizeSequenceItem(item: Partial<PresetSequenceItem> & { id: 
     id: item.id || createProjectSequenceItemId(),
     presetId: item.presetId,
     label: typeof item.label === 'string' && item.label.trim().length > 0 ? item.label : 'Keyframe',
-    holdSeconds: typeof item.holdSeconds === 'number' ? Math.max(0.2, item.holdSeconds) : 2,
-    transitionSeconds: typeof item.transitionSeconds === 'number' ? Math.max(0.05, item.transitionSeconds) : 1.5,
+    // REVIEW2 S5/B-8: typeof alone lets NaN / Infinity through
+    // (Math.max(0.2, NaN) is NaN), so finiteness is part of the check.
+    holdSeconds: typeof item.holdSeconds === 'number' && Number.isFinite(item.holdSeconds) ? Math.max(0.2, item.holdSeconds) : 2,
+    transitionSeconds: typeof item.transitionSeconds === 'number' && Number.isFinite(item.transitionSeconds) ? Math.max(0.05, item.transitionSeconds) : 1.5,
     transitionEasing: normalizeSequenceTransitionEasing(item.transitionEasing),
     screenSequenceDriveMode: normalizeSequenceDriveMode(item.screenSequenceDriveMode),
     screenSequenceDriveStrengthMode: normalizeSequenceDriveStrengthMode(item.screenSequenceDriveStrengthMode),

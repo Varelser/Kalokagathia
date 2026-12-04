@@ -1,0 +1,167 @@
+// Scanline on/off toggle (unit SCANLINE-TOGGLE, provisional ID) —
+// dedicated checks for the screenScanlineEnabled key:
+//   * default is false; absent keys resolve to false via normalizeConfig
+//     while an explicit true and the intensity value survive untouched;
+//   * the render gate in sceneOverlay zeroes the whole effective
+//     scanline uniform (base + boosts) when the toggle is off, and the
+//     shader's scanline term is proportional to that uniform, so 0
+//     means no scanlines; when on, the pre-unit expression is unchanged;
+//   * every library preset (TS starter/operator records, product-pack
+//     patches applied over the default config, and the JSON library
+//     files) opens with the toggle off, without losing its designed
+//     intensity value;
+//   * the in-panel FX preset buttons keep their click behaviour:
+//     clean turns the toggle off, broadcast/ghost/surge turn it on
+//     (same convention as screenSequenceDriveEnabled in that file);
+//   * the key is registered (validate-keys record + key registry).
+// Run: node scripts/scanline-toggle.test.mjs
+import { build } from 'esbuild';
+import { readFileSync } from 'node:fs';
+import { unlinkSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const BUNDLE = join(ROOT, 'scripts', `.scanline-toggle-bundle-${process.pid}.mjs`);
+let failures = 0;
+const check = (name, cond, detail = '') => {
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);
+  if (!cond) failures += 1;
+};
+
+await build({
+  stdin: {
+    contents: `
+      export { DEFAULT_CONFIG } from './lib/appStateConfigDefaults.ts';
+      export { normalizeConfig } from './lib/appStateConfigNormalization.ts';
+      export { STARTER_PRESETS } from './lib/starterLibrary.ts';
+      export { OPERATOR_STARTER_PRESETS } from './lib/operatorGeneratedStarters.ts';
+      export { PRODUCT_PACK_BUNDLES, applyProductPackBundle } from './lib/productPackLibrary.ts';
+      export { SCREEN_FX_PRESETS } from './components/controlPanelPartsFx.ts';
+    `,
+    resolveDir: ROOT, loader: 'ts',
+  },
+  bundle: true, platform: 'node', format: 'esm', outfile: BUNDLE, logLevel: 'silent',
+  define: { __LIBRARY_SCOPE__: '"private"' },
+});
+const M = await import(pathToFileURL(BUNDLE).href);
+try { unlinkSync(BUNDLE); } catch {}
+
+// ---- 1) default + normalize semantics ----
+check('DEFAULT_CONFIG.screenScanlineEnabled is false', M.DEFAULT_CONFIG.screenScanlineEnabled === false,
+  String(M.DEFAULT_CONFIG.screenScanlineEnabled));
+check('absent key resolves to false (preset-open form)',
+  M.normalizeConfig({ screenScanlineIntensity: 0.42 }).screenScanlineEnabled === false);
+check('intensity value is preserved when the toggle resolves off',
+  M.normalizeConfig({ screenScanlineIntensity: 0.42 }).screenScanlineIntensity === 0.42);
+check('explicit true survives normalizeConfig (on-path unchanged)',
+  M.normalizeConfig({ screenScanlineEnabled: true, screenScanlineIntensity: 0.42 }).screenScanlineEnabled === true);
+check('explicit false survives normalizeConfig',
+  M.normalizeConfig({ screenScanlineEnabled: false, screenScanlineIntensity: 0.42 }).screenScanlineEnabled === false);
+
+// ---- 2) render gate (structural pins on the real sources) ----
+const overlay = readFileSync(join(ROOT, 'components/sceneOverlay.tsx'), 'utf8');
+check('useFrame uniform is gated on the toggle (whole expression incl. boosts)',
+  overlay.includes('material.uniforms.uScanlineIntensity.value = config.screenScanlineEnabled ? Math.min(1.25, config.screenScanlineIntensity + screenImpactBoost * 0.18 + sequenceDriveAmount * 0.08 + pulseDrive * 0.1) : 0;'));
+check('initial uniform is gated on the toggle (whole expression incl. boosts)',
+  overlay.includes('uScanlineIntensity: { value: config.screenScanlineEnabled ? Math.min(1.25, config.screenScanlineIntensity + screenImpactBoost * 0.18 + sequenceDriveAmount * 0.08 + initialPulseDrive * 0.1) : 0 },'));
+check('early-return treats a disabled scanline as off regardless of intensity',
+  overlay.includes('(config.screenScanlineIntensity <= 0.001 || !config.screenScanlineEnabled) &&'));
+const shader = readFileSync(join(ROOT, 'components/sceneShaderOverlay.ts'), 'utf8');
+check('shader scanline term is proportional to uScanlineIntensity (0 => no lines)',
+  shader.includes('float scanline = pow(lineWave, 2.4) * uScanlineIntensity;'));
+
+// ---- 3) UI wiring (structural pins) ----
+const panel = readFileSync(join(ROOT, 'components/controlPanelGlobalDisplayScreenFx.tsx'), 'utf8');
+check('panel has a Scanline toggle wired to screenScanlineEnabled',
+  panel.includes('<Toggle label="Scanline" value={config.screenScanlineEnabled}'));
+check('scanline sliders render only when the toggle is on',
+  panel.includes('{config.screenScanlineEnabled && (') &&
+  panel.includes('label="Scanline Intensity"') &&
+  panel.includes('label="Scanline Density"'));
+check('Depth Fog block is untouched', panel.includes('<Toggle label="Depth Fog" value={config.depthFogEnabled}'));
+
+// ---- 4) TS preset data: everything opens off, designed values kept ----
+const starterOn = M.STARTER_PRESETS.filter((p) => p.config.screenScanlineEnabled !== false);
+check(`all ${M.STARTER_PRESETS.length} starter presets open with scanline off`, starterOn.length === 0,
+  starterOn.slice(0, 5).map((p) => p.id).join(', '));
+const starterDesigned = M.STARTER_PRESETS.filter((p) => p.config.screenScanlineIntensity > 0);
+// 10 = 7 direct starter literals + 3 starter records derived from the
+// product-pack patches (trapcode-form-lattice / universe-retro-feedback /
+// universe-broadcast-ghost), whose sources carry the explicit false too.
+check('starter presets keep their designed intensity values (10 records > 0)',
+  starterDesigned.length === 10, String(starterDesigned.length));
+const operatorOn = M.OPERATOR_STARTER_PRESETS.filter((p) => p.config.screenScanlineEnabled !== false);
+check(`all ${M.OPERATOR_STARTER_PRESETS.length} operator starter presets open with scanline off`,
+  operatorOn.length === 0, operatorOn.slice(0, 5).map((p) => p.id).join(', '));
+const packBad = [];
+for (const bundle of M.PRODUCT_PACK_BUNDLES) {
+  const applied = M.applyProductPackBundle({ ...M.DEFAULT_CONFIG }, bundle);
+  if (applied.screenScanlineEnabled !== false) packBad.push(bundle.id);
+}
+check(`all ${M.PRODUCT_PACK_BUNDLES.length} product-pack bundles open with scanline off (applied over defaults)`,
+  packBad.length === 0, packBad.join(', '));
+const universe = M.applyProductPackBundle({ ...M.DEFAULT_CONFIG },
+  M.PRODUCT_PACK_BUNDLES.find((b) => b.id === 'product-pack-universe-retro-feedback'));
+check('Universe retro pack: off by default, designed intensity 0.42 kept for opt-in',
+  universe.screenScanlineEnabled === false && universe.screenScanlineIntensity === 0.42,
+  `${universe.screenScanlineEnabled}/${universe.screenScanlineIntensity}`);
+
+// ---- 5) FX preset buttons keep their click behaviour ----
+const fx = Object.fromEntries(M.SCREEN_FX_PRESETS.map((p) => [p.id, p.values]));
+check('FX preset clean turns the toggle off', fx.clean.screenScanlineEnabled === false);
+check('FX presets broadcast/ghost/surge turn the toggle on with their designed intensities',
+  fx.broadcast.screenScanlineEnabled === true && fx.broadcast.screenScanlineIntensity === 0.42 &&
+  fx.ghost.screenScanlineEnabled === true && fx.ghost.screenScanlineIntensity === 0.28 &&
+  fx.surge.screenScanlineEnabled === true && fx.surge.screenScanlineIntensity === 0.18);
+
+// ---- 6) JSON library data: explicit false on every designed-on record ----
+const JSON_FILES = [
+  'frontier-presets-20261107.json',
+  'generated-presets-20261109-coverage-part1.json',
+  'generated-presets-20261109-coverage-part2.json',
+  'generated-presets-20261109-coverage-part3.json',
+  'generated-presets-20261109-coverage-part4.json',
+  'generated-presets-20261109.json',
+  'generated-presets-20261115-expansion-part1.json',
+  'generated-presets-20261115-expansion-part2.json',
+  'generated-presets-20261115-expansion-part3.json',
+  'generated-presets-20261115-expansion-part4.json',
+  'generated-presets-20261115-expansion-part5.json',
+  'generated-presets-20261115-expansion-part6.json',
+  'generated-presets-20261115-expansion.json',
+  'generated-presets-20261116-v160-starters.json',
+  'generated-presets-20261122-v196-catalog-round-part1a.json',
+  'generated-presets-20261122-v196-catalog-round-part2b.json',
+  'generated-presets-20261122-v196-catalog-round.json',
+  'public-library.json',
+  'showcase-presets-20261108.json',
+];
+let jsonDesigned = 0;
+let jsonBad = 0;
+const walk = (o) => {
+  if (o && typeof o === 'object') {
+    if (!Array.isArray(o) && typeof o.screenScanlineIntensity === 'number' && o.screenScanlineIntensity > 0) {
+      jsonDesigned += 1;
+      if (o.screenScanlineEnabled !== false) jsonBad += 1;
+      if (M.normalizeConfig(o).screenScanlineEnabled !== false) jsonBad += 1;
+    }
+    for (const v of Object.values(o)) walk(v);
+  }
+};
+for (const f of JSON_FILES) walk(JSON.parse(readFileSync(join(ROOT, f), 'utf8')));
+check(`all ${jsonDesigned} JSON library records with intensity > 0 carry explicit false and resolve off`,
+  jsonDesigned === 200 && jsonBad === 0, `designed=${jsonDesigned} bad=${jsonBad}`);
+
+// ---- 7) key registration ----
+const vk = JSON.parse(readFileSync(join(ROOT, 'scripts/validate-keys.fingerprint.json'), 'utf8'));
+check('validate-keys record is 1910 keys and includes screenScanlineEnabled',
+  vk.keyCount === 1910 && vk.keys.includes('screenScanlineEnabled'), String(vk.keyCount));
+const registry = JSON.parse(readFileSync(join(ROOT, 'lib/keyRegistry/key_registry.json'), 'utf8'));
+const regEntry = registry.keys.find((e) => e.key === 'screenScanlineEnabled');
+check('key registry contains screenScanlineEnabled with default false',
+  !!regEntry && regEntry.default === false && registry.keyCount === 1910,
+  regEntry ? JSON.stringify(regEntry.default) : 'missing');
+
+console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);
+process.exit(failures === 0 ? 0 : 1);

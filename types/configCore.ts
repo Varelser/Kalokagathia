@@ -81,6 +81,7 @@ export interface ParticleConfigCore {
   contrast: number;
   particleSoftness: number;
   particleGlow: number;
+  screenScanlineEnabled: boolean;
   screenScanlineIntensity: number;
   screenScanlineDensity: number;
   screenNoiseIntensity: number;

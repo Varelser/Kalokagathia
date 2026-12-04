@@ -994,6 +994,7 @@ const BOOLS: BoolDef[] = [
   // --- Expansion 2026-11-11: feature toggles ---
   ['ambientEnabled', '漂う微粒子（アンビエント）の表示'],
   ['depthFogEnabled', '奥行きフォグ'],
+  ['screenScanlineEnabled', '走査線（横縞）のオン・オフ'],
   ['postDofEnabled', '被写界深度（ボケ）'],
   ['cameraPhysicalEnabled', '物理カメラモデル（露出とDOFを絞り・シャッタ・感度から解決）'],
   ['postMbEnabled', 'モーションブラー（速度バッファ方式）'],

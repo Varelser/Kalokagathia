@@ -33812,7 +33812,7 @@
     "particleColor": "white",
     "backgroundColor": "black",
     "backgroundHex": "",
-    "screenScanlineIntensity": 0.18,
+    "screenScanlineEnabled": false, "screenScanlineIntensity": 0.18,
     "screenScanlineDensity": 420,
     "screenNoiseIntensity": 0,
     "screenVignetteIntensity": 0,

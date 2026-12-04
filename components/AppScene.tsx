@@ -7,7 +7,7 @@ import { ScreenOverlay, ScreenshotManager } from './scenePrimitives';
 import { DeterministicRenderManager } from './DeterministicRenderManager';
 import { noteSceneGenerationMounted, useSceneGeneration } from '../lib/sceneGeneration';
 import { useSafeMode } from '../lib/safeMode';
-import { installBenchSurface, pushBenchFrame } from '../lib/benchPack';
+import { installBenchSurface, pushBenchFrame, uninstallBenchSurface } from '../lib/benchPack';
 import { orthoZoomForDistance } from '../lib/hudState';
 
 /**
@@ -24,7 +24,11 @@ const BenchProbe: React.FC = () => {
     }
   }, []);
   React.useEffect(() => {
-    if (active) installBenchSurface();
+    if (!active) return undefined;
+    installBenchSurface();
+    // REVIEW2-S5-CLEANUP (E-6): remove the surface again when
+    // the probe unmounts — it must not outlive the scene.
+    return () => uninstallBenchSurface();
   }, [active]);
   useFrame((_, delta) => {
     if (active) pushBenchFrame(delta * 1000);
@@ -228,7 +232,11 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
         backgroundOverrideColor={backgroundOverrideColor}
       />
       {effectiveConfig.depthFogEnabled && (
-        <fog attach="fog" args={[sceneBackgroundColor, config.depthFogNear, config.depthFogFar]} />
+        // REVIEW2-S5-E3: fog distances follow effectiveConfig like
+        // every other scene value here — the raw config never sees
+        // temporal / modulation / sequence-track overrides, so a
+        // driven fog distance silently never reached the scene.
+        <fog attach="fog" args={[sceneBackgroundColor, effectiveConfig.depthFogNear, effectiveConfig.depthFogFar]} />
       )}
       {/* FIX-S5-CAM: no value-dependent keys on the cameras
           or the controls. cameraDistance / perspective used

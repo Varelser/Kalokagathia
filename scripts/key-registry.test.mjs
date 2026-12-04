@@ -67,14 +67,21 @@ try { unlinkSync(BUNDLE); } catch {}
 // on the current set. The increment is the unit's own
 // legitimate registration, recorded in
 // RULE_BIND_INTEGRATION_RECORD.md).
-check('registry key count is 1909', M.KEY_REGISTRY_KEY_COUNT === 1909 && M.KEY_REGISTRY.length === 1909,
+// PIN RE-RECORDED by SCANLINE-TOGGLE (2026-12-05): 1909 → 1910 (the 1
+// scanline on/off toggle key below; the increment is the unit's own
+// legitimate registration, recorded in SCANLINE_TOGGLE_MANIFEST.md).
+check('registry key count is 1910', M.KEY_REGISTRY_KEY_COUNT === 1910 && M.KEY_REGISTRY.length === 1910,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (6440933c…)', M.KEY_REGISTRY_FINGERPRINT === '6440933c33ddbd04b4cdc39e332f5576385dd8e608c4441c90878de67cf53520');
+check('fingerprint matches the product record (052e3a66…)', M.KEY_REGISTRY_FINGERPRINT === '052e3a66ff9c739f3fbc887dc4f26af848eee8d6aba3648fe7701f7c98c5b770');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
+{
+  const e = M.getKeyEntry('screenScanlineEnabled');
+  check('default of screenScanlineEnabled is false', e !== undefined && e.default === false, e ? JSON.stringify(e.default) : 'missing');
+}
 
 // Defaults of the keys added after v2.27.0 (liquid / strip / AA / BN / deterministic).
 const newDefaults = {

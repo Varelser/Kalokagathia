@@ -187,6 +187,7 @@ export const STARTER_PRESET_BASE_CHUNK_01_STRUCTURAL: PresetRecord[] = [
       layer3Source: 'plane',
       layer3Count: 9000,
       layer3FlowAmplitude: 30,
+      screenScanlineEnabled: false,
       screenScanlineIntensity: 0.1,
     }),
 ];

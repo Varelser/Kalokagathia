@@ -399,6 +399,19 @@
    existed to clear the overlay band are reduced to match, and the
    stage-4 HUD lift is kept only at ≤640px, where the deck is still
    an overlay. At ≤640px this block still does not apply.
+
+   REVIEW2 S5/E-2 (isolated unit, pending integration): the same rule
+   now covers the other three edges at ≥641px. A closed edge's track
+   is sized to its collapsed strip plus margins (top 48px, rail 46px,
+   shelf 50px — set inline by AppRootLayout), so the strip no longer
+   overflows the scene cell while stowed; the all-closed canvas is
+   the viewport minus the four strip tracks and the transport track.
+   The stage-1 sentence above ("A closed edge keeps a zero-size track
+   and its collapsed strip overflows the track box") is superseded
+   for the top / rail / shelf tracks. At ≤640px the deck remains the
+   overlay form decided in shell stage 3 / B6; that part of E-2 is
+   recorded as a judgment handover in the unit manifest, not changed
+   here.
    ========================================================================== */
 .mg-scene-cell { position: absolute; inset: 0; }
 .mg-scene-freeze { position: absolute; inset: 0; }

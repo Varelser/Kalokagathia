@@ -1511,6 +1511,7 @@ export const STARTER_PRESET_EXTENSION_CHUNK_05_KINETIX: PresetRecord[] = [
         postKaleidoscopeSegments: 8,
         postRadialBlurEnabled: true,
         postRadialBlurStrength: 0.48,
+        screenScanlineEnabled: false,
         screenScanlineIntensity: 0.18,
         screenScanlineDensity: 420,
         postNoiseEnabled: true,

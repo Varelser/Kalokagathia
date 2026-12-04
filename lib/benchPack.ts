@@ -144,3 +144,17 @@ export function installBenchSurface(): void {
     samples: () => sharedBench.report().frame?.n ?? 0,
   };
 }
+
+/**
+ * Remove the window.__kaloBench surface (REVIEW2-S5-CLEANUP,
+ * E-6): the probe that installed it unmounts with the scene,
+ * and the surface must not outlive it. The shared collector
+ * itself is module state and is left as is — only the window
+ * surface is removed, so a later install re-exposes the same
+ * collector.
+ */
+export function uninstallBenchSurface(): void {
+  if (typeof window === 'undefined') return;
+  const w = window as unknown as { __kaloBench?: KaloBenchSurface };
+  delete w.__kaloBench;
+}

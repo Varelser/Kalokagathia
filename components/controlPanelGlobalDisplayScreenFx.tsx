@@ -32,8 +32,13 @@ export const GlobalDisplayScreenFxSection: React.FC<GlobalDisplayScreenFxSection
             ))}
           </div>
         </div>
-        <Slider label="Scanline Intensity" value={config.screenScanlineIntensity} min={0} max={1} step={0.01} onChange={(v) => updateConfig('screenScanlineIntensity', v)} />
-        <Slider label="Scanline Density" value={config.screenScanlineDensity} min={120} max={1200} step={10} onChange={(v) => updateConfig('screenScanlineDensity', v)} />
+        <Toggle label="Scanline" value={config.screenScanlineEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('screenScanlineEnabled', v)} />
+        {config.screenScanlineEnabled && (
+          <>
+            <Slider label="Scanline Intensity" value={config.screenScanlineIntensity} min={0} max={1} step={0.01} onChange={(v) => updateConfig('screenScanlineIntensity', v)} />
+            <Slider label="Scanline Density" value={config.screenScanlineDensity} min={120} max={1200} step={10} onChange={(v) => updateConfig('screenScanlineDensity', v)} />
+          </>
+        )}
         <Slider label="Film Grain" value={config.screenNoiseIntensity} min={0} max={1} step={0.01} onChange={(v) => updateConfig('screenNoiseIntensity', v)} />
         <Slider label="Vignette" value={config.screenVignetteIntensity} min={0} max={1} step={0.01} onChange={(v) => updateConfig('screenVignetteIntensity', v)} />
         <Slider label="Radial Pulse" value={config.screenPulseIntensity} min={0} max={1} step={0.01} onChange={(v) => updateConfig('screenPulseIntensity', v)} />

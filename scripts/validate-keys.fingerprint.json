@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "6440933c33ddbd04b4cdc39e332f5576385dd8e608c4441c90878de67cf53520",
-  "keyCount": 1909,
+  "fingerprint": "052e3a66ff9c739f3fbc887dc4f26af848eee8d6aba3648fe7701f7c98c5b770",
+  "keyCount": 1910,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -1871,6 +1871,7 @@
     "screenPulseIntensity",
     "screenPulseSpeed",
     "screenScanlineDensity",
+    "screenScanlineEnabled",
     "screenScanlineIntensity",
     "screenSequenceDriveEnabled",
     "screenSequenceDriveStrength",
@@ -1914,5 +1915,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-12-04T13:39:26.870Z"
+  "recordedAt": "2026-12-04T17:59:39.652Z"
 }

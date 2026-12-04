@@ -243,6 +243,60 @@ export function loadPresetSequence(validPresetIds: Set<string>, starterLibrary?:
   );
 }
 
+/**
+ * Structural equality for plain config-shaped data (the shape of
+ * ParticleConfig and its nested fields): primitives by Object.is,
+ * arrays element-wise, objects by key set and per-key recursion.
+ * Key order is irrelevant. Anything that is not a plain object or
+ * array falls back to reference equality via the Object.is branch.
+ */
+function plainConfigDataEquals(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, index) => plainConfigDataEquals(item, b[index]));
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const aKeys = Object.keys(a);
+    const bKeys = Object.keys(b);
+    if (aKeys.length !== bKeys.length) return false;
+    return aKeys.every((key) => Object.prototype.hasOwnProperty.call(b, key)
+      && plainConfigDataEquals(a[key], b[key]));
+  }
+  return false;
+}
+
+/**
+ * Full-content equality for one sequence item: every field counts,
+ * including the keyframe config. The starter fill-in in App.tsx uses
+ * this to decide whether the live sequence is still exactly the
+ * initial one; comparing ids alone (the previous shape) could not
+ * see edits to label / holdSeconds / transitionSeconds / easing /
+ * drive fields / keyframeConfig, so an effect re-run could silently
+ * overwrite such edits with the starter sequence (REVIEW2 S5/B-6).
+ */
+export function presetSequenceItemEquals(a: PresetSequenceItem, b: PresetSequenceItem): boolean {
+  return a.id === b.id
+    && a.presetId === b.presetId
+    && a.label === b.label
+    && a.holdSeconds === b.holdSeconds
+    && a.transitionSeconds === b.transitionSeconds
+    && a.transitionEasing === b.transitionEasing
+    && a.screenSequenceDriveMode === b.screenSequenceDriveMode
+    && a.screenSequenceDriveStrengthMode === b.screenSequenceDriveStrengthMode
+    && a.screenSequenceDriveStrengthOverride === b.screenSequenceDriveStrengthOverride
+    && a.screenSequenceDriveMultiplier === b.screenSequenceDriveMultiplier
+    && plainConfigDataEquals(a.keyframeConfig ?? null, b.keyframeConfig ?? null);
+}
+
+export function presetSequenceEquals(
+  a: readonly PresetSequenceItem[],
+  b: readonly PresetSequenceItem[],
+): boolean {
+  return a.length === b.length
+    && a.every((item, index) => presetSequenceItemEquals(item, b[index]));
+}
+
 export function parsePresetLibraryData(payload: unknown): PresetLibraryData | null {
   if (!isPlainObject(payload) || !Array.isArray(payload.presets) || !Array.isArray(payload.presetSequence)) {
     return null;

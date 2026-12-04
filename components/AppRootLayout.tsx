@@ -183,6 +183,22 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // does not run inside a View Transition (stage-1 sheet decision 6);
   // the grid track transition animates instead.
   const [edgePins, setEdgePins] = React.useState<ShellEdgeState>(loadEdgePins);
+  // REVIEW2-S5-CLEANUP (C-3): the pins persistence write lives in
+  // the event handlers, not inside the setEdgePins updater —
+  // updaters must stay pure (StrictMode may evaluate them more
+  // than once, multiplying the write). Handlers read the current
+  // pins from this mirror, refreshed on every render and updated
+  // synchronously by the handlers themselves, so back-to-back
+  // toggles still compose exactly.
+  const edgePinsRef = React.useRef(edgePins);
+  edgePinsRef.current = edgePins;
+  const persistEdgePins = React.useCallback((next: ShellEdgeState) => {
+    try {
+      localStorage.setItem(EDGE_PINS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
   const [edgeHover, setEdgeHover] = React.useState<Record<ShellHoverEdge, boolean>>({
     header: false,
     rail: false,
@@ -220,16 +236,11 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     setTopPanelOpen((prev) => !prev);
   }, []);
   const toggleEdgePin = React.useCallback((key: keyof ShellEdgeState) => {
-    setEdgePins((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
-      try {
-        localStorage.setItem(EDGE_PINS_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        /* storage unavailable */
-      }
-      return next;
-    });
-  }, []);
+    const next = { ...edgePinsRef.current, [key]: !edgePinsRef.current[key] };
+    edgePinsRef.current = next;
+    setEdgePins(next);
+    persistEdgePins(next);
+  }, [persistEdgePins]);
   const setSheetOpenRef = React.useRef(controlPanelProps.setIsOpen);
   setSheetOpenRef.current = controlPanelProps.setIsOpen;
   // Esc closes everything (stage-2 acceptance): hover opens end, pins
@@ -243,18 +254,15 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     edgeCloseTimers.current = {};
     setTopPanelOpen(false);
     setEdgeHover({ header: false, rail: false, shelf: false, sheet: false });
-    setEdgePins((prev) => {
-      if (!prev.header && !prev.rail && !prev.shelf) return prev;
+    const pins = edgePinsRef.current;
+    if (pins.header || pins.rail || pins.shelf) {
       const next: ShellEdgeState = { header: false, rail: false, shelf: false };
-      try {
-        localStorage.setItem(EDGE_PINS_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        /* storage unavailable */
-      }
-      return next;
-    });
+      edgePinsRef.current = next;
+      setEdgePins(next);
+      persistEdgePins(next);
+    }
     setSheetOpenRef.current(false);
-  }, []);
+  }, [persistEdgePins]);
   const closeAllEdgesRef = React.useRef(closeAllEdges);
   closeAllEdgesRef.current = closeAllEdges;
   React.useEffect(() => {
@@ -317,7 +325,14 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   }, [layoutSignature]);
   // Grid track sizes (styles.css, stage-1 block). Open edges take their
   // full geometry (root pad 12 + panel + gap 8); closed edges take a
-  // zero track and their collapsed strip overflows it. The sheet track
+  // track sized to their collapsed strip plus its margins, so the
+  // strip sits inside its own track instead of overflowing the scene
+  // cell (REVIEW2 S5/E-2, the same rule S2-E2-FIX applied to the
+  // transport: an edge never overlaps the canvas, even stowed). The
+  // closed sizes are margin + strip + margin from styles.css and
+  // controlPanelChrome: top 12 + 28 (h-7 strip) + 8 = 48px, rail
+  // 12 + 26 (w-[26px] strip) + 8 = 46px, shelf 8 + 30 (handle) + 12
+  // = 50px. The sheet track
   // mirrors the panel height rule (min(--mg-sheet-h, 880px)) plus its
   // 8px top margin. The transport track is permanently 68px
   // (8 + 48 + 12), sheet open or closed (S2-E2-FIX, 2026-12-02): the
@@ -329,9 +344,9 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     // Stage 3c: the top track grows by the top panel's height when
     // the panel is open (measured in the stage-3 probe; the panel is
     // one wrapped row of segment groups under the 40px bar).
-    '--mg-track-top': edges.header ? (topPanelOpen ? '118px' : '60px') : '0px',
-    '--mg-track-rail': edges.rail ? '72px' : '0px',
-    '--mg-track-shelf': edges.shelf ? '340px' : '0px',
+    '--mg-track-top': edges.header ? (topPanelOpen ? '118px' : '60px') : '48px',
+    '--mg-track-rail': edges.rail ? '72px' : '46px',
+    '--mg-track-shelf': edges.shelf ? '340px' : '50px',
     '--mg-track-sheet': sheetOpen ? `calc(min(${sheetHeightVh != null ? `${sheetHeightVh}dvh` : '30dvh'}, 880px) + 8px)` : '0px',
     '--mg-track-transport': '68px',
     ...(config.backgroundHex ? { backgroundColor: config.backgroundHex } : {}),
@@ -346,6 +361,23 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   const [hint, setHint] = React.useState(false);
   const [cursorIdle, setCursorIdle] = React.useState(false);
   const idleTimer = React.useRef<number | null>(null);
+  // REVIEW2-S5-CLEANUP (E-6): the cinema hint's auto-hide timer
+  // is owned here — re-entering cinema cancels the previous
+  // timer instead of letting it hide the fresh hint early, and
+  // unmount clears it so no setState lands after the layout
+  // is gone.
+  const hintTimer = React.useRef<number | null>(null);
+  const flashHint = React.useCallback(() => {
+    setHint(true);
+    if (hintTimer.current != null) window.clearTimeout(hintTimer.current);
+    hintTimer.current = window.setTimeout(() => {
+      hintTimer.current = null;
+      setHint(false);
+    }, 2600);
+  }, []);
+  React.useEffect(() => () => {
+    if (hintTimer.current != null) window.clearTimeout(hintTimer.current);
+  }, []);
 
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -358,8 +390,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
       if (event.key.toLowerCase() === 'h') {
         if (!cinema) {
-          setHint(true);
-          window.setTimeout(() => setHint(false), 2600);
+          flashHint();
           setCursorIdle(false);
         }
         setCinema(!cinema);
@@ -369,7 +400,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [cinema]);
+  }, [cinema, flashHint]);
 
   // Mobile/touch (item 9): cinema mode was keyboard-only (H key), which a
   // touch device cannot send. The deck's 鑑賞 button dispatches this event;
@@ -378,15 +409,14 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   React.useEffect(() => {
     const onToggleCinema = () => {
       if (!cinema) {
-        setHint(true);
-        window.setTimeout(() => setHint(false), 2600);
+        flashHint();
         setCursorIdle(false);
       }
       setCinema(!cinema);
     };
     window.addEventListener('kalokagathia:toggle-cinema', onToggleCinema);
     return () => window.removeEventListener('kalokagathia:toggle-cinema', onToggleCinema);
-  }, [cinema]);
+  }, [cinema, flashHint]);
 
   React.useEffect(() => {
     if (!cinema) return undefined;

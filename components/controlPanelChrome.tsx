@@ -1016,6 +1016,11 @@ export const ControlPanelShelf: React.FC<{
       setHoverPreview(null);
     }
   }, [shelfTab]);
+  // REVIEW2-S5-CLEANUP (E-6): a hover intent still pending when
+  // the shelf unmounts must not fire on an unmounted component.
+  React.useEffect(() => () => {
+    if (hoverTimerRef.current != null) window.clearTimeout(hoverTimerRef.current);
+  }, []);
   if (!open) {
     return (
       <button
@@ -1135,6 +1140,30 @@ export const ControlPanelFooter: React.FC<{
   // listens for the event and reports the outcome back.
   const copySupported = isPngClipboardSupported();
   const [copyNote, setCopyNote] = React.useState('');
+  // REVIEW2-S5-CLEANUP (E-6): the note's auto-clear timer is
+  // owned here — a second result cancels the previous timer
+  // instead of letting it erase the newer note early, and
+  // unmount clears the timer outright.
+  const copyNoteTimer = React.useRef<number | null>(null);
+  const clearCopyNoteTimer = () => {
+    if (copyNoteTimer.current != null) {
+      window.clearTimeout(copyNoteTimer.current);
+      copyNoteTimer.current = null;
+    }
+  };
+  const flashCopyNote = (message: string) => {
+    setCopyNote(message);
+    clearCopyNoteTimer();
+    copyNoteTimer.current = window.setTimeout(() => {
+      copyNoteTimer.current = null;
+      setCopyNote('');
+    }, 3000);
+  };
+  const stickyCopyNote = (message: string) => {
+    clearCopyNoteTimer();
+    setCopyNote(message);
+  };
+  React.useEffect(() => () => clearCopyNoteTimer(), []);
   // KCB3: still-image format / aspect / quality. Transient UI state
   // only (no config key): initialised from the shared capture store
   // and pushed back to it while this footer is mounted; the selection
@@ -1150,8 +1179,7 @@ export const ControlPanelFooter: React.FC<{
     if (!copySupported) return undefined;
     const onResult = (event: Event) => {
       const ok = (event as CustomEvent<{ ok?: boolean }>).detail?.ok;
-      setCopyNote(ok ? t('chrome.pngCopied') : t('chrome.copyFailed'));
-      window.setTimeout(() => setCopyNote(''), 3000);
+      flashCopyNote(ok ? t('chrome.pngCopied') : t('chrome.copyFailed'));
     };
     window.addEventListener('kalokagathia:copy-png-result', onResult);
     return () => window.removeEventListener('kalokagathia:copy-png-result', onResult);
@@ -1171,7 +1199,7 @@ export const ControlPanelFooter: React.FC<{
           type="button"
           data-testid="deck-copy-png"
           onClick={() => {
-            setCopyNote(t('chrome.copying'));
+            stickyCopyNote(t('chrome.copying'));
             window.dispatchEvent(new CustomEvent('kalokagathia:copy-png'));
           }}
           className="flex items-center justify-center gap-2 rounded-lg border border-white/25 px-4 py-2 text-[11px] tracking-wider text-white/80 transition-colors hover:bg-white/10 hover:text-white"

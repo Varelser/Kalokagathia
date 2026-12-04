@@ -79,6 +79,7 @@ export const APP_STATE_DEFAULT_VIEW_DISPLAY: Partial<ParticleConfig> = {
   backgroundEquirectYaw: 0,
 
   // Screen FX
+  screenScanlineEnabled: false,
   screenScanlineIntensity: 0.0,
   screenScanlineDensity: 420,
   screenNoiseIntensity: 0.0,

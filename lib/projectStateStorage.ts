@@ -172,8 +172,9 @@ function loadPersistedPresetSequence(validPresetIds: Set<string>): PresetSequenc
         id: item.id,
         presetId: item.presetId,
         label: typeof item.label === 'string' && item.label.trim().length > 0 ? item.label : 'Keyframe',
-        holdSeconds: typeof item.holdSeconds === 'number' ? Math.max(0.2, item.holdSeconds) : 2,
-        transitionSeconds: typeof item.transitionSeconds === 'number' ? Math.max(0.05, item.transitionSeconds) : 1.5,
+        // REVIEW2 S5/B-8: reject NaN / Infinity, not just non-numbers.
+        holdSeconds: typeof item.holdSeconds === 'number' && Number.isFinite(item.holdSeconds) ? Math.max(0.2, item.holdSeconds) : 2,
+        transitionSeconds: typeof item.transitionSeconds === 'number' && Number.isFinite(item.transitionSeconds) ? Math.max(0.05, item.transitionSeconds) : 1.5,
         transitionEasing: normalizeSequenceTransitionEasing(item.transitionEasing),
         screenSequenceDriveMode: normalizeSequenceDriveMode(item.screenSequenceDriveMode),
         screenSequenceDriveStrengthMode: normalizeSequenceDriveStrengthMode(item.screenSequenceDriveStrengthMode),
@@ -216,8 +217,12 @@ export function parseProjectData(payload: unknown): ProjectData | null {
     .filter((item): item is Partial<PresetRecord> & { id: string; name: string } => Boolean(item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string' && typeof (item as { name?: unknown }).name === 'string'))
     .map(normalizePresetRecord);
 
+  // REVIEW2 S5/E-5: the type predicate claims `id: string`, so the filter
+  // must verify it — the same shape loadPersistedPresetSequence enforces.
+  // Sequence items without a string id are dropped here instead of being
+  // passed to normalizeSequenceItem with a missing/invalid id.
   const presetSequence = (projectPayload.presetSequence as unknown[])
-    .filter((item): item is Partial<PresetSequenceItem> & { id: string; presetId: string } => Boolean(item && typeof item === 'object' && typeof (item as { presetId?: unknown }).presetId === 'string'))
+    .filter((item): item is Partial<PresetSequenceItem> & { id: string; presetId: string } => Boolean(item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string' && typeof (item as { presetId?: unknown }).presetId === 'string'))
     .map(normalizeSequenceItem);
 
   const uiPayload = isPlainObject(projectPayload.ui) ? projectPayload.ui : {};
@@ -225,8 +230,9 @@ export function parseProjectData(payload: unknown): ProjectData | null {
     isPlaying: typeof uiPayload.isPlaying === 'boolean' ? uiPayload.isPlaying : DEFAULT_PROJECT_UI.isPlaying,
     isPanelOpen: typeof uiPayload.isPanelOpen === 'boolean' ? uiPayload.isPanelOpen : DEFAULT_PROJECT_UI.isPanelOpen,
     videoExportMode: uiPayload.videoExportMode === 'current' ? 'current' : DEFAULT_PROJECT_UI.videoExportMode,
-    videoDurationSeconds: typeof uiPayload.videoDurationSeconds === 'number' ? Math.max(1, uiPayload.videoDurationSeconds) : DEFAULT_PROJECT_UI.videoDurationSeconds,
-    videoFps: typeof uiPayload.videoFps === 'number' ? Math.max(12, Math.min(60, uiPayload.videoFps)) : DEFAULT_PROJECT_UI.videoFps,
+    // REVIEW2 S5/B-8: NaN / Infinity fall back to the defaults.
+    videoDurationSeconds: typeof uiPayload.videoDurationSeconds === 'number' && Number.isFinite(uiPayload.videoDurationSeconds) ? Math.max(1, uiPayload.videoDurationSeconds) : DEFAULT_PROJECT_UI.videoDurationSeconds,
+    videoFps: typeof uiPayload.videoFps === 'number' && Number.isFinite(uiPayload.videoFps) ? Math.max(12, Math.min(60, uiPayload.videoFps)) : DEFAULT_PROJECT_UI.videoFps,
   };
 
   const currentConfig = normalizeConfig(projectPayload.currentConfig as Partial<ParticleConfig> | undefined);
@@ -266,7 +272,7 @@ export function parseProjectData(payload: unknown): ProjectData | null {
     name: typeof projectPayload.name === 'string' && projectPayload.name.trim().length > 0 ? projectPayload.name.trim() : 'Untitled Project',
     currentConfig,
     activePresetId: typeof projectPayload.activePresetId === 'string' ? projectPayload.activePresetId : null,
-    presetBlendDuration: typeof projectPayload.presetBlendDuration === 'number' ? Math.max(0.2, projectPayload.presetBlendDuration) : 1.5,
+    presetBlendDuration: typeof projectPayload.presetBlendDuration === 'number' && Number.isFinite(projectPayload.presetBlendDuration) ? Math.max(0.2, projectPayload.presetBlendDuration) : 1.5,
     sequenceLoopEnabled: typeof projectPayload.sequenceLoopEnabled === 'boolean' ? projectPayload.sequenceLoopEnabled : true,
     presets,
     presetSequence,
@@ -275,6 +281,13 @@ export function parseProjectData(payload: unknown): ProjectData | null {
     manifest,
     workspaces,
   };
+}
+
+// REVIEW2 S5/B-8: keys explicitly set to `undefined` in a partial UI
+// state must not erase the defaults when spread over them.
+function definedProjectUi(ui: Partial<ProjectUiState> | undefined): Partial<ProjectUiState> {
+  if (!ui) return {};
+  return Object.fromEntries(Object.entries(ui).filter(([, value]) => value !== undefined)) as Partial<ProjectUiState>;
 }
 
 export function buildProjectData(input: {
@@ -305,13 +318,14 @@ export function buildProjectData(input: {
     name: input.name?.trim() || 'Untitled Project',
     currentConfig: normalizedConfig,
     activePresetId: input.activePresetId,
-    presetBlendDuration: Math.max(0.2, input.presetBlendDuration),
+    // REVIEW2 S5/B-8: NaN / Infinity fall back to the parse-side default.
+    presetBlendDuration: Number.isFinite(input.presetBlendDuration) ? Math.max(0.2, input.presetBlendDuration) : 1.5,
     sequenceLoopEnabled: input.sequenceLoopEnabled,
     presets: normalizedPresets,
     presetSequence: normalizedSequence,
     ui: {
       ...DEFAULT_PROJECT_UI,
-      ...input.ui,
+      ...definedProjectUi(input.ui),
     },
     serialization: buildProjectSerializationSnapshot(normalizedConfig, schema.serializationSchemaVersion),
     manifest,
@@ -393,8 +407,17 @@ export function saveProjectData(project: ProjectData) {
   // of being silently reduced. storageDb also mirrors the payload into
   // localStorage while it fits the legacy cap.
   if (!isStorageHydrationSettled() || isIndexedDbAvailable()) {
-    putStoragePayload(PROJECT_STORAGE_KEY, JSON.stringify(project));
-    return;
+    try {
+      putStoragePayload(PROJECT_STORAGE_KEY, JSON.stringify(project));
+      return;
+    } catch (error) {
+      // REVIEW2 S5/C-2: a project that cannot be serialized (circular
+      // reference, BigInt, …) must not crash the save with an uncaught
+      // exception. Fall through to the guarded localStorage tiers below:
+      // their serializer is protected, and the reduced payloads may drop
+      // the offending section entirely.
+      console.warn('Failed to serialize project for IndexedDB save; falling back to localStorage tiers:', error);
+    }
   }
 
   // Hydration settled without IndexedDB (private mode, old browser, …):

@@ -90,7 +90,25 @@ import {
 const SHEET_HEIGHT_STORAGE_KEY = 'kalokagathia.sheetHeight.v1';
 const SHEET_HEIGHT_MIN_VH = 18;
 const SHEET_HEIGHT_MAX_VH = 50;
-const clampSheetHeight = (vh: number) => Math.min(SHEET_HEIGHT_MAX_VH, Math.max(SHEET_HEIGHT_MIN_VH, vh));
+// REVIEW2 S5/C-1: a NaN input (from a 0-height viewport division)
+// must never reach the sheet-height state — the bare Math.min/
+// Math.max pair passes NaN straight through, and the value then
+// propagates to the CSS variable and localStorage. Finite inputs
+// clamp exactly as before, and the infinities keep the bare pair's
+// own mapping (+Infinity to the max, -Infinity to the min — those
+// inputs were never defective); only NaN, the one input with no
+// direction, falls back to the CSS default height (30dvh).
+const clampSheetHeight = (vh: number) => (Number.isFinite(vh)
+  ? Math.min(SHEET_HEIGHT_MAX_VH, Math.max(SHEET_HEIGHT_MIN_VH, vh))
+  : (vh > 0 ? SHEET_HEIGHT_MAX_VH : vh < 0 ? SHEET_HEIGHT_MIN_VH : 30));
+
+// REVIEW2 S5/B-11: hover-driven deck opacity only makes sense on a
+// device with a real hover-capable pointer. On touch-primary devices
+// a tap synthesizes pointer/mouse events whose matching leave never
+// arrives, which used to pin the deck opaque for the whole session.
+const hoverCapable = (): boolean => typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia('(hover: hover)').matches;
 
 /**
  * Phase 2: run a deck content update (tab / tier switch) inside a View
@@ -165,13 +183,22 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // Detail-sheet height override (null = CSS default 30dvh / 45dvh).
   const sheetHeightVh = props.shell.sheetHeightVh;
   const setSheetHeightVh = props.shell.onSheetHeightVhChange;
-  const sheetDragRef = React.useRef<{ startY: number; startVh: number } | null>(null);
+  const sheetDragRef = React.useRef<{ startY: number; startVh: number; currentVh: number | null } | null>(null);
   const handleSheetResizeStart = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const panel = event.currentTarget.closest('.mg-sheet-panel');
-    const measured = panel ? (panel.getBoundingClientRect().height / window.innerHeight) * 100 : null;
+    // REVIEW2 S5/C-1: guard the division — in a 0-height viewport
+    // (hidden iframe, extreme resize) it yields NaN/Infinity.
+    const measured = panel && window.innerHeight > 0
+      ? (panel.getBoundingClientRect().height / window.innerHeight) * 100
+      : null;
     sheetDragRef.current = {
       startY: event.clientY,
       startVh: clampSheetHeight(sheetHeightVh ?? measured ?? 30),
+      // REVIEW2-S5-CLEANUP (C-3): the value the drag has pushed
+      // to state so far (the pre-drag state until the first
+      // move). handleSheetResizeEnd persists this value — the
+      // write lives in the handler, not in a state updater.
+      currentVh: sheetHeightVh,
     };
     // Stage 1: the layout root suspends the grid track transition while
     // dragging, so the sheet track follows the pointer instantly.
@@ -185,23 +212,34 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   const handleSheetResizeMove = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const drag = sheetDragRef.current;
     if (!drag) return;
+    // REVIEW2 S5/C-1: same 0-height guard as the drag start — a single
+    // move in a 0-height viewport would poison the stored height.
+    if (!(window.innerHeight > 0)) return;
     const deltaVh = ((drag.startY - event.clientY) / window.innerHeight) * 100;
-    setSheetHeightVh(clampSheetHeight(drag.startVh + deltaVh));
+    const nextVh = clampSheetHeight(drag.startVh + deltaVh);
+    drag.currentVh = nextVh;
+    setSheetHeightVh(nextVh);
   }, []);
   const handleSheetResizeEnd = React.useCallback(() => {
-    if (!sheetDragRef.current) return;
+    const drag = sheetDragRef.current;
+    if (!drag) return;
     sheetDragRef.current = null;
     props.shell.onSheetDragActiveChange(false);
-    setSheetHeightVh((current) => {
-      if (current != null) {
-        try {
-          localStorage.setItem(SHEET_HEIGHT_STORAGE_KEY, String(Math.round(current * 10) / 10));
-        } catch {
-          /* storage unavailable */
-        }
+    // REVIEW2-S5-CLEANUP (C-3): the persisted value is the last
+    // one the move handler pushed to state, tracked on the drag
+    // ref — the write itself happens here in the handler, not
+    // inside a state updater (updaters must stay pure;
+    // StrictMode may evaluate them more than once).
+    // REVIEW2 S5/C-1: never persist a non-finite height ("NaN" in
+    // storage would be dropped on load, but the live session's CSS
+    // variable is already broken by then).
+    if (drag.currentVh != null && Number.isFinite(drag.currentVh)) {
+      try {
+        localStorage.setItem(SHEET_HEIGHT_STORAGE_KEY, String(Math.round(drag.currentVh * 10) / 10));
+      } catch {
+        /* storage unavailable */
       }
-      return current;
-    });
+    }
   }, []);
   const handleSheetResizeReset = React.useCallback(() => {
     sheetDragRef.current = null;
@@ -223,18 +261,28 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     }
   }, []);
 
-  const [deckHover, setDeckHover] = React.useState(true);
+  // REVIEW2 S5/E-1: the deck is fully opaque only while hovered or
+  // focused (deckActive below); the initial value is false so a first
+  // visit does not boot with the panels fully opaque before any hover.
+  // The other three edges' stowed defaults were already integrated;
+  // this initial value was the remaining piece.
+  const [deckHover, setDeckHover] = React.useState(false);
   const [deckFocus, setDeckFocus] = React.useState(false);
   // Gloss auto-adjust (idea 6): sample the scene behind the deck and deepen the
   // glass tint on bright scenes so text stays readable; dark scenes keep v7 gloss.
   const [glossBoost, setGlossBoost] = React.useState(0);
   React.useEffect(() => {
     let cancelled = false;
+    // REVIEW2-S5-CLEANUP (E-6): the sampling frame is owned
+    // here and cancelled on cleanup — the cancelled flag alone
+    // let one last frame draw after unmount.
+    let rafId: number | null = null;
     const sample = () => {
       try {
         const canvas = document.querySelector('canvas') as HTMLCanvasElement | null;
         if (!canvas || canvas.width === 0) return;
-        requestAnimationFrame(() => {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
           if (cancelled) return;
           try {
             const c2 = document.createElement('canvas');
@@ -268,6 +316,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     return () => {
       cancelled = true;
       window.clearInterval(id);
+      if (rafId != null) cancelAnimationFrame(rafId);
     };
   }, []);
   const deckActive = deckHover || deckFocus;
@@ -583,6 +632,50 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // otherwise — then prefers the OS share sheet, falls back to the
   // clipboard, then to a prompt.
   const [shareNote, setShareNote] = React.useState('');
+  // REVIEW2 S5/B-10: link resolution is async (a catalog fetch plus
+  // payload encoding). Without a guard, a slow resolution applies the
+  // scene as it was when the action started and overwrites a newer
+  // action's note. Each share/embed/stream action takes a sequence
+  // number and snapshots the scene identity; on completion it
+  // proceeds only if it is still the latest action and the scene
+  // (preset id + config object) is unchanged since it started.
+  const shareSeqRef = React.useRef(0);
+  const shareSceneRef = React.useRef({ activePresetId: props.activePresetId, config });
+  shareSceneRef.current = { activePresetId: props.activePresetId, config };
+  const beginShareAction = (): (() => boolean) => {
+    const seq = ++shareSeqRef.current;
+    const presetId = props.activePresetId;
+    const configSnapshot = config;
+    return () => seq === shareSeqRef.current
+      && shareSceneRef.current.activePresetId === presetId
+      && shareSceneRef.current.config === configSnapshot;
+  };
+  // REVIEW2-S5-CLEANUP (E-6): the note's auto-clear timer is
+  // owned here — every write goes through these helpers, so a
+  // re-trigger cancels the previous timer instead of letting it
+  // erase the newer note early, a sticky write (a failure that
+  // stays until the next action) is never erased by a stale
+  // timer, and unmount clears the timer outright.
+  const shareNoteTimer = React.useRef<number | null>(null);
+  const clearShareNoteTimer = () => {
+    if (shareNoteTimer.current != null) {
+      window.clearTimeout(shareNoteTimer.current);
+      shareNoteTimer.current = null;
+    }
+  };
+  const flashShareNote = (message: string) => {
+    setShareNote(message);
+    clearShareNoteTimer();
+    shareNoteTimer.current = window.setTimeout(() => {
+      shareNoteTimer.current = null;
+      setShareNote('');
+    }, 3000);
+  };
+  const stickyShareNote = (message: string) => {
+    clearShareNoteTimer();
+    setShareNote(message);
+  };
+  React.useEffect(() => () => clearShareNoteTimer(), []);
   // Shared resolution for the share link and the embed snippet: the
   // share hash for the current scene ('#p=<id>' for a clean preset,
   // '#c=<payload>' for an adjusted scene) plus whether the scene is an
@@ -597,7 +690,9 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     if (activePresetId) {
       try {
         const r = await fetch(`/presets/${encodeURIComponent(activePresetId)}.json`);
-        if ((r.headers.get('content-type') || '').includes('json')) {
+        // REVIEW2 S5/B-10: a JSON-shaped error body (404/500) is not
+        // a preset record — only a successful response may be parsed.
+        if (r.ok && (r.headers.get('content-type') || '').includes('json')) {
           const rec = (await r.json()) as { config?: Record<string, unknown> } | null;
           if (rec?.config) {
             catalogClean = canonical(normalizeConfig(rec.config) as unknown as Record<string, unknown>)
@@ -637,9 +732,11 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   const handleShare = async () => {
     const { activePresetId } = props;
     const origin = window.location.origin;
+    const isCurrentAction = beginShareAction();
     const resolved = await resolveSceneLink();
+    if (!isCurrentAction()) return;
     if (!resolved) {
-      setShareNote(tShell('chrome.shareFailed'));
+      stickyShareNote(tShell('chrome.shareFailed'));
       return;
     }
     const url = resolved.catalogClean && activePresetId
@@ -652,25 +749,26 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     if (typeof navWithShare.share === 'function') {
       try {
         await navWithShare.share({ title: 'Kalokagathia', url });
-        setShareNote(tShell('chrome.shared'));
-        window.setTimeout(() => setShareNote(''), 3000);
+        if (!isCurrentAction()) return;
+        flashShareNote(tShell('chrome.shared'));
         return;
       } catch (error) {
         if ((error as DOMException | null)?.name === 'AbortError') {
-          setShareNote('');
+          stickyShareNote('');
           return;
         }
       }
     }
     try {
       await navigator.clipboard.writeText(url);
-      setShareNote(tShell('chrome.shareCopied'));
+      if (!isCurrentAction()) return;
+      flashShareNote(tShell('chrome.shareCopied'));
     } catch {
+      if (!isCurrentAction()) return;
       window.prompt(tShell('chrome.sharePrompt'), url);
-      setShareNote('');
+      stickyShareNote('');
       return;
     }
-    window.setTimeout(() => setShareNote(''), 3000);
   };
 
   // Embed code (ultimate Wave 3): copy an <iframe> snippet for the
@@ -679,22 +777,24 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // /share/<id> OGP page. Clipboard first, prompt fallback, mirroring
   // handleShare's notice pattern.
   const handleCopyEmbed = async () => {
+    const isCurrentAction = beginShareAction();
     const resolved = await resolveSceneLink();
+    if (!isCurrentAction()) return;
     if (!resolved) {
-      setShareNote(tShell('chrome.embedFailed'));
-      window.setTimeout(() => setShareNote(''), 3000);
+      flashShareNote(tShell('chrome.embedFailed'));
       return;
     }
     const snippet = buildEmbedSnippet(window.location.origin, resolved.hash);
     try {
       await navigator.clipboard.writeText(snippet);
-      setShareNote(tShell('chrome.embedCopied'));
+      if (!isCurrentAction()) return;
+      flashShareNote(tShell('chrome.embedCopied'));
     } catch {
+      if (!isCurrentAction()) return;
       window.prompt(tShell('chrome.embedPrompt'), snippet);
-      setShareNote('');
+      stickyShareNote('');
       return;
     }
-    window.setTimeout(() => setShareNote(''), 3000);
   };
 
   // Stream URL (Phase 8): copy the OBS Browser Source URL for the
@@ -703,22 +803,24 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // chroma-key variant is the same URL with &bg=key (noted in the
   // button's title text and the README's stream note).
   const handleCopyStream = async () => {
+    const isCurrentAction = beginShareAction();
     const resolved = await resolveSceneLink();
+    if (!isCurrentAction()) return;
     if (!resolved) {
-      setShareNote(tShell('chrome.streamFailed'));
-      window.setTimeout(() => setShareNote(''), 3000);
+      flashShareNote(tShell('chrome.streamFailed'));
       return;
     }
     const url = buildStreamUrl(window.location.origin, resolved.hash);
     try {
       await navigator.clipboard.writeText(url);
-      setShareNote(tShell('chrome.streamCopied'));
+      if (!isCurrentAction()) return;
+      flashShareNote(tShell('chrome.streamCopied'));
     } catch {
+      if (!isCurrentAction()) return;
       window.prompt(tShell('chrome.streamPrompt'), url);
-      setShareNote('');
+      stickyShareNote('');
       return;
     }
-    window.setTimeout(() => setShareNote(''), 3000);
   };
 
   // Deck-wide hover/focus tracking for the idle auto-fade: every edge
@@ -728,12 +830,57 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // for that edge (focus opens an edge for keyboard users; blur to
   // outside the edge releases it, with the root's delayed close).
   const makeEdgeFx = (edge: ShellHoverEdge): EdgeFxProps => ({
-    onMouseEnter: () => { setDeckHover(true); props.shell.onEdgeHoverChange(edge, true); },
-    onMouseLeave: () => { setDeckHover(false); props.shell.onEdgeHoverChange(edge, false); },
-    onPointerDown: () => setDeckHover(true),
-    onFocusCapture: (e) => { const t = e.target as HTMLElement; setDeckFocus(t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable); props.shell.onEdgeHoverChange(edge, true); },
+    // REVIEW2 S5/B-11: on touch-primary devices the synthesized
+    // enter/pointer events of a tap must not raise the deck's hover
+    // state (no leave follows them there); the root's edge hover-open
+    // notification is unchanged. Focus anywhere inside the edge —
+    // buttons and links included, not just text-entry elements —
+    // counts as operating the deck, so it stays fully opaque until
+    // focus leaves the edge (the blur handler below).
+    onMouseEnter: () => { if (hoverCapable()) setDeckHover(true); props.shell.onEdgeHoverChange(edge, true); },
+    // B-11 completion (found by this unit's probe): the focus raise
+    // above can outlive the focus itself. When the focused control
+    // is the header's own toggle, the focus-triggered edge opening
+    // swaps the top bar variant and unmounts the button; focus then
+    // falls back to the body without a blur the capture handler can
+    // see, and deckFocus would pin the deck opaque for the rest of
+    // the session. So when the mouse leaves an edge, release the
+    // focus raise too if focus is no longer inside any edge panel.
+    // A keyboard user whose focus is still inside an edge keeps the
+    // deck raised; this only clears a raise whose focus is gone.
+    onMouseLeave: () => {
+      setDeckHover(false);
+      const ae = document.activeElement;
+      if (!ae || ae === document.body || !(ae instanceof Element) || !ae.closest('.mg-edge, .mg-sheet')) {
+        setDeckFocus(false);
+      }
+      props.shell.onEdgeHoverChange(edge, false);
+    },
+    onPointerDown: () => { if (hoverCapable()) setDeckHover(true); },
+    onFocusCapture: () => { setDeckFocus(true); props.shell.onEdgeHoverChange(edge, true); },
     onBlurCapture: (e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) { setDeckFocus(false); props.shell.onEdgeHoverChange(edge, false); } },
   });
+  // B-11 completion (same unmount gap as the mouse-leave note
+  // above): when the raised control unmounts, no blur reaches the
+  // capture handler, so watch for the user's next move at the
+  // document level instead — focus landing outside every edge
+  // panel, or a pointer press outside them (the touch user's way
+  // of moving on), ends the focus raise. Moves inside an edge are
+  // untouched, and in every mounted-control case the blur handler
+  // above has already released the raise before these fire.
+  React.useEffect(() => {
+    const releaseIfOutside = (target: EventTarget | null) => {
+      if (target instanceof Element && !target.closest('.mg-edge, .mg-sheet')) setDeckFocus(false);
+    };
+    const onFocusIn = (e: FocusEvent) => releaseIfOutside(e.target);
+    const onPointerDownDoc = (e: PointerEvent) => releaseIfOutside(e.target);
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('pointerdown', onPointerDownDoc, true);
+    return () => {
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('pointerdown', onPointerDownDoc, true);
+    };
+  }, []);
   const headerFx = makeEdgeFx('header');
   const railFx = makeEdgeFx('rail');
   const shelfFx = makeEdgeFx('shelf');

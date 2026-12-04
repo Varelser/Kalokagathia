@@ -4,7 +4,8 @@ export type ScreenFxPreset = {
   id: string;
   label: string;
   values: Partial<Pick<ParticleConfig,
-    'screenScanlineIntensity'
+    'screenScanlineEnabled'
+    | 'screenScanlineIntensity'
     | 'screenScanlineDensity'
     | 'screenNoiseIntensity'
     | 'screenVignetteIntensity'
@@ -28,6 +29,7 @@ export const SCREEN_FX_PRESETS: ScreenFxPreset[] = [
     id: 'clean',
     label: 'Clean',
     values: {
+      screenScanlineEnabled: false,
       screenScanlineIntensity: 0,
       screenNoiseIntensity: 0,
       screenVignetteIntensity: 0,
@@ -47,6 +49,7 @@ export const SCREEN_FX_PRESETS: ScreenFxPreset[] = [
     id: 'broadcast',
     label: 'Broadcast',
     values: {
+      screenScanlineEnabled: true,
       screenScanlineIntensity: 0.42,
       screenScanlineDensity: 640,
       screenNoiseIntensity: 0.18,
@@ -66,6 +69,7 @@ export const SCREEN_FX_PRESETS: ScreenFxPreset[] = [
     id: 'ghost',
     label: 'Ghost',
     values: {
+      screenScanlineEnabled: true,
       screenScanlineIntensity: 0.28,
       screenScanlineDensity: 520,
       screenNoiseIntensity: 0.1,
@@ -87,6 +91,7 @@ export const SCREEN_FX_PRESETS: ScreenFxPreset[] = [
     id: 'surge',
     label: 'Surge',
     values: {
+      screenScanlineEnabled: true,
       screenScanlineIntensity: 0.18,
       screenScanlineDensity: 780,
       screenNoiseIntensity: 0.26,

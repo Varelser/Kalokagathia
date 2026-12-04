@@ -117,6 +117,7 @@ export const STARTER_PRESET_BASE_CHUNK_01_FOUNDATIONAL: PresetRecord[] = [
       layer3Type: 'crystal',
       layer3Source: 'cube',
       layer3Count: 7000,
+      screenScanlineEnabled: false,
       screenScanlineIntensity: 0.12,
     }),
   createStarterPreset('starter-ripple-broadcast', 'Ripple Broadcast', {
@@ -125,6 +126,7 @@ export const STARTER_PRESET_BASE_CHUNK_01_FOUNDATIONAL: PresetRecord[] = [
       layer2Count: 22000,
       layer2FlowAmplitude: 74,
       layer2FlowFrequency: 4.2,
+      screenScanlineEnabled: false,
       screenScanlineIntensity: 0.38,
       screenScanlineDensity: 640,
       screenNoiseIntensity: 0.12,

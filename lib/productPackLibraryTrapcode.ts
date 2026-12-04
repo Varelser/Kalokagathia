@@ -153,6 +153,7 @@ export const TRAPCODE_PRODUCT_PACK_BUNDLES: ProductPackBundle[] = [
       layer3FiberCurl: 0.12,
       gpgpuEnabled: false,
       audioEnabled: false,
+      screenScanlineEnabled: false,
       screenScanlineIntensity: 0.14,
       screenInterferenceIntensity: 0.06,
     },

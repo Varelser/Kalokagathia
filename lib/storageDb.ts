@@ -107,7 +107,7 @@ function openDatabase(): Promise<IDBDatabase | null> {
     return Promise.resolve(null);
   }
   if (!dbPromise) {
-    dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    const promise = new Promise<IDBDatabase | null>((resolve) => {
       let request: IDBOpenDBRequest;
       try {
         request = window.indexedDB.open(IDB_DATABASE_NAME, IDB_DATABASE_VERSION);
@@ -121,9 +121,46 @@ function openDatabase(): Promise<IDBDatabase | null> {
           db.createObjectStore(IDB_PAYLOAD_STORE, { keyPath: 'key' });
         }
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        // Connection recovery (REVIEW2 S5/B-9): a cached connection
+        // that later dies must not poison every subsequent read/write.
+        // When the browser closes this connection (onclose — storage
+        // pressure, process teardown, …) or another tab asks for a
+        // version change (onversionchange), forget the cached promise
+        // so the next caller reopens a live connection instead of
+        // transacting on a dead handle whose transactions throw and
+        // silently resolve null/false forever.
+        const forget = () => {
+          if (dbPromise === promise) {
+            dbPromise = null;
+          }
+        };
+        db.onclose = forget;
+        db.onversionchange = () => {
+          // Close promptly so the other tab's upgrade (or a database
+          // deletion) is not blocked by this stale connection.
+          try {
+            db.close();
+          } catch {
+            // Already closed; the forget below is what matters.
+          }
+          forget();
+        };
+        resolve(db);
+      };
       request.onerror = () => resolve(null);
       request.onblocked = () => resolve(null);
+    });
+    dbPromise = promise;
+    // A failed open (transient error / blocked) must not be cached
+    // forever either: once this promise settles to null, forget it so
+    // the next openDatabase() call retries the open instead of
+    // reusing the dead result for the rest of the session.
+    void promise.then((db) => {
+      if (db === null && dbPromise === promise) {
+        dbPromise = null;
+      }
     });
   }
   return dbPromise;
