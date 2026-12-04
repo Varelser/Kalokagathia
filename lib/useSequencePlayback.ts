@@ -14,7 +14,7 @@ import {
   SequenceApplyConfigMorph,
   startSequencePlayback,
 } from './sequencePlaybackHelpers';
-import { isStarterPresetSequence, useStarterPresetLibrary } from './lazyStarterLibrary';
+import { isStarterPresetSequence, presetSequenceItemsEqual, useStarterPresetLibrary } from './lazyStarterLibrary';
 import { getHydratedPayload, putStoragePayload, useStorageHydrated } from './storageDb';
 import {
   getSequenceClockAnchor,
@@ -137,7 +137,10 @@ export function useSequencePlayback({
         setPresetSequence((prev) => {
           const initial = initialSequenceRef.current ?? [];
           const untouchedInitial = prev.length === initial.length
-            && prev.every((item, index) => item.id === initial[index]?.id);
+            && prev.every((item, index) => {
+              const reference = initial[index];
+              return reference !== undefined && presetSequenceItemsEqual(item, reference);
+            });
           if (untouchedInitial) {
             return fromIdb;
           }
@@ -150,6 +153,7 @@ export function useSequencePlayback({
             const isStarterSubsequence = prev.every((item) => {
               const foundAt = starterIds.indexOf(item.id, cursor);
               if (foundAt < 0) return false;
+              if (!presetSequenceItemsEqual(item, starterLibrary.presetSequence[foundAt])) return false;
               cursor = foundAt + 1;
               return true;
             });

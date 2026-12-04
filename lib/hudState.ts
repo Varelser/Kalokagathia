@@ -43,8 +43,15 @@ export const HUD_VALUE_TIMEOUT_MS = 700;
 export const HUD_PRESET_TIMEOUT_MS = 1600;
 
 export const HUD_DEFAULT_DISTANCE = 60;
+/** The HUD distance range mirrors the canonical config range
+ *  (CAMERA_DISTANCE_MIN/MAX in lib/appStateConfigNormalization,
+ *  REVIEW2-ZOOM-FIX). It used to top out at 5200 — the old
+ *  OrbitControls radius cap — while config distances cap at
+ *  5000, and the ortho inverse below floored the zoom at 1, so
+ *  past distance 1500 the displayed percentage kept dropping
+ *  (60/5000 -> 1%) while the real ortho framing no longer moved. */
 export const HUD_MIN_DISTANCE = 10;
-export const HUD_MAX_DISTANCE = 5200;
+export const HUD_MAX_DISTANCE = 5000;
 
 export const clampHudDistance = (distance: number): number =>
   Math.min(HUD_MAX_DISTANCE, Math.max(HUD_MIN_DISTANCE, distance));
@@ -53,9 +60,17 @@ export const clampHudDistance = (distance: number): number =>
 export const hudZoomPercent = (effectiveDistance: number): number =>
   Math.round((HUD_DEFAULT_DISTANCE / clampHudDistance(effectiveDistance)) * 100);
 
+/** Canonical orthographic zoom factor for a camera distance:
+ *  zoom = 1500 / distance across the whole canonical range
+ *  (150 at distance 10, 0.3 at distance 5000). The old formula
+ *  floored the zoom at 1, freezing the real framing past
+ *  distance 1500 while the config value kept changing. */
+export const orthoZoomForDistance = (distance: number): number =>
+  1500 / clampHudDistance(distance);
+
 /** Effective distance for an orthographic camera zoom factor. */
 export const hudDistanceFromOrthoZoom = (zoom: number): number =>
-  1500 / Math.max(1, zoom);
+  1500 / Math.max(0.01, zoom);
 
 let currentMessage: HudMessage | null = null;
 let messageSeq = 0;

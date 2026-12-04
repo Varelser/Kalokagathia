@@ -18,6 +18,7 @@ import {
 } from '../lib/fragmentCollection';
 import { clampFractureCells } from '../lib/voronoiFracture';
 import { parseXpbdGoals } from '../lib/xpbdGoals';
+import { parseBindConstraints } from '../lib/gpgpuBindConstraints';
 import { SOLVER_PROFILES } from '../lib/solverFamilyRegistry';
 import { PcgGraphEditorBlock } from './controlPanelPcgGraphEditor';
 import { ErosionRebakeBlock } from './controlPanelErosionRebake';
@@ -893,6 +894,17 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
           rows={3}
           className="w-full rounded border border-white/15 bg-black/40 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
           placeholder='[{"id":"g1","kind":"distance","indices":[0,1],"target":10,"compliance":0}] のような JSON 配列（kind は distance / volume / angle / anchor）'
+        />
+      </div>
+      <div className="mt-2">
+        <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">Bind Constraints （拘束の生成・JSON {parseBindConstraints(config.gpgpuBindConstraints).defs.length} 件）</div>
+        <textarea
+          value={config.gpgpuBindConstraints}
+          onChange={(event) => updateConfig('gpgpuBindConstraints', event.target.value.slice(0, 262_144))}
+          spellCheck={false}
+          rows={3}
+          className="w-full rounded border border-white/15 bg-black/40 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
+          placeholder='[{"id":"b1","groupId":"g1","maxRadius":5,"maxPerParticle":2,"compliance":0}] のような JSON 配列（グループの所属粒子を初期位置の最寄り同士で結ぶ距離ゴールを生成します）'
         />
       </div>
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">

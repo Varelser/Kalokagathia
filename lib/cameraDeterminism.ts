@@ -3,10 +3,14 @@
 // The CameraImpulseRig (components/AppSceneCameraRig.tsx) animates the
 // camera from the R3F clock: clock.getElapsedTime() is wall-clock driven
 // (THREE.Clock accumulates performance.now() deltas), and its z-drift term
-// — sin(t * speed * 0.47) * cameraImpulseDrift * 60 — is not gated by the
-// impulse strength, so with the shipped defaults (impulse 0, burst boost
-// 0.35, drift 0.2) the camera wanders ±12 units even when every burst /
-// impulse source is zero. The DeterministicRenderManager resets the clock
+// — sin(t * speed * 0.47) * cameraImpulseDrift * 60 — was originally not
+// gated by the impulse strength, so with the shipped defaults (impulse 0,
+// burst boost 0.35, drift 0.2) the camera wandered ±12 units even when
+// every burst / impulse source was zero. FIX-R3-CAMERA-DRIFT has since
+// gated that term by the strength (strength * drift * 60), so at strength
+// 0 the camera is fully still; this lock is still needed because with
+// strength > 0 the rig's phase remains wall-clock dependent. The
+// DeterministicRenderManager resets the clock
 // fields before stepping, but getElapsedTime() re-derives time from the
 // wall clock, so the rig's phase during an export depended on real time
 // and identical exports rendered from different camera distances run to

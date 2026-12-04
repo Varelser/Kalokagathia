@@ -116,8 +116,18 @@ const expectedRawCount = (grainsFullScan) => 16 + (grainsFullScan ? 1 : 0);
 // since B-REM-2: none of these configurations requests
 // mesh SDF, so the uMeshSdfTex declaration is returned
 // (meshSdfSamplerReturned) and the resident count sits one
-// below the pre-B-REM-2 value of 16.
-const expectedResolvedCount = (grainsFullScan, flip3dCouple) => 15;
+// below the pre-B-REM-2 value of 16. Since B-REM-5 the
+// count is case-dependent: this test's configurations tie
+// the fluid field to flip3d (gpgpuFluidEnabled follows
+// flip3dCouple), so with flip3d off the fluid field is not
+// requested either and both fluid samplers are returned
+// (fluidSamplerReturned + flipBaseSamplerReturned),
+// bringing the resolved count to 13; with flip3d on, the
+// fluid field stands and the count stays 15. (A scene with
+// flip3d on but the fluid field off would resolve to 14 —
+// only uFluidTex is returned — but that combination is not
+// among this test's configurations.)
+const expectedResolvedCount = (grainsFullScan, flip3dCouple) => (flip3dCouple ? 15 : 13);
 // The config velocityVariantOptions resolves each requested
 // combination from. Every resolved dimension is driven by
 // its own config keys, mirroring how the product builds it.

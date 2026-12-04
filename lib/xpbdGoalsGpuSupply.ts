@@ -27,7 +27,9 @@ import {
   parseXpbdGoals,
   xpbdGoalKindId,
   type XpbdGoal,
+  XPBD_GOAL_MAX,
 } from './xpbdGoals';
+import { generateBindGoals, parseBindConstraints } from './gpgpuBindConstraints';
 import {
   xpbdAlphaTilde,
   xpbdDeltaLambda,
@@ -40,22 +42,46 @@ export const XPBD_GOAL_TEX_WIDTH = 256;
 export function xpbdGoalsLive(config: ParticleConfig): boolean {
   return !!config.gpgpuVellumEnabled
     && config.gpgpuVellumSolverMode === 'xpbd'
-    && parseXpbdGoals(config.gpgpuXpbdGoals).length > 0;
+    && (parseXpbdGoals(config.gpgpuXpbdGoals).length > 0
+      || parseBindConstraints(config.gpgpuBindConstraints).defs.length > 0);
 }
 
-export function xpbdGoalsSupplySignature(config: ParticleConfig, texSize: number): string {
+export function xpbdGoalsSupplySignature(config: ParticleConfig, texSize: number, bindInputIdentity?: string): string {
   if (!xpbdGoalsLive(config)) return '';
-  const text = config.gpgpuXpbdGoals ?? '';
+  const text = `${config.gpgpuXpbdGoals ?? ''}\n${config.gpgpuBindConstraints ?? ''}`;
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
     h ^= text.charCodeAt(i);
     h = Math.imul(h, 0x01000193);
   }
-  return [texSize, text.length, (h >>> 0).toString(36)].join('|');
+  const base = [texSize, text.length, (h >>> 0).toString(36)].join('|');
+  // RULE-BIND-WIRE: while bind definitions exist, the
+  // generation inputs' identity joins the signature so a
+  // re-bake or a group edit regenerates the supply. With
+  // no definitions the string is exactly the stage-1 form.
+  if (bindInputIdentity && parseBindConstraints(config.gpgpuBindConstraints).defs.length > 0) {
+    return `${base}|b:${bindInputIdentity}`;
+  }
+  return base;
+}
+
+/** The scene-side identity of the bind generation inputs:
+ *  the initial-position texture, the bake attribute
+ *  texture, and a hash of the group definitions text. */
+export function xpbdBindGenerationIdentity(initId: string, bakeId: string, groupsText: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < groupsText.length; i++) {
+    h ^= groupsText.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${initId}.${bakeId}.${(h >>> 0).toString(36)}`;
 }
 
 export interface XpbdGoalsGpuSupply {
   goals: readonly XpbdGoal[];
+  /** Bind candidates the caps turned away during
+   *  generation / merging (RULE-BIND; 0 without binds). */
+  bindCapped: number;
   goalCount: number;
   maxGoalDegree: number;
   goalData: Float32Array;
@@ -69,12 +95,36 @@ export interface XpbdGoalsGpuSupply {
   invMassData: Float32Array;
 }
 
+/** The scene-supplied inputs bind generation needs
+ *  (RULE-BIND): the pool's initial positions (RGBA) and
+ *  the group membership over the initial state. */
+export interface XpbdBindGenerationInput {
+  positions: ArrayLike<number>;
+  membersByGroup: ReadonlyMap<string, readonly number[]>;
+}
+
 export function buildXpbdGoalsGpuSupply(
   config: ParticleConfig,
   texSize: number,
+  bindInput?: XpbdBindGenerationInput,
 ): XpbdGoalsGpuSupply | null {
   if (!xpbdGoalsLive(config)) return null;
-  const goals = parseXpbdGoals(config.gpgpuXpbdGoals);
+  const authored = parseXpbdGoals(config.gpgpuXpbdGoals);
+  // RULE-BIND: generated distance goals merge after the
+  // authored ones; the supply cap counts the overflow.
+  let bindCapped = 0;
+  let generated: XpbdGoal[] = [];
+  if (bindInput) {
+    const { defs } = parseBindConstraints(config.gpgpuBindConstraints);
+    if (defs.length > 0) {
+      const gen = generateBindGoals(defs, bindInput.membersByGroup, bindInput.positions, texSize * texSize);
+      generated = gen.goals;
+      bindCapped = gen.capped;
+    }
+  }
+  const merged = [...authored, ...generated];
+  if (merged.length > XPBD_GOAL_MAX) bindCapped += merged.length - XPBD_GOAL_MAX;
+  const goals = merged.slice(0, XPBD_GOAL_MAX);
   if (goals.length === 0) return null;
   const poolCount = texSize * texSize;
   // A goal referencing a texel outside the pool can never
@@ -131,6 +181,7 @@ export function buildXpbdGoalsGpuSupply(
 
   return {
     goals,
+    bindCapped,
     goalCount: goals.length,
     maxGoalDegree,
     goalData,

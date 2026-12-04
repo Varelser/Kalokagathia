@@ -57,8 +57,8 @@ export const CAPABILITY_CATALOG: readonly CapabilityDef[] = [
   },
   {
     id: 'shader-f16',
-    kind: 'wgsl-language-feature',
-    description: 'WGSL f16 型 (enable f16)。精度規律の対象は resolvePrecision が決める',
+    kind: 'device-feature',
+    description: 'WGSL f16 型。WebGPU 仕様では device feature (adapter.features) であり、requestDevice の requiredFeatures と WGSL の enable f16; の両方が要る。精度規律の対象は resolvePrecision が決める',
     defaultFallback: 'f32-arithmetic',
     maturity: 'stable',
   },
@@ -327,7 +327,12 @@ export function createCapabilityRegistry(
       if (def?.kind === 'device-feature' && !requiredFeatures.includes(req.id)) {
         requiredFeatures.push(req.id);
       }
-      if (def?.kind === 'wgsl-language-feature' && req.id === 'shader-f16') {
+      if (!def && r.kind === 'unknown' && !requiredFeatures.includes(req.id)) {
+        // カタログ未登録でも usable なのは adapter.features に現れた場合だけで、
+        // それは device feature そのもの。計画から落とすと要求が成立しない。
+        requiredFeatures.push(req.id);
+      }
+      if (req.id === 'shader-f16') {
         if (!wgslEnableDirectives.includes('enable f16;')) wgslEnableDirectives.push('enable f16;');
       }
     });

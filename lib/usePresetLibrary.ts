@@ -33,9 +33,6 @@ export function usePresetLibrary({
   // in the starter records exactly as the old synchronous path did.
   const starterLibrary = useStarterPresetLibrary(!isPublicLibraryMode);
   const hadPersistedPresetsRef = useRef<boolean | null>(null);
-  if (hadPersistedPresetsRef.current === null) {
-    hadPersistedPresetsRef.current = !isPublicLibraryMode && hasPersistedPresetRecords();
-  }
 
   // IndexedDB hydration (Phase 1 renewal): the initial state below is
   // built from the localStorage path exactly as before; once hydration
@@ -43,6 +40,15 @@ export function usePresetLibrary({
   // IndexedDB payload when one exists. Every mutation through the tracked
   // setter marks the library as user-edited, which the fill-in respects.
   const storageHydrated = useStorageHydrated(!isPublicLibraryMode);
+  // Latched only once hydration has settled (same reasoning as the
+  // root latches in App.tsx): before settling, an IndexedDB-only
+  // library reads as "nothing persisted", and the starter fill-in
+  // below would append the starter records to a returning visitor's
+  // library. The fill-in reads this ref at effect time, after the
+  // render in which the latch is taken.
+  if (hadPersistedPresetsRef.current === null && (isPublicLibraryMode || storageHydrated)) {
+    hadPersistedPresetsRef.current = !isPublicLibraryMode && hasPersistedPresetRecords();
+  }
   const [presetsStorageReady, setPresetsStorageReady] = useState<boolean>(() => isPublicLibraryMode);
   const userEditedPresetsRef = useRef(false);
 

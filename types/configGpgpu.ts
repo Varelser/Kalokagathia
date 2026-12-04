@@ -1015,6 +1015,10 @@ export interface ParticleConfigGpgpu {
   // the shared XPBD machinery. Empty = no goals. Definition
   // and evaluation layer only in stage 1.
   gpgpuXpbdGoals: string;
+  /** RULE-BIND stage 1: authored bind definitions (JSON):
+   *  group members paired with their nearest fellow member
+   *  become XPBD distance goals at supply-build time. */
+  gpgpuBindConstraints: string;
   // Solver profile (unification framework, stage 1): the
   // selected profile name from lib/solverFamilyRegistry.ts.
   // Empty = legacy per-family execution (bit-identical).

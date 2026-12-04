@@ -13,6 +13,27 @@ const SYNTH_SCALE_INTERVALS: Record<SynthScale, number[]> = {
   major: [0, 2, 4, 5, 7, 9, 11],
 };
 
+/**
+ * REVIEW2-ZOOM-FIX: the canonical range for config.cameraDistance.
+ * Before this unit every zoom path kept its own range (rail
+ * 10..5200, slider 0..5000, OrbitControls radius 10..5200,
+ * normalizeConfig unbounded — a share link could carry -50 or
+ * 99999 straight into the live config). The config value is now
+ * the single source: every entry path (share links, project
+ * loads, preset loads, the rail, the slider, sequence tracks)
+ * funnels through normalizeConfig, which clamps to this range,
+ * and the controls / display ranges are derived from it
+ * (OrbitControls radius = distance + 200, ortho zoom =
+ * 1500 / distance — see components/AppScene.tsx and
+ * lib/hudState.ts).
+ */
+export const CAMERA_DISTANCE_MIN = 10;
+export const CAMERA_DISTANCE_MAX = 5000;
+
+export function clampCameraDistance(value: number): number {
+  return Math.min(CAMERA_DISTANCE_MAX, Math.max(CAMERA_DISTANCE_MIN, value));
+}
+
 export const DEFAULT_SEQUENCE_EASING: SequenceTransitionEasing = 'ease-in-out';
 export const DEFAULT_SEQUENCE_DRIVE_MODE: SequenceDriveMode = 'inherit';
 export const DEFAULT_SEQUENCE_DRIVE_STRENGTH_MODE: SequenceDriveStrengthMode = 'inherit';
@@ -228,6 +249,12 @@ export function normalizeConfig(candidate: Partial<ParticleConfig> | null | unde
       if (typeof value !== typeof defaultValue) mergedRecord[key] = defaultValue;
     }
   }
+  // REVIEW2-ZOOM-FIX: range-clamp cameraDistance (see
+  // CAMERA_DISTANCE_MIN/MAX above). The validation loop only
+  // guarantees a finite number; without this clamp an
+  // out-of-range value from a share link or a project file
+  // passed straight through.
+  merged.cameraDistance = clampCameraDistance(merged.cameraDistance);
   merged.synthPattern = normalizeSynthPattern(merged.synthPattern);
   return normalizeParticleContrast(resolveAuxRulesLineage(resolveColorMaster(merged)));
 }

@@ -103,7 +103,8 @@ import { EMPTY_PYRO_GRID_FOG_FEED, type PyroGridFogFeed } from '../lib/pyroGrid'
 import { labelVellumComponents } from '../lib/gpgpuVellum';
 import { buildVellumMeshGpuSupply, vellumMeshSupplySignature } from '../lib/vellumMeshGpuSupply';
 import { buildVellumTetGpuSupply, vellumTetSupplySignature } from '../lib/vellumTetGpuSupply';
-import { buildXpbdGoalsGpuSupply, xpbdGoalsSupplySignature } from '../lib/xpbdGoalsGpuSupply';
+import { buildXpbdGoalsGpuSupply, xpbdBindGenerationIdentity, xpbdGoalsSupplySignature, type XpbdBindGenerationInput } from '../lib/xpbdGoalsGpuSupply';
+import { parseBindConstraints } from '../lib/gpgpuBindConstraints';
 import { resolveProfileFamilies } from '../lib/solverFamilyRegistry';
 import { buildFractureSurface } from '../lib/vellumMeshTearing';
 import { SELF_COLLISION_MAX_VERTICES, SELF_COLLISION_TABLE_WIDTH } from '../lib/vellumMeshSelfCollision';
@@ -171,7 +172,7 @@ import {
   normalizeAttrNames2,
   resolveAttrDynInterval,
 } from '../lib/gpgpuAttributes';
-import { parseGpgpuGroups, resolveGroupGate } from '../lib/gpgpuGroups';
+import { evaluateGpgpuGroup, parseGpgpuGroups, resolveGroupGate } from '../lib/gpgpuGroups';
 import { SIM_VERT } from './gpgpuShaders';
 import { clampAuxDepth, resolveAuxChainLevels, resolveAuxLevelColor } from '../lib/auxChain';
 import { advanceSpawnEnvelopeClock, resolveSpawnEnvelope } from '../lib/gpgpuSpawnAllocator';
@@ -3097,7 +3098,12 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // function on both sides; the inverse masses prefer the
   // tet, then the mesh supply's texture so dormant texels
   // stay dormant (merge note: tet -> mesh -> own).
-  const xpbdGoalsSig = xpbdGoalsSupplySignature(config, texSize);
+  // RULE-BIND-WIRE: the bind generation input is
+  // maintained below (after the runtime exists) and held
+  // here; its identity joins the supply signature so a
+  // re-bake or a group edit regenerates the supply.
+  const xpbdBindInputRef = useRef<{ identity: string; input: XpbdBindGenerationInput } | null>(null);
+  const xpbdGoalsSig = xpbdGoalsSupplySignature(config, texSize, xpbdBindInputRef.current?.identity || undefined);
   const xpbdGoalsRef = useRef<{
     sig: string;
     lambdaRT: THREE.WebGLRenderTarget;
@@ -3123,7 +3129,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       xpbdGoalsRef.current = null;
     }
     if (xpbdGoalsSig !== '') {
-      const supply = buildXpbdGoalsGpuSupply(config, texSize);
+      const supply = buildXpbdGoalsGpuSupply(config, texSize, xpbdBindInputRef.current?.input);
       if (supply) {
         const rtOpts = {
           minFilter: THREE.NearestFilter,
@@ -3808,6 +3814,47 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     webgpuPosTexRef,
     webgpuPingIsARef,
   } = runtime;
+
+  // RULE-BIND-WIRE: maintain the bind generation input —
+  // the initial positions plus the pristine bake's group
+  // membership (the aggregate supply's route). Recomputed
+  // only when the textures or the group text change; the
+  // supply block above picks it up through the signature
+  // on a following render.
+  {
+    const bindDefsNow = parseBindConstraints(config.gpgpuBindConstraints).defs;
+    const initTexNow = initPosTexRef.current;
+    const bakeTexNow = attrTexRef.current;
+    if (bindDefsNow.length > 0 && initTexNow && bakeTexNow) {
+      const identity = xpbdBindGenerationIdentity(initTexNow.uuid, bakeTexNow.uuid, config.gpgpuGroupsData ?? '');
+      if (xpbdBindInputRef.current?.identity !== identity) {
+        const bakeData = bakeTexNow.image.data as Float32Array;
+        const groupDefs = parseGpgpuGroups(config.gpgpuGroupsData ?? '');
+        const membersByGroup = new Map<string, readonly number[]>();
+        const seenGroups = new Set<string>();
+        for (const def of bindDefsNow) {
+          if (seenGroups.has(def.groupId)) continue;
+          seenGroups.add(def.groupId);
+          const membership = evaluateGpgpuGroup(groupDefs, def.groupId, bakeData, texSize * texSize);
+          if (!membership) continue;
+          const members: number[] = [];
+          for (let i = 0; i < membership.length; i += 1) {
+            if (membership[i]) members.push(i);
+          }
+          membersByGroup.set(def.groupId, members);
+        }
+        xpbdBindInputRef.current = {
+          identity,
+          input: {
+            positions: initTexNow.image.data as Float32Array,
+            membersByGroup,
+          },
+        };
+      }
+    } else if (xpbdBindInputRef.current) {
+      xpbdBindInputRef.current = null;
+    }
+  }
 
   // FLIP (Phase AT): the P2G splat points — one vertex per
   // particle texel; the position attribute carries the texel uv

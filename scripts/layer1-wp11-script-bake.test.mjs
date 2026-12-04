@@ -414,8 +414,9 @@ check('e a non-object output set is refused without throwing',
   // re-pinned by E03-S2B (2026-12-04): 1,899 -> 1,902 keys, fingerprint a6fb8b10 -> 373352aa.
   // re-pinned by E03-S2C (2026-12-04): 1,902 -> 1,907 keys, fingerprint 373352aa -> 79c491ef.
   // re-pinned by GS-03-A5 (2026-12-04): 1,907 -> 1,908 keys, fingerprint 79c491ef -> 38073cdd.
+  // re-pinned by RULE-BIND (2026-12-04): 1,908 -> 1,909 keys, fingerprint 38073cdd -> 6440933c.
   check('i the fingerprint record carries the six script keys at 1,898 total',
-    six.every((k) => record.keys.includes(k)) && record.keyCount === 1908
+    six.every((k) => record.keys.includes(k)) && record.keyCount === 1909
       && record.keyCount === record.keys.length,
     `keyCount=${record.keyCount}`);
 }

@@ -135,7 +135,12 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     let cancelled = false;
     let idleId = 0;
     let timer = 0;
+    let fallbackTimer = 0;
+    let scheduled = false;
     const schedule = () => {
+      if (scheduled) return;
+      scheduled = true;
+      if (fallbackTimer) window.clearTimeout(fallbackTimer);
       const win = window as unknown as {
         requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
         cancelIdleCallback?: (id: number) => void;
@@ -147,9 +152,18 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
       }
     };
     window.addEventListener('kalokagathia:first-frame', schedule, { once: true });
+    // FIX-S5-LOCK (B-2): the first-frame event was the only
+    // path to panelReady — if the scene never dispatches it
+    // (a renderer that fails before its first frame), the
+    // control deck never mounts and the app is a dead
+    // canvas. A bounded fallback runs the same schedule
+    // after 3s; the event path clears it when it fires
+    // first, and schedule() itself is idempotent.
+    fallbackTimer = window.setTimeout(schedule, 3000);
     return () => {
       cancelled = true;
       window.removeEventListener('kalokagathia:first-frame', schedule);
+      window.clearTimeout(fallbackTimer);
       const win = window as unknown as { cancelIdleCallback?: (id: number) => void };
       if (idleId) win.cancelIdleCallback?.(idleId);
       if (timer) window.clearTimeout(timer);
@@ -280,13 +294,23 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     const firstSeen = layoutSignatureRef.current === null;
     layoutSignatureRef.current = layoutSignature;
     if (firstSeen) return;
-    if (typeof window === 'undefined') return;
-    if (!window.matchMedia('(min-width: 641px)').matches) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // FIX-S5-LOCK (B-3): the signature is consumed at this
+    // point, so every exit below must either arm a fresh
+    // freeze with its release timer or release a freeze
+    // left over from the previous change. The early
+    // returns used to strand a previous freeze forever:
+    // the prior run's cleanup had already cleared its
+    // release timer, and the bailing run armed no new one
+    // (the scene wrapper then kept a stale pixel size
+    // indefinitely).
+    const release = () => { setFrozenSceneSize(null); };
+    if (typeof window === 'undefined') { release(); return; }
+    if (!window.matchMedia('(min-width: 641px)').matches) { release(); return; }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { release(); return; }
     const el = sceneFreezeRef.current;
-    if (!el) return undefined;
+    if (!el) { release(); return undefined; }
     const rect = el.getBoundingClientRect();
-    if (rect.width < 2 || rect.height < 2) return undefined;
+    if (rect.width < 2 || rect.height < 2) { release(); return undefined; }
     setFrozenSceneSize({ width: rect.width, height: rect.height });
     const timer = window.setTimeout(() => setFrozenSceneSize(null), 280);
     return () => window.clearTimeout(timer);

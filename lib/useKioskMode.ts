@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ParticleConfig, PresetLibraryData, PresetRecord, PresetSequenceItem, SequenceTransitionEasing } from '../types';
 import { PUBLIC_PRESET_LIBRARY } from './appState';
-import { isStarterPresetSequence } from './lazyStarterLibrary';
+import { isStarterPresetSequence, presetSequenceItemsEqual } from './lazyStarterLibrary';
 import { isWakeLockSupported } from './platformFeatures';
 import { getSequenceItemResolvedConfig } from './sequenceEditing';
 import { useStorageHydrated } from './storageDb';
@@ -175,7 +175,10 @@ export function useKioskMode({
       ? PUBLIC_PRESET_LIBRARY.presetSequence
       : (starterLibrary?.presetSequence ?? []);
     const isReferenceSequence = presetSequence.length === referenceSequence.length
-      && presetSequence.every((item, index) => item.id === referenceSequence[index]?.id);
+      && presetSequence.every((item, index) => {
+        const reference = referenceSequence[index];
+        return reference !== undefined && presetSequenceItemsEqual(item, reference);
+      });
     // In private mode the starter-identity helper is authoritative when
     // the starter library is present (same check the persist path uses).
     const isStarter = !isPublicLibraryMode && starterLibrary

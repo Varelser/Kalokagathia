@@ -115,8 +115,8 @@ export function attrSimValues(
   ageMax: number,
   bounceRadius: number,
 ): AttrSimValues {
-  const ageDenom = Math.max(ageMax, 0.001);
-  const radiusDenom = Math.max(bounceRadius, 0.001);
+  const ageDenom = flooredDenom(ageMax, 0.001);
+  const radiusDenom = flooredDenom(bounceRadius, 0.001);
   return {
     vel: Math.sqrt(vx * vx + vy * vy + vz * vz),
     age: clamp01(ageRaw / ageDenom),
@@ -377,6 +377,18 @@ function clamp01(value: number): number {
 }
 
 /**
+ * FIX-S4-NAN: a denominator floored with Math.max(x,
+ * floor) still propagates NaN (Math.max returns NaN when
+ * any argument is NaN), so one NaN config quantity used
+ * to poison every value derived from it. NaN falls back
+ * to the floor itself; finite values — Infinity
+ * included — keep the exact previous behaviour.
+ */
+function flooredDenom(value: number, floor: number): number {
+  return Number.isNaN(value) ? floor : Math.max(value, floor);
+}
+
+/**
  * The Particle Life hash (GLSL plHash in the velocity and points
  * shaders): the Phase DM vector hash11 of (index * 3.71 + 17.17),
  * the plHash seed composition. JS
@@ -481,10 +493,10 @@ export function buildAttributeData(args: BuildAttributeDataArgs): Float32Array {
   const sources = normalizeAttrSources(args.sources);
   const count = texSize * texSize;
   const out = new Float32Array(count * ATTR_SLOT_COUNT);
-  const radiusDenom = Math.max(bounceRadius, 0.001);
-  const ageDenom = Math.max(ageMax, 0.001);
+  const radiusDenom = flooredDenom(bounceRadius, 0.001);
+  const ageDenom = flooredDenom(ageMax, 0.001);
   const morphData = args.morphData ?? null;
-  const morphScale = Math.max(args.morphWorldScale ?? 0, 0.001);
+  const morphScale = flooredDenom(args.morphWorldScale ?? 0, 0.001);
   const cloud = args.cloud ?? null;
   const colorRaw = new Set(args.colorRawSlots ?? []);
   // Bake-time arithmetic (Phase BI): compile each non-empty
@@ -645,10 +657,10 @@ export function buildAttributeDataExt(args: BuildAttributeDataExtArgs): Float32A
   const sources2 = normalizeAttrSources(args.sources2);
   const count = texSize * texSize;
   const out = new Float32Array(count * ATTR_SLOT_COUNT);
-  const radiusDenom = Math.max(bounceRadius, 0.001);
-  const ageDenom = Math.max(ageMax, 0.001);
+  const radiusDenom = flooredDenom(bounceRadius, 0.001);
+  const ageDenom = flooredDenom(ageMax, 0.001);
   const morphData = args.morphData ?? null;
-  const morphScale = Math.max(args.morphWorldScale ?? 0, 0.001);
+  const morphScale = flooredDenom(args.morphWorldScale ?? 0, 0.001);
   const cloud = args.cloud ?? null;
   const velData = args.velData ?? null;
   const firstBake = args.firstBake;

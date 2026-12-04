@@ -73,7 +73,9 @@ export function layoutBlock(blockName: string, fields: UniformField[], opts: { o
     placed.push({ ...f, offset });
     offset += f.size;
     // Greedily fill the 4B gap right after a vec3 with one align-4 scalar.
-    if (f.wgslType === 'vec3f') {
+    // Sorted order only: in declaration order the fill would pull a later
+    // scalar forward and destroy the order plan A promises to keep.
+    if (order === 'sorted' && f.wgslType === 'vec3f') {
       const idx = pool.findIndex((p) => p.align === 4 && p.size === 4);
       if (idx >= 0) {
         const s = pool.splice(idx, 1)[0];
@@ -103,6 +105,11 @@ export function emitPackerTs(layout: UniformLayout): string {
       const n = Number(m.wgslType[3]);
       return Array.from({ length: n }, (_, i) => `  dv.setFloat32(${m.offset + i * 4}, values.${m.name}[${i}], true);`).join('\n');
     }
+    if (m.wgslType === 'mat4x4f') {
+      // WGSL mat4x4f is 4 columns of vec4f; a 16-element array in
+      // column-major order writes sequentially at the member offset.
+      return Array.from({ length: 16 }, (_, i) => `  dv.setFloat32(${m.offset + i * 4}, values.${m.name}[${i}], true);`).join('\n');
+    }
     return `  // TODO ${m.name} ${m.wgslType}`;
   }).join('\n');
   return `export function pack${layout.blockName}(values, dv = new DataView(new ArrayBuffer(${layout.totalSize}))) {\n${body}\n  return dv;\n}`;
@@ -116,6 +123,7 @@ export function layoutDeclarationOrder(fields: UniformField[]): { members: Unifo
     const info = f.arrayOf
       ? { align: 16, size: 16 * Math.ceil((f.count ?? 0) / 4) }
       : TYPE_INFO[f.wgslType ?? ''];
+    if (!info) throw new Error(`unknown wgslType ${f.wgslType}`);
     offset = alignUp(offset, info.align);
     out.push({ name: f.name, wgslType: f.wgslType ?? '', offset, ...info });
     offset += info.size;

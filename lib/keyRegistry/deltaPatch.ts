@@ -27,7 +27,14 @@ export interface DeltaPatch {
 
 function canonicalOps(ops: ConfigState | null | undefined): ConfigState {
   const o: ConfigState = {};
-  for (const k of Object.keys(ops ?? {}).sort()) o[k] = canonicalValue((ops ?? {})[k]);
+  // defineProperty: a '__proto__' key must land as an own property,
+  // not as the prototype (plain assignment silently lost the key).
+  for (const k of Object.keys(ops ?? {}).sort()) {
+    Object.defineProperty(o, k, {
+      value: canonicalValue((ops ?? {})[k]),
+      enumerable: true, writable: true, configurable: true,
+    });
+  }
   return o;
 }
 
@@ -37,17 +44,41 @@ export function patchHash(patch: Pick<DeltaPatch, 'category' | 'ops'>): string {
   return sha256Hex(canonicalJson);
 }
 
-function typeOk(entry: KeyRegistryEntry, v: unknown): boolean {
-  const t = entry.type;
+function primitiveTypeOk(t: string, v: unknown): boolean | null {
   if (t === 'number') return typeof v === 'number' && Number.isFinite(v);
   if (t === 'boolean') return typeof v === 'boolean';
   if (t === 'string') return typeof v === 'string';
   if (t === 'array') return Array.isArray(v);
-  if (t === 'object') return v !== null && typeof v === 'object';
+  if (t === 'object') return v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (t === 'null') return v === null;
+  if (t === 'undefined') return v === undefined;
+  return null; // Not a primitive type name.
+}
+
+function typeOk(entry: KeyRegistryEntry, v: unknown): boolean {
+  const t = entry.type;
+  const single = typeof t === 'string' ? primitiveTypeOk(t, v) : null;
+  if (single !== null) return single;
   if (typeof t === 'string' && t.includes('|')) {
-    // Enum (literal union): validate against the string literal set.
-    const lits = [...t.matchAll(/'([^']+)'/g)].map((m) => m[1]);
-    return lits.length ? lits.includes(v as string) : true;
+    // Union: validate member by member. Quoted literals match exactly,
+    // null/undefined and primitive type names keep their meaning. A
+    // union with no interpretable member (named types only) defers.
+    let interpretable = false;
+    for (const rawMember of t.split('|')) {
+      const member = rawMember.trim();
+      const lit = /^'([^']*)'$/.exec(member);
+      if (lit) {
+        interpretable = true;
+        if (v === lit[1]) return true;
+        continue;
+      }
+      const prim = primitiveTypeOk(member, v);
+      if (prim !== null) {
+        interpretable = true;
+        if (prim) return true;
+      }
+    }
+    return interpretable ? false : true;
   }
   return true; // Uninterpretable types defer to range validation below.
 }
@@ -67,11 +98,17 @@ export function validatePatch(patch: DeltaPatch | null | undefined, entries: rea
   if (!CATEGORIES.includes(patch.category)) errors.push(`category must be one of ${CATEGORIES.join('/')}`);
   const byKey = new Map(entries.map((e) => [e.key, e]));
   const sentinels = new Set(patch.explicitEmptySentinels ?? []);
-  for (const s of sentinels) if (!(s in (patch.ops ?? {}))) errors.push(`explicitEmptySentinels lists ${s} but it is not in ops`);
+  for (const s of sentinels) if (!Object.prototype.hasOwnProperty.call(patch.ops ?? {}, s)) errors.push(`explicitEmptySentinels lists ${s} but it is not in ops`);
   for (const [k, v] of Object.entries(patch.ops ?? {})) {
     const e = byKey.get(k);
     if (!e) { errors.push(`unknown key: ${k}`); continue; }
-    if (!typeOk(e, v)) errors.push(`type mismatch: ${k} expects ${e.type}`);
+    // A sentinel string on an array/object key is the explicit-empty
+    // marker, not a typed value: the sentinel rule below judges it.
+    // Without this exemption a correctly declared sentinel always
+    // failed the type check first and could never validate.
+    const sentinelShaped = (v === '[]' || v === '{}') && (e.type === 'array' || e.type === 'object')
+      && (sentinels.has(k) || e.persistence?.emptySentinelConfirmed === true);
+    if (!sentinelShaped && !typeOk(e, v)) errors.push(`type mismatch: ${k} expects ${e.type}`);
     if (e.range && typeof v === 'number' && (v < e.range.min || v > e.range.max)) errors.push(`out of range: ${k}=${v} not in [${e.range.min}, ${e.range.max}]`);
     if (e.persistence?.emptySentinelConfirmed && (v === '[]' || v === '{}') && !sentinels.has(k)) {
       errors.push(`sentinel value for ${k} must be listed in explicitEmptySentinels`);

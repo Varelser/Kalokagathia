@@ -57,12 +57,12 @@ import type { UseUserPresetsResult } from '../lib/useUserPresets';
 import { summarizeExecutionEngines } from '../lib/executionDiagnostics';
 import { recordRecentItem } from '../lib/recentItems';
 import { hudZoomPercent, publishHud } from '../lib/hudState';
-import { setCaptureExportOptions } from './sceneCapture';
+import { CAMERA_DISTANCE_MAX, CAMERA_DISTANCE_MIN } from '../lib/appStateConfigNormalization';
+import { getCaptureExportOptions, setCaptureExportOptions } from './sceneCapture';
 import { useT } from '../lib/i18n';
 import {
   CAPTURE_ASPECT_PRESETS,
   CAPTURE_IMAGE_FORMATS,
-  DEFAULT_CAPTURE_EXPORT_OPTIONS,
   captureFormatSpec,
   type CaptureAspectPreset,
   type CaptureImageFormat,
@@ -677,15 +677,19 @@ export const ControlPanelRail: React.FC<{
           sheet / shelf panels. Zoom writes go through the ordinary
           cameraDistance config key (the v2.30.1 rig adopts external
           movement into its base, so button zoom and wheel zoom stay
-          in step), clamped to the same 10..5200 range as the
-          OrbitControls limits. The readout is relative to the
-          default distance (60 = 100%). */}
+          in step), clamped to the canonical config range
+          (CAMERA_DISTANCE_MIN/MAX = 10..5000, REVIEW2-ZOOM-FIX).
+          The readout is relative to the default distance
+          (60 = 100%) and uses hudZoomPercent like every other
+          zoom display — the label previously had its own
+          unclamped formula and showed 0% for out-of-range values
+          (finding 5). */}
       <div className="flex shrink-0 flex-col items-center gap-0.5 border-t border-white/10 pt-1.5" title={t('chrome.zoomGroupTitle')}>
         <button
           type="button"
           data-testid="rail-zoom-in"
           onClick={() => {
-            const next = Math.max(10, Math.round(config.cameraDistance * 0.8 * 10) / 10);
+            const next = Math.max(CAMERA_DISTANCE_MIN, Math.round(config.cameraDistance * 0.8 * 10) / 10);
             updateConfig('cameraDistance', next);
             publishHud({ kind: 'zoom', label: t('chrome.zoomLabel'), value: `${hudZoomPercent(next)}%` });
           }}
@@ -695,13 +699,13 @@ export const ControlPanelRail: React.FC<{
           <Plus size={14} />
         </button>
         <span data-testid="rail-zoom-label" className="text-[9px] tabular-nums tracking-wide text-white/55">
-          {Math.round((60 / Math.max(10, config.cameraDistance)) * 100)}%
+          {hudZoomPercent(config.cameraDistance)}%
         </span>
         <button
           type="button"
           data-testid="rail-zoom-out"
           onClick={() => {
-            const next = Math.min(5200, Math.round(config.cameraDistance * 1.25 * 10) / 10);
+            const next = Math.min(CAMERA_DISTANCE_MAX, Math.round(config.cameraDistance * 1.25 * 10) / 10);
             updateConfig('cameraDistance', next);
             publishHud({ kind: 'zoom', label: t('chrome.zoomLabel'), value: `${hudZoomPercent(next)}%` });
           }}
@@ -1132,17 +1136,16 @@ export const ControlPanelFooter: React.FC<{
   const copySupported = isPngClipboardSupported();
   const [copyNote, setCopyNote] = React.useState('');
   // KCB3: still-image format / aspect / quality. Transient UI state
-  // only (no config key): pushed to the ScreenshotManager while this
-  // footer is mounted, reset to the PNG + original defaults on unmount.
-  const [captureFormat, setCaptureFormat] = React.useState<CaptureImageFormat>(DEFAULT_CAPTURE_EXPORT_OPTIONS.format);
-  const [captureAspect, setCaptureAspect] = React.useState<CaptureAspectPreset>(DEFAULT_CAPTURE_EXPORT_OPTIONS.aspect);
-  const [captureQuality, setCaptureQuality] = React.useState(DEFAULT_CAPTURE_EXPORT_OPTIONS.quality);
+  // only (no config key): initialised from the shared capture store
+  // and pushed back to it while this footer is mounted; the selection
+  // stays in the store for the whole session, and the defaults apply
+  // only before the first selection.
+  const [captureFormat, setCaptureFormat] = React.useState<CaptureImageFormat>(() => getCaptureExportOptions().format);
+  const [captureAspect, setCaptureAspect] = React.useState<CaptureAspectPreset>(() => getCaptureExportOptions().aspect);
+  const [captureQuality, setCaptureQuality] = React.useState(() => getCaptureExportOptions().quality);
   React.useEffect(() => {
     setCaptureExportOptions({ format: captureFormat, aspect: captureAspect, quality: captureQuality });
   }, [captureFormat, captureAspect, captureQuality]);
-  React.useEffect(() => () => {
-    setCaptureExportOptions({ ...DEFAULT_CAPTURE_EXPORT_OPTIONS });
-  }, []);
   React.useEffect(() => {
     if (!copySupported) return undefined;
     const onResult = (event: Event) => {

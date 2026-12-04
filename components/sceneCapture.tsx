@@ -19,9 +19,10 @@ export type { CaptureExportOptions };
 /**
  * KCB3: still-image format / aspect selection is a transient UI choice
  * (NOT a ParticleConfig key — the key set stays untouched). The deck
- * footer (ControlPanelFooter) pushes its selection here while mounted
- * and resets it on unmount; the defaults are PNG + 'original', which is
- * exactly the legacy export path.
+ * footer (ControlPanelFooter) initialises from this store and pushes
+ * its selection here; the selection is kept for the whole session and
+ * closing the shelf does not reset it. The defaults are PNG +
+ * 'original', which is exactly the legacy export path.
  */
 let sharedCaptureExportOptions: CaptureExportOptions = { ...DEFAULT_CAPTURE_EXPORT_OPTIONS };
 

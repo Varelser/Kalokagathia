@@ -21,15 +21,18 @@ function eq(name: string, got: unknown, want: unknown): void {
 }
 
 // --- モック 3 種 -------------------------------------------------------------
+// PIN RE-RECORDED 2026-12-02 (FIX-S6-F16): shader-f16 は WebGPU 仕様上
+// device feature であり adapter.features 側に現れる。旧フィクスチャは
+// wgslLanguageFeatures 側に置いて種別誤認を固定していたため付け替え。
 const FULL: AdapterSnapshot = {
-  features: ['subgroups', 'timestamp-query', 'float32-filterable', 'float32-blendable', 'indirect-first-instance', 'texture-compression-bc', 'depth32float-stencil8'],
-  wgslLanguageFeatures: ['shader-f16', 'readonly_and_readwrite_storage_textures'],
+  features: ['subgroups', 'timestamp-query', 'float32-filterable', 'float32-blendable', 'indirect-first-instance', 'texture-compression-bc', 'depth32float-stencil8', 'shader-f16'],
+  wgslLanguageFeatures: ['readonly_and_readwrite_storage_textures'],
   limits: { maxStorageBuffersPerShaderStage: 16, maxStorageBufferBindingSize: 2147483644, maxComputeInvocationsPerWorkgroup: 256 },
   info: { vendor: 'mock-full', isFallbackAdapter: false },
 };
 const PARTIAL: AdapterSnapshot = {
-  features: ['timestamp-query', 'float32-filterable'], // subgroups なし
-  wgslLanguageFeatures: ['shader-f16'], // f16 はある
+  features: ['timestamp-query', 'float32-filterable', 'shader-f16'], // subgroups なし、f16 はある (device feature)
+  wgslLanguageFeatures: [],
   limits: { maxStorageBuffersPerShaderStage: 8, maxStorageBufferBindingSize: 134217728, maxComputeInvocationsPerWorkgroup: 256 },
   info: { vendor: 'mock-partial', isFallbackAdapter: false },
 };
@@ -103,7 +106,9 @@ const planFull = regFull.planDeviceRequest([
 ]);
 check('plan full: requiredFeatures に subgroups', planFull.requiredFeatures.includes('subgroups'));
 check('plan full: requiredFeatures に timestamp-query', planFull.requiredFeatures.includes('timestamp-query'));
-check('plan full: shader-f16 は requiredFeatures に入らない (WGSL 機能のため)', !planFull.requiredFeatures.includes('shader-f16'));
+// PIN RE-RECORDED 2026-12-02 (FIX-S6-F16): 旧ピンは「WGSL 機能のため
+// requiredFeatures に入らない」と種別誤認そのものを固定していた。
+check('plan full: shader-f16 は requiredFeatures に入る (device feature のため)', planFull.requiredFeatures.includes('shader-f16'));
 check('plan full: enable f16 指令が出る', planFull.wgslEnableDirectives.includes('enable f16;'));
 eq('plan full: missingRequired なし', planFull.missingRequired.length, 0);
 

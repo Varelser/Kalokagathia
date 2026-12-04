@@ -366,6 +366,23 @@ export function loadProjectData(): ProjectData | null {
   }
 }
 
+/**
+ * REVIEW2-ZOOM-FIX (finding 3): whether a real project payload is
+ * persisted under PROJECT_STORAGE_KEY — IndexedDB first (via the
+ * hydrated payload cache), then the localStorage mirror / legacy
+ * key. loadProjectData() alone cannot answer this: it falls back
+ * to a "Recovered Project" built from the preset records when no
+ * payload exists, so the boot-time autosave restore in App.tsx
+ * gates on this predicate first (mirroring hasPersistedPresetRecords
+ * for the preset payload).
+ */
+export function hasPersistedProjectPayload(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (typeof getHydratedPayload(PROJECT_STORAGE_KEY) === 'string') return true;
+  if (readLocalStorageJson(PROJECT_STORAGE_KEY) !== null) return true;
+  return readLocalStorageJson(PROJECT_STORAGE_KEY_LEGACY) !== null;
+}
+
 export function saveProjectData(project: ProjectData) {
   if (typeof window === 'undefined') return;
 

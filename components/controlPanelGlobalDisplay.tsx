@@ -421,7 +421,7 @@ export const GlobalDisplaySection: React.FC<ControlPanelContentProps> = ({
         </div>
         <Toggle label="View Mode" value={config.viewMode || 'perspective'} options={[{ label: '3D (Persp)', val: 'perspective' }, { label: '2D (Ortho)', val: 'orthographic' }]} onChange={(value) => updateConfig('viewMode', value)} />
         <Slider label="Perspective (FOV) (3D Only)" value={config.perspective} min={200} max={3000} step={50} onChange={(value) => updateConfig('perspective', value)} />
-        <Slider label={config.viewMode === 'orthographic' ? 'Camera Zoom (2D)' : 'Camera Distance (3D)'} value={config.cameraDistance} min={0} max={5000} step={10} onChange={(value) => updateConfig('cameraDistance', value)} />
+        <Slider label={config.viewMode === 'orthographic' ? 'Camera Zoom (2D)' : 'Camera Distance (3D)'} value={config.cameraDistance} min={10} max={5000} step={10} onChange={(value) => updateConfig('cameraDistance', value)} />
         <Slider label="Camera Impulse" value={config.cameraImpulseStrength} min={0} max={2} step={0.01} onChange={(value) => updateConfig('cameraImpulseStrength', value)} />
         <Slider label="Impulse Speed" value={config.cameraImpulseSpeed} min={0.05} max={4} step={0.01} onChange={(value) => updateConfig('cameraImpulseSpeed', value)} />
         <Slider label="Impulse Drift" value={config.cameraImpulseDrift} min={0} max={2} step={0.01} onChange={(value) => updateConfig('cameraImpulseDrift', value)} />

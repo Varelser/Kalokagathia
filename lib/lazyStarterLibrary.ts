@@ -99,8 +99,37 @@ export function isStarterPresetLibrary(presets: PresetRecord[], library: PresetL
     && presets.every((preset, index) => preset.id === library.presets[index]?.id);
 }
 
-/** Exact copy of the previous static check in useSequencePlayback, parameterized by the loaded library. */
+/**
+ * Full-content equality for one sequence item. Identity checks must
+ * compare content, not ids alone: an item whose hold time or label
+ * was edited is no longer the starter item, even though its id is
+ * unchanged.
+ */
+export function presetSequenceItemsEqual(a: PresetSequenceItem, b: PresetSequenceItem): boolean {
+  return a.id === b.id
+    && a.presetId === b.presetId
+    && a.label === b.label
+    && a.holdSeconds === b.holdSeconds
+    && a.transitionSeconds === b.transitionSeconds
+    && a.transitionEasing === b.transitionEasing
+    && a.screenSequenceDriveMode === b.screenSequenceDriveMode
+    && a.screenSequenceDriveStrengthMode === b.screenSequenceDriveStrengthMode
+    && a.screenSequenceDriveStrengthOverride === b.screenSequenceDriveStrengthOverride
+    && a.screenSequenceDriveMultiplier === b.screenSequenceDriveMultiplier
+    && JSON.stringify(a.keyframeConfig ?? null) === JSON.stringify(b.keyframeConfig ?? null);
+}
+
+/**
+ * True only while the sequence is the starter sequence in full —
+ * same items, same content. (This previously compared ids only,
+ * which treated duration/label edits as "unedited": the persist
+ * path skipped them as still-starter, and the hydration fill-in
+ * could overwrite them with the persisted copy.)
+ */
 export function isStarterPresetSequence(presetSequence: PresetSequenceItem[], library: PresetLibraryData): boolean {
   return presetSequence.length === library.presetSequence.length
-    && presetSequence.every((item, index) => item.id === library.presetSequence[index]?.id);
+    && presetSequence.every((item, index) => {
+      const reference = library.presetSequence[index];
+      return reference !== undefined && presetSequenceItemsEqual(item, reference);
+    });
 }

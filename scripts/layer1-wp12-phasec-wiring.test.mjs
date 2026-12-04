@@ -301,9 +301,10 @@ try {
   // re-pinned by E03-S2B (2026-12-04): 1,899 -> 1,902 keys, fingerprint a6fb8b10 -> 373352aa.
   // re-pinned by E03-S2C (2026-12-04): 1,902 -> 1,907 keys, fingerprint 373352aa -> 79c491ef.
   // re-pinned by GS-03-A5 (2026-12-04): 1,907 -> 1,908 keys, fingerprint 79c491ef -> 38073cdd.
+  // re-pinned by RULE-BIND (2026-12-04): 1,908 -> 1,909 keys, fingerprint 38073cdd -> 6440933c.
     check('e invariance: the fingerprint record reads 1,899 keys / a6fb8b10 (GS-18-FLOOR added the opt-in floor key)',
-      record.keyCount === 1908 && record.keyCount === record.keys.length
-      && record.fingerprint === '38073cddae8dbb1b615e1ab19dcc5490bf68383da7aaca63209c4a5cd9782d7a',
+      record.keyCount === 1909 && record.keyCount === record.keys.length
+      && record.fingerprint === '6440933c33ddbd04b4cdc39e332f5576385dd8e608c4441c90878de67cf53520',
       `keyCount=${record.keyCount} fingerprint=${record.fingerprint}`);
   }
 

@@ -275,14 +275,22 @@ function enqueueWrite(task: () => Promise<void>): void {
  */
 export function putStoragePayload(key: string, value: string, options?: { mirror?: boolean }): void {
   if (typeof window === 'undefined') return;
-  payloadCache.set(key, value);
   const mirror = options?.mirror !== false;
   enqueueWrite(async () => {
     const available = await ensureStorageHydration();
     if (available) {
       const db = await openDatabase();
       if (db) {
-        await idbPut(db, key, value);
+        // The cache is the authoritative read path once hydration has
+        // settled, so it may only name values IndexedDB actually
+        // holds: update it after the write succeeds, never before.
+        // A failed write leaves the previous durable value cached
+        // instead of poisoning this session's reads with a value
+        // that was never stored.
+        const written = await idbPut(db, key, value);
+        if (written) {
+          payloadCache.set(key, value);
+        }
       }
       if (mirror && value.length <= LS_MIRROR_MAX_CHARS) {
         writeLocalStorageRaw(key, value);
@@ -309,11 +317,14 @@ export async function writePayloadVerified(key: string, value: string): Promise<
   if (!available) return 'unavailable';
   const db = await openDatabase();
   if (!db) return 'unavailable';
-  payloadCache.set(key, value);
   const written = await idbPut(db, key, value);
   if (!written) return 'failed';
   const readBack = await idbGet(db, key);
   if (readBack !== value) return 'failed';
+  // Only a verified write may enter the cache: setting it before
+  // the read-back comparison would let a failed write poison this
+  // session's reads with a value IndexedDB does not hold.
+  payloadCache.set(key, value);
   if (value.length <= LS_MIRROR_MAX_CHARS) {
     writeLocalStorageRaw(key, value);
   }

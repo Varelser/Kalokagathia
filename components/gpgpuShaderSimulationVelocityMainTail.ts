@@ -342,6 +342,37 @@ const VEL_FRAG_TAIL_HEAD = /* glsl */ `    // Morph Target Attraction (Kinetix i
     }
 
 `;
+const VEL_FRAG_TAIL_FLUID_BLOCK = /* glsl */ `
+    // Fluid Advection
+    if (uFluidEnabled) {
+      vec2 fieldUv = pos.xz / (uBounceRadius * uFluidScale) * 0.5 + 0.5;
+      fieldUv = clamp(fieldUv, 0.001, 0.999);
+      vec2 fieldVel = texture2D(uFluidTex, fieldUv).xy;
+      if (uFlipEnabled) {
+        // G2P transfer (Phase AT): the projected grid velocity
+        // is carried back to the particles as a PIC/FLIP blend.
+        // PIC takes the grid velocity itself; FLIP takes the
+        // particle's own velocity plus the grid's change this
+        // frame (projection increment). The field-to-world scale
+        // keeps the legacy sample's uFluidInfluence meaning: a
+        // field velocity of 1.0 maps to 60 world units at
+        // Influence 1 (the legacy force integrated the same
+        // field at x300 per second). Only the horizontal (xz)
+        // components transfer — the grid solves no y motion.
+        vec2 baseVel = texture2D(uFlipBaseTex, fieldUv).xy;
+        float fScale = uFluidInfluence * 60.0;
+        vec2 picVel = fieldVel * fScale;
+        vec2 flipVel = vel.xz + (fieldVel - baseVel) * fScale;
+        vec2 target = mix(picVel, flipVel, uFlipBlend);
+        vel.xz = mix(vel.xz, target, uFlipTransfer);
+      } else {
+        vel.x += fieldVel.x * uFluidInfluence * uDelta * 300.0;
+        vel.z += fieldVel.y * uFluidInfluence * uDelta * 300.0;
+      }
+    }
+`;
+const VEL_FRAG_TAIL_FLUID_BLOCK_RETURNED = /* glsl */ `    // Fluid Advection — returned (B-REM fluid pair): the fluid field is not requested, so uFluidEnabled resolves false and this block never ran; the uFluidTex / uFlipBaseTex samplers are returned (see the preamble predicates).
+`;
 const VEL_FRAG_TAIL_FLIP3D_COUPLE = /* glsl */ `    // FLIP 3D coupling (Phase 19 stage 2): G2P transfer from
     // the 3D FLIP solver, placed after the Pyro coupling (the
     // design's ordering: the legacy field -> pyro -> flip3d
@@ -467,6 +498,12 @@ const VEL_FRAG_TAIL_RIGID_FREE = /* glsl */ `    if (rigidFree) {
 // strings (both pinned by scripts/phase18-shader-hash.mjs).
 export interface VelocityTailVariantOptions {
   flip3dCouple?: boolean;
+  // B-REM fluid pair (2026-12-03): while the fluid field
+  // is not requested, the stock tail's fluid block (the
+  // only reader of uFluidTex, and of uFlipBaseTex outside
+  // the flip3d chunk) is stubbed out, matching the
+  // preamble give-backs of the same name.
+  fluidSamplerReturned?: boolean;
   // Ocean live supply (OCEAN stage 2): the buoyancy /
   // surface-flow block, spliced before the final write.
   ocean?: boolean;
@@ -667,7 +704,10 @@ export function buildVelocityTail(options?: VelocityTailVariantOptions): string 
       VEL_FRAG_TAIL_LOCAL_TIME_BLOCK + VEL_FRAG_TAIL_FORCE_OVER_LIFETIME_ANCHOR,
     );
   }
-  return VEL_FRAG_TAIL_HEAD
+  const head = options?.fluidSamplerReturned
+    ? VEL_FRAG_TAIL_HEAD.replace(VEL_FRAG_TAIL_FLUID_BLOCK, VEL_FRAG_TAIL_FLUID_BLOCK_RETURNED)
+    : VEL_FRAG_TAIL_HEAD;
+  return head
     + (options?.flip3dCouple ? VEL_FRAG_TAIL_FLIP3D_COUPLE : '')
     + rest;
 }

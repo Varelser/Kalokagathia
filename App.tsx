@@ -32,6 +32,7 @@ import {
 } from './lib/appState';
 import { loadStarterPresetLibrary, useStarterPresetLibrary } from './lib/lazyStarterLibrary';
 import { useStorageHydrated } from './lib/storageDb';
+import { hasPersistedProjectPayload, loadProjectData } from './lib/projectState';
 import { useAppControlPanelBridge } from './lib/useAppControlPanelBridge';
 import { useAppLayerPreview } from './lib/useAppLayerPreview';
 import { useAppPresetActions } from './lib/useAppPresetActions';
@@ -96,14 +97,13 @@ const AppBody: React.FC = () => {
   if (initialConfigRef.current === null) {
     initialConfigRef.current = config;
   }
+  // REVIEW2-ZOOM-FIX (finding 3): the config object the starter
+  // fill-in below installs, and the run-once flag for the
+  // autosave restore that follows it.
+  const starterConfigRef = useRef<ParticleConfig | null>(null);
+  const autosaveRestoreDoneRef = useRef(false);
   const hadPersistedPresetsRef = useRef<boolean | null>(null);
-  if (hadPersistedPresetsRef.current === null) {
-    hadPersistedPresetsRef.current = !isPublicLibraryMode && hasPersistedPresetRecords();
-  }
   const hadPersistedSequenceRef = useRef<boolean | null>(null);
-  if (hadPersistedSequenceRef.current === null) {
-    hadPersistedSequenceRef.current = !isPublicLibraryMode && hasPersistedPresetSequence();
-  }
   const ui = useAppUiState();
   // IndexedDB hydration (Phase 1 renewal): kicked off at the root so the
   // one-time localStorage → IndexedDB migration runs once, without
@@ -111,7 +111,22 @@ const AppBody: React.FC = () => {
   // settled flag (see usePresetLibrary / useSequencePlayback), and the
   // storageDb write queue itself waits for hydration before touching
   // IndexedDB, so nothing here can race the migration copy.
-  useStorageHydrated(true);
+  const storageHydrated = useStorageHydrated(true);
+  // The had-persisted latches are taken here, on the first render in
+  // which hydration has settled — not during the first render. Before
+  // settling, getHydratedPayload is always undefined, so a payload
+  // that lives only in IndexedDB (an oversized library or sequence
+  // with no localStorage mirror) would latch "nothing persisted" and
+  // the starter fill-ins would treat a returning visitor as a first
+  // visit. Consumers read these refs at effect time or in later
+  // renders, and every fill-in effect gates on the settled flag
+  // itself, so deferring the latch changes nothing pre-settle.
+  if (hadPersistedPresetsRef.current === null && storageHydrated) {
+    hadPersistedPresetsRef.current = !isPublicLibraryMode && hasPersistedPresetRecords();
+  }
+  if (hadPersistedSequenceRef.current === null && storageHydrated) {
+    hadPersistedSequenceRef.current = !isPublicLibraryMode && hasPersistedPresetSequence();
+  }
   useEffect(() => { initGpuTier(); }, []);
   // Perf stage 5: mark the visit so index.html's static poster (a capture
   // of the default scene, shown only to first-time visitors) stays off for
@@ -377,11 +392,12 @@ const AppBody: React.FC = () => {
     if (isPublicLibraryMode || !starterLibrary) {
       return;
     }
-    setConfig((prev) => (
-      prev === initialConfigRef.current
-        ? loadInitialPrivateConfig(starterLibrary)
-        : prev
-    ));
+    setConfig((prev) => {
+      if (prev !== initialConfigRef.current) return prev;
+      const filled = loadInitialPrivateConfig(starterLibrary);
+      starterConfigRef.current = filled;
+      return filled;
+    });
     if (!hadPersistedSequenceRef.current) {
       // Old fallback semantics: the starter sequence filtered by the valid
       // preset ids — the starter ids themselves when presets also came from
@@ -398,6 +414,41 @@ const AppBody: React.FC = () => {
       });
     }
   }, [isPublicLibraryMode, starterLibrary, setConfig, setPresetSequence, validPresetIds]);
+
+  // REVIEW2-ZOOM-FIX (finding 3): restore the autosaved
+  // currentConfig at boot. The autosave (useProjectTransfer) has
+  // always written the full project payload — measured on the
+  // base tree, the IndexedDB copy lands within ~400ms of the
+  // last edit — but nothing ever read currentConfig back: the
+  // boot config came from the starter library alone, so every
+  // edit that lives only in currentConfig (the rail-set zoom
+  // among them) reset to the starter scene on reload. Presets
+  // and the sequence have their own restore paths and are not
+  // touched here; only currentConfig is applied. The restore
+  // runs once, after storage hydration settles, and only while
+  // the config is still the untouched initial placeholder or
+  // the starter fill-in object — anything the visitor already
+  // changed is kept, and a share link (which owns the initial
+  // config when a hash is present) wins outright.
+  useEffect(() => {
+    if (isPublicLibraryMode || autosaveRestoreDoneRef.current || !storageHydrated) {
+      return;
+    }
+    autosaveRestoreDoneRef.current = true;
+    if (parseShareHash(window.location.hash)) return;
+    if (!hasPersistedProjectPayload()) return;
+    const saved = loadProjectData();
+    // A payload that exists but no longer parses makes
+    // loadProjectData fall back to a synthesized "Recovered
+    // Project" with a default config; never let that replace
+    // the starter scene.
+    if (!saved || saved.name === 'Recovered Project') return;
+    setConfig((prev) => (
+      prev === initialConfigRef.current || prev === starterConfigRef.current
+        ? normalizeConfig(saved.currentConfig)
+        : prev
+    ));
+  }, [isPublicLibraryMode, storageHydrated, setConfig]);
 
   const {
     dismissFrameNotice,

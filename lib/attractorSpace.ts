@@ -66,7 +66,15 @@ export const ATTRACTOR_Z_CENTER: Record<string, number> = {
 };
 
 export function attractorZCenter(type: string): number {
-  return ATTRACTOR_Z_CENTER[type] ?? 0;
+  // FIX-S4-ZCENTER: the table is a plain object literal,
+  // so a type string naming an Object.prototype member
+  // ('toString', 'constructor', ...) read the inherited
+  // value through — a function, not nullish, so ?? 0 did
+  // not catch it, and az + (that value) stringified into
+  // the sampling tuple. Only a number stored under the
+  // key itself is a centre; anything else is 0.
+  const value = ATTRACTOR_Z_CENTER[type];
+  return typeof value === 'number' ? value : 0;
 }
 
 /** Velocity-matching rate: attractor-time step per frame at
@@ -85,7 +93,10 @@ export function attractorSamplePoint(
   x: number, y: number, z: number,
   scale: number,
 ): [number, number, number] {
-  const s = Math.max(0.1, scale);
+  // FIX-S4-NAN: Math.max(0.1, NaN) is NaN and used to
+  // poison the whole sampling point; NaN falls back to
+  // the floor, finite values are unchanged.
+  const s = Number.isNaN(scale) ? 0.1 : Math.max(0.1, scale);
   const ax = x / s, ay = y / s, az = z / s;
   if (mode === 'spread') return [ax, ay, az + attractorZCenter(type)];
   if (mode === 'frame') return [ax, az, ay + attractorZCenter(type)];

@@ -8,6 +8,7 @@ import { DeterministicRenderManager } from './DeterministicRenderManager';
 import { noteSceneGenerationMounted, useSceneGeneration } from '../lib/sceneGeneration';
 import { useSafeMode } from '../lib/safeMode';
 import { installBenchSurface, pushBenchFrame } from '../lib/benchPack';
+import { orthoZoomForDistance } from '../lib/hudState';
 
 /**
  * Bench probe (Phase 15, Abyssal C): under ?diag=1 only, feeds
@@ -50,6 +51,7 @@ import { DynResController } from './DynResController';
 import { HudCameraProbe } from './AppSceneHudProbe';
 import { useAppSceneTemporalConfig } from './useAppSceneTemporalConfig';
 import type { AppSceneProps } from './AppSceneTypes';
+import type { ParticleConfig } from '../types';
 
 // Perf stage 5: startup milestones from inside the render loop. The first
 // rendered frame releases index.html's static poster (crossfade), and a
@@ -108,6 +110,24 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
   const pyroFeedRef = React.useRef<PyroGridFogFeed>(EMPTY_PYRO_GRID_FOG_FEED);
 
   const effectiveConfig = useAppSceneTemporalConfig(config, isPlaying, audioRef, isSequencePlaying);
+  // REVIEW2-ZOOM-FIX (finding 2): the PerspectiveCamera position
+  // prop must be constant while the view mode stays the same.
+  // drei re-applies a changed position prop to the live camera,
+  // so feeding it `cameraDistance + 200` teleported the camera
+  // back to the front axis on every rail/slider zoom change (the
+  // rig then adopted that position — see AppSceneCameraRig).
+  // The mount position is captured once per view-mode entry;
+  // distance changes after that are the rig's job (it rescales
+  // the base position around the target, keeping the user's
+  // viewpoint direction).
+  const cameraMountPositionRef = React.useRef<{ viewMode: ParticleConfig['viewMode']; position: [number, number, number] } | null>(null);
+  if (cameraMountPositionRef.current === null || cameraMountPositionRef.current.viewMode !== effectiveConfig.viewMode) {
+    cameraMountPositionRef.current = {
+      viewMode: effectiveConfig.viewMode,
+      position: [0, 0, effectiveConfig.cameraDistance + 200],
+    };
+  }
+  const cameraMountPosition = cameraMountPositionRef.current.position;
   const sceneGeneration = useSceneGeneration();
   React.useEffect(() => {
     noteSceneGenerationMounted(sceneGeneration);
@@ -210,20 +230,36 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
       {effectiveConfig.depthFogEnabled && (
         <fog attach="fog" args={[sceneBackgroundColor, config.depthFogNear, config.depthFogFar]} />
       )}
+      {/* FIX-S5-CAM: no value-dependent keys on the cameras
+          or the controls. cameraDistance / perspective used
+          to be part of the keys, so every slider change
+          destroyed and recreated the camera and the
+          OrbitControls — losing the interaction state and
+          stranding isInteractingRef when a gesture was in
+          flight (onEnd never fires on an unmounted
+          control). drei applies changed props (position,
+          fov, zoom) to the live camera, so the values still
+          take effect without a remount.
+          REVIEW2-ZOOM-FIX (finding 2): the PerspectiveCamera
+          position is the one exception — it is mount-constant
+          per view mode (cameraMountPosition above), because
+          re-applying it on a distance change teleported the
+          viewpoint to the front axis. Distance changes reach
+          the camera through the rig's base rescale instead.
+          The fov / ortho zoom props stay value-driven: they
+          are the config path for those quantities. */}
       {effectiveConfig.viewMode === 'orthographic' ? (
         <OrthographicCamera
-          key={`ortho-${effectiveConfig.cameraDistance}`}
           makeDefault
           position={[0, 0, 500]}
-          zoom={Math.max(1, 1500 / Math.max(10, effectiveConfig.cameraDistance))}
+          zoom={orthoZoomForDistance(effectiveConfig.cameraDistance)}
           far={5000}
           near={0.1}
         />
       ) : (
         <PerspectiveCamera
-          key={`cam-${effectiveConfig.cameraDistance}-${effectiveConfig.perspective}`}
           makeDefault
-          position={[0, 0, effectiveConfig.cameraDistance + 200]}
+          position={cameraMountPosition}
           fov={effectiveConfig.perspective / 20}
           far={10000}
           near={0.1}
@@ -252,18 +288,24 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
       {dynResEnabled && <DynResController config={effectiveConfig} isPlaying={isPlaying} />}
       <StartupFrameSignals onFxReady={handleFxReady} />
       <OrbitControls
-        key={`controls-${effectiveConfig.cameraDistance}`}
         ref={controlsRef}
         enabled={effectiveConfig.cameraControlMode !== 'auto'}
         enablePan={effectiveConfig.cameraControlMode !== 'auto'}
         enableZoom={effectiveConfig.cameraControlMode !== 'auto'}
         enableRotate={effectiveConfig.cameraControlMode !== 'auto'}
-        // Dolly range: the far end matches the Camera Distance slider's
-        // own range (0..5000, framed at distance + 200); the near end
-        // keeps the camera from landing exactly on the target. The
-        // CameraImpulseRig adopts dollies within this range as its base.
-        minDistance={10}
+        // Dolly range (REVIEW2-ZOOM-FIX, finding 4): derived from
+        // the canonical config range for cameraDistance
+        // (10..5000 in lib/appStateConfigNormalization). The
+        // perspective radius is distance + 200, hence 210..5200 —
+        // the old minDistance of 10 let the wheel dolly far inside
+        // the rail's own floor. The ortho zoom range is the same
+        // range expressed as 1500 / distance (150..0.3); without
+        // minZoom/maxZoom the controls accepted any zoom the
+        // config path would never produce.
+        minDistance={210}
         maxDistance={5200}
+        minZoom={0.3}
+        maxZoom={150}
         onStart={() => { isInteractingRef.current = true; }}
         onEnd={() => { isInteractingRef.current = false; }}
       />

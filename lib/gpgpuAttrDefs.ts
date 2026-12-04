@@ -50,6 +50,32 @@ import {
 } from './expression';
 import { ATTR_SLOT_COUNT_TOTAL, normalizeAttrNames, normalizeAttrNames2 } from './gpgpuAttributes';
 
+/**
+ * FIX-S4-ATTRDEF: names a definition can never carry —
+ * the expression engine's own built-ins. The tokenizer
+ * lowercases identifiers and compileExpression strips
+ * extra variables that collide with these, so a
+ * definition named after one could never be referenced,
+ * yet evaluating it would overwrite the environment's
+ * own x / t. The bake-environment names (p and the
+ * sim quantities vel / age / rad / den) are NOT in this
+ * set: in this system they are ordinary caller-supplied
+ * variables (a definition may carry one, as the stage-4
+ * fixtures do), and the slot side gates them separately
+ * when definitions flow into slots
+ * (ATTR_EXPR_RESERVED_NAMES in lib/gpgpuAttributes.ts).
+ */
+const ATTR_DEFINITION_RESERVED_NAMES: ReadonlySet<string> = new Set([
+  'x', 't', 'pi', 'tau', 'e',
+  'abs', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2',
+  'sqrt', 'pow', 'exp', 'log', 'floor', 'ceil', 'round', 'sign',
+  'fract', 'mod', 'min', 'max', 'clamp', 'lerp', 'smoothstep',
+]);
+
+function isAttrDefinitionReservedName(name: string): boolean {
+  return ATTR_DEFINITION_RESERVED_NAMES.has(name.trim().toLowerCase());
+}
+
 export interface AttrDefinition {
   name: string;
   /** Generation expression; '' = name-only (no generation). */
@@ -59,14 +85,30 @@ export interface AttrDefinition {
 }
 
 export const ATTR_DEFINITIONS_MAX = 32;
-export const ATTR_DEFINITION_NAME_MAX = 64;
+/**
+ * FIX-S4-ATTRDEF: the cap matches the slot namespace
+ * (normalizeAttrNames slices slot names to 24). At 64 a
+ * definition name could never survive the trip into a
+ * slot, so references silently diverged.
+ */
+export const ATTR_DEFINITION_NAME_MAX = 24;
 
 /** Sanitise one raw entry; null drops it. */
 export function sanitizeAttrDefinition(raw: unknown): AttrDefinition | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
-  const name = typeof r.name === 'string' ? r.name.trim().slice(0, ATTR_DEFINITION_NAME_MAX) : '';
-  if (!name) return null;
+  // FIX-S4-ATTRDEF: names are expression identifiers —
+  // the tokenizer lowercases them and the slot side
+  // matches case-insensitively, so the stored name is
+  // normalised to lowercase here (an authored 'Foo'
+  // could otherwise never be matched by a reference,
+  // and its dependency edges were silently dropped).
+  // A reserved name (an expression engine built-in)
+  // drops the entry: it could never be referenced, and
+  // evaluating it would overwrite the environment's
+  // own variables.
+  const name = typeof r.name === 'string' ? r.name.trim().toLowerCase().slice(0, ATTR_DEFINITION_NAME_MAX) : '';
+  if (!name || isAttrDefinitionReservedName(name)) return null;
   const expression = typeof r.expression === 'string' ? r.expression : '';
   const stageRaw = typeof r.stage === 'number' && Number.isFinite(r.stage) ? Math.round(r.stage) : 0;
   return { name, expression, stage: Math.max(0, stageRaw) };
@@ -138,7 +180,8 @@ export type AttrDefinitionProblemReason =
   | 'unknown-reference'
   | 'stage-conflict'
   | 'cycle'
-  | 'non-finite';
+  | 'non-finite'
+  | 'reserved-name';
 
 export interface AttrDefinitionProblem {
   name: string;
@@ -167,10 +210,24 @@ export interface AttrDefinitionOrder {
 export function orderAttrDefinitions(defs: readonly AttrDefinition[]): AttrDefinitionOrder {
   const problems: AttrDefinitionProblem[] = [];
   const byName = new Map(defs.map((d) => [d.name, d]));
-  const names = defs.map((d) => d.name);
+  // Reserved names never join the referenceable set:
+  // a reference to one reads the environment's own
+  // variable, not the excluded definition.
+  const names = defs.filter((d) => !isAttrDefinitionReservedName(d.name)).map((d) => d.name);
   const deps = new Map<string, string[]>();
   const broken = new Set<string>();
   for (const def of defs) {
+    // FIX-S4-ATTRDEF: definitions that arrive without
+    // the sanitiser (direct construction) get the same
+    // gate here — a reserved name is reported and the
+    // definition is excluded, so evaluation can never
+    // write it over the environment's own variables.
+    if (isAttrDefinitionReservedName(def.name)) {
+      problems.push({ name: def.name, reason: 'reserved-name', detail: `'${def.name}' is reserved in attribute expressions` });
+      broken.add(def.name);
+      deps.set(def.name, []);
+      continue;
+    }
     if (!def.expression.trim()) {
       deps.set(def.name, []);
       continue;
@@ -246,7 +303,7 @@ export function evaluateAttrDefinitions(
   const allProblems = [...problems];
   const vars: Record<string, number> = { ...baseVars };
   const values: Record<string, number> = {};
-  const names = defs.map((d) => d.name);
+  const names = defs.filter((d) => !isAttrDefinitionReservedName(d.name)).map((d) => d.name);
   for (const def of defs) {
     if (!(def.name in values)) values[def.name] = baseVars[def.name] ?? 0;
   }

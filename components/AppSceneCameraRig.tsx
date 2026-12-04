@@ -6,6 +6,7 @@ import type { ParticleConfig } from '../types';
 import { getConfigPerformanceScore } from '../lib/performanceHints';
 import { isCameraDeterminismLocked } from '../lib/cameraDeterminism';
 import { getBurstDriveEnergy } from './sceneBurstDrive';
+import { orthoZoomForDistance } from '../lib/hudState';
 import { audioSceneOutputSum } from '../lib/audioSceneGraph';
 import { applySceneEnvIntensityToMaterials, createPmremEnvironmentFromEquirect, resolveIblEnvironment, shouldApplySceneEnvironment } from '../lib/iblEnvironment';
 import type { SceneAudioRef } from './AppSceneTypes';
@@ -34,6 +35,33 @@ function getDefaultCameraPosition(config: ParticleConfig) {
     return new THREE.Vector3(0, 0, 500);
   }
   return new THREE.Vector3(0, 0, config.cameraDistance + 200);
+}
+
+/**
+ * REVIEW2-ZOOM-FIX: the rig offset as it exists in the camera
+ * NOW. Between the write-back that applied the offset and the
+ * adoption that subtracts it, OrbitControls may have rotated
+ * the camera around the target (the damping tail), which
+ * rotates the offset with it; subtracting the offset as written
+ * would leave a residual of (rotation - identity) x offset in
+ * the base every frame. Rotating the recorded offset by the
+ * swing the camera direction made around the target in the
+ * meantime makes the subtraction exact for a pure rotation,
+ * and a no-op for dollies / pans (direction unchanged).
+ */
+function rotateRigOffset(
+  offset: THREE.Vector3,
+  fromPosition: THREE.Vector3,
+  toPosition: THREE.Vector3,
+  target: THREE.Vector3,
+): THREE.Vector3 {
+  const fromDir = fromPosition.clone().sub(target);
+  const toDir = toPosition.clone().sub(target);
+  if (fromDir.lengthSq() < 1e-8 || toDir.lengthSq() < 1e-8) {
+    return offset.clone();
+  }
+  const swing = new THREE.Quaternion().setFromUnitVectors(fromDir.normalize(), toDir.normalize());
+  return offset.clone().applyQuaternion(swing);
 }
 
 export const SceneBackgroundSync: React.FC<{
@@ -144,6 +172,23 @@ export const CameraImpulseRig: React.FC<{
   const lastAppliedPositionRef = React.useRef(new THREE.Vector3());
   const lastAppliedZoomRef = React.useRef(1);
   const hasLastAppliedRef = React.useRef(false);
+  // REVIEW2-ZOOM-FIX (main finding): the offset this rig itself
+  // applied in its most recent write-back (position delta, fov
+  // delta, ortho zoom delta). OrbitControls damping keeps moving
+  // the camera for ~1-2s after a drag ends, so the adoption below
+  // fired on every one of those frames — and it adopted the
+  // camera position INCLUDING the offset the rig had written the
+  // frame before, then wrote the offset on top again. The
+  // offset's radial component therefore accumulated frame by
+  // frame and the orbit radius walked (measured: 77 consecutive
+  // adoption frames, base radius 270.4 -> 993.6). Adoption now
+  // subtracts exactly the rig's own last-applied offset before
+  // taking the camera state as the new base, so only moves the
+  // rig did not make are adopted. Damping, the impulse/drift
+  // look and wheel/pinch adoption are unchanged.
+  const lastRigOffsetRef = React.useRef(new THREE.Vector3());
+  const lastRigFovOffsetRef = React.useRef(0);
+  const lastRigZoomOffsetRef = React.useRef(0);
 
   useFrame(({ clock }) => {
     if (config.cameraControlMode === 'manual') {
@@ -178,13 +223,19 @@ export const CameraImpulseRig: React.FC<{
         }
         baseFovRef.current = canonicalFov;
       } else if ('zoom' in camera && config.viewMode === 'orthographic') {
-        const canonicalZoom = Math.max(1, 1500 / Math.max(10, config.cameraDistance));
+        const canonicalZoom = orthoZoomForDistance(config.cameraDistance);
         if (Math.abs(camera.zoom - canonicalZoom) > 1e-6) {
           camera.zoom = canonicalZoom;
           camera.updateProjectionMatrix();
         }
         baseZoomRef.current = canonicalZoom;
       }
+      // The canonical pin above leaves no rig offset in the
+      // camera; clear the recorded offsets so the first live
+      // adoption after the job does not subtract a stale one.
+      lastRigOffsetRef.current.set(0, 0, 0);
+      lastRigFovOffsetRef.current = 0;
+      lastRigZoomOffsetRef.current = 0;
       lastAppliedPositionRef.current.copy(camera.position);
       if ('zoom' in camera) lastAppliedZoomRef.current = camera.zoom;
       hasLastAppliedRef.current = true;
@@ -207,24 +258,76 @@ export const CameraImpulseRig: React.FC<{
       !isInteractingRef.current &&
       (camera.position.distanceToSquared(lastAppliedPositionRef.current) > 1e-4 ||
         ('zoom' in camera && Math.abs(camera.zoom - lastAppliedZoomRef.current) > 1e-6));
+    const modeChanged = baseModeRef.current !== config.viewMode;
+    const distanceChanged = Math.abs(baseDistanceRef.current - config.cameraDistance) > 0.001;
     const needsSync =
       !initializedRef.current ||
       isInteractingRef.current ||
       externallyMoved ||
-      baseModeRef.current !== config.viewMode ||
-      Math.abs(baseDistanceRef.current - config.cameraDistance) > 0.001;
+      modeChanged ||
+      distanceChanged;
     if (needsSync) {
+      const wasInitialized = initializedRef.current;
       initializedRef.current = true;
-      basePositionRef.current.copy(
-        config.cameraControlMode === 'auto'
-          ? getDefaultCameraPosition(config)
-          : camera.position,
-      );
+      if (config.cameraControlMode === 'auto') {
+        basePositionRef.current.copy(getDefaultCameraPosition(config));
+        if ('fov' in camera) baseFovRef.current = camera.fov - lastRigFovOffsetRef.current;
+        if ('zoom' in camera) baseZoomRef.current = camera.zoom - lastRigZoomOffsetRef.current;
+      } else if (distanceChanged && wasInitialized && !modeChanged && !isInteractingRef.current) {
+        // REVIEW2-ZOOM-FIX (finding 2): a pure cameraDistance
+        // change (rail buttons, the distance slider, a preset)
+        // must move the camera along its current view direction,
+        // not adopt wherever the camera happens to be. Until now
+        // this sync adopted camera.position wholesale — and
+        // because drei re-applied the PerspectiveCamera position
+        // prop on the same change, the adopted position was the
+        // front-axis default and the user's viewpoint snapped
+        // to the front. Rescale the base position around the
+        // base target to the new canonical radius instead; the
+        // direction (the user's viewpoint) is preserved.
+        if (config.viewMode === 'orthographic') {
+          basePositionRef.current.copy(camera.position).sub(rotateRigOffset(
+            lastRigOffsetRef.current,
+            lastAppliedPositionRef.current,
+            camera.position,
+            controls?.target ?? baseTargetRef.current,
+          ));
+          baseZoomRef.current = orthoZoomForDistance(config.cameraDistance);
+        } else {
+          const direction = basePositionRef.current.clone().sub(baseTargetRef.current);
+          if (direction.length() > 1e-6) {
+            direction.normalize();
+            basePositionRef.current
+              .copy(baseTargetRef.current)
+              .addScaledVector(direction, config.cameraDistance + 200);
+          } else {
+            basePositionRef.current.copy(getDefaultCameraPosition(config));
+          }
+          if ('zoom' in camera) baseZoomRef.current = camera.zoom - lastRigZoomOffsetRef.current;
+        }
+        if ('fov' in camera) baseFovRef.current = camera.fov - lastRigFovOffsetRef.current;
+      } else {
+        // General adoption: take the camera state minus the
+        // offset this rig applied itself (see lastRigOffsetRef
+        // above), so damping-tail frames adopt the controls'
+        // move only and the orbit radius no longer walks.
+        basePositionRef.current.copy(camera.position).sub(rotateRigOffset(
+          lastRigOffsetRef.current,
+          lastAppliedPositionRef.current,
+          camera.position,
+          controls?.target ?? baseTargetRef.current,
+        ));
+        if ('fov' in camera) baseFovRef.current = camera.fov - lastRigFovOffsetRef.current;
+        if ('zoom' in camera) baseZoomRef.current = camera.zoom - lastRigZoomOffsetRef.current;
+      }
       baseTargetRef.current.copy(controls?.target ?? new THREE.Vector3(0, 0, 0));
-      if ('fov' in camera) baseFovRef.current = camera.fov;
-      if ('zoom' in camera) baseZoomRef.current = camera.zoom;
       baseModeRef.current = config.viewMode;
       baseDistanceRef.current = config.cameraDistance;
+      // The recorded offsets are now consumed into the base;
+      // the write-back below records fresh ones.
+      lastRigOffsetRef.current.set(0, 0, 0);
+      lastRigFovOffsetRef.current = 0;
+      lastRigZoomOffsetRef.current = 0;
     }
     if ((impulse <= 0 && config.cameraBurstBoost <= 0) || isInteractingRef.current) {
       lastAppliedPositionRef.current.copy(camera.position);
@@ -240,7 +343,26 @@ export const CameraImpulseRig: React.FC<{
     camera.position.copy(basePositionRef.current);
     camera.position.x += Math.sin(t * speed) * strength * 28;
     camera.position.y += Math.cos(t * speed * 0.83) * strength * 18;
-    camera.position.z += Math.sin(t * speed * 0.47) * drift * 60;
+    // FIX-R3-CAMERA-DRIFT (integrated in the base while this unit
+    // was in flight; preserved by REVIEW2-ZOOM-FIX): the z term is
+    // gated by the impulse strength, multiplied into the existing
+    // drift term (strength * drift * 60). It previously used the
+    // drift key alone, so the camera wandered ±12 units in z even
+    // at impulse strength 0 (the shipped default) — the perpetual
+    // slow zoom breathing behind the sphere particle flicker. At
+    // strength 0 the camera is now fully still; the drift key
+    // keeps its original role as the front-back amount, so at
+    // strength 1 and the default drift 0.2 the z amplitude stays
+    // on the conventional ±12 scale.
+    camera.position.z += Math.sin(t * speed * 0.47) * strength * drift * 60;
+    // REVIEW2-ZOOM-FIX: record exactly what this write-back
+    // applied (position minus the base it was written on) so the
+    // next adoption can subtract it again.
+    lastRigOffsetRef.current.set(
+      camera.position.x - basePositionRef.current.x,
+      camera.position.y - basePositionRef.current.y,
+      camera.position.z - basePositionRef.current.z,
+    );
     if (controls) {
       controls.target.copy(baseTargetRef.current);
       controls.update();
@@ -250,9 +372,24 @@ export const CameraImpulseRig: React.FC<{
     if ('fov' in camera && config.viewMode !== 'orthographic') {
       camera.fov = baseFovRef.current + Math.sin(t * speed * 0.6) * strength * 0.8;
       camera.updateProjectionMatrix();
+      lastRigFovOffsetRef.current = camera.fov - baseFovRef.current;
+      lastRigZoomOffsetRef.current = 0;
     } else if ('zoom' in camera && config.viewMode === 'orthographic') {
-      camera.zoom = Math.max(1, baseZoomRef.current + Math.sin(t * speed * 0.6) * drift * 0.6);
+      // The floor only guards against a non-positive zoom while
+      // the drift term oscillates; the canonical range itself
+      // (0.3..150) arrives via baseZoomRef / orthoZoomForDistance.
+      // The pre-fix floor of 1 froze the real framing past
+      // distance 1500 (REVIEW2-ZOOM-FIX, finding 4).
+      // FIX-R3-CAMERA-DRIFT gates this oscillation by the impulse
+      // strength (strength * drift * 0.6), as in the base; the
+      // floor is 0.05 instead of the base's 1 so the zoom can
+      // follow baseZoom below 1 across the full distance range
+      // (REVIEW2-ZOOM-FIX finding 4 — at distance 5000 the
+      // canonical zoom is 0.3 and a floor of 1 pinned it there).
+      camera.zoom = Math.max(0.05, baseZoomRef.current + Math.sin(t * speed * 0.6) * strength * drift * 0.6);
       camera.updateProjectionMatrix();
+      lastRigZoomOffsetRef.current = camera.zoom - baseZoomRef.current;
+      lastRigFovOffsetRef.current = 0;
     }
     lastAppliedPositionRef.current.copy(camera.position);
     if ('zoom' in camera) lastAppliedZoomRef.current = camera.zoom;

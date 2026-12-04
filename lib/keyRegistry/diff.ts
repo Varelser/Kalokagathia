@@ -15,13 +15,20 @@ export type ConfigState = Record<string, unknown>;
 export function isChanged(entry: KeyRegistryEntry, current: unknown, rawFromReader?: string): boolean {
   const d = entry.default;
   if (typeof d === 'number' && typeof current === 'number') {
+    // NaN made Math.abs NaN and every comparison false ("unchanged").
+    if (Number.isNaN(current)) return true;
     return Math.abs(current - d) > Math.max(1e-6, 1e-6 * Math.abs(d));
   }
-  if (entry.persistence?.emptySentinelConfirmed) {
-    return rawFromReader !== undefined && rawFromReader !== '';
+  if (entry.persistence?.emptySentinelConfirmed && rawFromReader !== undefined) {
+    // A supplied raw decides by presence. With no raw supplied the
+    // caller has no reader information: fall through to the value
+    // comparison instead of always reporting "not changed".
+    return rawFromReader !== '';
   }
   if (Array.isArray(d) || (d !== null && typeof d === 'object')) {
-    return JSON.stringify(current ?? d) !== JSON.stringify(d);
+    // Only an absent (undefined) value falls back to the default; an
+    // explicit null is a real value and differs from the default.
+    return JSON.stringify(current === undefined ? d : current) !== JSON.stringify(d);
   }
   return current !== d;
 }
@@ -43,7 +50,14 @@ export function canonicalValue(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(canonicalValue);
   if (v !== null && typeof v === 'object') {
     const o: Record<string, unknown> = {};
-    for (const k of Object.keys(v as Record<string, unknown>).sort()) o[k] = canonicalValue((v as Record<string, unknown>)[k]);
+    // defineProperty: a '__proto__' key must land as an own property,
+    // not as the prototype (plain assignment silently lost the key).
+    for (const k of Object.keys(v as Record<string, unknown>).sort()) {
+      Object.defineProperty(o, k, {
+        value: canonicalValue((v as Record<string, unknown>)[k]),
+        enumerable: true, writable: true, configurable: true,
+      });
+    }
     return o;
   }
   return v;
@@ -101,7 +115,10 @@ export function resolveLayers(
   for (const e of entries) { state[e.key] = e.default; provenance[e.key] = 'default'; }
   const apply = (obj: ConfigState | null | undefined, src: string) => {
     for (const [k, v] of Object.entries(obj ?? {})) {
-      if (!(k in state)) continue;
+      // Own-property check: `in` also matches prototype keys
+      // ('toString', 'constructor', '__proto__'), which are not
+      // registry keys and must not be applied.
+      if (!Object.prototype.hasOwnProperty.call(state, k)) continue;
       if (provenance[k] !== 'default' && JSON.stringify(state[k]) !== JSON.stringify(v)) {
         conflicts.push({ key: k, from: provenance[k], to: src });
       }
@@ -109,7 +126,10 @@ export function resolveLayers(
     }
   };
   apply(basePreset, 'base');
-  const ordered = [...(patchStack ?? [])].sort((a, b) => (CATEGORY_RANK[a.category] - CATEGORY_RANK[b.category]) || String(a.id).localeCompare(String(b.id)));
+  // Unknown categories rank after every known category: subtracting
+  // an undefined rank produced NaN and left the order unspecified.
+  const rankOf = (c: string): number => CATEGORY_RANK[c] ?? Number.MAX_SAFE_INTEGER;
+  const ordered = [...(patchStack ?? [])].sort((a, b) => (rankOf(a.category) - rankOf(b.category)) || String(a.id).localeCompare(String(b.id)));
   for (const p of ordered) apply(p.ops, `patch:${p.id}`);
   apply(userEdits, 'user');
   return { state, provenance, conflicts, recipe: recipeHash(state, entries) };

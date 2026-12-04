@@ -41,20 +41,28 @@ export function buildLoader(entries: readonly KeyRegistryEntry[]): KeyLoader {
   const defaults: ConfigMap = {};
   for (const e of entries) defaults[e.key] = cloneDefault(e.default);
   const arrayKeys = entries.filter((e) => e.sources.inArrayKeys).map((e) => e.key);
-  const defaultPattern = defaults.synthPattern as number[];
+  // A registry without an array synthPattern default must not make
+  // load() throw: degrade to an empty pattern instead.
+  const defaultPattern: number[] = Array.isArray(defaults.synthPattern)
+    ? (defaults.synthPattern as number[])
+    : [];
 
   function normalizeSynthPattern(candidate: unknown): number[] {
     if (!Array.isArray(candidate)) return [...defaultPattern];
     return Array.from({ length: defaultPattern.length }, (_, i) => {
       const v = candidate[i];
-      return typeof v === 'number' ? Math.max(0, Math.min(15, Math.round(v))) : defaultPattern[i];
+      // NaN passed the typeof check and propagated through the clamp;
+      // non-finite values fall back to the default element.
+      return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(15, Math.round(v))) : defaultPattern[i];
     });
   }
 
   function load(candidate: ConfigMap | null | undefined): ConfigMap {
     const merged: ConfigMap = { ...defaults, ...(candidate ?? {}) };
     for (const k of arrayKeys) {
-      merged[k] = Array.isArray(merged[k]) ? [...(merged[k] as unknown[])] : [...(defaults[k] as unknown[])];
+      // The fallback must not assume the default is an array either:
+      // spreading a non-iterable default threw TypeError.
+      merged[k] = Array.isArray(merged[k]) ? [...(merged[k] as unknown[])] : cloneDefault(defaults[k]);
     }
     merged.synthPattern = normalizeSynthPattern(merged.synthPattern);
     if (merged.gpgpuColorMasterEnabled !== true) {

@@ -224,6 +224,15 @@ export interface VelocityFragmentVariantOptions {
   // for the full design). Resolved in
   // velocityVariantOptions as !isMeshSdfRequested(config).
   meshSdfSamplerReturned?: boolean;
+  // B-REM fluid pair (defect B remainder, 2026-12-03): the
+  // fluid sampler give-backs — forwarded to
+  // buildVelocityPreamble and buildVelocityTail (see the
+  // preamble predicates for the full design). Resolved in
+  // velocityVariantOptions as !config.gpgpuFluidEnabled
+  // (the base sampler additionally requires
+  // !flip3dActive(config)).
+  fluidSamplerReturned?: boolean;
+  flipBaseSamplerReturned?: boolean;
 }
 
 export const SIM_VEL_FRAG_PHASE19 =
@@ -313,7 +322,7 @@ export function buildVelocityFragment(customCode: string, forceOrder?: string, o
   // Phase 19 gate fix: a Phase 19 variant option rebuilds the
   // affected chunks in their variant form. With no variant on,
   // the historical paths above are untouched.
-  const hasVariant = !!options?.grainsFullScan || !!options?.flip3dCouple || !!options?.audioSwirl || !!options?.steeringSeek || !!options?.sphAkinci || !!options?.attractor2 || !!options?.attractor3 || !!options?.attractor4 || !!options?.grainsPileXsph || !!options?.crowd || !!options?.particleRules || !!options?.particleRulesLive || !!options?.spawnAlloc || !!options?.spawnEventDemand || !!options?.emitterVelocity || !!options?.emitterList || !!options?.fieldInstances || !!options?.fieldExt || !!options?.surfaceTension || !!options?.pathAssets || !!options?.crowdPathAssets || !!options?.relDrag || !!options?.targetSpeed || !!options?.ageFreeVelocity || !!options?.ageFreeForce || !!options?.meanderStandalone || !!options?.liquidSolver || !!options?.localTime || !!options?.rigidFree || !!options?.parkedHold || !!options?.flowForce || !!options?.ruleVelEffects || !!options?.pathFollow || !!options?.spawnKin || !!options?.crowdBehavior || !!options?.ocean || !!options?.meshSdfSamplerReturned;
+  const hasVariant = !!options?.grainsFullScan || !!options?.flip3dCouple || !!options?.audioSwirl || !!options?.steeringSeek || !!options?.sphAkinci || !!options?.attractor2 || !!options?.attractor3 || !!options?.attractor4 || !!options?.grainsPileXsph || !!options?.crowd || !!options?.particleRules || !!options?.particleRulesLive || !!options?.spawnAlloc || !!options?.spawnEventDemand || !!options?.emitterVelocity || !!options?.emitterList || !!options?.fieldInstances || !!options?.fieldExt || !!options?.surfaceTension || !!options?.pathAssets || !!options?.crowdPathAssets || !!options?.relDrag || !!options?.targetSpeed || !!options?.ageFreeVelocity || !!options?.ageFreeForce || !!options?.meanderStandalone || !!options?.liquidSolver || !!options?.localTime || !!options?.rigidFree || !!options?.parkedHold || !!options?.flowForce || !!options?.ruleVelEffects || !!options?.pathFollow || !!options?.spawnKin || !!options?.crowdBehavior || !!options?.ocean || !!options?.meshSdfSamplerReturned || !!options?.fluidSamplerReturned || !!options?.flipBaseSamplerReturned;
   const base = !hasVariant && (!forceOrder || isDefaultGpgpuForceOrder(forceOrder))
     ? SIM_VEL_FRAG
     : buildVelocityPreamble(options) + buildVelocityHelpers(options) + buildMainForcesFragment(forceOrder, options)

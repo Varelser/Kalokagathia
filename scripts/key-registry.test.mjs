@@ -61,13 +61,19 @@ try { unlinkSync(BUNDLE); } catch {}
 // on the current set. The increment is the unit's own
 // legitimate registration, recorded in
 // GS03_A5_INTEGRATION_RECORD.md).
-check('registry key count is 1908', M.KEY_REGISTRY_KEY_COUNT === 1908 && M.KEY_REGISTRY.length === 1908,
+// PIN RE-RECORDED by RULE-BIND (2026-12-04): 1908 → 1909 (the 1
+// bind-constraints key below; the stage-1 tree predates the
+// current set, so its registration lands at this integration
+// on the current set. The increment is the unit's own
+// legitimate registration, recorded in
+// RULE_BIND_INTEGRATION_RECORD.md).
+check('registry key count is 1909', M.KEY_REGISTRY_KEY_COUNT === 1909 && M.KEY_REGISTRY.length === 1909,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (38073cdd…)', M.KEY_REGISTRY_FINGERPRINT === '38073cddae8dbb1b615e1ab19dcc5490bf68383da7aaca63209c4a5cd9782d7a');
+check('fingerprint matches the product record (6440933c…)', M.KEY_REGISTRY_FINGERPRINT === '6440933c33ddbd04b4cdc39e332f5576385dd8e608c4441c90878de67cf53520');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 
 // Defaults of the keys added after v2.27.0 (liquid / strip / AA / BN / deterministic).
@@ -636,6 +642,16 @@ check('PBR-3 enum types are the sheet unions',
   const r = e?.range;
   check('GS-03 A5 range comes from the panel catalog',
     !!r && r.min === 0 && r.max === 1 && r.step === 0.05, JSON.stringify(r));
+}
+// Default of the RULE-BIND stage-1 key (the authored bind
+// definitions as a JSON string; empty = no binds. Registered
+// as type/default only after the gpgpuXpbdGoals precedent,
+// so no catalog range).
+{
+  const e = M.getKeyEntry('gpgpuBindConstraints');
+  check('default of gpgpuBindConstraints is the empty string', e !== undefined && e.default === '', e ? JSON.stringify(e.default) : 'missing');
+  check('RULE-BIND key carries no catalog range (type/default only)',
+    e !== undefined && e.range === null, e ? JSON.stringify(e.range) : 'missing');
 }
 // Default + range of the adaptive SPH stage-1 key
 // (foundation Ki-10 remainder: the grid neighbour supply

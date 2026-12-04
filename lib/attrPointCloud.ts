@@ -179,8 +179,16 @@ export function sampleAttrColumn(cloud: AttrPointCloud | null, name: string, poi
   if (j < 0) return 0;
   const rows = cloud.table.rows.length;
   if (rows === 0) return 0;
+  // FIX-S4-SAMPLE: a non-finite pointIndex made the wrap
+  // arithmetic NaN, and normalized[NaN] leaked undefined
+  // through the number return type. The raw twin reads
+  // through a value guard and lands on 0; mirror that
+  // discipline here — a non-finite index and a
+  // non-finite stored value both read as absent (0).
+  if (!Number.isFinite(pointIndex)) return 0;
   const i = ((Math.floor(pointIndex) % rows) + rows) % rows;
-  return cloud.normalized[i * cloud.table.columns.length + j];
+  const value = cloud.normalized[i * cloud.table.columns.length + j];
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
 /**

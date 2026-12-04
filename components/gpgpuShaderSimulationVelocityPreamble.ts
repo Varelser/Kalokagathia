@@ -909,6 +909,14 @@ export interface VelocityPreambleVariantOptions {
   // exceed the floor; that class stays a recorded
   // remainder (B-REM-1 / B-REM-3 territory).
   meshSdfSamplerReturned?: boolean;
+  // B-REM fluid pair (defect B remainder, 2026-12-03): the
+  // fluid sampler give-backs — uFluidTex stands only while
+  // the fluid field is requested, uFlipBaseTex only while
+  // the fluid field or the FLIP 3D coupling is requested
+  // (see the predicates below for the full design).
+  // Resolved in velocityVariantOptions.
+  fluidSamplerReturned?: boolean;
+  flipBaseSamplerReturned?: boolean;
   // PATH-FOLLOW: the path-follow uniform set (over the
   // shared column texture — the column chunk and the B2
   // path set splice alongside it). Gated identically (only
@@ -1088,10 +1096,46 @@ export const VEL_FRAG_SLOPE_DECL_STOCK = '  uniform sampler2D uSlopeTex;';
  */
 export const VEL_FRAG_MESH_SDF_DECL_STOCK = '  uniform sampler3D uMeshSdfTex;';
 export const VEL_FRAG_MESH_SDF_DECL_RETURNED = '  // (uMeshSdfTex returned — B-REM-2: declared only while a mesh SDF collider is requested)';
+export const VEL_FRAG_FLUID_DECL_STOCK = '  uniform sampler2D uFluidTex;';
+export const VEL_FRAG_FLUID_DECL_RETURNED = '  // (uFluidTex returned — B-REM fluid pair: declared only while the fluid field is requested)';
+export const VEL_FRAG_FLIP_BASE_DECL_STOCK = '  uniform sampler2D uFlipBaseTex;';
+export const VEL_FRAG_FLIP_BASE_DECL_RETURNED = '  // (uFlipBaseTex returned — B-REM fluid pair: declared only while the fluid field or the FLIP 3D coupling is requested)';
 export function velocityMeshSdfSamplerReturned(options?: {
   meshSdfSamplerReturned?: boolean;
 }): boolean {
   return !!options?.meshSdfSamplerReturned;
+}
+
+/**
+ * B-REM fluid pair (2026-12-03): the fluid sampler
+ * give-backs. uFluidTex is read exactly once — inside the
+ * main tail's `if (uFluidEnabled)` block — and uFlipEnabled
+ * is only ever true together with uFluidEnabled, so while
+ * the fluid field is not requested (the gpgpuFluidEnabled
+ * key off) both reads are dead: the declaration is dropped
+ * here and the tail block is stubbed on the same option
+ * (buildVelocityTail). uFlipBaseTex has a second reader —
+ * the flip3dCouple tail chunk, whose merged atlas rides
+ * this slot — so its give-back additionally requires the
+ * couple to be off. Both options are resolved in
+ * velocityVariantOptions from config keys only
+ * (!gpgpuFluidEnabled, and !flip3dActive(config) for the
+ * base), never from runtime state. Behaviour is unchanged:
+ * in exactly the returned configurations uFluidEnabled
+ * resolves false on the CPU side, so the stubbed block
+ * never ran; the flip3d chunk is present exactly while
+ * the base sampler stands.
+ */
+export function velocityFluidSamplerReturned(options?: {
+  fluidSamplerReturned?: boolean;
+}): boolean {
+  return !!options?.fluidSamplerReturned;
+}
+
+export function velocityFlipBaseSamplerReturned(options?: {
+  flipBaseSamplerReturned?: boolean;
+}): boolean {
+  return !!options?.flipBaseSamplerReturned;
 }
 export const VEL_FRAG_SLOPE_DECL_DERIVED = '  // (uSlopeTex returned — ETC-SAMPLER R2 stage 2: the slope force derives from uTerrainColliderTex)';
 
@@ -1317,9 +1361,19 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
   // B-REM-2: the mesh SDF give-back (see the option note).
   // The replace target is the stock declaration line,
   // which occurs exactly once in the assembled preamble.
-  return velocityMeshSdfSamplerReturned(options)
+  const withMeshSdf = velocityMeshSdfSamplerReturned(options)
     ? withSlope.replace(VEL_FRAG_MESH_SDF_DECL_STOCK, VEL_FRAG_MESH_SDF_DECL_RETURNED)
     : withSlope;
+  // B-REM fluid pair: the two fluid sampler give-backs
+  // (see the predicates above). Each replace target is
+  // the stock declaration line, occurring exactly once
+  // in the assembled preamble.
+  const withFluid = velocityFluidSamplerReturned(options)
+    ? withMeshSdf.replace(VEL_FRAG_FLUID_DECL_STOCK, VEL_FRAG_FLUID_DECL_RETURNED)
+    : withMeshSdf;
+  return velocityFlipBaseSamplerReturned(options)
+    ? withFluid.replace(VEL_FRAG_FLIP_BASE_DECL_STOCK, VEL_FRAG_FLIP_BASE_DECL_RETURNED)
+    : withFluid;
 }
 
 export const VEL_FRAG_PREAMBLE = buildVelocityPreamble();

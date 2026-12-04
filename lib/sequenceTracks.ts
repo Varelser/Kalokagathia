@@ -55,12 +55,13 @@ const SEQUENCE_TRACK_EASINGS: SequenceTransitionEasing[] = ['linear', 'ease-in',
  * the camera keys the View panel drives directly (they never entered
  * the catalog because the Play tab search has no sliders for them).
  * Ranges for the supplements come from the actual panel controls:
- * cameraDistance is the Global Display slider (0..5000, step 10);
+ * cameraDistance is the Global Display slider (10..5000, step 10 —
+ * the canonical config range, REVIEW2-ZOOM-FIX);
  * manualRotation* are radian angles set to 0 / PI/2 by the view
  * buttons, so their domain is -PI..PI.
  */
 const SUPPLEMENTARY_TRACK_ENTRIES: ParameterCatalogEntry[] = [
-  { key: 'cameraDistance', label: 'Camera Distance (3D)', tab: 'global', min: 0, max: 5000, step: 10 },
+  { key: 'cameraDistance', label: 'Camera Distance (3D)', tab: 'global', min: 10, max: 5000, step: 10 },
   { key: 'manualRotationX', label: 'Manual Rotation X', tab: 'global', min: -Math.PI, max: Math.PI, step: 0.01 },
   { key: 'manualRotationY', label: 'Manual Rotation Y', tab: 'global', min: -Math.PI, max: Math.PI, step: 0.01 },
   { key: 'manualRotationZ', label: 'Manual Rotation Z', tab: 'global', min: -Math.PI, max: Math.PI, step: 0.01 },
