@@ -122,6 +122,15 @@ export function auxInheritSlotMix(
 // changes particle motion. Stage B (an Aux-side REP seeded
 // from the .g snapshot) is a separate unit and NOT part of
 // this stage.
+//
+// The consumers arrived with the A5 unit (leakage inventory
+// A5): the diag readback aggregation
+// (lib/auxLineageStats.ts, via the diag hook's
+// captureLineageStats) and the Aux draw's cohort colour
+// variant (auxLineageColorActive below). Neither feeds back
+// into the simulation — the readback is diag-only and the
+// draw variant only colours — so enabling lineage still
+// never changes particle motion.
 
 export type AuxLineageConfig = Pick<ParticleConfig, 'gpgpuAuxLineageEnabled'>;
 
@@ -131,6 +140,27 @@ export function auxLineageEnabled(
   config: Pick<ParticleConfig, 'gpgpuAuxLineageEnabled'>,
 ): boolean {
   return config.gpgpuAuxLineageEnabled !== 0;
+}
+
+export type AuxLineageColorConfig = Pick<
+  ParticleConfig,
+  'gpgpuAuxLineageEnabled' | 'gpgpuAuxLineageColor'
+>;
+
+/**
+ * The Aux draw shaders carry the lineage variant while the
+ * lineage texture stands AND the cohort colour mix is above
+ * 0: at 0 the draw is the level colour (plus any inheritance
+ * mix) alone, stock strings — the auxInheritColorActive
+ * shape (GS-03 consumer side, A5). The mix rate is its own
+ * key, not gpgpuAuxInheritColor: that key's rates are read
+ * only through auxInheritColorActive and must not gain a
+ * second meaning.
+ */
+export function auxLineageColorActive(
+  config: AuxLineageColorConfig,
+): boolean {
+  return auxLineageEnabled(config) && config.gpgpuAuxLineageColor > 0;
 }
 
 /** One lineage texel: parentId + birth REP .g + cohort key + generation. */

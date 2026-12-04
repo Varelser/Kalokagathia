@@ -4444,6 +4444,44 @@ export function updateWebGPUAttrData(state: WebGPUComputeState, attrData: Float3
   );
 }
 
+/** Seed a live state with restored particle arrays — the
+ * initial-state applier's WebGPU route (GS-18 product-path
+ * premise fix). The writes are exactly the ones
+ * initWebGPUCompute seeds a fresh state with, applied to
+ * the standing state: positions into the current ping-pong
+ * input (per the caller's ping flag), the spawn-position
+ * buffer and the Verlet previous-position buffer;
+ * velocities into the current velocity input. The output
+ * side is left alone, exactly as at init, where the first
+ * step writes it. Solver-owned states whose per-particle
+ * state derives from the particles (the MPM F / C state,
+ * the DEM history) are flagged for re-initialisation,
+ * mirroring the config-epoch discipline in the step: their
+ * next step re-derives from the seeded positions instead
+ * of continuing from state built against the old ones. A
+ * size mismatch refuses (false) and writes nothing, so the
+ * caller can surface the reason rather than applying
+ * partially. */
+export function seedWebGPUComputeState(
+  state: WebGPUComputeState,
+  pingIsA: boolean,
+  posData: Float32Array,
+  velData: Float32Array,
+): boolean {
+  const byteSize = state.texSize * state.texSize * 16;
+  if (posData.byteLength !== byteSize || velData.byteLength !== byteSize) return false;
+  const { device } = state;
+  const posIn = pingIsA ? state.posABuf : state.posBBuf;
+  const velIn = pingIsA ? state.velABuf : state.velBBuf;
+  device.queue.writeBuffer(posIn, 0, posData.buffer as ArrayBuffer, posData.byteOffset, posData.byteLength);
+  device.queue.writeBuffer(velIn, 0, velData.buffer as ArrayBuffer, velData.byteOffset, velData.byteLength);
+  device.queue.writeBuffer(state.initPosBuf, 0, posData.buffer as ArrayBuffer, posData.byteOffset, posData.byteLength);
+  device.queue.writeBuffer(state.prevPosBuf, 0, posData.buffer as ArrayBuffer, posData.byteOffset, posData.byteLength);
+  if (state.mpm) state.mpm.needsInit = true;
+  if (state.dem) state.dem.needsInit = true;
+  return true;
+}
+
 /** Per-frame morph parameters for stepWebGPUCompute (Phase R;
  * the kick fields joined in Phase X3). */
 export interface WebGPUMorphParams {

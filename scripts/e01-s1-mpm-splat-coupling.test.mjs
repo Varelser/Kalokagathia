@@ -1,0 +1,143 @@
+// E01-S1R dedicated test — coupling in the EXACT covariance form.
+// Design: expanded-ruler/e01-s0-coupling-design-20261202.md §7.
+// The joint (quat, scale) pair is checked through the covariance it
+// reconstructs (the pair's axis assignment is the eigensolver's;
+// the rendered Gaussian is the pair's Sigma').
+import { createRequire } from 'node:module';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { writeFileSync, rmSync } from 'node:fs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, '..');
+const require = createRequire(join(root, 'package.json'));
+const esbuild = require('esbuild');
+const ENTRY = join(here, '.e01-s1r-entry.ts');
+const BUNDLE = join(here, '.e01-s1r-bundle.mjs');
+writeFileSync(ENTRY, [
+  `export * from ${JSON.stringify(join(root, 'lib', 'gpgpuMpmSplatCoupling.ts'))};`,
+  '',
+].join('\n'));
+esbuild.buildSync({ entryPoints: [ENTRY], bundle: true, format: 'esm', outfile: BUNDLE, logLevel: 'silent' });
+const M = await import(BUNDLE);
+rmSync(ENTRY, { force: true });
+rmSync(BUNDLE, { force: true });
+
+let failures = 0;
+function ok(name, cond, detail = '') {
+  if (cond) console.log(`PASS ${name}${detail ? ' ' + detail : ''}`);
+  else { failures++; console.log(`FAIL ${name}${detail ? ' ' + detail : ''}`); }
+}
+const close = (a, b, tol) => Math.abs(a - b) <= tol;
+const vecClose = (a, b, tol) => a.every((v, i) => close(v, b[i], tol));
+const matClose = (a, b, tol) => a.every((v, i) => close(v, b[i], tol));
+const matMul = (a, b) => {
+  const o = new Array(9).fill(0);
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++)
+    o[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+  return o;
+};
+const transpose = (a) => [a[0], a[3], a[6], a[1], a[4], a[7], a[2], a[5], a[8]];
+const det3 = (a) => a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6]);
+const normQuat = (q) => {
+  const n = Math.hypot(...q);
+  const out = q.map((v) => v / n);
+  return out[3] < 0 ? out.map((v) => -v) : out;
+};
+const sigma0 = (R0, s0) => {
+  const Rm = M.quatToMat3(R0);
+  return matMul(matMul(Rm, [s0[0] ** 2, 0, 0, 0, s0[1] ** 2, 0, 0, 0, s0[2] ** 2]), transpose(Rm));
+};
+const reconstruct = (r) => {
+  const Rm = M.quatToMat3(r.quat);
+  return matMul(matMul(Rm, [r.scale[0] ** 2, 0, 0, 0, r.scale[1] ** 2, 0, 0, 0, r.scale[2] ** 2]), transpose(Rm));
+};
+const sorted = (v) => [...v].sort((a, b) => a - b);
+
+const R0 = normQuat([0.2, -0.3, 0.5, 0.8]);
+const S0 = [2, 3, 4];
+const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+// ── identity ──────────────────────────────────────────────────
+{
+  const r = M.coupleMpmSplat(I3, R0, S0);
+  ok('identity: Sigma\' = Sigma0', matClose(reconstruct(r), sigma0(R0, S0), 1e-9));
+  ok('identity: scale set = s0', vecClose(sorted(r.scale), sorted(S0), 1e-9));
+  ok('identity: proper rotation, no clamp, no inversion',
+    close(det3(M.quatToMat3(r.quat)), 1, 1e-9) && r.clampedAxes === 0 && !r.inverted);
+}
+
+// ── pure rotation ─────────────────────────────────────────────
+{
+  const axis = [1, 2, 3].map((v) => v / Math.sqrt(14));
+  const half = 0.35;
+  const Q = normQuat([axis[0] * Math.sin(half), axis[1] * Math.sin(half), axis[2] * Math.sin(half), Math.cos(half)]);
+  const F = M.quatToMat3(Q);
+  const r = M.coupleMpmSplat(F, R0, S0);
+  const want = matMul(matMul(F, sigma0(R0, S0)), transpose(F));
+  ok('rotation: Sigma\' = Q Sigma0 Q^T', matClose(reconstruct(r), want, 1e-9),
+    `maxDiff=${Math.max(...reconstruct(r).map((v, i) => Math.abs(v - want[i]))).toExponential(2)}`);
+  ok('rotation: scale set = s0', vecClose(sorted(r.scale), sorted(S0), 1e-9));
+  ok('rotation: no clamp, no inversion', r.clampedAxes === 0 && !r.inverted);
+}
+
+// ── diagonal stretch (diagonal Sigma' — axes stay ordered) ────
+{
+  const F = [2, 0, 0, 0, 0.5, 0, 0, 0, 3];
+  const r = M.coupleMpmSplat(F, [0, 0, 0, 1], S0);
+  ok('stretch: quat = identity', vecClose(r.quat, [0, 0, 0, 1], 1e-9), `q=${r.quat.join(',')}`);
+  ok('stretch: scale = (a,b,c) x s0', vecClose(r.scale, [4, 1.5, 12], 1e-9), `s=${r.scale.join(',')}`);
+}
+
+// ── shear: exactness against F Sigma0 F^T itself ──────────────
+{
+  const gamma = 0.6;
+  const F = [1, gamma, 0, 0, 1, 0, 0, 0, 1];
+  const r1 = M.coupleMpmSplat(F, [0, 0, 0, 1], [1, 1, 1]);
+  const want1 = matMul(F, transpose(F));
+  ok('shear (isotropic): Sigma\' = F F^T to 1e-9', matClose(reconstruct(r1), want1, 1e-9),
+    `maxDiff=${Math.max(...reconstruct(r1).map((v, i) => Math.abs(v - want1[i]))).toExponential(2)}`);
+  const s0b = [2, 1, 0.5];
+  const r2 = M.coupleMpmSplat(F, R0, s0b);
+  const want2 = matMul(matMul(F, sigma0(R0, s0b)), transpose(F));
+  ok('shear (anisotropic, rotated rest): Sigma\' = F Sigma0 F^T to 1e-8', matClose(reconstruct(r2), want2, 1e-8),
+    `maxDiff=${Math.max(...reconstruct(r2).map((v, i) => Math.abs(v - want2[i]))).toExponential(2)}`);
+  ok('shear: no clamp, no inversion', r1.clampedAxes === 0 && !r1.inverted && r2.clampedAxes === 0 && !r2.inverted);
+}
+
+// ── general F exactness ───────────────────────────────────────
+{
+  const F = [1.3, 0.4, 0.1, -0.2, 0.8, 0.3, 0.05, -0.1, 1.6];
+  const r = M.coupleMpmSplat(F, R0, S0);
+  const want = matMul(matMul(F, sigma0(R0, S0)), transpose(F));
+  ok('general F: Sigma\' = F Sigma0 F^T to 1e-8', matClose(reconstruct(r), want, 1e-8),
+    `maxDiff=${Math.max(...reconstruct(r).map((v, i) => Math.abs(v - want[i]))).toExponential(2)}`);
+  ok('general F: finite', r.scale.every(Number.isFinite) && r.quat.every(Number.isFinite));
+}
+
+// ── clamp (applied on F's singular values) ────────────────────
+{
+  const hi = M.coupleMpmSplat([20, 0, 0, 0, 1, 0, 0, 0, 1], [0, 0, 0, 1], S0);
+  ok('clamp: sigma 20 -> 10 (scale x = 10 * s0x)', close(hi.scale[0], 20, 1e-9) && hi.clampedAxes >= 1, `s=${hi.scale.join(',')} clamped=${hi.clampedAxes}`);
+  const lo = M.coupleMpmSplat([0.01, 0, 0, 0, 1, 0, 0, 0, 1], [0, 0, 0, 1], S0);
+  ok('clamp: sigma 0.01 -> 0.1', close(lo.scale[0], 0.2, 1e-9) && lo.clampedAxes >= 1, `s=${lo.scale.join(',')} clamped=${lo.clampedAxes}`);
+}
+
+// ── reflection ────────────────────────────────────────────────
+{
+  const r = M.coupleMpmSplat([-1, 0, 0, 0, 1, 0, 0, 0, 1], R0, S0);
+  ok('reflection: flagged inverted', r.inverted === true);
+  ok('reflection: corrected F = I, so Sigma\' = Sigma0', matClose(reconstruct(r), sigma0(R0, S0), 1e-9));
+  ok('reflection: proper rotation', close(det3(M.quatToMat3(r.quat)), 1, 1e-9));
+}
+
+// ── determinism ───────────────────────────────────────────────
+{
+  const F = [1.3, 0.4, 0.1, -0.2, 0.8, 0.3, 0.05, -0.1, 1.6];
+  const a = M.coupleMpmSplat(F, R0, S0);
+  const b = M.coupleMpmSplat(F, R0, S0);
+  ok('determinism: identical output', JSON.stringify(a) === JSON.stringify(b));
+}
+
+console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`);
+process.exit(failures === 0 ? 0 : 1);

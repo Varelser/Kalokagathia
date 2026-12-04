@@ -373,7 +373,10 @@ check('hash: decorrelated from the spawn / event / lifetime draws',
   // re-recorded (the eight gpgpuStrand keys registered);
   // 1,890 -> 1,898 keys, fingerprint e18dbfa8 -> 83775d44;
   // re-pinned by GS-18-FLOOR (2026-12-03): 1,898 -> 1,899 keys, fingerprint 83775d44 -> a6fb8b10.
-  check('fingerprint record keyCount is 1,899', record.keyCount === 1899 && record.keyCount === record.keys.length);
+  // re-pinned by E03-S2B (2026-12-04): 1,899 -> 1,902 keys, fingerprint a6fb8b10 -> 373352aa.
+  // re-pinned by E03-S2C (2026-12-04): 1,902 -> 1,907 keys, fingerprint 373352aa -> 79c491ef.
+  // re-pinned by GS-03-A5 (2026-12-04): 1,907 -> 1,908 keys, fingerprint 79c491ef -> 38073cdd.
+  check('fingerprint record keyCount is 1,899', record.keyCount === 1908 && record.keyCount === record.keys.length);
 }
 {
   check('DEFAULT_CONFIG.gpgpuEmitters defaults to the empty string', BASE.gpgpuEmitters === '');

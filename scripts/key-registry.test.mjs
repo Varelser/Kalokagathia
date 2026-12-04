@@ -44,13 +44,30 @@ try { unlinkSync(BUNDLE); } catch {}
 // (the one opt-in floor weak-form key below; the increment
 // is the unit's own legitimate registration, recorded in
 // GS18_FLOOR_INTEGRATION_RECORD.md).
-check('registry key count is 1899', M.KEY_REGISTRY_KEY_COUNT === 1899 && M.KEY_REGISTRY.length === 1899,
+// PIN RE-RECORDED by E03-S2B (2026-12-04): 1899 → 1902 (the 3
+// E03-S2b twist/ribbon keys; the 5 E03-S2c scatter keys are
+// registered at the S2c integration, not ahead of it — the
+// loader test requires registry defaults to equal the product
+// DEFAULT_CONFIG. The increment is the unit's own legitimate
+// registration, recorded in E03_S2B_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by E03-S2C (2026-12-04): 1902 → 1907 (the 5
+// E03-S2c hair-scatter keys below; registered at the S2c
+// integration, after the S2c file intake, for the same loader
+// reason. The increment is the unit's own legitimate
+// registration, recorded in E03_S2C_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by GS-03-A5 (2026-12-04): 1907 → 1908 (the 1
+// GS-03 consumer-side key below; the A5 tree was built on the
+// 1,890-key base, so its registration lands at this integration
+// on the current set. The increment is the unit's own
+// legitimate registration, recorded in
+// GS03_A5_INTEGRATION_RECORD.md).
+check('registry key count is 1908', M.KEY_REGISTRY_KEY_COUNT === 1908 && M.KEY_REGISTRY.length === 1908,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (a6fb8b10…)', M.KEY_REGISTRY_FINGERPRINT === 'a6fb8b1090270b2999e1302da8b39040d7eea709d671efc1f6e795d886d51cf6');
+check('fingerprint matches the product record (38073cdd…)', M.KEY_REGISTRY_FINGERPRINT === '38073cddae8dbb1b615e1ab19dcc5490bf68383da7aaca63209c4a5cd9782d7a');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 
 // Defaults of the keys added after v2.27.0 (liquid / strip / AA / BN / deterministic).
@@ -114,6 +131,42 @@ check('Strand numeric ranges come from the panel catalog', (() => {
     && eq('gpgpuStrandLength', 8, 400, 1) && eq('gpgpuStrandRootSpacing', 1, 60, 0.5)
     && eq('gpgpuStrandStretch', 0, 1, 0.01) && eq('gpgpuStrandBend', 0, 1, 0.01)
     && eq('gpgpuStrandDamping', 0, 0.1, 0.005);
+})());
+// Defaults + ranges of the E03-S2b twist/ribbon keys
+// (registered by E03-S2B, 2026-12-04).
+const strandS2Defaults = {
+  gpgpuStrandTwistTorque: 0, gpgpuStrandTwistRigidity: 1000, gpgpuStrandRibbonWidth: 0,
+};
+for (const [k, v] of Object.entries(strandS2Defaults)) {
+  const e = M.getKeyEntry(k);
+  check(`default of ${k} is ${JSON.stringify(v)}`, e !== undefined && e.default === v, e ? JSON.stringify(e.default) : 'missing');
+}
+check('Strand S2 numeric ranges come from the panel catalog', (() => {
+  const eq = (k, min, max, step) => {
+    const r = M.getKeyEntry(k)?.range;
+    return r && r.min === min && r.max === max && r.step === step;
+  };
+  return eq('gpgpuStrandTwistTorque', -20, 20, 0.1) && eq('gpgpuStrandTwistRigidity', 10, 5000, 10)
+    && eq('gpgpuStrandRibbonWidth', 0, 6, 0.1);
+})());
+// Defaults + ranges of the E03-S2c hair-scatter keys
+// (registered by E03-S2C, 2026-12-04).
+const strandS2cDefaults = {
+  gpgpuStrandScatterEnabled: false, gpgpuStrandScatterRoughness: 7.5, gpgpuStrandScatterShift: -7.5,
+  gpgpuStrandScatterAbsorption: 0.5, gpgpuStrandScatterIndex: 1.55,
+};
+for (const [k, v] of Object.entries(strandS2cDefaults)) {
+  const e = M.getKeyEntry(k);
+  check(`default of ${k} is ${JSON.stringify(v)}`, e !== undefined && e.default === v, e ? JSON.stringify(e.default) : 'missing');
+}
+check('Strand S2c numeric ranges come from the panel catalog', (() => {
+  const eq = (k, min, max, step) => {
+    const r = M.getKeyEntry(k)?.range;
+    return r && r.min === min && r.max === max && r.step === step;
+  };
+  return eq('gpgpuStrandScatterRoughness', 2, 30, 0.1) && eq('gpgpuStrandScatterShift', -15, 0, 0.1)
+    && eq('gpgpuStrandScatterAbsorption', 0, 5, 0.05) && eq('gpgpuStrandScatterIndex', 1.3, 1.8, 0.01)
+    && eq('gpgpuStrandScatterEnabled', 0, 1, 1);
 })());
 // Defaults + ranges of the Wave B keys (foundation Ki-6 / Ki-7 / Ki-3).
 const waveBDefaults = {
@@ -573,6 +626,16 @@ check('PBR-3 enum types are the sheet unions',
   const r = e?.range;
   check('GS-03 unit-2 range comes from the panel catalog',
     !!r && r.min === 0 && r.max === 1 && r.step === 1, JSON.stringify(r));
+}
+// Default + range of the GS-03 consumer-side key (A5: the
+// lineage cohort colour mix defaults to 0 = no cohort
+// colouring; range from the panel catalog).
+{
+  const e = M.getKeyEntry('gpgpuAuxLineageColor');
+  check('default of gpgpuAuxLineageColor is 0', e !== undefined && e.default === 0, e ? JSON.stringify(e.default) : 'missing');
+  const r = e?.range;
+  check('GS-03 A5 range comes from the panel catalog',
+    !!r && r.min === 0 && r.max === 1 && r.step === 0.05, JSON.stringify(r));
 }
 // Default + range of the adaptive SPH stage-1 key
 // (foundation Ki-10 remainder: the grid neighbour supply

@@ -424,6 +424,7 @@ const DESCRIPTIONS_EN: Record<string, string> = {
   "gpgpuAuxInheritSlot1Mix": "Inheritance rate of slot 1 (1 = inherit the parent value as-is, 0 = the non-inherited base value. Applied at read time. GS-03 shortfall 2)",
   "gpgpuAuxInheritSlot2Mix": "Inheritance rate of slot 2 (1 = inherit the parent value as-is, 0 = the non-inherited base value. Applied at read time. GS-03 shortfall 2)",
   "gpgpuAuxLineageEnabled": "Whether to generate the lineage texture (parent index, parent state/group at birth, generation) (0 = not generated, as before. GS-03 shortfall 1 Stage A)",
+  "gpgpuAuxLineageColor": "Mix ratio toward the colour derived from the lineage cohort key (recorded children only; 0 = the conventional level colour. No effect while lineage is off. GS-03 consumer side A5)",
   "gpgpuAuxEmitRate": "Emission rate of child emitters (emit mode) (times/sec. The fire probability per 60Hz tick is rate/60. Grammar 2.0 Stage 1 1D-2)",
   "gpgpuAuxEmitShape": "Emission shape of child emitters (emit mode) (sphere = all directions / cone = cone along the parent velocity / disc = disc orthogonal to the parent velocity / point = almost still. Grammar 2.0 Stage 1 1D-2)",
   "gpgpuAuxEmitSpread": "Spread of the child emitter (emit mode) emission shape (cone angle, disc thickness. Grammar 2.0 Stage 1 1D-2)",

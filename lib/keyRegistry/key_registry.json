@@ -1,23 +1,23 @@
 {
   "schemaVersion": "registry-0.2-phase1b-intake",
-  "productVersion": "2.38.0",
+  "productVersion": "2.39.0",
   "generatedFrom": "/home/hatch/workspace/monosphere-audit/project",
   "generatedAt": "2026-11-30T05:35:34.852Z",
-  "keyCount": 1899,
+  "keyCount": 1908,
   "legacyFingerprint": {
     "algorithm": "sha256(sorted keys joined by newline)",
-    "value": "a6fb8b1090270b2999e1302da8b39040d7eea709d671efc1f6e795d886d51cf6",
+    "value": "38073cddae8dbb1b615e1ab19dcc5490bf68383da7aaca63209c4a5cd9782d7a",
     "expected": "070276b5010e62393d1d5cc4cb6fe6645a4d134a706b826327209afd9e0974c1",
     "match": true
   },
   "counts": {
-    "inDefaults": 1899,
-    "inTypes": 1899,
+    "inDefaults": 1908,
+    "inTypes": 1908,
     "inArrayKeys": 61,
     "tier1Candidates": 198,
     "solverKeys": 200
   },
-  "notes": "Regenerated 2026-11-29 by the integration channel: extraction against the current product tree (1,752 keys, fingerprint 4c36a8df) merged with the v227 enrichment. Carried keys keep their runtime-verified defaults from v227 (extraction refreshes tsType/sources only); the 14 keys added after v2.27.0 (liquid x9, vellum strip x1, splat AA x1, BN dither x1, deterministic x2) carry static-literal defaults verified against the product defaults files. Wave B (2026-11-29): 7 keys added for foundation Ki-6/Ki-7/Ki-3 (gpgpuOitEnabled, gpgpuOitWeightScale, gpgpuPyroVolumeMultiScatter, gpgpuPyroVolumePhaseG, gpgpuFogMultiScatter, gpgpuFogPhaseG, gpgpuAttrDebuggerEnabled) via extraction against the Wave B tree (1,759 keys, fingerprint 864159b4) merged with the same rules; new numeric ranges/labels come from lib/parameterCatalog.ts. WP12 phase C (2026-11-30): 1 key added for the liquid adaptive substep control (gpgpuLiquidAdaptiveEnabled) via extraction against the WP12 integration tree (1,760 keys) merged with the same rules; the bool carries a static-literal default verified against the product defaults files. WP12 phase C re-integration (2026-11-30): the phase C tree was merged onto the product state carrying the liquid sort-reuse key (gpgpuLiquidSortReuseXFrame, product fingerprint c70f15a2); this union registry carries 1,761 keys, merged with the same rules (both new keys keep their determined entries; extraction refreshed tsType/sources only). GS-01 (2026-11-30): 2 keys added for the Golden Showcase GS-01 audio swirl (gpgpuAudioSwirl, gpgpuAudioTrebleBlast) via extraction against the product tree (1,763 keys, fingerprint d9bf16fa) merged with the same rules; both numeric keys carry static-literal defaults verified against the product defaults files, with ranges from lib/parameterCatalog.ts. 2026-12-01: Golden Showcase GS-17 (Froude similarity) key gpgpuLiquidFroudeScale added, 1,764 keys; the new key carries a static-literal default (1) verified against the product defaults files, with range from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set. The product source currently derives 1,771 keys; the 7-key difference (gpgpuBoundaryClampRadius and the six FLIP reseeding keys) is held unregistered by its owning lines and was deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. WP23 V5 (2026-12-01): 1 key added for the grid Pyro radiative cooling (gpgpuPyroRadiativeCooling) via the same minimal merge (registry 1,769 keys); the new key carries a static-literal default (0) verified against the product defaults files, with range from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set. Held keys of other lines (the GS-06 seven and the GS-07 flow-force pair) were deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. GS-07 (2026-12-01): 2 keys added for the optical flow force (gpgpuFlowForceEnabled, gpgpuFlowForceStrength) via the same minimal merge (registry 1,771 keys); the new keys carry static-literal defaults (false / 1.0) verified against the product defaults files, with the numeric range from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set. The product source currently derives 1,778 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. WP23-EMIT (2026-12-01): 1 key added for the Pyro grid emission source list (gpgpuPyroSources) via the same minimal merge (registry 1,772 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuEmitters (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,779 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. DEM plan-10 stage 1 (2026-12-01): 1 key added for the DEM clump template selector (gpgpuGrainsDemClumpShape, model 7; the certified plan-10 configuration's core key) via the same minimal merge (registry 1,774 keys); the new key carries a static-literal default (0) verified against the product defaults files, with range from lib/parameterCatalog.ts. The model-5 dumbbell key (gpgpuGrainsDemClump) is a separate unit (QUEUE DEM-M5) and was deliberately not registered here. The fingerprint was recomputed over this registry key set. Held keys of other lines (the GS-06 seven) were deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. DEM-M5 (2026-12-01): 1 key added for the DEM sphere-clump dumbbell offset (gpgpuGrainsDemClump, model 5) via the same minimal merge (registry 1,777 keys); the new key carries a static-literal default (0) verified against the product defaults files, with range from lib/parameterCatalog.ts. The plan resolver (lib/gpgpuGrains.ts) now reads the key where stage 1 of the plan-10 integration had pinned the offset to 0. The fingerprint was recomputed over this registry key set. Held keys of other lines (the GS-06 seven) were deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. Adaptive SPH stage 1 (2026-12-01): 1 key added for the adaptive SPH grid neighbour supply (gpgpuSphAdaptiveEnabled) via the same minimal merge (registry 1,778 keys); the new key carries a static-literal default (false) verified against the product defaults files, with range from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set. Held keys of other lines (the GS-06 seven) were deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. WP28 stage 4 (2026-12-01): 1 key added for the attribute definitions as entities (gpgpuAttrDefinitions) via the same minimal merge (registry 1,779 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuNamedLists (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,786 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. PATH-CURVE (2026-12-01): 1 key added for the versioned curve assets, the path asset's fourth source (gpgpuCurveAssets) via the same minimal merge (registry 1,780 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuAttrDefinitions (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,787 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. NODE-GLSL1 (2026-12-01): 2 keys added for the node-to-GLSL stage 1 unit (gpgpuNodeColorGraph, a JSON entity key carrying the node colour graph document, and gpgpuNodeColorEnabled, the enable flag defaulting to false that joins the colour master's resolution; registry 1,782 keys); both keys carry static-literal defaults ('' / false) verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuCurveAssets / gpgpuAttrDefinitions (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,789 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. NODE-REUSE (2026-12-01): 1 key added for the versioned pipeline group assets (node reuse grammar: named cluster subgraphs saved as assets and imported into other graphs by copy, the imported cluster carrying its provenance (asset name and version) in params.provenance; later edits or deletion of the source asset do not propagate to imported copies) (gpgpuPipelineGroupAssets) via the same minimal merge (registry 1,783 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuCurveAssets (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,790 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. FIELD-GEN (2026-12-01): 1 key added for the field generation definition (one generator over the noise field plus a transform chain; the TS and GLSL twins evaluate it identically and the points draw consumes it at its three sampling mouths) (gpgpuFieldGen) via the same minimal merge (registry 1,784 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuCurveAssets (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,791 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. CROWD-FLOW (2026-12-01): 3 keys added for the crowd unit 1 flow field and Populate plan (gpgpuCrowdFlowEnabled, gpgpuCrowdFlowStrength, gpgpuCrowdPopulate) via the same minimal merge (registry 1,823 keys); the new keys carry static-literal defaults (false / 1 / '') verified against the product defaults files, with the numeric range from lib/parameterCatalog.ts and the Populate string registered as type/default only after the JSON-list precedent of gpgpuPyroSources (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,830 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. CONSTITUTIVE (2026-12-01): 3 keys added for the solver constitutive model (tetrahedral volume elements: block-to-tetrahedra split, volume constraints and viscoelastic relaxation) (gpgpuVellumTetEnabled, gpgpuVellumTetCompliance, gpgpuVellumTetRelaxSeconds) via the same minimal merge (registry 1,826 keys); the new keys carry static-literal defaults (false / 0 / 0) verified against the product defaults files, registered as type/default only (this unit does not register into lib/parameterCatalog.ts, so no catalog range, after the precedent of the neighbouring panel-only Vellum keys such as gpgpuVellumSelfThickness). The fingerprint was recomputed over this registry key set. The product source currently derives 1,833 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. CROWD-BEHAVIOR (2026-12-01): 2 keys added for the crowd unit 2 behaviour generalisation (state definitions and transitions as an entity key, plus the individual-variation spread) (gpgpuCrowdStates, gpgpuCrowdVariation) via the same minimal merge (registry 1,828 keys); the new keys carry static-literal defaults ('' / 0) verified against the product defaults files, with the numeric range from lib/parameterCatalog.ts and the States string registered as type/default only after the JSON-list precedent of gpgpuCrowdPopulate (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,835 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. OCEAN (2026-12-01): 6 keys added for the ocean generator unit, stage 1 (a Phillips-spectrum sea-surface field generated through the FFT shared component, with the sampling mouth to particles) (gpgpuOceanEnabled, gpgpuOceanWindSpeed, gpgpuOceanWindDirection, gpgpuOceanWaveHeight, gpgpuOceanGridSize, gpgpuOceanExtent) via the same minimal merge (registry 1,834 keys); the new keys carry static-literal defaults (false / 10 / 0 / 0.5 / 128 / 20) verified against the product defaults files, with the numeric ranges from lib/parameterCatalog.ts for the four catalogued keys and the grid size registered as type/default only (it is a select-style panel value and is not registered into lib/parameterCatalog.ts). The fingerprint was recomputed over this registry key set. The product source currently derives 1,841 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. GEOMETRY-REGION (2026-12-01): 1 key added for the node geometry region stage 1 (shape graph assets: named shape assets stored as generation recipes — the pipeline graph that produces them; point sets are regenerated deterministically, never stored) (gpgpuShapeGraphAssets) via the same minimal merge (registry 1,835 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuCurveAssets (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,842 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. UNIFICATION (2026-12-01): 2 keys added for the solver unification framework stage 1 (Kangaroo goal definitions projected with the shared XPBD machinery, and the Nucleus solver-family profile selection) (gpgpuXpbdGoals, gpgpuSolverProfile) via the same minimal merge (registry 1,837 keys); the new keys carry static-literal defaults ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuShapeGraphAssets (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,844 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. GS-18 W2 (2026-12-02): 14 keys added for the MPM sand solver (gpgpuMpmEnabled, gpgpuMpmGridResolution, gpgpuMpmSubsteps, gpgpuMpmMaterialPreset, gpgpuMpmPhi, gpgpuMpmTensileCutoff, gpgpuMpmHardening, gpgpuMpmYoungsModulus, gpgpuMpmPoissonRatio, gpgpuMpmDensity, gpgpuMpmAlphaScale, gpgpuMpmDomainSize, gpgpuMpmSubstepMaxDt, gpgpuMpmMaxSubsteps) via the same minimal merge (registry 1864 keys); the new keys carry static-literal defaults verified against the product defaults files, with ranges from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set. Held keys of other lines (the GS-06 seven) were deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. GS-06 (2026-12-02): 7 keys added for the GS-06 reseeding set held unregistered since 2026-12-01 (gpgpuFlipReseedEnabled, gpgpuFlipReseedInterval, gpgpuFlipReseedTarget, gpgpuFlipReseedMaxMove, gpgpuFlipReseedGuardEnabled, gpgpuFlipParkedHoldEnabled and the Plan B key gpgpuBoundaryClampRadius) via the same minimal merge (registry 1,890 keys), now that the GS-06 measurements and judgements are complete; the new keys carry static-literal defaults (false / 10 / 8 / 0.25 / false / false / 0) verified against the product defaults files, with ranges and labels from lib/parameterCatalog.ts for the three catalogued numerics. gpgpuBoundaryClampRadius has no parameterCatalog entry and no panel UI and is registered as type/default only, after the precedent of the CONSTITUTIVE Vellum tet keys. The fingerprint was recomputed over this registry key set; the registry key set now equals the product derived key set, and validate-keys.fingerprint.json was re-recorded at the same time so the three records agree (the re-record also absorbs other lines' already-registered keys that had never been fingerprint-recorded; the breakdown is in the GS-06 registry stage record). E03-S1b (2026-12-03): 8 keys added for the dynamic strand authoring surface (gpgpuStrandEnabled, gpgpuStrandCount, gpgpuStrandSegments, gpgpuStrandLength, gpgpuStrandRootSpacing, gpgpuStrandStretch, gpgpuStrandBend, gpgpuStrandDamping) via the same minimal merge (registry 1,898 keys); the new keys carry static-literal defaults verified against the product defaults files, with ranges and labels from lib/parameterCatalog.ts for the seven catalogued numerics and the enable flag registered with the 0..1 range after the precedent of gpgpuMpmEnabled. The fingerprint was recomputed over this registry key set; the registry key set equals the product derived key set, and validate-keys.fingerprint.json was re-recorded at the same time so the three records agree.",
+  "notes": "Regenerated 2026-11-29 by the integration channel: extraction against the current product tree (1,752 keys, fingerprint 4c36a8df) merged with the v227 enrichment. Carried keys keep their runtime-verified defaults from v227 (extraction refreshes tsType/sources only); the 14 keys added after v2.27.0 (liquid x9, vellum strip x1, splat AA x1, BN dither x1, deterministic x2) carry static-literal defaults verified against the product defaults files. Wave B (2026-11-29): 7 keys added for foundation Ki-6/Ki-7/Ki-3 (gpgpuOitEnabled, gpgpuOitWeightScale, gpgpuPyroVolumeMultiScatter, gpgpuPyroVolumePhaseG, gpgpuFogMultiScatter, gpgpuFogPhaseG, gpgpuAttrDebuggerEnabled) via extraction against the Wave B tree (1,759 keys, fingerprint 864159b4) merged with the same rules; new numeric ranges/labels come from lib/parameterCatalog.ts. WP12 phase C (2026-11-30): 1 key added for the liquid adaptive substep control (gpgpuLiquidAdaptiveEnabled) via extraction against the WP12 integration tree (1,760 keys) merged with the same rules; the bool carries a static-literal default verified against the product defaults files. WP12 phase C re-integration (2026-11-30): the phase C tree was merged onto the product state carrying the liquid sort-reuse key (gpgpuLiquidSortReuseXFrame, product fingerprint c70f15a2); this union registry carries 1,761 keys, merged with the same rules (both new keys keep their determined entries; extraction refreshed tsType/sources only). GS-01 (2026-11-30): 2 keys added for the Golden Showcase GS-01 audio swirl (gpgpuAudioSwirl, gpgpuAudioTrebleBlast) via extraction against the product tree (1,763 keys, fingerprint d9bf16fa) merged with the same rules; both numeric keys carry static-literal defaults verified against the product defaults files, with ranges from lib/parameterCatalog.ts. 2026-12-01: Golden Showcase GS-17 (Froude similarity) key gpgpuLiquidFroudeScale added, 1,764 keys; the new key carries a static-literal default (1) verified against the product defaults files, with range from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set. The product source currently derives 1,771 keys; the 7-key difference (gpgpuBoundaryClampRadius and the six FLIP reseeding keys) is held unregistered by its owning lines and was deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. WP23 V5 (2026-12-01): 1 key added for the grid Pyro radiative cooling (gpgpuPyroRadiativeCooling) via the same minimal merge (registry 1,769 keys); the new key carries a static-literal default (0) verified against the product defaults files, with range from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set. Held keys of other lines (the GS-06 seven and the GS-07 flow-force pair) were deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. GS-07 (2026-12-01): 2 keys added for the optical flow force (gpgpuFlowForceEnabled, gpgpuFlowForceStrength) via the same minimal merge (registry 1,771 keys); the new keys carry static-literal defaults (false / 1.0) verified against the product defaults files, with the numeric range from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set. The product source currently derives 1,778 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. WP23-EMIT (2026-12-01): 1 key added for the Pyro grid emission source list (gpgpuPyroSources) via the same minimal merge (registry 1,772 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuEmitters (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,779 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. DEM plan-10 stage 1 (2026-12-01): 1 key added for the DEM clump template selector (gpgpuGrainsDemClumpShape, model 7; the certified plan-10 configuration's core key) via the same minimal merge (registry 1,774 keys); the new key carries a static-literal default (0) verified against the product defaults files, with range from lib/parameterCatalog.ts. The model-5 dumbbell key (gpgpuGrainsDemClump) is a separate unit (QUEUE DEM-M5) and was deliberately not registered here. The fingerprint was recomputed over this registry key set. Held keys of other lines (the GS-06 seven) were deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. DEM-M5 (2026-12-01): 1 key added for the DEM sphere-clump dumbbell offset (gpgpuGrainsDemClump, model 5) via the same minimal merge (registry 1,777 keys); the new key carries a static-literal default (0) verified against the product defaults files, with range from lib/parameterCatalog.ts. The plan resolver (lib/gpgpuGrains.ts) now reads the key where stage 1 of the plan-10 integration had pinned the offset to 0. The fingerprint was recomputed over this registry key set. Held keys of other lines (the GS-06 seven) were deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. Adaptive SPH stage 1 (2026-12-01): 1 key added for the adaptive SPH grid neighbour supply (gpgpuSphAdaptiveEnabled) via the same minimal merge (registry 1,778 keys); the new key carries a static-literal default (false) verified against the product defaults files, with range from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set. Held keys of other lines (the GS-06 seven) were deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. WP28 stage 4 (2026-12-01): 1 key added for the attribute definitions as entities (gpgpuAttrDefinitions) via the same minimal merge (registry 1,779 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuNamedLists (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,786 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. PATH-CURVE (2026-12-01): 1 key added for the versioned curve assets, the path asset's fourth source (gpgpuCurveAssets) via the same minimal merge (registry 1,780 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuAttrDefinitions (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,787 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. NODE-GLSL1 (2026-12-01): 2 keys added for the node-to-GLSL stage 1 unit (gpgpuNodeColorGraph, a JSON entity key carrying the node colour graph document, and gpgpuNodeColorEnabled, the enable flag defaulting to false that joins the colour master's resolution; registry 1,782 keys); both keys carry static-literal defaults ('' / false) verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuCurveAssets / gpgpuAttrDefinitions (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,789 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. NODE-REUSE (2026-12-01): 1 key added for the versioned pipeline group assets (node reuse grammar: named cluster subgraphs saved as assets and imported into other graphs by copy, the imported cluster carrying its provenance (asset name and version) in params.provenance; later edits or deletion of the source asset do not propagate to imported copies) (gpgpuPipelineGroupAssets) via the same minimal merge (registry 1,783 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuCurveAssets (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,790 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. FIELD-GEN (2026-12-01): 1 key added for the field generation definition (one generator over the noise field plus a transform chain; the TS and GLSL twins evaluate it identically and the points draw consumes it at its three sampling mouths) (gpgpuFieldGen) via the same minimal merge (registry 1,784 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuCurveAssets (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,791 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. CROWD-FLOW (2026-12-01): 3 keys added for the crowd unit 1 flow field and Populate plan (gpgpuCrowdFlowEnabled, gpgpuCrowdFlowStrength, gpgpuCrowdPopulate) via the same minimal merge (registry 1,823 keys); the new keys carry static-literal defaults (false / 1 / '') verified against the product defaults files, with the numeric range from lib/parameterCatalog.ts and the Populate string registered as type/default only after the JSON-list precedent of gpgpuPyroSources (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,830 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. CONSTITUTIVE (2026-12-01): 3 keys added for the solver constitutive model (tetrahedral volume elements: block-to-tetrahedra split, volume constraints and viscoelastic relaxation) (gpgpuVellumTetEnabled, gpgpuVellumTetCompliance, gpgpuVellumTetRelaxSeconds) via the same minimal merge (registry 1,826 keys); the new keys carry static-literal defaults (false / 0 / 0) verified against the product defaults files, registered as type/default only (this unit does not register into lib/parameterCatalog.ts, so no catalog range, after the precedent of the neighbouring panel-only Vellum keys such as gpgpuVellumSelfThickness). The fingerprint was recomputed over this registry key set. The product source currently derives 1,833 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. CROWD-BEHAVIOR (2026-12-01): 2 keys added for the crowd unit 2 behaviour generalisation (state definitions and transitions as an entity key, plus the individual-variation spread) (gpgpuCrowdStates, gpgpuCrowdVariation) via the same minimal merge (registry 1,828 keys); the new keys carry static-literal defaults ('' / 0) verified against the product defaults files, with the numeric range from lib/parameterCatalog.ts and the States string registered as type/default only after the JSON-list precedent of gpgpuCrowdPopulate (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,835 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. OCEAN (2026-12-01): 6 keys added for the ocean generator unit, stage 1 (a Phillips-spectrum sea-surface field generated through the FFT shared component, with the sampling mouth to particles) (gpgpuOceanEnabled, gpgpuOceanWindSpeed, gpgpuOceanWindDirection, gpgpuOceanWaveHeight, gpgpuOceanGridSize, gpgpuOceanExtent) via the same minimal merge (registry 1,834 keys); the new keys carry static-literal defaults (false / 10 / 0 / 0.5 / 128 / 20) verified against the product defaults files, with the numeric ranges from lib/parameterCatalog.ts for the four catalogued keys and the grid size registered as type/default only (it is a select-style panel value and is not registered into lib/parameterCatalog.ts). The fingerprint was recomputed over this registry key set. The product source currently derives 1,841 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. GEOMETRY-REGION (2026-12-01): 1 key added for the node geometry region stage 1 (shape graph assets: named shape assets stored as generation recipes — the pipeline graph that produces them; point sets are regenerated deterministically, never stored) (gpgpuShapeGraphAssets) via the same minimal merge (registry 1,835 keys); the new key carries a static-literal default ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuCurveAssets (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,842 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. UNIFICATION (2026-12-01): 2 keys added for the solver unification framework stage 1 (Kangaroo goal definitions projected with the shared XPBD machinery, and the Nucleus solver-family profile selection) (gpgpuXpbdGoals, gpgpuSolverProfile) via the same minimal merge (registry 1,837 keys); the new keys carry static-literal defaults ('') verified against the product defaults files, registered as type/default only after the JSON-list precedent of gpgpuShapeGraphAssets (no catalog range). The fingerprint was recomputed over this registry key set. The product source currently derives 1,844 keys; the 7-key difference is the GS-06 set (gpgpuBoundaryClampRadius and the six FLIP reseeding keys), held unregistered by its owning line's decision and deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. GS-18 W2 (2026-12-02): 14 keys added for the MPM sand solver (gpgpuMpmEnabled, gpgpuMpmGridResolution, gpgpuMpmSubsteps, gpgpuMpmMaterialPreset, gpgpuMpmPhi, gpgpuMpmTensileCutoff, gpgpuMpmHardening, gpgpuMpmYoungsModulus, gpgpuMpmPoissonRatio, gpgpuMpmDensity, gpgpuMpmAlphaScale, gpgpuMpmDomainSize, gpgpuMpmSubstepMaxDt, gpgpuMpmMaxSubsteps) via the same minimal merge (registry 1864 keys); the new keys carry static-literal defaults verified against the product defaults files, with ranges from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set. Held keys of other lines (the GS-06 seven) were deliberately not absorbed by this merge, and validate-keys.fingerprint.json was not re-recorded for the same reason. GS-06 (2026-12-02): 7 keys added for the GS-06 reseeding set held unregistered since 2026-12-01 (gpgpuFlipReseedEnabled, gpgpuFlipReseedInterval, gpgpuFlipReseedTarget, gpgpuFlipReseedMaxMove, gpgpuFlipReseedGuardEnabled, gpgpuFlipParkedHoldEnabled and the Plan B key gpgpuBoundaryClampRadius) via the same minimal merge (registry 1,890 keys), now that the GS-06 measurements and judgements are complete; the new keys carry static-literal defaults (false / 10 / 8 / 0.25 / false / false / 0) verified against the product defaults files, with ranges and labels from lib/parameterCatalog.ts for the three catalogued numerics. gpgpuBoundaryClampRadius has no parameterCatalog entry and no panel UI and is registered as type/default only, after the precedent of the CONSTITUTIVE Vellum tet keys. The fingerprint was recomputed over this registry key set; the registry key set now equals the product derived key set, and validate-keys.fingerprint.json was re-recorded at the same time so the three records agree (the re-record also absorbs other lines' already-registered keys that had never been fingerprint-recorded; the breakdown is in the GS-06 registry stage record). E03-S1b (2026-12-03): 8 keys added for the dynamic strand authoring surface (gpgpuStrandEnabled, gpgpuStrandCount, gpgpuStrandSegments, gpgpuStrandLength, gpgpuStrandRootSpacing, gpgpuStrandStretch, gpgpuStrandBend, gpgpuStrandDamping) via the same minimal merge (registry 1,898 keys); the new keys carry static-literal defaults verified against the product defaults files, with ranges and labels from lib/parameterCatalog.ts for the seven catalogued numerics and the enable flag registered with the 0..1 range after the precedent of gpgpuMpmEnabled. The fingerprint was recomputed over this registry key set; the registry key set equals the product derived key set, and validate-keys.fingerprint.json was re-recorded at the same time so the three records agree. E03-S2B (2026-12-04): 3 keys added for the strand twist drawing connection (gpgpuStrandTwistTorque, gpgpuStrandTwistRigidity, gpgpuStrandRibbonWidth) via the same minimal merge (registry 1,902 keys); the new keys carry static-literal defaults verified against the product defaults files, with ranges and labels from lib/parameterCatalog.ts. The manifest directed inLegacyFingerprint=false, but the product test scripts/key-registry.test.mjs hard-checks that every entry carries inLegacyFingerprint === true (the E03-S1b precedent), so the entries are registered with true. The five E03-S2c hair-scatter keys are NOT registered here: scripts/key-registry-loader.test.mjs requires every registry default to equal the product DEFAULT_CONFIG, which does not carry the scatter keys until the S2c file intake, so ahead-registration would fail that test; they are registered at the E03-S2C integration instead. The fingerprint was recomputed over this registry key set; the registry key set equals the product derived key set, and validate-keys.fingerprint.json was re-recorded at the same time so the three records agree. E03-S2C (2026-12-04): 5 keys added for the strand hair scattering (gpgpuStrandScatterEnabled, gpgpuStrandScatterRoughness, gpgpuStrandScatterShift, gpgpuStrandScatterAbsorption, gpgpuStrandScatterIndex) via the same minimal merge (registry 1,907 keys); the new keys carry static-literal defaults verified against the product defaults files, with ranges and labels from lib/parameterCatalog.ts for the four catalogued numerics and the enable flag registered with the 0..1 range after the precedent of gpgpuStrandEnabled. The manifest directed inLegacyFingerprint=false, but the product test scripts/key-registry.test.mjs hard-checks that every entry carries inLegacyFingerprint === true (the E03-S1b / E03-S2B precedent), so the entries are registered with true. The registration was held until this integration because scripts/key-registry-loader.test.mjs requires every registry default to equal the product DEFAULT_CONFIG, which carries the scatter keys only from the S2c file intake. The fingerprint was recomputed over this registry key set; the registry key set equals the product derived key set, and validate-keys.fingerprint.json was re-recorded at the same time so the three records agree. GS-03 consumer side A5 (2026-12-02): 1 key added for the lineage cohort colour mix (gpgpuAuxLineageColor) via the same minimal merge (registry 1,908 keys); the new key carries a static-literal default (0) verified against the product defaults files, with range from lib/parameterCatalog.ts. The fingerprint was recomputed over this registry key set, and validate-keys.fingerprint.json was re-recorded at the same time so the three records agree.",
   "keys": [
     {
       "key": "ambientBaseSize",
@@ -9225,6 +9225,59 @@
         "min": 0,
         "max": 1,
         "step": 1
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": null,
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": null,
+        "label": null,
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuAuxLineageColor",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 0,
+      "defaultRaw": "0",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0,
+        "max": 1,
+        "step": 0.05
       },
       "persistence": {
         "storageType": "scalar",
@@ -98336,6 +98389,430 @@
         "disclosureTierConfidence": "heuristic",
         "tab": "global",
         "label": "Strand Damping",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P1-tier1",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuStrandTwistTorque",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 0,
+      "defaultRaw": "0",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": -20,
+        "max": 20,
+        "step": 0.1
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": null,
+        "disclosureTier": 1,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Strand Twist Torque",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P1-tier1",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuStrandTwistRigidity",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 1000,
+      "defaultRaw": "1000",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 10,
+        "max": 5000,
+        "step": 10
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": null,
+        "disclosureTier": 1,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Strand Twist Rigidity",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P1-tier1",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuStrandRibbonWidth",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 0,
+      "defaultRaw": "0",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0,
+        "max": 6,
+        "step": 0.1
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": null,
+        "disclosureTier": 1,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Strand Ribbon Width",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P1-tier1",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuStrandScatterEnabled",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "boolean",
+      "tsType": "boolean",
+      "default": false,
+      "defaultRaw": "false",
+      "defaultKind": "boolean",
+      "unit": null,
+      "range": {
+        "min": 0,
+        "max": 1,
+        "step": 1
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": null,
+        "disclosureTier": 1,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Strand Scatter (0=Off, 1=On)",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P1-tier1",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuStrandScatterRoughness",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 7.5,
+      "defaultRaw": "7.5",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 2,
+        "max": 30,
+        "step": 0.1
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": null,
+        "disclosureTier": 1,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Strand Scatter Roughness",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P1-tier1",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuStrandScatterShift",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": -7.5,
+      "defaultRaw": "-7.5",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": -15,
+        "max": 0,
+        "step": 0.1
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": null,
+        "disclosureTier": 1,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Strand Scatter Shift",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P1-tier1",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuStrandScatterAbsorption",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 0.5,
+      "defaultRaw": "0.5",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0,
+        "max": 5,
+        "step": 0.05
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": null,
+        "disclosureTier": 1,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Strand Scatter Absorption",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P1-tier1",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuStrandScatterIndex",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 1.55,
+      "defaultRaw": "1.55",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 1.3,
+        "max": 1.8,
+        "step": 0.01
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": null,
+        "disclosureTier": 1,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Strand Scatter Index",
         "aliases": [],
         "keywords": []
       },

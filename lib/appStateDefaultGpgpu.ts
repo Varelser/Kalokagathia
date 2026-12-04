@@ -1053,6 +1053,14 @@ f 8 1 105`,
   gpgpuStrandStretch: 1.0,
   gpgpuStrandBend: 0.9,
   gpgpuStrandDamping: 0.01,
+  gpgpuStrandTwistTorque: 0,
+  gpgpuStrandTwistRigidity: 1000,
+  gpgpuStrandRibbonWidth: 0,
+  gpgpuStrandScatterEnabled: false,
+  gpgpuStrandScatterRoughness: 7.5,
+  gpgpuStrandScatterShift: -7.5,
+  gpgpuStrandScatterAbsorption: 0.5,
+  gpgpuStrandScatterIndex: 1.55,
   // Shape stamping (Phase AA3): only read in path mode 'stamp'.
   gpgpuMorphStampSpacing: 0.125,
   gpgpuMorphStampSize: 0.18,
@@ -1245,6 +1253,9 @@ f 8 1 105`,
   gpgpuAuxInheritSlot1Mix: 1,
   gpgpuAuxInheritSlot2Mix: 1,
   gpgpuAuxLineageEnabled: 0,
+  // GS-03 consumer side (A5): the cohort colour mix defaults
+  // to 0 (no cohort colouring; the draw is as before).
+  gpgpuAuxLineageColor: 0,
   // GS-03 gap closure, unit 2: the Aux-side REP defaults to
   // off (the second rule instance never stands).
   gpgpuAuxRulesEnabled: 0,

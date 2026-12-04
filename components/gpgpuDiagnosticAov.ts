@@ -194,6 +194,33 @@ export interface DiagnosticFrameContext {
   aux2PosLatest: THREE.WebGLRenderTarget | null;
   aux2InheritTarget: THREE.WebGLRenderTarget | null;
   /**
+   * GS-03 consumer side (A5): the three chain levels'
+   * lineage targets (single RTs, the same ones the Aux draw
+   * materials sample in the lineage variant), or null while
+   * the lineage key is off / the level's target does not
+   * exist. Read by the diag hook's captureLineageStats only.
+   */
+  auxLineageTarget: THREE.WebGLRenderTarget | null;
+  aux2LineageTarget: THREE.WebGLRenderTarget | null;
+  aux3LineageTarget: THREE.WebGLRenderTarget | null;
+  /**
+   * GS-03 consumer side (A5): the three chain levels' Aux
+   * REP current targets (the rule-eval passes' read sides —
+   * the state the later-stage rules consume), or null while
+   * the Aux REP does not stand at that level. Read by the
+   * diag hook's captureLineageStats only (the rep section).
+   */
+  auxRepTarget: THREE.WebGLRenderTarget | null;
+  aux2RepTarget: THREE.WebGLRenderTarget | null;
+  aux3RepTarget: THREE.WebGLRenderTarget | null;
+  /**
+   * GS-03 consumer side (A5): the Aux level-3 pool's latest
+   * position target, or null while the level-3 pool does not
+   * exist. Published for captureLineageStats' level-3 active
+   * yardstick (levels 1/2 use auxPosLatest / aux2PosLatest).
+   */
+  aux3PosLatest: THREE.WebGLRenderTarget | null;
+  /**
    * Gate measurement support (2026-11-27 stage-2 B-group):
    * the spin channel's current state target (angle in .x),
    * or null while the spin channel does not stand. Read by

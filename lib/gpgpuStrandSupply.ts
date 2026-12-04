@@ -16,6 +16,10 @@
 import type { ParticleConfig } from '../types';
 import type { StrandBundleParams, StrandWindInput } from './gpgpuStrandXpbd';
 import { STRAND_BUNDLE_DEFAULTS } from './gpgpuStrandXpbd';
+import type { StrandTwistInput, StrandTwistParams } from './gpgpuStrandTwist';
+import { STRAND_TWIST_DEFAULTS } from './gpgpuStrandTwist';
+import { normalizeLightDir } from './gpgpuLight';
+import type { HairScatterParams } from './gpgpuHairScatter';
 
 /** Twin acceleration per unit of authored wind strength. */
 export const STRAND_WIND_GAIN = 120;
@@ -60,4 +64,64 @@ export function resolveStrandWindInput(config: ParticleConfig): StrandWindInput 
       }
     : null;
   return { wind, volume, gravityY: STRAND_GRAVITY_Y };
+}
+
+/** Authored keys -> twist twin parameters (E03-S2b). The shape
+ *  follows the bundle's; GJ comes from the twist rigidity key;
+ *  the rotational inertia stays the twin's internal value. */
+export function resolveStrandTwistParams(
+  config: ParticleConfig,
+): StrandTwistParams {
+  const bundle = resolveStrandBundleParams(config);
+  return {
+    ...STRAND_TWIST_DEFAULTS,
+    strandCount: bundle.strandCount,
+    particlesPerStrand: bundle.particlesPerStrand,
+    segmentLength: bundle.segmentLength,
+    torsionalRigidity: config.gpgpuStrandTwistRigidity,
+  };
+}
+
+/** Authored keys -> twist twin input. The damping is the shared
+ *  bundle damping key (no separate twist damping key). */
+export function resolveStrandTwistInput(config: ParticleConfig): StrandTwistInput {
+  return {
+    tipTorque: config.gpgpuStrandTwistTorque,
+    damping: config.gpgpuStrandDamping,
+  };
+}
+
+/** Everything the strand drawing needs for Marschner hair
+ *  scattering (E03-S2c): the BCSDF parameters from the scatter
+ *  keys (angles authored in degrees, converted here; the
+ *  absorption key is gray and expands to RGB), the scene light
+ *  direction from the existing light keys, and the light
+ *  intensity (the light key's value while the scene light is
+ *  enabled, else 1). Returns null while the scatter key is
+ *  off — the component then keeps the baked gradient colors
+ *  untouched. */
+export interface StrandScatterSetup {
+  params: HairScatterParams;
+  lightDir: [number, number, number];
+  intensity: number;
+}
+
+export function resolveStrandScatterParams(
+  config: ParticleConfig,
+): StrandScatterSetup | null {
+  if (!config.gpgpuStrandScatterEnabled) return null;
+  const deg = Math.PI / 180;
+  const a = config.gpgpuStrandScatterAbsorption;
+  return {
+    params: {
+      betaR: config.gpgpuStrandScatterRoughness * deg,
+      alphaR: config.gpgpuStrandScatterShift * deg,
+      sigmaA: [a, a, a],
+      eta: config.gpgpuStrandScatterIndex,
+    },
+    lightDir: normalizeLightDir(
+      config.gpgpuLightDirX, config.gpgpuLightDirY, config.gpgpuLightDirZ,
+    ),
+    intensity: config.gpgpuLightEnabled ? config.gpgpuLightIntensity : 1,
+  };
 }

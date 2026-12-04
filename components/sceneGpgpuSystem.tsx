@@ -15,9 +15,10 @@ import {
   restoreLiveCheckpoint,
   saveLiveCheckpoint,
 } from '../lib/gpgpuCheckpointBridge';
-import { runDeterministicMeasurement } from '../lib/gpgpuDeterministicMeasure';
+import { runDeterministicMeasurement, runDeterministicFrameCapture } from '../lib/gpgpuDeterministicMeasure';
 import { resolveTrailAuxLifeSeconds, trailAuxActive } from '../lib/trailAux';
 import { auxRulesEnabled } from '../lib/auxRep';
+import { summarizeAuxRepTexels, summarizeLineageTexels } from '../lib/auxLineageStats';
 import { LodSystem } from '../lib/lodSystem';
 import { ATTRACTOR_RING_Z_SHIFT } from '../lib/attractorSpace';
 import { scaleFrameDelta } from '../lib/playbackTime';
@@ -753,6 +754,64 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           return { error: error instanceof Error ? error.message : String(error) };
         }
       },
+      // Golden Showcase GS-15 (readback redesign, isolated
+      // tree): deterministic frame capture. Runs the same
+      // job envelope as runDeterministicCapture (lib/
+      // gpgpuDeterministicMeasure.ts) for exactly one frame
+      // at the caller's pixel size and returns the
+      // presented frame itself as a PNG — the readback the
+      // GS-15 gate 1 calibration re-take measures (its
+      // observable is the presented output, read from the
+      // final presentation buffer in-task, never an
+      // intermediate target). Gated on the
+      // gpgpuDeterministicMode key exactly like the
+      // capture above: with the mode off this refuses, so
+      // a frame can never be silently taken under realtime
+      // conditions and recorded as a deterministic one.
+      // Width / height / warmup are the caller's
+      // measurement conditions (design §2-3); fps and the
+      // mode come from the config keys, mirrored in
+      // diagDeterministicRef. Async: resolves when the job
+      // finishes and the scene is live again — note the
+      // remount replaces this hook registration, so
+      // callers re-read window.__kaloDiag for later calls.
+      runDeterministicRender: async (args?: { width?: number; height?: number; warmupFrames?: number }) => {
+        const det = diagDeterministicRef.current;
+        if (!det.mode) return { error: 'deterministic-mode-off' };
+        const width = args?.width;
+        const height = args?.height;
+        if (
+          typeof width !== 'number' || typeof height !== 'number'
+          || !Number.isInteger(width) || !Number.isInteger(height)
+          || width <= 0 || height <= 0
+        ) {
+          return { error: 'size-required' };
+        }
+        try {
+          const result = await runDeterministicFrameCapture({
+            fps: det.fps,
+            width,
+            height,
+            warmupFrames: args?.warmupFrames,
+          });
+          // The checkpoint bridge's base64 hand-off,
+          // verbatim (chunked String.fromCharCode + btoa).
+          let binary = '';
+          const chunkSize = 0x8000;
+          for (let i = 0; i < result.png.length; i += chunkSize) {
+            binary += String.fromCharCode(...result.png.subarray(i, i + chunkSize));
+          }
+          return {
+            width: result.width,
+            height: result.height,
+            warmupFrames: result.warmupFrames,
+            fps: result.fps,
+            pngBase64: btoa(binary),
+          };
+        } catch (error) {
+          return { error: error instanceof Error ? error.message : String(error) };
+        }
+      },
       // Layer 1 WP3 S0b (gate measurement support): attribute
       // readback — the missing half that left the layer-1
       // confirm gate's items 2 (WP2 mappings / set-attr) and 10
@@ -1113,6 +1172,54 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           nonzeroAllRate: nzAll / count,
           nearParentAllRate: nearAll / count,
           meanRgbActive: active ? [sr / active, sg / active, sb / active] : [0, 0, 0],
+        };
+      },
+      // GS-03 consumer side (A5): the lineage textures (unit
+      // 1) and the Aux REP targets (unit 2) read back directly
+      // — the same RTs the Aux draw materials sample and the
+      // rule-eval passes write — aggregated over the active
+      // texels of each chain level by the pure summarizers in
+      // lib/auxLineageStats.ts. Per level: the lineage summary
+      // (recorded rate, cohort populations, generation and
+      // birth-snapshot stats) and, while the level's Aux REP
+      // stands, the REP state distribution. A level whose
+      // lineage target does not exist reports
+      // { error: 'no-lineage-target' } in its slot instead of
+      // failing the whole capture. Read-only, diag-only.
+      captureLineageStats: () => {
+        const ctx = diagFrameRef.current;
+        if (!ctx) return { error: 'no-frame-yet' };
+        const readLevel = (
+          lineageTarget: THREE.WebGLRenderTarget | null,
+          repTarget: THREE.WebGLRenderTarget | null,
+          posTarget: THREE.WebGLRenderTarget | null,
+        ) => {
+          if (!lineageTarget) return { error: 'no-lineage-target' };
+          if (!posTarget) return { error: 'no-aux-pos' };
+          const size = lineageTarget.width;
+          if (posTarget.width !== size) return { error: 'size-mismatch' };
+          const count = size * size;
+          const lineage = new Float32Array(count * 4);
+          const pos = new Float32Array(count * 4);
+          gl.readRenderTargetPixels(lineageTarget, 0, 0, size, size, lineage);
+          gl.readRenderTargetPixels(posTarget, 0, 0, size, size, pos);
+          const summary = summarizeLineageTexels(lineage, pos, size);
+          let rep: ReturnType<typeof summarizeAuxRepTexels> | { error: string } = { error: 'no-rep-target' };
+          if (repTarget) {
+            if (repTarget.width !== size) {
+              rep = { error: 'size-mismatch' };
+            } else {
+              const repBuf = new Float32Array(count * 4);
+              gl.readRenderTargetPixels(repTarget, 0, 0, size, size, repBuf);
+              rep = summarizeAuxRepTexels(repBuf, pos, size);
+            }
+          }
+          return { ...summary, rep };
+        };
+        return {
+          level1: readLevel(ctx.auxLineageTarget, ctx.auxRepTarget, ctx.auxPosLatest),
+          level2: readLevel(ctx.aux2LineageTarget, ctx.aux2RepTarget, ctx.aux2PosLatest),
+          level3: readLevel(ctx.aux3LineageTarget, ctx.aux3RepTarget, ctx.aux3PosLatest),
         };
       },
       // Gate measurement support (2026-11-27 stage-2 B-group):
@@ -5358,6 +5465,16 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       if (auxDrawMat.uniforms.uAuxInheritColor) {
         auxDrawMat.uniforms.uAuxInheritColor.value = config.gpgpuAuxInheritColor;
       }
+      // Lineage cohort colour (GS-03 consumer side, A5):
+      // point the draw at this level's lineage target and
+      // sync the cohort mix (guarded writes, same contract
+      // as the inheritance pair above).
+      if (auxDrawMat.uniforms.uAuxLineageTex && auxLineageRtRef.current) {
+        auxDrawMat.uniforms.uAuxLineageTex.value = auxLineageRtRef.current.texture;
+      }
+      if (auxDrawMat.uniforms.uAuxLineageColor) {
+        auxDrawMat.uniforms.uAuxLineageColor.value = config.gpgpuAuxLineageColor;
+      }
       if (auxDrawMat.uniforms.uAuxInheritSlotMix) {
         auxDrawMat.uniforms.uAuxInheritSlotMix.value.set(
           config.gpgpuAuxInheritSlot0Mix, config.gpgpuAuxInheritSlot1Mix, config.gpgpuAuxInheritSlot2Mix);
@@ -5435,6 +5552,12 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         if (aux2DrawMat.uniforms.uAuxInheritColor) {
           aux2DrawMat.uniforms.uAuxInheritColor.value = config.gpgpuAuxInheritColor;
         }
+        if (aux2DrawMat.uniforms.uAuxLineageTex && aux2LineageRtRef.current) {
+          aux2DrawMat.uniforms.uAuxLineageTex.value = aux2LineageRtRef.current.texture;
+        }
+        if (aux2DrawMat.uniforms.uAuxLineageColor) {
+          aux2DrawMat.uniforms.uAuxLineageColor.value = config.gpgpuAuxLineageColor;
+        }
         if (aux2DrawMat.uniforms.uAuxInheritSlotMix) {
           aux2DrawMat.uniforms.uAuxInheritSlotMix.value.set(
             config.gpgpuAuxInheritSlot0Mix, config.gpgpuAuxInheritSlot1Mix, config.gpgpuAuxInheritSlot2Mix);
@@ -5498,6 +5621,12 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           }
           if (aux3DrawMat.uniforms.uAuxInheritColor) {
             aux3DrawMat.uniforms.uAuxInheritColor.value = config.gpgpuAuxInheritColor;
+          }
+          if (aux3DrawMat.uniforms.uAuxLineageTex && aux3LineageRtRef.current) {
+            aux3DrawMat.uniforms.uAuxLineageTex.value = aux3LineageRtRef.current.texture;
+          }
+          if (aux3DrawMat.uniforms.uAuxLineageColor) {
+            aux3DrawMat.uniforms.uAuxLineageColor.value = config.gpgpuAuxLineageColor;
           }
           if (aux3DrawMat.uniforms.uAuxInheritSlotMix) {
             aux3DrawMat.uniforms.uAuxInheritSlotMix.value.set(
@@ -5701,6 +5830,21 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         ? resolvePingPongTargets(aux2RtRef.current, aux2PingIsA.current).posIn
         : null,
       aux2InheritTarget: aux2InheritRtRef.current ?? null,
+      // GS-03 consumer side (A5): the lineage targets (the
+      // same RTs the Aux draw materials sample) and the Aux
+      // REP passes' current targets, for the diag hook's
+      // captureLineageStats. Plain reads of refs the frame
+      // already resolved — the publish changes nothing the
+      // consumers above read.
+      auxLineageTarget: auxLineageRtRef.current ?? null,
+      aux2LineageTarget: aux2LineageRtRef.current ?? null,
+      aux3LineageTarget: aux3LineageRtRef.current ?? null,
+      auxRepTarget: auxRepPassRef.current?.currentTarget ?? null,
+      aux2RepTarget: aux2RepPassRef.current?.currentTarget ?? null,
+      aux3RepTarget: aux3RepPassRef.current?.currentTarget ?? null,
+      aux3PosLatest: aux3RtRef.current
+        ? resolvePingPongTargets(aux3RtRef.current, aux3PingIsA.current).posIn
+        : null,
       spinTarget: spinPassRef.current?.currentTarget ?? null,
       orientTarget: orientPassRef.current?.currentTarget ?? null,
       webgpuPosTexture: webgpuPosTexRef.current ?? null,

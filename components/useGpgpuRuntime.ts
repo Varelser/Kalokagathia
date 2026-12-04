@@ -68,6 +68,7 @@ import {
   updateWebGPUMorphData,
   updateWebGPUAttrData,
   updateWebGPUMorphNormalData,
+  seedWebGPUComputeState,
 } from '../lib/webgpuCompute';
 import type { WebGPUComputeState } from '../lib/webgpuCompute';
 import { FLUID_SIZE } from './gpgpuShaders';
@@ -1744,10 +1745,18 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // initial-position texture, so consumers that read "the
   // pool's initial state" see the restored state until the
   // next re-bake. Refusals state their reason: a texSize
-  // mismatch is never resampled, and the WebGPU route is
-  // refused outright — its compute state is seeded from the
-  // bake inside its own init (below), not from these WebGL
-  // targets, so writing here would silently do nothing.
+  // mismatch is never resampled. The WebGPU route does NOT
+  // write these WebGL targets — its compute state is seeded
+  // from the bake inside its own init (below), so writing
+  // here would silently do nothing; instead the branch
+  // below seeds the live WebGPU state through the same
+  // writes the bake's init seeds with (seedWebGPUComputeState
+  // in lib/webgpuCompute.ts) and adopts the same initial
+  // arrays / initial-position texture. What the WebGPU
+  // route cannot place it still refuses with the reason:
+  // posture and the liquid q live in WebGL passes with no
+  // WebGPU counterpart, and while no WebGPU state stands
+  // yet there is nothing to seed into.
   // The config object is a dep so the closure's foundation
   // resolution never goes stale; re-registering is cheap
   // and changes no sim state.
@@ -1809,10 +1818,58 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       webgpuAvailable: webgpuStateRef.current !== null,
     });
     if (foundation.requestedBackend === 'webgpu-compute') {
-      return {
-        ok: false,
-        error: 'WebGPU 経路では初期状態の適用は未対応です（WebGPU 側の状態はベイクから別途シードされるため、WebGL 側への書き込みでは再開できません）。WebGL 経路に切り替えてお試しください。',
-      };
+      // WebGPU route (GS-18 product-path premise fix): the
+      // WebGL targets below are not this backend's state, so
+      // the apply goes to the live WebGPU compute state
+      // instead, through the same writes its own init seeds
+      // from the bake (seedWebGPUComputeState). The refusal
+      // discipline is unchanged for everything this route
+      // cannot place: posture and the liquid q live in WebGL
+      // passes (the Orient pass / the DFSPH liquid pass)
+      // with no WebGPU counterpart, so an apply carrying
+      // either is refused rather than dropping the lane
+      // silently; and while no WebGPU state stands yet (its
+      // init is async), there is nothing to seed into, so
+      // the apply is refused with the reason instead of
+      // being adopted into a state the bake is about to
+      // overwrite from the config seed.
+      if (orientData !== undefined) {
+        return {
+          ok: false,
+          error: 'このフレームには姿勢が含まれていますが、WebGPU 経路には姿勢の受け口（Orient パス）が無いため、姿勢を復元できません。姿勢を黙って落とすことはしません。WebGL 経路に切り替えてお試しください。',
+        };
+      }
+      if (initialData.liquidQData !== undefined) {
+        return {
+          ok: false,
+          error: 'このフレームには液体ソルバの駐機状態（q）が含まれていますが、WebGPU 経路には q の受け口（液体パス）が無いため、q を復元できません。q を黙って落とすことはしません。WebGL 経路に切り替えてお試しください。',
+        };
+      }
+      const wgState = webgpuStateRef.current;
+      if (!wgState) {
+        return {
+          ok: false,
+          error: 'WebGPU 経路の状態がまだ初期化されていないため、初期状態を適用できません。初期化が終わってから再度お試しください。',
+        };
+      }
+      const { posData, velData } = initialData;
+      if (!seedWebGPUComputeState(wgState, webgpuPingIsARef.current, posData, velData)) {
+        return {
+          ok: false,
+          error: '初期状態の長さが WebGPU 経路のプールと一致しないため、適用できません。',
+        };
+      }
+      // Adopt the restored arrays as the runtime's initial
+      // arrays plus the initial-position texture, exactly
+      // like the WebGL route below, so consumers that read
+      // "the pool's initial state" see the restored state
+      // until the next re-bake.
+      initDataRef.current = { posData, velData };
+      const wgInitTex = new THREE.DataTexture(posData.slice(), texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+      wgInitTex.needsUpdate = true;
+      initPosTexRef.current?.dispose();
+      initPosTexRef.current = wgInitTex;
+      return { ok: true };
     }
     // Liquid q (BK-RF-FIX): when the restored frame carries
     // the solver's parked q (initialData.liquidQData, from a

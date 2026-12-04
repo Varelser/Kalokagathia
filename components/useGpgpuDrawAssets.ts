@@ -172,7 +172,7 @@ export function ageFreeRotationVariantOn(config: ParticleConfig): boolean {
   return ageFreeVariantOn(config, 'rotation');
 }
 import { AUX_TEX_SIZE, buildAuxDrawFrag, buildAuxDrawVert } from "./gpgpuShaderAux";
-import { auxInheritColorActive, auxInheritSlotMixActive } from "../lib/auxInherit";
+import { auxInheritColorActive, auxInheritSlotMixActive, auxLineageColorActive } from "../lib/auxInherit";
 import { WW_DRAW_FRAG, WW_DRAW_VERT, WW_TEX_SIZE } from "./gpgpuShaderWhitewater";
 
 export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
@@ -611,8 +611,14 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
       // the shader only in the slotMix variant; the scene
       // loop syncs the three rates per frame (guarded).
       uAuxInheritSlotMix: { value: new THREE.Vector3(1, 1, 1) },
+      // Lineage cohort colour (GS-03 consumer side, A5):
+      // declared in the shader only in the lineage variant;
+      // the scene loop points uAuxLineageTex at this level's
+      // lineage target and syncs the mix per frame (guarded).
+      uAuxLineageTex: { value: null },
+      uAuxLineageColor: { value: 0 },
     },
-    vertexShader: buildAuxDrawVert({ shadowMap: shadowMapVariantOn(drawConfig), inherit: auxInheritColorActive(drawConfig), slotMix: auxInheritSlotMixActive(drawConfig) }), fragmentShader: buildAuxDrawFrag({ shadowMap: shadowMapVariantOn(drawConfig), inherit: auxInheritColorActive(drawConfig) }),
+    vertexShader: buildAuxDrawVert({ shadowMap: shadowMapVariantOn(drawConfig), inherit: auxInheritColorActive(drawConfig), slotMix: auxInheritSlotMixActive(drawConfig), lineage: auxLineageColorActive(drawConfig) }), fragmentShader: buildAuxDrawFrag({ shadowMap: shadowMapVariantOn(drawConfig), inherit: auxInheritColorActive(drawConfig), lineage: auxLineageColorActive(drawConfig) }),
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
@@ -649,8 +655,11 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
       uAuxInheritColor: { value: 0 },
       // Slot inheritance rates (GS-03 gap 2): see auxDrawMat.
       uAuxInheritSlotMix: { value: new THREE.Vector3(1, 1, 1) },
+      // Lineage cohort colour (GS-03 consumer side, A5): see auxDrawMat.
+      uAuxLineageTex: { value: null },
+      uAuxLineageColor: { value: 0 },
     },
-    vertexShader: buildAuxDrawVert({ shadowMap: shadowMapVariantOn(drawConfig), inherit: auxInheritColorActive(drawConfig), slotMix: auxInheritSlotMixActive(drawConfig) }), fragmentShader: buildAuxDrawFrag({ shadowMap: shadowMapVariantOn(drawConfig), inherit: auxInheritColorActive(drawConfig) }),
+    vertexShader: buildAuxDrawVert({ shadowMap: shadowMapVariantOn(drawConfig), inherit: auxInheritColorActive(drawConfig), slotMix: auxInheritSlotMixActive(drawConfig), lineage: auxLineageColorActive(drawConfig) }), fragmentShader: buildAuxDrawFrag({ shadowMap: shadowMapVariantOn(drawConfig), inherit: auxInheritColorActive(drawConfig), lineage: auxLineageColorActive(drawConfig) }),
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
@@ -682,8 +691,11 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
       uAuxInheritColor: { value: 0 },
       // Slot inheritance rates (GS-03 gap 2): see auxDrawMat.
       uAuxInheritSlotMix: { value: new THREE.Vector3(1, 1, 1) },
+      // Lineage cohort colour (GS-03 consumer side, A5): see auxDrawMat.
+      uAuxLineageTex: { value: null },
+      uAuxLineageColor: { value: 0 },
     },
-    vertexShader: buildAuxDrawVert({ shadowMap: shadowMapVariantOn(drawConfig), inherit: auxInheritColorActive(drawConfig), slotMix: auxInheritSlotMixActive(drawConfig) }), fragmentShader: buildAuxDrawFrag({ shadowMap: shadowMapVariantOn(drawConfig), inherit: auxInheritColorActive(drawConfig) }),
+    vertexShader: buildAuxDrawVert({ shadowMap: shadowMapVariantOn(drawConfig), inherit: auxInheritColorActive(drawConfig), slotMix: auxInheritSlotMixActive(drawConfig), lineage: auxLineageColorActive(drawConfig) }), fragmentShader: buildAuxDrawFrag({ shadowMap: shadowMapVariantOn(drawConfig), inherit: auxInheritColorActive(drawConfig), lineage: auxLineageColorActive(drawConfig) }),
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
@@ -699,25 +711,33 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
   // the vertex string through the same effect; at the rates'
   // default the condition is false and the strings are the
   // pre-gap-2 ones byte-for-byte.
+  // GS-03 consumer side (A5): the lineage condition (the
+  // lineage texture stands AND the cohort colour mix is
+  // above 0) swaps both strings through the same effect; at
+  // the mix's default the condition is false and the strings
+  // stay the stock ones.
   const auxVariantRef = useRef({
     shadowMap: shadowMapVariantOn(drawConfig),
     inherit: auxInheritColorActive(drawConfig),
     slotMix: auxInheritSlotMixActive(drawConfig),
+    lineage: auxLineageColorActive(drawConfig),
   });
   useEffect(() => {
     const shadowMap = shadowMapVariantOn(drawConfig);
     const inherit = auxInheritColorActive(drawConfig);
     const slotMix = auxInheritSlotMixActive(drawConfig);
+    const lineage = auxLineageColorActive(drawConfig);
     if (auxVariantRef.current.shadowMap === shadowMap
       && auxVariantRef.current.inherit === inherit
-      && auxVariantRef.current.slotMix === slotMix) return;
-    auxVariantRef.current = { shadowMap, inherit, slotMix };
+      && auxVariantRef.current.slotMix === slotMix
+      && auxVariantRef.current.lineage === lineage) return;
+    auxVariantRef.current = { shadowMap, inherit, slotMix, lineage };
     for (const m of [auxDrawMat, aux2DrawMat, aux3DrawMat]) {
-      m.vertexShader = buildAuxDrawVert({ shadowMap, inherit, slotMix });
-      m.fragmentShader = buildAuxDrawFrag({ shadowMap, inherit });
+      m.vertexShader = buildAuxDrawVert({ shadowMap, inherit, slotMix, lineage });
+      m.fragmentShader = buildAuxDrawFrag({ shadowMap, inherit, lineage });
       m.needsUpdate = true;
     }
-  }, [config.gpgpuShadowMapStrength, config.gpgpuAuxInheritSlots, config.gpgpuAuxInheritColor, config.gpgpuAuxInheritSlot0Mix, config.gpgpuAuxInheritSlot1Mix, config.gpgpuAuxInheritSlot2Mix, config.gpgpuColorMasterEnabled, auxDrawMat, aux2DrawMat, aux3DrawMat]);
+  }, [config.gpgpuShadowMapStrength, config.gpgpuAuxInheritSlots, config.gpgpuAuxInheritColor, config.gpgpuAuxInheritSlot0Mix, config.gpgpuAuxInheritSlot1Mix, config.gpgpuAuxInheritSlot2Mix, config.gpgpuAuxLineageEnabled, config.gpgpuAuxLineageColor, config.gpgpuColorMasterEnabled, auxDrawMat, aux2DrawMat, aux3DrawMat]);
 
   const auxDrawGeo = useMemo(() => {
     const count = AUX_TEX_SIZE * AUX_TEX_SIZE;

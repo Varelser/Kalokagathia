@@ -154,3 +154,23 @@ fingerprints = [
 paths = [
   "lib/aiControlCatalog\\.ts",
 ]
+
+# Exception 4 (added 2026-12-04, v2.39.0 shipment):
+#   scripts/stage1-grammar2-gs03-a5.test.mjs line 147.
+#   The flagged line is a test-case description string
+#     'lineage summary: cohorts sort by count desc then key asc'
+#   in the GS-03-A5 lineage test. It is prose describing an assertion
+#   about cohort ordering, not a credential, token or API key; the
+#   generic-api-key rule matched the identifier/value shape only.
+#   False positive, verified by reading the source. The staged-diff
+#   scan of the v2.39.0 commit surfaced only this one finding.
+
+[[allowlists]]
+description = "Audited false positive: test-case description string in scripts/stage1-grammar2-gs03-a5.test.mjs (not a credential)."
+condition = "AND"
+fingerprints = [
+  "scripts/stage1-grammar2-gs03-a5.test.mjs:generic-api-key:147",
+]
+paths = [
+  "scripts/stage1-grammar2-gs03-a5\\.test\\.mjs",
+]

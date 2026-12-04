@@ -1528,6 +1528,16 @@ export interface AuxDrawShaderVariantOptions {
   // from 1 (auxInheritSlotMixActive), so at the rates'
   // default the inherit strings stay the stock ones.
   slotMix?: boolean;
+  // Lineage cohort colour (GS-03 consumer side, A5): the
+  // vertex samples this level's lineage texture and derives
+  // a deterministic colour from the cohort key (.b); the
+  // fragment mixes recorded children (generation .a above 0)
+  // toward it by uAuxLineageColor, resolved last — after the
+  // inheritance mix and the shadow scaling. Selected only
+  // while the lineage texture stands AND the mix is above 0
+  // (auxLineageColorActive), so at the default the assembled
+  // strings are the stock ones byte-for-byte.
+  lineage?: boolean;
 }
 
 const AUX_DRAW_VERT_HEAD = /* glsl */ `
@@ -1544,6 +1554,32 @@ const AUX_DRAW_VERT_INHERIT_HEAD = /* glsl */ `  uniform sampler2D uAuxInheritTe
 `;
 
 const AUX_DRAW_VERT_SLOTMIX_UNIFORM = /* glsl */ `  uniform vec3 uAuxInheritSlotMix;
+`;
+
+const AUX_DRAW_VERT_LINEAGE_HEAD = /* glsl */ `  uniform sampler2D uAuxLineageTex;
+  varying vec3 vLineageRgb;
+  varying float vLineageRecorded;
+  // Cohort colour (GS-03 consumer side, A5): a deterministic
+  // colour derived from the lineage cohort key — golden-ratio
+  // hue steps at fixed saturation / value, so neighbouring
+  // keys land on visibly different hues and the same key
+  // always yields the same colour. CPU twin: auxCohortColor
+  // (lib/auxLineageStats.ts), pinned to the same constants.
+  vec3 kaloCohortColor(float cohortKey) {
+    float h = fract(cohortKey * 0.6180339887498949);
+    vec3 rgb = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+    return 0.85 * mix(vec3(1.0), rgb, 0.65);
+  }
+`;
+
+const AUX_DRAW_VERT_LINEAGE_SAMPLE = /* glsl */ `    // Lineage cohort colour (GS-03 consumer side, A5): this
+    // slot's lineage texel — the cohort key (.b) selects the
+    // colour, and a record exists only while the generation
+    // (.a) is above 0 (slots never written by a lineage
+    // write keep the cleared texel and the level colour).
+    vec4 auxLineageTexel = texture2D(uAuxLineageTex, aTexCoord);
+    vLineageRecorded = step(0.5, auxLineageTexel.a);
+    vLineageRgb = kaloCohortColor(auxLineageTexel.b);
 `;
 
 const AUX_DRAW_VERT_INHERIT_SAMPLE = /* glsl */ `    // Spawn inheritance (1D-1): the inherited slots, in the
@@ -1591,13 +1627,16 @@ export function buildAuxDrawVert(options?: AuxDrawShaderVariantOptions): string 
   const shadowMap = !!options?.shadowMap;
   const inherit = !!options?.inherit;
   const slotMix = inherit && !!options?.slotMix;
+  const lineage = !!options?.lineage;
   return AUX_DRAW_VERT_HEAD
     + (inherit ? AUX_DRAW_VERT_INHERIT_HEAD : '')
     + (slotMix ? AUX_DRAW_VERT_SLOTMIX_UNIFORM : '')
+    + (lineage ? AUX_DRAW_VERT_LINEAGE_HEAD : '')
     + (shadowMap ? AUX_DRAW_VERT_SHADOWMAP_VARYING : '')
     + (shadowMap ? LIGHT_SHADOW_GLSL : '')
     + AUX_DRAW_VERT_BODY_A
     + (inherit ? (slotMix ? AUX_DRAW_VERT_INHERIT_SAMPLE_SLOTMIX : AUX_DRAW_VERT_INHERIT_SAMPLE) : '')
+    + (lineage ? AUX_DRAW_VERT_LINEAGE_SAMPLE : '')
     + (shadowMap ? AUX_DRAW_VERT_SHADOWMAP_COMPUTE : '')
     + AUX_DRAW_VERT_BODY_B;
 }
@@ -1649,18 +1688,57 @@ const AUX_DRAW_FRAG_SHADOWMAP_WRITE_INHERIT = /* glsl */ `    // Spawn inheritan
     gl_FragColor = vec4(auxCol, shapeAlpha * uOpacity * vAlpha);
 `;
 
+const AUX_DRAW_FRAG_LINEAGE_VARYING = /* glsl */ `  varying vec3 vLineageRgb;
+  varying float vLineageRecorded;
+  uniform float uAuxLineageColor;
+`;
+
+const AUX_DRAW_FRAG_WRITE_LINEAGE = /* glsl */ `    // Lineage cohort colour (GS-03 consumer side, A5): the
+    // cohort mix resolves last, over the level colour, and
+    // only for children carrying a lineage record.
+    vec3 auxCol = mix(uColor, vLineageRgb, uAuxLineageColor * vLineageRecorded);
+    gl_FragColor = vec4(auxCol, shapeAlpha * uOpacity * vAlpha);
+`;
+
+const AUX_DRAW_FRAG_SHADOWMAP_WRITE_LINEAGE = /* glsl */ `    // Lineage cohort colour (A5) + true shadow map: the
+    // shadow factor scales the level colour first, the
+    // cohort mix resolves last.
+    vec3 auxCol = mix(uColor * mix(1.0, vShadowMapMul, uShadowMapStrength), vLineageRgb, uAuxLineageColor * vLineageRecorded);
+    gl_FragColor = vec4(auxCol, shapeAlpha * uOpacity * vAlpha);
+`;
+
+const AUX_DRAW_FRAG_WRITE_INHERIT_LINEAGE = /* glsl */ `    // Spawn inheritance (1D-1) + lineage cohort colour
+    // (A5): the inheritance mix resolves first, the cohort
+    // mix last.
+    vec3 auxCol = mix(mix(uColor, vInheritRgb, uAuxInheritColor), vLineageRgb, uAuxLineageColor * vLineageRecorded);
+    gl_FragColor = vec4(auxCol, shapeAlpha * uOpacity * vAlpha);
+`;
+
+const AUX_DRAW_FRAG_SHADOWMAP_WRITE_INHERIT_LINEAGE = /* glsl */ `    // Spawn inheritance (1D-1) + true shadow map + lineage
+    // cohort colour (A5): inheritance mix, shadow scaling,
+    // then the cohort mix last.
+    vec3 auxCol = mix(mix(uColor, vInheritRgb, uAuxInheritColor) * mix(1.0, vShadowMapMul, uShadowMapStrength), vLineageRgb, uAuxLineageColor * vLineageRecorded);
+    gl_FragColor = vec4(auxCol, shapeAlpha * uOpacity * vAlpha);
+`;
+
 const AUX_DRAW_FRAG_BODY_B = /* glsl */ `  }
 `;
 
 export function buildAuxDrawFrag(options?: AuxDrawShaderVariantOptions): string {
   const shadowMap = !!options?.shadowMap;
   const inherit = !!options?.inherit;
-  const write = shadowMap
-    ? (inherit ? AUX_DRAW_FRAG_SHADOWMAP_WRITE_INHERIT : AUX_DRAW_FRAG_SHADOWMAP_WRITE)
-    : (inherit ? AUX_DRAW_FRAG_WRITE_INHERIT : AUX_DRAW_FRAG_WRITE);
+  const lineage = !!options?.lineage;
+  const write = lineage
+    ? (shadowMap
+      ? (inherit ? AUX_DRAW_FRAG_SHADOWMAP_WRITE_INHERIT_LINEAGE : AUX_DRAW_FRAG_SHADOWMAP_WRITE_LINEAGE)
+      : (inherit ? AUX_DRAW_FRAG_WRITE_INHERIT_LINEAGE : AUX_DRAW_FRAG_WRITE_LINEAGE))
+    : (shadowMap
+      ? (inherit ? AUX_DRAW_FRAG_SHADOWMAP_WRITE_INHERIT : AUX_DRAW_FRAG_SHADOWMAP_WRITE)
+      : (inherit ? AUX_DRAW_FRAG_WRITE_INHERIT : AUX_DRAW_FRAG_WRITE));
   return AUX_DRAW_FRAG_HEAD
     + (shadowMap ? AUX_DRAW_FRAG_SHADOWMAP_VARYING : '')
     + (inherit ? AUX_DRAW_FRAG_INHERIT_VARYING : '')
+    + (lineage ? AUX_DRAW_FRAG_LINEAGE_VARYING : '')
     + AUX_DRAW_FRAG_BODY_A
     + write
     + AUX_DRAW_FRAG_BODY_B;

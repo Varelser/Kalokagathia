@@ -663,6 +663,18 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
               <Slider label="Stretch （伸び剛性）" value={config.gpgpuStrandStretch} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuStrandStretch', v)} />
               <Slider label="Bend （曲げ剛性）" value={config.gpgpuStrandBend} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuStrandBend', v)} />
               <Slider label="Damping （減衰）" value={config.gpgpuStrandDamping} min={0} max={0.1} step={0.005} onChange={(v) => updateConfig('gpgpuStrandDamping', v)} />
+              <Slider label="Twist Torque （ねじれトルク）" value={config.gpgpuStrandTwistTorque} min={-20} max={20} step={0.1} onChange={(v) => updateConfig('gpgpuStrandTwistTorque', v)} />
+              <Slider label="Twist Rigidity （ねじれ剛性）" value={config.gpgpuStrandTwistRigidity} min={10} max={5000} step={10} onChange={(v) => updateConfig('gpgpuStrandTwistRigidity', v)} />
+              <Slider label="Ribbon Width （リボン幅）" value={config.gpgpuStrandRibbonWidth} min={0} max={6} step={0.1} onChange={(v) => updateConfig('gpgpuStrandRibbonWidth', v)} />
+              <Toggle label="Strand Scatter （ストランド散乱）" value={config.gpgpuStrandScatterEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuStrandScatterEnabled', v)} />
+              {config.gpgpuStrandScatterEnabled && (
+                <>
+                  <Slider label="Scatter Roughness （散乱の粗さ）" value={config.gpgpuStrandScatterRoughness} min={2} max={30} step={0.1} onChange={(v) => updateConfig('gpgpuStrandScatterRoughness', v)} />
+                  <Slider label="Scatter Shift （散乱のずれ）" value={config.gpgpuStrandScatterShift} min={-15} max={0} step={0.1} onChange={(v) => updateConfig('gpgpuStrandScatterShift', v)} />
+                  <Slider label="Scatter Absorption （吸収）" value={config.gpgpuStrandScatterAbsorption} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuStrandScatterAbsorption', v)} />
+                  <Slider label="Scatter Index （屈折率）" value={config.gpgpuStrandScatterIndex} min={1.3} max={1.8} step={0.01} onChange={(v) => updateConfig('gpgpuStrandScatterIndex', v)} />
+                </>
+              )}
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
                 XPBD の鎖で解く動的なストランド束です。根は格子状に固定され、全体風と風ボリューム（フォース側の風設定）を受けて揺れます。描画のみの重ね表示で、シミュレーションには影響しません。
               </div>

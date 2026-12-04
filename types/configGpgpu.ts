@@ -1435,6 +1435,20 @@ export interface ParticleConfigGpgpu {
   gpgpuStrandStretch: number;
   gpgpuStrandBend: number;
   gpgpuStrandDamping: number;
+  // Dynamic strands stage 2 (E03-S2b): the Cosserat twist
+  // twin's authored input and the ribbon rendering width.
+  // Defaults (torque 0, width 0) keep the stage-1 form exactly.
+  gpgpuStrandTwistTorque: number;
+  gpgpuStrandTwistRigidity: number;
+  gpgpuStrandRibbonWidth: number;
+  // Dynamic strands stage 2 (E03-S2c): Marschner hair
+  // scattering for the strand drawing. Off by default; while
+  // off the drawing is bit-identical to S2b.
+  gpgpuStrandScatterEnabled: boolean;
+  gpgpuStrandScatterRoughness: number;
+  gpgpuStrandScatterShift: number;
+  gpgpuStrandScatterAbsorption: number;
+  gpgpuStrandScatterIndex: number;
   // Shape stamping (Phase AA3, lib/stampPlacement.ts): path mode
   // 'stamp' places a small shape at equal arc-length intervals
   // along the authored path instead of distributing points along
@@ -1862,6 +1876,14 @@ export interface ParticleConfigGpgpu {
   gpgpuAuxInheritSlot1Mix: number;
   gpgpuAuxInheritSlot2Mix: number;
   gpgpuAuxLineageEnabled: number;
+  // GS-03 consumer side (A5): the Aux draw's cohort colour
+  // mix — recorded children mix from the level colour (after
+  // any inheritance mix) toward the colour derived from
+  // their lineage cohort key. Read only through
+  // auxLineageColorActive (lib/auxInherit.ts): while the
+  // lineage key is off or this rate is 0 the draw strings
+  // stay the stock ones. Default 0 = no cohort colouring.
+  gpgpuAuxLineageColor: number;
   // GS-03 gap closure, unit 2 (stage B): the Aux-side REP —
   // each Aux chain level gains a REP ping-pong of its own,
   // seeded at spawn from the stage-A lineage snapshot, and
