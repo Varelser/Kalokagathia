@@ -49,6 +49,15 @@ export type GpgpuGroupSource =
   | { kind: 'snapshot'; indicesB64: string }
   | { kind: 'composite'; a: string; b: string; op: 'union' | 'intersection' };
 
+export interface GpgpuGroupDisplayRule {
+  /** Visibility opinion: true = members stay visible,
+   *  false = members are hidden. Absent = no opinion. */
+  visible?: boolean;
+  /** Colour override for members, '#rrggbb'. Absent = no
+   *  opinion. */
+  color?: string;
+}
+
 export interface GpgpuGroupDef {
   id: string;
   name: string;
@@ -63,6 +72,19 @@ export interface GpgpuGroupDef {
    *  definition (lib/gpgpuCrowdBehavior.ts). Absent = no
    *  assignment. Rides gpgpuGroupsData like parentId. */
   behaviorState?: string;
+  /** Particle materials (bundle8 section 6-31, unit PM-2): the
+   *  id of the particle material definition (the
+   *  gpgpuParticleMaterials key) assigned to this group.
+   *  Absent = no assignment. Rides gpgpuGroupsData like
+   *  parentId. */
+  materialId?: string;
+  /** Group display rules (family 7 remainder): this group's
+   *  visibility / colour opinions for its members, resolved
+   *  per particle by lib/gpgpuGroupDisplay.ts (hierarchy
+   *  inheritance per field, visibility AND, colour last
+   *  wins). Absent = no display rule. Rides gpgpuGroupsData
+   *  like parentId. */
+  display?: GpgpuGroupDisplayRule;
 }
 
 /** Hard caps so a pasted or corrupted payload cannot grow the
@@ -154,6 +176,22 @@ export function parseGpgpuGroups(data: string): GpgpuGroupDef[] {
     }
     if (typeof d.behaviorState === 'string' && d.behaviorState.length > 0) {
       def.behaviorState = d.behaviorState.slice(0, 40);
+    }
+    if (typeof d.materialId === 'string' && GROUP_ID_RE.test(d.materialId)) {
+      def.materialId = d.materialId;
+    }
+    // Group display rules: kept field by field, only in the
+    // authored shapes (a boolean visibility opinion, a
+    // '#rrggbb' colour). Anything else is dropped, like the
+    // rest of this key's lenient repairs.
+    if (d.display && typeof d.display === 'object') {
+      const rawDisplay = d.display as Record<string, unknown>;
+      const display: GpgpuGroupDisplayRule = {};
+      if (typeof rawDisplay.visible === 'boolean') display.visible = rawDisplay.visible;
+      if (typeof rawDisplay.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(rawDisplay.color)) {
+        display.color = rawDisplay.color.toLowerCase();
+      }
+      if (display.visible !== undefined || display.color !== undefined) def.display = display;
     }
     out.push(def);
   }

@@ -4,6 +4,7 @@ import { AppScene } from './AppScene';
 import { CpuFallbackScene } from './CpuFallbackScene';
 import { setCpuFallbackSetting, useCpuFallback } from '../lib/cpuFallback';
 import { bootSafeMode, resetSafeMode, useSafeMode } from '../lib/safeMode';
+import { dismissGpuDeviceNotice, gpuDeviceNoticeVisible, useGpuDeviceHealth } from '../lib/gpuDeviceHealth';
 import { useT } from '../lib/i18n';
 import { FLIP3D_GRAINS_DOWNGRADE_NOTICE, useFlip3dGrainsDowngrade } from '../lib/flip3dAtlasDowngrade';
 import { AppComparePreview } from './AppComparePreview';
@@ -357,6 +358,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   bootSafeMode();
   const safeMode = useSafeMode();
   const flip3dGrainsDowngrade = useFlip3dGrainsDowngrade();
+  const gpuHealth = useGpuDeviceHealth();
   const [cinema, setCinema] = React.useState(false);
   const [hint, setHint] = React.useState(false);
   const [cursorIdle, setCursorIdle] = React.useState(false);
@@ -451,6 +453,29 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
         style={{ top: safeMode.level > 0 ? 44 : 8 }}
       >
         <span>{FLIP3D_GRAINS_DOWNGRADE_NOTICE}</span>
+      </div>
+    )}
+    {gpuDeviceNoticeVisible(gpuHealth) && (
+      <div
+        className="absolute left-1/2 z-[999] flex -translate-x-1/2 items-center gap-3 rounded border border-red-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-red-200"
+        style={{ top: (safeMode.level > 0 ? 44 : 8) + (flip3dGrainsDowngrade.active ? 36 : 0) }}
+      >
+        <span>
+          {gpuHealth.webglLost
+            ? t('app.webglContextLost')
+            : gpuHealth.webgpuLost
+              ? t('app.gpuDeviceLost')
+              : t('app.gpuUncapturedError')}
+        </span>
+        {!gpuHealth.webglLost && (
+          <button
+            type="button"
+            className="underline"
+            onClick={() => dismissGpuDeviceNotice()}
+          >
+            {t('app.gpuNoticeDismiss')}
+          </button>
+        )}
       </div>
     )}
     {safeMode.level > 0 && (

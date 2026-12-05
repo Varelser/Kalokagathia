@@ -52,6 +52,7 @@ import {
   createBakeV21CheckpointMeta,
   parseBakeV21Checkpoint,
   serializeBakeV21Checkpoint,
+  bakeV21CheckpointSerializedLength,
   type BakeV21Checkpoint,
 } from './bakeV21Checkpoint';
 import { LIQUID_SPACING_PER_SUPPORT } from './gpgpuLiquid';
@@ -411,6 +412,27 @@ export function planCheckpointRestore(
       error: `チェックポイントの粒子数（${particles.count}）が現在のプール（${count}）と一致しないため、復元できません。粒子数のリサンプルはしません。`,
     };
   }
+  // The parser validates meta numerics for the byte
+  // path; this object-level entry point must apply
+  // the same rule (REVIEW (iii) S2 #12) — otherwise
+  // a hand-built checkpoint's NaN time or negative
+  // frame count flows straight into the restored
+  // clock. Same rule as lib/bakeV21Checkpoint.ts:
+  // frameIndex / totalSubsteps are non-negative
+  // integers, the time fields are finite.
+  const meta = ckpt.meta;
+  if (
+    !Number.isInteger(meta.frameIndex) || meta.frameIndex < 0 ||
+    !Number.isInteger(meta.totalSubsteps) || meta.totalSubsteps < 0 ||
+    !Number.isFinite(meta.simTimeSec) ||
+    !Number.isFinite(meta.dtPrev) ||
+    !Number.isFinite(meta.substepResidualTime)
+  ) {
+    return {
+      ok: false,
+      error: 'チェックポイントの meta の数値フィールドが不正なため、復元できません（frameIndex／totalSubsteps は 0 以上の整数、時刻系は有限数が必要です）。',
+    };
+  }
   const unsupported: string[] = [];
   if (ckpt.solvers.mpm) unsupported.push('mpm');
   if (ckpt.solvers.flip) unsupported.push('flip');
@@ -453,6 +475,30 @@ export function planCheckpointRestore(
   }
   const qDen = dfsph ? dfsph.kappa : new Float32Array(count);
   const qDiv = dfsph ? dfsph.kappaV : new Float32Array(count);
+  // Non-finite scan over every array this plan
+  // consumes (REVIEW (iii) S2 #12): a NaN/Inf in the
+  // positions, velocities, ages, extras or the
+  // DFSPH q arrays would otherwise flow straight
+  // into the GPU state. particleId is Uint32 and
+  // cannot hold a non-finite value; life / mass /
+  // volume are not consumed by this plan.
+  const consumedArrays: [string, ArrayLike<number>][] = [
+    ['position', particles.position],
+    ['velocity', particles.velocity],
+    ['age', particles.age],
+    ...Object.entries(extra).map(([name, values]): [string, ArrayLike<number>] => [`追加属性「${name}」`, values]),
+    ...(dfsph ? [['kappa（qDen）', dfsph.kappa], ['kappaV（qDiv）', dfsph.kappaV]] as [string, ArrayLike<number>][] : []),
+  ];
+  for (const [name, values] of consumedArrays) {
+    for (let i = 0; i < values.length; i++) {
+      if (!Number.isFinite(values[i])) {
+        return {
+          ok: false,
+          error: `チェックポイントの${name}に有限でない値（NaN／Inf、位置 ${i}）が含まれているため、復元できません。`,
+        };
+      }
+    }
+  }
   const posData = new Float32Array(count * 4);
   const velData = new Float32Array(count * 4);
   const phase = extra[CHECKPOINT_EXTRA_KURAMOTO_PHASE];
@@ -703,7 +749,7 @@ export function restoreLiveCheckpoint(bytes: Uint8Array, sourceName = 'checkpoin
   const texSize = hooks.getTexSize();
   const parsed = parseBakeV21Checkpoint(bytes, texSize * texSize);
   if (!parsed.ok) {
-    if (parsed.error.includes('粒子数')) {
+    if (parsed.code === 'count-mismatch') {
       return {
         ok: false,
         error: `チェックポイントの粒子数が現在のプール（${texSize * texSize}）と一致しないため、復元できません。粒子数のリサンプルはしません。`,
@@ -730,6 +776,6 @@ export function reapplyLastRestoredCheckpoint(): CheckpointRestoreResult | null 
   return restoreCheckpointObject(
     lastRestored.checkpoint,
     lastRestored.sourceName,
-    serializeBakeV21Checkpoint(lastRestored.checkpoint).length,
+    bakeV21CheckpointSerializedLength(lastRestored.checkpoint),
   );
 }

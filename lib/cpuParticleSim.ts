@@ -149,6 +149,11 @@ export interface CpuMorphBakeExtras {
   objPoints?: ArrayLike<number> | null;
   /** Per-sample unit normals parallel to objPoints (Phase O). */
   objNormals?: ArrayLike<number> | null;
+  /** Freestyle edge cloud (render family,
+   *  lib/freestyleEdges.ts): the line set for the freestyle
+   *  target, assembled by the caller via the shared builder
+   *  like the GPU paths assemble theirs. */
+  freestylePoints?: ArrayLike<number> | null;
 }
 
 export interface CpuMorphData {
@@ -220,6 +225,7 @@ export function buildCpuMorphData(
     },
     objPoints: extras.objPoints ?? null,
     objNormals: extras.objNormals ?? null,
+    freestylePoints: extras.freestylePoints ?? null,
     replica: {
       count: config.gpgpuMorphReplicaCount,
       spacing: config.gpgpuMorphReplicaSpacing,
@@ -409,6 +415,20 @@ export function cpuShapeSignature(config: ParticleConfig): string {
   // suffix block, gated on the family being in play, keeping
   // the legacy morph string untouched for configs that use
   // none of them — the same convention as the age block.
+  // Freestyle keys (render family): the four extraction
+  // keys are bake inputs only for the freestyle target, so
+  // they join as their own suffix block gated on that
+  // target — every other target's signature string (and
+  // thus rebuild behaviour) is untouched. The OBJ source
+  // hash is already in the morph block above.
+  if (isCpuMorphActive(config) && config.gpgpuMorphTarget === 'freestyle') {
+    sig += `|freestyle:${[
+      config.gpgpuFreestyleCreaseAngle,
+      config.gpgpuFreestyleSilhouette ? 1 : 0,
+      config.gpgpuFreestyleCrease ? 1 : 0,
+      config.gpgpuFreestyleBorder ? 1 : 0,
+    ].join(',')}`;
+  }
   if (isCpuMorphActive(config) && config.gpgpuMorphTarget === 'terrain') {
     sig += `|terrain2:${[
       config.gpgpuMorphTerrainKind, config.gpgpuMorphTerrainTerraceSteps,

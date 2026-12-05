@@ -25,6 +25,11 @@ const TARGET_LABELS: Record<GpgpuScriptTarget, string> = {
   emitterList: '放出リスト生成',
 };
 
+// If the host never answers a bake request (its tab was
+// closed, reloaded, or its handler threw), the bake button
+// must not stay disabled forever (audit 2-4).
+const BAKE_RESULT_TIMEOUT_MS = 120000;
+
 /**
  * Script bake authoring window (script bundle, authoring
  * window unit): the standalone window that authors the six
@@ -51,6 +56,7 @@ export const ScriptBakeWindow: React.FC = () => {
   const [draft, setDraft] = React.useState(SCRIPT_CONFIG_DEFAULTS.gpgpuScriptSource);
   const [runResult, setRunResult] = React.useState<string | null>(null);
   const [bakeRunning, setBakeRunning] = React.useState(false);
+  const bakeTimerRef = React.useRef<number | null>(null);
   const lastSliceRef = React.useRef<string>('');
   const draftDirtyRef = React.useRef(false);
 
@@ -72,6 +78,10 @@ export const ScriptBakeWindow: React.FC = () => {
       if (!isScriptBakeWindowHostMessage(event.data)) return;
       if (event.data.sessionId !== sessionId) return;
       if (event.data.type === 'script-bake-window-bake-result') {
+        if (bakeTimerRef.current !== null) {
+          window.clearTimeout(bakeTimerRef.current);
+          bakeTimerRef.current = null;
+        }
         setBakeRunning(false);
         setRunResult(event.data.summary);
         setConnected(true);
@@ -88,7 +98,13 @@ export const ScriptBakeWindow: React.FC = () => {
     };
     window.addEventListener('message', onMessage);
     postToHost({ type: 'script-bake-window-ready', sessionId });
-    return () => window.removeEventListener('message', onMessage);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      if (bakeTimerRef.current !== null) {
+        window.clearTimeout(bakeTimerRef.current);
+        bakeTimerRef.current = null;
+      }
+    };
   }, [postToHost, sessionId]);
 
   React.useEffect(() => {
@@ -139,6 +155,12 @@ export const ScriptBakeWindow: React.FC = () => {
     }
     setBakeRunning(true);
     setRunResult('ベイク実行中…（ホスト側で Worker が実行しています）');
+    if (bakeTimerRef.current !== null) window.clearTimeout(bakeTimerRef.current);
+    bakeTimerRef.current = window.setTimeout(() => {
+      bakeTimerRef.current = null;
+      setBakeRunning(false);
+      setRunResult('ベイク実行: ホストから結果が返りませんでした（タイムアウト）。本体の画面が開いているか確認して、もう一度試してください。');
+    }, BAKE_RESULT_TIMEOUT_MS);
   };
 
   const runValidation = () => {

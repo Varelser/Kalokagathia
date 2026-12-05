@@ -148,7 +148,14 @@ const PROCEDURAL_SYSTEM_SETS = Object.fromEntries(
 ) as Record<ProceduralSystemId, Set<Layer2Type>>;
 
 export function isModeInProceduralSystem(mode: Layer2Type, system: ProceduralSystemId) {
-  return PROCEDURAL_SYSTEM_SETS[system].has(mode);
+  // Guarded (REVIEW S6 #14): an unknown system id —
+  // or an inherited property name such as 'toString'
+  // arriving from untyped callers — used to throw a
+  // TypeError here, unlike this file's other lookups
+  // which answer null. Unknown systems contain no
+  // modes, so the answer is false.
+  const set = (PROCEDURAL_SYSTEM_SETS as Record<string, Set<Layer2Type>>)[system as string];
+  return set instanceof Set ? set.has(mode) : false;
 }
 
 export function getProceduralSystemId(mode: Layer2Type): ProceduralSystemId | null {

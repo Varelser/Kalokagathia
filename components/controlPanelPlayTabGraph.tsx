@@ -22,6 +22,14 @@ import {
   setTextExtrudeSessionFont,
   type TextExtrudeSessionFont,
 } from '../lib/textExtrude';
+import {
+  parseTextAssets,
+  removeTextAsset,
+  serializeTextAssets,
+  textAssetConfigPatch,
+  textAssetFromConfig,
+  upsertTextAsset,
+} from '../lib/gpgpuTextAssets';
 import { validateContours } from '../lib/vectorBoolean';
 import {
   buildIndexedObjText,
@@ -43,6 +51,7 @@ import { buildMeshOperandFromObj, parseCsgMeshText } from '../lib/csgMeshOperand
 import { importMeshFileToObjText, MESH_OBJ_TEXT_MAX_CHARS } from '../lib/csgMeshImport';
 import { checkWatertightGate } from '../lib/csgGate';
 import { CsgFreeformEditor } from './csgFreeformEditor';
+import { ShapeAuthorHostRow } from './ShapeAuthorHostRow';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { DeterministicRenderControls } from './controlPanelPlayTabRender';
 import { SectionTitle } from './controlPanelPlayTabShared';
@@ -928,6 +937,38 @@ export const CsgSection: React.FC<{
   const [textBusy, setTextBusy] = React.useState(false);
   const [textStatus, setTextStatus] = React.useState('');
   const [textResult, setTextResult] = React.useState<{ volume: number; triangles: number; area: number } | null>(null);
+  // Text assets (lib/gpgpuTextAssets.ts): the document is
+  // parsed on every render (the curve-asset window's
+  // reading discipline); only the selection and the name
+  // being typed are local state.
+  const textAssetDoc = parseTextAssets(config.gpgpuTextAssets);
+  const [textAssetSelected, setTextAssetSelected] = React.useState('');
+  const [textAssetName, setTextAssetName] = React.useState('');
+  const selectedTextAsset = textAssetDoc.assets.find((a) => a.name === textAssetSelected) ?? null;
+  const applyTextAsset = () => {
+    if (!selectedTextAsset) return;
+    const patch = textAssetConfigPatch(selectedTextAsset);
+    updateConfig('gpgpuTextExtrudeText', patch.gpgpuTextExtrudeText);
+    updateConfig('gpgpuTextExtrudeDepth', patch.gpgpuTextExtrudeDepth);
+    updateConfig('gpgpuTextExtrudeFlatness', patch.gpgpuTextExtrudeFlatness);
+    updateConfig('gpgpuTextWritingMode', patch.gpgpuTextWritingMode);
+    updateConfig('gpgpuTextLetterSpacing', patch.gpgpuTextLetterSpacing);
+    updateConfig('gpgpuTextLinePitch', patch.gpgpuTextLinePitch);
+    updateConfig('gpgpuTextAlign', patch.gpgpuTextAlign);
+    updateConfig('gpgpuTextTypesettingRules', patch.gpgpuTextTypesettingRules);
+  };
+  const saveTextAsset = () => {
+    const name = textAssetName.trim();
+    if (!name) return;
+    const next = upsertTextAsset(textAssetDoc, textAssetFromConfig(config, name));
+    updateConfig('gpgpuTextAssets', serializeTextAssets(next));
+    setTextAssetSelected(name);
+  };
+  const deleteTextAsset = () => {
+    if (!selectedTextAsset) return;
+    updateConfig('gpgpuTextAssets', serializeTextAssets(removeTextAsset(textAssetDoc, selectedTextAsset.name)));
+    setTextAssetSelected('');
+  };
 
   const historyEntries = React.useMemo(
     () => parseCsgHistory(config.gpgpuCsgHistoryJson),
@@ -1141,6 +1182,7 @@ export const CsgSection: React.FC<{
         letterSpacingEm: config.gpgpuTextLetterSpacing,
         linePitchEm: config.gpgpuTextLinePitch,
         align: config.gpgpuTextAlign,
+        typesettingRules: config.gpgpuTextTypesettingRules,
       },
     );
     if (!layoutRes.ok) {
@@ -1269,6 +1311,7 @@ export const CsgSection: React.FC<{
         演算は1回実行型で、同じ被演算子・演算の再実行はキャッシュを返します。完全に一致する形同士の演算は通常より時間がかかる場合があります。
         無効の間は Worker も WASM も読み込まれません。
       </p>
+      <ShapeAuthorHostRow config={config} updateConfig={updateConfig} />
       <Toggle
         label="CSG 有効"
         value={config.gpgpuCsgEnabled}
@@ -1633,6 +1676,52 @@ export const CsgSection: React.FC<{
             <Slider label="字送り（em）" value={config.gpgpuTextLetterSpacing} min={-0.05} max={0.5} step={0.01} onChange={(v) => updateConfig('gpgpuTextLetterSpacing', v)} />
             <Slider label="行・列の送り（em、0で自動）" value={config.gpgpuTextLinePitch} min={0} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuTextLinePitch', v)} />
             <Toggle label="揃え" value={config.gpgpuTextAlign} options={[{ label: '先頭', val: 'start' }, { label: '中央', val: 'center' }, { label: '末尾', val: 'end' }]} onChange={(v) => updateConfig('gpgpuTextAlign', v)} />
+            <Toggle label="組版の作法（縦書き）" value={config.gpgpuTextTypesettingRules} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuTextTypesettingRules', v)} />
+            <div className="flex flex-wrap items-center gap-2 mt-2">
+              <select
+                value={textAssetSelected}
+                onChange={(e) => setTextAssetSelected(e.target.value)}
+                className="min-w-0 flex-1 rounded border border-white/20 bg-black/40 px-2 py-1.5 text-[11px] text-white/90 outline-none focus:border-white/40"
+              >
+                <option value="">テキスト資産（未選択）</option>
+                {textAssetDoc.assets.map((a) => (
+                  <option key={a.name} value={a.name}>{a.name}</option>
+                ))}
+              </select>
+              <button
+                onClick={applyTextAsset}
+                disabled={!selectedTextAsset}
+                className="px-3 py-1 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
+              >
+                適用
+              </button>
+              <button
+                onClick={deleteTextAsset}
+                disabled={!selectedTextAsset}
+                className="px-3 py-1 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
+              >
+                削除
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 mt-2">
+              <input
+                type="text"
+                value={textAssetName}
+                onChange={(e) => setTextAssetName(e.target.value.slice(0, 64))}
+                placeholder="資産の名前"
+                className="min-w-0 flex-1 rounded border border-white/20 bg-black/40 px-2 py-1.5 text-[11px] text-white/90 outline-none focus:border-white/40"
+              />
+              <button
+                onClick={saveTextAsset}
+                disabled={!textAssetName.trim()}
+                className="px-3 py-1 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
+              >
+                現在の著述を資産に保存
+              </button>
+            </div>
+            <p className="text-[11px] leading-relaxed text-white/45 mt-1">
+              テキストと組版の設定一式を名前つきで保存します（最大32件、同名は置き換え）。フォントは資産に含まれません — 再現には同じフォントファイルの再読み込みが必要です。
+            </p>
             <div className="flex flex-wrap items-center gap-2 mt-2">
               <button
                 onClick={() => void runTextExtrude()}

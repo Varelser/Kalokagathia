@@ -79,6 +79,30 @@ interface KeyRegistryFile {
 
 const registry = registryJson as unknown as KeyRegistryFile;
 
+/** Integrity of the generated file (REVIEW S6 #13):
+ *  the header's keyCount must equal the number of
+ *  key entries, and keys must be unique. Returns the
+ *  list of problems (empty when sound). Exported so
+ *  the generation side and tests can run the same
+ *  check without importing broken data. */
+export function validateKeyRegistryFile(file: KeyRegistryFile): string[] {
+  const problems: string[] = [];
+  if (file.keyCount !== file.keys.length) {
+    problems.push(`keyCount mismatch: header says ${file.keyCount}, file carries ${file.keys.length} keys`);
+  }
+  const seen = new Set<string>();
+  for (const e of file.keys) {
+    if (seen.has(e.key)) problems.push(`duplicate key: "${e.key}"`);
+    seen.add(e.key);
+  }
+  return problems;
+}
+
+const registryProblems = validateKeyRegistryFile(registry);
+if (registryProblems.length > 0) {
+  throw new Error(`key registry integrity: ${registryProblems.join('; ')}`);
+}
+
 export const KEY_REGISTRY: readonly KeyRegistryEntry[] = registry.keys;
 export const KEY_REGISTRY_KEY_COUNT: number = registry.keyCount;
 export const KEY_REGISTRY_FINGERPRINT: string = registry.legacyFingerprint.value;

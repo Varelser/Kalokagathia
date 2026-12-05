@@ -1,5 +1,6 @@
 import type { ParticleConfig, SequenceDriveMode, SequenceDriveStrengthMode, SequenceTransitionEasing, SynthScale } from '../types';
 import { DEFAULT_CONFIG } from './appStateConfigDefaults';
+import { resolveSceneParticleMaterial } from './gpgpuParticleMaterials';
 
 
 
@@ -256,7 +257,7 @@ export function normalizeConfig(candidate: Partial<ParticleConfig> | null | unde
   // passed straight through.
   merged.cameraDistance = clampCameraDistance(merged.cameraDistance);
   merged.synthPattern = normalizeSynthPattern(merged.synthPattern);
-  return normalizeParticleContrast(resolveAuxRulesLineage(resolveColorMaster(merged)));
+  return resolveSceneParticleMaterial(normalizeParticleContrast(resolveAuxRulesLineage(resolveColorMaster(merged))));
 }
 
 export function normalizeSequenceTransitionEasing(value: unknown): SequenceTransitionEasing {

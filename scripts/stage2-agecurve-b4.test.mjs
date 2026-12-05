@@ -224,7 +224,10 @@ const cfg = (over) => ({ ...D, ...over });
 {
   // PIN RE-RECORDED 2026-12-05 (MED-09): SIM_VEL_FRAG moved with the si floor fix (review S1 B-3). Old pin: 5c1925996726e4f97ff037d8dccfeb848e63a8aca3e755a32736e84c5c49e637.
   check('stock VEL sha256 pin', sha256(SIM_VEL_FRAG) === '153807f9e817d9b85b0ce90bb18feb3f37d6c960a5f9f94a4263ce4d55511df8', sha256(SIM_VEL_FRAG));
-  check('stock POS sha256 pin', sha256(SIM_POS_FRAG) === 'f01a1a6ccd9e0df88a5ff7c91157e21607a5b2652790d5beb2148f156f3a1e49', sha256(SIM_POS_FRAG));
+  // PIN RE-RECORDED 2026-12-06 (SPAWN-COLLIDE): the position string moved with the
+  // collision-trigger kill term (uSpawnCollideKill added to the collisionTrack gate).
+  // Old pin: f01a1a6ccd9e0df88a5ff7c91157e21607a5b2652790d5beb2148f156f3a1e49.
+  check('stock POS sha256 pin', sha256(SIM_POS_FRAG) === 'b6ec6f46c56129d4d7aa0dec66fc2c98bfe41fa2c83041ae80fe9f7e859860b4', sha256(SIM_POS_FRAG));
   check('stock DRAW_VERT sha256 pin', sha256(DRAW_VERT) === '24ad38d4b2840ab2a41d4b9ee7e40727b6ded006a3cd8ac525ad2367b780b529', sha256(DRAW_VERT));
   check('stock DRAW_FRAG sha256 pin', sha256(DRAW_FRAG) === 'ca59f9933380321e9a686f7bd664409f96055bdf32f5e88ce1d01b9b606ad56c', sha256(DRAW_FRAG));
   check('stock GEOM_VERT sha256 pin', sha256(GEOM_VERT) === '3123bc1869559b312371f2c821248d7fa836410ee6a2b11ce16c10b3ecc669fe', sha256(GEOM_VERT));

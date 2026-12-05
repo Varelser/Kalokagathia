@@ -113,6 +113,28 @@ function solveContact(
 /** Advance one frame (substeps x XPBD solve). Mutates state. */
 export function stepRigidBake(state: RigidBakeState, opts: RigidBakeOptions): void {
   const { count } = state;
+  // Input guards (REVIEW S2 #16): invalid bake parameters
+  // and malformed joints fail explicitly here instead of
+  // spreading NaN through the state (fps 0 divided into
+  // dt, an out-of-range joint index read undefined
+  // masses). The cloth stepper keeps the same discipline.
+  if (!Number.isFinite(opts.fps) || opts.fps <= 0) {
+    throw new Error(`stepRigidBake: fps は正の有限数が必要です (fps=${opts.fps})。`);
+  }
+  if (!Number.isInteger(opts.substeps) || opts.substeps <= 0) {
+    throw new Error(`stepRigidBake: substeps は正の整数が必要です (substeps=${opts.substeps})。`);
+  }
+  const jointsIn = opts.joints ?? [];
+  for (let ji = 0; ji < jointsIn.length; ji++) {
+    const j = jointsIn[ji];
+    if (!Number.isInteger(j.a) || !Number.isInteger(j.b)
+      || j.a < 0 || j.b < 0 || j.a >= count || j.b >= count) {
+      throw new Error(`stepRigidBake: ジョイント ${ji} の粒子インデックスが範囲外です (a=${j.a}, b=${j.b}, count=${count})。`);
+    }
+    if (!Number.isFinite(j.restLength) || !Number.isFinite(j.compliance)) {
+      throw new Error(`stepRigidBake: ジョイント ${ji} の restLength / compliance は有限数が必要です (restLength=${j.restLength}, compliance=${j.compliance})。`);
+    }
+  }
   const dt = 1 / opts.fps;
   const h = dt / opts.substeps;
   const gravity = opts.gravity ?? 9.8;
@@ -169,6 +191,12 @@ export function stepRigidBake(state: RigidBakeState, opts: RigidBakeOptions): vo
       const dz = p[b * 3 + 2] - p[a * 3 + 2];
       const d = Math.hypot(dx, dy, dz);
       if (d < 1e-12) continue;
+      // Both ends static: the constraint cannot move
+      // anything, and with compliance 0 the shared
+      // xpbdDeltaLambda denominator (weight sum +
+      // alphaTilde) reaches 0 — skip, the same discipline
+      // solveContact and the cloth solve already keep.
+      if (state.invMasses[a] + state.invMasses[b] <= 0) continue;
       const C = d - joint.restLength;
       const alphaTilde = xpbdAlphaTilde(joint.compliance, h);
       const dl = xpbdDeltaLambda(C, lambdas[ji], alphaTilde, state.invMasses[a] + state.invMasses[b]);
@@ -198,8 +226,16 @@ export function stepRigidBake(state: RigidBakeState, opts: RigidBakeOptions): vo
         const dqz = 0.5 * h * (wz * qw + wx * qy - wy * qx);
         const dqw = 0.5 * h * (-wx * qx - wy * qy - wz * qz);
         let nx2 = qx + dqx; let ny2 = qy + dqy; let nz2 = qz + dqz; let nw2 = qw + dqw;
-        const il = 1 / Math.hypot(nx2, ny2, nz2, nw2);
-        q[i * 4] = nx2 * il; q[i * 4 + 1] = ny2 * il; q[i * 4 + 2] = nz2 * il; q[i * 4 + 3] = nw2 * il;
+        const qLen = Math.hypot(nx2, ny2, nz2, nw2);
+        if (qLen > 0) {
+          const il = 1 / qLen;
+          q[i * 4] = nx2 * il; q[i * 4 + 1] = ny2 * il; q[i * 4 + 2] = nz2 * il; q[i * 4 + 3] = nw2 * il;
+        } else {
+          // A zero quaternion is invalid authored state:
+          // 1 / 0 made every component NaN. Reset to the
+          // identity rotation instead (REVIEW S2 #16).
+          q[i * 4] = 0; q[i * 4 + 1] = 0; q[i * 4 + 2] = 0; q[i * 4 + 3] = 1;
+        }
       }
     }
   }

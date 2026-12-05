@@ -81,10 +81,10 @@ export function solverProfile(name: string): SolverProfile | null {
 export interface SolverProfileValidation {
   ok: boolean;
   problems: string[];
-  /** Constraint kinds claimed by more than one entry over
-   *  the same group scope (a warning class, listed in
-   *  problems, not a hard failure unless `ok` is false for
-   *  other reasons). */
+  /** Constraint kinds claimed by more than one family
+   *  over colliding scopes (a warning class: returned
+   *  separately from problems and never affects `ok`
+   *  by itself). */
   overlaps: string[];
 }
 
@@ -94,30 +94,51 @@ export function validateSolverProfile(
 ): SolverProfileValidation {
   const problems: string[] = [];
   const overlaps: string[] = [];
-  const seenFamilies = new Set<string>();
-  const claims = new Map<string, string>(); // scope+kind -> familyId
+  const seenPairs = new Set<string>(); // familyId + scope
+  const claims = new Map<string, Map<string, string>>(); // kind -> scope -> familyId
+  const reportedOverlaps = new Set<string>();
   for (const entry of profile.entries) {
     const family = solverFamily(entry.familyId);
     if (!family) {
       problems.push(`unknown family: ${entry.familyId}`);
       continue;
     }
-    if (seenFamilies.has(entry.familyId) && !entry.groupId) {
-      problems.push(`family listed twice without a group scope: ${entry.familyId}`);
+    // Duplicate = the same family listed again for the
+    // SAME scope (REVIEW S6 #9): the unscoped repeat
+    // keeps its original message; a scoped repeat is
+    // now caught too. The same family over DIFFERENT
+    // groups is the legitimate use of group scoping.
+    const scope = entry.groupId ?? '*';
+    const pairKey = `${entry.familyId}@${scope}`;
+    if (seenPairs.has(pairKey)) {
+      problems.push(entry.groupId
+        ? `family listed twice for the same group scope: ${entry.familyId} (${entry.groupId})`
+        : `family listed twice without a group scope: ${entry.familyId}`);
     }
-    seenFamilies.add(entry.familyId);
+    seenPairs.add(pairKey);
     if (entry.groupId && knownGroupIds && !knownGroupIds.has(entry.groupId)) {
       problems.push(`unknown group: ${entry.groupId}`);
     }
-    const scope = entry.groupId ?? '*';
     for (const kind of family.constraintKinds) {
-      const key = `${scope}:${kind}`;
-      const prior = claims.get(key);
-      if (prior && prior !== entry.familyId) {
-        overlaps.push(`${kind} over ${scope}: ${prior} and ${entry.familyId}`);
-      } else {
-        claims.set(key, entry.familyId);
+      let byScope = claims.get(kind);
+      if (!byScope) { byScope = new Map(); claims.set(kind, byScope); }
+      // A claim collides with another family's claim
+      // over the same scope, and also across the
+      // wildcard boundary: a '*' claim covers every
+      // group, so it collides with any group claim
+      // over the same kind (and vice versa). The
+      // overlap is reported at the narrower scope.
+      for (const [priorScope, priorFamily] of byScope) {
+        if (priorFamily === entry.familyId) continue;
+        if (priorScope !== scope && priorScope !== '*' && scope !== '*') continue;
+        const at = scope === '*' ? priorScope : scope;
+        const msg = `${kind} over ${at}: ${priorFamily} and ${entry.familyId}`;
+        if (!reportedOverlaps.has(msg)) {
+          reportedOverlaps.add(msg);
+          overlaps.push(msg);
+        }
       }
+      if (!byScope.has(scope)) byScope.set(scope, entry.familyId);
     }
   }
   return { ok: problems.length === 0, problems, overlaps };

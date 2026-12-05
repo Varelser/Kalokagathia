@@ -239,6 +239,10 @@ export class GpgpuScriptBakeRunner {
       for (const [, p] of this.pending) p({ id: -1, ok: false, error: 'Worker でエラーが発生しました。' });
       this.pending.clear();
       if (this.worker === w) this.worker = null;
+      // Terminate the errored Worker (MED-8): settling and
+      // dropping the reference left a possibly wedged
+      // Worker running with no owner.
+      try { w.terminate(); } catch { /* already gone */ }
     };
     this.worker = w;
     try {
@@ -517,10 +521,11 @@ export class GpgpuScriptBakeRunner {
       // output hash ends at the last frame's, the sequence's
       // representative bake).
       let lastHash = '';
+      const sourceHash = hashScriptSource(plan.source);
       for (const frame of frames) {
         lastHash = hashScriptOutputs(frame.outputs);
         frame.hash = lastHash;
-        this.store.recordGoodBake(frame.outputs, lastHash, { sourceHash: hashScriptSource(plan.source), target: plan.target });
+        this.store.recordGoodBake(frame.outputs, lastHash, { sourceHash, target: plan.target });
       }
       return { ok: true, frames, hash: lastHash, startupMs: startedBefore ? 0 : this.startupMsValue };
     });

@@ -60,6 +60,12 @@ export function useSequencePlayback({
   if (initialSequenceRef.current === null) {
     initialSequenceRef.current = presetSequence;
   }
+  // Latched when this session persists a non-empty sequence, so the
+  // persist effect below can tell "emptied after having been persisted"
+  // (the removal must itself be persisted, or the stale payload
+  // resurrects the removed items) from "nothing was ever there" (a
+  // first visit must not touch storage at all).
+  const sequencePersistedRef = useRef(false);
   const [isSequencePlaying, setIsSequencePlaying] = useState(false);
   const [sequenceLoopEnabled, setSequenceLoopEnabled] = useState(initialSequenceLoopEnabled);
   const [activeSequenceItemId, setActiveSequenceItemId] = useState<string | null>(null);
@@ -184,10 +190,19 @@ export function useSequencePlayback({
       return;
     }
     if (presetSequence.length === 0) {
-      // Nothing to persist yet (the starter fill-in is still pending, or
-      // every item was removed). An empty payload is treated as "absent" by
-      // every reader, so skipping the write is load-equivalent and keeps a
-      // first visit from touching localStorage at all.
+      // Nothing to persist yet (the starter fill-in is still pending):
+      // an empty payload is treated as "absent" by every reader, so for
+      // a sequence that was never persisted, skipping the write is
+      // load-equivalent and keeps a first visit from touching storage
+      // at all. A sequence that WAS persisted (in a previous visit, or
+      // earlier in this one) and has since been emptied is stored as
+      // "[]" instead — the same handling as useUserPresets — so
+      // removing every item is itself persisted and the previous
+      // payload cannot resurrect the removed items on the next visit.
+      if (!hadPersistedSequence && !sequencePersistedRef.current) {
+        return;
+      }
+      putStoragePayload(PRESET_SEQUENCE_STORAGE_KEY, '[]');
       return;
     }
     if (isStarterPresetSequence(presetSequence, starterLibrary)) {
@@ -195,8 +210,9 @@ export function useSequencePlayback({
     }
     // IndexedDB is the primary store (storageDb mirrors back into
     // localStorage while the payload fits the legacy cap).
+    sequencePersistedRef.current = true;
     putStoragePayload(PRESET_SEQUENCE_STORAGE_KEY, JSON.stringify(presetSequence));
-  }, [isPublicLibraryMode, presetSequence, sequenceStorageReady, starterLibrary]);
+  }, [hadPersistedSequence, isPublicLibraryMode, presetSequence, sequenceStorageReady, starterLibrary]);
 
   useEffect(() => {
     setPresetSequence((prev) => prev.filter((item) => validPresetIds.has(item.presetId)));

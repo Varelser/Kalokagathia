@@ -603,6 +603,31 @@ const DRAW_VERT_RULE_DISPLAY_COMPUTE_MERGED = DRAW_VERT_RULE_DISPLAY_COMPUTE.rep
   'texture2D(uRuleLiveTex, particleUv)',
   'texture2D(uRuleLiveTex, vec2(particleUv.x, particleUv.y * uLiveTexYScale))',
 );
+const DRAW_VERT_GROUP_DISPLAY_UNIFORMS = /* glsl */ `
+  // Group display rules (family 7 remainder): the baked
+  // per-particle resolution of the groups' display rules
+  // (lib/gpgpuGroupDisplay.ts). rgb carries the resolved
+  // colour override (the -1 sentinel = no override), a the
+  // composed visibility (1 = visible, 0 = hidden).
+  uniform sampler2D uGroupDisplayTex;
+  uniform bool      uGroupDisplayEnabled;
+`;
+const DRAW_VERT_GROUP_DISPLAY_COMPUTE = /* glsl */ `    // Group display rules (family 7 remainder): the baked
+    // resolution applies after every other colour drive, so
+    // an authored group colour takes precedence over the
+    // single-reference Group Color for that particle. A
+    // hidden particle is mirrored through the camera (the
+    // point clips behind it) with its size zeroed as a
+    // second guard.
+    if (uGroupDisplayEnabled) {
+      vec4 grpDisp = texture2D(uGroupDisplayTex, particleUv);
+      if (grpDisp.r >= 0.0) vAttrColor = grpDisp.rgb;
+      if (grpDisp.a < 0.5) {
+        worldPos = cameraPosition * 2.0 - worldPos;
+        sizeMul = 0.0;
+      }
+    }
+`;
 const DRAW_VERT_SPIN_UNIFORMS = /* glsl */ `
   // Spin channel (Grammar 2.0 stage 2, B3): the accumulated
   // angle state texture (components/gpgpuSpinPass.ts); its
@@ -621,9 +646,9 @@ const DRAW_VERT_SPIN_COMPUTE = /* glsl */ `    // Spin channel (B3): the accumul
 const DRAW_VERT_POSE_UNIFORMS = /* glsl */ `
   // Rule pose (RULE-POSE): the velocity-effects carrier
   // (components/gpgpuRuleVelEffectsPass.ts) — ONE texture,
-  // texSize wide and 2 * texSize tall: the bottom half is
+  // texSize wide and 3 * texSize tall: the bottom third is
   // part A (velScale, velCap, alignAmount, poseSize), the
-  // top half part B (alignDir.xyz, poseAlign). The draw
+  // middle third part B (alignDir.xyz, poseAlign). The draw
   // consumes only the pose components; the velocity tail
   // consumes the vel-* components from the same carrier.
   // SAMPLER ACCOUNTING (draw side): this variant spends
@@ -651,9 +676,9 @@ const DRAW_VERT_POSE_COMPUTE = /* glsl */ `    // Rule pose (RULE-POSE): the pos
     vPoseAngle = 0.0;
     vPoseAlign = 0.0;
     if (uRulePoseEnabled) {
-      vec4 poseA = texture2D(uRuleVelFxTex, vec2(particleUv.x, particleUv.y * 0.5));
+      vec4 poseA = texture2D(uRuleVelFxTex, vec2(particleUv.x, particleUv.y / 3.0));
       if (poseA.w >= 0.0) sizeMul *= poseA.w;
-      vec4 poseB = texture2D(uRuleVelFxTex, vec2(particleUv.x, particleUv.y * 0.5 + 0.5));
+      vec4 poseB = texture2D(uRuleVelFxTex, vec2(particleUv.x, (particleUv.y + 1.0) / 3.0));
       if (poseB.w > 0.5) {
         vec2 poseDirScreen = (modelViewMatrix * vec4(poseB.xyz, 0.0)).xy;
         if (length(poseDirScreen) > 1e-4) {
@@ -784,6 +809,12 @@ export interface DrawShaderVariantOptions {
    *  drive. Off (the default) assembles the stock strings
    *  byte-identically — no REP uniform appears. */
   ruleDisplay?: boolean;
+  /** Group display rules (family 7 remainder): splices the
+   *  baked display-resolution texture uniforms into the
+   *  vertex and the colour / visibility application after
+   *  every other colour drive. Off (the default) assembles
+   *  the stock strings byte-identically. */
+  groupDisplay?: boolean;
   /** Rule pose (RULE-POSE): splices the velocity-effects
    *  carrier into the vertex (pose size + the align angle
    *  varyings) and the pose override into the fragment's
@@ -1049,6 +1080,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   const shadowMap = !!options?.shadowMap;
   const shadowTunnel = !!options?.shadowTunnel;
   const ruleDisplay = !!options?.ruleDisplay;
+  const groupDisplay = !!options?.groupDisplay;
   const ruleDisplayMerged = ruleDisplay && !!options?.ruleDisplayMerged;
   const rulePose = !!options?.rulePose;
   const lightUnits = !!options?.lightUnits;
@@ -1073,6 +1105,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
     + (cluster ? DRAW_VERT_CLUSTER_UNIFORMS : '')
     + (shadowTunnel ? DRAW_VERT_SHADOWTUNNEL_UNIFORMS : '')
     + (ruleDisplay ? (ruleDisplayMerged ? DRAW_VERT_RULE_DISPLAY_UNIFORMS_MERGED : DRAW_VERT_RULE_DISPLAY_UNIFORMS) : '')
+    + (groupDisplay ? DRAW_VERT_GROUP_DISPLAY_UNIFORMS : '')
     + (lightUnits ? EXTRA_LIGHT_UNITS.map((n) => lightUnitUniformsGlsl(n)).join('') : '')
     + (spinChannel ? DRAW_VERT_SPIN_UNIFORMS : '')
     + (rulePose ? DRAW_VERT_POSE_UNIFORMS : '')
@@ -1099,6 +1132,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
     + (lightUnits ? EXTRA_LIGHT_UNITS.map((n) => lightUnitComputeGlsl(n)).join('') : '')
     + (spinChannel ? DRAW_VERT_SPIN_COMPUTE : '')
     + (spriteFrameChannel ? (ruleDisplayMerged ? DRAW_VERT_SPRITE_FRAME_COMPUTE_MERGED : DRAW_VERT_SPRITE_FRAME_COMPUTE) : '')
+    + (groupDisplay ? DRAW_VERT_GROUP_DISPLAY_COMPUTE : '')
     + DRAW_VERT_TAIL;
   // Age free curve (B4): the size target's evaluation swaps
   // to the free curve while the variant stands. The replace

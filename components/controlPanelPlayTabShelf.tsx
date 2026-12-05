@@ -6,6 +6,7 @@ import { deriveGeneratedSeries, generatedSeriesLabel, loadGeneratedCollectionInd
 import { getPresetTagCounts, getPresetTags } from '../lib/presetTags';
 import { SectionTitle } from './controlPanelPlayTabShared';
 import { loadRecentItems, subscribeRecentItems, type RecentItem } from '../lib/recentItems';
+import { presetThumbUrl } from '../lib/presetThumb';
 
 /**
  * UI shell stage 3a + D-06 idea 2: the よく使う (frequently used) tab
@@ -437,6 +438,7 @@ export const PresetShelf: React.FC<{
 
   const renderGeneratedCard = (entry: GeneratedPresetEntry) => {
     const isActive = entry.id === activePresetId;
+    const thumbUrl = presetThumbUrl(entry.id);
     return (
       <button
         key={entry.id}
@@ -450,15 +452,17 @@ export const PresetShelf: React.FC<{
           isActive ? 'border-white/40 bg-white/12' : 'border-white/10 bg-white/5 hover:bg-white/10'
         }`}
       >
-        <img
-          src={`/catalog/thumbs/${entry.id}.jpg`}
-          alt=""
-          loading="lazy"
-          onError={(e) => {
-            (e.currentTarget as HTMLImageElement).style.display = 'none';
-          }}
-          className="mb-2 h-20 w-full rounded-lg border border-white/10 object-cover"
-        />
+        {thumbUrl && (
+          <img
+            src={thumbUrl}
+            alt=""
+            loading="lazy"
+            onError={(e) => {
+              (e.currentTarget as HTMLImageElement).style.display = 'none';
+            }}
+            className="mb-2 h-20 w-full rounded-lg border border-white/10 object-cover"
+          />
+        )}
         <div className="text-xs font-semibold tracking-wide leading-snug">{entry.name}</div>
         <div className="mt-2 flex flex-wrap gap-1">
           <span className="px-1.5 py-0.5 rounded bg-white/8 border border-white/10 text-[9px] uppercase tracking-wider text-white/55">
@@ -493,6 +497,10 @@ export const PresetShelf: React.FC<{
 
   const renderCard = (preset: PresetRecord) => {
     const isActive = preset.id === activePresetId;
+    // LIVEQA-FIX P-7: locally saved presets have no catalog thumbnail;
+    // presetThumbUrl returns null for them so no <img> (and no 404
+    // request) is rendered. Library ids keep their thumbnail.
+    const thumbUrl = presetThumbUrl(preset.id);
     const tier = getPresetPerformanceTier(preset);
     const isPinned = pins.includes(preset.id);
     return (
@@ -503,15 +511,17 @@ export const PresetShelf: React.FC<{
             isActive ? 'border-white/40 bg-white/12' : 'border-white/10 bg-white/5 hover:bg-white/10'
           }`}
         >
-          <img
-            src={`/catalog/thumbs/${preset.id}.jpg`}
-            alt=""
-            loading="lazy"
-            onError={(e) => {
-              (e.currentTarget as HTMLImageElement).style.display = 'none';
-            }}
-            className="mb-2 h-20 w-full rounded-lg border border-white/10 object-cover"
-          />
+          {thumbUrl && (
+            <img
+              src={thumbUrl}
+              alt=""
+              loading="lazy"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).style.display = 'none';
+              }}
+              className="mb-2 h-20 w-full rounded-lg border border-white/10 object-cover"
+            />
+          )}
           <div className="flex items-start justify-between gap-2">
             <span className="text-xs font-semibold tracking-wide leading-snug">{preset.name}</span>
             <span

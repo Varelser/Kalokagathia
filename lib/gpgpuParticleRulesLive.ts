@@ -338,6 +338,18 @@ export const LIVE_RULE_CUSTOM_FORCE_BIT = 4096;
  * widens to 0..32767 and the full-permit value becomes 24351.
  */
 export const LIVE_RULE_MEANDER_FORCE_BIT = 16384;
+/**
+ * Pin latch bit (RULE-SWITCH-GPU): bit 15 (32768) — the
+ * first free slot above the meander permit (bit 14). The
+ * bit carries the particle's pin state (the twin's
+ * `effects.pinned`): it is NOT a permit, so it is no part
+ * of the full-permit value, and the full-permit initial
+ * state has it 0 = unpinned, matching the twin's "no
+ * carry-in is unpinned". Unlike the true-kill latch (bit
+ * 6, never released), a matched switch action overwrites
+ * it in rule order — pin and release travel the same path.
+ */
+export const LIVE_RULE_PINNED_BIT = 32768;
 /** Force-gate extension bits (consumers arrive in slice 1C). */
 export const LIVE_RULE_EXT_FORCE_BITS = {
   drag: 256,
@@ -424,7 +436,9 @@ export type LiveParticleRuleAction =
   | { type: 'vel-cap'; max: number }
   | { type: 'vel-align'; direction: [number, number, number]; amount: number }
   | { type: 'time-scale'; factor: number }
-  | { type: 'pose'; size: number; align: boolean };
+  | { type: 'pose'; size: number; align: boolean }
+  | { type: 'rand'; amount: number }
+  | { type: 'switch'; pinned: boolean };
 
 /** Action kinds slice 1A consumes in the REP mask. */
 export const LIVE_RULE_CONSUMED_ACTIONS_1A: readonly string[] = ['force-gate', 'kill'];
@@ -444,6 +458,12 @@ export const LIVE_RULE_CONSUMED_ACTIONS_1D3: readonly string[] = ['spawn'];
  *  above. (The group suffix is L1, not 1E: slice 1E is the
  *  hierarchical rule sets.) */
 export const LIVE_RULE_CONSUMED_ACTIONS_L1: readonly string[] = ['set-attr'];
+/** Action kinds RULE-SWITCH-GPU adds: switch. Its
+ *  consumer is the REP itself — the pin latch persists in
+ *  the mask's bit 15 — so a switch-only rule list now
+ *  stands the REP; before this unit nothing wrote the
+ *  latch and the REP did not stand for switch alone. */
+export const LIVE_RULE_CONSUMED_ACTIONS_SWITCH_GPU: readonly string[] = ['switch'];
 /** Every action kind the REP consumes as of the current slice. */
 export const LIVE_RULE_CONSUMED_ACTIONS: readonly string[] = [
   ...LIVE_RULE_CONSUMED_ACTIONS_1A,
@@ -451,6 +471,7 @@ export const LIVE_RULE_CONSUMED_ACTIONS: readonly string[] = [
   ...LIVE_RULE_CONSUMED_ACTIONS_1C,
   ...LIVE_RULE_CONSUMED_ACTIONS_1D3,
   ...LIVE_RULE_CONSUMED_ACTIONS_L1,
+  ...LIVE_RULE_CONSUMED_ACTIONS_SWITCH_GPU,
 ];
 
 /**
@@ -593,6 +614,14 @@ function parseAction(raw: unknown): LiveParticleRuleAction | null {
     case 'pose': {
       if (typeof raw.size !== 'number' || !Number.isFinite(raw.size)) return null;
       return { type: 'pose', size: Math.max(0, raw.size), align: raw.align === true };
+    }
+    case 'rand': {
+      if (typeof raw.amount !== 'number' || !Number.isFinite(raw.amount)) return null;
+      return { type: 'rand', amount: clamp01(raw.amount) };
+    }
+    case 'switch': {
+      if (typeof raw.pinned !== 'boolean') return null;
+      return { type: 'switch', pinned: raw.pinned };
     }
     default:
       return null;
@@ -1197,20 +1226,26 @@ export function classifyLiveRules(
       // pred / predhold / predage) makes the rule 'never',
       // even though the REP could have evaluated the
       // condition.
-      // WP28 stage 3: aggregate variables have no supply
+      // WP28 stage 3: aggregate variables had no supply
       // in the attribute-write pass (it re-derives the
       // match from its own bindings), so a set-attr rule
       // reading one — in its condition or its value —
-      // falls back even while the REP supply runs.
-      if (options.aggregateBindings
+      // fell back even while the REP supply ran.
+      // WP28-S3-S2: the write pass now carries the same
+      // supply (uAggData, bound from the same held
+      // vectors as the REP's), so the fallback remains
+      // only while the supply itself does not run. (The
+      // condition half is also covered by the general
+      // gate above; this one covers the value expression.)
+      if (options.aggregateBindings && !options.aggregatesAvailable
         && ((conditionAst && astUsesAggregateVar(conditionAst, options.aggregateBindings))
           || astUsesAggregateVar(setAttrExprAst, options.aggregateBindings))) {
         return fallback('agg-without-supply');
       }
-      if (conditionAst && liveAttrWriteGlsl(conditionAst, 'tgt', options.names, options.names2) === null) {
+      if (conditionAst && liveAttrWriteGlsl(conditionAst, 'tgt', options.names, options.names2, aggResolve) === null) {
         return fallback('glsl-unrepresentable');
       }
-      if (liveAttrWriteGlsl(setAttrExprAst, 'tgt', options.names, options.names2) === null) {
+      if (liveAttrWriteGlsl(setAttrExprAst, 'tgt', options.names, options.names2, aggResolve) === null) {
         return fallback('glsl-unrepresentable');
       }
     }
@@ -1339,12 +1374,17 @@ export function liveConditionGlsl(
  * predhold / predage) have no supply and make the
  * expression unrepresentable here. `x` / `g` read the
  * rule's own target membership, as in a condition.
+ * Aggregate variables resolve through the optional
+ * resolver, exactly as in liveConditionGlsl: since
+ * WP28-S3-S2 the write pass carries the aggregate supply
+ * (uAggData) of its own.
  */
 export function liveAttrWriteGlsl(
   ast: CompiledAst,
   targetLocal: string,
   names: readonly string[],
   names2: readonly string[],
+  aggResolve?: ((name: string) => string | null) | null,
 ): string | null {
   const lowerNames = [...normalizeAttrNames(names), ...normalizeAttrNames2(names2)]
     .map((name) => name.toLowerCase());
@@ -1362,6 +1402,10 @@ export function liveAttrWriteGlsl(
     }
     const sim = simVarToGlsl(name);
     if (sim !== null) return sim;
+    if (aggResolve) {
+      const agg = aggResolve(name);
+      if (agg !== null) return agg;
+    }
     if (/^slot[0-7]$/.test(name)) return slotLocal(Number(name.slice(4)));
     const target = slotByName.get(name);
     return target === undefined ? null : slotLocal(target);
@@ -1700,6 +1744,12 @@ export function buildRuleEvalFragment(
     } else if (rule.action.type === 'set-group') {
       const proxy = liveGroupStateValue(live.map((e) => e.rule), rule.action.id);
       lines.push(`  nextState = (${matched} > 0.5) ? ${fmtNum(proxy)} : nextState;`);
+    } else if (rule.action.type === 'switch') {
+      // RULE-SWITCH-GPU: the pin latch — a matched switch
+      // action overwrites the carried state in rule order
+      // (last wins; a release travels the same path,
+      // unlike the true-kill latch below).
+      lines.push(`  livePinned = (${matched} > 0.5) ? ${rule.action.pinned ? '1.0' : '0.0'} : livePinned;`);
     }
     blocks.push(lines.join('\n'));
   });
@@ -1800,13 +1850,17 @@ export function buildRuleEvalFragment(
     '  float liveFracture = 0.0;',
     '  float liveSpawn = 0.0;',
     '  float liveDisplay = 0.0;',
+    // The pin latch (RULE-SWITCH-GPU) starts from the
+    // previous output's bit 15 — the carried state (the
+    // full-permit initial state has it 0 = unpinned).
+    `  float livePinned = mod(floor(prev.r / ${fmtNum(LIVE_RULE_PINNED_BIT)}), 2.0);`,
     '  float condBits = 0.0;',
     ...blocks,
     // True-kill latch (slice 1C): once bit 6 is set in the
     // previous output it stays set — a true-killed particle
     // never revives, whatever later evaluations match.
     `  liveTrueKill = max(liveTrueKill, mod(floor(prev.r / ${fmtNum(LIVE_RULE_TRUE_KILL_BIT)}), 2.0));`,
-    `  float liveMask = ${maskTerms.join(' + ')} + liveKill * ${fmtNum(LIVE_RULE_KILL_BIT)} + liveTrueKill * ${fmtNum(LIVE_RULE_TRUE_KILL_BIT)} + liveFracture * ${fmtNum(LIVE_RULE_FRACTURE_BIT)} + liveSpawn * ${fmtNum(LIVE_RULE_SPAWN_BIT)};`,
+    `  float liveMask = ${maskTerms.join(' + ')} + liveKill * ${fmtNum(LIVE_RULE_KILL_BIT)} + liveTrueKill * ${fmtNum(LIVE_RULE_TRUE_KILL_BIT)} + liveFracture * ${fmtNum(LIVE_RULE_FRACTURE_BIT)} + liveSpawn * ${fmtNum(LIVE_RULE_SPAWN_BIT)} + livePinned * ${fmtNum(LIVE_RULE_PINNED_BIT)};`,
     '  gl_FragColor = vec4(liveMask, nextState / 255.0, condBits, liveDisplay);',
     '}',
     '',
@@ -1823,7 +1877,7 @@ export function buildRuleEvalFragment(
  *  (evaluateLiveRuleStep); time-scale is NOT here — it is
  *  consumed through the local-time resolution instead. */
 export const LIVE_RULE_CONSUMED_ACTIONS_FX: readonly string[] = [
-  'vel-scale', 'vel-cap', 'vel-align', 'pose',
+  'vel-scale', 'vel-cap', 'vel-align', 'pose', 'rand', 'switch',
 ];
 
 /** True when the serialised live rule list carries any
@@ -1845,19 +1899,28 @@ export function liveRulesHaveVelEffectsAction(data: string | null | undefined): 
  * the set-attr pass's discipline), and composes the twin's
  * effects aggregate in GLSL: vel-scale multiplies, vel-cap
  * takes the minimum, vel-align and pose are last-wins. The
- * aggregate is split across two render targets because one
- * vec4 cannot hold it:
+ * aggregate is split across three render parts because
+ * one vec4 cannot hold it:
  *   part 0: (velScale, velCap, alignAmount, poseSize)
  *           — velCap's no-cap sentinel is 1e30, poseSize's
  *           no-override sentinel is -1;
- *   part 1: (alignDir.xyz, poseAlign ? 1 : 0).
- * The velocity pass's tail block consumes both textures
+ *   part 1: (alignDir.xyz, poseAlign ? 1 : 0);
+ *   part 2: (randAmount, randStreamHi, randStreamLo,
+ *           pinLatch)
+ *           — the winning rand rule's amount and its stream
+ *           (ruleRandStream), split into high / low 16 bits:
+ *           a float channel holds only 24 bits exactly, so
+ *           the tail recomposes the uint stream from the
+ *           halves. The fourth channel carries the pin latch
+ *           (RULE-SWITCH-GPU): the composed switch state,
+ *           initialised from the REP output's bit 15.
+ * The velocity pass's tail block consumes the parts
  * (VEL_FRAG_TAIL_RULE_VEL_EFFECTS_BLOCK) applying the twin's
- * order: scale → cap → align.
+ * order: scale → cap → align → rand.
  */
 export function buildRuleVelEffectsFragment(
   rulesInput: readonly LiveParticleRule[],
-  options: RuleEvalFragmentOptions & { part: 0 | 1 },
+  options: RuleEvalFragmentOptions & { part: 0 | 1 | 2 },
 ): string | null {
   const classified = classifyLiveRules(rulesInput, options);
   const live = classified.filter((entry) => entry.route === 'live');
@@ -1921,6 +1984,23 @@ export function buildRuleVelEffectsFragment(
     } else if (rule.action.type === 'pose') {
       lines.push(`  fxPoseSize = (${matched} > 0.5) ? ${fmtNum(rule.action.size)} : fxPoseSize;`);
       lines.push(`  fxPoseAlign = (${matched} > 0.5) ? ${rule.action.align ? '1.0' : '0.0'} : fxPoseAlign;`);
+    } else if (rule.action.type === 'rand') {
+      // RULE-RANDOM-GPU: last-wins, like the twin's
+      // velRand. The stream is a compile-time constant of
+      // the rule id (ruleRandStream), split into its high
+      // and low 16 bits — a float channel cannot hold the
+      // 32-bit value exactly.
+      const stream = ruleRandStream(rule.id) >>> 0;
+      lines.push(`  fxRandAmt = (${matched} > 0.5) ? ${fmtNum(rule.action.amount)} : fxRandAmt;`);
+      lines.push(`  fxStreamHi = (${matched} > 0.5) ? ${fmtNum(Math.floor(stream / 65536))} : fxStreamHi;`);
+      lines.push(`  fxStreamLo = (${matched} > 0.5) ? ${fmtNum(stream % 65536)} : fxStreamLo;`);
+    } else if (rule.action.type === 'switch') {
+      // RULE-SWITCH-GPU: the pin latch, composed exactly
+      // as in the REP fragment (carried state, last-wins)
+      // and carried out on part 2's fourth channel, so the
+      // velocity tail can zero a pinned particle's
+      // velocity before every other stage.
+      lines.push(`  fxPinned = (${matched} > 0.5) ? ${rule.action.pinned ? '1.0' : '0.0'} : fxPinned;`);
     }
     blocks.push(lines.join('\n'));
   });
@@ -1995,10 +2075,19 @@ export function buildRuleVelEffectsFragment(
     '  float fxAlignAmt = 0.0;',
     '  float fxPoseSize = -1.0;',
     '  float fxPoseAlign = 0.0;',
+    '  float fxRandAmt = 0.0;',
+    '  float fxStreamHi = 0.0;',
+    '  float fxStreamLo = 0.0;',
+    // The pin latch (RULE-SWITCH-GPU) starts from the REP
+    // held output's bit 15 — the carried state, exactly as
+    // the REP fragment initialises its own latch.
+    `  float fxPinned = mod(floor(prev.r / ${fmtNum(LIVE_RULE_PINNED_BIT)}), 2.0);`,
     ...blocks,
     options.part === 0
       ? '  gl_FragColor = vec4(fxScale, fxCap, fxAlignAmt, fxPoseSize);'
-      : '  gl_FragColor = vec4(fxAlignDir, fxPoseAlign);',
+      : options.part === 1
+        ? '  gl_FragColor = vec4(fxAlignDir, fxPoseAlign);'
+        : '  gl_FragColor = vec4(fxRandAmt, fxStreamHi, fxStreamLo, fxPinned);',
     '}',
     '',
   ].join('\n');
@@ -2023,7 +2112,11 @@ export function buildRuleVelEffectsFragment(
  * uVelTex / uDenTex supplied through the dyn pass's extra
  * bindings, only while a writer's condition or value
  * expression actually reads them — the same conditional-
- * emission discipline as the REP and the dyn pass).
+ * emission discipline as the REP and the dyn pass). The
+ * aggregate supply joins them on the same terms
+ * (WP28-S3-S2): uAggData is declared only while a writer
+ * reads an aggregate variable, and the pass binds the
+ * same held vectors the REP evaluation computes.
  *
  * Semantics, twin-identical with evaluateLiveRuleStep's
  * attrWrites: the v0..v3 / w0..w3 locals are a SNAPSHOT of
@@ -2048,6 +2141,10 @@ export function buildRuleAttrWriteFragment(
   let usesSim = false;
   let usesDen = false;
   let usesExt = false;
+  let usesAgg = false;
+  const aggResolve = options.aggregateBindings
+    ? liveAggregateGlslResolver(options.aggregateBindings)
+    : null;
   const lowerNames = [...normalizeAttrNames(options.names), ...normalizeAttrNames2(options.names2)]
     .map((name) => name.toLowerCase());
   for (const entry of writers) {
@@ -2055,6 +2152,7 @@ export function buildRuleAttrWriteFragment(
       if (!ast) continue;
       if (astUsesSimVar(ast)) usesSim = true;
       if (astUsesDensityVar(ast)) usesDen = true;
+      if (options.aggregateBindings && astUsesAggregateVar(ast, options.aggregateBindings)) usesAgg = true;
       for (let slot = 4; slot < ATTR_SLOT_COUNT_TOTAL; slot++) {
         if (astReferencesVariable(ast, `slot${slot}`)) usesExt = true;
         if (astReferencesVariable(ast, lowerNames[slot])) usesExt = true;
@@ -2074,14 +2172,14 @@ export function buildRuleAttrWriteFragment(
     const lines: string[] = [];
     lines.push(`  float ${tgt} = ${targetGlsl(rule.target, options.groupDefs ?? [])};`);
     if (entry.conditionAst) {
-      const glsl = liveAttrWriteGlsl(entry.conditionAst, tgt, options.names, options.names2);
+      const glsl = liveAttrWriteGlsl(entry.conditionAst, tgt, options.names, options.names2, aggResolve);
       if (glsl === null) return; // classified live above; defensive
       lines.push(`  float cond${index} = ${glsl};`);
       lines.push(`  float ${matched} = (${tgt} > 0.5 && cond${index} == cond${index} && abs(cond${index}) < 1.0e30 && cond${index} != 0.0) ? 1.0 : 0.0;`);
     } else {
       lines.push(`  float ${matched} = (${tgt} > 0.5) ? 1.0 : 0.0;`);
     }
-    const exprGlsl = liveAttrWriteGlsl(exprAst, tgt, options.names, options.names2);
+    const exprGlsl = liveAttrWriteGlsl(exprAst, tgt, options.names, options.names2, aggResolve);
     if (exprGlsl === null) return; // classified live above; defensive
     lines.push(`  float wval${index} = ${exprGlsl};`);
     // The dyn guard, with the output local as the kept
@@ -2101,6 +2199,7 @@ export function buildRuleAttrWriteFragment(
     ...(usesExt ? ATTR_EXT_UNIFORM_LINES : []),
     ...(usesSim ? ATTR_SIM_UNIFORM_LINES : []),
     ...(usesDen ? ATTR_DEN_UNIFORM_LINES : []),
+    ...(usesAgg ? AGG_UNIFORM_LINES : []),
     'uniform float uTime;',
     'float kaloAttrChannel(vec4 a, int slot) {',
     '  if (slot == 0) return a.r;',
@@ -2156,6 +2255,14 @@ export interface LiveRuleParticleInput {
    * initial state, whose bit 6 is 0).
    */
   prevMask?: number;
+  /**
+   * The particle's carried-in pin state (RULE-SWITCH):
+   * the latch the previous evaluation left. Omit for a
+   * first evaluation (unpinned). A matched switch action
+   * overrides it in rule order (last wins) into
+   * `effects.pinned`.
+   */
+  prevPinned?: boolean;
 }
 
 /**
@@ -2212,15 +2319,60 @@ export interface LiveRuleEffects {
   timeFactor: number;
   poseSize: number | null;
   poseAlign: boolean;
+  /** RULE-RANDOM: the last matched rand action (amount plus
+   *  the stream derived from its rule id), or null. */
+  velRand: { amount: number; stream: number } | null;
+  /** The pin state after this step (RULE-SWITCH): the
+   *  carried-in state unless a matched switch action
+   *  overrode it. A pinned particle's velocity applies
+   *  as zero. */
+  pinned: boolean;
+}
+
+/** The deterministic random stream of a rule id (FNV-1a over
+ *  the id's UTF-16 code units). Different rules randomise
+ *  differently; the same rule always produces the same
+ *  stream, so a scene replays exactly. */
+export function ruleRandStream(ruleId: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < ruleId.length; i++) {
+    h ^= ruleId.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h | 0;
+}
+
+function ruleRandHash(index: number, stream: number, component: number): number {
+  let h = (index | 0) ^ (stream | 0) ^ Math.imul(component | 0, 0x9E3779B1);
+  h = Math.imul(h ^ (h >>> 15), 0x85EBCA6B);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xC2B2AE35);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/** The deterministic pseudo-random unit direction for one
+ *  particle under one rule's stream. */
+export function ruleRandDirection(index: number, stream: number): [number, number, number] {
+  const x = ruleRandHash(index, stream, 0) * 2 - 1;
+  const y = ruleRandHash(index, stream, 1) * 2 - 1;
+  const z = ruleRandHash(index, stream, 2) * 2 - 1;
+  const l = Math.hypot(x, y, z);
+  if (!(l > 1e-6)) return [0, 1, 0];
+  return [x / l, y / l, z / l];
 }
 
 /** Apply the velocity effects to a velocity vector, in the
- *  fixed order scale → cap → align (the twin's semantics; a
- *  future velocity-pass consumer must match this order). */
+ *  fixed order scale → cap → align → rand (the twin's
+ *  semantics; a future velocity-pass consumer must match
+ *  this order). `index` is the particle's index, feeding the
+ *  rand step's deterministic stream. */
 export function applyLiveRuleEffectsToVelocity(
   effects: LiveRuleEffects,
   vel: readonly [number, number, number],
+  index = 0,
 ): [number, number, number] {
+  if (effects.pinned) return [0, 0, 0];
   let [x, y, z] = vel;
   x *= effects.velScale;
   y *= effects.velScale;
@@ -2254,6 +2406,25 @@ export function applyLiveRuleEffectsToVelocity(
           y = ny * s;
           z = nz * s;
         }
+      }
+    }
+  }
+  if (effects.velRand && effects.velRand.amount > 0) {
+    const s = Math.hypot(x, y, z);
+    if (s > 0) {
+      const [rx, ry, rz] = ruleRandDirection(index, effects.velRand.stream);
+      const a = effects.velRand.amount;
+      let nx = x / s + (rx - x / s) * a;
+      let ny = y / s + (ry - y / s) * a;
+      let nz = z / s + (rz - z / s) * a;
+      const nl = Math.hypot(nx, ny, nz);
+      if (nl > 0) {
+        nx /= nl;
+        ny /= nl;
+        nz /= nl;
+        x = nx * s;
+        y = ny * s;
+        z = nz * s;
       }
     }
   }
@@ -2319,6 +2490,8 @@ export function evaluateLiveRuleStep(
     timeFactor: 1,
     poseSize: null,
     poseAlign: false,
+    velRand: null,
+    pinned: input.prevPinned === true,
   };
   const matched: string[] = [];
   const vars: Record<string, number> = { ...input.vars };
@@ -2381,6 +2554,10 @@ export function evaluateLiveRuleStep(
     } else if (rule.action.type === 'pose') {
       effects.poseSize = rule.action.size;
       effects.poseAlign = rule.action.align;
+    } else if (rule.action.type === 'rand') {
+      effects.velRand = { amount: rule.action.amount, stream: ruleRandStream(rule.id) };
+    } else if (rule.action.type === 'switch') {
+      effects.pinned = rule.action.pinned;
     } else if (rule.action.type === 'set-attr') {
       // Layer 1 WP2 phase B1: the value expression reads
       // the same snapshot environment as the condition
@@ -2410,6 +2587,11 @@ export function evaluateLiveRuleStep(
   if (typeof input.prevMask === 'number' && (input.prevMask & LIVE_RULE_TRUE_KILL_BIT) !== 0) {
     mask |= LIVE_RULE_TRUE_KILL_BIT;
   }
+  // Pin latch (RULE-SWITCH-GPU): the composed pin state
+  // rides the returned mask as bit 15, exactly as the REP
+  // fragment writes it — the carry-in arrived as
+  // `input.prevPinned` and any matched switch overwrote it.
+  if (effects.pinned) mask |= LIVE_RULE_PINNED_BIT;
   return { mask, state, matched, display, attrWrites, effects };
 }
 

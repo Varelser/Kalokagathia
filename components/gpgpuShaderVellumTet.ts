@@ -73,7 +73,6 @@ export const SIM_VELLUM_TET_LAMBDA_FRAG = /* glsl */ `
   uniform sampler2D uTetTex;
   uniform sampler2D uTargetTex;
   uniform sampler2D uInvMassTex;
-  uniform vec2 uTetSizeF;
   uniform float uTexSizeF;
   uniform float uAlphaTilde;
   varying vec2 vUv;

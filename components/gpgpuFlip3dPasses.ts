@@ -32,8 +32,12 @@ import type { ParticleConfig } from '../types';
 import {
   FLIP3D_VISCOSITY_ITERATIONS,
   flip3dActive,
+  flip3dBoundaryModeCode,
+  flip3dBoundarySpecFromConfig,
+  flip3dCoupleBlend,
   flip3dHalfExtent,
   flip3dPassCount,
+  flip3dScheme,
   setFlip3dRuntimeStatus,
 } from '../lib/flip3d';
 import { pyroGridVelScale } from '../lib/pyroGrid';
@@ -79,6 +83,15 @@ export type Flip3dTargets = {
   velPingIsA: boolean;
   phiPingIsA: boolean;
   framesStepped: number;
+  // APIC affine store (F2-APIC-CONSUMPTION): the per-particle
+  // affine matrices (9 floats, packed three particle-widths
+  // wide, rows in xyz), ping-ponged by the affine update
+  // pass. Allocated with the target set; read by the splat
+  // only while the scheme is 'apic'.
+  affineA: THREE.WebGLRenderTarget;
+  affineB: THREE.WebGLRenderTarget;
+  affinePingIsA: boolean;
+  particleTexW: number;
   // GS-06 reseeding targets, allocated lazily by the reseed
   // runner on its first enabled call (null while reseeding
   // has never run on this target set).
@@ -101,6 +114,9 @@ export type Flip3dMaterials = {
   flip3dCurlMat: THREE.ShaderMaterial;
   flip3dVorticityForceMat: THREE.ShaderMaterial;
   flip3dClearMat: THREE.ShaderMaterial;
+  // APIC affine update (F2-APIC-CONSUMPTION): forms the new
+  // affine matrices from the step's projected grid velocity.
+  flip3dAffineMat: THREE.ShaderMaterial;
   // Atlas merge copy (案B, S1): half-writing pass-through copy
   // (uniforms uSrcTex / uHalf) into targets.atlasVelBase.
   flip3dAtlasCopyMat: THREE.ShaderMaterial;
@@ -132,6 +148,23 @@ export function runFlip3dPasses(args: {
   const dt = Math.min(Math.max(args.dt, 0), 0.05);
   if (!(dt > 0)) return;
 
+  // The ambient renderer state has autoClear on: every render
+  // would clear its target first. Two stages in this runner
+  // depend on earlier draws surviving in the same target -
+  // the P2G splat (8 corner renders accumulate into the
+  // transfer target) and the atlas merge (the projected half
+  // is drawn first, the base half second; with autoClear the
+  // second render erases the first, leaving the projected
+  // half permanently zero - the couple then samples zeros
+  // for pic/apic and a sign-broken difference for flip).
+  // Disable autoClear for this runner's draws and restore
+  // it on exit - the same local pattern the reseed runner
+  // and the inheritance write use. Every target read after
+  // writing here is either explicitly cleared by the clear
+  // material at step 0 or fully overwritten within the step.
+  const prevAutoClear = gl.autoClear;
+  gl.autoClear = false;
+
   const drawInto = (mat: THREE.ShaderMaterial, target: THREE.WebGLRenderTarget | null) => {
     simMesh.material = mat;
     gl.setRenderTarget(target);
@@ -158,6 +191,9 @@ export function runFlip3dPasses(args: {
     setFlip3dCommonUniforms(mat, targets);
     mat.uniforms.uPosTex.value = posTex;
     mat.uniforms.uVelTex.value = velTex;
+    mat.uniforms.uAffineTex.value = (targets.affinePingIsA ? targets.affineA : targets.affineB).texture;
+    mat.uniforms.uApic.value = flip3dScheme(config) === 'apic' ? 1 : 0;
+    mat.uniforms.uParticleTexW.value = targets.particleTexW;
     mat.uniforms.uBounceRadius.value = config.gpgpuBounceRadius;
     mat.uniforms.uFluidScale.value = config.gpgpuFluidScale;
     simScene.add(splatPoints);
@@ -310,6 +346,13 @@ export function runFlip3dPasses(args: {
     mat.uniforms.uVelIn.value = velLive.texture;
     mat.uniforms.uPresTex.value = presIn.texture;
     mat.uniforms.uPhiTex.value = phiTex;
+    // FLIP-BOUNDARY: the declared domain boundary condition
+    // is enforced inside the subtraction. At the default
+    // (free-slip) the mode code is 0 and the shader's
+    // enforcement block does not run.
+    const boundarySpec = flip3dBoundarySpecFromConfig(config);
+    if (mat.uniforms.uBoundaryMode) mat.uniforms.uBoundaryMode.value = flip3dBoundaryModeCode(boundarySpec);
+    if (mat.uniforms.uSlipFriction) mat.uniforms.uSlipFriction.value = boundarySpec.slipFriction;
     drawInto(mat, projected);
   }
 
@@ -335,6 +378,29 @@ export function runFlip3dPasses(args: {
     }
   }
 
+  // 10. APIC affine update (F2-APIC-CONSUMPTION): while the
+  // scheme is 'apic', form the next step's affine matrices
+  // from this step's projected grid velocity (the merged
+  // atlas's first tile half) at the particles' current
+  // positions — the G2P half the velocity tail cannot write.
+  // Under any other scheme the pass does not exist.
+  if (flip3dScheme(config) === 'apic') {
+    const mat = materials.flip3dAffineMat;
+    const affineRead = targets.affinePingIsA ? targets.affineA : targets.affineB;
+    const affineWrite = targets.affinePingIsA ? targets.affineB : targets.affineA;
+    mat.uniforms.uPosTex.value = posTex;
+    mat.uniforms.uAffineIn.value = affineRead.texture;
+    mat.uniforms.uGridTex.value = targets.atlasVelBase.texture;
+    mat.uniforms.uGridN.value = targets.resolution;
+    (mat.uniforms.uAtlasSize.value as THREE.Vector2).set(targets.mergedAtlasWidth, targets.mergedAtlasHeight);
+    (mat.uniforms.uAtlasTiles.value as THREE.Vector2).set(targets.mergedTilesX, targets.mergedTilesY);
+    mat.uniforms.uBounceRadius.value = config.gpgpuBounceRadius;
+    mat.uniforms.uFluidScale.value = config.gpgpuFluidScale;
+    (mat.uniforms.uParticleTexSize.value as THREE.Vector2).set(targets.particleTexW, targets.particleTexW);
+    drawInto(mat, affineWrite);
+    targets.affinePingIsA = affineWrite === targets.affineA;
+  }
+
   targets.framesStepped += 1;
   setFlip3dRuntimeStatus({
     active: true,
@@ -347,6 +413,7 @@ export function runFlip3dPasses(args: {
     }),
     framesStepped: targets.framesStepped,
   });
+  gl.autoClear = prevAutoClear;
 }
 
 // The velocity field as it stands after the latest step
@@ -368,6 +435,8 @@ export function disposeFlip3dTargets(targets: Flip3dTargets | null): void {
   targets.scratch.dispose();
   targets.curv.dispose();
   targets.atlasVelBase.dispose();
+  targets.affineA.dispose();
+  targets.affineB.dispose();
 }
 
 // G2P coupling (the FLIP pattern, on all three components):
@@ -409,7 +478,7 @@ export function applyFlip3dCoupleUniforms(args: {
   // !active branch above must NOT touch uFlipBaseTex — the
   // 2D pipeline owns that slot whenever it runs.
   u.uFlipBaseTex.value = t.atlasVelBase.texture;
-  u.uFlip3dBlend.value = config.gpgpuFlipBlend;
+  u.uFlip3dBlend.value = flip3dCoupleBlend(config);
   u.uFlip3dTransfer.value = config.gpgpuFlipTransfer;
   u.uFlip3dVelScale.value = pyroGridVelScale(halfExtent, t.resolution);
   (u.uFlip3dBounds.value as THREE.Vector4).set(0, 0, 0, halfExtent);

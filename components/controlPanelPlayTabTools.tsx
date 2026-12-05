@@ -1076,16 +1076,19 @@ export const StateCacheSection: React.FC<{
     const current = getHeldStateCache();
     if (!current || busy) return;
     setBusy(true);
-    const result = await buildPrtFileForFrame(current.cache, prtFrame, edition);
-    setBusy(false);
-    if (!result.ok) {
-      setPrtStatus(`書き出せませんでした: ${result.error}`);
-      return;
+    try {
+      const result = await buildPrtFileForFrame(current.cache, prtFrame, edition);
+      if (!result.ok) {
+        setPrtStatus(`書き出せませんでした: ${result.error}`);
+        return;
+      }
+      download(result.fileName, new Blob([result.buffer], { type: 'application/octet-stream' }));
+      setPrtStatus(
+        `フレーム ${prtFrame} を PRT（${result.fileName}）で保存しました。ID チャンネルは粒子インデックスから生成したものです（正本形式に ID の実体はありません）。`,
+      );
+    } finally {
+      setBusy(false);
     }
-    download(result.fileName, new Blob([result.buffer], { type: 'application/octet-stream' }));
-    setPrtStatus(
-      `フレーム ${prtFrame} を PRT（${result.fileName}）で保存しました。ID チャンネルは粒子インデックスから生成したものです（正本形式に ID の実体はありません）。`,
-    );
   };
 
   const handleAlembicExport = () => {
@@ -1106,16 +1109,19 @@ export const StateCacheSection: React.FC<{
     const current = getHeldStateCache();
     if (!current || busy) return;
     setBusy(true);
-    const result = await buildStateCacheMeshSeriesZip(current.cache, { format: meshFormat, edition });
-    setBusy(false);
-    if (!result.ok) {
-      setMeshStatus(`書き出せませんでした: ${result.error}`);
-      return;
+    try {
+      const result = await buildStateCacheMeshSeriesZip(current.cache, { format: meshFormat, edition });
+      if (!result.ok) {
+        setMeshStatus(`書き出せませんでした: ${result.error}`);
+        return;
+      }
+      download(result.fileName, new Blob([result.buffer], { type: 'application/zip' }));
+      setMeshStatus(
+        `全 ${result.fileCount} フレームの時系列メッシュを ZIP（${result.fileName}）で保存しました（合計 ${result.totalVertices.toLocaleString()} 頂点／${result.totalFaces.toLocaleString()} 面）。中身はフレームごとの ${meshFormat.toUpperCase()} ファイルです。`,
+      );
+    } finally {
+      setBusy(false);
     }
-    download(result.fileName, new Blob([result.buffer], { type: 'application/zip' }));
-    setMeshStatus(
-      `全 ${result.fileCount} フレームの時系列メッシュを ZIP（${result.fileName}）で保存しました（合計 ${result.totalVertices.toLocaleString()} 頂点／${result.totalFaces.toLocaleString()} 面）。中身はフレームごとの ${meshFormat.toUpperCase()} ファイルです。`,
-    );
   };
 
   const handleSkinningExport = async () => {
@@ -1127,16 +1133,19 @@ export const StateCacheSection: React.FC<{
       return;
     }
     setBusy(true);
-    const result = await buildStateCacheSkinningSeriesZip(current.cache, resolved.params, { format: skinFormat, edition });
-    setBusy(false);
-    if (!result.ok) {
-      setSkinStatus(`書き出せませんでした: ${result.error}`);
-      return;
+    try {
+      const result = await buildStateCacheSkinningSeriesZip(current.cache, resolved.params, { format: skinFormat, edition });
+      if (!result.ok) {
+        setSkinStatus(`書き出せませんでした: ${result.error}`);
+        return;
+      }
+      download(result.fileName, new Blob([result.buffer], { type: 'application/zip' }));
+      setSkinStatus(
+        `全 ${result.fileCount} フレームの等値面メッシュを ZIP（${result.fileName}）で保存しました（合計 ${result.totalVertices.toLocaleString()} 頂点／${result.totalFaces.toLocaleString()} 面）。中身はフレームごとの ${skinFormat.toUpperCase()} ファイルです。`,
+      );
+    } finally {
+      setBusy(false);
     }
-    download(result.fileName, new Blob([result.buffer], { type: 'application/zip' }));
-    setSkinStatus(
-      `全 ${result.fileCount} フレームの等値面メッシュを ZIP（${result.fileName}）で保存しました（合計 ${result.totalVertices.toLocaleString()} 頂点／${result.totalFaces.toLocaleString()} 面）。中身はフレームごとの ${skinFormat.toUpperCase()} ファイルです。`,
-    );
   };
 
   const handleTrailExport = async () => {
@@ -1148,19 +1157,22 @@ export const StateCacheSection: React.FC<{
       return;
     }
     setBusy(true);
-    const result = await buildStateCacheTrailGeometryZip(current.cache, resolved.params, { format: trailFormat, edition });
-    setBusy(false);
-    if (!result.ok) {
-      setTrailStatus(`書き出せませんでした: ${result.error}`);
-      return;
+    try {
+      const result = await buildStateCacheTrailGeometryZip(current.cache, resolved.params, { format: trailFormat, edition });
+      if (!result.ok) {
+        setTrailStatus(`書き出せませんでした: ${result.error}`);
+        return;
+      }
+      download(result.fileName, new Blob([result.buffer], { type: 'application/zip' }));
+      const windowNote = result.window.framesUsed < result.window.framesTotal
+        ? `履歴は直近 ${result.window.framesUsed} フレーム（フレーム ${result.window.windowStartFrame} から）を使いました。`
+        : `履歴は全 ${result.window.framesTotal} フレームを使いました。`;
+      setTrailStatus(
+        `粒子 ${result.fileCount} 点ぶんのトレイルチューブを ZIP（${result.fileName}）で保存しました（合計 ${result.totalVertices.toLocaleString()} 頂点／${result.totalFaces.toLocaleString()} 面）。中身は粒子ごとの ${trailFormat.toUpperCase()} ファイルです。${windowNote}`,
+      );
+    } finally {
+      setBusy(false);
     }
-    download(result.fileName, new Blob([result.buffer], { type: 'application/zip' }));
-    const windowNote = result.window.framesUsed < result.window.framesTotal
-      ? `履歴は直近 ${result.window.framesUsed} フレーム（フレーム ${result.window.windowStartFrame} から）を使いました。`
-      : `履歴は全 ${result.window.framesTotal} フレームを使いました。`;
-    setTrailStatus(
-      `粒子 ${result.fileCount} 点ぶんのトレイルチューブを ZIP（${result.fileName}）で保存しました（合計 ${result.totalVertices.toLocaleString()} 頂点／${result.totalFaces.toLocaleString()} 面）。中身は粒子ごとの ${trailFormat.toUpperCase()} ファイルです。${windowNote}`,
-    );
   };
 
   const handlePrtFiles = async (fileList: FileList | null) => {
@@ -1273,140 +1285,144 @@ export const StateCacheSection: React.FC<{
   const handleCapture = async () => {
     if (busy) return;
     setBusy(true);
-    setProgress('');
-    setStatus('決定性レンダー（固定ステップ）で撮影しています…');
-    // Bake v2 wiring: while the Orient channel is enabled,
-    // the capture assembles and saves as v2 (posture channel
-    // + provenance, lib/gpgpuStateCacheV2.ts) instead of v1.
-    // Panel v2 wiring: the take is also held in the v2 held
-    // store, so it can be applied back WITH its posture
-    // through the Initial State (v2) block below; the v1
-    // held store and every derived exporter keep consuming
-    // the v1 shape and are not touched by a v2 take. If
-    // Orient was enabled but no posture reached the
-    // snapshots, the take is refused rather than saved as a
-    // file silently missing the channel. With Orient off,
-    // the v1 flow below runs verbatim.
-    if (orientChannelActive(config)) {
-      const provenance = buildStateCacheCaptureProvenance({
-        settingsSnapshot: config,
-        seed: config.gpgpuSeed,
-        generatorVersion: KALOKAGATHIA_APP_VERSION,
-      });
-      // A-5 thinning: the v2 file stores only the scene's
-      // valid particles — the authored count clamped to the
-      // pool, the same number applyLodPolicy draws — instead
-      // of the whole texSize pool. When the authored count
-      // fills the pool the assembly omits the declaration
-      // and the file is the legacy shape.
-      const captureTexSize = getTexSize(config.gpgpuCount);
-      const captureValidCount = Math.min(
-        Math.max(1, Math.floor(config.gpgpuCount)),
-        captureTexSize * captureTexSize,
-      );
-      // Bake wiring: the v2.1 save assembles the same take
-      // with the chunked streaming format instead of the v2
-      // envelope, and lands in files (manifest + chunk
-      // files) or in OPFS (generation-committed), as the
-      // section's format / destination selects name. The
-      // take is held for the dedicated playback path through
-      // the stream player either way.
-      if (bakeFormat === 'v21') {
-        const resultV21 = await runStateCacheCaptureJobV21(
+    try {
+      setProgress('');
+      setStatus('決定性レンダー（固定ステップ）で撮影しています…');
+      // Bake v2 wiring: while the Orient channel is enabled,
+      // the capture assembles and saves as v2 (posture channel
+      // + provenance, lib/gpgpuStateCacheV2.ts) instead of v1.
+      // Panel v2 wiring: the take is also held in the v2 held
+      // store, so it can be applied back WITH its posture
+      // through the Initial State (v2) block below; the v1
+      // held store and every derived exporter keep consuming
+      // the v1 shape and are not touched by a v2 take. If
+      // Orient was enabled but no posture reached the
+      // snapshots, the take is refused rather than saved as a
+      // file silently missing the channel. With Orient off,
+      // the v1 flow below runs verbatim.
+      if (orientChannelActive(config)) {
+        const provenance = buildStateCacheCaptureProvenance({
+          settingsSnapshot: config,
+          seed: config.gpgpuSeed,
+          generatorVersion: KALOKAGATHIA_APP_VERSION,
+        });
+        // A-5 thinning: the v2 file stores only the scene's
+        // valid particles — the authored count clamped to the
+        // pool, the same number applyLodPolicy draws — instead
+        // of the whole texSize pool. When the authored count
+        // fills the pool the assembly omits the declaration
+        // and the file is the legacy shape.
+        const captureTexSize = getTexSize(config.gpgpuCount);
+        const captureValidCount = Math.min(
+          Math.max(1, Math.floor(config.gpgpuCount)),
+          captureTexSize * captureTexSize,
+        );
+        // Bake wiring: the v2.1 save assembles the same take
+        // with the chunked streaming format instead of the v2
+        // envelope, and lands in files (manifest + chunk
+        // files) or in OPFS (generation-committed), as the
+        // section's format / destination selects name. The
+        // take is held for the dedicated playback path through
+        // the stream player either way.
+        if (bakeFormat === 'v21') {
+          const resultV21 = await runStateCacheCaptureJobV21(
+            { fps, frames, warmupFrames, edition, provenance, validCount: captureValidCount },
+            (done, total) => setProgress(`${done} / ${total}`),
+          );
+          setBusy(false);
+          setProgress('');
+          if (!resultV21.ok) {
+            setStatus(`撮影できませんでした: ${resultV21.error}`);
+            return;
+          }
+          if (!resultV21.manifest.orientation) {
+            setStatus('姿勢（Orient）が有効ですが、撮影に姿勢チャンネルが収録されなかったため保存しませんでした。');
+            return;
+          }
+          const filesV21 = buildStateCacheFilesV21(resultV21.manifest, resultV21.binary);
+          const chunkBytes = filesV21.chunkFiles.map((c) => c.bytes);
+          if (bakeDest === 'opfs') {
+            try {
+              const estimate = await navigator.storage.estimate();
+              const totalBytes = chunkBytes.reduce((a, c) => a + c.byteLength, 0);
+              const verdict = checkBakeV21Quota(
+                { usage: estimate.usage ?? 0, quota: estimate.quota ?? 0 },
+                totalBytes,
+              );
+              if (verdict.pausedQuotaLow) {
+                setStatus(`OPFS の空き容量が不足しているため保存しませんでした（残り約 ${Math.floor(verdict.remainingBytes / 1024 / 1024).toLocaleString()} MB、必要 ${Math.floor(totalBytes / 1024 / 1024).toLocaleString()} MB 級）。ファイル保存に切り替えてください。`);
+                return;
+              }
+              const store = await openBakeV21OpfsStore(BAKE_V21_OPFS_BAKE_ID);
+              const sealed = await commitBakeV21Generation(store, {
+                chunks: new Map(chunkBytes.map((bytes, i) => [i, bytes] as [number, Uint8Array])),
+                committedFrames: resultV21.manifest.frameCount,
+                chunkCount: chunkBytes.length,
+                framesPerChunk: BAKE_V21_FILES_FRAMES_PER_CHUNK,
+                v21Manifest: resultV21.manifest,
+              });
+              holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), '撮影したベイク（v2.1・OPFS）');
+              setStatus(
+                `${resultV21.manifest.count.toLocaleString()} 点 × ${resultV21.manifest.frameCount} フレームを v2.1 形式で OPFS に保存しました（世代 ${sealed.generation}、チャンク ${chunkBytes.length} 件）。ブラウザを再起動しても「OPFS から読む（v2.1）」で復旧できます。下の「状態キャッシュ専用再生」で姿勢つき表示できます。`,
+              );
+            } catch (error) {
+              setStatus(`OPFS へ保存できませんでした: ${error instanceof Error ? error.message : String(error)}`);
+            }
+            return;
+          }
+          download(filesV21.manifestFileName, new Blob([filesV21.manifestText], { type: 'application/json' }));
+          for (const chunk of filesV21.chunkFiles) {
+            download(chunk.fileName, new Blob([chunk.bytes as BlobPart], { type: 'application/octet-stream' }));
+          }
+          holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), '撮影したベイク（v2.1）');
+          setStatus(
+            `${resultV21.manifest.count.toLocaleString()} 点 × ${resultV21.manifest.frameCount} フレームを v2.1 形式（姿勢つき・チャンク分割）で保存しました（マニフェスト .json ＋ チャンク ${filesV21.chunkFiles.length} ファイル）。読み込むと下の「状態キャッシュ専用再生」で姿勢つき表示できます（Point Cache 変換と初期状態の適用は v2.1 では未対応です）。`,
+          );
+          return;
+        }
+        const resultV2 = await runStateCacheCaptureJobV2(
           { fps, frames, warmupFrames, edition, provenance, validCount: captureValidCount },
           (done, total) => setProgress(`${done} / ${total}`),
         );
         setBusy(false);
         setProgress('');
-        if (!resultV21.ok) {
-          setStatus(`撮影できませんでした: ${resultV21.error}`);
+        if (!resultV2.ok) {
+          setStatus(`撮影できませんでした: ${resultV2.error}`);
           return;
         }
-        if (!resultV21.manifest.orientation) {
+        if (!resultV2.cache.manifest.orientation) {
           setStatus('姿勢（Orient）が有効ですが、撮影に姿勢チャンネルが収録されなかったため保存しませんでした。');
           return;
         }
-        const filesV21 = buildStateCacheFilesV21(resultV21.manifest, resultV21.binary);
-        const chunkBytes = filesV21.chunkFiles.map((c) => c.bytes);
-        if (bakeDest === 'opfs') {
-          try {
-            const estimate = await navigator.storage.estimate();
-            const totalBytes = chunkBytes.reduce((a, c) => a + c.byteLength, 0);
-            const verdict = checkBakeV21Quota(
-              { usage: estimate.usage ?? 0, quota: estimate.quota ?? 0 },
-              totalBytes,
-            );
-            if (verdict.pausedQuotaLow) {
-              setStatus(`OPFS の空き容量が不足しているため保存しませんでした（残り約 ${Math.floor(verdict.remainingBytes / 1024 / 1024).toLocaleString()} MB、必要 ${Math.floor(totalBytes / 1024 / 1024).toLocaleString()} MB 級）。ファイル保存に切り替えてください。`);
-              return;
-            }
-            const store = await openBakeV21OpfsStore(BAKE_V21_OPFS_BAKE_ID);
-            const sealed = await commitBakeV21Generation(store, {
-              chunks: new Map(chunkBytes.map((bytes, i) => [i, bytes] as [number, Uint8Array])),
-              committedFrames: resultV21.manifest.frameCount,
-              chunkCount: chunkBytes.length,
-              framesPerChunk: BAKE_V21_FILES_FRAMES_PER_CHUNK,
-              v21Manifest: resultV21.manifest,
-            });
-            holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), '撮影したベイク（v2.1・OPFS）');
-            setStatus(
-              `${resultV21.manifest.count.toLocaleString()} 点 × ${resultV21.manifest.frameCount} フレームを v2.1 形式で OPFS に保存しました（世代 ${sealed.generation}、チャンク ${chunkBytes.length} 件）。ブラウザを再起動しても「OPFS から読む（v2.1）」で復旧できます。下の「状態キャッシュ専用再生」で姿勢つき表示できます。`,
-            );
-          } catch (error) {
-            setStatus(`OPFS へ保存できませんでした: ${error instanceof Error ? error.message : String(error)}`);
-          }
-          return;
-        }
-        download(filesV21.manifestFileName, new Blob([filesV21.manifestText], { type: 'application/json' }));
-        for (const chunk of filesV21.chunkFiles) {
-          download(chunk.fileName, new Blob([chunk.bytes as BlobPart], { type: 'application/octet-stream' }));
-        }
-        holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), '撮影したベイク（v2.1）');
+        holdCacheV2(resultV2.cache, '撮影した状態キャッシュ（v2）');
+        const filesV2 = buildStateCacheFilesV2(resultV2.cache);
+        download(filesV2.manifestFileName, new Blob([filesV2.manifestText], { type: 'application/json' }));
+        download(filesV2.framesFileName, new Blob([filesV2.framesBuffer], { type: 'application/octet-stream' }));
         setStatus(
-          `${resultV21.manifest.count.toLocaleString()} 点 × ${resultV21.manifest.frameCount} フレームを v2.1 形式（姿勢つき・チャンク分割）で保存しました（マニフェスト .json ＋ チャンク ${filesV21.chunkFiles.length} ファイル）。読み込むと下の「状態キャッシュ専用再生」で姿勢つき表示できます（Point Cache 変換と初期状態の適用は v2.1 では未対応です）。`,
+          `${resultV2.cache.manifest.count.toLocaleString()} 点 × ${resultV2.cache.manifest.frameCount} フレームを v2 形式（姿勢つき）で保存しました（マニフェスト .json ＋ バイナリ .bin の2ファイル）。${resultV2.cache.manifest.validCount !== undefined ? `ファイルには有効粒子 ${resultV2.cache.manifest.validCount.toLocaleString()} 点分だけを保存しています（プール全体ではなく有効分のみの間引き保存）。` : ''}この撮影は v2 として保持され、下の「初期状態として再開（v2・姿勢つき）」から姿勢ごと適用できます。派生書き出し（PRT・Alembic 等）は v1 の保持ストアが対象のため、この撮影では更新されません（派生書き出しには Orient を切って v1 で撮影してください）。`,
         );
         return;
       }
-      const resultV2 = await runStateCacheCaptureJobV2(
-        { fps, frames, warmupFrames, edition, provenance, validCount: captureValidCount },
+      const result = await runStateCacheCaptureJob(
+        { fps, frames, warmupFrames, edition },
         (done, total) => setProgress(`${done} / ${total}`),
       );
+      setProgress('');
+      if (!result.ok) {
+        setStatus(`撮影できませんでした: ${result.error}`);
+        return;
+      }
+      holdCache(result.cache, '撮影した状態キャッシュ');
+      const files = buildStateCacheFiles(result.cache);
+      download(files.manifestFileName, new Blob([files.manifestText], { type: 'application/json' }));
+      download(files.framesFileName, new Blob([files.framesBuffer], { type: 'application/octet-stream' }));
+      setStatus(
+        `${result.cache.manifest.count.toLocaleString()} 点 × ${result.cache.manifest.frameCount} フレームを保存しました（マニフェスト .json ＋ バイナリ .bin の2ファイル）。読み込むと上の Point Cache の再生路でそのまま再生できます。`,
+      );
+    } finally {
       setBusy(false);
       setProgress('');
-      if (!resultV2.ok) {
-        setStatus(`撮影できませんでした: ${resultV2.error}`);
-        return;
-      }
-      if (!resultV2.cache.manifest.orientation) {
-        setStatus('姿勢（Orient）が有効ですが、撮影に姿勢チャンネルが収録されなかったため保存しませんでした。');
-        return;
-      }
-      holdCacheV2(resultV2.cache, '撮影した状態キャッシュ（v2）');
-      const filesV2 = buildStateCacheFilesV2(resultV2.cache);
-      download(filesV2.manifestFileName, new Blob([filesV2.manifestText], { type: 'application/json' }));
-      download(filesV2.framesFileName, new Blob([filesV2.framesBuffer], { type: 'application/octet-stream' }));
-      setStatus(
-        `${resultV2.cache.manifest.count.toLocaleString()} 点 × ${resultV2.cache.manifest.frameCount} フレームを v2 形式（姿勢つき）で保存しました（マニフェスト .json ＋ バイナリ .bin の2ファイル）。${resultV2.cache.manifest.validCount !== undefined ? `ファイルには有効粒子 ${resultV2.cache.manifest.validCount.toLocaleString()} 点分だけを保存しています（プール全体ではなく有効分のみの間引き保存）。` : ''}この撮影は v2 として保持され、下の「初期状態として再開（v2・姿勢つき）」から姿勢ごと適用できます。派生書き出し（PRT・Alembic 等）は v1 の保持ストアが対象のため、この撮影では更新されません（派生書き出しには Orient を切って v1 で撮影してください）。`,
-      );
-      return;
     }
-    const result = await runStateCacheCaptureJob(
-      { fps, frames, warmupFrames, edition },
-      (done, total) => setProgress(`${done} / ${total}`),
-    );
-    setBusy(false);
-    setProgress('');
-    if (!result.ok) {
-      setStatus(`撮影できませんでした: ${result.error}`);
-      return;
-    }
-    holdCache(result.cache, '撮影した状態キャッシュ');
-    const files = buildStateCacheFiles(result.cache);
-    download(files.manifestFileName, new Blob([files.manifestText], { type: 'application/json' }));
-    download(files.framesFileName, new Blob([files.framesBuffer], { type: 'application/octet-stream' }));
-    setStatus(
-      `${result.cache.manifest.count.toLocaleString()} 点 × ${result.cache.manifest.frameCount} フレームを保存しました（マニフェスト .json ＋ バイナリ .bin の2ファイル）。読み込むと上の Point Cache の再生路でそのまま再生できます。`,
-    );
   };
 
   const handleFiles = async (fileList: FileList | null) => {

@@ -77,28 +77,35 @@ check('b REP runs after mapping', mappingRun < repRunFirst);
 check('b rule-write runs after the REP (both phases)', repRunLast < writeRun);
 check('b rule-write runs after the fracture readback', fractureReadback >= 0 && fractureReadback < writeRun);
 check('b the write pass reads simAttrTex (the REP input = the final attribute texture)',
-  src.includes('ruleAttrWritePassRef.current.run(\n              glCtx, simAttrTex, timeRef.current, attrPassExtra,'));
+  src.includes('ruleAttrWritePassRef.current.run(\n              glCtx, simAttrTex, timeRef.current,\n              {\n                ...attrPassExtra,'));
 check('b attrFinalTexture composes mapping ?? chain ?? dyn',
   src.includes('const attrFinalTexture = attrMappingTexture ?? attrChainTexture ?? attrDynTexture;'));
 check('b mapping input is the chain output (else stage-1, else bake)',
   src.includes('const chainAttrTex = attrChainTexture ?? attrDynTexture ?? attrTexRef.current;'));
 check('b rule-write joins the density-supply detection (a set-attr expression may read den)',
-  src.includes('ruleLiveFragment, ruleAttrWriteFragment, ruleVelFxFragments?.fragmentA, ruleVelFxFragments?.fragmentB]'));
+  src.includes('ruleLiveFragment, ruleAttrWriteFragment, ruleVelFxFragments?.fragmentA, ruleVelFxFragments?.fragmentB, ruleVelFxFragments?.fragmentC]'));
 
 // ── (c) consumers ────────────────────────────────────────
 check('c consumerAttrTex falls back to simAttrTex',
   src.includes('const consumerAttrTex = ruleAttrWriteTextureRef.current ?? simAttrTex;'));
 check('c drawAttrTex falls back to the pre-B3 draw value',
   src.includes('const drawAttrTex = ruleAttrWriteTextureRef.current ?? attrFinalTexture ?? attrTexRef.current;'));
+// Pin follow-up (FIX-R2-LOW-MISC / G3-11, 2026-12-05): the
+// spin and orient stages moved after the rule-write stage
+// and now also receive consumerAttrTex, so the first
+// file-wide occurrence of the hand-off is the spin stage's,
+// not the sim passes'. The two checks below keep their
+// original meaning by scoping the search to the
+// runSimulationPasses call.
 check('c runSimulationPasses receives the consumer texture exactly once',
-  count('attrTex: consumerAttrTex,') === 1);
+  src.slice(idx('runSimulationPasses({'), idx('liquidPass: liquidPassRef.current,')).split('attrTex: consumerAttrTex,').length - 1 === 1);
 check('c the consumer hand-off sits inside the runSimulationPasses call (before the liquid args)',
-  idx('runSimulationPasses({') < idx('attrTex: consumerAttrTex,')
-  && idx('attrTex: consumerAttrTex,') < idx('liquidPass: liquidPassRef.current,'));
+  idx('runSimulationPasses({') < src.indexOf('attrTex: consumerAttrTex,', idx('runSimulationPasses({'))
+  && src.indexOf('attrTex: consumerAttrTex,', idx('runSimulationPasses({')) < idx('liquidPass: liquidPassRef.current,'));
 check('c syncVisualUniforms receives the draw texture',
   src.includes('attrTexture: drawAttrTex,'));
-check('c pre-B3 consumers keep simAttrTex (REP bindings, spin, orient, stacks)',
-  count('attrTex: simAttrTex,') >= 4);
+check('c pre-B3 consumers keep simAttrTex (REP bindings, stacks; spin/orient read consumerAttrTex since G3-11)',
+  count('attrTex: simAttrTex,') >= 3 && count('attrTex: consumerAttrTex,') === 3);
 
 // ── (d) stage-6 L1-2 liquid arguments unchanged ──────────
 check('d liquidPass argument is present exactly once, unchanged',

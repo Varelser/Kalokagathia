@@ -15,6 +15,7 @@ import { ControlPanelPresetCard } from './controlPanelPresetCard';
 import { ControlPanelUserPresets } from './controlPanelUserPresets';
 import { ControlPanelPresetLibraryIO } from './controlPanelPresetLibraryIO';
 import { ControlPanelContentProps, NoticeBanner } from './controlPanelTabsShared';
+import { useT } from '../lib/i18n';
 
 /**
  * Named reuse units (Layer 1 WP10 phase C wiring of the
@@ -87,6 +88,7 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
   setPresetName,
   userPresets,
 }) => {
+  const t = useT();
   const [searchQuery, setSearchQuery] = React.useState('');
   const [categoryFilter, setCategoryFilter] = React.useState<(typeof PRESET_CATEGORY_OPTIONS)[number]>('All');
   // Hierarchy (系統 > 家族) narrowing, stage-4 slice S8. Both
@@ -192,7 +194,7 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
               handleCreatePreset();
             }
           }}
-          placeholder="New preset name"
+          placeholder={t('preset.groups.namePlaceholder')}
           className="w-full bg-white/5 border border-white/10 rounded px-3 py-2 text-xs tracking-wide outline-none focus:border-white/40"
         />
         <button
@@ -200,7 +202,7 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
           disabled={!presetName.trim()}
           className="px-3 py-2 text-[10px] font-bold uppercase rounded border border-white/20 bg-white text-black disabled:opacity-30 disabled:cursor-not-allowed"
         >
-          Save New
+          {t('preset.groups.saveNew')}
         </button>
       </div>
     )}

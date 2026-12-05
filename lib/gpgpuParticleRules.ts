@@ -120,7 +120,16 @@ export type ParticleRuleAction =
   | { type: 'vel-cap'; max: number }
   | { type: 'vel-align'; direction: [number, number, number]; amount: number }
   | { type: 'time-scale'; factor: number }
-  | { type: 'pose'; size: number; align: boolean };
+  | { type: 'pose'; size: number; align: boolean }
+  // Randomisation (bundle3 unit RULE-RANDOM): blend the
+  // velocity direction toward a deterministic per-particle
+  // pseudo-random direction by `amount`, speed preserved.
+  // The stream is derived from the rule id, so different
+  // rules randomise differently and a scene replays exactly.
+  // Semantics are fixed by the live twin (see
+  // lib/gpgpuParticleRulesLive.ts, velRand).
+  | { type: 'rand'; amount: number }
+  | { type: 'switch'; pinned: boolean };
 
 export interface ParticleRule {
   id: string;
@@ -206,6 +215,14 @@ function parseAction(raw: unknown): ParticleRuleAction | null {
   if (raw.type === 'pose') {
     if (typeof raw.size !== 'number' || !Number.isFinite(raw.size)) return null;
     return { type: 'pose', size: Math.max(0, raw.size), align: raw.align === true };
+  }
+  if (raw.type === 'rand') {
+    if (typeof raw.amount !== 'number' || !Number.isFinite(raw.amount)) return null;
+    return { type: 'rand', amount: clamp01(raw.amount) };
+  }
+  if (raw.type === 'switch') {
+    if (typeof raw.pinned !== 'boolean') return null;
+    return { type: 'switch', pinned: raw.pinned };
   }
   if (raw.type === 'color') {
     const color = raw.color;

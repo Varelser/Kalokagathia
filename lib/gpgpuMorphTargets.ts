@@ -123,6 +123,10 @@ export const GPGPU_MORPH_TARGETS: readonly GpgpuMorphTargetKind[] = [
   // 'polygon' (Phase AW) appends after 'contour' for the same
   // reason: a regular-polygon plate (lib polygon radius grammar).
   'polygon',
+  // 'freestyle' (render family) appends after 'polygon' for
+  // the same reason: the extracted line set of the shared
+  // OBJ source (lib/freestyleEdges.ts) as a point cloud.
+  'freestyle',
 ] as const;
 
 export interface MorphMediaMap {
@@ -308,6 +312,15 @@ export interface GpgpuMorphTargetBuildOptions {
    * shell, like a missing media map.
    */
   dataPoints?: ArrayLike<number> | null;
+  /**
+   * Freestyle edge point cloud for the freestyle target
+   * (render family, lib/freestyleEdges.ts): flat xyz
+   * triples in the unit-sphere convention (centred,
+   * bounding radius 1), the same convention as objPoints.
+   * Null (no usable cloud) falls back to a shell, like a
+   * missing media map.
+   */
+  freestylePoints?: ArrayLike<number> | null;
   /**
    * Path geometry for the svg target (Phase S, lib/pathGeometry.ts):
    * the same SVG document viewed as ordered subpaths with true
@@ -1971,7 +1984,7 @@ export function buildGpgpuMorphTargetDataWithNormals(options: GpgpuMorphTargetBu
    *  (defensive fallback to the sites division). */
   fragmentRestoreApplied: boolean;
 } {
-  const { texSize, target, worldScale, jitter, seed, mediaMap, svgPoints, objPoints, objNormals, replica, terrain, dataPoints, pathGeometry, path, mask, form, textOnPath, fracture, rigidFracture, fragmentRestore, scatter, contourGeometry, polygonSides, pathJitter } = options;
+  const { texSize, target, worldScale, jitter, seed, mediaMap, svgPoints, objPoints, objNormals, replica, terrain, dataPoints, freestylePoints, pathGeometry, path, mask, form, textOnPath, fracture, rigidFracture, fragmentRestore, scatter, contourGeometry, polygonSides, pathJitter } = options;
   const formActive = isFormDeformationActive(form);
   // Deform stack (Layer 1 WP8 phase A): resolved once; null
   // unless a non-empty stack was supplied, so the legacy bake
@@ -2001,6 +2014,10 @@ export function buildGpgpuMorphTargetDataWithNormals(options: GpgpuMorphTargetBu
   // cloud, counted like the obj cloud; 0 (no cloud registered)
   // takes the shell fallback below, exactly like obj.
   const dataPointCount = target === 'data' && dataPoints ? Math.floor(dataPoints.length / 3) : 0;
+  // Freestyle edges (render family): the freestyle target's
+  // line cloud, counted like the obj cloud; 0 (no usable
+  // cloud) takes the shell fallback below, exactly like obj.
+  const freestylePointCount = target === 'freestyle' && freestylePoints ? Math.floor(freestylePoints.length / 3) : 0;
   // Stamp 'obj' shape (Phase AA3): on the svg target the OBJ cloud
   // is a stamp PATTERN source, not the placement itself, so it is
   // counted separately (the obj placement branch above stays gated
@@ -2166,6 +2183,29 @@ export function buildGpgpuMorphTargetDataWithNormals(options: GpgpuMorphTargetBu
       tz = dataPoints[pick + 2] ?? 0;
     } else if (target === 'data') {
       // data requested but no cloud registered: shell fallback
+      // (as obj / media).
+      const phi = Math.acos(2 * s - 1);
+      tx = 0.9 * Math.sin(phi) * Math.cos(h1 * TAU);
+      ty = 0.9 * Math.sin(phi) * Math.sin(h1 * TAU);
+      tz = 0.9 * Math.cos(phi);
+      const shellLen = Math.hypot(tx, ty, tz);
+      if (shellLen > 1e-9) {
+        nnx = tx / shellLen;
+        nny = ty / shellLen;
+        nnz = tz / shellLen;
+      }
+    } else if (freestylePointCount > 0 && freestylePoints) {
+      // Freestyle edges (render family,
+      // lib/freestyleEdges.ts): the extracted line cloud,
+      // already in the unit-sphere convention — a seeded
+      // uniform pick, the obj branch's exact form.
+      const pick = Math.floor(rng() * freestylePointCount) * 3;
+      tx = freestylePoints[pick] ?? 0;
+      ty = freestylePoints[pick + 1] ?? 0;
+      tz = freestylePoints[pick + 2] ?? 0;
+    } else if (target === 'freestyle') {
+      // freestyle requested but no usable cloud (empty
+      // source or every class off): shell fallback
       // (as obj / media).
       const phi = Math.acos(2 * s - 1);
       tx = 0.9 * Math.sin(phi) * Math.cos(h1 * TAU);

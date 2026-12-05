@@ -143,6 +143,7 @@ const AttrSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, update
   const [groupPickB, setGroupPickB] = React.useState('');
   const [groupOp, setGroupOp] = React.useState<'union' | 'intersection'>('union');
   const [groupNote, setGroupNote] = React.useState('');
+  const [displayEditId, setDisplayEditId] = React.useState<string | null>(null);
   const saveGroupDefs = (next: GpgpuGroupDef[]) => {
     const text = serializeGpgpuGroups(next);
     if (text === null) {
@@ -154,6 +155,30 @@ const AttrSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, update
       updateConfig('gpgpuGroupRef', '');
     }
     setGroupNote('');
+  };
+  // Group display rules (family 7 remainder): the per-def
+  // visibility / colour opinions ride the def itself. A
+  // patch field set to undefined clears that opinion; when
+  // both opinions are gone the display field leaves the def
+  // entirely, so rule-free payloads stay byte-identical.
+  const setGroupDisplay = (def: GpgpuGroupDef, patch: { visible?: boolean | undefined; color?: string | undefined }) => {
+    const next: { visible?: boolean; color?: string } = { ...(def.display ?? {}) };
+    if ('visible' in patch) {
+      if (patch.visible === undefined) delete next.visible; else next.visible = patch.visible;
+    }
+    if ('color' in patch) {
+      if (patch.color === undefined) delete next.color; else next.color = patch.color;
+    }
+    const hasRule = next.visible !== undefined || next.color !== undefined;
+    saveGroupDefs(groupDefs.map((d) => (d.id === def.id ? { ...d, display: hasRule ? next : undefined } : d)));
+  };
+  const groupDisplaySummary = (def: GpgpuGroupDef): string => {
+    if (!def.display) return '';
+    const parts: string[] = [];
+    if (def.display.visible === false) parts.push('非表示');
+    if (def.display.visible === true) parts.push('表示');
+    if (def.display.color) parts.push(def.display.color);
+    return parts.length > 0 ? ` ・${parts.join(' ')}` : '';
   };
   const createGroupFromLegacy = () => {
     const def: GpgpuGroupDef = {
@@ -409,12 +434,44 @@ const AttrSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, update
         </>
       )}
       {groupDefs.map((def) => (
-        <div key={def.id} className="mt-1 flex items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-[11px] text-white/90">{def.name}<span className="text-white/50"> — {groupKindLabel(def)}</span></span>
-          {def.source.kind !== 'snapshot' && (
-            <button type="button" onClick={() => freezeGroup(def.id)} className="shrink-0 rounded border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-white/80 hover:border-white/40">凍結</button>
+        <div key={def.id}>
+          <div className="mt-1 flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-[11px] text-white/90">{def.name}<span className="text-white/50"> — {groupKindLabel(def)}{groupDisplaySummary(def)}</span></span>
+            <button type="button" onClick={() => setDisplayEditId(displayEditId === def.id ? null : def.id)} className="shrink-0 rounded border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-white/80 hover:border-white/40">表示ルール</button>
+            {def.source.kind !== 'snapshot' && (
+              <button type="button" onClick={() => freezeGroup(def.id)} className="shrink-0 rounded border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-white/80 hover:border-white/40">凍結</button>
+            )}
+            <button type="button" onClick={() => saveGroupDefs(groupDefs.filter((d) => d.id !== def.id))} className="shrink-0 rounded border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-white/80 hover:border-white/40">削除</button>
+          </div>
+          {displayEditId === def.id && (
+            <div className="mb-1 ml-2 mt-1 flex items-center gap-2">
+              <div className="min-w-0 flex-1 [&_select]:mb-0">
+                <AttrSelect
+                  label="表示（メンバー）"
+                  value={def.display?.visible === undefined ? '' : def.display.visible ? 'show' : 'hide'}
+                  options={[
+                    { label: '指定なし', val: '' },
+                    { label: '表示', val: 'show' },
+                    { label: '非表示', val: 'hide' },
+                  ]}
+                  onChange={(v) => setGroupDisplay(def, { visible: v === '' ? undefined : v === 'show' })}
+                />
+              </div>
+              <label className="flex shrink-0 items-center gap-1 text-[10px] text-white/70">
+                色
+                <input
+                  type="color"
+                  value={def.display?.color ?? '#ffffff'}
+                  onChange={(e) => setGroupDisplay(def, { color: e.target.value })}
+                  className="h-6 w-9 cursor-pointer rounded border border-white/15 bg-white/5"
+                  aria-label="Group display colour"
+                />
+              </label>
+              {def.display?.color && (
+                <button type="button" onClick={() => setGroupDisplay(def, { color: undefined })} className="shrink-0 rounded border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-white/80 hover:border-white/40">色を消す</button>
+              )}
+            </div>
           )}
-          <button type="button" onClick={() => saveGroupDefs(groupDefs.filter((d) => d.id !== def.id))} className="shrink-0 rounded border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-white/80 hover:border-white/40">削除</button>
         </div>
       ))}
       <div className="mt-2 flex items-center gap-2">
@@ -805,6 +862,12 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
         </div>
       )}
       <Toggle label="Kin Spawn （同系スポーン — 主プールへの生成）" value={config.gpgpuSpawnKinEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuSpawnKinEnabled', v)} />
+      {config.gpgpuSpawnKinEnabled && (
+        <>
+          <Toggle label="Kin Spawn On Death （死亡も契機にする）" value={config.gpgpuSpawnKinOnDeath} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuSpawnKinOnDeath', v)} />
+          <Toggle label="Kin Spawn On Collision （衝突も契機にする）" value={config.gpgpuSpawnKinOnCollision} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuSpawnKinOnCollision', v)} />
+        </>
+      )}
       {config.gpgpuSpawnKinEnabled && (
         <>
           <Slider label="Kin Spawn Max Total （総量上限・場面全体の子の総数）" value={config.gpgpuSpawnKinMaxTotal} min={0} max={1000000} step={1} onChange={(v) => updateConfig('gpgpuSpawnKinMaxTotal', Math.round(v))} />
@@ -1344,6 +1407,10 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
                 山ソルバ On の間、近傍は完全探索として解決されます（テクスチャ上限の GPU では間引きに縮退します）。XSPH は近傍の動きが落ち着いた粒子にだけ自動で効きます。
               </div>
             </>
+          )}
+          <Toggle label="PBF Density （密度拘束・XPBD系）" value={config.gpgpuPbfDensityEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuPbfDensityEnabled', v)} />
+          {config.gpgpuPbfDensityEnabled && (
+            <Slider label="PBF Compliance （コンプライアンス α）" value={config.gpgpuPbfDensityCompliance} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbfDensityCompliance', v)} />
           )}
           <Toggle label="DEM Engine （接触履歴つき・WebGPU経路）" value={config.gpgpuGrainsDemEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuGrainsDemEnabled', v)} />
           {config.gpgpuGrainsDemEnabled && (

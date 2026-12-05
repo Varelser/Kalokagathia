@@ -16,6 +16,7 @@ import { extractTextLumaMap } from './controlPanelPartsSourceMediaUtils';
 import { getNoiseFieldLuma } from '../lib/mapSourceSupply';
 import { textLayoutOptionsFromTextMap } from '../lib/textColumnLayout';
 import { buildContourGeometryOption, buildTextOnPathOption } from './useGpgpuRuntime';
+import { buildFreestylePointsOption } from '../lib/freestyleEdges';
 import { resolveMorphTextFont } from '../lib/gpgpuEmissionSource';
 import { sampleSvgPointCloud } from '../lib/svgMorph';
 import { parseSvgPathGeometry } from '../lib/pathGeometry';
@@ -138,12 +139,16 @@ function computeMorphBakeExtras(config: ParticleConfig): CpuMorphBakeExtras {
   // Contour target (Phase AM): same shared builder the GPU
   // paths use, so the CPU bake traces identically.
   const contourGeometry = buildContourGeometryOption(config);
+  // Freestyle target (render family): same shared builder
+  // the GPU paths use, so the CPU bake draws the same lines.
+  const freestylePoints = buildFreestylePointsOption(config);
   return {
     mediaMap,
     svgPoints,
     pathGeometry,
     textOnPath,
     contourGeometry,
+    freestylePoints,
     objPoints: objSample ? objSample.points : null,
     // Phase X2: the sample's normals feed the OBJ normal kick.
     objNormals: objSample ? objSample.normals : null,

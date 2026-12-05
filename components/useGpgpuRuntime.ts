@@ -19,6 +19,7 @@ import { resolveEmitLightPos } from '../lib/gpgpuLightUnits';
 import { fieldGroupGateActive, fieldLayerSlotAttrActive } from '../lib/gpgpuFieldInstances';
 import { localTimeVariantActive } from '../lib/gpgpuLocalTime';
 import { buildCrowdBehaviorMultipliers, crowdBehaviorSupplyStands } from '../lib/gpgpuCrowdBehavior';
+import { buildGroupDisplayData, groupDisplaySupplyStands } from '../lib/gpgpuGroupDisplay';
 import { b3SlotAttrActive } from '../lib/gpgpuSpeedDragSpin';
 import { ruleVelEffectsActive } from '../lib/gpgpuRuleVelEffects';
 import { resolvePathFollow } from '../lib/gpgpuPathFollow';
@@ -34,6 +35,7 @@ import { setBakedSpeciesData } from '../lib/speciesAllocation';
 import { planVerticalTextOnPath, splitTextOnPathGlyphs, type TextGlyphRaster } from '../lib/gpgpuTextOnPath';
 import type { TextColumnAdjustments } from '../lib/textColumnLayout';
 import { traceContourGeometry } from '../lib/contourTrace';
+import { buildFreestylePointsOption } from '../lib/freestyleEdges';
 import { fractureOptionFromConfig } from '../lib/voronoiFracture';
 import {
   applyLiveFractureComposite,
@@ -61,6 +63,12 @@ import { sampleSvgPointCloud } from '../lib/svgMorph';
 import { parseSvgPathGeometry, type PathGeometry } from '../lib/pathGeometry';
 import { sampleObjPointCloudWithNormals } from '../lib/objMorph';
 import { getSceneGeneration, noteGpgpuBackendSettled } from '../lib/sceneGeneration';
+import {
+  getGpuDeviceHealthState,
+  reportWebglContextLost,
+  reportWebglContextRestored,
+  subscribeGpuDeviceHealth,
+} from '../lib/gpuDeviceHealth';
 import { useDebouncedValue, TERRAIN_EROSION_DEBOUNCE_MS } from '../lib/useDebouncedValue';
 import {
   initWebGPUCompute,
@@ -284,6 +292,7 @@ function createFlip3dTargets(
   gl: THREE.WebGLRenderer,
   resolution: number,
   floatLinear: boolean,
+  particleTexW: number,
 ): Flip3dTargets | null {
   const layout = PYRO_GRID_LAYOUTS[resolution];
   const size = pyroGridAtlasSize(resolution);
@@ -300,6 +309,10 @@ function createFlip3dTargets(
     scratch: makePyroFieldRT(size.width, size.height, floatLinear),
     curv: makePyroFieldRT(size.width, size.height, false),
     atlasVelBase: makePyroFieldRT(merged.mergedWidth, merged.mergedHeight, floatLinear),
+    affineA: makePyroFieldRT(particleTexW * 3, particleTexW, false),
+    affineB: makePyroFieldRT(particleTexW * 3, particleTexW, false),
+    affinePingIsA: true,
+    particleTexW,
     mergedTilesX: merged.cols,
     mergedTilesY: merged.mergedRows,
     mergedAtlasWidth: merged.mergedWidth,
@@ -329,7 +342,7 @@ function createFlip3dTargets(
   copyMat.blending = THREE.NoBlending;
   const copyMesh = new THREE.Mesh(copyGeo, copyMat);
   copyScene.add(copyMesh);
-  for (const rt of [targets.velA, targets.velB, targets.presA, targets.presB, targets.transfer, targets.phiA, targets.phiB, targets.scratch, targets.curv, targets.atlasVelBase]) {
+  for (const rt of [targets.velA, targets.velB, targets.presA, targets.presB, targets.transfer, targets.phiA, targets.phiB, targets.scratch, targets.curv, targets.atlasVelBase, targets.affineA, targets.affineB]) {
     gl.setRenderTarget(rt);
     gl.render(copyScene, copyCam);
   }
@@ -578,6 +591,11 @@ export type GpgpuRuntimeRefs = {
   // baked over the attribute data and read by the velocity
   // pass's behaviour block (null while the supply is down).
   crowdBehaviorTexRef: MutableRefObject<THREE.DataTexture | null>;
+  // Group display rules (family 7 remainder): the baked
+  // per-particle display resolution (colour override +
+  // visibility) over the attribute data, read by the points
+  // draw (null while no group authors a display rule).
+  groupDisplayTexRef: MutableRefObject<THREE.DataTexture | null>;
   attrTexRef: MutableRefObject<THREE.DataTexture | null>;
   attrTex2Ref: MutableRefObject<THREE.DataTexture | null>;
   fluidRTARef: MutableRefObject<THREE.WebGLRenderTarget | null>;
@@ -925,6 +943,9 @@ export function buildMorphBakeData(
   // Contour target (Phase AM): shared builder — see
   // buildContourGeometryOption above.
   const contourGeometry = buildContourGeometryOption(config);
+  // Freestyle target (render family): shared builder in
+  // lib/freestyleEdges.ts — non-null only for that target.
+  const freestylePoints = buildFreestylePointsOption(config);
   // Phase AA3: in 'stamp' path mode with the 'obj' stamp shape, the
   // OBJ cloud is also sampled on the svg target (as a stamp pattern).
   const objSample = config.gpgpuMorphTarget === 'obj'
@@ -973,6 +994,7 @@ export function buildMorphBakeData(
     },
     objPoints: objSample ? objSample.points : null,
     objNormals: objSample ? objSample.normals : null,
+    freestylePoints,
     replica: {
       count: config.gpgpuMorphReplicaCount,
       spacing: config.gpgpuMorphReplicaSpacing,
@@ -1072,6 +1094,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   const morphNormalTexRef = useRef<THREE.DataTexture | null>(null);
   const emitCloudTexRef = useRef<THREE.DataTexture | null>(null);
   const crowdBehaviorTexRef = useRef<THREE.DataTexture | null>(null);
+  const groupDisplayTexRef = useRef<THREE.DataTexture | null>(null);
   const emitRefCloudTexRef = useRef<THREE.DataTexture | null>(null);
   // Live fracture consumption (Grammar 2.0 stage 1, fracture
   // follow-up): the trigger gate the scene's REP readback
@@ -1178,7 +1201,19 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // toggle changed and the main effect did not rerun.
   const initDataRef = useRef<{ posData: Float32Array; velData: Float32Array } | null>(null);
   const webgpuStateRef = useRef<WebGPUComputeState | null>(null);
+  // Generation of the latest WebGPU init started by the
+  // seed effect. An init that finishes after a newer seed
+  // (or after cleanup) is stale: its state is destroyed and
+  // it must not overwrite the current state (audit 2-1).
+  const webgpuInitGenRef = useRef(0);
   const webgpuPosTexRef = useRef<THREE.DataTexture | null>(null);
+  // GPU device-loss recovery (audit fix 2): bumping this
+  // nonce re-runs the seed effect, which destroys the dead
+  // state and re-initialises. Automatic recovery is capped
+  // (see the health subscription below) so a permanently
+  // dead GPU cannot reseed in a loop.
+  const [gpuRecoveryNonce, setGpuRecoveryNonce] = useState(0);
+  const gpuRecoveryAttemptsRef = useRef<number[]>([]);
   const webgpuPingIsARef = useRef(true);
 
   // Light position deps for the reseed effects below (Phase T):
@@ -1639,7 +1674,15 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     const wgMorph = buildMorphBakeData(config, texSize);
     // Phase X3: the companion normal cloud travels with the target
     // cloud so the WGSL velocity pass can run the OBJ normal kick.
+    const initGen = ++webgpuInitGenRef.current;
     initWebGPUCompute(texSize, wgPos, wgVel, wgMorph ? wgMorph.data : null, wgMorph ? wgMorph.normalData : null).then((state) => {
+      if (initGen !== webgpuInitGenRef.current) {
+        // A newer seed superseded this init while it was in
+        // flight: drop the late state instead of overwriting
+        // the current one (and leaking the newer one).
+        if (state) destroyWebGPUCompute(state);
+        return;
+      }
       noteGpgpuBackendSettled(getSceneGeneration());
       webgpuStateRef.current = state;
       // Phase 28 (9-5): hand the new state the current attribute
@@ -1660,9 +1703,21 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
         dt.needsUpdate = true;
         webgpuPosTexRef.current = dt;
       }
+    }).catch((err: unknown) => {
+      if (initGen !== webgpuInitGenRef.current) return;
+      // Init failed after the device was created: settle the
+      // backend wait and stay on the WebGL path (the state
+      // ref is already null) instead of an unhandled
+      // rejection leaving the WebGPU path silently dead
+      // until the next reseed (audit 2-1).
+      console.error('[gpgpu] WebGPU compute init failed; continuing on the WebGL path.', err);
+      noteGpgpuBackendSettled(getSceneGeneration());
     });
 
     return () => {
+      // Any init still in flight is now stale; its late
+      // completion destroys its own state (audit 2-1).
+      webgpuInitGenRef.current++;
       rtRef.current?.posA.dispose();
       rtRef.current?.posB.dispose();
       rtRef.current?.velA.dispose();
@@ -1733,7 +1788,51 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     // Emitter list (Layer 1 WP4): the bake reads the authored
     // list, so changing it reseeds the pool with the list law.
     config.gpgpuEmitters,
-    lightPosDepX, lightPosDepY, lightPosDepZ]);
+    lightPosDepX, lightPosDepY, lightPosDepZ,
+    // GPU device-loss recovery (audit fix 2).
+    gpuRecoveryNonce]);
+
+  // GPU device-loss recovery (audit fix 2): when the health
+  // store reports that the current WebGPU device was lost,
+  // rebuild through the seed effect. At most 3 automatic
+  // recoveries inside a minute; beyond that the notice in
+  // the layout stays up and the user reloads.
+  useEffect(() => {
+    let lastEpoch = getGpuDeviceHealthState().epoch;
+    return subscribeGpuDeviceHealth(() => {
+      const health = getGpuDeviceHealthState();
+      if (health.epoch === lastEpoch) return;
+      lastEpoch = health.epoch;
+      if (!health.webgpuLost || health.webgpuLost.epoch !== health.epoch) return;
+      const now = Date.now();
+      const attempts = gpuRecoveryAttemptsRef.current.filter((t) => now - t < 60000);
+      if (attempts.length >= 3) return;
+      attempts.push(now);
+      gpuRecoveryAttemptsRef.current = attempts;
+      setGpuRecoveryNonce((n) => n + 1);
+    });
+  }, []);
+
+  // WebGL context loss (audit fix 2): preventDefault is what
+  // allows the context to be restored at all; on restore the
+  // seed rebuilds the render targets.
+  useEffect(() => {
+    const canvas = gl.domElement;
+    const onLost = (event: Event) => {
+      event.preventDefault();
+      reportWebglContextLost();
+    };
+    const onRestored = () => {
+      reportWebglContextRestored();
+      setGpuRecoveryNonce((n) => n + 1);
+    };
+    canvas.addEventListener('webglcontextlost', onLost);
+    canvas.addEventListener('webglcontextrestored', onRestored);
+    return () => {
+      canvas.removeEventListener('webglcontextlost', onLost);
+      canvas.removeEventListener('webglcontextrestored', onRestored);
+    };
+  }, [gl]);
 
   // Initial State (Grammar 2.0 stage 3, slice S1): the live
   // applier for lib/gpgpuInitialState.ts. It writes a restored
@@ -2135,7 +2234,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     disposeFlip3dTargets(flip3dRef.current);
     flip3dRef.current = null;
     if (!flip3dResolution) return;
-    flip3dRef.current = createFlip3dTargets(gl, flip3dResolution, pyroSupport.floatLinearFiltering);
+    flip3dRef.current = createFlip3dTargets(gl, flip3dResolution, pyroSupport.floatLinearFiltering, texSize);
     return () => {
       disposeFlip3dTargets(flip3dRef.current);
       flip3dRef.current = null;
@@ -2561,6 +2660,13 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // Polygon sides / path jitter (Phase AW).
   const morphPolygonSides = config.gpgpuMorphPolygonSides;
   const morphPathJitter = config.layer1LineJitterPaths ? config.layer1LineJitter : 0;
+  // Freestyle keys (render family): the extraction inputs
+  // of the freestyle target, captured like the polygon
+  // sides so a change re-runs this bake.
+  const morphFreestyleCreaseAngle = config.gpgpuFreestyleCreaseAngle;
+  const morphFreestyleSilhouette = config.gpgpuFreestyleSilhouette;
+  const morphFreestyleCrease = config.gpgpuFreestyleCrease;
+  const morphFreestyleBorder = config.gpgpuFreestyleBorder;
   const morphDisperseAmount = config.gpgpuMorphDisperseAmount;
   const morphDisperseDirection = config.gpgpuMorphDisperseDirection;
   const morphTwistAmount = config.gpgpuMorphTwistAmount;
@@ -2657,6 +2763,9 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     // in this effect's dependency list, so a change re-runs the
     // bake exactly like the other option builders.
     const contourGeometry = buildContourGeometryOption(config);
+    // Freestyle target (render family): shared builder in
+    // lib/freestyleEdges.ts — non-null only for that target.
+    const freestylePoints = buildFreestylePointsOption(config);
     // obj (Phase J, modes + normals in Phase O): re-sample the
     // imported OBJ source text in the selected mode; null (no usable
     // geometry) falls back to the shell inside the bake, exactly like
@@ -2744,6 +2853,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       },
       objPoints,
       objNormals,
+      freestylePoints,
       // Replica grammar (Phase K): count 1 reproduces the legacy
       // bake exactly; higher counts split the same point budget into
       // offset copies (see lib/gpgpuMorphTargets.ts).
@@ -3068,6 +3178,10 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     morphContourThreshold,
     morphPolygonSides,
     morphPathJitter,
+    morphFreestyleCreaseAngle,
+    morphFreestyleSilhouette,
+    morphFreestyleCrease,
+    morphFreestyleBorder,
     morphDisperseAmount,
     morphDisperseDirection,
     morphTwistAmount,
@@ -3329,7 +3443,12 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // over the attribute data (group membership reads it), so
   // the bake stands while the supply stands.
   const crowdBehaviorAttrStands = crowdBehaviorSupplyStands(config);
-  const attrSignature = (attrConsumers.anyActive || particleRules.length > 0 || liveRepStands || inheritAttrStands || fieldLayerAttrStands || b3AttrStands || ruleVelFxAttrStands || pathFollowAttachAttrStands || orientAttrStands || spriteFrameAttrStands || fieldGroupGateAttrStands || localTimeAttrStands || crowdBehaviorAttrStands)
+  // Group display rules (family 7 remainder): the display
+  // resolution is baked over the attribute data (group
+  // membership reads it), so the bake stands while any
+  // group carries an effective display rule.
+  const groupDisplayAttrStands = groupDisplaySupplyStands(config);
+  const attrSignature = (attrConsumers.anyActive || particleRules.length > 0 || liveRepStands || inheritAttrStands || fieldLayerAttrStands || b3AttrStands || ruleVelFxAttrStands || pathFollowAttachAttrStands || orientAttrStands || spriteFrameAttrStands || fieldGroupGateAttrStands || localTimeAttrStands || crowdBehaviorAttrStands || groupDisplayAttrStands)
     ? [
       texSize,
       config.gpgpuSeed,
@@ -3374,6 +3493,10 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       // of the multiplier bake — only while the supply
       // stands, so legacy signatures stay untouched.
       crowdBehaviorAttrStands ? JSON.stringify([config.gpgpuCrowdStates ?? '', config.gpgpuCrowdVariation ?? 0, config.gpgpuGroupsData ?? '']) : '',
+      // Group display rules: the group definitions are an
+      // input of the display bake — only while the supply
+      // stands, so legacy signatures stay untouched.
+      groupDisplayAttrStands ? JSON.stringify([config.gpgpuGroupsData ?? '']) : '',
     ].join('|')
     : '';
   useEffect(() => {
@@ -3381,6 +3504,8 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     attrTexRef.current = null;
     crowdBehaviorTexRef.current?.dispose();
     crowdBehaviorTexRef.current = null;
+    groupDisplayTexRef.current?.dispose();
+    groupDisplayTexRef.current = null;
     if (!attrSignature || !initDataRef.current) {
       // Phase 28 (9-5): no bake — the WGSL mirror must read
       // zeros again (the WebGL passes see a null texture and
@@ -3513,6 +3638,15 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       crowdTex.needsUpdate = true;
       crowdBehaviorTexRef.current = crowdTex;
     }
+    // Group display rules (family 7 remainder): the display
+    // resolution over this bake (group membership reads the
+    // stage-1 attribute data, the shared evaluator's input).
+    const groupDisplayData = buildGroupDisplayData(config, data, texSize * texSize);
+    if (groupDisplayData) {
+      const displayTex = new THREE.DataTexture(groupDisplayData, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+      displayTex.needsUpdate = true;
+      groupDisplayTexRef.current = displayTex;
+    }
     // Phase 28 (9-5): mirror the same array into the WebGPU
     // attribute texture (the WGSL steering state mode reads
     // it). If the state has not landed yet, the init
@@ -3527,6 +3661,10 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       if (crowdBehaviorTexRef.current) {
         crowdBehaviorTexRef.current.dispose();
         crowdBehaviorTexRef.current = null;
+      }
+      if (groupDisplayTexRef.current) {
+        groupDisplayTexRef.current.dispose();
+        groupDisplayTexRef.current = null;
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3643,6 +3781,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     emitCloudTexRef,
     emitRefCloudTexRef,
     crowdBehaviorTexRef,
+    groupDisplayTexRef,
     attrTexRef,
     attrTex2Ref,
     fluidRTARef,

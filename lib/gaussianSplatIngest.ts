@@ -513,9 +513,25 @@ export function parseGaussianSplatPly(buffer: ArrayBuffer, version = 0): SplatCo
     }
   } else {
     const nextToken = makeAsciiTokenReader(bytes, headerEnd);
+    // EOF is tracked apart from the value NaN
+    // (REVIEW2B-S3-6): a token that is absent — the
+    // declared body is not there — is not the same as
+    // a token that is present but non-finite. A
+    // present-but-non-finite f_rest value still drops
+    // the set to DC-only (the SHREAD design decision,
+    // unchanged); a missing token means the file is
+    // truncated, and a structurally broken file is
+    // rejected whole (the module's documented stance,
+    // and what the binary path's length check already
+    // does), wherever in the body the tokens run out.
+    let hitEof = false;
     const take = (): number => {
       const token = nextToken();
-      return token === null ? NaN : Number(token);
+      if (token === null) {
+        hitEof = true;
+        return NaN;
+      }
+      return Number(token);
     };
     // Consume any elements before the vertex element.
     for (let e = 0; e < vertexIndex; e++) {
@@ -532,9 +548,11 @@ export function parseGaussianSplatPly(buffer: ArrayBuffer, version = 0): SplatCo
         }
       }
     }
+    if (hitEof) return null;
     for (let i = 0; i < count; i++) {
       const rowValues = new Float64Array(numProps);
       for (let j = 0; j < numProps; j++) rowValues[j] = take();
+      if (hitEof) return null;
       for (let r = 0; r < PLY_REQUIRED_PROPS.length; r++) {
         raw[i * PLY_REQUIRED_PROPS.length + r] = rowValues[requiredIdx[r]];
       }

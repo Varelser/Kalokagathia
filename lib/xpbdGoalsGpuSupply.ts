@@ -25,7 +25,7 @@ import type { ParticleConfig } from '../types';
 import {
   evaluateXpbdGoal,
   parseXpbdGoals,
-  xpbdGoalKindId,
+  xpbdGoalSupplyKindId,
   type XpbdGoal,
   XPBD_GOAL_MAX,
 } from './xpbdGoals';
@@ -144,7 +144,7 @@ export function buildXpbdGoalsGpuSupply(
     for (let k = 0; k < 4; k++) goalData[gi * 4 + k] = goal.indices[k] ?? 0;
     paramData[gi * 4] = goal.target;
     paramData[gi * 4 + 1] = goal.compliance;
-    paramData[gi * 4 + 2] = xpbdGoalKindId(goal.kind);
+    paramData[gi * 4 + 2] = xpbdGoalSupplyKindId(goal);
     paramData[gi * 4 + 3] = goal.indices.length;
     if (goal.targetPos) {
       anchorData[gi * 4] = goal.targetPos[0];
@@ -227,7 +227,8 @@ export function simulateXpbdGoalsLambdaPass(args: {
       denom += w * (g.x * g.x + g.y * g.y + g.z * g.z);
     }
     if (denom + alphaTilde <= 0) return;
-    out[gi] = xpbdDeltaLambda(ev.c, 0, alphaTilde, denom);
+    const dl = xpbdDeltaLambda(ev.c, 0, alphaTilde, denom);
+    out[gi] = goal.kind === 'collide' && dl < 0 ? 0 : dl;
   });
   return out;
 }

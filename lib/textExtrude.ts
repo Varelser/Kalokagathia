@@ -280,8 +280,18 @@ export type TextExtrudeLayoutResult =
 // advance downward and columns progress right to left.
 // Stage 1 covers the basic stacking form, the punctuation
 // advance adjustment, letter spacing, the line/column
-// pitch and the alignment. Tate-chu-yoko, punctuation
-// rotation and kinsoku rules are NOT in stage 1.
+// pitch and the alignment.
+//
+// ── Typesetting rules (text grammar, stage 2) ──
+// Stage 2 adds the vertical typesetting rules, applied
+// only in vertical writing while the typesettingRules
+// option is on: tate-chu-yoko (a short run of half-width
+// alphanumerics set sideways inside one cell), rotation
+// of the punctuation whose orientation follows the
+// writing direction, and kinsoku (line-start / line-end
+// prohibition) across the explicit line breaks. With the
+// option off — and in horizontal writing regardless of
+// the option — the layout is the stage-1 form exactly.
 
 export interface TextLayoutOptions {
   writingMode?: 'horizontal' | 'vertical';
@@ -291,6 +301,8 @@ export interface TextLayoutOptions {
    *  0 / absent = TEXT_EXTRUDE_LINE_HEIGHT_EM. */
   linePitchEm?: number;
   align?: 'start' | 'center' | 'end';
+  /** Stage 2 typesetting rules (vertical writing only). */
+  typesettingRules?: boolean;
 }
 
 /** Punctuation whose advance is compressed in vertical
@@ -302,11 +314,73 @@ export function isVerticalPunctuation(ch: string): boolean {
   return TEXT_VERTICAL_PUNCTUATION.has(ch);
 }
 
+/** Advance of one tate-chu-yoko cell along the column, em.
+ *  A run of 2–4 half-width alphanumeric characters is set
+ *  sideways inside a single cell of this advance. */
+export const TEXT_TATECHUYOKO_CELL_EM = 1;
+
+/** Longest half-width alphanumeric run set as tate-chu-yoko.
+ *  A longer run is stacked vertically as a whole (its tail
+ *  is never re-judged as a new run). */
+export const TEXT_TATECHUYOKO_MAX_RUN = 4;
+
+/** Punctuation rotated 90° clockwise (around its cell
+ *  centre) in vertical writing while the stage-2 rules are
+ *  on: the long-vowel mark, dashes, brackets and the
+ *  middle dots / colon / semicolon / ellipses. */
+export const TEXT_VERTICAL_ROTATED_PUNCTUATION = new Set(Array.from('ー―—–〜～・：；…‥「」『』（）【】｛｝〈〉《》'));
+
+export function isVerticalRotatedPunctuation(ch: string): boolean {
+  return TEXT_VERTICAL_ROTATED_PUNCTUATION.has(ch);
+}
+
+function isHalfWidthAlphanumeric(ch: string): boolean {
+  return (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+}
+
+/** Characters that may not END a column (opening brackets):
+ *  kinsoku pushes them to the head of the next column. */
+export const TEXT_KINSOKU_LINE_END_FORBIDDEN = new Set(Array.from('（［｛「『【〈《〔'));
+
+/** Characters that may not START a column (closing
+ *  brackets, punctuation, small kana, the long-vowel
+ *  mark): kinsoku pulls them onto the tail of the
+ *  previous column. */
+export const TEXT_KINSOKU_LINE_START_FORBIDDEN = new Set(Array.from('）］｝」』】〉》〕、。，．・：；！？…‥ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮゕゖ'));
+
+/**
+ * Kinsoku (stage 2): rearrange the explicit lines
+ * (columns, in vertical writing) so no column starts
+ * with a line-start-forbidden character or ends with a
+ * line-end-forbidden one. A move that would empty its
+ * source column is never made, and the column count
+ * never changes. Pure: the input array is not mutated.
+ */
+export function applyTextKinsoku(lines: readonly string[]): string[] {
+  const cols = lines.map((line) => Array.from(line));
+  for (let i = 0; i + 1 < cols.length; i++) {
+    const cur = cols[i];
+    const next = cols[i + 1];
+    // Line-start prohibition: pull forbidden heads of the
+    // next column onto this column's tail.
+    while (next.length > 1 && TEXT_KINSOKU_LINE_START_FORBIDDEN.has(next[0])) {
+      cur.push(next.shift() as string);
+    }
+    // Line-end prohibition: push forbidden tails of this
+    // column onto the next column's head.
+    while (cur.length > 1 && TEXT_KINSOKU_LINE_END_FORBIDDEN.has(cur[cur.length - 1])) {
+      next.unshift(cur.pop() as string);
+    }
+  }
+  return cols.map((chars) => chars.join(''));
+}
+
 interface ResolvedTextLayoutOptions {
   vertical: boolean;
   letterSpacingEm: number;
   linePitchEm: number;
   alignFactor: number;
+  typesettingRules: boolean;
 }
 
 export function resolveTextLayoutOptions(options?: TextLayoutOptions): ResolvedTextLayoutOptions {
@@ -319,6 +393,7 @@ export function resolveTextLayoutOptions(options?: TextLayoutOptions): ResolvedT
       ? Math.min(4, pitch as number)
       : TEXT_EXTRUDE_LINE_HEIGHT_EM,
     alignFactor: options?.align === 'center' ? 0.5 : options?.align === 'end' ? 1 : 0,
+    typesettingRules: options?.typesettingRules === true,
   };
 }
 
@@ -355,26 +430,101 @@ export function layoutTextExtrudeContours(
   let glyphCount = 0;
   let advanceEm = 0;
   try {
+    // Stage 2 rules (vertical writing only): kinsoku
+    // rearranges the columns before anything is laid out.
+    const rules = opts.vertical && opts.typesettingRules;
+    const workLines = rules ? applyTextKinsoku(lines) : lines;
     // Pass 1: each line's glyph entries along the advancing
     // axis (u), with kerning, letter spacing and — in
     // vertical writing — the punctuation advance
-    // adjustment applied to the advances.
-    interface PlacedGlyph { glyph: Glyph; u: number }
+    // adjustment applied to the advances. With the stage-2
+    // rules, a run of 2–4 half-width alphanumerics forms
+    // one tate-chu-yoko cell unit instead of single glyphs.
+    interface PlacedGlyph {
+      glyph: Glyph;
+      u: number;
+      /** The glyph's natural advance, em. */
+      advanceEm: number;
+      /** Tate-chu-yoko cell membership (stage 2): the
+       *  glyph is set sideways inside the cell starting at
+       *  u, shrunk by cellScale and offset across the
+       *  column by cellDx. Absent = ordinary stacking. */
+      cellScale?: number;
+      cellDx?: number;
+      /** Punctuation rotation (stage 2). */
+      rotate?: boolean;
+    }
     const laidLines: { entries: PlacedGlyph[]; advance: number }[] = [];
-    for (let li = 0; li < lines.length; li++) {
-      const chars = Array.from(lines[li]);
+    for (let li = 0; li < workLines.length; li++) {
+      const chars = Array.from(workLines[li]);
+      // Units: single glyphs, or — with the rules — one
+      // cell for a half-width alphanumeric run of 2–4. A
+      // run of 1, or longer than the cap, stays ordinary
+      // stacking for the whole run (the tail of a long run
+      // is never re-judged as a new run).
+      const units: { start: number; end: number; cell: boolean }[] = [];
+      for (let i = 0; i < chars.length;) {
+        if (rules && isHalfWidthAlphanumeric(chars[i])) {
+          let j = i;
+          while (j < chars.length && isHalfWidthAlphanumeric(chars[j])) j += 1;
+          if (j - i >= 2 && j - i <= TEXT_TATECHUYOKO_MAX_RUN) {
+            units.push({ start: i, end: j, cell: true });
+          } else {
+            for (let k = i; k < j; k += 1) units.push({ start: k, end: k + 1, cell: false });
+          }
+          i = j;
+        } else {
+          units.push({ start: i, end: i + 1, cell: false });
+          i += 1;
+        }
+      }
       const entries: PlacedGlyph[] = [];
       let u = 0;
       let prev: Glyph | null = null;
-      for (let ci = 0; ci < chars.length; ci++) {
-        const glyph = font.charToGlyph(chars[ci]);
-        if (prev) u += font.getKerningValue(prev, glyph) / upm;
-        entries.push({ glyph, u });
-        let adv = glyph.advanceWidth / upm;
-        if (opts.vertical && isVerticalPunctuation(chars[ci])) adv *= TEXT_VERTICAL_PUNCT_ADVANCE_SCALE;
-        u += adv;
-        if (ci < chars.length - 1) u += opts.letterSpacingEm;
-        prev = glyph;
+      for (let ui = 0; ui < units.length; ui++) {
+        const unit = units[ui];
+        if (unit.cell) {
+          // The run's natural advance: the glyph advances
+          // plus the kerning inside the run (kerning never
+          // crosses a run boundary, on either side).
+          let runAdvance = 0;
+          let runPrev: Glyph | null = null;
+          const runGlyphs: { glyph: Glyph; cum: number }[] = [];
+          for (let k = unit.start; k < unit.end; k++) {
+            const g = font.charToGlyph(chars[k]);
+            if (runPrev) runAdvance += font.getKerningValue(runPrev, g) / upm;
+            runGlyphs.push({ glyph: g, cum: runAdvance });
+            runAdvance += g.advanceWidth / upm;
+            runPrev = g;
+          }
+          const scale = runAdvance > TEXT_TATECHUYOKO_CELL_EM
+            ? TEXT_TATECHUYOKO_CELL_EM / runAdvance
+            : 1;
+          const dx0 = (TEXT_TATECHUYOKO_CELL_EM - runAdvance * scale) / 2;
+          for (const { glyph, cum } of runGlyphs) {
+            entries.push({
+              glyph,
+              u,
+              advanceEm: glyph.advanceWidth / upm,
+              cellScale: scale,
+              cellDx: dx0 + cum * scale,
+            });
+          }
+          u += TEXT_TATECHUYOKO_CELL_EM;
+          prev = null;
+        } else {
+          const ci = unit.start;
+          const glyph = font.charToGlyph(chars[ci]);
+          if (prev) u += font.getKerningValue(prev, glyph) / upm;
+          const entry: PlacedGlyph = { glyph, u, advanceEm: glyph.advanceWidth / upm };
+          if (rules && isVerticalRotatedPunctuation(chars[ci])) entry.rotate = true;
+          entries.push(entry);
+          let adv = glyph.advanceWidth / upm;
+          if (opts.vertical && isVerticalPunctuation(chars[ci])) adv *= TEXT_VERTICAL_PUNCT_ADVANCE_SCALE;
+          u += adv;
+          prev = glyph;
+        }
+        if (ui < units.length - 1) u += opts.letterSpacingEm;
       }
       laidLines.push({ entries, advance: u });
       if (u > advanceEm) advanceEm = u;
@@ -389,11 +539,38 @@ export function layoutTextExtrudeContours(
     for (let li = 0; li < laidLines.length; li++) {
       const { entries, advance } = laidLines[li];
       const offset = (advanceEm - advance) * opts.alignFactor;
-      for (const { glyph, u } of entries) {
-        const path = opts.vertical
-          ? glyph.getPath(-li * opts.linePitchEm, u + offset + ascentEm, 1)
-          : glyph.getPath(u + offset, li * opts.linePitchEm, 1);
-        const subs = flattenGlyphCommands(path.commands, tol);
+      for (const entry of entries) {
+        const { glyph, u } = entry;
+        let subs: Pt[][];
+        if (opts.vertical && entry.cellScale !== undefined) {
+          // Tate-chu-yoko: the glyph is set sideways inside
+          // its cell — offset across the column by cellDx,
+          // shrunk by cellScale, and aligned along the
+          // column by its em-box centre on the cell centre.
+          const path = glyph.getPath(
+            -li * opts.linePitchEm + (entry.cellDx ?? 0),
+            u + offset + TEXT_TATECHUYOKO_CELL_EM / 2 + (ascentEm - 0.5) * entry.cellScale,
+            entry.cellScale,
+          );
+          subs = flattenGlyphCommands(path.commands, tol);
+        } else if (opts.vertical) {
+          const path = glyph.getPath(-li * opts.linePitchEm, u + offset + ascentEm, 1);
+          subs = flattenGlyphCommands(path.commands, tol);
+          if (entry.rotate) {
+            // Rotate the flattened outline 90° clockwise
+            // around the cell centre (the advance centre
+            // across the column, the ascent/descent centre
+            // along it). Rotation preserves orientation,
+            // so the island / hole classification downstream
+            // is unaffected.
+            const cx = -li * opts.linePitchEm + entry.advanceEm / 2;
+            const cy = u + offset + 0.5;
+            subs = subs.map((sub) => sub.map(([x, y]): Pt => [cx - (y - cy), cy + (x - cx)]));
+          }
+        } else {
+          const path = glyph.getPath(u + offset, li * opts.linePitchEm, 1);
+          subs = flattenGlyphCommands(path.commands, tol);
+        }
         let added = false;
         for (const sub of subs) {
           if (sub.length >= 3) {

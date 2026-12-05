@@ -1,6 +1,7 @@
 import React from 'react';
 import { Copy, FolderOpen, Pencil, Save, Trash2 } from 'lucide-react';
 import type { UseUserPresetsResult } from '../lib/useUserPresets';
+import { useT } from '../lib/i18n';
 import { NoticeBanner } from './controlPanelTabsShared';
 
 type ControlPanelUserPresetsProps = {
@@ -39,6 +40,7 @@ export const ControlPanelUserPresets: React.FC<ControlPanelUserPresetsProps> = (
     transitionToUserPreset,
   } = userPresetsApi;
 
+  const t = useT();
   const [newPresetName, setNewPresetName] = React.useState('');
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [editingName, setEditingName] = React.useState('');
@@ -74,7 +76,7 @@ export const ControlPanelUserPresets: React.FC<ControlPanelUserPresetsProps> = (
               handleCreate();
             }
           }}
-          placeholder="自分のプリセット名"
+          placeholder={t('preset.user.namePlaceholder')}
           className="w-full bg-black/20 border border-white/10 rounded px-3 py-2 text-xs tracking-wide outline-none focus:border-white/40"
         />
         <button
@@ -82,7 +84,7 @@ export const ControlPanelUserPresets: React.FC<ControlPanelUserPresetsProps> = (
           disabled={isUserPresetLimitReached}
           className="px-3 py-2 text-[10px] font-bold uppercase rounded border border-white/20 bg-white text-black disabled:opacity-30 disabled:cursor-not-allowed"
         >
-          Save New
+          {t('preset.user.saveNew')}
         </button>
       </div>
       <div className="text-[10px] uppercase tracking-widest text-white/40">

@@ -266,7 +266,7 @@ export const GlobalDisplayPostFxSection: React.FC<GlobalDisplayEffectsSharedProp
             <Toggle
               label="Composite Source （第2層）"
               value={config.postCompositeSource}
-              options={[{ label: 'Text Raster', val: 'text-raster' as const }, { label: 'Path Raster', val: 'path-raster' as const }, { label: 'Edge Output', val: 'edge-output' as const }, { label: 'Noise Field', val: 'noise-field' as const }, { label: 'Reaction Field', val: 'reaction-field' as const }, { label: 'Reaction Field (Layer 3)', val: 'reaction-field:layer3' as const }]}
+              options={[{ label: 'Text Raster', val: 'text-raster' as const }, { label: 'Text Raster (Layer 3)', val: 'text-raster:layer3' as const }, { label: 'Path Raster', val: 'path-raster' as const }, { label: 'Edge Output', val: 'edge-output' as const }, { label: 'Noise Field', val: 'noise-field' as const }, { label: 'Reaction Field', val: 'reaction-field' as const }, { label: 'Reaction Field (Layer 3)', val: 'reaction-field:layer3' as const }]}
               onChange={(v) => updateConfig('postCompositeSource', v)}
             />
             <Toggle

@@ -16,6 +16,7 @@ import {
   PATH_RASTER_FILL_EVENODD_SOURCE,
   PATH_RASTER_FILL_NONZERO_SOURCE,
   REACTION_FIELD_LAYER3_SOURCE,
+  TEXT_RASTER_LAYER3_SOURCE,
   type AfMapSourceKind,
 } from '../lib/mapSourceSupply';
 import {
@@ -213,13 +214,18 @@ const AfSourceButtons: React.FC<{
    *  Optional like the fill variants — blocks pass it to offer
    *  the second RD layer's field. */
   onPickReactionLayer3?: () => void;
-}> = ({ source, onPick, onPickFill, onPickReactionLayer3 }) => (
+  /** The layer-3 variant of the text raster supply: rasterises
+   *  the layer-3 TextMap settings. Optional like the reaction
+   *  variant — blocks pass it to offer the second layer's text. */
+  onPickTextLayer3?: () => void;
+}> = ({ source, onPick, onPickFill, onPickReactionLayer3, onPickTextLayer3 }) => (
   <div className="mt-2 flex flex-wrap items-center gap-1.5">
     <span className="text-[9px] font-bold uppercase tracking-widest text-white/40">内部供給</span>
     {AF_SOURCE_KINDS.map((kind) => {
       const active = parseAfMapSource(source) === kind
         && (kind !== 'path' || parsePathRasterFillMode(source) === 'none')
-        && (kind !== 'reaction' || source !== REACTION_FIELD_LAYER3_SOURCE);
+        && (kind !== 'reaction' || source !== REACTION_FIELD_LAYER3_SOURCE)
+        && (kind !== 'text' || source !== TEXT_RASTER_LAYER3_SOURCE);
       return (
         <button
           key={kind}
@@ -236,6 +242,14 @@ const AfSourceButtons: React.FC<{
         className={`rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-widest transition-colors ${source === REACTION_FIELD_LAYER3_SOURCE ? 'border-white/70 bg-white/20 text-white' : 'border-white/15 text-white/60 hover:bg-white/10'}`}
       >
         反応拡散場（レイヤー3）
+      </button>
+    )}
+    {onPickTextLayer3 && (
+      <button
+        onClick={onPickTextLayer3}
+        className={`rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-widest transition-colors ${source === TEXT_RASTER_LAYER3_SOURCE ? 'border-white/70 bg-white/20 text-white' : 'border-white/15 text-white/60 hover:bg-white/10'}`}
+      >
+        文字ラスタ（レイヤー3）
       </button>
     )}
     {onPickFill && (
@@ -445,6 +459,7 @@ export const MapSourceBlock: React.FC<{
         onPick={(kind) => onSource(afMapSource(kind))}
         onPickFill={(mode) => onSource(mode === 'evenodd' ? PATH_RASTER_FILL_EVENODD_SOURCE : PATH_RASTER_FILL_NONZERO_SOURCE)}
         onPickReactionLayer3={() => onSource(REACTION_FIELD_LAYER3_SOURCE)}
+        onPickTextLayer3={() => onSource(TEXT_RASTER_LAYER3_SOURCE)}
       />
       {parseAfMapSource(source) === 'path' && (
         <Slider label="Path Stroke Width （パスの線幅）" value={config.gpgpuPathRasterStrokeWidth} min={0.005} max={0.2} step={0.005} onChange={(v) => updateConfig('gpgpuPathRasterStrokeWidth', v)} />
@@ -456,7 +471,9 @@ export const MapSourceBlock: React.FC<{
           ? `派生マップ（汎用・${GENERALIZED_SOURCE_LABELS[parseGeneralizedDerivedSource(source)?.source ?? 'noise']}の${DERIVED_KIND_LABELS[parseGeneralizedDerivedSource(source)?.kind ?? 'slope']}）を設定済み: 元の素材に追随する内部供給です。浸食系（流量／堆積／侵食量／湿り気）は地形ソース専用です。`
           : isAfMapSource(source)
           ? parseAfMapSource(source) === 'text'
-            ? '文字ラスタを設定済み: 現在のテキスト設定（レイヤー2 TextMap）に追随する内部供給です。'
+            ? source === TEXT_RASTER_LAYER3_SOURCE
+              ? '文字ラスタ（レイヤー3）を設定済み: 現在のテキスト設定（レイヤー3 TextMap）に追随する内部供給です。'
+              : '文字ラスタを設定済み: 現在のテキスト設定（レイヤー2 TextMap）に追随する内部供給です。'
             : parseAfMapSource(source) === 'path'
               ? parsePathRasterFillMode(source) !== 'none'
                 ? `パス塗り（${parsePathRasterFillMode(source) === 'evenodd' ? '偶奇' : '非ゼロ'}ルール）を設定済み: SVG パスの閉領域を塗った内部供給です。線幅は輪郭の太さとして効きます。`
@@ -628,6 +645,27 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
     updateConfig('gpgpuMaskMapWidth', 0);
     updateConfig('gpgpuMaskMapHeight', 0);
   };
+  // Text raster, layer-3 variant: the numeric grid is captured
+  // from the layer-3 TextMap settings, exactly as applyAf's text
+  // branch captures layer 2's. Layer 3 has no vertical-layout
+  // keys, so no layout options are passed (the horizontal
+  // layout draws identically in both rasterisers).
+  const applyAfTextLayer3 = () => {
+    updateConfig('gpgpuMaskSource', TEXT_RASTER_LAYER3_SOURCE);
+    const map = extractTextLumaMap(
+      config.layer3TextMapText,
+      128,
+      128,
+      config.layer3TextMapFontFamily,
+      config.layer3TextMapWeight,
+      config.layer3TextMapSize,
+      config.layer3TextMapPadding,
+      config.layer3TextMapInvert,
+    );
+    updateConfig('gpgpuMaskMap', map);
+    updateConfig('gpgpuMaskMapWidth', 128);
+    updateConfig('gpgpuMaskMapHeight', 128);
+  };
   // Boolean operand capture (Phase BF): the same capture paths
   // as the mask supplies above, writing the operand grid (B)
   // instead of the mask itself. Only the numeric grid is stored
@@ -795,7 +833,7 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
         )}
       </div>
       <DerivedSourceButtons source={source} onPick={applyDerived} onPickHandDrawn={applyHandDrawn} onPickGeneralized={applyGeneralized} />
-      <AfSourceButtons source={source} onPick={applyAf} onPickFill={applyAfFill} onPickReactionLayer3={applyAfReactionLayer3} />
+      <AfSourceButtons source={source} onPick={applyAf} onPickFill={applyAfFill} onPickReactionLayer3={applyAfReactionLayer3} onPickTextLayer3={applyAfTextLayer3} />
       {parseAfMapSource(source) === 'path' && (
         <Slider label="Path Stroke Width （パスの線幅）" value={config.gpgpuPathRasterStrokeWidth} min={0.005} max={0.2} step={0.005} onChange={(v) => updateConfig('gpgpuPathRasterStrokeWidth', v)} />
       )}
@@ -806,7 +844,9 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
           ? `派生マップ（汎用・${GENERALIZED_SOURCE_LABELS[parseGeneralizedDerivedSource(source)?.source ?? 'noise']}の${DERIVED_KIND_LABELS[parseGeneralizedDerivedSource(source)?.kind ?? 'slope']}）をマスクに供給中: 描画 clip と Kill は元の素材に追随し、輝度マップ（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}）はベイク用に選択時点の素材から抽出済みです。素材を変えたら選び直してください。浸食系は地形ソース専用です。`
           : isAfMapSource(source)
           ? parseAfMapSource(source) === 'text'
-            ? `文字ラスタをマスクに供給中: 描画 clip と Kill は現在のテキスト設定に追随し、輝度マップ（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}）はベイク用に選択時点の文字から抽出済みです。文字を変えたら選び直してください。`
+            ? source === TEXT_RASTER_LAYER3_SOURCE
+              ? `文字ラスタ（レイヤー3）をマスクに供給中: 描画 clip と Kill はレイヤー3のテキスト設定に追随し、輝度マップ（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}）はベイク用に選択時点の文字から抽出済みです。文字を変えたら選び直してください。`
+              : `文字ラスタをマスクに供給中: 描画 clip と Kill は現在のテキスト設定に追随し、輝度マップ（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}）はベイク用に選択時点の文字から抽出済みです。文字を変えたら選び直してください。`
             : parseAfMapSource(source) === 'path'
               ? parsePathRasterFillMode(source) !== 'none'
                 ? config.gpgpuMaskMap.length > 0

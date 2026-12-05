@@ -4,10 +4,11 @@
  * vocabulary expansion, GPU consumption stage enablement).
  *
  * The pass (components/gpgpuRuleVelEffectsPass.ts) exists
- * exactly while the generated fragments for BOTH output
- * parts are non-null — at least one effective live rule
- * classifies live with a velocity-effects action (vel-scale
- * / vel-cap / vel-align / pose) — AND the R4 downgrade
+ * exactly while the generated fragments for ALL THREE
+ * output parts are non-null — at least one effective live
+ * rule classifies live with a velocity-effects action
+ * (vel-scale / vel-cap / vel-align / pose / rand) — AND
+ * the R4 downgrade
  * below does not apply. Every consumer resolves through
  * here so they can never disagree: the velocity variant
  * builder (components/useGpgpuSimulationAssets.ts
@@ -39,7 +40,7 @@
  * unknown unit count (null probe) never downgrades, the
  * flip3dAtlasDowngrade discipline.
  *
- * The fragment pair is cached by the same signature
+ * The fragment trio is cached by the same signature
  * ingredients the scene's REP signature uses (rule text,
  * predation parameters, groups data, attribute names),
  * plus the flow key and the probed unit count for the
@@ -68,6 +69,8 @@ export interface RuleVelEffectsFragments {
   fragmentA: string;
   /** Part 1: (alignDir.xyz, poseAlign). */
   fragmentB: string;
+  /** Part 2: (randAmount, randStreamHi, randStreamLo, 0). */
+  fragmentC: string;
 }
 
 let fragmentsCache: { signature: string; fragments: RuleVelEffectsFragments | null } | null = null;
@@ -89,11 +92,12 @@ function fragmentsSignature(config: RuleVelEffectsConfigSlice): string {
 }
 
 /**
- * The velocity-effects fragment pair for this config, or
+ * The velocity-effects fragment trio for this config, or
  * null while no effective live rule classifies live with a
- * velocity-effects action. Both parts are null together
- * (the part only selects the output composition, never the
- * rule filter), so the pair is the pass's standing test.
+ * velocity-effects action. All three parts are null
+ * together (the part only selects the output composition,
+ * never the rule filter), so the trio is the pass's
+ * standing test.
  */
 export function buildRuleVelEffectsFragments(
   config: RuleVelEffectsConfigSlice,
@@ -124,7 +128,8 @@ export function buildRuleVelEffectsFragments(
   };
   const fragmentA = buildRuleVelEffectsFragment(rules, { ...options, part: 0 });
   const fragmentB = fragmentA ? buildRuleVelEffectsFragment(rules, { ...options, part: 1 }) : null;
-  const fragments = fragmentA && fragmentB ? { fragmentA, fragmentB } : null;
+  const fragmentC = fragmentB ? buildRuleVelEffectsFragment(rules, { ...options, part: 2 }) : null;
+  const fragments = fragmentA && fragmentB && fragmentC ? { fragmentA, fragmentB, fragmentC } : null;
   fragmentsCache = { signature, fragments };
   return fragments;
 }

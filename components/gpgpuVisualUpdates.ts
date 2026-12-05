@@ -264,6 +264,7 @@ export function syncVisualUniforms(args: {
   // while no consumer is active — null resolves the draw drives
   // off and keeps the legacy draw bit-identical.
   attrTexture?: THREE.Texture | null;
+  groupDisplayTexture?: THREE.Texture | null;
   // Vellum crack visualisation (Phase 19 stage 3): the tear
   // state texture (this frame's output), or null — null keeps
   // the crack flag off and the draw bit-identical.
@@ -406,6 +407,12 @@ export function syncVisualUniforms(args: {
       if (drawMat.uniforms.uGroupHigh) drawMat.uniforms.uGroupHigh.value = gatePredicate.high;
       if (drawMat.uniforms.uGroupInvert) drawMat.uniforms.uGroupInvert.value = gatePredicate.invert;
     }
+    // Group display rules (family 7 remainder): the baked
+    // resolution texture stands while a group authors a
+    // display rule; the variant chunk reads it only while
+    // this is on.
+    if (drawMat.uniforms.uGroupDisplayEnabled) drawMat.uniforms.uGroupDisplayEnabled.value = !!args.groupDisplayTexture;
+    if (drawMat.uniforms.uGroupDisplayTex) drawMat.uniforms.uGroupDisplayTex.value = args.groupDisplayTexture ?? null;
   }
   drawMat.uniforms.uColor.value.setStyle(config.gpgpuColor);
   drawMat.uniforms.uSize.value = config.gpgpuSize;

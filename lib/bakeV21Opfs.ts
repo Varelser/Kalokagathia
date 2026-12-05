@@ -75,6 +75,7 @@ export interface BakeV21OpfsStore {
   deleteChunk(chunkIndex: number): Promise<void>;
   writeCheckpoint(frame: number, bytes: Uint8Array): Promise<void>;
   readCheckpoint(frame: number): Promise<Uint8Array>;
+  deleteCheckpoint(frame: number): Promise<void>;
   listCheckpoints(): Promise<number[]>;
   writeManifestSlot(slot: 'a' | 'b', text: string): Promise<void>;
   readManifestSlot(slot: 'a' | 'b'): Promise<string | null>;
@@ -144,6 +145,7 @@ export async function openBakeV21OpfsStore(
       return data;
     },
     listCheckpoints: () => listMatching(ckptDir, /^ckpt_(\d+)\.bin$/),
+    deleteCheckpoint: (frame) => ckptDir.removeEntry(bakeCheckpointFileName(frame)),
     writeManifestSlot: (slot, text) => writeFile(bakeDir, `manifest_${slot}.json`, new TextEncoder().encode(text)),
     readManifestSlot: async (slot) => {
       const data = await readFile(bakeDir, `manifest_${slot}.json`);
@@ -189,15 +191,25 @@ async function sealGeneration(body: GenerationBody): Promise<BakeV21GenerationMa
 
 async function verifyGeneration(raw: string | null): Promise<BakeV21GenerationManifest | null> {
   if (!raw) return null;
+  // Only a parse/shape failure means the manifest
+  // itself is bad (REVIEW (iii) S2 #6): the sha256
+  // computation stays OUTSIDE the try, because an
+  // environment failure there (no crypto.subtle, a
+  // digest error) is not evidence about the data —
+  // swallowing it made both slots read as corrupt,
+  // after which recovery adopted nothing and every
+  // committed chunk became a deletable orphan.
+  let parsed: BakeV21GenerationManifest;
   try {
-    const parsed = JSON.parse(raw) as BakeV21GenerationManifest;
-    const { sha256, ...body } = parsed;
-    if (typeof sha256 !== 'string') return null;
-    const expect = await sha256Hex(JSON.stringify(body));
-    return expect === sha256 ? parsed : null;
+    parsed = JSON.parse(raw) as BakeV21GenerationManifest;
   } catch {
     return null;
   }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const { sha256, ...body } = parsed;
+  if (typeof sha256 !== 'string') return null;
+  const expect = await sha256Hex(JSON.stringify(body));
+  return expect === sha256 ? parsed : null;
 }
 
 export interface BakeV21Recovery {
@@ -210,6 +222,14 @@ export interface BakeV21Recovery {
   orphanChunks: number[];
   /** Orphans actually deleted (discardOrphans: true). */
   discardedChunks: number[];
+  /** Checkpoint frames present on disk but referenced
+   *  by NEITHER verified manifest slot (a checkpoint
+   *  written by a commit that crashed before its
+   *  manifest landed, or one from a superseded slot
+   *  whose manifest no longer verifies). */
+  orphanCheckpoints: number[];
+  /** Orphan checkpoints actually deleted. */
+  discardedCheckpoints: number[];
 }
 
 export async function recoverBakeV21(
@@ -241,7 +261,25 @@ export async function recoverBakeV21(
       discardedChunks.push(idx);
     }
   }
-  return { adopted, adoptedSlot, orphanChunks, discardedChunks };
+  // Checkpoints: a frame stays live while EITHER
+  // verified slot references it (the older slot is the
+  // fallback if the newer manifest later fails
+  // verification), so orphans are the frames neither
+  // slot names (REVIEW S2 #9 item 2).
+  const referenced = new Set<number>();
+  for (const g of [a, b]) {
+    if (g && g.checkpointFrame !== null) referenced.add(g.checkpointFrame);
+  }
+  const presentCkpts = await store.listCheckpoints();
+  const orphanCheckpoints = presentCkpts.filter((f) => !referenced.has(f));
+  const discardedCheckpoints: number[] = [];
+  if (options.discardOrphans) {
+    for (const frame of orphanCheckpoints) {
+      await store.deleteCheckpoint(frame);
+      discardedCheckpoints.push(frame);
+    }
+  }
+  return { adopted, adoptedSlot, orphanChunks, discardedChunks, orphanCheckpoints, discardedCheckpoints };
 }
 
 export interface BakeV21CommitPlan {
@@ -263,10 +301,56 @@ export interface BakeV21CommitPlan {
  * and the partially written chunks become orphans for the
  * next recovery to discard.
  */
+// Commit serialization (REVIEW S2 #9 item 3): commits
+// on the same store instance run one at a time, so the
+// recover-then-write sequence cannot interleave with
+// another commit's (two concurrent commits used to read
+// the same generation and race for the same slot). The
+// chain is keyed on the store object: callers that open
+// a second store for the same bakeId do not share this
+// lock and must serialize between themselves.
+const commitChains = new WeakMap<BakeV21OpfsStore, Promise<void>>();
+
+async function withStoreCommitLock<T>(store: BakeV21OpfsStore, fn: () => Promise<T>): Promise<T> {
+  const prev = commitChains.get(store) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((res) => { release = res; });
+  commitChains.set(store, prev.then(() => gate));
+  await prev.catch(() => undefined);
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
 export async function commitBakeV21Generation(
   store: BakeV21OpfsStore, plan: BakeV21CommitPlan,
 ): Promise<BakeV21GenerationManifest> {
+  return withStoreCommitLock(store, () => commitBakeV21GenerationLocked(store, plan));
+}
+
+async function commitBakeV21GenerationLocked(
+  store: BakeV21OpfsStore, plan: BakeV21CommitPlan,
+): Promise<BakeV21GenerationManifest> {
   const current = await recoverBakeV21(store);
+  // Overwrite refusal (REVIEW S2 #9 item 1): chunks the
+  // adopted generation still references must not change
+  // before the new manifest lands — a crash in between
+  // would leave the old manifest pointing at new bytes,
+  // breaking the header's never-half-committed
+  // invariant. Extending the bake, and rewriting orphan
+  // chunks (at or beyond the adopted range), stay
+  // allowed; a rewrite of committed frames starts under
+  // a fresh bakeId.
+  if (current.adopted) {
+    const adoptedChunks = Math.ceil(current.adopted.committedFrames / current.adopted.framesPerChunk);
+    for (const index of plan.chunks.keys()) {
+      if (index < adoptedChunks) {
+        throw new Error(`コミットが採用済み世代のチャンク ${index} を上書きしようとしました (採用済みは ${adoptedChunks} チャンク)。書き換えは新しい bakeId で始めてください。`);
+      }
+    }
+  }
   const nextSlot: 'a' | 'b' = current.adoptedSlot === 'a' ? 'b' : 'a';
   const generation = (current.adopted?.generation ?? 0) + 1;
   for (const [index, bytes] of [...plan.chunks.entries()].sort((x, y) => x[0] - y[0])) {

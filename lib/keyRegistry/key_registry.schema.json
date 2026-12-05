@@ -7,6 +7,12 @@
   "keys": {
    "items": {
     "properties": {
+     "affects": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
      "canonicalPath": {
       "type": [
        "string",
@@ -14,11 +20,53 @@
       ]
      },
      "default": {},
+     "defaultKind": {
+      "type": "string"
+     },
+     "defaultRaw": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "defaultSource": {
+      "type": "string"
+     },
+     "gpu": {},
      "inLegacyFingerprint": {
       "type": "boolean"
      },
      "key": {
       "type": "string"
+     },
+     "lifecycle": {
+      "properties": {
+       "addedIn": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "deprecatedIn": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "replacedBy": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "transform": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "type": "object"
      },
      "module": {
       "type": "string"
@@ -40,6 +88,9 @@
          "null"
         ]
        },
+       "emptySentinelConfirmed": {
+        "type": "boolean"
+       },
        "legacyStringEmptyDefault": {
         "type": "boolean"
        },
@@ -58,8 +109,23 @@
        "null"
       ]
      },
+     "rangeSource": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "reviewPriority": {
+      "type": "string"
+     },
      "sources": {
       "properties": {
+       "defaultsFile": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
        "inArrayKeys": {
         "type": "boolean"
        },
@@ -68,6 +134,12 @@
        },
        "inTypes": {
         "type": "boolean"
+       },
+       "typesFile": {
+        "type": [
+         "string",
+         "null"
+        ]
        }
       },
       "type": "object"
@@ -80,11 +152,26 @@
       ],
       "type": "string"
      },
+     "tsType": {
+      "type": "string"
+     },
      "type": {
       "type": "string"
      },
      "ui": {
       "properties": {
+       "aliases": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "control": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
        "disclosureTier": {
         "enum": [
          0,
@@ -101,6 +188,24 @@
          "reviewed-rule-v1 (demoted from candidate)"
         ],
         "type": "string"
+       },
+       "keywords": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "label": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "tab": {
+        "type": [
+         "string",
+         "null"
+        ]
        }
       },
       "type": "object"

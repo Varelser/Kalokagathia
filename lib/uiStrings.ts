@@ -221,6 +221,7 @@ const UI_STRINGS_SETTINGS = {
   'settings.hintSolver': { ja: '設定ページの入口 · 共通タブ', en: 'Entry on the settings page · Global tab' },
   'settings.hintPlaySection': { ja: 'パネルで開く · Play タブ', en: 'Open in panel · Play tab' },
   'settings.midiSectionTitle': { ja: 'MIDI 接続・割り当て', en: 'MIDI connections & assignments' },
+  'settings.groupDisplaySectionTitle': { ja: 'グループ表示ルール（名前付きグループ）', en: 'Group display rules (named groups)' },
   'settings.oscSectionTitle': { ja: 'OSC 接続・割り当て', en: 'OSC connections & assignments' },
   'settings.primaryRowsNote': {
     ja: 'このタブの主要行だけを設定ページに置いています。残りの項目は検索からパネル側へ直接届きます。',
@@ -389,6 +390,19 @@ const UI_STRINGS_SETTINGS = {
     en: 'Started in safe mode (step {level}/3: {step})',
   },
   'app.returnToNormal': { ja: '通常モードに戻す', en: 'Return to normal mode' },
+  'app.gpuDeviceLost': {
+    ja: 'GPUデバイスが失われました。シミュレーションを再初期化しました。解消しない場合はページを再読み込みしてください。',
+    en: 'The GPU device was lost. The simulation has been reinitialised; reload the page if this persists.',
+  },
+  'app.webglContextLost': {
+    ja: 'WebGLコンテキストが失われました。復旧を待っています…',
+    en: 'The WebGL context was lost. Waiting for it to be restored…',
+  },
+  'app.gpuUncapturedError': {
+    ja: 'GPUで未捕捉のエラーが発生しました。動作が不安定な場合はページを再読み込みしてください。',
+    en: 'An uncaptured GPU error occurred. Reload the page if the app becomes unstable.',
+  },
+  'app.gpuNoticeDismiss': { ja: '閉じる', en: 'Dismiss' },
   'app.viewingModeHint': {
     ja: '鑑賞モード — H / Esc（モバイルは画面タップ）でUIを戻す',
     en: 'Viewing mode — press H / Esc (tap the screen on mobile) to bring the UI back',
@@ -397,6 +411,23 @@ const UI_STRINGS_SETTINGS = {
   'app.notSyncedYet': { ja: 'まだ同期していません', en: 'Not synced yet' },
 } as const;
 
-export const UI_STRINGS = { ...UI_STRINGS_SHELL, ...UI_STRINGS_SETTINGS } as const;
+/* LIVEQA-FIX P-6 (2026-12-06, isolated unit): the preset save rows
+   were the last English hardcodes in the Main tab's name-input area.
+   This table mirrors the F1 deep-dictionary shape (UI_STRINGS_PRESET,
+   merged last) so the two units converge at integration: the ids and
+   values added here either do not exist in the F1 tables yet
+   (preset.groups.namePlaceholder / preset.groups.saveNew /
+   preset.user.saveNew) or repeat the F1 unit-6 entry verbatim
+   (preset.user.namePlaceholder), so a merge by id is conflict-free. */
+const UI_STRINGS_PRESET = {
+  /* ---- preset.groups: library save row (controlPanelGlobalPresets) ---- */
+  'preset.groups.namePlaceholder': { ja: '新しいプリセット名', en: 'New preset name' },
+  'preset.groups.saveNew': { ja: '新規保存', en: 'Save New' },
+  /* ---- preset.user: my-presets save row (controlPanelUserPresets) ---- */
+  'preset.user.namePlaceholder': { ja: '自分のプリセット名', en: 'Your preset name' },
+  'preset.user.saveNew': { ja: '新規保存', en: 'Save New' },
+} as const;
+
+export const UI_STRINGS = { ...UI_STRINGS_SHELL, ...UI_STRINGS_SETTINGS, ...UI_STRINGS_PRESET } as const;
 
 export type UiStringId = keyof typeof UI_STRINGS;

@@ -11,8 +11,11 @@
 //
 // (a) for a representative live rule set WITHOUT set-attr,
 //     buildRuleEvalFragment's output is byte-identical to
-//     the pre-B3 generator (sha256 + length pin, the
-//     phase18-attr-baseline discipline) and
+//     the pinned generator (sha256 + length pin, the
+//     phase18-attr-baseline discipline; the pin was the
+//     pre-B3 generator's until RULE-SWITCH-GPU re-pinned it
+//     — every REP fragment gained the pin latch init line
+//     and mask term) and
 //     buildRuleAttrWriteFragment returns null, so the
 //     rule-write pass never stands.
 // (b) for the unset mapping key (''), the table parses to
@@ -72,11 +75,11 @@ const rules = P.resolveLiveParticleRules(JSON.stringify([
 {
   const frag = P.buildRuleEvalFragment(rules, OPTS);
   check('a the representative set still builds a REP fragment', typeof frag === 'string');
-  check('a REP fragment length is the pre-B3 length',
-    frag !== null && frag.length === 2897,
+  check('a REP fragment length is the pinned length (re-pinned at RULE-SWITCH-GPU)',
+    frag !== null && frag.length === 2976,
     frag === null ? 'null' : `length=${frag.length}`);
-  check('a REP fragment sha256 is the pre-B3 pin',
-    frag !== null && strSha(frag) === 'e690c5a022de0800500975dcde8945e08f8ef1c087891616df3da95d5a4135fa',
+  check('a REP fragment sha256 is the pinned value (re-pinned at RULE-SWITCH-GPU)',
+    frag !== null && strSha(frag) === '84960cd87dbde20af42d74d37f6d4c208b270a02e4e5fbb086719f3151c54d3b',
     frag === null ? 'null' : `sha256=${strSha(frag)}`);
   check('a no set-attr in the set -> the write fragment is null (the pass never stands)',
     P.buildRuleAttrWriteFragment(rules, OPTS) === null);

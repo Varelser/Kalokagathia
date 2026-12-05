@@ -90,14 +90,24 @@ export function isScriptBakeWindowHostMessage(value: unknown): value is ScriptBa
 
 export function isScriptBakeWindowClientMessage(value: unknown): value is ScriptBakeWindowClientMessage {
   if (!value || typeof value !== 'object') return false;
-  const v = value as { type?: unknown; sessionId?: unknown };
-  return typeof v.type === 'string'
-    && v.type.startsWith('script-bake-window-')
-    && typeof v.sessionId === 'string'
-    && (v.type === 'script-bake-window-ready'
-      || v.type === 'script-bake-window-patch'
-      || v.type === 'script-bake-window-run-bake'
-      || v.type === 'script-bake-window-closed');
+  const v = value as { type?: unknown; sessionId?: unknown; patch?: unknown; source?: unknown };
+  if (typeof v.type !== 'string'
+    || !v.type.startsWith('script-bake-window-')
+    || typeof v.sessionId !== 'string') return false;
+  switch (v.type) {
+    case 'script-bake-window-ready':
+    case 'script-bake-window-closed':
+      return true;
+    case 'script-bake-window-patch':
+      // The payload is part of the contract (MED-04, review
+      // S2 #17): a missing or null patch used to pass this
+      // guard and throw inside pickScriptBakeWindowPatch.
+      return typeof v.patch === 'object' && v.patch !== null && !Array.isArray(v.patch);
+    case 'script-bake-window-run-bake':
+      return typeof v.source === 'string';
+    default:
+      return false;
+  }
 }
 
 export function createScriptBakeWindowSessionId() {

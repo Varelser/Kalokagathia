@@ -6,26 +6,31 @@ import type { GpgpuRuleEvalBindings } from './gpgpuRuleEvalPass';
  * rule action vocabulary expansion (vel-scale / vel-cap /
  * vel-align / pose).
  *
- * A stateless sibling of the REP: its two fragments are
+ * A stateless sibling of the REP: its three fragments are
  * generated from the live rule list
  * (lib/gpgpuParticleRulesLive.ts buildRuleVelEffectsFragment,
- * parts 0 and 1) and compose the twin's effects aggregate
+ * parts 0, 1 and 2) and compose the twin's effects aggregate
  * per particle:
  *
  *   A: (velScale, velCap, alignAmount, poseSize)
  *      — velCap's no-cap sentinel is 1e30, poseSize's
  *        no-override sentinel is -1;
- *   B: (alignDir.xyz, poseAlign ? 1 : 0).
+ *   B: (alignDir.xyz, poseAlign ? 1 : 0);
+ *   C: (randAmount, randStreamHi, randStreamLo, 0)
+ *      — the winning rand rule's stream split into 16-bit
+ *        halves (a float channel holds only 24 bits
+ *        exactly); the fourth channel stays reserved.
  *
  * Carrier form (enablement, ETC-SAMPLER R1 — the
- * merged-supply atlas discipline): the two parts share ONE
- * render target, texSize wide and 2 * texSize tall — part A
- * renders into the bottom texSize rows, part B into the
- * rows above — so the velocity pass consumes the aggregate
- * through a single sampler (uRuleVelFxTex) instead of two.
- * Each part renders through the target viewport restricted
- * to its half, so the fragments' vUv semantics are the
- * plain square's, exactly as in the REP's merged targets.
+ * merged-supply atlas discipline): the three parts share
+ * ONE render target, texSize wide and 3 * texSize tall —
+ * part A renders into the bottom texSize rows, part B into
+ * the rows above it, part C into the top rows — so the
+ * velocity pass consumes the aggregate through a single
+ * sampler (uRuleVelFxTex) instead of three. Each part
+ * renders through the target viewport restricted to its
+ * third, so the fragments' vUv semantics are the plain
+ * square's, exactly as in the REP's merged targets.
  *
  * Unlike the REP the pass carries no state of its own: the
  * aggregate is a pure function of the frame's inputs, so
@@ -38,12 +43,13 @@ import type { GpgpuRuleEvalBindings } from './gpgpuRuleEvalPass';
  *
  * The consumer is the velocity pass's tail block
  * (VEL_FRAG_TAIL_RULE_VEL_EFFECTS_BLOCK), which applies the
- * twin's order — scale → cap → align — to the velocity.
+ * twin's order — scale → cap → align → rand — to the
+ * velocity.
  * Pose's draw-side consumption reads the same carrier
  * (a separate follow-up; not wired here).
  *
  * The wiring owns the lifecycle as for the REP: the pass is
- * built only while both generated fragments are non-null,
+ * built only while all three generated fragments are non-null,
  * rebuilt when their signature changes, and disposed
  * otherwise. While it does not exist, the velocity material
  * is supplied a null texture and its enable stays off, so
@@ -59,7 +65,7 @@ void main() {
 `;
 
 function makeCarrierTarget(texSize: number): THREE.WebGLRenderTarget {
-  const rt = new THREE.WebGLRenderTarget(texSize, texSize * 2, {
+  const rt = new THREE.WebGLRenderTarget(texSize, texSize * 3, {
     type: THREE.FloatType,
     format: THREE.RGBAFormat,
     minFilter: THREE.NearestFilter,
@@ -116,28 +122,30 @@ export class GpgpuRuleVelEffectsPass {
   private rt: THREE.WebGLRenderTarget;
   private matA: THREE.ShaderMaterial;
   private matB: THREE.ShaderMaterial;
+  private matC: THREE.ShaderMaterial;
   private scene = new THREE.Scene();
   private cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private geo: THREE.PlaneGeometry;
   private mesh: THREE.Mesh;
   private readonly texSize: number;
 
-  constructor(texSize: number, fragmentA: string, fragmentB: string) {
+  constructor(texSize: number, fragmentA: string, fragmentB: string, fragmentC: string) {
     this.texSize = texSize;
     this.rt = makeCarrierTarget(texSize);
     this.matA = makeMaterial(fragmentA);
     this.matB = makeMaterial(fragmentB);
+    this.matC = makeMaterial(fragmentC);
     this.geo = new THREE.PlaneGeometry(2, 2);
     this.mesh = new THREE.Mesh(this.geo, this.matA);
     this.mesh.frustumCulled = false;
     this.scene.add(this.mesh);
   }
 
-  private renderHalf(gl: THREE.WebGLRenderer, mat: THREE.ShaderMaterial, half: 0 | 1): void {
+  private renderPart(gl: THREE.WebGLRenderer, mat: THREE.ShaderMaterial, part: 0 | 1 | 2): void {
     this.mesh.material = mat;
     const prev = gl.getRenderTarget();
-    this.rt.viewport.set(0, half * this.texSize, this.texSize, this.texSize);
-    this.rt.scissor.set(0, half * this.texSize, this.texSize, this.texSize);
+    this.rt.viewport.set(0, part * this.texSize, this.texSize, this.texSize);
+    this.rt.scissor.set(0, part * this.texSize, this.texSize, this.texSize);
     gl.setRenderTarget(this.rt);
     gl.render(this.scene, this.cam);
     gl.setRenderTarget(prev);
@@ -186,9 +194,11 @@ export class GpgpuRuleVelEffectsPass {
 
   /**
    * Evaluate once into the carrier and return its texture:
-   * the bottom half holds A = (velScale, velCap,
-   * alignAmount, poseSize), the top half B = (alignDir.xyz,
-   * poseAlign). `prevTex` is the REP's held output (the
+   * the bottom third holds A = (velScale, velCap,
+   * alignAmount, poseSize), the middle third B =
+   * (alignDir.xyz, poseAlign), the top third C =
+   * (randAmount, randStreamHi, randStreamLo, 0). `prevTex`
+   * is the REP's held output (the
    * `state` conditions read it); it may be null while no REP
    * stands (an fx-only rule list builds no REP fragment),
    * in which case state reads see the empty texture binding.
@@ -199,9 +209,11 @@ export class GpgpuRuleVelEffectsPass {
     prevTex: THREE.Texture | null,
   ): THREE.Texture {
     this.bind(this.matA, bindings, prevTex);
-    this.renderHalf(gl, this.matA, 0);
+    this.renderPart(gl, this.matA, 0);
     this.bind(this.matB, bindings, prevTex);
-    this.renderHalf(gl, this.matB, 1);
+    this.renderPart(gl, this.matB, 1);
+    this.bind(this.matC, bindings, prevTex);
+    this.renderPart(gl, this.matC, 2);
     return this.rt.texture;
   }
 
@@ -209,6 +221,7 @@ export class GpgpuRuleVelEffectsPass {
     this.rt.dispose();
     this.matA.dispose();
     this.matB.dispose();
+    this.matC.dispose();
     this.geo.dispose();
   }
 }

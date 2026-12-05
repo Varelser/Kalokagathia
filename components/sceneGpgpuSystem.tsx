@@ -480,6 +480,18 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           if (!wg) return { error: 'diag-snapshot-not-ready', route: 'webgpu' as const, available: false, stale: true, frame: null, capturedAtMs: null, latestFrame: 0 };
           refreshWebGPUDiagSnapshot(wg);
           const meta = describeWebGPUDiagSnapshot(wg.diagSnapshot, wg.diagFrameCounter, performance.now());
+          // DEM-2 (REVIEW2): the same on-demand freshness
+          // kick readDiagFramePair already has. This consumer
+          // previously only polled the refresh routes, so in
+          // heavy scenes where refresh starves it kept
+          // reporting not-ready; while the snapshot is stale
+          // and the ping side is known, kick an on-demand
+          // capture so repeated calls converge. The kick is
+          // fire-and-forget — what this call returns (the
+          // existing snapshot or not-ready) is unchanged.
+          if (meta.stale && ctx.webgpuPingIsA !== undefined) {
+            void captureWebGPUDiagSnapshotOnDemand(wg, ctx.webgpuPingIsA);
+          }
           const snap = wg.diagSnapshot;
           if (!snap) return { error: 'diag-snapshot-not-ready', ...meta };
           const state = captureDiagnosticState(snap.positions, snap.velocities, ctx.texSize, ctx.ageMax);
@@ -2190,6 +2202,16 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         if (ctx.route === 'webgpu') {
           const wg = ctx.webgpuState;
           if (wg) refreshWebGPUDiagSnapshot(wg);
+          // DEM-2 (REVIEW2): the same on-demand freshness
+          // kick as readDiagFramePair / captureState, right
+          // after the refresh — while the snapshot is stale
+          // and the ping side is known. Fire-and-forget; the
+          // resolution below (and what this call returns) is
+          // unchanged.
+          if (wg && ctx.webgpuPingIsA !== undefined) {
+            const meta = describeWebGPUDiagSnapshot(wg.diagSnapshot, wg.diagFrameCounter, performance.now());
+            if (meta.stale) void captureWebGPUDiagSnapshotOnDemand(wg, ctx.webgpuPingIsA);
+          }
           const resolved = resolveDiagReadback(
             ctx.route ?? 'webgl',
             wg ? wg.diagSnapshot : null,
@@ -2866,6 +2888,8 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     grainsCellKeyMat,
     grainsPileLambdaMat,
     grainsPileDeltaMat,
+    pbfDensityLambdaMat,
+    pbfDensityDeltaMat,
     grainsVelocityUpdateMat,
     fluidAdvectMat,
     flipSplatMat,
@@ -2898,6 +2922,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     flip3dVorticityForceMat,
     flip3dClearMat,
     flip3dAtlasCopyMat,
+    flip3dAffineMat,
     flip3dReseedFillMat,
     flip3dReseedCountMat,
     flip3dReseedDeficitMat,
@@ -3591,10 +3616,15 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       names2: config.gpgpuAttrNames2,
       groupDefs: ruleLiveGroupDefs,
       densityAvailable: true,
+      // WP28-S3-S2: the aggregate supply reaches the
+      // attribute-write pass on the same terms as the REP
+      // (and, since defect F, the fx pass).
+      aggregateBindings,
+      aggregatesAvailable: aggregateBindings.length > 0,
     },
   );
   const ruleAttrWriteSignature = ruleAttrWriteFragment
-    ? `raw|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${texSize}`
+    ? `raw|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${texSize}|agg:${aggregateBindingsSignature}`
     : '';
   const ruleAttrWritePassRef = useRef<GpgpuAttrDynPass | null>(null);
   const ruleAttrWriteSignatureRef = useRef('');
@@ -3685,7 +3715,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // expressions resolve only `x` / `t`, so it can never emit
   // the simDen local. The rule-write fragment can (a set-attr
   // condition or value reading `den`), so it joins the list.
-  const attrUsesDen = [attrDynFragment, attrChainFragment, attrFeedbackFragment, ruleLiveFragment, ruleAttrWriteFragment, ruleVelFxFragments?.fragmentA, ruleVelFxFragments?.fragmentB]
+  const attrUsesDen = [attrDynFragment, attrChainFragment, attrFeedbackFragment, ruleLiveFragment, ruleAttrWriteFragment, ruleVelFxFragments?.fragmentA, ruleVelFxFragments?.fragmentB, ruleVelFxFragments?.fragmentC]
     .some((f) => typeof f === 'string' && f.includes('simDen'));
   const attrDensityPassRef = useRef<GpgpuAttrDensityPass | null>(null);
   const attrDensityTextureRef = useRef<THREE.Texture | null>(null);
@@ -3765,6 +3795,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     emitCloudTexRef,
     emitRefCloudTexRef,
     crowdBehaviorTexRef,
+    groupDisplayTexRef,
     attrTexRef,
     attrTex2Ref,
     fluidRTARef,
@@ -4255,70 +4286,6 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     // texture.
     const simAttrTex = !routing.useWebGPU && attrFinalTexture ? attrFinalTexture : attrTexRef.current;
 
-    // Spin channel (Grammar 2.0 stage 2, B3): the accumulated
-    // angle / angular-velocity state advances once per frame
-    // while the channel is enabled, on the WebGL route only
-    // (the capability registry routes spin configs there).
-    // It reads the position texture's age (the respawn reset)
-    // and the final attribute texture (the slot modulation),
-    // and publishes its state texture for the draw consumers
-    // in syncVisualUniforms below. The lifecycle mirrors the
-    // attribute feedback pass above: built only while the
-    // channel stands, rebuilt on a signature change, disposed
-    // otherwise.
-    if (spinChannelActive(config) && !routing.useWebGPU) {
-      if (spinSignatureRef.current !== `${texSize}` || !spinPassRef.current) {
-        spinSignatureRef.current = `${texSize}`;
-        spinPassRef.current?.dispose();
-        spinPassRef.current = new GpgpuSpinPass(texSize);
-        spinTextureRef.current = null;
-      }
-      spinTextureRef.current = spinPassRef.current.run(glCtx, {
-        posTex: posIn.texture,
-        attrTex: simAttrTex,
-        ageEnabled: !!config.gpgpuAgeEnabled,
-        dt,
-        spin: resolveSpin(config),
-      });
-    } else if (spinPassRef.current) {
-      spinPassRef.current.dispose();
-      spinPassRef.current = null;
-      spinTextureRef.current = null;
-      spinSignatureRef.current = '';
-    }
-
-    // Orientation channel (Limit plan stage 4, S2): the
-    // accumulated quaternion posture advances once per frame
-    // while the channel is enabled, on the WebGL route only
-    // (the capability registry routes orient configs there).
-    // It reads the position texture's age (the respawn reset
-    // and the damping clock), the velocity texture (velocity
-    // mode's axis) and the final attribute texture (the slot
-    // modulation), and publishes its state texture for the
-    // geometry draw in syncVisualUniforms below. Lifecycle
-    // mirrors the spin pass above.
-    if (orientChannelActive(config) && !routing.useWebGPU) {
-      if (orientSignatureRef.current !== `${texSize}` || !orientPassRef.current) {
-        orientSignatureRef.current = `${texSize}`;
-        orientPassRef.current?.dispose();
-        orientPassRef.current = new GpgpuOrientPass(texSize);
-        orientTextureRef.current = null;
-      }
-      orientTextureRef.current = orientPassRef.current.run(glCtx, {
-        posTex: posIn.texture,
-        velTex: velOut.texture,
-        attrTex: simAttrTex,
-        ageEnabled: !!config.gpgpuAgeEnabled,
-        dt,
-        orient: resolveOrient(config),
-      });
-    } else if (orientPassRef.current) {
-      orientPassRef.current.dispose();
-      orientPassRef.current = null;
-      orientTextureRef.current = null;
-      orientSignatureRef.current = '';
-    }
-
     // Liquid solver state (Limit plan stage 6, L0-4): the
     // DFSPH state pass stands only while the solver is
     // enabled, on the WebGL route only (the capability
@@ -4607,7 +4574,16 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           // texture stands, exactly like ruleEvalTextureRef.
           if (ruleAttrWritePassRef.current) {
             ruleAttrWriteTextureRef.current = ruleAttrWritePassRef.current.run(
-              glCtx, simAttrTex, timeRef.current, attrPassExtra,
+              glCtx, simAttrTex, timeRef.current,
+              {
+                ...attrPassExtra,
+                // WP28-S3-S2: the same held supply vectors
+                // the REP evaluation above computed in this
+                // same evaluation block (null while no
+                // binding exists, when the write fragment
+                // declares no uAggData either).
+                aggData: aggregateBindings.length > 0 ? aggregateSupplyRef.current.vectors : null,
+              },
             );
           }
         }
@@ -4659,7 +4635,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       if (ruleVelFxSignatureRef.current !== ruleVelFxSignature || !ruleVelFxPassRef.current) {
         ruleVelFxSignatureRef.current = ruleVelFxSignature;
         ruleVelFxPassRef.current?.dispose();
-        ruleVelFxPassRef.current = new GpgpuRuleVelEffectsPass(texSize, ruleVelFxFragments.fragmentA, ruleVelFxFragments.fragmentB);
+        ruleVelFxPassRef.current = new GpgpuRuleVelEffectsPass(texSize, ruleVelFxFragments.fragmentA, ruleVelFxFragments.fragmentB, ruleVelFxFragments.fragmentC);
         ruleVelFxTextureRef.current = null;
         ruleVelFxFrameRef.current = 0;
       }
@@ -4779,8 +4755,8 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     // Layer 1 WP2 phase B3: the consumer attribute
     // textures. simAttrTex above stays the REP's own input
     // (the final pre-write attribute texture, which the
-    // spin / orient channels and the replica stacks also
-    // keep reading); the sim passes and the draw readout
+    // replica stacks also keep reading); the spin / orient
+    // channels, the sim passes and the draw readout
     // below read through these instead — the rule-write
     // stage's held output while it stands, else exactly
     // what they read before this stage existed (the draw
@@ -4789,6 +4765,75 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     // on the WebGL route, so the two are kept distinct).
     const consumerAttrTex = ruleAttrWriteTextureRef.current ?? simAttrTex;
     const drawAttrTex = ruleAttrWriteTextureRef.current ?? attrFinalTexture ?? attrTexRef.current;
+
+    // Placement (G3-11): the spin and orientation stages
+    // run after the rule attribute-write stage above, so
+    // a set-attr write reaches them in the same frame as
+    // every other consumer — they previously read the
+    // pre-write texture and lagged one frame behind.
+    // Spin channel (Grammar 2.0 stage 2, B3): the accumulated
+    // angle / angular-velocity state advances once per frame
+    // while the channel is enabled, on the WebGL route only
+    // (the capability registry routes spin configs there).
+    // It reads the position texture's age (the respawn reset)
+    // and the consumer attribute texture (the slot modulation),
+    // and publishes its state texture for the draw consumers
+    // in syncVisualUniforms below. The lifecycle mirrors the
+    // attribute feedback pass above: built only while the
+    // channel stands, rebuilt on a signature change, disposed
+    // otherwise.
+    if (spinChannelActive(config) && !routing.useWebGPU) {
+      if (spinSignatureRef.current !== `${texSize}` || !spinPassRef.current) {
+        spinSignatureRef.current = `${texSize}`;
+        spinPassRef.current?.dispose();
+        spinPassRef.current = new GpgpuSpinPass(texSize);
+        spinTextureRef.current = null;
+      }
+      spinTextureRef.current = spinPassRef.current.run(glCtx, {
+        posTex: posIn.texture,
+        attrTex: consumerAttrTex,
+        ageEnabled: !!config.gpgpuAgeEnabled,
+        dt,
+        spin: resolveSpin(config),
+      });
+    } else if (spinPassRef.current) {
+      spinPassRef.current.dispose();
+      spinPassRef.current = null;
+      spinTextureRef.current = null;
+      spinSignatureRef.current = '';
+    }
+
+    // Orientation channel (Limit plan stage 4, S2): the
+    // accumulated quaternion posture advances once per frame
+    // while the channel is enabled, on the WebGL route only
+    // (the capability registry routes orient configs there).
+    // It reads the position texture's age (the respawn reset
+    // and the damping clock), the velocity texture (velocity
+    // mode's axis) and the consumer attribute texture (the slot
+    // modulation), and publishes its state texture for the
+    // geometry draw in syncVisualUniforms below. Lifecycle
+    // mirrors the spin pass above.
+    if (orientChannelActive(config) && !routing.useWebGPU) {
+      if (orientSignatureRef.current !== `${texSize}` || !orientPassRef.current) {
+        orientSignatureRef.current = `${texSize}`;
+        orientPassRef.current?.dispose();
+        orientPassRef.current = new GpgpuOrientPass(texSize);
+        orientTextureRef.current = null;
+      }
+      orientTextureRef.current = orientPassRef.current.run(glCtx, {
+        posTex: posIn.texture,
+        velTex: velOut.texture,
+        attrTex: consumerAttrTex,
+        ageEnabled: !!config.gpgpuAgeEnabled,
+        dt,
+        orient: resolveOrient(config),
+      });
+    } else if (orientPassRef.current) {
+      orientPassRef.current.dispose();
+      orientPassRef.current = null;
+      orientTextureRef.current = null;
+      orientSignatureRef.current = '';
+    }
 
     if (stacksActive) {
       // Replica stacks never drive the contact pass (their
@@ -5060,6 +5105,8 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         grainsSortRTB: grainsSortRTBRef.current,
         grainsPileLambdaMat,
         grainsPileDeltaMat,
+        pbfDensityLambdaMat,
+        pbfDensityDeltaMat,
         grainsVelocityUpdateMat,
         grainsLambdaRT: grainsLambdaRTRef.current,
         grainsPileBaseRT: grainsPileBaseRTRef.current,
@@ -5309,6 +5356,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           flip3dVorticityForceMat,
           flip3dClearMat,
           flip3dAtlasCopyMat,
+          flip3dAffineMat,
         },
         simMesh: simMeshRef.current,
         gl: glCtx,
@@ -6024,6 +6072,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       // column data's centres, or null on the pool form.
       splatColumnsSortTex,
       attrTexture: drawAttrTex,
+      groupDisplayTexture: groupDisplayTexRef.current,
       vellumStateTexture: vellumStateRtRef.current
         ? (vellumStatePingIsA.current ? vellumStateRtRef.current.a.texture : vellumStateRtRef.current.b.texture)
         : null,

@@ -5,17 +5,56 @@ import ParticleDataWorker from '../workers/particleDataWorker?worker';
 
 let sharedWorkerInstance: Worker | null = null;
 let sharedWorkerRequestId = 0;
-const sharedWorkerCallbacks = new Map<number, (data: ParticleData | null) => void>();
+
+// Worker failure handling (audit 2-5): a request whose
+// Worker errors or never answers must still resolve — with
+// the synchronous generation, the same fallback the
+// postMessage catch below already uses — instead of leaving
+// the layer silently empty forever.
+const WORKER_REQUEST_TIMEOUT_MS = 30000;
+
+interface PendingRequest {
+  resolve: (data: ParticleData | null) => void;
+  config: ParticleConfig;
+  layerIndex: 1 | 2 | 3 | 4;
+  isAux: boolean;
+  auxMode: AuxMode;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const sharedWorkerCallbacks = new Map<number, PendingRequest>();
+
+function settleWithFallback(id: number): void {
+  const pending = sharedWorkerCallbacks.get(id);
+  if (!pending) return;
+  sharedWorkerCallbacks.delete(id);
+  clearTimeout(pending.timer);
+  try {
+    pending.resolve(generateParticleData(pending.config, pending.layerIndex, pending.isAux, pending.auxMode));
+  } catch {
+    pending.resolve(null);
+  }
+}
 
 function getSharedWorker(): Worker {
   if (!sharedWorkerInstance) {
     sharedWorkerInstance = new ParticleDataWorker();
     sharedWorkerInstance.onmessage = (e: MessageEvent<{ id: number; data: ParticleData | null }>) => {
-      const callback = sharedWorkerCallbacks.get(e.data.id);
-      if (callback) {
+      const pending = sharedWorkerCallbacks.get(e.data.id);
+      if (pending) {
         sharedWorkerCallbacks.delete(e.data.id);
-        callback(e.data.data);
+        clearTimeout(pending.timer);
+        pending.resolve(e.data.data);
       }
+    };
+    sharedWorkerInstance.onerror = () => {
+      // The worker is wedged: settle every pending request
+      // from the synchronous path and drop the instance so
+      // the next request builds a fresh worker.
+      for (const id of Array.from(sharedWorkerCallbacks.keys())) {
+        settleWithFallback(id);
+      }
+      sharedWorkerInstance = null;
     };
   }
   return sharedWorkerInstance;
@@ -29,12 +68,12 @@ export function generateParticleDataAsync(
 ): Promise<ParticleData | null> {
   return new Promise((resolve) => {
     const id = ++sharedWorkerRequestId;
-    sharedWorkerCallbacks.set(id, resolve);
+    const timer = setTimeout(() => settleWithFallback(id), WORKER_REQUEST_TIMEOUT_MS);
+    sharedWorkerCallbacks.set(id, { resolve, config, layerIndex, isAux, auxMode, timer });
     try {
       getSharedWorker().postMessage({ id, config, layerIndex, isAux, auxMode });
     } catch {
-      sharedWorkerCallbacks.delete(id);
-      resolve(generateParticleData(config, layerIndex, isAux, auxMode));
+      settleWithFallback(id);
     }
   });
 }

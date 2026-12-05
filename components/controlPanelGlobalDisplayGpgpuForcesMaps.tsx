@@ -458,6 +458,21 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
                   <Slider label="3D Resolution (0=Auto)" value={config.gpgpuFlip3dResolution} min={0} max={96} step={1} onChange={(v) => updateConfig('gpgpuFlip3dResolution', v)} />
                   <Slider label="3D Viscosity" value={config.gpgpuFlipViscosity} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuFlipViscosity', v)} />
                   <Slider label="3D Surface Tension" value={config.gpgpuFlipSurfaceTension} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuFlipSurfaceTension', v)} />
+                  <Toggle
+                    label="3D Transfer Scheme (転送方式)"
+                    value={config.gpgpuFlip3dScheme}
+                    options={[{ label: 'PIC', val: 'pic' as const }, { label: 'FLIP (従来)', val: 'flip' as const }, { label: 'APIC', val: 'apic' as const }]}
+                    onChange={(v) => updateConfig('gpgpuFlip3dScheme', v)}
+                  />
+                  <Toggle
+                    label="3D Boundary (境界条件)"
+                    value={config.gpgpuFlipBoundary}
+                    options={[{ label: 'Free Slip (従来)', val: 'free-slip' as const }, { label: 'No Slip', val: 'no-slip' as const }, { label: 'Viscous Slip', val: 'viscous-slip' as const }]}
+                    onChange={(v) => updateConfig('gpgpuFlipBoundary', v)}
+                  />
+                  {config.gpgpuFlipBoundary === 'viscous-slip' && (
+                    <Slider label="3D Slip Friction" value={config.gpgpuFlipSlipFriction} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuFlipSlipFriction', v)} />
+                  )}
                   <div className="mt-1 text-[9px] text-white/40">3D grid FLIP: y-pressure + free surface solved on the atlas grid; viscosity / surface tension are opt-in (0 = their passes do not exist). The grid-&gt;particle scale conversion differs from 2D, so 3D is aimed at new presets — existing presets keep the 2D mode. Whitewater follows this mode (foam spawns on the 3D free surface).</div>
                   <Toggle label="3D Reseeding" value={config.gpgpuFlipReseedEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuFlipReseedEnabled', v)} />
                   {config.gpgpuFlipReseedEnabled && (

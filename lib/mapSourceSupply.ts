@@ -15,7 +15,11 @@
  *    same string and font settings the 'text' morph target bakes
  *    with (components/controlPanelPartsSourceMediaUtils
  *    `extractTextLumaMap` draws identically) — so the mask tracks
- *    text edits live instead of freezing a picture.
+ *    text edits live instead of freezing a picture. The suffix
+ *    variant `text-raster:layer3` (the reaction field's suffix
+ *    convention) rasterises the layer-3 TextMap settings instead;
+ *    layer 3 has no vertical-layout keys, so its raster is the
+ *    horizontal layout.
  *  - `path-raster` rasterises the authored path geometry
  *    (lib/pathGeometry.ts over gpgpuMorphSvgSource, normalised
  *    cloud space) with a pure distance-field function: same SVG
@@ -91,6 +95,16 @@ import {
 } from './noiseFieldMap';
 
 export const TEXT_RASTER_SOURCE = 'text-raster';
+/** Layer-3 variant of the text raster supply (suffix form, the
+ *  reaction field's convention): rasterises the layer-3 TextMap
+ *  settings (the layer3TextMap* keys) instead of layer 2's. */
+export const TEXT_RASTER_LAYER3_SOURCE = 'text-raster:layer3';
+
+/** Which layer's TextMap settings a text-raster source string
+ *  asks for. */
+export function parseTextRasterLayer(source: string): 2 | 3 {
+  return source === TEXT_RASTER_LAYER3_SOURCE ? 3 : 2;
+}
 export const PATH_RASTER_SOURCE = 'path-raster';
 export const EDGE_OUTPUT_SOURCE = 'edge-output';
 export const NOISE_FIELD_SOURCE = 'noise-field';
@@ -135,7 +149,7 @@ export function parsePathRasterFillMode(source: string): PathFillMode {
 export type AfMapSourceKind = 'text' | 'path' | 'edge' | 'noise' | 'flow' | 'reaction';
 
 export function parseAfMapSource(source: string): AfMapSourceKind | null {
-  if (source === TEXT_RASTER_SOURCE) return 'text';
+  if (source === TEXT_RASTER_SOURCE || source === TEXT_RASTER_LAYER3_SOURCE) return 'text';
   if (source === PATH_RASTER_SOURCE
     || source === PATH_RASTER_FILL_EVENODD_SOURCE
     || source === PATH_RASTER_FILL_NONZERO_SOURCE) return 'path';
@@ -249,9 +263,37 @@ export interface TextRasterSettings {
   pageIndex: number;
 }
 
-/** The layer-2 TextMap settings: the same source the 'text'
- *  morph target rasterises (useGpgpuRuntime buildMorphBakeData). */
-export function textRasterSettingsFromConfig(config: ParticleConfig): TextRasterSettings {
+/** The TextMap settings of one layer. Layer 2 (the default)
+ *  reads the layer2TextMap* keys: the same source the 'text'
+ *  morph target rasterises (useGpgpuRuntime buildMorphBakeData).
+ *  Layer 3 reads the layer3TextMap* keys; it has no
+ *  vertical-layout keys, so its layout fields take the neutral
+ *  shape (horizontal layout, every finishing option off, the
+ *  layer-2 factory column gap) and only the six authored keys
+ *  (text / font family / weight / size / padding / invert)
+ *  shape its raster. */
+export function textRasterSettingsFromConfig(config: ParticleConfig, layer: 2 | 3 = 2): TextRasterSettings {
+  if (layer === 3) {
+    return {
+      text: config.layer3TextMapText,
+      fontFamily: config.layer3TextMapFontFamily,
+      fontWeight: config.layer3TextMapWeight,
+      size: config.layer3TextMapSize,
+      padding: config.layer3TextMapPadding,
+      invert: config.layer3TextMapInvert,
+      vertical: false,
+      columnLength: 0,
+      columnGap: 0.4,
+      letterSpacing: 0,
+      kinsoku: false,
+      yakumono: false,
+      tatechuyoko: false,
+      ruby: false,
+      pageEnabled: false,
+      columnBalance: false,
+      pageIndex: 0,
+    };
+  }
   return {
     text: config.layer2TextMapText,
     fontFamily: config.layer2TextMapFontFamily,
@@ -385,13 +427,20 @@ export function rasterizeTextCanvas(settings: TextRasterSettings, size: number):
 
 export const TEXT_RASTER_TEXTURE_SIZE = 256;
 
-let textTextureEntry: { key: string; texture: THREE.DataTexture } | null = null;
+/** One cached raster per layer: the two layers' settings are
+ *  independent, so a layer-3 request must never be served
+ *  layer 2's texture (or evict it). */
+const textTextureEntries: {
+  2: { key: string; texture: THREE.DataTexture } | null;
+  3: { key: string; texture: THREE.DataTexture } | null;
+} = { 2: null, 3: null };
 
-export function getTextRasterTexture(config: ParticleConfig): MapImageTextureState {
-  const settings = textRasterSettingsFromConfig(config);
+export function getTextRasterTexture(config: ParticleConfig, layer: 2 | 3 = 2): MapImageTextureState {
+  const settings = textRasterSettingsFromConfig(config, layer);
   const key = textRasterCacheKey(settings);
-  if (textTextureEntry && textTextureEntry.key === key) {
-    return { texture: textTextureEntry.texture, ready: true };
+  const cached = textTextureEntries[layer];
+  if (cached && cached.key === key) {
+    return { texture: cached.texture, ready: true };
   }
   const canvas = rasterizeTextCanvas(settings, TEXT_RASTER_TEXTURE_SIZE);
   if (!canvas) return NOT_READY;
@@ -400,8 +449,8 @@ export function getTextRasterTexture(config: ParticleConfig): MapImageTextureSta
   const size = TEXT_RASTER_TEXTURE_SIZE;
   const imageData = ctx.getImageData(0, 0, size, size);
   const texture = makeSupplyDataTexture(flipRgbaRows(imageData.data, size, size), size, size);
-  if (textTextureEntry) textTextureEntry.texture.dispose();
-  textTextureEntry = { key, texture };
+  if (cached) cached.texture.dispose();
+  textTextureEntries[layer] = { key, texture };
   return { texture, ready: true };
 }
 
@@ -843,7 +892,7 @@ export function getReactionFieldTextureState(layerIndex: number): MapImageTextur
  *  source is not one (the caller then continues its own chain). */
 export function resolveAfMapSourceTexture(source: string, config: ParticleConfig): MapImageTextureState | null {
   const kind = parseAfMapSource(source);
-  if (kind === 'text') return getTextRasterTexture(config);
+  if (kind === 'text') return getTextRasterTexture(config, parseTextRasterLayer(source));
   if (kind === 'path') return getPathRasterTexture(config, parsePathRasterFillMode(source));
   if (kind === 'edge') return getEdgeCaptureTextureState();
   if (kind === 'noise') return getNoiseFieldTexture(config);

@@ -66,20 +66,28 @@ check('full run ok', full.ok, full.ok ? '' : full.error);
 // Split: [0,12) then checkpoint-chain [12,24)
 const partA = runBakeJob({ job: { ...jobBase, jobId: 'a', frameRange: [0, 12], startMode: 'fromInitial', outputRef: 'a-out' }, initial: initial(), stepper, ...runArgs });
 check('part A ok', partA.ok, partA.ok ? '' : partA.error);
-const cp = extractCheckpoint(partA.result.cache, 11);
-check('checkpoint extract ok', cp.ok, cp.ok ? '' : cp.error);
-const partB = runBakeJob({
+
+// Failure-path guards (S7 / C-4): runBakeJob and extractCheckpoint
+// return { ok: true, ... } | { ok: false, error } — the failure side
+// has no result/cache. Each dependent step below runs only when its
+// prerequisite succeeded; when the prerequisite failed, the dependent
+// checks are recorded as FAIL with a "prerequisite failed: ..." detail
+// instead of dereferencing undefined (which threw a TypeError that hid
+// the real error recorded above and skipped every later check).
+const cp = partA.ok ? extractCheckpoint(partA.result.cache, 11) : null;
+check('checkpoint extract ok', cp !== null && cp.ok, cp === null ? 'prerequisite failed: part A' : (cp.ok ? '' : cp.error));
+const partB = cp !== null && cp.ok ? runBakeJob({
   job: { ...jobBase, jobId: 'b', frameRange: [12, 24], startMode: 'fromCheckpoint', checkpointRef: partA.result.lastCheckpoint, outputRef: 'b-out' },
   checkpoint: cp.cache, stepper, ...runArgs,
-});
-check('part B (chained) ok', partB.ok, partB.ok ? '' : partB.error);
+}) : null;
+check('part B (chained) ok', partB !== null && partB.ok, partB === null ? 'prerequisite failed: checkpoint extract' : (partB.ok ? '' : partB.error));
 
-const merged = mergeBakeJobParts([
+const merged = partB !== null && partB.ok ? mergeBakeJobParts([
   { job: { ...jobBase, jobId: 'a', frameRange: [0, 12], startMode: 'fromInitial', outputRef: 'a-out' }, cache: partA.result.cache },
   { job: { ...jobBase, jobId: 'b', frameRange: [12, 24], startMode: 'fromCheckpoint', checkpointRef: partA.result.lastCheckpoint, outputRef: 'b-out' }, cache: partB.result.cache },
-]);
-check('merge chained ok', merged.ok, merged.ok ? '' : merged.error);
-if (merged.ok && full.ok) {
+]) : null;
+check('merge chained ok', merged !== null && merged.ok, merged === null ? 'prerequisite failed: part B (chained)' : (merged.ok ? '' : merged.error));
+if (merged !== null && merged.ok && full.ok) {
   check('chained hashes == full hashes', JSON.stringify(merged.cache.manifest.frameHashes) === JSON.stringify(full.result.cache.manifest.frameHashes));
 }
 
@@ -89,21 +97,24 @@ const partB2 = runBakeJob({
   initial: initial(), stepper, ...runArgs,
 });
 check('part B2 (recompute) ok', partB2.ok, partB2.ok ? '' : partB2.error);
-if (partB2.ok) {
+if (partB2.ok && full.ok) {
   check('recompute hashes == full slice', JSON.stringify(partB2.result.cache.manifest.frameHashes) === JSON.stringify(full.result.cache.manifest.frameHashes.slice(12)));
 }
 
-// Refusals
-const badHash = runBakeJob({
+// Refusals. Both checks are gated on a successful checkpoint extract:
+// without a real checkpoint the runs would be refused for an unrelated
+// reason (no checkpoint passed) and the !ok assertions would pass
+// without verifying anything.
+const badHash = cp !== null && cp.ok ? runBakeJob({
   job: { ...jobBase, jobId: 'bad', frameRange: [12, 24], startMode: 'fromCheckpoint', checkpointRef: { ref: 'x', hash: 'deadbeef', frameIndex: 11 }, outputRef: 'bad-out' },
   checkpoint: cp.cache, stepper, ...runArgs,
-});
-check('wrong checkpoint hash refused', !badHash.ok);
-const badFrame = runBakeJob({
+}) : null;
+check('wrong checkpoint hash refused', badHash !== null && !badHash.ok, badHash === null ? 'prerequisite failed: checkpoint extract' : '');
+const badFrame = cp !== null && cp.ok ? runBakeJob({
   job: { ...jobBase, jobId: 'bad2', frameRange: [13, 24], startMode: 'fromCheckpoint', checkpointRef: partA.result.lastCheckpoint, outputRef: 'bad2-out' },
   checkpoint: cp.cache, stepper, ...runArgs,
-});
-check('checkpoint at non-boundary frame refused', !badFrame.ok);
+}) : null;
+check('checkpoint at non-boundary frame refused', badFrame !== null && !badFrame.ok, badFrame === null ? 'prerequisite failed: checkpoint extract' : '');
 
 try { unlinkSync(BUNDLE); } catch {}
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

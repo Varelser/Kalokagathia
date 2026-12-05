@@ -132,21 +132,37 @@ export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
         }
         setStatus('スクリプトベイクを実行中…');
         void (async () => {
-          const inputs = buildScriptBakeInputsForConfig(configRef.current);
-          const outcome = await executeScriptBakeRun({
-            slice: runSlice,
-            inputs,
-            createRunner: createDefaultScriptBakeRunner,
-          });
-          if (outcome.ok) updateConfig('gpgpuScriptOutputHash', outcome.outputHash);
-          setStatus(outcome.summary.split('\n')[0] ?? '');
-          postToWindow({
-            type: 'script-bake-window-bake-result',
-            sessionId,
-            ok: outcome.ok,
-            summary: outcome.summary,
-            outputHash: outcome.outputHash,
-          });
+          try {
+            const inputs = buildScriptBakeInputsForConfig(configRef.current);
+            const outcome = await executeScriptBakeRun({
+              slice: runSlice,
+              inputs,
+              createRunner: createDefaultScriptBakeRunner,
+            });
+            if (outcome.ok) updateConfig('gpgpuScriptOutputHash', outcome.outputHash);
+            setStatus(outcome.summary.split('\n')[0] ?? '');
+            postToWindow({
+              type: 'script-bake-window-bake-result',
+              sessionId,
+              ok: outcome.ok,
+              summary: outcome.summary,
+              outputHash: outcome.outputHash,
+            });
+          } catch (error) {
+            // buildScriptBakeInputsForConfig sits outside
+            // executeScriptBakeRun's never-throws contract:
+            // a throw here must still answer the window, or
+            // its bake button stays disabled (audit 2-4).
+            const message = error instanceof Error ? error.message : String(error);
+            setStatus(`スクリプトベイクに失敗しました: ${message}`);
+            postToWindow({
+              type: 'script-bake-window-bake-result',
+              sessionId,
+              ok: false,
+              summary: `ベイク実行: 失敗 — ${message}`,
+              outputHash: '',
+            });
+          }
         })();
       } else if (event.data.type === 'script-bake-window-closed') {
         openRef.current = false;

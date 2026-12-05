@@ -26,7 +26,17 @@
 
 import { xpbdAlphaTilde, xpbdDeltaLambda } from './xpbdConstraints';
 
-export type XpbdGoalKind = 'distance' | 'volume' | 'angle' | 'anchor';
+export type XpbdGoalKind = 'distance' | 'volume' | 'angle' | 'anchor' | 'collide';
+
+/** Collider shape for a 'collide' goal (SOLVER-GOAL-COLLIDE). */
+export type XpbdGoalShape = 'sphere' | 'plane';
+
+/** True for the inequality goals: their projection applies
+ *  only while the constraint is violated (the multiplier is
+ *  clamped at zero in every lambda computation). */
+export function xpbdGoalIsInequality(goal: XpbdGoal): boolean {
+  return goal.kind === 'collide';
+}
 
 export interface XpbdGoal {
   id: string;
@@ -43,6 +53,12 @@ export interface XpbdGoal {
   compliance: number;
   /** Optional WP28 group reference for the wiring stage. */
   groupId?: string;
+  /** Collider shape, required for kind 'collide'. For
+   *  'sphere', targetPos is the centre and target the
+   *  radius. For 'plane', targetPos is the unit normal
+   *  (normalised at parse) and target the signed offset d
+   *  of the plane n·x = d; the free half-space is n·x ≥ d. */
+  shape?: XpbdGoalShape;
 }
 
 export const XPBD_GOAL_MAX = 512;
@@ -54,14 +70,23 @@ export const XPBD_GOAL_KIND_IDS: Record<XpbdGoalKind, number> = {
   volume: 1,
   angle: 2,
   anchor: 3,
+  collide: 4,
 };
+
+/** The supply kind id for one goal: the collide kind splits
+ *  by shape in the supply (4 sphere, 5 plane) because the
+ *  GPU form keys its evaluation off this single number. */
+export function xpbdGoalSupplyKindId(goal: XpbdGoal): number {
+  if (goal.kind === 'collide') return goal.shape === 'plane' ? 5 : 4;
+  return xpbdGoalKindId(goal.kind);
+}
 
 export function xpbdGoalKindId(kind: XpbdGoalKind): number {
   return XPBD_GOAL_KIND_IDS[kind];
 }
 
 const GOAL_INDEX_COUNT: Record<XpbdGoalKind, number> = {
-  distance: 2, volume: 4, angle: 3, anchor: 1,
+  distance: 2, volume: 4, angle: 3, anchor: 1, collide: 1,
 };
 
 export function parseXpbdGoals(data: string | null | undefined): XpbdGoal[] {
@@ -75,7 +100,7 @@ export function parseXpbdGoals(data: string | null | undefined): XpbdGoal[] {
       if (!entry || typeof entry !== 'object') continue;
       const e = entry as Record<string, unknown>;
       if (typeof e.id !== 'string' || e.id.length === 0) continue;
-      if (e.kind !== 'distance' && e.kind !== 'volume' && e.kind !== 'angle' && e.kind !== 'anchor') continue;
+      if (e.kind !== 'distance' && e.kind !== 'volume' && e.kind !== 'angle' && e.kind !== 'anchor' && e.kind !== 'collide') continue;
       const kind = e.kind as XpbdGoalKind;
       if (!Array.isArray(e.indices) || e.indices.length !== GOAL_INDEX_COUNT[kind]) continue;
       if (!e.indices.every((i) => Number.isInteger(i) && (i as number) >= 0)) continue;
@@ -89,6 +114,23 @@ export function parseXpbdGoals(data: string | null | undefined): XpbdGoal[] {
         if (!Array.isArray(e.targetPos) || e.targetPos.length !== 3
           || !e.targetPos.every((v) => typeof v === 'number' && Number.isFinite(v))) continue;
         goal.targetPos = e.targetPos as [number, number, number];
+      }
+      if (kind === 'collide') {
+        if (e.shape !== 'sphere' && e.shape !== 'plane') continue;
+        if (!Array.isArray(e.targetPos) || e.targetPos.length !== 3
+          || !e.targetPos.every((v) => typeof v === 'number' && Number.isFinite(v))) continue;
+        goal.shape = e.shape;
+        goal.targetPos = e.targetPos as [number, number, number];
+        if (goal.shape === 'plane') {
+          // The plane normal is stored unit-length so the
+          // CPU twin and the GPU form evaluate the same
+          // plane.
+          const nl = Math.hypot(goal.targetPos[0], goal.targetPos[1], goal.targetPos[2]);
+          if (!(nl > 1e-12)) continue;
+          goal.targetPos = [
+            goal.targetPos[0] / nl, goal.targetPos[1] / nl, goal.targetPos[2] / nl,
+          ];
+        }
       }
       if (typeof e.groupId === 'string' && e.groupId.length > 0) goal.groupId = e.groupId;
       if (out.some((g) => g.id === goal.id)) continue;
@@ -197,6 +239,21 @@ export function evaluateXpbdGoal(
       if (l < 1e-12) return { c: 0, grads: [{ x: 0, y: 0, z: 0 }] };
       return { c: l, grads: [{ x: d.x / l, y: d.y / l, z: d.z / l }] };
     }
+    case 'collide': {
+      // Inequality: C < 0 while violated, C ≥ 0 while free.
+      // The lambda computations clamp at zero, so a free
+      // particle is never pulled toward the collider.
+      if (!goal.targetPos) return null;
+      if (goal.shape === 'plane') {
+        const n = { x: goal.targetPos[0], y: goal.targetPos[1], z: goal.targetPos[2] };
+        return { c: dot(n, p[0]) - goal.target, grads: [n] };
+      }
+      const c = { x: goal.targetPos[0], y: goal.targetPos[1], z: goal.targetPos[2] };
+      const d = sub(p[0], c);
+      const l = len(d);
+      if (l < 1e-12) return { c: -goal.target, grads: [{ x: 0, y: 1, z: 0 }] };
+      return { c: l - goal.target, grads: [{ x: d.x / l, y: d.y / l, z: d.z / l }] };
+    }
   }
 }
 
@@ -222,7 +279,8 @@ export function applyXpbdGoals(
       denom += w * dot(ev.grads[k], ev.grads[k]);
     }
     if (denom + alphaTilde <= 0) continue;
-    const dLambda = xpbdDeltaLambda(ev.c, 0, alphaTilde, denom);
+    let dLambda = xpbdDeltaLambda(ev.c, 0, alphaTilde, denom);
+    if (xpbdGoalIsInequality(goal) && dLambda < 0) dLambda = 0;
     for (let k = 0; k < goal.indices.length; k++) {
       const idx = goal.indices[k];
       const w = invMasses[idx] ?? 0;
@@ -234,7 +292,10 @@ export function applyXpbdGoals(
       };
     }
     const after = evaluateXpbdGoal(goal, positions);
-    if (after) maxResidual = Math.max(maxResidual, Math.abs(after.c));
+    if (after) {
+      const res = xpbdGoalIsInequality(goal) ? Math.max(0, -after.c) : Math.abs(after.c);
+      maxResidual = Math.max(maxResidual, res);
+    }
   }
   return maxResidual;
 }

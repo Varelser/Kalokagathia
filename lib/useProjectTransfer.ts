@@ -41,6 +41,14 @@ type UseProjectTransferArgs = {
   videoFps: number;
 };
 
+// Autosave starvation guard: a continuous edit stream keeps
+// re-arming the 300ms debounce below, so without a bound the
+// save could be postponed indefinitely. The max-wait timer is
+// armed once at the start of a burst (and never re-armed by
+// later edits in the same burst) and forces a flush at most
+// this long after the burst began.
+const AUTOSAVE_MAX_WAIT_MS = 2000;
+
 export function useProjectTransfer({
   activePresetId,
   config,
@@ -139,15 +147,20 @@ export function useProjectTransfer({
   const autosavePublicModeRef = useRef(isPublicLibraryMode);
   autosavePublicModeRef.current = isPublicLibraryMode;
   const autosaveTimerRef = useRef<number | null>(null);
+  const autosaveMaxWaitTimerRef = useRef<number | null>(null);
   const autosavePendingRef = useRef(false);
 
   const flushAutosave = useCallback(() => {
-    if (!autosavePendingRef.current) return;
-    autosavePendingRef.current = false;
     if (autosaveTimerRef.current !== null) {
       window.clearTimeout(autosaveTimerRef.current);
       autosaveTimerRef.current = null;
     }
+    if (autosaveMaxWaitTimerRef.current !== null) {
+      window.clearTimeout(autosaveMaxWaitTimerRef.current);
+      autosaveMaxWaitTimerRef.current = null;
+    }
+    if (!autosavePendingRef.current) return;
+    autosavePendingRef.current = false;
     if (autosavePublicModeRef.current) return;
     saveProjectData(autosaveSnapshotRef.current('Autosave Project'));
   }, []);
@@ -155,13 +168,18 @@ export function useProjectTransfer({
   useEffect(() => {
     if (isPublicLibraryMode) return;
     autosavePendingRef.current = true;
+    if (autosaveMaxWaitTimerRef.current === null) {
+      autosaveMaxWaitTimerRef.current = window.setTimeout(() => {
+        autosaveMaxWaitTimerRef.current = null;
+        flushAutosave();
+      }, AUTOSAVE_MAX_WAIT_MS);
+    }
     if (autosaveTimerRef.current !== null) {
       window.clearTimeout(autosaveTimerRef.current);
     }
     autosaveTimerRef.current = window.setTimeout(() => {
       autosaveTimerRef.current = null;
-      autosavePendingRef.current = false;
-      saveProjectData(autosaveSnapshotRef.current('Autosave Project'));
+      flushAutosave();
     }, 300);
     return () => {
       if (autosaveTimerRef.current !== null) {
@@ -169,7 +187,20 @@ export function useProjectTransfer({
         autosaveTimerRef.current = null;
       }
     };
-  }, [buildSnapshot, isPublicLibraryMode]);
+  }, [buildSnapshot, flushAutosave, isPublicLibraryMode]);
+
+  // Unmount flush: the scheduling effect's cleanup above only
+  // clears the debounce timer, which used to discard a save
+  // still pending inside the 300ms window whenever the hook
+  // unmounted without a pagehide. This effect's cleanup runs
+  // after it (declaration order) with the pending flag still
+  // set, so the flush saves the latest snapshot. flushAutosave
+  // is stable, so this cleanup runs on unmount only.
+  useEffect(() => {
+    return () => {
+      flushAutosave();
+    };
+  }, [flushAutosave]);
 
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -191,15 +222,20 @@ export function useProjectTransfer({
       return;
     }
 
-    const payload = buildSnapshot('Workspace Project');
-    const blob = new Blob([serializeProjectData(payload)], { type: 'application/json' });
-    // File System Access picker where available; anchor download else.
-    const result = await saveBlobFile(blob, buildProjectExportFileName(payload.exportedAt), {
-      description: 'JSON project',
-      accept: { 'application/json': ['.json'] },
-    });
-    if (result !== 'cancelled') {
-      setProjectNotice({ tone: 'success', message: 'Project exported.' });
+    try {
+      const payload = buildSnapshot('Workspace Project');
+      const blob = new Blob([serializeProjectData(payload)], { type: 'application/json' });
+      // File System Access picker where available; anchor download else.
+      const result = await saveBlobFile(blob, buildProjectExportFileName(payload.exportedAt), {
+        description: 'JSON project',
+        accept: { 'application/json': ['.json'] },
+      });
+      if (result !== 'cancelled') {
+        setProjectNotice({ tone: 'success', message: 'Project exported.' });
+      }
+    } catch (error) {
+      console.error('Project export failed:', error);
+      setProjectNotice({ tone: 'error', message: 'Project export failed.' });
     }
   }, [buildSnapshot, isPublicLibraryMode]);
 

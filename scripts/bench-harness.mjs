@@ -16,6 +16,7 @@
 //                                  [--state <file.json>]
 //                                  [--frames <n>] [--seed <n>]
 //                                  [--label <text>] [--env-extra <file.json>]
+//                                  [--warmup-frames <n>] [--warmup-ms <ms>]
 //                                  [--out <file.json>]
 //
 // --samples file format: a JSON array of numbers, or an object with a
@@ -77,14 +78,21 @@ export function percentile(sorted, p) {
 
 const round4 = (n) => Math.round(n * 10000) / 10000;
 
-export function computeStats(samples) {
-  const clean = samples.filter((n) => typeof n === 'number' && Number.isFinite(n));
+export function computeStats(samples, warmupOptions = {}) {
+  const { samples: kept, warmup } = applyWarmupDiscard(samples, warmupOptions);
+  const clean = kept.filter((n) => typeof n === 'number' && Number.isFinite(n));
   if (clean.length === 0) {
     throw new Error('no finite numeric samples');
   }
   // Dropped samples are reported, not silently swallowed: count is
   // the number actually measured, inputCount what was handed in.
-  const dropped = samples.length - clean.length;
+  // dropped counts only the non-finite samples inside the measured
+  // interval (after the warmup discard); a non-finite sample inside
+  // the discarded head is accounted in warmup.discardedFrames, so
+  // the identity inputCount = count + dropped +
+  // warmup.discardedFrames holds. With no warmup requested the
+  // values are exactly the pre-warmup ones.
+  const dropped = kept.length - clean.length;
   const sorted = [...clean].sort((a, b) => a - b);
   const sum = clean.reduce((acc, n) => acc + n, 0);
   const mean = sum / clean.length;
@@ -97,6 +105,7 @@ export function computeStats(samples) {
     count: clean.length,
     inputCount: samples.length,
     dropped,
+    warmup,
     frameMs: {
       mean: round4(mean),
       p50: round4(p50),
@@ -113,6 +122,66 @@ export function computeStats(samples) {
       maxOverMean: mean > 0 ? round4(max / mean) : null,
     },
     approxFpsFromMean: mean > 0 ? round4(1000 / mean) : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Setup-period (warmup) discard
+// ---------------------------------------------------------------------------
+
+// Discard the setup-period head of a sample list before statistics
+// (REVIEW2B-S7-E3). The product's bench discipline measures p99 only
+// after the load-time setup accumulation has been thrown away; this
+// harness previously had no way to drop that head, so a raw sample
+// list starting at page load recorded the setup period's heavy
+// frames as if they were steady state. Two forms: a fixed number of
+// leading frames (warmupFrames), or the leading frames covering the
+// first warmupMs milliseconds of accumulated frame time (warmupMs).
+// The request is validated strictly - the two forms are mutually
+// exclusive, and a discard that would erase every sample is an
+// error, never a silent reinterpretation: run records are audit
+// material, so what was discarded must be exactly what was asked
+// for. In the ms form a non-finite sample counts as a discarded
+// frame but adds no time (it has no duration to accumulate).
+export function applyWarmupDiscard(samples, { warmupFrames = 0, warmupMs = 0 } = {}) {
+  const requestedFrames = warmupFrames ?? 0;
+  const requestedMs = warmupMs ?? 0;
+  if (!Number.isInteger(requestedFrames) || requestedFrames < 0) {
+    throw new Error(`warmupFrames must be a non-negative integer, got ${warmupFrames}`);
+  }
+  if (typeof requestedMs !== 'number' || !Number.isFinite(requestedMs) || requestedMs < 0) {
+    throw new Error(`warmupMs must be a finite non-negative number, got ${warmupMs}`);
+  }
+  if (requestedFrames > 0 && requestedMs > 0) {
+    throw new Error('warmupFrames and warmupMs are mutually exclusive - specify only one');
+  }
+  let discardedFrames = 0;
+  let discardedMs = 0;
+  if (requestedFrames > 0) {
+    discardedFrames = Math.min(requestedFrames, samples.length);
+    for (let i = 0; i < discardedFrames; i += 1) {
+      const v = samples[i];
+      if (typeof v === 'number' && Number.isFinite(v)) discardedMs += v;
+    }
+  } else if (requestedMs > 0) {
+    while (discardedFrames < samples.length && discardedMs < requestedMs) {
+      const v = samples[discardedFrames];
+      discardedFrames += 1;
+      if (typeof v === 'number' && Number.isFinite(v)) discardedMs += v;
+    }
+  }
+  if ((requestedFrames > 0 || requestedMs > 0) && discardedFrames >= samples.length) {
+    throw new Error(`warmup discard would remove all ${samples.length} samples`);
+  }
+  return {
+    samples: samples.slice(discardedFrames),
+    warmup: {
+      requestedFrames,
+      requestedMs,
+      discardedFrames,
+      discardedMs: round4(discardedMs),
+      setupExcluded: discardedFrames > 0,
+    },
   };
 }
 
@@ -165,8 +234,8 @@ export function appVersion() {
   }
 }
 
-export function buildRunRecord({ samples, samplesSource, state = null, stateSource = null, label = null, envExtra = null }) {
-  const stats = computeStats(samples);
+export function buildRunRecord({ samples, samplesSource, state = null, stateSource = null, label = null, envExtra = null, warmupFrames = 0, warmupMs = 0 }) {
+  const stats = computeStats(samples, { warmupFrames, warmupMs });
   const record = {
     kind: 'kalokagathia-bench-run',
     schemaVersion: 1,
@@ -189,6 +258,7 @@ export function buildRunRecord({ samples, samplesSource, state = null, stateSour
           canonicalBytes: Buffer.byteLength(canonicalJson(state), 'utf8'),
         },
     samples: { source: samplesSource, count: stats.count, inputCount: stats.inputCount, dropped: stats.dropped },
+    warmup: stats.warmup,
     frameMs: stats.frameMs,
     cliff: stats.cliff,
     approxFpsFromMean: stats.approxFpsFromMean,
@@ -236,7 +306,7 @@ function extractSamples(parsed, path) {
 // value-less flag; treating that as "not provided" silently fell back
 // to generated samples, so a mistyped invocation looked like a real
 // measurement. Reject it as bad input instead.
-const VALUE_FLAGS = ['samples', 'state', 'env-extra', 'out', 'label', 'frames', 'seed'];
+const VALUE_FLAGS = ['samples', 'state', 'env-extra', 'out', 'label', 'frames', 'seed', 'warmup-frames', 'warmup-ms'];
 
 export function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
@@ -267,6 +337,15 @@ export function main(argv = process.argv.slice(2)) {
 
   const envExtra = typeof args['env-extra'] === 'string' ? readJsonFile(args['env-extra']) : null;
 
+  const warmupFrames = args['warmup-frames'] !== undefined ? Number(args['warmup-frames']) : 0;
+  const warmupMs = args['warmup-ms'] !== undefined ? Number(args['warmup-ms']) : 0;
+  if (!Number.isInteger(warmupFrames) || warmupFrames < 0) {
+    throw new Error(`--warmup-frames must be a non-negative integer, got ${args['warmup-frames']}`);
+  }
+  if (!Number.isFinite(warmupMs) || warmupMs < 0) {
+    throw new Error(`--warmup-ms must be a finite non-negative number, got ${args['warmup-ms']}`);
+  }
+
   const record = buildRunRecord({
     samples,
     samplesSource,
@@ -274,7 +353,13 @@ export function main(argv = process.argv.slice(2)) {
     stateSource,
     label: typeof args.label === 'string' ? args.label : null,
     envExtra,
+    warmupFrames,
+    warmupMs,
   });
+
+  if (record.warmup.setupExcluded) {
+    console.error(`bench-harness: warning: discarded ${record.warmup.discardedFrames} setup-period sample(s) (${record.warmup.discardedMs} ms) before statistics`);
+  }
 
   if (record.samples.dropped > 0) {
     console.error(`bench-harness: warning: dropped ${record.samples.dropped} of ${record.samples.inputCount} samples (non-finite or non-numeric)`);

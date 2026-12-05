@@ -252,14 +252,18 @@ export function usePresetLibrary({
       // starter library has arrived; the check itself is unchanged.
       return;
     }
-    if (presets.length === 0) {
-      // Nothing to persist yet (the starter fill-in is still pending, or
-      // every preset was deleted). An empty payload is treated as "absent"
-      // by every reader, so skipping the write is load-equivalent and keeps
-      // a first visit from touching localStorage at all.
+    if (presets.length === 0 && !userEditedPresetsRef.current) {
+      // Nothing to persist yet (the starter fill-in is still pending).
+      // An empty payload is treated as "absent" by every reader, so for
+      // an UNEDITED library skipping the write is load-equivalent and
+      // keeps a first visit from touching localStorage at all. An
+      // edited-to-empty library falls through to the verified save
+      // below, which stores "[]" — the same handling as useUserPresets —
+      // so deleting every preset is itself persisted and the previous
+      // payload cannot resurrect the deleted records on the next visit.
       return;
     }
-    if (isStarterPresetLibrary(presets, starterLibrary)) {
+    if (presets.length > 0 && isStarterPresetLibrary(presets, starterLibrary)) {
       return;
     }
     // Verified save (small-fix bundle, now IndexedDB-backed): write, read

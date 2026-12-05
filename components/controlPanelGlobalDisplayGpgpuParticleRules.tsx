@@ -173,6 +173,8 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
     else if (type === 'vel-align') patchAction(rule.id, { type: 'vel-align', direction: [0, 1, 0], amount: 0.5 });
     else if (type === 'time-scale') patchAction(rule.id, { type: 'time-scale', factor: 0.5 });
     else if (type === 'pose') patchAction(rule.id, { type: 'pose', size: 1, align: false });
+    else if (type === 'rand') patchAction(rule.id, { type: 'rand', amount: 0.5 });
+    else if (type === 'switch') patchAction(rule.id, { type: 'switch', pinned: true });
     else patchAction(rule.id, { type: 'color', color: [1, 0.3, 0.1] });
   };
 
@@ -364,6 +366,8 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                     { label: '速度を方向へ寄せる', val: 'vel-align' },
                     { label: '時間の倍率', val: 'time-scale' },
                     { label: '大きさ・姿勢', val: 'pose' },
+                    { label: '速度をランダム化', val: 'rand' },
+                    { label: '固定／解放', val: 'switch' },
                   ]}
                   onChange={(v) => switchAction(rule, v)}
                 />
@@ -427,6 +431,37 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                       className="w-20 rounded bg-white/10 px-2 py-1 text-[11px]"
                     />
                     <span className="text-white/40">方向はルールのデータで保持（作成時は上向き）</span>
+                  </label>
+                )}
+                {rule.action.type === 'switch' && (
+                  <label className="flex items-center gap-2 text-[11px] text-white/70">
+                    <input
+                      type="checkbox"
+                      checked={rule.action.pinned}
+                      onChange={(e) => {
+                        const a = rule.action;
+                        if (a.type === 'switch') patchAction(rule.id, { type: 'switch', pinned: e.target.checked });
+                      }}
+                    />
+                    一致した粒子を固定する（外すと解放）
+                  </label>
+                )}
+                {rule.action.type === 'rand' && (
+                  <label className="flex items-center gap-2 text-[11px] text-white/70">
+                    ランダム化の量
+                    <input
+                      type="number"
+                      step={0.05}
+                      min={0}
+                      max={1}
+                      value={rule.action.amount}
+                      onChange={(e) => {
+                        const a = rule.action;
+                        if (a.type === 'rand') patchAction(rule.id, { type: 'rand', amount: Number(e.target.value) });
+                      }}
+                      className="w-20 rounded bg-white/10 px-2 py-1 text-[11px]"
+                    />
+                    <span className="text-white/40">粒子ごとに決定的に散らす（速さは保つ）</span>
                   </label>
                 )}
                 {rule.action.type === 'pose' && (

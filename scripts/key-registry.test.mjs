@@ -78,13 +78,55 @@ try { unlinkSync(BUNDLE); } catch {}
 // micro-contrast keys below; the increment is the unit's own
 // legitimate registration, recorded in
 // GS_13_3CD_INTEGRATION_RECORD.md).
-check('registry key count is 1916', M.KEY_REGISTRY_KEY_COUNT === 1916 && M.KEY_REGISTRY.length === 1916,
+// PIN RE-RECORDED by PM-3 (2026-12-05): 1916 → 1917 (the 1 particle
+// materials key from PM-1; the increment is the unit's own legitimate
+// registration, recorded in PM_3_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by SOLVER-PBF-DENSITY (2026-12-06): 1917 → 1919 (the 2
+// PBF density keys gpgpuPbfDensityEnabled / gpgpuPbfDensityCompliance;
+// the increment is the unit's own legitimate registration, recorded in
+// SOLVER_PBF_DENSITY_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by F2-APIC-CONSUMPTION (2026-12-06): 1919 → 1920 (the 1
+// FLIP3D transfer scheme key gpgpuFlip3dScheme; the increment is the
+// unit's own legitimate registration, recorded in
+// F2_APIC_CONSUMPTION_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by SHAPE-AUTHOR (2026-12-06): 1920 → 1921 (the 1
+// shape authoring key gpgpuShapeAuthoring; the increment is the
+// unit's own legitimate registration, recorded in
+// SHAPE_AUTHOR_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by SPAWN-S3 (2026-12-06): 1921 → 1922 (the 1
+// spawn-kin death trigger key gpgpuSpawnKinOnDeath; the increment is the
+// unit's own legitimate registration, recorded in
+// SPAWN_S3_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by SPAWN-COLLIDE (2026-12-06): 1922 → 1923 (the 1
+// spawn-kin collision trigger key gpgpuSpawnKinOnCollision; the
+// increment is the unit's own legitimate registration, recorded in
+// SPAWN_COLLIDE_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by TEXT-TYPES (2026-12-06): 1923 → 1924 (the 1
+// typesetting rules key gpgpuTextTypesettingRules; the increment is
+// the unit's own legitimate registration, recorded in
+// TEXT_TYPES_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by TEXT-ASSET (2026-12-06): 1924 → 1925 (the 1
+// text asset document key gpgpuTextAssets; the increment is
+// the unit's own legitimate registration, recorded in
+// TEXT_ASSET_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by RENDER-FREESTYLE (2026-12-06): 1925 → 1929 (the 4
+// freestyle outline keys gpgpuFreestyleCreaseAngle /
+// gpgpuFreestyleSilhouette / gpgpuFreestyleCrease /
+// gpgpuFreestyleBorder; the increment is the unit's own
+// legitimate registration, recorded in
+// RENDER_FREESTYLE_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by FLIP-BOUNDARY (re-application, 2026-12-06):
+// 1929 → 1931 (the 2 FLIP 3D domain boundary keys
+// gpgpuFlipBoundary / gpgpuFlipSlipFriction; the increment is
+// the unit's own legitimate registration, recorded in
+// FLIP_BOUNDARY_INTEGRATION_RECORD.md).
+check('registry key count is 1931', M.KEY_REGISTRY_KEY_COUNT === 1931 && M.KEY_REGISTRY.length === 1931,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (ea4ecb50…)', M.KEY_REGISTRY_FINGERPRINT === 'ea4ecb50f18dd470a4a18ce2d765b2af2ba6d916c265d02e2d4fb25fee4451b4');
+check('fingerprint matches the product record (46b16f07…)', M.KEY_REGISTRY_FINGERPRINT === '46b16f0777abe4941f7d257da5046e9ac0801701d9b7007479b41153693fc8f2');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 {
   const e = M.getKeyEntry('screenScanlineEnabled');

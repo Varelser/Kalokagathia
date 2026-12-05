@@ -26,8 +26,8 @@
       "sha256": "fcd2b128471fc29c8ed4c5052acb85d1eb5bd782f1fec32862de972c499c0946"
     },
     "SIM_POS_FRAG": {
-      "length": 31103,
-      "sha256": "f01a1a6ccd9e0df88a5ff7c91157e21607a5b2652790d5beb2148f156f3a1e49"
+      "length": 32959,
+      "sha256": "b6ec6f46c56129d4d7aa0dec66fc2c98bfe41fa2c83041ae80fe9f7e859860b4"
     },
     "buildVelocityFragment(empty)": {
       "length": 91566,
@@ -50,12 +50,12 @@
       "sha256": "046296e09b26025deff7c825b18f29e8b9ee58e9843d68afb2ec5a8bec0bc603"
     },
     "SIM_POS_FRAG_PHASE19": {
-      "length": 33454,
-      "sha256": "9d9e2707b2f5455357abed4015ed27328daabdef88ef717cd134ad143e7d8516"
+      "length": 35310,
+      "sha256": "f7ee2b8104127a86dc85872b7cdea84e856d0774ed988fc3f20fc183ef002cf0"
     },
     "SIM_POS_FRAG_PHASE19_CELL": {
-      "length": 36609,
-      "sha256": "463380cc559417b221a10cf7c7836df4e5e08a77e15376502e049cb1e62ced2d"
+      "length": 38465,
+      "sha256": "569b018579f2466681be23099c6deda50734293300eb39a5d9599b001179bb0e"
     },
     "DRAW_VERT": {
       "length": 17668,
@@ -218,12 +218,12 @@
       "sha256": "21a42930965b1de68786d51676ace9f0cb463a1ccdaecdfd8ad400a7a3394728"
     },
     "buildPositionFragment(phase19)": {
-      "length": 33454,
-      "sha256": "9d9e2707b2f5455357abed4015ed27328daabdef88ef717cd134ad143e7d8516"
+      "length": 35310,
+      "sha256": "f7ee2b8104127a86dc85872b7cdea84e856d0774ed988fc3f20fc183ef002cf0"
     },
     "buildPositionFragment(phase19-cell)": {
-      "length": 36609,
-      "sha256": "463380cc559417b221a10cf7c7836df4e5e08a77e15376502e049cb1e62ced2d"
+      "length": 38465,
+      "sha256": "569b018579f2466681be23099c6deda50734293300eb39a5d9599b001179bb0e"
     },
     "AUX_VEL_FRAG": {
       "length": 7860,
@@ -266,8 +266,8 @@
       "sha256": "f532b7da9b767cded30785aefcacd73dc12e8ac86b4c09b71f6affabed4f1084"
     },
     "buildPositionFragment(parkedHold)": {
-      "length": 31329,
-      "sha256": "806bd52815c9c8ee1ba3d0b814c7058612e7d4c91b5e852fb07e7fe7103a762c"
+      "length": 33185,
+      "sha256": "6f37f71c72518b3e60b68c60e9c655af68f96e08961b414d861c366f1d80ac82"
     },
     "buildMainForcesFragment(parkedHold)": {
       "length": 26873,
@@ -278,12 +278,12 @@
       "sha256": "9f3841b94022f6b724d71ea74e4f5c8687e0679a8dfaf73d4e404751f547808d"
     },
     "buildPositionFragment(boundaryClamp)": {
-      "length": 31140,
-      "sha256": "5c53e5351d68989aedfaa4d57c790ab45841bbc361640bdc3eda92ce52d80eda"
+      "length": 32996,
+      "sha256": "0f35846bb6aa0fe03d9fba14584593d5509302df42756c81af438f235ea00327"
     },
     "buildPositionFragment(domainFloor)": {
-      "length": 31765,
-      "sha256": "0f04cb25cfbac829ba8dabf17733bef82fcaae2fd6f2b4837c8081a2521160c1"
+      "length": 33621,
+      "sha256": "a866219b59d363ebd0c16c19d95e7b976d706bb0cb42cd569940a421a1e4ce17"
     }
   }
 }

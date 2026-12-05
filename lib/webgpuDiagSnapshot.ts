@@ -99,24 +99,29 @@ export function resolveDiagReadback(
  * mapped or a readback is pending), so the label always
  * names the step the bytes came from. */
 export interface WebGPUDiagMirrorHalf {
+  /** The per-buffer staged-frame record: -1 = unstaged,
+   * otherwise the 1-based step number of the step whose
+   * staged copy the mirror read. */
   frame: number;
   data: Float32Array;
 }
 
 /** Assemble a diagnostic snapshot from the two mirror
  * halves. Returns the pair only when both halves exist,
- * carry the same real stepped frame (frame >= 0), and have
- * matching lengths; otherwise null — a mismatched or
- * unstaged half never promotes, so a snapshot's frame label
- * keeps naming the one step both halves came from. Pure:
- * pinned by unit tests without a GPU. */
+ * carry the same real stepped frame (frame >= 1: the step
+ * counter is 1-based, frame 0 names no step, and -1 is the
+ * unstaged mark), and have matching lengths; otherwise
+ * null — a mismatched or unstaged half never promotes, so
+ * a snapshot's frame label keeps naming the one step both
+ * halves came from. Pure: pinned by unit tests without a
+ * GPU. */
 export function assembleWebGPUDiagPair(
   posHalf: WebGPUDiagMirrorHalf | null,
   velHalf: WebGPUDiagMirrorHalf | null,
   capturedAtMs: number,
 ): WebGPUDiagSnapshot | null {
   if (!posHalf || !velHalf) return null;
-  if (posHalf.frame < 0 || velHalf.frame !== posHalf.frame) return null;
+  if (posHalf.frame < 1 || velHalf.frame !== posHalf.frame) return null;
   if (posHalf.data.length === 0 || posHalf.data.length !== velHalf.data.length) return null;
   return {
     positions: posHalf.data,

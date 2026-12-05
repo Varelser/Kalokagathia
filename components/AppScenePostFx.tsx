@@ -53,7 +53,7 @@ import { getGradImageTexture } from '../lib/gradImageTexture';
 import { clampGlitchBlocks, clampGlitchChannelDrop, clampGlitchChannelShift } from '../lib/glitchField';
 import { resolveMapSourceTexture } from '../lib/terrainDerivedMaps';
 import { displaceChannelIndex } from '../lib/postFxMath';
-import { afMapSource, parseAfMapSource, resolveAfMapSourceTexture } from '../lib/mapSourceSupply';
+import { afMapSource, parseAfMapSource, resolveAfMapSourceTexture, TEXT_RASTER_LAYER3_SOURCE } from '../lib/mapSourceSupply';
 import { compositeBlendModeIndex } from '../lib/compositeBlend';
 
 export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config }) => {
@@ -267,7 +267,16 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
     // stored string itself instead of collapsing it through
     // afMapSource, which would always land on layer 2. Every
     // other kind resolves exactly as before.
-    const layerState = resolveAfMapSourceTexture(afKind === 'reaction' ? config.postCompositeSource : afMapSource(afKind), config);
+    // The text kind's layer-3 variant carries its layer in the
+    // suffix the same way (text-raster:layer3), so it resolves
+    // from the stored string too; every other value resolves
+    // exactly as before.
+    const layerState = resolveAfMapSourceTexture(
+      config.postCompositeSource === TEXT_RASTER_LAYER3_SOURCE
+        ? config.postCompositeSource
+        : afKind === 'reaction' ? config.postCompositeSource : afMapSource(afKind),
+      config,
+    );
     compositePass.sourceTexture = layerState && layerState.ready ? layerState.texture : null;
   } else {
     compositePass.sourceTexture = null;

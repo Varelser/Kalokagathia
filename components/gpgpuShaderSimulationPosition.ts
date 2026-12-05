@@ -165,6 +165,10 @@ const POS_FRAG_MID = /* glsl */ `  // Rigid bodies (Phase AU): while the CPU rig
   // is bit-identical.
   uniform float uCollisionLifeLoss;
   uniform bool  uCollisionKill;
+  // SPAWN-COLLIDE: respawn on a hard impact (approach speed
+  // at or above the internal threshold) while the spawn-kin
+  // collision trigger stands. Inert unless resolved on.
+  uniform bool  uSpawnCollideKill;
   uniform sampler2D uKillMaskTex;
   uniform float uKillMaskThreshold;
   uniform bool  uKillMaskInvert;
@@ -555,7 +559,7 @@ const POS_FRAG_TAIL = /* glsl */ `    // Collision life (Phase 15): contact book
     // push-outs and clamps below. Recorded only while a life
     // option is live, so the default path is untouched.
     bool collisionContact = false;
-    bool collisionTrack = uCollisionKill || uCollisionLifeLoss > 0.0;
+    bool collisionTrack = uCollisionKill || uCollisionLifeLoss > 0.0 || uSpawnCollideKill;
 
     float dist = length(pos);
     if (dist > uBounceRadius * 1.05) {
@@ -734,6 +738,39 @@ const POS_FRAG_TAIL = /* glsl */ `    // Collision life (Phase 15): contact book
     // Collision kill (Phase 15): any collider contact this step
     // respawns the particle through the shared block.
     if (collisionContact && uCollisionKill) doRespawn = true;
+    // SPAWN-COLLIDE: the impact at the contact, re-evaluated
+    // at the (already clamped) position — the boundary
+    // sphere and the analytic SDF (sphere / box) identify
+    // the site; other contact sites keep impact 0 in
+    // stage 1. The threshold literal matches
+    // SPAWN_COLLIDE_IMPACT_MIN in lib/gpgpuSpawnCollide.ts.
+    float collisionImpact = 0.0;
+    if (collisionContact && uSpawnCollideKill) {
+      float distNow = length(pos);
+      if (distNow >= uBounceRadius * 1.05 - 0.05 && distNow > 0.0001) {
+        collisionImpact = max(collisionImpact, dot(vel, pos / distNow));
+      }
+      if (uSdfEnabled) {
+        vec3 scC = vec3(uSdfX, uSdfY, uSdfZ);
+        if (uSdfShape == 0) {
+          vec3 dn = pos - scC;
+          float dl = length(dn);
+          if (dl > 0.0001 && abs(dl - uSdfSize) <= 0.05) {
+            collisionImpact = max(collisionImpact, -dot(vel, dn / dl));
+          }
+        } else if (uSdfShape == 1) {
+          vec3 dq = pos - scC; vec3 aq = abs(dq); vec3 dd = aq - vec3(uSdfSize);
+          vec3 snC;
+          if (max(dd.x, max(dd.y, dd.z)) > 0.0) snC = normalize(max(dd, 0.0) * sign(dq) + vec3(0.0001));
+          else if (dd.x > dd.y && dd.x > dd.z) snC = vec3(sign(dq.x), 0.0, 0.0);
+          else if (dd.y > dd.z) snC = vec3(0.0, sign(dq.y), 0.0);
+          else snC = vec3(0.0, 0.0, sign(dq.z));
+          float sdC = length(max(dd, 0.0)) + min(max(dd.x, max(dd.y, dd.z)), 0.0);
+          if (abs(sdC) <= 0.05) collisionImpact = max(collisionImpact, -dot(vel, snC));
+        }
+      }
+    }
+    if (uSpawnCollideKill && collisionImpact >= 1.2) doRespawn = true;
     if (uKillMask) {
       vec2 maskUv = clamp(pos.xy * (1.0 / (2.0 * max(uBounceRadius, 1.0))) + 0.5, 0.0, 1.0);
       float mLuma = dot(texture2D(uKillMaskTex, maskUv).rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -880,6 +917,7 @@ const POS_FRAG_PARTICLE_RULES_LIVE_UNIFORMS = /* glsl */ `
 uniform sampler2D uRuleLiveTex;
 uniform bool uParticleRuleLiveKillEnabled;
 uniform bool uParticleRuleLiveTrueKillEnabled;
+uniform bool uParticleRuleLivePinnedEnabled;
 `;
 // Texture-unit fix (Grammar 2.0 stage 1): the velocity
 // pass's live variant must drop the spawn-order sampler to
@@ -930,6 +968,27 @@ const POS_FRAG_PARTICLE_RULES_LIVE_TRUE_KILL_SEGMENT = /* glsl */ `
       float liveMaskTk = texture2D(uRuleLiveTex, vUv).r;
       if (mod(floor(liveMaskTk / 64.0), 2.0) > 0.5) {
         gl_FragColor = vec4(0.0, -99999.0, 0.0, age);
+        return;
+      }
+    }
+`;
+// Live pin hold (RULE-SWITCH-GPU): bit 15 of the REP mask
+// is the pin latch. A pinned particle is held exactly
+// where it was loaded — the position is written back
+// verbatim and the age freezes — returning before any
+// integration or the respawn block, on the same anchor
+// and in the same early-return form as the true-kill
+// segment above. The enabled flag is resolved CPU-side
+// with the same suppression discipline as the live kill
+// (vellum / rigid / replica stacks resolve it off).
+const POS_FRAG_PARTICLE_RULES_LIVE_PINNED_SEGMENT = /* glsl */ `
+    // Live particle rule pin hold (RULE-SWITCH-GPU): bit
+    // 15 of the REP mask is the pin latch — write the
+    // loaded position back verbatim, its age frozen.
+    if (uParticleRuleLivePinnedEnabled) {
+      float liveMaskPin = texture2D(uRuleLiveTex, vUv).r;
+      if (mod(floor(liveMaskPin / 32768.0), 2.0) > 0.5) {
+        gl_FragColor = vec4(pos, age);
         return;
       }
     }
@@ -1902,6 +1961,7 @@ const scaleLiveRead = (segment: string): string =>
   segment.split('texture2D(uRuleLiveTex, vUv)').join('texture2D(uRuleLiveTex, vec2(vUv.x, vUv.y * uLiveTexYScale))');
 const POS_FRAG_PARTICLE_RULES_LIVE_SEGMENT_MERGED = scaleLiveRead(POS_FRAG_PARTICLE_RULES_LIVE_SEGMENT);
 const POS_FRAG_PARTICLE_RULES_LIVE_TRUE_KILL_SEGMENT_MERGED = scaleLiveRead(POS_FRAG_PARTICLE_RULES_LIVE_TRUE_KILL_SEGMENT);
+const POS_FRAG_PARTICLE_RULES_LIVE_PINNED_SEGMENT_MERGED = scaleLiveRead(POS_FRAG_PARTICLE_RULES_LIVE_PINNED_SEGMENT);
 const POS_FRAG_SPAWN_RULE_GATE_SEGMENT_MERGED = scaleLiveRead(POS_FRAG_SPAWN_RULE_GATE_SEGMENT);
 
 export function buildPositionFragment(options?: PositionFragmentVariantOptions): string {
@@ -2085,7 +2145,7 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
     // Splice the true-kill segment as before.
     mid = mid.replace(
       POS_FRAG_SPAWN_GATE_ANCHOR,
-      POS_FRAG_SPAWN_GATE_ANCHOR + (options?.particleRulesLiveMerged ? POS_FRAG_PARTICLE_RULES_LIVE_TRUE_KILL_SEGMENT_MERGED : POS_FRAG_PARTICLE_RULES_LIVE_TRUE_KILL_SEGMENT),
+      POS_FRAG_SPAWN_GATE_ANCHOR + (options?.particleRulesLiveMerged ? POS_FRAG_PARTICLE_RULES_LIVE_TRUE_KILL_SEGMENT_MERGED : POS_FRAG_PARTICLE_RULES_LIVE_TRUE_KILL_SEGMENT) + (options?.particleRulesLiveMerged ? POS_FRAG_PARTICLE_RULES_LIVE_PINNED_SEGMENT_MERGED : POS_FRAG_PARTICLE_RULES_LIVE_PINNED_SEGMENT),
     );
   }
   if (options?.parkedHold) {

@@ -365,6 +365,7 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
             <option value="data">Data (属性点群 — Phase AK)</option>
             <option value="contour">Contour (輪郭のベクタ線化 — Phase AM)</option>
             <option value="polygon">Polygon (正多角形プレート — Phase AW)</option>
+            <option value="freestyle">Freestyle (稜線の線画 — Render)</option>
           </select>
           {config.gpgpuMorphTarget === 'text' && (
             <>
@@ -393,6 +394,17 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
             <div className="mt-1 text-[9px] leading-relaxed text-white/40">
               Play タブ → Data Source で登録した属性点群の位置をターゲットにします（未登録の間は球殻にフォールバック）。点群の列は属性（Forces の Attributes 節、Data 源）として粒子へ渡ります。
             </div>
+          )}
+          {config.gpgpuMorphTarget === 'freestyle' && (
+            <>
+              <Slider label="Crease Angle （折り目の二面角・度）" value={config.gpgpuFreestyleCreaseAngle} min={0} max={180} step={1} onChange={(v) => updateConfig('gpgpuFreestyleCreaseAngle', v)} />
+              <Toggle label="Silhouette （輪郭線）" value={config.gpgpuFreestyleSilhouette} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuFreestyleSilhouette', v)} />
+              <Toggle label="Crease （折り目）" value={config.gpgpuFreestyleCrease} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuFreestyleCrease', v)} />
+              <Toggle label="Border （境界）" value={config.gpgpuFreestyleBorder} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuFreestyleBorder', v)} />
+              <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+                OBJ ターゲットと共有するメッシュ源（gpgpuMorphObjSource）から、シルエット・折り目・境界の3級の稜線を抽出して粒子化します。シルエットはベイク時点の標準視点で固定され、カメラには追従しません。線が取れない（源が空・全級オフ）場合は球殻にフォールバックします。
+              </div>
+            </>
           )}
           {config.gpgpuMorphTarget === 'image' && (
             <>

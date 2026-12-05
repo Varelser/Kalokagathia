@@ -1100,8 +1100,19 @@ fn kaloPtGridHit(ro: vec3f, rd: vec3f, tMax: f32, anyHit: bool) -> vec2f {
   let clip = kaloPtGridClip(ro, rd, tMax);
   if (clip.x < 0.0) { return vec2f(-1.0, -1.0); }
   var bestT = tMax; var bestIdx = -1.0;
-  var p = ro + rd * (clip.x + 1e-4);
-  var cell = vec3i(floor((p - u.gridMin) / u.gridCell));
+  // REVIEW2B-S3-8: the start offset is capped at half the chord
+  // inside the grid - a grazing ray whose chord (clip.y - clip.x)
+  // is shorter than 1e-4 would otherwise start outside the grid
+  // (past bmax), land in an out-of-range start cell and test no
+  // particle at all.
+  let nudge = min(1e-4, 0.5 * (clip.y - clip.x));
+  var p = ro + rd * (clip.x + nudge);
+  let d = i32(u.gridDim);
+  // REVIEW2B-S3-8: clamp the start cell into the grid - entry
+  // exactly through the max face can floor to gridDim and would
+  // lose the entry cell itself. In-range start cells are
+  // unaffected.
+  var cell = clamp(vec3i(floor((p - u.gridMin) / u.gridCell)), vec3i(0), vec3i(d - 1));
   let step = vec3i(sign(rd));
   let inv = vec3f(1.0) / max(abs(rd), vec3f(1e-9));
   var tDelta = u.gridCell * inv;
@@ -1110,8 +1121,11 @@ fn kaloPtGridHit(ro: vec3f, rd: vec3f, tMax: f32, anyHit: bool) -> vec2f {
     let boundary = u.gridMin[a] + f32(cell[a] + select(0, 1, step[a] > 0)) * u.gridCell;
     tNext[a] = select(1e30, abs((boundary - ro[a]) * inv[a]), abs(rd[a]) > 1e-9);
   }
-  let d = i32(u.gridDim);
-  for (var it = 0; it < 160; it++) {
+  // REVIEW2B-S3-8: the DDA cap follows the grid size - a ray
+  // crossing the grid diagonally visits up to 3 * gridDim - 2
+  // cells (190 at gridDim 64), so the fixed cap of 160 cut the
+  // traversal short and never tested the far cells.
+  for (var it = 0; it < 3 * d; it++) {
     if (cell.x < 0 || cell.y < 0 || cell.z < 0 || cell.x >= d || cell.y >= d || cell.z >= d) { break; }
     let cr = cells[kaloPtGridCellAt(cell.x, cell.y, cell.z)];
     for (var k = 0u; k < cr.y; k++) {
@@ -1497,6 +1511,13 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
       // factor, ungated (review S3 #9 above): at vis 1 the
       // factor is 1.0 + caust exactly as before.
       var glight = u.lights[0].col * specTintV * (ndl * att * (0.10 + 0.90 * vis + caust));
+      // REVIEW2B-S3-9: caust is consumed here - clear it so a
+      // later ground hit on the same path (the ground hit
+      // continues the path by GGX reflection) does not add the
+      // same caustic a second time. The primary flow (the first
+      // hit computes it, the first ground hit applies it) is
+      // unchanged; single-ground-hit paths are identical.
+      caust = 0.0;
       for (var li = 1; li < 4; li++) {
         if (li >= i32(u.lightCount)) { break; }
         let lg = u.lights[li];
@@ -1619,7 +1640,14 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
       // Analytic caustic: focused light through the dielectric.
       // B9: stands only in causticMode 'approx' (0); 'physical'
       // reads the photon grid on the ground, 'off' removes it.
-      if (trans > 0.01 && b == 0 && front && u.causticMode == 0u) {
+      // REVIEW2B-S3-9: gate the term to mesh mode. The analytic
+      // caustic is computed from the mesh sphere's uniforms
+      // (u.meshCenter / u.meshRadius); with no mode gate it also
+      // stood in cloud mode (u.mode > 0.5), where the hit is a
+      // particle and the term came from a sphere the path never
+      // touched. The formula is unchanged - the gate only keeps
+      // the term from standing where its geometry does not exist.
+      if (trans > 0.01 && b == 0 && front && u.causticMode == 0u && u.mode < 0.5) {
         let refr = refract(rd, n, 1.0 / iorL);
         if (dot(refr, refr) > 0.5) {
           let exitP = hitP + refr * (u.meshRadius * 1.15);

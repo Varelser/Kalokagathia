@@ -163,7 +163,10 @@ const D = APP_STATE_DEFAULT_GPGPU;
 // ── 4. Draw variant + string pins ──────────────────────────
 {
   check('pin: SIM_POS_FRAG unchanged (pre-E4 hash)',
-    sha256(SIM_POS_FRAG) === 'f01a1a6ccd9e0df88a5ff7c91157e21607a5b2652790d5beb2148f156f3a1e49', sha256(SIM_POS_FRAG));
+    // PIN RE-RECORDED 2026-12-06 (SPAWN-COLLIDE): the position string moved with the
+    // collision-trigger kill term (uSpawnCollideKill added to the collisionTrack gate).
+    // Old pin: f01a1a6ccd9e0df88a5ff7c91157e21607a5b2652790d5beb2148f156f3a1e49.
+    sha256(SIM_POS_FRAG) === 'b6ec6f46c56129d4d7aa0dec66fc2c98bfe41fa2c83041ae80fe9f7e859860b4', sha256(SIM_POS_FRAG));
   check('pin: SIM_VEL_FRAG unchanged (pre-E4 hash)',
     // PIN RE-RECORDED 2026-12-05 (MED-09): SIM_VEL_FRAG moved with the si floor fix (review S1 B-3). Old pin: 5c1925996726e4f97ff037d8dccfeb848e63a8aca3e755a32736e84c5c49e637.
     sha256(SIM_VEL_FRAG) === '153807f9e817d9b85b0ce90bb18feb3f37d6c960a5f9f94a4263ce4d55511df8', sha256(SIM_VEL_FRAG));

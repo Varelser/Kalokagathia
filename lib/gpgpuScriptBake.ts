@@ -211,13 +211,29 @@ export function staticCheckScript(source: unknown): ScriptCheckResult {
   for (const [re, reason] of SCRIPT_FORBIDDEN_PATTERNS) {
     if (re.test(source)) return { ok: false, error: `静的検査で拒否: ${reason}` };
   }
-  const importRe = /^\s*(?:import|from)\s+([A-Za-z_][A-Za-z0-9_.]*)/gm;
+  // Import scan (MED-04, review S2 #14): every imported
+  // module reaches the allow-list, not just the first one on
+  // a line — `import math, ctypes`, semicolon-joined imports
+  // and relative imports are all checked.
+  const rejectImport = (mod: string): ScriptCheckResult => ({
+    ok: false,
+    error: `静的検査で拒否: import "${mod}" は許可リストにありません (許可: ${[...SCRIPT_ALLOWED_IMPORTS].join(', ')})`,
+  });
+  const importListRe = /(?:^|;)\s*import\s+([^;\n]+)/gm;
   let m: RegExpExecArray | null;
-  while ((m = importRe.exec(source)) !== null) {
-    const top = m[1].split('.')[0];
-    if (!SCRIPT_ALLOWED_IMPORTS.has(top)) {
-      return { ok: false, error: `静的検査で拒否: import "${m[1]}" は許可リストにありません (許可: ${[...SCRIPT_ALLOWED_IMPORTS].join(', ')})` };
+  while ((m = importListRe.exec(source)) !== null) {
+    for (const part of m[1].split(',')) {
+      const mod = (part.trim().split(/\s+/)[0] ?? '').replace(/[()]/g, '');
+      if (!mod) continue;
+      if (!SCRIPT_ALLOWED_IMPORTS.has(mod.split('.')[0])) return rejectImport(mod);
     }
+  }
+  const fromRe = /(?:^|;)\s*from\s+([A-Za-z_][A-Za-z0-9_.]*)\s+import\b/gm;
+  while ((m = fromRe.exec(source)) !== null) {
+    if (!SCRIPT_ALLOWED_IMPORTS.has(m[1].split('.')[0])) return rejectImport(m[1]);
+  }
+  if (/(?:^|;)\s*from\s+\./m.test(source)) {
+    return { ok: false, error: '静的検査で拒否: 相対 import は許可リストにありません' };
   }
   return { ok: true };
 }
@@ -393,6 +409,19 @@ export class GpgpuScriptBakeStore {
 /** Total-element cap per particle (pos/vel/age + channels headroom). */
 export const SCRIPT_OUTPUT_MAX_ELEMENTS_PER_PARTICLE = 64;
 
+/** Absolute total-element ceiling for output validation when
+ * no particle count is supplied (MED-04, review S2 #14). The
+ * count-less adoptions carry documents and scalars, never
+ * per-particle arrays, so a flat ceiling cannot refuse a
+ * legitimate bake. */
+export const SCRIPT_OUTPUT_MAX_TOTAL_ELEMENTS = 1048576;
+
+/** The same ceiling under the name FIX-R1-S2-SCRIPTCHECK's
+ * dedicated test pins (REVIEW S2 #14): one cap, two names —
+ * the value is identical (2^20 elements) in both units, so
+ * neither unit's test had to be rewritten to merge them. */
+export const SCRIPT_OUTPUT_MAX_ELEMENTS_DEFAULT = SCRIPT_OUTPUT_MAX_TOTAL_ELEMENTS;
+
 export type ScriptOutputsValidation = { ok: true } | { ok: false; error: string };
 
 /**
@@ -406,6 +435,11 @@ export function validateScriptOutputs(
   opts: { count?: number; expected?: Record<string, number> } = {},
 ): ScriptOutputsValidation {
   if (!outputs || typeof outputs !== 'object') return { ok: false, error: '出力がオブジェクトではありません。' };
+  // An Array is not a named-output record: its entries
+  // validated as index-named outputs (and an empty array
+  // as { ok: true }) — refuse the shape outright
+  // (FIX-R1-S2-SCRIPTCHECK, REVIEW S2 #14).
+  if (Array.isArray(outputs)) return { ok: false, error: '出力が配列です。名前付きの出力オブジェクトが必要です。' };
   const expected = opts.expected ?? {};
   let total = 0;
   for (const [name, arr] of Object.entries(outputs as Record<string, unknown>)) {
@@ -419,8 +453,16 @@ export function validateScriptOutputs(
     total += arr.length;
   }
   const count = opts.count;
-  if (Number.isInteger(count) && (count as number) > 0 && total > (count as number) * SCRIPT_OUTPUT_MAX_ELEMENTS_PER_PARTICLE) {
-    return { ok: false, error: `出力の総要素数 ${total} が上限 (粒子数 x ${SCRIPT_OUTPUT_MAX_ELEMENTS_PER_PARTICLE}) を超えています。` };
+  if (Number.isInteger(count) && (count as number) > 0) {
+    if (total > (count as number) * SCRIPT_OUTPUT_MAX_ELEMENTS_PER_PARTICLE) {
+      return { ok: false, error: `出力の総要素数 ${total} が上限 (粒子数 x ${SCRIPT_OUTPUT_MAX_ELEMENTS_PER_PARTICLE}) を超えています。` };
+    }
+  } else if (total > SCRIPT_OUTPUT_MAX_TOTAL_ELEMENTS) {
+    // No particle count to scale by (the emitter-list and
+    // field adoptions): an absolute ceiling still applies, so
+    // an unbounded output cannot pass uncapped (MED-04,
+    // review S2 #14).
+    return { ok: false, error: `出力の総要素数 ${total} が上限 ${SCRIPT_OUTPUT_MAX_TOTAL_ELEMENTS} を超えています。` };
   }
   return { ok: true };
 }

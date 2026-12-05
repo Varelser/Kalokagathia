@@ -40,7 +40,11 @@ check('uniforms declared', pos.includes('uniform float uCollisionLifeLoss;') && 
 // contact when collisionTrack is live, by design.
 check('contact recorded at 11 sites', (pos.match(/collisionContact = true/g) ?? []).length === 11,
   `sites=${(pos.match(/collisionContact = true/g) ?? []).length}`);
-check('tracking gated on an option being live', pos.includes('bool collisionTrack = uCollisionKill || uCollisionLifeLoss > 0.0;'));
+// Pin updated 2026-12-06 (SPAWN-COLLIDE integration): the
+// collisionTrack gate gains the spawn-collision kill term
+// (uSpawnCollideKill), so the verbatim line moved. Old text:
+// 'bool collisionTrack = uCollisionKill || uCollisionLifeLoss > 0.0;'.
+check('tracking gated on an option being live', pos.includes('bool collisionTrack = uCollisionKill || uCollisionLifeLoss > 0.0 || uSpawnCollideKill;'));
 const lossIdx = pos.indexOf('age += uCollisionLifeLoss * uDelta;');
 const advIdx = pos.indexOf('age += uDelta;');
 check('life loss applied before the age advance', lossIdx > 0 && advIdx > lossIdx);

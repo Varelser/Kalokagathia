@@ -591,10 +591,12 @@ const VEL_FRAG_PREAMBLE_RULE_VEL_FX = /* glsl */ `  // Rule velocity effects (ac
   // GPU consumption stage): the velocity-effects pass's
   // output, carried on ONE texture (components/
   // gpgpuRuleVelEffectsPass.ts): the carrier is texSize
-  // wide and 2 * texSize tall — the bottom half is part A
-  // (velScale, velCap, alignAmount, poseSize), the top half
-  // is part B (alignDir.xyz, poseAlign) — so the two logical
-  // effect textures ride a single sampler (ETC-SAMPLER R1,
+  // wide and 3 * texSize tall — the bottom third is part A
+  // (velScale, velCap, alignAmount, poseSize), the middle
+  // third is part B (alignDir.xyz, poseAlign), the top
+  // third is part C (randAmount, randStreamHi, randStreamLo,
+  // 0) — so the three logical effect textures ride a single
+  // sampler (ETC-SAMPLER R1,
   // the merged-supply atlas form). Spliced in only behind
   // this option, in the Phase 19 manner — the default
   // preamble stays byte-identical. TEXTURE-UNIT ACCOUNTING:
@@ -613,6 +615,32 @@ const VEL_FRAG_PREAMBLE_RULE_VEL_FX = /* glsl */ `  // Rule velocity effects (ac
   // (ETC-SAMPLER R4 — lib/gpgpuRuleVelEffects.ts).
   uniform sampler2D uRuleVelFxTex;
   uniform bool  uRuleVelFxEnabled;
+  // The twin's deterministic rand stream, mirrored in uint
+  // (RULE-RANDOM-GPU): the hash core is bit-exact with
+  // ruleRandHash in lib/gpgpuParticleRulesLive.ts — the
+  // flip3d reseed mirror's discipline (Math.imul is uint
+  // multiply modulo 2^32) — and only the final [0, 1)
+  // conversion runs at shader precision. The direction
+  // mirrors ruleRandDirection: the hash components mapped
+  // to [-1, 1), normalised, with the same (0, 1, 0)
+  // fallback for a degenerate draw.
+float kaloRuleRandHash(uint index, uint stream, uint component) {
+  uint h = index ^ stream ^ (component * 0x9E3779B1u);
+  h = (h ^ (h >> 15u)) * 0x85EBCA6Bu;
+  h ^= h >> 13u;
+  h *= 0xC2B2AE35u;
+  h ^= h >> 16u;
+  return float(h) * (1.0 / 4294967296.0);
+}
+vec3 kaloRuleRandDirection(uint index, uint stream) {
+  vec3 d = vec3(
+    kaloRuleRandHash(index, stream, 0u) * 2.0 - 1.0,
+    kaloRuleRandHash(index, stream, 1u) * 2.0 - 1.0,
+    kaloRuleRandHash(index, stream, 2u) * 2.0 - 1.0);
+  float l = length(d);
+  if (!(l > 1e-6)) return vec3(0.0, 1.0, 0.0);
+  return d / l;
+}
 `;
 const VEL_FRAG_PREAMBLE_SPAWN_ALLOC = /* glsl */ `  // Spawn allocator (Grammar 2.0 stage 2, slice E2): the
   // gate's effective rate (the absolute rate's fraction
@@ -1237,9 +1265,12 @@ export function velocitySlopeSamplerReturned(options?: {
   // keeps the spawn-order sampler (its G channel carries
   // the baked assignment), so while no co-standing variant
   // spends that unit it pays for its column sampler here.
-  if (options?.emitterList
-    && !options?.particleRulesLive && !options?.fieldInstances && !options?.pathAssets
-    && !options?.crowdPathAssets && !options?.flowForce && !options?.pathFollow) return true;
+  // The co-standing set is the unified spawn-order
+  // predicate (G3-8), and the merged supply — which
+  // covers the column sampler with its own — also
+  // suppresses the pre-pay.
+  if (options?.emitterList && !options?.mergedSupply
+    && !velocitySpawnOrderSamplerReturned(options)) return true;
   let additions = 0;
   if (options?.flowForce) additions += 1;
   // Same-system spawn (SPAWN stage 2): the birth-velocity

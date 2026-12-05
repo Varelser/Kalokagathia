@@ -178,6 +178,7 @@ function fakeStore(bakeId) {
     writeCheckpoint: async (f, b) => { ckpts.set(f, new Uint8Array(b)); },
     readCheckpoint: async (f) => ckpts.get(f),
     listCheckpoints: async () => [...ckpts.keys()],
+    deleteCheckpoint: async (f) => { ckpts.delete(f); },
     writeManifestSlot: async (slot, text) => { slots[slot] = text; },
     readManifestSlot: async (slot) => slots[slot],
   };

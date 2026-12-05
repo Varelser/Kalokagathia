@@ -85,8 +85,12 @@ function normalizePersistedSequenceItem(item: Partial<PresetSequenceItem> & { id
     id: item.id,
     presetId: item.presetId,
     label: typeof item.label === 'string' && item.label.trim().length > 0 ? item.label : 'Keyframe',
-    holdSeconds: typeof item.holdSeconds === 'number' ? Math.max(0.2, item.holdSeconds) : 2,
-    transitionSeconds: typeof item.transitionSeconds === 'number' ? Math.max(0.05, item.transitionSeconds) : 1.5,
+    // Seconds fields (MED-07, review S8 #13): typeof alone
+    // passes NaN and Infinity through Math.max; a non-finite
+    // value falls back to the default, the convention the
+    // loader and codegen fixes already established.
+    holdSeconds: typeof item.holdSeconds === 'number' && Number.isFinite(item.holdSeconds) ? Math.max(0.2, item.holdSeconds) : 2,
+    transitionSeconds: typeof item.transitionSeconds === 'number' && Number.isFinite(item.transitionSeconds) ? Math.max(0.05, item.transitionSeconds) : 1.5,
     transitionEasing: normalizeSequenceTransitionEasing(item.transitionEasing),
     screenSequenceDriveMode: normalizeSequenceDriveMode(item.screenSequenceDriveMode),
     screenSequenceDriveStrengthMode: normalizeSequenceDriveStrengthMode(item.screenSequenceDriveStrengthMode),
@@ -176,8 +180,25 @@ export function hasPersistedPresetRecords(): boolean {
   if (typeof window === 'undefined') return false;
   const idbRaw = getHydratedPayload(PRESET_STORAGE_KEY);
   if (typeof idbRaw === 'string') {
-    return parsePersistedPresetRecords(idbRaw) !== null;
+    // Existence only (MED-14): the answer matches
+    // parsePersistedPresetRecords' null conditions
+    // exactly, without normalizing every record. A
+    // payload that does not affirmatively exist falls
+    // through to the localStorage check (MED-07).
+    try {
+      const parsedIdb: unknown = JSON.parse(idbRaw);
+      if (Array.isArray(parsedIdb) && parsedIdb.length > 0) {
+        return true;
+      }
+    } catch {
+      // fall through
+    }
   }
+  // An IndexedDB payload that does not affirmatively parse
+  // (corrupt, or an empty array) does not settle the answer
+  // (MED-07, review S8 #13): fall through to the localStorage
+  // check, exactly as hasPersistedPresetSequence does. The
+  // loader pair already shares this discipline.
   const parsed = readLocalStorageJson(PRESET_STORAGE_KEY);
   return Array.isArray(parsed) && parsed.length > 0;
 }
@@ -317,11 +338,11 @@ export function parsePresetLibraryData(payload: unknown): PresetLibraryData | nu
   );
 
   return {
-    version: typeof payload.version === 'number' ? payload.version : PRESET_LIBRARY_VERSION,
+    version: typeof payload.version === 'number' && Number.isFinite(payload.version) ? payload.version : PRESET_LIBRARY_VERSION,
     exportedAt: typeof payload.exportedAt === 'string' ? payload.exportedAt : new Date().toISOString(),
     currentConfig: normalizeConfig(payload.currentConfig as Partial<ParticleConfig> | undefined),
     activePresetId: typeof payload.activePresetId === 'string' ? payload.activePresetId : null,
-    presetBlendDuration: typeof payload.presetBlendDuration === 'number' ? Math.max(0.2, payload.presetBlendDuration) : 1.5,
+    presetBlendDuration: typeof payload.presetBlendDuration === 'number' && Number.isFinite(payload.presetBlendDuration) ? Math.max(0.2, payload.presetBlendDuration) : 1.5,
     sequenceLoopEnabled: typeof payload.sequenceLoopEnabled === 'boolean' ? payload.sequenceLoopEnabled : true,
     presets,
     presetSequence,

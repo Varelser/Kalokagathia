@@ -90,9 +90,9 @@ check('the stock tail has no fx block', !stockTail.includes('uRuleVelFxEnabled')
 const fxTail = M.buildVelocityTail({ ruleVelEffects: true });
 check('the fx tail applies scale then cap then align',
   fxTail.includes('vel *= fxA.r;') && fxTail.includes('fxA.g < 1.0e29') && fxTail.includes('fxA.b > 0.0'));
-check('the fx tail reads both parts from the one carrier',
-  fxTail.includes('texture2D(uRuleVelFxTex, vec2(globalUv.x, globalUv.y * 0.5))')
-  && fxTail.includes('texture2D(uRuleVelFxTex, vec2(globalUv.x, globalUv.y * 0.5 + 0.5))')
+check('the fx tail reads the parts from the one carrier in thirds',
+  fxTail.includes('texture2D(uRuleVelFxTex, vec2(globalUv.x, globalUv.y / 3.0))')
+  && fxTail.includes('texture2D(uRuleVelFxTex, vec2(globalUv.x, (globalUv.y + 1.0) / 3.0))')
   && !fxTail.includes('uRuleVelFxTexA'));
 const fxTailIdx = fxTail.indexOf('uRuleVelFxEnabled');
 const outIdx = fxTail.indexOf('gl_FragColor = vec4(vel, phaseState);');

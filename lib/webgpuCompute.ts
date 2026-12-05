@@ -42,6 +42,7 @@ import { assembleWebGPUDiagPair, type WebGPUDiagMirrorHalf, type WebGPUDiagSnaps
 import { LIVE_RULE_MASK_FULL_PERMIT } from './gpgpuParticleRulesLive';
 import { noteCpuReadback } from './gpgpuReadbackCounter';
 import { createCapabilityRegistry, type CapabilityRegistry } from './capabilityRegistry';
+import { reportWebgpuDeviceLost, reportWebgpuUncapturedError } from './gpuDeviceHealth';
 import {
   createEntryPointBindGroupLayout,
   createWebgpuFreeList,
@@ -3874,6 +3875,10 @@ const VEL_UNIFORM_BYTES = 768;
 // Pos uniform buffer: 21 f32 slots.
 const POS_UNIFORM_BYTES = 128;
 
+// The device of the latest initWebGPUCompute call; only it
+// reports device-health events (audit fix 2).
+let latestWebgpuDevice: GPUDevice | null = null;
+
 export async function initWebGPUCompute(
   texSize: number,
   initialPos: Float32Array,
@@ -3935,15 +3940,49 @@ export async function initWebGPUCompute(
     { id: 'subgroups' },
     { id: 'timestamp-query' },
   ]);
-  const device = await adapter.requestDevice({
-    ...(capabilityPlan.requiredFeatures.length > 0
-      ? { requiredFeatures: capabilityPlan.requiredFeatures as GPUFeatureName[] }
-      : {}),
-    requiredLimits: {
-      maxStorageBuffersPerShaderStage: adapter.limits.maxStorageBuffersPerShaderStage,
-      maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
-    },
-  });
+  let device: GPUDevice;
+  try {
+    device = await adapter.requestDevice({
+      ...(capabilityPlan.requiredFeatures.length > 0
+        ? { requiredFeatures: capabilityPlan.requiredFeatures as GPUFeatureName[] }
+        : {}),
+      requiredLimits: {
+        maxStorageBuffersPerShaderStage: adapter.limits.maxStorageBuffersPerShaderStage,
+        maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
+      },
+    });
+  } catch (err) {
+    // A refused device is a terminal "no WebGPU" outcome,
+    // not an exception the caller must absorb: report it
+    // and take the same null path as a missing adapter, so
+    // the runtime stays on the WebGL path instead of dying
+    // silently on an unhandled rejection (audit 2-1).
+    console.error('[webgpu] adapter.requestDevice failed; WebGPU compute is unavailable for this session.', err);
+    return null;
+  }
+
+  // Device health (audit fix 2): a lost device or an
+  // uncaptured GPU error must not fail silently. Only the
+  // most recently initialised device reports — older devices
+  // from previous seeds are expected to go away quietly.
+  latestWebgpuDevice = device;
+  // A device without a lost promise (a partial
+  // implementation or a test double) simply has nothing
+  // to attach; init must not die on the receiver itself.
+  if (device.lost) {
+    device.lost.then((info) => {
+      if (device !== latestWebgpuDevice) return;
+      if (info.reason === 'destroyed') return;
+      console.error('[webgpu] GPU device lost:', info.message || info.reason);
+      reportWebgpuDeviceLost(info.message || info.reason);
+    });
+  }
+  device.onuncapturederror = (event) => {
+    if (device !== latestWebgpuDevice) return;
+    const message = event.error?.message ?? 'unknown GPU error';
+    console.error('[webgpu] uncaptured GPU error:', message);
+    reportWebgpuUncapturedError(message);
+  };
 
   const N = texSize * texSize;
   const byteSize = N * 4 * 4; // N * vec4f * 4 bytes
@@ -6016,6 +6055,10 @@ function captureDiagMirrorHalf(
     state.diagSnapshot = snap;
     state.diagMirrorPos = null;
     state.diagMirrorVel = null;
+    // DEM-7: the wanted pair has been delivered; release
+    // the pair request so the mirror cadence stops taking
+    // the velocity readback every frame.
+    state.diagPairWanted = false;
   }
 }
 
@@ -6137,7 +6180,11 @@ export async function readbackWebGPUVelocities(
  * contended attempt simply keeps the previous snapshot, so a
  * snapshot's frame label always names the step its bytes came
  * from. Both readbackPending flags are held for the duration so
- * nothing else can touch either staging buffer mid-pair.
+ * nothing else can touch either staging buffer mid-pair. The
+ * store is monotone in frame: a pair whose maps complete late
+ * never rewinds a newer snapshot stored meanwhile (for example
+ * by the on-demand route) — the same guard the on-demand
+ * store below carries.
  * Called from the ?diag=1 hook's captureState(); a no-op cost
  * when no hook asks. */
 export function refreshWebGPUDiagSnapshot(state: WebGPUComputeState): void {
@@ -6157,16 +6204,27 @@ export function refreshWebGPUDiagSnapshot(state: WebGPUComputeState): void {
   const mapOne = (buf: GPUBuffer): Promise<Float32Array> => {
     noteCpuReadback('webgpu-diag-snapshot');
     return buf.mapAsync(GPUMapMode.READ, 0, N * 16).then(() => {
-      const range = buf.getMappedRange(0, N * 16);
-      const out = new Float32Array(range.slice(0));
-      buf.unmap();
-      return out;
+      // Once mapAsync has resolved the buffer is mapped, so
+      // the read must unmap even when getMappedRange / slice
+      // throws — a buffer left mapped would make the entry
+      // mapState guard above refuse every later refresh.
+      try {
+        const range = buf.getMappedRange(0, N * 16);
+        return new Float32Array(range.slice(0));
+      } finally {
+        buf.unmap();
+      }
     });
   };
 
   Promise.all([mapOne(state.stagingBuf), mapOne(state.velStagingBuf)])
     .then(([positions, velocities]) => {
-      state.diagSnapshot = { positions, velocities, frame, capturedAtMs: performance.now() };
+      if (!state.diagSnapshot || frame >= state.diagSnapshot.frame) {
+        state.diagSnapshot = { positions, velocities, frame, capturedAtMs: performance.now() };
+      }
+      // DEM-7: the wanted pair has been delivered; release
+      // the pair request (see captureDiagMirrorHalf).
+      state.diagPairWanted = false;
     })
     .catch(() => { /* keep the previous snapshot */ })
     .finally(() => {
@@ -6202,7 +6260,15 @@ export async function captureWebGPUDiagSnapshotOnDemand(
 ): Promise<WebGPUDiagSnapshot | null> {
   if (state.diagOnDemandPending) return state.diagSnapshot;
   const frame = state.diagFrameCounter;
-  if (frame < 0) return state.diagSnapshot;
+  // Frame contract (FIX-R2-DEM-CONTRACT-F2, following
+  // FIX-R2-DEM-CONTRACT on the assembly side): the frame
+  // counter is 1-based — it is 0-initialised and
+  // pre-incremented per step, so frame 0 names no step.
+  // A kick before the first step must not store the
+  // pre-step initial buffers as a frame-0 snapshot (the
+  // initial state would be mislabelled with a frame
+  // label); only stepped frames (>= 1) may be captured.
+  if (frame < 1) return state.diagSnapshot;
   if (state.diagSnapshot && state.diagSnapshot.frame >= frame) return state.diagSnapshot;
   state.diagOnDemandPending = true;
   const N = state.texSize * state.texSize;
@@ -6232,6 +6298,9 @@ export async function captureWebGPUDiagSnapshotOnDemand(
     const [positions, velocities] = await Promise.all([read(stagingPos), read(stagingVel)]);
     if (!state.diagSnapshot || frame >= state.diagSnapshot.frame) {
       state.diagSnapshot = { positions, velocities, frame, capturedAtMs: performance.now() };
+      // DEM-7: the wanted pair has been delivered; release
+      // the pair request (see captureDiagMirrorHalf).
+      state.diagPairWanted = false;
     }
     return state.diagSnapshot;
   } catch {
@@ -6266,7 +6335,6 @@ export async function readbackWebGPUDiagSnapshotPair(
   timeoutMs = 20000,
   pingIsA?: boolean,
 ): Promise<WebGPUDiagSnapshot | null> {
-  state.diagPairWanted = true;
   // DEM S62 supply fix: the target is the frame staged at
   // call time when one is staged. In heavy scenes the
   // staging is invalidated by asymmetric steps almost
@@ -6280,21 +6348,45 @@ export async function readbackWebGPUDiagSnapshotPair(
   const stagedAtEntry = state.diagStagedFrame;
   const target = stagedAtEntry >= 0 ? stagedAtEntry : state.diagFrameCounter;
   if (target < 0) return null;
+  // DEM-7: the pair request is raised only once a target
+  // exists (an unstepped state never raises it), and the
+  // wait releases it on either return — fulfillment or
+  // timeout — so a finished diagnostic session does not
+  // leave the velocity mirror readback running every
+  // frame. While the wait is live the loop re-raises it
+  // through refresh each iteration, so another consumer's
+  // delivery releasing it cannot starve this wait.
+  state.diagPairWanted = true;
   const deadline = performance.now() + timeoutMs;
   for (;;) {
     refreshWebGPUDiagSnapshot(state);
     const snap = state.diagSnapshot;
-    if (snap && snap.frame >= target) return snap;
-    if (performance.now() >= deadline) return null;
+    if (snap && snap.frame >= target) {
+      state.diagPairWanted = false;
+      return snap;
+    }
+    if (performance.now() >= deadline) {
+      state.diagPairWanted = false;
+      return null;
+    }
     if (pingIsA !== undefined) {
       // Freshness floor: when the staged / mirror routes
       // do not serve the target (heavy scenes starve both),
       // capture the pair on demand from the current ping
       // buffers instead of only polling.
       await captureWebGPUDiagSnapshotOnDemand(state, pingIsA);
-    } else {
-      await new Promise((r) => setTimeout(r, 5));
     }
+    // The timer wait runs on EVERY iteration, not only on
+    // the polling path: while an on-demand capture is in
+    // flight, captureWebGPUDiagSnapshotOnDemand collapses
+    // to an immediately-resolved return, so awaiting it
+    // alone yields only one microtask and the loop would
+    // spin without ever reaching the task queue — starving
+    // the very mapAsync completions (delivered as tasks)
+    // it waits for until the deadline. Yielding to a timer
+    // each iteration keeps the historical 5ms cadence on
+    // both paths.
+    await new Promise((r) => setTimeout(r, 5));
   }
 }
 
@@ -6368,6 +6460,9 @@ export async function writeWebGPUParticlePlacement(
   if (!Number.isInteger(start) || start < 0 || start >= N) {
     return { ok: false, error: `start ${start} out of range [0, ${N})` };
   }
+  if (positions == null || velocities == null) {
+    return { ok: false, error: 'positions and velocities are required' };
+  }
   if (positions.length !== velocities.length || positions.length % 4 !== 0) {
     return { ok: false, error: 'positions and velocities must be equal-length xyzw arrays' };
   }
@@ -6377,17 +6472,28 @@ export async function writeWebGPUParticlePlacement(
   }
   const posData = Float32Array.from(positions as ArrayLike<number>);
   const velData = Float32Array.from(velocities as ArrayLike<number>);
+  // Finiteness is checked on the converted arrays: what
+  // would land in the buffers is the float32 values, so
+  // an input beyond float32 range (e.g. 1e39) is refused
+  // as the Infinity it converts to. A non-finite input
+  // writes nothing and is refused with a formed error.
+  for (let i = 0; i < posData.length; i++) {
+    if (!Number.isFinite(posData[i]) || !Number.isFinite(velData[i])) {
+      return { ok: false, error: 'positions and velocities must contain only finite values' };
+    }
+  }
   const posBuf = pingIsA ? state.posABuf : state.posBBuf;
   const velBuf = pingIsA ? state.velABuf : state.velBBuf;
   const byteOffset = start * 16;
   // Device readback of a slot range of any state buffer
   // (copy + map through a throwaway staging buffer).
   const readRange = async (buf: GPUBuffer): Promise<Float32Array | null> => {
-    const staging = state.device.createBuffer({
-      size: count * 16,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
+    let staging: GPUBuffer | undefined;
     try {
+      staging = state.device.createBuffer({
+        size: count * 16,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
       const enc = state.device.createCommandEncoder();
       enc.copyBufferToBuffer(buf, byteOffset, staging, 0, count * 16);
       state.device.queue.submit([enc.finish()]);
@@ -6398,13 +6504,29 @@ export async function writeWebGPUParticlePlacement(
     } catch {
       return null;
     } finally {
-      staging.destroy();
+      staging?.destroy();
     }
   };
   const posBeforeRead = await readRange(posBuf);
   const posBefore = posBeforeRead ? [posBeforeRead[0], posBeforeRead[1], posBeforeRead[2]] : null;
   state.device.queue.writeBuffer(posBuf, byteOffset, posData.buffer as ArrayBuffer, posData.byteOffset, posData.byteLength);
   state.device.queue.writeBuffer(velBuf, byteOffset, velData.buffer as ArrayBuffer, velData.byteOffset, velData.byteLength);
+  // DEM-3 (REVIEW2): the writes above replaced the current
+  // ping input buffers' contents, so every diagnostic
+  // artifact derived from the pre-write buffers is stale.
+  // While paused (the frame counter does not advance) the
+  // on-demand freshness short-circuit
+  // (diagSnapshot.frame >= diagFrameCounter) would keep
+  // serving the pre-write snapshot as current. Invalidate
+  // all of it — back to the creation-time "no valid record"
+  // values — so the next capture re-reads the post-write
+  // ping buffers through the on-demand route.
+  state.diagSnapshot = null;
+  state.diagStagedFrame = -1;
+  state.diagPosFrame = -1;
+  state.diagVelFrame = -1;
+  state.diagMirrorPos = null;
+  state.diagMirrorVel = null;
   const posAfterRead = await readRange(posBuf);
   const velAfterRead = await readRange(velBuf);
   let posVelMaxDeviation: number | null = null;

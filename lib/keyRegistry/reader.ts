@@ -23,6 +23,15 @@ export interface ResolvedKey {
 
 export function isSentinel(raw: string | undefined, entry: KeyRegistryEntry): boolean {
   if (!entry?.persistence?.emptySentinelConfirmed) return false;
+  // The entry may declare WHICH empty sentinel it
+  // uses ('[]' or '{}'); when it does, the other
+  // shape is an ordinary value for this key, not an
+  // explicit empty (REVIEW S6 #8). When it declares
+  // none (null — every currently confirmed entry),
+  // both shapes keep the legacy meaning: there is no
+  // declared kind to honour.
+  const declared = entry.persistence.emptySentinel;
+  if (declared === '[]' || declared === '{}') return raw === declared;
   return raw === '[]' || raw === '{}';
 }
 
@@ -56,8 +65,22 @@ export function resetKey(entry: KeyRegistryEntry, stores: KeyStores): ResolvedKe
 }
 
 /** Write an explicit-empty sentinel into config (an intentional empty value, not an unset). */
-export function setExplicitEmpty(entry: KeyRegistryEntry, stores: KeyStores, kind: '[]' | '{}' = '[]'): ResolvedKey {
+export function setExplicitEmpty(entry: KeyRegistryEntry, stores: KeyStores, kind?: '[]' | '{}'): ResolvedKey {
+  // The kind comes from the entry's declaration
+  // (REVIEW S6 #8): an unconfirmed entry has no
+  // sentinel to write, and an explicit kind that
+  // contradicts the declaration would write a value
+  // the reader does not recognize as this key's
+  // explicit empty.
+  if (!entry?.persistence?.emptySentinelConfirmed) {
+    throw new Error(`キー "${entry?.key}" は空センチネルが確認されていないため、明示空を書き込めません。`);
+  }
+  const declared = entry.persistence.emptySentinel;
+  const use = kind ?? (declared === '[]' || declared === '{}' ? declared : '[]');
+  if ((declared === '[]' || declared === '{}') && use !== declared) {
+    throw new Error(`キー "${entry.key}" の空センチネルは "${declared}" で、"${use}" は宣言と矛盾します。`);
+  }
   const k = entry.key;
-  if (stores.config instanceof Map) stores.config.set(k, kind); else stores.config[k] = kind;
+  if (stores.config instanceof Map) stores.config.set(k, use); else stores.config[k] = use;
   return resolveKey(entry, stores);
 }

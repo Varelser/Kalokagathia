@@ -384,6 +384,29 @@ export function resolveFlip3dTransferScheme(value: unknown): Flip3dTransferSchem
   return 'flip';
 }
 
+/** The transfer scheme a config selects (F2-APIC-CONSUMPTION):
+ *  the defensive read of the gpgpuFlip3dScheme key, in the
+ *  flip3dMode shape — a missing or corrupt key resolves to
+ *  'flip', the shipped family, so an old preset can never
+ *  allocate the APIC state by accident. */
+export function flip3dScheme(config: { gpgpuFlip3dScheme?: string }): Flip3dTransferScheme {
+  return resolveFlip3dTransferScheme(config.gpgpuFlip3dScheme);
+}
+
+/** The blend the velocity tail's couple block must run for
+ *  a config: the key's blend verbatim under 'flip' (the
+ *  shipped arithmetic), and 0 under 'pic' and 'apic' — for
+ *  both, the twin's G2P target is picVel itself (under APIC
+ *  the affine matrix, not the blend, carries what PIC would
+ *  lose), and mix(picVel, flipVel, 0) is picVel. */
+export function flip3dCoupleBlend(config: {
+  gpgpuFlip3dScheme?: string;
+  gpgpuFlipBlend?: number;
+}): number {
+  if (flip3dScheme(config) !== 'flip') return 0;
+  return typeof config.gpgpuFlipBlend === 'number' ? config.gpgpuFlipBlend : 0.95;
+}
+
 /** Particle state for the transfer mirrors. Positions are in
  *  grid coordinates — the splat's g space, where cell centres
  *  sit at integer coordinates and the domain spans
@@ -670,6 +693,65 @@ export function resolveFlip3dCollisionSpec(value: unknown): Flip3dCollisionSpec 
  *  tangential remainder is kept whole by free slip, removed
  *  by no slip, and scaled by (1 - slipFriction) under
  *  viscous slip. */
+export interface Flip3dBoundaryConfigLike {
+  gpgpuFlipBoundary?: string;
+  gpgpuFlipSlipFriction?: number;
+}
+
+/** The domain boundary spec a config declares (FLIP-BOUNDARY),
+ *  resolved through the same normaliser the grammar uses, so
+ *  an unknown mode falls back to 'free-slip' and the friction
+ *  is clamped to [0, 1]. */
+export function flip3dBoundarySpecFromConfig(
+  config: Flip3dBoundaryConfigLike,
+): Flip3dCollisionSpec {
+  return resolveFlip3dCollisionSpec({
+    boundary: config.gpgpuFlipBoundary as Flip3dBoundaryCondition | undefined,
+    slipFriction: config.gpgpuFlipSlipFriction,
+  });
+}
+
+/** Whether the boundary enforcement runs at all. At the
+ *  default ('free-slip') it does not — the projected grid
+ *  velocity is the stock solve's, unchanged. */
+export function flip3dBoundaryEnforced(config: Flip3dBoundaryConfigLike): boolean {
+  return flip3dBoundarySpecFromConfig(config).boundary !== 'free-slip';
+}
+
+/** Shader mode code for the enforcement (0 = off / free-slip,
+ *  1 = no-slip, 2 = viscous-slip). */
+export function flip3dBoundaryModeCode(spec: Flip3dCollisionSpec): number {
+  return spec.boundary === 'no-slip' ? 1 : spec.boundary === 'viscous-slip' ? 2 : 0;
+}
+
+/**
+ * CPU twin of the boundary enforcement the projection's
+ * gradient subtraction applies (FLIP-BOUNDARY): for a
+ * cell-centred grid velocity at `cell` in an n^3 domain, each
+ * touched domain face contributes one application of
+ * flip3dCollideVelocity with that face's inward normal (the
+ * six faces; corners and edges apply their faces in x, y, z
+ * order). Interior cells are returned unchanged, and a
+ * 'free-slip' spec returns every cell unchanged — the
+ * enforcement exists only for the other two conditions.
+ */
+export function flip3dBoundaryEnforceVelocity(
+  velocity: { x: number; y: number; z: number },
+  cell: { x: number; y: number; z: number },
+  gridN: number,
+  spec: Flip3dCollisionSpec,
+): { x: number; y: number; z: number } {
+  if (spec.boundary === 'free-slip' || !(gridN >= 1)) return { ...velocity };
+  let v: { x: number; y: number; z: number } = { ...velocity };
+  if (cell.x <= 0) v = flip3dCollideVelocity(v, { x: 1, y: 0, z: 0 }, spec);
+  if (cell.x >= gridN - 1) v = flip3dCollideVelocity(v, { x: -1, y: 0, z: 0 }, spec);
+  if (cell.y <= 0) v = flip3dCollideVelocity(v, { x: 0, y: 1, z: 0 }, spec);
+  if (cell.y >= gridN - 1) v = flip3dCollideVelocity(v, { x: 0, y: -1, z: 0 }, spec);
+  if (cell.z <= 0) v = flip3dCollideVelocity(v, { x: 0, y: 0, z: 1 }, spec);
+  if (cell.z >= gridN - 1) v = flip3dCollideVelocity(v, { x: 0, y: 0, z: -1 }, spec);
+  return v;
+}
+
 export function flip3dCollideVelocity(
   vel: { x: number; y: number; z: number },
   normal: { x: number; y: number; z: number },

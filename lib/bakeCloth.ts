@@ -59,6 +59,9 @@ export function createClothSheet(args: {
   start?: number;
   pinTopRow?: boolean;
 }): ClothSheet {
+  if (!Number.isInteger(args.n) || args.n < 1) {
+    throw new Error(`createClothSheet: n must be a positive integer (got ${args.n})`);
+  }
   const n = args.n;
   const size = args.size ?? 0.8;
   const y = args.y ?? 0.8;
@@ -68,9 +71,13 @@ export function createClothSheet(args: {
   for (let iy = 0; iy < n; iy++) {
     for (let ix = 0; ix < n; ix++) {
       const i = iy * n + ix;
-      positions[i * 3] = start + (ix / (n - 1)) * size;
+      // n == 1 is a single vertex: the span fraction is 0,
+      // not ix / (n - 1) = 0 / 0 (MED-05, review S2 #15).
+      const u = n > 1 ? ix / (n - 1) : 0;
+      const w = n > 1 ? iy / (n - 1) : 0;
+      positions[i * 3] = start + u * size;
       positions[i * 3 + 1] = y;
-      positions[i * 3 + 2] = start + (iy / (n - 1)) * size;
+      positions[i * 3 + 2] = start + w * size;
     }
   }
   const restLen = (a: number, b: number) => Math.hypot(
@@ -134,6 +141,20 @@ export interface ClothBakeOptions {
 interface Contact { i: number; j: number; nx: number; ny: number; nz: number }
 
 export function createClothBakeStepper(sheet: ClothSheet, opts: ClothBakeOptions): BakeStepper {
+  // Input defenses (MED-05, review S2 #15): fps, substeps
+  // and thickness flow straight into dt, the substep length
+  // and the spatial-hash cell size, where a zero, negative
+  // or non-finite value silently produced NaN state or a
+  // broken hash instead of an error.
+  if (!Number.isFinite(opts.fps) || opts.fps <= 0) {
+    throw new Error(`createClothBakeStepper: fps must be a positive finite number (got ${opts.fps})`);
+  }
+  if (!Number.isInteger(opts.substeps) || opts.substeps < 1) {
+    throw new Error(`createClothBakeStepper: substeps must be a positive integer (got ${opts.substeps})`);
+  }
+  if (opts.thickness !== undefined && (!Number.isFinite(opts.thickness) || opts.thickness <= 0)) {
+    throw new Error(`createClothBakeStepper: thickness must be a positive finite number (got ${opts.thickness})`);
+  }
   const n = sheet.n;
   const count = n * n;
   const invMass = new Float32Array(count).fill(1);
@@ -154,8 +175,16 @@ export function createClothBakeStepper(sheet: ClothSheet, opts: ClothBakeOptions
     const lambdas = new Float64Array(links.length);
     const contacts: Contact[] = [];
 
-    /** Floor + self-collision projections; records contacts. */
+    /** Floor + self-collision projections; records contacts.
+     * The list is cleared on entry (MED-05, review S2 #15):
+     * with lateCollision off, collide() runs once per solve
+     * iteration, and without the clear the same contact was
+     * registered once per iteration, so the velocity pass
+     * applied its correction that many times over. The pass
+     * now always sees exactly the contacts of the most
+     * recent projection, as the late path already did. */
     const collide = () => {
+      contacts.length = 0;
       const floorY = thickness / 2;
       for (let i = 0; i < count; i++) {
         if (invMass[i] <= 0) continue;
@@ -245,10 +274,22 @@ export function createClothBakeStepper(sheet: ClothSheet, opts: ClothBakeOptions
       }
       if (opts.lateCollision) {
         const citers = opts.lateCollisionIterations ?? 3;
+        // MED-12: accumulate the union of the contacts
+        // across the iterations. A contact resolved by an
+        // earlier iteration's projection is not re-detected
+        // by the later ones, but it still belongs to this
+        // step: the velocity pass below needs it to remove
+        // the approaching velocity, or the particle keeps
+        // its inward velocity and re-penetrates next step.
+        // Per pair the freshest detection wins.
+        const union = new Map<number, Contact>();
         for (let cit = 0; cit < citers; cit++) {
           contacts.length = 0;
           collide();
+          for (const c of contacts) union.set((c.i + 1) * (count + 1) + (c.j + 1), c);
         }
+        contacts.length = 0;
+        for (const c of union.values()) contacts.push(c);
       }
       // Contact velocity pass: kill the approaching normal
       // component, damp the tangential relative velocity.

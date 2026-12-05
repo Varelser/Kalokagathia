@@ -46,6 +46,11 @@ export interface GpgpuAttrPassExtraBindings {
    *  when the fragment declares uDenTex (an expression reads
    *  `den`). Rendered by GpgpuAttrDensityPass. */
   denTex?: THREE.Texture | null;
+  /** Aggregate supply (WP28-S3-S2): the held supply vectors
+   *  the REP evaluation computes, read only when the fragment
+   *  declares uAggData (a set-attr rule reading an aggregate
+   *  variable). Other fragments never declare it. */
+  aggData?: readonly THREE.Vector4[] | null;
 }
 
 export class GpgpuAttrDynPass {
@@ -73,6 +78,9 @@ export class GpgpuAttrDynPass {
         uAgeDenom: { value: 1 },
         uRadiusDenom: { value: 1 },
         uDenTex: { value: null as THREE.Texture | null },
+        uAggData: {
+          value: Array.from({ length: 16 }, () => new THREE.Vector4()),
+        },
         uTime: { value: 0 },
       },
       vertexShader: ATTR_DYN_VERT,
@@ -105,6 +113,14 @@ export class GpgpuAttrDynPass {
       if (typeof extra.ageDenom === 'number') this.mat.uniforms.uAgeDenom.value = extra.ageDenom;
       if (typeof extra.radiusDenom === 'number') this.mat.uniforms.uRadiusDenom.value = extra.radiusDenom;
       this.mat.uniforms.uDenTex.value = extra.denTex ?? null;
+      if (extra.aggData && Array.isArray(this.mat.uniforms.uAggData.value)) {
+        const target = this.mat.uniforms.uAggData.value as THREE.Vector4[];
+        for (let i = 0; i < target.length; i += 1) {
+          const src = extra.aggData[i];
+          if (src) target[i].copy(src);
+          else target[i].set(0, 0, 0, 0);
+        }
+      }
     }
     this.mat.uniforms.uTime.value = time;
     const prev = gl.getRenderTarget();

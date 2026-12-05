@@ -76,26 +76,48 @@ export function summarizeLineageTexels(
   texSize: number,
 ): AuxLineageSummary {
   const count = texSize * texSize;
+  // Defensive bounds (GS-19): the loop reads only texels
+  // fully present in BOTH arrays — a short readback must not
+  // turn undefined reads into silent "inactive" texels — and
+  // a value enters the statistics only when it is finite, so
+  // a non-finite generation / snapshot / key / parent index
+  // cannot poison the max, the means or the distribution.
+  // The sole caller always passes full-length arrays of
+  // finite values, where every result below is unchanged.
+  const available = Math.min(
+    count,
+    Math.floor(pos.length / 4),
+    Math.floor(lineage.length / 4),
+  );
   let active = 0;
   let recorded = 0;
   let generationMax = 0;
   let generationSum = 0;
   let snapshotSum = 0;
+  let snapshotCount = 0;
   let parentIndexMax = -1;
   const cohortCounts = new Map<number, number>();
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < available; i++) {
     if (!(pos[i * 4 + 1] > -9000)) continue;
     active++;
     const generation = lineage[i * 4 + 3];
-    if (!(generation > 0)) continue;
+    if (!(Number.isFinite(generation) && generation > 0)) continue;
     recorded++;
     const cohortKey = lineage[i * 4 + 2];
-    cohortCounts.set(cohortKey, (cohortCounts.get(cohortKey) ?? 0) + 1);
+    if (Number.isFinite(cohortKey)) {
+      cohortCounts.set(cohortKey, (cohortCounts.get(cohortKey) ?? 0) + 1);
+    }
     if (generation > generationMax) generationMax = generation;
     generationSum += generation;
-    snapshotSum += lineage[i * 4 + 1];
+    const snapshot = lineage[i * 4 + 1];
+    if (Number.isFinite(snapshot)) {
+      snapshotSum += snapshot;
+      snapshotCount++;
+    }
     const parentIndex = lineage[i * 4];
-    if (parentIndex > parentIndexMax) parentIndexMax = parentIndex;
+    if (Number.isFinite(parentIndex) && parentIndex > parentIndexMax) {
+      parentIndexMax = parentIndex;
+    }
   }
   const cohorts = [...cohortCounts.entries()]
     .map(([key, n]) => ({ key, count: n }))
@@ -111,7 +133,7 @@ export function summarizeLineageTexels(
     cohorts,
     generationMax,
     generationMean: recorded ? generationSum / recorded : 0,
-    snapshotMean: recorded ? snapshotSum / recorded : 0,
+    snapshotMean: snapshotCount ? snapshotSum / snapshotCount : 0,
     parentIndexMax,
   };
 }
@@ -153,14 +175,27 @@ export function summarizeAuxRepTexels(
   texSize: number,
 ): AuxRepSummary {
   const count = texSize * texSize;
+  // Same defensive bounds as the lineage aggregation
+  // (GS-19): only texels fully present in both arrays are
+  // read, and a non-finite .g enters neither the mean nor
+  // the state distribution. The texel itself stays active —
+  // active is a property of the position texture alone.
+  const available = Math.min(
+    count,
+    Math.floor(pos.length / 4),
+    Math.floor(rep.length / 4),
+  );
   let active = 0;
   let gSum = 0;
+  let gCount = 0;
   const stateCounts = new Map<number, number>();
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < available; i++) {
     if (!(pos[i * 4 + 1] > -9000)) continue;
     active++;
     const g = rep[i * 4 + 1];
+    if (!Number.isFinite(g)) continue;
     gSum += g;
+    gCount++;
     const state = Math.round(g);
     stateCounts.set(state, (stateCounts.get(state) ?? 0) + 1);
   }
@@ -174,7 +209,7 @@ export function summarizeAuxRepTexels(
     activeCount: active,
     stateKinds: stateCounts.size,
     states,
-    meanG: active ? gSum / active : 0,
+    meanG: gCount ? gSum / gCount : 0,
   };
 }
 

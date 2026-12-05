@@ -157,7 +157,7 @@ function readF32(data: Uint8Array, offset: number, length: number): Float32Array
   return new Float32Array(copy.buffer);
 }
 
-export function serializeBakeV21Checkpoint(ckpt: BakeV21Checkpoint): Uint8Array {
+function buildCheckpointSections(ckpt: BakeV21Checkpoint): Section[] {
   const p = ckpt.particles;
   const sections: Section[] = [];
   sections.push({
@@ -231,6 +231,23 @@ export function serializeBakeV21Checkpoint(ckpt: BakeV21Checkpoint): Uint8Array 
     sections.push({ name: 'xpbd', data });
   }
 
+  return sections;
+}
+
+/** The serialized byte length of a checkpoint, computed
+ *  from the section layout alone (MED-6): the bridge's
+ *  reapply path used to serialize the whole checkpoint
+ *  just to learn this number. Shares the serializer's
+ *  section builder, so the two can never drift. */
+export function bakeV21CheckpointSerializedLength(ckpt: BakeV21Checkpoint): number {
+  const sections = buildCheckpointSections(ckpt);
+  let offset = HEADER_BYTES + DIR_ENTRY_BYTES * sections.length;
+  for (const sec of sections) offset = align8(offset) + sec.data.length;
+  return offset;
+}
+
+export function serializeBakeV21Checkpoint(ckpt: BakeV21Checkpoint): Uint8Array {
+  const sections = buildCheckpointSections(ckpt);
   const dirBytes = DIR_ENTRY_BYTES * sections.length;
   let offset = HEADER_BYTES + dirBytes;
   const placed = sections.map((sec) => {
@@ -258,18 +275,25 @@ export function serializeBakeV21Checkpoint(ckpt: BakeV21Checkpoint): Uint8Array 
 
 export type BakeV21CheckpointReadResult =
   | { ok: true; checkpoint: BakeV21Checkpoint }
-  | { ok: false; error: string };
+  | { ok: false; error: string; code?: string };
 
 export function parseBakeV21Checkpoint(
   bytes: Uint8Array, particleCount: number,
 ): BakeV21CheckpointReadResult {
-  const fail = (error: string): BakeV21CheckpointReadResult => ({ ok: false, error });
+  const fail = (error: string, code?: string): BakeV21CheckpointReadResult => ({ ok: false, error, ...(code ? { code } : {}) });
   if (bytes.byteLength < HEADER_BYTES) return fail('チェックポイントがヘッダより短いです。');
   if (!MAGIC.every((b, i) => bytes[i] === b)) return fail('チェックポイントの magic が "MSCK" ではありません。');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.getUint16(4, true) !== 1) return fail('チェックポイントの版が 1 ではありません。');
   const sectionCount = view.getUint32(8, true);
   const dirBytes = DIR_ENTRY_BYTES * sectionCount;
+  // Directory bound (MED-5 / S2-#5): the header copy below
+  // clamps silently, so without this check a crafted
+  // sectionCount with a matching CRC walked the directory
+  // reads past the end of the file (uncaught RangeError).
+  if (bytes.byteLength < HEADER_BYTES + dirBytes) {
+    return fail('チェックポイントがヘッダ＋ディレクトリより短いです。');
+  }
   const headerCopy = new Uint8Array(bytes.subarray(0, HEADER_BYTES + dirBytes));
   new DataView(headerCopy.buffer).setUint32(12, 0, true);
   if (crc32Bytes(headerCopy) !== view.getUint32(12, true)) {
@@ -308,6 +332,12 @@ export function parseBakeV21Checkpoint(
   } catch {
     return fail('meta セクションの JSON が不正です。');
   }
+  // Meta null guard (MED-5): JSON "null" (or any non-object)
+  // used to throw a TypeError on the mode read below,
+  // breaking the { ok: false } contract.
+  if (!meta || typeof meta !== 'object') {
+    return fail('meta セクションがオブジェクトではありません。');
+  }
   // Meta validation (MED-02): the mode selects the dfsph branch
   // below — an unrecognised value used to fall into the zeroed
   // branch silently — and the numeric fields flow unvalidated
@@ -325,6 +355,7 @@ export function parseBakeV21Checkpoint(
 
   const prngRaw = sections.get('prng');
   if (!prngRaw) return fail('prng セクションがありません。');
+  if (prngRaw.length < 4) return fail('prng セクションが接頭辞より短いです。');
   const nameLen = new DataView(prngRaw.buffer, prngRaw.byteOffset).getUint32(0, true);
   if (prngRaw.length !== 4 + nameLen + 12) return fail('prng セクションの長さが不正です。');
   const algorithm = new TextDecoder().decode(prngRaw.subarray(4, 4 + nameLen));
@@ -338,6 +369,7 @@ export function parseBakeV21Checkpoint(
 
   const partRaw = sections.get('particles');
   if (!partRaw) return fail('particles セクションがありません。');
+  if (partRaw.length < 4) return fail('particles セクションが接頭辞より短いです。');
   const headLen = new DataView(partRaw.buffer, partRaw.byteOffset).getUint32(0, true);
   if (4 + headLen > partRaw.length) return fail('particles セクションのヘッダが不正です。');
   let extraNames: string[];
@@ -359,7 +391,7 @@ export function parseBakeV21Checkpoint(
   // a byte-exact round-trip.
   const expectedParticles = 4 + headLen + particleCount * 44 + extraNames.length * particleCount * 4;
   if (partRaw.length !== expectedParticles) {
-    return fail(`particles セクションの長さが粒子数 ${particleCount} と一致しません。`);
+    return fail(`particles セクションの長さが粒子数 ${particleCount} と一致しません。`, 'count-mismatch');
   }
   let o = 4 + headLen;
   const idCopy = new Uint8Array(particleCount * 4);
@@ -387,7 +419,7 @@ export function parseBakeV21Checkpoint(
     const raw = sections.get('dfsph');
     if (!raw) return fail('dfsphWarmStartMode が "stored" なのに dfsph セクションがありません。');
     if (raw.length !== particleCount * 8) {
-      return fail(`dfsph セクションの長さが粒子数 ${particleCount} と一致しません。`);
+      return fail(`dfsph セクションの長さが粒子数 ${particleCount} と一致しません。`, 'count-mismatch');
     }
     solvers.dfsph = {
       kappa: readF32(raw, 0, particleCount),
@@ -408,7 +440,7 @@ export function parseBakeV21Checkpoint(
   const mpmRaw = sections.get('mpm');
   if (mpmRaw) {
     if (mpmRaw.length !== particleCount * 76) {
-      return fail(`mpm セクションの長さが粒子数 ${particleCount} と一致しません。`);
+      return fail(`mpm セクションの長さが粒子数 ${particleCount} と一致しません。`, 'count-mismatch');
     }
     solvers.mpm = {
       fp: readF32(mpmRaw, 0, particleCount * 9),
@@ -418,11 +450,22 @@ export function parseBakeV21Checkpoint(
   }
   const flipRaw = sections.get('flip');
   if (flipRaw) {
-    const hasGrid = new DataView(flipRaw.buffer, flipRaw.byteOffset).getUint32(0, true) === 1;
+    // Flip guards (MED-5): the flag word and the cp block
+    // used to be read before any length validation (an
+    // uncaught RangeError under 4 bytes, silent zero-fill
+    // under the cp length), and a flag other than 0/1 was
+    // silently read as "no grid".
+    if (flipRaw.length < 4) return fail('flip セクションが接頭辞より短いです。');
+    const flipFlag = new DataView(flipRaw.buffer, flipRaw.byteOffset).getUint32(0, true);
+    if (flipFlag !== 0 && flipFlag !== 1) return fail(`flip セクションの hasGrid が不正です: ${flipFlag}`);
+    const hasGrid = flipFlag === 1;
+    if (flipRaw.length < 4 + particleCount * 36) {
+      return fail(`flip セクションの長さが粒子数 ${particleCount} と一致しません。`, 'count-mismatch');
+    }
     const cp = readF32(flipRaw, 4, particleCount * 9);
     if (hasGrid) {
       const gridLen = (flipRaw.length - 4 - particleCount * 36) / 3;
-      if (!Number.isInteger(gridLen) || gridLen < 0 || gridLen % 4 !== 0) return fail('flip グリッド節の長さが不正です。');
+      if (!Number.isInteger(gridLen) || gridLen < 0 || gridLen % 4 !== 0) return fail('flip グリッド節の長さが不正です。', 'count-mismatch');
       solvers.flip = {
         cp,
         gridU: readF32(flipRaw, 4 + particleCount * 36, gridLen / 4),
@@ -431,7 +474,7 @@ export function parseBakeV21Checkpoint(
       };
     } else {
       if (flipRaw.length !== 4 + particleCount * 36) {
-        return fail(`flip セクションの長さが粒子数 ${particleCount} と一致しません。`);
+        return fail(`flip セクションの長さが粒子数 ${particleCount} と一致しません。`, 'count-mismatch');
       }
       solvers.flip = { cp };
     }
@@ -440,6 +483,7 @@ export function parseBakeV21Checkpoint(
   if (xpbdRaw) {
     // Layout: 8-byte prefix (lambdaCount, rigidCount), then
     // lambda, rigidQuat (R*4), rigidOmega (R*3) as f32.
+    if (xpbdRaw.length < 8) return fail('xpbd セクションが接頭辞より短いです。');
     const xHead = new DataView(xpbdRaw.buffer, xpbdRaw.byteOffset);
     const lambdaCount = xHead.getUint32(0, true);
     const rigidCount = xHead.getUint32(4, true);

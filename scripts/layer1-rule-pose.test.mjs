@@ -43,9 +43,9 @@ const poseVert = M.buildDrawVert({ rulePose: true });
 const poseFrag = M.buildDrawFrag({ rulePose: true });
 ok(poseVert.includes('uniform sampler2D uRuleVelFxTex;') && poseVert.includes('uniform bool      uRulePoseEnabled;'),
   'the pose vertex declares the carrier + enable');
-ok(poseVert.includes('vec4 poseA = texture2D(uRuleVelFxTex, vec2(particleUv.x, particleUv.y * 0.5));')
-  && poseVert.includes('vec4 poseB = texture2D(uRuleVelFxTex, vec2(particleUv.x, particleUv.y * 0.5 + 0.5));'),
-  'the pose vertex reads both carrier halves (the velocity tail read form)');
+ok(poseVert.includes('vec4 poseA = texture2D(uRuleVelFxTex, vec2(particleUv.x, particleUv.y / 3.0));')
+  && poseVert.includes('vec4 poseB = texture2D(uRuleVelFxTex, vec2(particleUv.x, (particleUv.y + 1.0) / 3.0));'),
+  'the pose vertex reads the carrier lower two thirds (the velocity tail read form; thirds since RULE-RANDOM-GPU)');
 ok(poseVert.includes('if (poseA.w >= 0.0) sizeMul *= poseA.w;'), 'a non-negative poseSize multiplies the point size (the -1 sentinel keeps the stock size)');
 ok(poseVert.includes('vPoseAngle = atan(poseDirScreen.x, poseDirScreen.y);'), 'the align angle resolves in the vertex from the view-projected direction');
 ok(poseFrag.includes('if (vPoseAlign > 0.5) spriteRotAngle = vPoseAngle;'), 'the fragment override replaces the sprite rotation while the pose aligns');

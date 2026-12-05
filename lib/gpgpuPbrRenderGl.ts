@@ -377,8 +377,19 @@ vec2 kaloPtGridHit(vec3 ro, vec3 rd, float tMax, bool anyHit) {
   vec2 clip = kaloPtGridClip(ro, rd, tMax);
   if (clip.x < 0.0) { return vec2(-1.0, -1.0); }
   float bestT = tMax; float bestIdx = -1.0;
-  vec3 p = ro + rd * (clip.x + 1e-4);
-  ivec3 cell = ivec3(floor((p - u.gridMin) / u.gridCell));
+  // REVIEW2B-S3-8: the start offset is capped at half the chord
+  // inside the grid - a grazing ray whose chord (clip.y - clip.x)
+  // is shorter than 1e-4 would otherwise start outside the grid
+  // (past bmax), land in an out-of-range start cell and test no
+  // particle at all.
+  float nudge = min(1e-4, 0.5 * (clip.y - clip.x));
+  vec3 p = ro + rd * (clip.x + nudge);
+  int d = int(u.gridDim);
+  // REVIEW2B-S3-8: clamp the start cell into the grid - entry
+  // exactly through the max face can floor to gridDim and would
+  // lose the entry cell itself. In-range start cells are
+  // unaffected.
+  ivec3 cell = clamp(ivec3(floor((p - u.gridMin) / u.gridCell)), ivec3(0), ivec3(d - 1));
   ivec3 step = ivec3(sign(rd));
   vec3 inv = vec3(1.0) / max(abs(rd), vec3(1e-9));
   vec3 tDelta = u.gridCell * inv;
@@ -387,8 +398,11 @@ vec2 kaloPtGridHit(vec3 ro, vec3 rd, float tMax, bool anyHit) {
     float boundary = u.gridMin[a] + float(cell[a] + (step[a] > 0 ? 1 : 0)) * u.gridCell;
     tNext[a] = abs(rd[a]) > 1e-9 ? abs((boundary - ro[a]) * inv[a]) : 1e30;
   }
-  int d = int(u.gridDim);
-  for (int it = 0; it < 160; it++) {
+  // REVIEW2B-S3-8: the DDA cap follows the grid size - a ray
+  // crossing the grid diagonally visits up to 3 * gridDim - 2
+  // cells (190 at gridDim 64), so the fixed cap of 160 cut the
+  // traversal short and never tested the far cells.
+  for (int it = 0; it < 3 * d; it++) {
     if (cell.x < 0 || cell.y < 0 || cell.z < 0 || cell.x >= d || cell.y >= d || cell.z >= d) { break; }
     uvec2 cr = kaloPtCell(kaloPtGridCellAt(cell.x, cell.y, cell.z));
     for (uint k = 0u; k < cr.y; k++) {

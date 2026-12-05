@@ -103,6 +103,22 @@ export interface ResolvedLayers {
   recipe: RecipeHash;
 }
 
+/** Deep clone for plain config data (arrays and
+ *  plain objects recursively; anything else shared).
+ *  Same rule as the loader's cloneDefault. */
+export function cloneConfigValue(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(cloneConfigValue);
+  if (v && typeof v === 'object') {
+    const proto = Object.getPrototypeOf(v) as unknown;
+    if (proto === Object.prototype || proto === null) {
+      const out: Record<string, unknown> = {};
+      for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = cloneConfigValue(val);
+      return out;
+    }
+  }
+  return v;
+}
+
 export function resolveLayers(
   entries: readonly KeyRegistryEntry[],
   basePreset: ConfigState,
@@ -112,17 +128,25 @@ export function resolveLayers(
   const state: ConfigState = {};
   const provenance: Record<string, string> = {};
   const conflicts: LayerConflict[] = [];
-  for (const e of entries) { state[e.key] = e.default; provenance[e.key] = 'default'; }
+  // Defaults and applied values are cloned on the
+  // way in (REVIEW S6 #11): the direct assignment
+  // left the resolved state pointing at the
+  // registry's own default objects (and at the
+  // layers' objects), so mutating the state rewrote
+  // both. An undefined layer value reads as "not
+  // specified", like the loader's candidate.
+  for (const e of entries) { state[e.key] = cloneConfigValue(e.default); provenance[e.key] = 'default'; }
   const apply = (obj: ConfigState | null | undefined, src: string) => {
     for (const [k, v] of Object.entries(obj ?? {})) {
       // Own-property check: `in` also matches prototype keys
       // ('toString', 'constructor', '__proto__'), which are not
       // registry keys and must not be applied.
       if (!Object.prototype.hasOwnProperty.call(state, k)) continue;
+      if (v === undefined) continue;
       if (provenance[k] !== 'default' && JSON.stringify(state[k]) !== JSON.stringify(v)) {
         conflicts.push({ key: k, from: provenance[k], to: src });
       }
-      state[k] = v; provenance[k] = src;
+      state[k] = cloneConfigValue(v); provenance[k] = src;
     }
   };
   apply(basePreset, 'base');

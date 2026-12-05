@@ -12,7 +12,8 @@ import { XPBD_GLSL } from './gpgpuShaderXpbd';
 //   uGoalTex    one texel per goal: (i0, i1, i2, i3)
 //   uParamTex   one texel per goal: (target, compliance,
 //               kindId, indexCount) — kindId 0 distance,
-//               1 volume, 2 angle, 3 anchor
+//               1 volume, 2 angle, 3 anchor, 4 collide
+//               sphere, 5 collide plane
 //   uAnchorTex  one texel per goal: (targetPos, 0)
 //   uAdjTex     per pool texel up to maxGoalDegree slots
 //               of (goalIndex + 1, cornerSlot)
@@ -97,6 +98,24 @@ const XPBD_GOALS_COMMON_GLSL = /* glsl */ `
       g2 = gv;
       return;
     }
+    if (kindId < 4.5) {
+      // collide sphere: anchorPos is the centre, target the
+      // radius. C < 0 while the particle is inside.
+      vec3 d = p0 - anchorPos;
+      float l = length(d);
+      if (l < 1e-12) { cOut = -target; g0 = vec3(0.0, 1.0, 0.0); return; }
+      cOut = l - target;
+      g0 = d / l;
+      return;
+    }
+    if (kindId < 5.5) {
+      // collide plane: anchorPos is the unit normal,
+      // target the offset d of n·x = d. C < 0 on the solid
+      // side.
+      cOut = dot(anchorPos, p0) - target;
+      g0 = anchorPos;
+      return;
+    }
     // anchor
     vec3 d = p0 - anchorPos;
     float l = length(d);
@@ -143,6 +162,9 @@ export const SIM_XPBD_GOALS_LAMBDA_FRAG = /* glsl */ `
     float dl = 0.0;
     if (denom + alphaTilde > 0.0) {
       dl = xpbdDeltaLambda(c, 0.0, alphaTilde, denom);
+      // Inequality goals (collide kinds) never pull a free
+      // particle toward the collider.
+      if (param.b > 3.5 && dl < 0.0) dl = 0.0;
     }
     gl_FragColor = vec4(dl, 0.0, 0.0, 1.0);
   }

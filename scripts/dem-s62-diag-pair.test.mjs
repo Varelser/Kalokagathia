@@ -23,6 +23,10 @@
 //   timed-out / not-ready returns)
 // - the pair consumer marks the pair wanted and targets the
 //   latest stepped frame when nothing is staged
+// - the assembly contract is 1-based: frame 0 names no step
+//   (stepWebGPUCompute increments its counter before
+//   numbering the step), so a frame-0 pair never assembles
+//   (DEM-8; see fix-r2-dem-contract.test.mjs)
 // - the step's mirror site takes the velocity mirror in the
 //   same cycle only while the pair is wanted
 // Run: node scripts/dem-s62-diag-pair.test.mjs   (from the project root)
@@ -69,7 +73,7 @@ check('matching frames: pair assembles', pair !== null);
 check('pair carries the halves themselves', pair !== null && pair.positions === pos.data && pair.velocities === vel.data);
 check('pair frame names the shared step', pair !== null && pair.frame === 7);
 check('pair carries the capture time', pair !== null && pair.capturedAtMs === 1234);
-check('frame 0 is a real stepped frame and assembles', assembleWebGPUDiagPair(half(0), half(0), 5) !== null);
+check('frame 0 names no step (the counter is 1-based): no pair', assembleWebGPUDiagPair(half(0), half(0), 5) === null);
 
 // ── webgpuCompute wiring (string pins) ──────────────────────
 const computeSrc = readFileSync(join(ROOT, 'lib', 'webgpuCompute.ts'), 'utf8');
@@ -140,7 +144,7 @@ check('pair target falls back to the latest stepped frame when nothing is staged
 const passesSrc = readFileSync(join(ROOT, 'components', 'gpgpuSimulationPasses.ts'), 'utf8');
 check('simulation passes import the velocity mirror readback',
   passesSrc.includes('readbackWebGPUVelocities,'));
-const mirrorAt = passesSrc.indexOf('readbackWebGPUPositions(webgpuState).then((data) => {');
+const mirrorAt = passesSrc.indexOf('readbackWebGPUPositions(webgpuState, lastPos).then((data) => {');
 const mirrorBlock = passesSrc.slice(mirrorAt, mirrorAt + 1200);
 check('mirror site found', mirrorAt >= 0);
 check('mirror site takes the velocity mirror only while the pair is wanted',

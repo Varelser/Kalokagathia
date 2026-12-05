@@ -174,17 +174,19 @@ const repStands = (cfg) => buildRuleEvalFragment(resolveLiveRulesWithPredation(c
 }
 
 // ── 5. Position merged string ───────────────────────────────
+// The live reads counted here are the kill, true-kill and
+// pin-hold (RULE-SWITCH-GPU) segment reads.
 {
   const merged = buildPositionFragment({ particleRulesLive: true, particleRulesLiveMerged: true });
   check('5 live reads scaled + scale uniform declared',
-    occurrences(merged, 'texture2D(uRuleLiveTex, vec2(vUv.x, vUv.y * uLiveTexYScale))') === 2
+    occurrences(merged, 'texture2D(uRuleLiveTex, vec2(vUv.x, vUv.y * uLiveTexYScale))') === 3
     && merged.includes('uniform float uLiveTexYScale;')
     && !merged.includes('texture2D(uRuleLiveTex, vUv)'));
   const mergedGate = buildPositionFragment({ particleRulesLive: true, particleRulesLiveMerged: true, spawnRuleGate: true });
-  check('5 spawn-gate read scaled too (3 scaled reads)',
-    occurrences(mergedGate, 'texture2D(uRuleLiveTex, vec2(vUv.x, vUv.y * uLiveTexYScale))') === 3);
+  check('5 spawn-gate read scaled too (4 scaled reads)',
+    occurrences(mergedGate, 'texture2D(uRuleLiveTex, vec2(vUv.x, vUv.y * uLiveTexYScale))') === 4);
   check('5 non-merged live string keeps the unscaled reads',
-    occurrences(buildPositionFragment({ particleRulesLive: true }), 'texture2D(uRuleLiveTex, vUv)') === 2);
+    occurrences(buildPositionFragment({ particleRulesLive: true }), 'texture2D(uRuleLiveTex, vUv)') === 3);
 }
 
 // ── 6. Draw merged string ───────────────────────────────────

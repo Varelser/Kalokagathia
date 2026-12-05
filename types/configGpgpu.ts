@@ -282,6 +282,13 @@ export interface ParticleConfigGpgpu {
   // count, and the generation depth. Off (default) = the
   // legacy behaviour; the frame drive is a follow-on stage.
   gpgpuSpawnKinEnabled: boolean;
+  /** SPAWN-S3: a death the drive observes also becomes a
+   *  spawn trigger (the dead particle is the parent, with
+   *  its last observed state). Subordinate to
+   *  gpgpuSpawnKinEnabled; default false = legacy triggers
+   *  only (the REP spawn pulse). */
+  gpgpuSpawnKinOnDeath: boolean;
+  gpgpuSpawnKinOnCollision: boolean;
   gpgpuSpawnKinMaxTotal: number;
   gpgpuSpawnKinPerTrigger: number;
   gpgpuSpawnKinMaxGeneration: number;
@@ -406,6 +413,12 @@ export interface ParticleConfigGpgpu {
   // predicate above). Snapshot payloads ride local saves and
   // presets, never share links.
   gpgpuGroupsData: string;
+  // Particle materials (bundle8 section 6-31, unit PM-1):
+  // named reusable material definitions as one serialised
+  // JSON string (lib/gpgpuParticleMaterials.ts; '' = no
+  // definitions = the off state, the gpgpuGroupsData
+  // discipline).
+  gpgpuParticleMaterials: string;
   gpgpuGroupRef: string;
   // Named static lists (WP28 stage 1): authoring-time lists as one
   // serialised JSON string (lib/gpgpuNamedLists.ts; '' = no lists).
@@ -650,6 +663,15 @@ export interface ParticleConfigGpgpu {
   // The single resolution point is resolveGrainsPilePlan in
   // lib/gpgpuGrains.ts.
   gpgpuGrainsPileEnabled: boolean;
+  // PBF density constraint (SOLVER-PBF-DENSITY): the XPBD
+  // family's density constraint on the main pool. Enabled
+  // false (default) = no passes run and every legacy path
+  // is verbatim. The single resolution point is
+  // resolvePbfDensityPlan in lib/gpgpuPbfDensity.ts.
+  gpgpuPbfDensityEnabled: boolean;
+  // Compliance alpha of the density constraint (0..1);
+  // 0 = rigid. h and rho0 are derived, never keys.
+  gpgpuPbfDensityCompliance: number;
   // Solver iterations of the pile position stage (1..6).
   gpgpuGrainsIterations: number;
   // Support-radius factor: h = gpgpuGrainsSize x this (1..3).
@@ -1029,6 +1051,11 @@ export interface ParticleConfigGpgpu {
   // Empty = no graph shape assets. Definition/evaluation
   // layer only in stage 1; bake supply is stage 2.
   gpgpuShapeGraphAssets: string;
+  // Shape authoring (SHAPE-AUTHOR stage 1): the CSG operation
+  // sequence as a JSON entity (lib/gpgpuShapeAuthoring.ts).
+  // '' = nothing authored; the two-operand CSG form above is
+  // untouched either way.
+  gpgpuShapeAuthoring: string;
   // XPBD goals (unification framework, stage 1): goal-based
   // constraint definitions as data (lib/xpbdGoals.ts) —
   // distance / volume / angle / anchor goals projected with
@@ -1132,7 +1159,7 @@ export interface ParticleConfigGpgpu {
   // baked into a float texture; the velocity shader pulls each particle
   // toward its assigned target with the Kinetix morph spring law.
   gpgpuMorphEnabled: boolean;
-  gpgpuMorphTarget: 'trefoil' | 'torusKnot' | 'galaxy' | 'mobius' | 'geodesic' | 'crown' | 'blackhole' | 'klein' | 'cymatic' | 'gyroid' | 'dnaRibbon' | 'hypercube' | 'mandelbulb' | 'shell' | 'text' | 'image' | 'svg' | 'obj' | 'terrain' | 'data' | 'contour' | 'polygon';
+  gpgpuMorphTarget: 'trefoil' | 'torusKnot' | 'galaxy' | 'mobius' | 'geodesic' | 'crown' | 'blackhole' | 'klein' | 'cymatic' | 'gyroid' | 'dnaRibbon' | 'hypercube' | 'mandelbulb' | 'shell' | 'text' | 'image' | 'svg' | 'obj' | 'terrain' | 'data' | 'contour' | 'polygon' | 'freestyle';
   // Morph text font (Grammar 2.0 stage 2, E3): the font family
   // NAME the 'text' morph bake rasterises with, saved in the
   // config so a preset reproduces its text cloud (and its text
@@ -1373,6 +1400,16 @@ export interface ParticleConfigGpgpu {
   // Only consulted by the polygon target; every other target
   // ignores it, so the default changes nothing elsewhere.
   gpgpuMorphPolygonSides: number;
+  // Freestyle edges (render family, lib/freestyleEdges.ts):
+  // the line set extracted from the shared OBJ source
+  // (gpgpuMorphObjSource) — the dihedral threshold for a
+  // crease and the three class switches. Consulted only
+  // when the morph target is 'freestyle'; every other
+  // target's bake is untouched by these keys.
+  gpgpuFreestyleCreaseAngle: number;
+  gpgpuFreestyleSilhouette: boolean;
+  gpgpuFreestyleCrease: boolean;
+  gpgpuFreestyleBorder: boolean;
   // Voronoi fracture (Phase AG, lib/voronoiFracture.ts): a
   // post-pass over the morph bake — the cloud is partitioned
   // into seeded Voronoi cells and each cell is shrunk toward its
@@ -2576,6 +2613,18 @@ export interface ParticleConfigGpgpu {
   gpgpuTextLetterSpacing: number;
   gpgpuTextLinePitch: number;
   gpgpuTextAlign: 'start' | 'center' | 'end';
+  // Typesetting rules (text grammar stage 2,
+  // lib/textExtrude.ts): tate-chu-yoko, punctuation
+  // rotation and kinsoku, applied only in vertical
+  // writing while this key is on. Off (the default) =
+  // the stage-1 layout exactly, in both writing modes.
+  gpgpuTextTypesettingRules: boolean;
+  // Text assets (lib/gpgpuTextAssets.ts): the authored
+  // text-extrude bundle (string + typesetting settings)
+  // held as named assets in one versioned JSON document.
+  // '' = no assets (the behaviour before this unit). The
+  // font is never part of an asset.
+  gpgpuTextAssets: string;
   // Path raster supply stroke width (Phase AF2): the stroke
   // radius of the 'path-raster' internal supply, in normalised
   // cloud units. 0.045 is the Phase AF fixed convention, so the
@@ -2634,6 +2683,7 @@ export interface ParticleConfigGpgpu {
   // with a particle-derived free surface; the 2D field still
   // advects as before but no longer carries the FLIP transfer.
   gpgpuFlipMode: '2d' | '3d';
+  gpgpuFlip3dScheme: 'pic' | 'flip' | 'apic';
   // 3D grid resolution: 0 (default) = GPU-tier auto via the
   // shared pyro atlas resolution rule (entry 32 / standard 48 /
   // high+flagship 64; 96 manual, flagship only).
@@ -2648,6 +2698,17 @@ export interface ParticleConfigGpgpu {
   // (default) = neither the curvature nor the force pass
   // exists. 3D mode only.
   gpgpuFlipSurfaceTension: number;
+  // Domain boundary condition (FLIP-BOUNDARY): 'free-slip'
+  // (default) = the enforcement does not run and the projected
+  // velocity is unchanged; 'no-slip' / 'viscous-slip' enforce
+  // the declared condition on the grid velocity at the six
+  // domain faces during the projection's gradient subtraction
+  // (the lib/flip3d.ts twin's semantics). 3D mode only.
+  gpgpuFlipBoundary: 'free-slip' | 'no-slip' | 'viscous-slip';
+  // Tangential retention loss for the 'viscous-slip' boundary
+  // condition, in [0, 1] (FLIP-BOUNDARY). Read only while
+  // gpgpuFlipBoundary is 'viscous-slip'.
+  gpgpuFlipSlipFriction: number;
   // Reseeding (Golden Showcase GS-06): deterministic
   // redistribution of particles from over-full grid cells to
   // under-full ones inside the surface band, fired at the

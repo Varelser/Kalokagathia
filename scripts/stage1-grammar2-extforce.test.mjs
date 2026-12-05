@@ -190,7 +190,10 @@ const SNIPPET = 'vel += vec3(sin(pos.y * 0.05 + uTime), 0.0, cos(pos.x * 0.05)) 
     sha(SIM_VEL_FRAG) === '153807f9e817d9b85b0ce90bb18feb3f37d6c960a5f9f94a4263ce4d55511df8',
     sha(SIM_VEL_FRAG));
   check('6b default position string is the shipped v2.25.0 string (統合時点)',
-    sha(SIM_POS_FRAG) === 'f01a1a6ccd9e0df88a5ff7c91157e21607a5b2652790d5beb2148f156f3a1e49',
+    // PIN RE-RECORDED 2026-12-06 (SPAWN-COLLIDE): the position string moved with the
+    // collision-trigger kill term (uSpawnCollideKill added to the collisionTrack gate).
+    // Old pin: f01a1a6ccd9e0df88a5ff7c91157e21607a5b2652790d5beb2148f156f3a1e49.
+    sha(SIM_POS_FRAG) === 'b6ec6f46c56129d4d7aa0dec66fc2c98bfe41fa2c83041ae80fe9f7e859860b4',
     sha(SIM_POS_FRAG));
   check('6c stock strings carry no grpCustom / wrap locals',
     !SIM_VEL_FRAG.includes('grpCustom') && !SIM_VEL_FRAG.includes('velPreCustomForce'));

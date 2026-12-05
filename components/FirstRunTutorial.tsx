@@ -76,7 +76,15 @@ export const FirstRunTutorial: React.FC = () => {
   const isLast = isLastFirstRunTutorialStep(state);
 
   return (
-    <div className="pointer-events-none fixed bottom-3 left-3 z-[60] w-[min(92vw,20rem)]">
+    // LIVEQA-FIX P-3 (2026-12-06, isolated unit): the card used to sit
+    // at bottom-3 (12px) and overlap the transport bar by 48px at both
+    // breakpoints (measured on the live build, 390px and 1440px). The
+    // transport's top edge is 60px above the viewport bottom at both
+    // breakpoints (mobile: 8px deck padding + 52px bar; desktop: 12px
+    // margin + 48px bar), so the card now anchors 68px up — the 60px
+    // transport band plus an 8px gap — plus the safe-area inset the
+    // deck's own bottom padding carries.
+    <div className="pointer-events-none fixed bottom-[calc(68px+env(safe-area-inset-bottom,0px))] left-3 z-[60] w-[min(92vw,20rem)]">
       <div
         className="pointer-events-auto rounded border border-white/15 bg-black/85 px-3.5 py-3 text-[11px] leading-relaxed text-white/85 shadow-lg"
         role="dialog"

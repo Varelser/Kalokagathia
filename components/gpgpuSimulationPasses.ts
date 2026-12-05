@@ -14,7 +14,8 @@ import { spawnKinActive } from '../lib/gpgpuSpawnKin';
 import { clampAgeMaxJitter, resolveAkinciStrength } from '../lib/gpgpuLifecycle';
 import { resolveSheeterPlan } from '../lib/gpgpuSheeter';
 import { clampVellumStripRows, resolveVellum } from '../lib/gpgpuVellum';
-import { XPBD_JACOBI_RELAXATION } from '../lib/xpbdConstraints';
+import { XPBD_JACOBI_RELAXATION, xpbdAlphaTilde } from '../lib/xpbdConstraints';
+import { resolvePbfDensityPlan } from '../lib/gpgpuPbfDensity';
 import { effectiveGrainsFriction, grainsCellGrid, grainsDemConfigEpochValue, grainsNeighborhoodMode, grainsProjectionActive, resolveGrainsDemGrid, resolveGrainsDemPlan, resolveGrainsPilePlan, resolveGrainsProjection, GRAINS_VELOCITY_DENSE_DAMP, GRAINS_VELOCITY_DENSE_HI, GRAINS_VELOCITY_DENSE_LO, type GrainsCellGrid } from '../lib/gpgpuGrains';
 import { planMpmSubsteps, resolveMpm } from '../lib/gpgpuMpm';
 import { resolveGrainsCellSortActive, resolveGrainsNeighborhoodMode } from '../lib/flip3dAtlasDowngrade';
@@ -535,6 +536,18 @@ function getSortReuseState(poolKey: object): SortReuseState {
   return st;
 }
 
+// DEM-6 (REVIEW2_A_VERIFIED): the display mirror's retained
+// positions per WebGPU state. readbackWebGPUPositions falls
+// back to `lastResult ?? all zeros` when its map loses the
+// contention race or hits the 100ms timeout, but the mirror
+// site passed no lastResult, so a contended frame collapsed
+// every particle to the origin for one frame. This holder
+// keeps the last returned array per state (same WeakMap form
+// as sortReuseStates above, so a new scene starts cold) and
+// the mirror site hands it back as the fallback, which
+// re-displays the previous frame instead of zeros.
+const lastDisplayPosByState = new WeakMap<object, Float32Array>();
+
 export function runSimulationPasses(args: {
   useWebGPU: boolean;
   config: ParticleConfig;
@@ -705,6 +718,13 @@ export function runSimulationPasses(args: {
   // extras skip the pile iterations entirely.
   grainsPileLambdaMat?: THREE.ShaderMaterial;
   grainsPileDeltaMat?: THREE.ShaderMaterial;
+  // PBF density constraint (SOLVER-PBF-DENSITY step 3): the
+  // lambda + delta materials. The lambda target and the
+  // ping-pong spare are the grains pile extras above, used
+  // sequentially after the pile block. All optional: absent
+  // extras skip the passes entirely.
+  pbfDensityLambdaMat?: THREE.ShaderMaterial;
+  pbfDensityDeltaMat?: THREE.ShaderMaterial;
   grainsVelocityUpdateMat?: THREE.ShaderMaterial;
   grainsLambdaRT?: THREE.WebGLRenderTarget | null;
   grainsPileBaseRT?: THREE.WebGLRenderTarget | null;
@@ -1212,7 +1232,17 @@ export function runSimulationPasses(args: {
     webgpuPingIsARef.current = !webgpuPingIsARef.current;
     if (webgpuPosTex) {
       const posTex = webgpuPosTex;
-      readbackWebGPUPositions(webgpuState).then((data) => {
+      // DEM-6: hand the readback the retained previous frame
+      // (length-guarded: only while it matches the current
+      // texSize) so a contended / timed-out frame re-displays
+      // that frame instead of all zeros, and retain whatever
+      // comes back for the next frame. On the fallback path
+      // the retained array itself is returned, so the display
+      // write below re-writes the previous frame unchanged.
+      const retainedPos = lastDisplayPosByState.get(webgpuState);
+      const lastPos = retainedPos && retainedPos.length === texSize * texSize * 4 ? retainedPos : undefined;
+      readbackWebGPUPositions(webgpuState, lastPos).then((data) => {
+        lastDisplayPosByState.set(webgpuState, data);
         const target = posTex.image.data;
         if (target) {
           target.set(data);
@@ -1263,7 +1293,10 @@ export function runSimulationPasses(args: {
     ? (liquidSortActive ? Math.max(pilePlan.supportRadius, Math.max(0.001, config.gpgpuSphRadius || 0)) : pilePlan.supportRadius)
     : (liquidSortActive ? Math.max(0.001, config.gpgpuSphRadius || 0) : undefined);
   const grainsGrid = grainsCellGrid(config.gpgpuBounceRadius, Math.max(0.001, config.gpgpuGrainsSize || 0), grainsGridSupport);
-  const sortWanted = (resolveGrainsCellSortActive(config, getMaxTextureImageUnits()) || pilePlan.active || liquidSortActive) && args.grainsCellKeyMat && args.grainsBitonicMat && args.grainsSortRTA && args.grainsSortRTB;
+  // PBF density (step 3): h is this grid's cell size, so the
+  // plan resolves against the same grid the sort uses.
+  const pbfPlan = resolvePbfDensityPlan(config, grainsGrid.cellSize);
+  const sortWanted = (resolveGrainsCellSortActive(config, getMaxTextureImageUnits()) || pilePlan.active || liquidSortActive || pbfPlan.active) && args.grainsCellKeyMat && args.grainsBitonicMat && args.grainsSortRTA && args.grainsSortRTB;
   // Design A, stage 1: while the reuse key stands, particle
   // life is off (respawns teleport — outside the displacement
   // bound) and no blast fires this frame, the previous frame's
@@ -2404,6 +2437,7 @@ export function runSimulationPasses(args: {
   if (posSimMat.uniforms.uKillBoundary) posSimMat.uniforms.uKillBoundary.value = !!config.gpgpuKillBoundary && !vellum.active && !rigidActive;
   if (posSimMat.uniforms.uCollisionLifeLoss) posSimMat.uniforms.uCollisionLifeLoss.value = Math.max(0, config.gpgpuCollisionLifeLoss || 0) * (!vellum.active && !rigidActive ? 1 : 0);
   if (posSimMat.uniforms.uCollisionKill) posSimMat.uniforms.uCollisionKill.value = !!config.gpgpuCollisionKill && !vellum.active && !rigidActive;
+  if (posSimMat.uniforms.uSpawnCollideKill) posSimMat.uniforms.uSpawnCollideKill.value = !!config.gpgpuSpawnKinEnabled && !!config.gpgpuSpawnKinOnCollision && !vellum.active && !rigidActive;
   if (posSimMat.uniforms.uKillMask) posSimMat.uniforms.uKillMask.value = !!config.gpgpuKillMask && !!args.killMaskTex && !vellum.active && !rigidActive;
   if (posSimMat.uniforms.uKillMaskTex) posSimMat.uniforms.uKillMaskTex.value = args.killMaskTex ?? null;
   if (posSimMat.uniforms.uKillMaskThreshold) posSimMat.uniforms.uKillMaskThreshold.value = Math.max(0, Math.min(1, config.gpgpuMaskThreshold ?? 0.5));
@@ -2453,6 +2487,15 @@ export function runSimulationPasses(args: {
       && (liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'true-kill') || predationTrueKillActive(config))
       && !vellum.active && !rigidActive && !args.suppressGroupKill;
     if (posSimMat.uniforms.uParticleRuleLiveTrueKillEnabled) posSimMat.uniforms.uParticleRuleLiveTrueKillEnabled.value = liveRuleTrueKillOn;
+    // Live pin hold (RULE-SWITCH-GPU): the REP mask's bit
+    // 15 is the pin latch, so the position pass writes a
+    // pinned particle's loaded position back verbatim (the
+    // velocity tail zeroes its velocity from the same
+    // latch). Same suppression discipline as the live kill.
+    const liveRulePinnedOn = !!args.ruleLiveTex
+      && liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'switch')
+      && !vellum.active && !rigidActive && !args.suppressGroupKill;
+    if (posSimMat.uniforms.uParticleRuleLivePinnedEnabled) posSimMat.uniforms.uParticleRuleLivePinnedEnabled.value = liveRulePinnedOn;
     // Rule spawn gate (Grammar 2.0 stage 2, E2): the REP
     // mask's bit 13 (the live rules' spawn pulse) re-births
     // matched particles through the shared respawn block.
@@ -2616,6 +2659,45 @@ export function runSimulationPasses(args: {
       gl.setRenderTarget(posOut);
       gl.render(simScene, simCamera);
     }
+  }
+
+  // PBF density constraint (SOLVER-PBF-DENSITY step 3): one
+  // Jacobi sweep over the position pass's output — a lambda
+  // pass into the (shared) lambda target, then a delta pass
+  // into the (shared) spare, blitted back into posOut. Runs
+  // only while the plan is active AND the scene supplied
+  // the extras; the pile block above has already finished
+  // with the shared targets. Position-only correction, like
+  // the position pass's own grains projection segment (no
+  // velocity reconstruction in this unit).
+  if (pbfPlan.active && args.pbfDensityLambdaMat && args.pbfDensityDeltaMat && args.grainsLambdaRT && args.grainsPileSpareRT && args.blitMat) {
+    const lamU = args.pbfDensityLambdaMat.uniforms;
+    const delU = args.pbfDensityDeltaMat.uniforms;
+    for (const u of [lamU, delU]) {
+      u.uTexSizeF.value = texSize;
+      u.uPbfH.value = pbfPlan.h;
+      u.uPbfRho0.value = pbfPlan.restDensity;
+      u.uGrainsCellSort.value = !!grainsCellTex;
+      u.uGrainsSortTex.value = grainsCellTex;
+      u.uGrainsCellOrigin.value = grainsGrid.origin;
+      u.uGrainsCellSize.value = grainsGrid.cellSize;
+      (u.uGrainsCellDims.value as THREE.Vector3).set(grainsGrid.dimX, grainsGrid.dimY, grainsGrid.dimZ);
+    }
+    lamU.uPbfAlphaTilde.value = xpbdAlphaTilde(pbfPlan.alpha, args.dt > 0 ? args.dt : 1 / 60);
+    delU.uPbfRelaxation.value = pbfPlan.relaxation;
+    delU.uLambdaTex.value = args.grainsLambdaRT.texture;
+    lamU.uPosTex.value = posOut.texture;
+    simMesh.material = args.pbfDensityLambdaMat;
+    gl.setRenderTarget(args.grainsLambdaRT);
+    gl.render(simScene, simCamera);
+    delU.uPosTex.value = posOut.texture;
+    simMesh.material = args.pbfDensityDeltaMat;
+    gl.setRenderTarget(args.grainsPileSpareRT);
+    gl.render(simScene, simCamera);
+    args.blitMat.uniforms.uTex.value = args.grainsPileSpareRT.texture;
+    simMesh.material = args.blitMat;
+    gl.setRenderTarget(posOut);
+    gl.render(simScene, simCamera);
   }
 
   // Grains velocity update (Stage C follow-up, 案E): while the

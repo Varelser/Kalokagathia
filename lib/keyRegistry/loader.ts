@@ -16,6 +16,7 @@
 // normalizeConfig over the preset library. Coexists with the
 // current loader; the runtime does not load through this yet.
 import type { KeyRegistryEntry } from './index';
+import { findParticleMaterial, parseParticleMaterialsScene } from '../gpgpuParticleMaterials';
 
 export type ConfigMap = Record<string, unknown>;
 
@@ -26,8 +27,21 @@ const COLOR_MASTER_FEATURE_KEYS = [
 ];
 
 function cloneDefault(v: unknown): unknown {
-  if (Array.isArray(v)) return [...v];
-  if (v && typeof v === 'object') return { ...(v as Record<string, unknown>) };
+  // Deep for plain data (REVIEW S6 #11): a one-level
+  // copy left nested arrays/objects shared with the
+  // registry entry, so mutating a loaded value's
+  // nested structure rewrote the default itself.
+  // Non-plain objects (class instances and the like)
+  // are not config data and keep the shared treatment.
+  if (Array.isArray(v)) return v.map(cloneDefault);
+  if (v && typeof v === 'object') {
+    const proto = Object.getPrototypeOf(v) as unknown;
+    if (proto === Object.prototype || proto === null) {
+      const out: Record<string, unknown> = {};
+      for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = cloneDefault(val);
+      return out;
+    }
+  }
   return v;
 }
 
@@ -58,11 +72,21 @@ export function buildLoader(entries: readonly KeyRegistryEntry[]): KeyLoader {
   }
 
   function load(candidate: ConfigMap | null | undefined): ConfigMap {
-    const merged: ConfigMap = { ...defaults, ...(candidate ?? {}) };
+    // Deep-cloned on the way in, and a candidate key
+    // explicitly set to undefined reads as "not
+    // specified" (REVIEW S6 #11): the spread form let
+    // undefined erase the default, and shared nested
+    // values let a result mutate the defaults.
+    const merged: ConfigMap = {};
+    for (const [k, v] of Object.entries(defaults)) merged[k] = cloneDefault(v);
+    for (const [k, v] of Object.entries(candidate ?? {})) {
+      if (v === undefined) continue;
+      merged[k] = cloneDefault(v);
+    }
     for (const k of arrayKeys) {
       // The fallback must not assume the default is an array either:
       // spreading a non-iterable default threw TypeError.
-      merged[k] = Array.isArray(merged[k]) ? [...(merged[k] as unknown[])] : cloneDefault(defaults[k]);
+      merged[k] = Array.isArray(merged[k]) ? cloneDefault(merged[k]) : cloneDefault(defaults[k]);
     }
     merged.synthPattern = normalizeSynthPattern(merged.synthPattern);
     if (merged.gpgpuColorMasterEnabled !== true) {
@@ -71,6 +95,18 @@ export function buildLoader(entries: readonly KeyRegistryEntry[]): KeyLoader {
         : merged[k] === true));
       if (anyOn) {
         for (const k of COLOR_MASTER_FEATURE_KEYS) merged[k] = k === 'gpgpuAuxInheritColor' ? 0 : false;
+      }
+    }
+    // PM-2: the scene particle material, mirrored from
+    // normalizeConfig's resolveSceneParticleMaterial step so a
+    // registry-loaded config resolves identically.
+    if (typeof merged.gpgpuParticleMaterials === 'string' && merged.gpgpuParticleMaterials) {
+      const scene = parseParticleMaterialsScene(merged.gpgpuParticleMaterials);
+      const def = scene.sceneMaterialId ? findParticleMaterial(scene.defs, scene.sceneMaterialId) : null;
+      if (def) {
+        for (const k of Object.keys(def.channels)) {
+          merged[k] = def.channels[k as keyof typeof def.channels];
+        }
       }
     }
     if (merged.particleColor === merged.backgroundColor) {

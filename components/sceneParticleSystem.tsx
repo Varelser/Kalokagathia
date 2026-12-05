@@ -6,6 +6,7 @@ import { getInterLayerCollidersForLayer, MAX_INTER_LAYER_COLLIDERS } from '../li
 import type { AuxMode, ParticleData } from './particleData';
 import { getLayerRuntimeParticleVisualSnapshot } from '../lib/sceneRenderRouting';
 import { generateParticleDataAsync } from './sceneParticleSystemWorker';
+import { generateParticleData } from './particleData';
 import { buildParticleGeometryKey } from './sceneParticleSystemShared';
 import { createParticleUniforms } from './sceneParticleSystemUniforms';
 import { renderParticleSystemContent } from './sceneParticleSystemRender';
@@ -77,6 +78,17 @@ export const ParticleSystem: React.FC<{
     let cancelled = false;
     generateParticleDataAsync(config, layerIndex, isAux, auxMode).then((nextData) => {
       if (!cancelled) setData(nextData);
+    }).catch(() => {
+      // The async path resolves by contract (the worker
+      // wrapper falls back to synchronous generation), but
+      // a rejection must not leave the layer silently
+      // empty (audit 2-5).
+      if (cancelled) return;
+      try {
+        setData(generateParticleData(config, layerIndex, isAux, auxMode));
+      } catch {
+        setData(null);
+      }
     });
     return () => {
       cancelled = true;

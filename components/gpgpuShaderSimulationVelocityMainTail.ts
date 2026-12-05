@@ -578,18 +578,29 @@ const VEL_FRAG_TAIL_RULE_VEL_EFFECTS_BLOCK = /* glsl */ `    // Rule velocity ef
     // for this particle (components/gpgpuRuleVelEffectsPass),
     // applied in the twin's fixed order — scale, then cap,
     // then align (the direction rotates toward the align
-    // direction by the amount; the speed is preserved).
-    // Placed before the target-speed block so the global
-    // target speed keeps the tail's final word on magnitude.
+    // direction by the amount; the speed is preserved),
+    // then rand (the direction rotates toward the particle's
+    // deterministic pseudo-random direction by the amount;
+    // the speed is preserved). Placed before the
+    // target-speed block so the global target speed keeps
+    // the tail's final word on magnitude.
     // TS twin: applyLiveRuleEffectsToVelocity in
     // lib/gpgpuParticleRulesLive.ts. The aggregate rides
     // ONE carrier texture (ETC-SAMPLER R1): part A in the
-    // carrier's bottom half, part B in its top half — the
-    // two reads below are the two halves of the one sampler
-    // the preamble declares.
+    // carrier's bottom third, part B in its middle third,
+    // part C in its top third — the three reads below are
+    // the three thirds of the one sampler the preamble
+    // declares.
     if (uRuleVelFxEnabled) {
-      vec4 fxA = texture2D(uRuleVelFxTex, vec2(globalUv.x, globalUv.y * 0.5));
-      vec4 fxB = texture2D(uRuleVelFxTex, vec2(globalUv.x, globalUv.y * 0.5 + 0.5));
+      vec4 fxA = texture2D(uRuleVelFxTex, vec2(globalUv.x, globalUv.y / 3.0));
+      vec4 fxB = texture2D(uRuleVelFxTex, vec2(globalUv.x, (globalUv.y + 1.0) / 3.0));
+      vec4 fxC = texture2D(uRuleVelFxTex, vec2(globalUv.x, (globalUv.y + 2.0) / 3.0));
+      // The pin latch (RULE-SWITCH-GPU): a pinned
+      // particle's velocity is zero — the twin judges the
+      // pin before every other effect, and every stage
+      // below preserves a zero velocity, so zeroing here
+      // lands the twin's result.
+      if (fxC.w > 0.5) vel = vec3(0.0);
       vel *= fxA.r;
       float fxSpd = length(vel);
       if (fxA.g < 1.0e29 && fxSpd > fxA.g && fxSpd > 0.0) {
@@ -605,6 +616,22 @@ const VEL_FRAG_TAIL_RULE_VEL_EFFECTS_BLOCK = /* glsl */ `    // Rule velocity ef
           float fxNl = length(fxN);
           if (fxNl > 0.0) vel = (fxN / fxNl) * fxSpd;
         }
+      }
+      if (fxC.r > 0.0 && fxSpd > 0.0) {
+        // The rand step (RULE-RANDOM-GPU): the stream is
+        // recomposed from its 16-bit halves and the index
+        // reconstructed from globalUv and uTexSizeF — the
+        // twin's row-major linear index — so the direction
+        // is the twin's ruleRandDirection for this particle
+        // under the winning rule's stream.
+        vec2 fxCell = floor(globalUv * uTexSizeF);
+        uint fxIndex = uint(fxCell.y * uTexSizeF + fxCell.x);
+        uint fxStream = uint(fxC.g) * 65536u + uint(fxC.b);
+        vec3 fxRandDir = kaloRuleRandDirection(fxIndex, fxStream);
+        vec3 fxU = vel / fxSpd;
+        vec3 fxN = fxU + (fxRandDir - fxU) * fxC.r;
+        float fxNl = length(fxN);
+        if (fxNl > 0.0) vel = (fxN / fxNl) * fxSpd;
       }
     }
 

@@ -31,6 +31,9 @@ export const FLIP3D_SPLAT_VERT = /* glsl */ `
   uniform float uBounceRadius;
   uniform float uFluidScale;
   uniform vec3  uCellOffset;
+  uniform sampler2D uAffineTex;
+  uniform float uApic;
+  uniform float uParticleTexW;
   ${PYRO_GRID_UNIFORMS}
   ${PYRO_GRID_SAMPLING}
   varying vec4 vData;
@@ -54,7 +57,21 @@ export const FLIP3D_SPLAT_VERT = /* glsl */ `
     vec2 uv = pyroUvOfCell(cell);
     gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
     gl_PointSize = 1.0;
-    vData = vec4(vel * w, w);
+    vec3 deposit = vel;
+    if (uApic > 0.5) {
+      // APIC (F2-APIC-CONSUMPTION): deposit the affine
+      // reconstruction v + C * (x_node - x_p) — the twin's
+      // P2G (flip3dP2GTransfer). C's rows live in the packed
+      // affine texture (three particle-widths wide).
+      float px = floor(position.x * uParticleTexW);
+      float denom = uParticleTexW * 3.0;
+      vec3 d = cell - g;
+      vec3 r0 = texture2D(uAffineTex, vec2((px * 3.0 + 0.5) / denom, position.y)).xyz;
+      vec3 r1 = texture2D(uAffineTex, vec2((px * 3.0 + 1.5) / denom, position.y)).xyz;
+      vec3 r2 = texture2D(uAffineTex, vec2((px * 3.0 + 2.5) / denom, position.y)).xyz;
+      deposit = vel + vec3(dot(r0, d), dot(r1, d), dot(r2, d));
+    }
+    vData = vec4(deposit * w, w);
   }
 `;
 
@@ -288,8 +305,37 @@ void main() {
 // 0 (atmospheric); air cells keep their velocity verbatim —
 // the grid solves no air motion, particles there keep their
 // own velocity through the G2P blend.
+// Boundary enforcement (FLIP-BOUNDARY): one application of
+// the declared domain boundary condition per touched face,
+// with the CPU twin's semantics (lib/flip3d.ts
+// flip3dCollideVelocity / flip3dBoundaryEnforceVelocity).
+// uBoundaryMode 0 (free-slip, the default) skips the block
+// entirely — the projected velocity is then the stock
+// subtraction's, arithmetically unchanged.
+export const FLIP3D_BOUNDARY_GLSL = /* glsl */ `
+uniform float uBoundaryMode;
+uniform float uSlipFriction;
+vec3 flip3dBoundaryApply(vec3 v, vec3 nIn) {
+  float vn = dot(v, nIn);
+  if (vn >= 0.0) return v;
+  vec3 tang = v - vn * nIn;
+  if (uBoundaryMode > 1.5) return tang * (1.0 - uSlipFriction);
+  return vec3(0.0);
+}
+vec3 flip3dBoundaryEnforce(vec3 vel, vec3 cell) {
+  if (cell.x < 0.5) vel = flip3dBoundaryApply(vel, vec3(1.0, 0.0, 0.0));
+  if (cell.x > uGridN - 1.5) vel = flip3dBoundaryApply(vel, vec3(-1.0, 0.0, 0.0));
+  if (cell.y < 0.5) vel = flip3dBoundaryApply(vel, vec3(0.0, 1.0, 0.0));
+  if (cell.y > uGridN - 1.5) vel = flip3dBoundaryApply(vel, vec3(0.0, -1.0, 0.0));
+  if (cell.z < 0.5) vel = flip3dBoundaryApply(vel, vec3(0.0, 0.0, 1.0));
+  if (cell.z > uGridN - 1.5) vel = flip3dBoundaryApply(vel, vec3(0.0, 0.0, -1.0));
+  return vel;
+}
+`;
+
 export const FLIP3D_SUBTRACT_FRAG = /* glsl */ `
 ${PYRO_GRID_COMMON}
+${FLIP3D_BOUNDARY_GLSL}
 uniform sampler2D uVelIn;
 uniform sampler2D uPresTex;
 uniform sampler2D uPhiTex;
@@ -303,6 +349,7 @@ void main() {
   float pY = pyroFetch(uPhiTex, cell + vec3(0.0, 1.0, 0.0)).g >= 0.5 ? pyroFetch(uPresTex, cell + vec3(0.0, 1.0, 0.0)).r : 0.0;
   float pZ = pyroFetch(uPhiTex, cell + vec3(0.0, 0.0, 1.0)).g >= 0.5 ? pyroFetch(uPresTex, cell + vec3(0.0, 0.0, 1.0)).r : 0.0;
   vel -= vec3(pX - pC, pY - pC, pZ - pC);
+  if (uBoundaryMode > 0.5) vel = flip3dBoundaryEnforce(vel, cell);
   gl_FragColor = vec4(vel, 1.0);
 }
 `;
@@ -324,4 +371,93 @@ export const FLIP3D_ATLAS_COPY_FRAG = /* glsl */ `
     if (y < 0.0 || y >= 1.0) discard;
     gl_FragColor = texture2D(uSrcTex, vec2(vUv.x, y));
   }
+`;
+
+// Affine update (F2-APIC-CONSUMPTION): the APIC half of the
+// G2P transfer, run as its own particle-space pass because
+// the velocity tail writes only the velocity texture. For
+// each particle it forms C = B * D^-1 from the step's
+// projected grid velocity over the particle's trilinear
+// stencil — the arithmetic of the CPU twin (flip3dApicAffine
+// in lib/flip3d.ts, Jiang et al. 2015 in the general-kernel
+// form), evaluated in float precision. The store is one
+// texture three times the particle texture's width: texels
+// [0, W) hold row 0 of C, [W, 2W) row 1, [2W, 3W) row 2
+// (xyz per texel). A particle with no in-domain stencil
+// node keeps its previous matrix (the twin's rule); a
+// singular D yields the zero matrix.
+export const FLIP3D_AFFINE_FRAG = /* glsl */ `
+precision highp float;
+uniform sampler2D uPosTex;
+uniform sampler2D uAffineIn;
+uniform sampler2D uGridTex;
+uniform float uGridN;
+uniform vec2 uAtlasSize;
+uniform vec2 uAtlasTiles;
+uniform float uBounceRadius;
+uniform float uFluidScale;
+uniform vec2 uParticleTexSize;
+vec3 gridVelAt(vec3 cell) {
+  vec3 c = clamp(cell, vec3(0.0), vec3(uGridN - 1.0));
+  vec2 tile = vec2(mod(c.z, uAtlasTiles.x), floor(c.z / uAtlasTiles.x));
+  vec2 uv = (tile * uGridN + c.xy + 0.5) / uAtlasSize;
+  return texture2D(uGridTex, uv).xyz;
+}
+void main() {
+  vec2 frag = gl_FragCoord.xy - 0.5;
+  float row = floor(frag.x / uParticleTexSize.x);
+  float px = mod(frag.x, uParticleTexSize.x);
+  vec2 particleUv = vec2((px + 0.5) / uParticleTexSize.x, gl_FragCoord.y / uParticleTexSize.y);
+  vec3 oldRow = texture2D(uAffineIn, gl_FragCoord.xy / vec2(uParticleTexSize.x * 3.0, uParticleTexSize.y)).xyz;
+  vec3 pos = texture2D(uPosTex, particleUv).xyz;
+  float extent = uBounceRadius * uFluidScale;
+  vec3 g = (pos / (2.0 * extent) + 0.5) * uGridN - 0.5;
+  vec3 base = floor(g);
+  vec3 frac = g - base;
+  mat3 B = mat3(0.0);
+  mat3 D = mat3(0.0);
+  bool any = false;
+  for (int oz = 0; oz <= 1; oz++) {
+    for (int oy = 0; oy <= 1; oy++) {
+      for (int ox = 0; ox <= 1; ox++) {
+        vec3 off = vec3(float(ox), float(oy), float(oz));
+        vec3 cell = base + off;
+        vec3 axisW = mix(1.0 - frac, frac, off);
+        float w = axisW.x * axisW.y * axisW.z;
+        if (w <= 0.0 || cell.x < 0.0 || cell.y < 0.0 || cell.z < 0.0
+            || cell.x > uGridN - 1.0 || cell.y > uGridN - 1.0 || cell.z > uGridN - 1.0) continue;
+        any = true;
+        vec3 v = gridVelAt(cell);
+        vec3 d = cell - g;
+        B += w * outerProduct(v, d);
+        D += w * outerProduct(d, d);
+      }
+    }
+  }
+  vec3 outRow = oldRow;
+  if (any) {
+    vec3 c0 = D[0];
+    vec3 c1 = D[1];
+    vec3 c2 = D[2];
+    vec3 cr12 = cross(c1, c2);
+    float det = dot(c0, cr12);
+    mat3 C = mat3(0.0);
+    if (abs(det) >= 1e-12) {
+      vec3 r0 = cr12 / det;
+      vec3 r1 = cross(c2, c0) / det;
+      vec3 r2 = cross(c0, c1) / det;
+      mat3 Dinv = mat3(
+        vec3(r0.x, r1.x, r2.x),
+        vec3(r0.y, r1.y, r2.y),
+        vec3(r0.z, r1.z, r2.z));
+      C = B * Dinv;
+    }
+    outRow = row < 0.5
+      ? vec3(C[0][0], C[1][0], C[2][0])
+      : row < 1.5
+        ? vec3(C[0][1], C[1][1], C[2][1])
+        : vec3(C[0][2], C[1][2], C[2][2]);
+  }
+  gl_FragColor = vec4(outRow, 1.0);
+}
 `;

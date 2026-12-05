@@ -355,74 +355,77 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
     const text = rawText.trim();
     if (!text || busy) return;
     setBusy(true);
-    const userMsg: ChatMessage = { id: nextId++, role: 'user', text };
-    const history = [...messages, userMsg];
-    setMessages(history);
-    setInput('');
-    if (mode === 'generate') {
-      await runGenerate(text);
+    try {
+      const userMsg: ChatMessage = { id: nextId++, role: 'user', text };
+      const history = [...messages, userMsg];
+      setMessages(history);
+      setInput('');
+      if (mode === 'generate') {
+        await runGenerate(text);
+        setBusy(false);
+        return;
+      }
+      const apiMessages = [
+        { role: 'system', content: buildAiSystemPrompt(configRef.current) },
+        ...history.slice(-7, -1).map((m) => ({ role: m.role, content: m.text })),
+        { role: 'user', content: text },
+      ];
+      // Fallback partner: groq <-> gemini as before; openrouter falls back to groq.
+      const other: AiProvider = provider === 'groq' ? 'gemini' : 'groq';
+      recordUsage({ requests: usage.requests + 1 });
+      let rateLimitedSeconds = 0;
+      const attempt = async (p: AiProvider) => callAi(p, { messages: apiMessages }).catch((e: unknown) => {
+        const m = /^RATE_LIMITED:(\d+)$/.exec(e instanceof Error ? e.message : '');
+        if (m) { rateLimitedSeconds = Number(m[1]); return null; }
+        return null;
+      });
+      let result = await attempt(provider);
+      let fallbackNote = '';
+      if (!result && !rateLimitedSeconds) {
+        result = await attempt(other);
+        if (result) fallbackNote = `（${PROVIDER_LABELS[provider]}が応答しなかったため、もう一方で実行しました）`;
+      }
+      if (rateLimitedSeconds && !result) {
+        recordUsage({ failed: usage.failed + 1 });
+        setMessages((prev) => [...prev, {
+          id: nextId++, role: 'assistant',
+          text: `短時間にリクエストが集中したため、サイト側AIの利用を一時制限しています。約${rateLimitedSeconds}秒待ってからもう一度試してください。自分のAPIキーを設定している場合は、そちらは制限の対象外です。`,
+        }]);
+        setBusy(false);
+        return;
+      }
+      if (!result) {
+        const ownKeyUsed = Boolean(byokKeys[provider]) || Boolean(byokKeys[other]);
+        const hint = ownKeyUsed
+          ? '\n自分のAPIキーを設定している場合は、キーが無効か上限に達している可能性があります。「APIキー設定」のテストで確認できます。'
+          : '';
+        recordUsage({ failed: usage.failed + 1 });
+        setMessages((prev) => [...prev, { id: nextId++, role: 'assistant', text: `AIに接続できませんでした。少し待ってからもう一度試してください。${hint}` }]);
+        setBusy(false);
+        return;
+      }
+      const parsed = parseAiReply(result.text);
+      if (!parsed) {
+        setMessages((prev) => [...prev, { id: nextId++, role: 'assistant', text: `応答の形式を解釈できませんでした：${result.text.slice(0, 300)}`, provider: result.provider }]);
+        setBusy(false);
+        return;
+      }
+      recordUsage({ succeeded: usage.succeeded + 1 });
+      const { applied, rejected } = validateAiPatch(parsed.patch, configRef.current);
+      const id = nextId++;
+      if (applied.length > 0) {
+        for (const c of applied) applyValue(c.key, c.to);
+        setLastApply({ messageId: id, changes: applied });
+      }
+      const parts: string[] = [];
+      if (parsed.summary) parts.push(parsed.summary);
+      if (applied.length === 0 && !parsed.summary) parts.push('変更はありませんでした。');
+      if (rejected.length > 0) parts.push(`（使えない指定 ${rejected.length} 件は除きました）`);
+      if (fallbackNote) parts.push(fallbackNote);
+      setMessages((prev) => [...prev, { id, role: 'assistant', text: parts.join('\n'), changes: applied.length > 0 ? applied : undefined, provider: result.provider }]);
+    } finally {
       setBusy(false);
-      return;
     }
-    const apiMessages = [
-      { role: 'system', content: buildAiSystemPrompt(configRef.current) },
-      ...history.slice(-7, -1).map((m) => ({ role: m.role, content: m.text })),
-      { role: 'user', content: text },
-    ];
-    // Fallback partner: groq <-> gemini as before; openrouter falls back to groq.
-    const other: AiProvider = provider === 'groq' ? 'gemini' : 'groq';
-    recordUsage({ requests: usage.requests + 1 });
-    let rateLimitedSeconds = 0;
-    const attempt = async (p: AiProvider) => callAi(p, { messages: apiMessages }).catch((e: unknown) => {
-      const m = /^RATE_LIMITED:(\d+)$/.exec(e instanceof Error ? e.message : '');
-      if (m) { rateLimitedSeconds = Number(m[1]); return null; }
-      return null;
-    });
-    let result = await attempt(provider);
-    let fallbackNote = '';
-    if (!result && !rateLimitedSeconds) {
-      result = await attempt(other);
-      if (result) fallbackNote = `（${PROVIDER_LABELS[provider]}が応答しなかったため、もう一方で実行しました）`;
-    }
-    if (rateLimitedSeconds && !result) {
-      recordUsage({ failed: usage.failed + 1 });
-      setMessages((prev) => [...prev, {
-        id: nextId++, role: 'assistant',
-        text: `短時間にリクエストが集中したため、サイト側AIの利用を一時制限しています。約${rateLimitedSeconds}秒待ってからもう一度試してください。自分のAPIキーを設定している場合は、そちらは制限の対象外です。`,
-      }]);
-      setBusy(false);
-      return;
-    }
-    if (!result) {
-      const ownKeyUsed = Boolean(byokKeys[provider]) || Boolean(byokKeys[other]);
-      const hint = ownKeyUsed
-        ? '\n自分のAPIキーを設定している場合は、キーが無効か上限に達している可能性があります。「APIキー設定」のテストで確認できます。'
-        : '';
-      recordUsage({ failed: usage.failed + 1 });
-      setMessages((prev) => [...prev, { id: nextId++, role: 'assistant', text: `AIに接続できませんでした。少し待ってからもう一度試してください。${hint}` }]);
-      setBusy(false);
-      return;
-    }
-    const parsed = parseAiReply(result.text);
-    if (!parsed) {
-      setMessages((prev) => [...prev, { id: nextId++, role: 'assistant', text: `応答の形式を解釈できませんでした：${result.text.slice(0, 300)}`, provider: result.provider }]);
-      setBusy(false);
-      return;
-    }
-    recordUsage({ succeeded: usage.succeeded + 1 });
-    const { applied, rejected } = validateAiPatch(parsed.patch, configRef.current);
-    const id = nextId++;
-    if (applied.length > 0) {
-      for (const c of applied) applyValue(c.key, c.to);
-      setLastApply({ messageId: id, changes: applied });
-    }
-    const parts: string[] = [];
-    if (parsed.summary) parts.push(parsed.summary);
-    if (applied.length === 0 && !parsed.summary) parts.push('変更はありませんでした。');
-    if (rejected.length > 0) parts.push(`（使えない指定 ${rejected.length} 件は除きました）`);
-    if (fallbackNote) parts.push(fallbackNote);
-    setMessages((prev) => [...prev, { id, role: 'assistant', text: parts.join('\n'), changes: applied.length > 0 ? applied : undefined, provider: result.provider }]);
-    setBusy(false);
   }, [busy, messages, provider, callAi, applyValue, byokKeys, usage, recordUsage, mode, runGenerate]);
 
   const undoLast = React.useCallback(() => {

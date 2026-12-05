@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { BLIT_FRAG, FLIP_CLEAR_FRAG, FLIP_COMPOSITE_FRAG, FLIP_JACOBI_FRAG, FLIP_SPLAT_FRAG, FLIP_SPLAT_VERT, FLIP_SUBTRACT_FRAG, FLIP_VORTICITY_CURL_FRAG, FLIP_VORTICITY_FORCE_FRAG, FLUID_ADVECT_FRAG, GRAINS_CELL_KEY_FRAG, GRAINS_PILE_DELTA_FRAG, GRAINS_PILE_LAMBDA_FRAG, GRAINS_VELOCITY_UPDATE_FRAG, SIM_VERT, SORT_BITONIC_FRAG, SORT_DEPTH_FRAG, buildPositionFragment, buildVelocityFragment } from "./gpgpuShaders";
+import { BLIT_FRAG, FLIP_CLEAR_FRAG, FLIP_COMPOSITE_FRAG, FLIP_JACOBI_FRAG, FLIP_SPLAT_FRAG, FLIP_SPLAT_VERT, FLIP_SUBTRACT_FRAG, FLIP_VORTICITY_CURL_FRAG, FLIP_VORTICITY_FORCE_FRAG, FLUID_ADVECT_FRAG, GRAINS_CELL_KEY_FRAG, GRAINS_PILE_DELTA_FRAG, GRAINS_PILE_LAMBDA_FRAG, GRAINS_VELOCITY_UPDATE_FRAG, PBF_DENSITY_DELTA_FRAG, PBF_DENSITY_LAMBDA_FRAG, SIM_VERT, SORT_BITONIC_FRAG, SORT_DEPTH_FRAG, buildPositionFragment, buildVelocityFragment } from "./gpgpuShaders";
 import type { VelocityFragmentVariantOptions } from "./gpgpuShaderSimulationVelocity";
 import { grainsNeighborhoodMode, grainsPileActive, grainsProjectionActive, resolveGrainsXsphStrength } from "../lib/gpgpuGrains";
 import { oceanActive } from "../lib/gpgpuOcean";
@@ -59,6 +59,7 @@ import {
   FLIP3D_PHI_ADVECT_FRAG,
   FLIP3D_PHI_FRAG,
   FLIP3D_SPLAT_FRAG,
+  FLIP3D_AFFINE_FRAG,
   FLIP3D_SPLAT_VERT,
   FLIP3D_SUBTRACT_FRAG,
   FLIP3D_TENSION_FRAG,
@@ -1042,6 +1043,9 @@ export function createPosSimMaterial(texSize: number, config: ParticleConfig): T
       // Live true-kill (Grammar 2.0 1C), resolved per frame
       // in runSimulationPasses alongside the live kill.
       uParticleRuleLiveTrueKillEnabled: { value: false },
+      // Live pin hold (RULE-SWITCH-GPU), resolved per frame
+      // in runSimulationPasses alongside the live kill.
+      uParticleRuleLivePinnedEnabled: { value: false },
       uRuleLiveTex:  { value: null },
       // Merged supply (stage 2 texture-unit follow-up): the
       // live reads' y scale, declared only in the merged
@@ -1906,6 +1910,44 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     vertexShader: SIM_VERT, fragmentShader: GRAINS_PILE_DELTA_FRAG,
   }), []);
 
+  // PBF density constraint (SOLVER-PBF-DENSITY step 3):
+  // lambda + delta materials, the grains pile pass shape
+  // with the XPBD core's discipline (lib/gpgpuPbfDensity.ts
+  // is the twin and the single resolution point). The
+  // lambda target and the ping-pong spare are the pile
+  // solver's, used sequentially after its block.
+  const pbfDensityLambdaMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      uPosTex:          { value: null },
+      uTexSizeF:        { value: texSize },
+      uPbfH:            { value: 1 },
+      uPbfRho0:         { value: 1 },
+      uPbfAlphaTilde:   { value: 0 },
+      uGrainsSortTex:   { value: null },
+      uGrainsCellSort:  { value: false },
+      uGrainsCellOrigin: { value: 0 },
+      uGrainsCellSize:   { value: 1 },
+      uGrainsCellDims:   { value: new THREE.Vector3(1, 1, 1) },
+    },
+    vertexShader: SIM_VERT, fragmentShader: PBF_DENSITY_LAMBDA_FRAG,
+  }), []);
+  const pbfDensityDeltaMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      uPosTex:          { value: null },
+      uLambdaTex:       { value: null },
+      uTexSizeF:        { value: texSize },
+      uPbfH:            { value: 1 },
+      uPbfRho0:         { value: 1 },
+      uPbfRelaxation:   { value: 0.5 },
+      uGrainsSortTex:   { value: null },
+      uGrainsCellSort:  { value: false },
+      uGrainsCellOrigin: { value: 0 },
+      uGrainsCellSize:   { value: 1 },
+      uGrainsCellDims:   { value: new THREE.Vector3(1, 1, 1) },
+    },
+    vertexShader: SIM_VERT, fragmentShader: PBF_DENSITY_DELTA_FRAG,
+  }), []);
+
   // Grains velocity update (Stage C follow-up): the PBF-style
   // velocity reconstruction that runs once after the pile
   // iterations while the plan's velocity update is active. The
@@ -2147,6 +2189,9 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uBounceRadius: { value: 150.0 },
       uFluidScale:   { value: 1.5 },
       uCellOffset:   { value: new THREE.Vector3(0, 0, 0) },
+      uAffineTex:    { value: null },
+      uApic:         { value: 0 },
+      uParticleTexW: { value: 1 },
     },
     vertexShader: FLIP3D_SPLAT_VERT, fragmentShader: FLIP3D_SPLAT_FRAG,
     blending: THREE.CustomBlending,
@@ -2227,6 +2272,10 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uVelIn:   { value: null },
       uPresTex: { value: null },
       uPhiTex:  { value: null },
+      // FLIP-BOUNDARY: 0 = free-slip (the enforcement block
+      // does not run); the runner sets the resolved spec.
+      uBoundaryMode: { value: 0 },
+      uSlipFriction: { value: 0 },
     },
     vertexShader: SIM_VERT, fragmentShader: FLIP3D_SUBTRACT_FRAG,
   }), []);
@@ -2237,6 +2286,24 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
   // pass-through copy into the merged Vel+Base atlas. Drawn by
   // runFlip3dPasses at the end of every step; nothing reads the
   // merged atlas yet (S3 binds it on the velocity side).
+  const flip3dAffineMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      uPosTex:         { value: null },
+      uAffineIn:       { value: null },
+      uGridTex:        { value: null },
+      uGridN:          { value: 32 },
+      uAtlasSize:      { value: new THREE.Vector2(1, 1) },
+      uAtlasTiles:     { value: new THREE.Vector2(1, 1) },
+      uBounceRadius:   { value: 150.0 },
+      uFluidScale:     { value: 1.5 },
+      uParticleTexSize: { value: new THREE.Vector2(1, 1) },
+    },
+    vertexShader: SIM_VERT, fragmentShader: FLIP3D_AFFINE_FRAG,
+    blending: THREE.NoBlending,
+    depthTest: false,
+    depthWrite: false,
+    transparent: false,
+  }), []);
   const flip3dAtlasCopyMat = useMemo(() => new THREE.ShaderMaterial({
     uniforms: {
       uSrcTex: { value: null },
@@ -2550,7 +2617,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
   // config's variant), so a variant-only change swaps the shader
   // through this same path and the mount behaviour is unchanged.
   const variantKeyOf = (opts: VelocityFragmentVariantOptions) =>
-    `${opts.grainsFullScan ? 1 : 0}${opts.flip3dCouple ? 1 : 0}${opts.steeringSeek ? 1 : 0}${opts.sphAkinci ? 1 : 0}${opts.attractor2 ? 1 : 0}${opts.attractor3 ? 1 : 0}${opts.attractor4 ? 1 : 0}${opts.grainsPileXsph ? 1 : 0}${opts.crowd ? 1 : 0}${opts.particleRules ? 1 : 0}${opts.particleRulesLive ? 1 : 0}${opts.spawnAlloc ? 1 : 0}${opts.spawnEventDemand ? 1 : 0}${opts.emitterVelocity ? 1 : 0}${opts.fieldInstances ? 1 : 0}${opts.pathAssets ? 1 : 0}${opts.crowdPathAssets ? 1 : 0}${opts.relDrag ? 1 : 0}${opts.targetSpeed ? 1 : 0}${opts.ageFreeVelocity ? 1 : 0}${opts.ageFreeForce ? 1 : 0}${opts.meanderStandalone ? 1 : 0}${opts.mergedSupply ? 1 : 0}${opts.emitterList ? 1 : 0}${opts.fieldExt ? 1 : 0}${opts.surfaceTension ? 1 : 0}${opts.localTime ? 1 : 0}${opts.rigidFree ? 1 : 0}${opts.audioSwirl ? 1 : 0}${opts.parkedHold ? 1 : 0}${opts.flowForce ? 1 : 0}${opts.ruleVelEffects ? 1 : 0}${opts.pathFollow ? 1 : 0}${opts.meshSdfSamplerReturned ? 1 : 0}${opts.sheeter ? 1 : 0}${opts.fluidSamplerReturned ? 1 : 0}${opts.flipBaseSamplerReturned ? 1 : 0}${opts.liveSamplerReturned ? 1 : 0}`;
+    `${opts.grainsFullScan ? 1 : 0}${opts.flip3dCouple ? 1 : 0}${opts.steeringSeek ? 1 : 0}${opts.sphAkinci ? 1 : 0}${opts.attractor2 ? 1 : 0}${opts.attractor3 ? 1 : 0}${opts.attractor4 ? 1 : 0}${opts.grainsPileXsph ? 1 : 0}${opts.crowd ? 1 : 0}${opts.particleRules ? 1 : 0}${opts.particleRulesLive ? 1 : 0}${opts.spawnAlloc ? 1 : 0}${opts.spawnEventDemand ? 1 : 0}${opts.emitterVelocity ? 1 : 0}${opts.fieldInstances ? 1 : 0}${opts.pathAssets ? 1 : 0}${opts.crowdPathAssets ? 1 : 0}${opts.relDrag ? 1 : 0}${opts.targetSpeed ? 1 : 0}${opts.ageFreeVelocity ? 1 : 0}${opts.ageFreeForce ? 1 : 0}${opts.meanderStandalone ? 1 : 0}${opts.mergedSupply ? 1 : 0}${opts.emitterList ? 1 : 0}${opts.fieldExt ? 1 : 0}${opts.surfaceTension ? 1 : 0}${opts.localTime ? 1 : 0}${opts.rigidFree ? 1 : 0}${opts.audioSwirl ? 1 : 0}${opts.parkedHold ? 1 : 0}${opts.flowForce ? 1 : 0}${opts.ruleVelEffects ? 1 : 0}${opts.pathFollow ? 1 : 0}${opts.meshSdfSamplerReturned ? 1 : 0}${opts.sheeter ? 1 : 0}${opts.spawnKin ? 1 : 0}${opts.crowdBehavior ? 1 : 0}${opts.ocean ? 1 : 0}${opts.fluidSamplerReturned ? 1 : 0}${opts.flipBaseSamplerReturned ? 1 : 0}${opts.liveSamplerReturned ? 1 : 0}`;
   const appliedForceCodeRef = useRef<string | null>(
     `\n\n${variantKeyOf(velocityVariantOptions(config, texSize))}`,
   );
@@ -2609,7 +2676,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     velSimMat.needsUpdate = true;
     appliedForceCodeRef.current = appliedKey;
     setCustomForceStatus({ state: 'active' });
-  }, [config.gpgpuCustomForceEnabled, config.gpgpuCustomForceCode, config.gpgpuCustomForceCtrlValues, config.gpgpuForceOrder, config.gpgpuGrainsNeighborhood, config.gpgpuGrainsPileEnabled, config.gpgpuGrainsXsphStrength, config.gpgpuFlipMode, config.gpgpuFlipEnabled, config.gpgpuFluidEnabled, config.gpgpuAttractor2Enabled, config.gpgpuAttractor3Enabled, config.gpgpuAttractor4Enabled, config.gpgpuAudioSwirl, config.gpgpuParticleRules, config.gpgpuParticleRulesLive, config.gpgpuSpawnRateAbsolute, config.gpgpuSpawnEnvelopeEnabled, config.gpgpuSpawnEventEnabled, config.gpgpuSpawnEventTime, config.gpgpuSpawnEventCount, config.gpgpuEmitterVelMode, config.gpgpuEmitters, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuSteerSeekEnabled, config.gpgpuSteerSeekMode, config.gpgpuCrowdEnabled, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuTargetSpeed, config.gpgpuRelDragRate, config.gpgpuAgeCurveVelocityEnabled, config.gpgpuAgeCurveVelocityFreeEnabled, config.gpgpuAgeCurveForceEnabled, config.gpgpuAgeCurveForceFreeEnabled, config.gpgpuMeanderEnabled, config.gpgpuParticleLifeMeanderAmount, config.gpgpuPredationEnabled, config.gpgpuPredationOutcome, config.gpgpuPredationStrike, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuGroupsData, config.gpgpuGroupRef, config.gpgpuLocalTimeGroups, config.gpgpuSphEnabled, config.gpgpuSphSurfaceTensionAkinci, config.gpgpuSphSurfaceTensionAkinciMode, config.gpgpuSheeterStrength, config.gpgpuSheeterSurfaceThreshold, config.gpgpuSheeterRange, config.gpgpuFlipParkedHoldEnabled, config.gpgpuFlowForceEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.glslSharedSnippets, gl, velSimMat]);
+  }, [config.gpgpuCustomForceEnabled, config.gpgpuCustomForceCode, config.gpgpuCustomForceCtrlValues, config.gpgpuForceOrder, config.gpgpuGrainsNeighborhood, config.gpgpuGrainsPileEnabled, config.gpgpuGrainsXsphStrength, config.gpgpuFlipMode, config.gpgpuFlipEnabled, config.gpgpuFluidEnabled, config.gpgpuAttractor2Enabled, config.gpgpuAttractor3Enabled, config.gpgpuAttractor4Enabled, config.gpgpuAudioSwirl, config.gpgpuParticleRules, config.gpgpuParticleRulesLive, config.gpgpuSpawnRateAbsolute, config.gpgpuSpawnEnvelopeEnabled, config.gpgpuSpawnEventEnabled, config.gpgpuSpawnEventTime, config.gpgpuSpawnEventCount, config.gpgpuEmitterVelMode, config.gpgpuEmitters, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuSteerSeekEnabled, config.gpgpuSteerSeekMode, config.gpgpuCrowdEnabled, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuTargetSpeed, config.gpgpuRelDragRate, config.gpgpuAgeCurveVelocityEnabled, config.gpgpuAgeCurveVelocityFreeEnabled, config.gpgpuAgeCurveForceEnabled, config.gpgpuAgeCurveForceFreeEnabled, config.gpgpuMeanderEnabled, config.gpgpuParticleLifeMeanderAmount, config.gpgpuPredationEnabled, config.gpgpuPredationOutcome, config.gpgpuPredationStrike, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuGroupsData, config.gpgpuGroupRef, config.gpgpuLocalTimeGroups, config.gpgpuSphEnabled, config.gpgpuSphSurfaceTensionAkinci, config.gpgpuSphSurfaceTensionAkinciMode, config.gpgpuSheeterStrength, config.gpgpuSheeterSurfaceThreshold, config.gpgpuSheeterRange, config.gpgpuFlipParkedHoldEnabled, config.gpgpuFlowForceEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.glslSharedSnippets, config.gpgpuSpawnKinEnabled, config.gpgpuSpawnKinMaxTotal, config.gpgpuCrowdVariation, config.gpgpuOceanEnabled, gl, velSimMat]);
 
   // Phase 19 gate fix: the position material's string variant
   // follows the Grains projection activity (the same condition
@@ -2793,6 +2860,8 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     grainsCellKeyMat,
     grainsPileLambdaMat,
     grainsPileDeltaMat,
+    pbfDensityLambdaMat,
+    pbfDensityDeltaMat,
     grainsVelocityUpdateMat,
     fluidAdvectMat,
     flipSplatMat,
@@ -2825,6 +2894,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     flip3dVorticityForceMat,
     flip3dClearMat,
     flip3dAtlasCopyMat,
+    flip3dAffineMat,
     flip3dReseedFillMat,
     flip3dReseedCountMat,
     flip3dReseedDeficitMat,

@@ -575,10 +575,34 @@
        44px stowed, 56px with the header open) — so the handle never
        overlaps the bar. The drawer is 36px shorter than before;
        on small screens it is an overlay either way. */
-    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    /* LIVEQA-FIX P-1 (2026-12-06, isolated unit): the bottom override
+       stretched the closed handle strip across the transport band,
+       where it covered the right half of the sheet's 詳細
+       (sheet-toggle) button — a centre tap on the button opened the
+       shelf instead of the sheet (live QA P-1, measured: toggle
+       x335–369, handle x352–382, centre hit = shelf-open). The
+       bottom now follows the base rule's formula again (root pad +
+       transport height + 8px gap, plus the safe-area inset the deck
+       padding carries), so the strip ends above the transport band
+       and the toggle is fully exposed. The handle's content is
+       top-aligned, so nothing is hidden by the shorter strip; the
+       open drawer ends the same 60px higher, mirroring the H1
+       trade above (36px shorter from the top). H1's top fix is
+       untouched. */
+    bottom: calc(var(--mg-root-pad) + var(--mg-bottom-h) + 8px + env(safe-area-inset-bottom, 0px));
     z-index: 60;
   }
   .mg-deck .mg-shelf-anchor-open { left: 8px; width: auto; max-width: 400px; }
+  /* LIVEQA-FIX P-5 (2026-12-06, isolated unit): with the shelf drawer
+     open at ≤640px it spans x8 to the right edge, completely covering
+     the collapsed rail strip (x8–34). The rail is unreachable under
+     the drawer, and its strip showed through the drawer's translucent
+     glass across the heading row, making the heading characters look
+     chipped (live QA P-5). Hide the rail while the drawer is open on
+     small screens; it returns unchanged when the drawer closes. At
+     ≥641px the shelf takes its own grid column and never covers the
+     rail, so the rule is small-screen only. */
+  .mg-root.mg-shelf-open .mg-rail { display: none; }
 
   /* --- 1b. B6: top-bar switch reachability at the 390px floor --------
      案A (commander decision, 2026-12-03): at ≤640px the opened
@@ -713,15 +737,25 @@
 
   /* --- 3. Overlays outside the deck move clear of the sheet -------------
      The stream widget sat at bottom-right, exactly where the sheet's
-     footer controls are; on small screens it docks top-left above the
-     sheet instead. Diagnostics (off by default, pointer-events-none)
+     footer controls are; on small screens it docks at the top above
+     the sheet instead. Diagnostics (off by default, pointer-events-none)
      move to the top as well so they can never cover sheet controls. */
+  /* LIVEQA-FIX P-4 (2026-12-06, isolated unit): the top-left dock sat
+     at top:10/left:10, exactly on the stowed top bar, covering most
+     of the logotype (live QA P-4, measured: pill x10–113 y10–43,
+     logotype x35–145 y14–30). The pill now docks top-right, below
+     the bar and clear of the shelf handle strip: top 48px (bar
+     bottom 36px + 12px gap) and right 46px (root pad 8 + handle 30
+     + 8px gap). z-index drops to 40, the ≥641px relationship, so an
+     opened edge (header / sheet / shelf, z-50+) slides over the
+     widget instead of the widget covering deck controls. */
   .mg-stream-widget {
-    top: 10px;
-    left: 10px;
-    right: auto;
+    top: 48px;
+    right: 46px;
+    left: auto;
     bottom: auto;
-    align-items: flex-start;
+    z-index: 40;
+    align-items: flex-end;
   }
   .mg-diagnostics { top: 64px; left: 10px; bottom: auto; }
 }

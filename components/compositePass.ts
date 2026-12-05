@@ -3,7 +3,8 @@
 // layer (B) under one of eight blend modes, mixed toward the
 // blend by uMix. B is an AF supply texture resolved by the
 // host (AppScenePostFx) from the postCompositeSource key:
-// 'text-raster' / 'path-raster' read the layer-2 AF maps,
+// 'text-raster' / 'path-raster' read the layer-2 AF maps
+// ('text-raster:layer3' reads the layer-3 TextMap settings),
 // 'edge-output' reads the previous frame's edge-detect capture.
 // With no B texture ready the pass is a bit-identical
 // passthrough (uHasB 0), and the stage only exists in the

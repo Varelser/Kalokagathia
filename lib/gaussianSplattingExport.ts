@@ -244,6 +244,7 @@ interface BufferViewDef {
   byteOffset: number;
   byteLength: number;
   target: number;
+  byteStride?: number;
 }
 
 function concatBytes(parts: Uint8Array[]): Uint8Array {
@@ -422,9 +423,32 @@ export function readAccessor(json: GltfDocumentJson, bin: Uint8Array, accessorIn
   if (accessor.componentType !== COMPONENT_FLOAT) {
     throw new Error(`unsupported componentType ${accessor.componentType} (this reader handles float32 only)`);
   }
+  const components = TYPE_SIZE[accessor.type];
+  if (!components) {
+    throw new Error(`unsupported accessor type ${accessor.type} (this reader handles SCALAR / VEC3 / VEC4)`);
+  }
   const viewDef = bufferViews[accessor.bufferView];
+  if (!viewDef) throw new Error(`bufferView ${accessor.bufferView} does not exist`);
   const start = (viewDef.byteOffset ?? 0) + ((accessor as { byteOffset?: number }).byteOffset ?? 0);
-  return new Float32Array(bin.buffer, bin.byteOffset + start, accessor.count * TYPE_SIZE[accessor.type]);
+  const stride = viewDef.byteStride;
+  if (stride === undefined || stride === components * 4) {
+    return new Float32Array(bin.buffer, bin.byteOffset + start, accessor.count * components);
+  }
+  // Interleaved bufferView: the elements sit byteStride
+  // apart, so a flat view would read the padding as data
+  // (glTF 2.0 byteStride; verified review S3 #11).
+  // De-interleave element by element instead.
+  if (stride < components * 4) {
+    throw new Error(`bufferView byteStride ${stride} is smaller than one element (${components * 4} bytes)`);
+  }
+  const out = new Float32Array(accessor.count * components);
+  const src = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  for (let i = 0; i < accessor.count; i++) {
+    for (let c = 0; c < components; c++) {
+      out[i * components + c] = src.getFloat32(start + i * stride + c * 4, true);
+    }
+  }
+  return out;
 }
 
 interface PrimitiveJson {
@@ -455,8 +479,11 @@ export function readSplats(json: GltfDocumentJson, bin: Uint8Array): ReadSplats 
   }
   if (!found) throw new Error(`no primitive carries ${EXTENSION_NAME}`);
   const { primitive, index } = found;
-  if ((primitive.mode ?? 0) !== MODE_POINTS) {
-    throw new Error(`splat primitive mode must be POINTS (0), got ${primitive.mode}`);
+  // glTF 2.0 defaults an omitted mode to TRIANGLES (4), not
+  // POINTS: a splat primitive must declare POINTS explicitly
+  // (verified review S3 #11).
+  if ((primitive.mode ?? 4) !== MODE_POINTS) {
+    throw new Error(`splat primitive mode must be POINTS (0), got ${primitive.mode ?? 4}`);
   }
   const ext = primitive.extensions![EXTENSION_NAME];
   const attrs = primitive.attributes;
@@ -475,8 +502,27 @@ export function readSplats(json: GltfDocumentJson, bin: Uint8Array): ReadSplats 
   const scales = readAccessor(json, bin, attrs[`${EXTENSION_NAME}:SCALE`]);
   const opacities = readAccessor(json, bin, attrs[`${EXTENSION_NAME}:OPACITY`]);
   const shDegree0 = readAccessor(json, bin, attrs[`${EXTENSION_NAME}:SH_DEGREE_0_COEF_0`]);
+  // Every attribute must carry exactly one element per
+  // splat; a short accessor would otherwise be read past
+  // its end downstream (the ingest path's shY sum, verified
+  // review S3 #11).
+  if (positions.length % 3 !== 0) {
+    throw new Error(`splat attribute POSITION has ${positions.length} elements (not a multiple of 3)`);
+  }
+  const count = positions.length / 3;
+  const expected: Array<[string, Float32Array, number]> = [
+    [`${EXTENSION_NAME}:ROTATION`, rotations, 4],
+    [`${EXTENSION_NAME}:SCALE`, scales, 3],
+    [`${EXTENSION_NAME}:OPACITY`, opacities, 1],
+    [`${EXTENSION_NAME}:SH_DEGREE_0_COEF_0`, shDegree0, 3],
+  ];
+  for (const [name, arr, per] of expected) {
+    if (arr.length !== count * per) {
+      throw new Error(`splat attribute ${name} has ${arr.length} elements for ${count} splats (expected ${count * per})`);
+    }
+  }
   return {
-    count: positions.length / 3,
+    count,
     positions,
     rotations,
     scales,

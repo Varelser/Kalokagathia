@@ -77,17 +77,22 @@ check('merged layout: unknown resolution resolves to null', pyroGridMergedLayout
   // merge draws, disposeFlip3dTargets, and — since S3 — the
   // couple binding in applyFlip3dCoupleUniforms, which binds
   // the merged atlas into the velocity material's
-  // uFlipBaseTex slot. That binding is the atlas's only
-  // reader; any further reference means a second reader (or
-  // writer) appeared and this pin must be revisited.
+  // uFlipBaseTex slot. Since F2-APIC-CONSUMPTION there is one
+  // further sanctioned reader: the APIC splat pass binds the
+  // merged atlas as its uGridTex source (the affine splat
+  // accumulates in the merged layout). Any other reference
+  // means a further reader (or writer) appeared and this pin
+  // must be revisited. (Pin re-recorded at F2-APIC-CONSUMPTION
+  // integration: design-value follow-up, not a weakening.)
   const refs = src.split('\n').filter((l) => l.includes('atlasVelBase'));
   const allowed = refs.every((l) =>
     l.includes('atlasVelBase: THREE.WebGLRenderTarget')
     || l.includes('drawInto(mat, targets.atlasVelBase)')
     || l.includes('targets.atlasVelBase.dispose()')
     || l.includes('u.uFlipBaseTex.value = t.atlasVelBase.texture')
+    || l.includes('mat.uniforms.uGridTex.value = targets.atlasVelBase.texture')
     || l.trim().startsWith('//'));
-  check('atlasVelBase references are limited to the type, merge draws, dispose, and the couple binding', allowed, refs.join(' | '));
+  check('atlasVelBase references are limited to the type, merge draws, dispose, the couple binding, and the APIC splat binding', allowed, refs.join(' | '));
   check('Flip3dMaterials declares flip3dAtlasCopyMat',
     src.includes('flip3dAtlasCopyMat: THREE.ShaderMaterial'));
   check('disposeFlip3dTargets disposes atlasVelBase',
@@ -106,8 +111,12 @@ check('merged layout: unknown resolution resolves to null', pyroGridMergedLayout
   check('createFlip3dTargets records the merged layout values',
     fn.includes('mergedTilesX: merged.cols') && fn.includes('mergedTilesY: merged.mergedRows')
     && fn.includes('baseTileOffset: merged.baseOffset'));
+  // Pin re-recorded at F2-APIC-CONSUMPTION integration: the
+  // zero-init list grew by the affine targets (affineA /
+  // affineB), which the APIC path adds and which must be
+  // zero-initialised alongside atlasVelBase.
   check('zero-init loop includes targets.atlasVelBase',
-    fn.includes('targets.scratch, targets.curv, targets.atlasVelBase]'));
+    fn.includes('targets.scratch, targets.curv, targets.atlasVelBase, targets.affineA, targets.affineB]'));
 }
 
 // --- copy material wiring ----------------------------------------------

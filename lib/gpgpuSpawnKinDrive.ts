@@ -51,9 +51,10 @@ import {
   type SpawnKinPlan,
 } from './gpgpuSpawnKin';
 import { LIVE_RULE_SPAWN_BIT } from './gpgpuParticleRulesLive';
+import { spawnCollideQualifies, type SpawnCollideColliderSlice } from './gpgpuSpawnCollide';
 
 export type SpawnKinDriveConfigSlice = Pick<ParticleConfig,
-  'gpgpuSpawnKinEnabled' | 'gpgpuSpawnKinMaxTotal' | 'gpgpuSpawnKinPerTrigger' | 'gpgpuSpawnKinMaxGeneration' | 'gpgpuSeed'>;
+  'gpgpuSpawnKinEnabled' | 'gpgpuSpawnKinMaxTotal' | 'gpgpuSpawnKinPerTrigger' | 'gpgpuSpawnKinMaxGeneration' | 'gpgpuSpawnKinOnDeath' | 'gpgpuSpawnKinOnCollision' | 'gpgpuBounceRadius' | 'gpgpuSdfEnabled' | 'gpgpuSdfShape' | 'gpgpuSdfX' | 'gpgpuSdfY' | 'gpgpuSdfZ' | 'gpgpuSdfSize' | 'gpgpuSeed'>;
 
 /** Frames between two drive cycles while the drive stands.
  *  The readbacks are the cost being throttled; the value is
@@ -69,6 +70,11 @@ export interface SpawnKinDriveState {
   readonly planner: SpawnKinPlanner;
   /** Age per slot at the previous cycle (-1: no baseline). */
   readonly prevAges: Float32Array;
+  /** Position / velocity per slot at the previous cycle
+   *  (SPAWN-S3: a death's parent state is the last state
+   *  observed alive, from these arrays). */
+  readonly prevPos: Float32Array;
+  readonly prevVel: Float32Array;
   /** Slots birthed by the previous cycle: their age wrap
    *  at the next cycle is the birth itself, not a death. */
   justBorn: Set<number>;
@@ -85,6 +91,8 @@ export function createSpawnKinDriveState(
     capacity: cap,
     planner: new SpawnKinPlanner(cap, initiallyAlive),
     prevAges,
+    prevPos: new Float32Array(cap * 4),
+    prevVel: new Float32Array(cap * 4),
     justBorn: new Set(),
     cycle: 0,
   };
@@ -152,6 +160,75 @@ export function runSpawnKinDriveCycle(
   if (deaths.length > 0) planner.noteDeaths(deaths);
   state.justBorn.clear();
 
+  // SPAWN-S3: with the death trigger on, each observed
+  // death is also a trigger — the dead particle is the
+  // parent, with the state it was last observed alive in
+  // (the previous cycle's readback). Death children are
+  // planned FIRST (first claim on the slots the deaths
+  // freed), one planner call per parent: a birth can land
+  // on a later death parent's slot and overwrite its
+  // generation record, so each parent's generation is
+  // restored from the snapshot taken here before its own
+  // call. The planner itself is unchanged.
+  const seed = spawnKinCycleSeed(config.gpgpuSeed ?? 0, state.cycle);
+  // Per-parent planning (the SPAWN-S3 discipline, shared by
+  // the death and collision groups): one planner call per
+  // parent, with the parent's generation restored from the
+  // snapshot taken here before its own call.
+  const planPerParent = (parents: number[]): SpawnKinPlan => {
+    const gens = new Map<number, number>();
+    for (const i of parents) gens.set(i, planner.generationOf(i));
+    const acc: SpawnKinPlan = { births: [], unborn: 0, cappedTotal: 0, cappedPerTrigger: 0, cappedGeneration: 0 };
+    for (const i of parents) {
+      planner.generations[i] = gens.get(i) ?? 0;
+      const o = i * 4;
+      const parentStates = new Map<number, SpawnKinParentState>([[i, {
+        position: [state.prevPos[o], state.prevPos[o + 1], state.prevPos[o + 2]],
+        velocity: [state.prevVel[o], state.prevVel[o + 1], state.prevVel[o + 2]],
+      }]]);
+      const one = planner.planBirths([{ parentIndex: i, count: caps.perTrigger }], parentStates, caps, seed);
+      acc.births.push(...one.births);
+      acc.unborn += one.unborn;
+      acc.cappedTotal += one.cappedTotal;
+      acc.cappedPerTrigger += one.cappedPerTrigger;
+      acc.cappedGeneration += one.cappedGeneration;
+    }
+    return acc;
+  };
+  // SPAWN-COLLIDE: deaths are attributed before planning.
+  // A death whose last live state was a hard impact
+  // (lib/gpgpuSpawnCollide.ts) belongs to the collision
+  // group, which is planned FIRST and exclusively — with
+  // both toggles on, a collision death is never planned
+  // twice. The remaining deaths belong to the SPAWN-S3
+  // death group.
+  const collideDeaths: number[] = [];
+  const plainDeaths: number[] = [];
+  if (config.gpgpuSpawnKinOnCollision === true && deaths.length > 0) {
+    const colliders: SpawnCollideColliderSlice = {
+      bounceRadius: config.gpgpuBounceRadius ?? 0,
+      sdfEnabled: config.gpgpuSdfEnabled === true,
+      sdfShape: config.gpgpuSdfShape ?? 'sphere',
+      sdfCenter: [config.gpgpuSdfX ?? 0, config.gpgpuSdfY ?? 0, config.gpgpuSdfZ ?? 0],
+      sdfSize: config.gpgpuSdfSize ?? 0,
+    };
+    for (const i of deaths) {
+      const o = i * 4;
+      const qualifies = spawnCollideQualifies(
+        [state.prevPos[o], state.prevPos[o + 1], state.prevPos[o + 2]],
+        [state.prevVel[o], state.prevVel[o + 1], state.prevVel[o + 2]],
+        colliders,
+      );
+      (qualifies ? collideDeaths : plainDeaths).push(i);
+    }
+  } else {
+    plainDeaths.push(...deaths);
+  }
+  const collidePlan: SpawnKinPlan | null = collideDeaths.length > 0 ? planPerParent(collideDeaths) : null;
+  const deathPlan: SpawnKinPlan | null = config.gpgpuSpawnKinOnDeath === true && plainDeaths.length > 0
+    ? planPerParent(plainDeaths)
+    : null;
+
   // Triggers: the REP spawn pulse (bit 13 of the mask in
   // .r). Each matched parent asks for the per-trigger
   // count; the planner applies the caps.
@@ -168,12 +245,16 @@ export function runSpawnKinDriveCycle(
     }
   }
 
-  const plan = planner.planBirths(
-    triggers,
-    parentStates,
-    caps,
-    spawnKinCycleSeed(config.gpgpuSeed ?? 0, state.cycle),
-  );
+  const pulsePlan = planner.planBirths(triggers, parentStates, caps, seed);
+  const plan: SpawnKinPlan = [collidePlan, deathPlan, pulsePlan]
+    .filter((p): p is SpawnKinPlan => p !== null)
+    .reduce<SpawnKinPlan>((acc, p) => ({
+      births: [...acc.births, ...p.births],
+      unborn: acc.unborn + p.unborn,
+      cappedTotal: acc.cappedTotal + p.cappedTotal,
+      cappedPerTrigger: acc.cappedPerTrigger + p.cappedPerTrigger,
+      cappedGeneration: acc.cappedGeneration + p.cappedGeneration,
+    }), { births: [], unborn: 0, cappedTotal: 0, cappedPerTrigger: 0, cappedGeneration: 0 });
 
   // Pack the supply and remember the birthed slots (their
   // next age wrap is the birth, not a death).
@@ -192,8 +273,13 @@ export function runSpawnKinDriveCycle(
     state.justBorn.add(birth.slot);
   }
 
-  // The age baseline for the next cycle.
+  // The baselines for the next cycle (age + the last
+  // observed alive state).
   for (let i = 0; i < capacity; i++) state.prevAges[i] = pos[i * 4 + 3];
+  for (let i = 0; i < capacity * 4; i++) {
+    state.prevPos[i] = pos[i];
+    state.prevVel[i] = vel[i];
+  }
   state.cycle += 1;
 
   return { plan, deaths, birthPosData, birthVelData };
