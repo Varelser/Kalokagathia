@@ -142,49 +142,49 @@ export const DeterministicRenderManager: React.FC = () => {
           // so every stepped frame (warmup included) renders at the
           // requested size. The restore runs in the finally block.
           let restoreSize: (() => void) | null = null;
-          const wantWidth = job.width !== undefined && Number.isFinite(job.width) ? Math.floor(job.width) : 0;
-          const wantHeight = job.height !== undefined && Number.isFinite(job.height) ? Math.floor(job.height) : 0;
-          if (wantWidth > 0 && wantHeight > 0 && (gl.domElement.width !== wantWidth || gl.domElement.height !== wantHeight)) {
-            const prevSize = new THREE.Vector2();
-            gl.getSize(prevSize);
-            const prevDpr = gl.getPixelRatio();
-            const prevStyleWidth = gl.domElement.style.width;
-            const prevStyleHeight = gl.domElement.style.height;
-            setDpr(1);
-            setSize(wantWidth, wantHeight);
-            const sizeDeadline = Date.now() + 5000;
-            while ((gl.domElement.width !== wantWidth || gl.domElement.height !== wantHeight) && Date.now() < sizeDeadline) {
-              await new Promise((resolve) => {
-                setTimeout(resolve, 50);
-              });
-            }
-            if (gl.domElement.width !== wantWidth || gl.domElement.height !== wantHeight) {
-              throw new Error(`resolution resize to ${wantWidth}x${wantHeight} did not apply`);
-            }
-            // R3F's size subscription also rewrites the canvas CSS
-            // size; pin it back to the on-screen size so the page
-            // layout does not jump while the buffer is at the preset
-            // resolution. Only the drawing buffer changes.
-            gl.domElement.style.width = prevStyleWidth;
-            gl.domElement.style.height = prevStyleHeight;
-            // Let the size-driven effects (camera aspect, PostFx
-            // composer targets) commit before the first stepped frame.
-            await new Promise((resolve) => {
-              setTimeout(resolve, 120);
-            });
-            restoreSize = () => {
-              setSize(prevSize.x, prevSize.y);
-              setDpr(prevDpr);
-              gl.domElement.style.width = prevStyleWidth;
-              gl.domElement.style.height = prevStyleHeight;
-            };
-          }
           const loopEnabled = job.loopMode === true;
           let firstFramePixels: Uint8ClampedArray | null = null;
           let lastFramePixels: Uint8ClampedArray | null = null;
           let transparentTarget: THREE.WebGLRenderTarget | null = null;
           let transparentPixels: Uint8Array | null = null;
           try {
+            const wantWidth = job.width !== undefined && Number.isFinite(job.width) ? Math.floor(job.width) : 0;
+            const wantHeight = job.height !== undefined && Number.isFinite(job.height) ? Math.floor(job.height) : 0;
+            if (wantWidth > 0 && wantHeight > 0 && (gl.domElement.width !== wantWidth || gl.domElement.height !== wantHeight)) {
+              const prevSize = new THREE.Vector2();
+              gl.getSize(prevSize);
+              const prevDpr = gl.getPixelRatio();
+              const prevStyleWidth = gl.domElement.style.width;
+              const prevStyleHeight = gl.domElement.style.height;
+              setDpr(1);
+              setSize(wantWidth, wantHeight);
+              const sizeDeadline = Date.now() + 5000;
+              while ((gl.domElement.width !== wantWidth || gl.domElement.height !== wantHeight) && Date.now() < sizeDeadline) {
+                await new Promise((resolve) => {
+                  setTimeout(resolve, 50);
+                });
+              }
+              if (gl.domElement.width !== wantWidth || gl.domElement.height !== wantHeight) {
+                throw new Error(`resolution resize to ${wantWidth}x${wantHeight} did not apply`);
+              }
+              // R3F's size subscription also rewrites the canvas CSS
+              // size; pin it back to the on-screen size so the page
+              // layout does not jump while the buffer is at the preset
+              // resolution. Only the drawing buffer changes.
+              gl.domElement.style.width = prevStyleWidth;
+              gl.domElement.style.height = prevStyleHeight;
+              // Let the size-driven effects (camera aspect, PostFx
+              // composer targets) commit before the first stepped frame.
+              await new Promise((resolve) => {
+                setTimeout(resolve, 120);
+              });
+              restoreSize = () => {
+                setSize(prevSize.x, prevSize.y);
+                setDpr(prevDpr);
+                gl.domElement.style.width = prevStyleWidth;
+                gl.domElement.style.height = prevStyleHeight;
+              };
+            }
             // Remount the scene systems so accumulated per-system state
             // (rotations, phases, the GPGPU sim) restarts from its initial
             // values. The frameloop is already frozen, so the fresh systems
@@ -202,6 +202,16 @@ export const DeterministicRenderManager: React.FC = () => {
               await new Promise((resolve) => {
                 setTimeout(resolve, 50);
               });
+            }
+            // A timeout here used to fall through silently: the
+            // job went on to the capture sequence with a scene
+            // that never became ready, and the caller heard
+            // nothing. Surface it the way the other job-aborting
+            // failures are surfaced — a throw inside the try, so
+            // the finally restores run and the error reaches the
+            // caller through the awaited sequence.
+            if (!sceneReady()) {
+              throw new Error(`scene did not become ready within 10 seconds of the remount (generation ${targetGeneration})`);
             }
             // Initial-state carry-over (bake A-2 premise fix):
             // the remount above rebuilt every system from the

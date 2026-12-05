@@ -51,6 +51,7 @@ export const PARAMETER_LABELS_JA: Record<string, string> = {
   postBloomRadius: 'ブルーム半径',
   postDofBokehScale: 'ボケの大きさ',
   postMbStrength: 'モーションブラーの強さ',
+  postMicroContrastStrength: 'マイクロコントラストの強さ',
   postMbSamples: 'モーションブラーのサンプル数',
   postDofTrackZone: 'DOF トラックゾーン',
   gpgpuBounce: '跳ね返り',

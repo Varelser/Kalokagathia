@@ -79,8 +79,8 @@ const base = {
 {
   const post = readFileSync(join(ROOT, 'components', 'AppScenePostFx.tsx'), 'utf8');
   ok(post.includes('outputGradePass.exposure = resolvePhysicalExposure(config)'), 'the output grade consumes the resolved exposure');
-  ok(post.includes('bokehScale={resolvePhysicalBokehScale(config)}'), 'the DOF stage consumes the resolved bokeh scale');
-  ok(post.includes('focalLength={config.postDofFocalLength}'), 'the focal length stays authored (not part of the linkage)');
+  ok(post.includes('dofEffect.bokehScale = resolvePhysicalBokehScale(config)'), 'the DOF stage consumes the resolved bokeh scale');
+  ok(post.includes('focalLength: config.postDofFocalLength'), 'the focal length stays authored (not part of the linkage)');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

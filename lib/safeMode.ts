@@ -184,6 +184,7 @@ export const SAFE_MODE_HEAVY_POST_STAGES: ReadonlySet<string> = new Set([
   'light-fx',
   'depth-of-field',
   'motion-blur',
+  'micro-contrast',
   'radial-blur',
   'kaleidoscope',
   'slit-scan',

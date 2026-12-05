@@ -111,8 +111,8 @@ const {
     && SPH_JUDGE_SCAN_CELLS === SPH_JUDGE_MERGE_RATIO);
   check('flag bits are the isolated judge bits + the uncertain bit',
     SPH_JUDGE_FLAG_SPLIT === 1 && SPH_JUDGE_FLAG_MERGE === 2 && SPH_JUDGE_FLAG_UNCERTAIN === 4);
-  check('stage 1 TRIM is untouched by stage 2 (still unfixed at 1.0)',
-    SPH_GRID_DENSITY_TRIM === 1.0);
+  check('stage 1 TRIM is untouched by stage 2 (fixed by the column-32 ladder at 6.597838903031102)',
+    SPH_GRID_DENSITY_TRIM === 6.597838903031102);
   check('binding table: judge fits the default limits (8 storage + 2 uniform)',
     SPH_STATE_BINDINGS.length === 10
     && SPH_STATE_ENTRY_BINDINGS.judge.length === 10

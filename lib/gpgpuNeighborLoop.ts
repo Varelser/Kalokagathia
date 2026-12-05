@@ -34,8 +34,12 @@
  * trailing newline included): texel index `si` → centred UV.
  * Shared by the N-Body / Boids / Kuramoto / Particle Life
  * chunks, the SPH head, the Grains scan tail, the XSPH sampled
- * open and the position projection loop. */
-export const NEIGHBOR_SUV_GLSL = /* glsl */ `        vec2 sUv = (vec2(mod(si, uTexSizeF), floor(si / uTexSizeF)) + 0.5) / uTexSizeF;
+ * open and the position projection loop. `si` is floored
+ * before the decomposition (MED-09, review S1 B-3): the TS
+ * twin (grainsScanIndices) and the WGSL twins (u32(si)) both
+ * truncate, and without the floor a fractional stride's
+ * fract >= 0.5 samples landed on the next texel. */
+export const NEIGHBOR_SUV_GLSL = /* glsl */ `        vec2 sUv = (vec2(mod(floor(si), uTexSizeF), floor(floor(si) / uTexSizeF)) + 0.5) / uTexSizeF;
 `;
 
 /** The self-skip line of the stride loop (8-space indent,

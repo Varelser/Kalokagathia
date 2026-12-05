@@ -165,7 +165,8 @@ const D = APP_STATE_DEFAULT_GPGPU;
   check('pin: SIM_POS_FRAG unchanged (pre-E4 hash)',
     sha256(SIM_POS_FRAG) === 'f01a1a6ccd9e0df88a5ff7c91157e21607a5b2652790d5beb2148f156f3a1e49', sha256(SIM_POS_FRAG));
   check('pin: SIM_VEL_FRAG unchanged (pre-E4 hash)',
-    sha256(SIM_VEL_FRAG) === '5c1925996726e4f97ff037d8dccfeb848e63a8aca3e755a32736e84c5c49e637', sha256(SIM_VEL_FRAG));
+    // PIN RE-RECORDED 2026-12-05 (MED-09): SIM_VEL_FRAG moved with the si floor fix (review S1 B-3). Old pin: 5c1925996726e4f97ff037d8dccfeb848e63a8aca3e755a32736e84c5c49e637.
+    sha256(SIM_VEL_FRAG) === '153807f9e817d9b85b0ce90bb18feb3f37d6c960a5f9f94a4263ce4d55511df8', sha256(SIM_VEL_FRAG));
   check('pin: stock DRAW_VERT unchanged (pre-E4 hash)',
     sha256(DRAW_VERT) === '24ad38d4b2840ab2a41d4b9ee7e40727b6ded006a3cd8ac525ad2367b780b529', sha256(DRAW_VERT));
   check('pin: stock DRAW_FRAG unchanged (pre-E4 hash)',

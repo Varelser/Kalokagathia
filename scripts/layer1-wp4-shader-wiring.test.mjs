@@ -243,9 +243,14 @@ const sha256 = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
   check('e assets: swap effects depend on the event + jitter keys',
     assets.includes('config.gpgpuSpawnEventEnabled, config.gpgpuSpawnEventTime, config.gpgpuSpawnEventCount, config.gpgpuAgeMaxJitter,')
     && assets.includes('config.gpgpuSpawnEventEnabled, config.gpgpuSpawnEventTime, config.gpgpuSpawnEventCount, config.gpgpuEmitterVelMode,'));
+  // Pin updated 2026-12-05 (SURFACE-FORCE integration): the passes
+  // file now imports resolveAkinciStrength from the same module, merged
+  // into the existing gpgpuLifecycle import statement. The semantic
+  // claim is unchanged (both the demand resolver and the jitter clamp
+  // are imported by the passes file).
   check('e passes: imports the demand resolver + the jitter clamp',
     passes.includes("import { resolveSpawnRateEff, spawnEventDemandFracAt } from '../lib/gpgpuSpawnAllocator';")
-    && passes.includes("import { clampAgeMaxJitter } from '../lib/gpgpuLifecycle';"));
+    && passes.includes("import { clampAgeMaxJitter, resolveAkinciStrength } from '../lib/gpgpuLifecycle';"));
   check('e passes: due fractions supplied for both passes, now + prev',
     count(passes, 'spawnEventDemandFracAt(config, texSize, args.spawnTime ?? time)') === 2
     && count(passes, 'spawnEventDemandFracAt(config, texSize, (args.spawnTime ?? time) - dt)') === 2);

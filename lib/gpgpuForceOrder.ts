@@ -123,6 +123,15 @@ export const GPGPU_FORCE_CHUNK_NAMES = [
   // the variant stays byte-identical. Appended last (the
   // append-only discipline again).
   'path-follow',
+  // Surface force family: the Sheeter chunk — a dedicated
+  // surface force on its own neighbour scan, promoting thin
+  // sheets against surface-tension contraction (TS twin:
+  // lib/gpgpuSheeter.ts). Variant-gated identically: spliced
+  // in only while the Sheeter strength key is above zero, so
+  // the default-order assembly without the variant stays
+  // byte-identical. Appended last (the append-only discipline
+  // again).
+  'sheeter',
 ] as const;
 
 export type GpgpuForceChunkName = (typeof GPGPU_FORCE_CHUNK_NAMES)[number];

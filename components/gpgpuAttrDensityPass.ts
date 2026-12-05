@@ -41,7 +41,9 @@ export class GpgpuAttrDensityPass {
       uniforms: {
         uPosTex: { value: null as THREE.Texture | null },
         uTexSizeF: { value: texSize },
-        uStride: { value: (texSize * texSize) / DENSITY_SAMPLES },
+        uStride: { value: (texSize * texSize) / Math.min(DENSITY_SAMPLES, texSize * texSize) },
+        uSamples: { value: Math.min(DENSITY_SAMPLES, texSize * texSize) },
+        uSampleScale: { value: DENSITY_SAMPLES / Math.min(DENSITY_SAMPLES, texSize * texSize) },
         uRadius: { value: 40 },
         uRestDensity: { value: 2.0 },
       },

@@ -70,17 +70,52 @@ try { unlinkSync(BUNDLE); } catch {}
 // PIN RE-RECORDED by SCANLINE-TOGGLE (2026-12-05): 1909 → 1910 (the 1
 // scanline on/off toggle key below; the increment is the unit's own
 // legitimate registration, recorded in SCANLINE_TOGGLE_MANIFEST.md).
-check('registry key count is 1910', M.KEY_REGISTRY_KEY_COUNT === 1910 && M.KEY_REGISTRY.length === 1910,
+// PIN RE-RECORDED by SURFACE-FORCE (2026-12-05): 1910 → 1914 (the 4
+// surface-force keys below: the Akinci coefficient-mode enum and the
+// Sheeter trio; the increment is the unit's own legitimate
+// registration, recorded in SURFACE_FORCE_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by GS-13-3CD (2026-12-05): 1914 → 1916 (the 2
+// micro-contrast keys below; the increment is the unit's own
+// legitimate registration, recorded in
+// GS_13_3CD_INTEGRATION_RECORD.md).
+check('registry key count is 1916', M.KEY_REGISTRY_KEY_COUNT === 1916 && M.KEY_REGISTRY.length === 1916,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (052e3a66…)', M.KEY_REGISTRY_FINGERPRINT === '052e3a66ff9c739f3fbc887dc4f26af848eee8d6aba3648fe7701f7c98c5b770');
+check('fingerprint matches the product record (ea4ecb50…)', M.KEY_REGISTRY_FINGERPRINT === 'ea4ecb50f18dd470a4a18ce2d765b2af2ba6d916c265d02e2d4fb25fee4451b4');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 {
   const e = M.getKeyEntry('screenScanlineEnabled');
   check('default of screenScanlineEnabled is false', e !== undefined && e.default === false, e ? JSON.stringify(e.default) : 'missing');
+}
+{
+  // SURFACE-FORCE (2026-12-05): the Akinci coefficient-mode enum and
+  // the Sheeter trio. The threshold default is 0.15, the value
+  // determined at implementation time by measurement (the design
+  // placeholder 0.3 was superseded; see
+  // SURFACE_FORCE_INTEGRATION_RECORD.md).
+  const mode = M.getKeyEntry('gpgpuSphSurfaceTensionAkinciMode');
+  check('default of gpgpuSphSurfaceTensionAkinciMode is coefficient', mode !== undefined && mode.default === 'coefficient', mode ? JSON.stringify(mode.default) : 'missing');
+  const sfDefaults = {
+    gpgpuSheeterStrength: 0, gpgpuSheeterSurfaceThreshold: 0.15, gpgpuSheeterRange: 40,
+  };
+  for (const [k, v] of Object.entries(sfDefaults)) {
+    const e = M.getKeyEntry(k);
+    check(`default of ${k} is ${JSON.stringify(v)}`, e !== undefined && e.default === v, e ? JSON.stringify(e.default) : 'missing');
+  }
+  const thr = M.getKeyEntry('gpgpuSheeterSurfaceThreshold')?.range;
+  check('SheeterSurfaceThreshold range comes from the panel slider', !!thr && thr.min === 0 && thr.max === 1 && thr.step === 0.01);
+}
+{
+  // GS-13-3CD (2026-12-05): the Area 3 micro-contrast pair.
+  const en = M.getKeyEntry('postMicroContrastEnabled');
+  check('default of postMicroContrastEnabled is false', en !== undefined && en.default === false, en ? JSON.stringify(en.default) : 'missing');
+  const st = M.getKeyEntry('postMicroContrastStrength');
+  check('default of postMicroContrastStrength is 1', st !== undefined && st.default === 1, st ? JSON.stringify(st.default) : 'missing');
+  const sr = st?.range;
+  check('postMicroContrastStrength range comes from the catalog', !!sr && sr.min === 0 && sr.max === 2 && sr.step === 0.05);
 }
 
 // Defaults of the keys added after v2.27.0 (liquid / strip / AA / BN / deterministic).

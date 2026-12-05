@@ -1415,6 +1415,49 @@ ${NEIGHBOR_STRIDE_OPEN_GLSL}${NEIGHBOR_SELF_SKIP_GLSL}        vec3 oPos = textur
       vel += stSum * uSphSurfaceTensionAkinci * uDelta * 1.0;
     }
 `;
+
+export const VEL_FRAG_FORCE_SHEETER = /* glsl */ `
+    // Sheeter (surface force family): a dedicated surface
+    // force on its OWN neighbour scan — it counteracts
+    // surface-tension contraction and promotes thin sheets.
+    // The surface weight is the density deficit against the
+    // resolved rest density (the SPH surface selectivity's
+    // form), remapped by the threshold; the force is the
+    // outward normal push plus the tangent-plane spreading
+    // of the kernel-weighted separation sum, capped like
+    // the Akinci sum (TS twin: sheeterForce in
+    // lib/gpgpuSheeter.ts; gains 1.0 / 1.0 there are the
+    // literals of the sum below).
+    if (uSheeterStrength > 0.0) {
+      float shRho = 0.0;
+      vec3 shGrad = vec3(0.0);
+      vec3 shSep = vec3(0.0);
+      float shH = uSheeterRange;
+      float shH2 = shH * shH;
+${NEIGHBOR_STRIDE_OPEN_GLSL}${NEIGHBOR_SELF_SKIP_GLSL}        vec3 oPos = texture2D(uPosTex, sUv).xyz;
+        vec3 r = pos - oPos;
+        float r2 = dot(r, r);
+        if (r2 < shH2 && r2 > 0.001) {
+          float q = sqrt(r2) / shH;
+          float w = max(0.0, 1.0 - q * q);
+          shRho += w;
+          shGrad += (-2.0 * r) / shH2;
+          shSep += r * w;
+        }
+      }
+      float shDeficit = clamp(1.0 - shRho / max(uSheeterRestDensity, 0.0001), 0.0, 1.0);
+      float shW = clamp((shDeficit - uSheeterSurfaceThreshold) / max(1.0 - uSheeterSurfaceThreshold, 0.0001), 0.0, 1.0);
+      if (shW > 0.0) {
+        float shGradLen = length(shGrad);
+        vec3 shN = shGradLen > 0.000001 ? -shGrad / shGradLen : vec3(0.0);
+        vec3 shTangent = shSep - shN * dot(shN, shSep);
+        vec3 shSum = (shN + shTangent) * shW;
+        float shSumLen = length(shSum);
+        if (shSumLen > 3.0) shSum *= 3.0 / shSumLen;
+        vel += shSum * uSheeterStrength * uDelta * 1.0;
+      }
+    }
+`;
 export const VEL_FRAG_FORCE_CHUNKS: Record<string, string> = {
   'pyro-buoyancy': VEL_FRAG_FORCE_PYRO_BUOYANCY,
   'turbulence': VEL_FRAG_FORCE_TURBULENCE,
@@ -1444,6 +1487,7 @@ export const VEL_FRAG_FORCE_CHUNKS: Record<string, string> = {
   'rel-drag': VEL_FRAG_FORCE_REL_DRAG,
   'meander': VEL_FRAG_FORCE_MEANDER,
   'surface-tension': VEL_FRAG_FORCE_SURFACE_TENSION,
+  'sheeter': VEL_FRAG_FORCE_SHEETER,
   'flow': VEL_FRAG_FORCE_FLOW,
   'path-follow': VEL_FRAG_FORCE_PATH_FOLLOW,
 };
@@ -1545,6 +1589,36 @@ const VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT = /* glsl */ `
       grpCustom *= mod(floor(liveMask / 4096.0), 2.0);
       grpMeander *= mod(floor(liveMask / 16384.0), 2.0);
     }
+`;
+
+// B-REM-4 (plan 4', 2026-12-04): the returned form of
+// the live segment — the gate locals at their initial
+// 1.0, no mask read. This is the stock segment's exact
+// runtime result while uRuleLiveEnabled is false, which
+// is every configuration the give-back resolves in
+// (the REP does not stand, so no live texture exists).
+const VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT_RETURNED = /* glsl */ `
+    // Live particle rules (Grammar 2.0 1A): REP permit mask.
+    // Slice 1C: the extension gates (drag / vortex /
+    // attractor / well, mask bits 8-11) are declared here —
+    // in main() scope, before every force chunk and the tail
+    // — and AND into the same mask; the gated chunk variants
+    // and the tail's drag block read them. While the REP
+    // supply is off they stay 1.0 and nothing is gated.
+    // External-force general form: grpCustom (bit 12) gates
+    // the user's custom force snippet, which the tail
+    // splices; buildVelocityFragment wraps the snippet so
+    // its net effect blends by this local.
+    // Stage 2 B7: grpMeander (bit 14) gates the Meander
+    // wander term in both of its homes — the standalone
+    // chunk and the Particle Life block's internal copy
+    // (their live chunk forms multiply by this local).
+    float grpDrag = 1.0;
+    float grpVortex = 1.0;
+    float grpAttractor = 1.0;
+    float grpWell = 1.0;
+    float grpCustom = 1.0;
+    float grpMeander = 1.0;
 `;
 
 // Merged-supply form of the live segment (stage 2
@@ -1656,6 +1730,11 @@ export interface MainForcesVariantOptions {
   // above is spliced in only while an effective LIVE rule
   // list exists.
   particleRulesLive?: boolean;
+  // B-REM-4 (plan 4', 2026-12-04): while the rule
+  // evaluation pass does not stand, the live segment
+  // assembles in its returned (gates-at-1.0) form,
+  // matching the preamble give-back of the same name.
+  liveSamplerReturned?: boolean;
   // Grammar 2.0 stage 2 (texture-unit follow-up): the merged
   // supply form of the live segment, gated identically (only
   // while the merged supply stands; implies
@@ -1713,6 +1792,10 @@ export interface MainForcesVariantOptions {
   // (lib/gpgpuLifecycle.ts: genericSurfaceTensionActive —
   // Akinci strength above zero AND the SPH solver off).
   surfaceTension?: boolean;
+  // Surface force family: the 'sheeter' chunk, spliced in
+  // only while the Sheeter strength key is above zero
+  // (lib/gpgpuSheeter.ts: sheeterActive).
+  sheeter?: boolean;
   // Grammar 2.0 stage 2 (slice B2): while set (AND
   // steeringSeek, AND NOT crowd), the 'steer-seek' name
   // assembles the path-asset variant chunk — the polyline
@@ -1951,7 +2034,7 @@ export function buildMainForcesFragment(
   if (options?.rigidFree) {
     head = head.replace(RIGID_BRANCH_OPEN, RIGID_BRANCH_OPEN_FREE);
   }
-  let out = head + (options?.particleRules ? VEL_FRAG_PARTICLE_RULES_SEGMENT : '') + (options?.particleRulesLive ? (options?.mergedSupply ? VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT_MERGED : VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT) : '') + (rulesGated ? VEL_FRAG_GRAVITY_SEGMENT : '') + (options?.parkedHold ? VEL_FRAG_PARKED_HOLD_SEGMENT : '');
+  let out = head + (options?.particleRules ? VEL_FRAG_PARTICLE_RULES_SEGMENT : '') + (options?.particleRulesLive ? (options?.liveSamplerReturned ? VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT_RETURNED : options?.mergedSupply ? VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT_MERGED : VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT) : '') + (rulesGated ? VEL_FRAG_GRAVITY_SEGMENT : '') + (options?.parkedHold ? VEL_FRAG_PARKED_HOLD_SEGMENT : '');
   for (const name of names) {
     if (name === 'steer-seek' && !options?.steeringSeek) continue;
     if (name === 'audio-swirl' && !options?.audioSwirl) continue;
@@ -1965,6 +2048,7 @@ export function buildMainForcesFragment(
     if (name === 'rel-drag' && !options?.relDrag) continue;
     if (name === 'meander' && !options?.meanderStandalone) continue;
     if (name === 'surface-tension' && !options?.surfaceTension) continue;
+    if (name === 'sheeter' && !options?.sheeter) continue;
     // Slice 1C: in the live variant the extension forces run
     // their gated chunk variants (the gate locals are
     // declared by the live segment spliced in above).

@@ -345,7 +345,10 @@ check('estimator: pooled agreement >= 80% (the registered line, as ruler sanity)
   // PATH-FOLLOW (2026-12-01) appended 'path-follow' after
   // 'flow' under the same append-only discipline; 'flow'
   // itself did not move. (Pin re-recorded at integration.)
-  check('force order: flow keeps its place, path-follow appended last (append-only discipline)', order[order.length - 2] === 'flow' && order[order.length - 1] === 'path-follow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 2] === 'flow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 1] === 'path-follow');
+  // SURFACE-FORCE (2026-12-05) appended 'sheeter' after
+  // 'path-follow' under the same discipline; neither 'flow'
+  // nor 'path-follow' moved. (Pin re-recorded at integration.)
+  check('force order: flow keeps its place, sheeter appended last after path-follow (append-only discipline)', order[order.length - 3] === 'flow' && order[order.length - 2] === 'path-follow' && order[order.length - 1] === 'sheeter' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 3] === 'flow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 2] === 'path-follow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 1] === 'sheeter');
   check('force order: default order keeps every chunk exactly once', order.length === GPGPU_FORCE_CHUNK_NAMES.length && new Set(order).size === order.length);
 }
 

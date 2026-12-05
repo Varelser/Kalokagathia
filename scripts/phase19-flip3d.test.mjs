@@ -66,8 +66,11 @@ const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed
   check('legacy 2D FLIP shader file untouched (stage-0 hash pin)',
     sha('components/gpgpuShaderSimulationFluid.ts') === 'af00b60b87eff189ff85c3e18cce20d4e684f476b62c2be294c521a9a6d37a4c',
     sha('components/gpgpuShaderSimulationFluid.ts'));
+  // PIN RE-RECORDED 2026-12-03 (MED-09): the whitewater file
+  // moved deliberately — wwVorticity now divides by the
+  // clamped tap span (review S1 B-4).
   check('legacy 2D whitewater shader file untouched (stage-0 hash pin)',
-    sha('components/gpgpuShaderWhitewater.ts') === '5c2014a994c3e53668a57d5ed3d59bcee9845789bdc66cb0509f3eba886c2984',
+    sha('components/gpgpuShaderWhitewater.ts') === '3c1b86cb0e829df335c36820a2590f939181e8508e553fbe77bef8565be7aede',
     sha('components/gpgpuShaderWhitewater.ts'));
 }
 

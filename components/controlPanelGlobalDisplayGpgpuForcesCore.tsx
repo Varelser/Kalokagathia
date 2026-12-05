@@ -1288,12 +1288,33 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
           <Slider label="Rest Density" value={config.gpgpuSphRestDensity} min={0.1} max={10} step={0.1} onChange={(v) => updateConfig('gpgpuSphRestDensity', v)} />
           <Slider label="Surface Tension （表面張力・近似）" value={config.gpgpuSphSurfaceTension} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuSphSurfaceTension', v)} />
           <Slider label="Surface Selectivity （表面選択性）" value={config.gpgpuSphSurfaceSelectivity} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuSphSurfaceSelectivity', v)} />
-          <Slider label="Surface Tension Akinci （表面張力・Akinci型）" value={config.gpgpuSphSurfaceTensionAkinci} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuSphSurfaceTensionAkinci', v)} />
+          <Slider label="Surface Tension Akinci （表面張力・Akinci型）" value={config.gpgpuSphSurfaceTensionAkinci} min={0} max={config.gpgpuSphSurfaceTensionAkinciMode === 'sigma' ? 2 : 5} step={config.gpgpuSphSurfaceTensionAkinciMode === 'sigma' ? 0.01 : 0.05} onChange={(v) => updateConfig('gpgpuSphSurfaceTensionAkinci', v)} />
+          <Toggle label="Akinci Coefficient Mode （係数の意味）" value={config.gpgpuSphSurfaceTensionAkinciMode} options={[{ label: 'Coefficient', val: 'coefficient' as const }, { label: 'σ (calibrated)', val: 'sigma' as const }]} onChange={(v) => updateConfig('gpgpuSphSurfaceTensionAkinciMode', v)} />
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
             表面選択性は、凝集の引き寄せを「近傍密度が不足している粒子（＝表面）」にだけ効かせる重みです。0 の間は従来の等方的な凝集と完全一致します。
           </div>
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
             Akinci型は、近距離で弱く反発し中距離で引く凝集カーネルと、カラー場の曲率補正を合わせた別の表面張力です。上の近似とは加算で併用でき、それぞれ独立に 0 にできます。0 の間は従来と完全一致します。
+          </div>
+          {config.gpgpuSphSurfaceTensionAkinciMode === 'sigma' && (
+            <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+              σ モードでは上の値は静的な表面張力 σ として読み、較正表（双子の液滴実測）で係数へ変換します。約束するのは静的 σ のみです。
+            </div>
+          )}
+        </>
+      )}
+    </div>
+
+    {/* Sheeter (surface force family) */}
+    <div className="mt-4 border-t border-white/10 pt-4">
+      <div className="text-[11px] font-medium text-white/80">Sheeter （表面の膜化フォース）</div>
+      <Slider label="Sheeter Strength" value={config.gpgpuSheeterStrength} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuSheeterStrength', v)} />
+      {config.gpgpuSheeterStrength > 0 && (
+        <>
+          <Slider label="Surface Threshold （表面閾値）" value={config.gpgpuSheeterSurfaceThreshold} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuSheeterSurfaceThreshold', v)} />
+          <Slider label="Range （走査半径）" value={config.gpgpuSheeterRange} min={5} max={200} step={5} onChange={(v) => updateConfig('gpgpuSheeterRange', v)} />
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+            表面張力による収縮に抗する専用フォースです。近傍密度が不足している粒子（＝表面）を法線の外向きと面内の広がりで押し、薄い膜を促します。0 の間は従来と完全一致します。
           </div>
         </>
       )}

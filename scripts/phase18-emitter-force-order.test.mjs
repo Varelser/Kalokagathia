@@ -95,13 +95,18 @@ const pos = [{ x: 1, y: 2, z: 3 }, { x: 10, y: 0, z: 0 }, { x: 0, y: 5, z: 0 }, 
   // chunks, so every variant-off expectation below is
   // unchanged. (Pin re-recorded at integration; the chunk
   // itself is delivered by lib/gpgpuForceOrder.ts.)
-  check('default order names count 30', GPGPU_FORCE_CHUNK_NAMES.length === 30);
+  // SURFACE-FORCE (2026-12-05): 'sheeter' joined identically
+  // (31 names) — variant-gated like the B1/B3/B7 chunks, so
+  // every variant-off expectation below is unchanged. (Pin
+  // re-recorded at integration; the chunk itself is
+  // delivered by lib/gpgpuForceOrder.ts.)
+  check('default order names count 31', GPGPU_FORCE_CHUNK_NAMES.length === 31);
   check('normalize empty == default', JSON.stringify(normalizeGpgpuForceOrder('')) === JSON.stringify([...GPGPU_FORCE_CHUNK_NAMES]));
   check('isDefault empty/undefined/full', isDefaultGpgpuForceOrder('') && isDefaultGpgpuForceOrder(undefined) && isDefaultGpgpuForceOrder(GPGPU_FORCE_CHUNK_NAMES.join(',')));
   const partial = normalizeGpgpuForceOrder('wind,curl');
-  check('partial keeps head, appends missing in default order', partial[0] === 'wind' && partial[1] === 'curl' && partial.length === 30 && partial[2] === 'pyro-buoyancy', partial.join(','));
+  check('partial keeps head, appends missing in default order', partial[0] === 'wind' && partial[1] === 'curl' && partial.length === 31 && partial[2] === 'pyro-buoyancy', partial.join(','));
   const messy = normalizeGpgpuForceOrder('bogus,wind,wind,, curl ,nope');
-  check('unknown/duplicate dropped', messy.filter((n) => n === 'wind').length === 1 && !messy.includes('bogus') && messy.length === 30, messy.join(','));
+  check('unknown/duplicate dropped', messy.filter((n) => n === 'wind').length === 1 && !messy.includes('bogus') && messy.length === 31, messy.join(','));
   check('serialize default == empty string', serializeGpgpuForceOrder('') === '' && serializeGpgpuForceOrder('wind,curl').startsWith('wind,curl,'));
   check('non-default detected', !isDefaultGpgpuForceOrder('wind,curl'));
 }
@@ -114,7 +119,7 @@ const pos = [{ x: 1, y: 2, z: 3 }, { x: 10, y: 0, z: 0 }, { x: 0, y: 5, z: 0 }, 
   // Phase 20 stage 2: 'steer-seek' is variant-gated — the
   // variant-off assembly (VEL_FRAG_MAIN_FORCES) concatenates
   // every chunk EXCEPT it, so the manual concat excludes it.
-  const manualConcat = VEL_FRAG_MAIN_FORCES_HEAD + GPGPU_FORCE_CHUNK_NAMES.filter((n) => n !== 'steer-seek' && n !== 'attractor-2' && n !== 'attractor-3' && n !== 'attractor-4' && n !== 'field-instances' && n !== 'rel-drag' && n !== 'meander' && n !== 'surface-tension' && n !== 'audio-swirl' && n !== 'flow' && n !== 'path-follow').map((n) => VEL_FRAG_FORCE_CHUNKS[n]).join('');
+  const manualConcat = VEL_FRAG_MAIN_FORCES_HEAD + GPGPU_FORCE_CHUNK_NAMES.filter((n) => n !== 'steer-seek' && n !== 'attractor-2' && n !== 'attractor-3' && n !== 'attractor-4' && n !== 'field-instances' && n !== 'rel-drag' && n !== 'meander' && n !== 'surface-tension' && n !== 'audio-swirl' && n !== 'flow' && n !== 'path-follow' && n !== 'sheeter').map((n) => VEL_FRAG_FORCE_CHUNKS[n]).join('');
   check('head + default chunks (variant-gated chunks out) == VEL_FRAG_MAIN_FORCES', manualConcat === VEL_FRAG_MAIN_FORCES);
   check('steer-seek chunk absent from variant-off assembly', !VEL_FRAG_MAIN_FORCES.includes(VEL_FRAG_FORCE_CHUNKS['steer-seek']));
   check('every chunk non-empty and registry complete', GPGPU_FORCE_CHUNK_NAMES.every((n) => typeof VEL_FRAG_FORCE_CHUNKS[n] === 'string' && VEL_FRAG_FORCE_CHUNKS[n].length > 0));
@@ -131,10 +136,10 @@ const pos = [{ x: 1, y: 2, z: 3 }, { x: 10, y: 0, z: 0 }, { x: 0, y: 5, z: 0 }, 
     // 'steer-seek' and 'attractor-2' are variant-gated: absent
     // without their variants, even when the order names them
     // (checked just below).
-    if (name === 'steer-seek' || name === 'attractor-2' || name === 'attractor-3' || name === 'attractor-4' || name === 'field-instances' || name === 'rel-drag' || name === 'meander' || name === 'surface-tension' || name === 'audio-swirl' || name === 'flow' || name === 'path-follow') continue;
+    if (name === 'steer-seek' || name === 'attractor-2' || name === 'attractor-3' || name === 'attractor-4' || name === 'field-instances' || name === 'rel-drag' || name === 'meander' || name === 'surface-tension' || name === 'audio-swirl' || name === 'flow' || name === 'path-follow' || name === 'sheeter') continue;
     if (!frag.includes(VEL_FRAG_FORCE_CHUNKS[name])) { check(`chunk ${name} present in reversed fragment`, false); }
   }
-  check('all chunks present in reversed fragment', GPGPU_FORCE_CHUNK_NAMES.every((n) => n === 'steer-seek' || n === 'attractor-2' || n === 'attractor-3' || n === 'attractor-4' || n === 'field-instances' || n === 'rel-drag' || n === 'meander' || n === 'surface-tension' || n === 'audio-swirl' || n === 'flow' || n === 'path-follow' || frag.includes(VEL_FRAG_FORCE_CHUNKS[n])));
+  check('all chunks present in reversed fragment', GPGPU_FORCE_CHUNK_NAMES.every((n) => n === 'steer-seek' || n === 'attractor-2' || n === 'attractor-3' || n === 'attractor-4' || n === 'field-instances' || n === 'rel-drag' || n === 'meander' || n === 'surface-tension' || n === 'audio-swirl' || n === 'flow' || n === 'path-follow' || n === 'sheeter' || frag.includes(VEL_FRAG_FORCE_CHUNKS[n])));
   check('steer-seek chunk absent from reversed fragment without the variant', !frag.includes(VEL_FRAG_FORCE_CHUNKS['steer-seek']));
   check('attractor-2 chunk absent from reversed fragment without the variant', !frag.includes(VEL_FRAG_FORCE_CHUNKS['attractor-2']));
   check('attractor-3 chunk absent from reversed fragment without the variant', !frag.includes(VEL_FRAG_FORCE_CHUNKS['attractor-3']));
@@ -146,6 +151,7 @@ const pos = [{ x: 1, y: 2, z: 3 }, { x: 10, y: 0, z: 0 }, { x: 0, y: 5, z: 0 }, 
   check('audio-swirl chunk absent from reversed fragment without the variant', !frag.includes(VEL_FRAG_FORCE_CHUNKS['audio-swirl']));
   check('flow chunk absent from reversed fragment without the variant', !frag.includes(VEL_FRAG_FORCE_CHUNKS['flow']));
   check('path-follow chunk absent from reversed fragment without the variant', !frag.includes(VEL_FRAG_FORCE_CHUNKS['path-follow']));
+  check('sheeter chunk absent from reversed fragment without the variant', !frag.includes(VEL_FRAG_FORCE_CHUNKS['sheeter']));
   const windAt = frag.indexOf(VEL_FRAG_FORCE_CHUNKS['wind']);
   const curlAt = frag.indexOf(VEL_FRAG_FORCE_CHUNKS['curl']);
   const defWindAt = SIM_VEL_FRAG.indexOf(VEL_FRAG_FORCE_CHUNKS['wind']);

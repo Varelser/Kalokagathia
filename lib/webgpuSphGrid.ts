@@ -13,7 +13,7 @@
 //     condition for the 27-cell scan), the total cell count
 //     is capped at 524,288, and the per-cell capacity is
 //     clamp(ceil(meanOccupancy * 4), 16, 256) under a total
-//     slot budget of 2^23;
+//     slot budget of 2^24;
 //   - the build pass registers one slot per particle
 //     (atomicAdd on the cell count; registrations past the
 //     capacity are dropped and counted in the stats — the
@@ -60,8 +60,8 @@ export const SPH_GRID_MAX_CELLS = 524288;
 /** Per-axis dimension the span is first divided by (DEM's
  * GRAINS_DEM_GRID_MAX_DIM, same value). */
 export const SPH_GRID_MAX_DIM = 256;
-/** Total slot budget: cells * cap stays within 2^23. */
-export const SPH_GRID_SLOT_BUDGET = 8388608;
+/** Total slot budget: cells * cap stays within 2^24. */
+export const SPH_GRID_SLOT_BUDGET = 16777216;
 /** Capacity clamp range and the mean-occupancy factor. */
 export const SPH_GRID_CAP_MIN = 16;
 export const SPH_GRID_CAP_MAX = 256;
@@ -79,7 +79,7 @@ export const SPH_GRID_BUILD_WORKGROUP = 256;
  * stage 1 ships 1.0 = unfixed. The WGSL fragment below
  * carries the same literal; the stage-1 suite pins the
  * two against each other. */
-export const SPH_GRID_DENSITY_TRIM = 1.0;
+export const SPH_GRID_DENSITY_TRIM = 6.597838903031102;
 
 /** The density rescale that matches the grid density's
  * expectation to the sampled form (design §2.4):
@@ -265,7 +265,7 @@ fn sphGridCellOf(p: vec3f) -> vec3i {
 // fixed by the calibration ladder's reference scenes,
 // 1.0 = unfixed in stage 1. Mirrors SPH_GRID_DENSITY_TRIM
 // in lib/webgpuSphGrid.ts (the stage-1 suite pins them).
-const SPH_GRID_DENSITY_TRIM : f32 = 1.0;
+const SPH_GRID_DENSITY_TRIM : f32 = 6.597838903031102;
 `;
 
 /** The velocity variant's SPH block: the stock force law
@@ -562,6 +562,11 @@ export function encodeSphGridBuild(
  * Called by lib/webgpuCompute.ts after the submit of the
  * step that queued the copy. */
 export function consumeSphGridStatsReadback(grid: WebgpuSphGridState): void {
+  // Re-entrancy guard (MED-11, review S1 C-5): while a
+  // readback is in flight, a second call must not start
+  // another mapAsync on the same staging buffer — the
+  // caller's copy discipline is no longer the only guard.
+  if (grid.statsPending) return;
   grid.statsPending = true;
   grid.statsStagingBuf
     .mapAsync(GPUMapMode.READ, 0, SPH_GRID_STATS_BYTES)

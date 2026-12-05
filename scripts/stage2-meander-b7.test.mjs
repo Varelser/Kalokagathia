@@ -191,7 +191,8 @@ const APP_LINE_GATED = 'vel += mVec * uParticleLifeMeanderAmount * uDelta * 30.0
 // ── 4. Default identity ──────────────────────────────────
 {
   check('4 SIM_VEL_FRAG keeps its sha256 pin',
-    sha256(SIM_VEL_FRAG) === '5c1925996726e4f97ff037d8dccfeb848e63a8aca3e755a32736e84c5c49e637',
+    // PIN RE-RECORDED 2026-12-05 (MED-09): SIM_VEL_FRAG moved with the si floor fix (review S1 B-3). Old pin: 5c1925996726e4f97ff037d8dccfeb848e63a8aca3e755a32736e84c5c49e637.
+    sha256(SIM_VEL_FRAG) === '153807f9e817d9b85b0ce90bb18feb3f37d6c960a5f9f94a4263ce4d55511df8',
     sha256(SIM_VEL_FRAG));
   check('4 SIM_POS_FRAG keeps its sha256 pin',
     sha256(SIM_POS_FRAG) === 'f01a1a6ccd9e0df88a5ff7c91157e21607a5b2652790d5beb2148f156f3a1e49',

@@ -174,3 +174,28 @@ fingerprints = [
 paths = [
   "scripts/stage1-grammar2-gs03-a5\\.test\\.mjs",
 ]
+
+# Exception 5 (added 2026-12-05, v2.42.0 shipment):
+#   scripts/gs14-dof-a356.test.mjs line 170.
+#   The flagged line is
+#     const key = 'kalokagathia.gpuTier.v1';
+#   which is the localStorage key NAME the DOF A356 test uses to set
+#   the flagship tier override before reloading the page. It is not a
+#   credential, token or API key; the generic-api-key rule matched the
+#   identifier/value shape only. False positive, verified by reading
+#   the source (and already recorded as an accepted false positive in
+#   the GS14-DOF-A356 integration record). The full-tree scan of the
+#   shipment set found 21 generic-api-key findings: 14 inside dist
+#   bundles (not committed), 6 localStorage key names in unchanged
+#   files (same class as Exceptions 1 and 3, left for a future
+#   allowlist pass), and this one new finding in a new file.
+
+[[allowlists]]
+description = "Audited false positive: localStorage key name in scripts/gs14-dof-a356.test.mjs (not a credential)."
+condition = "AND"
+fingerprints = [
+  "scripts/gs14-dof-a356.test.mjs:generic-api-key:170",
+]
+paths = [
+  "scripts/gs14-dof-a356\\.test\\.mjs",
+]

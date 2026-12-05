@@ -67,6 +67,7 @@ export const PARAMETER_CATALOG: ParameterCatalogEntry[] = [
   { key: 'postBloomRadius', label: "Bloom Radius", tab: 'global', min: 0, max: 1, step: 0.01 },
   { key: 'postDofBokehScale', label: "Bokeh Scale", tab: 'global', min: 0.1, max: 10, step: 0.1 },
   { key: 'postMbStrength', label: "Motion Blur Strength", tab: 'global', min: 0, max: 4, step: 0.05 },
+  { key: 'postMicroContrastStrength', label: "Micro Contrast Strength", tab: 'global', min: 0, max: 2, step: 0.05 },
   { key: 'postMbSamples', label: "Motion Blur Samples", tab: 'global', min: 1, max: 16, step: 1 },
   { key: 'postDofTrackZone', label: "DOF Track Zone", tab: 'global', min: 0, max: 3, step: 1 },
   { key: 'gpgpuBounce', label: "Bounce", tab: 'global', min: 0, max: 1, step: 0.01 },

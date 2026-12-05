@@ -197,7 +197,8 @@ const INSTANCES_JSON = JSON.stringify([
 // ── 5. Shader pins + variant budget ────────────────────────
 {
   check('pin: stock velocity string keeps its pre-B1 hash',
-    sha256(SIM_VEL_FRAG) === '5c1925996726e4f97ff037d8dccfeb848e63a8aca3e755a32736e84c5c49e637', sha256(SIM_VEL_FRAG));
+    // PIN RE-RECORDED 2026-12-05 (MED-09): SIM_VEL_FRAG moved with the si floor fix (review S1 B-3). Old pin: 5c1925996726e4f97ff037d8dccfeb848e63a8aca3e755a32736e84c5c49e637.
+    sha256(SIM_VEL_FRAG) === '153807f9e817d9b85b0ce90bb18feb3f37d6c960a5f9f94a4263ce4d55511df8', sha256(SIM_VEL_FRAG));
   check('pin: stock position string keeps its pre-B1 hash',
     sha256(SIM_POS_FRAG) === 'f01a1a6ccd9e0df88a5ff7c91157e21607a5b2652790d5beb2148f156f3a1e49', sha256(SIM_POS_FRAG));
   check('pin: stock strings carry no column texture or field function',

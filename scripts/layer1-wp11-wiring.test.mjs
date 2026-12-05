@@ -107,8 +107,10 @@ check('a normalizeConfig passes authored strings through verbatim',
   // re-pinned by GS-03-A5 (2026-12-04): 1,907 -> 1,908 keys, fingerprint 79c491ef -> 38073cdd.
   // re-pinned by RULE-BIND (2026-12-04): 1,908 -> 1,909 keys, fingerprint 38073cdd -> 6440933c.
   // re-pinned by SCANLINE-TOGGLE (2026-12-05): 1,909 -> 1,910 keys, fingerprint 6440933c -> 052e3a66.
+  // re-pinned by SURFACE-FORCE (2026-12-05): 1,910 -> 1,914 keys, fingerprint 052e3a66 -> e2bfc54e.
+  // re-pinned by GS-13-3CD (2026-12-05): 1,914 -> 1,916 keys, fingerprint e2bfc54e -> ea4ecb50.
   check('a fingerprint record carries the seven phase-C keys at 1,898 total',
-    seven.every((k) => record.keys.includes(k)) && record.keyCount === 1910
+    seven.every((k) => record.keys.includes(k)) && record.keyCount === 1916
       && record.keyCount === record.keys.length,
     `keyCount=${record.keyCount}`);
 }

@@ -68,13 +68,21 @@ export const WW3_SPAWN_GLSL = /* glsl */ `
     return mix(s0, s1, f.z);
   }
 
+  // Central differences divided by the actual span between
+  // the clamped taps (2 interior, 1 at an edge) — MED-09,
+  // review S1 B-4. ww3TapSpan mirrors the TS twin's helper.
+  vec3 ww3TapSpan(vec3 cell) {
+    return min(cell + 1.0, vec3(uWw3GridN - 1.0)) - max(cell - 1.0, vec3(0.0));
+  }
+
   vec3 ww3Curl(vec3 cell) {
-    float duzDy = (ww3Fetch(uWw3VelTex, cell + vec3(0.0, 1.0, 0.0)).z - ww3Fetch(uWw3VelTex, cell - vec3(0.0, 1.0, 0.0)).z) * 0.5;
-    float duyDz = (ww3Fetch(uWw3VelTex, cell + vec3(0.0, 0.0, 1.0)).y - ww3Fetch(uWw3VelTex, cell - vec3(0.0, 0.0, 1.0)).y) * 0.5;
-    float duxDz = (ww3Fetch(uWw3VelTex, cell + vec3(0.0, 0.0, 1.0)).x - ww3Fetch(uWw3VelTex, cell - vec3(0.0, 0.0, 1.0)).x) * 0.5;
-    float duzDx = (ww3Fetch(uWw3VelTex, cell + vec3(1.0, 0.0, 0.0)).z - ww3Fetch(uWw3VelTex, cell - vec3(1.0, 0.0, 0.0)).z) * 0.5;
-    float duyDx = (ww3Fetch(uWw3VelTex, cell + vec3(1.0, 0.0, 0.0)).y - ww3Fetch(uWw3VelTex, cell - vec3(1.0, 0.0, 0.0)).y) * 0.5;
-    float duxDy = (ww3Fetch(uWw3VelTex, cell + vec3(0.0, 1.0, 0.0)).x - ww3Fetch(uWw3VelTex, cell - vec3(0.0, 1.0, 0.0)).x) * 0.5;
+    vec3 span = max(ww3TapSpan(cell), vec3(1.0));
+    float duzDy = (ww3Fetch(uWw3VelTex, cell + vec3(0.0, 1.0, 0.0)).z - ww3Fetch(uWw3VelTex, cell - vec3(0.0, 1.0, 0.0)).z) / span.y;
+    float duyDz = (ww3Fetch(uWw3VelTex, cell + vec3(0.0, 0.0, 1.0)).y - ww3Fetch(uWw3VelTex, cell - vec3(0.0, 0.0, 1.0)).y) / span.z;
+    float duxDz = (ww3Fetch(uWw3VelTex, cell + vec3(0.0, 0.0, 1.0)).x - ww3Fetch(uWw3VelTex, cell - vec3(0.0, 0.0, 1.0)).x) / span.z;
+    float duzDx = (ww3Fetch(uWw3VelTex, cell + vec3(1.0, 0.0, 0.0)).z - ww3Fetch(uWw3VelTex, cell - vec3(1.0, 0.0, 0.0)).z) / span.x;
+    float duyDx = (ww3Fetch(uWw3VelTex, cell + vec3(1.0, 0.0, 0.0)).y - ww3Fetch(uWw3VelTex, cell - vec3(1.0, 0.0, 0.0)).y) / span.x;
+    float duxDy = (ww3Fetch(uWw3VelTex, cell + vec3(0.0, 1.0, 0.0)).x - ww3Fetch(uWw3VelTex, cell - vec3(0.0, 1.0, 0.0)).x) / span.y;
     return vec3(duzDy - duyDz, duxDz - duzDx, duyDx - duxDy);
   }
 
@@ -86,11 +94,12 @@ export const WW3_SPAWN_GLSL = /* glsl */ `
   }
 
   vec3 ww3Normal(vec3 cell) {
+    vec3 span = max(ww3TapSpan(cell), vec3(1.0));
     vec3 g = vec3(
       ww3Fetch(uWw3PhiTex, cell + vec3(1.0, 0.0, 0.0)).r - ww3Fetch(uWw3PhiTex, cell - vec3(1.0, 0.0, 0.0)).r,
       ww3Fetch(uWw3PhiTex, cell + vec3(0.0, 1.0, 0.0)).r - ww3Fetch(uWw3PhiTex, cell - vec3(0.0, 1.0, 0.0)).r,
       ww3Fetch(uWw3PhiTex, cell + vec3(0.0, 0.0, 1.0)).r - ww3Fetch(uWw3PhiTex, cell - vec3(0.0, 0.0, 1.0)).r
-    ) * 0.5;
+    ) / span;
     float len = length(g);
     return len < 1e-9 ? vec3(0.0) : g / len;
   }

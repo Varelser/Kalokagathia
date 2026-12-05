@@ -171,6 +171,117 @@ export function ageFreeOpacityVariantOn(config: ParticleConfig): boolean {
 export function ageFreeRotationVariantOn(config: ParticleConfig): boolean {
   return ageFreeVariantOn(config, 'rotation');
 }
+
+// No-seed-varying (GS-14 stage 3, S5): the points draw
+// drops the vSeed hash and the varying while NO consumer
+// of vSeed can be live. The consumers are exactly: the
+// analytic sprite rotation (driven by gpgpuSpriteRot-
+// Initial / Speed — at rest here, or replaced outright
+// while the spin channel carries the angle), the
+// gradient's prism driver, the sprite sheet frame call
+// (behind uSpriteImageReady, which stays false while no
+// sprite image is configured — getSpriteImageTexture
+// returns NOT_READY for an empty source), the point
+// shape mask for the shapes whose mask reads the seed
+// (star / hexagon / diamond / cloud / crosshair / iris
+// / lightning; soft / sphere / ring / flare / bokeh
+// never read it — components/particleShapeGlsl.ts), and
+// a node colour graph whose compiled chunk reads the
+// seed input (vSeed). Off, the draw strings are the
+// stock ones byte-identically.
+export function noSeedVaryingVariantOn(config: ParticleConfig): boolean {
+  if ((config.gpgpuSpriteRotInitial !== 0 || config.gpgpuSpriteRotSpeed !== 0)
+    && !spinChannelActive(config)) return false;
+  if (config.gpgpuGradEnabled && config.gpgpuGradDriver === 'prism') return false;
+  if (config.gpgpuSpriteImage) return false;
+  if (config.gpgpuPointShape === 'star' || config.gpgpuPointShape === 'hexagon'
+    || config.gpgpuPointShape === 'diamond' || config.gpgpuPointShape === 'cloud'
+    || config.gpgpuPointShape === 'crosshair' || config.gpgpuPointShape === 'iris'
+    || config.gpgpuPointShape === 'lightning') return false;
+  const nodeGlsl = nodeColorInjection(config)?.glsl;
+  if (nodeGlsl && nodeGlsl.includes('vSeed')) return false;
+  return true;
+}
+
+// No-light/shadow-varyings (GS-14 stage 3, S5): the
+// points draw drops the vLightMul / vShadowMul
+// computations and varyings while both are identically
+// 1.0 — the 3D light disabled (uLightEnabled follows
+// gpgpuLightEnabled directly) and the Phase Z shadow
+// supply off: kaloShadowMultiplier returns 1.0 while
+// uShadowEnabled is false or the strength is 0, and
+// the supply holds uShadowEnabled false exactly while
+// the shadow is disabled or the strength is 0 (the
+// same condition the tunnel variant requires to
+// stand, so the two never stand together). The
+// fragment's only reads are the tail's two multiplies,
+// identities at 1.0. Off, the draw strings are the
+// stock ones byte-identically.
+export function noLightShadowVaryingsVariantOn(config: ParticleConfig): boolean {
+  if (config.gpgpuLightEnabled) return false;
+  if (config.gpgpuShadowEnabled && (config.gpgpuShadowStrength ?? 0) > 0) return false;
+  return true;
+}
+
+// No-age-varyings (GS-14 stage 3, S5): the points draw
+// drops the vNormAge / vAge transfers while NO
+// consumer of either can be live. The vNormAge
+// consumers are exactly: the age fade (gpgpuAge-
+// Enabled), age colour, the age curve opacity call
+// (gpgpuAgeCurveOpacityEnabled — the free-curve form
+// of the call requires the same enable), the gradient
+// for the drivers that read age (life / prism / image
+// — whose fallback reads age while the gradient image
+// is not ready — and blackbody; velocity / spatial /
+// height / noise overwrite the age-seeded ramp input
+// on every path), the sprite sheet frame call (behind
+// uSpriteImageReady), and a node colour graph whose
+// compiled chunk reads the age input (vNormAge) or
+// the age-seconds input (vAge). The other vAge
+// consumer is exactly the analytic sprite rotation
+// (at rest here, or replaced while the spin channel
+// stands). The vertex's own reads of
+// vNormAge (the age size drives, the sprite frame
+// channel compute) keep the same value through a
+// plain global. Off, the draw strings are the stock
+// ones byte-identically.
+export function noAgeVaryingsVariantOn(config: ParticleConfig): boolean {
+  if (config.gpgpuAgeEnabled) return false;
+  if (config.gpgpuAgeColorEnabled) return false;
+  if (config.gpgpuAgeCurveOpacityEnabled) return false;
+  if (config.gpgpuGradEnabled
+    && config.gpgpuGradDriver !== 'velocity' && config.gpgpuGradDriver !== 'spatial'
+    && config.gpgpuGradDriver !== 'height' && config.gpgpuGradDriver !== 'noise') return false;
+  if (config.gpgpuSpriteImage) return false;
+  if ((config.gpgpuSpriteRotInitial !== 0 || config.gpgpuSpriteRotSpeed !== 0)
+    && !spinChannelActive(config)) return false;
+  const nodeGlsl = nodeColorInjection(config)?.glsl;
+  if (nodeGlsl && (nodeGlsl.includes('vNormAge') || nodeGlsl.includes('vAge'))) return false;
+  return true;
+}
+
+// No-speed-fetch (GS-14 stage 2, candidate B): the points
+// draw's vertex drops the velocity texture fetch and the
+// vSpeed computation while NO consumer of vSpeed can be
+// live. The consumers are exactly: velocity colour
+// (uVelColorEnabled), the gradient's velocity (1) and
+// blackbody (5) drivers, a node colour graph whose compiled
+// chunk reads the speed input (vSpeed), and the sprite
+// frame channel (its vertex compute reads `vel` itself, so
+// the variant never stands alongside it). Every other
+// reader of the velocity texture (the Kuramoto pulse, the
+// rule pose carrier) fetches it independently and is
+// untouched. Off, the draw strings are the stock ones
+// byte-identically.
+export function noSpeedFetchVariantOn(config: ParticleConfig): boolean {
+  if (config.gpgpuVelColorEnabled) return false;
+  if (config.gpgpuGradEnabled
+    && (config.gpgpuGradDriver === 'velocity' || config.gpgpuGradDriver === 'blackbody')) return false;
+  if (spriteFrameChannelActive(config)) return false;
+  const nodeGlsl = nodeColorInjection(config)?.glsl;
+  if (nodeGlsl && nodeGlsl.includes('vSpeed')) return false;
+  return true;
+}
 import { AUX_TEX_SIZE, buildAuxDrawFrag, buildAuxDrawVert } from "./gpgpuShaderAux";
 import { auxInheritColorActive, auxInheritSlotMixActive, auxLineageColorActive } from "../lib/auxInherit";
 import { WW_DRAW_FRAG, WW_DRAW_VERT, WW_TEX_SIZE } from "./gpgpuShaderWhitewater";
@@ -450,8 +561,8 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
       uSpriteFrameSlot:        { value: -1 },
       uSpriteFrameRange:       { value: 1 },
     },
-    vertexShader: buildDrawVert({ vellumCrack: vellumCrackVariantOn(drawConfig), clusterColor: rigidClusterColorVariantOn(drawConfig), shadowMap: shadowMapVariantOn(drawConfig), shadowTunnel: shadowTunnelVariantOn(drawConfig), ruleDisplay: liveRuleDisplayVariantOn(drawConfig), ruleDisplayMerged: mergedSupplyActive(drawConfig, texSize), rulePose: rulePoseVariantOn(drawConfig), lightUnits: lightUnitsVariantOn(drawConfig), spinChannel: spinChannelVariantOn(drawConfig), spriteFrameChannel: spriteFrameChannelVariantOn(drawConfig), ageFreeSize: ageFreeSizeVariantOn(drawConfig), fieldGenGlsl: fieldGenInjection(drawConfig) ?? undefined }),
-    fragmentShader: buildDrawFrag({ vellumCrack: vellumCrackVariantOn(drawConfig), clusterColor: rigidClusterColorVariantOn(drawConfig), shadowMap: shadowMapVariantOn(drawConfig), spinChannel: spinChannelVariantOn(drawConfig), rulePose: rulePoseVariantOn(drawConfig), spriteFrameChannel: spriteFrameChannelVariantOn(drawConfig), ageFreeOpacity: ageFreeOpacityVariantOn(drawConfig), nodeColorGlsl: nodeColorInjection(drawConfig)?.glsl, fieldGenGlsl: fieldGenInjection(drawConfig) ?? undefined, pbr: pbrVariantOn(drawConfig) }),
+    vertexShader: buildDrawVert({ vellumCrack: vellumCrackVariantOn(drawConfig), clusterColor: rigidClusterColorVariantOn(drawConfig), shadowMap: shadowMapVariantOn(drawConfig), shadowTunnel: shadowTunnelVariantOn(drawConfig), ruleDisplay: liveRuleDisplayVariantOn(drawConfig), ruleDisplayMerged: mergedSupplyActive(drawConfig, texSize), rulePose: rulePoseVariantOn(drawConfig), lightUnits: lightUnitsVariantOn(drawConfig), spinChannel: spinChannelVariantOn(drawConfig), spriteFrameChannel: spriteFrameChannelVariantOn(drawConfig), ageFreeSize: ageFreeSizeVariantOn(drawConfig), noSeedVarying: noSeedVaryingVariantOn(drawConfig), noLightShadowVaryings: noLightShadowVaryingsVariantOn(drawConfig), noAgeVaryings: noAgeVaryingsVariantOn(drawConfig), noSpeedFetch: noSpeedFetchVariantOn(drawConfig), fieldGenGlsl: fieldGenInjection(drawConfig) ?? undefined }),
+    fragmentShader: buildDrawFrag({ vellumCrack: vellumCrackVariantOn(drawConfig), clusterColor: rigidClusterColorVariantOn(drawConfig), shadowMap: shadowMapVariantOn(drawConfig), spinChannel: spinChannelVariantOn(drawConfig), rulePose: rulePoseVariantOn(drawConfig), spriteFrameChannel: spriteFrameChannelVariantOn(drawConfig), ageFreeOpacity: ageFreeOpacityVariantOn(drawConfig), noSeedVarying: noSeedVaryingVariantOn(drawConfig), noLightShadowVaryings: noLightShadowVaryingsVariantOn(drawConfig), noAgeVaryings: noAgeVaryingsVariantOn(drawConfig), nodeColorGlsl: nodeColorInjection(drawConfig)?.glsl, fieldGenGlsl: fieldGenInjection(drawConfig) ?? undefined, pbr: pbrVariantOn(drawConfig) }),
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
@@ -470,8 +581,8 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
   // drawMat's through the variant effect below.
   const oitPointsMat = useMemo(() => new THREE.ShaderMaterial({
     uniforms: drawMat.uniforms,
-    vertexShader: buildDrawVert({ vellumCrack: vellumCrackVariantOn(drawConfig), clusterColor: rigidClusterColorVariantOn(drawConfig), shadowMap: shadowMapVariantOn(drawConfig), shadowTunnel: shadowTunnelVariantOn(drawConfig), ruleDisplay: liveRuleDisplayVariantOn(drawConfig), ruleDisplayMerged: mergedSupplyActive(drawConfig, texSize), rulePose: rulePoseVariantOn(drawConfig), lightUnits: lightUnitsVariantOn(drawConfig), spinChannel: spinChannelVariantOn(drawConfig), spriteFrameChannel: spriteFrameChannelVariantOn(drawConfig), ageFreeSize: ageFreeSizeVariantOn(drawConfig), fieldGenGlsl: fieldGenInjection(drawConfig) ?? undefined, oitAccum: true }),
-    fragmentShader: buildDrawFrag({ vellumCrack: vellumCrackVariantOn(drawConfig), clusterColor: rigidClusterColorVariantOn(drawConfig), shadowMap: shadowMapVariantOn(drawConfig), spinChannel: spinChannelVariantOn(drawConfig), rulePose: rulePoseVariantOn(drawConfig), spriteFrameChannel: spriteFrameChannelVariantOn(drawConfig), ageFreeOpacity: ageFreeOpacityVariantOn(drawConfig), nodeColorGlsl: nodeColorInjection(drawConfig)?.glsl, fieldGenGlsl: fieldGenInjection(drawConfig) ?? undefined, pbr: pbrVariantOn(drawConfig), oitAccum: true }),
+    vertexShader: buildDrawVert({ vellumCrack: vellumCrackVariantOn(drawConfig), clusterColor: rigidClusterColorVariantOn(drawConfig), shadowMap: shadowMapVariantOn(drawConfig), shadowTunnel: shadowTunnelVariantOn(drawConfig), ruleDisplay: liveRuleDisplayVariantOn(drawConfig), ruleDisplayMerged: mergedSupplyActive(drawConfig, texSize), rulePose: rulePoseVariantOn(drawConfig), lightUnits: lightUnitsVariantOn(drawConfig), spinChannel: spinChannelVariantOn(drawConfig), spriteFrameChannel: spriteFrameChannelVariantOn(drawConfig), ageFreeSize: ageFreeSizeVariantOn(drawConfig), noSeedVarying: noSeedVaryingVariantOn(drawConfig), noLightShadowVaryings: noLightShadowVaryingsVariantOn(drawConfig), noAgeVaryings: noAgeVaryingsVariantOn(drawConfig), noSpeedFetch: noSpeedFetchVariantOn(drawConfig), fieldGenGlsl: fieldGenInjection(drawConfig) ?? undefined, oitAccum: true }),
+    fragmentShader: buildDrawFrag({ vellumCrack: vellumCrackVariantOn(drawConfig), clusterColor: rigidClusterColorVariantOn(drawConfig), shadowMap: shadowMapVariantOn(drawConfig), spinChannel: spinChannelVariantOn(drawConfig), rulePose: rulePoseVariantOn(drawConfig), spriteFrameChannel: spriteFrameChannelVariantOn(drawConfig), ageFreeOpacity: ageFreeOpacityVariantOn(drawConfig), noSeedVarying: noSeedVaryingVariantOn(drawConfig), noLightShadowVaryings: noLightShadowVaryingsVariantOn(drawConfig), noAgeVaryings: noAgeVaryingsVariantOn(drawConfig), nodeColorGlsl: nodeColorInjection(drawConfig)?.glsl, fieldGenGlsl: fieldGenInjection(drawConfig) ?? undefined, pbr: pbrVariantOn(drawConfig), oitAccum: true }),
     transparent: true, depthWrite: false,
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
@@ -494,7 +605,8 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
     lightUnits: lightUnitsVariantOn(drawConfig),
     spinChannel: spinChannelVariantOn(drawConfig),
     spriteFrameChannel: spriteFrameChannelVariantOn(drawConfig),
-    ageFreeSize: ageFreeSizeVariantOn(drawConfig),
+    ageFreeSize: ageFreeSizeVariantOn(drawConfig), noSeedVarying: noSeedVaryingVariantOn(drawConfig), noLightShadowVaryings: noLightShadowVaryingsVariantOn(drawConfig), noAgeVaryings: noAgeVaryingsVariantOn(drawConfig),
+    noSpeedFetch: noSpeedFetchVariantOn(drawConfig),
     ageFreeOpacity: ageFreeOpacityVariantOn(drawConfig),
     nodeColorGlsl: nodeColorInjection(drawConfig)?.glsl ?? null,
     fieldGenGlsl: fieldGenInjection(drawConfig),
@@ -512,22 +624,26 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
     const spinChannel = spinChannelVariantOn(drawConfig);
     const spriteFrameChannel = spriteFrameChannelVariantOn(drawConfig);
     const ageFreeSize = ageFreeSizeVariantOn(drawConfig);
+    const noSeedVarying = noSeedVaryingVariantOn(drawConfig);
+    const noLightShadowVaryings = noLightShadowVaryingsVariantOn(drawConfig);
+    const noAgeVaryings = noAgeVaryingsVariantOn(drawConfig);
+    const noSpeedFetch = noSpeedFetchVariantOn(drawConfig);
     const ageFreeOpacity = ageFreeOpacityVariantOn(drawConfig);
     const nodeColorGlsl = nodeColorInjection(drawConfig)?.glsl ?? null;
     const fieldGenGlsl = fieldGenInjection(drawConfig);
     const pbr = pbrVariantOn(drawConfig);
-    if (drawVariantRef.current.crack === crack && drawVariantRef.current.cluster === cluster && drawVariantRef.current.shadowMap === shadowMap && drawVariantRef.current.shadowTunnel === shadowTunnel && drawVariantRef.current.ruleDisplay === ruleDisplay && drawVariantRef.current.ruleDisplayMerged === ruleDisplayMerged && drawVariantRef.current.rulePose === rulePose && drawVariantRef.current.lightUnits === lightUnits && drawVariantRef.current.spinChannel === spinChannel && drawVariantRef.current.spriteFrameChannel === spriteFrameChannel && drawVariantRef.current.ageFreeSize === ageFreeSize && drawVariantRef.current.ageFreeOpacity === ageFreeOpacity && drawVariantRef.current.nodeColorGlsl === nodeColorGlsl && drawVariantRef.current.fieldGenGlsl === fieldGenGlsl && drawVariantRef.current.pbr === pbr) return;
-    drawVariantRef.current = { crack, cluster, shadowMap, shadowTunnel, ruleDisplay, ruleDisplayMerged, rulePose, lightUnits, spinChannel, spriteFrameChannel, ageFreeSize, ageFreeOpacity, nodeColorGlsl, fieldGenGlsl, pbr };
-    drawMat.vertexShader = buildDrawVert({ vellumCrack: crack, clusterColor: cluster, shadowMap, shadowTunnel, ruleDisplay, ruleDisplayMerged, rulePose, lightUnits, spinChannel, spriteFrameChannel, ageFreeSize, fieldGenGlsl: fieldGenGlsl ?? undefined });
-    drawMat.fragmentShader = buildDrawFrag({ vellumCrack: crack, clusterColor: cluster, shadowMap, spinChannel, rulePose, spriteFrameChannel, ageFreeOpacity, nodeColorGlsl: nodeColorGlsl ?? undefined, fieldGenGlsl: fieldGenGlsl ?? undefined, pbr });
+    if (drawVariantRef.current.crack === crack && drawVariantRef.current.cluster === cluster && drawVariantRef.current.shadowMap === shadowMap && drawVariantRef.current.shadowTunnel === shadowTunnel && drawVariantRef.current.ruleDisplay === ruleDisplay && drawVariantRef.current.ruleDisplayMerged === ruleDisplayMerged && drawVariantRef.current.rulePose === rulePose && drawVariantRef.current.lightUnits === lightUnits && drawVariantRef.current.spinChannel === spinChannel && drawVariantRef.current.spriteFrameChannel === spriteFrameChannel && drawVariantRef.current.ageFreeSize === ageFreeSize && drawVariantRef.current.noSeedVarying === noSeedVarying && drawVariantRef.current.noLightShadowVaryings === noLightShadowVaryings && drawVariantRef.current.noAgeVaryings === noAgeVaryings && drawVariantRef.current.noSpeedFetch === noSpeedFetch && drawVariantRef.current.ageFreeOpacity === ageFreeOpacity && drawVariantRef.current.nodeColorGlsl === nodeColorGlsl && drawVariantRef.current.fieldGenGlsl === fieldGenGlsl && drawVariantRef.current.pbr === pbr) return;
+    drawVariantRef.current = { crack, cluster, shadowMap, shadowTunnel, ruleDisplay, ruleDisplayMerged, rulePose, lightUnits, spinChannel, spriteFrameChannel, ageFreeSize, noSpeedFetch, noSeedVarying, noLightShadowVaryings, noAgeVaryings, ageFreeOpacity, nodeColorGlsl, fieldGenGlsl, pbr };
+    drawMat.vertexShader = buildDrawVert({ vellumCrack: crack, clusterColor: cluster, shadowMap, shadowTunnel, ruleDisplay, ruleDisplayMerged, rulePose, lightUnits, spinChannel, spriteFrameChannel, ageFreeSize, noSpeedFetch, noSeedVarying, noLightShadowVaryings, noAgeVaryings, fieldGenGlsl: fieldGenGlsl ?? undefined });
+    drawMat.fragmentShader = buildDrawFrag({ vellumCrack: crack, clusterColor: cluster, shadowMap, spinChannel, rulePose, spriteFrameChannel, ageFreeOpacity, nodeColorGlsl: nodeColorGlsl ?? undefined, noSeedVarying, noLightShadowVaryings, noAgeVaryings, fieldGenGlsl: fieldGenGlsl ?? undefined, pbr });
     drawMat.needsUpdate = true;
     // OIT accumulation variant (stage 2): the same flag set
     // plus oitAccum, rebuilt in lockstep so the accumulation
     // draw never drifts from the main draw's variant.
-    oitPointsMat.vertexShader = buildDrawVert({ vellumCrack: crack, clusterColor: cluster, shadowMap, shadowTunnel, ruleDisplay, ruleDisplayMerged, rulePose, lightUnits, spinChannel, spriteFrameChannel, ageFreeSize, fieldGenGlsl: fieldGenGlsl ?? undefined, oitAccum: true });
-    oitPointsMat.fragmentShader = buildDrawFrag({ vellumCrack: crack, clusterColor: cluster, shadowMap, spinChannel, rulePose, spriteFrameChannel, ageFreeOpacity, nodeColorGlsl: nodeColorGlsl ?? undefined, fieldGenGlsl: fieldGenGlsl ?? undefined, pbr, oitAccum: true });
+    oitPointsMat.vertexShader = buildDrawVert({ vellumCrack: crack, clusterColor: cluster, shadowMap, shadowTunnel, ruleDisplay, ruleDisplayMerged, rulePose, lightUnits, spinChannel, spriteFrameChannel, ageFreeSize, noSpeedFetch, noSeedVarying, noLightShadowVaryings, noAgeVaryings, fieldGenGlsl: fieldGenGlsl ?? undefined, oitAccum: true });
+    oitPointsMat.fragmentShader = buildDrawFrag({ vellumCrack: crack, clusterColor: cluster, shadowMap, spinChannel, rulePose, spriteFrameChannel, ageFreeOpacity, nodeColorGlsl: nodeColorGlsl ?? undefined, noSeedVarying, noLightShadowVaryings, noAgeVaryings, fieldGenGlsl: fieldGenGlsl ?? undefined, pbr, oitAccum: true });
     oitPointsMat.needsUpdate = true;
-  }, [config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuRigidClusterColorEnabled, config.gpgpuColorMasterEnabled, config.gpgpuRigidEnabled, config.gpgpuShadowMapStrength, config.gpgpuTerrainMeshTunnel, config.gpgpuShadowEnabled, config.gpgpuShadowStrength, config.gpgpuParticleRulesLive, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuPredationEnabled, config.gpgpuPredationOutcome, config.gpgpuPredationStrike, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuGroupsData, config.gpgpuLight2Enabled, config.gpgpuLight3Enabled, config.gpgpuLight4Enabled, config.gpgpuSpinEnabled, config.gpgpuSpriteFrameMode, config.gpgpuAgeCurveSizeEnabled, config.gpgpuAgeCurveSizeFreeEnabled, config.gpgpuAgeCurveOpacityEnabled, config.gpgpuAgeCurveOpacityFreeEnabled, config.gpgpuNodeColorEnabled, config.gpgpuNodeColorGraph, config.gpgpuFieldGen, config.gpgpuFlowForceEnabled, config.gpgpuPbrEnabled, config.gpgpuPbrTarget, drawMat, oitPointsMat]);
+  }, [config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuRigidClusterColorEnabled, config.gpgpuColorMasterEnabled, config.gpgpuRigidEnabled, config.gpgpuShadowMapStrength, config.gpgpuTerrainMeshTunnel, config.gpgpuShadowEnabled, config.gpgpuShadowStrength, config.gpgpuParticleRulesLive, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuPredationEnabled, config.gpgpuPredationOutcome, config.gpgpuPredationStrike, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuGroupsData, config.gpgpuLight2Enabled, config.gpgpuLight3Enabled, config.gpgpuLight4Enabled, config.gpgpuSpinEnabled, config.gpgpuSpriteFrameMode, config.gpgpuAgeCurveSizeEnabled, config.gpgpuAgeCurveSizeFreeEnabled, config.gpgpuAgeCurveOpacityEnabled, config.gpgpuAgeCurveOpacityFreeEnabled, config.gpgpuVelColorEnabled, config.gpgpuGradEnabled, config.gpgpuGradDriver, config.gpgpuLightEnabled, config.gpgpuAgeEnabled, config.gpgpuAgeColorEnabled, config.gpgpuSpriteRotInitial, config.gpgpuSpriteRotSpeed, config.gpgpuSpriteImage, config.gpgpuPointShape, config.gpgpuNodeColorEnabled, config.gpgpuNodeColorGraph, config.gpgpuFieldGen, config.gpgpuFlowForceEnabled, config.gpgpuPbrEnabled, config.gpgpuPbrTarget, drawMat, oitPointsMat]);
 
   const drawGeo = useMemo(() => {
     const count = texSize * texSize;

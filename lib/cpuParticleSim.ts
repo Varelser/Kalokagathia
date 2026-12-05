@@ -846,9 +846,28 @@ export function stepCpuParticles(
       // Safety net: a particle that escapes the attractor volume is
       // pulled softly back toward the core instead of flying off.
       const d2 = pos[i3] * pos[i3] + pos[i3 + 1] * pos[i3 + 1] + pos[i3 + 2] * pos[i3 + 2];
-      if (d2 > bound * bound) {
-        const s = bound / Math.sqrt(d2);
-        pos[i3] *= s; pos[i3 + 1] *= s; pos[i3 + 2] *= s;
+      if (d2 > bound * bound || !Number.isFinite(d2)) {
+        if (Number.isFinite(d2)) {
+          const s = bound / Math.sqrt(d2);
+          pos[i3] *= s; pos[i3 + 1] *= s; pos[i3 + 2] *= s;
+        } else {
+          // Non-finite d2 (MED-10, review S1 C-3): the naive
+          // scale is bound / Infinity = 0 and Infinity * 0
+          // turned the particle NaN, after which no comparison
+          // ever brought it back. When the components are
+          // finite (their squares overflowed), rescale through
+          // the largest component; when a component itself is
+          // non-finite there is no direction, so return the
+          // particle to the core.
+          const m = Math.max(Math.abs(pos[i3]), Math.abs(pos[i3 + 1]), Math.abs(pos[i3 + 2]));
+          if (Number.isFinite(m) && m > 0) {
+            const nx = pos[i3] / m; const ny = pos[i3 + 1] / m; const nz = pos[i3 + 2] / m;
+            const s = bound / (m * Math.sqrt(nx * nx + ny * ny + nz * nz));
+            pos[i3] *= s; pos[i3 + 1] *= s; pos[i3 + 2] *= s;
+          } else {
+            pos[i3] = 0; pos[i3 + 1] = 0; pos[i3 + 2] = 0;
+          }
+        }
         vel[i3] *= 0.4; vel[i3 + 1] *= 0.4; vel[i3 + 2] *= 0.4;
       }
     }
@@ -937,10 +956,23 @@ export function stepCpuParticles(
     pos[i3 + 2] += vel[i3 + 2] * step;
     // Soft containment sphere (the GPGPU bounce, degraded).
     const d2 = pos[i3] * pos[i3] + pos[i3 + 1] * pos[i3 + 1] + pos[i3 + 2] * pos[i3 + 2];
-    if (d2 > 1.69) {
-      const d = Math.sqrt(d2);
-      const s = 1.3 / d;
-      pos[i3] *= s; pos[i3 + 1] *= s; pos[i3 + 2] *= s;
+    if (d2 > 1.69 || !Number.isFinite(d2)) {
+      if (Number.isFinite(d2)) {
+        const d = Math.sqrt(d2);
+        const s = 1.3 / d;
+        pos[i3] *= s; pos[i3 + 1] *= s; pos[i3 + 2] *= s;
+      } else {
+        // Non-finite d2: same recovery as the attractor
+        // safety net (MED-10, review S1 C-3).
+        const m = Math.max(Math.abs(pos[i3]), Math.abs(pos[i3 + 1]), Math.abs(pos[i3 + 2]));
+        if (Number.isFinite(m) && m > 0) {
+          const nx = pos[i3] / m; const ny = pos[i3 + 1] / m; const nz = pos[i3 + 2] / m;
+          const s = 1.3 / (m * Math.sqrt(nx * nx + ny * ny + nz * nz));
+          pos[i3] *= s; pos[i3 + 1] *= s; pos[i3 + 2] *= s;
+        } else {
+          pos[i3] = 0; pos[i3 + 1] = 0; pos[i3 + 2] = 0;
+        }
+      }
       vel[i3] *= -0.35; vel[i3 + 1] *= -0.35; vel[i3 + 2] *= -0.35;
     }
   }

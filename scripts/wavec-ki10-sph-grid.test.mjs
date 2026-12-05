@@ -111,9 +111,11 @@ const {
 
   // Budget clamp: huge pool + huge span -> the budget,
   // not the mean-occupancy rule, sets the capacity.
+  // PIN RE-RECORDED 2026-12-05 (FIX-S1-B1A re-implementation 2):
+  // the slot budget doubled to 2^24, so the clamped cap is 32.
   const big = resolveSphGrid(5, 2000, 4194304);
   check('plan: budget clamp engages and is flagged',
-    big.capClampedByBudget && big.cap === 16 && big.cellCount === 512000,
+    big.capClampedByBudget && big.cap === 32 && big.cellCount === 512000,
     `cap=${big.cap} cells=${big.cellCount} flag=${big.capClampedByBudget}`);
 
   const a = resolveSphGrid(40, 150, 65536);
@@ -165,9 +167,9 @@ let stockVel = '';
 
 // ── Calibration constants / WGSL pins ───────────────────
 {
-  check('TRIM ships unfixed at 1.0 and the WGSL literal mirrors it',
-    SPH_GRID_DENSITY_TRIM === 1.0
-    && SPH_GRID_VEL_BINDINGS_WGSL.includes(`SPH_GRID_DENSITY_TRIM : f32 = ${SPH_GRID_DENSITY_TRIM.toFixed(1)};`));
+  check('TRIM fixed at the column-32 candidate (6.597838903031102) and the WGSL literal mirrors it',
+    SPH_GRID_DENSITY_TRIM === 6.597838903031102
+    && SPH_GRID_VEL_BINDINGS_WGSL.includes(`SPH_GRID_DENSITY_TRIM : f32 = ${SPH_GRID_DENSITY_TRIM};`));
   check('grid block applies the density scale from the velocity uniforms',
     SPH_GRID_VEL_BLOCK_WGSL.includes('f32(u.nBodySamples) / f32(u.texSize * u.texSize)'));
   check('grid block keeps the stock force law (kernel, gain, forms)',

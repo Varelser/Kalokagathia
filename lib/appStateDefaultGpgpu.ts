@@ -324,6 +324,13 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   // independent second model beside the AB cohesion above —
   // the two add, and each can be zeroed on its own.
   gpgpuSphSurfaceTensionAkinci: 0,
+  // Akinci coefficient mode (surface force family):
+  // 'coefficient' = the key is the strength (legacy).
+  gpgpuSphSurfaceTensionAkinciMode: 'coefficient',
+  // Sheeter (surface force family): 0 = off (chunk absent).
+  gpgpuSheeterStrength: 0,
+  gpgpuSheeterSurfaceThreshold: 0.15,
+  gpgpuSheeterRange: 40.0,
   // Grains (Phase AQ, DEM-style contact solver): disabled = off.
   gpgpuGrainsEnabled: false,
   gpgpuGrainsSize: 8.0,

@@ -560,6 +560,15 @@ const VEL_FRAG_PREAMBLE_RULE_LIVE = /* glsl */ `  // Live particle rules (Gramma
   uniform sampler2D uRuleLiveTex;
   uniform bool  uRuleLiveEnabled;
 `;
+const VEL_FRAG_PREAMBLE_RULE_LIVE_RETURNED = /* glsl */ `  // Live particle rules — returned (B-REM-4 plan 4'):
+  // the rule evaluation pass does not stand for this
+  // configuration (no consumed live action), so no REP
+  // texture exists, uRuleLiveEnabled resolves false, and
+  // the live segment below runs its gates-at-1.0 form —
+  // the uRuleLiveTex sampler is returned. The enabled
+  // flag itself stays declared (it is not a sampler).
+  uniform bool  uRuleLiveEnabled;
+`;
 const VEL_FRAG_PREAMBLE_MERGED = /* glsl */ `  // Merged supply (Grammar 2.0 stage 2, texture-unit
   // follow-up): ONE sampler serves both the live aggregate
   // and the column data — the REP's taller target carries
@@ -766,6 +775,14 @@ const VEL_FRAG_PREAMBLE_AKINCI = /* glsl */ `  // Surface tension, Akinci form (
   // stock preamble carries no trace of it.
   uniform float uSphSurfaceTensionAkinci;
 `;
+// Surface force family: the Sheeter uniform set (spliced in
+// only while the 'sheeter' chunk stands).
+const VEL_FRAG_PREAMBLE_SHEETER = /* glsl */ `
+uniform float uSheeterStrength;
+uniform float uSheeterSurfaceThreshold;
+uniform float uSheeterRange;
+uniform float uSheeterRestDensity;
+`;
 const VEL_FRAG_PREAMBLE_LIQUID = /* glsl */ `  // Liquid solver (Stage 6, L0): the DFSPH solver's control
   // set — substep length, the density / divergence iteration
   // counts and the error tolerance the iterations stop at.
@@ -957,6 +974,14 @@ export interface VelocityPreambleVariantOptions {
   // uniform set, gated identically (only while an effective
   // live rule list exists).
   particleRulesLive?: boolean;
+  // B-REM-4 (plan 4', 2026-12-04): while the live variant
+  // stands but the rule evaluation pass does not (no
+  // consumed live action — resolved in
+  // velocityVariantOptions through
+  // lib/gpgpuMergedSupply.ts liveRepFragmentStands), the
+  // live sampler declaration is returned and the live
+  // segment assembles in its gates-at-1.0 form.
+  liveSamplerReturned?: boolean;
   // Grammar 2.0 stage 2 (texture-unit follow-up): the merged
   // supply chunk, gated identically (only while the merged
   // supply stands — implies particleRulesLive AND a column
@@ -1009,6 +1034,9 @@ export interface VelocityPreambleVariantOptions {
   // preamble set — never in addition to sphAkinci (the two
   // placements are mutually exclusive by construction).
   surfaceTension?: boolean;
+  // Surface force family: the Sheeter uniform set, gated
+  // identically (only while the Sheeter chunk stands).
+  sheeter?: boolean;
   // Grammar 2.0 stage 2 (slice B2): the path-asset uniform
   // set over the same column texture, gated identically
   // (only while steering follows an extended path asset).
@@ -1136,6 +1164,23 @@ export function velocityFlipBaseSamplerReturned(options?: {
   flipBaseSamplerReturned?: boolean;
 }): boolean {
   return !!options?.flipBaseSamplerReturned;
+}
+
+/**
+ * B-REM-4 (plan 4', 2026-12-04): the live sampler
+ * give-back switch. Resolved in velocityVariantOptions
+ * as: the live variant stands AND the rule evaluation
+ * pass does not (lib/gpgpuMergedSupply.ts
+ * liveRepFragmentStands — the scene's own fragment
+ * test). Both switch points (the preamble declaration
+ * chunk and the main-forces live segment) resolve
+ * through this one predicate so they cannot drift
+ * apart.
+ */
+export function velocityLiveSamplerReturned(options?: {
+  liveSamplerReturned?: boolean;
+}): boolean {
+  return !!options?.liveSamplerReturned;
 }
 export const VEL_FRAG_SLOPE_DECL_DERIVED = '  // (uSlopeTex returned — ETC-SAMPLER R2 stage 2: the slope force derives from uTerrainColliderTex)';
 
@@ -1267,6 +1312,7 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
     + (options?.flowForce ? VEL_FRAG_PREAMBLE_FLOW : '')
     + (options?.steeringSeek ? VEL_FRAG_PREAMBLE_STEERING : '')
     + (options?.sphAkinci || options?.surfaceTension ? VEL_FRAG_PREAMBLE_AKINCI : '')
+    + (options?.sheeter ? VEL_FRAG_PREAMBLE_SHEETER : '')
     + (options?.liquidSolver ? VEL_FRAG_PREAMBLE_LIQUID : '')
     + (options?.grainsPileXsph ? VEL_FRAG_PREAMBLE_PILE : '')
     + (options?.attractor2 ? VEL_FRAG_PREAMBLE_ATTRACTOR2 : '')
@@ -1278,7 +1324,7 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
     + (options?.crowdBehavior ? VEL_FRAG_PREAMBLE_CROWD_BEHAVIOR : '')
     + (options?.ocean ? VEL_FRAG_PREAMBLE_OCEAN : '')
     + (options?.mergedSupply ? VEL_FRAG_PREAMBLE_MERGED : '')
-    + (options?.particleRulesLive && !options?.mergedSupply ? VEL_FRAG_PREAMBLE_RULE_LIVE : '')
+    + (options?.particleRulesLive && !options?.mergedSupply ? (velocityLiveSamplerReturned(options) ? VEL_FRAG_PREAMBLE_RULE_LIVE_RETURNED : VEL_FRAG_PREAMBLE_RULE_LIVE) : '')
     + (options?.ruleVelEffects ? VEL_FRAG_PREAMBLE_RULE_VEL_FX : '')
     + (options?.spawnAlloc ? VEL_FRAG_PREAMBLE_SPAWN_ALLOC : '')
     + (options?.spawnEventDemand ? VEL_FRAG_PREAMBLE_SPAWN_EVENT_DEMAND : '')

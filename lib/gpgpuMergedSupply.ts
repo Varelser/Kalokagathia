@@ -43,12 +43,16 @@ import { buildRuleEvalFragment } from './gpgpuParticleRulesLive';
 import { parseGpgpuGroups } from './gpgpuGroups';
 import { resolveLiveRulesWithPredation, type PredationConfigSlice } from './gpgpuPredation';
 import { getColumnSupply, type ColumnConfigSlice } from './gpgpuPathAssets';
+import { parsePipelineGraph } from './pipelineGraph';
+import { collectPipelineAggregateBindings } from './pipelineAggregateSupply';
+import { normalizeAttrNames } from './gpgpuAttributes';
 
 export type MergedSupplyConfigSlice = PredationConfigSlice & ColumnConfigSlice & {
   gpgpuParticleRulesLive?: string;
   gpgpuAttrNames?: readonly string[];
   gpgpuAttrNames2?: readonly string[];
   gpgpuGroupsData?: string;
+  gpgpuPipelineGraph?: string;
 };
 
 export interface MergedSupplyPlan {
@@ -128,4 +132,36 @@ export function resolveMergedSupplyPlan(
 /** Whether the merged supply stands (plan shorthand). */
 export function mergedSupplyActive(config: MergedSupplyConfigSlice, texSize: number): boolean {
   return resolveMergedSupplyPlan(config, texSize) !== null;
+}
+
+/**
+ * B-REM-4 (plan 4', 2026-12-04): whether the rule
+ * evaluation pass stands for this config — the scene's
+ * own fragment test, replicated exactly: the
+ * predation-merged rule list, the scene's fragment
+ * options INCLUDING the aggregate-bindings term (rules
+ * reading agg_* variables classify live only while the
+ * supply stands, and the merged plan's call above omits
+ * that term, so reusing the plan's shape here would
+ * return the live sampler in configurations where the
+ * REP does stand). The velocity preamble's live sampler
+ * give-back resolves against this function, so the
+ * sampler is returned only while no REP texture can
+ * exist and uRuleLiveEnabled resolves false — the mask
+ * read it drops never runs. Keep this call in lockstep
+ * with sceneGpgpuSystem's buildRuleEvalFragment call.
+ */
+export function liveRepFragmentStands(config: MergedSupplyConfigSlice): boolean {
+  const aggregateGraph = parsePipelineGraph(config.gpgpuPipelineGraph);
+  const aggregateBindings = aggregateGraph
+    ? collectPipelineAggregateBindings(aggregateGraph, normalizeAttrNames(config.gpgpuAttrNames)).bindings
+    : [];
+  return buildRuleEvalFragment(resolveLiveRulesWithPredation(config), {
+    names: config.gpgpuAttrNames ?? [],
+    names2: config.gpgpuAttrNames2 ?? [],
+    groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
+    densityAvailable: true,
+    aggregateBindings,
+    aggregatesAvailable: aggregateBindings.length > 0,
+  }) !== null;
 }

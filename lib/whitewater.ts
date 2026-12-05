@@ -48,13 +48,18 @@ export function whitewaterFieldAt(field: Float32Array, i: number, j: number): { 
 
 /** Vorticity about the vertical axis, per-cell units, central
  *  differences with edge-clamped taps (mirrors wwVorticity):
- *  omega = dvz/dx - dvx/dz. */
+ *  omega = dvz/dx - dvx/dz. Each difference is divided by the
+ *  actual span between the clamped taps (2 in the interior, 1
+ *  at an edge) — MED-09, review S1 B-4: the old uniform * 0.5
+ *  halved the gradient of every boundary cell. */
 export function whitewaterVorticity(field: Float32Array, i: number, j: number): number {
   const vR = whitewaterFieldAt(field, i + 1, j);
   const vL = whitewaterFieldAt(field, i - 1, j);
   const vT = whitewaterFieldAt(field, i, j + 1);
   const vB = whitewaterFieldAt(field, i, j - 1);
-  return (vR.y - vL.y - (vT.x - vB.x)) * 0.5;
+  const spanI = Math.min(i + 1, WHITEWATER_FIELD_SIZE - 1) - Math.max(i - 1, 0);
+  const spanJ = Math.min(j + 1, WHITEWATER_FIELD_SIZE - 1) - Math.max(j - 1, 0);
+  return (vR.y - vL.y) / (spanI > 0 ? spanI : 1) - (vT.x - vB.x) / (spanJ > 0 ? spanJ : 1);
 }
 
 /** Divergence with backward differences — the same one-sided
@@ -229,17 +234,26 @@ export function whitewater3dFieldAt(
   return { x: vel[c], y: vel[c + 1], z: vel[c + 2] };
 }
 
+/** The span between a cell's edge-clamped taps along one
+ *  axis: 2 in the interior, 1 at an edge, 0 for a degenerate
+ *  single-cell axis. Central differences divide by this span
+ *  (MED-09, review S1 B-4) instead of a uniform 2. */
+const clampedTapSpan = (c: number, n: number) => Math.min(c + 1, n - 1) - Math.max(c - 1, 0);
+
 /** Full 3D curl, per-cell units, central differences with
  *  edge-clamped taps (mirrors ww3Curl). */
 export function whitewater3dCurl(
   vel: Float32Array, n: number, x: number, y: number, z: number,
 ): { x: number; y: number; z: number } {
-  const duzDy = (whitewater3dFieldAt(vel, n, x, y + 1, z).z - whitewater3dFieldAt(vel, n, x, y - 1, z).z) * 0.5;
-  const duyDz = (whitewater3dFieldAt(vel, n, x, y, z + 1).y - whitewater3dFieldAt(vel, n, x, y, z - 1).y) * 0.5;
-  const duxDz = (whitewater3dFieldAt(vel, n, x, y, z + 1).x - whitewater3dFieldAt(vel, n, x, y, z - 1).x) * 0.5;
-  const duzDx = (whitewater3dFieldAt(vel, n, x + 1, y, z).z - whitewater3dFieldAt(vel, n, x - 1, y, z).z) * 0.5;
-  const duyDx = (whitewater3dFieldAt(vel, n, x + 1, y, z).y - whitewater3dFieldAt(vel, n, x - 1, y, z).y) * 0.5;
-  const duxDy = (whitewater3dFieldAt(vel, n, x, y + 1, z).x - whitewater3dFieldAt(vel, n, x, y - 1, z).x) * 0.5;
+  const spanX = clampedTapSpan(x, n) > 0 ? clampedTapSpan(x, n) : 1;
+  const spanY = clampedTapSpan(y, n) > 0 ? clampedTapSpan(y, n) : 1;
+  const spanZ = clampedTapSpan(z, n) > 0 ? clampedTapSpan(z, n) : 1;
+  const duzDy = (whitewater3dFieldAt(vel, n, x, y + 1, z).z - whitewater3dFieldAt(vel, n, x, y - 1, z).z) / spanY;
+  const duyDz = (whitewater3dFieldAt(vel, n, x, y, z + 1).y - whitewater3dFieldAt(vel, n, x, y, z - 1).y) / spanZ;
+  const duxDz = (whitewater3dFieldAt(vel, n, x, y, z + 1).x - whitewater3dFieldAt(vel, n, x, y, z - 1).x) / spanZ;
+  const duzDx = (whitewater3dFieldAt(vel, n, x + 1, y, z).z - whitewater3dFieldAt(vel, n, x - 1, y, z).z) / spanX;
+  const duyDx = (whitewater3dFieldAt(vel, n, x + 1, y, z).y - whitewater3dFieldAt(vel, n, x - 1, y, z).y) / spanX;
+  const duxDy = (whitewater3dFieldAt(vel, n, x, y + 1, z).x - whitewater3dFieldAt(vel, n, x, y - 1, z).x) / spanY;
   return { x: duzDy - duyDz, y: duxDz - duzDx, z: duyDx - duxDy };
 }
 
@@ -264,9 +278,12 @@ export function whitewater3dSource(vel: Float32Array, n: number, x: number, y: n
 export function whitewater3dNormal(
   phi: Float32Array, n: number, x: number, y: number, z: number,
 ): { x: number; y: number; z: number } {
-  const gx = (phi[idx3(n, clampCell3(x + 1, n), y, z)] - phi[idx3(n, clampCell3(x - 1, n), y, z)]) * 0.5;
-  const gy = (phi[idx3(n, x, clampCell3(y + 1, n), z)] - phi[idx3(n, x, clampCell3(y - 1, n), z)]) * 0.5;
-  const gz = (phi[idx3(n, x, y, clampCell3(z + 1, n))] - phi[idx3(n, x, y, clampCell3(z - 1, n))]) * 0.5;
+  const spanX = clampedTapSpan(x, n) > 0 ? clampedTapSpan(x, n) : 1;
+  const spanY = clampedTapSpan(y, n) > 0 ? clampedTapSpan(y, n) : 1;
+  const spanZ = clampedTapSpan(z, n) > 0 ? clampedTapSpan(z, n) : 1;
+  const gx = (phi[idx3(n, clampCell3(x + 1, n), y, z)] - phi[idx3(n, clampCell3(x - 1, n), y, z)]) / spanX;
+  const gy = (phi[idx3(n, x, clampCell3(y + 1, n), z)] - phi[idx3(n, x, clampCell3(y - 1, n), z)]) / spanY;
+  const gz = (phi[idx3(n, x, y, clampCell3(z + 1, n))] - phi[idx3(n, x, y, clampCell3(z - 1, n))]) / spanZ;
   const len = Math.hypot(gx, gy, gz);
   if (len < 1e-9) return { x: 0, y: 0, z: 0 };
   return { x: gx / len, y: gy / len, z: gz / len };

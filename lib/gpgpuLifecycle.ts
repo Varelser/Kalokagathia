@@ -922,9 +922,106 @@ export function sphSurfaceTensionAkinciForce(
  * the strength is a property of the law, not of the solver).
  */
 export function genericSurfaceTensionActive(
-  config: Pick<ParticleConfig, 'gpgpuSphEnabled' | 'gpgpuSphSurfaceTensionAkinci'>,
+  config: Pick<ParticleConfig, 'gpgpuSphEnabled' | 'gpgpuSphSurfaceTensionAkinci' | 'gpgpuSphSurfaceTensionAkinciMode' | 'gpgpuSphRestDensity'>,
 ): boolean {
-  return (config.gpgpuSphSurfaceTensionAkinci || 0) > 0 && !config.gpgpuSphEnabled;
+  return resolveAkinciStrength(config) > 0 && !config.gpgpuSphEnabled;
+}
+
+// ── Akinci sigma calibration (surface force family,
+// 2026-12-04): the strength key is a dimensionless multiplier
+// on the two-term sum above; this block defines its relation
+// to a physical surface tension sigma, measured on the twin
+// system itself (design:
+// expanded-ruler/surface-force-family-design-20261204.md §1).
+//
+// The measurement (scripts/akinci_calibration.mjs, mini,
+// 2026-12-04): a lattice droplet (spacing 1, R = 5, N = 515)
+// equilibrated under the product EOS (p = 3 * max(0, rho -
+// rho0), the shader's form in a symmetric pairwise sum) plus
+// this twin's force; sigma_fit = p_in * R / 2 (Laplace).
+// Findings:
+//  - sigma_fit is NOT linear in the strength: at h = 1.6
+//    (rho0 = 6.28) sigma = 0.111 / 0.194 / 0.364 / 0.676 for
+//    strength 0.5 / 1 / 2 / 4 — the ratio falls ~24%, outside
+//    the design's 5% linearity band, so per the design's own
+//    branch the conversion is a TABLE, not a constant.
+//  - sigma_fit separates as T(strength) / rho0: at strength 1,
+//    sigma * rho0 = 1.163 / 1.219 / 1.149 / 1.154 for h = 1.2 /
+//    1.6 / 2.0 / 2.5 (rho0 = 1.83 / 6.28 / 12.5 / 25.3), and
+//    an off-axis cross-check at (h = 2.0, strength 2)
+//    measured 0.1839 against the separable prediction 0.1827
+//    (+0.7%).
+// The table is the strength sweep's shape rescaled so T(1)
+// is the cross-h mean 1.171; residuals against every measured
+// point are within 4%. The calibration promises the STATIC
+// sigma (the Laplace sigma_fit) only — the dynamic ratio
+// kappa is a property of each tension form (the S4 science
+// line's kappa ~= 0.54 belongs to its own form) and is
+// deliberately not imported here.
+export const SPH_AKINCI_SIGMA_TABLE: ReadonlyArray<readonly [number, number]> = [
+  [0.5, 0.6722],
+  [1, 1.171],
+  [2, 2.1938],
+  [4, 4.0766],
+];
+
+/** T(strength) from the table, log-log interpolated (power
+ *  segments; the end segments' slopes extrapolate). */
+export function akinciSigmaTableT(strength: number): number {
+  const a = clampSphSurfaceTension(strength);
+  if (a <= 0) return 0;
+  const tab = SPH_AKINCI_SIGMA_TABLE;
+  let i = 0;
+  if (a >= tab[tab.length - 1][0]) i = tab.length - 2;
+  else while (i < tab.length - 2 && a > tab[i + 1][0]) i++;
+  const [a0, t0] = tab[i];
+  const [a1, t1] = tab[i + 1];
+  const p = Math.log(t1 / t0) / Math.log(a1 / a0);
+  return t0 * Math.pow(a / a0, p);
+}
+
+/** The inverse of akinciSigmaTableT. */
+export function akinciStrengthForTableT(t: number): number {
+  if (!Number.isFinite(t) || t <= 0) return 0;
+  const tab = SPH_AKINCI_SIGMA_TABLE;
+  let i = 0;
+  if (t >= tab[tab.length - 1][1]) i = tab.length - 2;
+  else while (i < tab.length - 2 && t > tab[i + 1][1]) i++;
+  const [a0, t0] = tab[i];
+  const [a1, t1] = tab[i + 1];
+  const p = Math.log(t1 / t0) / Math.log(a1 / a0);
+  return a0 * Math.pow(t / t0, 1 / p);
+}
+
+/** The static (Laplace) sigma a strength corresponds to at a
+ *  rest density: sigma_fit = T(strength) / rho0. */
+export function akinciSigmaForStrength(strength: number, restDensity: number): number {
+  const a = clampSphSurfaceTension(strength);
+  if (a <= 0) return 0;
+  return akinciSigmaTableT(a) / Math.max(0.0001, restDensity || 0);
+}
+
+/** The strength a target static sigma needs at a rest density. */
+export function akinciStrengthForSigma(sigma: number, restDensity: number): number {
+  if (!Number.isFinite(sigma) || sigma <= 0) return 0;
+  return akinciStrengthForTableT(sigma * Math.max(0.0001, restDensity || 0));
+}
+
+/**
+ * The effective Akinci strength the runtime applies. In
+ * 'coefficient' mode (the default) the key value IS the
+ * strength — the legacy behaviour, bit-for-bit. In 'sigma'
+ * mode the key value is read as the static sigma and
+ * converted through the calibration table at the scene's
+ * rest density. Both placements (the SPH loop and the
+ * generic chunk) consume this one resolved value.
+ */
+export function resolveAkinciStrength(
+  config: Pick<ParticleConfig, 'gpgpuSphSurfaceTensionAkinci' | 'gpgpuSphSurfaceTensionAkinciMode' | 'gpgpuSphRestDensity'>,
+): number {
+  const raw = clampSphSurfaceTension(config.gpgpuSphSurfaceTensionAkinci || 0);
+  if (raw <= 0 || config.gpgpuSphSurfaceTensionAkinciMode !== 'sigma') return raw;
+  return akinciStrengthForSigma(raw, config.gpgpuSphRestDensity || 0);
 }
 
 // ── Lifetime jitter (Layer 1 WP4, phase A) ──────────────────────

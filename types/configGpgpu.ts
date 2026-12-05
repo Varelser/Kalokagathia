@@ -579,6 +579,26 @@ export interface ParticleConfigGpgpu {
   // Akinci chunks exist only in the variant shader string, so
   // the stock velocity shader stays byte-identical.
   gpgpuSphSurfaceTensionAkinci: number;
+  // Akinci coefficient mode (surface force family,
+  // 2026-12-04): 'coefficient' (default) reads the key above
+  // as the strength itself; 'sigma' reads it as the static
+  // surface tension sigma and converts through the twin's
+  // calibration table (lib/gpgpuLifecycle.ts:
+  // resolveAkinciStrength). The shader only ever receives
+  // the resolved strength.
+  gpgpuSphSurfaceTensionAkinciMode: 'coefficient' | 'sigma';
+  // Sheeter (surface force family, 2026-12-04): a dedicated
+  // surface force promoting thin sheets, as the general
+  // 'sheeter' force chunk with its own neighbour scan (TS
+  // twin: lib/gpgpuSheeter.ts). Strength 0 (default) = the
+  // chunk is never spliced and the velocity shader stays
+  // byte-identical.
+  gpgpuSheeterStrength: number;
+  // The density-deficit threshold where the Sheeter's
+  // surface weight starts (0..1).
+  gpgpuSheeterSurfaceThreshold: number;
+  // The Sheeter's neighbour scan radius (world units).
+  gpgpuSheeterRange: number;
   // Grains (Phase AQ): a DEM-style penalty contact + Coulomb
   // friction solver in the velocity pass — grain-grain contact
   // resolved as forces over the same statistical subsample

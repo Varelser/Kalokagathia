@@ -558,6 +558,15 @@ export const GlobalDisplayPostFxSection: React.FC<GlobalDisplayEffectsSharedProp
           options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
           onChange={(v) => updateConfig('postBnDitherEnabled', v)}
         />
+        <Toggle
+          label="Micro Contrast"
+          value={config.postMicroContrastEnabled}
+          options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+          onChange={(v) => updateConfig('postMicroContrastEnabled', v)}
+        />
+        {config.postMicroContrastEnabled && (
+          <Slider label="Micro Contrast Strength" value={config.postMicroContrastStrength} min={0} max={2} step={0.05} onChange={(v) => updateConfig('postMicroContrastStrength', v)} />
+        )}
         <Slider label="Exposure" value={config.postExposure} min={0.1} max={3} step={0.01} onChange={(v) => updateConfig('postExposure', v)} />
         {(Math.abs(config.postExposure - 1) > 0.001 || config.postToneMapping === 'aces') && (
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">

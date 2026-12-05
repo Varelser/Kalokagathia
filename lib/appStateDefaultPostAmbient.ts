@@ -29,6 +29,8 @@ export const APP_STATE_DEFAULT_POST_AMBIENT: Partial<ParticleConfig> = {
   // Motion blur (stage 4, S5): stage absent while disabled.
   postMbEnabled: false,
   postMbStrength: 1,
+  postMicroContrastEnabled: false,
+  postMicroContrastStrength: 1,
   postMbSamples: 8,
   postMbParticleOnly: false,
   // DOF particle tracking (stage 4, S5): supply off while

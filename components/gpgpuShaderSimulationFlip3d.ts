@@ -169,12 +169,18 @@ void main() {
 // passes: normals from phi's gradient, curvature as the
 // divergence of the normal field.
 export const FLIP3D_SURFACE_GLSL = /* glsl */ `
+// Span between a cell's edge-clamped taps along one axis
+// (2 interior, 1 at an edge); differences divide by it
+// instead of a uniform 2 (MED-09D, review S1 B-4 family).
+float flipTapSpan(float c) {
+  return min(c + 1.0, uGridN - 1.0) - max(c - 1.0, 0.0);
+}
 vec3 flip3dNormalAt(sampler2D phiTex, vec3 cell) {
   vec3 g = vec3(
-    pyroFetch(phiTex, cell + vec3(1.0, 0.0, 0.0)).r - pyroFetch(phiTex, cell - vec3(1.0, 0.0, 0.0)).r,
-    pyroFetch(phiTex, cell + vec3(0.0, 1.0, 0.0)).r - pyroFetch(phiTex, cell - vec3(0.0, 1.0, 0.0)).r,
-    pyroFetch(phiTex, cell + vec3(0.0, 0.0, 1.0)).r - pyroFetch(phiTex, cell - vec3(0.0, 0.0, 1.0)).r
-  ) * 0.5;
+    (pyroFetch(phiTex, cell + vec3(1.0, 0.0, 0.0)).r - pyroFetch(phiTex, cell - vec3(1.0, 0.0, 0.0)).r) / max(flipTapSpan(cell.x), 1.0),
+    (pyroFetch(phiTex, cell + vec3(0.0, 1.0, 0.0)).r - pyroFetch(phiTex, cell - vec3(0.0, 1.0, 0.0)).r) / max(flipTapSpan(cell.y), 1.0),
+    (pyroFetch(phiTex, cell + vec3(0.0, 0.0, 1.0)).r - pyroFetch(phiTex, cell - vec3(0.0, 0.0, 1.0)).r) / max(flipTapSpan(cell.z), 1.0)
+  );
   float len = length(g);
   return len < 1e-9 ? vec3(0.0) : g / len;
 }
@@ -185,7 +191,9 @@ float flip3dCurvatureAt(sampler2D phiTex, vec3 cell) {
   float nym = flip3dNormalAt(phiTex, cell - vec3(0.0, 1.0, 0.0)).y;
   float nzp = flip3dNormalAt(phiTex, cell + vec3(0.0, 0.0, 1.0)).z;
   float nzm = flip3dNormalAt(phiTex, cell - vec3(0.0, 0.0, 1.0)).z;
-  return (nxp - nxm) * 0.5 + (nyp - nym) * 0.5 + (nzp - nzm) * 0.5;
+  return (nxp - nxm) / max(flipTapSpan(cell.x), 1.0)
+    + (nyp - nym) / max(flipTapSpan(cell.y), 1.0)
+    + (nzp - nzm) / max(flipTapSpan(cell.z), 1.0);
 }
 `;
 
@@ -223,10 +231,10 @@ void main() {
   vec2 phiChi = pyroFetch(uPhiTex, cell).rg;
   if (abs(phiChi.r) <= 2.0 && phiChi.g > 0.001) {
     vec3 gradChi = vec3(
-      pyroFetch(uPhiTex, cell + vec3(1.0, 0.0, 0.0)).g - pyroFetch(uPhiTex, cell - vec3(1.0, 0.0, 0.0)).g,
-      pyroFetch(uPhiTex, cell + vec3(0.0, 1.0, 0.0)).g - pyroFetch(uPhiTex, cell - vec3(0.0, 1.0, 0.0)).g,
-      pyroFetch(uPhiTex, cell + vec3(0.0, 0.0, 1.0)).g - pyroFetch(uPhiTex, cell - vec3(0.0, 0.0, 1.0)).g
-    ) * 0.5;
+      (pyroFetch(uPhiTex, cell + vec3(1.0, 0.0, 0.0)).g - pyroFetch(uPhiTex, cell - vec3(1.0, 0.0, 0.0)).g) / max(min(cell.x + 1.0, uGridN - 1.0) - max(cell.x - 1.0, 0.0), 1.0),
+      (pyroFetch(uPhiTex, cell + vec3(0.0, 1.0, 0.0)).g - pyroFetch(uPhiTex, cell - vec3(0.0, 1.0, 0.0)).g) / max(min(cell.y + 1.0, uGridN - 1.0) - max(cell.y - 1.0, 0.0), 1.0),
+      (pyroFetch(uPhiTex, cell + vec3(0.0, 0.0, 1.0)).g - pyroFetch(uPhiTex, cell - vec3(0.0, 0.0, 1.0)).g) / max(min(cell.z + 1.0, uGridN - 1.0) - max(cell.z - 1.0, 0.0), 1.0)
+    );
     float kappa = pyroFetch(uCurvTex, cell).r;
     vel += uDelta * uSigma * kappa * gradChi;
   }

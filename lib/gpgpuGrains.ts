@@ -1351,7 +1351,12 @@ export function grainsDemAccumulate(
   accumulator: number, delta: number, maxSubsteps: number,
 ): { substeps: number; accumulator: number } {
   const cap = Math.max(1, Math.floor(maxSubsteps));
-  let acc = Math.max(0, accumulator) + Math.min(Math.max(delta, 0), 0.1);
+  // Non-finite inputs reset to neutral (MED-10, review S1
+  // C-4): a NaN accumulator or delta passed straight through
+  // Math.max/Math.min and poisoned every later frame.
+  const accIn = Number.isFinite(accumulator) ? accumulator : 0;
+  const deltaIn = Number.isFinite(delta) ? delta : 0;
+  let acc = Math.max(0, accIn) + Math.min(Math.max(deltaIn, 0), 0.1);
   let substeps = Math.floor(acc / GRAINS_DEM_DT);
   if (substeps > cap) {
     substeps = cap;
@@ -1372,8 +1377,11 @@ export function grainsDemQualityStep(
   ladderIndex: number, emaMs: number, framesPast: number, keyMaxSubsteps: number,
 ): { ladderIndex: number; framesPast: number; maxSubsteps: number } {
   const ladder = GRAINS_DEM_QUALITY_LADDER;
-  let idx = Math.min(Math.max(ladderIndex, 0), ladder.length - 1);
-  let past = framesPast;
+  // Non-finite inputs reset to neutral (MED-10, review S1
+  // C-4): a NaN ladderIndex indexed the ladder at NaN and
+  // the step returned a NaN maxSubsteps forever.
+  let idx = Math.min(Math.max(Math.floor(Number.isFinite(ladderIndex) ? ladderIndex : 0), 0), ladder.length - 1);
+  let past = Number.isFinite(framesPast) ? framesPast : 0;
   if (emaMs > GRAINS_DEM_QUALITY_DOWN_MS && idx < ladder.length - 1) {
     past += 1;
     if (past >= GRAINS_DEM_QUALITY_HYSTERESIS_FRAMES) { idx += 1; past = 0; }
@@ -1386,6 +1394,6 @@ export function grainsDemQualityStep(
   return {
     ladderIndex: idx,
     framesPast: past,
-    maxSubsteps: Math.min(keyMaxSubsteps, ladder[idx]),
+    maxSubsteps: Number.isFinite(keyMaxSubsteps) ? Math.min(keyMaxSubsteps, ladder[idx]) : ladder[idx],
   };
 }

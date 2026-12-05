@@ -1,5 +1,5 @@
 import React from 'react';
-import { EffectComposer, Bloom, BrightnessContrast, ChromaticAberration, DepthOfField, Noise, Vignette } from '@react-three/postprocessing';
+import { EffectComposer, Bloom, BrightnessContrast, ChromaticAberration, Noise, Vignette } from '@react-three/postprocessing';
 import { useThree } from '@react-three/fiber';
 import { BlendFunction } from 'postprocessing';
 import * as THREE from 'three';
@@ -27,6 +27,9 @@ import { KaleidoscopePass } from './kaleidoscopePass';
 import { SlitScanPass } from './slitScanPass';
 import { RadialBlurPass } from './radialBlurPass';
 import { MotionBlurPass } from './motionBlurPass';
+import { DofEffect } from './DofEffect';
+import { MicroContrastPass } from './microContrastPass';
+import { resolveMicroContrastSettings } from '../lib/microContrast';
 import { resolveMotionBlurSettings } from '../lib/motionBlur';
 import { resolveEffectiveDofFocusDistance, useDofFocusSource } from '../lib/dofTracking';
 import { resolvePhysicalBokehScale, resolvePhysicalExposure } from '../lib/cameraPhysicalModel';
@@ -115,6 +118,30 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
     config,
     dofFocusSource ? dofFocusSource.viewDepth : null,
   );
+  // Micro-contrast (Area 3 Phase 3C): the stage is inserted
+  // by the stack only while the resolved settings are on
+  // (lib/postFxStack.ts), so this pass renders only then.
+  const microContrastPass = React.useMemo(() => new MicroContrastPass(), []);
+  React.useEffect(() => () => microContrastPass.dispose(), [microContrastPass]);
+  microContrastPass.strength = resolveMicroContrastSettings(config).strength;
+  // DOF stage (GS-14 candidate A adopted form): the in-house
+  // DofEffect replaces the library wrapper. focalLength goes to
+  // the constructor (resolved there as the library focusRange);
+  // focusDistance and bokehScale are assigned live, mirroring
+  // the wrapper's effective configuration.
+  const dofCamera = useThree((state) => state.camera);
+  const dofEffect = React.useMemo(
+    () =>
+      new DofEffect(dofCamera, {
+        focalLength: config.postDofFocalLength,
+        resolutionScale: 0.5,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dofCamera],
+  );
+  React.useEffect(() => () => dofEffect.dispose(), [dofEffect]);
+  dofEffect.cocMaterial.focusDistance = effectiveDofFocusDistance;
+  dofEffect.bokehScale = resolvePhysicalBokehScale(config);
   const lightFxPass = React.useMemo(() => new LightFxPass(), []);
   React.useEffect(() => () => lightFxPass.dispose(), [lightFxPass]);
   lightFxPass.lightPos.set(config.postLightX, config.postLightY);
@@ -428,14 +455,7 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
               />
             );
           case 'depth-of-field':
-            return (
-              <DepthOfField
-                key={stage}
-                focusDistance={effectiveDofFocusDistance}
-                focalLength={config.postDofFocalLength}
-                bokehScale={resolvePhysicalBokehScale(config)}
-              />
-            );
+            return <primitive key={stage} object={dofEffect} />;
           case 'motion-blur':
             return <primitive key={stage} object={motionBlurPass} />;
           case 'vignette':
@@ -483,6 +503,8 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
             return <primitive key={stage} object={radialBlurPass} />;
           case 'light-fx':
             return <primitive key={stage} object={lightFxPass} />;
+          case 'micro-contrast':
+            return <primitive key={stage} object={microContrastPass} />;
           case 'output-grade':
             return <primitive key={stage} object={outputGradePass} />;
           case 'chroma-key':

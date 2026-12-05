@@ -85,7 +85,11 @@ const {
 } = lib;
 
 // ── 1. Shared texts vs legacy literals ───────────────────
-const LEGACY_SUV = '        vec2 sUv = (vec2(mod(si, uTexSizeF), floor(si / uTexSizeF)) + 0.5) / uTexSizeF;\n';
+// PIN RE-RECORDED 2026-12-03 (MED-09): the sample-UV literal
+// moved deliberately — si is floored before the decomposition
+// (review S1 B-3), so the "legacy" literal below is the B8
+// shared text as amended by that fix.
+const LEGACY_SUV = '        vec2 sUv = (vec2(mod(floor(si), uTexSizeF), floor(floor(si) / uTexSizeF)) + 0.5) / uTexSizeF;\n';
 const LEGACY_SKIP = '        if (length(sUv - vUv) < 1.5 / uTexSizeF) continue;\n';
 const LEGACY_OPEN = '      float stride = uTexSizeF / float(uNBodySamples);\n'
   + '      for (int i = 0; i < 64; i++) {\n'
@@ -99,24 +103,29 @@ check('1 the opening is composed from the shared UV line',
   NEIGHBOR_STRIDE_OPEN_GLSL.endsWith(NEIGHBOR_SUV_GLSL));
 
 // ── 2. Pre-B8 sha256 pins of the assembled strings ───────
+// PIN RE-RECORDED 2026-12-03 (MED-09): the sixteen pins of
+// the strings containing the neighbour sample-UV line moved
+// with the si floor fix (review S1 B-3). SIM_POS_FRAG,
+// VEL_FRAG_HELPERS, DRAW_VERT and DRAW_FRAG do not contain
+// the line and keep their pre-B8 values.
 const PINS = {
-  SIM_VEL_FRAG: '5c1925996726e4f97ff037d8dccfeb848e63a8aca3e755a32736e84c5c49e637',
-  SIM_VEL_FRAG_PHASE19: 'd7380fd3c7872116d00995439deef20086e21e01ca817d3a459fd4d80fde5838',
-  SIM_VEL_FRAG_PHASE20: '28ba0887e52e64fb5db234ff9e787cea044b5b7495fb7daa2c3dd9d8203cf20d',
-  SIM_VEL_FRAG_PHASE24: '27c9b641dc1347eca2c4ec3617c79786053308a9b561a9eea8c45730c886fad1',
-  SIM_VEL_FRAG_PHASE27: '89005a34ddc71ebd74a7b35af970697ebc0bca8ada27e3a5ed8915f29bc02ffa',
-  SIM_VEL_FRAG_PHASE29: 'd1abf7b786f1d72c0309672130cdbf4f301d1fb2b4fb3f307566d42bc09088d6',
+  SIM_VEL_FRAG: '153807f9e817d9b85b0ce90bb18feb3f37d6c960a5f9f94a4263ce4d55511df8',
+  SIM_VEL_FRAG_PHASE19: '1a7884165e533698d16ead5c96f630e58b98654e1bbdda537160432bec88c9c4',
+  SIM_VEL_FRAG_PHASE20: '5a5a09902265e47f35fd4378b05dca50bdde4f5fc6c2c81ae9f74bce59418a53',
+  SIM_VEL_FRAG_PHASE24: 'e735a1be408fa464cd8122f603bcaf919a2f9322879e267d2319fc60ac98b75f',
+  SIM_VEL_FRAG_PHASE27: 'f03466494f8745c2a7274143ccfbc5f73e74820fba55c0f46c60925e50cae33b',
+  SIM_VEL_FRAG_PHASE29: '7d4747ec0856171bb6e98980e9993ec164cd66313da62f3956f81444cfe77688',
   SIM_POS_FRAG: 'f01a1a6ccd9e0df88a5ff7c91157e21607a5b2652790d5beb2148f156f3a1e49',
-  SIM_POS_FRAG_PHASE19: '3937de8045d8a56dc8bb09cae5ceda58164bdc2be41ce46a85d0eb6a8a9d9580',
-  SIM_POS_FRAG_PHASE19_CELL: '0e57cd58911633662e2caf337f0c985122dd7598510f3e7757a7dc326464cede',
-  VEL_FRAG_FORCE_NBODY: '4a91a56e0d11e4518775fdbd7c77c2452b9c01573e54303404766096481b372d',
-  VEL_FRAG_FORCE_BOIDS: '8023eda91df935cd30a11fd588039fbfa3dc7e8579038a27b88af6ad2e5d50d3',
-  VEL_FRAG_FORCE_KURAMOTO: 'e3b427aae742eca47528445a957aef391757ea9b49986bcd1b909cce7b1e0232',
-  VEL_FRAG_FORCE_PARTICLE_LIFE: '8df1787886ce59b904573f2084de467177e1cb032df3ff812d58215687d40a8a',
-  VEL_FRAG_MAIN_FORCES: 'f729101ff2e9f24d07f523fe65e4ac32640fd4a02e6c97d410eda25a488d01ba',
-  VEL_FRAG_MAIN_SPH_GRAINS: 'd6ca5aff6e24c4c7781f06f20112b58705a96de29b7aae59c11b9b755475e466',
-  VEL_FRAG_MAIN_SPH_GRAINS_PHASE19: '2e3a3220aacd927723fbf896ac2ee0ba86c3ea63709751e8161765ba5e4f080a',
-  VEL_FRAG_MAIN_SPH_GRAINS_PHASE24: '34d3a5d57d9ade9f9b56933e14d128ee26d3c25c46cbfb4477cf163e83adc2fd',
+  SIM_POS_FRAG_PHASE19: '9d9e2707b2f5455357abed4015ed27328daabdef88ef717cd134ad143e7d8516',
+  SIM_POS_FRAG_PHASE19_CELL: '463380cc559417b221a10cf7c7836df4e5e08a77e15376502e049cb1e62ced2d',
+  VEL_FRAG_FORCE_NBODY: '76692ff69ed4eb48445b79347e0dc678a17886fa7da0d7deb009810ef1a6f237',
+  VEL_FRAG_FORCE_BOIDS: '7f36ecffb97f3dbbea7b5f2e8bd43d140834782ecdfdcabfedbf7a4c8d4bdb86',
+  VEL_FRAG_FORCE_KURAMOTO: '208319eec757b53724c886a3c9cca588f188a56e6748fbfdde4f5eb47523991f',
+  VEL_FRAG_FORCE_PARTICLE_LIFE: 'bbe0c436ae51edb7910d8ef433e223c200a3f774e43dd9f73cd7ef39f063347a',
+  VEL_FRAG_MAIN_FORCES: 'a820fa8f9729b30d87877c55d779d192b9f6b4e96a0e360f78f167877f679f75',
+  VEL_FRAG_MAIN_SPH_GRAINS: '6617ea6656c6100ba7624d92365c212931f91743ffa39a7a060430c0c7bae6a7',
+  VEL_FRAG_MAIN_SPH_GRAINS_PHASE19: '12d8ca6a547575497bc38be7418c85060c452e07a4554b9ce86967bbb4ab3471',
+  VEL_FRAG_MAIN_SPH_GRAINS_PHASE24: 'c8ba9efc1d2f31ff713b5660a50974b97f80d04a61e8fd758856cab6878ecba8',
   VEL_FRAG_HELPERS: 'c273a454a4441c563989d45f52731c8e6300103e666472a32faf64b8c4747c0b',
   DRAW_VERT: '24ad38d4b2840ab2a41d4b9ee7e40727b6ded006a3cd8ac525ad2367b780b529',
   DRAW_FRAG: 'ca59f9933380321e9a686f7bd664409f96055bdf32f5e88ce1d01b9b606ad56c',
@@ -133,17 +142,23 @@ for (const [name, pin] of Object.entries(PINS)) {
   check(`2 pre-B8 sha256 pin: ${name}`, sha256(ASSEMBLED[name]) === pin, sha256(ASSEMBLED[name]));
 }
 check('2 pre-B8 sha256 pin: buildVelocityFragment(custom)',
-  sha256(buildVelocityFragment('vel += vec3(1.0);')) === '3a83951374be79d0dfae636f7dce1a0875b98298a6db129913a57068563b60c5');
+  sha256(buildVelocityFragment('vel += vec3(1.0);')) === '8e7e04be809045b39925eb6372b8509ba405d5e3283260689f8be35e6725e9d8');
 check('2 pre-B8 sha256 pin: buildVelocitySphGrains(xsph)',
-  sha256(buildVelocitySphGrains({ grainsPileXsph: true })) === '482b299766b96993d8ce227ac74ded85a35eb4562b9a889c84fdc44e98431ee7');
+  sha256(buildVelocitySphGrains({ grainsPileXsph: true })) === 'df2b83fb74e5d786a2835bc55e74f610df3009e87dbe48146aafd3437cb459b5');
 check('2 pre-B8 sha256 pin: buildVelocitySphGrains(full+xsph)',
-  sha256(buildVelocitySphGrains({ grainsFullScan: true, grainsPileXsph: true })) === '19d37e7c95c97c98f42a31bdfb2e106d1da4fa7a884df16143f8b90b5a13e57a');
+  sha256(buildVelocitySphGrains({ grainsFullScan: true, grainsPileXsph: true })) === '208a58574c212657f6787b76a51b83212fce21fc7561e95f86ee5efb8847ca31');
 check('2 pre-B8 sha256 pin: buildPositionFragment(projection)',
   sha256(buildPositionFragment({ grainsProjection: true })) === PINS.SIM_POS_FRAG_PHASE19);
 check('2 pre-B8 sha256 pin: buildPositionFragment(cell)',
   sha256(buildPositionFragment({ grainsProjection: true, grainsCellSort: true })) === PINS.SIM_POS_FRAG_PHASE19_CELL);
+// PIN RE-RECORDED 2026-12-04 (MED-08 / FIX-R2-MED-DENSITY-PIN):
+// MED-08 changed buildDensityFragment() (sample count
+// S = min(256, count), uSamples / uSampleScale uniforms, the
+// relative inner cutoff and the sample-scale multiply), so the
+// density pin moved deliberately with that integration. Old pin:
+// 8592dd42678a069189e6fbdcf1e12e25d431dfc89cf5f0c5c28061d4c15285dd.
 check('2 untouched density fragment keeps its pin',
-  sha256(buildDensityFragment()) === '8592dd42678a069189e6fbdcf1e12e25d431dfc89cf5f0c5c28061d4c15285dd');
+  sha256(buildDensityFragment()) === 'd5ad897fedb23304d71fc32ff88bcb81293ab8ef5a0bfa34a988f7fd086a4f41');
 check('2 pre-B8 sha256 pin: PHYSICS_MOTION_BRANCH_C',
   sha256(PHYSICS_MOTION_BRANCH_C) === 'a3f6bb6b7b58cba49724123a59ba7cfb1ccacad2226fd96c434457765df33521');
 // 2026-12-01 dmHash11 dedup fix: the BRUSH / LINE vertex pins

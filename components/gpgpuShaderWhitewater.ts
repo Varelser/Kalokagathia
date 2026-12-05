@@ -49,14 +49,19 @@ const WW_SPAWN_GLSL = /* glsl */ `
   }
 
   // Vorticity about the vertical axis, per-cell units, central
-  // differences with edge-clamped taps: dvz/dx - dvx/dz.
+  // differences with edge-clamped taps: dvz/dx - dvx/dz. Each
+  // difference is divided by the actual span between the
+  // clamped taps in cells (2 interior, 1 at an edge) —
+  // MED-09, review S1 B-4.
   float wwVorticity(vec2 uv) {
     float ts = 1.0 / 64.0;
     vec2 vR = texture2D(uFluidTex, wwTapC(uv + vec2( ts, 0.0))).xy;
     vec2 vL = texture2D(uFluidTex, wwTapC(uv - vec2( ts, 0.0))).xy;
     vec2 vT = texture2D(uFluidTex, wwTapC(uv + vec2(0.0,  ts))).xy;
     vec2 vB = texture2D(uFluidTex, wwTapC(uv - vec2(0.0, ts))).xy;
-    return (vR.y - vL.y - (vT.x - vB.x)) * 0.5;
+    float spanX = (wwTapC(uv + vec2(ts, 0.0)).x - wwTapC(uv - vec2(ts, 0.0)).x) / ts;
+    float spanZ = (wwTapC(uv + vec2(0.0, ts)).y - wwTapC(uv - vec2(0.0, ts)).y) / ts;
+    return (vR.y - vL.y) / max(spanX, 1.0) - (vT.x - vB.x) / max(spanZ, 1.0);
   }
 
   // Divergence with backward differences — the same one-sided

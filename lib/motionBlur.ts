@@ -38,6 +38,22 @@
 //     MB stage is off — the capture never mounts then — and
 //     the stage treats null as a bit-identical passthrough,
 //     so the default render is unchanged.
+//
+// Defect fix (2026-12-05, column 39 visual check; design
+// kalokagathia-pro/showcase-stage1/plan-mb-fix-design-20261205.md):
+// the disc splat wrote velocity only at the particle's current
+// position, so the gather read background along most of the
+// swept interval (the moving group darkened), and the gather's
+// point samples landed on isolated points of fast particles
+// (the dotted-trail look). The splat is now a STREAK over the
+// gather interval, coverage-weighted and accumulated additively
+// (the field stores (velocity * coverage, coverage) and every
+// reader divides by the summed coverage), and each gather
+// sample integrates its own sub-interval through a gradient
+// footprint (textureGrad), so the plain average redistributes
+// the colour along the interval instead of losing it. The
+// settings keys, the centred interval and the average's form
+// are unchanged; zero velocity is still an exact passthrough.
 
 import React from 'react';
 import type * as THREE from 'three';
@@ -206,6 +222,87 @@ export function gatherMotionBlur<T extends number[]>(
   return out;
 }
 
+/** Half-span of the streak the splat draws, in UV: the
+ *  gather interval's endpoints relative to the particle's
+ *  current position — exactly motionBlurSampleOffsets at
+ *  t = 0 and t = 1. The splat covers this interval (plus the
+ *  particle radius at both ends) so every pixel the gather
+ *  can touch holds the particle's velocity. */
+export function motionBlurStreakHalfSpan(
+  velUv: readonly [number, number],
+  strength: number,
+): [number, number] {
+  return [velUv[0] * strength * 0.5, velUv[1] * strength * 0.5];
+}
+
+/**
+ * The vector between adjacent gather samples (UV): each
+ * sample of the integrated gather represents the
+ * sub-interval of this length centred on itself. [0, 0] for
+ * a single sample (it represents only its own point).
+ */
+export function motionBlurSampleSpacing(
+  velUv: readonly [number, number],
+  strength: number,
+  samples: number,
+): [number, number] {
+  const n = Math.max(1, Math.floor(samples));
+  if (n <= 1) return [0, 0];
+  return [(velUv[0] * strength) / (n - 1), (velUv[1] * strength) / (n - 1)];
+}
+
+/**
+ * Coverage of a pixel whose centre is `distancePx` from the
+ * streak capsule's spine (the fragment twin): 1 inside the
+ * radius, a one-pixel antialiased ramp at the edge, 0
+ * outside. A non-positive radius covers nothing.
+ */
+export function capsuleCoveragePx(distancePx: number, radiusPx: number): number {
+  if (!(radiusPx > 0)) return 0;
+  return Math.min(1, Math.max(0, radiusPx + 0.5 - distancePx));
+}
+
+/**
+ * Decode a velocity texel of the accumulated field: the
+ * splats add (velocity * coverage, coverage), so the
+ * velocity is the quotient. Texels at or below the coverage
+ * threshold decode to zero velocity (the stage's
+ * passthrough rule).
+ */
+export function decodeVelocityTexel(r: number, g: number, coverage: number): [number, number] {
+  if (!(coverage > 0.001)) return [0, 0];
+  return [r / coverage, g / coverage];
+}
+
+/**
+ * The integrated gather (the CPU twin of the post stage's
+ * fragment loop after the column-39 fix): like
+ * gatherMotionBlur, but the sampler receives the sample
+ * spacing and INTEGRATES the field over the sub-interval
+ * each sample represents (the GLSL side passes the spacing
+ * as the gradient footprint to textureGrad). The average's
+ * form is the plain mean, unchanged.
+ */
+export function gatherMotionBlurIntegrated<T extends number[]>(
+  sample: (u: number, v: number, stepU: number, stepV: number) => T,
+  uv: readonly [number, number],
+  velUv: readonly [number, number],
+  strength: number,
+  samples: number,
+): T {
+  const offsets = motionBlurSampleOffsets(velUv, strength, samples);
+  const [stepU, stepV] = motionBlurSampleSpacing(velUv, strength, samples);
+  let acc: number[] | null = null;
+  for (const [du, dv] of offsets) {
+    const smp = sample(uv[0] + du, uv[1] + dv, stepU, stepV);
+    if (!acc) acc = smp.slice();
+    else for (let c = 0; c < acc.length; c++) acc[c] += smp[c];
+  }
+  const out = acc as T;
+  for (let c = 0; c < out.length; c++) out[c] /= offsets.length;
+  return out;
+}
+
 /** GLSL twin of motionBlurSampleOffsets' per-sample offset. */
 export const MOTION_BLUR_OFFSET_GLSL = /* glsl */ `
 vec2 kaloMotionBlurOffset(vec2 velUv, float strength, float t) {
@@ -254,9 +351,14 @@ export function velocityTargetSize(bufferWidth: number, bufferHeight: number): {
 // One sampler pair (uPosTex / uVelTex — the simulation's own
 // textures, read off the marked points object's live
 // material). These are capture-side programs; no existing
-// program gains a sampler. The fragment writes
-// vec4(velUv, 0, coverage): the post stage reads .rg as the
-// velocity and .a as the splat coverage (particleOnly mask).
+// program gains a sampler. The draw is one instanced quad per
+// particle (position.x = the segment parameter t, position.y
+// = the side), stretched into the streak capsule of §2.1 of
+// the fix design. The fragment writes
+// vec4(velUv * coverage, 0, coverage) and the material blends
+// ADDITIVELY, so overlapping streaks accumulate
+// coverage-weighted sums; every reader decodes the velocity
+// as .rg / .a (decodeVelocityTexel).
 
 export const VELOCITY_SPLAT_VERT = /* glsl */ `
 attribute vec2 aTexCoord;
@@ -266,7 +368,12 @@ uniform float uDiameterWorld;
 uniform float uProjFactor;
 uniform float uReferenceDt;
 uniform float uSpeed;
+uniform float uStrength;
+uniform vec2 uTargetSize;
 varying vec2 vVelUv;
+varying vec2 vSegA;
+varying vec2 vSegB;
+varying float vRadiusPx;
 void main() {
   vec3 pos = texture2D(uPosTex, aTexCoord).xyz;
   vec3 vel = texture2D(uVelTex, aTexCoord).xyz;
@@ -277,22 +384,62 @@ void main() {
   // units per 1/60 s frame and the reference-frame travel is
   // vel * uSpeed * (uReferenceDt * 60.0) — at the reference
   // dt of 1/60 s and speed 1 this is exactly vel.
-  vec4 clip1 = projectionMatrix * (modelViewMatrix * vec4(pos + vel * uSpeed * (uReferenceDt * 60.0), 1.0));
+  vec3 travel = vel * uSpeed * (uReferenceDt * 60.0);
+  vec4 clip1 = projectionMatrix * (modelViewMatrix * vec4(pos + travel, 1.0));
   vec2 ndc0 = clip0.xy / max(clip0.w, 1e-9);
   vec2 ndc1 = clip1.xy / max(clip1.w, 1e-9);
   vVelUv = (ndc1 - ndc0) * 0.5;
   float px = uDiameterWorld * uProjFactor / max(0.001, -mv0.z);
-  gl_PointSize = clamp(px, 1.0, 128.0);
-  gl_Position = clip0;
+  vRadiusPx = clamp(px, 1.0, 128.0) * 0.5;
+  // The streak segment is the gather interval in world
+  // space: the current position plus/minus half the
+  // strength-scaled travel (the endpoints are the gather's
+  // first and last sample offsets). The quad corners are
+  // laid out in the target's pixel space so the capsule
+  // keeps the particle diameter as its width everywhere.
+  vec3 halfTravel = travel * uStrength * 0.5;
+  vec4 clipA = projectionMatrix * (modelViewMatrix * vec4(pos - halfTravel, 1.0));
+  vec4 clipB = projectionMatrix * (modelViewMatrix * vec4(pos + halfTravel, 1.0));
+  vec2 ndcA = clipA.xy / max(clipA.w, 1e-9);
+  vec2 ndcB = clipB.xy / max(clipB.w, 1e-9);
+  vSegA = (ndcA * 0.5 + 0.5) * uTargetSize;
+  vSegB = (ndcB * 0.5 + 0.5) * uTargetSize;
+  vec2 dir = vSegB - vSegA;
+  float len = length(dir);
+  dir = len > 1e-6 ? dir / len : vec2(1.0, 0.0);
+  vec2 extA = vSegA - dir * vRadiusPx;
+  vec2 extB = vSegB + dir * vRadiusPx;
+  float t = position.x;
+  vec2 cornerPx = mix(extA, extB, t) + vec2(-dir.y, dir.x) * position.y * vRadiusPx;
+  vec2 ndc = (cornerPx / uTargetSize) * 2.0 - 1.0;
+  float w = mix(clipA.w, clipB.w, t);
+  gl_Position = vec4(ndc * w, mix(clipA.z, clipB.z, t), w);
+  // An endpoint at or behind the camera has no measurable
+  // travel (the TS twin resolves it to zero velocity):
+  // collapse the quad outside the clip volume.
+  if (clipA.w <= 1e-9 || clipB.w <= 1e-9) {
+    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    vVelUv = vec2(0.0);
+  }
 }
 `;
 
 export const VELOCITY_SPLAT_FRAG = /* glsl */ `
 varying vec2 vVelUv;
+varying vec2 vSegA;
+varying vec2 vSegB;
+varying float vRadiusPx;
 void main() {
-  vec2 c = gl_PointCoord - vec2(0.5);
-  if (dot(c, c) > 0.25) discard;
-  gl_FragColor = vec4(vVelUv, 0.0, 1.0);
+  // Capsule coverage (capsuleCoveragePx is the TS twin):
+  // distance from this pixel's centre to the streak spine,
+  // full coverage inside the radius, a one-pixel ramp out.
+  vec2 pa = gl_FragCoord.xy - vSegA;
+  vec2 ba = vSegB - vSegA;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-12), 0.0, 1.0);
+  float d = length(pa - ba * h);
+  float coverage = clamp(vRadiusPx + 0.5 - d, 0.0, 1.0);
+  if (coverage <= 0.0) discard;
+  gl_FragColor = vec4(vVelUv * coverage, 0.0, coverage);
 }
 `;
 
@@ -312,6 +459,7 @@ uniform float uStrength;
 uniform float uSamplesFloat;
 uniform float uParticleOnly;
 uniform float uVelocityReady;
+uniform vec2 uColorTexelSize;
 varying vec2 vUv;
 ${MOTION_BLUR_OFFSET_GLSL}
 void main() {
@@ -321,23 +469,35 @@ void main() {
     return;
   }
   vec4 velData = texture2D(tVelocity, vUv);
-  vec2 velUv = velData.rg;
   if (uParticleOnly > 0.5 && velData.a <= 0.001) {
     gl_FragColor = base;
     return;
   }
+  // The field accumulates (velocity * coverage, coverage);
+  // decode by the quotient (decodeVelocityTexel).
+  vec2 velUv = velData.a > 0.001 ? velData.rg / velData.a : vec2(0.0);
   if (dot(velUv, velUv) < 1e-12) {
     gl_FragColor = base;
     return;
   }
   float n = max(uSamplesFloat, 1.0);
+  // Each sample integrates the sub-interval it represents:
+  // the sample spacing is the gradient footprint along the
+  // motion, one colour texel across it. This needs the
+  // colour target's mipmaps; the pass enables their
+  // generation on its input as this stage's prerequisite.
+  vec2 step = n > 1.0 ? velUv * uStrength / (n - 1.0) : vec2(0.0);
+  float stepLen = length(step);
+  vec2 gradY = stepLen > 1e-12
+    ? vec2(-step.y, step.x) / stepLen * length(uColorTexelSize)
+    : vec2(0.0);
   vec3 acc = vec3(0.0);
   float taken = 0.0;
   for (int i = 0; i < ${MOTION_BLUR_MAX_SAMPLES}; i++) {
     if (float(i) >= n) break;
     float t = n <= 1.0 ? 0.5 : float(i) / (n - 1.0);
-    vec2 uv = vUv + kaloMotionBlurOffset(velUv, uStrength, t);
-    acc += texture2D(tDiffuse, clamp(uv, 0.001, 0.999)).rgb;
+    vec2 uv = clamp(vUv + kaloMotionBlurOffset(velUv, uStrength, t), 0.001, 0.999);
+    acc += texture2DGradEXT(tDiffuse, uv, step, gradY).rgb;
     taken += 1.0;
   }
   gl_FragColor = vec4(acc / max(taken, 1.0), base.a);
@@ -348,7 +508,10 @@ void main() {
 // Shared velocity-source store (capture publishes, stage reads)
 
 export interface MotionVelocitySource {
-  /** Half-resolution velocity texture (rg = UV/frame, a = coverage). */
+  /** Half-resolution velocity texture holding the
+   *  accumulated (velocity * coverage, coverage): rg is the
+   *  coverage-weighted velocity sum in UV/frame and a the
+   *  summed coverage; decode with decodeVelocityTexel. */
   texture: THREE.Texture;
   width: number;
   height: number;
@@ -565,8 +728,13 @@ export function motionVelocityStatsFromReadback(data: Uint16Array): MotionVeloci
   for (let i = 0; i < texelCount; i++) {
     const coverage = halfFloatBitsToFloat(data[i * 4 + 3]);
     if (!(coverage > 0.001)) continue;
-    const u = halfFloatBitsToFloat(data[i * 4]);
-    const v = halfFloatBitsToFloat(data[i * 4 + 1]);
+    // The field stores velocity * coverage; the statistic is
+    // over the decoded velocity (the column-39 fix).
+    const [u, v] = decodeVelocityTexel(
+      halfFloatBitsToFloat(data[i * 4]),
+      halfFloatBitsToFloat(data[i * 4 + 1]),
+      coverage,
+    );
     const mag = Math.hypot(u, v);
     coveredTexels += 1;
     sumAbsVelUv += mag;

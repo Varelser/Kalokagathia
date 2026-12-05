@@ -216,6 +216,8 @@ export interface ParticleConfigCore {
   // 'motion-blur' stage nor the tracking supply exists then.
   postMbEnabled: boolean;
   postMbStrength: number;
+  postMicroContrastEnabled: boolean;
+  postMicroContrastStrength: number;
   postMbSamples: number;
   postMbParticleOnly: boolean;
   postDofTrackParticles: boolean;

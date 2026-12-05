@@ -877,6 +877,59 @@ export interface DrawShaderVariantOptions {
    *  pbrPointsActive(config); off (the default) assembles the
    *  stock strings byte-identically. */
   pbr?: boolean;
+  /** No-seed-varying (GS-14 stage 3, S5): while no
+   *  consumer of vSeed can be live — the sprite rotation
+   *  drive at rest (or the spin channel carrying the
+   *  angle), the gradient driver not prism, no sprite
+   *  image, a point shape whose mask ignores the seed,
+   *  and no node colour graph reading the seed input —
+   *  the vertex drops the vSeed hash and both stages drop
+   *  the varying; the fragment's dead reads resolve to
+   *  the constant 0.0. The predicate lives in
+   *  useGpgpuDrawAssets.ts (noSeedVaryingVariantOn). Off
+   *  (the default) assembles the stock strings
+   *  byte-identically. */
+  noSeedVarying?: boolean;
+  /** No-light/shadow-varyings (GS-14 stage 3, S5): while
+   *  the 3D light is disabled and the Phase Z shadow
+   *  supply is off (disabled or strength 0 — the same
+   *  condition that keeps the tunnel variant off),
+   *  vLightMul and vShadowMul are identically 1.0: the
+   *  vertex drops both computations (the light ternary +
+   *  function call, the shadow function call), both
+   *  stages drop the varyings, and the fragment drops
+   *  the two identity multiplies in its tail. The
+   *  predicate lives in useGpgpuDrawAssets.ts
+   *  (noLightShadowVaryingsVariantOn). Off (the default)
+   *  assembles the stock strings byte-identically. */
+  noLightShadowVaryings?: boolean;
+  /** No-age-varyings (GS-14 stage 3, S5): while no
+   *  consumer of vNormAge / vAge can be live — the age
+   *  system, age colour and age curve opacity all off,
+   *  the gradient driver not one that reads age, no
+   *  sprite image, the sprite rotation drive at rest
+   *  (or the spin channel carrying the angle), and no
+   *  node colour graph reading the age input — the
+   *  vertex keeps vNormAge as a plain global for its own
+   *  size drives (same value, no transfer), drops the
+   *  vAge write, and the fragment drops both varyings
+   *  with its dead reads resolved to constants. The
+   *  predicate lives in useGpgpuDrawAssets.ts
+   *  (noAgeVaryingsVariantOn). Off (the default)
+   *  assembles the stock strings byte-identically. */
+  noAgeVaryings?: boolean;
+  /** No-speed-fetch (GS-14 stage 2, candidate B): while no
+   *  consumer of vSpeed can be live — velocity colour off,
+   *  the gradient driver neither velocity (1) nor blackbody
+   *  (5), no node colour graph reading the speed input, and
+   *  the sprite frame channel off (its compute reads `vel`
+   *  itself) — the vertex drops the velocity texture fetch
+   *  and the vSpeed computation and writes vSpeed = 0.0
+   *  instead. The predicate lives in
+   *  useGpgpuDrawAssets.ts (noSpeedFetchVariantOn). Off
+   *  (the default) assembles the stock strings
+   *  byte-identically. */
+  noSpeedFetch?: boolean;
 }
 
 const DRAW_AGE_CURVE5_SIZE_CALL = /* glsl */ `kaloEvalCurve5(vNormAge, uAgeCurveSize[0], uAgeCurveSize[1], uAgeCurveSize[2], uAgeCurveSize[3], uAgeCurveSize[4])`;
@@ -934,6 +987,62 @@ const DRAW_FRAG_OIT_OUTPUT = /* glsl */ `    float oitAlpha = shapeAlpha * uOpac
       gl_FragColor = vec4(oitAlpha);
     }`;
 
+// No-speed-fetch variant (GS-14 stage 2, candidate B): the
+// stock velocity fetch + vSpeed write inside
+// DRAW_VERT_MID_B, verbatim, occurring exactly once in the
+// assembled vertex, and the write that replaces them while
+// the variant stands. vSpeed is still written (the varying
+// is declared in both stages) — with the constant the
+// disabled consumers never read.
+const DRAW_VERT_SPEED_FETCH = /* glsl */ `    vec3 vel      = texture2D(uVelTex, particleUv).xyz;
+    vSpeed   = clamp(length(vel) / 80.0, 0.0, 1.0);`;
+const DRAW_VERT_SPEED_OFF = /* glsl */ `    vSpeed   = 0.0;`;
+
+// No-seed / no-light-shadow / no-age varyings (GS-14
+// stage 3, S5): the stock lines the variant transforms
+// remove or rewrite, verbatim. Each occurs exactly once
+// in its assembled shader (the declarations in the
+// MID_A / fragment head blocks, the writes in
+// DRAW_VERT_MID_B, the multiplies in DRAW_FRAG_TAIL).
+const DRAW_VERT_SEED_WRITE = /* glsl */ `    vSeed    = dmHash11(dot(aTexCoord, vec2(127.1, 311.7)));
+`;
+const DRAW_VERT_LIGHT_WRITE = /* glsl */ `    vLightMul = uLightEnabled
+      ? kaloLightMultiplier(worldPos, uLightPos, uLightIntensity, uLightRadius, uLightConeEnabled, uLightConeAngleDeg, uLightConeDir)
+      : 1.0;
+`;
+const DRAW_VERT_SHADOW_WRITE = /* glsl */ `    vShadowMul = kaloShadowMultiplier(worldPos);
+`;
+const DRAW_VERT_AGE_WRITE = /* glsl */ `    vAge = posData.w;
+`;
+const DRAW_VERT_SEED_DECL = /* glsl */ `  varying float vSeed;
+`;
+const DRAW_VERT_LIGHT_DECL = /* glsl */ `  varying float vLightMul;
+`;
+const DRAW_VERT_SHADOW_DECL = /* glsl */ `  varying float vShadowMul;
+`;
+const DRAW_VERT_NORMAGE_DECL = /* glsl */ `  varying float vNormAge;
+`;
+const DRAW_VERT_NORMAGE_GLOBAL = /* glsl */ `  float vNormAge;
+`;
+const DRAW_VERT_AGE_DECL_BLOCK = /* glsl */ `  // Sprite rotation (Phase AX): the raw particle age, for the
+  // fragment's age-driven sprite angle (lib/spriteRotation.ts).
+  varying float vAge;
+`;
+const DRAW_FRAG_SEED_DECL = /* glsl */ `  varying float vSeed;
+`;
+const DRAW_FRAG_LIGHT_DECL = /* glsl */ `  varying float vLightMul;
+`;
+const DRAW_FRAG_SHADOW_DECL = /* glsl */ `  varying float vShadowMul;
+`;
+const DRAW_FRAG_NORMAGE_DECL = /* glsl */ `  varying float vNormAge;
+`;
+const DRAW_FRAG_AGE_DECL = /* glsl */ `  varying float vAge;
+`;
+const DRAW_FRAG_LIGHT_MUL = /* glsl */ `    col *= vLightMul;
+`;
+const DRAW_FRAG_SHADOW_MUL = /* glsl */ `    col *= vShadowMul;
+`;
+
 export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   const crack = !!options?.vellumCrack;
   const cluster = !!options?.clusterColor;
@@ -946,6 +1055,16 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   const spinChannel = !!options?.spinChannel;
   const spriteFrameChannel = !!options?.spriteFrameChannel;
   const ageFreeSize = !!options?.ageFreeSize;
+  const noSeedVarying = !!options?.noSeedVarying;
+  // The tunnel compute writes vShadowMul, so the
+  // light/shadow variant never stands alongside it (the
+  // predicate already implies this: the tunnel requires
+  // the shadow supply the variant requires off).
+  const noLightShadowVaryings = !!options?.noLightShadowVaryings && !shadowTunnel;
+  const noAgeVaryings = !!options?.noAgeVaryings;
+  // The sprite frame channel compute reads `vel` itself,
+  // so the no-speed-fetch variant never stands alongside it.
+  const noSpeedFetch = !!options?.noSpeedFetch && !spriteFrameChannel;
   // The accumulation variant (stage 2) consumes the view
   // depth, so it stands the oitDepth splices up itself.
   const oitDepth = !!options?.oitDepth || !!options?.oitAccum;
@@ -991,6 +1110,40 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   // scope. The replace target is the stock line, verbatim,
   // occurring exactly once in the assembled vertex.
   if (oitDepth) out = out.replace(DRAW_VERT_TAIL_POSITION, DRAW_VERT_OIT_DEPTH_WRITE);
+
+  // No-seed-varying (GS-14 stage 3, S5): the vSeed hash
+  // and the varying leave the vertex while no consumer
+  // of vSeed can be live.
+  if (noSeedVarying) {
+    out = out.replace(DRAW_VERT_SEED_WRITE, '');
+    out = out.replace(DRAW_VERT_SEED_DECL, '');
+  }
+  // No-light/shadow-varyings (GS-14 stage 3, S5): both
+  // computations and both varyings leave the vertex
+  // while the light is disabled and the shadow supply
+  // is off.
+  if (noLightShadowVaryings) {
+    out = out.replace(DRAW_VERT_LIGHT_WRITE, '');
+    out = out.replace(DRAW_VERT_SHADOW_WRITE, '');
+    out = out.replace(DRAW_VERT_LIGHT_DECL, '');
+    out = out.replace(DRAW_VERT_SHADOW_DECL, '');
+  }
+  // No-age-varyings (GS-14 stage 3, S5): vNormAge stays
+  // as a plain global (the vertex's own size drives and
+  // the sprite frame channel compute read the same
+  // value; only the transfer leaves), and the vAge
+  // write and declaration leave.
+  if (noAgeVaryings) {
+    out = out.replace(DRAW_VERT_NORMAGE_DECL, DRAW_VERT_NORMAGE_GLOBAL);
+    out = out.replace(DRAW_VERT_AGE_WRITE, '');
+    out = out.replace(DRAW_VERT_AGE_DECL_BLOCK, '');
+  }
+  // No-speed-fetch variant (GS-14 stage 2, candidate B):
+  // the velocity fetch and the vSpeed computation leave
+  // the vertex while no consumer of vSpeed can be live.
+  // The replace target is the stock pair, verbatim,
+  // occurring exactly once in the assembled vertex.
+  if (noSpeedFetch) out = out.replace(DRAW_VERT_SPEED_FETCH, DRAW_VERT_SPEED_OFF);
   // Field generation: the generated function splices right
   // after the noise chunk it builds on, and the vertex's two
   // stock field calls swap to it.
@@ -1411,6 +1564,9 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   const rulePose = !!options?.rulePose;
   const spriteFrameChannel = !!options?.spriteFrameChannel;
   const ageFreeOpacity = !!options?.ageFreeOpacity;
+  const noSeedVarying = !!options?.noSeedVarying;
+  const noLightShadowVaryings = !!options?.noLightShadowVaryings;
+  const noAgeVaryings = !!options?.noAgeVaryings;
   const oitAccum = !!options?.oitAccum;
   const oitDepth = !!options?.oitDepth || oitAccum;
   const pbr = !!options?.pbr;
@@ -1468,6 +1624,38 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
     out = out.split(
       'kaloNoiseMap01(vWorldPos, uNoiseMapScale, uNoiseMapEvolve, uNoiseMapTime, uNoiseMapKind, uNoiseMapOctaves)',
     ).join('kaloFieldGen01(vWorldPos)');
+  }
+  // No-age-varyings (GS-14 stage 3, S5): both varyings
+  // leave the fragment; the analytic sprite-rotation
+  // block — vAge's only reader — collapses to its
+  // at-rest form, and the remaining dead reads of
+  // vNormAge resolve to its age-disabled value 0.5
+  // (vAge's to 0.0). Runs first: the block it replaces
+  // still carries the stock vSeed / vAge reads.
+  if (noAgeVaryings) {
+    out = out.replace(DRAW_FRAG_NORMAGE_DECL, '');
+    out = out.replace(DRAW_FRAG_AGE_DECL, '');
+    out = out.replace(DRAW_FRAG_SPRITE_ROT_BLOCK, '    float spriteRotAngle = 0.0;');
+    out = out.split('vNormAge').join('0.5');
+    out = out.split('vAge').join('0.0');
+  }
+  // No-seed-varying (GS-14 stage 3, S5): the varying
+  // leaves the fragment; every remaining read sits in a
+  // branch the predicate proved dead (the prism
+  // driver, the sprite sheet call, the seed-reading
+  // shape masks) and resolves to the constant 0.0.
+  if (noSeedVarying) {
+    out = out.replace(DRAW_FRAG_SEED_DECL, '');
+    out = out.split('vSeed').join('0.0');
+  }
+  // No-light/shadow-varyings (GS-14 stage 3, S5): the
+  // varyings and the tail's two identity multiplies
+  // leave the fragment.
+  if (noLightShadowVaryings) {
+    out = out.replace(DRAW_FRAG_LIGHT_MUL, '');
+    out = out.replace(DRAW_FRAG_SHADOW_MUL, '');
+    out = out.replace(DRAW_FRAG_LIGHT_DECL, '');
+    out = out.replace(DRAW_FRAG_SHADOW_DECL, '');
   }
   return out;
 }

@@ -125,7 +125,8 @@ check('1h draw vertex (vertex-unit budget) with every option fits the floor',
 
 // --- 2. identity -----------------------------------------------------------
 check('2a stock velocity string keeps its sha256 pin',
-  sha(SIM_VEL_FRAG) === '5c1925996726e4f97ff037d8dccfeb848e63a8aca3e755a32736e84c5c49e637', sha(SIM_VEL_FRAG));
+  // PIN RE-RECORDED 2026-12-05 (MED-09): SIM_VEL_FRAG moved with the si floor fix (review S1 B-3). Old pin: 5c1925996726e4f97ff037d8dccfeb848e63a8aca3e755a32736e84c5c49e637.
+  sha(SIM_VEL_FRAG) === '153807f9e817d9b85b0ce90bb18feb3f37d6c960a5f9f94a4263ce4d55511df8', sha(SIM_VEL_FRAG));
 check('2b stock position string keeps its sha256 pin',
   sha(SIM_POS_FRAG) === 'f01a1a6ccd9e0df88a5ff7c91157e21607a5b2652790d5beb2148f156f3a1e49', sha(SIM_POS_FRAG));
 check('2c stock strings carry no fix uniform and keep the order sampler',

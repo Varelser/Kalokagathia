@@ -44,6 +44,13 @@
 //     order still ends with the fixed tail
 //     custom-glsl-post → output-grade → edge-capture →
 //     chroma-key (built-in order untouched).
+//     PIN RE-RECORDED by GS-13-3CD (2026-12-05): the profile
+//     orders now carry the micro-contrast stage between
+//     custom-glsl-post and output-grade (its designed slot,
+//     immediately before output-grade), so the fixed tail is
+//     custom-glsl-post → micro-contrast → output-grade →
+//     edge-capture → chroma-key. The relative order of the
+//     pre-existing tail stages is unchanged.
 //
 // Run: node scripts/layer1-wp11-custom-post.test.mjs
 
@@ -254,7 +261,7 @@ const MULTI = [
     const order = S.getPostFxProfileOrder(profile);
     const tail = order.slice(order.indexOf('custom-glsl-post'));
     check(`h the ${profile} profile tail is untouched`,
-      tail.join(',') === 'custom-glsl-post,output-grade,edge-capture,chroma-key');
+      tail.join(',') === 'custom-glsl-post,micro-contrast,output-grade,edge-capture,chroma-key');
   }
 }
 

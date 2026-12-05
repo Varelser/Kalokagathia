@@ -243,6 +243,31 @@ export function registerDeterministicRenderHandler(next: DeterministicRenderHand
   };
 }
 
+/**
+ * Serialisation for handler calls (GS-9): the manager's handler drives
+ * shared in-canvas state (the frameloop, the clock, locks, the renderer
+ * size), so two jobs running at once corrupt each other's captures.
+ * Every call from either public entry point goes through this chain —
+ * a queued job starts only once the previous job has settled, whether
+ * it succeeded or failed. The job's own outcome (including its error)
+ * is delivered to its own caller unchanged, and the chain itself is
+ * kept rejection-free so one failed job cannot poison the next.
+ */
+let handlerChain: Promise<void> = Promise.resolve();
+
+async function invokeDeterministicHandler(
+  activeHandler: DeterministicRenderHandler,
+  job: DeterministicRenderJob,
+  onProgress: DeterministicRenderProgress,
+): Promise<DeterministicRenderResult> {
+  const run = handlerChain.then(() => activeHandler(job, onProgress));
+  handlerChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 /** Hard cap for any deterministic job (ZIP or video), in captured frames. */
 export const MAX_DETERMINISTIC_FRAMES = 3600;
 /** The video path collects every frame in memory, so it keeps a lower cap. */
@@ -475,7 +500,7 @@ export async function renderDeterministicSequence(
     partNumber += 1;
   };
 
-  const result = await activeHandler(
+  const result = await invokeDeterministicHandler(activeHandler,
     {
       ...job,
       warmupFrames,
@@ -546,7 +571,7 @@ export async function renderDeterministicVideo(
       `deterministic video does not support the '${backgroundMode}' background mode (the video encoder has no alpha channel); use the PNG sequence (ZIP) export`,
     );
   }
-  const result = await handler({ ...job, warmupFrames: resolveWarmupFrames(job) }, onProgress);
+  const result = await invokeDeterministicHandler(handler, { ...job, warmupFrames: resolveWarmupFrames(job) }, onProgress);
   if (onLoopMeasured && result.loop) {
     onLoopMeasured(result.loop);
   }

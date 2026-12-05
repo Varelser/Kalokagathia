@@ -9,6 +9,7 @@ import {
   VELOCITY_SPLAT_VERT,
   getMotionSimFrameSource,
   motionBlurPointDiameterWorld,
+  resolveMotionBlurSettings,
   noteMotionCaptureFrame,
   noteMotionCapturePublished,
   noteMotionCaptureSkip,
@@ -41,9 +42,18 @@ import {
 // field reaches" rather than a whole-scene velocity render.
 // The splat size is the representative world diameter
 // (gpgpuSize in the bounceRadius * 0.02 world unit, the S4
-// definition); overlapping splats resolve last-drawn-wins
-// (no blending, no depth), so the field holds one
-// representative velocity per pixel, not an average.
+// definition).
+//
+// Streak splats (column-39 defect fix, 2026-12-05): the draw
+// is one instanced quad per particle, stretched into a
+// capsule over the gather interval (current position plus
+// and minus half the strength-scaled travel, the particle
+// diameter across), because the disc splat left the swept
+// interval without velocity and the gather read background
+// there. The material blends additively and each fragment
+// writes (velocity * coverage, coverage), so overlaps
+// accumulate coverage-weighted sums and readers decode the
+// velocity as the quotient — no last-draw-wins.
 //
 // Texture supply (stage-4 gate fix round 2,
 // STAGE4_FIX5_MB_CHAIN_RECORD): the position/velocity
@@ -64,7 +74,9 @@ export const ParticleVelocityCapture: React.FC<{ config: ParticleConfig }> = ({ 
   const gl = useThree((state) => state.gl);
   const rtRef = React.useRef<THREE.WebGLRenderTarget | null>(null);
   const sceneRef = React.useRef<THREE.Scene | null>(null);
-  const pointsRef = React.useRef<THREE.Points | null>(null);
+  const pointsRef = React.useRef<THREE.Mesh | null>(null);
+  const streakGeoRef = React.useRef<THREE.InstancedBufferGeometry | null>(null);
+  const streakSourceRef = React.useRef<THREE.BufferGeometry | null>(null);
   const matRef = React.useRef<THREE.ShaderMaterial | null>(null);
   const clearColorRef = React.useRef<THREE.Color | null>(null);
 
@@ -128,12 +140,17 @@ export const ParticleVelocityCapture: React.FC<{ config: ParticleConfig }> = ({ 
           uProjFactor: { value: 0 },
           uReferenceDt: { value: MOTION_BLUR_REFERENCE_DT },
           uSpeed: { value: 1 },
+          uStrength: { value: 1 },
+          uTargetSize: { value: new THREE.Vector2(1, 1) },
         },
         vertexShader: VELOCITY_SPLAT_VERT,
         fragmentShader: VELOCITY_SPLAT_FRAG,
         depthTest: false,
         depthWrite: false,
         transparent: false,
+        // Coverage-weighted accumulation (see the header):
+        // fragments add (velocity * coverage, coverage).
+        blending: THREE.AdditiveBlending,
       });
     }
     const persp = camera as THREE.PerspectiveCamera;
@@ -148,16 +165,44 @@ export const ParticleVelocityCapture: React.FC<{ config: ParticleConfig }> = ({ 
       typeof config.gpgpuSpeed === 'number' && Number.isFinite(config.gpgpuSpeed) ? config.gpgpuSpeed : 1;
     matRef.current.uniforms.uProjFactor.value =
       size.y * 0.5 * (typeof persp.projectionMatrix?.elements?.[5] === 'number' ? persp.projectionMatrix.elements[5] : 1);
+    // The streak spans the gather interval, so the capture
+    // resolves the same strength the post stage will use.
+    matRef.current.uniforms.uStrength.value = resolveMotionBlurSettings(config).strength;
+    (matRef.current.uniforms.uTargetSize.value as THREE.Vector2).set(rt.width, rt.height);
 
     if (!sceneRef.current) sceneRef.current = new THREE.Scene();
     const splatScene = sceneRef.current;
     splatScene.clear();
     const geo = (pointsObj as THREE.Points).geometry;
+    // One instanced quad per particle over the points
+    // geometry's aTexCoord (rebuilt when the geometry is
+    // replaced; the attribute array itself is shared).
+    if (streakSourceRef.current !== geo) {
+      streakSourceRef.current = geo;
+      streakGeoRef.current?.dispose();
+      streakGeoRef.current = null;
+      const attr = geo.getAttribute('aTexCoord') as THREE.BufferAttribute | undefined;
+      if (attr) {
+        const inst = new THREE.InstancedBufferGeometry();
+        inst.index = new THREE.BufferAttribute(new Uint16Array([0, 1, 2, 2, 1, 3]), 1);
+        inst.setAttribute(
+          'position',
+          new THREE.BufferAttribute(new Float32Array([0, -1, 0, 0, 1, 0, 1, -1, 0, 1, 1, 0]), 3),
+        );
+        inst.setAttribute('aTexCoord', new THREE.InstancedBufferAttribute(attr.array, 2));
+        inst.instanceCount = attr.count;
+        streakGeoRef.current = inst;
+      }
+    }
+    if (!streakGeoRef.current) {
+      noteMotionCaptureSkip('no-points');
+      return;
+    }
     if (!pointsRef.current) {
-      pointsRef.current = new THREE.Points(geo, matRef.current);
+      pointsRef.current = new THREE.Mesh(streakGeoRef.current, matRef.current);
       pointsRef.current.frustumCulled = false;
     } else {
-      if (pointsRef.current.geometry !== geo) pointsRef.current.geometry = geo;
+      if (pointsRef.current.geometry !== streakGeoRef.current) pointsRef.current.geometry = streakGeoRef.current;
       pointsRef.current.material = matRef.current;
     }
     splatScene.add(pointsRef.current);
@@ -182,6 +227,9 @@ export const ParticleVelocityCapture: React.FC<{ config: ParticleConfig }> = ({ 
     rtRef.current = null;
     matRef.current?.dispose();
     matRef.current = null;
+    streakGeoRef.current?.dispose();
+    streakGeoRef.current = null;
+    streakSourceRef.current = null;
     pointsRef.current = null;
     sceneRef.current = null;
   }, []);

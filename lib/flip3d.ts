@@ -158,14 +158,25 @@ export function flip3dPhiFromChi(chi: Float32Array): Float32Array {
   return phi;
 }
 
+/** The span between a cell's edge-clamped taps along one
+ *  axis: 2 in the interior, 1 at an edge, 0 for a degenerate
+ *  single-cell axis. Gradient differences divide by this
+ *  span (MED-09C, review S1 B-4 family) instead of a
+ *  uniform 2, which halved boundary gradients per-axis and
+ *  tilted the normalized direction. */
+const clampedTapSpan = (c: number, n: number) => Math.min(c + 1, n - 1) - Math.max(c - 1, 0);
+
 /** Surface normal from phi's gradient (central differences,
  *  edge-clamped taps). Zero vector where the gradient vanishes. */
 export function flip3dNormal(
   phi: Float32Array, n: number, x: number, y: number, z: number,
 ): { x: number; y: number; z: number } {
-  const gx = (phi[flip3dIndex(n, clampCell(x + 1, n), y, z)] - phi[flip3dIndex(n, clampCell(x - 1, n), y, z)]) * 0.5;
-  const gy = (phi[flip3dIndex(n, x, clampCell(y + 1, n), z)] - phi[flip3dIndex(n, x, clampCell(y - 1, n), z)]) * 0.5;
-  const gz = (phi[flip3dIndex(n, x, y, clampCell(z + 1, n))] - phi[flip3dIndex(n, x, y, clampCell(z - 1, n))]) * 0.5;
+  const spanX = clampedTapSpan(x, n) > 0 ? clampedTapSpan(x, n) : 1;
+  const spanY = clampedTapSpan(y, n) > 0 ? clampedTapSpan(y, n) : 1;
+  const spanZ = clampedTapSpan(z, n) > 0 ? clampedTapSpan(z, n) : 1;
+  const gx = (phi[flip3dIndex(n, clampCell(x + 1, n), y, z)] - phi[flip3dIndex(n, clampCell(x - 1, n), y, z)]) / spanX;
+  const gy = (phi[flip3dIndex(n, x, clampCell(y + 1, n), z)] - phi[flip3dIndex(n, x, clampCell(y - 1, n), z)]) / spanY;
+  const gz = (phi[flip3dIndex(n, x, y, clampCell(z + 1, n))] - phi[flip3dIndex(n, x, y, clampCell(z - 1, n))]) / spanZ;
   const len = Math.hypot(gx, gy, gz);
   if (len < 1e-9) return { x: 0, y: 0, z: 0 };
   return { x: gx / len, y: gy / len, z: gz / len };
@@ -187,7 +198,17 @@ export function flip3dCurvatureAt(
   const nym = flip3dNormal(phi, n, x, clampCell(y - 1, n), z).y;
   const nzp = flip3dNormal(phi, n, x, y, clampCell(z + 1, n)).z;
   const nzm = flip3dNormal(phi, n, x, y, clampCell(z - 1, n)).z;
-  return (nxp - nxm) * 0.5 + (nyp - nym) * 0.5 + (nzp - nzm) * 0.5;
+  // Each axis divides by the span between its clamped taps
+  // (2 interior, 1 at an edge) instead of a uniform 2, which
+  // halved the boundary divergence (MED-09D, review S1 B-4
+  // family; the span is written inline here so this unit
+  // stays independent of the normal's own helper).
+  const spanX = Math.min(x + 1, n - 1) - Math.max(x - 1, 0);
+  const spanY = Math.min(y + 1, n - 1) - Math.max(y - 1, 0);
+  const spanZ = Math.min(z + 1, n - 1) - Math.max(z - 1, 0);
+  return (nxp - nxm) / (spanX > 0 ? spanX : 1)
+    + (nyp - nym) / (spanY > 0 ? spanY : 1)
+    + (nzp - nzm) / (spanZ > 0 ? spanZ : 1);
 }
 
 function flip3dDivergenceAt(vel: Float32Array, n: number, x: number, y: number, z: number): number {
@@ -700,9 +721,14 @@ export function flip3dSurfaceTensionDelta(
 ): { x: number; y: number; z: number } {
   const idx = flip3dIndex(n, x, y, z);
   if (Math.abs(phi[idx]) > 2 || chi[idx] <= 0.001) return { x: 0, y: 0, z: 0 };
-  const gx = (chi[flip3dIndex(n, clampCell(x + 1, n), y, z)] - chi[flip3dIndex(n, clampCell(x - 1, n), y, z)]) * 0.5;
-  const gy = (chi[flip3dIndex(n, x, clampCell(y + 1, n), z)] - chi[flip3dIndex(n, x, clampCell(y - 1, n), z)]) * 0.5;
-  const gz = (chi[flip3dIndex(n, x, y, clampCell(z + 1, n))] - chi[flip3dIndex(n, x, y, clampCell(z - 1, n))]) * 0.5;
+  // grad(chi) divides by the clamped tap span per axis,
+  // like the curvature above (MED-09D).
+  const gSpanX = Math.min(x + 1, n - 1) - Math.max(x - 1, 0);
+  const gSpanY = Math.min(y + 1, n - 1) - Math.max(y - 1, 0);
+  const gSpanZ = Math.min(z + 1, n - 1) - Math.max(z - 1, 0);
+  const gx = (chi[flip3dIndex(n, clampCell(x + 1, n), y, z)] - chi[flip3dIndex(n, clampCell(x - 1, n), y, z)]) / (gSpanX > 0 ? gSpanX : 1);
+  const gy = (chi[flip3dIndex(n, x, clampCell(y + 1, n), z)] - chi[flip3dIndex(n, x, clampCell(y - 1, n), z)]) / (gSpanY > 0 ? gSpanY : 1);
+  const gz = (chi[flip3dIndex(n, x, y, clampCell(z + 1, n))] - chi[flip3dIndex(n, x, y, clampCell(z - 1, n))]) / (gSpanZ > 0 ? gSpanZ : 1);
   const kappa = flip3dCurvatureAt(phi, n, x, y, z);
   const s = dt * sigma * kappa;
   return { x: s * gx, y: s * gy, z: s * gz };

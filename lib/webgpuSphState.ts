@@ -545,6 +545,9 @@ export function encodeSphJudge(
  * values. Called by lib/webgpuCompute.ts after the
  * submit of the step that queued the copy. */
 export function consumeSphJudgeCountersReadback(state: WebgpuSphStateState): void {
+  // Re-entrancy guard (MED-11, review S1 C-5): same guard
+  // as consumeSphGridStatsReadback.
+  if (state.countersPending) return;
   state.countersPending = true;
   state.countersStagingBuf
     .mapAsync(GPUMapMode.READ, 0, SPH_JUDGE_COUNTERS_BYTES)

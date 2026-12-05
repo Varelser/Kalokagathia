@@ -155,12 +155,12 @@ check(`all ${jsonDesigned} JSON library records with intensity > 0 carry explici
 
 // ---- 7) key registration ----
 const vk = JSON.parse(readFileSync(join(ROOT, 'scripts/validate-keys.fingerprint.json'), 'utf8'));
-check('validate-keys record is 1910 keys and includes screenScanlineEnabled',
-  vk.keyCount === 1910 && vk.keys.includes('screenScanlineEnabled'), String(vk.keyCount));
+check('validate-keys record is 1916 keys and includes screenScanlineEnabled',
+  vk.keyCount === 1916 && vk.keys.includes('screenScanlineEnabled'), String(vk.keyCount));
 const registry = JSON.parse(readFileSync(join(ROOT, 'lib/keyRegistry/key_registry.json'), 'utf8'));
 const regEntry = registry.keys.find((e) => e.key === 'screenScanlineEnabled');
 check('key registry contains screenScanlineEnabled with default false',
-  !!regEntry && regEntry.default === false && registry.keyCount === 1910,
+  !!regEntry && regEntry.default === false && registry.keyCount === 1916,
   regEntry ? JSON.stringify(regEntry.default) : 'missing');
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

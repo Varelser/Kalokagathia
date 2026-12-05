@@ -46,8 +46,36 @@ export const MPM_FEATURE = 'mpm';
  *  PoC's measured value). Single scale for mass and momentum
  *  (stopping point 8, settled at implementation start: the
  *  measured headroom at the registered scene's scale is ~200x —
- *  see the twin's overflow diagnostics — so no split is taken). */
+ *  see the twin's overflow diagnostics — so no split is taken).
+ *  This is the CAP: a plan whose particle mass is large enough
+ *  that a node's accumulated mass could leave the i32 range at
+ *  this scale derives a smaller per-plan scale instead (see
+ *  deriveMpmFixedScale, GS-12). */
 export const MPM_FIXED_SCALE = 1e9;
+
+/** Node-mass budget of the fixed-point accumulation: a grid
+ *  node receives mass from at most 64 particle stencils, so
+ *  the accumulated scaled node mass is bounded by
+ *  64 × particleMass × scale. Keeping that bound at 2^30
+ *  (half the i32 range) leaves the same factor of headroom
+ *  for the momentum terms, whose affine part adds on top of
+ *  the mass-weighted velocity. */
+export const MPM_NODE_MASS_BUDGET = 2 ** 30;
+export const MPM_NODE_MASS_SOURCES = 64;
+
+/** Per-plan fixed-point scale (GS-12): the largest integer
+ *  scale, at most MPM_FIXED_SCALE, whose node-mass bound
+ *  64 × particleMass × scale stays within the budget. Plans
+ *  whose particle mass is small (the default plan and the
+ *  registered GS-18 scenes among them) keep the conventional
+ *  1e9 exactly, so their numerics are unchanged; the scale
+ *  only drops for configurations whose accumulation could
+ *  not be shown to stay inside the i32 range. */
+export function deriveMpmFixedScale(particleMass: number): number {
+  if (!(particleMass > 0) || !Number.isFinite(particleMass)) return MPM_FIXED_SCALE;
+  const budget = Math.floor(MPM_NODE_MASS_BUDGET / (MPM_NODE_MASS_SOURCES * particleMass));
+  return Math.max(1, Math.min(MPM_FIXED_SCALE, budget));
+}
 
 /** Node-count cap of the grid resolution (design §1.3). A plan
  *  whose derived node count exceeds the cap reduces its
@@ -195,6 +223,10 @@ export interface ResolvedMpm {
   particleSpacing: number;
   particleVolume: number;
   particleMass: number;
+  /** Fixed-point scale of this plan's grid atomics, derived
+   *  from the particle mass (deriveMpmFixedScale): 1e9 unless
+   *  the node-mass bound forces it down (GS-12). */
+  fixedScale: number;
   /** Substep guard pair (placement sheet §3 #13/#14). */
   substeps: number;
   substepMaxDt: number;
@@ -282,6 +314,7 @@ export function resolveMpm(
     particleSpacing,
     particleVolume,
     particleMass: particleVolume * density,
+    fixedScale: deriveMpmFixedScale(particleVolume * density),
     substeps,
     substepMaxDt: clampMpm(config.gpgpuMpmSubstepMaxDt ?? MPM_SUBSTEP_MAX_DT_DEFAULT, MPM_SUBSTEP_MAX_DT_MIN, MPM_SUBSTEP_MAX_DT_MAX, MPM_SUBSTEP_MAX_DT_DEFAULT),
     maxSubsteps: clampMpmInt(config.gpgpuMpmMaxSubsteps ?? MPM_MAX_SUBSTEPS_DEFAULT, MPM_MAX_SUBSTEPS_MIN, MPM_MAX_SUBSTEPS_MAX, MPM_MAX_SUBSTEPS_DEFAULT),
@@ -350,6 +383,11 @@ export function planMpmSubsteps(frameDt: number, mpm: ResolvedMpm): MpmSubstepPl
 //                      q_n = q − 3μ dg,  P_n = P + K η_ψ dg,
 //                      s_n = s (q_n/q),  e_n,i = s_n,i/(2μ) − P_n/(3K),
 //                      τ_n,i = s_n,i − P_n.
+  //   A radial return with q_n < 0 (overshoot — only possible
+  //   in the tensile band −cutoff ≤ P < 0, where the negative
+  //   ratio q_n/q would flip the deviator’s direction and the
+  //   returned state would sit outside the cone while f reads
+  //   ≈ 0 on its extension) falls to the apex projection.
 // The return is closed-form (no iteration), so there is no
 // non-convergence failure mode (design §3.1). The WGSL p2g pass
 // implements this same function on the SVD frame's singular
@@ -398,6 +436,13 @@ export function mpmConstitutiveStep(
   }
   const dg = f / (3 * p.mu + p.eta * p.bulkK * p.etaPsi);
   const qn = q - 3 * p.mu * dg;
+  // Overshoot guard: qn < 0 means the radial return overshot
+  // the cone’s apex — scaling s by qn/q would flip the
+  // deviator’s direction. Drop the trial state to the apex
+  // projection (same landing as the P < −cutoff branch).
+  if (qn < 0) {
+    return { tau: [0, 0, 0], eNew: [0, 0, 0], fAfter: 0, projected: false, apex: true };
+  }
   const Pn = P + p.bulkK * p.etaPsi * dg;
   const ratio = q > 1e-12 ? qn / q : 0;
   const sn: [number, number, number] = [s[0] * ratio, s[1] * ratio, s[2] * ratio];
@@ -622,6 +667,11 @@ export interface MpmTwinStepParams {
   hardening: number;
   particleMass: number;
   particleVolume: number;
+  /** Fixed-point scale of the quantised accumulation.
+   *  Optional: absent keeps the conventional MPM_FIXED_SCALE
+   *  (1e9) — the form the overflow defect reproduces against;
+   *  a plan passes its derived scale here (GS-12). */
+  fixedScale?: number;
   /** Signed vertical acceleration (gravity × −9.8 in product
    *  terms; the twin takes the resolved value). */
   gravityAccel: number;
@@ -644,7 +694,7 @@ export function stepMpmTwin(state: MpmTwinState, p: MpmTwinStepParams): void {
   const nodes = dim.x * dim.y * dim.z;
   const mm = state.gridMomMass;
   mm.fill(0);
-  const scale = MPM_FIXED_SCALE;
+  const scale = p.fixedScale ?? MPM_FIXED_SCALE;
   const coef = 4 * p.particleVolume * invDx * invDx;
   const nodeId = (x: number, y: number, z: number) => x + dim.x * (y + dim.y * z);
   const i32 = (v: number) => {

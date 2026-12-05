@@ -90,6 +90,8 @@ await build({
         MOTION_BLUR_REFERENCE_DT, MOTION_BLUR_MAX_SAMPLES,
         resolveMotionBlurSettings, motionBlurOn,
         screenVelocityUv, motionBlurSampleOffsets, gatherMotionBlur,
+        motionBlurStreakHalfSpan, motionBlurSampleSpacing, capsuleCoveragePx,
+        decodeVelocityTexel, gatherMotionBlurIntegrated,
         motionBlurPointDiameterWorld, motionBlurPointSizePx, velocityTargetSize,
         MOTION_BLUR_OFFSET_GLSL, MOTION_BLUR_FRAG,
         VELOCITY_SPLAT_VERT, VELOCITY_SPLAT_FRAG,
@@ -123,6 +125,8 @@ const {
   MOTION_BLUR_REFERENCE_DT, MOTION_BLUR_MAX_SAMPLES,
   resolveMotionBlurSettings, motionBlurOn,
   screenVelocityUv, motionBlurSampleOffsets, gatherMotionBlur,
+  motionBlurStreakHalfSpan, motionBlurSampleSpacing, capsuleCoveragePx,
+  decodeVelocityTexel, gatherMotionBlurIntegrated,
   motionBlurPointDiameterWorld, motionBlurPointSizePx, velocityTargetSize,
   MOTION_BLUR_OFFSET_GLSL, MOTION_BLUR_FRAG,
   VELOCITY_SPLAT_VERT, VELOCITY_SPLAT_FRAG,
@@ -467,6 +471,126 @@ check('(f) half-float decode pins',
   check('(g) pass diag state keeps the bound texture dimensions',
     bound.renders === 3 && bound.lastVelocityReady === true
     && bound.lastTextureWidth === 320 && bound.lastTextureHeight === 180);
+}
+
+
+// --- (h) column-39 fix: streak splats + integrated gather ---------------------
+{
+  // The streak the splat draws spans exactly the gather
+  // interval: its endpoints are the first and last offsets.
+  let ok = true;
+  for (const [vel, st] of [[[0.08, -0.03], 1], [[0.2, 0.1], 2.5], [[0, 0], 3]]) {
+    const offs = motionBlurSampleOffsets(vel, st, 8);
+    const half = motionBlurStreakHalfSpan(vel, st);
+    ok = ok && near(offs[0][0], -half[0]) && near(offs[0][1], -half[1])
+      && near(offs[7][0], half[0]) && near(offs[7][1], half[1]);
+  }
+  check('(h) streak half-span equals the gather interval endpoints', ok);
+  const sp = motionBlurSampleSpacing([0.07, -0.035], 2, 8);
+  check('(h) sample spacing is vel*strength/(n-1), zero for one sample',
+    near(sp[0], 0.02) && near(sp[1], -0.01)
+    && motionBlurSampleSpacing([0.07, -0.035], 2, 1)[0] === 0);
+  check('(h) capsule coverage: full inside, half at the radius, zero outside',
+    capsuleCoveragePx(0, 5) === 1 && capsuleCoveragePx(4.5, 5) === 1
+    && capsuleCoveragePx(5, 5) === 0.5 && capsuleCoveragePx(5.5, 5) === 0
+    && capsuleCoveragePx(0, 0) === 0);
+  const dec = decodeVelocityTexel(0.3, -0.2, 0.5);
+  check('(h) velocity texel decodes as the coverage quotient',
+    near(dec[0], 0.6) && near(dec[1], -0.4)
+    && decodeVelocityTexel(0.3, -0.2, 0.001)[0] === 0
+    && decodeVelocityTexel(0.3, -0.2, 0)[0] === 0);
+  // Fractional coverage in the readback stats: texel0 stores
+  // vel (1, 0) at coverage 0.5, i.e. rg = (0.5, 0), a = 0.5.
+  const frac = motionVelocityStatsFromReadback(new Uint16Array([
+    0x3800, 0x0000, 0x0000, 0x3800,
+    0x0000, 0x0000, 0x0000, 0x0000,
+  ]));
+  check('(h) velocity stats decode fractional coverage',
+    frac.coveredTexels === 1 && near(frac.maxAbsVelUv, 1) && near(frac.meanAbsVelUv, 1),
+    JSON.stringify(frac));
+  check('(h) shaders carry the streak + integrated form (source pins)',
+    VELOCITY_SPLAT_VERT.includes('uStrength') && VELOCITY_SPLAT_VERT.includes('uTargetSize')
+    && !VELOCITY_SPLAT_VERT.includes('gl_PointSize')
+    && VELOCITY_SPLAT_FRAG.includes('vVelUv * coverage')
+    && MOTION_BLUR_FRAG.includes('texture2DGradEXT')
+    && MOTION_BLUR_FRAG.includes('velData.rg / velData.a'));
+  check('(h) integrated gather over a constant field is the identity',
+    (() => { const g = gatherMotionBlurIntegrated(() => [0.7], [0.3, 0.4], [0.1, 0.05], 2, 8); return near(g[0], 0.7); })());
+}
+{
+  // Synthetic scene (design section 4): a single disc of
+  // known radius on black, one constant velocity. The
+  // production path is modelled with the production twins:
+  // capsule coverage builds the velocity field, and the
+  // integrated gather's sampler integrates the static field
+  // over each sample's sub-interval (the CPU stand-in for
+  // the textureGrad footprint). Pre-fixed tolerance: the
+  // moving total stays within +/-10% of the static total,
+  // and the streak's centreline has no dips (no interior
+  // pixel below 40% of the centreline mean — the point
+  // gather's gaps sit at exactly 0 and fail this).
+  const W = 256, H = 64, R = 5, CX = 128, CY = 32;
+  const field = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const dx = x + 0.5 - CX, dy = y + 0.5 - CY;
+    field[y * W + x] = dx * dx + dy * dy <= R * R ? 1 : 0;
+  }
+  const sampleField = (u, v) => {
+    const x = Math.min(W - 1, Math.max(0, Math.floor(u * W)));
+    const y = Math.min(H - 1, Math.max(0, Math.floor(v * H)));
+    return [field[y * W + x]];
+  };
+  const velUv = [80 / W, 0];
+  const strength = 1, samples = 8;
+  const halfPx = motionBlurStreakHalfSpan(velUv, strength)[0] * W; // 40 px
+  const velocityAt = (x, y) => {
+    // Capsule around the segment (CX-halfPx..CX+halfPx, CY).
+    const px = x + 0.5, py = y + 0.5;
+    const t = Math.min(1, Math.max(0, (px - (CX - halfPx)) / (2 * halfPx)));
+    const sx = CX - halfPx + t * 2 * halfPx, sy = CY;
+    const cov = capsuleCoveragePx(Math.hypot(px - sx, py - sy), R);
+    return decodeVelocityTexel(velUv[0] * cov, velUv[1] * cov, cov);
+  };
+  const SUB = 32;
+  const integrating = (u, v, su, sv) => {
+    let acc = 0;
+    for (let k = 0; k < SUB; k++) {
+      const f = (k + 0.5) / SUB - 0.5;
+      acc += sampleField(u + su * f, v + sv * f)[0];
+    }
+    return [acc / SUB];
+  };
+  const render = (integrated) => {
+    const out = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const uv = [(x + 0.5) / W, (y + 0.5) / H];
+      const vel = velocityAt(x, y);
+      out[y * W + x] = integrated
+        ? gatherMotionBlurIntegrated(integrating, uv, vel, strength, samples)[0]
+        : gatherMotionBlur((u, v) => sampleField(u, v), uv, vel, strength, samples)[0];
+    }
+    return out;
+  };
+  const total = (img) => { let t = 0; for (const v of img) t += v; return t; };
+  const L0 = total(field);
+  const moved = render(true);
+  const L1 = total(moved);
+  check('(h) synthetic: moving total luminance within +/-10% of static',
+    Math.abs(L1 - L0) / L0 <= 0.10, `L0=${L0.toFixed(2)} L1=${L1.toFixed(2)}`);
+  const centreline = (img) => {
+    const vals = [];
+    for (let x = CX - 32; x <= CX + 32; x++) vals.push(img[CY * W + x]);
+    return vals;
+  };
+  const line = centreline(moved);
+  const mean = line.reduce((a, b) => a + b, 0) / line.length;
+  const min = Math.min(...line);
+  check('(h) synthetic: streak centreline has no dips (min >= 40% of its mean)',
+    min >= 0.4 * mean, `min=${min.toFixed(4)} mean=${mean.toFixed(4)}`);
+  const oldLine = centreline(render(false));
+  check('(h) synthetic: the point gather DOES dip on the same scene (test sensitivity)',
+    Math.min(...oldLine) < 0.4 * (oldLine.reduce((a, b) => a + b, 0) / oldLine.length),
+    `old min=${Math.min(...oldLine).toFixed(4)}`);
 }
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

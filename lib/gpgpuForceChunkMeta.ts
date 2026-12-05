@@ -21,6 +21,7 @@ import { relDragActive } from './gpgpuSpeedDragSpin';
 import { meanderStandaloneActive } from './gpgpuMeander';
 import { genericSurfaceTensionActive } from './gpgpuLifecycle';
 import { pathFollowActive } from './gpgpuPathFollow';
+import { sheeterActive } from './gpgpuSheeter';
 
 export type ForceChunkActivity = 'active' | 'inactive' | 'derived';
 
@@ -79,6 +80,10 @@ export const GPGPU_FORCE_CHUNK_META: readonly GpgpuForceChunkMeta[] = [
   // the coverage invariant (phase34) requires the meta to
   // cover exactly the resolver's chunk set.
   { name: 'path-follow', label: 'Path Follow', variantGated: true },
+  // Surface force family: the Sheeter chunk, gated by the
+  // gpgpuSheeterStrength key (appended last, like every
+  // variant-gated chunk before it).
+  { name: 'sheeter', label: 'Sheeter', variantGated: true },
 ];
 
 const META_BY_NAME = new Map(GPGPU_FORCE_CHUNK_META.map((m) => [m.name, m]));
@@ -129,6 +134,7 @@ export function resolveForceChunkActive(name: GpgpuForceChunkName, config: Parti
     // the panel cannot decide activity from config alone.
     case 'flow': return 'derived';
     case 'path-follow': return on(pathFollowActive(config));
+    case 'sheeter': return on(sheeterActive(config));
     default: return 'inactive';
   }
 }

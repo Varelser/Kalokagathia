@@ -11,7 +11,8 @@ import { EMIT_SHAPE_IDS } from '../lib/gpgpuEmitShapes';
 import { clampEmitterVelSpeed, clampEmitterVelSpread, emitterRotScaleElements, resolveEmitterBaseDirection, resolveEmitterTransform } from '../lib/gpgpuEmitter';
 import { resolveSpawnRateEff, spawnEventDemandFracAt } from '../lib/gpgpuSpawnAllocator';
 import { spawnKinActive } from '../lib/gpgpuSpawnKin';
-import { clampAgeMaxJitter } from '../lib/gpgpuLifecycle';
+import { clampAgeMaxJitter, resolveAkinciStrength } from '../lib/gpgpuLifecycle';
+import { resolveSheeterPlan } from '../lib/gpgpuSheeter';
 import { clampVellumStripRows, resolveVellum } from '../lib/gpgpuVellum';
 import { XPBD_JACOBI_RELAXATION } from '../lib/xpbdConstraints';
 import { effectiveGrainsFriction, grainsCellGrid, grainsDemConfigEpochValue, grainsNeighborhoodMode, grainsProjectionActive, resolveGrainsDemGrid, resolveGrainsDemPlan, resolveGrainsPilePlan, resolveGrainsProjection, GRAINS_VELOCITY_DENSE_DAMP, GRAINS_VELOCITY_DENSE_HI, GRAINS_VELOCITY_DENSE_LO, type GrainsCellGrid } from '../lib/gpgpuGrains';
@@ -1195,6 +1196,7 @@ export function runSimulationPasses(args: {
           hardening: mpmPlan.hardening,
           particleMass: mpmPlan.particleMass,
           particleVolume: mpmPlan.particleVolume,
+          fixedScale: mpmPlan.fixedScale,
           gridDimX: mpmPlan.gridDim.x,
           gridDimY: mpmPlan.gridDim.y,
           gridDimZ: mpmPlan.gridDim.z,
@@ -1867,7 +1869,17 @@ export function runSimulationPasses(args: {
   velSimMat.uniforms.uSphRestDensity.value = config.gpgpuSphRestDensity;
   if (velSimMat.uniforms.uSphSurfaceTension) velSimMat.uniforms.uSphSurfaceTension.value = Math.max(0, config.gpgpuSphSurfaceTension || 0);
   if (velSimMat.uniforms.uSphSurfaceSelectivity) velSimMat.uniforms.uSphSurfaceSelectivity.value = Math.min(1, Math.max(0, config.gpgpuSphSurfaceSelectivity || 0));
-  if (velSimMat.uniforms.uSphSurfaceTensionAkinci) velSimMat.uniforms.uSphSurfaceTensionAkinci.value = Math.max(0, config.gpgpuSphSurfaceTensionAkinci || 0);
+  if (velSimMat.uniforms.uSphSurfaceTensionAkinci) velSimMat.uniforms.uSphSurfaceTensionAkinci.value = resolveAkinciStrength(config);
+  // Sheeter (surface force family): the resolved plan rides
+  // the four uniforms; the rest density is derived from the
+  // range in the twin (lib/gpgpuSheeter.ts).
+  if (velSimMat.uniforms.uSheeterStrength) {
+    const sheeterPlan = resolveSheeterPlan(config);
+    velSimMat.uniforms.uSheeterStrength.value = sheeterPlan.strength;
+    if (velSimMat.uniforms.uSheeterSurfaceThreshold) velSimMat.uniforms.uSheeterSurfaceThreshold.value = sheeterPlan.threshold;
+    if (velSimMat.uniforms.uSheeterRange) velSimMat.uniforms.uSheeterRange.value = sheeterPlan.range;
+    if (velSimMat.uniforms.uSheeterRestDensity) velSimMat.uniforms.uSheeterRestDensity.value = sheeterPlan.restDensity;
+  }
   // Grains (Phase AQ): guarded like the surface tension — stack
   // materials built before this phase simply lack the uniforms.
   if (velSimMat.uniforms.uGrainsEnabled) {

@@ -15,17 +15,29 @@
  *
  * Definition (single source of truth — the CPU function below
  * and the GLSL fragment builder are twins and MUST agree):
- *   - The sample set is DENSITY_SAMPLES points strided evenly
- *     over the whole texture: si = k * (count / DENSITY_SAMPLES)
- *     for k in 0 .. DENSITY_SAMPLES-1, quantised to texel
- *     j = floor(si). (The Phase 19 whole-texture scan plan is
+ *   - The sample set is S = min(DENSITY_SAMPLES, count) points
+ *     strided evenly over the whole texture:
+ *     si = k * (count / S) for k in 0 .. S-1, quantised to
+ *     texel j = floor(si). The stride is therefore never
+ *     below 1, so no texel is sampled twice (MED-08, review
+ *     S1 B-2: with count < DENSITY_SAMPLES the old stride
+ *     fell below 1 and repeated texels unevenly). The
+ *     accumulated sum is scaled by DENSITY_SAMPLES / S so the
+ *     value stays on the 256-sample scale at every count —
+ *     restDensity itself carries no such correction.
+ *     (The Phase 19 whole-texture scan plan is
  *     the precedent; the SPH pass's own first-row-span sampling
  *     is a different, older plan and den does NOT claim to be
  *     bit-equal to the SPH pass's transient internal density,
  *     which is never stored anywhere.)
  *   - A sample whose uv is within 1.5 texels of the particle's
  *     own uv is skipped (the SPH self-skip rule).
- *   - A sample contributes only when 0.001 < dist^2 < radius^2.
+ *   - A sample contributes only when
+ *     0.001 * radius^2 < dist^2 < radius^2. The inner cutoff
+ *     is relative (MED-08, review S1 B-2): the old absolute
+ *     0.001 left a dead zone where radius <= ~0.0316 made
+ *     the density identically zero. At radius 1 the two
+ *     forms agree.
  *   - radius / restDensity come from the existing config keys
  *     gpgpuSphRadius / gpgpuSphRestDensity (the scale the user
  *     already tunes for SPH); den is defined whether or not SPH
@@ -74,9 +86,10 @@ export function densityNormalised(
   const uvy = (Math.floor(index / texSize) + 0.5) / texSize;
   const h = Math.max(radius, 0.001);
   const h2 = h * h;
-  const stride = count / DENSITY_SAMPLES;
+  const samples = Math.min(DENSITY_SAMPLES, count);
+  const stride = count / samples;
   let density = 0;
-  for (let k = 0; k < DENSITY_SAMPLES; k++) {
+  for (let k = 0; k < samples; k++) {
     const j = Math.floor(k * stride);
     if (j >= count) break;
     const sx = ((j % texSize) + 0.5) / texSize;
@@ -91,19 +104,21 @@ export function densityNormalised(
     const ry = py - oy;
     const rz = pz - oz;
     const r2 = rx * rx + ry * ry + rz * rz;
-    if (r2 < h2 && r2 > 0.001) {
+    if (r2 < h2 && r2 > h2 * 0.001) {
       const q = Math.sqrt(r2) / h;
       density += Math.max(0, 1 - q * q);
     }
   }
+  density *= DENSITY_SAMPLES / samples;
   return clamp01(density / Math.max(restDensity, 0.0001));
 }
 
 /**
  * The GLSL twin: a fullscreen fragment that writes den into
  * the R channel of the supply texture, one texel per particle.
- * Uniforms: uPosTex, uTexSizeF, uStride (= count / SAMPLES),
- * uRadius, uRestDensity.
+ * Uniforms: uPosTex, uTexSizeF, uStride (= count / S),
+ * uSamples (= S = min(DENSITY_SAMPLES, count)), uSampleScale
+ * (= DENSITY_SAMPLES / S), uRadius, uRestDensity.
  */
 export function buildDensityFragment(): string {
   return [
@@ -112,6 +127,8 @@ export function buildDensityFragment(): string {
     'uniform sampler2D uPosTex;',
     'uniform float uTexSizeF;',
     'uniform float uStride;',
+    'uniform float uSamples;',
+    'uniform float uSampleScale;',
     'uniform float uRadius;',
     'uniform float uRestDensity;',
     'void main() {',
@@ -120,17 +137,19 @@ export function buildDensityFragment(): string {
     '  float h2 = h * h;',
     '  float density = 0.0;',
     `  for (int k = 0; k < ${DENSITY_SAMPLES}; k++) {`,
+    '    if (float(k) >= uSamples) break;',
     '    float sj = floor(float(k) * uStride);',
     '    vec2 sUv = (vec2(mod(sj, uTexSizeF), floor(sj / uTexSizeF)) + 0.5) / uTexSizeF;',
     '    if (length(sUv - vUv) < 1.5 / uTexSizeF) continue;',
     '    vec3 oPos = texture2D(uPosTex, sUv).xyz;',
     '    vec3 r = pos - oPos;',
     '    float r2 = dot(r, r);',
-    '    if (r2 < h2 && r2 > 0.001) {',
+    '    if (r2 < h2 && r2 > h2 * 0.001) {',
     '      float q = sqrt(r2) / h;',
     '      density += max(0.0, 1.0 - q * q);',
     '    }',
     '  }',
+    '  density *= uSampleScale;',
     '  float den = clamp(density / max(uRestDensity, 0.0001), 0.0, 1.0);',
     '  gl_FragColor = vec4(den, 0.0, 0.0, 1.0);',
     '}',

@@ -530,6 +530,24 @@ function getRequestedGpgpuFeatures(config: ParticleConfig): string[] {
   if (config.gpgpuFlipEnabled) {
     features.push(flip3dMode(config) === '3d' ? 'flip-3d' : 'flip');
   }
+  // GS-06 reseeding: the reseed passes rebuild the FLIP
+  // particle set in the WebGL passes only — the WGSL
+  // atlas solver has no reseeding. The firing guard is
+  // read by the runner only once reseeding is under
+  // way, so it rides on this request and needs no entry
+  // of its own in the capability declaration here.
+  if (config.gpgpuFlipReseedEnabled) features.push('flip-reseed');
+  // GS-06 parked hold: holding parked particles in
+  // place is a WebGL position-pass variant only — the
+  // WGSL position twin has no hold. Declaring the gap
+  // (deliberately NOT added to the supported list)
+  // routes those configs to WebGL.
+  if (config.gpgpuFlipParkedHoldEnabled) features.push('flip-parked-hold');
+  // GS-06 boundary clamp (Plan B): a positive radius
+  // switches the WebGL position pass to the clamp
+  // variant — the same condition as the variant choice
+  // itself. The WGSL twin carries no clamp override.
+  if ((config.gpgpuBoundaryClampRadius ?? 0) > 0) features.push('boundary-clamp');
   // Whitewater (Phase BC): the foam pool's spawn / carry passes
   // are WebGL FBO passes over the FLIP field — declaring it
   // routes to WebGL (the CPU fallback treats it as a no-op,

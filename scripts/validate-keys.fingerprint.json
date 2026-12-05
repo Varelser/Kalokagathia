@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "052e3a66ff9c739f3fbc887dc4f26af848eee8d6aba3648fe7701f7c98c5b770",
-  "keyCount": 1910,
+  "fingerprint": "ea4ecb50f18dd470a4a18ce2d765b2af2ba6d916c265d02e2d4fb25fee4451b4",
+  "keyCount": 1916,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -861,6 +861,9 @@
     "gpgpuShadowSourceTerrain",
     "gpgpuShadowStrength",
     "gpgpuShapeGraphAssets",
+    "gpgpuSheeterRange",
+    "gpgpuSheeterStrength",
+    "gpgpuSheeterSurfaceThreshold",
     "gpgpuSize",
     "gpgpuSlopeForceEnabled",
     "gpgpuSlopeForceStrength",
@@ -910,6 +913,7 @@
     "gpgpuSphSurfaceSelectivity",
     "gpgpuSphSurfaceTension",
     "gpgpuSphSurfaceTensionAkinci",
+    "gpgpuSphSurfaceTensionAkinciMode",
     "gpgpuSphViscosity",
     "gpgpuSpinDamping",
     "gpgpuSpinEnabled",
@@ -1814,6 +1818,8 @@
     "postMbParticleOnly",
     "postMbSamples",
     "postMbStrength",
+    "postMicroContrastEnabled",
+    "postMicroContrastStrength",
     "postMoireAngle",
     "postMoireEnabled",
     "postMoireMix",
@@ -1915,5 +1921,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-12-04T17:59:39.652Z"
+  "recordedAt": "2026-12-05T01:44:48.158Z"
 }

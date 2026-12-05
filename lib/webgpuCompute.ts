@@ -38,7 +38,6 @@ import {
   grainsDemQualityStep,
   type GrainsDemSubSphere,
 } from './gpgpuGrains';
-import { MPM_FIXED_SCALE } from './gpgpuMpm';
 import { assembleWebGPUDiagPair, type WebGPUDiagMirrorHalf, type WebGPUDiagSnapshot } from './webgpuDiagSnapshot';
 import { LIVE_RULE_MASK_FULL_PERMIT } from './gpgpuParticleRulesLive';
 import { noteCpuReadback } from './gpgpuReadbackCounter';
@@ -2556,8 +2555,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // Determinism: the grid accumulation is i32 fixed-point atomic
 // adds at scale 1e9 (the 3D PoC's measured requirement); no f32
 // atomic adds anywhere on the path. The constitutive return is
-// closed-form (no iteration). The floor layer of the grid is
-// no-slip (the registered scene's skeleton); every face
+// closed-form (no iteration). The grid's y = 0 layer is
+// zeroed, but particles clamp to min + 3dx and their
+// stencils reach only y >= 2, so the floor acts free-slip
+// for particles by default; the tangential constraint
+// reaches particles only through the opt-in weak form
+// (floorNoslipLowest, at the y = 2 layer). Every face
 // removes the outward normal component within a 3-node band
 // (the PoC's rule).
 // ---------------------------------------------------------------------
@@ -2603,6 +2606,15 @@ fn mpmWeights1(f: f32) -> vec3f {
     0.5 * (1.5 - f) * (1.5 - f),
     0.75 - (f - 1.0) * (f - 1.0),
     0.5 * (f - 0.5) * (f - 0.5));
+}
+// Saturating fixed-point conversion for the grid atomics
+// (GS-12): converting an out-of-range f32 to i32 is undefined
+// in WGSL, so round and clamp to the i32 range first — the
+// CPU twin's i32() clamp semantics in lib/gpgpuMpm.ts. The
+// upper bound is the largest f32 below 2^31. In-range values
+// convert exactly as the plain i32(round(v)) did.
+fn mpmQuantize(v: f32) -> i32 {
+  return i32(clamp(round(v), -2147483648.0, 2147483520.0));
 }
 // Matrix helpers on the array-of-columns form (the 3D PoC's
 // aMul / aTrans, verbatim in structure).
@@ -2673,6 +2685,8 @@ struct MpmConstResult { tau: vec3f, eNew: vec3f, projected: u32, apex: u32 };
 // formulas): s = 2 mu (e - tr/3), P = -K tr, q = sqrt(1.5 s.s),
 // f = q - eta P; apex when P < -cutoff; otherwise the closed-
 // form radial return with the non-associated potential etaPsi.
+// A radial return with qn < 0 (overshoot, only possible in the
+// tensile band) falls to the apex projection, like the twin.
 fn mpmConstitutive(e: vec3f, mu: f32, bulkK: f32) -> MpmConstResult {
   let trE = e.x + e.y + e.z;
   let s = 2.0 * mu * (e - vec3f(trE / 3.0));
@@ -2694,6 +2708,17 @@ fn mpmConstitutive(e: vec3f, mu: f32, bulkK: f32) -> MpmConstResult {
   out.projected = 1u;
   let dg = f / (3.0 * mu + u.eta * bulkK * u.etaPsi);
   let qn = q - 3.0 * mu * dg;
+  // Overshoot guard (twin: mpmConstitutiveStep in
+  // lib/gpgpuMpm.ts): qn < 0 would scale s by a negative
+  // ratio and flip the deviator’s direction — drop the
+  // trial state to the apex projection instead.
+  if (qn < 0.0) {
+    out.tau = vec3f(0.0);
+    out.eNew = vec3f(0.0);
+    out.projected = 0u;
+    out.apex = 1u;
+    return out;
+  }
   let Pn = P + bulkK * u.etaPsi * dg;
   var sn = vec3f(0.0);
   if (q > 1e-12) { sn = s * (qn / q); }
@@ -2800,10 +2825,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         let weight = wx[ox] * wy[oy] * wz[oz];
         let mom = weight * (u.pMass * vel + aff[0] * dpos.x + aff[1] * dpos.y + aff[2] * dpos.z);
         let id = mpmNodeId(node.x, node.y, node.z) * 4u;
-        atomicAdd(&gridMomMass[id + 0u], i32(round(mom.x * u.scale)));
-        atomicAdd(&gridMomMass[id + 1u], i32(round(mom.y * u.scale)));
-        atomicAdd(&gridMomMass[id + 2u], i32(round(mom.z * u.scale)));
-        atomicAdd(&gridMomMass[id + 3u], i32(round(weight * u.pMass * u.scale)));
+        atomicAdd(&gridMomMass[id + 0u], mpmQuantize(mom.x * u.scale));
+        atomicAdd(&gridMomMass[id + 1u], mpmQuantize(mom.y * u.scale));
+        atomicAdd(&gridMomMass[id + 2u], mpmQuantize(mom.z * u.scale));
+        atomicAdd(&gridMomMass[id + 3u], mpmQuantize(weight * u.pMass * u.scale));
       }
     }
   }
@@ -2832,10 +2857,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let x = i32(id % u.gridDimX);
   let y = i32((id / u.gridDimX) % u.gridDimY);
   let z = i32(id / (u.gridDimX * u.gridDimY));
-  // Boundary rules (design section 1.2): the floor layer is
-  // no-slip (registered section 2 skeleton); every face
-  // removes the outward normal component within the PoC's
-  // 3-node band.
+  // Boundary rules (design section 1.2): the y == 0 layer is
+  // zeroed, but particles clamp to min + 3dx and their
+  // stencils reach only y >= 2, so the floor acts free-slip
+  // for particles by default; the tangential constraint is
+  // the opt-in weak form at y == 2 below. Every face removes
+  // the outward normal component within the PoC's 3-node
+  // band.
   if (y == 0) {
     v = vec3f(0.0);
   } else {
@@ -2868,6 +2896,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let posW = mPos[i].w;
   let velW = mVel[i].w;
   var pos = mPos[i].xyz;
+  // Parked particles (the state-cache sentinel position) are
+  // not part of the scene: exit before the gather and the
+  // clamp below can warp the sentinel into the domain
+  // (GS-15). The test is the codebase's existing exact-
+  // sentinel form (STATE_CACHE_PARKED_POSITION, the same
+  // value the position pass writes for parked particles); a
+  // real particle can never hold it, because positions are
+  // clamped into the domain (size at most 100).
+  if (all(pos == vec3f(0.0, -99999.0, 0.0))) { return; }
   let dmin = vec3f(u.domainMinX, u.domainMinY, u.domainMinZ);
   let gx = (pos - dmin) * u.invDx;
   let base = vec3i(floor(gx - 0.5));
@@ -3225,12 +3262,18 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 `;
 
 const FLIP3D_SURFACE_FN = /* wgsl */ `
+// Span between a cell's edge-clamped taps along one axis
+// (2 interior, 1 at an edge); differences divide by it
+// instead of a uniform 2 (MED-09D, review S1 B-4 family).
+fn flipTapSpan(c: f32) -> f32 {
+  return min(c + 1.0, u.gridN - 1.0) - max(c - 1.0, 0.0);
+}
 fn flipNormalAt(cell: vec3f) -> vec3f {
   let g = vec3f(
-    fetchPhi(cell + vec3f(1.0, 0.0, 0.0)).r - fetchPhi(cell - vec3f(1.0, 0.0, 0.0)).r,
-    fetchPhi(cell + vec3f(0.0, 1.0, 0.0)).r - fetchPhi(cell - vec3f(0.0, 1.0, 0.0)).r,
-    fetchPhi(cell + vec3f(0.0, 0.0, 1.0)).r - fetchPhi(cell - vec3f(0.0, 0.0, 1.0)).r
-  ) * 0.5;
+    (fetchPhi(cell + vec3f(1.0, 0.0, 0.0)).r - fetchPhi(cell - vec3f(1.0, 0.0, 0.0)).r) / max(flipTapSpan(cell.x), 1.0),
+    (fetchPhi(cell + vec3f(0.0, 1.0, 0.0)).r - fetchPhi(cell - vec3f(0.0, 1.0, 0.0)).r) / max(flipTapSpan(cell.y), 1.0),
+    (fetchPhi(cell + vec3f(0.0, 0.0, 1.0)).r - fetchPhi(cell - vec3f(0.0, 0.0, 1.0)).r) / max(flipTapSpan(cell.z), 1.0)
+  );
   let len = length(g);
   return select(vec3f(0.0), g / len, len >= 1e-9);
 }
@@ -3241,7 +3284,9 @@ fn flipCurvatureAt(cell: vec3f) -> f32 {
   let nym = flipNormalAt(cell - vec3f(0.0, 1.0, 0.0)).y;
   let nzp = flipNormalAt(cell + vec3f(0.0, 0.0, 1.0)).z;
   let nzm = flipNormalAt(cell - vec3f(0.0, 0.0, 1.0)).z;
-  return (nxp - nxm) * 0.5 + (nyp - nym) * 0.5 + (nzp - nzm) * 0.5;
+  return (nxp - nxm) / max(flipTapSpan(cell.x), 1.0)
+    + (nyp - nym) / max(flipTapSpan(cell.y), 1.0)
+    + (nzp - nzm) / max(flipTapSpan(cell.z), 1.0);
 }
 `;
 
@@ -3284,10 +3329,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let phiChi = fetchPhi(cell).rg;
   if (abs(phiChi.r) <= 2.0 && phiChi.g > 0.001) {
     let gradChi = vec3f(
-      fetchPhi(cell + vec3f(1.0, 0.0, 0.0)).g - fetchPhi(cell - vec3f(1.0, 0.0, 0.0)).g,
-      fetchPhi(cell + vec3f(0.0, 1.0, 0.0)).g - fetchPhi(cell - vec3f(0.0, 1.0, 0.0)).g,
-      fetchPhi(cell + vec3f(0.0, 0.0, 1.0)).g - fetchPhi(cell - vec3f(0.0, 0.0, 1.0)).g
-    ) * 0.5;
+      (fetchPhi(cell + vec3f(1.0, 0.0, 0.0)).g - fetchPhi(cell - vec3f(1.0, 0.0, 0.0)).g) / max(min(cell.x + 1.0, u.gridN - 1.0) - max(cell.x - 1.0, 0.0), 1.0),
+      (fetchPhi(cell + vec3f(0.0, 1.0, 0.0)).g - fetchPhi(cell - vec3f(0.0, 1.0, 0.0)).g) / max(min(cell.y + 1.0, u.gridN - 1.0) - max(cell.y - 1.0, 0.0), 1.0),
+      (fetchPhi(cell + vec3f(0.0, 0.0, 1.0)).g - fetchPhi(cell - vec3f(0.0, 0.0, 1.0)).g) / max(min(cell.z + 1.0, u.gridN - 1.0) - max(cell.z - 1.0, 0.0), 1.0)
+    );
     let kappa = curvIn[flipTexelOf(u, cell)].r;
     vel += u.delta * u.sigma * kappa * gradChi;
   }
@@ -3772,6 +3817,18 @@ type MpmState = {
   substepsLastFrame: number;
   statsPending: boolean;
   statsCache: { projCount: number; apexCount: number };
+  /** Previous raw u32 readback of the stats counters. The
+   * published values (statsCache) accumulate on the CPU side
+   * by u32 modular differences against this, so a wrap of
+   * the GPU-side u32 counters never moves the published
+   * values backwards (GS-16). */
+  statsRawPrev: { proj: number; apex: number };
+  /** A destroy arrived while a stats readback was in
+   * flight: the staging buffer's destroy is deferred to
+   * the readback's settle (destroying a buffer with a
+   * pending mapAsync rejects it and drops the frame's
+   * counts, GS-16). */
+  statsStagingDestroyDeferred: boolean;
 };
 
 /** WGSL REP state (Grammar 2.0 stage 1, WGSL slice): the
@@ -4373,6 +4430,8 @@ function ensureMpmState(
       substepsLastFrame: 0,
       statsPending: false,
       statsCache: { projCount: 0, apexCount: 0 },
+      statsRawPrev: { proj: 0, apex: 0 },
+      statsStagingDestroyDeferred: false,
     };
   } catch {
     state.mpm = null;
@@ -4388,7 +4447,15 @@ function destroyMpmState(mpm: MpmState): void {
   mpm.gridMomMassBuf.destroy();
   mpm.gridVelBuf.destroy();
   mpm.statsBuf.destroy();
-  mpm.statsStagingBuf.destroy();
+  if (mpm.statsPending) {
+    // A stats readback is in flight on the staging buffer:
+    // destroying it now would reject the pending mapAsync
+    // and drop the frame's counts. The readback's settle
+    // performs the destroy instead (GS-16).
+    mpm.statsStagingDestroyDeferred = true;
+  } else {
+    mpm.statsStagingBuf.destroy();
+  }
 }
 
 /** Create the resident fluid grid on first use and seed both
@@ -4784,6 +4851,11 @@ export interface WebGPUMpmParams {
   hardening: number;
   particleMass: number;
   particleVolume: number;
+  /** Fixed-point scale of the grid atomics (the plan's
+   *  derived value from resolveMpm, GS-12): written to the
+   *  uniform scale slot; 1e9 unless the plan's node-mass
+   *  bound forced it down. */
+  fixedScale: number;
   gridDimX: number;
   gridDimY: number;
   gridDimZ: number;
@@ -5716,19 +5788,19 @@ export function stepWebGPUCompute(
       u[13] = -9.8 * gravity;
       u[14] = 1 / mpm!.dx; u[15] = mpm!.dx;
       u[16] = mpm!.domainMinX; u[17] = mpm!.domainMinY; u[18] = mpm!.domainMinZ;
-      u[19] = MPM_FIXED_SCALE;
+      u[19] = mpm!.fixedScale;
       u32[20] = mpm!.floorNoslipLowest ? 1 : 0;
       device.queue.writeBuffer(ms.uBuf, 0, u);
 
       const P = ms.pipelines;
-      const dispatchMpm = (pipeline: GPUComputePipeline, bufs: GPUBuffer[], groups: number) => {
-        const bg = device.createBindGroup({
-          layout: pipeline.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: ms.uBuf } },
-            ...bufs.map((buffer, i) => ({ binding: i + 1, resource: { buffer } })),
-          ],
-        });
+      const makeMpmBindGroup = (pipeline: GPUComputePipeline, bufs: GPUBuffer[]) => device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: ms.uBuf } },
+          ...bufs.map((buffer, i) => ({ binding: i + 1, resource: { buffer } })),
+        ],
+      });
+      const dispatchMpm = (pipeline: GPUComputePipeline, bg: GPUBindGroup, groups: number) => {
         const pass = enc.beginComputePass();
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, bg);
@@ -5741,15 +5813,23 @@ export function stepWebGPUCompute(
       enc.copyBufferToBuffer(posIn, 0, posOut, 0, N * 16);
       enc.copyBufferToBuffer(velIn, 0, velOut, 0, N * 16);
       if (ms.needsInit || !ms.wasActive) {
-        dispatchMpm(P.init, [ms.stateFBuf, ms.stateCBuf], particleGroups64);
+        dispatchMpm(P.init, makeMpmBindGroup(P.init, [ms.stateFBuf, ms.stateCBuf]), particleGroups64);
         ms.needsInit = false;
       }
       const nodeGroups256 = Math.ceil((mpm!.gridDimX * mpm!.gridDimY * mpm!.gridDimZ) / 256);
+      // The three substep bind groups are created once and
+      // reused across the whole loop (GS-17): the bound
+      // buffers are the same objects for every substep, so
+      // per-substep creation (3 x substeps per frame) was
+      // pure churn.
+      const p2gBG = makeMpmBindGroup(P.p2g, [posOut, velOut, ms.stateFBuf, ms.stateCBuf, ms.gridMomMassBuf, ms.statsBuf]);
+      const gridBG = makeMpmBindGroup(P.grid, [ms.gridMomMassBuf, ms.gridVelBuf]);
+      const g2pBG = makeMpmBindGroup(P.g2p, [ms.gridVelBuf, ms.stateCBuf, posOut, velOut]);
       for (let s = 0; s < mpm!.substeps; s++) {
         enc.clearBuffer(ms.gridMomMassBuf);
-        dispatchMpm(P.p2g, [posOut, velOut, ms.stateFBuf, ms.stateCBuf, ms.gridMomMassBuf, ms.statsBuf], particleGroups64);
-        dispatchMpm(P.grid, [ms.gridMomMassBuf, ms.gridVelBuf], nodeGroups256);
-        dispatchMpm(P.g2p, [ms.gridVelBuf, ms.stateCBuf, posOut, velOut], particleGroups64);
+        dispatchMpm(P.p2g, p2gBG, particleGroups64);
+        dispatchMpm(P.grid, gridBG, nodeGroups256);
+        dispatchMpm(P.g2p, g2pBG, particleGroups64);
       }
       mpmRan = true;
       ms.framesStepped += 1;
@@ -5857,12 +5937,24 @@ export function stepWebGPUCompute(
     ms.statsStagingBuf.mapAsync(GPUMapMode.READ, 0, 16)
       .then(() => {
         const view = new Uint32Array(ms.statsStagingBuf.getMappedRange(0, 16));
-        ms.statsCache.projCount = view[0];
-        ms.statsCache.apexCount = view[1];
+        // Cumulative publication (GS-16): the GPU counters
+        // are u32 and wrap at 2^32 firings; accumulate the
+        // modular difference against the previous raw read
+        // so the published values never go backwards.
+        ms.statsCache.projCount += (view[0] - ms.statsRawPrev.proj) >>> 0;
+        ms.statsCache.apexCount += (view[1] - ms.statsRawPrev.apex) >>> 0;
+        ms.statsRawPrev.proj = view[0];
+        ms.statsRawPrev.apex = view[1];
         ms.statsStagingBuf.unmap();
       })
       .catch(() => { /* keep the last known values */ })
-      .finally(() => { ms.statsPending = false; });
+      .finally(() => {
+        ms.statsPending = false;
+        if (ms.statsStagingDestroyDeferred) {
+          ms.statsStagingDestroyDeferred = false;
+          ms.statsStagingBuf.destroy();
+        }
+      });
   }
   // Adaptive SPH stage 1: consume the queued grid stats
   // readback (overflow drops of the last build) into the

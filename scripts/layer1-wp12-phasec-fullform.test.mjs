@@ -378,10 +378,12 @@ try {
   // re-pinned by GS-03-A5 (2026-12-04): 1,907 -> 1,908 keys, fingerprint 79c491ef -> 38073cdd.
   // re-pinned by RULE-BIND (2026-12-04): 1,908 -> 1,909 keys, fingerprint 38073cdd -> 6440933c.
   // re-pinned by SCANLINE-TOGGLE (2026-12-05): 1,909 -> 1,910 keys, fingerprint 6440933c -> 052e3a66.
+  // re-pinned by SURFACE-FORCE (2026-12-05): 1,910 -> 1,914 keys, fingerprint 052e3a66 -> e2bfc54e.
+  // re-pinned by GS-13-3CD (2026-12-05): 1,914 -> 1,916 keys, fingerprint e2bfc54e -> ea4ecb50.
     check('e record: the fingerprint record reads 1,898 keys including the new key',
-      record.keyCount === 1910 && record.keyCount === record.keys.length
+      record.keyCount === 1916 && record.keyCount === record.keys.length
       && record.keys.includes('gpgpuLiquidAdaptiveEnabled')
-      && record.fingerprint === '052e3a66ff9c739f3fbc887dc4f26af848eee8d6aba3648fe7701f7c98c5b770',
+      && record.fingerprint === 'ea4ecb50f18dd470a4a18ce2d765b2af2ba6d916c265d02e2d4fb25fee4451b4',
       `keyCount=${record.keyCount} fingerprint=${record.fingerprint}`);
   }
 
