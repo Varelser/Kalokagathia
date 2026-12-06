@@ -212,7 +212,7 @@ const {
   check('WGSL: steering block present', src.includes('if (u.steerEnabled > 0.5)'));
   check('WGSL: same application law', src.includes('vel += steerForce * u.steerStrength * u.delta * 60.0;'));
   check('WGSL: arrive ramp mirrors', src.includes('u.steerMaxSpeed * sDist / u.steerSlowingRadius'));
-  check('WGSL: uniform buffer is 768 bytes (736 through G10 stage 2; stage 3 appended the particle-rules field at index 184)', src.includes('const VEL_UNIFORM_BYTES = 768;'));
+  check('WGSL: uniform buffer is 784 bytes (736 through G10 stage 2; stage 3 appended the particle-rules field at index 184; VEL-EFFECTS-WGSL appended the fx flag at 192 -> 784)', src.includes('const VEL_UNIFORM_BYTES = 784;'));
   check('WGSL: writes at indices 99..116', src.includes('velU[99] = st && st.active ? 1 : 0;') && src.includes('velU[116 + pi * 4]'));
   check('WGSL: state mode implemented (Phase 28, 9-5)', src.includes('slotValue >= u.steerStateThreshold') && src.includes('@binding(13) var attrTex'));
 }

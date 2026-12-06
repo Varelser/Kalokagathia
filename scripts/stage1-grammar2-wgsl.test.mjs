@@ -276,12 +276,12 @@ const posWgsl = src.slice(src.indexOf('const POS_WGSL'), src.indexOf('export typ
   check('6i the flag word gates both position consumptions',
     posWgsl.includes('(u32(u.particleRuleLiveFlags + 0.5) & 2u) != 0u')
     && posWgsl.includes('(u32(u.particleRuleLiveFlags + 0.5) & 1u) != 0u'));
-  check('6j uniform totals unchanged (pads repurposed, not appended)',
-    src.includes('const VEL_UNIFORM_BYTES = 768;') && src.includes('const POS_UNIFORM_BYTES = 128;')
+  check('6j uniform totals unchanged (pads repurposed, not appended; VEL total re-pinned 2026-12-07 VEL-EFFECTS-WGSL — the fx flag was appended at the tail, indices 192-195)',
+    src.includes('const VEL_UNIFORM_BYTES = 784;') && src.includes('const POS_UNIFORM_BYTES = 128;')
     && velWgsl.includes('liveRulesEnabled : f32,') && posWgsl.includes('particleRuleLiveFlags : f32,'));
   check('6k step writes the live uniform slots',
     src.includes('velU[185] = f && f.liveRulesEnabled ? 1 : 0;')
-    && src.includes('posU[31] = ((f && f.liveRuleKillEnabled ? 1 : 0) | (f && f.liveRuleTrueKillEnabled ? 2 : 0));'));
+    && src.includes('posU[31] = ((f && f.liveRuleKillEnabled ? 1 : 0) | (f && f.liveRuleTrueKillEnabled ? 2 : 0) | (f && f.liveRulePinnedEnabled ? 4 : 0));'));
   check('6l BGL + bind groups carry the new texture bindings',
     src.includes("{ binding: 14, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } }")
     && src.includes("{ binding: 6, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } }")
@@ -300,10 +300,10 @@ const posWgsl = src.slice(src.indexOf('const POS_WGSL'), src.indexOf('export typ
 // --- 7. identity pins --------------------------------------------------------------
 {
   const sha = (s) => createHash('sha256').update(s).digest('hex');
-  check('7a VEL_WGSL sha256 pin (live segments inert while liveRulesEnabled is 0; re-pinned for the B7 follow-up meander tail — the meander segments are inert while meanderAmount is 0; re-pinned for Golden Showcase GS-01 candidate E, 2026-11-29 isolated tree — the audio-swirl segment is inert while audioSwirl is 0 and slot 186 was the unused particleRulesPad1)',
-    sha(velWgsl) === '97a576bd50927696c7b8eeba61599633a00bc7e9870392824278ff48946e703b', sha(velWgsl));
-  check('7b POS_WGSL sha256 pin (live segments inert while the flag word is 0)',
-    sha(posWgsl) === '3f96681e29281d8c76d01ca73d5ace96f23950aa3ce375dacf92caa5c66d42bd', sha(posWgsl));
+  check('7a VEL_WGSL sha256 pin (live segments inert while liveRulesEnabled is 0; re-pinned for the B7 follow-up meander tail — the meander segments are inert while meanderAmount is 0; re-pinned for Golden Showcase GS-01 candidate E, 2026-11-29 isolated tree — the audio-swirl segment is inert while audioSwirl is 0 and slot 186 was the unused particleRulesPad1; re-pinned 2026-12-06 RULE-SWITCH-WGSL plan B — the pin branch was added inside VEL_WGSL, inert while no switch latch stands)',
+    sha(velWgsl) === 'fac7b11f65aa2a5569b9ea65cf70a49c760349f70b56746cc058d66d4183b43c', sha(velWgsl));
+  check('7b POS_WGSL sha256 pin (live segments inert while the flag word is 0; re-pinned 2026-12-06 PIN-REFRESH — the file region from POS_WGSL onward (DEM / MPM pass code below it) moved in shipped v2.37.0, v2.38.0 and v2.42.0 and is byte-identical to the shipped v2.44.0 tree; collation in kalokagathia-pro/PIN_REFRESH_20261206_RECORD.md; re-pinned 2026-12-06 RULE-SWITCH-WGSL — the pin-hold segment was added inside POS_WGSL)',
+    sha(posWgsl) === 'ed88ad10809c0ff451dbff874d1c1a5c252a24397625d04e2dcb0e2810a1fae3', sha(posWgsl));
 }
 
 // --- 8. pass-layer wiring (source) ---------------------------------------------------

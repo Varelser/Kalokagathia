@@ -3179,6 +3179,13 @@ export function buildRuleEvalWgsl(
     } else if (rule.action.type === 'set-group') {
       const proxy = liveGroupStateValue(live.map((e) => e.rule), rule.action.id);
       lines.push(`  nextState = select(nextState, ${fmtNum(proxy)}, ${matched} > 0.5);`);
+    } else if (rule.action.type === 'switch') {
+      // RULE-SWITCH-WGSL: the pin latch — a matched switch
+      // action overwrites the carried state in rule order
+      // (last wins; a release travels the same path, unlike
+      // the true-kill latch below). The twin of the GLSL
+      // builder's switch branch.
+      lines.push(`  livePinned = select(livePinned, ${rule.action.pinned ? '1.0' : '0.0'}, ${matched} > 0.5);`);
     }
     blocks.push(lines.join('\n'));
   });
@@ -3283,6 +3290,12 @@ export function buildRuleEvalWgsl(
     '  var liveFracture = 0.0;',
     '  var liveSpawn = 0.0;',
     '  var liveDisplay = 0.0;',
+    // The pin latch (RULE-SWITCH-WGSL) starts from the
+    // previous output's bit 15 — the carried state (the
+    // full-permit initial state has it 0 = unpinned). The
+    // u32 bit test is the form the true-kill latch read-back
+    // below already uses for bit 6.
+    '  var livePinned = select(0.0, 1.0, (u32(prev.r + 0.5) & 32768u) != 0u);',
     '  var condBits = 0.0;',
     ...blocks,
     // True-kill latch (slice 1C), the WGSL bit-test form of
@@ -3290,8 +3303,175 @@ export function buildRuleEvalWgsl(
     // prev.r is an exact small integer in a float, so the
     // u32 conversion is exact.
     '  liveTrueKill = max(liveTrueKill, select(0.0, 1.0, (u32(prev.r + 0.5) & 64u) != 0u));',
-    `  let liveMask = ${maskTerms.join(' + ')} + liveKill * ${fmtNum(LIVE_RULE_KILL_BIT)} + liveTrueKill * ${fmtNum(LIVE_RULE_TRUE_KILL_BIT)} + liveFracture * ${fmtNum(LIVE_RULE_FRACTURE_BIT)} + liveSpawn * ${fmtNum(LIVE_RULE_SPAWN_BIT)};`,
+    `  let liveMask = ${maskTerms.join(' + ')} + liveKill * ${fmtNum(LIVE_RULE_KILL_BIT)} + liveTrueKill * ${fmtNum(LIVE_RULE_TRUE_KILL_BIT)} + liveFracture * ${fmtNum(LIVE_RULE_FRACTURE_BIT)} + liveSpawn * ${fmtNum(LIVE_RULE_SPAWN_BIT)} + livePinned * ${fmtNum(LIVE_RULE_PINNED_BIT)};`,
     '  repOut[idx] = vec4f(liveMask, nextState / 255.0, condBits, liveDisplay);',
+    '}',
+    '',
+  ].join('\n');
+}
+
+/**
+ * Build the WGSL velocity-effects program (the fx REP
+ * sibling), or null when the pass must not exist on the
+ * WebGPU route: no effective live rule classifies live with
+ * a velocity-effects action, a rule classifies
+ * baked-fallback, or any live rule is not
+ * WGSL-representable. The twin of buildRuleVelEffectsFragment
+ * (the same classification, the same condition inputs the
+ * WGSL REP supports, the same effects composition) writing
+ * the three parts into one storage array — part A at
+ * [idx], part B at [idx + N], part C at [idx + 2N] — which
+ * the step publishes into the carrier texture the velocity
+ * pass reads in thirds, exactly the GLSL carrier's layout.
+ * The pin latch is composed here from the REP output's
+ * bit 15, as in the fragment; the velocity pass's fx block
+ * is its only velocity-side carrier on this route
+ * (RULE-SWITCH-WGSL plan B's direct tail zeroing was the
+ * provisional carrier until this pass stood).
+ */
+export function buildRuleVelEffectsWgsl(
+  rulesInput: readonly LiveParticleRule[],
+  options: RuleEvalFragmentOptions,
+): string | null {
+  const classified = classifyLiveRules(rulesInput, options);
+  if (classified.some((entry) => entry.route === 'baked-fallback')) return null;
+  const live = classified.filter((entry) => entry.route === 'live');
+  const fx = live.filter((entry) => LIVE_RULE_CONSUMED_ACTIONS_FX.includes(entry.rule.action.type));
+  if (fx.length === 0) return null;
+  for (const entry of live) {
+    if (!liveRuleWgslRepresentable(entry, options.names, options.names2)) return null;
+  }
+
+  let usesSim = false;
+  let usesSdf = false;
+  for (const entry of fx) {
+    if (!entry.conditionAst) continue;
+    if (astUsesSimVar(entry.conditionAst)) usesSim = true;
+    if (astReferencesVariable(entry.conditionAst, 'sdf')) usesSdf = true;
+  }
+
+  const blocks: string[] = [];
+  fx.forEach((entry, index) => {
+    const { rule } = entry;
+    const tgt = `tgt${index}`;
+    const matched = `matched${index}`;
+    const lines: string[] = [];
+    lines.push(`  let ${tgt} = ${targetWgsl(rule.target, options.groupDefs ?? [])};`);
+    if (entry.conditionAst) {
+      const wgsl = liveConditionWgsl(entry.conditionAst, tgt, options.names, options.names2);
+      if (wgsl === null) return; // representable-checked above; defensive
+      lines.push(`  let cond${index} = ${wgsl};`);
+      lines.push(`  let ${matched} = select(0.0, 1.0, (${tgt} > 0.5) && (cond${index} == cond${index}) && (abs(cond${index}) < 1.0e30) && (cond${index} != 0.0));`);
+    } else {
+      lines.push(`  let ${matched} = select(0.0, 1.0, ${tgt} > 0.5);`);
+    }
+    if (rule.action.type === 'vel-scale') {
+      lines.push(`  fxScale *= select(1.0, ${fmtNum(rule.action.factor)}, ${matched} > 0.5);`);
+    } else if (rule.action.type === 'vel-cap') {
+      lines.push(`  fxCap = select(fxCap, min(fxCap, ${fmtNum(rule.action.max)}), ${matched} > 0.5);`);
+    } else if (rule.action.type === 'vel-align') {
+      lines.push(`  fxAlignDir = select(fxAlignDir, vec3f(${fmtNum(rule.action.direction[0])}, ${fmtNum(rule.action.direction[1])}, ${fmtNum(rule.action.direction[2])}), ${matched} > 0.5);`);
+      lines.push(`  fxAlignAmt = select(fxAlignAmt, ${fmtNum(rule.action.amount)}, ${matched} > 0.5);`);
+    } else if (rule.action.type === 'pose') {
+      lines.push(`  fxPoseSize = select(fxPoseSize, ${fmtNum(rule.action.size)}, ${matched} > 0.5);`);
+      lines.push(`  fxPoseAlign = select(fxPoseAlign, ${rule.action.align ? '1.0' : '0.0'}, ${matched} > 0.5);`);
+    } else if (rule.action.type === 'rand') {
+      const stream = ruleRandStream(rule.id) >>> 0;
+      lines.push(`  fxRandAmt = select(fxRandAmt, ${fmtNum(rule.action.amount)}, ${matched} > 0.5);`);
+      lines.push(`  fxStreamHi = select(fxStreamHi, ${fmtNum(Math.floor(stream / 65536))}, ${matched} > 0.5);`);
+      lines.push(`  fxStreamLo = select(fxStreamLo, ${fmtNum(stream % 65536)}, ${matched} > 0.5);`);
+    } else if (rule.action.type === 'switch') {
+      lines.push(`  fxPinned = select(fxPinned, ${rule.action.pinned ? '1.0' : '0.0'}, ${matched} > 0.5);`);
+    }
+    blocks.push(lines.join('\n'));
+  });
+
+  return [
+    '// Live rule velocity-effects pass, WGSL twin of the',
+    '// WebGL velocity-effects fragments',
+    '// (buildRuleVelEffectsFragment, parts 0/1/2): same',
+    '// classification and effects composition, writing the',
+    '// three parts into one storage array (A at [idx], B at',
+    '// [idx + N], C at [idx + 2N]) that the step publishes',
+    '// into the carrier texture (texSize x 3*texSize) the',
+    '// velocity pass reads in thirds — the GLSL carrier\'s',
+    '// layout. Bindings mirror the REP program\'s, with the',
+    '// REP\'s new output at binding 4 (the state / pin',
+    '// carry-in source) and the effects array out at 5.',
+    'struct RepUniforms {',
+    '  texSize : u32,',
+    '  time : f32,',
+    '  ageDenom : f32,',
+    '  radiusDenom : f32,',
+    '  sdfEnabled : f32,',
+    '  sdfShape : i32,',
+    '  sdfX : f32,',
+    '  sdfY : f32,',
+    '  sdfZ : f32,',
+    '  sdfSize : f32,',
+    '  pad0 : f32,',
+    '  pad1 : f32,',
+    '};',
+    '@group(0) @binding(0) var<uniform> ru : RepUniforms;',
+    '@group(0) @binding(1) var<storage, read> posIn : array<vec4f>;',
+    '@group(0) @binding(2) var<storage, read> velIn : array<vec4f>;',
+    '@group(0) @binding(3) var attrTex : texture_2d<f32>;',
+    '@group(0) @binding(4) var<storage, read> repPrev : array<vec4f>;',
+    '@group(0) @binding(5) var<storage, read_write> fxOut : array<vec4f>;',
+    'fn kaloAttrChannelWgsl(a: vec4f, slot: i32) -> f32 {',
+    '  if (slot == 0) { return a.r; }',
+    '  if (slot == 1) { return a.g; }',
+    '  if (slot == 2) { return a.b; }',
+    '  return a.a;',
+    '}',
+    'fn kaloGroupMembershipWgsl(av: f32, mode: i32, low: f32, high: f32, invert: bool) -> f32 {',
+    '  var m = 0.0;',
+    '  if (mode == 0) { m = step(av, high); }',
+    '  else if (mode == 1) { m = step(low, av); }',
+    '  else { m = step(low, av) * step(av, high); }',
+    '  return select(m, 1.0 - m, invert);',
+    '}',
+    ...(usesSdf ? REP_SDF_FUNCTION_WGSL_LINES : []),
+    '@compute @workgroup_size(64)',
+    'fn main(@builtin(global_invocation_id) gid : vec3u) {',
+    '  let idx = gid.x;',
+    '  let texSizeU = ru.texSize;',
+    '  if (idx >= texSizeU * texSizeU) { return; }',
+    '  let attrData = textureLoad(attrTex, vec2i(i32(idx % texSizeU), i32(idx / texSizeU)), 0);',
+    '  let v0 = attrData.r;',
+    '  let v1 = attrData.g;',
+    '  let v2 = attrData.b;',
+    '  let v3 = attrData.a;',
+    ...(usesSim || usesSdf ? [
+      '  let simPos = posIn[idx];',
+    ] : []),
+    ...(usesSim ? [
+      '  let simVel = velIn[idx];',
+      '  let simVelMag = length(simVel.xyz);',
+      '  let simAgeN = clamp(simPos.w / ru.ageDenom, 0.0, 1.0);',
+      '  let simRadN = clamp(length(simPos.xyz) / ru.radiusDenom, 0.0, 1.0);',
+    ] : []),
+    ...(usesSdf ? ['  let simSdf = select(1.0e6, repSdfDistanceWgsl(simPos.xyz), ru.sdfEnabled > 0.5);'] : []),
+    '  let prev = repPrev[idx];',
+    '  let prevState = floor(prev.g * 255.0 + 0.5);',
+    '  var fxScale = 1.0;',
+    '  var fxCap = 1.0e30;',
+    '  var fxAlignDir = vec3f(0.0, 1.0, 0.0);',
+    '  var fxAlignAmt = 0.0;',
+    '  var fxPoseSize = -1.0;',
+    '  var fxPoseAlign = 0.0;',
+    '  var fxRandAmt = 0.0;',
+    '  var fxStreamHi = 0.0;',
+    '  var fxStreamLo = 0.0;',
+    // The pin latch starts from the REP output's bit 15 —
+    // the carried state, exactly as the fragment and the
+    // REP WGSL initialise theirs.
+    '  var fxPinned = select(0.0, 1.0, (u32(prev.r + 0.5) & 32768u) != 0u);',
+    ...blocks,
+    '  let fxN = texSizeU * texSizeU;',
+    '  fxOut[idx] = vec4f(fxScale, fxCap, fxAlignAmt, fxPoseSize);',
+    '  fxOut[idx + fxN] = vec4f(fxAlignDir, fxPoseAlign);',
+    '  fxOut[idx + fxN * 2u] = vec4f(fxRandAmt, fxStreamHi, fxStreamLo, fxPinned);',
     '}',
     '',
   ].join('\n');

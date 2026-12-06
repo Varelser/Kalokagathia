@@ -106,6 +106,7 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuVelColorHueMin: 200,
   gpgpuVelColorHueMax: 360,
   gpgpuVelColorSaturation: 0.9,
+  gpgpuExtensionsEnabled: false,
   gpgpuAgeEnabled: false,
   gpgpuAgeMax: 8.0,
   gpgpuAgeMaxJitter: 0,

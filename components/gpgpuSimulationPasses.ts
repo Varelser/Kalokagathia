@@ -5,6 +5,7 @@ import {
   stepWebGPUCompute,
   readbackWebGPUPositions,
   readbackWebGPUVelocities,
+  readbackWebGPUFxCarrier,
 } from '../lib/webgpuCompute';
 import { particleLifeUniformArray } from '../lib/gpgpuParticleLife';
 import { EMIT_SHAPE_IDS } from '../lib/gpgpuEmitShapes';
@@ -73,7 +74,7 @@ import {
   terrainColliderGradientScale,
   TERRAIN_DERIVED_SIZE,
 } from '../lib/terrainDerivedMaps';
-import { ruleVelEffectsActive } from '../lib/gpgpuRuleVelEffects';
+import { buildRuleVelEffectsWgslSource, ruleVelEffectsActive } from '../lib/gpgpuRuleVelEffects';
 import {
   getMeshSdfCollider,
   getMeshSdfMultiCollider,
@@ -551,6 +552,28 @@ function getSortReuseState(poolKey: object): SortReuseState {
 // re-displays the previous frame instead of zeros.
 const lastDisplayPosByState = new WeakMap<object, Float32Array>();
 
+// Pose bridge (VEL-EFFECTS-POSE-BRIDGE): the retained fx
+// carrier per WebGPU state and the THREE texture it is
+// mirrored into, in the same WeakMap form as the display
+// positions above. The mirror site below fills the
+// texture from the carrier readback; the scene reads it
+// through getWebGPUFxBridgeTexture for the draw's
+// ruleVelFxTexture supply. The texture carries the
+// carrier's own layout (texSize x 3*texSize, A/B/C
+// thirds), so the points shader's pose read needs no
+// change.
+const lastFxCarrierByState = new WeakMap<object, Float32Array>();
+const fxBridgeTexByState = new WeakMap<object, THREE.DataTexture>();
+
+/** The bridge texture holding the latest fx carrier for
+ *  this WebGPU state, or null while no carrier readback
+ *  has landed yet. */
+export function getWebGPUFxBridgeTexture(
+  state: object,
+): THREE.Texture | null {
+  return fxBridgeTexByState.get(state) ?? null;
+}
+
 export function runSimulationPasses(args: {
   useWebGPU: boolean;
   config: ParticleConfig;
@@ -910,6 +933,16 @@ export function runSimulationPasses(args: {
     const liveRepSignature = liveWgsl
       ? `repw|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuGroupsData ?? ''}|${config.gpgpuAttrNames.join(',')}|${config.gpgpuAttrNames2.join(',')}|${resolveAttrDynInterval(config.gpgpuRuleEvalInterval)}|${webgpuState.texSize}`
       : '';
+    // Rule velocity effects (VEL-EFFECTS-WGSL): the fx
+    // program stands while the resolution in
+    // lib/gpgpuRuleVelEffects.ts produces one (the WebGL
+    // standing test minus the R4 sampler downgrade). Its
+    // signature composes the resolution's own with the
+    // interval and the texture size, like the REP's.
+    const liveFxWgsl = buildRuleVelEffectsWgslSource(config);
+    const liveFxSignature = liveFxWgsl
+      ? `fxw|${liveFxWgsl.signature}|${resolveAttrDynInterval(config.gpgpuRuleEvalInterval)}|${webgpuState.texSize}`
+      : '';
     stepWebGPUCompute(
       webgpuState,
       webgpuPingIsARef.current,
@@ -960,6 +993,8 @@ export function runSimulationPasses(args: {
           && liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'kill') && !args.suppressGroupKill,
         liveRuleTrueKillEnabled: liveWgsl !== null
           && liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'true-kill'),
+        liveRulePinnedEnabled: liveWgsl !== null
+          && liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'switch') && !args.suppressGroupKill,
         liveRuleEval: liveWgsl
           ? {
             wgsl: liveWgsl,
@@ -967,6 +1002,19 @@ export function runSimulationPasses(args: {
             interval: resolveAttrDynInterval(config.gpgpuRuleEvalInterval),
           }
           : null,
+        // The fx program and its velocity flag are set
+        // together, and only while the REP stands (the fx
+        // evaluation reads the REP's output; an fx rule is
+        // a consumed live rule, so the two stand together
+        // whenever either does).
+        liveRuleFxEval: liveFxWgsl && liveWgsl
+          ? {
+            wgsl: liveFxWgsl.wgsl,
+            signature: liveFxSignature,
+            interval: resolveAttrDynInterval(config.gpgpuRuleEvalInterval),
+          }
+          : null,
+        ruleVelFxEnabled: liveFxWgsl !== null && liveWgsl !== null,
         audioBlast: blast,
         audioSwirl: swirl,
         nBodyEnabled: config.gpgpuNBodyEnabled,
@@ -1269,6 +1317,41 @@ export function runSimulationPasses(args: {
         if (webgpuState.diagPairWanted) {
           void readbackWebGPUVelocities(webgpuState);
         }
+      });
+    }
+    // Pose bridge: while the fx stands on the WebGPU
+    // route, mirror its carrier into the bridge texture
+    // for the draw's pose supply. The readback itself is
+    // cadence-gated inside readbackWebGPUFxCarrier (only
+    // evaluation frames stage new data), so calling it
+    // alongside the position mirror costs nothing on the
+    // frames between evaluations; a contended or timed-
+    // out read returns the retained carrier and the write
+    // below is skipped, keeping the previous evaluation
+    // on the texture.
+    if (liveFxWgsl && webgpuState.liveFx) {
+      const retainedFx = lastFxCarrierByState.get(webgpuState);
+      const lastFx = retainedFx && retainedFx.length === texSize * texSize * 12 ? retainedFx : undefined;
+      readbackWebGPUFxCarrier(webgpuState, lastFx).then((data) => {
+        if (!data || data === lastFx) return;
+        lastFxCarrierByState.set(webgpuState, data);
+        let bridgeTex = fxBridgeTexByState.get(webgpuState);
+        if (!bridgeTex || bridgeTex.image.width !== texSize) {
+          bridgeTex = new THREE.DataTexture(
+            new Float32Array(texSize * texSize * 12),
+            texSize,
+            texSize * 3,
+            THREE.RGBAFormat,
+            THREE.FloatType,
+          );
+          bridgeTex.minFilter = THREE.NearestFilter;
+          bridgeTex.magFilter = THREE.NearestFilter;
+          bridgeTex.generateMipmaps = false;
+          fxBridgeTexByState.set(webgpuState, bridgeTex);
+        }
+        const target = bridgeTex.image.data as Float32Array;
+        target.set(data);
+        bridgeTex.needsUpdate = true;
       });
     }
     return;

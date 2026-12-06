@@ -36,6 +36,7 @@ import type { ControlPanelTab } from './controlPanelParts';
 import type { ShellEdgeState } from './AppRootLayout';
 import { Slider, Toggle } from './controlPanelPartsInputs';
 import { UserParametersSection } from './controlPanelUserParameters';
+import { SettingsExtensionsSection } from './controlPanelSettingsExtensions';
 import { useUserParameters } from '../lib/userParameters';
 import { loadMidiAssignments } from '../lib/midiControl';
 import { loadOscAssignments, DEFAULT_OSC_BRIDGE_URL } from '../lib/oscControl';
@@ -267,7 +268,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
     setActiveTab(pageTab);
     setQuery('');
     if (pageTab === 'env') {
-      const group = anchor.startsWith('env-export') ? 's2' : anchor.startsWith('env-gpgpuDeterministic') || anchor.startsWith('env-deterministic') ? 's3' : anchor.startsWith('env-renderQuality') ? 'b4' : 's1';
+      const group = anchor.startsWith('env-gpgpuExtensions') ? 'b7' : anchor.startsWith('env-export') ? 's2' : anchor.startsWith('env-gpgpuDeterministic') || anchor.startsWith('env-deterministic') ? 's3' : anchor.startsWith('env-renderQuality') ? 'b4' : 's1';
       setOpenGroups((prev) => ({ ...prev, [group]: true }));
     }
     const tryFind = () => {
@@ -772,6 +773,16 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
                   {t('settings.b6Body')}
                 </p>
                 <UserParametersSection config={config} isPublicLibrary={isPublicLibrary} updateConfig={updateConfig} />
+              </GroupSection>
+
+              <GroupSection
+                id="b7"
+                title={t('settings.extTitle')}
+                summary={t('settings.extSummary')}
+                open={!!openGroups.b7}
+                onToggle={toggleGroup}
+              >
+                <SettingsExtensionsSection config={config} updateConfig={updateConfig} />
               </GroupSection>
             </>
           ) : activeTab === 'global' ? (

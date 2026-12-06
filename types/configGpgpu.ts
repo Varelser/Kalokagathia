@@ -199,6 +199,11 @@ export interface ParticleConfigGpgpu {
   gpgpuVelColorHueMin: number;
   gpgpuVelColorHueMax: number;
   gpgpuVelColorSaturation: number;
+  // Extensions (EXT-METHOD-DESIGN): the product master switch
+  // for the extension acceptance method. Off (default) = no
+  // extension is ever referenced, whatever the extension
+  // store holds (lib/gpgpuExtensionStore.ts).
+  gpgpuExtensionsEnabled: boolean;
   // Life/Age
   gpgpuAgeEnabled: boolean;
   gpgpuAgeMax: number;

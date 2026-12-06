@@ -304,6 +304,16 @@ struct Uniforms {
   meanderScale : f32,
   meanderStandaloneEnabled : f32,
   meanderPad0 : f32,
+  // Rule velocity effects (VEL-EFFECTS-WGSL): buffer
+  // index 192, appended at the tail like every earlier
+  // addition (193-195 are the alignment pads, left 0).
+  // While set, the velocity pass applies the fx carrier
+  // (binding 18) in the twin's fixed order at the tail.
+  // The total grows to 784 bytes.
+  ruleVelFxEnabled : f32,
+  ruleVelFxPad0 : f32,
+  ruleVelFxPad1 : f32,
+  ruleVelFxPad2 : f32,
 };
 
 @group(0) @binding(0) var<uniform> u : Uniforms;
@@ -383,6 +393,35 @@ struct Flip3dUniforms {
 // no REP exists a 1x1 placeholder is bound and
 // u.liveRulesEnabled is 0, so the texture is never loaded.
 @group(0) @binding(14) var liveTex : texture_2d<f32>;
+// Rule velocity effects (VEL-EFFECTS-WGSL): the fx
+// carrier the step publishes (texSize x 3*texSize; part A
+// in the bottom third, B in the middle, C in the top —
+// the GLSL carrier's layout). Read only while
+// u.ruleVelFxEnabled is set, so the dummy texture bound
+// otherwise is never loaded.
+@group(0) @binding(18) var fxTex : texture_2d<f32>;
+// The rand step's direction: the WGSL twin of the WebGL
+// velocity preamble's kaloRuleRandDirection (the hash
+// components mapped to [-1, 1), normalised, with the same
+// (0, 1, 0) fallback) — u32 arithmetic throughout, so the
+// twin's values are reproduced exactly.
+fn kaloRuleRandHashWgsl(index: u32, stream: u32, component: u32) -> f32 {
+  var h = index ^ stream ^ (component * 0x9E3779B1u);
+  h = (h ^ (h >> 15u)) * 0x85EBCA6Bu;
+  h ^= h >> 13u;
+  h *= 0xC2B2AE35u;
+  h ^= h >> 16u;
+  return f32(h) * (1.0 / 4294967296.0);
+}
+fn kaloRuleRandDirectionWgsl(index: u32, stream: u32) -> vec3f {
+  let d = vec3f(
+    kaloRuleRandHashWgsl(index, stream, 0u) * 2.0 - 1.0,
+    kaloRuleRandHashWgsl(index, stream, 1u) * 2.0 - 1.0,
+    kaloRuleRandHashWgsl(index, stream, 2u) * 2.0 - 1.0);
+  let l = length(d);
+  if (!(l > 1e-6)) { return vec3f(0.0, 1.0, 0.0); }
+  return d / l;
+}
 
 fn flipTexelXY(cellRaw: vec3f, gridN: f32, tilesX: f32) -> vec2i {
   let c = clamp(cellRaw, vec3f(0.0), vec3f(gridN - 1.0));
@@ -1546,6 +1585,51 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let vn = dot(vel, n);
     if (vn > 0.0) { vel -= n * vn * (1.0 + u.bounce); }
   }
+  // Rule velocity effects (VEL-EFFECTS-WGSL): the fx
+  // carrier's aggregate for this particle, applied in the
+  // twin's fixed order — pin, then scale, then cap, then
+  // align, then rand — the twin of the WebGL velocity
+  // tail's fx block. The block sits at the tail, after
+  // every accumulation stage, so the pin's zeroing (the
+  // block's first stage) is not undone by the transfer /
+  // clamp / drag / bounce stages above it; the stages
+  // inside the block preserve a zero velocity exactly as
+  // the twin's do. This block is the pin's only
+  // velocity-side carrier on this route (the provisional
+  // direct tail zeroing of RULE-SWITCH-WGSL plan B was
+  // removed when this block stood — the definition
+  // owner's unification, 2026-12-07).
+  if (u.ruleVelFxEnabled > 0.5) {
+    let fxCell = vec2i(i32(idx % texSizeU), i32(idx / texSizeU));
+    let fxA = textureLoad(fxTex, fxCell, 0);
+    let fxB = textureLoad(fxTex, fxCell + vec2i(0, i32(texSizeU)), 0);
+    let fxC = textureLoad(fxTex, fxCell + vec2i(0, i32(texSizeU) * 2), 0);
+    if (fxC.w > 0.5) { vel = vec3f(0.0); }
+    vel *= fxA.r;
+    var fxSpd = length(vel);
+    if (fxA.g < 1.0e29 && fxSpd > fxA.g && fxSpd > 0.0) {
+      vel *= fxA.g / fxSpd;
+      fxSpd = fxA.g;
+    }
+    if (fxA.b > 0.0 && fxSpd > 0.0) {
+      let fxDir = fxB.xyz;
+      let fxDl = length(fxDir);
+      if (fxDl > 0.0) {
+        let fxU = vel / fxSpd;
+        let fxN = fxU + (fxDir / fxDl - fxU) * fxA.b;
+        let fxNl = length(fxN);
+        if (fxNl > 0.0) { vel = (fxN / fxNl) * fxSpd; }
+      }
+    }
+    if (fxC.r > 0.0 && fxSpd > 0.0) {
+      let fxStream = u32(fxC.g + 0.5) * 65536u + u32(fxC.b + 0.5);
+      let fxRandDir = kaloRuleRandDirectionWgsl(idx, fxStream);
+      let fxU = vel / fxSpd;
+      let fxN = fxU + (fxRandDir - fxU) * fxC.r;
+      let fxNl = length(fxN);
+      if (fxNl > 0.0) { vel = (fxN / fxNl) * fxSpd; }
+    }
+  }
   velOut[idx] = vec4f(vel, phaseState);
 }
 `;
@@ -1592,7 +1676,8 @@ struct Uniforms {
   // index 31 — the G10 pad slot, put to work as a packed
   // flag word so the buffer stays 128 bytes: bit 0 = the
   // live kill (REP mask bit 5) is consumed, bit 1 = the live
-  // true-kill (REP mask bit 6, latched) is consumed.
+  // true-kill (REP mask bit 6, latched) is consumed, bit 2 =
+  // the live pin (REP mask bit 15, latched) is consumed.
   particleRuleLiveFlags : f32,
 };
 @group(0) @binding(0) var<uniform>             u      : Uniforms;
@@ -1676,6 +1761,22 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let liveMaskTk = u32(textureLoad(liveTex, vec2i(i32(idx % texSizeU), i32(idx / texSizeU)), 0).r + 0.5);
     if ((liveMaskTk & 64u) != 0u) {
       posOut[idx] = vec4f(0.0, -99999.0, 0.0, age);
+      return;
+    }
+  }
+
+  // Live particle rule pin hold (RULE-SWITCH-WGSL): bit 15
+  // of the REP mask is the pin latch — write the loaded
+  // position back verbatim with its age frozen and return
+  // before any integration or respawn, the same early-return
+  // form as the true-kill segment above and as the WebGL
+  // position pass's pin segment. While the DEM engine
+  // replaces this pass the pin is not consumed (declared in
+  // the registry).
+  if ((u32(u.particleRuleLiveFlags + 0.5) & 4u) != 0u) {
+    let liveMaskPin = u32(textureLoad(liveTex, vec2i(i32(idx % texSizeU), i32(idx / texSizeU)), 0).r + 0.5);
+    if ((liveMaskPin & 32768u) != 0u) {
+      posOut[idx] = vec4f(pos, age);
       return;
     }
   }
@@ -3601,6 +3702,7 @@ export type WebGPUComputeState = {
    * ensureLiveRepState); a live-rules-off state allocates
    * nothing and dispatches nothing. */
   liveRep: LiveRepState | null;
+  liveFx: LiveFxState | null;
   /** Grains DEM engine (stage 2-1): lazily created on the
    * first DEM-active step (see ensureGrainsDemState); a
    * DEM-off state allocates nothing and dispatches nothing. */
@@ -3871,7 +3973,7 @@ const LIVE_REP_UNIFORM_BYTES = 48;
 
 // Vel uniform buffer: 164 f32 slots (see the WGSL Uniforms struct
 // field order; int fields are written through an Int32Array view).
-const VEL_UNIFORM_BYTES = 768;
+const VEL_UNIFORM_BYTES = 784;
 // Pos uniform buffer: 21 f32 slots.
 const POS_UNIFORM_BYTES = 128;
 
@@ -4072,6 +4174,7 @@ export async function initWebGPUCompute(
       { binding: 12, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
       { binding: 13, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
       { binding: 14, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+      { binding: 18, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
     ],
   });
   const posBGL = device.createBindGroupLayout({
@@ -4209,6 +4312,7 @@ export async function initWebGPUCompute(
     attrTexture,
     liveDummyTex,
     liveRep: null,
+    liveFx: null,
     flipGrid: null,
     dem: null,
     mpm: null,
@@ -4631,14 +4735,24 @@ export interface WebGPUForceParams {
   // optional — the pass layer sets them while the WGSL REP
   // stands (buildRuleEvalWgsl non-null). liveRulesEnabled
   // turns on the velocity consumption (permits AND +
-  // extension gates), the two kill flags the position
-  // consumption (packed into the position uniform's flag
-  // word by the step), and liveRuleEval carries the REP
+  // extension gates), the kill / true-kill / pin flags the
+  // position consumption (packed into the position uniform's
+  // flag word by the step), and liveRuleEval carries the REP
   // program itself.
   liveRulesEnabled?: boolean;
   liveRuleKillEnabled?: boolean;
   liveRuleTrueKillEnabled?: boolean;
+  liveRulePinnedEnabled?: boolean;
   liveRuleEval?: WebGPULiveRuleEvalParams | null;
+  // Rule velocity effects (VEL-EFFECTS-WGSL): the fx
+  // program the step evaluates on the REP's cadence,
+  // immediately after the REP, and the velocity flag that
+  // turns the tail's fx block on. Both are set together
+  // by the pass layer (the block never stands without the
+  // program, nor the program without the REP's output to
+  // read).
+  liveRuleFxEval?: WebGPULiveRuleEvalParams | null;
+  ruleVelFxEnabled?: boolean;
   audioBlast: number;
   // Audio swirl (Golden Showcase GS-01, candidate E):
   // optional — the pass layer sets it from the same composed
@@ -5019,6 +5133,104 @@ function destroyLiveRepState(rep: LiveRepState): void {
   rep.tex.destroy();
 }
 
+/** The velocity-effects pass state (VEL-EFFECTS-WGSL):
+ *  the fx program's pipeline, its uniform block (the REP
+ *  uniform layout — the two programs read the same
+ *  values), the effects array the program writes (three
+ *  parts stacked, 3N vec4s) and the carrier texture the
+ *  step publishes it into for the velocity pass. Unlike
+ *  the REP the pass carries no state of its own, so there
+ *  is no ping-pong: the array is rewritten whole on every
+ *  evaluation frame. */
+interface LiveFxState {
+  signature: string;
+  pipeline: GPUComputePipeline;
+  uBuf: GPUBuffer;
+  uData: Float32Array<ArrayBuffer>;
+  outBuf: GPUBuffer;
+  tex: GPUTexture;
+  /** Pose bridge (VEL-EFFECTS-POSE-BRIDGE): MAP_READ
+   * staging for the carrier readback that feeds the
+   * draw's uRuleVelFxTex on the WebGPU route — the same
+   * staging discipline as the position readback. */
+  stagingBuf: GPUBuffer;
+  /** A carrier mapAsync is in flight. */
+  readbackPending: boolean;
+  /** Evaluations so far (one per REP evaluation frame
+   * while the fx stands). */
+  evalCount: number;
+  /** The evaluation whose data the staging buffer
+   * currently holds (0 while nothing was staged). */
+  stagedEval: number;
+  /** The evaluation the last completed carrier readback
+   * consumed. stagedEval === readEval means the bridge
+   * already holds the newest carrier. */
+  readEval: number;
+}
+
+function ensureLiveFxState(
+  state: WebGPUComputeState,
+  evalParams: WebGPULiveRuleEvalParams,
+): LiveFxState {
+  const existing = state.liveFx;
+  if (existing && existing.signature === evalParams.signature) return existing;
+  if (existing) destroyLiveFxState(existing);
+  const { device } = state;
+  const module = device.createShaderModule({ code: evalParams.wgsl });
+  const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+  const count = state.texSize * state.texSize;
+  const outBuf = device.createBuffer({
+    size: count * 3 * 16,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+  });
+  const tex = device.createTexture({
+    size: [state.texSize, state.texSize * 3, 1],
+    format: 'rgba32float',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  // The neutral aggregate, so the carrier is valid before
+  // the first evaluation (which lands in the same step,
+  // before the velocity pass): scale 1, no cap, no align,
+  // no pose override, no rand, unpinned.
+  const initial = new Float32Array(count * 3 * 4);
+  for (let i = 0; i < count; i++) {
+    initial[i * 4] = 1; initial[i * 4 + 1] = 1e30; initial[i * 4 + 2] = 0; initial[i * 4 + 3] = -1;
+    const b = (count + i) * 4;
+    initial[b] = 0; initial[b + 1] = 1; initial[b + 2] = 0; initial[b + 3] = 0;
+  }
+  device.queue.writeTexture(
+    { texture: tex },
+    initial,
+    { bytesPerRow: state.texSize * 16, rowsPerImage: state.texSize * 3 },
+    [state.texSize, state.texSize * 3, 1],
+  );
+  const fx: LiveFxState = {
+    signature: evalParams.signature,
+    pipeline,
+    uBuf: device.createBuffer({ size: LIVE_REP_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+    uData: new Float32Array(LIVE_REP_UNIFORM_BYTES / 4),
+    outBuf,
+    tex,
+    stagingBuf: device.createBuffer({
+      size: count * 3 * 16,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    }),
+    readbackPending: false,
+    evalCount: 0,
+    stagedEval: 0,
+    readEval: 0,
+  };
+  state.liveFx = fx;
+  return fx;
+}
+
+function destroyLiveFxState(fx: LiveFxState): void {
+  fx.uBuf.destroy();
+  fx.outBuf.destroy();
+  fx.tex.destroy();
+  fx.stagingBuf.destroy();
+}
+
 export function stepWebGPUCompute(
   state: WebGPUComputeState,
   pingIsA: boolean,
@@ -5224,6 +5436,7 @@ export function stepWebGPUCompute(
   velU[188] = f ? (f.particleLifeMeanderAmount ?? 0) : 0;
   velU[189] = f ? (f.particleLifeMeanderScale ?? 1) : 1;
   velU[190] = f && f.meanderStandaloneEnabled ? 1 : 0;
+  velU[192] = f && f.ruleVelFxEnabled ? 1 : 0;
   new Uint32Array(velU.buffer)[0] = texSize; // texSizeはu32なのでUint32Arrayビューで書く
   device.queue.writeBuffer(velUBuf, 0, velU);
 
@@ -5271,9 +5484,9 @@ export function stepWebGPUCompute(
   posU[30] = f && f.particleRuleKillEnabled ? 1 : 0;
   // Live rules (Grammar 2.0 stage 1, WGSL slice): index 31 —
   // the repurposed G10 pad slot, packed as a flag word
-  // (bit 0 = live kill, bit 1 = live true-kill) so the
-  // buffer stays 128 bytes.
-  posU[31] = ((f && f.liveRuleKillEnabled ? 1 : 0) | (f && f.liveRuleTrueKillEnabled ? 2 : 0));
+  // (bit 0 = live kill, bit 1 = live true-kill, bit 2 = live
+  // pin) so the buffer stays 128 bytes.
+  posU[31] = ((f && f.liveRuleKillEnabled ? 1 : 0) | (f && f.liveRuleTrueKillEnabled ? 2 : 0) | (f && f.liveRulePinnedEnabled ? 4 : 0));
   new Uint32Array(posU.buffer)[0] = texSize;
   device.queue.writeBuffer(posUBuf, 0, posU);
 
@@ -5549,6 +5762,64 @@ export function stepWebGPUCompute(
         { texture: rep.tex },
         [state.texSize, state.texSize, 1],
       );
+      // Velocity effects (VEL-EFFECTS-WGSL): evaluated on
+      // the same cadence, immediately after the REP,
+      // reading the REP's new output (next) as its state /
+      // pin carry-in source — the WebGL wiring's placement
+      // (the fx pass runs on the REP's evaluation frames,
+      // right after it). Between evaluations the published
+      // carrier keeps the previous aggregate.
+      const fxEval = f?.liveRuleFxEval ?? null;
+      if (fxEval) {
+        const fx = ensureLiveFxState(state, fxEval);
+        const fu = fx.uData;
+        new Uint32Array(fu.buffer)[0] = state.texSize;
+        fu[1] = time;
+        fu[2] = Math.max(f?.ageMax ?? 0, 0.001);
+        fu[3] = Math.max(bounceRadius, 0.001);
+        fu[4] = f?.sdfEnabled ? 1 : 0;
+        new Int32Array(fu.buffer)[5] = f?.sdfShape ?? 0;
+        fu[6] = f?.sdfX ?? 0;
+        fu[7] = f?.sdfY ?? 0;
+        fu[8] = f?.sdfZ ?? 0;
+        fu[9] = f?.sdfSize ?? 0;
+        fu[10] = 0;
+        fu[11] = 0;
+        device.queue.writeBuffer(fx.uBuf, 0, fu);
+        const fxBind = device.createBindGroup({
+          layout: fx.pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: fx.uBuf } },
+            { binding: 1, resource: { buffer: posIn } },
+            { binding: 2, resource: { buffer: velIn } },
+            { binding: 3, resource: state.attrTexture.createView() },
+            { binding: 4, resource: { buffer: next } },
+            { binding: 5, resource: { buffer: fx.outBuf } },
+          ],
+        });
+        const fxPass = enc.beginComputePass();
+        fxPass.setPipeline(fx.pipeline);
+        fxPass.setBindGroup(0, fxBind);
+        fxPass.dispatchWorkgroups(Math.ceil(N / 64));
+        fxPass.end();
+        enc.copyBufferToTexture(
+          { buffer: fx.outBuf, bytesPerRow: state.texSize * 16, rowsPerImage: state.texSize * 3 },
+          { texture: fx.tex },
+          [state.texSize, state.texSize * 3, 1],
+        );
+        // Pose bridge: stage the carrier for the CPU
+        // readback that feeds the draw. Evaluation frames
+        // only (the carrier's own cadence), and only
+        // while no earlier carrier map is in flight —
+        // the position readback's contention discipline;
+        // a skipped stage simply keeps the previous
+        // evaluation on the bridge until the next one.
+        fx.evalCount++;
+        if (!fx.readbackPending && fx.stagingBuf.mapState === 'unmapped') {
+          enc.copyBufferToBuffer(fx.outBuf, 0, fx.stagingBuf, 0, N * 3 * 16);
+          fx.stagedEval = fx.evalCount;
+        }
+      }
       rep.pingIsA = !rep.pingIsA;
     }
     rep.steps++;
@@ -5610,6 +5881,7 @@ export function stepWebGPUCompute(
     { binding: 12, resource: { buffer: state.flipVelUBuf } },
     { binding: 13, resource: state.attrTexture.createView() },
     { binding: 14, resource: (state.liveRep?.tex ?? state.liveDummyTex).createView() },
+    { binding: 18, resource: (state.liveFx?.tex ?? state.liveDummyTex).createView() },
   ];
   let activeVelPipeline = velPipeline;
   if (sphGrid) {
@@ -6111,6 +6383,70 @@ export async function readbackWebGPUPositions(
       timedOut = true;
       resolve(fallback);
     }, TIMEOUT_MS);
+  });
+
+  return Promise.race([mapPromise, timeoutPromise]);
+}
+
+/** Async readback of the fx carrier (VEL-EFFECTS-POSE-BRIDGE).
+ *  Mirror of readbackWebGPUPositions over the fx staging
+ *  buffer, with the bridge's own cadence rule on top: the
+ *  staging buffer only gains data on fx evaluation frames,
+ *  so a call while the staged evaluation is already read
+ *  (or none was staged) performs no map at all and returns
+ *  the fallback — the non-evaluation frames cost the draw
+ *  nothing. lastResult: the carrier the bridge already
+ *  holds, returned unchanged on contention / timeout /
+ *  no-new-data, so the draw keeps the previous evaluation.
+ */
+export async function readbackWebGPUFxCarrier(
+  state: WebGPUComputeState,
+  lastResult?: Float32Array,
+): Promise<Float32Array | null> {
+  const fx = state.liveFx;
+  const fallback: Float32Array | null = lastResult ?? null;
+  if (!fx) return fallback;
+  const bytes = state.texSize * state.texSize * 3 * 16;
+  if (fx.readbackPending || fx.stagingBuf.mapState !== 'unmapped') {
+    return fallback;
+  }
+  if (fx.stagedEval === 0 || fx.stagedEval === fx.readEval) {
+    return fallback;
+  }
+  const stagedEvalAtEntry = fx.stagedEval;
+
+  fx.readbackPending = true;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  let timedOut = false;
+
+  noteCpuReadback('webgpu-fx-carrier');
+  const mapPromise = fx.stagingBuf.mapAsync(GPUMapMode.READ, 0, bytes)
+    .then(() => {
+      if (timedOut) {
+        if (fx.stagingBuf.mapState === 'mapped') {
+          fx.stagingBuf.unmap();
+        }
+        return fallback;
+      }
+      const range = fx.stagingBuf.getMappedRange(0, bytes);
+      const result = new Float32Array(range.slice(0));
+      fx.stagingBuf.unmap();
+      fx.readEval = stagedEvalAtEntry;
+      return result;
+    })
+    .catch(() => fallback)
+    .finally(() => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+      fx.readbackPending = false;
+    });
+
+  const timeoutPromise = new Promise<Float32Array | null>((resolve) => {
+    timeoutId = setTimeout(() => {
+      timedOut = true;
+      resolve(fallback);
+    }, 100);
   });
 
   return Promise.race([mapPromise, timeoutPromise]);
@@ -6631,6 +6967,7 @@ const VEL_VARIANT_BINDINGS: readonly FreeListBindingDecl[] = [
   { binding: 15, name: 'sphCellCount', type: 'read-only-storage' },
   { binding: 16, name: 'sphCellSlots', type: 'read-only-storage' },
   { binding: 17, name: 'sg', type: 'uniform' },
+  { binding: 18, name: 'fxTex', type: 'texture' },
 ];
 const VEL_VARIANT_USED_BINDINGS: readonly number[] =
   VEL_VARIANT_BINDINGS.map((d) => d.binding);
@@ -6968,6 +7305,7 @@ export function destroyWebGPUCompute(state: WebGPUComputeState): void {
   state.attrTexture.destroy();
   state.liveDummyTex.destroy();
   if (state.liveRep) destroyLiveRepState(state.liveRep);
+  if (state.liveFx) destroyLiveFxState(state.liveFx);
   if (state.flipGrid) destroyFlip3dGrid(state.flipGrid);
   if (state.dem) destroyGrainsDemState(state.dem);
   if (state.mpm) destroyMpmState(state.mpm);

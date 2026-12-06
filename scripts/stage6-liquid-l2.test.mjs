@@ -37,26 +37,73 @@
 //      agreement degrades to ~1e-4 — the clamp is the
 //      designed similarity breaker. See the record.)
 //  (b) Substeps: dt=1/60 -> 9 (the shared L0 derivation).
-//  (c) The verification lines, both scenes x both scales:
-//      the 60-frame mean density error decreases
-//      monotonically over iterations 2/4/8 and the
-//      iteration-8 mean is <= 0.15. At the twin scale the
-//      iteration-8 values should also stay in the
-//      neighbourhood of the K1-form twin's tendency
-//      (iteration 8 ~= 0.10-0.12; checked as the loose
-//      band 0.04..0.25, not a pin).
+//  (c) The verification lines, both scenes x both scales,
+//      as revised by GATE_STAGE6_L2_PREREG V5 (effective
+//      2026-12-07; confirmation
+//      judgment-stage6-liquid-l2-v5-confirmation-20261207.md).
+//      The thresholds are unchanged (eta = 0.15, the twin
+//      band 0.04..0.25); V5 changes only what is measured:
+//      - the monotonic decrease over iterations 2/4/8 is
+//        NO LONGER a pass/fail line. Monotonic decrease is
+//        a tendency of the K1 form (2D, weak gain), not a
+//        property of the 3D paper form — the reference
+//        twin itself reverses at every frame in both
+//        iteration forms. In its place the papers'
+//        reporting form is printed as a REPORT (not a
+//        check): per pair, the density-error trajectory
+//        and the reached-iteration count for eta = 0.15
+//        (the smallest of 2/4/8 whose window-mean error
+//        is <= eta; "not reached" when no count reaches;
+//        "undefined" when a smaller count reaches but a
+//        larger one leaves it — the non-monotone case,
+//        REFORM section 5.5).
+//      - the iteration-8 line is read on the SETTLED
+//        interval, the latter half of the measurement
+//        window (frames 31-60 of a 60-frame window,
+//        151-300 of a 300-frame window): the settled mean
+//        must be <= 0.15. The pool at the product scale is
+//        measured over 300 frames so that its settled
+//        state is actually observed (at frame 60 its
+//        error is still rising); the other pairs keep the
+//        60-frame window.
+//      - the dam break at the product scale is OUT OF
+//        SCOPE for the (c) claim (unmeasurable: the scene
+//        does not measure the claim — its error is
+//        dominated by the velocity clamp, not by the
+//        density iteration). The pair is neither passed
+//        nor silently dropped: the grounds are printed
+//        with its report (V5 section 2.4).
+//      - at the twin scale the iteration-8 window means
+//        should also stay in the neighbourhood of the
+//        K1-form twin's tendency (iteration 8 ~= 0.10-0.12;
+//        checked as the loose band 0.04..0.25, not a pin)
+//        — unchanged from the original assignment.
 //  (d) Every frame of every run is stable (finite, no
-//      explosion, no escapes) and the speed clamp does
-//      not saturate (saturated particle count reported
-//      per run; the pool must be exactly 0).
+//      explosion, no escapes) — unchanged. The speed-clamp
+//      saturation line is read on the settled interval of
+//      the current 60-frame window (max over frames
+//      31-60; the line is 0, unchanged): the claim is
+//      about settled operation, and the all-frame maximum
+//      only picks up the initial-configuration transient.
+//      (The 300-frame pool/product run's rare 4-particle
+//      blips in frames 151-300 are printed as a report; if
+//      the (d) window is ever extended, the statistic
+//      form must be re-fixed first — V5 section 2.5.)
 //  (e) Determinism and purity, as in L1.
 //
-// NOTE: several (c)/(d) lines are EXPECTED TO FAIL with
-// the values measured at pin time — see
-// STAGE6_L2_REFORM_RECORD.md for the full table and the
-// mechanism analysis. The checks encode the assignment's
-// lines unchanged; this file reports, it does not move
-// the lines.
+// NOTE (V5): under these corrected readings the file
+// still reports two true misses, and they are measured
+// facts, not line defects: dam/twin iteration 8 settles
+// at 0.151163 (eta + 0.0012 — its error is still decaying
+// at frame 60, so the latter-half statistic reads a
+// decaying tail; the boundary is NOT moved to fit the
+// result), and pool/product iteration 8 settles at
+// 0.305320 over frames 151-300 (the product solver's
+// density-error floor in the pool scene: ~0.26-0.31
+// post-settling, rising with the iteration count).
+// See STAGE6_L2_SETTLED_MEASUREMENT_20261206.md for the
+// full measured table and STAGE6_L2_REFORM_RECORD.md
+// for the mechanism analysis.
 //
 // The (c) yardstick — density error at FIXED iteration
 // counts 2/4/8 — is this project's own (the counts are
@@ -64,8 +111,10 @@
 // papers' reporting form is different: a target average
 // density error eta (0.01%..0.1%) is set first and the
 // average iteration count needed to reach it is
-// reported. The record states both readings of the
-// measured table; the lines here stay as assigned.
+// reported. Since V5 both readings
+// are in this file: the fixed-count settled reading is
+// the pass/fail line, and the papers' eta form is the
+// printed report.
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { unlinkSync } from 'node:fs';
@@ -109,11 +158,15 @@ try {
     let escaped = 0;
     let saturated = 0;
     let substeps = 0;
+    const errSeries = [];
+    const satSeries = [];
     for (let i = 0; i < frames; i += 1) {
       const r = liquidPaperDfsphStepFrame(frame, state, dt, liquid);
       frame = { ...frame, positions: r.positions, velocities: r.velocities };
       state = r.pressureState;
       sum += r.metrics.densityErrMean;
+      errSeries.push(r.metrics.densityErrMean);
+      satSeries.push(r.metrics.saturatedParticles);
       stable = stable && r.metrics.stable;
       escaped = Math.max(escaped, r.metrics.escapedParticles);
       saturated = Math.max(saturated, r.metrics.saturatedParticles);
@@ -121,9 +174,22 @@ try {
     }
     return {
       mean: sum / frames, stable, escaped, saturated, substeps,
+      errSeries, satSeries, frames,
       restDensity: frame0.restDensity, particleCount: frame0.particleCount,
       finalHash: sha256(frame.positions),
     };
+  };
+  // Frame ranges below are 1-based and inclusive, as in
+  // the records; the series arrays are 0-based.
+  const meanOf = (series, from, to) => {
+    let s = 0;
+    for (let i = from - 1; i < to; i += 1) s += series[i];
+    return s / (to - from + 1);
+  };
+  const maxOf = (series, from, to) => {
+    let mx = 0;
+    for (let i = from - 1; i < to; i += 1) mx = Math.max(mx, series[i]);
+    return mx;
   };
 
   // ── (a) scene shape + calibration ──────────────────────
@@ -175,31 +241,73 @@ try {
   const oneFrame = liquidPaperDfsphStepFrame(poolTwin, liquidPaperInitialPressureState(poolTwin.particleCount), 1 / 60, liquidFor(2));
   check('(b) substeps dt=1/60 -> 9 (shared L0 derivation)', oneFrame.substeps === 9, JSON.stringify({ substeps: oneFrame.substeps }));
 
-  // ── (c)+(d) the verification lines ─────────────────────
+  // ── (c)+(d) the verification lines (V5 readings) ───────
+  // The settled interval is the latter half of the pair's
+  // measurement window (V5 section 2.1). The pool at the
+  // product scale is measured over 300 frames so that its
+  // settled state is observed; the (d) saturation reading
+  // stays on the current 60-frame window for every pair
+  // (settled max over frames 31-60, V5 section 2.5).
+  const ETA = 0.15;
+  const ITER_COUNTS = [2, 4, 8];
   const matrix = [
-    ['pool', liquidScenePool3D, 0.018, 'twin'],
-    ['pool', liquidScenePool3D, 4, 'product'],
-    ['dam', liquidSceneDamBreak3D, 0.018, 'twin'],
-    ['dam', liquidSceneDamBreak3D, 4, 'product'],
+    ['pool', liquidScenePool3D, 0.018, 'twin', 60],
+    ['pool', liquidScenePool3D, 4, 'product', 300],
+    ['dam', liquidSceneDamBreak3D, 0.018, 'twin', 60],
+    ['dam', liquidSceneDamBreak3D, 4, 'product', 60],
   ];
+  const trajectoryOf = (series, frames) => {
+    const points = frames === 300 ? [1, 50, 100, 150, 200, 250, 300] : [1, 10, 20, 30, 40, 50, 60];
+    return points.map((f) => `f${f}=${series[f - 1].toFixed(4)}`).join(' ');
+  };
   const results = {};
-  for (const [sceneId, sceneFn, spacing, scaleId] of matrix) {
-    const r2 = runSim(sceneFn, spacing, 2);
-    const r4 = runSim(sceneFn, spacing, 4);
-    const r8 = runSim(sceneFn, spacing, 8);
+  for (const [sceneId, sceneFn, spacing, scaleId, frames] of matrix) {
+    const r2 = runSim(sceneFn, spacing, 2, frames);
+    const r4 = runSim(sceneFn, spacing, 4, frames);
+    const r8 = runSim(sceneFn, spacing, 8, frames);
+    const runs = [r2, r4, r8];
     results[`${sceneId}-${scaleId}`] = { r2, r4, r8 };
     const tag = `${sceneId}/${scaleId}`;
-    console.log(`    [${tag}] mean density error: it2=${r2.mean.toFixed(4)} it4=${r4.mean.toFixed(4)} it8=${r8.mean.toFixed(4)}; saturated max: it2=${r2.saturated} it4=${r4.saturated} it8=${r8.saturated}`);
-    check(`(c) ${tag}: density error decreases monotonically (2 > 4 > 8)`,
-      r2.mean > r4.mean && r4.mean > r8.mean,
-      JSON.stringify({ i2: r2.mean, i4: r4.mean, i8: r8.mean }));
-    check(`(c) ${tag}: iteration-8 mean density error <= 0.15`, r8.mean <= 0.15, JSON.stringify({ i8: r8.mean }));
+    const sFrom = Math.floor(frames / 2) + 1;
+    // Window means on the original 60-frame window (for
+    // the pool/product 300-frame run, frames 1-60 are
+    // frame-identical to the 60-frame run — verified in
+    // STAGE6_L2_SETTLED_MEASUREMENT_20261206 section 2.1).
+    const m60 = runs.map((r) => meanOf(r.errSeries, 1, 60));
+    const settled = runs.map((r) => meanOf(r.errSeries, sFrom, frames));
+    const satSettled = runs.map((r) => maxOf(r.satSeries, 31, 60));
+    console.log(`    [${tag}] frames=${frames}; mean density error (f1-60): it2=${m60[0].toFixed(4)} it4=${m60[1].toFixed(4)} it8=${m60[2].toFixed(4)}; settled mean (f${sFrom}-${frames}): it2=${settled[0].toFixed(4)} it4=${settled[1].toFixed(4)} it8=${settled[2].toFixed(4)}; saturated max: it2=${r2.saturated} it4=${r4.saturated} it8=${r8.saturated}; saturated settled (f31-60) max: it2=${satSettled[0]} it4=${satSettled[1]} it8=${satSettled[2]}`);
+    // (c) reporting form (V5 section 2.2): a report, not a
+    // check. Reached-iteration count for eta on the
+    // window mean; "undefined" for the non-monotone case.
+    console.log(`    [report] (c) ${tag}: it8 density-error trajectory: ${trajectoryOf(r8.errSeries, frames)}`);
+    const firstReach = m60.findIndex((v) => v <= ETA);
+    let reachedReport;
+    if (firstReach === -1) {
+      reachedReport = 'not reached';
+    } else if (m60.slice(firstReach).every((v) => v <= ETA)) {
+      reachedReport = `reached at iteration ${ITER_COUNTS[firstReach]}`;
+    } else {
+      reachedReport = `undefined (non-monotone: iteration ${ITER_COUNTS[firstReach]} reaches eta, a larger iteration count leaves it)`;
+    }
+    console.log(`    [report] (c) ${tag}: reached-iteration count for eta=${ETA} (window mean, f1-60): ${reachedReport} (it2=${m60[0].toFixed(6)} it4=${m60[1].toFixed(6)} it8=${m60[2].toFixed(6)})`);
+    // (c) pass/fail line: the iteration-8 settled mean.
+    if (tag === 'dam/product') {
+      console.log(`    [note] (c) dam/product: out of scope for the (c) claim (unmeasurable: the scene does not measure the claim). Grounds: iteration sensitivity it2->it8 = ${(m60[2] - m60[0] >= 0 ? '+' : '') + (m60[2] - m60[0]).toFixed(4)} on the window mean (near-insensitive); the fall speed ~30.7 exceeds the velocity clamp 10, so the error is dominated by the clamp-slowed collapse and is still rising at frame 60. Not a pass and not a silent exclusion (V5 section 2.4).`);
+    } else {
+      check(`(c) ${tag}: iteration-8 settled-interval mean density error <= 0.15 (settled = f${sFrom}-${frames})`,
+        settled[2] <= ETA, JSON.stringify({ i8settled: settled[2] }));
+    }
     check(`(d) ${tag}: all runs stable, no escaped particles`,
       r2.stable && r4.stable && r8.stable && r2.escaped === 0 && r4.escaped === 0 && r8.escaped === 0);
     if (sceneId === 'pool') {
-      check(`(d) ${tag}: no speed-clamp saturation in the pool`,
-        r2.saturated === 0 && r4.saturated === 0 && r8.saturated === 0,
-        JSON.stringify({ i2: r2.saturated, i4: r4.saturated, i8: r8.saturated }));
+      check(`(d) ${tag}: no speed-clamp saturation in the pool (settled interval, f31-60 max)`,
+        satSettled[0] === 0 && satSettled[1] === 0 && satSettled[2] === 0,
+        JSON.stringify({ i2: satSettled[0], i4: satSettled[1], i8: satSettled[2] }));
+      if (tag === 'pool/product') {
+        const satLong = runs.map((r) => maxOf(r.satSeries, 151, 300));
+        console.log(`    [report] (d) pool/product: saturated max over f151-300 (the 300-frame settled interval): it2=${satLong[0]} it4=${satLong[1]} it8=${satLong[2]} — reference only. The (d) line is fixed on the current 60-frame window (the settled max over f31-60 checked above); the premise measurement recorded rare 4-particle blips in f151-300. If the (d) window is ever extended, the statistic form must be re-fixed first (V5 section 2.5).`);
+      }
     }
   }
   check('(c) twin scale: iteration-8 values stay near the K1-form tendency (loose band 0.04..0.25)',

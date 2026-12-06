@@ -65,8 +65,8 @@ const posWgsl = src.slice(src.indexOf('const POS_WGSL'), src.indexOf('export typ
   check('1 meander uniform fields appended after the G10 pads',
     tail.includes('meanderAmount : f32') && tail.includes('meanderScale : f32')
     && tail.includes('meanderStandaloneEnabled : f32') && tail.includes('meanderPad0 : f32'));
-  check('1 velocity uniform buffer is 768 bytes',
-    src.includes('const VEL_UNIFORM_BYTES = 768;'));
+  check('1 velocity uniform buffer is 784 bytes (768 at the meander append; re-pinned 2026-12-07 VEL-EFFECTS-WGSL)',
+    src.includes('const VEL_UNIFORM_BYTES = 784;'));
 }
 
 // ── 2. velU supply indices ──────────────────────────────────
@@ -165,8 +165,14 @@ const posWgsl = src.slice(src.indexOf('const POS_WGSL'), src.indexOf('export typ
 // ── 8. Identity: the WebGL route and POS_WGSL did not move ──
 {
   const sha = (s) => createHash('sha256').update(s).digest('hex');
-  check('8 POS_WGSL sha256 pin unchanged',
-    sha(posWgsl) === '3f96681e29281d8c76d01ca73d5ace96f23950aa3ce375dacf92caa5c66d42bd', sha(posWgsl));
+  // Re-pinned 2026-12-06 (PIN-REFRESH): the file region from
+  // POS_WGSL onward (DEM / MPM pass code below it in
+  // lib/webgpuCompute.ts) moved in shipped v2.37.0, v2.38.0
+  // and v2.42.0; the region is byte-identical to the shipped
+  // v2.44.0 tree. POS_WGSL's own live segments did not move.
+  // Collation: kalokagathia-pro/PIN_REFRESH_20261206_RECORD.md.
+  check('8 POS_WGSL sha256 pin unchanged (re-pinned 2026-12-06 RULE-SWITCH-WGSL — the pin-hold segment was added inside POS_WGSL)',
+    sha(posWgsl) === 'ed88ad10809c0ff451dbff874d1c1a5c252a24397625d04e2dcb0e2810a1fae3', sha(posWgsl));
 }
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

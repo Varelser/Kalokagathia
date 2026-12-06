@@ -12,6 +12,12 @@ import {
 import type { Notice } from './audioControllerTypes';
 import { saveBlobFile } from './platformFeatures';
 import { mergeWorkspaceBundle } from './workspaces';
+import { DEFAULT_CONFIG } from './appStateConfigDefaults';
+import { applyExtensionProjectBlock } from './gpgpuExtensionProject';
+
+const EXTENSION_KNOWN_KEYS: ReadonlySet<string> = new Set(
+  Object.keys(DEFAULT_CONFIG as unknown as Record<string, unknown>),
+);
 
 type UseProjectTransferArgs = {
   activePresetId: string | null;
@@ -341,6 +347,17 @@ export function useProjectTransfer({
       if (parsed.workspaces) {
         mergeWorkspaceBundle(parsed.workspaces);
       }
+
+      // EXT-3: register any bundled declarative extensions and
+      // reconcile the project's references; anything that cannot
+      // be honoured is published to the notice store (never a
+      // silent skip), whether the cause is a missing package, a
+      // changed one, or the master switch being off.
+      applyExtensionProjectBlock(
+        parsed.extensions,
+        EXTENSION_KNOWN_KEYS,
+        parsed.currentConfig.gpgpuExtensionsEnabled === true,
+      );
 
       setPresets(prepared.importedPresets);
       setPresetSequence(prepared.importedSequence);

@@ -8,6 +8,8 @@ import { dismissGpuDeviceNotice, gpuDeviceNoticeVisible, useGpuDeviceHealth } fr
 import { useT } from '../lib/i18n';
 import { FLIP3D_GRAINS_DOWNGRADE_NOTICE, useFlip3dGrainsDowngrade } from '../lib/flip3dAtlasDowngrade';
 import { useVelocityUnitDowngrade, velocityUnitDowngradeNotice } from '../lib/velocityUnitDowngrade';
+import { extensionProjectNoticeText } from '../lib/gpgpuExtensionProject';
+import { useExtensionProjectNotice } from '../lib/useExtensionHooks';
 import { AppComparePreview } from './AppComparePreview';
 import { ControlPanelHud } from './controlPanelHud';
 import { AppExecutionDiagnosticsOverlay } from './AppExecutionDiagnosticsOverlay';
@@ -360,6 +362,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   const safeMode = useSafeMode();
   const flip3dGrainsDowngrade = useFlip3dGrainsDowngrade();
   const velocityUnitDowngrade = useVelocityUnitDowngrade();
+  const extensionProjectNotice = useExtensionProjectNotice();
   const gpuHealth = useGpuDeviceHealth();
   const [cinema, setCinema] = React.useState(false);
   const [hint, setHint] = React.useState(false);
@@ -465,10 +468,18 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
         <span>{velocityUnitDowngradeNotice(velocityUnitDowngrade)}</span>
       </div>
     )}
+    {extensionProjectNotice.active && (
+      <div
+        className="absolute left-1/2 z-[999] flex -translate-x-1/2 items-center gap-3 rounded border border-amber-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-amber-200"
+        style={{ top: (safeMode.level > 0 ? 44 : 8) + (flip3dGrainsDowngrade.active ? 36 : 0) + (velocityUnitDowngrade.active ? 36 : 0) }}
+      >
+        <span>{extensionProjectNoticeText(extensionProjectNotice)}</span>
+      </div>
+    )}
     {gpuDeviceNoticeVisible(gpuHealth) && (
       <div
         className="absolute left-1/2 z-[999] flex -translate-x-1/2 items-center gap-3 rounded border border-red-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-red-200"
-        style={{ top: (safeMode.level > 0 ? 44 : 8) + (flip3dGrainsDowngrade.active ? 36 : 0) + (velocityUnitDowngrade.active ? 36 : 0) }}
+        style={{ top: (safeMode.level > 0 ? 44 : 8) + (flip3dGrainsDowngrade.active ? 36 : 0) + (velocityUnitDowngrade.active ? 36 : 0) + (extensionProjectNotice.active ? 36 : 0) }}
       >
         <span>
           {gpuHealth.webglLost

@@ -217,8 +217,8 @@ const applySwirlMirror = (pos, vel, swirl, dt) => {
     wgpu.includes('audioSwirl : f32') && !wgpu.includes('particleRulesPad1'));
   check('5e JS writes slot 186 from the forces value',
     wgpu.includes('velU[186] = f ? (f.audioSwirl ?? 0) : 0;'));
-  check('5f vel uniform buffer stays 768 bytes',
-    wgpu.includes('const VEL_UNIFORM_BYTES = 768;'));
+  check('5f vel uniform buffer is 784 bytes (768 through the meander tail; re-pinned 2026-12-07 VEL-EFFECTS-WGSL)',
+    wgpu.includes('const VEL_UNIFORM_BYTES = 784;'));
   check('5g WGSL main applies the tangential term with the blast gain',
     wgpu.includes('u.audioSwirl > 0.001')
     && wgpu.includes('cross(vec3f(0.0, 1.0, 0.0), pos)')

@@ -148,19 +148,25 @@ check('lineage summary: cohorts sort by count desc then key asc',
   s2.cohortKinds === 3 && s2.cohorts.map((c) => c.key).join(',') === '3,5,9',
   JSON.stringify(s2.cohorts));
 
+// The REP texture carries .g as the state / 255 (the form
+// the rule-eval passes write), so this case feeds the
+// encoded form; the summarizer decodes it with the
+// product's readback convention floor(g * 255 + 0.5)
+// (FIX-GS03-AUXREP-DECODE). 3.4 / 255 sits between the
+// encodings of states 3 and 4 and decodes to 3.
 const rep = new Float32Array([
-  0, 3, 0, 1,
-  0, 9, 0, 1,
-  0, 3.4, 0, 1,
-  0, 7, 0, 1,
+  0, 3 / 255, 0, 1,
+  0, 9 / 255, 0, 1,
+  0, 3.4 / 255, 0, 1,
+  0, 7 / 255, 0, 1,
 ]);
 const rs = summarizeAuxRepTexels(rep, pos, 2);
-check('REP summary: state distribution over active texels (parked ignored, .g rounded)',
+check('REP summary: state distribution over active texels (parked ignored, .g decoded from the /255 encoding)',
   rs.activeCount === 3 && rs.stateKinds === 2
   && rs.states.length === 2 && rs.states[0].state === 3 && rs.states[0].count === 2
   && rs.states[1].state === 7 && rs.states[1].count === 1,
   JSON.stringify(rs));
-check('REP summary: meanG over active', near(rs.meanG, (3 + Math.fround(3.4) + 7) / 3), String(rs.meanG));
+check('REP summary: meanG over active', near(rs.meanG, (Math.fround(3 / 255) + Math.fround(3.4 / 255) + Math.fround(7 / 255)) / 3), String(rs.meanG));
 
 // ── 4. Cohort colour twin ─────────────────────────────────
 check('cohort colour: deterministic', JSON.stringify(auxCohortColor(7)) === JSON.stringify(auxCohortColor(7)));

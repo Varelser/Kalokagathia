@@ -132,13 +132,19 @@ const EXT_CFG = cfg({ gpgpuFieldInstances: INSTANCES_JSON, gpgpuFieldLayers: LAY
   // both variants were verified byte-identical to the product
   // tree (v2.26.0) buildVelocityFragment outputs — the pins
   // below are those product-lineage values.
+  // Re-pinned 2026-12-06 (PIN-REFRESH): the velocity builders
+  // moved with the shipped integration bundles after v2.26.0
+  // (the builder files are byte-identical to the shipped
+  // v2.44.0 tree, commit bb29e20; full collation in
+  // kalokagathia-pro/PIN_REFRESH_20261206_RECORD.md). The pins
+  // below are the current builders' measured outputs.
   check('a legacy field variant is byte-identical to its pre-Phase-D capture',
     sha256(M.buildVelocityFragment('', undefined, { fieldInstances: true }))
-      === 'eee6915dca09d2a220d666881d187b9aceee80e19ee12193ae2ab9be9e9a1a2e',
+      === '044fed1ce83c800320ce609f4b55b9ab847f6248d6bfbf853b579e0acf145a5c',
     sha256(M.buildVelocityFragment('', undefined, { fieldInstances: true })));
   check('a field+live variant is byte-identical to its pre-Phase-D capture',
     sha256(M.buildVelocityFragment('', undefined, { fieldInstances: true, particleRulesLive: true }))
-      === 'e45e9ce43a035f8b0baeaf9ef4ec9ab93217ad1b0df710c9419a3a7ef2a883e9');
+      === '5f4897637b563de45a4109164e35d42ce24e3796ad6e5f104c4a08a95e980c71');
   check('a explicit-off options return the shipped string',
     M.buildVelocityFragment('', undefined, { fieldExt: false, surfaceTension: false }) === M.SIM_VEL_FRAG
     && M.buildVelocityFragment('', undefined, {}) === M.SIM_VEL_FRAG);
@@ -503,8 +509,14 @@ const EXT_CFG = cfg({ gpgpuFieldInstances: INSTANCES_JSON, gpgpuFieldLayers: LAY
   // condition gained the local-time consumer after the
   // field gate consumer — the field gate term itself is
   // unchanged, the line now ends with the local-time term).
+  // Pin updated 2026-12-06 (PIN-REFRESH): the condition
+  // gained the path-follow attach consumer
+  // (pathFollowAttachAttrActive, DEFECT-D — shipped in
+  // v2.37.0) after the local-time term; the field gate term
+  // itself is unchanged, the line now ends with the attach
+  // term. Collation: PIN_REFRESH_20261206_RECORD.md.
   check('f passes: uAttrEnabled gains the field gate consumer',
-    passes.includes('|| fieldGroupGateActive(config) || localTime.active);'));
+    passes.includes('|| fieldGroupGateActive(config) || localTime.active || pathFollowAttachAttrActive);'));
   const preamble = M.buildVelocityPreamble({ liquidSolver: true });
   const liqBlock = preamble.slice(
     preamble.indexOf('  // Liquid solver (Stage 6, L0)'),
@@ -530,11 +542,22 @@ const EXT_CFG = cfg({ gpgpuFieldInstances: INSTANCES_JSON, gpgpuFieldLayers: LAY
   // config.glslSharedSnippets (flow force, path follow, curve
   // assets, attribute names) were inserted by their own lines
   // after that follow-up was written.
+  // Pin updated 2026-12-06 (PIN-REFRESH): the tail gained
+  // further entries from their own registered lines after
+  // the 2026-12-02 pin — the Akinci mode and the sheeter
+  // trio after the Akinci entry, the N-body pair (GS-19
+  // line; the physics-mode key from GS-19S2) after the
+  // parked-hold entry, and the spawn-kin pair, the crowd
+  // variation (CROWD-BEHAVIOR) and the ocean switch
+  // (OCEAN) after config.glslSharedSnippets. The pinned
+  // tail below is the measured current value; the file is
+  // byte-identical to the shipped v2.44.0 tree. Collation:
+  // PIN_REFRESH_20261206_RECORD.md.
   check('f assets: variant resolution + uniform entries wired',
     assets.includes('fieldExt: fieldInstancesExtended(config)')
     && assets.includes('surfaceTension: genericSurfaceTensionActive(config)')
     && assets.includes('uColFieldExtBase:      { value: 0 }')
-    && assets.includes('config.gpgpuSphSurfaceTensionAkinci, config.gpgpuFlipParkedHoldEnabled, config.gpgpuFlowForceEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.glslSharedSnippets, gl, velSimMat]'));
+    && assets.includes('config.gpgpuSphSurfaceTensionAkinci, config.gpgpuSphSurfaceTensionAkinciMode, config.gpgpuSheeterStrength, config.gpgpuSheeterSurfaceThreshold, config.gpgpuSheeterRange, config.gpgpuFlipParkedHoldEnabled, config.gpgpuNBodyEnabled, config.gpgpuNBodyPhysicsMode, config.gpgpuFlowForceEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.glslSharedSnippets, config.gpgpuSpawnKinEnabled, config.gpgpuSpawnKinMaxTotal, config.gpgpuCrowdVariation, config.gpgpuOceanEnabled, gl, velSimMat]'));
 }
 
 console.log(`\n${checks} checks, ${failures} failures`);

@@ -46,7 +46,7 @@
  * plus the flow key and the probed unit count for the
  * downgrade half.
  */
-import { buildRuleVelEffectsFragment } from './gpgpuParticleRulesLive';
+import { buildRuleVelEffectsFragment, buildRuleVelEffectsWgsl } from './gpgpuParticleRulesLive';
 import { parseGpgpuGroups } from './gpgpuGroups';
 import { resolveLiveRulesWithPredation, type PredationConfigSlice } from './gpgpuPredation';
 import { parsePipelineGraph } from './pipelineGraph';
@@ -152,4 +152,43 @@ export function ruleVelEffectsDowngradeApplies(config: RuleVelEffectsConfigSlice
 export function ruleVelEffectsActive(config: RuleVelEffectsConfigSlice): boolean {
   return buildRuleVelEffectsFragments(config) !== null
     && !ruleVelEffectsDowngradeApplies(config);
+}
+
+export interface RuleVelEffectsWgslSource {
+  /** The generated WGSL program (buildRuleVelEffectsWgsl). */
+  wgsl: string;
+  /** The resolution signature (the fragments signature —
+   *  the same ingredients, so the two routes can never
+   *  disagree about which rule set stands). */
+  signature: string;
+}
+
+let wgslCache: { signature: string; source: RuleVelEffectsWgslSource | null } | null = null;
+
+/**
+ * The WGSL velocity-effects program for this config, or
+ * null while the pass must not stand on the WebGPU route.
+ * The standing test mirrors the WebGL one minus the R4
+ * downgrade (a WebGL sampler-budget rule, not a twin
+ * semantic — the definition owner's fixed reading,
+ * 2026-12-07): the program exists exactly while an
+ * effective live rule classifies live with a
+ * velocity-effects action and every live rule is
+ * WGSL-representable. Cached by the fragments signature.
+ */
+export function buildRuleVelEffectsWgslSource(
+  config: RuleVelEffectsConfigSlice,
+): RuleVelEffectsWgslSource | null {
+  const signature = fragmentsSignature(config);
+  if (wgslCache && wgslCache.signature === signature) return wgslCache.source;
+  const rules = resolveLiveRulesWithPredation(config);
+  const wgsl = buildRuleVelEffectsWgsl(rules, {
+    names: config.gpgpuAttrNames ?? [],
+    names2: config.gpgpuAttrNames2 ?? [],
+    groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
+    densityAvailable: true,
+  });
+  const source = wgsl ? { wgsl, signature } : null;
+  wgslCache = { signature, source };
+  return source;
 }

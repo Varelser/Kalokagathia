@@ -24,6 +24,8 @@ import { createChunkBudget } from './projectAutosaveAsync';
 import { buildProjectSerializationSnapshot, normalizeProjectSerializationSnapshot } from './projectSerializationSnapshot';
 import { getHydratedPayload, isIndexedDbAvailable, isStorageHydrationSettled, putStoragePayload } from './storageDb';
 import { getWorkspaceBundleForExport } from './workspaces';
+import { getExtensionRecords } from './gpgpuExtensionStore';
+import { buildExtensionProjectBlock, parseExtensionProjectBlock } from './gpgpuExtensionProject';
 
 
 const PRESET_STORAGE_KEY = 'monosphere-presets-v1';
@@ -281,6 +283,7 @@ export function parseProjectData(payload: unknown): ProjectData | null {
     serialization,
     manifest,
     workspaces,
+    extensions: parseExtensionProjectBlock(projectPayload.extensions),
   };
 }
 
@@ -333,6 +336,9 @@ export function buildProjectData(input: {
     // UI shell stage 5: bundle the saved workspaces (when any) so a
     // project file carries its environments with it (D-06 idea 8).
     workspaces: getWorkspaceBundleForExport() ?? undefined,
+    // EXT-3: the extensions this project references (undefined
+    // when none are referenced — the saved shape is unchanged).
+    extensions: buildExtensionProjectBlock(getExtensionRecords(), normalizedConfig.gpgpuExtensionsEnabled === true),
   };
 }
 
@@ -385,6 +391,7 @@ export async function buildProjectDataAsync(input: {
     serialization: buildProjectSerializationSnapshot(normalizedConfig, schema.serializationSchemaVersion),
     manifest,
     workspaces: getWorkspaceBundleForExport() ?? undefined,
+    extensions: buildExtensionProjectBlock(getExtensionRecords(), normalizedConfig.gpgpuExtensionsEnabled === true),
   };
 }
 

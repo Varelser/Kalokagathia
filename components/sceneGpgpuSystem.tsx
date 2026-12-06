@@ -18,7 +18,7 @@ import {
 import { runDeterministicMeasurement, runDeterministicFrameCapture } from '../lib/gpgpuDeterministicMeasure';
 import { resolveTrailAuxLifeSeconds, trailAuxActive } from '../lib/trailAux';
 import { auxRulesEnabled } from '../lib/auxRep';
-import { summarizeAuxRepTexels, summarizeLineageTexels } from '../lib/auxLineageStats';
+import { extractLineageRecords, summarizeAuxRepTexels, summarizeLineageTexels } from '../lib/auxLineageStats';
 import { LodSystem } from '../lib/lodSystem';
 import { ATTRACTOR_RING_Z_SHIFT } from '../lib/attractorSpace';
 import { scaleFrameDelta } from '../lib/playbackTime';
@@ -93,6 +93,7 @@ import {
   runReplicaStackPasses,
   runWhitewaterSimulationPasses,
   runSimulationPasses,
+  getWebGPUFxBridgeTexture,
   updateMouseWorldPosition,
   SDF_SHAPE_IDS,
 } from './gpgpuSimulationPasses';
@@ -1246,6 +1247,40 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           level1: readLevel(ctx.auxLineageTarget, ctx.auxRepTarget, ctx.auxPosLatest),
           level2: readLevel(ctx.aux2LineageTarget, ctx.aux2RepTarget, ctx.aux2PosLatest),
           level3: readLevel(ctx.aux3LineageTarget, ctx.aux3RepTarget, ctx.aux3PosLatest),
+        };
+      },
+      // GS-03 (v) raw lineage port: the same lineage
+      // targets read back texel by texel — one record per
+      // recorded texel (parent index, birth snapshot,
+      // cohort key, generation), extracted by the pure
+      // extractLineageRecords in lib/auxLineageStats.ts —
+      // so a measurement can check the per-child parent
+      // correspondence directly instead of through the
+      // summary constraints captureLineageStats returns.
+      // Same error slots as captureLineageStats.
+      // Read-only, diag-only.
+      captureLineageRaw: () => {
+        const ctx = diagFrameRef.current;
+        if (!ctx) return { error: 'no-frame-yet' };
+        const readLevel = (
+          lineageTarget: THREE.WebGLRenderTarget | null,
+          posTarget: THREE.WebGLRenderTarget | null,
+        ) => {
+          if (!lineageTarget) return { error: 'no-lineage-target' };
+          if (!posTarget) return { error: 'no-aux-pos' };
+          const size = lineageTarget.width;
+          if (posTarget.width !== size) return { error: 'size-mismatch' };
+          const count = size * size;
+          const lineage = new Float32Array(count * 4);
+          const pos = new Float32Array(count * 4);
+          gl.readRenderTargetPixels(lineageTarget, 0, 0, size, size, lineage);
+          gl.readRenderTargetPixels(posTarget, 0, 0, size, size, pos);
+          return extractLineageRecords(lineage, pos, size);
+        };
+        return {
+          level1: readLevel(ctx.auxLineageTarget, ctx.auxPosLatest),
+          level2: readLevel(ctx.aux2LineageTarget, ctx.aux2PosLatest),
+          level3: readLevel(ctx.aux3LineageTarget, ctx.aux3PosLatest),
         };
       },
       // Gate measurement support (2026-11-27 stage-2 B-group):
@@ -6139,8 +6174,13 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       ruleLiveTexture: ruleLiveTexture,
       // Rule pose (RULE-POSE): the fx carrier of this frame
       // for the points draw's pose consumption (null while
-      // the fx pass does not stand).
-      ruleVelFxTexture: ruleVelFxTexture,
+      // the fx pass does not stand). On the WebGPU route
+      // the carrier reaches the draw through the pose
+      // bridge's readback texture instead
+      // (VEL-EFFECTS-POSE-BRIDGE).
+      ruleVelFxTexture: ruleVelFxTexture ?? (routing.useWebGPU && webgpuStateRef.current
+        ? getWebGPUFxBridgeTexture(webgpuStateRef.current)
+        : null),
       // Spin channel (B3): the spin pass's latest state
       // texture (null while the channel is off).
       spinTexture: spinTextureRef.current,

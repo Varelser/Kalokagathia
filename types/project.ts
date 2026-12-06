@@ -206,6 +206,8 @@ export interface ProjectSerializationSnapshot {
   layers: ProjectLayerSerializationSnapshot[];
 }
 
+import type { ExtensionProjectBlock } from '../lib/gpgpuExtensionProject';
+
 export interface ProjectData {
   version: number;
   schema: ProjectExportSchema;
@@ -228,4 +230,10 @@ export interface ProjectData {
     version: number;
     items: Record<string, { savedAt: string; ui: unknown; config: unknown }>;
   };
+  /** EXT-3 (EXT-METHOD-DESIGN, design D6): the extensions this
+   *  project references (id / version / content hash), with any
+   *  bundled declarative packages. Optional and additive in the
+   *  same way as workspaces: files without it load unchanged,
+   *  and reconciliation on open is explicit (never silent). */
+  extensions?: ExtensionProjectBlock;
 }

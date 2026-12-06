@@ -397,8 +397,8 @@ check('hash: decorrelated from the spawn / event / lifetime draws',
   // re-pinned by PARAM-KEYFRAME (2026-12-06): 1,940 -> 1,941 keys, fingerprint b1df87a0 -> bd7016da.
   // re-pinned by SECONDARY-EMISSION (2026-12-06): 1,941 -> 1,946 keys, fingerprint bd7016da -> 90b30795.
   // re-pinned by PATH-STEERING (2026-12-06): 1,946 -> 1,948 keys, fingerprint 90b30795 -> d9274ed3.
-  // re-pinned by SDF-EXPR (2026-12-06): 1,948 -> 1,954 keys, fingerprint d9274ed3 -> 9b916500.
-  check('fingerprint record keyCount is 1,954', record.keyCount === 1954 && record.keyCount === record.keys.length);
+  // re-pinned by EXT-2 (2026-12-06): 1,954 -> 1,955 keys, fingerprint 9b916500 -> dd07dee2.
+  check('fingerprint record keyCount is 1,955', record.keyCount === 1955 && record.keyCount === record.keys.length);
 }
 {
   check('DEFAULT_CONFIG.gpgpuEmitters defaults to the empty string', BASE.gpgpuEmitters === '');

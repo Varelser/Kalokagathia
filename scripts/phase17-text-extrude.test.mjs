@@ -30,7 +30,7 @@ import Module from 'manifold-3d';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BUNDLE = join(ROOT, 'scripts', `.p17te-bundle-${process.pid}.mjs`);
-const FONT_PATH = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
+const FONT_PATH = join(ROOT, 'scripts', 'fixtures', 'DejaVuSans.ttf');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);

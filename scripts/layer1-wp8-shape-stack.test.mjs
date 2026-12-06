@@ -193,7 +193,7 @@ const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
 {
   // text: layout called directly, its contours walked by the
   // stack's contour generator.
-  const fontBytes = readFileSync('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf');
+  const fontBytes = readFileSync(join(ROOT, 'scripts', 'fixtures', 'DejaVuSans.ttf'));
   const fontBuffer = fontBytes.buffer.slice(fontBytes.byteOffset, fontBytes.byteOffset + fontBytes.byteLength);
   const parsed = T.parseTextExtrudeFont(fontBuffer);
   check('text: test font parses', parsed.ok === true);

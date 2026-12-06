@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "9b91650096aba89a25e397cabf01301d68748d7967bb98f133ed727f68ee68c5",
-  "keyCount": 1954,
+  "fingerprint": "dd07dee2e3feedcdc695a1d92594daa27312f32d957f837e1a0dfcec07f15ac5",
+  "keyCount": 1955,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -300,6 +300,7 @@
     "gpgpuEmitters",
     "gpgpuEnabled",
     "gpgpuExecutionPreference",
+    "gpgpuExtensionsEnabled",
     "gpgpuFieldGen",
     "gpgpuFieldGlyphEnabled",
     "gpgpuFieldGlyphGrid",
@@ -1959,5 +1960,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-12-06T06:52:16.798Z"
+  "recordedAt": "2026-12-06T13:47:26.761Z"
 }

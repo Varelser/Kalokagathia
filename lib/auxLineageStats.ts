@@ -140,7 +140,12 @@ export function summarizeLineageTexels(
 
 /** One REP state value's population in an Aux REP summary. */
 export interface AuxRepStateStat {
-  /** The state value (Aux REP texel .g, rounded to the nearest integer). */
+  /**
+   * The state value: the Aux REP texel .g decoded from its
+   * / 255 encoding with the product's own readback
+   * convention (floor(g * 255 + 0.5) — the form the rule-eval
+   * shaders apply to prev.g in lib/gpgpuParticleRulesLive.ts).
+   */
   state: number;
   /** Active texels carrying this state. */
   count: number;
@@ -166,8 +171,12 @@ const STATE_LIST_CAP = 64;
 /**
  * Aggregate one level's Aux REP texture (the rule-eval
  * pass's current target; .g is the state / group value the
- * later-stage rules read) against the same level's Aux
- * position texture. Pure, same active yardstick as above.
+ * later-stage rules read, stored as the value / 255 — the
+ * form the rule-eval passes write) against the same level's
+ * Aux position texture. Pure, same active yardstick as
+ * above. The state distribution decodes .g with the
+ * product's own readback convention (see AuxRepStateStat);
+ * meanG stays the raw .g mean.
  */
 export function summarizeAuxRepTexels(
   rep: ArrayLike<number>,
@@ -196,7 +205,15 @@ export function summarizeAuxRepTexels(
     if (!Number.isFinite(g)) continue;
     gSum += g;
     gCount++;
-    const state = Math.round(g);
+    // Decode the / 255 encoding with the product's own
+    // readback convention — floor(g * 255 + 0.5), the form
+    // the rule-eval shaders apply to prev.g. Rounding the
+    // raw .g instead collapses every state below 128 to 0
+    // and the distribution is lost (the summarizer is a
+    // diagnostic consumer; this changes no product
+    // behaviour — the REP texture and the shaders are
+    // untouched).
+    const state = Math.floor(g * 255.0 + 0.5);
     stateCounts.set(state, (stateCounts.get(state) ?? 0) + 1);
   }
   const states = [...stateCounts.entries()]
@@ -210,6 +227,94 @@ export function summarizeAuxRepTexels(
     stateKinds: stateCounts.size,
     states,
     meanG: gCount ? gSum / gCount : 0,
+  };
+}
+
+// ── Raw lineage records (per-texel parent correspondence) ──
+//
+// The summaries above aggregate the lineage texture; the
+// per-child parent correspondence itself — which parent
+// each recorded child names — is not recoverable from an
+// aggregate. The extractor below returns the recorded
+// texels one by one, raw: the same values the summarizer
+// reads, with no decoding and no aggregation, for the diag
+// hook's captureLineageRaw (components/sceneGpgpuSystem.tsx).
+// The lineage .g (birth snapshot) and .b (cohort key) are
+// the / 255 encoded forms, exactly as summarizeLineageTexels
+// returns them in snapshotMean and the cohort keys; callers
+// bridge them the same way. Nothing here feeds back into
+// the simulation.
+
+/** One recorded lineage texel, raw. */
+export interface AuxLineageRecord {
+  /** The child's own texel index (row-major over the level texture). */
+  index: number;
+  /** Parent index (lineage texel .r), as read back. */
+  parentIndex: number;
+  /** Birth snapshot (lineage texel .g), raw / 255 encoded form. */
+  snapshot: number;
+  /** Cohort key (lineage texel .b), raw / 255 encoded form. */
+  cohortKey: number;
+  /** Generation (lineage texel .a). */
+  generation: number;
+}
+
+export interface AuxLineageRecords {
+  texSize: number;
+  /** texSize * texSize. */
+  count: number;
+  /** Texels whose Aux position is not in the park form. */
+  activeCount: number;
+  /** Active texels carrying a lineage record (.a > 0). */
+  recordedCount: number;
+  /** One entry per recorded texel, in texel-index order. */
+  records: AuxLineageRecord[];
+}
+
+/**
+ * Extract one level's lineage records texel by texel
+ * against the same level's Aux position texture. Pure,
+ * with the same defensive bounds and the same active /
+ * recorded yardsticks as summarizeLineageTexels (only
+ * texels fully present in both arrays are read; a texel is
+ * recorded when its generation is finite and > 0). The
+ * record's fields are passed through exactly as read back
+ * — the port's job is fidelity, not cleaning.
+ */
+export function extractLineageRecords(
+  lineage: ArrayLike<number>,
+  pos: ArrayLike<number>,
+  texSize: number,
+): AuxLineageRecords {
+  const count = texSize * texSize;
+  const available = Math.min(
+    count,
+    Math.floor(pos.length / 4),
+    Math.floor(lineage.length / 4),
+  );
+  let active = 0;
+  let recorded = 0;
+  const records: AuxLineageRecord[] = [];
+  for (let i = 0; i < available; i++) {
+    if (!(pos[i * 4 + 1] > -9000)) continue;
+    active++;
+    const generation = lineage[i * 4 + 3];
+    if (!(Number.isFinite(generation) && generation > 0)) continue;
+    recorded++;
+    records.push({
+      index: i,
+      parentIndex: lineage[i * 4],
+      snapshot: lineage[i * 4 + 1],
+      cohortKey: lineage[i * 4 + 2],
+      generation,
+    });
+  }
+  return {
+    texSize,
+    count,
+    activeCount: active,
+    recordedCount: recorded,
+    records,
   };
 }
 

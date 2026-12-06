@@ -1,10 +1,27 @@
 // Minimal tests for components/firstRunTutorialMachine.ts (KCB4).
 // Plain Node, no test framework — same style as scripts/bench-harness.test.mjs.
-// The machine module is erasable-syntax TypeScript only, so Node's type
-// stripping imports it directly.
+// The machine module is bundled with esbuild like the other
+// dedicated tests: an earlier form imported the .ts module
+// directly through Node's type stripping, whose availability
+// depends on the loader's flags and build, so the test passed
+// or failed with the environment instead of the code.
 // Run: node scripts/first-run-tutorial.test.mjs   (from the project root)
 
-import {
+import { build } from 'esbuild';
+import { unlinkSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const BUNDLE = join(ROOT, 'scripts', `.frt-bundle-${process.pid}.mjs`);
+await build({
+  stdin: {
+    contents: `export * from './components/firstRunTutorialMachine.ts';`,
+    resolveDir: ROOT, loader: 'ts',
+  },
+  bundle: true, platform: 'node', format: 'esm', outfile: BUNDLE, logLevel: 'silent',
+});
+const {
   FIRST_RUN_TUTORIAL_SEEN_VALUE,
   FIRST_RUN_TUTORIAL_STEPS,
   FIRST_RUN_TUTORIAL_STEP_COUNT,
@@ -15,7 +32,8 @@ import {
   isLastFirstRunTutorialStep,
   markFirstRunTutorialSeen,
   shouldShowFirstRunTutorial,
-} from '../components/firstRunTutorialMachine.ts';
+} = await import(pathToFileURL(BUNDLE).href);
+unlinkSync(BUNDLE);
 
 let failures = 0;
 function check(label, cond, extra = '') {

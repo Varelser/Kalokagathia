@@ -1,7 +1,9 @@
 // Bake v2.1 Phase 2A/2B standalone tests:
 //  A. v2 backward-compatibility regression, PINNED against the
-//     existing v2 module in the stage1-grammar2 isolated tree
-//     (read-only import; that tree is not modified):
+//     v2 module as frozen in scripts/fixtures/stage-bake-v2/
+//     (a byte-frozen bundle of the stage1-grammar2 tree's v2
+//     modules; see the banner inside the bundle for the source
+//     hashes):
 //     validCount present / absent both decode 0-ULP, and a v1
 //     file is still read by the v2 reader.
 //  B. v2.1 unit behaviour: manifest extension rules, byte
@@ -12,13 +14,13 @@
 //     quaternion angle error <= 0.001 rad,
 //     velocity f16 relative error <= 1e-3 (normal domain).
 // Run: node scripts/stage-bake-v21.test.mjs
-import { build } from '/home/hatch/workspace/monosphere-audit/project-stage1-grammar2/node_modules/esbuild/lib/main.js';
+import { build } from 'esbuild';
 import { unlinkSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const V2ROOT = '/home/hatch/workspace/monosphere-audit/project-stage1-grammar2';
+const V2SNAPSHOT = join(ROOT, 'scripts', 'fixtures', 'stage-bake-v2', 'v2-snapshot.bundle.mjs');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);
@@ -37,8 +39,7 @@ await build({
   stdin: {
     contents: `
       export * from './lib/gpgpuStateCacheV21.ts';
-      export * as v2 from '${V2ROOT}/lib/gpgpuStateCacheV2.ts';
-      export { assembleStateCache, serializeStateCacheManifest, encodeStateCacheFrames } from '${V2ROOT}/lib/gpgpuStateCache.ts';
+      export { v2, assembleStateCache, serializeStateCacheManifest, encodeStateCacheFrames } from '${V2SNAPSHOT}';
     `,
     resolveDir: ROOT, loader: 'ts',
   },

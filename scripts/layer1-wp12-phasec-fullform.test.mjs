@@ -397,11 +397,11 @@ try {
   // re-pinned by PARAM-KEYFRAME (2026-12-06): 1,940 -> 1,941 keys, fingerprint b1df87a0 -> bd7016da.
   // re-pinned by SECONDARY-EMISSION (2026-12-06): 1,941 -> 1,946 keys, fingerprint bd7016da -> 90b30795.
   // re-pinned by PATH-STEERING (2026-12-06): 1,946 -> 1,948 keys, fingerprint 90b30795 -> d9274ed3.
-  // re-pinned by SDF-EXPR (2026-12-06): 1,948 -> 1,954 keys, fingerprint d9274ed3 -> 9b916500.
+  // re-pinned by EXT-2 (2026-12-06): 1,954 -> 1,955 keys, fingerprint 9b916500 -> dd07dee2.
     check('e record: the fingerprint record reads 1,898 keys including the new key',
-      record.keyCount === 1954 && record.keyCount === record.keys.length
+      record.keyCount === 1955 && record.keyCount === record.keys.length
       && record.keys.includes('gpgpuLiquidAdaptiveEnabled')
-      && record.fingerprint === '9b91650096aba89a25e397cabf01301d68748d7967bb98f133ed727f68ee68c5',
+      && record.fingerprint === 'dd07dee2e3feedcdc695a1d92594daa27312f32d957f837e1a0dfcec07f15ac5',
       `keyCount=${record.keyCount} fingerprint=${record.fingerprint}`);
   }
 

@@ -101,6 +101,7 @@ export const ENV_NATIVE_KEYS = new Set<string>([
   'gpgpuDeterministicFps',
   'deterministicBackgroundMode',
   'renderQuality',
+  'gpgpuExtensionsEnabled',
 ]);
 
 /** Owning panel tab guess for a non-catalog key (prefix heuristic;
@@ -256,6 +257,22 @@ export const searchSettingsIndex = (
       });
     }
     if (results.length >= limit) return results;
+  }
+
+  // The Extensions section lives on this page itself (env tab):
+  // word searches land on its master row (EXT-2).
+  {
+    const words = ['拡張', 'extension', 'プラグイン', 'plugin'];
+    if (words.some((word) => word.includes(needle) || needle.includes(word))) {
+      results.push({
+        kind: 'page-row',
+        id: 'page:extensions',
+        title: i18nT('settings.extTitle'),
+        hint: i18nT('settings.hintPageRow', { key: 'gpgpuExtensionsEnabled' }),
+        pageTab: 'env',
+        anchor: 'env-gpgpuExtensionsEnabled',
+      });
+    }
   }
 
   const sectionEntries: { title: string; label: string; tab: ControlPanelTab; words: string[] }[] = [

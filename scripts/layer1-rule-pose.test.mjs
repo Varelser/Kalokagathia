@@ -93,7 +93,7 @@ ok(M.ruleVelEffectsActive({ gpgpuParticleRulesLive: '' }) === false, 'no rules =
     && updates.includes('drawMat.uniforms.uRulePoseEnabled.value = !!args.ruleVelFxTexture;'),
     'the per-frame supply binds the carrier behind the guarded uniforms');
   const scene = readFileSync(join(ROOT, 'components', 'sceneGpgpuSystem.tsx'), 'utf8');
-  ok(scene.includes('ruleVelFxTexture: ruleVelFxTexture,'), 'the scene passes the frame carrier into the draw supply');
+  ok(scene.includes('ruleVelFxTexture: ruleVelFxTexture ?? (routing.useWebGPU && webgpuStateRef.current\n        ? getWebGPUFxBridgeTexture(webgpuStateRef.current)\n        : null),'), 'the scene passes the frame carrier into the draw supply');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -320,6 +320,15 @@ check('e a non-object output set is refused without throwing',
     // table with the generated panel-wide index, and the
     // entry itself is unchanged.)
     'lib/panelToggleEntries.ts',
+    // EXT-4 (2026-12-06): the procedural extension connection
+    // (lib/gpgpuExtensionScriptNodes.ts) joins the mention
+    // set — the mention is the gpgpuScriptBake module path
+    // only: it imports the house static check to judge
+    // extension script sources at take-in time. It reads no
+    // script config keys, holds no config, and runs no Worker
+    // (execution stays in the bake route). The containment
+    // point stands.
+    'lib/gpgpuExtensionScriptNodes.ts',
   ]);
   const found = [];
   const walk = (dir) => {
@@ -458,9 +467,9 @@ check('e a non-object output set is refused without throwing',
   // re-pinned by PARAM-KEYFRAME (2026-12-06): 1,940 -> 1,941 keys, fingerprint b1df87a0 -> bd7016da.
   // re-pinned by SECONDARY-EMISSION (2026-12-06): 1,941 -> 1,946 keys, fingerprint bd7016da -> 90b30795.
   // re-pinned by PATH-STEERING (2026-12-06): 1,946 -> 1,948 keys, fingerprint 90b30795 -> d9274ed3.
-  // re-pinned by SDF-EXPR (2026-12-06): 1,948 -> 1,954 keys, fingerprint d9274ed3 -> 9b916500.
+  // re-pinned by EXT-2 (2026-12-06): 1,954 -> 1,955 keys, fingerprint 9b916500 -> dd07dee2.
   check('i the fingerprint record carries the six script keys at 1,898 total',
-    six.every((k) => record.keys.includes(k)) && record.keyCount === 1954
+    six.every((k) => record.keys.includes(k)) && record.keyCount === 1955
       && record.keyCount === record.keys.length,
     `keyCount=${record.keyCount}`);
 }

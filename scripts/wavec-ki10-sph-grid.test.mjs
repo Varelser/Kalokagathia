@@ -139,8 +139,8 @@ let stockVel = '';
   stockVel = computeSrc.slice(start + marker.length, end);
   check('stock VEL_WGSL extracted from the live source', stockVel.length > 60000, `${stockVel.length}`);
   const sha = createHash('sha256').update(stockVel, 'utf8').digest('hex');
-  check('stock VEL_WGSL sha256 pin (2026-12-01, pre-stage-1 tree)',
-    sha === '24e09a9d9e5842579a0430856d71af19da77abaf3a435fb64ccb36f12af93c0e', sha);
+  check('stock VEL_WGSL sha256 pin (2026-12-01, pre-stage-1 tree; re-pinned 2026-12-06 RULE-SWITCH-WGSL plan B — the pin branch was added inside VEL_WGSL, inert while no switch latch stands)',
+    sha === 'd4474dc374b43b148d561845906f67cd9b320c8f4944273181c0a295557280b4', sha);
   check('disabled assembly is the stock string itself',
     buildSphGridVelWgsl(stockVel, false) === stockVel);
   check('assembly anchors are unique in the stock text',

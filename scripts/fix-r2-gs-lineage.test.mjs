@@ -85,21 +85,27 @@ const flat = (texels) => texels.flat();
     JSON.stringify(s));
 }
 
+// REP inputs below are the / 255 encoded form the REP
+// texture actually carries (the summarizer decodes with
+// floor(g * 255 + 0.5); the state expectations are the
+// decoded states). Converted by FIX-GS03-AUXREP-DECODE —
+// the GS-19 guards these cases pin are unchanged.
+
 {
   const s = summarizeAuxRepTexels(
-    flat([rep(1.2), rep(1.4), rep(3.6), rep(9)]),
+    flat([rep(1.2 / 255), rep(1.4 / 255), rep(3.6 / 255), rep(9 / 255)]),
     flat([pos(0), pos(0), pos(0), pos(-9999)]),
     2,
   );
   check('regression: well-formed REP summary is exact',
-    s.activeCount === 3 && s.stateKinds === 2 && near(s.meanG, 6.2 / 3)
+    s.activeCount === 3 && s.stateKinds === 2 && near(s.meanG, 6.2 / 765)
       && JSON.stringify(s.states) === JSON.stringify([{ state: 1, count: 2 }, { state: 4, count: 1 }]),
     JSON.stringify(s));
 }
 
 {
   const s = summarizeAuxRepTexels(
-    flat([rep(1), rep(2), rep(3), rep(4)]),
+    flat([rep(1 / 255), rep(2 / 255), rep(3 / 255), rep(4 / 255)]),
     flat([pos(-9999), pos(-9999), pos(-9999), pos(-9999)]),
     2,
   );
@@ -201,23 +207,23 @@ const flat = (texels) => texels.flat();
 
 {
   const s = summarizeAuxRepTexels(
-    flat([rep(2), rep(4)]), // only 2 of 4 texels present
+    flat([rep(2 / 255), rep(4 / 255)]), // only 2 of 4 texels present
     flat([pos(0), pos(0), pos(0), pos(0)]),
     2,
   );
   check('defect: a short REP array reads only the texels fully present',
-    s.activeCount === 2 && s.meanG === 3 && s.stateKinds === 2,
+    s.activeCount === 2 && near(s.meanG, 3 / 255) && s.stateKinds === 2,
     JSON.stringify(s));
 }
 
 {
   const s = summarizeAuxRepTexels(
-    flat([rep(Infinity), rep(2), rep(4), rep(9)]),
+    flat([rep(Infinity), rep(2 / 255), rep(4 / 255), rep(9 / 255)]),
     flat([pos(0), pos(0), pos(0), pos(-9999)]),
     2,
   );
   check('defect: an infinite REP value stays active but enters neither mean nor distribution',
-    s.activeCount === 3 && s.meanG === 3 && s.stateKinds === 2
+    s.activeCount === 3 && near(s.meanG, 3 / 255) && s.stateKinds === 2
       && JSON.stringify(s.states) === JSON.stringify([{ state: 2, count: 1 }, { state: 4, count: 1 }]),
     JSON.stringify(s));
 }

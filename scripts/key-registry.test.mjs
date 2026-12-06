@@ -170,13 +170,17 @@ try { unlinkSync(BUNDLE); } catch {}
 // gpgpuSdfExprFriction / gpgpuSdfExprFillEnabled; the increment is the
 // unit's own legitimate registration, recorded in
 // SDF_EXPR_INTEGRATION_RECORD.md).
-check('registry key count is 1954', M.KEY_REGISTRY_KEY_COUNT === 1954 && M.KEY_REGISTRY.length === 1954,
+// PIN RE-RECORDED by EXT-2 (integration, 2026-12-06):
+// 1954 → 1955 (the 1 extensions master switch key
+// gpgpuExtensionsEnabled; the increment is the unit's own legitimate
+// registration, recorded in EXT2_INTEGRATION_RECORD.md).
+check('registry key count is 1955', M.KEY_REGISTRY_KEY_COUNT === 1955 && M.KEY_REGISTRY.length === 1955,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (9b916500…)', M.KEY_REGISTRY_FINGERPRINT === '9b91650096aba89a25e397cabf01301d68748d7967bb98f133ed727f68ee68c5');
+check('fingerprint matches the product record (dd07dee2…)', M.KEY_REGISTRY_FINGERPRINT === 'dd07dee2e3feedcdc695a1d92594daa27312f32d957f837e1a0dfcec07f15ac5');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 {
   const e = M.getKeyEntry('screenScanlineEnabled');
