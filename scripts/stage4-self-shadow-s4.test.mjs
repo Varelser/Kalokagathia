@@ -105,7 +105,8 @@ check('(a) receiver chunk byte-identical to the pre-slice pin',
   sha256(LIGHT_SHADOW_GLSL));
 check('(a) stock points draw strings byte-identical to the pre-slice pins',
   sha256(buildDrawVert()) === '24ad38d4b2840ab2a41d4b9ee7e40727b6ded006a3cd8ac525ad2367b780b529'
-  && sha256(buildDrawFrag()) === 'ca59f9933380321e9a686f7bd664409f96055bdf32f5e88ce1d01b9b606ad56c'
+// re-pinned by FIX-AGE-FLICKER: stock draw fragment changed (age-fade windows doubled); pins follow the measured current values. Design-value follow-up, not an assertion weakening.
+  && sha256(buildDrawFrag()) === '3675efb509019cda1c4993066cc552f7478637cbcd077f7f327e289bdb1b5fb6'
   && buildDrawVert() === DRAW_VERT && buildDrawFrag() === DRAW_FRAG);
 check('(a) stock GEOM strings byte-identical to the pre-slice pins',
   sha256(GEOM_VERT) === '3123bc1869559b312371f2c821248d7fa836410ee6a2b11ce16c10b3ecc669fe'

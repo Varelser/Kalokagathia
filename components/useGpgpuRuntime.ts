@@ -14,6 +14,7 @@ import { clampEmitterVelSpeed, clampEmitterVelSpread, emitterTransformActive, em
 import { emitterAssignmentValues, emitterListActive, resolveEmitterList } from '../lib/gpgpuEmitterList';
 import { buildEmitterSourceClouds, combineEmitterSourceClouds } from '../lib/gpgpuEmitterSource';
 import { crowdPopulateActive, planCrowdPopulate } from '../lib/gpgpuCrowdFlow';
+import { resolveSecondaryEmission, secondaryEmissionActive } from '../lib/gpgpuSecondaryEmission';
 import { resolvePathAsset } from '../lib/gpgpuPathAssets';
 import { resolveEmitLightPos } from '../lib/gpgpuLightUnits';
 import { fieldGroupGateActive, fieldLayerSlotAttrActive } from '../lib/gpgpuFieldInstances';
@@ -24,6 +25,7 @@ import { b3SlotAttrActive } from '../lib/gpgpuSpeedDragSpin';
 import { ruleVelEffectsActive } from '../lib/gpgpuRuleVelEffects';
 import { resolvePathFollow } from '../lib/gpgpuPathFollow';
 import { distributionActive, resolveDistributionOps } from '../lib/gpgpuDistribution';
+import { moduleStageEnabled, resolveModuleStack, type ModuleStackId } from '../lib/gpgpuModuleStack';
 import { deformVariantActive, resolveConfigDeformOps } from '../lib/gpgpuDeformStack';
 import { buildSpawnDistanceValues, spawnDistanceMaxValue } from '../lib/gpgpuLifecycle';
 import { buildVellumBakeData, buildVellumVolumeGradientData, vellumStatePoolActive, vellumVolumeActive, vellumXpbdPoolActive, type VellumComponent } from '../lib/gpgpuVellum';
@@ -62,6 +64,7 @@ import { textLayoutOptionsFromTextMap } from '../lib/textColumnLayout';
 import { sampleSvgPointCloud } from '../lib/svgMorph';
 import { parseSvgPathGeometry, type PathGeometry } from '../lib/pathGeometry';
 import { sampleObjPointCloudWithNormals } from '../lib/objMorph';
+import { sampleSdfExpressionFill } from '../lib/gpgpuSdfExpression';
 import { getSceneGeneration, noteGpgpuBackendSettled } from '../lib/sceneGeneration';
 import {
   getGpuDeviceHealthState,
@@ -131,14 +134,19 @@ import {
 import { evaluateGpgpuGroup, parseGpgpuGroups, resolveGroupGate } from '../lib/gpgpuGroups';
 import {
   applyParticleRulesToBake,
+  particleRulesHaveAction,
   particleRulesReferenceExtSlots,
   resolveParticleRules,
 } from '../lib/gpgpuParticleRules';
+import { resolveParticleRulesWithSets } from '../lib/gpgpuRuleSets';
 import { liveRuleEvalStands } from '../lib/gpgpuParticleRulesLive';
 import { predationRepStands } from '../lib/gpgpuPredation';
+import { lifecycleRepStands } from '../lib/gpgpuLifecycleRules';
 import {
   buildBitmapEmissionCloud,
   buildEmissionMaskPredicate,
+  buildPlacementEmissionCloud,
+  buildStackEmissionCloud,
   resolveBitmapEmission,
   resolveEmissionPath,
   resolveEmissionSourceKind,
@@ -148,7 +156,7 @@ import { liquidSolverActive } from '../lib/gpgpuLiquid';
 import { resolveGrainsCellSortActive } from '../lib/flip3dAtlasDowngrade';
 import { grainsPileActive } from '../lib/gpgpuGrains';
 import { getMaxTextureImageUnits } from '../lib/gpuDiagnostics';
-import { clearLastAttrBakeExt, setLastAttrBake, setLastAttrBakeExt } from '../lib/gpgpuGroupBridge';
+import { clearLastAttrBakeExt, getLastAttrBake, getLastAttrBakeExt, setLastAttrBake, setLastAttrBakeExt } from '../lib/gpgpuGroupBridge';
 
 // The GPGPU tex-size caps (MAX_GPGPU_TEX_SIZE / GPGPU_TEX_SIZE_CAPS /
 // getMaxGpgpuTexSize) live in lib/gpuTier.ts since the 2026-11-14 perf
@@ -948,10 +956,17 @@ export function buildMorphBakeData(
   const freestylePoints = buildFreestylePointsOption(config);
   // Phase AA3: in 'stamp' path mode with the 'obj' stamp shape, the
   // OBJ cloud is also sampled on the svg target (as a stamp pattern).
-  const objSample = config.gpgpuMorphTarget === 'obj'
+  // SDF expression fill (Forma phase 1): while the fill key is
+  // on and the expression parses, the sample slot is fed from
+  // the expression's volume instead of the OBJ text. Off (or an
+  // unusable expression) keeps the legacy sampling exactly.
+  const sdfExprFillSample = config.gpgpuSdfExprFillEnabled
+    ? sampleSdfExpressionFill(config.gpgpuSdfExprSource)
+    : null;
+  const objSample = sdfExprFillSample ?? (config.gpgpuMorphTarget === 'obj'
     || (config.gpgpuMorphTarget === 'svg' && config.gpgpuMorphPathMode === 'stamp' && config.gpgpuMorphStampShape === 'obj')
     ? sampleObjPointCloudWithNormals(config.gpgpuMorphObjSource, config.gpgpuMorphObjSampleMode)
-    : null;
+    : null);
   const baked = buildGpgpuMorphTargetDataWithNormals({
     texSize,
     target: config.gpgpuMorphTarget,
@@ -1277,6 +1292,8 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     // The bitmap cloud frames with the morph media framing.
     const emitKind = resolveEmissionSourceKind(config);
     const emitBitmap = emitKind === 'bitmap' ? resolveBitmapEmission(config) : null;
+    const emitStack = emitKind === 'stack' ? buildStackEmissionCloud(config, texSize * texSize) : null;
+    const emitPlacement = emitKind === 'placement' ? buildPlacementEmissionCloud(config, texSize * texSize) : null;
     const emitCloudData = emitKind === 'morph'
       ? buildMorphBakeData({ ...config, gpgpuMorphEnabled: true }, texSize)?.data ?? null
       : emitBitmap
@@ -1291,9 +1308,19 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
           seed: config.gpgpuSeed,
           worldScale: config.gpgpuMorphScale * config.gpgpuBounceRadius * 0.48,
         })
-        : null;
+        : emitStack
+          ? emitStack.cloud
+          : emitPlacement
+            ? emitPlacement.cloud
+            : null;
     const emitPathData = resolveEmissionPath(config);
     const emitMaskPredicate = buildEmissionMaskPredicate(config);
+    // Module stack (unit MODULE-STACK): while a stack is
+    // authored it is the composition — a stage whose module
+    // is unlisted or disabled resolves off at this assembly,
+    // whatever its own keys say. No stack = every stage on.
+    const moduleStack = resolveModuleStack(config.gpgpuModuleStack ?? '');
+    const stageOn = (id: ModuleStackId) => moduleStageEnabled(moduleStack, id);
     // Emitter source references (EMIT-REF): the resolved
     // list is built once here and shared by the bake's
     // emitterList input and the per-element source clouds
@@ -1368,11 +1395,12 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
         // identity (and not the light shape) the options stay null
         // and the seeded arrays are the legacy ones byte for byte.
         config.gpgpuEmitShape === 'light' || emitterTransformActive(config) || emitterVelocityDirectedActive(config)
-          || emitCloudData !== null || emitPathData !== null || emitMaskPredicate !== null || distributionActive(config)
-          || deformVariantActive(config) || emitterListActive(config) || crowdPopulateActive(config)
+          || (stageOn('source') && (emitCloudData !== null || emitPathData !== null || emitMaskPredicate !== null))
+          || (stageOn('distribution') && distributionActive(config))
+          || (stageOn('deform') && deformVariantActive(config)) || (stageOn('emitter-list') && emitterListActive(config)) || (stageOn('crowd') && crowdPopulateActive(config)) || secondaryEmissionActive(config)
           ? {
               lightPos: emitLightPos,
-              transform: emitterTransformActive(config) ? resolveEmitterTransform(config) : null,
+              transform: stageOn('transform') && emitterTransformActive(config) ? resolveEmitterTransform(config) : null,
               // Directed initial velocity (stage 2, E2): the
               // bake consumes the same base direction the
               // velocity pass is handed, so the frame-0
@@ -1388,34 +1416,40 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
               // Emission sources (stage 2, E3): the resolved
               // cloud / path / mask gate for this seed. All
               // null while their features are off.
-              cloud: emitCloudData,
-              path: emitPathData,
-              maskAccept: emitMaskPredicate,
+              cloud: stageOn('source') ? emitCloudData : null,
+              path: stageOn('source') ? emitPathData : null,
+              maskAccept: stageOn('source') ? emitMaskPredicate : null,
               // Distribution layer (stage 2, B5): the resolved
               // operators over the shape law (null while off).
-              distribution: distributionActive(config) ? resolveDistributionOps(config) : null,
+              distribution: stageOn('distribution') && distributionActive(config) ? resolveDistributionOps(config) : null,
               // Deform stack (Layer 1 WP8, phases A + D): the
               // resolved operators over the final placed
               // point (null while the key is empty).
-              deform: deformVariantActive(config) ? resolveConfigDeformOps(config) : null,
+              deform: stageOn('deform') && deformVariantActive(config) ? resolveConfigDeformOps(config) : null,
               // Emitter list (Layer 1 WP4): the resolved list
               // the respawn variant already consumes, so the
               // frame-0 placement follows the same list law
               // (null while no element is authored — the legacy
               // single-emitter bake, bit-identical).
-              emitterList: emitListResolution ? emitListResolution.emitters : null,
+              emitterList: stageOn('emitter-list') && emitListResolution ? emitListResolution.emitters : null,
               // Emitter source references (EMIT-REF): the
               // per-element sample clouds aligned with the
               // list above (null entries place by shape).
-              emitterSources: emitSourceClouds,
+              emitterSources: stageOn('emitter-list') ? emitSourceClouds : null,
               // Crowd populate (CROWD-FLOW stage 2): the
               // plan over the resolved path asset, seeded
               // with the bake's seed — the pool's first
               // spawns take their initial position and
               // velocity from it (null while the unit is
               // off or the definition is empty).
-              crowdSpawns: crowdPopulateActive(config)
+              crowdSpawns: stageOn('crowd') && crowdPopulateActive(config)
                 ? planCrowdPopulate(config, resolvePathAsset(config).paths, config.gpgpuSeed)
+                : null,
+              // Secondary emission (unit SECONDARY-EMISSION):
+              // the resolved grammar the bake's post-pass
+              // consumes (null while the document is empty).
+              secondary: secondaryEmissionActive(config)
+                ? resolveSecondaryEmission(config)
                 : null,
             }
           : null,
@@ -2564,6 +2598,8 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   const morphSvgSource = config.gpgpuMorphSvgSource;
   const morphObjSource = config.gpgpuMorphObjSource;
   const morphObjSampleMode = config.gpgpuMorphObjSampleMode;
+  const morphSdfExprFillEnabled = config.gpgpuSdfExprFillEnabled;
+  const morphSdfExprSource = config.gpgpuSdfExprSource;
   const morphReplicaCount = config.gpgpuMorphReplicaCount;
   const morphReplicaSpacing = config.gpgpuMorphReplicaSpacing;
   const morphReplicaAxis = config.gpgpuMorphReplicaAxis;
@@ -2772,9 +2808,15 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     // a missing media map. The 'surface' mode's points are
     // bit-identical to the Phase J sampler; the parallel normal cloud
     // feeds the companion normal texture below.
-    const objSample = morphTarget === 'obj'
+    // SDF expression fill (Forma phase 1): same rule as the
+    // shared builder above — the expression feeds this slot
+    // while its fill key is on and it parses.
+    const sdfExprFillSample = morphSdfExprFillEnabled
+      ? sampleSdfExpressionFill(morphSdfExprSource)
+      : null;
+    const objSample = sdfExprFillSample ?? (morphTarget === 'obj'
       || (morphTarget === 'svg' && morphPathMode === 'stamp' && morphStampShape === 'obj')
-      ? sampleObjPointCloudWithNormals(morphObjSource, morphObjSampleMode) : null;
+      ? sampleObjPointCloudWithNormals(morphObjSource, morphObjSampleMode) : null);
     const objPoints = objSample ? objSample.points : null;
     const objNormals = objSample ? objSample.normals : null;
     // Fragment restore (Phase 20 stage 1): the triple gate —
@@ -2930,7 +2972,8 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     // bake above received — while the static fracture is
     // enabled the bake has already fractured the whole cloud
     // and the live path adds nothing; while it is off, the
-    // gate's fractured union is composited in with the
+    // fractured union (the gate's live set and the baked
+    // rules' set) is composited in with the
     // fracture keys' cells / seed / gap (the bake's own
     // transform, restricted to the triggered particles).
     // Suppressed while the rigid solver is enabled: the
@@ -2940,10 +2983,44 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     // empty union (no live fracture rule, or none fired yet)
     // this block changes nothing.
     const liveFracturedSet = liveFractureGateRef.current?.fractured;
-    if (!rigidEnabled && liveFracturedSet && liveFracturedSet.size > 0) {
-      const liveFracture = resolveLiveFractureBake(config, liveFracturedSet);
+    // Baked fracture rules (unit RULE-FRACTURE): the baked
+    // grammar's fracture action, evaluated over the pristine
+    // attribute bake the attribute effect published (frame-0
+    // state — the baked grammar's own inputs). Its matched
+    // set joins the union below; with no fracture rule, or
+    // no published bake of this size yet, it contributes
+    // nothing and the composition is the live one alone.
+    let bakedFracturedSet: ReadonlySet<number> | null = null;
+    if (particleRulesHaveAction(config.gpgpuParticleRules ?? '', 'fracture')) {
+      const lastBake = getLastAttrBake();
+      if (lastBake && lastBake.texSize === texSize && initDataRef.current) {
+        const sink = new Set<number>();
+        applyParticleRulesToBake({
+          rules: resolveParticleRules(config.gpgpuParticleRules ?? ''),
+          groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
+          attrData: lastBake.data,
+          extData: getLastAttrBakeExt()?.data ?? null,
+          count: texSize * texSize,
+          names: config.gpgpuAttrNames,
+          names2: config.gpgpuAttrNames2,
+          posData: initDataRef.current.posData,
+          velData: initDataRef.current.velData,
+          ageMax: config.gpgpuAgeMax,
+          bounceRadius: config.gpgpuBounceRadius,
+          colorSlots: null,
+          fractureSet: sink,
+        });
+        bakedFracturedSet = sink;
+      }
+    }
+    const fracturedUnion = (liveFracturedSet && liveFracturedSet.size > 0)
+      || (bakedFracturedSet && bakedFracturedSet.size > 0)
+      ? new Set([...(liveFracturedSet ?? []), ...(bakedFracturedSet ?? [])])
+      : null;
+    if (!rigidEnabled && fracturedUnion) {
+      const liveFracture = resolveLiveFractureBake(config, fracturedUnion);
       if (liveFracture.source === 'live' && liveFracture.options) {
-        applyLiveFractureComposite(data, texSize * texSize, liveFracturedSet, liveFracture.options);
+        applyLiveFractureComposite(data, texSize * texSize, fracturedUnion, liveFracture.options);
       }
     }
     // Fragment collection (Phase 17 stage 4): publish this bake's
@@ -3105,6 +3182,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     morphJitter,
     morphSeed,
     morphBounceRadius,
+    config.gpgpuParticleRules,
     morphText,
     morphTextFont,
     morphTextWeight,
@@ -3130,6 +3208,8 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     morphSvgSource,
     morphObjSource,
     morphObjSampleMode,
+    morphSdfExprFillEnabled,
+    morphSdfExprSource,
     morphReplicaCount,
     morphReplicaSpacing,
     morphReplicaAxis,
@@ -3264,6 +3344,74 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     emitBitmapInvert,
   ]);
 
+  // Shape stack emission (SHAPE-STACK-WIRE): while the source
+  // is 'stack', the respawn cloud is the stack's resolved
+  // point set, published with the bitmap effect's discipline
+  // (identity-checked cleanup, keyed by exactly the cloud's
+  // inputs). The bake-side cloud above comes from the same
+  // builder, so the two cannot drift apart. An unresolvable
+  // stack (unparseable description, or a text source before
+  // its session font is loaded) publishes nothing and the
+  // reason is logged, never silently dropped.
+  const emitStackRaw = config.gpgpuShapeStack;
+  const emitStackGraphAssets = config.gpgpuShapeGraphAssets;
+  const emitStackCurveAssets = config.gpgpuCurveAssets;
+  useEffect(() => {
+    if (emitSourceKind !== 'stack') return;
+    const { cloud, reason } = buildStackEmissionCloud(config, texSize * texSize);
+    if (!cloud) {
+      console.warn(`[shape-stack] respawn cloud not published: ${reason ?? 'unresolvable stack'}`);
+      return;
+    }
+    const tex = new THREE.DataTexture(cloud, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+    tex.needsUpdate = true;
+    emitCloudTexRef.current = tex;
+    return () => {
+      tex.dispose();
+      if (emitCloudTexRef.current === tex) emitCloudTexRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- フィールド単位の依存が意図的: 雲の入力だけに限る（ビットマップ effect と同じ規律）
+  }, [
+    texSize,
+    emitSourceKind,
+    config.gpgpuSeed,
+    config.gpgpuBounceRadius,
+    config.gpgpuMorphScale,
+    emitStackRaw,
+    emitStackGraphAssets,
+    emitStackCurveAssets,
+  ]);
+
+  // Placement emission (PLACEMENT-WIRE): while the source is
+  // 'placement', the respawn cloud is the placement grammar's
+  // resolved point set, published with the bitmap effect's
+  // discipline. The bake-side cloud above comes from the
+  // same builder, so the two cannot drift apart. An
+  // unresolvable placement publishes nothing and the reason
+  // is logged, never silently dropped.
+  const emitPlacementRaw = config.gpgpuPlacement;
+  useEffect(() => {
+    if (emitSourceKind !== 'placement') return;
+    const { cloud, reason } = buildPlacementEmissionCloud(config, texSize * texSize);
+    if (!cloud) {
+      console.warn(`[placement] respawn cloud not published: ${reason ?? 'unresolvable placement'}`);
+      return;
+    }
+    const tex = new THREE.DataTexture(cloud, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+    tex.needsUpdate = true;
+    emitCloudTexRef.current = tex;
+    return () => {
+      tex.dispose();
+      if (emitCloudTexRef.current === tex) emitCloudTexRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- フィールド単位の依存が意図的: 雲の入力だけに限る（ビットマップ effect と同じ規律）
+  }, [
+    texSize,
+    emitSourceKind,
+    config.gpgpuSeed,
+    emitPlacementRaw,
+  ]);
+
   // Named point attributes (Phase AK): the attribute texture is
   // baked ONLY while at least one consumer (draw size / brightness,
   // velocity force drive, group gate) is active — otherwise the
@@ -3294,7 +3442,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // when no other consumer is on. Resolved here (component
   // layer) rather than inside resolveAttrConsumers, to keep
   // lib/gpgpuAttributes free of the import cycle.
-  const particleRules = resolveParticleRules(config.gpgpuParticleRules ?? '');
+  const particleRules = resolveParticleRulesWithSets(config.gpgpuParticleRules ?? '', config.gpgpuRuleSets ?? '');
   // Live particle rules (Grammar 2.0 stage 1): the REP is an
   // attribute consumer of its own, by the same reasoning as
   // the baked list above — it reads the final attribute
@@ -3312,6 +3460,11 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
     densityAvailable: true,
   }) || predationRepStands(config, {
+    names: config.gpgpuAttrNames,
+    names2: config.gpgpuAttrNames2,
+    groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
+    densityAvailable: true,
+  }) || lifecycleRepStands(config, {
     names: config.gpgpuAttrNames,
     names2: config.gpgpuAttrNames2,
     groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),

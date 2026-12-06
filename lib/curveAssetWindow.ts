@@ -24,11 +24,11 @@ export const CURVE_ASSET_WINDOW_MODE_VALUE = 'curve-assets';
 export const CURVE_ASSET_WINDOW_SESSION_PARAM = 'curveAssetBridgeSession';
 export const CURVE_ASSET_WINDOW_NAME = 'kalokagathia-curve-assets';
 
-export type CurveAssetWindowSlice = Pick<ParticleConfig, 'gpgpuCurveAssets'>;
-export type CurveAssetWindowPatch = Partial<Pick<ParticleConfig, 'gpgpuCurveAssets'>>;
+export type CurveAssetWindowSlice = Pick<ParticleConfig, 'gpgpuCurveAssets' | 'gpgpuParamCurves'>;
+export type CurveAssetWindowPatch = Partial<Pick<ParticleConfig, 'gpgpuCurveAssets' | 'gpgpuParamCurves'>>;
 
 export function buildCurveAssetWindowSlice(config: ParticleConfig): CurveAssetWindowSlice {
-  return { gpgpuCurveAssets: config.gpgpuCurveAssets };
+  return { gpgpuCurveAssets: config.gpgpuCurveAssets, gpgpuParamCurves: config.gpgpuParamCurves };
 }
 
 /** Keep only the slice key from an incoming patch, so the
@@ -37,6 +37,7 @@ export function buildCurveAssetWindowSlice(config: ParticleConfig): CurveAssetWi
 export function pickCurveAssetWindowPatch(patch: CurveAssetWindowPatch): CurveAssetWindowPatch {
   const out: CurveAssetWindowPatch = {};
   if (typeof patch.gpgpuCurveAssets === 'string') out.gpgpuCurveAssets = patch.gpgpuCurveAssets;
+  if (typeof patch.gpgpuParamCurves === 'string') out.gpgpuParamCurves = patch.gpgpuParamCurves;
   return out;
 }
 

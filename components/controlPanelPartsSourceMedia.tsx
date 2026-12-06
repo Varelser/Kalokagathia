@@ -126,6 +126,26 @@ export const SourceMediaSettings: React.FC<MediaSourceSettingsProps> = ({
   const intervalRef = useRef<number | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
+  // GS-07 latency countermeasures (C2, 2026-12-06): the
+  // sampling effects below depend only on the playback
+  // state, never on callback identity. The layer sections
+  // pass fresh inline lambdas on every render, and every
+  // sample writes state that re-renders them — with the
+  // callbacks in the dependency lists, each render re-ran
+  // the video effect and its immediate sample became the
+  // de facto sampler while the nominal interval timer
+  // starved (§7-2's direct observation: 354 effect runs
+  // and 354 effect samples against 1 timer sample in
+  // 6 s). The latest callbacks are therefore held in
+  // refs, refreshed after every render, and the effects
+  // call through them; sampling runs on the interval
+  // timer at the nominal frame rate.
+  const onMapChangeRef = useRef(onMapChange);
+  const onFlowSampleRef = useRef(onFlowSample);
+  useEffect(() => {
+    onMapChangeRef.current = onMapChange;
+    onFlowSampleRef.current = onFlowSample;
+  });
   const [isPlaying, setIsPlaying] = useState(false);
   const [isCameraLive, setIsCameraLive] = useState(false);
   const [status, setStatus] = useState('No media loaded');
@@ -183,14 +203,14 @@ export const SourceMediaSettings: React.FC<MediaSourceSettingsProps> = ({
       if (!videoRef.current) return;
       if (videoRef.current.readyState < 2) return;
       const map = extractLumaMap(videoRef.current, sampleSize.width, sampleSize.height, isCameraLive);
-      onMapChange(map, sampleSize.width, sampleSize.height);
-      onFlowSample?.(map, sampleSize.width, sampleSize.height);
+      onMapChangeRef.current(map, sampleSize.width, sampleSize.height);
+      onFlowSampleRef.current?.(map, sampleSize.width, sampleSize.height);
       setStatus(isCameraLive ? `Camera sampled @ ${fps.toFixed(1)} fps` : `Video sampled @ ${fps.toFixed(1)} fps`);
     };
     sampleFrame();
     intervalRef.current = window.setInterval(sampleFrame, 1000 / fps);
     return clearPlaybackLoop;
-  }, [mode, isPlaying, isCameraLive, frameRate, onMapChange, onFlowSample, sampleSize]);
+  }, [mode, isPlaying, isCameraLive, frameRate, sampleSize]);
 
   useEffect(() => {
     if (mode !== 'text') return;
@@ -217,10 +237,10 @@ export const SourceMediaSettings: React.FC<MediaSourceSettingsProps> = ({
         pageIndex: textPageIndex || 0,
       },
     );
-    onMapChange(map, sampleSize.width, sampleSize.height);
+    onMapChangeRef.current(map, sampleSize.width, sampleSize.height);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the status line reports the rasterization this effect just performed; it is an effect result, not derived render state.
     setStatus(`Text rasterized (${sampleSize.width}×${sampleSize.height})`);
-  }, [mode, textValue, textFontFamily, textWeight, textSize, textPadding, textInvert, textVertical, textColumnLength, textColumnGap, textLetterSpacing, textKinsoku, textYakumono, textTateChuYoko, textRuby, textPageEnabled, textColumnBalance, textPageIndex, onMapChange, sampleSize]);
+  }, [mode, textValue, textFontFamily, textWeight, textSize, textPadding, textInvert, textVertical, textColumnLength, textColumnGap, textLetterSpacing, textKinsoku, textYakumono, textTateChuYoko, textRuby, textPageEnabled, textColumnBalance, textPageIndex, sampleSize]);
 
   const handleLoadedImage = (file: File) => {
     const image = new window.Image();

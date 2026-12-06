@@ -171,8 +171,13 @@ const twinPhases = (graph, rules, opts = OPTS) => {
   check('b1 scene imports and calls the pure resolution',
     scene.includes("from '../lib/pipelineCross'")
     && scene.includes('resolveRepTwoPhase(config.gpgpuPipelineGraph, ruleLiveRules,'));
+  // re-pinned by LIFECYCLE-DEMON (2026-12-06): the scene's merged-list
+  // resolver is now resolveLiveRulesWithLifecycle, which composes the
+  // predation merge inside (mergeLifecycleRules over
+  // resolveLiveRulesWithPredation); the pin follows the resolver name
+  // only — the same-list assertion is unchanged.
   check('b2 the REP fragment is built from the same merged list the resolution reads',
-    scene.includes('const ruleLiveRules = resolveLiveRulesWithPredation(config);')
+    scene.includes('const ruleLiveRules = resolveLiveRulesWithLifecycle(config);')
     && scene.includes('buildRuleEvalFragment(\n    ruleLiveRules,'));
   check('b3 the signature carries the designation, conditionally (undesignated = legacy string)',
     scene.includes("${ruleLiveTwoPhase ? '|x2' : ''}"));

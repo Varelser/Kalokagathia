@@ -120,10 +120,10 @@
 
 import {
   hexToLinearRgb,
-  resolvePbrMaterial,
   type PbrConfigLike,
   type PbrMaterialParams,
 } from './gpgpuPbrMaterial';
+import { resolveLayeredPbrMaterial } from './gpgpuMaterialLayers';
 
 export interface PbrRenderConfigLike extends PbrConfigLike {
   gpgpuPbrRenderFull?: boolean;
@@ -598,7 +598,7 @@ export function pbrRenderSceneFromConfig(
   },
   overrides: Partial<PbrRenderScene> & { camera: PbrRenderCamera },
 ): PbrRenderScene {
-  const material = resolvePbrMaterial(config);
+  const material = resolveLayeredPbrMaterial(config);
   const extensions = resolvePbrRenderExtensions(config);
   const lightPos: V3 = [
     config.gpgpuLightPosX ?? 0,

@@ -72,7 +72,8 @@ check('empty / false options return the stock strings',
 check('stock vertex hash pin (v2.00 identity)',
   sha256(DRAW_VERT) === '24ad38d4b2840ab2a41d4b9ee7e40727b6ded006a3cd8ac525ad2367b780b529', sha256(DRAW_VERT));
 check('stock fragment hash pin',
-  sha256(DRAW_FRAG) === 'ca59f9933380321e9a686f7bd664409f96055bdf32f5e88ce1d01b9b606ad56c', sha256(DRAW_FRAG));
+// re-pinned by FIX-AGE-FLICKER: stock draw fragment changed (age-fade windows doubled); pins follow the measured current values. Design-value follow-up, not an assertion weakening.
+  sha256(DRAW_FRAG) === '3675efb509019cda1c4993066cc552f7478637cbcd077f7f327e289bdb1b5fb6', sha256(DRAW_FRAG));
 check('stock strings carry no shadow-map text',
   !DRAW_VERT.includes('kaloShadowFactor') && !DRAW_VERT.includes('uShadowMapTex')
   && !DRAW_VERT.includes('vShadowMapMul')
@@ -88,7 +89,7 @@ check('phase23 exports equal the builder outputs',
 check('phase23 vertex hash pin',
   sha256(DRAW_VERT_PHASE23) === '3a4e56842e2f0e9f1c9b8afdd26a0b7317f63540109ccad72e8ae8d22fc44980', sha256(DRAW_VERT_PHASE23));
 check('phase23 fragment hash pin',
-  sha256(DRAW_FRAG_PHASE23) === '3f4c070f6523678ca063b896d98f53f853f8e79287d38aff59f698b880b97729', sha256(DRAW_FRAG_PHASE23));
+  sha256(DRAW_FRAG_PHASE23) === 'f6f1fe511d8def26c5c20b0411d3ff8c482ec6c2cf3e8f1f546eae1f73b04072', sha256(DRAW_FRAG_PHASE23));
 check('vertex splices the whole light-shadow chunk',
   DRAW_VERT_PHASE23.includes(LIGHT_SHADOW_GLSL)
   && DRAW_VERT_PHASE23.includes('uniform sampler2D uShadowMapTex;')

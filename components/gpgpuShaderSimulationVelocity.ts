@@ -108,6 +108,12 @@ export interface VelocityFragmentVariantOptions {
   // position), spliced in in the same manner — only while
   // the FLIP reseeding key is on.
   parkedHold?: boolean;
+  // Golden Showcase GS-19 (product-path introduction):
+  // the N-Body physics mode (preamble carrier set + the
+  // main-forces physics chunk), spliced in in the same
+  // manner — only while the mode resolves on
+  // (lib/gpgpuNBodyPhysics: nbodyPhysicsActive).
+  nbodyPhysics?: boolean;
   // Grammar 2.0 stage 1 (slice 1A): live particle rules
   // (preamble uniform set + the main-forces live segment),
   // spliced in in the same manner — only while an effective
@@ -243,6 +249,22 @@ export interface VelocityFragmentVariantOptions {
   // !flip3dActive(config)).
   fluidSamplerReturned?: boolean;
   flipBaseSamplerReturned?: boolean;
+  // B-REM-6 pyro pair (defect B remainder, 2026-12-04):
+  // the pyro grid sampler give-back — forwarded to
+  // buildVelocityPreamble and buildVelocityTail (see the
+  // preamble predicate for the full design). Resolved in
+  // velocityVariantOptions as !(gpgpuPyroGridEnabled &&
+  // gpgpuPyroGridBlend > 0).
+  pyroGridSamplerReturned?: boolean;
+  // B-REM-7 rigid pair (defect B remainder, 2026-12-04):
+  // the rigid sampler give-backs — forwarded to
+  // buildVelocityPreamble and buildMainForcesFragment
+  // (see the preamble predicates for the full design).
+  // Resolved in velocityVariantOptions as
+  // !gpgpuRigidEnabled (the body sampler additionally
+  // requires !gpgpuRigidFreeEnabled).
+  rigidCellSamplerReturned?: boolean;
+  rigidBodySamplerReturned?: boolean;
 }
 
 export const SIM_VEL_FRAG_PHASE19 =
@@ -332,7 +354,7 @@ export function buildVelocityFragment(customCode: string, forceOrder?: string, o
   // Phase 19 gate fix: a Phase 19 variant option rebuilds the
   // affected chunks in their variant form. With no variant on,
   // the historical paths above are untouched.
-  const hasVariant = !!options?.grainsFullScan || !!options?.flip3dCouple || !!options?.audioSwirl || !!options?.steeringSeek || !!options?.sphAkinci || !!options?.attractor2 || !!options?.attractor3 || !!options?.attractor4 || !!options?.grainsPileXsph || !!options?.crowd || !!options?.particleRules || !!options?.particleRulesLive || !!options?.spawnAlloc || !!options?.spawnEventDemand || !!options?.emitterVelocity || !!options?.emitterList || !!options?.fieldInstances || !!options?.fieldExt || !!options?.surfaceTension || !!options?.sheeter || !!options?.pathAssets || !!options?.crowdPathAssets || !!options?.relDrag || !!options?.targetSpeed || !!options?.ageFreeVelocity || !!options?.ageFreeForce || !!options?.meanderStandalone || !!options?.liquidSolver || !!options?.localTime || !!options?.rigidFree || !!options?.parkedHold || !!options?.flowForce || !!options?.ruleVelEffects || !!options?.pathFollow || !!options?.spawnKin || !!options?.crowdBehavior || !!options?.ocean || !!options?.meshSdfSamplerReturned || !!options?.fluidSamplerReturned || !!options?.flipBaseSamplerReturned || !!options?.liveSamplerReturned || !!options?.mergedSupply;
+  const hasVariant = !!options?.grainsFullScan || !!options?.flip3dCouple || !!options?.audioSwirl || !!options?.steeringSeek || !!options?.sphAkinci || !!options?.attractor2 || !!options?.attractor3 || !!options?.attractor4 || !!options?.grainsPileXsph || !!options?.crowd || !!options?.particleRules || !!options?.particleRulesLive || !!options?.spawnAlloc || !!options?.spawnEventDemand || !!options?.emitterVelocity || !!options?.emitterList || !!options?.fieldInstances || !!options?.fieldExt || !!options?.surfaceTension || !!options?.sheeter || !!options?.pathAssets || !!options?.crowdPathAssets || !!options?.relDrag || !!options?.targetSpeed || !!options?.ageFreeVelocity || !!options?.ageFreeForce || !!options?.meanderStandalone || !!options?.liquidSolver || !!options?.localTime || !!options?.rigidFree || !!options?.parkedHold || !!options?.flowForce || !!options?.ruleVelEffects || !!options?.pathFollow || !!options?.spawnKin || !!options?.crowdBehavior || !!options?.ocean || !!options?.meshSdfSamplerReturned || !!options?.fluidSamplerReturned || !!options?.flipBaseSamplerReturned || !!options?.pyroGridSamplerReturned || !!options?.liveSamplerReturned || !!options?.mergedSupply || !!options?.nbodyPhysics || !!options?.rigidCellSamplerReturned || !!options?.rigidBodySamplerReturned;
   const base = !hasVariant && (!forceOrder || isDefaultGpgpuForceOrder(forceOrder))
     ? SIM_VEL_FRAG
     : buildVelocityPreamble(options) + buildVelocityHelpers(options) + buildMainForcesFragment(forceOrder, options)

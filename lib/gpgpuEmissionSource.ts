@@ -45,8 +45,11 @@ import type { RasterMaskMap, RasterMaskOptions } from './layerMask';
 import { STEERING_PATH_MAX } from './steering';
 import type { Vec3Like } from './steering';
 import { pathAssetExtended, resolvePathAsset } from './gpgpuPathAssets';
+import { parseShapeStack, resolveShapeStackPoints, shapeStackToCloudRgba } from './gpgpuShapeStack';
+import { getTextExtrudeSessionFont } from './textExtrude';
+import { parsePlacementSpec, resolvePlacementPoints } from './gpgpuPlacement';
 
-export type GpgpuEmissionSourceKind = 'shape' | 'morph' | 'bitmap' | 'path';
+export type GpgpuEmissionSourceKind = 'shape' | 'morph' | 'bitmap' | 'path' | 'stack' | 'placement';
 
 type EmissionConfig = Pick<ParticleConfig,
   | 'gpgpuEmitSource' | 'gpgpuEmitBitmapThreshold' | 'gpgpuEmitBitmapDepth' | 'gpgpuEmitBitmapInvert'
@@ -63,7 +66,7 @@ function finiteOr(value: number, fallback: number): number {
 /** The config's emission source kind (unknown values = 'shape'). */
 export function resolveEmissionSourceKind(config: Pick<ParticleConfig, 'gpgpuEmitSource'>): GpgpuEmissionSourceKind {
   const kind = config.gpgpuEmitSource ?? 'shape';
-  return kind === 'morph' || kind === 'bitmap' || kind === 'path' ? kind : 'shape';
+  return kind === 'morph' || kind === 'bitmap' || kind === 'path' || kind === 'stack' || kind === 'placement' ? kind : 'shape';
 }
 
 /** True while any non-legacy emission source is selected. */
@@ -76,7 +79,7 @@ export function emissionSourceActive(config: Pick<ParticleConfig, 'gpgpuEmitSour
  * texture supply key off this. */
 export function emissionCloudActive(config: Pick<ParticleConfig, 'gpgpuEmitSource'>): boolean {
   const kind = resolveEmissionSourceKind(config);
-  return kind === 'morph' || kind === 'bitmap';
+  return kind === 'morph' || kind === 'bitmap' || kind === 'stack' || kind === 'placement';
 }
 
 /** Bitmap cloud parameters, resolved from the keys with the
@@ -402,4 +405,76 @@ export function buildEmissionMaskPredicate(
  * family — the legacy source. */
 export function resolveMorphTextFont(config: Pick<ParticleConfig, 'gpgpuMorphTextFont' | 'layer2TextMapFontFamily'>): string {
   return config.gpgpuMorphTextFont || config.layer2TextMapFontFamily;
+}
+
+/**
+ * Shape stack emission (SHAPE-STACK-WIRE): resolve the
+ * authored stack description (config.gpgpuShapeStack) into
+ * the emission cloud. The session font comes from the text
+ * pipeline's session store, exactly as the stack supply
+ * contract names it; the graph and curve documents ride the
+ * config. Returns a reason when the cloud cannot be built —
+ * the initial-data layer treats a null cloud as the legacy
+ * law, and the respawn texture publisher logs the reason
+ * instead of publishing a fabricated cloud.
+ */
+export function buildStackEmissionCloud(
+  config: Pick<ParticleConfig, 'gpgpuShapeStack' | 'gpgpuSeed' | 'gpgpuShapeGraphAssets' | 'gpgpuCurveAssets' | 'gpgpuMorphScale' | 'gpgpuBounceRadius'>,
+  count: number,
+): { cloud: Float32Array | null; reason?: string } {
+  const raw = config.gpgpuShapeStack ?? '';
+  if (!raw) return { cloud: null, reason: 'no shape stack is authored (gpgpuShapeStack is empty)' };
+  const spec = parseShapeStack(raw);
+  if (!spec) return { cloud: null, reason: 'the shape stack description could not be parsed' };
+  const points = resolveShapeStackPoints(spec, {
+    count,
+    seed: config.gpgpuSeed,
+    radius: config.gpgpuMorphScale * config.gpgpuBounceRadius * 0.48,
+    font: getTextExtrudeSessionFont()?.font ?? null,
+    shapeGraphAssets: config.gpgpuShapeGraphAssets ?? '',
+    curveAssets: config.gpgpuCurveAssets ?? '',
+  });
+  if (!points) {
+    return {
+      cloud: null,
+      reason: 'the shape stack source could not be resolved (a text source needs its session font loaded; a graph source needs a named graph asset)',
+    };
+  }
+  return { cloud: shapeStackToCloudRgba(points) };
+}
+
+/**
+ * Placement emission (PLACEMENT-WIRE): resolve the authored
+ * placement description (config.gpgpuPlacement) into the
+ * emission cloud. The placement grammar's finishing rules
+ * stay at their identity defaults at this supply point (the
+ * authored document carries the operator only). Returns a
+ * reason when the cloud cannot be built — including a
+ * fully-authored grid whose dimensions do not multiply to
+ * the pool size, which is reported rather than padded.
+ */
+export function buildPlacementEmissionCloud(
+  config: Pick<ParticleConfig, 'gpgpuPlacement' | 'gpgpuSeed'>,
+  count: number,
+): { cloud: Float32Array | null; reason?: string } {
+  const raw = config.gpgpuPlacement ?? '';
+  if (!raw) return { cloud: null, reason: 'no placement is authored (gpgpuPlacement is empty)' };
+  const spec = parsePlacementSpec(raw);
+  if (!spec) return { cloud: null, reason: 'the placement description could not be parsed' };
+  const points = resolvePlacementPoints(spec, { count, seed: config.gpgpuSeed });
+  if (!points) return { cloud: null, reason: 'the placement could not be resolved' };
+  if (points.count !== count) {
+    return {
+      cloud: null,
+      reason: `the placement authored ${points.count} points but the pool holds ${count} (a fully-authored grid must multiply to the pool size)`,
+    };
+  }
+  const out = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    out[i * 4] = points.positions[i * 3];
+    out[i * 4 + 1] = points.positions[i * 3 + 1];
+    out[i * 4 + 2] = points.positions[i * 3 + 2];
+    out[i * 4 + 3] = 1;
+  }
+  return { cloud: out };
 }

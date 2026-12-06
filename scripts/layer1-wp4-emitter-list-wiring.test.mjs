@@ -384,8 +384,13 @@ const cfg = (over) => ({ ...M.DEFAULT_CONFIG, ...over });
   // liveness keys (config.gpgpuFlipMode / gpgpuFlipEnabled /
   // gpgpuFluidEnabled) because the domain-floor variant is
   // resolved by flip3dActive(config) in that effect.
+  // Pin updated 2026-12-06 (GS-19S2 integration): the swap
+  // effect's dependency array gained the two N-Body keys
+  // (config.gpgpuNBodyEnabled / gpgpuNBodyPhysicsMode)
+  // because the position variant is resolved by
+  // nbodyPhysicsActive(config, texSize) in that effect.
   check('e assets: swap effect depends on the list key',
-    assets.includes('config.gpgpuEmitters, config.gpgpuFlipParkedHoldEnabled, config.gpgpuBoundaryClampRadius, config.gpgpuFlipMode, config.gpgpuFlipEnabled, config.gpgpuFluidEnabled, posSimMat]'));
+    assets.includes('config.gpgpuEmitters, config.gpgpuFlipParkedHoldEnabled, config.gpgpuBoundaryClampRadius, config.gpgpuFlipMode, config.gpgpuFlipEnabled, config.gpgpuFluidEnabled, config.gpgpuNBodyEnabled, config.gpgpuNBodyPhysicsMode, posSimMat]'));
   // Pin update (2026-11-28, Layer 1 WP4 phase D3): the
   // velocity material pre-declares the same pair (one entry
   // per material), so the counts are 2.

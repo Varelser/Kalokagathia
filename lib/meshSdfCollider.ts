@@ -864,7 +864,7 @@ function entryKey(config: ParticleConfig): string {
   return `${meshSdfSourceHash(config.gpgpuMorphObjSource)}|${meshSdfResolution(config)}`;
 }
 
-function makeMeshSdfTexture(grid: MeshSdfGrid): MeshSdfColliderData {
+export function makeMeshSdfTexture(grid: MeshSdfGrid): MeshSdfColliderData {
   const n = grid.resolution;
   const count = n * n * n;
   // R16F first (the brief's default): half data via three's own

@@ -38,6 +38,9 @@ function isFiniteNumber(v: unknown): v is number {
 export function sanitizeNamedList(raw: unknown): NamedListDef | null {
   if (!raw || typeof raw !== 'object') return null;
   const d = raw as Record<string, unknown>;
+  // A tree entry (carrying `branches`) is not a list: the two
+  // document forms stay disjoint (B1 DATA-TREE).
+  if (Array.isArray(d.branches)) return null;
   const name = typeof d.name === 'string' ? d.name.trim() : '';
   if (!name || name.length > NAMED_LIST_NAME_MAX) return null;
   const kind: NamedListKind = d.kind === 'strings' ? 'strings' : 'numbers';
@@ -115,6 +118,119 @@ export function listRange(lo: number, hi: number, count: number): number[] {
 }
 
 /** Item: value at index (wraps when wrap is true, else clamps). */
+// ---------------------------------------------------------------------------
+// Named trees (B1 DATA-TREE): the same document, generalised.
+//
+// The document stays a JSON array in the same entity key.
+// An entry carrying a `branches` field is a tree definition:
+// a set of branches addressed by integer paths, each holding
+// a flat value list. Entries without it remain named lists,
+// and every existing document parses exactly as before
+// (parseNamedLists ignores tree entries and vice versa).
+// Serialised tree entries carry `treeVersion: 1` so the form
+// is versioned at the entry level.
+// ---------------------------------------------------------------------------
+
+export interface NamedTreeBranch {
+  path: readonly number[];
+  values: readonly (number | string)[];
+}
+
+export interface NamedTreeDef {
+  /** Reference name used by graph nodes. */
+  name: string;
+  kind: NamedListKind;
+  branches: readonly NamedTreeBranch[];
+}
+
+export const NAMED_TREE_MAX_BRANCHES = 1024;
+export const NAMED_TREE_MAX_DEPTH = 8;
+export const NAMED_TREE_MAX_PATH_SEGMENT = 9999;
+
+function sanitizeTreePath(raw: unknown): number[] | null {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > NAMED_TREE_MAX_DEPTH) return null;
+  const out: number[] = [];
+  for (const seg of raw) {
+    if (typeof seg !== 'number' || !Number.isInteger(seg) || seg < 0 || seg > NAMED_TREE_MAX_PATH_SEGMENT) return null;
+    out.push(seg);
+  }
+  return out;
+}
+
+export function sanitizeNamedTree(raw: unknown): NamedTreeDef | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const d = raw as Record<string, unknown>;
+  if (!Array.isArray(d.branches)) return null;
+  const name = typeof d.name === 'string' ? d.name.trim() : '';
+  if (!name || name.length > NAMED_LIST_NAME_MAX) return null;
+  const kind: NamedListKind = d.kind === 'strings' ? 'strings' : 'numbers';
+  const branches: NamedTreeBranch[] = [];
+  const seenPaths = new Set<string>();
+  let totalValues = 0;
+  for (const rawBranch of d.branches) {
+    if (branches.length >= NAMED_TREE_MAX_BRANCHES) break;
+    if (!rawBranch || typeof rawBranch !== 'object') continue;
+    const b = rawBranch as Record<string, unknown>;
+    const path = sanitizeTreePath(b.path);
+    if (!path) continue;
+    const key = path.join('/');
+    if (seenPaths.has(key)) continue;
+    seenPaths.add(key);
+    const rawValues = Array.isArray(b.values) ? b.values : [];
+    const values: (number | string)[] = [];
+    for (const v of rawValues) {
+      if (totalValues >= NAMED_LIST_MAX_VALUES) break;
+      if (kind === 'numbers') {
+        if (isFiniteNumber(v)) { values.push(v); totalValues += 1; }
+      } else if (typeof v === 'string') {
+        values.push(v); totalValues += 1;
+      } else if (isFiniteNumber(v)) {
+        values.push(String(v)); totalValues += 1;
+      }
+    }
+    branches.push({ path, values });
+  }
+  return { name, kind, branches };
+}
+
+/** Parse the tree definitions out of the entity document.
+ *  Invalid entries are skipped, never thrown. */
+export function parseNamedTrees(data: string): NamedTreeDef[] {
+  if (!data) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(data);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const out: NamedTreeDef[] = [];
+  for (const entry of parsed) {
+    if (out.length >= NAMED_LIST_MAX_LISTS) break;
+    const def = sanitizeNamedTree(entry);
+    if (def) out.push(def);
+  }
+  return out;
+}
+
+export function findNamedTree(
+  defs: readonly NamedTreeDef[],
+  name: string,
+): NamedTreeDef | undefined {
+  return defs.find((d) => d.name === name);
+}
+
+/** The document entry form of a tree definition (write it
+ *  into the shared document alongside the list entries). */
+export function serializeNamedTreeDef(def: NamedTreeDef): Record<string, unknown> {
+  return {
+    name: def.name,
+    kind: def.kind,
+    treeVersion: 1,
+    branches: def.branches.map((b) => ({ path: [...b.path], values: [...b.values] })),
+  };
+}
+
 export function listItem<T>(values: readonly T[], index: number, wrap = false): T | undefined {
   if (values.length === 0) return undefined;
   let i = Math.floor(index);

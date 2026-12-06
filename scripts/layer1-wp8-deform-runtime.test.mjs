@@ -356,7 +356,7 @@ function glslApplyPacked(p0, packed, count, colData, ffdBase) {
     updates.includes('if (splatMat.uniforms.uSpinTex) splatMat.uniforms.uSpinTex.value = args.spinTexture ?? null;'));
   const runtime = read('components/useGpgpuRuntime.ts');
   check('g the bake reads the deform stack from the config key',
-    runtime.includes('deform: deformVariantActive(config) ? resolveConfigDeformOps(config) : null'));
+    runtime.includes("deform: stageOn('deform') && deformVariantActive(config) ? resolveConfigDeformOps(config) : null"));
   const passes = read('components/gpgpuSimulationPasses.ts');
   check('g the passes supply the deform uniforms and the FFD column',
     passes.includes('posSimMat.uniforms.uDeformOps') && passes.includes('posSimMat.uniforms.uDeformFfdBase'));

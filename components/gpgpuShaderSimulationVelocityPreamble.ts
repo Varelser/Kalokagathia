@@ -487,6 +487,25 @@ const VEL_FRAG_PREAMBLE_OCEAN = /* glsl */ `  // Ocean live supply (OCEAN stage 
   uniform float uOceanExtent;
   uniform float uOceanBuoyancy;
 `;
+const VEL_FRAG_PREAMBLE_NBODY_PHYSICS = /* glsl */ `  // GS-19 physics mode (N-Body): the acceleration carrier
+  // the acceleration pass fills (both step generations in
+  // ONE doubled-width texture; uNBodyAccelCurSide selects
+  // the current step's half — see
+  // components/gpgpuShaderSimulationNBodyPhysics). One
+  // sampler, paid for by the spawn-order give-back (this
+  // variant joins that predicate's set, and the slope
+  // give-back counts it as an addition in combination).
+  // uNBodyPhysicsActive is the runtime gate: true only
+  // while the acceleration pass stands behind the material
+  // (the main pool); replica stacks keep it false and the
+  // force chunk runs its legacy sampled form.
+  // uNBodyPhysicsFirstStep gates the completion term on
+  // the seeding step, which has no previous acceleration.
+  uniform sampler2D uNBodyAccelTex;
+  uniform float uNBodyAccelCurSide;
+  uniform bool  uNBodyPhysicsActive;
+  uniform bool  uNBodyPhysicsFirstStep;
+`;
 const VEL_FRAG_PREAMBLE_FLOW = /* glsl */ `  // Optical flow (GS-07 premise work): the media flow field
   // supplied through lib/mapSourceSupply ('flow-field') —
   // RG = unit direction in world XY, B = speed normalised by
@@ -761,6 +780,8 @@ const VEL_FRAG_PREAMBLE_PATH_FOLLOW = /* glsl */ `  // Path follow (PATH-FOLLOW)
   uniform float uPathFollowLookAhead;
   uniform bool  uPathFollowAttachEnabled;
   uniform float uPathFollowAttachStrength;
+  uniform float uPathFollowAttachRadius;
+  uniform float uPathFollowAttachRelease;
   uniform int   uPathFollowAttachArcSlot;
   uniform int   uPathFollowAttachPathSlot;
 `;
@@ -927,6 +948,14 @@ export interface VelocityPreambleVariantOptions {
   // texture set. Same discipline — the default preamble
   // stays byte-identical.
   ocean?: boolean;
+  // GS-19 physics mode (N-Body): the acceleration carrier
+  // uniform set. Spliced in only behind this option, in
+  // the Phase 19 manner — the default preamble stays
+  // byte-identical. One sampler, paid for by the
+  // spawn-order give-back (the option joins
+  // velocitySpawnOrderSamplerReturned's set and
+  // velocitySlopeSamplerReturned's additions).
+  nbodyPhysics?: boolean;
   // B-REM-2 (defect B remainder, 2026-12-02): the mesh SDF
   // sampler give-back. The resident preamble declares
   // uMeshSdfTex unconditionally, but the sampler is only
@@ -962,6 +991,17 @@ export interface VelocityPreambleVariantOptions {
   // Resolved in velocityVariantOptions.
   fluidSamplerReturned?: boolean;
   flipBaseSamplerReturned?: boolean;
+  // B-REM-6 pyro pair (defect B remainder, 2026-12-04):
+  // the pyro grid atlas samplers stand only while the
+  // coupling is requested (see the predicate below).
+  // Resolved in velocityVariantOptions.
+  pyroGridSamplerReturned?: boolean;
+  // B-REM-7 rigid pair (defect B remainder, 2026-12-04):
+  // the rigid body samplers stand only while a reader
+  // can stand (see the predicates below). Resolved in
+  // velocityVariantOptions.
+  rigidCellSamplerReturned?: boolean;
+  rigidBodySamplerReturned?: boolean;
   // PATH-FOLLOW: the path-follow uniform set (over the
   // shared column texture — the column chunk and the B2
   // path set splice alongside it). Gated identically (only
@@ -1156,6 +1196,12 @@ export const VEL_FRAG_FLUID_DECL_STOCK = '  uniform sampler2D uFluidTex;';
 export const VEL_FRAG_FLUID_DECL_RETURNED = '  // (uFluidTex returned — B-REM fluid pair: declared only while the fluid field is requested)';
 export const VEL_FRAG_FLIP_BASE_DECL_STOCK = '  uniform sampler2D uFlipBaseTex;';
 export const VEL_FRAG_FLIP_BASE_DECL_RETURNED = '  // (uFlipBaseTex returned — B-REM fluid pair: declared only while the fluid field or the FLIP 3D coupling is requested)';
+export const VEL_FRAG_RIGID_CELL_DECL_STOCK = '  uniform sampler2D uRigidCellTex;';
+export const VEL_FRAG_RIGID_CELL_DECL_RETURNED = '  // (uRigidCellTex returned — B-REM-7 rigid pair: declared only while the rigid solver is requested)';
+export const VEL_FRAG_RIGID_BODY_DECL_STOCK = '  uniform sampler2D uRigidBodyTex;';
+export const VEL_FRAG_RIGID_BODY_DECL_RETURNED = '  // (uRigidBodyTex returned — B-REM-7 rigid pair: declared only while the rigid solver or the free-particles key is requested)';
+export const VEL_FRAG_PYRO_DECL_STOCK = '  uniform sampler2D uPyroGridVelTex;\n  uniform sampler2D uPyroGridBaseTex;';
+export const VEL_FRAG_PYRO_DECL_RETURNED = '  // (uPyroGridVelTex / uPyroGridBaseTex returned — B-REM-6 pyro pair: declared only while the pyro grid coupling is requested)';
 export function velocityMeshSdfSamplerReturned(options?: {
   meshSdfSamplerReturned?: boolean;
 }): boolean {
@@ -1192,6 +1238,64 @@ export function velocityFlipBaseSamplerReturned(options?: {
   flipBaseSamplerReturned?: boolean;
 }): boolean {
   return !!options?.flipBaseSamplerReturned;
+}
+
+/**
+ * B-REM-7 rigid pair (2026-12-04): the rigid sampler
+ * give-backs. uRigidCellTex is read exactly once —
+ * inside the main-forces head's rigid block — and
+ * uRigidBodyTex is read there and in the tail's
+ * rigid-free chunk. The rigid block runs only while the
+ * solver is bound, and the solver's active flag is the
+ * gpgpuRigidEnabled key itself, so the cell give-back
+ * resolves as !gpgpuRigidEnabled. The rigid-free chunk
+ * stands on the gpgpuRigidFreeEnabled key alone (its
+ * gate derives from uRigidEnabled at runtime, but the
+ * chunk text reads the body sampler whenever the
+ * variant stands), so the body give-back additionally
+ * requires the free key to be off — the implication
+ * B-REM-3 asked for. Both options are resolved in
+ * velocityVariantOptions from config keys only, never
+ * from runtime state. Behaviour is unchanged: in
+ * exactly the returned configurations uRigidEnabled
+ * resolves false on the CPU side, so the stubbed block
+ * never ran, and the free chunk is present exactly
+ * while the body sampler stands.
+ */
+export function velocityRigidCellSamplerReturned(options?: {
+  rigidCellSamplerReturned?: boolean;
+}): boolean {
+  return !!options?.rigidCellSamplerReturned;
+}
+
+export function velocityRigidBodySamplerReturned(options?: {
+  rigidBodySamplerReturned?: boolean;
+}): boolean {
+  return !!options?.rigidBodySamplerReturned;
+}
+
+/**
+ * B-REM-6 pyro pair (2026-12-04): the pyro grid sampler
+ * give-back. uPyroGridVelTex / uPyroGridBaseTex are read
+ * exactly once — inside the main tail's
+ * `if (uPyroGridCouple)` block, through pyroSample (which
+ * takes the samplers as arguments, so its definition in
+ * the shared PYRO_GRID_SAMPLING chunk stays). The CPU
+ * couple stands only while the grid is enabled, stepped
+ * and blended; the declaration is cut at the coarser
+ * "requested" grain — enabled and the blend key above 0 —
+ * resolved in velocityVariantOptions from config keys
+ * only, never from runtime state (the B-REM-2/5
+ * discipline). Behaviour is unchanged: in exactly the
+ * returned configurations the couple resolves false on
+ * the CPU side (the grid is disabled, or its blend is 0
+ * and the couple fill is skipped), so the stubbed block
+ * never ran.
+ */
+export function velocityPyroGridSamplerReturned(options?: {
+  pyroGridSamplerReturned?: boolean;
+}): boolean {
+  return !!options?.pyroGridSamplerReturned;
 }
 
 /**
@@ -1259,6 +1363,7 @@ export function velocitySlopeSamplerReturned(options?: {
   spawnKin?: boolean;
   crowdBehavior?: boolean;
   ocean?: boolean;
+  nbodyPhysics?: boolean;
 }): boolean {
   if (options?.ruleVelEffects) return true;
   // Item 5(b) fix (2026-12-02): the emitter-list variant
@@ -1283,6 +1388,12 @@ export function velocitySlopeSamplerReturned(options?: {
   if (options?.spawnKin) additions += 1;
   if (options?.crowdBehavior) additions += 1;
   if (options?.ocean) additions += 1;
+  // GS-19 physics mode: the acceleration carrier is one
+  // more addition in the same arithmetic — alone it is
+  // paid by the spawn-order give-back; combined with any
+  // other addition the slope give-back pays the second
+  // unit, exactly as for the existing additions.
+  if (options?.nbodyPhysics) additions += 1;
   if (options?.mergedSupply) {
     additions += 1;
   } else {
@@ -1319,6 +1430,7 @@ export function velocitySpawnOrderSamplerReturned(options?: {
   spawnKin?: boolean;
   crowdBehavior?: boolean;
   ocean?: boolean;
+  nbodyPhysics?: boolean;
 }): boolean {
   return !!(
     options?.particleRulesLive ||
@@ -1330,8 +1442,145 @@ export function velocitySpawnOrderSamplerReturned(options?: {
     options?.pathFollow ||
     options?.spawnKin ||
     options?.crowdBehavior ||
-    options?.ocean
+    options?.ocean ||
+    options?.nbodyPhysics
   );
+}
+
+/**
+ * B-REM-1 (defect B remainder, 2026-12-06): the sampler
+ * census of the assembled velocity fragment, as a pure
+ * function of the variant options. The arithmetic mirrors
+ * buildVelocityPreamble exactly: the resident HEAD + MID
+ * declarations measure 16, each give-back predicate above
+ * frees its units, and each standing addition spends one
+ * (the pyro pair frees two; the merged supply spends one
+ * and covers the live and column additions). The dedicated
+ * test pins this function against the built fragment's
+ * actual declaration count across the option space, so the
+ * two cannot drift apart.
+ */
+export function velocitySamplerCensus(options?: VelocityPreambleVariantOptions): number {
+  let n = 16;
+  if (velocitySpawnOrderSamplerReturned(options)) n -= 1;
+  if (velocitySlopeSamplerReturned(options)) n -= 1;
+  if (velocityMeshSdfSamplerReturned(options)) n -= 1;
+  if (velocityFluidSamplerReturned(options)) n -= 1;
+  if (velocityFlipBaseSamplerReturned(options)) n -= 1;
+  if (velocityPyroGridSamplerReturned(options)) n -= 2;
+  if (velocityRigidCellSamplerReturned(options)) n -= 1;
+  if (velocityRigidBodySamplerReturned(options)) n -= 1;
+  if (options?.grainsFullScan) n += 1;
+  if (options?.flowForce) n += 1;
+  if (options?.spawnKin) n += 1;
+  if (options?.crowdBehavior) n += 1;
+  if (options?.ocean) n += 1;
+  if (options?.nbodyPhysics) n += 1;
+  if (options?.ruleVelEffects) n += 1;
+  if (options?.mergedSupply) {
+    n += 1;
+  } else {
+    if (options?.particleRulesLive && !velocityLiveSamplerReturned(options)) n += 1;
+    if (options?.fieldInstances || options?.pathAssets || options?.crowdPathAssets
+      || options?.emitterList || options?.pathFollow) n += 1;
+  }
+  return n;
+}
+
+/**
+ * B-REM-1 (defect B remainder, 2026-12-06; the decision of
+ * record, DECISION_LOG 2026-12-02): the priority downgrade,
+ * generalised from ETC-SAMPLER R4. The give-back ladder pays
+ * for two additions; three or more still exceed the floor
+ * on a GPU at the 16-unit floor (TEXTURE_UNIT_FLOOR in
+ * lib/flip3dAtlasDowngrade.ts), and no further give-back
+ * exists. While the census exceeds the GPU's reported unit
+ * count, the resolution therefore drops the standing
+ * additions in the decided priority order — fx first, then
+ * crowdBehavior, spawnKin, ocean, flow, column, and live
+ * last — one class at a time, recomputing the census after
+ * each drop (a drop can hand a give-back back), until the
+ * fragment fits or nothing droppable remains. Two classes
+ * are never dropped here: the emitter list's column (the
+ * decision exempts it — while the column stands only
+ * through the emitter list, the column class is not
+ * droppable) and the classes outside the decided list
+ * (the Grains full scan has its own downgrade, and the
+ * N-Body physics mode refuses visibly in its panel). A
+ * drop is applied only when it strictly reduces the
+ * census. Resolution and particle count are never touched.
+ * Above the floor, or while the unit count is unknown, the
+ * options pass through unchanged. The downgrade is never
+ * silent: velocityVariantOptions' caller mirrors the
+ * dropped classes into the notice store
+ * (lib/velocityUnitDowngrade.ts).
+ */
+export type VelocityDowngradeClass = 'fx' | 'crowdBehavior' | 'spawnKin' | 'ocean' | 'flow' | 'column' | 'live';
+export const VELOCITY_DOWNGRADE_PRIORITY: readonly VelocityDowngradeClass[] = [
+  'fx', 'crowdBehavior', 'spawnKin', 'ocean', 'flow', 'column', 'live',
+];
+
+function velocityDowngradeDrop(
+  options: VelocityPreambleVariantOptions,
+  cls: VelocityDowngradeClass,
+): VelocityPreambleVariantOptions | null {
+  switch (cls) {
+    case 'fx':
+      return options.ruleVelEffects ? { ...options, ruleVelEffects: false } : null;
+    case 'crowdBehavior':
+      return options.crowdBehavior ? { ...options, crowdBehavior: false } : null;
+    case 'spawnKin':
+      return options.spawnKin ? { ...options, spawnKin: false } : null;
+    case 'ocean':
+      return options.ocean ? { ...options, ocean: false } : null;
+    case 'flow':
+      return options.flowForce ? { ...options, flowForce: false } : null;
+    case 'column': {
+      // While the merged supply stands it covers the column
+      // sampler with its own; the column class is then not
+      // separately droppable (dropping live unwinds the
+      // merged supply instead). The emitter list is exempt:
+      // it is never switched off here, so a column standing
+      // only through the list is not droppable.
+      if (options.mergedSupply) return null;
+      if (!options.fieldInstances && !options.pathAssets && !options.crowdPathAssets && !options.pathFollow) return null;
+      return { ...options, fieldInstances: false, pathAssets: false, crowdPathAssets: false, pathFollow: false };
+    }
+    case 'live':
+      // The merged supply cannot stand without the live
+      // supply, so dropping live unwinds it too; a column
+      // standing alongside then re-appears as its own
+      // addition and the census recomputes honestly.
+      return options.particleRulesLive
+        ? { ...options, particleRulesLive: false, mergedSupply: false }
+        : null;
+  }
+}
+
+export function resolveVelocityUnitDowngrade(
+  options: VelocityPreambleVariantOptions,
+  maxTextureImageUnits: number | null | undefined,
+): { options: VelocityPreambleVariantOptions; dropped: VelocityDowngradeClass[] } {
+  if (maxTextureImageUnits === null || maxTextureImageUnits === undefined || maxTextureImageUnits > 16) {
+    return { options, dropped: [] };
+  }
+  let current = options;
+  const dropped: VelocityDowngradeClass[] = [];
+  while (velocitySamplerCensus(current) > maxTextureImageUnits) {
+    const before = velocitySamplerCensus(current);
+    let applied = false;
+    for (const cls of VELOCITY_DOWNGRADE_PRIORITY) {
+      const next = velocityDowngradeDrop(current, cls);
+      if (next && velocitySamplerCensus(next) < before) {
+        current = next;
+        dropped.push(cls);
+        applied = true;
+        break;
+      }
+    }
+    if (!applied) break;
+  }
+  return { options: current, dropped };
 }
 
 export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions): string {
@@ -1354,6 +1603,7 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
     + (options?.spawnKin ? VEL_FRAG_PREAMBLE_SPAWN_KIN : '')
     + (options?.crowdBehavior ? VEL_FRAG_PREAMBLE_CROWD_BEHAVIOR : '')
     + (options?.ocean ? VEL_FRAG_PREAMBLE_OCEAN : '')
+    + (options?.nbodyPhysics ? VEL_FRAG_PREAMBLE_NBODY_PHYSICS : '')
     + (options?.mergedSupply ? VEL_FRAG_PREAMBLE_MERGED : '')
     + (options?.particleRulesLive && !options?.mergedSupply ? (velocityLiveSamplerReturned(options) ? VEL_FRAG_PREAMBLE_RULE_LIVE_RETURNED : VEL_FRAG_PREAMBLE_RULE_LIVE) : '')
     + (options?.ruleVelEffects ? VEL_FRAG_PREAMBLE_RULE_VEL_FX : '')
@@ -1448,9 +1698,24 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
   const withFluid = velocityFluidSamplerReturned(options)
     ? withMeshSdf.replace(VEL_FRAG_FLUID_DECL_STOCK, VEL_FRAG_FLUID_DECL_RETURNED)
     : withMeshSdf;
-  return velocityFlipBaseSamplerReturned(options)
+  const withFlipBase = velocityFlipBaseSamplerReturned(options)
     ? withFluid.replace(VEL_FRAG_FLIP_BASE_DECL_STOCK, VEL_FRAG_FLIP_BASE_DECL_RETURNED)
     : withFluid;
+  // B-REM-6: the pyro pair give-back (see the predicate
+  // above). The replace target is the two stock
+  // declaration lines, occurring exactly once.
+  const withPyro = velocityPyroGridSamplerReturned(options)
+    ? withFlipBase.replace(VEL_FRAG_PYRO_DECL_STOCK, VEL_FRAG_PYRO_DECL_RETURNED)
+    : withFlipBase;
+  // B-REM-7: the rigid pair give-backs (see the
+  // predicates above). Each replace target is the stock
+  // declaration line, occurring exactly once.
+  const withRigidCell = velocityRigidCellSamplerReturned(options)
+    ? withPyro.replace(VEL_FRAG_RIGID_CELL_DECL_STOCK, VEL_FRAG_RIGID_CELL_DECL_RETURNED)
+    : withPyro;
+  return velocityRigidBodySamplerReturned(options)
+    ? withRigidCell.replace(VEL_FRAG_RIGID_BODY_DECL_STOCK, VEL_FRAG_RIGID_BODY_DECL_RETURNED)
+    : withRigidCell;
 }
 
 export const VEL_FRAG_PREAMBLE = buildVelocityPreamble();

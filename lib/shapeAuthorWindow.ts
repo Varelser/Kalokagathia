@@ -1,4 +1,5 @@
 import { parseShapeAuthoring } from './gpgpuShapeAuthoring';
+import { parseShapeStack } from './gpgpuShapeStack';
 
 /**
  * Shape authoring window (SHAPE-AUTHOR stage 1): the
@@ -19,7 +20,8 @@ import { parseShapeAuthoring } from './gpgpuShapeAuthoring';
  *     a patch; the host validates the merged value through
  *     the authoring grammar and echoes the standing value.
  *
- * Only the one key is window-writable.
+ * Two keys are window-writable: the operation sequence and
+ * (SHAPE-STACK-WIRE) the shape stack description.
  */
 
 export const SHAPE_AUTHOR_WINDOW_MODE_PARAM = 'appMode';
@@ -29,12 +31,13 @@ export const SHAPE_AUTHOR_WINDOW_NAME = 'kalokagathia-shape-author';
 
 export interface ShapeAuthorWindowSlice {
   gpgpuShapeAuthoring: string;
+  gpgpuShapeStack: string;
 }
 
-export type ShapeAuthorWindowPatch = Partial<Pick<ShapeAuthorWindowSlice, 'gpgpuShapeAuthoring'>>;
+export type ShapeAuthorWindowPatch = Partial<Pick<ShapeAuthorWindowSlice, 'gpgpuShapeAuthoring' | 'gpgpuShapeStack'>>;
 
 export function buildShapeAuthorWindowSlice(config: ShapeAuthorWindowSlice): ShapeAuthorWindowSlice {
-  return { gpgpuShapeAuthoring: config.gpgpuShapeAuthoring };
+  return { gpgpuShapeAuthoring: config.gpgpuShapeAuthoring, gpgpuShapeStack: config.gpgpuShapeStack };
 }
 
 /** Keep only the writable key from an incoming patch, and
@@ -47,6 +50,14 @@ export function pickShapeAuthorWindowPatch(patch: ShapeAuthorWindowPatch): Shape
     const { issues } = parseShapeAuthoring(patch.gpgpuShapeAuthoring);
     const refused = issues.some((issue) => issue.includes('not valid JSON') || issue.includes('no steps array') || issue.includes('size cap'));
     if (!refused) out.gpgpuShapeAuthoring = patch.gpgpuShapeAuthoring;
+  }
+  if (typeof patch.gpgpuShapeStack === 'string') {
+    // The stack key is writable as '' (cleared) or as a
+    // description the stack grammar can parse; anything else
+    // is refused, like an unparseable authoring entity.
+    if (patch.gpgpuShapeStack === '' || parseShapeStack(patch.gpgpuShapeStack)) {
+      out.gpgpuShapeStack = patch.gpgpuShapeStack;
+    }
   }
   return out;
 }

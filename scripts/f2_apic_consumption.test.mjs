@@ -109,9 +109,9 @@ check('EN description exists', read('lib/parameterDescriptionsEn.ts').includes('
     shaders.includes('uniform float uParticleTexW;'));
   check('splat deposits the affine reconstruction under uApic',
     shaders.includes('if (uApic > 0.5)') &&
-    shaders.includes('deposit = vel + vec3(dot(r0, d), dot(r1, d), dot(r2, d));'));
-  check('splat without APIC deposits the velocity verbatim',
-    shaders.includes('vec3 deposit = vel;'));
+    shaders.includes('deposit += vec3(dot(r0, d), dot(r1, d), dot(r2, d));'));
+  check('splat without APIC deposits the velocity converted to grid units',
+    shaders.includes('vec3 deposit = vel * uVelToGrid;'));
   check('affine fragment forms B and D by outer products',
     shaders.includes('B += w * outerProduct(v, d);') &&
     shaders.includes('D += w * outerProduct(d, d);'));

@@ -12,4 +12,4 @@ export {
   uniqueNonEmpty,
 } from './projectStateShared';
 export { buildProjectManifest, normalizeProjectManifest } from './projectStateManifest';
-export { buildProjectData, hasPersistedProjectPayload, loadProjectData, parseProjectData, saveProjectData } from './projectStateStorage';
+export { buildProjectData, buildProjectDataAsync, hasPersistedProjectPayload, loadProjectData, parseProjectData, saveProjectData } from './projectStateStorage';

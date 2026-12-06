@@ -34,6 +34,7 @@ import { PARAMETER_CATALOG, type ParameterCatalogEntry } from './parameterCatalo
 import { BASIC_PRIMARY_KEYS } from './basicPrimaryParameters';
 import { DEFAULT_CONFIG } from './appStateConfigDefaults';
 import { AI_PARAM_SPECS } from './aiControlCatalog';
+import { PANEL_TOGGLES } from './panelToggleEntries';
 import { catalogLabel, catalogMatchesSearch, getUiLanguageNow, t as i18nT, type UiLanguage } from './i18n';
 import type { ControlPanelTab } from '../components/controlPanelParts';
 
@@ -169,6 +170,30 @@ export const searchSettingsIndex = (
     if (results.length >= limit) return results;
   }
 
+  // Panel toggles (generated index, lib/panelToggleEntries.ts):
+  // toggles whose key has no catalog row were findable only by
+  // exact key name, and the reveal pass — which matches rows by
+  // their visible label — could not land on them. The result
+  // title is the panel label itself, for both surfaces. The
+  // table is generated from the components by
+  // scripts/generate-panel-toggle-index.mjs.
+  const emittedToggleKeys = new Set<string>();
+  for (const toggle of PANEL_TOGGLES) {
+    if (changedOnlyKeys && !changedOnlyKeys.has(toggle.key)) continue;
+    const hay = [toggle.label, toggle.key, ...(toggle.words ?? [])].join('\n').toLowerCase();
+    if (!hay.includes(needle)) continue;
+    results.push({
+      kind: 'reveal-key',
+      id: `key:${toggle.key}`,
+      title: toggle.label,
+      hint: i18nT('settings.hintReveal', { key: toggle.key }),
+      key: toggle.key,
+      tab: guessPanelTab(toggle.key),
+    });
+    emittedToggleKeys.add(toggle.key);
+    if (results.length >= limit) return results;
+  }
+
   for (const entry of PARAMETER_CATALOG) {
     const gloss = AI_GLOSS_BY_KEY.get(entry.key as string);
     const hit =
@@ -200,6 +225,7 @@ export const searchSettingsIndex = (
 
   for (const key of NON_CATALOG_KEYS) {
     if (ENV_NATIVE_KEYS.has(key)) continue;
+    if (emittedToggleKeys.has(key)) continue;
     if (changedOnlyKeys && !changedOnlyKeys.has(key)) continue;
     const gloss = AI_GLOSS_BY_KEY.get(key);
     if (!key.toLowerCase().includes(needle) && !(gloss ?? '').includes(query.trim())) continue;

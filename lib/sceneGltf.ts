@@ -5,11 +5,19 @@
  * written as one GLB and read back. New module.
  *
  * The reference form is the stage-2 registration's
- * decision S2-1: the scene's extras carry
- * `{ kaloStateCacheRef: { uri, sha256, frames, particles } }`
- * and the cache body stays an external file in its own
- * format (never embedded). The camera is a real glTF
- * perspective camera on a transformed node; its look-at
+ * decision S2-1: `{ kaloStateCacheRef: { uri,
+ * sha256, frames, particles } }`, and the cache body
+ * stays an external file in its own format (never
+ * embedded). The carrier is the mesh node's extras,
+ * not the scene's: the successor registration S2R
+ * (§2) moved it after column 67 measured that
+ * Blender's export drops scene extras entirely,
+ * while mesh-node extras survive the round trip
+ * (premeasurements, record-gs20-s2r-
+ * premeasurements-20261206.md §3). The legacy
+ * scene-extras form is no longer read. The camera is
+ * a real glTF perspective camera on a transformed
+ * node; its look-at
  * target is a named empty node (`CameraTarget`), real
  * scene data, so the numeric camera comparison the
  * registration fixes does not depend on extras surviving
@@ -78,12 +86,12 @@ export async function buildSceneGltf(
   const targetNode = doc.createNode(SCENE_GLTF_TARGET_NODE_NAME)
     .setTranslation([...scene.camera.target]);
 
-  const gltfScene = doc.createScene('Scene')
+  doc.createScene('Scene')
     .addChild(meshNode)
     .addChild(camNode)
     .addChild(targetNode);
   if (cacheRef) {
-    gltfScene.setExtras({ [SCENE_GLTF_CACHE_REF_KEY]: { ...cacheRef } });
+    meshNode.setExtras({ [SCENE_GLTF_CACHE_REF_KEY]: { ...cacheRef } });
   }
   const bin = await new WebIO().writeBinary(doc);
   return bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength) as ArrayBuffer;
@@ -117,6 +125,7 @@ export async function parseSceneGltf(
 
   let positions: Float32Array | null = null;
   let indices: Uint32Array | null = null;
+  let cacheRef: SceneCacheReference | null = null;
   let camera: SceneCameraSpec | null = null;
   let position: [number, number, number] | null = null;
   let rotation: [number, number, number, number] | null = null;
@@ -130,6 +139,16 @@ export async function parseSceneGltf(
       const idxAcc = prim?.getIndices();
       if (posAcc) positions = new Float32Array(posAcc.getArray() as Float32Array);
       if (idxAcc) indices = new Uint32Array(idxAcc.getArray() as ArrayLike<number>);
+      const nodeExtras = (node.getExtras() ?? {}) as Record<string, unknown>;
+      const refRaw = nodeExtras[SCENE_GLTF_CACHE_REF_KEY] as SceneCacheReference | undefined;
+      if (refRaw && typeof refRaw.uri === 'string' && typeof refRaw.sha256 === 'string') {
+        cacheRef = {
+          uri: refRaw.uri,
+          sha256: refRaw.sha256,
+          frames: Number(refRaw.frames),
+          particles: Number(refRaw.particles),
+        };
+      }
     }
     const cam = node.getCamera();
     if (cam) {
@@ -166,15 +185,5 @@ export async function parseSceneGltf(
     targetIsDerived = true;
   }
 
-  const extras = (gltfScene.getExtras() ?? {}) as Record<string, unknown>;
-  const refRaw = extras[SCENE_GLTF_CACHE_REF_KEY] as SceneCacheReference | undefined;
-  const cacheRef = refRaw && typeof refRaw.uri === 'string' && typeof refRaw.sha256 === 'string'
-    ? {
-      uri: refRaw.uri,
-      sha256: refRaw.sha256,
-      frames: Number(refRaw.frames),
-      particles: Number(refRaw.particles),
-    }
-    : null;
   return { positions, indices, camera, cacheRef, targetIsDerived };
 }

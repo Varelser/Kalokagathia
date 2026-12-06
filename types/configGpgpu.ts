@@ -161,6 +161,17 @@ export interface ParticleConfigGpgpu {
   gpgpuGeomSpecies2ObjSource: string;
   gpgpuGeomSpecies3ObjSource: string;
   gpgpuGeomSpecies4ObjSource: string;
+  // Species set (SPECIES-AUTHOR-WIRE): the authored species
+  // set as a JSON entity (lib/gpgpuSpeciesGrammar.ts) —
+  // a base source plus any number of zone entries. While it
+  // parses, zone resolution delegates to the grammar; ''
+  // keeps the fixed species keys above, byte-identical.
+  gpgpuSpeciesSet: string;
+  // Placement (PLACEMENT-WIRE): the authored placement
+  // description as a JSON entity (lib/gpgpuPlacement.ts),
+  // consumed as the emission cloud while the emission
+  // source is 'placement'. '' = nothing authored.
+  gpgpuPlacement: string;
   gpgpuGeomSpinSpeed: number;
   // Spin random range (Phase AH): per-particle multiplier spread
   // around the spin speed. 0 = every instance at exactly the base
@@ -177,6 +188,12 @@ export interface ParticleConfigGpgpu {
   gpgpuNBodyRepulsion: number;
   gpgpuNBodySoftening: number;
   gpgpuNBodySampleCount: number;
+  // GS-19 (product-path introduction): the physics mode —
+  // all-pairs force evaluation + velocity Verlet behind
+  // this opt-in (default off = the legacy sampled form,
+  // byte-identical). While the mode stands, SampleCount
+  // and Repulsion are inert (pure gravity, all pairs).
+  gpgpuNBodyPhysicsMode: boolean;
   // Velocity color gradient
   gpgpuVelColorEnabled: boolean;
   gpgpuVelColorHueMin: number;
@@ -435,6 +452,32 @@ export interface ParticleConfigGpgpu {
   // the REP re-evaluation interval in frames (the
   // gpgpuAttrDynInterval cadence discipline).
   gpgpuParticleRulesLive: string;
+  // Lifecycle & daemon rules (unit LIFECYCLE-DEMON): the
+  // birth / life / death stages and the daemon table as one
+  // serialised JSON string (lib/gpgpuLifecycleRules.ts;
+  // '' = no definition = legacy behaviour). Not the Phase AB
+  // spawn-timing grammar (lib/gpgpuLifecycle.ts).
+  gpgpuLifecycle: string;
+  // Rule sets (unit BLACKBOX-RELATIONS): named reusable
+  // bundles of baked particle rules as one serialised JSON
+  // string (lib/gpgpuRuleSets.ts; '' = no sets). Rule lists
+  // may reference a set with a { "set": name } entry.
+  gpgpuRuleSets: string;
+  // Group relations (unit BLACKBOX-RELATIONS): declared
+  // relations between named groups as one serialised JSON
+  // string (lib/gpgpuGroupRelations.ts; '' = none).
+  gpgpuGroupRelations: string;
+  // Module stack (unit MODULE-STACK): the emission stage's
+  // composition as one serialised JSON string
+  // (lib/gpgpuModuleStack.ts; '' = the legacy fixed
+  // composition).
+  gpgpuModuleStack: string;
+  // Material layers (unit MATERIAL-LAYER-STACK): the layer
+  // composition over the PBR resolution as one serialised
+  // JSON string (lib/gpgpuMaterialLayers.ts; '' = the
+  // single-layer resolution).
+  gpgpuMaterialLayers: string;
+  gpgpuParamCurves: string;
   // Pipeline graph (limit plan stage 5, slice S3): the
   // pipeline-graph-v1 JSON for the same configuration the
   // live-rules / force-order keys express in row-list form
@@ -1056,6 +1099,12 @@ export interface ParticleConfigGpgpu {
   // '' = nothing authored; the two-operand CSG form above is
   // untouched either way.
   gpgpuShapeAuthoring: string;
+  // Shape stack (SHAPE-STACK-WIRE): the authored stack
+  // description (one source + deform column + distribution
+  // column) as a JSON entity (lib/gpgpuShapeStack.ts),
+  // consumed as the emission cloud while the emission
+  // source is 'stack'. '' = nothing authored.
+  gpgpuShapeStack: string;
   // XPBD goals (unification framework, stage 1): goal-based
   // constraint definitions as data (lib/xpbdGoals.ts) —
   // distance / volume / angle / anchor goals projected with
@@ -1085,6 +1134,8 @@ export interface ParticleConfigGpgpu {
   gpgpuPathFollowSpeeds: number[];
   gpgpuPathFollowAttachEnabled: boolean;
   gpgpuPathFollowAttachStrength: number;
+  gpgpuPathFollowAttachRadius: number;
+  gpgpuPathFollowAttachRelease: number;
   // Speed / relative drag / Spin (Grammar 2.0 stage 2, B3;
   // lib/gpgpuSpeedDragSpin.ts is the single resolution
   // point). Target speed: the velocity tail's final magnitude
@@ -1760,6 +1811,21 @@ export interface ParticleConfigGpgpu {
   gpgpuMeshSdfResolution: number;
   gpgpuMeshSdfBounce: number;
   gpgpuMeshSdfFriction: number;
+  // SDF Expression (Forma phase 1): an authored signed-distance
+  // expression tree baked into the same grid contract as the
+  // mesh SDF above and consumed through the same slot when the
+  // mesh SDF is not requested — see lib/gpgpuSdfExpression.ts
+  // and lib/sdfExpressionCollider.ts. Disabled by default.
+  gpgpuSdfExprEnabled: boolean;
+  /** Serialised expression tree (JSON; '' = no expression). */
+  gpgpuSdfExprSource: string;
+  /** Bake resolution (one of 32 / 48 / 64 / 96 / 128). */
+  gpgpuSdfExprResolution: number;
+  gpgpuSdfExprBounce: number;
+  gpgpuSdfExprFriction: number;
+  /** Use the expression (not the OBJ text) as the volume fill
+   *  source of the obj morph target's sample slot. */
+  gpgpuSdfExprFillEnabled: boolean;
   // Multi-body mesh SDF (atlas of up to 4 bodies in the single
   // uMeshSdfTex slot; body 1 is the single collider above, bodies
   // 2-4 have their own OBJ source / offset / scale). Master switch
@@ -2060,7 +2126,7 @@ export interface ParticleConfigGpgpu {
   // path polyline (the gpgpuSteerSeekPath point list, shared
   // with Path Follow) with the bake's initial velocity along
   // the path tangent.
-  gpgpuEmitSource: 'shape' | 'morph' | 'bitmap' | 'path';
+  gpgpuEmitSource: 'shape' | 'morph' | 'bitmap' | 'path' | 'stack' | 'placement';
   // Bitmap emission cloud (E3): the ported CPU sampler's
   // threshold / relief depth / invert (defaults = the CPU
   // layer sampler's media defaults). Only read while the
@@ -2072,6 +2138,11 @@ export interface ParticleConfigGpgpu {
   // path tangent. 0 keeps the legacy velocity draws. Only
   // read while the emission source is 'path'.
   gpgpuEmitPathSpeed: number;
+  gpgpuSecondaryEmission: string;
+  gpgpuSecondarySpeedMin: number;
+  gpgpuSecondaryAgeMin: number;
+  gpgpuSecondaryLife: number;
+  gpgpuSecondarySpread: number;
   // Emission mask (E3): while on, placements (bake + respawn)
   // are gated by the Phase X raster mask — the bake consults
   // the config mask grid, the respawn consults the mask

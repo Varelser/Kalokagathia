@@ -1,6 +1,7 @@
 import { Dispatch, SetStateAction, useCallback, useEffect, useRef, useState } from 'react';
 import type { ParticleConfig, PresetRecord, PresetSequenceItem, ProjectData, ProjectManifest } from '../types';
-import { buildProjectManifest, buildProjectData, saveProjectData } from './projectState';
+import { buildProjectManifest, buildProjectData, buildProjectDataAsync, saveProjectData } from './projectState';
+import { AutosaveScheduler, stringifyJsonChunked } from './projectAutosaveAsync';
 import {
   buildProjectExportFileName,
   buildProjectImportNotice,
@@ -144,13 +145,57 @@ export function useProjectTransfer({
   // unchanged.
   const autosaveSnapshotRef = useRef(buildSnapshot);
   autosaveSnapshotRef.current = buildSnapshot;
+  // Perf stage 6 (GS-07 write-cost defect): the stage-5 shape
+  // coalesced bursts, but the flush itself still ran the full
+  // rebuild (normalizeConfig over every preset plus the
+  // manifest) and the ~34MB stringify as ONE synchronous task
+  // (~1.1s on the frame machine), repeating on every max-wait
+  // cycle while edits continued during playback. The timer
+  // path now goes through an async scheduler that builds and
+  // serializes in yielded slices (buildProjectDataAsync /
+  // stringifyJsonChunked, output identical to the synchronous
+  // path) and writes through the same saveProjectData. The
+  // synchronous flush below remains for pagehide / beforeunload
+  // / visibilitychange / unmount, where an async save cannot
+  // be awaited: it writes the latest state immediately and
+  // supersedes any in-flight async run, so the data-preservation
+  // semantics (pending changes saved within the max-wait bound,
+  // tail flushed on hide/exit) are unchanged.
+  const autosaveInputsRef = useRef<Parameters<typeof buildProjectData>[0] | null>(null);
+  autosaveInputsRef.current = {
+    name: 'Autosave Project',
+    config,
+    activePresetId,
+    presetBlendDuration,
+    sequenceLoopEnabled,
+    presets,
+    presetSequence,
+    ui: {
+      isPlaying,
+      isPanelOpen,
+      videoExportMode,
+      videoDurationSeconds,
+      videoFps,
+    },
+  };
+  const autosaveSchedulerRef = useRef<AutosaveScheduler<Parameters<typeof buildProjectData>[0], ProjectData> | null>(null);
+  if (autosaveSchedulerRef.current === null) {
+    autosaveSchedulerRef.current = new AutosaveScheduler({
+      build: (input) => buildProjectDataAsync(input),
+      serialize: (data) => stringifyJsonChunked(data),
+      save: (data, serialized) => {
+        saveProjectData(data, serialized);
+      },
+      isEnabled: () => !autosavePublicModeRef.current,
+    });
+  }
   const autosavePublicModeRef = useRef(isPublicLibraryMode);
   autosavePublicModeRef.current = isPublicLibraryMode;
   const autosaveTimerRef = useRef<number | null>(null);
   const autosaveMaxWaitTimerRef = useRef<number | null>(null);
   const autosavePendingRef = useRef(false);
 
-  const flushAutosave = useCallback(() => {
+  const clearAutosaveTimers = useCallback(() => {
     if (autosaveTimerRef.current !== null) {
       window.clearTimeout(autosaveTimerRef.current);
       autosaveTimerRef.current = null;
@@ -159,11 +204,39 @@ export function useProjectTransfer({
       window.clearTimeout(autosaveMaxWaitTimerRef.current);
       autosaveMaxWaitTimerRef.current = null;
     }
+  }, []);
+
+  // Timer-path flush (debounce / max-wait): hand the latest
+  // inputs to the async scheduler. The pending flag is consumed
+  // here; edits that arrive during a run re-arm the timers via
+  // the scheduling effect and are picked up as the next request,
+  // so the latest state is always what eventually lands.
+  const requestAutosaveAsync = useCallback(() => {
+    clearAutosaveTimers();
     if (!autosavePendingRef.current) return;
     autosavePendingRef.current = false;
     if (autosavePublicModeRef.current) return;
+    const input = autosaveInputsRef.current;
+    if (input === null) return;
+    autosaveSchedulerRef.current?.request(input);
+  }, [clearAutosaveTimers]);
+
+  // Synchronous flush for hide / unload / unmount: writes the
+  // latest snapshot immediately (an async run cannot be awaited
+  // there) and supersedes any in-flight async run so its result
+  // can never overwrite this newer write. Also runs when the
+  // scheduler holds unsaved work even if the pending flag was
+  // already consumed by a timer-path request.
+  const flushAutosave = useCallback(() => {
+    clearAutosaveTimers();
+    const scheduler = autosaveSchedulerRef.current;
+    const schedulerBusy = scheduler !== null && (scheduler.isRunning || scheduler.hasPendingInput);
+    scheduler?.supersede();
+    if (!autosavePendingRef.current && !schedulerBusy) return;
+    autosavePendingRef.current = false;
+    if (autosavePublicModeRef.current) return;
     saveProjectData(autosaveSnapshotRef.current('Autosave Project'));
-  }, []);
+  }, [clearAutosaveTimers]);
 
   useEffect(() => {
     if (isPublicLibraryMode) return;
@@ -171,7 +244,7 @@ export function useProjectTransfer({
     if (autosaveMaxWaitTimerRef.current === null) {
       autosaveMaxWaitTimerRef.current = window.setTimeout(() => {
         autosaveMaxWaitTimerRef.current = null;
-        flushAutosave();
+        requestAutosaveAsync();
       }, AUTOSAVE_MAX_WAIT_MS);
     }
     if (autosaveTimerRef.current !== null) {
@@ -179,7 +252,7 @@ export function useProjectTransfer({
     }
     autosaveTimerRef.current = window.setTimeout(() => {
       autosaveTimerRef.current = null;
-      flushAutosave();
+      requestAutosaveAsync();
     }, 300);
     return () => {
       if (autosaveTimerRef.current !== null) {
@@ -187,7 +260,7 @@ export function useProjectTransfer({
         autosaveTimerRef.current = null;
       }
     };
-  }, [buildSnapshot, flushAutosave, isPublicLibraryMode]);
+  }, [buildSnapshot, requestAutosaveAsync, isPublicLibraryMode]);
 
   // Unmount flush: the scheduling effect's cleanup above only
   // clears the debounce timer, which used to discard a save

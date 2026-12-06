@@ -19,7 +19,8 @@ import {
   normalizePresetRecord,
   normalizeSequenceItem,
 } from './projectStateShared';
-import { buildProjectManifest, normalizeProjectManifest } from './projectStateManifest';
+import { buildProjectManifest, buildProjectManifestAsync, normalizeProjectManifest } from './projectStateManifest';
+import { createChunkBudget } from './projectAutosaveAsync';
 import { buildProjectSerializationSnapshot, normalizeProjectSerializationSnapshot } from './projectSerializationSnapshot';
 import { getHydratedPayload, isIndexedDbAvailable, isStorageHydrationSettled, putStoragePayload } from './storageDb';
 import { getWorkspaceBundleForExport } from './workspaces';
@@ -335,6 +336,58 @@ export function buildProjectData(input: {
   };
 }
 
+// Async twin of buildProjectData (autosave stage 6): identical
+// composition and field order, with the preset normalization
+// and the manifest computed in yielded slices. Pinned to deep
+// equality with buildProjectData by
+// scripts/autosave-async.test.mjs.
+export async function buildProjectDataAsync(input: {
+  name?: string;
+  config: ParticleConfig;
+  activePresetId: string | null;
+  presetBlendDuration: number;
+  sequenceLoopEnabled: boolean;
+  presets: PresetRecord[];
+  presetSequence: PresetSequenceItem[];
+  ui?: Partial<ProjectUiState>;
+}): Promise<ProjectData> {
+  const budget = createChunkBudget();
+  const normalizedConfig = normalizeConfig(input.config);
+  const normalizedPresets: PresetRecord[] = [];
+  for (const preset of input.presets) {
+    normalizedPresets.push(normalizePresetRecord(preset));
+    await budget.maybeYield();
+  }
+  const normalizedSequence = input.presetSequence.map(normalizeSequenceItem);
+  const manifest = await buildProjectManifestAsync(normalizedConfig, normalizedPresets, normalizedSequence, budget);
+  const schema = buildProjectExportSchema({
+    projectDataVersion: PROJECT_DATA_VERSION,
+    manifestSchemaVersion: manifest.schemaVersion,
+    serializationSchemaVersion: manifest.serializationSchemaVersion,
+    migrationState: 'native',
+    migratedFromProjectDataVersion: null,
+  });
+  return {
+    version: PROJECT_DATA_VERSION,
+    schema,
+    exportedAt: new Date().toISOString(),
+    name: input.name?.trim() || 'Untitled Project',
+    currentConfig: normalizedConfig,
+    activePresetId: input.activePresetId,
+    presetBlendDuration: Number.isFinite(input.presetBlendDuration) ? Math.max(0.2, input.presetBlendDuration) : 1.5,
+    sequenceLoopEnabled: input.sequenceLoopEnabled,
+    presets: normalizedPresets,
+    presetSequence: normalizedSequence,
+    ui: {
+      ...DEFAULT_PROJECT_UI,
+      ...definedProjectUi(input.ui),
+    },
+    serialization: buildProjectSerializationSnapshot(normalizedConfig, schema.serializationSchemaVersion),
+    manifest,
+    workspaces: getWorkspaceBundleForExport() ?? undefined,
+  };
+}
+
 export function loadProjectData(): ProjectData | null {
   if (typeof window === 'undefined') return null;
 
@@ -397,7 +450,7 @@ export function hasPersistedProjectPayload(): boolean {
   return readLocalStorageJson(PROJECT_STORAGE_KEY_LEGACY) !== null;
 }
 
-export function saveProjectData(project: ProjectData) {
+export function saveProjectData(project: ProjectData, preSerialized?: string) {
   if (typeof window === 'undefined') return;
 
   // IndexedDB is the primary store (Phase 1 renewal): the full payload is
@@ -408,7 +461,7 @@ export function saveProjectData(project: ProjectData) {
   // localStorage while it fits the legacy cap.
   if (!isStorageHydrationSettled() || isIndexedDbAvailable()) {
     try {
-      putStoragePayload(PROJECT_STORAGE_KEY, JSON.stringify(project));
+      putStoragePayload(PROJECT_STORAGE_KEY, preSerialized ?? JSON.stringify(project));
       return;
     } catch (error) {
       // REVIEW2 S5/C-2: a project that cannot be serialized (circular

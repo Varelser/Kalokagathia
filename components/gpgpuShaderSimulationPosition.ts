@@ -1784,6 +1784,52 @@ const POS_FRAG_DOMAIN_FLOOR_SEGMENT = /* glsl */ `    // Domain floor (GS-06 sep
 const POS_FRAG_DOMAIN_FLOOR_UNIFORMS = /* glsl */ `
 uniform float uDomainFloorY;
 `;
+// GS-19 physics mode (N-Body): the stock position update
+// block (the damped Verlet-like branch and the plain
+// advance branch, verbatim from POS_FRAG_MID) and its
+// physics replacement. Only in the physics variant — the
+// default MID is the shipped string.
+const POS_FRAG_UPDATE_BLOCK_STOCK = /* glsl */ `    if (uVerletEnabled) {
+      vec3 prevPos = texture2D(uPrevPosTex, vUv).xyz;
+      pos = pos + (pos - prevPos) * 0.98 + vel * uDelta * uSpeed * 30.0;
+    } else {
+      pos += vel * uDelta * uSpeed * 60.0;
+    }
+`;
+const POS_FRAG_UPDATE_BLOCK_PHYSICS = /* glsl */ `    if (uNBodyPhysicsActive) {
+      // GS-19 physics mode (N-Body): the velocity Verlet
+      // drift — the synchronized velocity advances the
+      // position at the pass's own rate, and the current
+      // step's acceleration (the acceleration pass's
+      // evaluation at the frame-start positions) adds the
+      // half a dt^2 term. The stock damped form does not
+      // run while the runtime gate stands: the physics
+      // branch replaces the update wholesale. While the
+      // gate is false (replica stacks, where the
+      // acceleration pass never runs) the stock block
+      // below runs verbatim.
+      vec3 nbodyAcc = texture2D(uNBodyAccelTex, vec2(vUv.x * 0.5 + uNBodyAccelCurSide * 0.5, vUv.y)).xyz;
+      pos = pos + vel * uDelta * uSpeed * 30.0 + nbodyAcc * (uNBodyStrength * 500.0 * uSpeed * 30.0) * (0.5 * uDelta * uDelta);
+    } else {
+    if (uVerletEnabled) {
+      vec3 prevPos = texture2D(uPrevPosTex, vUv).xyz;
+      pos = pos + (pos - prevPos) * 0.98 + vel * uDelta * uSpeed * 30.0;
+    } else {
+      pos += vel * uDelta * uSpeed * 60.0;
+    }
+    }
+`;
+const POS_FRAG_NBODY_PHYSICS_UNIFORMS = /* glsl */ `
+  // GS-19 physics mode (N-Body): the acceleration carrier
+  // (see the velocity preamble's copy), the strength at
+  // the stock chunk's coefficient place, and the runtime
+  // gate (false wherever the acceleration pass does not
+  // stand behind the material).
+  uniform sampler2D uNBodyAccelTex;
+  uniform float uNBodyAccelCurSide;
+  uniform float uNBodyStrength;
+  uniform bool  uNBodyPhysicsActive;
+`;
 
 export interface PositionFragmentVariantOptions {
   grainsProjection?: boolean;
@@ -1820,6 +1866,13 @@ export interface PositionFragmentVariantOptions {
   // floor, so without this clause a particle the grid field
   // drifts below the domain never stops sinking.
   domainFloor?: boolean;
+  // GS-19 physics mode (N-Body): the position update is
+  // replaced by the velocity Verlet drift (the stock
+  // update block stays verbatim as the runtime gate's
+  // fallback branch), spliced in only while the mode
+  // resolves on (lib/gpgpuNBodyPhysics:
+  // nbodyPhysicsActive).
+  nbodyPhysics?: boolean;
   // Grammar 2.0 stage 1 (slice 1A): live-rule kill segment,
   // spliced in only while an effective LIVE rule list exists.
   particleRulesLive?: boolean;
@@ -2122,6 +2175,14 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
     );
   }
   let mid = POS_FRAG_MID;
+  // GS-19 physics mode (N-Body): the update block is
+  // replaced by the Verlet drift form (the stock block
+  // stays verbatim inside the replacement as the runtime
+  // gate's fallback). Only in this variant — the default
+  // MID is the shipped string.
+  if (options?.nbodyPhysics) {
+    mid = mid.replace(POS_FRAG_UPDATE_BLOCK_STOCK, POS_FRAG_UPDATE_BLOCK_PHYSICS);
+  }
   // Coupling stage 2: while rigidFree stands, the MID's
   // rigid branch opens with the free-subset test instead of
   // the stock branch open (applied before the live / field /
@@ -2210,6 +2271,7 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
     + (options?.spawnAlloc ? POS_FRAG_SPAWN_ALLOC_UNIFORMS : '')
     + (options?.boundaryClamp ? POS_FRAG_BOUNDARY_CLAMP_UNIFORMS : '')
     + (options?.domainFloor ? POS_FRAG_DOMAIN_FLOOR_UNIFORMS : '')
+    + (options?.nbodyPhysics ? POS_FRAG_NBODY_PHYSICS_UNIFORMS : '')
     + (options?.spawnEventDemand ? POS_FRAG_SPAWN_EVENT_DEMAND_UNIFORMS : '')
     + (options?.spawnRuleGate ? POS_FRAG_SPAWN_RULE_GATE_UNIFORMS : '')
     + (options?.spawnKin ? POS_FRAG_SPAWN_KIN_UNIFORMS : '')

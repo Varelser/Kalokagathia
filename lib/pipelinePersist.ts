@@ -124,6 +124,12 @@ import {
   serializeGpgpuForceOrder,
 } from './gpgpuForceOrder';
 import { normalizeAttrExprs } from './gpgpuAttributes';
+import {
+  parseNamedLists,
+  parseNamedTrees,
+  type NamedListDef,
+  type NamedTreeDef,
+} from './gpgpuNamedLists';
 
 // ---------------------------------------------------------------------------
 // Config shape
@@ -139,6 +145,9 @@ export interface PipelineConfigSlice {
   gpgpuForceOrder?: string;
   gpgpuAttrNames?: string[];
   gpgpuAttrExprs?: string[];
+  /** The named-list document (lists and trees share it);
+   *  read by the consistency check's static folding. */
+  gpgpuNamedLists?: string;
 }
 
 /** A complete save: the three owned keys, always written
@@ -262,6 +271,8 @@ export function savePipelineGraphToConfig(
     attrNames?: readonly string[] | unknown;
     attrNames2?: readonly string[] | unknown;
     attrExprs?: readonly string[] | unknown;
+    namedLists?: readonly NamedListDef[];
+    namedTrees?: readonly NamedTreeDef[];
   },
 ): PipelineGraphSaveResult {
   const validated = validatePipelineGraph(graph);
@@ -412,6 +423,8 @@ export function checkPipelineConfigConsistency(
   current?: {
     attrNames?: readonly string[] | unknown;
     attrNames2?: readonly string[] | unknown;
+    namedLists?: readonly NamedListDef[];
+    namedTrees?: readonly NamedTreeDef[];
   },
 ): PipelineConsistencyResult {
   const actualLiveRules = serializeLiveParticleRules(
@@ -442,7 +455,11 @@ export function checkPipelineConfigConsistency(
       actualForceOrder,
     };
   }
-  const compiled = compilePipelineGraph(graph, current);
+  const compiled = compilePipelineGraph(graph, {
+    ...current,
+    namedLists: current?.namedLists ?? parseNamedLists(config.gpgpuNamedLists ?? ''),
+    namedTrees: current?.namedTrees ?? parseNamedTrees(config.gpgpuNamedLists ?? ''),
+  });
   const expectedLiveRules = serializeLiveParticleRules(compiled.rules);
   return {
     consistent: expectedLiveRules === actualLiveRules

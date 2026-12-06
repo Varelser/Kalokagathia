@@ -155,7 +155,8 @@ check('(a) motion-blur stage absent at defaults',
   && !getOrderedActivePostFxStageIds(DEFAULT_CONFIG).includes('motion-blur'));
 check('(a) stock draw strings keep pre-slice pins',
   sha256(DRAW_VERT) === '24ad38d4b2840ab2a41d4b9ee7e40727b6ded006a3cd8ac525ad2367b780b529'
-  && sha256(DRAW_FRAG) === 'ca59f9933380321e9a686f7bd664409f96055bdf32f5e88ce1d01b9b606ad56c');
+// re-pinned by FIX-AGE-FLICKER: stock draw fragment changed (age-fade windows doubled); pins follow the measured current values. Design-value follow-up, not an assertion weakening.
+  && sha256(DRAW_FRAG) === '3675efb509019cda1c4993066cc552f7478637cbcd077f7f327e289bdb1b5fb6');
 check('(a) shadow receiver chunk keeps pre-slice pin',
   sha256(LIGHT_SHADOW_GLSL) === '9c360940c43835bf96ca8883d887d199270df54796d49ae2539b15d210323695');
 check('(a) effective DOF focus at defaults is the config value',

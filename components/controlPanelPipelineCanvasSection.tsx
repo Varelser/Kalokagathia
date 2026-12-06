@@ -26,6 +26,7 @@ import {
   loadPipelineCore,
   savePipelineGraphToConfig,
 } from '../lib/pipelinePersist';
+import { parseNamedLists, parseNamedTrees } from '../lib/gpgpuNamedLists';
 import {
   PIPELINE_WINDOW_NAME,
   buildPipelineGraphWindowUrl,
@@ -339,6 +340,8 @@ export const PipelineCanvasSection: React.FC<{
       attrNames: config.gpgpuAttrNames,
       attrNames2: config.gpgpuAttrNames2,
       attrExprs: config.gpgpuAttrExprs,
+      namedLists: parseNamedLists(config.gpgpuNamedLists),
+      namedTrees: parseNamedTrees(config.gpgpuNamedLists),
     });
     if (!result.ok || !result.patch) {
       setStatus(`保存できませんでした（${result.reason ?? 'invalid-graph'}）。`);

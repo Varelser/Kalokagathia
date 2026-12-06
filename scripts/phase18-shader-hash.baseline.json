@@ -66,44 +66,44 @@
       "sha256": "7cd85d79ae5182eb2a47c632bd422fb94257ec035c0bc1788b6fa0a5fa8e71d4"
     },
     "DRAW_FRAG": {
-      "length": 21405,
-      "sha256": "ca59f9933380321e9a686f7bd664409f96055bdf32f5e88ce1d01b9b606ad56c"
+      "length": 21977,
+      "sha256": "3675efb509019cda1c4993066cc552f7478637cbcd077f7f327e289bdb1b5fb6"
     },
     "DRAW_FRAG_PHASE19": {
-      "length": 21644,
-      "sha256": "652c327402f5ed5289bdcb5dda2a25b252470163213a672ac067b502655dcaed"
+      "length": 22216,
+      "sha256": "67d7eb71035b52e3a9663ea0df0ad768ee9c67067ea69eaf4677952e9f2fe7a4"
     },
     "DRAW_VERT_PHASE20": {
       "length": 18917,
       "sha256": "d234281adafbc9638f8c92f152c2731909dc374262119b7f3cafc5c031f9e9ba"
     },
     "DRAW_FRAG_PHASE20": {
-      "length": 21814,
-      "sha256": "db3335c11691b2aa347ed4b6447bb61decb1fb6eac836e0d23591c543a10c32d"
+      "length": 22386,
+      "sha256": "e6e3a9a6f8302d2ec583b769af111edccd9e0aa6599672cfe1dc1075dfcd396f"
     },
     "buildDrawVert(phase19+phase20)": {
       "length": 20298,
       "sha256": "f7aed0480cab3bffd9b4c01b827e5c0270c4bd1ca561847ebd32f38685e1b09f"
     },
     "buildDrawFrag(phase19+phase20)": {
-      "length": 22053,
-      "sha256": "7eb2ea7a5b185121f13d59ded3b0a827f1f0db6c38dd2f643e4bf1727bb217f3"
+      "length": 22625,
+      "sha256": "559407a11ebf09c4cbaf87cfda52f7e207584232356122474a00c7ffc5416b77"
     },
     "DRAW_VERT_PHASE23": {
       "length": 19320,
       "sha256": "3a4e56842e2f0e9f1c9b8afdd26a0b7317f63540109ccad72e8ae8d22fc44980"
     },
     "DRAW_FRAG_PHASE23": {
-      "length": 22445,
-      "sha256": "3f4c070f6523678ca063b896d98f53f853f8e79287d38aff59f698b880b97729"
+      "length": 23017,
+      "sha256": "f6f1fe511d8def26c5c20b0411d3ff8c482ec6c2cf3e8f1f546eae1f73b04072"
     },
     "buildDrawVert(shadowMap)": {
       "length": 19320,
       "sha256": "3a4e56842e2f0e9f1c9b8afdd26a0b7317f63540109ccad72e8ae8d22fc44980"
     },
     "buildDrawFrag(shadowMap)": {
-      "length": 22445,
-      "sha256": "3f4c070f6523678ca063b896d98f53f853f8e79287d38aff59f698b880b97729"
+      "length": 23017,
+      "sha256": "f6f1fe511d8def26c5c20b0411d3ff8c482ec6c2cf3e8f1f546eae1f73b04072"
     },
     "GEOM_VERT": {
       "length": 7470,
@@ -284,6 +284,22 @@
     "buildPositionFragment(domainFloor)": {
       "length": 33621,
       "sha256": "a866219b59d363ebd0c16c19d95e7b976d706bb0cb42cd569940a421a1e4ce17"
+    },
+    "buildVelocityFragment(nbodyPhysics)": {
+      "length": 93682,
+      "sha256": "d11ac8c0b153892ff5eb68d3cc1843c970688b13d3a5667a8870b687fb9eea49"
+    },
+    "buildMainForcesFragment(nbodyPhysics)": {
+      "length": 27765,
+      "sha256": "dd6d69ca5f593be3b55c07c06af8c7a2380642983a937f0e25abd941dc2505d3"
+    },
+    "buildPositionFragment(nbodyPhysics)": {
+      "length": 34240,
+      "sha256": "553dda16297cc58bcf5ccd918db7658c1360fe9dcaf9958e844549997fa55937"
+    },
+    "buildNBodyAccelFragment": {
+      "length": 915,
+      "sha256": "83a17d9061b86b880a14d13936647de13165e7291ffb269a4f354b514a5d2725"
     }
   }
 }

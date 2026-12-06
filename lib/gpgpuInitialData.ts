@@ -30,6 +30,7 @@ import type { DeformOp } from './gpgpuDeformStack';
 import { applyDeformOps } from './gpgpuDeformStack';
 import type { EmissionPathResolved } from './gpgpuEmissionSource';
 import type { CrowdSpawn } from './gpgpuCrowdFlow';
+import { planSecondarySpawns, applySecondarySpawns, type SecondaryEmissionResolved } from './gpgpuSecondaryEmission';
 export type { GpgpuEmitShape };
 
 /** mulberry32: small, fast, seedable PRNG with a uniform [0, 1) output.
@@ -193,6 +194,16 @@ export interface GpgpuEmitOptions {
    *  cut at the pool size. Null / absent / empty = the
    *  legacy bake, bit-identical. */
   crowdSpawns?: readonly CrowdSpawn[] | null;
+  /** Secondary emission (unit SECONDARY-EMISSION): the
+   *  resolved grammar of lib/gpgpuSecondaryEmission.ts.
+   *  After the legacy bake completes, the plan is computed
+   *  from the baked arrays themselves and the pool's first
+   *  plan-length particles are overwritten with the
+   *  children — the crowd populate discipline, as a
+   *  post-pass, so every other particle stays bit-identical
+   *  and no draw order changes. Null / absent = the legacy
+   *  bake, bit-identical. */
+  secondary?: SecondaryEmissionResolved | null;
 }
 
 export function buildGpgpuInitialData(
@@ -404,6 +415,13 @@ export function buildGpgpuInitialData(
       velData[i * 4 + 1] = crowdSpawn.velocity.y;
       velData[i * 4 + 2] = crowdSpawn.velocity.z;
     }
+  }
+  // Secondary emission (unit SECONDARY-EMISSION): the
+  // post-pass over the completed bake (see the option's
+  // comment). Skipped entirely while unconfigured.
+  if (emitOptions?.secondary) {
+    const spawns = planSecondarySpawns(posData, velData, count, ageMax, emitOptions.secondary, seed);
+    if (spawns.length > 0) applySecondarySpawns(posData, velData, spawns);
   }
   return { posData, velData };
 }

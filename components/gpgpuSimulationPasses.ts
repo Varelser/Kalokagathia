@@ -39,7 +39,7 @@ import { OCEAN_SUPPLY_BUOYANCY, resolveOceanParams } from '../lib/gpgpuOcean';
 import { resolveMergedSupplyPlan } from '../lib/gpgpuMergedSupply';
 import { normalizeAttrSlot, resolveAttrConsumers, resolveAttrDynInterval } from '../lib/gpgpuAttributes';
 import { parseGpgpuGroups, resolveGroupGate } from '../lib/gpgpuGroups';
-import { hasEffectiveParticleRules, particleRulesHaveAction } from '../lib/gpgpuParticleRules';
+import { hasEffectiveRulesWithSets, particleRulesHaveActionWithSets } from '../lib/gpgpuRuleSets';
 import {
   buildRuleEvalWgsl,
   liveRulesHaveAction,
@@ -77,9 +77,11 @@ import { ruleVelEffectsActive } from '../lib/gpgpuRuleVelEffects';
 import {
   getMeshSdfCollider,
   getMeshSdfMultiCollider,
+  isMeshSdfRequested,
   meshSdfWorldScale,
   type MeshSdfMultiColliderData,
 } from '../lib/meshSdfCollider';
+import { getSdfExpressionCollider } from '../lib/sdfExpressionCollider';
 import {
   pyroGridCurrentVelTexture,
   type PyroGridTargets,
@@ -95,6 +97,7 @@ import { contactReplayEnabled, type GpgpuContactPass } from './gpgpuContactPass'
 import { LIQUID_SPACING_PER_SUPPORT, liquidSolverActive, planLiquidSubsteps, planLiquidSubstepsCfl, resolveLiquid } from '../lib/gpgpuLiquid';
 import { LIQUID_STAGE_ORDER } from './gpgpuLiquidPass';
 import type { GpgpuLiquidPass, LiquidSortSupply, LiquidStageId } from './gpgpuLiquidPass';
+import type { GpgpuNBodyPhysicsPass } from './gpgpuNBodyPhysicsPass';
 import { createSortReuseState, decideSortReuse, noteSortBuilt, noteSortReused, invalidateSortReuse, type SortReuseState } from '../lib/gpgpuSortReuse';
 
 /**
@@ -709,6 +712,15 @@ export function runSimulationPasses(args: {
   // runner passes none of them.
   liquidPass?: GpgpuLiquidPass | null;
   liquidSpareRT?: THREE.WebGLRenderTarget | null;
+  // GS-19 physics mode (N-Body): the acceleration pass.
+  // Present only while the mode stands on the main pool
+  // (the scene builds it on the WebGL route only); the
+  // replica-stack runner passes none, so stack materials
+  // keep the runtime gate false and run the legacy
+  // sampled form. While present, the runner evaluates
+  // the all-pairs acceleration once per step, ahead of
+  // the velocity render.
+  nbodyPhysicsPass?: GpgpuNBodyPhysicsPass | null;
   // Grains pile solver (Stage C): the lambda / delta materials,
   // the lambda target, the pile-start snapshot target and a
   // spare target for the iteration ping-pong (the scene passes
@@ -934,9 +946,9 @@ export function runSimulationPasses(args: {
         // rigid suppression of the WebGL kill needs no mirror
         // here — those configs route to WebGL in the capability
         // registry, so they never run on this path.
-        particleRulesEnabled: !!args.attrTex && hasEffectiveParticleRules(config.gpgpuParticleRules ?? ''),
-        particleRuleKillEnabled: !!args.attrTex && hasEffectiveParticleRules(config.gpgpuParticleRules ?? '')
-          && particleRulesHaveAction(config.gpgpuParticleRules ?? '', 'kill') && !args.suppressGroupKill,
+        particleRulesEnabled: !!args.attrTex && hasEffectiveRulesWithSets(config.gpgpuParticleRules ?? '', config.gpgpuRuleSets ?? ''),
+        particleRuleKillEnabled: !!args.attrTex && hasEffectiveRulesWithSets(config.gpgpuParticleRules ?? '', config.gpgpuRuleSets ?? '')
+          && particleRulesHaveActionWithSets(config.gpgpuParticleRules ?? '', 'kill', config.gpgpuRuleSets ?? '') && !args.suppressGroupKill,
         // Live particle rules (Grammar 2.0 stage 1, WGSL
         // slice): the WGSL REP stands while liveWgsl is
         // non-null. The kill consumption mirrors the baked
@@ -1680,6 +1692,8 @@ export function runSimulationPasses(args: {
     if (fu.uPathFollowLookAhead) fu.uPathFollowLookAhead.value = pathFollow.lookAhead;
     if (fu.uPathFollowAttachEnabled) fu.uPathFollowAttachEnabled.value = pathFollow.attach.active && !!args.attrTex;
     if (fu.uPathFollowAttachStrength) fu.uPathFollowAttachStrength.value = pathFollow.attach.strength;
+    if (fu.uPathFollowAttachRadius) fu.uPathFollowAttachRadius.value = pathFollow.attach.captureRadius;
+    if (fu.uPathFollowAttachRelease) fu.uPathFollowAttachRelease.value = pathFollow.attach.releaseDistance;
     if (fu.uPathFollowAttachArcSlot) fu.uPathFollowAttachArcSlot.value = pathFollow.attach.arcSlot;
     if (fu.uPathFollowAttachPathSlot) fu.uPathFollowAttachPathSlot.value = pathFollow.attach.pathSlot;
     // Emitter list (Layer 1 WP4, phase D3): the emitters
@@ -1775,6 +1789,14 @@ export function runSimulationPasses(args: {
   const meshSdfMultiActiveVel = !!config.gpgpuMeshSdfEnabled && !!config.gpgpuMeshSdfMultiEnabled;
   const meshSdfMultiVel = meshSdfMultiActiveVel ? getMeshSdfMultiCollider(config) : null;
   const meshSdfVel = meshSdfMultiActiveVel ? null : getMeshSdfCollider(config);
+  // SDF expression (Forma phase 1): fills the single-body slot
+  // only while the mesh SDF is not requested — a requested mesh
+  // SDF keeps the legacy path exactly (including "no collider
+  // while its bake is pending").
+  const exprSdfVel = meshSdfVel ?? (meshSdfMultiActiveVel || isMeshSdfRequested(config)
+    ? null
+    : getSdfExpressionCollider(config));
+  const singleSdfVel = meshSdfVel ?? exprSdfVel;
   const meshSdfWorldVel = meshSdfWorldScale(config);
   if (meshSdfMultiActiveVel) {
     clearMeshSdfMultiUniforms(velSimMat.uniforms);
@@ -1786,17 +1808,17 @@ export function runSimulationPasses(args: {
     }
   } else {
     clearMeshSdfMultiUniforms(velSimMat.uniforms);
-    if (velSimMat.uniforms.uMeshSdfEnabled) velSimMat.uniforms.uMeshSdfEnabled.value = !!meshSdfVel;
-    if (velSimMat.uniforms.uMeshSdfTex) velSimMat.uniforms.uMeshSdfTex.value = meshSdfVel ? meshSdfVel.texture : null;
-    if (velSimMat.uniforms.uMeshSdfOrigin && meshSdfVel) {
-      const halfWorld = (meshSdfVel.grid.sideNorm * meshSdfWorldVel) / 2;
+    if (velSimMat.uniforms.uMeshSdfEnabled) velSimMat.uniforms.uMeshSdfEnabled.value = !!singleSdfVel;
+    if (velSimMat.uniforms.uMeshSdfTex) velSimMat.uniforms.uMeshSdfTex.value = singleSdfVel ? singleSdfVel.texture : null;
+    if (velSimMat.uniforms.uMeshSdfOrigin && singleSdfVel) {
+      const halfWorld = (singleSdfVel.grid.sideNorm * meshSdfWorldVel) / 2;
       (velSimMat.uniforms.uMeshSdfOrigin.value as THREE.Vector3).set(-halfWorld, -halfWorld, -halfWorld);
     }
-    if (velSimMat.uniforms.uMeshSdfDomainWorld) velSimMat.uniforms.uMeshSdfDomainWorld.value = meshSdfVel ? meshSdfVel.grid.sideNorm * meshSdfWorldVel : 1.0;
-    if (velSimMat.uniforms.uMeshSdfScale) velSimMat.uniforms.uMeshSdfScale.value = meshSdfVel ? meshSdfWorldVel : 0;
-    if (velSimMat.uniforms.uMeshSdfVoxelWorld) velSimMat.uniforms.uMeshSdfVoxelWorld.value = meshSdfVel ? meshSdfVel.grid.voxelNorm * meshSdfWorldVel : 0;
-    if (velSimMat.uniforms.uMeshSdfBounce) velSimMat.uniforms.uMeshSdfBounce.value = Math.max(0, Math.min(1, config.gpgpuMeshSdfBounce ?? 0.5));
-    if (velSimMat.uniforms.uMeshSdfFriction) velSimMat.uniforms.uMeshSdfFriction.value = Math.max(0, Math.min(1, config.gpgpuMeshSdfFriction ?? 0.25));
+    if (velSimMat.uniforms.uMeshSdfDomainWorld) velSimMat.uniforms.uMeshSdfDomainWorld.value = singleSdfVel ? singleSdfVel.grid.sideNorm * meshSdfWorldVel : 1.0;
+    if (velSimMat.uniforms.uMeshSdfScale) velSimMat.uniforms.uMeshSdfScale.value = singleSdfVel ? meshSdfWorldVel : 0;
+    if (velSimMat.uniforms.uMeshSdfVoxelWorld) velSimMat.uniforms.uMeshSdfVoxelWorld.value = singleSdfVel ? singleSdfVel.grid.voxelNorm * meshSdfWorldVel : 0;
+    if (velSimMat.uniforms.uMeshSdfBounce) velSimMat.uniforms.uMeshSdfBounce.value = Math.max(0, Math.min(1, exprSdfVel ? (config.gpgpuSdfExprBounce ?? 0.5) : (config.gpgpuMeshSdfBounce ?? 0.5)));
+    if (velSimMat.uniforms.uMeshSdfFriction) velSimMat.uniforms.uMeshSdfFriction.value = Math.max(0, Math.min(1, exprSdfVel ? (config.gpgpuSdfExprFriction ?? 0.25) : (config.gpgpuMeshSdfFriction ?? 0.25)));
   }
   // Named attributes (Phase AK): resolved CPU-side like the
   // terrain collider — the velocity consumers (force drive /
@@ -1818,7 +1840,7 @@ export function runSimulationPasses(args: {
     // baked-group gate resolution is suppressed — the rule
     // engine owns slot 3 then (design 3.5), so the channel
     // must not also be read as group membership.
-    const particleRulesActive = hasEffectiveParticleRules(config.gpgpuParticleRules ?? '');
+    const particleRulesActive = hasEffectiveRulesWithSets(config.gpgpuParticleRules ?? '', config.gpgpuRuleSets ?? '');
     // Live particle rules (Grammar 2.0 1A): the REP texture +
     // its enable, resolved like the baked mask — the live
     // segment ANDs into the same grp* gates (design section 7).
@@ -2059,6 +2081,22 @@ export function runSimulationPasses(args: {
       else arr[i].set(0, 0, 0);
     }
   }
+  // GS-19 physics mode (N-Body): the acceleration pass
+  // evaluates the all-pairs sum at the frame-start
+  // positions (posIn) once for this step, ahead of the
+  // velocity render, and the velocity material's physics
+  // uniforms are filled from it (the carrier, the current
+  // half, the runtime gate, the seeding-step gate). Absent
+  // pass = the gate stays at its factory false and the
+  // chunk runs its legacy sampled form (replica stacks).
+  const nbodyPhysicsPass = args.nbodyPhysicsPass ?? null;
+  if (nbodyPhysicsPass) {
+    nbodyPhysicsPass.runAccel(gl, posIn.texture, config.gpgpuNBodySoftening);
+    if (velSimMat.uniforms.uNBodyAccelTex) velSimMat.uniforms.uNBodyAccelTex.value = nbodyPhysicsPass.texture;
+    if (velSimMat.uniforms.uNBodyAccelCurSide) velSimMat.uniforms.uNBodyAccelCurSide.value = nbodyPhysicsPass.currentSide;
+    if (velSimMat.uniforms.uNBodyPhysicsActive) velSimMat.uniforms.uNBodyPhysicsActive.value = true;
+    if (velSimMat.uniforms.uNBodyPhysicsFirstStep) velSimMat.uniforms.uNBodyPhysicsFirstStep.value = nbodyPhysicsPass.isFirstStep;
+  }
   simMesh.material = velSimMat;
   gl.setRenderTarget(velOut);
   gl.render(simScene, simCamera);
@@ -2156,6 +2194,16 @@ export function runSimulationPasses(args: {
   // of the FLIP half extent, a mechanism quantity, never
   // a scene number.
   if (posSimMat.uniforms.uDomainFloorY) posSimMat.uniforms.uDomainFloorY.value = -flip3dHalfExtent(config);
+  // GS-19 physics mode (N-Body): read only by the position
+  // fragment's physics variant; the gate is true only
+  // while the acceleration pass ran for this step (the
+  // same pass object the velocity supplies above read).
+  if (nbodyPhysicsPass) {
+    if (posSimMat.uniforms.uNBodyAccelTex) posSimMat.uniforms.uNBodyAccelTex.value = nbodyPhysicsPass.texture;
+    if (posSimMat.uniforms.uNBodyAccelCurSide) posSimMat.uniforms.uNBodyAccelCurSide.value = nbodyPhysicsPass.currentSide;
+    if (posSimMat.uniforms.uNBodyStrength) posSimMat.uniforms.uNBodyStrength.value = config.gpgpuNBodyStrength;
+    if (posSimMat.uniforms.uNBodyPhysicsActive) posSimMat.uniforms.uNBodyPhysicsActive.value = true;
+  }
   // Vellum (Phase AR): age advance is resolved off while the
   // solver is active (a respawn would shred the grid), and the
   // paint gate flag follows the same resolution. Rigid bodies
@@ -2243,6 +2291,13 @@ export function runSimulationPasses(args: {
   const meshSdfMultiActivePos = !!config.gpgpuMeshSdfEnabled && !!config.gpgpuMeshSdfMultiEnabled;
   const meshSdfMultiPos = meshSdfMultiActivePos ? getMeshSdfMultiCollider(config) : null;
   const meshSdfPos = meshSdfMultiActivePos ? null : getMeshSdfCollider(config);
+  // SDF expression (Forma phase 1): same rule as the velocity
+  // pass — the single-body slot only while no mesh SDF is
+  // requested.
+  const exprSdfPos = meshSdfPos ?? (meshSdfMultiActivePos || isMeshSdfRequested(config)
+    ? null
+    : getSdfExpressionCollider(config));
+  const singleSdfPos = meshSdfPos ?? exprSdfPos;
   const meshSdfWorldPos = meshSdfWorldScale(config);
   if (meshSdfMultiActivePos) {
     clearMeshSdfMultiUniforms(posSimMat.uniforms);
@@ -2254,15 +2309,15 @@ export function runSimulationPasses(args: {
     }
   } else {
     clearMeshSdfMultiUniforms(posSimMat.uniforms);
-    if (posSimMat.uniforms.uMeshSdfEnabled) posSimMat.uniforms.uMeshSdfEnabled.value = !!meshSdfPos;
-    if (posSimMat.uniforms.uMeshSdfTex) posSimMat.uniforms.uMeshSdfTex.value = meshSdfPos ? meshSdfPos.texture : null;
-    if (posSimMat.uniforms.uMeshSdfOrigin && meshSdfPos) {
-      const halfWorld = (meshSdfPos.grid.sideNorm * meshSdfWorldPos) / 2;
+    if (posSimMat.uniforms.uMeshSdfEnabled) posSimMat.uniforms.uMeshSdfEnabled.value = !!singleSdfPos;
+    if (posSimMat.uniforms.uMeshSdfTex) posSimMat.uniforms.uMeshSdfTex.value = singleSdfPos ? singleSdfPos.texture : null;
+    if (posSimMat.uniforms.uMeshSdfOrigin && singleSdfPos) {
+      const halfWorld = (singleSdfPos.grid.sideNorm * meshSdfWorldPos) / 2;
       (posSimMat.uniforms.uMeshSdfOrigin.value as THREE.Vector3).set(-halfWorld, -halfWorld, -halfWorld);
     }
-    if (posSimMat.uniforms.uMeshSdfDomainWorld) posSimMat.uniforms.uMeshSdfDomainWorld.value = meshSdfPos ? meshSdfPos.grid.sideNorm * meshSdfWorldPos : 1.0;
-    if (posSimMat.uniforms.uMeshSdfScale) posSimMat.uniforms.uMeshSdfScale.value = meshSdfPos ? meshSdfWorldPos : 0;
-    if (posSimMat.uniforms.uMeshSdfVoxelWorld) posSimMat.uniforms.uMeshSdfVoxelWorld.value = meshSdfPos ? meshSdfPos.grid.voxelNorm * meshSdfWorldPos : 0;
+    if (posSimMat.uniforms.uMeshSdfDomainWorld) posSimMat.uniforms.uMeshSdfDomainWorld.value = singleSdfPos ? singleSdfPos.grid.sideNorm * meshSdfWorldPos : 1.0;
+    if (posSimMat.uniforms.uMeshSdfScale) posSimMat.uniforms.uMeshSdfScale.value = singleSdfPos ? meshSdfWorldPos : 0;
+    if (posSimMat.uniforms.uMeshSdfVoxelWorld) posSimMat.uniforms.uMeshSdfVoxelWorld.value = singleSdfPos ? singleSdfPos.grid.voxelNorm * meshSdfWorldPos : 0;
   }
   posSimMat.uniforms.uMouseEnabled.value = config.gpgpuMouseEnabled;
   posSimMat.uniforms.uMousePos.value.copy(mouseWorld);
@@ -2456,7 +2511,7 @@ export function runSimulationPasses(args: {
     // Particle rules (G10 stage 1): while rules are effective
     // the rule engine owns slot 3, so the baked branch of the
     // gate resolution is not used as a gate (design 3.5).
-    const particleRulesActive = hasEffectiveParticleRules(config.gpgpuParticleRules ?? '');
+    const particleRulesActive = hasEffectiveRulesWithSets(config.gpgpuParticleRules ?? '', config.gpgpuRuleSets ?? '');
     const gatePredicate = groupGate.kind === 'predicate'
       ? groupGate.predicate
       : groupGate.kind === 'baked' && !particleRulesActive
@@ -2468,7 +2523,7 @@ export function runSimulationPasses(args: {
     // Rule kill (G10): same suppression discipline as the
     // group kill (vellum / rigid / replica stacks).
     const ruleKillOn = !!args.attrTex && particleRulesActive
-      && particleRulesHaveAction(config.gpgpuParticleRules ?? '', 'kill')
+      && particleRulesHaveActionWithSets(config.gpgpuParticleRules ?? '', 'kill', config.gpgpuRuleSets ?? '')
       && !vellum.active && !rigidActive && !args.suppressGroupKill;
     if (posSimMat.uniforms.uParticleRuleKillEnabled) posSimMat.uniforms.uParticleRuleKillEnabled.value = ruleKillOn;
     // Live rule kill (Grammar 2.0 1A): OR with the baked kill,
@@ -2602,6 +2657,15 @@ export function runSimulationPasses(args: {
   simMesh.material = posSimMat;
   gl.setRenderTarget(posOut);
   gl.render(simScene, simCamera);
+
+  // GS-19 physics mode (N-Body): the position render has
+  // consumed the acceleration pair, so the step closes —
+  // the current half becomes the previous half for the
+  // next step's completion. (The position corrections
+  // below — pile / PBF / Vellum — are operator-split
+  // additions after the Verlet step, as with every other
+  // post-position solver.)
+  if (nbodyPhysicsPass) nbodyPhysicsPass.completeStep();
 
   // Grains pile solver (Stage C): density-constraint iterations
   // over the position pass's output. Runs only while the pile

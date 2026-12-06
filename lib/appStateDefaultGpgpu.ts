@@ -90,6 +90,8 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuGeomSpecies2ObjSource: '',
   gpgpuGeomSpecies3ObjSource: '',
   gpgpuGeomSpecies4ObjSource: '',
+  gpgpuSpeciesSet: '',
+  gpgpuPlacement: '',
   gpgpuGeomSpinSpeed: 0.0,
   gpgpuGeomSpinRandom: 0,
   gpgpuGeomStretch: 0.0,
@@ -99,6 +101,7 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuNBodyRepulsion: 5.0,
   gpgpuNBodySoftening: 2.0,
   gpgpuNBodySampleCount: 16,
+  gpgpuNBodyPhysicsMode: false,
   gpgpuVelColorEnabled: false,
   gpgpuVelColorHueMin: 200,
   gpgpuVelColorHueMax: 360,
@@ -210,6 +213,12 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuNamedLists: '',
   gpgpuParticleRules: '',
   gpgpuParticleRulesLive: '',
+  gpgpuLifecycle: '',
+  gpgpuRuleSets: '',
+  gpgpuGroupRelations: '',
+  gpgpuModuleStack: '',
+  gpgpuMaterialLayers: '',
+  gpgpuParamCurves: '',
   // Pipeline graph (limit plan stage 5, slice S3): the
   // graph representation of the live rules + force order
   // (lib/pipelinePersist.ts). '' = no graph saved = the
@@ -878,6 +887,7 @@ f 8 1 105`,
   gpgpuCurveAssets: '',
   gpgpuShapeGraphAssets: '',
   gpgpuShapeAuthoring: '',
+  gpgpuShapeStack: '',
   gpgpuXpbdGoals: '',
   gpgpuBindConstraints: '',
   gpgpuSolverProfile: '',
@@ -890,6 +900,8 @@ f 8 1 105`,
   gpgpuPathFollowSpeeds: [],
   gpgpuPathFollowAttachEnabled: false,
   gpgpuPathFollowAttachStrength: 1,
+  gpgpuPathFollowAttachRadius: 0,
+  gpgpuPathFollowAttachRelease: 0,
   // Speed / relative drag / Spin (stage 2, B3): all inert at
   // these defaults (target 0 = off, drag rate 0 = off, spin
   // disabled) — see lib/gpgpuSpeedDragSpin.ts.
@@ -1185,6 +1197,16 @@ f 8 1 105`,
   gpgpuMeshSdfResolution: 64,
   gpgpuMeshSdfBounce: 0.5,
   gpgpuMeshSdfFriction: 0.25,
+  // SDF Expression (Forma phase 1): off by default (no bake, no
+  // texture, legacy path). The authored expression tree (JSON)
+  // is baked into the mesh SDF's grid contract — see
+  // lib/gpgpuSdfExpression.ts / lib/sdfExpressionCollider.ts.
+  gpgpuSdfExprEnabled: false,
+  gpgpuSdfExprSource: '',
+  gpgpuSdfExprResolution: 64,
+  gpgpuSdfExprBounce: 0.5,
+  gpgpuSdfExprFriction: 0.25,
+  gpgpuSdfExprFillEnabled: false,
   // Multi-body mesh SDF: master off by default (no atlas bake, no
   // texture change, single-body path identical).
   gpgpuMeshSdfMultiEnabled: false,
@@ -1346,6 +1368,11 @@ f 8 1 105`,
   gpgpuEmitBitmapInvert: false,
   // Path emission (E3): bake initial speed along the tangent.
   gpgpuEmitPathSpeed: 6,
+  gpgpuSecondaryEmission: '',
+  gpgpuSecondarySpeedMin: 0,
+  gpgpuSecondaryAgeMin: 0,
+  gpgpuSecondaryLife: 1,
+  gpgpuSecondarySpread: 0.35,
   // Emission mask (E3): raster-mask gating of placements.
   gpgpuEmitMaskEnabled: false,
   // Emitter transform (stage 2, E0): position / rotation

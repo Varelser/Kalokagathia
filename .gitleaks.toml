@@ -199,3 +199,31 @@ fingerprints = [
 paths = [
   "scripts/gs14-dof-a356\\.test\\.mjs",
 ]
+
+# Exception 6 (added 2026-12-06, v2.44.0 shipment):
+#   lib/panelToggleEntries.ts lines 41, 44 and 47.
+#   The flagged lines are product parameter key NAME entries
+#     { key: 'gpgpuAttractor2Enabled', label: 'Strange Attractor 2', ... }
+#     { key: 'gpgpuAttractor3Enabled', label: 'Strange Attractor 3', ... }
+#     { key: 'gpgpuAttractor4Enabled', label: 'Strange Attractor 4', ... }
+#   in the generated panel toggle index. They are configuration
+#   identifiers, not credentials, tokens or API keys; the
+#   generic-api-key rule matched the identifier/value shape only.
+#   False positives, verified by reading every flagged line. Same
+#   class as Exception 2 (lib/parameterCatalog.ts key names) and
+#   Exception 3 (lib/aiControlCatalog.ts key name). The staged-diff
+#   scan of the v2.44.0 commit surfaced exactly these three findings
+#   in this one new file. The addition was approved by the commander
+#   and recorded in DECISION_LOG.
+
+[[allowlists]]
+description = "Audited false positives: product parameter key names in lib/panelToggleEntries.ts (not credentials)."
+condition = "AND"
+fingerprints = [
+  "lib/panelToggleEntries.ts:generic-api-key:41",
+  "lib/panelToggleEntries.ts:generic-api-key:44",
+  "lib/panelToggleEntries.ts:generic-api-key:47",
+]
+paths = [
+  "lib/panelToggleEntries\\.ts",
+]

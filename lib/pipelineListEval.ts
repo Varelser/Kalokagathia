@@ -19,9 +19,13 @@
 //   list-range  : params.lo / hi / count
 //   list-item   : params.index (an edge into `index` wins)
 //   list-shift  : params.offset (an edge into `offset` wins)
+//   script      : params.code (Python source, checked with
+//                 the script-bake static check) and
+//                 params.result (the baked number list)
 // Scalar edges are folded from `constant` nodes (params.value) and
 // from list-item / list-length outputs.
 import type { PipelineGraph, PipelineGraphNode } from './pipelineGraph';
+import { staticCheckScript } from './gpgpuScriptBake';
 import {
   findNamedList,
   listItem,
@@ -29,16 +33,28 @@ import {
   listSeries,
   listShift,
   listSort,
+  findNamedTree,
   type NamedListDef,
+  type NamedTreeDef,
 } from './gpgpuNamedLists';
+import {
+  flattenTree,
+  graftTree,
+  parseTreePath,
+  treeFromNamedDef,
+  treeItem,
+  type PipelineTree,
+} from './pipelineTree';
 
 export type PipelineStaticValue =
   | { type: 'list'; values: readonly (number | string)[] }
+  | { type: 'tree'; tree: PipelineTree }
   | { type: 'scalar'; value: number };
 
 export interface PipelineListProblem {
   nodeId: string;
-  reason: 'unknown-list' | 'missing-input' | 'cycle' | 'not-numeric' | 'unsupported-source';
+  reason: 'unknown-list' | 'unknown-tree' | 'unknown-branch' | 'missing-input' | 'cycle' | 'not-numeric' | 'unsupported-source'
+    | 'script-not-baked' | 'script-invalid';
 }
 
 export interface PipelineListEvalResult {
@@ -50,7 +66,15 @@ export interface PipelineListEvalResult {
 const LIST_KINDS = new Set([
   'list-named', 'list-series', 'list-range',
   'list-item', 'list-shift', 'list-sort', 'list-length',
+  'script',
 ]);
+
+const TREE_KINDS = new Set([
+  'tree-named', 'tree-graft', 'tree-flatten', 'tree-item',
+]);
+
+/** Cap on a script node's baked result (values, not chars). */
+export const SCRIPT_RESULT_MAX_VALUES = 8192;
 
 function numParam(node: PipelineGraphNode, key: string, fallback: number): number {
   const v = node.params?.[key];
@@ -60,6 +84,7 @@ function numParam(node: PipelineGraphNode, key: string, fallback: number): numbe
 export function evaluatePipelineLists(
   graph: PipelineGraph,
   namedLists: readonly NamedListDef[],
+  namedTrees: readonly NamedTreeDef[] = [],
 ): PipelineListEvalResult {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   const values = new Map<string, PipelineStaticValue>();
@@ -88,6 +113,27 @@ export function evaluatePipelineLists(
     let out: PipelineStaticValue | undefined;
     if (node.kind === 'constant') {
       out = { type: 'scalar', value: numParam(node, 'value', 0) };
+    } else if (node.kind === 'script') {
+      // Script operator (unit SCRIPT-OPERATOR): the source
+      // rides params.code and must pass the script-bake
+      // house's static check; the value is the baked
+      // numeric result riding params.result (produced by
+      // the bake route at authoring time). No result yet =
+      // reported, never faked.
+      const code = node.params?.code;
+      if (typeof code !== 'string' || code.length === 0 || !staticCheckScript(code).ok) {
+        problems.push({ nodeId: node.id, reason: 'script-invalid' });
+      } else if (!Array.isArray(node.params?.result)) {
+        problems.push({ nodeId: node.id, reason: 'script-not-baked' });
+      } else {
+        const result = node.params.result;
+        if (result.length > SCRIPT_RESULT_MAX_VALUES
+          || result.some((v) => typeof v !== 'number' || !Number.isFinite(v))) {
+          problems.push({ nodeId: node.id, reason: 'script-invalid' });
+        } else {
+          out = { type: 'list', values: result as number[] };
+        }
+      }
     } else if (node.kind === 'list-named') {
       const name = typeof node.params?.listName === 'string' ? node.params.listName : '';
       const def = name ? findNamedList(namedLists, name) : undefined;
@@ -103,6 +149,25 @@ export function evaluatePipelineLists(
         type: 'list',
         values: listRange(numParam(node, 'lo', 0), numParam(node, 'hi', 1), numParam(node, 'count', 0)),
       };
+    } else if (node.kind === 'tree-named') {
+      const name = typeof node.params?.listName === 'string' ? node.params.listName : '';
+      const def = name ? findNamedTree(namedTrees, name) : undefined;
+      if (!def) problems.push({ nodeId: node.id, reason: 'unknown-tree' });
+      else out = { type: 'tree', tree: treeFromNamedDef(def) };
+    } else if (TREE_KINDS.has(node.kind)) {
+      const input = inputValue(node, 'tree');
+      if (!input || input.type !== 'tree') {
+        problems.push({ nodeId: node.id, reason: 'missing-input' });
+      } else if (node.kind === 'tree-graft') {
+        out = { type: 'tree', tree: graftTree(input.tree) };
+      } else if (node.kind === 'tree-flatten') {
+        out = { type: 'tree', tree: flattenTree(input.tree) };
+      } else if (node.kind === 'tree-item') {
+        const path = parseTreePath(node.params?.path);
+        const values = path ? treeItem(input.tree, path) : undefined;
+        if (!values) problems.push({ nodeId: node.id, reason: 'unknown-branch' });
+        else out = { type: 'list', values };
+      }
     } else if (LIST_KINDS.has(node.kind)) {
       const input = inputValue(node, 'list');
       if (!input || input.type !== 'list') {
@@ -131,7 +196,7 @@ export function evaluatePipelineLists(
   }
 
   for (const node of graph.nodes) {
-    if (LIST_KINDS.has(node.kind)) fold(node);
+    if (LIST_KINDS.has(node.kind) || TREE_KINDS.has(node.kind)) fold(node);
   }
   return { values, problems };
 }

@@ -7,12 +7,150 @@ import { GlobalDisplayGpgpuParticleRulesSection } from './controlPanelGlobalDisp
 import { GlobalDisplayGpgpuTrailsSection } from './controlPanelGlobalDisplayGpgpuTrails';
 import { Slider, Toggle } from './controlPanelParts';
 import { resolveDistributionOps } from '../lib/gpgpuDistribution';
+import { parsePlacementSpec, type PlacementSpec } from '../lib/gpgpuPlacement';
+import {
+  MODULE_STACK_IDS,
+  MODULE_STACK_LABELS,
+  parseModuleStack,
+  serializeModuleStack,
+  type ModuleStackEntry,
+  type ModuleStackId,
+} from '../lib/gpgpuModuleStack';
+import { MATERIAL_STYLES } from '../lib/materialGrammar';
+import {
+  MATERIAL_LAYER_MASK_KINDS,
+  MATERIAL_LAYERS_MAX,
+  parseMaterialLayers,
+  serializeMaterialLayers,
+  type MaterialLayerDef,
+} from '../lib/gpgpuMaterialLayers';
 
 /** Distribution operators + shader seed (Grammar 2.0 stage 2,
  *  B5): the operator layer over the shape law (JSON list,
  *  draft + Apply like the B1 field editor) and the opt-in
  *  seed that reaches the respawn hash draws. Both are inert
  *  at their defaults ('' / 0): the placement stays legacy. */
+
+function defaultPlacementSpec(): PlacementSpec {
+  return {
+    kind: 'ring', spacing: 1, nx: 0, ny: 0, nz: 0,
+    radius: 1, y: 0, phase: 0, arc: 1,
+    svg: '', subpathMode: 'proportional',
+  };
+}
+
+/**
+ * Placement block (PLACEMENT-WIRE): the authored placement
+ * description (gpgpuPlacement) — one operator (grid / ring /
+ * path / surface) whose resolved point set becomes the
+ * emission cloud while the emission source is 'placement'.
+ * The draft is local so a path description without its SVG
+ * text yet is not lost when the value cannot parse; it
+ * commits automatically as soon as the grammar accepts it.
+ */
+const PlacementBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const [draft, setDraft] = React.useState<PlacementSpec | null>(null);
+  const [dirty, setDirty] = React.useState(false);
+  React.useEffect(() => {
+    if (!dirty) setDraft(parsePlacementSpec(config.gpgpuPlacement));
+  }, [config.gpgpuPlacement, dirty]);
+  const update = (next: PlacementSpec | null) => {
+    setDraft(next);
+    const raw = next ? JSON.stringify(next) : '';
+    if (!next || parsePlacementSpec(raw)) {
+      setDirty(false);
+      updateConfig('gpgpuPlacement', raw);
+    } else {
+      setDirty(true);
+    }
+  };
+  if (!draft) {
+    return (
+      <div className="mt-1">
+        <button
+          type="button"
+          onClick={() => update(defaultPlacementSpec())}
+          className="rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10"
+        >
+          配置を作成
+        </button>
+        {config.gpgpuPlacement !== '' && (
+          <div className="mt-1 text-[9px] text-amber-200/85">現在の配置記述は解釈できません（初期配置は従来の形状法則のままです）。</div>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="mt-1">
+      <Toggle
+        label="Placement Kind （配置の演算子）"
+        value={draft.kind}
+        options={[
+          { label: 'Grid', val: 'grid' as const },
+          { label: 'Ring', val: 'ring' as const },
+          { label: 'Path', val: 'path' as const },
+          { label: 'Surface', val: 'surface' as const },
+        ]}
+        onChange={(v) => update({ ...draft, kind: v })}
+      />
+      {draft.kind === 'grid' && (
+        <>
+          <Slider label="Spacing （間隔）" value={draft.spacing} min={0.05} max={5} step={0.05} onChange={(v) => update({ ...draft, spacing: v })} />
+          <Slider label="NX （0=自動）" value={draft.nx} min={0} max={64} step={1} onChange={(v) => update({ ...draft, nx: Math.round(v) })} />
+          <Slider label="NY （0=自動）" value={draft.ny} min={0} max={64} step={1} onChange={(v) => update({ ...draft, ny: Math.round(v) })} />
+          <Slider label="NZ （0=自動）" value={draft.nz} min={0} max={64} step={1} onChange={(v) => update({ ...draft, nz: Math.round(v) })} />
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">3軸とも指定した場合は NX×NY×NZ がそのまま点の総数になります（プール数と一致しないと解決できません）。</div>
+        </>
+      )}
+      {draft.kind === 'ring' && (
+        <>
+          <Slider label="Radius （半径）" value={draft.radius} min={0.1} max={5} step={0.05} onChange={(v) => update({ ...draft, radius: v })} />
+          <Slider label="Y （高さ）" value={draft.y} min={-3} max={3} step={0.05} onChange={(v) => update({ ...draft, y: v })} />
+          <Slider label="Phase （開始角）" value={draft.phase} min={0} max={6.283} step={0.05} onChange={(v) => update({ ...draft, phase: v })} />
+          <Slider label="Arc （弧の割合）" value={draft.arc} min={0.05} max={1} step={0.05} onChange={(v) => update({ ...draft, arc: v })} />
+        </>
+      )}
+      {draft.kind === 'path' && (
+        <>
+          <textarea
+            value={draft.svg}
+            onChange={(event) => update({ ...draft, svg: event.target.value })}
+            placeholder="SVG 文書（パスを含む）"
+            rows={3}
+            className="w-full rounded bg-black/40 border border-white/15 px-1.5 py-1 font-mono text-[10px] outline-none focus:border-white/40"
+          />
+          <Toggle
+            label="Subpath Mode"
+            value={draft.subpathMode}
+            options={[
+              { label: 'Proportional', val: 'proportional' as const },
+              { label: 'Even', val: 'even' as const },
+              { label: 'First', val: 'first' as const },
+            ]}
+            onChange={(v) => update({ ...draft, subpathMode: v })}
+          />
+        </>
+      )}
+      {draft.kind === 'surface' && (
+        <>
+          <Slider label="Radius （半径）" value={draft.radius} min={0.1} max={5} step={0.05} onChange={(v) => update({ ...draft, radius: v })} />
+          <Slider label="Y （中心の高さ）" value={draft.y} min={-3} max={3} step={0.05} onChange={(v) => update({ ...draft, y: v })} />
+        </>
+      )}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {dirty && <span className="text-[9px] text-amber-200/85">記述がまだ解釈できません（SVG を入れると自動で適用されます）。</span>}
+        <button
+          type="button"
+          onClick={() => update(null)}
+          className="rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10"
+        >
+          配置を解除
+        </button>
+      </div>
+    </div>
+  );
+};
+
 const DistributionSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
   const [distDraft, setDistDraft] = React.useState<string | null>(null);
   const resolvedOps = resolveDistributionOps(config);
@@ -44,6 +182,180 @@ const DistributionSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config
         0（既定）では何も変わりません。0 以外にするとリスポーンのハッシュ位相にシードが届き、再配置の散らばりがシード依存になります（CPU 側ベイクのシード gpgpuSeed とは別系統です）。
       </div>
     </>
+  );
+};
+
+/**
+ * Module stack section (unit MODULE-STACK): the emission
+ * stage's composition as an ordered list of module rows.
+ * While a stack is authored it is the composition — an
+ * unlisted or disabled stage resolves off at the emission
+ * assembly; the stack never turns a part on by itself.
+ * No stack = the legacy fixed composition.
+ */
+const ModuleStackSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const entries = React.useMemo(() => parseModuleStack(config.gpgpuModuleStack ?? ''), [config.gpgpuModuleStack]);
+  const save = (next: ModuleStackEntry[]) => updateConfig('gpgpuModuleStack', serializeModuleStack(next));
+  const move = (index: number, delta: number) => {
+    const next = [...entries];
+    const [item] = next.splice(index, 1);
+    next.splice(index + delta, 0, item);
+    save(next);
+  };
+  const missing = MODULE_STACK_IDS.filter((id) => !entries.some((e) => e.id === id));
+  return (
+    <div className="mb-2 rounded border border-white/10 bg-white/5 p-2">
+      <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">Module Stack （モジュールスタック — 放出段の構成）</div>
+      {entries.length === 0 && (
+        <div className="flex items-center gap-2">
+          <span className="flex-1 text-[10px] text-white/50">未設定（従来の固定構成）</span>
+          <button
+            type="button"
+            onClick={() => save(MODULE_STACK_IDS.map((id) => ({ id, enabled: true })))}
+            className="rounded border border-white/25 px-2 py-1 text-[9px] uppercase tracking-widest text-white/75 hover:bg-white/10"
+          >
+            スタックを作成
+          </button>
+        </div>
+      )}
+      {entries.map((entry, index) => (
+        <div key={entry.id} className="mb-1 flex items-center gap-2">
+          <label className="flex flex-1 items-center gap-1 text-[11px] text-white/85">
+            <input
+              type="checkbox"
+              checked={entry.enabled}
+              onChange={(e) => save(entries.map((en, i) => (i === index ? { ...en, enabled: e.target.checked } : en)))}
+            />
+            {MODULE_STACK_LABELS[entry.id]}
+          </label>
+          <button type="button" disabled={index === 0} onClick={() => move(index, -1)} className="rounded border border-white/25 px-2 py-0.5 text-[10px] text-white/80 hover:bg-white/10 disabled:opacity-30">▲</button>
+          <button type="button" disabled={index === entries.length - 1} onClick={() => move(index, 1)} className="rounded border border-white/25 px-2 py-0.5 text-[10px] text-white/80 hover:bg-white/10 disabled:opacity-30">▼</button>
+          <button type="button" onClick={() => save(entries.filter((_, i) => i !== index))} className="rounded border border-white/25 px-2 py-0.5 text-[9px] uppercase tracking-widest text-white/70 hover:bg-white/10">外す</button>
+        </div>
+      ))}
+      {entries.length > 0 && (
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          {missing.map((id: ModuleStackId) => (
+            <button key={id} type="button" onClick={() => save([...entries, { id, enabled: true }])} className="rounded border border-white/25 px-2 py-1 text-[9px] text-white/75 hover:bg-white/10">
+              + {MODULE_STACK_LABELS[id]}
+            </button>
+          ))}
+          <button type="button" onClick={() => save([])} className="rounded border border-white/25 px-2 py-1 text-[9px] uppercase tracking-widest text-white/70 hover:bg-white/10">スタックを消す</button>
+        </div>
+      )}
+      <p className="mt-1 text-[9px] leading-relaxed text-white/40">
+        スタックがある間は、それが放出段の構成です。列に無い・無効の段は、その段自身の設定が入っていても組み立てから外れます。スタックが段を勝手に有効にすることはありません（設定キー gpgpuModuleStack）。
+      </p>
+    </div>
+  );
+};
+
+/**
+ * Material layers section (unit MATERIAL-LAYER-STACK):
+ * the layer composition over the PBR resolution, authored
+ * as a bottom-up list. Collapsed to its summary by
+ * default. The composition folds at resolveLayeredPbrMaterial;
+ * masks are authored here as descriptors (see
+ * lib/gpgpuMaterialLayers.ts for what is consumed).
+ */
+const MaterialLayersSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const [open, setOpen] = React.useState(false);
+  const layers = React.useMemo(() => parseMaterialLayers(config.gpgpuMaterialLayers ?? ''), [config.gpgpuMaterialLayers]);
+  const save = (next: MaterialLayerDef[]) => updateConfig('gpgpuMaterialLayers', serializeMaterialLayers(next));
+  const patch = (index: number, p: Partial<MaterialLayerDef>) =>
+    save(layers.map((l, i) => (i === index ? { ...l, ...p } : l)));
+  const selectClass = 'cursor-pointer rounded border border-white/20 bg-black/40 px-2 py-1 text-[10px] text-white/90 outline-none focus:border-white/40';
+  const numClass = 'w-16 rounded bg-black/40 border border-white/15 px-1.5 py-1 text-[10px] outline-none focus:border-white/40';
+  return (
+    <div className="mt-3 border-t border-white/10 pt-3">
+      <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-center justify-between text-left">
+        <span className="text-[10px] uppercase tracking-widest font-medium opacity-70">Material Layers （材料レイヤー）</span>
+        <span className="text-[9px] text-white/50">{layers.length > 0 ? `${layers.length} 層` : '未設定（単層）'} {open ? '▲' : '▼'}</span>
+      </button>
+      {open && (
+        <div className="mt-2">
+          {layers.map((layer, index) => (
+            <div key={index} className="mb-2 rounded border border-white/10 p-2">
+              <div className="mb-1 flex items-center gap-2">
+                <input
+                  value={layer.name}
+                  onChange={(e) => patch(index, { name: e.target.value })}
+                  className="min-w-0 flex-1 rounded bg-black/40 border border-white/15 px-1.5 py-1 text-[10px] outline-none focus:border-white/40"
+                />
+                <button type="button" onClick={() => save(layers.filter((_, i) => i !== index))} className="rounded border border-white/25 px-2 py-1 text-[9px] uppercase tracking-widest text-white/70 hover:bg-white/10">削除</button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={layer.style ?? ''}
+                  onChange={(e) => patch(index, { style: e.target.value === '' ? undefined : (e.target.value as MaterialLayerDef['style']) })}
+                  className={selectClass}
+                >
+                  <option value="">スタイルなし</option>
+                  {MATERIAL_STYLES.map((s) => (<option key={s} value={s}>{s}</option>))}
+                </select>
+                <label className="flex items-center gap-1 text-[10px] text-white/70">
+                  色
+                  <input type="color" value={layer.baseColor ?? '#9e9ea3'} onChange={(e) => patch(index, { baseColor: e.target.value })} className="h-6 w-9 cursor-pointer rounded border border-white/15 bg-white/5" />
+                </label>
+                <label className="flex items-center gap-1 text-[10px] text-white/70">
+                  不透明度
+                  <input type="number" min={0} max={1} step={0.05} value={layer.opacity} onChange={(e) => patch(index, { opacity: Number(e.target.value) })} className={numClass} />
+                </label>
+                <label className="flex items-center gap-1 text-[10px] text-white/70">
+                  金属
+                  <input type="number" min={0} max={1} step={0.05} value={layer.metallic ?? ''} placeholder="—" onChange={(e) => patch(index, { metallic: e.target.value === '' ? undefined : Number(e.target.value) })} className={numClass} />
+                </label>
+                <label className="flex items-center gap-1 text-[10px] text-white/70">
+                  粗さ
+                  <input type="number" min={0} max={1} step={0.05} value={layer.roughness ?? ''} placeholder="—" onChange={(e) => patch(index, { roughness: e.target.value === '' ? undefined : Number(e.target.value) })} className={numClass} />
+                </label>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <select
+                  value={layer.mask?.kind ?? 'none'}
+                  onChange={(e) => {
+                    const kind = e.target.value;
+                    patch(index, { mask: kind === 'none' ? undefined : { kind: kind as NonNullable<MaterialLayerDef['mask']>['kind'], threshold: layer.mask?.threshold ?? 0.5, invert: layer.mask?.invert ?? false } });
+                  }}
+                  className={selectClass}
+                >
+                  {MATERIAL_LAYER_MASK_KINDS.map((k) => (<option key={k} value={k}>{k === 'none' ? 'マスクなし' : `マスク: ${k}`}</option>))}
+                </select>
+                {layer.mask && (
+                  <label className="flex items-center gap-1 text-[10px] text-white/70">
+                    閾値
+                    <input type="number" min={0} max={1} step={0.05} value={layer.mask.threshold} onChange={(e) => patch(index, { mask: { ...layer.mask!, threshold: Number(e.target.value) } })} className={numClass} />
+                  </label>
+                )}
+                <select
+                  value={layer.anchor ?? ''}
+                  onChange={(e) => patch(index, { anchor: e.target.value === '' ? undefined : e.target.value })}
+                  className={selectClass}
+                >
+                  <option value="">アンカーなし（下の積み上げから）</option>
+                  {layers.slice(0, index).map((l) => (<option key={l.name} value={l.name}>アンカー: {l.name}</option>))}
+                </select>
+                <label className="flex items-center gap-1 text-[10px] text-white/70">
+                  <input type="checkbox" checked={!!layer.exposed} onChange={(e) => patch(index, { exposed: e.target.checked })} />
+                  パラメータ公開
+                </label>
+              </div>
+            </div>
+          ))}
+          <button
+            type="button"
+            disabled={layers.length >= MATERIAL_LAYERS_MAX}
+            onClick={() => save([...layers, { name: `layer-${layers.length + 1}`, opacity: 1 }])}
+            className="rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10 disabled:opacity-40"
+          >
+            レイヤーを追加
+          </button>
+          <p className="mt-1 text-[9px] leading-relaxed text-white/40">
+            下から順に合成されます。層が指定しない項目は下の積み上げを引き継ぎます（アンカーで下の層の結果から始めることもできます）。マスクは記述として保持され、均一な材料の合成では未評価です（設定キー gpgpuMaterialLayers）。
+          </p>
+        </div>
+      )}
+    </div>
   );
 };
 
@@ -186,6 +498,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
             Directed はスポーンイベントの初速指定を一般化したものです。ベイク初速と、放出ゲートの解放フレーム（バーストで絞った粒子が生まれる瞬間）に適用されます。年齢リスポーンでは従来どおり速度リセットはしません。Cube は従来同一です。
           </div>
           <div className="mb-2 mt-3 text-[10px] uppercase tracking-widest font-medium opacity-70">Emission Source （放出源 — 文法2.0第2段E3）</div>
+          <ModuleStackSection config={config} updateConfig={updateConfig} />
           <Toggle
             label="Emit Source"
             value={config.gpgpuEmitSource}
@@ -194,9 +507,24 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
               { label: 'Morph Cloud', val: 'morph' },
               { label: 'Bitmap', val: 'bitmap' },
               { label: 'Path', val: 'path' },
+              { label: 'Shape Stack', val: 'stack' },
+              { label: 'Placement', val: 'placement' },
             ]}
             onChange={(v) => updateConfig('gpgpuEmitSource', v)}
           />
+          {config.gpgpuEmitSource === 'stack' && (
+            <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+              形状スタック（gpgpuShapeStack）の解決した点集合が初期雲になります。スタックの著述は形状の著述ウィンドウの「形状スタック」節で行います。解決できない記述（未設定・解釈不能・テキスト源のフォント未読込）の間は、初期配置は従来の形状法則のままで、リスポーン雲は発行されません。
+            </div>
+          )}
+          {config.gpgpuEmitSource === 'placement' && (
+            <>
+              <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+                配置文法（gpgpuPlacement）の解決した点集合が初期雲になります。解決できない記述（未設定・解釈不能・グリッドの総数がプール数と不一致）の間は、初期配置は従来の形状法則のままで、リスポーン雲は発行されません。
+              </div>
+              <PlacementBlock config={config} updateConfig={updateConfig} />
+            </>
+          )}
           {config.gpgpuEmitSource === 'bitmap' && (
             <>
               <Slider label="Bitmap Threshold" value={config.gpgpuEmitBitmapThreshold} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuEmitBitmapThreshold', v)} />
@@ -220,6 +548,23 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
           />
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
             発生源です。Shape は従来の形状法則（Emit Shape）。Morph Cloud はモーフ目標のサンプル雲から発生します（モーフ On/Off とは独立に雲をベイクします）。Bitmap はレイヤー2のメディア輝度マップから雲を作ります。Path はステアリングのパス点列（Path Follow と同じ資産）の上に発生し、ベイク初速はパスの接線方向です（リスポーンでは速度リセットなし、従来どおり）。Emit Mask はラスタマスク（Mask の設定）で発生位置を制限します: ベイク側はマスクグリッド、リスポーン側はマスクテクスチャ（Mask Source が必要）で判定します。Shape + Mask Off は従来同一です。
+          </div>
+          <div className="mb-2 mt-3 text-[10px] uppercase tracking-widest font-medium opacity-70">Secondary Emission （二次放出 — 泡・飛沫の生成文法）</div>
+          <div className="mb-1 text-[9px] font-medium uppercase tracking-wider opacity-60">Secondary Emission Rules (JSON)</div>
+          <textarea
+            value={config.gpgpuSecondaryEmission}
+            onChange={(e) => updateConfig('gpgpuSecondaryEmission', e.target.value)}
+            placeholder='{"rules":[{"perParent":2,"sdfMaxDist":1.5}]}'
+            rows={3}
+            spellCheck={false}
+            className="mb-2 w-full rounded border border-white/15 bg-black/30 px-2 py-1.5 font-mono text-[10px] leading-relaxed text-white/85 placeholder:text-white/25 focus:border-white/35 focus:outline-none"
+          />
+          <Slider label="Secondary Speed Min （親の速度の閾値）" value={config.gpgpuSecondarySpeedMin} min={0} max={50} step={0.5} onChange={(v) => updateConfig('gpgpuSecondarySpeedMin', v)} />
+          <Slider label="Secondary Age Min （親の年齢の閾値）" value={config.gpgpuSecondaryAgeMin} min={0} max={60} step={0.5} onChange={(v) => updateConfig('gpgpuSecondaryAgeMin', v)} />
+          <Slider label="Secondary Life （子の寿命）" value={config.gpgpuSecondaryLife} min={0.1} max={60} step={0.1} onChange={(v) => updateConfig('gpgpuSecondaryLife', v)} />
+          <Slider label="Secondary Spread （子の初速の散らばり）" value={config.gpgpuSecondarySpread} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuSecondarySpread', v)} />
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+            二次放出は親粒子から泡・飛沫の二次粒子を生む生成文法です（kin の生成とは別の家）。条件（速度・年齢の閾値、ルールの sdfMaxDist は SDF 面からの距離）を満たした親から、ルールの perParent 件ずつ子をベイクのプール先頭へ供給します。子の残り寿命は Secondary Life で年齢レーンに乗ります。空欄は従来同一です。
           </div>
           <Slider label="Gravity" value={config.gpgpuGravity} min={0} max={2} step={0.01} onChange={(v) => updateConfig('gpgpuGravity', v)} />
           <Slider label="Turbulence" value={config.gpgpuTurbulence} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuTurbulence', v)} />
@@ -424,6 +769,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
                 </>
               )}
             </div>
+            <MaterialLayersSection config={config} updateConfig={updateConfig} />
             <div className="mt-3 border-t border-white/10 pt-3">
               <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">PBR Render (PBR-2)</div>
               <Toggle

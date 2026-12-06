@@ -30,6 +30,20 @@ export const GlobalDisplayGpgpuForcesSection: React.FC<GlobalDisplayEffectsShare
     setView(next);
     try { localStorage.setItem(FORCES_VIEW_STORAGE_KEY, next); } catch { /* storage unavailable */ }
   };
+  // A settings-search reveal aimed at this tab cannot land while
+  // the forces unit shows the graph (the rows are not rendered).
+  // Switch this visit to the panel view so the reveal finds its
+  // row; the stored preference is left untouched, so the graph
+  // comes back on the next mount exactly as saved.
+  React.useEffect(() => {
+    if (view !== 'graph') return;
+    const onReveal = (e: Event) => {
+      const d = (e as CustomEvent).detail as { tab?: string } | undefined;
+      if (d?.tab === 'global') setView('panel');
+    };
+    window.addEventListener('kalokagathia:reveal-setting', onReveal);
+    return () => window.removeEventListener('kalokagathia:reveal-setting', onReveal);
+  }, [view]);
   return (
     <>
       <div className="mb-4 flex items-center gap-2">
@@ -50,7 +64,21 @@ export const GlobalDisplayGpgpuForcesSection: React.FC<GlobalDisplayEffectsShare
         </span>
       </div>
       {view === 'graph' ? (
-        <GpgpuForceOrderGraph config={config} updateConfig={updateConfig} />
+        <>
+          <div className="mb-4 flex items-center gap-3 rounded-md bg-[#171717] px-3 py-2">
+            <span className="flex-1 text-[11px] leading-relaxed text-white/60">
+              スライダ設定（Life System・N-Body Gravity など）は節表示にあります。
+            </span>
+            <button
+              type="button"
+              onClick={() => changeView('panel')}
+              className="rounded bg-white/[0.14] px-2.5 py-1 text-[10px] tracking-wider text-white transition-colors hover:bg-white/[0.22]"
+            >
+              節で開く
+            </button>
+          </div>
+          <GpgpuForceOrderGraph config={config} updateConfig={updateConfig} />
+        </>
       ) : (
         <>
           <GlobalDisplayGpgpuForcesCoreSection config={config} updateConfig={updateConfig} />

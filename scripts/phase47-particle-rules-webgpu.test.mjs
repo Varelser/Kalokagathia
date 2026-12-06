@@ -53,11 +53,11 @@ check('J7 force params carry the flags', src.includes('particleRulesEnabled?: bo
 
 // ── Pass layer + capability (behavioral, via esbuild bundle) ──
 const passesSrc = readFileSync(join(ROOT, 'components/gpgpuSimulationPasses.ts'), 'utf8');
-check('S1 passes feed both flags', passesSrc.includes('particleRulesEnabled: !!args.attrTex && hasEffectiveParticleRules(') && passesSrc.includes('particleRuleKillEnabled: !!args.attrTex && hasEffectiveParticleRules('));
+check('S1 passes feed both flags', passesSrc.includes('particleRulesEnabled: !!args.attrTex && hasEffectiveRulesWithSets(') && passesSrc.includes('particleRuleKillEnabled: !!args.attrTex && hasEffectiveRulesWithSets('));
 // Adjacency updated by the stage-1 WGSL slice: the live-rule
 // fields now sit between the baked kill flag and audioBlast.
 // The suppression semantics pinned here are unchanged.
-check('S2 passes keep the replica-stack suppression', passesSrc.includes("particleRulesHaveAction(config.gpgpuParticleRules ?? '', 'kill') && !args.suppressGroupKill,"));
+check('S2 passes keep the replica-stack suppression', passesSrc.includes("particleRulesHaveActionWithSets(config.gpgpuParticleRules ?? '', 'kill', config.gpgpuRuleSets ?? '') && !args.suppressGroupKill,"));
 
 try {
   await build({

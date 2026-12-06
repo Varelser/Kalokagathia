@@ -28,8 +28,22 @@ export const SORT_DEPTH_FRAG = /* glsl */ `
 // runDepthSortPass like the stock depth material (it writes
 // uPosTex / uViewMatrix); the three grid uniforms are baked
 // at material creation.
+//
+// The slot -> payload-texel decomposition in the shader is
+// INTEGER arithmetic. The float form (mod / floor of
+// k / uPayloadTexSizeF) mis-evaluated on the AMD/Metal path
+// for k = 3 at payload side 3: the quotient 3/3 came back a
+// hair below 1, floor gave 0 and mod gave 3, so slot 3
+// stored the payload uv (1.1667, 0.1667) instead of
+// (0.1667, 0.5) and payload texel 3 was never consumed
+// (GS-15 condition 1, component C; originating stage
+// determined 2026-12-06). Integer division and modulo are
+// exact on every path, and agree with the float form
+// wherever the float form happened to be exact, so the
+// paths that were already correct are unchanged.
 export const SPLAT_COLUMNS_SORT_DEPTH_FRAG = /* glsl */ `
   precision highp float;
+  precision highp int;
   uniform sampler2D uPosTex;
   uniform mat4 uViewMatrix;
   uniform float uSortTexSizeF;
@@ -37,12 +51,14 @@ export const SPLAT_COLUMNS_SORT_DEPTH_FRAG = /* glsl */ `
   uniform float uSplatCountF;
   varying vec2 vUv;
   void main() {
-    float k = floor(vUv.y * uSortTexSizeF) * uSortTexSizeF + floor(vUv.x * uSortTexSizeF);
-    if (k >= uSplatCountF) {
+    int sortSize = int(uSortTexSizeF + 0.5);
+    int k = int(floor(vUv.y * uSortTexSizeF)) * sortSize + int(floor(vUv.x * uSortTexSizeF));
+    if (k >= int(uSplatCountF + 0.5)) {
       gl_FragColor = vec4(0.0, 0.0, -1.0e18, 1.0);
       return;
     }
-    vec2 payloadUv = (vec2(mod(k, uPayloadTexSizeF), floor(k / uPayloadTexSizeF)) + 0.5) / uPayloadTexSizeF;
+    int payloadSize = int(uPayloadTexSizeF + 0.5);
+    vec2 payloadUv = (vec2(k % payloadSize, k / payloadSize) + 0.5) / uPayloadTexSizeF;
     vec3 pos = texture2D(uPosTex, payloadUv).xyz;
     float viewZ = -(uViewMatrix * vec4(pos, 1.0)).z;
     gl_FragColor = vec4(payloadUv.x, payloadUv.y, viewZ, 1.0);

@@ -1005,6 +1005,8 @@ const DESCRIPTIONS: Record<string, string> = {
   gpgpuPathFollowSpeeds: 'パスごとの追従速度の列（番号順、速度単位。無い番号は既定速度2）',
   gpgpuPathFollowAttachEnabled: 'パス付着の保持の有効化（属性 pathAttachArc／pathAttachPath に付着状態を持つ粒子を、そのパスの弧位置の点へバネで保持する。属性名は第1属性セットのスロットに置くこと）',
   gpgpuPathFollowAttachStrength: 'パス付着の保持のバネの強さ',
+  gpgpuPathFollowAttachRadius: 'パス付着の捕捉距離（未付着の粒子が選択パスへこの距離まで近づくと保持が掛かる。0で自動捕捉なし＝従来同一）',
+  gpgpuPathFollowAttachRelease: 'パス付着の解放距離（付着点からこの距離を超えると保持が掛からない。0で解放なし＝従来同一）',
   gpgpuSteerSeekPathSlot: 'パス資産の選択スロット（-1=全粒子がパス0、0〜3=その属性スロットの値でパスを等帯域選択。群衆レーンと同じ規律、文法2.0第2段B2）',
   gpgpuMorphStampSpacing: 'スタンプ配置（path mode=stamp）: 間隔（パス全長に対する割合。個数は round(1/間隔)、最大64）',
   gpgpuMorphStampSize: 'スタンプ配置: 形状の大きさ（正規化空間の半径）',

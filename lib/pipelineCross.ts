@@ -430,6 +430,7 @@ Readonly<Record<PipelineValueType, { supported: boolean; reason: string }>> = {
   Display: { supported: false, reason: 'Display values are produced (.a) but their consumer reads the WebGL REP texture.' },
   List: { supported: false, reason: 'Lists are static authoring-time values (WP28 stage 1); they are expanded at compile time and never supplied to a live route.' },
   Shape: { supported: false, reason: 'Shape values are authoring-time recipes (geometry region stage 1); the evaluator materialises point sets on the CPU and they are never supplied to a live route.' },
+  Tree: { supported: false, reason: 'Trees are static authoring-time values (DATA-TREE); they are folded at compile time like lists and never supplied to a live route.' },
 };
 
 /** Condition variables with no WGSL home (the resolver in

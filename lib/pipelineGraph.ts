@@ -66,10 +66,11 @@ export type PipelineValueType =
   | 'Group'
   | 'Display'
   | 'List'
+  | 'Tree'
   | 'Shape';
 
 export const PIPELINE_VALUE_TYPES: readonly PipelineValueType[] = [
-  'Scalar', 'Vec3', 'Bool', 'StateId', 'Mask', 'Group', 'Display', 'List', 'Shape',
+  'Scalar', 'Vec3', 'Bool', 'StateId', 'Mask', 'Group', 'Display', 'List', 'Tree', 'Shape',
 ];
 
 /** The only sanctioned implicit conversions (分岐D). */
@@ -163,6 +164,19 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
       inputs: [port('lo', 'Scalar'), port('hi', 'Scalar'), port('count', 'Scalar')],
       outputs: [port('list', 'List')],
     },
+    {
+      kind: 'tree-named', category: 'source', label: 'Named Tree',
+      inputs: [], outputs: [port('tree', 'Tree')],
+    },
+    {
+      // Script operator (unit SCRIPT-OPERATOR): a Python
+      // source (params.code) whose baked numeric result
+      // (params.result, produced by the script-bake route)
+      // is the node's static List value. Evaluation is
+      // authoring-time only; see lib/pipelineListEval.ts.
+      kind: 'script', category: 'source', label: 'Script',
+      inputs: [], outputs: [port('list', 'List')],
+    },
     // -- container (分岐B) -----------------------------------------------------
     {
       kind: 'rule-box', category: 'container', label: 'Rule',
@@ -233,6 +247,18 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
     {
       kind: 'list-length', category: 'logic', label: 'List Length',
       inputs: [port('list', 'List')], outputs: [port('value', 'Scalar')],
+    },
+    {
+      kind: 'tree-graft', category: 'logic', label: 'Tree Graft',
+      inputs: [port('tree', 'Tree')], outputs: [port('tree', 'Tree')],
+    },
+    {
+      kind: 'tree-flatten', category: 'logic', label: 'Tree Flatten',
+      inputs: [port('tree', 'Tree')], outputs: [port('tree', 'Tree')],
+    },
+    {
+      kind: 'tree-item', category: 'logic', label: 'Tree Item',
+      inputs: [port('tree', 'Tree')], outputs: [port('list', 'List')],
     },
     {
       kind: 'logic-xor', category: 'logic', label: 'Xor',

@@ -373,6 +373,31 @@ const VEL_FRAG_TAIL_FLUID_BLOCK = /* glsl */ `
 `;
 const VEL_FRAG_TAIL_FLUID_BLOCK_RETURNED = /* glsl */ `    // Fluid Advection — returned (B-REM fluid pair): the fluid field is not requested, so uFluidEnabled resolves false and this block never ran; the uFluidTex / uFlipBaseTex samplers are returned (see the preamble predicates).
 `;
+const VEL_FRAG_TAIL_PYRO_BLOCK = /* glsl */ `
+    // Pyro grid coupling (Phase CB): G2P transfer from the 3D
+    // grid solver, in the FLIP pattern above but on all three
+    // components — the grid solves y motion too. PIC takes the
+    // grid velocity itself; FLIP takes the particle velocity
+    // plus the grid's change this step (projected minus the
+    // pre-projection base). The scale converts the grid's
+    // cells/second into the particle velocity unit: a cell is
+    // 2*bounceRadius/N world units and the position pass
+    // integrates vel * dt * 60, so one vel unit is 60 world
+    // units/second (uPyroGridVelScale is set CPU-side from
+    // lib/pyroGrid.ts pyroGridVelScale). The block is skipped
+    // entirely unless the grid is live and its blend key > 0.
+    if (uPyroGridCouple) {
+      vec3 cellPos = pyroCellOfWorld(pos);
+      vec3 gridVel = pyroSample(uPyroGridVelTex, cellPos).xyz;
+      vec3 baseVel = pyroSample(uPyroGridBaseTex, cellPos).xyz;
+      vec3 picVel = gridVel * uPyroGridVelScale;
+      vec3 flipVel = vel + (gridVel - baseVel) * uPyroGridVelScale;
+      vec3 target = mix(picVel, flipVel, uPyroGridBlend);
+      vel = mix(vel, target, uPyroGridTransfer);
+    }
+`;
+const VEL_FRAG_TAIL_PYRO_BLOCK_RETURNED = /* glsl */ `    // Pyro grid coupling — returned (B-REM-6 pyro pair): the grid is not requested, so uPyroGridCouple resolves false and this block never ran; the uPyroGridVelTex / uPyroGridBaseTex samplers are returned (see the preamble predicate).
+`;
 const VEL_FRAG_TAIL_FLIP3D_COUPLE = /* glsl */ `    // FLIP 3D coupling (Phase 19 stage 2): G2P transfer from
     // the 3D FLIP solver, placed after the Pyro coupling (the
     // design's ordering: the legacy field -> pyro -> flip3d
@@ -504,6 +529,12 @@ export interface VelocityTailVariantOptions {
   // the flip3d chunk) is stubbed out, matching the
   // preamble give-backs of the same name.
   fluidSamplerReturned?: boolean;
+  // B-REM-6 pyro pair (2026-12-04): while the pyro grid
+  // coupling is not requested, the stock tail's coupling
+  // block (the only reader of uPyroGridVelTex /
+  // uPyroGridBaseTex) is stubbed out, matching the
+  // preamble give-back of the same name.
+  pyroGridSamplerReturned?: boolean;
   // Ocean live supply (OCEAN stage 2): the buoyancy /
   // surface-flow block, spliced before the final write.
   ocean?: boolean;
@@ -731,9 +762,12 @@ export function buildVelocityTail(options?: VelocityTailVariantOptions): string 
       VEL_FRAG_TAIL_LOCAL_TIME_BLOCK + VEL_FRAG_TAIL_FORCE_OVER_LIFETIME_ANCHOR,
     );
   }
-  const head = options?.fluidSamplerReturned
-    ? VEL_FRAG_TAIL_HEAD.replace(VEL_FRAG_TAIL_FLUID_BLOCK, VEL_FRAG_TAIL_FLUID_BLOCK_RETURNED)
+  const headWithPyro = options?.pyroGridSamplerReturned
+    ? VEL_FRAG_TAIL_HEAD.replace(VEL_FRAG_TAIL_PYRO_BLOCK, VEL_FRAG_TAIL_PYRO_BLOCK_RETURNED)
     : VEL_FRAG_TAIL_HEAD;
+  const head = options?.fluidSamplerReturned
+    ? headWithPyro.replace(VEL_FRAG_TAIL_FLUID_BLOCK, VEL_FRAG_TAIL_FLUID_BLOCK_RETURNED)
+    : headWithPyro;
   return head
     + (options?.flip3dCouple ? VEL_FRAG_TAIL_FLIP3D_COUPLE : '')
     + rest;

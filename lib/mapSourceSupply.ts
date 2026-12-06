@@ -821,6 +821,16 @@ export function getEdgeCaptureTextureState(): MapImageTextureState {
 
 let flowFieldTexture: THREE.DataTexture | null = null;
 
+// GS-07 latency countermeasures (C8, 2026-12-06): the
+// diagnostic mirror of the published field — the field
+// itself (CPU arrays) and a publication sequence number,
+// retained so the diag hook can report which field
+// generation the steps are binding and what its mean
+// vector is, without a GPU readback. Read-only: nothing
+// in the supply path consumes it.
+let flowFieldDiagField: FlowField | null = null;
+let flowFieldPublishSeq = 0;
+
 /** Publish the latest estimated flow field (or clear the supply
  *  with null). The texture is rebuilt when the field's size
  *  changes and updated in place otherwise. Registration follows
@@ -829,8 +839,11 @@ let flowFieldTexture: THREE.DataTexture | null = null;
 export function registerFlowField(field: FlowField | null): void {
   if (!field) {
     flowFieldTexture = null;
+    flowFieldDiagField = null;
     return;
   }
+  flowFieldDiagField = field;
+  flowFieldPublishSeq += 1;
   const data = packFlowField(field);
   if (flowFieldTexture && flowFieldTexture.image.width === field.width && flowFieldTexture.image.height === field.height) {
     (flowFieldTexture.image.data as Uint8Array).set(data);
@@ -858,6 +871,71 @@ export function getFlowFieldTexture(config: ParticleConfig): THREE.Texture | nul
   if (!configUsesFlowSupply(config)) return null;
   const state = getFlowFieldTextureState();
   return state.ready ? state.texture : null;
+}
+
+/** C8 diagnostic snapshot of the currently published flow
+ *  field: the publication sequence, the full-frame mean
+ *  vector and mean speed (px/frame, image order — u right,
+ *  v down), and the same means over an optional texel ROI
+ *  (image order, clamped to the field). `ready` mirrors
+ *  the texture state. With no field published the means
+ *  are 0 and ready is false. A pure CPU read of the
+ *  retained field — the measurement's attribution
+ *  instrument for "the field did / did not reach the
+ *  step", never a supply consumer. */
+export interface FlowFieldDiag {
+  ready: boolean;
+  seq: number;
+  width: number;
+  height: number;
+  meanU: number;
+  meanV: number;
+  meanSpeed: number;
+  roi: { x0: number; y0: number; x1: number; y1: number; meanU: number; meanV: number; meanSpeed: number } | null;
+}
+
+export function getFlowFieldDiag(roi?: { x0: number; y0: number; x1: number; y1: number }): FlowFieldDiag {
+  const field = flowFieldDiagField;
+  const diag: FlowFieldDiag = {
+    ready: flowFieldTexture !== null,
+    seq: flowFieldPublishSeq,
+    width: field ? field.width : 0,
+    height: field ? field.height : 0,
+    meanU: 0,
+    meanV: 0,
+    meanSpeed: 0,
+    roi: null,
+  };
+  if (!field) return diag;
+  const { width: w, height: h, u, v } = field;
+  const means = (x0: number, y0: number, x1: number, y1: number) => {
+    let su = 0;
+    let sv = 0;
+    let ss = 0;
+    let n = 0;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = y * w + x;
+        su += u[i];
+        sv += v[i];
+        ss += Math.hypot(u[i], v[i]);
+        n += 1;
+      }
+    }
+    return n > 0 ? { meanU: su / n, meanV: sv / n, meanSpeed: ss / n } : { meanU: 0, meanV: 0, meanSpeed: 0 };
+  };
+  const full = means(0, 0, w, h);
+  diag.meanU = full.meanU;
+  diag.meanV = full.meanV;
+  diag.meanSpeed = full.meanSpeed;
+  if (roi) {
+    const x0 = Math.min(Math.max(Math.floor(roi.x0), 0), w);
+    const y0 = Math.min(Math.max(Math.floor(roi.y0), 0), h);
+    const x1 = Math.min(Math.max(Math.ceil(roi.x1), x0), w);
+    const y1 = Math.min(Math.max(Math.ceil(roi.y1), y0), h);
+    diag.roi = { x0, y0, x1, y1, ...means(x0, y0, x1, y1) };
+  }
+  return diag;
 }
 
 // ---------------------------------------------------------------------------

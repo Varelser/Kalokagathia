@@ -618,6 +618,8 @@ export const PARAMETER_CATALOG: ParameterCatalogEntry[] = [
   { key: 'gpgpuPathFollowStrength', label: "Path Follow Strength", tab: 'global', min: 0, max: 5, step: 0.05 },
   { key: 'gpgpuPathFollowPathIndex', label: "Path Follow Path Index", tab: 'global', min: 0, max: 7, step: 1 },
   { key: 'gpgpuPathFollowAttachStrength', label: "Path Attach Strength", tab: 'global', min: 0, max: 5, step: 0.05 },
+  { key: 'gpgpuPathFollowAttachRadius', label: "Path Attach Radius", tab: 'global', min: 0, max: 100, step: 0.5 },
+  { key: 'gpgpuPathFollowAttachRelease', label: "Path Attach Release", tab: 'global', min: 0, max: 100, step: 0.5 },
   { key: 'gpgpuTurbulence', label: "Turbulence", tab: 'global', min: 0, max: 1, step: 0.01 },
   { key: 'gpgpuMetaballUpdateSkip', label: "Update Skip (Frames)", tab: 'global', min: 1, max: 10, step: 1 },
   { key: 'gpgpuTrailVelocityScale', label: "Velocity Scale", tab: 'global', min: 0, max: 1, step: 0.01 },

@@ -108,6 +108,33 @@ import {
  * the manifest must agree with the arrays, and every
  * frame's FNV-1a hash must match the manifest's
  * frameHashes. Anything else refuses with the reason.
+ *
+ * The PolyMesh form (S2R leg F premise, added after the
+ * Points form above): encodeAlembicPolyMesh writes the
+ * same frame sequence as ONE PolyMesh object whose
+ * vertices ARE the particles and which carries no faces
+ * (".faceIndices" / ".faceCounts" are written as empty
+ * int32 arrays for every sample — the facelessness is
+ * this form's definition, not an omission). It exists
+ * because Blender's Alembic export cannot carry a Points
+ * object back out (column 67 measured this), while a
+ * PolyMesh round trip through Blender closes in the
+ * product reader unchanged (the reader finds the ".geom"
+ * compound's "P" by structure, so the schema difference
+ * is invisible to it). The form's scope is exactly the
+ * leg-F read-back scope the registration fixes: the
+ * positions and the frame structure. Velocities, ids and
+ * attributes are NOT carried — never invent what the
+ * form does not hold; a caller that needs them uses the
+ * Points form. The Ogawa core (tree, sample storage,
+ * hash chain, archive assembly) is shared with the
+ * Points form, whose output is unchanged byte for byte.
+ * The PolyMesh schema follows the same primary basis as
+ * the Points schema above (AbcGeom OPolyMesh): the
+ * object's ".geom" compound (schema=AbcGeom_PolyMesh_v1)
+ * holds, in the library's own creation order,
+ * ".selfBnds", "P" (float32[3]), ".faceIndices" (int32)
+ * and ".faceCounts" (int32).
  */
 
 /* ---------------- format constants ---------------- */
@@ -125,6 +152,7 @@ export const ALEMBIC_FILE_NAME = 'monosphere-state-cache.abc';
 
 /** PlainOldDataType codes (AbcCoreAbstract). */
 const POD = {
+  int32: 6,
   uint64: 7,
   float32: 10,
   float64: 11,
@@ -152,6 +180,21 @@ export const ALEMBIC_CHANNEL_MAPPING: readonly AlembicChannelMappingEntry[] = [
   { canonical: '(その他の属性列)', alembicName: '.arbGeomParams/(属性名そのまま)', alembicType: 'float32[1]', origin: 'stored', note: 'manifest の宣言順に同名の float GeomParam として書く。名前に "/" を含む属性は Alembic のプロパティ名にできないため、理由つきで拒否する（黙って改名しない）。' },
   { canonical: 'id', alembicName: '.pointIds', alembicType: 'uint64[1]', origin: 'generated', note: '正本形式に ID の実体は無い（粒子＝そのインデックス）ため、書き出し時に粒子インデックスから生成する。PRT の ID チャンネルと同じ扱い。' },
   { canonical: 'bounds', alembicName: '.selfBnds', alembicType: 'float64[6] (scalar)', origin: 'derived', note: 'フレームごとの位置の最小・最大から導出する境界。公式スキーマが呼び出し側から渡されない場合に自ら計算する値で、捏造ではなく位置からの決定的な導出。' },
+];
+
+/**
+ * The PolyMesh form's mapping (S2R leg F): the same
+ * positions, carried as mesh vertices instead of points.
+ * The form's scope is positions + frame structure only;
+ * what the Points form carries beyond that is listed
+ * here as deliberately not written, never silently
+ * dropped.
+ */
+export const ALEMBIC_POLYMESH_CHANNEL_MAPPING: readonly AlembicChannelMappingEntry[] = [
+  { canonical: 'positions', alembicName: 'P', alembicType: 'float32[3]', origin: 'stored', note: '位置。PolyMesh スキーマの必須プロパティ（.geom 直下）で、頂点＝粒子として書く。' },
+  { canonical: 'faces', alembicName: '.faceIndices / .faceCounts', alembicType: 'int32[1]', origin: 'derived', note: '面は常に空（全サンプルで要素数 0 の配列として書く）。面なしがこの形の定義であり、製品座標の粒子位置だけを運ぶための形。' },
+  { canonical: 'bounds', alembicName: '.selfBnds', alembicType: 'float64[6] (scalar)', origin: 'derived', note: 'Points 形と同じく、フレームごとの位置の最小・最大から導出する境界。' },
+  { canonical: 'velocities / id / attributes', alembicName: '（書かない）', alembicType: '-', origin: 'stored', note: 'この形の範囲は位置とフレーム構造だけ（S2R 脚F の読み戻し範囲）。速度・ID・属性が要る場合は Points 形を使う。黙って落とすのではなく、書かないことをここに明記する。' },
 ];
 
 /* ---------------- 64-bit helpers (BigInt) ---------------- */
@@ -421,6 +464,14 @@ const POINTS_SCHEMA_METADATA = {
 const POINTS_OBJECT_METADATA = {
   ...POINTS_SCHEMA_METADATA,
   schemaObjTitle: 'AbcGeom_Points_v1:.geom',
+};
+const POLYMESH_SCHEMA_METADATA = {
+  schema: 'AbcGeom_PolyMesh_v1',
+  schemaBaseType: 'AbcGeom_GeomBase_v1',
+};
+const POLYMESH_OBJECT_METADATA = {
+  ...POLYMESH_SCHEMA_METADATA,
+  schemaObjTitle: 'AbcGeom_PolyMesh_v1:.geom',
 };
 const GEOM_PARAM_METADATA = {
   arrayExtent: '1',
@@ -854,6 +905,148 @@ function writeObjectHeader(name: string, metaData: string): Uint8Array {
   return new Uint8Array(out);
 }
 
+// Object assembly (OwData): group = [compound group,
+// child object groups..., headers data]. The headers
+// data = child object headers + properties hash +
+// children hash (32 bytes).
+function buildObjectNode(args: {
+  compound: PropertyBuild;
+  compoundChildHashes: [bigint, bigint][];
+  children: { node: OgawaNode; name: string; metaData: string; hash: [bigint, bigint] }[];
+}): { node: OgawaNode; hash: [bigint, bigint] } {
+  const propertiesHashWords = new SpookyHash128();
+  if (args.compoundChildHashes.length > 0) {
+    propertiesHashWords.update(concatBytes(
+      args.compoundChildHashes.map((h) => u64PairToBytes(h[0], h[1]))));
+  }
+  const propertiesHash = propertiesHashWords.final();
+  let childrenHash: [bigint, bigint] = [0n, 0n];
+  if (args.children.length > 0) {
+    const h = new SpookyHash128();
+    h.update(concatBytes(args.children.map((c) => u64PairToBytes(c.hash[0], c.hash[1]))));
+    childrenHash = h.final();
+  }
+  const headersData = concatBytes([
+    ...args.children.map((c) => writeObjectHeader(c.name, c.metaData)),
+    u64PairToBytes(propertiesHash[0], propertiesHash[1]),
+    u64PairToBytes(childrenHash[0], childrenHash[1]),
+  ]);
+  const node = groupNode([
+    args.compound.node,
+    ...args.children.map((c) => c.node),
+    dataNode(headersData),
+  ]);
+  return { node, hash: propertiesHash };
+}
+
+function objectHash(args: {
+  childHashes: [bigint, bigint][];
+  propertiesHash: [bigint, bigint];
+  metaData: string;
+  name: string;
+}): [bigint, bigint] {
+  const hash = new SpookyHash128();
+  if (args.childHashes.length > 0) {
+    hash.update(concatBytes(args.childHashes.map((h) => u64PairToBytes(h[0], h[1]))));
+  }
+  // Final for the children hash is computed on a COPY
+  // of the state in the library (Final does not
+  // invalidate), then the state continues with the
+  // properties hash bytes. SpookyHash128 here is
+  // buffer-based, so emulate: the continuing state is
+  // (children words || properties hash || metadata ||
+  // name) hashed as one short message ONLY when the
+  // children-words part is present; with no children
+  // the library's state at Update(propertiesHash) time
+  // is still empty. Both cases equal one Short over
+  // the concatenation, because Final on the buffered
+  // prefix does not alter the buffer.
+  hash.update(u64PairToBytes(args.propertiesHash[0], args.propertiesHash[1]));
+  if (args.metaData.length > 0) hash.update(textEncoder.encode(args.metaData));
+  hash.update(textEncoder.encode(args.name));
+  return hash.final();
+}
+
+/**
+ * Archive assembly, shared by the Points form and the
+ * PolyMesh form: the schema object's top compound holds
+ * exactly one property (".geom" itself), the archive's
+ * root object holds that one child object, and the root
+ * group is [ogawa file version, library version, top
+ * object group, archive metadata, time samplings,
+ * indexed metadata (empty)].
+ */
+function assembleArchive(args: {
+  objectName: string;
+  objectMetaData: string;
+  geom: PropertyBuild;
+  timeSampling: TimeSamplingInfo;
+}): ArrayBuffer {
+  // The schema object's top compound holds exactly one
+  // property: ".geom" itself.
+  const topCompound = buildCompoundProperty({
+    name: '', metaData: '', properties: [args.geom],
+  });
+  const objectBuilt = buildObjectNode({
+    compound: topCompound,
+    compoundChildHashes: [args.geom.hash],
+    children: [],
+  });
+  const objectHashValue = objectHash({
+    childHashes: [],
+    propertiesHash: objectBuilt.hash,
+    metaData: args.objectMetaData,
+    name: args.objectName,
+  });
+
+  const topCompoundEmpty = buildCompoundProperty({
+    name: '', metaData: '', properties: [],
+  });
+  const topBuilt = buildObjectNode({
+    compound: topCompoundEmpty,
+    compoundChildHashes: [],
+    children: [{
+      node: objectBuilt.node,
+      name: args.objectName,
+      metaData: args.objectMetaData,
+      hash: objectHashValue,
+    }],
+  });
+
+  // Time samplings stream: the default sampling (index 0)
+  // then ours (index 1), each WriteTimeSampling-shaped.
+  const defaultTimeSampling: TimeSamplingInfo = {
+    maxSample: 0, timePerCycle: 1, storedTimes: [0],
+  };
+  const tsStreamParts: Uint8Array[] = [];
+  for (const ts of [defaultTimeSampling, args.timeSampling]) {
+    const part = new Uint8Array(4 + 8 + 4 + ts.storedTimes.length * 8);
+    const view = new DataView(part.buffer);
+    view.setUint32(0, ts.maxSample, true);
+    view.setFloat64(4, ts.timePerCycle, true);
+    view.setUint32(12, ts.storedTimes.length, true);
+    ts.storedTimes.forEach((t, i) => view.setFloat64(16 + i * 8, t, true));
+    tsStreamParts.push(part);
+  }
+
+  const int32Data = (value: number): OgawaNode => {
+    const bytes = new Uint8Array(4);
+    new DataView(bytes.buffer).setInt32(0, value, true);
+    return dataNode(bytes);
+  };
+
+  const root = groupNode([
+    int32Data(ALEMBIC_OGAWA_FILE_VERSION),
+    int32Data(ALEMBIC_FORMAT_LIBRARY_VERSION),
+    topBuilt.node,
+    dataNode(textEncoder.encode(serializeMetaData(ARCHIVE_METADATA))),
+    dataNode(concatBytes(tsStreamParts)),
+    emptyDataNode(),
+  ]);
+
+  return serializeOgawa(root);
+}
+
 /* ---------------- cache validation ---------------- */
 
 export type AlembicEncodeResult =
@@ -953,9 +1146,6 @@ export function encodeAlembic(cache: StateCacheData): AlembicEncodeResult {
     timePerCycle: 1 / manifest.fps,
     storedTimes: [manifest.startFrame / manifest.fps],
   };
-  const defaultTimeSampling: TimeSamplingInfo = {
-    maxSample: 0, timePerCycle: 1, storedTimes: [0],
-  };
   const TS_INDEX = 1;
   const sampleMap = new WrittenSampleMap();
 
@@ -1015,130 +1205,132 @@ export function encodeAlembic(cache: StateCacheData): AlembicEncodeResult {
     properties: geomProperties,
   });
 
-  // The Points object's top compound holds exactly one
-  // property: ".geom" itself.
-  const topCompound = buildCompoundProperty({
-    name: '', metaData: '', properties: [geom],
-  });
-
-  // Object assembly (OwData): group = [compound group,
-  // child object groups..., headers data]. The headers
-  // data = child object headers + properties hash +
-  // children hash (32 bytes).
-  const buildObjectNode = (args: {
-    compound: PropertyBuild;
-    compoundChildHashes: [bigint, bigint][];
-    children: { node: OgawaNode; name: string; metaData: string; hash: [bigint, bigint] }[];
-  }): { node: OgawaNode; hash: [bigint, bigint] } => {
-    const propertiesHashWords = new SpookyHash128();
-    if (args.compoundChildHashes.length > 0) {
-      propertiesHashWords.update(concatBytes(
-        args.compoundChildHashes.map((h) => u64PairToBytes(h[0], h[1]))));
-    }
-    const propertiesHash = propertiesHashWords.final();
-    let childrenHash: [bigint, bigint] = [0n, 0n];
-    if (args.children.length > 0) {
-      const h = new SpookyHash128();
-      h.update(concatBytes(args.children.map((c) => u64PairToBytes(c.hash[0], c.hash[1]))));
-      childrenHash = h.final();
-    }
-    const headersData = concatBytes([
-      ...args.children.map((c) => writeObjectHeader(c.name, c.metaData)),
-      u64PairToBytes(propertiesHash[0], propertiesHash[1]),
-      u64PairToBytes(childrenHash[0], childrenHash[1]),
-    ]);
-    const node = groupNode([
-      args.compound.node,
-      ...args.children.map((c) => c.node),
-      dataNode(headersData),
-    ]);
-    return { node, hash: propertiesHash };
+  return {
+    ok: true,
+    buffer: assembleArchive({
+      objectName: ALEMBIC_POINTS_OBJECT_NAME,
+      objectMetaData: serializeMetaData(POINTS_OBJECT_METADATA),
+      geom,
+      timeSampling,
+    }),
   };
+}
 
-  const objectHash = (args: {
-    childHashes: [bigint, bigint][];
-    propertiesHash: [bigint, bigint];
-    metaData: string;
-    name: string;
-  }): [bigint, bigint] => {
-    const hash = new SpookyHash128();
-    if (args.childHashes.length > 0) {
-      hash.update(concatBytes(args.childHashes.map((h) => u64PairToBytes(h[0], h[1]))));
+export const ALEMBIC_POLYMESH_OBJECT_NAME = 'particles';
+export const ALEMBIC_POLYMESH_FILE_NAME = 'monosphere-state-cache-polymesh.abc';
+
+export interface AlembicPolyMeshInput {
+  /** Per-frame particle positions (count x 3 each). Every
+   *  frame must hold the same particle count: the form is
+   *  one mesh whose vertices move, so a count change has
+   *  no representation in it. */
+  frames: Float32Array[];
+  fps: number;
+  /** Index of the first frame in the source sequence;
+   *  the time sampling's first stored time is
+   *  startFrame / fps. Defaults to 0. */
+  startFrame?: number;
+}
+
+/**
+ * Encode a frame sequence of particle positions as one
+ * Alembic (.abc) file in the PolyMesh form: one object
+ * ("particles") whose ".geom" compound (schema
+ * AbcGeom_PolyMesh_v1) carries the positions as the
+ * mesh's "P" and empty ".faceIndices" / ".faceCounts"
+ * arrays for every sample — vertices are the particles
+ * and there are no faces, by construction. A uniform
+ * TimeSampling covers all frames, exactly as in the
+ * Points form. The input is raw position frames rather
+ * than the canonical cache: this form's scope is the
+ * positions and the frame structure only (see the
+ * header), so it neither needs nor invents the rest of
+ * the canonical form. The refusal discipline is the
+ * same as the Points form's: an input that cannot be
+ * represented (no frames, a non-positive fps, ragged or
+ * non-finite positions) refuses with the reason.
+ */
+export function encodeAlembicPolyMesh(input: AlembicPolyMeshInput): AlembicEncodeResult {
+  const frames = input?.frames;
+  if (!Array.isArray(frames) || frames.length === 0) {
+    return fail('位置フレームが1つも無いため、PolyMesh 形へ変換できません。');
+  }
+  if (!Number.isFinite(input.fps) || input.fps <= 0) {
+    return fail('fps が不正なため、PolyMesh 形へ変換できません。');
+  }
+  const startFrame = input.startFrame ?? 0;
+  if (!Number.isInteger(startFrame) || startFrame < 0) {
+    return fail('開始フレームが不正なため、PolyMesh 形へ変換できません。');
+  }
+  const frameValues = frames[0]?.length ?? 0;
+  if (frameValues === 0 || frameValues % 3 !== 0) {
+    return fail('フレームの位置の長さが粒子数×3 になっていないため、PolyMesh 形へ変換できません。');
+  }
+  const count = frameValues / 3;
+  for (let f = 0; f < frames.length; f++) {
+    if (frames[f].length !== frameValues) {
+      return fail(`フレーム ${f} の粒子数が他のフレームと一致しないため、PolyMesh 形へ変換できません（この形は頂点数が全フレームで同じメッシュとして書きます）。`);
     }
-    // Final for the children hash is computed on a COPY
-    // of the state in the library (Final does not
-    // invalidate), then the state continues with the
-    // properties hash bytes. SpookyHash128 here is
-    // buffer-based, so emulate: the continuing state is
-    // (children words || properties hash || metadata ||
-    // name) hashed as one short message ONLY when the
-    // children-words part is present; with no children
-    // the library's state at Update(propertiesHash) time
-    // is still empty. Both cases equal one Short over
-    // the concatenation, because Final on the buffered
-    // prefix does not alter the buffer.
-    hash.update(u64PairToBytes(args.propertiesHash[0], args.propertiesHash[1]));
-    if (args.metaData.length > 0) hash.update(textEncoder.encode(args.metaData));
-    hash.update(textEncoder.encode(args.name));
-    return hash.final();
-  };
-
-  const pointsObjectMetaData = serializeMetaData(POINTS_OBJECT_METADATA);
-  const particlesBuilt = buildObjectNode({
-    compound: topCompound,
-    compoundChildHashes: [geom.hash],
-    children: [],
-  });
-  const particlesHash = objectHash({
-    childHashes: [],
-    propertiesHash: particlesBuilt.hash,
-    metaData: pointsObjectMetaData,
-    name: ALEMBIC_POINTS_OBJECT_NAME,
-  });
-
-  const topCompoundEmpty = buildCompoundProperty({
-    name: '', metaData: '', properties: [],
-  });
-  const topBuilt = buildObjectNode({
-    compound: topCompoundEmpty,
-    compoundChildHashes: [],
-    children: [{
-      node: particlesBuilt.node,
-      name: ALEMBIC_POINTS_OBJECT_NAME,
-      metaData: pointsObjectMetaData,
-      hash: particlesHash,
-    }],
-  });
-
-  // Time samplings stream: the default sampling (index 0)
-  // then ours (index 1), each WriteTimeSampling-shaped.
-  const tsStreamParts: Uint8Array[] = [];
-  for (const ts of [defaultTimeSampling, timeSampling]) {
-    const part = new Uint8Array(4 + 8 + 4 + ts.storedTimes.length * 8);
-    const view = new DataView(part.buffer);
-    view.setUint32(0, ts.maxSample, true);
-    view.setFloat64(4, ts.timePerCycle, true);
-    view.setUint32(12, ts.storedTimes.length, true);
-    ts.storedTimes.forEach((t, i) => view.setFloat64(16 + i * 8, t, true));
-    tsStreamParts.push(part);
+    for (let i = 0; i < frameValues; i++) {
+      if (!Number.isFinite(frames[f][i])) {
+        return fail(`フレーム ${f} の位置に有限でない値が含まれるため、PolyMesh 形へ変換できません。`);
+      }
+    }
   }
 
-  const int32Data = (value: number): OgawaNode => {
-    const bytes = new Uint8Array(4);
-    new DataView(bytes.buffer).setInt32(0, value, true);
-    return dataNode(bytes);
+  const timeSampling: TimeSamplingInfo = {
+    maxSample: frames.length,
+    timePerCycle: 1 / input.fps,
+    storedTimes: [startFrame / input.fps],
   };
+  const TS_INDEX = 1;
+  const sampleMap = new WrittenSampleMap();
 
-  const root = groupNode([
-    int32Data(ALEMBIC_OGAWA_FILE_VERSION),
-    int32Data(ALEMBIC_FORMAT_LIBRARY_VERSION),
-    topBuilt.node,
-    dataNode(textEncoder.encode(serializeMetaData(ARCHIVE_METADATA))),
-    dataNode(concatBytes(tsStreamParts)),
-    emptyDataNode(),
-  ]);
+  const boundsSamples = frames.map((p) => {
+    const bounds = boundsOf(p);
+    return new Uint8Array(bounds.buffer, bounds.byteOffset, bounds.byteLength);
+  });
+  const emptySamples = frames.map(() => new Uint8Array(0));
 
-  return { ok: true, buffer: serializeOgawa(root) };
+  const selfBnds = buildScalarProperty({
+    name: '.selfBnds', metaData: serializeMetaData({ interpretation: 'box' }),
+    pod: POD.float64, extent: 6, samples: boundsSamples,
+    timeSamplingIndex: TS_INDEX, timeSampling, sampleMap,
+  });
+  const positions = buildArrayProperty({
+    name: 'P', metaData: serializeMetaData({ ...GEOM_SCOPE_METADATA, interpretation: 'point' }),
+    pod: POD.float32, extent: 3, samples: frames.map((p) => float32Bytes(p)), numPoints: count,
+    timeSamplingIndex: TS_INDEX, timeSampling, sampleMap,
+  });
+  // The face arrays are written as real properties with
+  // one empty sample set per frame: the schema requires
+  // them, and their emptiness is what "no faces" means
+  // in this form (a constant, never-changing topology).
+  const faceIndices = buildArrayProperty({
+    name: '.faceIndices', metaData: '',
+    pod: POD.int32, extent: 1, samples: emptySamples, numPoints: 0,
+    timeSamplingIndex: TS_INDEX, timeSampling, sampleMap,
+  });
+  const faceCounts = buildArrayProperty({
+    name: '.faceCounts', metaData: '',
+    pod: POD.int32, extent: 1, samples: emptySamples, numPoints: 0,
+    timeSamplingIndex: TS_INDEX, timeSampling, sampleMap,
+  });
+
+  const geom = buildCompoundProperty({
+    name: '.geom', metaData: serializeMetaData(POLYMESH_SCHEMA_METADATA),
+    properties: [selfBnds, positions, faceIndices, faceCounts],
+  });
+
+  return {
+    ok: true,
+    buffer: assembleArchive({
+      objectName: ALEMBIC_POLYMESH_OBJECT_NAME,
+      objectMetaData: serializeMetaData(POLYMESH_OBJECT_METADATA),
+      geom,
+      timeSampling,
+    }),
+  };
 }
 
 export type AlembicFileResult =

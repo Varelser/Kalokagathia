@@ -92,7 +92,12 @@ const baked = M.buildGpgpuInitialData(TEX, 10, 'sphere', 11, 8, null, { crowdSpa
 // ── Wiring pins ──────────────────────────────────────────
 {
   const runtime = readFileSync(join(ROOT, 'components/useGpgpuRuntime.ts'), 'utf8');
-  ok(runtime.includes('|| crowdPopulateActive(config)'), 'the bake options stand while the unit is active');
+  // re-pinned by MODULE-STACK (2026-12-06): the bake-need gate now wraps
+  // every term in its module-stack stage guard, so the crowd term reads
+  // (stageOn('crowd') && crowdPopulateActive(config)); with no stack the
+  // guard is true and the term stands exactly while the unit is active —
+  // the pin follows the wrapped form only, the assertion is unchanged.
+  ok(runtime.includes("|| (stageOn('crowd') && crowdPopulateActive(config))"), 'the bake options stand while the unit is active');
   ok(runtime.includes('planCrowdPopulate(config, resolvePathAsset(config).paths, config.gpgpuSeed)'), 'the runtime plans over the resolved path asset with the bake seed');
   ok(M.crowdPopulateActive(config) === true && M.crowdPopulateActive({ ...config, gpgpuCrowdFlowEnabled: false }) === false, 'the active predicate follows the keys');
 }

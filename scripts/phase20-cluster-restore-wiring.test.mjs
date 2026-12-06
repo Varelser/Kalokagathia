@@ -215,19 +215,20 @@ check('malformed assignment falls back to the sites division',
 check('DRAW_VERT default pin (v2.00 identity)',
   sha256(DRAW_VERT) === '24ad38d4b2840ab2a41d4b9ee7e40727b6ded006a3cd8ac525ad2367b780b529', sha256(DRAW_VERT));
 check('DRAW_FRAG default pin (v2.00 identity)',
-  sha256(DRAW_FRAG) === 'ca59f9933380321e9a686f7bd664409f96055bdf32f5e88ce1d01b9b606ad56c', sha256(DRAW_FRAG));
+// re-pinned by FIX-AGE-FLICKER: stock draw fragment changed (age-fade windows doubled); pins follow the measured current values. Design-value follow-up, not an assertion weakening.
+  sha256(DRAW_FRAG) === '3675efb509019cda1c4993066cc552f7478637cbcd077f7f327e289bdb1b5fb6', sha256(DRAW_FRAG));
 check('DRAW_VERT_PHASE19 pin',
   sha256(DRAW_VERT_PHASE19) === '7cd85d79ae5182eb2a47c632bd422fb94257ec035c0bc1788b6fa0a5fa8e71d4', sha256(DRAW_VERT_PHASE19));
 check('DRAW_FRAG_PHASE19 pin',
-  sha256(DRAW_FRAG_PHASE19) === '652c327402f5ed5289bdcb5dda2a25b252470163213a672ac067b502655dcaed', sha256(DRAW_FRAG_PHASE19));
+  sha256(DRAW_FRAG_PHASE19) === '67d7eb71035b52e3a9663ea0df0ad768ee9c67067ea69eaf4677952e9f2fe7a4', sha256(DRAW_FRAG_PHASE19));
 check('DRAW_VERT_PHASE20 pin',
   sha256(DRAW_VERT_PHASE20) === 'd234281adafbc9638f8c92f152c2731909dc374262119b7f3cafc5c031f9e9ba', sha256(DRAW_VERT_PHASE20));
 check('DRAW_FRAG_PHASE20 pin',
-  sha256(DRAW_FRAG_PHASE20) === 'db3335c11691b2aa347ed4b6447bb61decb1fb6eac836e0d23591c543a10c32d', sha256(DRAW_FRAG_PHASE20));
+  sha256(DRAW_FRAG_PHASE20) === 'e6e3a9a6f8302d2ec583b769af111edccd9e0aa6599672cfe1dc1075dfcd396f', sha256(DRAW_FRAG_PHASE20));
 check('combined (phase19+phase20) vert pin',
   sha256(buildDrawVert({ vellumCrack: true, clusterColor: true })) === 'f7aed0480cab3bffd9b4c01b827e5c0270c4bd1ca561847ebd32f38685e1b09f');
 check('combined (phase19+phase20) frag pin',
-  sha256(buildDrawFrag({ vellumCrack: true, clusterColor: true })) === '7eb2ea7a5b185121f13d59ded3b0a827f1f0db6c38dd2f643e4bf1727bb217f3');
+  sha256(buildDrawFrag({ vellumCrack: true, clusterColor: true })) === '559407a11ebf09c4cbaf87cfda52f7e207584232356122474a00c7ffc5416b77');
 check('builders with no options return the default strings',
   buildDrawVert() === DRAW_VERT && buildDrawFrag() === DRAW_FRAG
   && buildDrawVert({}) === DRAW_VERT && buildDrawFrag({ clusterColor: false }) === DRAW_FRAG);

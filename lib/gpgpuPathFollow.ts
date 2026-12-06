@@ -61,6 +61,7 @@ export type PathFollowConfigSlice = Pick<ParticleConfig,
   | 'gpgpuPathFollowEnabled' | 'gpgpuPathFollowStrength'
   | 'gpgpuPathFollowPathIndex' | 'gpgpuPathFollowSpeeds'
   | 'gpgpuPathFollowAttachEnabled' | 'gpgpuPathFollowAttachStrength'
+  | 'gpgpuPathFollowAttachRadius' | 'gpgpuPathFollowAttachRelease'
   | 'gpgpuAttrNames' | 'gpgpuAttrNames2'
   | 'gpgpuSteerSeekPath' | 'gpgpuSteerSeekPaths' | 'gpgpuSteerSeekPathSvg'
   | 'gpgpuSteerSeekPathSvgScale' | 'gpgpuSteerSeekPathSlot' | 'gpgpuCurveAssets'>;
@@ -100,6 +101,15 @@ export interface PathFollowAttachResolution {
   strength: number;
   arcSlot: number;
   pathSlot: number;
+  /** Capture distance (unit PATH-STEERING): an unattached
+   *  particle within this distance of the selected path is
+   *  held toward its closest path point. 0 = no automatic
+   *  capture (the legacy behaviour). */
+  captureRadius: number;
+  /** Release distance (unit PATH-STEERING): an attached
+   *  particle farther than this from its attached point is
+   *  not held. 0 = no release (the legacy behaviour). */
+  releaseDistance: number;
 }
 
 export interface PathFollowResolution {
@@ -137,6 +147,8 @@ export function resolvePathFollow(config: PathFollowConfigSlice): PathFollowReso
     strength: clampNum(config.gpgpuPathFollowAttachStrength ?? 1, 0, 1e6, 1),
     arcSlot,
     pathSlot,
+    captureRadius: clampNum(config.gpgpuPathFollowAttachRadius ?? 0, 0, 1e6, 0),
+    releaseDistance: clampNum(config.gpgpuPathFollowAttachRelease ?? 0, 0, 1e6, 0),
   };
   return {
     active: !!config.gpgpuPathFollowEnabled && asset.active,
@@ -268,16 +280,56 @@ export function pathAttachForceTwin(
   paths: readonly PathAssetPath[],
   strength: number,
   delta: number,
+  releaseDistance = 0,
 ): Vec3Like {
   const state = decodePathAttachState(arcValue, pathValue);
   if (!state) return { ...vel };
   const path = paths[Math.min(state.pathIndex, paths.length - 1)];
   if (!path) return { ...vel };
   const point = pathAttachPoint(path, state.arc);
+  // Release (unit PATH-STEERING): beyond the release
+  // distance the hold does not act. 0 keeps the hold
+  // unconditional (the legacy law).
+  if (releaseDistance > 0) {
+    const dist = Math.hypot(point.x - pos.x, point.y - pos.y, point.z - pos.z);
+    if (dist > releaseDistance) return { ...vel };
+  }
   const k = strength * delta * 60;
   return {
     x: vel.x + (point.x - pos.x) * k,
     y: vel.y + (point.y - pos.y) * k,
     z: vel.z + (point.z - pos.z) * k,
+  };
+}
+
+/**
+ * The capture twin (unit PATH-STEERING): one velocity
+ * step for an UNATTACHED particle near the selected path.
+ * Inside the capture radius the same spring holds it
+ * toward its closest path point (the follow walk at
+ * look-ahead 0); outside, or with radius 0, the velocity
+ * is untouched. The GLSL form lives in the chunk's
+ * attachment block (the else-branch over the same
+ * uniforms).
+ */
+export function pathAttachCaptureTwin(
+  pos: Vec3Like,
+  vel: Vec3Like,
+  path: PathAssetPath,
+  captureRadius: number,
+  strength: number,
+  delta: number,
+): Vec3Like {
+  if (!(captureRadius > 0)) return { ...vel };
+  const point = pathAssetFollowTarget(path, pos, 0);
+  const dx = point.x - pos.x;
+  const dy = point.y - pos.y;
+  const dz = point.z - pos.z;
+  if (Math.hypot(dx, dy, dz) > captureRadius) return { ...vel };
+  const k = strength * delta * 60;
+  return {
+    x: vel.x + dx * k,
+    y: vel.y + dy * k,
+    z: vel.z + dz * k,
   };
 }

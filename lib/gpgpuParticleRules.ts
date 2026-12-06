@@ -108,6 +108,17 @@ export type ParticleRuleAction =
   // the WP28 condition generalisation); there is no separate
   // death-condition language.
   | { type: 'kill' }
+  // Fracture (unit RULE-FRACTURE): a matched rule marks the
+  // particle for the bake-time fracture composition. The
+  // evaluation collects the matched set (see
+  // ParticleRuleBakeArgs.fractureSet); the runtime unions it
+  // with the live fractured set and the existing composition
+  // (resolveLiveFractureBake / applyLiveFractureComposite in
+  // lib/gpgpuLiveFracture.ts) divides exactly those
+  // particles, with the fracture keys' cells / seed / gap.
+  // This is a BAKE-time route over frame-0 state — the live
+  // trigger stays readback-driven, as its design fixes.
+  | { type: 'fracture' }
   | { type: 'color'; color: [number, number, number] }
   // Action vocabulary expansion (operator/rule grammar unit):
   // velocity operations, per-target time and pose assignment.
@@ -184,6 +195,7 @@ function parseAction(raw: unknown): ParticleRuleAction | null {
     return { type: 'force-gate', force: raw.force as ParticleRuleForceTarget };
   }
   if (raw.type === 'kill') return { type: 'kill' };
+  if (raw.type === 'fracture') return { type: 'fracture' };
   if (raw.type === 'vel-scale') {
     if (typeof raw.factor !== 'number' || !Number.isFinite(raw.factor)) return null;
     return { type: 'vel-scale', factor: Math.min(8, Math.max(0, raw.factor)) };
@@ -395,6 +407,11 @@ export interface ParticleRuleBakeArgs {
   bounceRadius: number;
   /** Colour-drive channels resolved by resolveAttrColorSlots. */
   colorSlots?: readonly [number, number, number] | null;
+  /** Fracture set sink (unit RULE-FRACTURE): when supplied,
+   *  the indices of particles matched by a fracture rule are
+   *  added to this set. The mask itself is unchanged by
+   *  fracture rules (fracture is not a slot-3 bit). */
+  fractureSet?: Set<number>;
 }
 
 interface CompiledRule {
@@ -535,6 +552,8 @@ export function applyParticleRulesToBake(args: ParticleRuleBakeArgs): Float32Arr
         }
       } else if (rule.action.type === 'kill') {
         kill = true;
+      } else if (rule.action.type === 'fracture') {
+        args.fractureSet?.add(i);
       } else if (rule.action.type === 'color') {
         winningColor = rule.action.color; // last match wins (3.4)
       }

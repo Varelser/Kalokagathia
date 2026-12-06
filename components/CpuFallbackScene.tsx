@@ -350,8 +350,12 @@ export const CpuFallbackScene: React.FC<CpuFallbackSceneProps> = ({
         let alphaMul = depthAlpha;
         if (ageFadeLive) {
           const na = Math.max(0, Math.min(1, ageArr[i] * ageMaxInv));
-          const fi = ageFadeIn <= 0 ? (na > 0 ? 1 : 0) : smoothstepCpu(0, ageFadeIn, na);
-          const fo = ageFadeOut <= 0 ? 1 : smoothstepCpu(1, 1 - ageFadeOut, na);
+          // Fade strengthening (age-flicker fix): same doubled
+          // effective windows as the WebGL paths.
+          const fiEff = Math.min(1, ageFadeIn * 2);
+          const foEff = Math.min(1, ageFadeOut * 2);
+          const fi = fiEff <= 0 ? (na > 0 ? 1 : 0) : smoothstepCpu(0, fiEff, na);
+          const fo = foEff <= 0 ? 1 : smoothstepCpu(1, 1 - foEff, na);
           alphaMul = depthAlpha * fi * fo;
         }
         // Soft halo + core: the WebGL points have a glow falloff that a

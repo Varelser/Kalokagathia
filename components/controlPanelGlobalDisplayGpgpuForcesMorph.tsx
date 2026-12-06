@@ -7,6 +7,7 @@ import { Slider, Toggle } from './controlPanelParts';
 import { MorphObjImportBlock, MorphSvgImportBlock, ObjMeshBlock, TerrainTextureImageBlock } from './controlPanelGlobalDisplayGpgpuForcesImportBlocks';
 import { TerrainDerivedMapsBlock } from './controlPanelGlobalDisplayGpgpuForcesMapBlocks';
 import { getMeshSdfBakeStatus, getMeshSdfMultiBakeStatus } from '../lib/meshSdfCollider';
+import { getSdfExpressionBakeStatus } from '../lib/sdfExpressionCollider';
 import {
   buildFragmentCollection,
   fragmentSignatureDiffs,
@@ -19,6 +20,14 @@ import {
 import { clampFractureCells } from '../lib/voronoiFracture';
 import { parseXpbdGoals } from '../lib/xpbdGoals';
 import { parseBindConstraints } from '../lib/gpgpuBindConstraints';
+import {
+  SPECIES_BASE_MODES,
+  SPECIES_ENTRY_MODES,
+  SPECIES_SET_MAX_ENTRIES,
+  parseSpeciesSet,
+  speciesSetFromConfig,
+  type SpeciesSetSpec,
+} from '../lib/gpgpuSpeciesGrammar';
 import { SOLVER_PROFILES } from '../lib/solverFamilyRegistry';
 import { PcgGraphEditorBlock } from './controlPanelPcgGraphEditor';
 import { ErosionRebakeBlock } from './controlPanelErosionRebake';
@@ -52,6 +61,40 @@ const MeshSdfBakeStatusLine: React.FC<{ config: ParticleConfig }> = ({ config })
         : 'OBJ を読み取れないためベイクできません。';
   } else if (status.state === 'no-source') {
     text = 'Morph の OBJ Source を取り込むと距離場を焼きます（閉じたメッシュのみ）。';
+  } else {
+    text = '';
+  }
+  if (!text) return null;
+  return <div className="mt-1 text-[9px] leading-relaxed text-white/40">{text}</div>;
+};
+
+// SDF expression bake status (Forma phase 1): the expression
+// bake runs async on the CPU like the mesh bake; this line polls
+// while it is in flight.
+const SdfExprBakeStatusLine: React.FC<{ config: ParticleConfig }> = ({ config }) => {
+  const [, setTick] = React.useState(0);
+  const status = getSdfExpressionBakeStatus(config);
+  React.useEffect(() => {
+    if (status.state !== 'baking') return undefined;
+    const id = setInterval(() => setTick((t) => t + 1), 500);
+    return () => clearInterval(id);
+  }, [status.state]);
+  let text: string;
+  if (status.state === 'ready') {
+    text = `ベイク完了（${status.resolution}³・${status.format === 'r16f' ? 'R16F' : 'Float32'}・${status.nodeCount} ノード）。モーフ配置（中心・スケール）の位置で衝突します。`;
+    if (status.minFeatureVoxels < 1.5) {
+      text += ` ※ 最薄部が約 ${status.minFeatureVoxels.toFixed(1)} ボクセルしかなく、解像度不足の可能性があります。`;
+    }
+  } else if (status.state === 'baking') {
+    text = `ベイク中… ${Math.round(status.progress * 100)}%（完了するまで式コライダは無効です）`;
+  } else if (status.state === 'invalid') {
+    text = `式を読み取れません（${status.reason}）。JSON の形と上限（文字列長・ノード数・深さ）を確認してください。`;
+  } else if (status.state === 'refused') {
+    text = status.reason === 'no-geometry'
+      ? '式の境界が空（半径ゼロ）のためベイクできません。'
+      : '退化した式のためベイクできません。';
+  } else if (status.state === 'no-source') {
+    text = '式（JSON）を入力すると距離場を焼きます。';
   } else {
     text = '';
   }
@@ -273,6 +316,118 @@ const FragmentCollectionBlock: React.FC<{ config: ParticleConfig; updateConfig: 
  * behaviour. Shown only while the species mode is 'obj', the only
  * state in which the key is read.
  */
+
+/**
+ * Species set block (SPECIES-AUTHOR-WIRE): the authored
+ * species set (gpgpuSpeciesSet) — a base source plus any
+ * number of zone entries, edited as a compact list. While
+ * the set parses, zone resolution delegates to the grammar
+ * and the fixed species keys above are not consulted;
+ * clearing the set returns to them byte-identically. Entry
+ * OBJ sources are edited as text here (the fixed keys keep
+ * their file-open blocks).
+ */
+const SpeciesSetBlock: React.FC<{
+  config: ParticleConfig;
+  updateConfig: GlobalDisplayEffectsSharedProps['updateConfig'];
+}> = ({ config, updateConfig }) => {
+  const spec = React.useMemo(() => parseSpeciesSet(config.gpgpuSpeciesSet), [config.gpgpuSpeciesSet]);
+  const commit = (next: SpeciesSetSpec | null) => {
+    updateConfig('gpgpuSpeciesSet', next ? JSON.stringify({ baseMode: next.baseMode, baseObjSource: next.baseObjSource, species: next.entries }) : '');
+  };
+  const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+  if (!spec) {
+    return (
+      <div className="mb-3 rounded border border-white/10 bg-white/5 p-2">
+        <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">Species Set （種セット・著述）</div>
+        <div className="mb-2 text-[9px] leading-relaxed text-white/40">
+          種のゾーンを固定の4ゾーンではなく、基本ソース＋ゾーン項目の列で著述します（最大{SPECIES_SET_MAX_ENTRIES}項目）。セットが有効な間は上の固定キーより優先されます。
+        </div>
+        <button
+          type="button"
+          onClick={() => commit(speciesSetFromConfig(config))}
+          className="rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10"
+        >
+          現在の固定キーから種セットを作成
+        </button>
+        {config.gpgpuSpeciesSet !== '' && (
+          <div className="mt-1 text-[9px] text-amber-200/85">現在の種セット記述は解釈できません（解決は従来の固定キーで行われています）。</div>
+        )}
+      </div>
+    );
+  }
+  const setEntry = (index: number, patch: Partial<SpeciesSetSpec['entries'][number]>) => {
+    commit({ ...spec, entries: spec.entries.map((e, i) => (i === index ? { ...e, ...patch } : e)) });
+  };
+  return (
+    <div className="mb-3 rounded border border-white/10 bg-white/5 p-2">
+      <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">Species Set （種セット・著述）</div>
+      <Toggle
+        label="Base Geom （基本の形状）"
+        value={spec.baseMode}
+        options={SPECIES_BASE_MODES.map((m) => ({ label: cap(m), val: m }))}
+        onChange={(v) => commit({ ...spec, baseMode: v })}
+      />
+      {spec.baseMode === 'obj' && (
+        <textarea
+          value={spec.baseObjSource}
+          onChange={(event) => commit({ ...spec, baseObjSource: event.target.value })}
+          placeholder="基本の OBJ ソース"
+          rows={3}
+          className="mb-2 w-full rounded bg-black/40 border border-white/15 px-1.5 py-1 font-mono text-[10px] outline-none focus:border-white/40"
+        />
+      )}
+      {spec.entries.map((entry, i) => (
+        <div key={i} className="mb-1">
+          <div className="flex items-center gap-2">
+            <span className="flex-1">
+              <Toggle
+                label={`種別 ${i + 2} Geom`}
+                value={entry.mode}
+                options={SPECIES_ENTRY_MODES.map((m) => ({ label: cap(m), val: m }))}
+                onChange={(v) => setEntry(i, { mode: v })}
+              />
+            </span>
+            <button
+              type="button"
+              onClick={() => commit({ ...spec, entries: spec.entries.filter((_, j) => j !== i) })}
+              className="rounded border border-white/25 px-2 py-1 text-[9px] uppercase tracking-widest text-white/70 hover:bg-white/10"
+            >
+              削除
+            </button>
+          </div>
+          {entry.mode === 'obj' && (
+            <textarea
+              value={entry.objSource}
+              onChange={(event) => setEntry(i, { objSource: event.target.value })}
+              placeholder={`種別 ${i + 2} の OBJ ソース（空＝基本に従う）`}
+              rows={3}
+              className="mb-2 w-full rounded bg-black/40 border border-white/15 px-1.5 py-1 font-mono text-[10px] outline-none focus:border-white/40"
+            />
+          )}
+        </div>
+      ))}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={spec.entries.length >= SPECIES_SET_MAX_ENTRIES}
+          onClick={() => commit({ ...spec, entries: [...spec.entries, { mode: 'follow', objSource: '' }] })}
+          className="rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10 disabled:opacity-40"
+        >
+          ゾーンを追加
+        </button>
+        <button
+          type="button"
+          onClick={() => commit(null)}
+          className="rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10"
+        >
+          種セットを解除（固定キーへ戻す）
+        </button>
+      </div>
+    </div>
+  );
+};
+
 const SpeciesObjSourceBlock: React.FC<{
   label: string;
   sourceKey: 'gpgpuGeomSpecies2ObjSource' | 'gpgpuGeomSpecies3ObjSource' | 'gpgpuGeomSpecies4ObjSource';
@@ -572,6 +727,7 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
                       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
                         種別ゾーンごとにジオメトリ形状を変えて描画を分割します（フォリッジ分割、Phase 16）。Follow は Geometry Mode に追従し、種別1は常に Geometry Mode です。Point を選んだ種別は立体を描きません（ポイント描画側で表示されます）。
                       </div>
+                      <SpeciesSetBlock config={config} updateConfig={updateConfig} />
                     </>
                   )}
                   <Slider label="Scale Random （スケール無作為化）" value={config.gpgpuMorphScatterScaleRandom} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuMorphScatterScaleRandom', v)} />
@@ -1106,6 +1262,48 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
                 </div>
               </>
             )}
+          </div>
+        </>
+      )}
+    </div>
+
+    {/* SDF Expression (Forma phase 1) */}
+    <div className="mt-4 border-t border-white/10 pt-4">
+      <Toggle label="SDF Expression Collider （SDF式コライダ）" value={config.gpgpuSdfExprEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuSdfExprEnabled', v)} />
+      {config.gpgpuSdfExprEnabled && (
+        <>
+          <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">Expression Source （式・JSON）</div>
+          <textarea
+            value={config.gpgpuSdfExprSource}
+            onChange={(event) => updateConfig('gpgpuSdfExprSource', event.target.value.slice(0, 262144))}
+            spellCheck={false}
+            rows={4}
+            className="w-full rounded border border-white/15 bg-black/40 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
+            placeholder='{"v":1,"root":{"op":"sphere","c":[0,0,0],"r":1}}'
+          />
+          <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">Bake Resolution （焼き解像度）</div>
+          <select
+            value={config.gpgpuSdfExprResolution}
+            onChange={(e) => updateConfig('gpgpuSdfExprResolution', Number(e.target.value))}
+            className="mb-3 w-full cursor-pointer rounded border border-white/20 bg-black/40 px-2 py-1.5 text-[11px] text-white/90 outline-none focus:border-white/40"
+          >
+            <option value={32}>32³ （最速・粗い）</option>
+            <option value={48}>48³</option>
+            <option value={64}>64³ （標準）</option>
+            <option value={96}>96³</option>
+            <option value={128}>128³ （精密・焼き時間長）</option>
+          </select>
+          <Slider label="Bounce （反発）" value={config.gpgpuSdfExprBounce} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuSdfExprBounce', v)} />
+          <Slider label="Friction （摩擦）" value={config.gpgpuSdfExprFriction} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuSdfExprFriction', v)} />
+          <SdfExprBakeStatusLine config={config} />
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+            基本形状（球・箱・トーラス・カプセル・円柱・ジャイロイド）を和・差・交わり・平滑和・オフセットで組んだ符号付き距離の式を格子に焼き、障害物にします。配置はメッシュSDFと同じモーフ配置（原点・モーフスケール）に従います。メッシュSDFが要求されている間はそちらが優先され、式は割り込みません。
+          </div>
+          <div className="mt-3 border-t border-white/10 pt-3">
+            <Toggle label="Expression Fill （式で体積充填）" value={config.gpgpuSdfExprFillEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuSdfExprFillEnabled', v)} />
+            <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+              ON のとき、モーフの obj 対象の初期配置は OBJ テキストではなく式の体積からサンプリングします（式が読み取れない場合は従来どおり OBJ 側を使います）。
+            </div>
           </div>
         </>
       )}

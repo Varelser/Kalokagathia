@@ -61,6 +61,7 @@ await build({
       export { DRAW_VERT, DRAW_VERT_PHASE19, DRAW_VERT_PHASE20, DRAW_VERT_PHASE23, DRAW_FRAG, DRAW_FRAG_PHASE19, DRAW_FRAG_PHASE20, DRAW_FRAG_PHASE23, buildDrawVert, buildDrawFrag } from './components/gpgpuShaderPoints.ts';
       export { GEOM_VERT, GEOM_VERT_PHASE19, GEOM_VERT_PHASE24, GEOM_FRAG, GEOM_FRAG_PHASE19, GEOM_FRAG_PHASE24, buildGeomVertShader, buildGeomFragShader } from './components/gpgpuShaderVolumes.ts';
       export { AUX_VEL_FRAG, AUX_POS_FRAG, AUX_VEL_FRAG_PHASE20, AUX_POS_FRAG_PHASE20, buildAuxVelFrag, buildAuxPosFrag } from './components/gpgpuShaderAux.ts';
+      export { buildNBodyAccelFragment } from './components/gpgpuShaderSimulationNBodyPhysics.ts';
     `,
     resolveDir: ROOT, loader: 'ts',
   },
@@ -208,6 +209,27 @@ const parts = {
   // for GS-06 — the existing baseline entries were verified
   // unchanged (--check) before this was recorded.
   'buildPositionFragment(domainFloor)': lib.buildPositionFragment({ domainFloor: true }),
+  // GS-19 (product-path introduction) string variants: the
+  // N-Body physics mode (the velocity preamble's carrier
+  // set + the main-forces physics chunk, the position
+  // Verlet drift, and the standalone acceleration
+  // fragment) splices in only behind the nbodyPhysics
+  // builder option; every part above stays at its shipped
+  // hash. Appended for GS-19 — the existing baseline
+  // entries were verified unchanged (--check) before
+  // these were recorded.
+  'buildVelocityFragment(nbodyPhysics)': lib.buildVelocityFragment('', '', { nbodyPhysics: true }),
+  'buildMainForcesFragment(nbodyPhysics)': lib.buildMainForcesFragment(undefined, { nbodyPhysics: true }),
+  'buildPositionFragment(nbodyPhysics)': lib.buildPositionFragment({ nbodyPhysics: true }),
+  'buildNBodyAccelFragment': lib.buildNBodyAccelFragment(),
+  // FIX-GS19-VUV (column 64 defect fix): this part's
+  // baseline entry was re-recorded for the one-line
+  // `varying vec2 vUv;` declaration added to the
+  // acceleration fragment — before the fix the fragment
+  // used vUv undeclared, never compiled on the real GPU,
+  // and the acceleration never acted (measured in column
+  // 64). Only this part drifted (--check before record);
+  // every other part was verified unchanged.
 };
 const report = { version: 1, parts: {} };
 for (const [name, s] of Object.entries(parts)) report.parts[name] = measure(s);
@@ -248,6 +270,9 @@ const invariants = {
   parkedHoldVelocityDiffersFromStock: lib.buildVelocityFragment('', '', { parkedHold: true }) !== lib.SIM_VEL_FRAG,
   boundaryClampPositionDiffersFromStock: lib.buildPositionFragment({ boundaryClamp: true }) !== lib.SIM_POS_FRAG,
   domainFloorPositionDiffersFromStock: lib.buildPositionFragment({ domainFloor: true }) !== lib.SIM_POS_FRAG,
+  nbodyPhysicsVelocityDiffersFromStock: lib.buildVelocityFragment('', '', { nbodyPhysics: true }) !== lib.SIM_VEL_FRAG,
+  nbodyPhysicsMainForcesDiffersFromStock: lib.buildMainForcesFragment(undefined, { nbodyPhysics: true }) !== lib.VEL_FRAG_MAIN_FORCES,
+  nbodyPhysicsPositionDiffersFromStock: lib.buildPositionFragment({ nbodyPhysics: true }) !== lib.SIM_POS_FRAG,
 };
 
 console.log('phase18-shader-hash: GPGPU simulation shader byte identity');
@@ -281,6 +306,9 @@ console.log(`  invariant buildMainForcesFragment(parkedHold) !== VEL_FRAG_MAIN_F
 console.log(`  invariant buildVelocityFragment(parkedHold) !== SIM_VEL_FRAG: ${invariants.parkedHoldVelocityDiffersFromStock}`);
 console.log(`  invariant buildPositionFragment(boundaryClamp) !== SIM_POS_FRAG: ${invariants.boundaryClampPositionDiffersFromStock}`);
 console.log(`  invariant buildPositionFragment(domainFloor) !== SIM_POS_FRAG: ${invariants.domainFloorPositionDiffersFromStock}`);
+console.log(`  invariant buildVelocityFragment(nbodyPhysics) !== SIM_VEL_FRAG: ${invariants.nbodyPhysicsVelocityDiffersFromStock}`);
+console.log(`  invariant buildMainForcesFragment(nbodyPhysics) !== VEL_FRAG_MAIN_FORCES: ${invariants.nbodyPhysicsMainForcesDiffersFromStock}`);
+console.log(`  invariant buildPositionFragment(nbodyPhysics) !== SIM_POS_FRAG: ${invariants.nbodyPhysicsPositionDiffersFromStock}`);
 if (!invariants.concatenationMatches || !invariants.emptySnippetIsStock
   || !invariants.phase19SnippetIsVariant || !invariants.positionDefaultIsStock
   || !invariants.positionPhase19IsVariant || !invariants.positionCellIsVariant
@@ -298,7 +326,10 @@ if (!invariants.concatenationMatches || !invariants.emptySnippetIsStock
   || !invariants.parkedHoldMainForcesDiffersFromStock
   || !invariants.parkedHoldVelocityDiffersFromStock
   || !invariants.boundaryClampPositionDiffersFromStock
-  || !invariants.domainFloorPositionDiffersFromStock) {
+  || !invariants.domainFloorPositionDiffersFromStock
+  || !invariants.nbodyPhysicsVelocityDiffersFromStock
+  || !invariants.nbodyPhysicsMainForcesDiffersFromStock
+  || !invariants.nbodyPhysicsPositionDiffersFromStock) {
   console.error('  result: FAIL — structural invariant broken');
   process.exit(1);
 }

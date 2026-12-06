@@ -188,8 +188,8 @@ const meshAssets = readFileSync(join(ROOT, 'components', 'useGpgpuMeshAssets.ts'
 check('wiring: the mesh assets build the geometry variant from the predicate',
   meshAssets.includes('pbr: pbrGeometryVariantOn(config)') && meshAssets.includes('uPbrBaseColor:'));
 const visual = readFileSync(join(ROOT, 'components', 'gpgpuVisualUpdates.ts'), 'utf8');
-check('wiring: the per-frame sync fills both materials from resolvePbrMaterial',
-  (visual.match(/resolvePbrMaterial\(config\)/g) ?? []).length === 2
+check('wiring: the per-frame sync fills both materials from the layered resolution',
+  (visual.match(/resolveLayeredPbrMaterial\(config\)/g) ?? []).length === 2
   && visual.includes('drawMat.uniforms.uPbrLightIntensity') && visual.includes('geomMat.uniforms.uPbrLightIntensity'));
 check('wiring: the sync zeroes the direct term while the 3D light is disabled',
   visual.includes("config.gpgpuLightEnabled ? config.gpgpuLightIntensity : 0"));

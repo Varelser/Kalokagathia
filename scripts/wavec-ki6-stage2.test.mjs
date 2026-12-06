@@ -73,7 +73,8 @@ const ADDITIVE = 2; // THREE.AdditiveBlending
 // Default strings stay byte-identical (stage-1 pins)
 {
   check('points vert: default hash pinned (byte-identical)', sha(DRAW_VERT) === '24ad38d4b2840ab2a41d4b9ee7e40727b6ded006a3cd8ac525ad2367b780b529', sha(DRAW_VERT));
-  check('points frag: default hash pinned (byte-identical)', sha(DRAW_FRAG) === 'ca59f9933380321e9a686f7bd664409f96055bdf32f5e88ce1d01b9b606ad56c', sha(DRAW_FRAG));
+// re-pinned by FIX-AGE-FLICKER: stock draw fragment changed (age-fade windows doubled); pins follow the measured current values. Design-value follow-up, not an assertion weakening.
+  check('points frag: default hash pinned (byte-identical)', sha(DRAW_FRAG) === '3675efb509019cda1c4993066cc552f7478637cbcd077f7f327e289bdb1b5fb6', sha(DRAW_FRAG));
   check('splat vert: default hash pinned (byte-identical)', sha(SPLAT_VERT) === 'c5792ac88f553f01692f55055efce202bea44431f5a36f67cfef11fb49e80f7f', sha(SPLAT_VERT));
   check('splat frag: default hash pinned (byte-identical)', sha(SPLAT_FRAG) === 'a0aa266887491c1930533efbac350988dfbf677200d8d6aca2865b2d3ff6503a', sha(SPLAT_FRAG));
   check('points vert: oitDepth-only variant unchanged by stage 2', buildDrawVert({ oitDepth: true }) === DRAW_VERT_OIT_DEPTH);

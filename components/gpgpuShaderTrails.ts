@@ -217,8 +217,17 @@ export const STREAK_FRAG = /* glsl */ `
   void main() {
     float ageFade = 1.0;
     if (uAgeEnabled) {
-      ageFade  = smoothstep(0.0, uAgeFadeIn, vNormAge);
-      ageFade *= smoothstep(1.0, 1.0 - uAgeFadeOut, vNormAge);
+      // Fade strengthening (age-flicker fix): the effective fade
+      // windows are twice the authored fractions (clamped to the
+      // whole life), so the brightness step of a particle being
+      // born or dying is spread over twice the time and its peak
+      // per-frame slope is halved. An authored 0 keeps the legacy
+      // step exactly (the user's explicit no-fade choice), and
+      // mid-life is untouched once both windows are passed.
+      float ageFadeInEff  = min(uAgeFadeIn * 2.0, 1.0);
+      float ageFadeOutEff = min(uAgeFadeOut * 2.0, 1.0);
+      ageFade  = smoothstep(0.0, ageFadeInEff, vNormAge);
+      ageFade *= smoothstep(1.0, 1.0 - ageFadeOutEff, vNormAge);
     }
     gl_FragColor = vec4(uColor, uOpacity * vEndAlpha * ageFade);
   }

@@ -196,6 +196,9 @@ export function runFlip3dPasses(args: {
     mat.uniforms.uParticleTexW.value = targets.particleTexW;
     mat.uniforms.uBounceRadius.value = config.gpgpuBounceRadius;
     mat.uniforms.uFluidScale.value = config.gpgpuFluidScale;
+    // Deposit in grid units (cells/second): the inverse of
+    // the couple's pyroGridVelScale conversion.
+    mat.uniforms.uVelToGrid.value = 1 / pyroGridVelScale(flip3dHalfExtent(config), targets.resolution);
     simScene.add(splatPoints);
     simMesh.visible = false;
     gl.setRenderTarget(targets.transfer);

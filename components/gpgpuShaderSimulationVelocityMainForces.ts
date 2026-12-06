@@ -209,6 +209,47 @@ ${NEIGHBOR_STRIDE_OPEN_GLSL}        vec3 oPos = texture2D(uPosTex, sUv).xyz;
       vel += acc * uNBodyStrength * uDelta * 500.0;
     }
 `;
+export const VEL_FRAG_FORCE_NBODY_PHYSICS = /* glsl */ `
+    // N-Body gravity (GS-19 physics mode: the all-pairs
+    // acceleration the acceleration pass evaluated at the
+    // frame-start positions — see
+    // gpgpuShaderSimulationNBodyPhysics. This chunk
+    // completes the velocity Verlet step: half the sum of
+    // the previous and current accelerations, at the same
+    // coefficient the stock chunk applies. There is no
+    // repulsion term — in physics mode the interaction is
+    // pure gravity. On the seeding step there is no
+    // previous acceleration and the completion is gated
+    // off. While the acceleration pass does not stand
+    // behind this material (replica stacks), the runtime
+    // gate is false and the legacy sampled form below runs
+    // verbatim.)
+    if (uNBodyEnabled) {
+      if (uNBodyPhysicsActive) {
+        if (!uNBodyPhysicsFirstStep) {
+          vec3 nbodyAccPrev = texture2D(uNBodyAccelTex, vec2(vUv.x * 0.5 + (1.0 - uNBodyAccelCurSide) * 0.5, vUv.y)).xyz;
+          vec3 nbodyAccCur = texture2D(uNBodyAccelTex, vec2(vUv.x * 0.5 + uNBodyAccelCurSide * 0.5, vUv.y)).xyz;
+          vel += (nbodyAccPrev + nbodyAccCur) * 0.5 * uNBodyStrength * uDelta * 500.0;
+        }
+      } else {
+      vec3 acc = vec3(0.0);
+${NEIGHBOR_STRIDE_OPEN_GLSL}        vec3 oPos = texture2D(uPosTex, sUv).xyz;
+        vec3 diff = oPos - pos;
+        float r2 = dot(diff, diff) + uNBodySoftening * uNBodySoftening;
+        float r  = sqrt(r2);
+        if (r > 0.001) {
+          vec3 dir2 = diff / r;
+          if (r > uNBodyRepulsion) {
+            acc += dir2 / r2;
+          } else {
+            acc -= dir2 / r2 * 0.5;
+          }
+        }
+      }
+      vel += acc * uNBodyStrength * uDelta * 500.0;
+      }
+    }
+`;
 export const VEL_FRAG_FORCE_CURL = /* glsl */ `
     // Curl Noise (with optional field symmetry, B1b; symmetry 0 keeps
     // the exact legacy sampling expression). The B3 flavours/octaves
@@ -729,7 +770,33 @@ export const VEL_FRAG_FORCE_PATH_FOLLOW = /* glsl */ `
           vec3 aPoint = aCount == 1
             ? kaloColFetch(aBase).xyz
             : kaloPathPointAtArc(aBase, aCount, aClosed, aArc);
-          vel += (aPoint - pos) * uPathFollowAttachStrength * uDelta * 60.0;
+          // Release (PATH-STEERING): beyond the release
+          // distance the hold does not act; 0 keeps the
+          // hold unconditional (the legacy law).
+          float aDist = length(aPoint - pos);
+          if (uPathFollowAttachRelease <= 0.0 || aDist <= uPathFollowAttachRelease) {
+            vel += (aPoint - pos) * uPathFollowAttachStrength * uDelta * 60.0;
+          }
+        }
+      } else if (uPathFollowAttachRadius > 0.0) {
+        // Capture (PATH-STEERING): an unattached particle
+        // within the capture radius of the selected path
+        // is held toward its closest path point (the
+        // follow walk at look-ahead 0). Radius 0 removes
+        // the branch (the legacy behaviour).
+        int cIdx = clamp(uPathFollowIndex, 0, uPathAssetCount - 1);
+        vec4 cHdr = kaloColFetch(uColPathHeadersBase + float(cIdx));
+        int cCount = int(cHdr.x + 0.5);
+        if (cCount > 0) {
+          float cBase = uColPathsBase + cHdr.z;
+          bool cClosed = cHdr.y > 0.5;
+          vec3 cPoint = cCount == 1
+            ? kaloColFetch(cBase).xyz
+            : kaloPathFollowPoint(cBase, cCount, cClosed, pos, 0.0);
+          vec3 cTo = cPoint - pos;
+          if (length(cTo) <= uPathFollowAttachRadius) {
+            vel += cTo * uPathFollowAttachStrength * uDelta * 60.0;
+          }
         }
       }
     }
@@ -1831,13 +1898,48 @@ export interface MainForcesVariantOptions {
   // guard, gated identically (only while the free-particles
   // key is on).
   rigidFree?: boolean;
+  // B-REM-7 rigid pair (2026-12-04): while the rigid
+  // solver is not requested, the head's rigid block (the
+  // only reader of uRigidCellTex) is stubbed out,
+  // matching the preamble give-backs of the same name.
+  rigidCellSamplerReturned?: boolean;
   // Golden Showcase GS-06 (plan A, item 2): the parked-hold
   // segment, spliced in only while the FLIP reseeding key is
   // on (the measurement configuration that parks the surplus
   // texels on the sentinel position).
   parkedHold?: boolean;
+  // GS-19 physics mode (N-Body): the 'nbody' chunk is
+  // assembled in its physics form (the Verlet completion
+  // over the acceleration carrier, legacy sampled body as
+  // the runtime-gated fallback), spliced in only while the
+  // mode resolves on (lib/gpgpuNBodyPhysics:
+  // nbodyPhysicsActive).
+  nbodyPhysics?: boolean;
 }
 
+// B-REM-7 rigid pair (2026-12-04): the head's rigid
+// block, extracted verbatim (the stock head string
+// stays byte-identical). While the rigid solver is
+// not requested the block is stubbed — its only
+// sampler reads are the rigid pair's — and while the
+// free variant stands the stub keeps the rigidFree
+// flag declaration the tail chunk reads.
+const VEL_FRAG_RIGID_BLOCK = /* glsl */ `    // Rigid bodies (Phase AU): the velocity of a point rigidly
+    // attached to its body. The phase state is preserved
+    // verbatim; every force below is superseded whole.
+    if (uRigidEnabled) {
+      vec4 cell = texture2D(uRigidCellTex, vUv);
+      float bx = (cell.w + 0.5) / 256.0; // divisor = RIGID_BODY_MAX (body texture width)
+      vec4 bodyQuat = texture2D(uRigidBodyTex, vec2(bx, 0.375));
+      vec4 bodyVel = texture2D(uRigidBodyTex, vec2(bx, 0.625));
+      vec4 bodyAng = texture2D(uRigidBodyTex, vec2(bx, 0.875));
+      vec3 r = kaloQuatRotate(bodyQuat, cell.xyz);
+      gl_FragColor = vec4((bodyVel.xyz + cross(bodyAng.xyz, r)) / 60.0, phaseState);
+      return;
+    }`;
+const VEL_FRAG_RIGID_BLOCK_RETURNED = /* glsl */ `    // Rigid bodies — returned (B-REM-7 rigid pair): the rigid solver is not requested, so uRigidEnabled resolves false and this block never ran; the uRigidCellTex / uRigidBodyTex samplers are returned (see the preamble predicates).`;
+const VEL_FRAG_RIGID_BLOCK_RETURNED_FREE = /* glsl */ `    // Rigid bodies — returned (B-REM-7 rigid pair): the rigid solver is not requested, so the branch never ran and the cell sampler is returned; the free-subset flag still stands for the tail's collision chunk (the body sampler stands in this configuration).
+    bool rigidFree = uRigidEnabled && uRigidFreeEnabled && spawnGateValue(vUv) < uRigidFreeFraction;`;
 // Coupling stage 2 (rigid ⇄ particle): the free-particle
 // splice for the rigid branch. Behind the rigidFree option the
 // head's branch opening is replaced (in the Phase 19 manner —
@@ -2031,7 +2133,15 @@ export function buildMainForcesFragment(
   if (rulesGated) {
     head = head.replace(VEL_GRAVITY_LINE, '');
   }
-  if (options?.rigidFree) {
+  if (options?.rigidCellSamplerReturned) {
+    // B-REM-7: the rigid block is stubbed (see the
+    // constants above). The free form of the stub keeps
+    // the rigidFree flag the tail chunk reads.
+    head = head.replace(
+      VEL_FRAG_RIGID_BLOCK,
+      options?.rigidFree ? VEL_FRAG_RIGID_BLOCK_RETURNED_FREE : VEL_FRAG_RIGID_BLOCK_RETURNED,
+    );
+  } else if (options?.rigidFree) {
     head = head.replace(RIGID_BRANCH_OPEN, RIGID_BRANCH_OPEN_FREE);
   }
   let out = head + (options?.particleRules ? VEL_FRAG_PARTICLE_RULES_SEGMENT : '') + (options?.particleRulesLive ? (options?.liveSamplerReturned ? VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT_RETURNED : options?.mergedSupply ? VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT_MERGED : VEL_FRAG_PARTICLE_RULES_LIVE_SEGMENT) : '') + (rulesGated ? VEL_FRAG_GRAVITY_SEGMENT : '') + (options?.parkedHold ? VEL_FRAG_PARKED_HOLD_SEGMENT : '');
@@ -2065,6 +2175,8 @@ export function buildMainForcesFragment(
           ? VEL_FRAG_FORCE_STEER_SEEK_ASSET
           : name === 'particle-life' && options?.meanderStandalone
             ? VEL_FRAG_FORCE_PARTICLE_LIFE_NO_MEANDER
+          : name === 'nbody' && options?.nbodyPhysics
+            ? VEL_FRAG_FORCE_NBODY_PHYSICS
           : name === 'slope' && velocitySlopeSamplerReturned(options)
             ? VEL_FRAG_FORCE_SLOPE_DERIVED
             : name === 'field-instances' && options?.fieldExt

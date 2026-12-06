@@ -13,6 +13,13 @@ import {
   isCurveAssetWindowHostMessage,
   type CurveAssetWindowClientMessage,
 } from '../lib/curveAssetWindow';
+import { PARAMETER_CATALOG } from '../lib/parameterCatalog';
+import {
+  PARAM_CURVES_MAX_TRACKS,
+  parseParamCurves,
+  serializeParamCurves,
+  type ParamCurveTrack,
+} from '../lib/gpgpuParamCurves';
 
 /**
  * Curve asset editor window (path bundle, curve asset
@@ -39,6 +46,8 @@ export const CurveAssetsWindow: React.FC = () => {
   const [selected, setSelected] = React.useState(0);
   const [selectedAnchor, setSelectedAnchor] = React.useState(0);
   const lastSentRef = React.useRef<string | null>(null);
+  const [tracks, setTracks] = React.useState<ParamCurveTrack[]>([]);
+  const lastSentTracksRef = React.useRef<string | null>(null);
   const svgRef = React.useRef<SVGSVGElement | null>(null);
   const dragRef = React.useRef<{ anchor: number; part: 'p' | 'in' | 'out' } | null>(null);
 
@@ -58,6 +67,11 @@ export const CurveAssetsWindow: React.FC = () => {
       if (incoming !== lastSentRef.current) {
         lastSentRef.current = incoming;
         setCurves(parseCurveAsset(incoming).curves);
+      }
+      const incomingTracks = event.data.slice.gpgpuParamCurves ?? '';
+      if (incomingTracks !== lastSentTracksRef.current) {
+        lastSentTracksRef.current = incomingTracks;
+        setTracks(parseParamCurves(incomingTracks));
       }
       setConnected(true);
     };
@@ -82,6 +96,13 @@ export const CurveAssetsWindow: React.FC = () => {
     const serialized = serializeCurveAsset({ v: 1, curves: next });
     lastSentRef.current = serialized;
     postToHost({ type: 'curve-asset-window-patch', sessionId, patch: { gpgpuCurveAssets: serialized } });
+  }, [postToHost, sessionId]);
+
+  const commitTracks = React.useCallback((next: ParamCurveTrack[]) => {
+    setTracks(next);
+    const serialized = serializeParamCurves(next);
+    lastSentTracksRef.current = serialized;
+    postToHost({ type: 'curve-asset-window-patch', sessionId, patch: { gpgpuParamCurves: serialized } });
   }, [postToHost, sessionId]);
 
   const closeWindow = React.useCallback(() => {
@@ -350,6 +371,54 @@ export const CurveAssetsWindow: React.FC = () => {
       {curves.length === 0 && (
         <p className="text-xs text-neutral-400">カーブは未登録です（パス資産は従来の3源のまま）。</p>
       )}
+
+      <div className="mt-6 rounded border border-neutral-800 bg-neutral-900 p-3">
+        <div className="text-xs font-semibold mb-1">パラメータキーフレーム（トラック）</div>
+        <p className="text-[11px] text-neutral-400 mb-2">
+          数値パラメータを、上のカーブ資産の形で時間駆動します。カーブは関数として読みます（制御点を x の昇順に並べ、y を線形補間）。値はパラメータの範囲で丸められます。対象は数値パラメータのみです。
+        </p>
+        {tracks.map((track, i) => (
+          <div key={i} className="flex items-center gap-2 mb-1 flex-wrap">
+            <select
+              value={track.param}
+              onChange={(e) => commitTracks(tracks.map((t, j) => (j === i ? { ...t, param: e.target.value } : t)))}
+              className="px-1.5 py-1 text-xs rounded bg-neutral-800 border border-neutral-700 max-w-[220px]"
+            >
+              {PARAMETER_CATALOG.map((entry) => (<option key={entry.key} value={entry.key}>{entry.label}（{entry.key}）</option>))}
+            </select>
+            <select
+              value={track.curve}
+              onChange={(e) => commitTracks(tracks.map((t, j) => (j === i ? { ...t, curve: e.target.value } : t)))}
+              className="px-1.5 py-1 text-xs rounded bg-neutral-800 border border-neutral-700"
+            >
+              <option value="">カーブ未選択</option>
+              {curves.map((c) => (<option key={c.name} value={c.name}>{c.name || '（無名）'}</option>))}
+            </select>
+            <label className="flex items-center gap-1 text-[11px] text-neutral-300">
+              開始(秒)
+              <input type="number" step={0.5} value={track.timeStart} onChange={(e) => commitTracks(tracks.map((t, j) => (j === i ? { ...t, timeStart: Number(e.target.value) } : t)))} className="w-20 px-1.5 py-1 text-xs rounded bg-neutral-800 border border-neutral-700" />
+            </label>
+            <label className="flex items-center gap-1 text-[11px] text-neutral-300">
+              終了(秒)
+              <input type="number" step={0.5} value={track.timeEnd} onChange={(e) => commitTracks(tracks.map((t, j) => (j === i ? { ...t, timeEnd: Number(e.target.value) } : t)))} className="w-20 px-1.5 py-1 text-xs rounded bg-neutral-800 border border-neutral-700" />
+            </label>
+            <button type="button" onClick={() => commitTracks(tracks.filter((_, j) => j !== i))} className="px-2 py-1 text-xs rounded bg-neutral-800 hover:bg-red-900">削除</button>
+          </div>
+        ))}
+        <button
+          type="button"
+          disabled={tracks.length >= PARAM_CURVES_MAX_TRACKS || curves.length === 0}
+          onClick={() => {
+            const used = new Set(tracks.map((t) => t.param));
+            const entry = PARAMETER_CATALOG.find((e) => !used.has(e.key));
+            if (!entry) return;
+            commitTracks([...tracks, { param: entry.key, curve: curves[0]?.name ?? '', timeStart: 0, timeEnd: 10 }]);
+          }}
+          className="px-2 py-1 text-xs rounded bg-neutral-800 hover:bg-neutral-700 disabled:opacity-40"
+        >
+          トラックを追加
+        </button>
+      </div>
     </div>
   );
 };

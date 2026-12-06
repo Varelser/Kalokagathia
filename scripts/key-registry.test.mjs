@@ -120,13 +120,63 @@ try { unlinkSync(BUNDLE); } catch {}
 // gpgpuFlipBoundary / gpgpuFlipSlipFriction; the increment is
 // the unit's own legitimate registration, recorded in
 // FLIP_BOUNDARY_INTEGRATION_RECORD.md).
-check('registry key count is 1931', M.KEY_REGISTRY_KEY_COUNT === 1931 && M.KEY_REGISTRY.length === 1931,
+// PIN RE-RECORDED by GS-19S2 (integration, 2026-12-06):
+// 1931 → 1932 (the 1 N-Body physics mode key
+// gpgpuNBodyPhysicsMode; the increment is the unit's own
+// legitimate registration, recorded in
+// GS_19S2_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by SHAPE-STACK-WIRE (integration, 2026-12-06):
+// 1932 → 1933 (the 1 shape stack key gpgpuShapeStack; the
+// increment is the unit's own legitimate registration, recorded
+// in SHAPE_STACK_WIRE_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by SPECIES-PLACEMENT-WIRE (integration, 2026-12-06):
+// 1933 → 1935 (the 2 species set / placement keys
+// gpgpuSpeciesSet / gpgpuPlacement; the increment is the
+// unit's own legitimate registration, recorded in
+// SPECIES_PLACEMENT_WIRE_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by LIFECYCLE-DEMON (integration, 2026-12-06):
+// 1935 → 1936 (the 1 lifecycle key gpgpuLifecycle; the
+// increment is the unit's own legitimate registration, recorded
+// in LIFECYCLE_DEMON_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by BLACKBOX-RELATIONS (integration, 2026-12-06):
+// 1936 → 1938 (the 2 rule set / group relations keys
+// gpgpuRuleSets / gpgpuGroupRelations; the increment is the
+// unit's own legitimate registration, recorded in
+// BLACKBOX_RELATIONS_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by MODULE-STACK (integration, 2026-12-06):
+// 1938 → 1939 (the 1 module stack key gpgpuModuleStack; the
+// increment is the unit's own legitimate registration, recorded
+// in MODULE_STACK_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by MATERIAL-LAYER-STACK (integration, 2026-12-06):
+// 1939 → 1940 (the 1 material layers key gpgpuMaterialLayers; the
+// increment is the unit's own legitimate registration, recorded in
+// MATERIAL_LAYER_STACK_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by PARAM-KEYFRAME (integration, 2026-12-06):
+// 1940 → 1941 (the 1 param curves key gpgpuParamCurves; the
+// increment is the unit's own legitimate registration, recorded in
+// PARAM_KEYFRAME_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by SECONDARY-EMISSION (integration, 2026-12-06):
+// 1941 → 1946 (the 5 secondary emission keys gpgpuSecondaryEmission /
+// gpgpuSecondarySpeedMin / gpgpuSecondaryAgeMin / gpgpuSecondaryLife /
+// gpgpuSecondarySpread; the increment is the unit's own legitimate
+// registration, recorded in SECONDARY_EMISSION_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by PATH-STEERING (integration, 2026-12-06):
+// 1946 → 1948 (the 2 path steering keys gpgpuPathFollowAttachRadius /
+// gpgpuPathFollowAttachRelease; the increment is the unit's own legitimate
+// registration, recorded in PATH_STEERING_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by SDF-EXPR (integration, 2026-12-06):
+// 1948 → 1954 (the 6 SDF expression keys gpgpuSdfExprEnabled /
+// gpgpuSdfExprSource / gpgpuSdfExprResolution / gpgpuSdfExprBounce /
+// gpgpuSdfExprFriction / gpgpuSdfExprFillEnabled; the increment is the
+// unit's own legitimate registration, recorded in
+// SDF_EXPR_INTEGRATION_RECORD.md).
+check('registry key count is 1954', M.KEY_REGISTRY_KEY_COUNT === 1954 && M.KEY_REGISTRY.length === 1954,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (46b16f07…)', M.KEY_REGISTRY_FINGERPRINT === '46b16f0777abe4941f7d257da5046e9ac0801701d9b7007479b41153693fc8f2');
+check('fingerprint matches the product record (9b916500…)', M.KEY_REGISTRY_FINGERPRINT === '9b91650096aba89a25e397cabf01301d68748d7967bb98f133ed727f68ee68c5');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 {
   const e = M.getKeyEntry('screenScanlineEnabled');

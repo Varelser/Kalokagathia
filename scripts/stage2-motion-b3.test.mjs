@@ -178,7 +178,8 @@ const cfg = (over) => ({ ...D, ...over });
   // Old pin: f01a1a6ccd9e0df88a5ff7c91157e21607a5b2652790d5beb2148f156f3a1e49.
   check('stock position fragment sha256 pin (pre-B3)', sha256(SIM_POS_FRAG) === 'b6ec6f46c56129d4d7aa0dec66fc2c98bfe41fa2c83041ae80fe9f7e859860b4', sha256(SIM_POS_FRAG));
   check('stock points vertex sha256 pin (pre-B3)', sha256(DRAW_VERT) === '24ad38d4b2840ab2a41d4b9ee7e40727b6ded006a3cd8ac525ad2367b780b529', sha256(DRAW_VERT));
-  check('stock points fragment sha256 pin (pre-B3)', sha256(DRAW_FRAG) === 'ca59f9933380321e9a686f7bd664409f96055bdf32f5e88ce1d01b9b606ad56c', sha256(DRAW_FRAG));
+// re-pinned by FIX-AGE-FLICKER: stock draw fragment changed (age-fade windows doubled); pins follow the measured current values. Design-value follow-up, not an assertion weakening.
+  check('stock points fragment sha256 pin (pre-B3)', sha256(DRAW_FRAG) === '3675efb509019cda1c4993066cc552f7478637cbcd077f7f327e289bdb1b5fb6', sha256(DRAW_FRAG));
   check('stock geometry vertex sha256 pin (pre-B3)', sha256(GEOM_VERT) === '3123bc1869559b312371f2c821248d7fa836410ee6a2b11ce16c10b3ecc669fe', sha256(GEOM_VERT));
   check('default builders reproduce the stock strings', buildVelocityFragment('') === SIM_VEL_FRAG && buildDrawVert() === DRAW_VERT && buildDrawFrag() === DRAW_FRAG && buildGeomVertShader() === GEOM_VERT);
   check('stock strings carry no B3 identifiers', !SIM_VEL_FRAG.includes('uTargetSpeed') && !SIM_VEL_FRAG.includes('uRelDrag') && !DRAW_VERT.includes('uSpinTex') && !GEOM_VERT.includes('uSpinTex'));

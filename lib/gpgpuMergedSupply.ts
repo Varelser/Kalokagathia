@@ -41,7 +41,8 @@
  */
 import { buildRuleEvalFragment } from './gpgpuParticleRulesLive';
 import { parseGpgpuGroups } from './gpgpuGroups';
-import { resolveLiveRulesWithPredation, type PredationConfigSlice } from './gpgpuPredation';
+import type { PredationConfigSlice } from './gpgpuPredation';
+import { resolveLiveRulesWithLifecycle } from './gpgpuLifecycleRules';
 import { getColumnSupply, type ColumnConfigSlice } from './gpgpuPathAssets';
 import { parsePipelineGraph } from './pipelineGraph';
 import { collectPipelineAggregateBindings } from './pipelineAggregateSupply';
@@ -112,7 +113,7 @@ export function resolveMergedSupplyPlan(
   let plan: MergedSupplyPlan | null = null;
   const supply = getColumnSupply(config);
   if (supply) {
-    const fragment = buildRuleEvalFragment(resolveLiveRulesWithPredation(config), {
+    const fragment = buildRuleEvalFragment(resolveLiveRulesWithLifecycle(config), {
       names: config.gpgpuAttrNames ?? [],
       names2: config.gpgpuAttrNames2 ?? [],
       groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
@@ -156,7 +157,7 @@ export function liveRepFragmentStands(config: MergedSupplyConfigSlice): boolean 
   const aggregateBindings = aggregateGraph
     ? collectPipelineAggregateBindings(aggregateGraph, normalizeAttrNames(config.gpgpuAttrNames)).bindings
     : [];
-  return buildRuleEvalFragment(resolveLiveRulesWithPredation(config), {
+  return buildRuleEvalFragment(resolveLiveRulesWithLifecycle(config), {
     names: config.gpgpuAttrNames ?? [],
     names2: config.gpgpuAttrNames2 ?? [],
     groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),

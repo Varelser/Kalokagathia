@@ -132,8 +132,8 @@ const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const component = readFileSync(join(ROOT, 'components/controlPanelGlobalDisplayGpgpuParticleRules.tsx'), 'utf8');
   const parent = readFileSync(join(ROOT, 'components/controlPanelGlobalDisplayGpgpu.tsx'), 'utf8');
   check('S1 editor saves through the lib serializer into the config key',
-    component.includes("updateConfig('gpgpuParticleRules', text)") && component.includes('serializeParticleRules'));
-  check('S2 editor reads through the lib parser', component.includes('parseParticleRules'));
+    component.includes("updateConfig('gpgpuParticleRules', text)") && component.includes('serializeRuleListEntries'));
+  check('S2 editor reads through the lib parser', component.includes('parseRuleListEntries'));
   check('S3 parent renders the rules section after the forces section',
     parent.includes('GlobalDisplayGpgpuParticleRulesSection')
     && parent.indexOf('GlobalDisplayGpgpuParticleRulesSection config') > parent.indexOf('GlobalDisplayGpgpuForcesSection config'));

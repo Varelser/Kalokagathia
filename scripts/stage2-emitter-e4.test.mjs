@@ -173,7 +173,8 @@ const D = APP_STATE_DEFAULT_GPGPU;
   check('pin: stock DRAW_VERT unchanged (pre-E4 hash)',
     sha256(DRAW_VERT) === '24ad38d4b2840ab2a41d4b9ee7e40727b6ded006a3cd8ac525ad2367b780b529', sha256(DRAW_VERT));
   check('pin: stock DRAW_FRAG unchanged (pre-E4 hash)',
-    sha256(DRAW_FRAG) === 'ca59f9933380321e9a686f7bd664409f96055bdf32f5e88ce1d01b9b606ad56c', sha256(DRAW_FRAG));
+// re-pinned by FIX-AGE-FLICKER: stock draw fragment changed (age-fade windows doubled); pins follow the measured current values. Design-value follow-up, not an assertion weakening.
+    sha256(DRAW_FRAG) === '3675efb509019cda1c4993066cc552f7478637cbcd077f7f327e289bdb1b5fb6', sha256(DRAW_FRAG));
   check('variant: stock vertex carries no unit 2-4 trace', !DRAW_VERT.includes('uLight2') && !DRAW_VERT.includes('uLight3') && !DRAW_VERT.includes('uLight4'));
   const variant = buildDrawVert({ lightUnits: true });
   check('variant: light-units vertex declares and consumes units 2-4',

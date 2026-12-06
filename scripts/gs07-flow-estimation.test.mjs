@@ -46,7 +46,7 @@ await build({
     contents: `
       export { estimateOpticalFlow, packFlowField, sampleFlowVecAt, FLOW_FIELD_MAX_SPEED } from './lib/opticalFlow.ts';
       export { FLOW_FIELD_SOURCE, parseAfMapSource, afMapSource, registerFlowField, getFlowFieldTextureState, getFlowFieldTexture, configUsesFlowSupply, resolveAfMapSourceTexture } from './lib/mapSourceSupply.ts';
-      export { feedMediaFlowSample, clearMediaFlowSamples } from './components/controlPanelPartsSourceMediaFlow.ts';
+      export { feedMediaFlowSample, flushMediaFlowField, clearMediaFlowSamples } from './components/controlPanelPartsSourceMediaFlow.ts';
       export { buildVelocityFragment, SIM_VEL_FRAG } from './components/gpgpuShaderSimulationVelocity.ts';
       export { GPGPU_FORCE_CHUNK_NAMES, normalizeGpgpuForceOrder } from './lib/gpgpuForceOrder.ts';
     `,
@@ -61,7 +61,7 @@ const {
   estimateOpticalFlow, packFlowField, sampleFlowVecAt, FLOW_FIELD_MAX_SPEED,
   FLOW_FIELD_SOURCE, parseAfMapSource, afMapSource, registerFlowField,
   getFlowFieldTextureState, getFlowFieldTexture, configUsesFlowSupply,
-  resolveAfMapSourceTexture, feedMediaFlowSample, clearMediaFlowSamples,
+  resolveAfMapSourceTexture, feedMediaFlowSample, flushMediaFlowField, clearMediaFlowSamples,
   buildVelocityFragment, SIM_VEL_FRAG, GPGPU_FORCE_CHUNK_NAMES, normalizeGpgpuForceOrder,
 } = M;
 
@@ -287,7 +287,13 @@ check('estimator: pooled agreement >= 80% (the registered line, as ruler sanity)
   feedMediaFlowSample('layer2', f1, W, H, cfgOff);
   check('feeder: no estimation/registration while demand is off', getFlowFieldTextureState().ready === false);
   feedMediaFlowSample('layer2', f0, W, H, cfgOn);
-  check('feeder: first demanded sample estimates against the retained previous frame and registers',
+  // C5 (2026-12-06): estimation is ordered into the consuming
+  // frame — a demanded sample alone registers nothing until
+  // the step-head flush runs.
+  check('feeder: a demanded sample alone does not register before the step-head flush (C5 ordering)',
+    getFlowFieldTextureState().ready === false);
+  flushMediaFlowField(cfgOn);
+  check('feeder: first demanded sample estimates against the retained previous frame and registers at the flush',
     getFlowFieldTextureState().ready === true);
   const texAfterLayer2 = getFlowFieldTextureState().texture;
   check('supply: generic resolution returns the registered field', resolveAfMapSourceTexture(FLOW_FIELD_SOURCE, cfgOn)?.texture === texAfterLayer2);

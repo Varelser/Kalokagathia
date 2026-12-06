@@ -71,7 +71,8 @@ const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 // Phase A (the builders are untouched by this phase; the
 // points pins match stage4-sprite-frame-s3's stock pins).
 const STOCK_VERT_SHA256 = '24ad38d4b2840ab2a41d4b9ee7e40727b6ded006a3cd8ac525ad2367b780b529';
-const STOCK_FRAG_SHA256 = 'ca59f9933380321e9a686f7bd664409f96055bdf32f5e88ce1d01b9b606ad56c';
+// re-pinned by FIX-AGE-FLICKER: stock draw fragment changed (age-fade windows doubled); pins follow the measured current values. Design-value follow-up, not an assertion weakening.
+const STOCK_FRAG_SHA256 = '3675efb509019cda1c4993066cc552f7478637cbcd077f7f327e289bdb1b5fb6';
 const STOCK_AUX_VERT_SHA256 = '0932ceb93a351e2922697075e070c42682555ac53e85ce35e0db0d5705becdce';
 const STOCK_AUX_FRAG_SHA256 = 'a5d97b8366eec57c24959e8d18c3d5aaa3586960fedbf8cf4db4b5e2b153c6b6';
 // Variant pins (single colour variant standing, measured

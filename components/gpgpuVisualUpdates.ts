@@ -16,7 +16,7 @@ import { normalizeSpriteFrameChannel, normalizeSpriteFrameFps, normalizeSpriteFr
 import { normalizeAgeCurvePoints } from '../lib/ageCurve';
 import { ageCurveTargetSuppressed, resolveAgeFreeCurve } from '../lib/gpgpuAgeFreeCurves';
 import { normalizeLightDir } from '../lib/gpgpuLight';
-import { resolvePbrMaterial } from '../lib/gpgpuPbrMaterial';
+import { resolveLayeredPbrMaterial } from '../lib/gpgpuMaterialLayers';
 import { bakeShadowOcclusionMap, bakeTunnelShadowOcclusionMap, buildShadowScene, FOG_VOLUME_MULTI_SCATTER_COEF } from '../lib/shadowOcclusion';
 import { getLightShadowSource } from '../lib/lightShadowMap';
 import { normalizeAttrNames, normalizeAttrSlot, resolveAttrColorSlots, resolveAttrConsumers } from '../lib/gpgpuAttributes';
@@ -636,7 +636,7 @@ export function syncVisualUniforms(args: {
   // the Phase T light keys; while that light is disabled the
   // PBR direct term is zero (the environment term remains).
   if (drawMat.uniforms.uPbrBaseColor) {
-    const pbr = resolvePbrMaterial(config);
+    const pbr = resolveLayeredPbrMaterial(config);
     (drawMat.uniforms.uPbrBaseColor.value as THREE.Vector3).set(pbr.baseColor[0], pbr.baseColor[1], pbr.baseColor[2]);
     if (drawMat.uniforms.uPbrMetallic) drawMat.uniforms.uPbrMetallic.value = pbr.metallic;
     if (drawMat.uniforms.uPbrRoughness) drawMat.uniforms.uPbrRoughness.value = pbr.roughness;
@@ -1080,7 +1080,7 @@ export function syncVisualUniforms(args: {
     // draw — the entries exist from creation, only the pbr
     // variant's shader declares them.
     if (geomMat.uniforms.uPbrBaseColor) {
-      const pbr = resolvePbrMaterial(config);
+      const pbr = resolveLayeredPbrMaterial(config);
       (geomMat.uniforms.uPbrBaseColor.value as THREE.Vector3).set(pbr.baseColor[0], pbr.baseColor[1], pbr.baseColor[2]);
       if (geomMat.uniforms.uPbrMetallic) geomMat.uniforms.uPbrMetallic.value = pbr.metallic;
       if (geomMat.uniforms.uPbrRoughness) geomMat.uniforms.uPbrRoughness.value = pbr.roughness;

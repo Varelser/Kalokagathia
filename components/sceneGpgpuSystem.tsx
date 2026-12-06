@@ -83,6 +83,7 @@ import {
   runDepthSortPass,
   syncVisualUniforms,
 } from './gpgpuVisualUpdates';
+import { resolveParamCurves } from '../lib/gpgpuParamCurves';
 import {
   applyPyroGridCoupleUniforms,
   blitPreviousPositionPass,
@@ -95,6 +96,8 @@ import {
   updateMouseWorldPosition,
   SDF_SHAPE_IDS,
 } from './gpgpuSimulationPasses';
+import { flushMediaFlowField } from './controlPanelPartsSourceMediaFlow';
+import { getFlowFieldDiag } from '../lib/mapSourceSupply';
 import { REPLICA_MERGE_FRAG } from './gpgpuShaderReplica';
 import { pyroGridCurrentScalarTexture, runPyroGridPasses } from './gpgpuPyroGridPasses';
 import { applyFlip3dCoupleUniforms, runFlip3dPasses } from './gpgpuFlip3dPasses';
@@ -123,10 +126,8 @@ import {
   resolveLiveParticleRules,
 } from '../lib/gpgpuParticleRulesLive';
 import { buildAttrMappingFragment, parseAttrMappings } from '../lib/gpgpuAttrMappings';
-import {
-  resolveLiveRulesWithPredation,
-  resolvePredation,
-} from '../lib/gpgpuPredation';
+import { resolvePredation } from '../lib/gpgpuPredation';
+import { resolveLiveRulesWithLifecycle } from '../lib/gpgpuLifecycleRules';
 import { resolveMergedSupplyPlan } from '../lib/gpgpuMergedSupply';
 import { buildRuleVelEffectsFragments, ruleVelEffectsActive } from '../lib/gpgpuRuleVelEffects';
 import { resolveRepTwoPhase } from '../lib/pipelineCross';
@@ -150,7 +151,9 @@ import { GpgpuSpinPass } from './gpgpuSpinPass';
 import { resolveSpin, spinChannelActive } from '../lib/gpgpuSpeedDragSpin';
 import { GpgpuOrientPass, computeVelocityAlignStats, getActiveOrientPass } from './gpgpuOrientPass';
 import { GpgpuLiquidPass, getActiveLiquidPass } from './gpgpuLiquidPass';
+import { GpgpuNBodyPhysicsPass } from './gpgpuNBodyPhysicsPass';
 import { liquidSolverActive, planLiquidSubsteps, resolveLiquid } from '../lib/gpgpuLiquid';
+import { nbodyPhysicsActive } from '../lib/gpgpuNBodyPhysics';
 import {
   analyzeConservationDrift,
   computeConservationTotals,
@@ -717,6 +720,16 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         const base = { texSize: ctx.texSize, pos: Array.from(frame.pos), vel: Array.from(frame.vel) };
         return frame.meta ? { ...base, ...frame.meta } : base;
       },
+      // GS-07 latency countermeasures (C8, 2026-12-06): the
+      // published flow field's diagnostic snapshot
+      // (publication sequence + mean vectors, full frame
+      // and an optional texel ROI) — the attribution
+      // instrument for a step that did not respond:
+      // whether a fresh field was published, and what it
+      // said, is read here instead of inferred from the
+      // particles. Read-only, diag-only like the rest of
+      // this hook.
+      captureFlowField: (roi?: { x0: number; y0: number; x1: number; y1: number }) => getFlowFieldDiag(roi),
       // Golden Showcase GS-04 (isolated tree, 2026-11-29):
       // deterministic measurement. Runs the deterministic
       // job envelope (lib/gpgpuDeterministicMeasure.ts) at
@@ -3013,6 +3026,15 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   const liquidPassRef = useRef<GpgpuLiquidPass | null>(null);
   const liquidSignatureRef = useRef('');
   const liquidTextureRef = useRef<THREE.Texture | null>(null);
+  // GS-19 physics mode (N-Body): the acceleration pass,
+  // standing only while the mode resolves on (WebGL route
+  // only — the mode is inert on the WebGPU route, a known
+  // limitation recorded with the design's judgment 5).
+  // Lifecycle mirrors the liquid pass: rebuilt on a
+  // signature change (texSize), disposed otherwise, so
+  // toggling the mode off frees the carrier.
+  const nbodyPhysicsPassRef = useRef<GpgpuNBodyPhysicsPass | null>(null);
+  const nbodyPhysicsSignatureRef = useRef('');
   // CLOTH-GPU: the mesh topology supply for the XPBD table
   // solve — DataTextures (link / adjacency / inverse mass)
   // and the per-link λ target, rebuilt only when the supply
@@ -3430,7 +3452,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // fragment, and only it, is built from the merged list;
   // with predation off the merged list is the user's list
   // itself and the fragment is byte-identical to pre-B6.
-  const ruleLiveRules = resolveLiveRulesWithPredation(config);
+  const ruleLiveRules = resolveLiveRulesWithLifecycle(config);
   // WP28 stage 3: the group-aggregate supply. Bindings are
   // collected from the stored pipeline graph; while any
   // exist, the supply runs (values are computed in the REP
@@ -4323,6 +4345,25 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       liquidSignatureRef.current = '';
     }
 
+    // GS-19 physics mode (N-Body): the acceleration pass
+    // stands only while the mode resolves on, on the WebGL
+    // route only (the WebGPU route keeps the legacy
+    // sampled form — the mode is inert there, a known
+    // limitation). Lifecycle mirrors the liquid pass
+    // above: rebuilt on a signature change (texSize),
+    // disposed otherwise.
+    if (nbodyPhysicsActive(config, texSize) && !routing.useWebGPU) {
+      if (nbodyPhysicsSignatureRef.current !== `nbody-physics-v1|${texSize}` || !nbodyPhysicsPassRef.current) {
+        nbodyPhysicsSignatureRef.current = `nbody-physics-v1|${texSize}`;
+        nbodyPhysicsPassRef.current?.dispose();
+        nbodyPhysicsPassRef.current = new GpgpuNBodyPhysicsPass(texSize);
+      }
+    } else if (nbodyPhysicsPassRef.current) {
+      nbodyPhysicsPassRef.current.dispose();
+      nbodyPhysicsPassRef.current = null;
+      nbodyPhysicsSignatureRef.current = '';
+    }
+
     // Grammar 2.0 stage 1 (slice 1A): the REP runs after the
     // attribute stages (its slot variables read the final
     // attribute texture) and before the sim passes (its output
@@ -5021,6 +5062,16 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         oceanSupplyRef.current = null;
         clearOceanSupply();
       }
+      // Optical flow (GS-07 latency countermeasures, C5):
+      // estimate and publish the newest retained media pair
+      // HERE — after this frame's other supply work and
+      // immediately before the passes resolve the field —
+      // so the velocity pass binds the freshest field
+      // available this frame, not one published at an
+      // arbitrary phase of an earlier frame. The ocean
+      // supply above is the placement precedent; no pending
+      // pair (or demand off) makes this a no-op.
+      flushMediaFlowField(config);
       runSimulationPasses({
         useWebGPU: routing.useWebGPU,
         config,
@@ -5098,6 +5149,11 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         // route, and absent extras skip the solve entirely.
         liquidPass: liquidPassRef.current,
         liquidSpareRT: prevPosRTRef.current,
+        // GS-19 physics mode (N-Body): the acceleration
+        // pass (null while the mode is off or on the
+        // WebGPU route — the runner then keeps the legacy
+        // sampled form).
+        nbodyPhysicsPass: nbodyPhysicsPassRef.current,
         blitMat,
         grainsCellKeyMat,
         grainsBitonicMat: bitonicMat,
@@ -6062,7 +6118,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     }
 
     syncVisualUniforms({
-      config,
+      config: resolveParamCurves(config, timeRef.current).config,
       activeCount,
       assets,
       posTexture: drawPosTexture,

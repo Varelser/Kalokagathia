@@ -18,6 +18,15 @@
 //     now caught and surfaced as an error notice, in the
 //     same shape as the import side.
 //
+// Stage-6 adaptation (FIX-AUTOSAVE-ASYNC): the timer-path
+// flush is now asynchronous (chunked build + serialize via a
+// scheduler), so the projectState shim also provides
+// buildProjectDataAsync and the scenarios await settle()
+// (one macrotask, draining the async save) after advancing
+// the clock before asserting saves. The synchronous flush
+// (pagehide / beforeunload / visibility / unmount) is
+// unchanged. All checks and their assertions are the same.
+//
 // Harness: the REAL hook is bundled with esbuild and
 // driven by a fake React (hook slots, dependency
 // comparison, cleanups in declaration order) and a manual
@@ -160,6 +169,7 @@ const SHIMS = {
   react: FAKE_REACT,
   projectState: `
 export const buildProjectData = (args) => ({ name: args.name, config: args.config, exportedAt: '2026-01-01T00:00:00.000Z' });
+export const buildProjectDataAsync = async (args) => ({ name: args.name, config: args.config, exportedAt: '2026-01-01T00:00:00.000Z' });
 export const buildProjectManifest = () => ({});
 export const saveProjectData = (data) => { globalThis.__transferShim.saves.push(data); };
 `,
@@ -262,24 +272,27 @@ function edit(marker) {
   render();
 }
 function unmount() { fakeReact.__unmount(); }
+// Drain pending microtasks plus one macrotask so an async
+// (timer-path) save requested by the last advance() lands.
+async function settle() { await new Promise((r) => setImmediate(r)); }
 
 // ---------- guard checks (pass on both versions) ----------
 
 mount();
-edit(1); advance(100); edit(2); advance(100); edit(3); advance(300);
+edit(1); advance(100); edit(2); advance(100); edit(3); advance(300); await settle();
 check('guard: a burst of edits coalesces into one save after the debounce settles',
   shim.saves.length === 1, `saves=${shim.saves.length}`);
 
 mount();
-edit(1); advance(299);
+edit(1); advance(299); await settle();
 check('guard: no save before the 300ms debounce elapses',
   shim.saves.length === 0, `saves=${shim.saves.length}`);
-advance(1);
+advance(1); await settle();
 check('guard: the save lands at the 300ms debounce',
   shim.saves.length === 1, `saves=${shim.saves.length}`);
 
 mount();
-edit(1); edit(2); advance(300);
+edit(1); edit(2); advance(300); await settle();
 check('guard: the coalesced save carries the latest snapshot',
   shim.saves.length === 1 && shim.saves[0].config.marker === 2,
   `saves=${JSON.stringify(shim.saves)}`);
@@ -302,12 +315,12 @@ check('guard: hiding the page flushes a pending save',
   shim.saves.length === 1, `saves=${shim.saves.length}`);
 
 mount();
-edit(1); advance(300); fireEvent('window', 'pagehide');
+edit(1); advance(300); await settle(); fireEvent('window', 'pagehide');
 check('guard: a flush after the save does not save twice',
   shim.saves.length === 1, `saves=${shim.saves.length}`);
 
 mount({ isPublicLibraryMode: true });
-edit(1); advance(5000); fireEvent('window', 'pagehide');
+edit(1); advance(5000); await settle(); fireEvent('window', 'pagehide');
 check('guard: public library mode never autosaves',
   shim.saves.length === 0, `saves=${shim.saves.length}`);
 
@@ -343,13 +356,13 @@ check('defect: the unmount flush saves the latest snapshot',
   `saves=${JSON.stringify(shim.saves)}`);
 
 mount();
-for (let t = 0; t < 2000; t += 200) { edit(t); advance(200); }
+for (let t = 0; t < 2000; t += 200) { edit(t); advance(200); await settle(); }
 check('defect: continuous edits still save within the 2000ms max-wait bound',
   shim.saves.length >= 1, `saves=${shim.saves.length} at t=${now}`);
 
-advance(300); // settle: tail save lands in both versions
+advance(300); await settle(); // settle: tail save lands in both versions
 const savesAfterFirstBurst = shim.saves.length;
-for (let t = 0; t < 2000; t += 200) { edit(100 + t); advance(200); }
+for (let t = 0; t < 2000; t += 200) { edit(100 + t); advance(200); await settle(); }
 check('defect: a later burst gets its own max-wait bound (the timer re-arms)',
   shim.saves.length > savesAfterFirstBurst,
   `saves=${shim.saves.length} after second burst, was ${savesAfterFirstBurst}`);

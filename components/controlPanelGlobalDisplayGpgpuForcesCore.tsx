@@ -6,6 +6,8 @@ import { CurveAssetsRow } from './controlPanelCurveAssetsRow';
 import { StrokePresetRow } from './controlPanelStrokePresetRow';
 
 import { Slider, Toggle } from './controlPanelParts';
+import { getTexSize } from './useGpgpuRuntime';
+import { NBODY_PHYSICS_MAX_PARTICLES, nbodyPhysicsOverCap } from '../lib/gpgpuNBodyPhysics';
 import {
   FREE_CURVE_MAX_POINTS,
   FREE_CURVE_MIN_POINTS,
@@ -30,6 +32,13 @@ import {
   type GpgpuGroupDef,
 } from '../lib/gpgpuGroups';
 import { getLastAttrBake } from '../lib/gpgpuGroupBridge';
+import {
+  GROUP_RELATION_KINDS,
+  parseGroupRelations,
+  resolveGroupRelations,
+  serializeGroupRelations,
+  type GroupRelationKind,
+} from '../lib/gpgpuGroupRelations';
 import { AttributeViewSection } from './controlPanelGlobalDisplayGpgpuAttrView';
 import { resolveFieldInstances } from '../lib/gpgpuFieldInstances';
 import { resolvePathAsset } from '../lib/gpgpuPathAssets';
@@ -117,6 +126,91 @@ const AttrSelect: React.FC<{
  *  their names and sources, the three drives (size / brightness /
  *  force) and the attribute group gate. Every control resolves
  *  off by default, so the section costs nothing while unused. */
+
+const GROUP_RELATION_LABELS: Record<GroupRelationKind, string> = {
+  predation: '捕食',
+  pursue: '追跡',
+  evade: '回避',
+  exclude: '排他',
+};
+
+/**
+ * Group relations section (unit BLACKBOX-RELATIONS):
+ * declared relations between named groups, stored in the
+ * gpgpuGroupRelations key. The declarations resolve
+ * through lib/gpgpuGroupRelations.ts toward the houses
+ * that own each kind (predation / crowd behaviour); the
+ * physics stays in those houses.
+ */
+const GroupRelationsSection: React.FC<{
+  config: GlobalDisplayEffectsSharedProps['config'];
+  updateConfig: GlobalDisplayEffectsSharedProps['updateConfig'];
+  groupDefs: ReturnType<typeof parseGpgpuGroups>;
+}> = ({ config, updateConfig, groupDefs }) => {
+  const [open, setOpen] = React.useState(false);
+  const [from, setFrom] = React.useState('');
+  const [to, setTo] = React.useState('');
+  const [kind, setKind] = React.useState<GroupRelationKind>('predation');
+  const relations = React.useMemo(
+    () => parseGroupRelations(config.gpgpuGroupRelations ?? ''),
+    [config.gpgpuGroupRelations],
+  );
+  const resolved = React.useMemo(
+    () => resolveGroupRelations(config.gpgpuGroupRelations ?? '', groupDefs),
+    [config.gpgpuGroupRelations, groupDefs],
+  );
+  const save = (next: typeof relations) => updateConfig('gpgpuGroupRelations', serializeGroupRelations(next));
+  const selectClass = 'cursor-pointer rounded border border-white/20 bg-black/40 px-2 py-1.5 text-[11px] text-white/90 outline-none focus:border-white/40';
+  return (
+    <div className="mt-2 rounded border border-white/10 bg-white/5 p-2">
+      <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-center justify-between text-left">
+        <span className="text-[9px] uppercase tracking-widest opacity-60">Group Relations （グループ間関係）</span>
+        <span className="text-[9px] text-white/50">{relations.length > 0 ? `${relations.length} 件` : '未設定'} {open ? '▲' : '▼'}</span>
+      </button>
+      {open && (
+        <div className="mt-2">
+          {resolved.map((relation, i) => (
+            <div key={i} className="mb-1 flex items-center gap-2">
+              <span className="flex-1 truncate text-[11px] text-white/85">
+                {relation.fromName} → {relation.toName}
+                <span className="text-white/50"> — {GROUP_RELATION_LABELS[relation.kind]}（解決先: {relation.house === 'predation' ? '捕食の家' : relation.house === 'crowd' ? '群集行動の家' : 'なし（宣言のみ）'}{relation.house === 'crowd' && relation.fromState && relation.toState ? `、状態 ${relation.fromState} → ${relation.toState}` : ''}）</span>
+              </span>
+              <button type="button" onClick={() => save(relations.filter((_, j) => j !== i))} className="rounded border border-white/25 px-2 py-1 text-[9px] uppercase tracking-widest text-white/70 hover:bg-white/10">削除</button>
+            </div>
+          ))}
+          {resolved.length < relations.length && (
+            <p className="mb-1 text-[9px] text-amber-200/80">存在しないグループへの関係や重複は解決時に落とされます。</p>
+          )}
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <select value={from} onChange={(e) => setFrom(e.target.value)} className={selectClass}>
+              <option value="">元のグループ</option>
+              {groupDefs.map((d) => (<option key={d.id} value={d.id}>{d.name}</option>))}
+            </select>
+            <select value={to} onChange={(e) => setTo(e.target.value)} className={selectClass}>
+              <option value="">先のグループ</option>
+              {groupDefs.map((d) => (<option key={d.id} value={d.id}>{d.name}</option>))}
+            </select>
+            <select value={kind} onChange={(e) => setKind(e.target.value as GroupRelationKind)} className={selectClass}>
+              {GROUP_RELATION_KINDS.map((k) => (<option key={k} value={k}>{GROUP_RELATION_LABELS[k]}</option>))}
+            </select>
+            <button
+              type="button"
+              disabled={!from || !to || from === to}
+              onClick={() => save([...relations, { from, to, kind }])}
+              className="rounded border border-white/25 px-2 py-1.5 text-[9px] uppercase tracking-widest text-white/75 hover:bg-white/10 disabled:opacity-40"
+            >
+              関係を追加
+            </button>
+          </div>
+          <p className="mt-1 text-[9px] leading-relaxed text-white/40">
+            関係は宣言と解決の口だけを持ち、物理は各家（捕食・群集行動）に残ります（設定キー gpgpuGroupRelations）。
+          </p>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const AttrSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
   const cloud = useAttrPointCloud();
   const names = normalizeAttrNames(config.gpgpuAttrNames);
@@ -433,6 +527,7 @@ const AttrSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, update
           <Toggle label="Group Color（属性色をメンバーだけに — Phase DG）" value={config.gpgpuGroupColorEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuGroupColorEnabled', v)} />
         </>
       )}
+      <GroupRelationsSection config={config} updateConfig={updateConfig} groupDefs={groupDefs} />
       {groupDefs.map((def) => (
         <div key={def.id}>
           <div className="mt-1 flex items-center gap-2">
@@ -629,6 +724,8 @@ const PathFollowSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, 
       {config.gpgpuPathFollowAttachEnabled && (
         <>
           <Slider label="Attach Strength （保持の強さ）" value={config.gpgpuPathFollowAttachStrength} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuPathFollowAttachStrength', v)} />
+          <Slider label="Attach Radius （付着の捕捉距離、0で自動捕捉なし）" value={config.gpgpuPathFollowAttachRadius} min={0} max={100} step={0.5} onChange={(v) => updateConfig('gpgpuPathFollowAttachRadius', v)} />
+          <Slider label="Attach Release （付着の解放距離、0で解放なし）" value={config.gpgpuPathFollowAttachRelease} min={0} max={100} step={0.5} onChange={(v) => updateConfig('gpgpuPathFollowAttachRelease', v)} />
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
             付着状態は属性スロットに持ちます。第1属性セット（Attr Names）のいずれかのスロット名を pathAttachArc（弧位置）と pathAttachPath（パス番号+1、0で未付着）にすると、その値を持つ粒子がパスの点へ保持されます。第2属性セットのスロットは速度パスから読めないため保持は効きません。
           </div>
@@ -765,6 +862,17 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
       <Toggle label="N-Body Gravity" value={config.gpgpuNBodyEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuNBodyEnabled', v)} />
       {config.gpgpuNBodyEnabled && (
         <>
+          <Toggle label="Physics Mode" value={config.gpgpuNBodyPhysicsMode} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuNBodyPhysicsMode', v)} />
+          {config.gpgpuNBodyPhysicsMode && (
+            <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+              物理モード: 全粒子同士の力を標本化なしで評価し、velocity Verlet で積分します（純粋な重力）。SampleCount と Repulsion Radius は物理モードでは効きません。
+            </div>
+          )}
+          {nbodyPhysicsOverCap(config, getTexSize(config.gpgpuCount)) && (
+            <div className="mt-1 text-[9px] leading-relaxed text-amber-300/90">
+              物理モードは粒子数の上限（{NBODY_PHYSICS_MAX_PARTICLES}）を超えるため適用できません。粒子数を上限以下にすると有効になります（現在は従来の標本化の形で動作しています）。
+            </div>
+          )}
           <Slider label="Strength" value={config.gpgpuNBodyStrength} min={0} max={10} step={0.1} onChange={(v) => updateConfig('gpgpuNBodyStrength', v)} />
           <Slider label="Repulsion Radius" value={config.gpgpuNBodyRepulsion} min={0.5} max={50} step={0.5} onChange={(v) => updateConfig('gpgpuNBodyRepulsion', v)} />
           <Slider label="Softening" value={config.gpgpuNBodySoftening} min={0.1} max={20} step={0.1} onChange={(v) => updateConfig('gpgpuNBodySoftening', v)} />

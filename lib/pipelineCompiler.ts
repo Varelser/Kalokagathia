@@ -113,6 +113,12 @@ import {
   collectPipelineMatchNodes,
   type PipelineMatchNodeBinding,
 } from './pipelineMatching';
+import {
+  evaluatePipelineLists,
+  type PipelineListEvalResult,
+  type PipelineStaticValue,
+} from './pipelineListEval';
+import type { NamedListDef, NamedTreeDef } from './gpgpuNamedLists';
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -224,6 +230,7 @@ export function synthesizePipelineCondition(
   graph: PipelineGraph,
   nodeId: string,
   seen: ReadonlySet<string> = new Set(),
+  staticValues?: ReadonlyMap<string, PipelineStaticValue>,
 ): string | null {
   if (seen.has(nodeId)) return null;
   const node = graph.nodes.find((n) => n.id === nodeId);
@@ -236,7 +243,7 @@ export function synthesizePipelineCondition(
     for (const edge of incomingEdges(graph, nodeId)) {
       const source = graph.nodes.find((n) => n.id === edge.from);
       if (!source || !CONDITION_SOURCE_KINDS.has(source.kind)) continue;
-      const text = synthesizePipelineCondition(graph, source.id, nextSeen);
+      const text = synthesizePipelineCondition(graph, source.id, nextSeen, staticValues);
       if (text !== null) inputs.push(text);
     }
     if (inputs.length === 0) return null;
@@ -247,12 +254,26 @@ export function synthesizePipelineCondition(
 
   switch (node.kind) {
     case 'compare': {
+      // A wired static scalar (a folded list / tree value,
+      // B2 LIST-EVAL-WIRE) fills an operand the params do
+      // not give; params keep priority in every form.
+      const wired = (ports: readonly string[]): string | null => {
+        if (!staticValues) return null;
+        for (const edge of incomingEdges(graph, nodeId)) {
+          if (!ports.includes(edge.toPort ?? '')) continue;
+          const v = staticValues.get(edge.from);
+          if (v && v.type === 'scalar') return fmtNum(v.value);
+        }
+        return null;
+      };
       const left = typeof params.left === 'string' ? params.left
         : typeof params.a === 'string' ? params.a
-        : typeof params.a === 'number' ? fmtNum(params.a) : null;
+        : typeof params.a === 'number' ? fmtNum(params.a)
+        : wired(['a', 'left']);
       const right = typeof params.right === 'string' ? params.right
         : typeof params.b === 'string' ? params.b
-        : typeof params.b === 'number' ? fmtNum(params.b) : null;
+        : typeof params.b === 'number' ? fmtNum(params.b)
+        : wired(['b', 'right']);
       const op = typeof params.op === 'string' ? params.op
         : typeof params.operator === 'string' ? params.operator : '>';
       if (left === null || right === null) return null;
@@ -275,7 +296,11 @@ export function synthesizePipelineCondition(
 }
 
 /** The wired condition text for an action node ('' = always true). */
-function conditionForAction(graph: PipelineGraph, actionNode: PipelineGraphNode): string {
+function conditionForAction(
+  graph: PipelineGraph,
+  actionNode: PipelineGraphNode,
+  staticValues?: ReadonlyMap<string, PipelineStaticValue>,
+): string {
   const params = actionNode.params ?? {};
   if (typeof params.condition === 'string') return params.condition;
   const candidates = incomingEdges(graph, actionNode.id)
@@ -289,7 +314,7 @@ function conditionForAction(graph: PipelineGraph, actionNode: PipelineGraphNode)
   for (const edge of ordered) {
     const source = graph.nodes.find((n) => n.id === edge.from);
     if (!source || !CONDITION_SOURCE_KINDS.has(source.kind)) continue;
-    const text = synthesizePipelineCondition(graph, source.id);
+    const text = synthesizePipelineCondition(graph, source.id, new Set(), staticValues);
     if (text !== null) return text;
   }
   return '';
@@ -353,6 +378,15 @@ export interface PipelineRuleCompileResult {
   /** WP28 stage 3: validated data-match nodes of the
    *  graph (lib/pipelineMatching.ts), in document order. */
   matchNodes: PipelineMatchNodeBinding[];
+  /** B2 LIST-EVAL-WIRE: the static list folding of
+   *  the graph (lib/pipelineListEval.ts), computed against
+   *  the caller-supplied named lists. Folded
+   *  scalars feed wired compare operands during condition
+   *  synthesis; the full result rides here so the stage-3
+   *  matching and the editor read the same values the
+   *  compiler used. Empty when the graph carries no
+   *  static node or no documents were supplied. */
+  listEval: PipelineListEvalResult;
 }
 
 /**
@@ -416,6 +450,7 @@ function compileActionNode(
   graph: PipelineGraph,
   node: PipelineGraphNode,
   issues: PipelineCompileIssue[],
+  staticValues?: ReadonlyMap<string, PipelineStaticValue>,
 ): LiveParticleRule | null {
   const params = node.params ?? {};
   const action = actionFromKind(node.kind, params, wiredGroupId(graph, node));
@@ -428,7 +463,7 @@ function compileActionNode(
     ...(typeof params.name === 'string' ? { name: params.name } : {}),
     enabled: node.enabled,
     target: targetForAction(graph, node),
-    condition: conditionForAction(graph, node),
+    condition: conditionForAction(graph, node, staticValues),
     action,
   };
   const rule = validateLiveParticleRule(candidate);
@@ -458,7 +493,11 @@ function compileOpaqueNode(node: PipelineGraphNode, issues: PipelineCompileIssue
  */
 export function compilePipelineGraphToLiveRules(
   graph: PipelineGraph,
-  options?: { attrNames?: readonly string[] },
+  options?: {
+    attrNames?: readonly string[];
+    namedLists?: readonly NamedListDef[];
+    namedTrees?: readonly NamedTreeDef[];
+  },
 ): PipelineRuleCompileResult {
   // Cluster grammar (WP10 D2): clusters are inlined
   // before anything is compiled, so the rules below are
@@ -468,6 +507,19 @@ export function compilePipelineGraphToLiveRules(
   const rules: LiveParticleRule[] = [];
   const opaqueNodeIds: string[] = [];
   const issues: PipelineCompileIssue[] = [];
+  // B2 LIST-EVAL-WIRE: fold the static list / tree nodes
+  // against the supplied documents. Problems surface as
+  // compile issues (the graph no longer compiles as if
+  // its lists did not exist), and the folded values feed
+  // condition synthesis below.
+  const listEval = evaluatePipelineLists(
+    graph,
+    options?.namedLists ?? [],
+    options?.namedTrees ?? [],
+  );
+  for (const problem of listEval.problems) {
+    issues.push({ nodeId: problem.nodeId, reason: problem.reason });
+  }
   const ruleNodeIds: string[] = [];
   const immediateRuleIds: string[] = [];
   const seenIds = new Set<string>();
@@ -519,7 +571,7 @@ export function compilePipelineGraphToLiveRules(
         // It still compiles standalone (its box is gone once
         // expanded); fall through and compile it directly.
       }
-      push(node, compileActionNode(graph, node, issues));
+      push(node, compileActionNode(graph, node, issues, listEval.values));
     }
   }
   // WP28 stage 3: group aggregates have a live supply now
@@ -541,6 +593,7 @@ export function compilePipelineGraphToLiveRules(
     rules, opaqueNodeIds, issues, ruleNodeIds, immediateRuleIds,
     aggregateBindings: aggregateCollection.bindings,
     matchNodes: matchCollection.bindings,
+    listEval,
   };
 }
 
@@ -759,12 +812,16 @@ export function compilePipelineGraph(
   options?: {
     attrNames?: readonly string[] | unknown;
     attrNames2?: readonly string[] | unknown;
+    namedLists?: readonly NamedListDef[];
+    namedTrees?: readonly NamedTreeDef[];
   },
 ): PipelineGraphCompileResult {
   const validated = validatePipelineGraph(graph);
   const valid = validated.ok ? validated.graph : graph;
   const rulesResult = compilePipelineGraphToLiveRules(valid, {
     attrNames: Array.isArray(options?.attrNames) ? options.attrNames as readonly string[] : [],
+    namedLists: options?.namedLists,
+    namedTrees: options?.namedTrees,
   });
   return {
     ...rulesResult,

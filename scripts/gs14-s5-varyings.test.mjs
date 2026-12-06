@@ -129,7 +129,8 @@ const fragLs = (s) => s.replace(LIGHT_MUL, '').replace(SHADOW_MUL, '').replace(L
   check('seed fragment: the declaration leaves and every read resolves to 0.0',
     !f.includes(SEED_DECL) && cnt(f, 'vSeed') === 0);
   check('seed fragment is exactly the stock string with vSeed resolved', fragSeed(DRAW_FRAG) === f);
-  check('seed fragment pin', sha256(f) === '1f5b3057d563ea31f0691737aef083e616b965cb0f5e6dd4bef451937acd34e0', sha256(f));
+// re-pinned by FIX-AGE-FLICKER: stock draw fragment changed (age-fade windows doubled); pins follow the measured current values. Design-value follow-up, not an assertion weakening.
+  check('seed fragment pin', sha256(f) === 'af633efd0f39d6f84dcf1358092cf63f7d4288679428a4aa382acf88fb6cae34', sha256(f));
   check('the seed hash survives elsewhere (dmHash11 count drops by exactly one)',
     cnt(DRAW_VERT, 'dmHash11') === 6 && cnt(v, 'dmHash11') === 5,
     `${cnt(DRAW_VERT, 'dmHash11')} -> ${cnt(v, 'dmHash11')}`);
@@ -150,7 +151,7 @@ const fragLs = (s) => s.replace(LIGHT_MUL, '').replace(SHADOW_MUL, '').replace(L
   check('light/shadow fragment: both declarations leave',
     !f.includes(LIGHT_DECL) && !f.includes(SHADOW_DECL) && cnt(f, 'vShadowMul') === 0);
   check('light/shadow fragment is exactly the stock string minus the four lines', fragLs(DRAW_FRAG) === f);
-  check('light/shadow fragment pin', sha256(f) === 'd38f272a14be3a4e2e452963c1b46463f790c2eeeea4a0df9329cc04648d74c1', sha256(f));
+  check('light/shadow fragment pin', sha256(f) === '40af45b0379b5f3b3c123176716973e8d218bf03147c74e9646db430b39a003c', sha256(f));
   const tunnel = buildDrawVert({ noLightShadowVaryings: true, shadowTunnel: true });
   check('the variant never stands alongside the shadow tunnel',
     tunnel.includes(LIGHT_WRITE) && tunnel.includes(SHADOW_WRITE));
@@ -173,7 +174,7 @@ const fragLs = (s) => s.replace(LIGHT_MUL, '').replace(SHADOW_MUL, '').replace(L
   check('age fragment: the dead reads resolve to constants (no vNormAge / vAge left)',
     cnt(f, 'vNormAge') === 0 && cnt(f, 'vAge') === 0);
   check('age fragment is exactly the stock string with the age surgery applied', fragAge(DRAW_FRAG) === f);
-  check('age fragment pin', sha256(f) === '9d22da6c3b3a3d64ea4a9dcc1b66e91a6e1b5e9c47f50d719385d51e3357df1b', sha256(f));
+  check('age fragment pin', sha256(f) === 'd97f0152fb3f09f9f7611366be94298efde8f7f93a1f69963147a24ea8a55a38', sha256(f));
 }
 
 // --- 2. composition ---------------------------------------------------------
@@ -185,7 +186,7 @@ const fragLs = (s) => s.replace(LIGHT_MUL, '').replace(SHADOW_MUL, '').replace(L
   check('combined fragment is exactly the sum of the three surgeries',
     fragLs(fragSeed(fragAge(DRAW_FRAG))) === fAll);
   check('combined vertex pin', sha256(vAll) === '36e59442b64f0931f0d8b2cdc9df1783271de8f2345400d2f73cd2f43e0079bb', sha256(vAll));
-  check('combined fragment pin', sha256(fAll) === '2cd365cccc8e27b71fa01ca63dbea5587b4a3f4464ce35fb04bb02e6377620b3', sha256(fAll));
+  check('combined fragment pin', sha256(fAll) === 'a70bca4721938c03efd2efc354811d0dfe8216b14b2b81e554b3630caf5c4799', sha256(fAll));
   check('independence: candidate B keeps the seed write, the seed variant keeps the fetch pair',
     cnt(buildDrawVert({ noSpeedFetch: true }), SEED_WRITE) === 1
       && cnt(buildDrawVert({ noSeedVarying: true }), FETCH_PAIR) === 1);
@@ -202,7 +203,7 @@ const fragLs = (s) => s.replace(LIGHT_MUL, '').replace(SHADOW_MUL, '').replace(L
 {
   check('stock OIT vertex pin', sha256(buildDrawVert({ oitAccum: true })) === '4fbbd3a94627177c59d72acd3554e58b1d3284cac4e793e6dde88dc25b4ca462',
     sha256(buildDrawVert({ oitAccum: true })));
-  check('stock OIT fragment pin', sha256(buildDrawFrag({ oitAccum: true })) === '561c0cdb0dbc44aafae60976f79340778ae686dc78a022062f8226e7127e6642',
+  check('stock OIT fragment pin', sha256(buildDrawFrag({ oitAccum: true })) === 'ddc280a6af79a6cccdb81bd6c7b12d962f1d4d11f91169bf8b999cab9fb03fee',
     sha256(buildDrawFrag({ oitAccum: true })));
   const vBOit = buildDrawVert({ noSpeedFetch: true, oitAccum: true });
   check('OIT vertex carries candidate B (pin + the constant write)',
@@ -211,7 +212,7 @@ const fragLs = (s) => s.replace(LIGHT_MUL, '').replace(SHADOW_MUL, '').replace(L
   const vS5Oit = buildDrawVert({ noSeedVarying: true, noLightShadowVaryings: true, noAgeVaryings: true, oitAccum: true });
   check('OIT vertex carries S5 (pin)', sha256(vS5Oit) === 'a9268083b18d47a4c8aed0e87852d399f27fbbc3284a8379996f6c581455dc45', sha256(vS5Oit));
   const fS5Oit = buildDrawFrag({ noSeedVarying: true, noLightShadowVaryings: true, noAgeVaryings: true, oitAccum: true });
-  check('OIT fragment carries S5 (pin)', sha256(fS5Oit) === '6d17da69f973a0d5a72fe75ffb8fbaaf036f3c374f80b52ef188c428602eaa56', sha256(fS5Oit));
+  check('OIT fragment carries S5 (pin)', sha256(fS5Oit) === '8b7d520a85b5df0788314ce5f8d2f2cd0966783b0857cbf1cb3f36b957a8614b', sha256(fS5Oit));
   check('OIT fragment removals match the main draw (no vSeed / vNormAge / vAge, no multiplies)',
     cnt(fS5Oit, 'vSeed') === 0 && cnt(fS5Oit, 'vNormAge') === 0 && cnt(fS5Oit, 'vAge') === 0
       && !fS5Oit.includes(LIGHT_MUL) && !fS5Oit.includes(SHADOW_MUL));

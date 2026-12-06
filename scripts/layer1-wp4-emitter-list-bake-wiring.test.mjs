@@ -44,7 +44,7 @@ const check = (name, cond, detail = '') => {
   check('a runtime: imports the list predicate + resolver',
     runtime.includes("import { emitterAssignmentValues, emitterListActive, resolveEmitterList } from '../lib/gpgpuEmitterList';"));
   check('a runtime: the bake options gate carries the list predicate',
-    runtime.includes('|| deformVariantActive(config) || emitterListActive(config)'));
+    runtime.includes("|| (stageOn('deform') && deformVariantActive(config)) || (stageOn('emitter-list') && emitterListActive(config))"));
   // PIN RE-RECORDED 2026-12-01 (EMIT-REF): the resolution is
   // hoisted into emitListResolution above the bake call and
   // shared with the per-element source clouds, so the option
@@ -53,8 +53,8 @@ const check = (name, cond, detail = '') => {
   // kalokagathia-pro/PIN_RERECORD_20261201_EMITREF.md
   check('a runtime: the emitterList option is resolved like the sibling options',
     runtime.includes('const emitListResolution = emitterListActive(config) ? resolveEmitterList(config) : null;')
-    && runtime.includes('emitterList: emitListResolution ? emitListResolution.emitters : null,')
-    && runtime.includes('emitterSources: emitSourceClouds,'));
+    && runtime.includes("emitterList: stageOn('emitter-list') && emitListResolution ? emitListResolution.emitters : null,")
+    && runtime.includes("emitterSources: stageOn('emitter-list') ? emitSourceClouds : null,"));
   check('a runtime: the reseed effect depends on the list key',
     runtime.includes('config.gpgpuEmitters,'));
 }

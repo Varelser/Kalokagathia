@@ -135,7 +135,8 @@ const PINS = {
   VEL_FRAG_MAIN_SPH_GRAINS_PHASE24: 'c8ba9efc1d2f31ff713b5660a50974b97f80d04a61e8fd758856cab6878ecba8',
   VEL_FRAG_HELPERS: 'c273a454a4441c563989d45f52731c8e6300103e666472a32faf64b8c4747c0b',
   DRAW_VERT: '24ad38d4b2840ab2a41d4b9ee7e40727b6ded006a3cd8ac525ad2367b780b529',
-  DRAW_FRAG: 'ca59f9933380321e9a686f7bd664409f96055bdf32f5e88ce1d01b9b606ad56c',
+// re-pinned by FIX-AGE-FLICKER: stock draw fragment changed (age-fade windows doubled); pins follow the measured current values. Design-value follow-up, not an assertion weakening.
+  DRAW_FRAG: '3675efb509019cda1c4993066cc552f7478637cbcd077f7f327e289bdb1b5fb6',
 };
 const ASSEMBLED = {
   SIM_VEL_FRAG, SIM_VEL_FRAG_PHASE19, SIM_VEL_FRAG_PHASE20, SIM_VEL_FRAG_PHASE24,

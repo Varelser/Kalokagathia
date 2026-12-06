@@ -33,6 +33,7 @@ export const FLIP3D_SPLAT_VERT = /* glsl */ `
   uniform vec3  uCellOffset;
   uniform sampler2D uAffineTex;
   uniform float uApic;
+  uniform float uVelToGrid;
   uniform float uParticleTexW;
   ${PYRO_GRID_UNIFORMS}
   ${PYRO_GRID_SAMPLING}
@@ -57,7 +58,13 @@ export const FLIP3D_SPLAT_VERT = /* glsl */ `
     vec2 uv = pyroUvOfCell(cell);
     gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
     gl_PointSize = 1.0;
-    vec3 deposit = vel;
+    // Unit conversion (defect fix): the grid velocity is
+    // specified in cells/second (the pyroGridVelScale
+    // convention the couple converts back with), so the
+    // particle velocity is converted on deposit. Depositing
+    // it raw made the couple's conversion apply twice and
+    // pic/apic lost a factor velScale per step.
+    vec3 deposit = vel * uVelToGrid;
     if (uApic > 0.5) {
       // APIC (F2-APIC-CONSUMPTION): deposit the affine
       // reconstruction v + C * (x_node - x_p) — the twin's
@@ -69,7 +76,11 @@ export const FLIP3D_SPLAT_VERT = /* glsl */ `
       vec3 r0 = texture2D(uAffineTex, vec2((px * 3.0 + 0.5) / denom, position.y)).xyz;
       vec3 r1 = texture2D(uAffineTex, vec2((px * 3.0 + 1.5) / denom, position.y)).xyz;
       vec3 r2 = texture2D(uAffineTex, vec2((px * 3.0 + 2.5) / denom, position.y)).xyz;
-      deposit = vel + vec3(dot(r0, d), dot(r1, d), dot(r2, d));
+      // The affine rows are formed from grid samples, so
+      // the reconstruction C * d is already in grid units
+      // (cells/second) and is NOT converted; only the
+      // particle centre velocity above was.
+      deposit += vec3(dot(r0, d), dot(r1, d), dot(r2, d));
     }
     vData = vec4(deposit * w, w);
   }

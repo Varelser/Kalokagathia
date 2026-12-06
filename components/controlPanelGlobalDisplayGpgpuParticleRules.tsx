@@ -4,9 +4,7 @@ import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDispla
 import {
   PARTICLE_RULES_MAX_RULES,
   createParticleRule,
-  parseParticleRules,
   particleRuleConditionVariables,
-  serializeParticleRules,
   validateParticleRule,
   type ParticleRule,
   type ParticleRuleAction,
@@ -14,6 +12,24 @@ import {
   type ParticleRuleTarget,
 } from '../lib/gpgpuParticleRules';
 import { parseGpgpuGroups } from '../lib/gpgpuGroups';
+import {
+  LIFECYCLE_MAX_DAEMONS,
+  parseLifecycle,
+  serializeLifecycle,
+  type GpgpuLifecycleDef,
+  type LifecycleDaemonDef,
+  type LifecycleStageDef,
+  type LifecycleStageName,
+} from '../lib/gpgpuLifecycleRules';
+import type { LiveParticleRuleAction } from '../lib/gpgpuParticleRulesLive';
+import {
+  isRuleSetRef,
+  parseRuleListEntries,
+  parseRuleSets,
+  serializeRuleListEntries,
+  serializeRuleSets,
+  type RuleListEntry,
+} from '../lib/gpgpuRuleSets';
 import { normalizeAttrNames, normalizeAttrNames2 } from '../lib/gpgpuAttributes';
 import { compileExpression } from '../lib/expression';
 
@@ -106,6 +122,246 @@ const RuleNumField: React.FC<{
   );
 };
 
+
+const LIFECYCLE_ACTION_OPTIONS = [
+  { label: '消す（キル）', val: 'kill' },
+  { label: '状態を変える', val: 'set-state' },
+  { label: 'フォースを許可', val: 'force-gate' },
+  { label: '色を付ける', val: 'color' },
+  { label: '速度の倍率', val: 'vel-scale' },
+  { label: '速度の上限', val: 'vel-cap' },
+  { label: '時間の倍率', val: 'time-scale' },
+  { label: '大きさ・姿勢', val: 'pose' },
+  { label: '速度をランダム化', val: 'rand' },
+  { label: '固定／解放', val: 'switch' },
+  { label: '破砕', val: 'fracture' },
+];
+
+function defaultLifecycleAction(type: string): LiveParticleRuleAction {
+  switch (type) {
+    case 'set-state': return { type: 'set-state', state: 1 };
+    case 'force-gate': return { type: 'force-gate', force: 'all' };
+    case 'color': return { type: 'color', color: [1, 0.3, 0.1] };
+    case 'vel-scale': return { type: 'vel-scale', factor: 0.5 };
+    case 'vel-cap': return { type: 'vel-cap', max: 20 };
+    case 'time-scale': return { type: 'time-scale', factor: 0.5 };
+    case 'pose': return { type: 'pose', size: 1, align: false };
+    case 'rand': return { type: 'rand', amount: 0.5 };
+    case 'switch': return { type: 'switch', pinned: true };
+    case 'fracture': return { type: 'fracture' };
+    default: return { type: 'kill' };
+  }
+}
+
+const LIFECYCLE_STAGE_LABELS: Record<LifecycleStageName, string> = {
+  birth: '誕生', life: '寿命', death: '死',
+};
+
+/**
+ * Lifecycle & daemon section (unit LIFECYCLE-DEMON): the
+ * stages and daemon rows of the gpgpuLifecycle document.
+ * The definition is translated into ordinary live rules
+ * and merged into the live evaluation (see
+ * lib/gpgpuLifecycleRules.ts); this section is collapsed
+ * to its summary by default.
+ */
+const LifecycleSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const [open, setOpen] = React.useState(false);
+  const def = React.useMemo(() => parseLifecycle(config.gpgpuLifecycle ?? ''), [config.gpgpuLifecycle]);
+  const base: GpgpuLifecycleDef = def ?? { birth: null, life: null, death: null, daemons: [] };
+  const commit = (next: GpgpuLifecycleDef) => updateConfig('gpgpuLifecycle', serializeLifecycle(next));
+  const stageCount = (['birth', 'life', 'death'] as const).filter((n) => base[n]).length;
+
+  const setStage = (name: LifecycleStageName, stage: LifecycleStageDef | null) => {
+    commit({ ...base, [name]: stage });
+  };
+  const stageScalar = (stage: LifecycleStageDef): { value: number; set: (v: number) => LiveParticleRuleAction } | null => {
+    const a = stage.action;
+    switch (a.type) {
+      case 'vel-scale': return { value: a.factor, set: (v) => ({ type: 'vel-scale', factor: v }) };
+      case 'vel-cap': return { value: a.max, set: (v) => ({ type: 'vel-cap', max: v }) };
+      case 'time-scale': return { value: a.factor, set: (v) => ({ type: 'time-scale', factor: v }) };
+      case 'rand': return { value: a.amount, set: (v) => ({ type: 'rand', amount: v }) };
+      case 'pose': return { value: a.size, set: (v) => ({ type: 'pose', size: v, align: a.align }) };
+      case 'set-state': return { value: a.state, set: (v) => ({ type: 'set-state', state: Math.round(v) }) };
+      default: return null;
+    }
+  };
+
+  return (
+    <div className="mt-4 rounded border border-white/10 bg-white/5 p-2">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-center justify-between text-left"
+      >
+        <span className="text-[9px] uppercase tracking-widest opacity-60">Lifecycle / Daemon （ライフサイクル）</span>
+        <span className="text-[9px] text-white/50">
+          {def ? `段階 ${stageCount}/3・デーモン ${base.daemons.length} 件` : '未設定'} {open ? '▲' : '▼'}
+        </span>
+      </button>
+      {open && (
+        <div className="mt-2">
+          {(['birth', 'life', 'death'] as const).map((name) => {
+            const stage = base[name];
+            return (
+              <div key={name} className="mb-2 rounded border border-white/10 p-2">
+                <div className="mb-1 flex items-center justify-between">
+                  <span className="text-[10px] font-bold text-white/80">{LIFECYCLE_STAGE_LABELS[name]}の段階</span>
+                  {stage ? (
+                    <button type="button" onClick={() => setStage(name, null)} className="rounded border border-white/25 px-2 py-0.5 text-[9px] uppercase tracking-widest text-white/70 hover:bg-white/10">外す</button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setStage(name, { condition: '', action: name === 'death' ? { type: 'kill' } : name === 'birth' ? { type: 'set-state', state: 1 } : { type: 'vel-scale', factor: 1 } })}
+                      className="rounded border border-white/25 px-2 py-0.5 text-[9px] uppercase tracking-widest text-white/70 hover:bg-white/10"
+                    >
+                      設定する
+                    </button>
+                  )}
+                </div>
+                {stage && (
+                  <>
+                    <input
+                      value={stage.condition}
+                      onChange={(e) => setStage(name, { ...stage, condition: e.target.value })}
+                      placeholder="条件（ライブルールの式、空＝常に）"
+                      className="mb-1 w-full rounded bg-black/40 border border-white/15 px-1.5 py-1 font-mono text-[10px] outline-none focus:border-white/40"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <RuleSelect
+                        value={stage.action.type}
+                        options={LIFECYCLE_ACTION_OPTIONS}
+                        onChange={(v) => setStage(name, { ...stage, action: defaultLifecycleAction(v) })}
+                      />
+                      {(() => {
+                        const scalar = stageScalar(stage);
+                        return scalar ? (
+                          <input
+                            type="number"
+                            value={scalar.value}
+                            step={0.1}
+                            onChange={(e) => setStage(name, { ...stage, action: scalar.set(Number(e.target.value)) })}
+                            className="w-20 rounded bg-black/40 border border-white/15 px-1.5 py-1 text-[10px] outline-none focus:border-white/40"
+                          />
+                        ) : null;
+                      })()}
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })}
+          <div className="mb-1 text-[10px] font-bold text-white/80">デーモン（条件で消す）</div>
+          {base.daemons.map((daemon, i) => (
+            <div key={i} className="mb-1 flex flex-wrap items-center gap-2">
+              <RuleSelect
+                value={daemon.kind}
+                options={[
+                  { label: '年齢', val: 'age' },
+                  { label: '速度', val: 'speed' },
+                  { label: '密度', val: 'density' },
+                  { label: '半径', val: 'radius' },
+                ]}
+                onChange={(v) => commit({ ...base, daemons: base.daemons.map((d, j) => (j === i ? { ...d, kind: v as LifecycleDaemonDef['kind'] } : d)) })}
+              />
+              <RuleSelect
+                value={daemon.mode}
+                options={[
+                  { label: '以上で消す', val: 'above' },
+                  { label: '以下で消す', val: 'below' },
+                ]}
+                onChange={(v) => commit({ ...base, daemons: base.daemons.map((d, j) => (j === i ? { ...d, mode: v as LifecycleDaemonDef['mode'] } : d)) })}
+              />
+              <input
+                type="number"
+                value={daemon.threshold}
+                step={0.05}
+                onChange={(e) => commit({ ...base, daemons: base.daemons.map((d, j) => (j === i ? { ...d, threshold: Number(e.target.value) } : d)) })}
+                className="w-20 rounded bg-black/40 border border-white/15 px-1.5 py-1 text-[10px] outline-none focus:border-white/40"
+              />
+              <button
+                type="button"
+                onClick={() => commit({ ...base, daemons: base.daemons.filter((_, j) => j !== i) })}
+                className="rounded border border-white/25 px-2 py-1 text-[9px] uppercase tracking-widest text-white/70 hover:bg-white/10"
+              >
+                削除
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            disabled={base.daemons.length >= LIFECYCLE_MAX_DAEMONS}
+            onClick={() => commit({ ...base, daemons: [...base.daemons, { kind: 'age', mode: 'above', threshold: 0.9 }] })}
+            className="mt-1 rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10 disabled:opacity-40"
+          >
+            デーモンを追加
+          </button>
+          <p className="mt-2 text-[9px] leading-relaxed text-white/40">
+            定義は通常のライブルールへ変換され、ライブ評価に合流します（設定キー gpgpuLifecycle）。段階の条件はライブルールの式で書き、デーモンは量が閾値を超えた（または下回った）粒を消します。Phase AB のスポーンタイミング（lib/gpgpuLifecycle）とは別の文法です。
+          </p>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/**
+ * Rule sets section (unit BLACKBOX-RELATIONS): save the
+ * current rule entries (rules only; references are not
+ * stored inside a set) as a named set, insert a reference
+ * to a set into the list, and delete sets. The sets live
+ * in the gpgpuRuleSets entity key; references expand at
+ * resolution (lib/gpgpuRuleSets.ts).
+ */
+const RuleSetsSection: React.FC<{
+  config: GlobalDisplayEffectsSharedProps['config'];
+  updateConfig: GlobalDisplayEffectsSharedProps['updateConfig'];
+  entries: RuleListEntry[];
+  commit: (next: RuleListEntry[]) => void;
+}> = ({ config, updateConfig, entries, commit }) => {
+  const [name, setName] = React.useState('');
+  const sets = React.useMemo(() => parseRuleSets(config.gpgpuRuleSets ?? ''), [config.gpgpuRuleSets]);
+  const ownRules = entries.filter((e): e is ParticleRule => !isRuleSetRef(e));
+  const saveSets = (next: typeof sets) => updateConfig('gpgpuRuleSets', serializeRuleSets(next));
+  return (
+    <div className="mt-4 rounded border border-white/10 bg-white/5 p-2">
+      <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">Rule Sets （ルールセット）</div>
+      {sets.map((set) => (
+        <div key={set.name} className="mb-1 flex items-center gap-2">
+          <span className="flex-1 truncate text-[11px] text-white/85">{set.name}<span className="text-white/50"> — {set.rules.length} 件</span></span>
+          <button type="button" onClick={() => commit([...entries, { set: set.name }])} className="rounded border border-white/25 px-2 py-1 text-[9px] uppercase tracking-widest text-white/75 hover:bg-white/10">参照を挿入</button>
+          <button type="button" onClick={() => saveSets(sets.filter((s) => s.name !== set.name))} className="rounded border border-white/25 px-2 py-1 text-[9px] uppercase tracking-widest text-white/75 hover:bg-white/10">削除</button>
+        </div>
+      ))}
+      <div className="mt-1 flex items-center gap-2">
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="セット名"
+          className="min-w-0 flex-1 rounded bg-black/40 border border-white/15 px-1.5 py-1 text-[10px] outline-none focus:border-white/40"
+        />
+        <button
+          type="button"
+          disabled={name.trim().length === 0 || ownRules.length === 0}
+          onClick={() => {
+            const trimmed = name.trim();
+            saveSets([...sets.filter((s) => s.name !== trimmed), { name: trimmed, rules: ownRules }]);
+            setName('');
+          }}
+          className="rounded border border-white/25 px-2 py-1 text-[9px] uppercase tracking-widest text-white/75 hover:bg-white/10 disabled:opacity-40"
+        >
+          現在のルールをセットとして保存
+        </button>
+      </div>
+      <p className="mt-1 text-[9px] leading-relaxed text-white/40">
+        セットはルールだけの束です（参照はセットの中には入りません）。同じ名前で保存すると差し替えになります。参照は解決時にその位置へ展開されます（設定キー gpgpuRuleSets）。
+      </p>
+    </div>
+  );
+};
+
+
 export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffectsSharedProps> = ({
   config,
   updateConfig,
@@ -115,7 +371,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
   const groupDefs = parseGpgpuGroups(config.gpgpuGroupsData ?? '');
   const stored = config.gpgpuParticleRules ?? '';
 
-  const [rules, setRules] = React.useState<ParticleRule[]>(() => parseParticleRules(stored));
+  const [entries, setEntries] = React.useState<RuleListEntry[]>(() => parseRuleListEntries(stored));
   const [note, setNote] = React.useState('');
   const lastWritten = React.useRef<string | null>(null);
 
@@ -124,12 +380,12 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
   // exact string this editor last wrote itself.
   React.useEffect(() => {
     if (lastWritten.current !== null && stored === lastWritten.current) return;
-    setRules(parseParticleRules(stored));
+    setEntries(parseRuleListEntries(stored));
   }, [stored]);
 
-  const commit = React.useCallback((next: ParticleRule[]) => {
-    setRules(next);
-    const text = serializeParticleRules(next);
+  const commit = React.useCallback((next: RuleListEntry[]) => {
+    setEntries(next);
+    const text = serializeRuleListEntries(next);
     if (next.length > 0 && text === '') {
       // Over the character cap: keep the on-screen edit, refuse
       // the save, say so (the named-groups precedent).
@@ -142,12 +398,12 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
   }, [updateConfig]);
 
   const patchRule = (id: string, patch: Partial<ParticleRule>) => {
-    commit(rules.map((rule) => (rule.id === id ? { ...rule, ...patch } : rule)));
+    commit(entries.map((entry) => (isRuleSetRef(entry) ? entry : entry.id === id ? { ...entry, ...patch } : entry)));
   };
   const patchTarget = (id: string, target: ParticleRuleTarget) => patchRule(id, { target });
   const patchAction = (id: string, action: ParticleRuleAction) => patchRule(id, { action });
   const moveRule = (index: number, delta: number) => {
-    const next = [...rules];
+    const next = [...entries];
     const [item] = next.splice(index, 1);
     next.splice(index + delta, 0, item);
     commit(next);
@@ -175,6 +431,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
     else if (type === 'pose') patchAction(rule.id, { type: 'pose', size: 1, align: false });
     else if (type === 'rand') patchAction(rule.id, { type: 'rand', amount: 0.5 });
     else if (type === 'switch') patchAction(rule.id, { type: 'switch', pinned: true });
+    else if (type === 'fracture') patchAction(rule.id, { type: 'fracture' });
     else patchAction(rule.id, { type: 'color', color: [1, 0.3, 0.1] });
   };
 
@@ -200,7 +457,21 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
         リスポーンさせ、色は最後に一致したルールが勝ちます（順序は ▲▼ で変更）。ルールが無いときは従来動作のままです。
       </p>
       <div className="mt-3">
-        {rules.map((rule, index) => {
+        {entries.map((entry, index) => {
+          if (isRuleSetRef(entry)) {
+            return (
+              <div key={`setref-${index}`} className="mb-3 flex items-center gap-2 rounded-lg border border-dashed border-white/20 p-3">
+                <span className="flex-1 text-[11px] text-white/85">
+                  ルールセット参照: <span className="font-bold">{entry.set}</span>
+                  <span className="text-white/50">（解決時にこの位置へ展開されます）</span>
+                </span>
+                <button type="button" disabled={index === 0} onClick={() => moveRule(index, -1)} className="rounded border border-white/25 px-2 py-1 text-[10px] text-white/80 hover:bg-white/10 disabled:opacity-30">▲</button>
+                <button type="button" disabled={index === entries.length - 1} onClick={() => moveRule(index, 1)} className="rounded border border-white/25 px-2 py-1 text-[10px] text-white/80 hover:bg-white/10 disabled:opacity-30">▼</button>
+                <button type="button" onClick={() => commit(entries.filter((_, i) => i !== index))} className="rounded border border-white/25 px-2 py-1 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10">削除</button>
+              </div>
+            );
+          }
+          const rule = entry;
           const error = conditionError(rule);
           const structurallyValid = validateParticleRule(rule) !== null;
           const targetGroupId = rule.target.type === 'group' ? rule.target.id : null;
@@ -235,7 +506,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                   </button>
                   <button
                     type="button"
-                    disabled={index === rules.length - 1}
+                    disabled={index === entries.length - 1}
                     className="px-1 text-[11px] text-white/60 hover:text-white disabled:opacity-30"
                     onClick={() => moveRule(index, 1)}
                   >
@@ -244,7 +515,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                   <button
                     type="button"
                     className="text-[11px] text-white/60 hover:text-white"
-                    onClick={() => commit(rules.filter((r) => r.id !== rule.id))}
+                    onClick={() => commit(entries.filter((e) => isRuleSetRef(e) || e.id !== rule.id))}
                   >
                     削除
                   </button>
@@ -368,6 +639,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                     { label: '大きさ・姿勢', val: 'pose' },
                     { label: '速度をランダム化', val: 'rand' },
                     { label: '固定／解放', val: 'switch' },
+                    { label: '破砕する', val: 'fracture' },
                   ]}
                   onChange={(v) => switchAction(rule, v)}
                 />
@@ -498,12 +770,14 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
       </div>
       <button
         type="button"
-        disabled={rules.length >= PARTICLE_RULES_MAX_RULES}
+        disabled={entries.filter((e) => !isRuleSetRef(e)).length >= PARTICLE_RULES_MAX_RULES}
         className="rounded-full bg-white px-4 py-2 text-[10px] font-bold uppercase tracking-widest text-black transition-colors hover:bg-gray-200 disabled:opacity-40"
-        onClick={() => commit([...rules, createParticleRule()])}
+        onClick={() => commit([...entries, createParticleRule()])}
       >
         ルールを追加
       </button>
+      <LifecycleSection config={config} updateConfig={updateConfig} />
+      <RuleSetsSection config={config} updateConfig={updateConfig} entries={entries} commit={commit} />
       {note && <p className="mt-2 text-[11px] text-amber-200/80">{note}</p>}
       <p className="mt-2 text-[9px] leading-relaxed text-white/40">
         ルールはシーンの一部として保存されます（設定キー gpgpuParticleRules）。WebGPU 実行時はルールのある設定は

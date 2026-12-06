@@ -23,6 +23,19 @@
  * ops, and may omit the target prim — then the target is
  * reconstructed one unit along the view direction and the
  * caller can tell from `targetIsDerived`).
+ *
+ * Blender's export also nests the scene under an
+ * axis-conversion wrapper (an Xform carrying a rotateXYZ
+ * op) and puts the camera's transform on a parent Xform
+ * instead of on the Camera prim itself, in a layer whose
+ * upAxis is "Z". The reader therefore computes each
+ * prim's effective transform by composing the xform ops
+ * of its whole ancestor chain and maps the layer's world
+ * space back to the product's Y-up frame, so the camera
+ * position / orientation and the target prim's placement
+ * read in product coordinates. The mesh points are
+ * returned as stored: the writers in scope keep the mesh
+ * in the frame the wrapper chain cancels back to.
  */
 
 export interface SceneCameraSpec {
@@ -128,24 +141,6 @@ export function lookAtQuaternion(
     qz = s / 4;
   }
   return [w, qx, qy, qz];
-}
-
-/** Rotate (0, 0, -1) by a (w, x, y, z) quaternion. */
-function forwardFromQuaternion(q: readonly number[]): [number, number, number] {
-  const [w, x, y, z] = q;
-  // v' = v + 2 * cross(q.xyz, cross(q.xyz, v) + w * v), v = (0,0,-1)
-  const vx = 0; const vy = 0; const vz = -1;
-  const cx = y * vz - z * vy;
-  const cy = z * vx - x * vz;
-  const cz = x * vy - y * vx;
-  const dx = cx + w * vx;
-  const dy = cy + w * vy;
-  const dz = cz + w * vz;
-  return [
-    vx + 2 * (y * dz - z * dy),
-    vy + 2 * (z * dx - x * dz),
-    vz + 2 * (x * dy - y * dx),
-  ];
 }
 
 export function buildSceneUsda(scene: SceneSpec): string {
@@ -259,16 +254,266 @@ function scalarNumber(block: string, attr: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** A `(...)` tuple assigned to an attribute. */
-function tupleAfter(block: string, attr: string): number[] | null {
-  const at = block.indexOf(attr);
-  if (at < 0) return null;
-  const open = block.indexOf('(', at);
+/** The balanced `(...)` group assigned to an attribute,
+ *  as raw inner text (a matrix value nests tuples). */
+function tupleText(block: string, attr: string): string | null {
+  // The assignment form (`attr = (...)`) only: the bare
+  // name also appears inside xformOpOrder's token list,
+  // where it is quoted and never followed by `=`.
+  const re = new RegExp(`${attr.replace(/[:]/g, '\\:')}\\s*=`);
+  const m = re.exec(block);
+  if (!m) return null;
+  const open = block.indexOf('(', m.index + m[0].length);
   if (open < 0) return null;
-  const close = block.indexOf(')', open);
-  if (close < 0) return null;
-  const nums = numbersIn(block.slice(open + 1, close));
-  return nums.length > 0 ? nums : null;
+  let depth = 0;
+  for (let i = open; i < block.length; i++) {
+    if (block[i] === '(') depth += 1;
+    else if (block[i] === ')') {
+      depth -= 1;
+      if (depth === 0) return block.slice(open + 1, i);
+    }
+  }
+  return null;
+}
+
+/* ------- prim tree and xform composition ------- */
+
+/** One prim of the layer: its header, its block span and
+ *  its own attribute text (child prim spans cut out).
+ *  The flat block search above cannot give a prim's
+ *  ancestor chain, which the effective-transform
+ *  composition needs, so the layer is also scanned into
+ *  this tree. Strings in the format subset never contain
+ *  braces, so brace matching is exact here. */
+interface PrimNode {
+  type: string;
+  name: string;
+  start: number;
+  end: number;
+  parent: PrimNode | null;
+  ownText: string;
+}
+
+function scanPrims(text: string): PrimNode[] {
+  const spans: { type: string; name: string; start: number; open: number; close: number }[] = [];
+  const re = /def\s+(\w+)\s+"([^"]+)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    let i = m.index + m[0].length;
+    while (i < text.length && /\s/.test(text[i])) i += 1;
+    if (text[i] === '(') {
+      // Optional metadata group; it may itself hold
+      // braced dictionaries, so skip it by parens only.
+      let depth = 0;
+      while (i < text.length) {
+        if (text[i] === '(') depth += 1;
+        else if (text[i] === ')') {
+          depth -= 1;
+          if (depth === 0) { i += 1; break; }
+        }
+        i += 1;
+      }
+      while (i < text.length && /\s/.test(text[i])) i += 1;
+    }
+    if (text[i] !== '{') continue;
+    let depth = 0;
+    let j = i;
+    for (; j < text.length; j += 1) {
+      if (text[j] === '{') depth += 1;
+      else if (text[j] === '}') {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    if (j >= text.length) continue;
+    spans.push({ type: m[1], name: m[2], start: m.index, open: i, close: j });
+  }
+  const nodes: PrimNode[] = spans.map((s) => ({
+    type: s.type, name: s.name, start: s.start, end: s.close + 1,
+    parent: null, ownText: text.slice(s.open + 1, s.close),
+  }));
+  for (const node of nodes) {
+    let best: PrimNode | null = null;
+    for (const cand of nodes) {
+      if (cand !== node && cand.start < node.start && node.start < cand.end) {
+        if (!best || cand.start > best.start) best = cand;
+      }
+    }
+    node.parent = best;
+  }
+  // Cut each child prim's span (header .. block end) out
+  // of the parent's body, leaving the prim's own text.
+  const spanByNode = new Map(nodes.map((n, k) => [n, spans[k]]));
+  for (const node of nodes) {
+    const span = spanByNode.get(node)!;
+    const children = nodes
+      .filter((c) => c.parent === node)
+      .sort((a, b) => b.start - a.start);
+    let own = node.ownText;
+    for (const child of children) {
+      const from = child.start - (span.open + 1);
+      const to = child.end - (span.open + 1);
+      own = own.slice(0, from) + own.slice(to);
+    }
+    node.ownText = own;
+  }
+  return nodes;
+}
+
+/** Row-major 4x4 for column-vector math: the point is
+ *  p' = M * p, translation at indices 3, 7, 11. */
+type Mat4 = number[];
+
+function matIdentity(): Mat4 {
+  return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+}
+
+function matMultiply(a: Mat4, b: Mat4): Mat4 {
+  const out: Mat4 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (let r = 0; r < 4; r += 1) {
+    for (let c = 0; c < 4; c += 1) {
+      let s = 0;
+      for (let k = 0; k < 4; k += 1) s += a[r * 4 + k] * b[k * 4 + c];
+      out[r * 4 + c] = s;
+    }
+  }
+  return out;
+}
+
+function matTranslation(t: readonly number[]): Mat4 {
+  const mtx = matIdentity();
+  mtx[3] = t[0]; mtx[7] = t[1]; mtx[11] = t[2];
+  return mtx;
+}
+
+function matScale(s: readonly number[]): Mat4 {
+  const mtx = matIdentity();
+  mtx[0] = s[0]; mtx[5] = s[1]; mtx[10] = s[2];
+  return mtx;
+}
+
+function matRotAxis(axis: 0 | 1 | 2, degrees: number): Mat4 {
+  const rad = (degrees * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  const mtx = matIdentity();
+  if (axis === 0) {
+    mtx[5] = c; mtx[6] = -s; mtx[9] = s; mtx[10] = c;
+  } else if (axis === 1) {
+    mtx[0] = c; mtx[2] = s; mtx[8] = -s; mtx[10] = c;
+  } else {
+    mtx[0] = c; mtx[1] = -s; mtx[4] = s; mtx[5] = c;
+  }
+  return mtx;
+}
+
+/** Quaternion (w, x, y, z) to a rotation matrix. */
+function matFromQuaternion(q: readonly number[]): Mat4 {
+  const [w, x, y, z] = q;
+  return [
+    1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 0,
+    2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 0,
+    2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y), 0,
+    0, 0, 0, 1,
+  ];
+}
+
+/** A USD `xformOp:transform` value: 16 numbers stored
+ *  row-major for row-vector math. Transposing puts it in
+ *  this module's convention (the translation, stored in
+ *  the last row, lands in the last column). */
+function matFromUsdStored(flat: readonly number[]): Mat4 {
+  const mtx: Mat4 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (let r = 0; r < 4; r += 1) {
+    for (let c = 0; c < 4; c += 1) mtx[r * 4 + c] = flat[c * 4 + r];
+  }
+  return mtx;
+}
+
+function matApplyPoint(mtx: Mat4, p: readonly number[]): [number, number, number] {
+  return [
+    mtx[0] * p[0] + mtx[1] * p[1] + mtx[2] * p[2] + mtx[3],
+    mtx[4] * p[0] + mtx[5] * p[1] + mtx[6] * p[2] + mtx[7],
+    mtx[8] * p[0] + mtx[9] * p[1] + mtx[10] * p[2] + mtx[11],
+  ];
+}
+
+function matApplyVector(mtx: Mat4, v: readonly number[]): [number, number, number] {
+  return [
+    mtx[0] * v[0] + mtx[1] * v[1] + mtx[2] * v[2],
+    mtx[4] * v[0] + mtx[5] * v[1] + mtx[6] * v[2],
+    mtx[8] * v[0] + mtx[9] * v[1] + mtx[10] * v[2],
+  ];
+}
+
+const XFORM_OP_BUILDERS: Record<string, (nums: number[]) => Mat4 | null> = {
+  'xformOp:transform': (n) => (n.length >= 16 ? matFromUsdStored(n) : null),
+  'xformOp:translate': (n) => (n.length >= 3 ? matTranslation(n) : null),
+  'xformOp:orient': (n) => (n.length >= 4 ? matFromQuaternion(n) : null),
+  // USD applies the rotateXYZ angles about X, then Y,
+  // then Z; with column vectors that is Rz * Ry * Rx.
+  'xformOp:rotateXYZ': (n) => (n.length >= 3
+    ? matMultiply(matRotAxis(2, n[2]), matMultiply(matRotAxis(1, n[1]), matRotAxis(0, n[0])))
+    : null),
+  'xformOp:rotateX': (n) => (n.length >= 1 ? matRotAxis(0, n[0]) : null),
+  'xformOp:rotateY': (n) => (n.length >= 1 ? matRotAxis(1, n[0]) : null),
+  'xformOp:rotateZ': (n) => (n.length >= 1 ? matRotAxis(2, n[0]) : null),
+  'xformOp:scale': (n) => (n.length >= 3 ? matScale(n) : null),
+};
+
+/** A prim's local transform from its own xform ops,
+ *  composed in xformOpOrder (first op outermost). */
+function localXform(ownText: string): { matrix: Mat4; hasOps: boolean } {
+  let order: string[] = [];
+  const orderText = (() => {
+    const at = ownText.indexOf('xformOpOrder');
+    if (at < 0) return null;
+    const open = ownText.indexOf('[', at);
+    const close = open >= 0 ? ownText.indexOf(']', open) : -1;
+    return open >= 0 && close >= 0 ? ownText.slice(open + 1, close) : null;
+  })();
+  if (orderText !== null) {
+    order = (orderText.match(/"([^"]+)"/g) ?? []).map((s) => s.slice(1, -1));
+  } else {
+    // No declared order: compose the ops that are
+    // present, in the builders' canonical order.
+    order = Object.keys(XFORM_OP_BUILDERS).filter((op) => tupleText(ownText, op) !== null);
+  }
+  let matrix = matIdentity();
+  let hasOps = false;
+  for (const op of order) {
+    if (op === '!resetXformStack!') continue;
+    const build = XFORM_OP_BUILDERS[op];
+    if (!build) continue;
+    const t = tupleText(ownText, op);
+    if (t === null) continue;
+    const mtx = build(numbersIn(t));
+    if (!mtx) continue;
+    matrix = matMultiply(matrix, mtx);
+    hasOps = true;
+  }
+  return { matrix, hasOps };
+}
+
+/** The prim's effective transform in the product's Y-up
+ *  frame: the ancestor chain composed outermost-first,
+ *  then the layer's upAxis conversion (a Z-up layer maps
+ *  back by a -90 degree rotation about X,
+ *  (x, y, z) -> (x, z, -y)). */
+function effectiveXform(text: string, node: PrimNode): { matrix: Mat4; hasOps: boolean } {
+  const chain: PrimNode[] = [];
+  for (let n: PrimNode | null = node; n; n = n.parent) chain.unshift(n);
+  let matrix = matIdentity();
+  let hasOps = false;
+  for (const n of chain) {
+    const local = localXform(n.ownText);
+    matrix = matMultiply(matrix, local.matrix);
+    hasOps = hasOps || local.hasOps;
+  }
+  if (/upAxis\s*=\s*"Z"/.test(text)) {
+    matrix = matMultiply(matRotAxis(0, -90), matrix);
+  }
+  return { matrix, hasOps };
 }
 
 export function parseSceneUsda(text: string): SceneUsdaReadResult {
@@ -282,8 +527,10 @@ export function parseSceneUsda(text: string): SceneUsdaReadResult {
   const positions = new Float32Array(numbersIn(pointsText));
   const indices = new Uint32Array(numbersIn(indicesText));
 
-  const camBlock = primBlock(text, 'Camera');
-  if (!camBlock) throw new Error('USDA: no Camera prim');
+  const prims = scanPrims(text);
+  const camNode = prims.find((p) => p.type === 'Camera');
+  if (!camNode) throw new Error('USDA: no Camera prim');
+  const camBlock = camNode.ownText;
   const focal = scalarNumber(camBlock, 'focalLength');
   const vAp = scalarNumber(camBlock, 'verticalAperture');
   const hAp = scalarNumber(camBlock, 'horizontalAperture');
@@ -294,50 +541,26 @@ export function parseSceneUsda(text: string): SceneUsdaReadResult {
   const verticalAperture = vAp ?? (hAp !== null ? (hAp * USDA_VERTICAL_APERTURE) / USDA_HORIZONTAL_APERTURE : USDA_VERTICAL_APERTURE);
   const fovDegrees = (2 * Math.atan(verticalAperture / (2 * focal)) * 180) / Math.PI;
 
-  let position: [number, number, number] | null = null;
-  let forward: [number, number, number] | null = null;
-  const transformText = (() => {
-    const at = camBlock.indexOf('xformOp:transform');
-    if (at < 0) return null;
-    const open = camBlock.indexOf('(', at);
-    if (open < 0) return null;
-    let depth = 0;
-    for (let i = open; i < camBlock.length; i++) {
-      if (camBlock[i] === '(') depth += 1;
-      else if (camBlock[i] === ')') {
-        depth -= 1;
-        if (depth === 0) return camBlock.slice(at, i + 1);
-      }
-    }
-    return null;
-  })();
-  if (transformText !== null) {
-    const all = numbersIn(transformText);
-    if (all.length >= 16) {
-      // Row-major 4x4: rows are the basis axes, the last
-      // row is the translation; the camera looks down
-      // its -Z (the negated third row).
-      position = [all[12], all[13], all[14]];
-      forward = [-all[8], -all[9], -all[10]];
-    }
-  }
-  if (position === null) {
-    const t = tupleAfter(camBlock, 'xformOp:translate');
-    if (!t || t.length < 3) throw new Error('USDA: the Camera prim lacks a transform');
-    position = [t[0], t[1], t[2]];
-    const o = tupleAfter(camBlock, 'xformOp:orient');
-    if (o && o.length >= 4) forward = forwardFromQuaternion(o);
-  }
-  if (forward === null) forward = [0, 0, -1];
+  // The camera's effective transform composes its whole
+  // ancestor chain (Blender puts the transform on a
+  // parent Xform, under an axis-conversion wrapper) and
+  // is mapped back to the product's Y-up frame.
+  const camEff = effectiveXform(text, camNode);
+  if (!camEff.hasOps) throw new Error('USDA: the Camera prim lacks a transform');
+  const position = matApplyPoint(camEff.matrix, [0, 0, 0]);
+  let forward = matApplyVector(camEff.matrix, [0, 0, -1]);
   const fl = Math.hypot(forward[0], forward[1], forward[2]) || 1;
   forward = [forward[0] / fl, forward[1] / fl, forward[2] / fl];
 
-  const targetBlock = primBlock(text, 'Xform', 'CameraTarget');
+  // The target prim's placement gets the same
+  // composition: a target prim that carries no ops of
+  // its own (Blender's form) still sits where its
+  // ancestors put it, and counts as real scene data.
+  const targetNode = prims.find((p) => p.type === 'Xform' && p.name === 'CameraTarget');
   let target: [number, number, number];
   let targetIsDerived = false;
-  const tt = targetBlock ? tupleAfter(targetBlock, 'xformOp:translate') : null;
-  if (tt && tt.length >= 3) {
-    target = [tt[0], tt[1], tt[2]];
+  if (targetNode) {
+    target = matApplyPoint(effectiveXform(text, targetNode).matrix, [0, 0, 0]);
   } else {
     target = [
       position[0] + forward[0],

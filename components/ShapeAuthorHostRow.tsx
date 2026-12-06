@@ -2,6 +2,7 @@ import React from 'react';
 import type { ParticleConfig } from '../types';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { parseShapeAuthoring, summarizeShapeAuthoring } from '../lib/gpgpuShapeAuthoring';
+import { parseShapeStack } from '../lib/gpgpuShapeStack';
 import { evaluateShapeAuthoringForSurface } from '../lib/gpgpuShapeAuthorSurface';
 import { buildIndexedObjText } from '../lib/csgCore';
 import { planMorphRestore, planMorphTakeIn } from '../lib/csgSceneImport';
@@ -32,7 +33,7 @@ export const ShapeAuthorHostRow: React.FC<{
   config: ParticleConfig;
   updateConfig: ControlPanelContentProps['updateConfig'];
 }> = ({ config, updateConfig }) => {
-  const slice: ShapeAuthorWindowSlice = { gpgpuShapeAuthoring: config.gpgpuShapeAuthoring };
+  const slice: ShapeAuthorWindowSlice = { gpgpuShapeAuthoring: config.gpgpuShapeAuthoring, gpgpuShapeStack: config.gpgpuShapeStack };
   const [windowOpen, setWindowOpen] = React.useState(false);
   const [status, setStatus] = React.useState('');
   const windowRef = React.useRef<Window | null>(null);
@@ -63,7 +64,7 @@ export const ShapeAuthorHostRow: React.FC<{
         });
       } else if (event.data.type === 'shape-author-window-patch') {
         const patch = pickShapeAuthorWindowPatch(event.data.patch);
-        if (patch.gpgpuShapeAuthoring === undefined) {
+        if (patch.gpgpuShapeAuthoring === undefined && patch.gpgpuShapeStack === undefined) {
           // Refused: echo the standing value back.
           postToWindow({
             type: 'shape-author-window-slice',
@@ -72,8 +73,13 @@ export const ShapeAuthorHostRow: React.FC<{
           });
           return;
         }
-        lastEchoedRef.current = JSON.stringify({ gpgpuShapeAuthoring: patch.gpgpuShapeAuthoring });
-        updateConfig('gpgpuShapeAuthoring', patch.gpgpuShapeAuthoring);
+        lastEchoedRef.current = JSON.stringify({ ...sliceRef.current, ...patch });
+        if (patch.gpgpuShapeAuthoring !== undefined) {
+          updateConfig('gpgpuShapeAuthoring', patch.gpgpuShapeAuthoring);
+        }
+        if (patch.gpgpuShapeStack !== undefined) {
+          updateConfig('gpgpuShapeStack', patch.gpgpuShapeStack);
+        }
       } else if (event.data.type === 'shape-author-window-closed') {
         openRef.current = false;
         setWindowOpen(false);
@@ -136,6 +142,16 @@ export const ShapeAuthorHostRow: React.FC<{
     [config.gpgpuShapeAuthoring],
   );
 
+  const stackSpec = React.useMemo(
+    () => parseShapeStack(config.gpgpuShapeStack),
+    [config.gpgpuShapeStack],
+  );
+  const stackSummary = stackSpec
+    ? `源 ${stackSpec.source.kind}／変形 ${stackSpec.deform.length}／分布 ${stackSpec.distribution.length}`
+    : config.gpgpuShapeStack
+      ? '解釈不能'
+      : '未設定';
+
   // Stage 3 (surfacing): evaluate the authored sequence and
   // take the result into the morph path, the CSG section's
   // own take-in shape (backup first, restore offered while
@@ -179,6 +195,7 @@ export const ShapeAuthorHostRow: React.FC<{
       <div className="flex items-center gap-3">
         <span className="text-[10px] uppercase tracking-widest font-medium text-white/65">形状の演算列（著述）</span>
         <span className="text-[11px] text-white/75">{summarizeShapeAuthoring(def)}</span>
+        <span className="text-[11px] text-white/75">スタック: {stackSummary}</span>
         <button
           type="button"
           onClick={openWindow}
@@ -206,7 +223,7 @@ export const ShapeAuthorHostRow: React.FC<{
       </div>
       {status && <div className="mt-1 text-[10px] text-amber-200/85">{status}</div>}
       <p className="mt-1 text-[10px] leading-relaxed text-white/40">
-        演算の列（CSG の被演算子と演算の並び）を別ウィンドウで組み立てます。「評価してモーフへ取り込む」で列を評価し、結果をモーフ経路（OBJ メッシュ）へ取り込みます。
+        演算の列（CSG の被演算子と演算の並び）を別ウィンドウで組み立てます。「評価してモーフへ取り込む」で列を評価し、結果をモーフ経路（OBJ メッシュ）へ取り込みます。形状スタック（源＋変形＋分布）も同じウィンドウの節で著述し、放出源で stack を選ぶと初期雲として消費されます。
       </p>
     </div>
   );

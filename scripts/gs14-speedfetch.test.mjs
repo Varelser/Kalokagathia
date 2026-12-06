@@ -61,7 +61,8 @@ const samplerCount = (s) => (s.match(/uniform sampler[23]D /g) || []).length;
 const FETCH_PAIR = '    vec3 vel      = texture2D(uVelTex, particleUv).xyz;\n    vSpeed   = clamp(length(vel) / 80.0, 0.0, 1.0);';
 const SPEED_OFF = '    vSpeed   = 0.0;';
 const STOCK_VERT_SHA256 = '24ad38d4b2840ab2a41d4b9ee7e40727b6ded006a3cd8ac525ad2367b780b529';
-const STOCK_FRAG_SHA256 = 'ca59f9933380321e9a686f7bd664409f96055bdf32f5e88ce1d01b9b606ad56c';
+// re-pinned by FIX-AGE-FLICKER: stock draw fragment changed (age-fade windows doubled); pins follow the measured current values. Design-value follow-up, not an assertion weakening.
+const STOCK_FRAG_SHA256 = '3675efb509019cda1c4993066cc552f7478637cbcd077f7f327e289bdb1b5fb6';
 const VARIANT_VERT_SHA256 = '309e646e79d6f7f635e94997bc26dff5bb07c8f797033819b1fd9d4f430a41d3';
 
 await build({

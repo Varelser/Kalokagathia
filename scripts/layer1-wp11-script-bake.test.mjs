@@ -280,6 +280,15 @@ check('e a non-object output set is refused without throwing',
   // build the execution inputs. The window now starts the
   // bake through the host; the containment point stands
   // (no other file may mention the script keys).
+  // SCRIPT-OPERATOR integration (2026-12-06): the static
+  // list evaluator (lib/pipelineListEval.ts) joins the
+  // mention set — it imports staticCheckScript from the
+  // script-bake house so a script node's source must pass
+  // the house's static check before its baked result is
+  // folded. The mention is the module path only: it reads
+  // no script config keys and runs no Worker. The
+  // containment point stands (no other file may mention
+  // the script keys).
   const allowed = new Set([
     'lib/gpgpuScriptBake.ts',
     'lib/gpgpuScriptBakeRunner.ts',
@@ -297,6 +306,20 @@ check('e a non-object output set is refused without throwing',
     'components/controlPanelGlobalDisplayGpgpuScriptBake.tsx',
     'lib/scriptBakeWindow.ts',
     'components/ScriptBakeWindow.tsx',
+    'lib/pipelineListEval.ts',
+    // PANEL-TOGGLE-INDEX (2026-12-06): the generated panel
+    // toggle index (lib/panelToggleEntries.ts) joins the
+    // mention set — the script-bake toggle's key appears in
+    // it as a settings-search label entry only, the same
+    // text-only pattern as parameterDescriptions.ts: it reads
+    // no script config values and runs no Worker. The
+    // containment point stands. (This entry was first added
+    // by the FIX-LIFE-VISIBILITY integration earlier the
+    // same day, when the file was the hand-written Forces
+    // panel toggle table; PANEL-TOGGLE-INDEX replaced that
+    // table with the generated panel-wide index, and the
+    // entry itself is unchanged.)
+    'lib/panelToggleEntries.ts',
   ]);
   const found = [];
   const walk = (dir) => {
@@ -425,8 +448,19 @@ check('e a non-object output set is refused without throwing',
   // re-pinned by SPAWN-COLLIDE (2026-12-06): 1,922 -> 1,923 keys, fingerprint 25f90843 -> 450c9578.
   // re-pinned by TEXT-ASSET (2026-12-06): 1,924 -> 1,925 keys, fingerprint 72b95217 -> 1fc888cd.
   // re-pinned by FLIP-BOUNDARY (2026-12-06): 1,931 -> 1,931 keys, fingerprint 133adb0d -> 46b16f07.
+  // re-pinned by GS-19S2 (2026-12-06): 1,931 -> 1,932 keys, fingerprint 46b16f07 -> d05a2715.
+  // re-pinned by SHAPE-STACK-WIRE (2026-12-06): 1,932 -> 1,933 keys, fingerprint d05a2715 -> fd96d7d2.
+  // re-pinned by SPECIES-PLACEMENT-WIRE (2026-12-06): 1,933 -> 1,935 keys, fingerprint fd96d7d2 -> ee9c5736.
+  // re-pinned by LIFECYCLE-DEMON (2026-12-06): 1,935 -> 1,936 keys, fingerprint ee9c5736 -> ed11ebcb.
+  // re-pinned by BLACKBOX-RELATIONS (2026-12-06): 1,936 -> 1,938 keys, fingerprint ed11ebcb -> b05e0198.
+  // re-pinned by MODULE-STACK (2026-12-06): 1,938 -> 1,939 keys, fingerprint b05e0198 -> 3a6c9303.
+  // re-pinned by MATERIAL-LAYER-STACK (2026-12-06): 1,939 -> 1,940 keys, fingerprint 3a6c9303 -> b1df87a0.
+  // re-pinned by PARAM-KEYFRAME (2026-12-06): 1,940 -> 1,941 keys, fingerprint b1df87a0 -> bd7016da.
+  // re-pinned by SECONDARY-EMISSION (2026-12-06): 1,941 -> 1,946 keys, fingerprint bd7016da -> 90b30795.
+  // re-pinned by PATH-STEERING (2026-12-06): 1,946 -> 1,948 keys, fingerprint 90b30795 -> d9274ed3.
+  // re-pinned by SDF-EXPR (2026-12-06): 1,948 -> 1,954 keys, fingerprint d9274ed3 -> 9b916500.
   check('i the fingerprint record carries the six script keys at 1,898 total',
-    six.every((k) => record.keys.includes(k)) && record.keyCount === 1931
+    six.every((k) => record.keys.includes(k)) && record.keyCount === 1954
       && record.keyCount === record.keys.length,
     `keyCount=${record.keyCount}`);
 }

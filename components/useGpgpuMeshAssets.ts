@@ -23,6 +23,7 @@ import {
 } from "../lib/geomCustomGlsl";
 import { resolveGlslSharedSnippetDefs } from "../lib/glslSharedSnippets";
 import { useBakedSpeciesData } from "../lib/speciesAllocation";
+import { parseSpeciesSet, resolveSpeciesMode as resolveSpeciesModeFromSet, resolveSpeciesObjSource as resolveSpeciesObjSourceFromSet } from "../lib/gpgpuSpeciesGrammar";
 
 /**
  * Base geometry for the 'obj' particle geometry mode (Phase AO):
@@ -66,6 +67,8 @@ function fillInstancedFromBase(geo: THREE.InstancedBufferGeometry, baseGeo: THRE
  *  always gpgpuGeomMode; zones 1..3 read the species keys, whose
  *  'follow' value resolves back to gpgpuGeomMode. */
 export function resolveSpeciesGeomMode(config: ParticleConfig, zone: number): string {
+  const authored = parseSpeciesSet(config.gpgpuSpeciesSet ?? '');
+  if (authored) return resolveSpeciesModeFromSet(authored, zone);
   if (zone === 1) return config.gpgpuGeomSpecies2Mode === 'follow' ? config.gpgpuGeomMode : config.gpgpuGeomSpecies2Mode;
   if (zone === 2) return config.gpgpuGeomSpecies3Mode === 'follow' ? config.gpgpuGeomMode : config.gpgpuGeomSpecies3Mode;
   if (zone === 3) return config.gpgpuGeomSpecies4Mode === 'follow' ? config.gpgpuGeomMode : config.gpgpuGeomSpecies4Mode;
@@ -84,6 +87,8 @@ export function resolveSpeciesGeomMode(config: ParticleConfig, zone: number): st
  *  base geometry is byte-identical to before this slice. Only
  *  consulted when the zone's resolved mode is 'obj'. */
 export function resolveSpeciesObjSource(config: ParticleConfig, zone: number): string {
+  const authored = parseSpeciesSet(config.gpgpuSpeciesSet ?? '');
+  if (authored) return resolveSpeciesObjSourceFromSet(authored, zone);
   if (zone === 1) return config.gpgpuGeomSpecies2ObjSource.trim() !== '' ? config.gpgpuGeomSpecies2ObjSource : config.gpgpuMorphObjSource;
   if (zone === 2) return config.gpgpuGeomSpecies3ObjSource.trim() !== '' ? config.gpgpuGeomSpecies3ObjSource : config.gpgpuMorphObjSource;
   if (zone === 3) return config.gpgpuGeomSpecies4ObjSource.trim() !== '' ? config.gpgpuGeomSpecies4ObjSource : config.gpgpuMorphObjSource;

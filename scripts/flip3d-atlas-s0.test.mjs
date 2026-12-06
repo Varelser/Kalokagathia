@@ -23,10 +23,10 @@
 //              assembly path, on a stubbed 16-unit GPU (the
 //              §4.3 floor case). There the downgrade resolves
 //              grainsFullScan away whenever flip3d stands, so
-//              flip3d+grains measures 15.
+//              flip3d+grains measures 11.
 // The assertion is on the RESOLVED count; the raw count is
 // pinned alongside it so the size of the downgrade's effect
-// (17 raw vs 15 resolved) stays visible and cannot silently
+// (17 raw vs 11 resolved) stays visible and cannot silently
 // shrink or grow.
 import { build } from 'esbuild';
 import { readFileSync, unlinkSync } from 'node:fs';
@@ -123,11 +123,17 @@ const expectedRawCount = (grainsFullScan) => 16 + (grainsFullScan ? 1 : 0);
 // requested either and both fluid samplers are returned
 // (fluidSamplerReturned + flipBaseSamplerReturned),
 // bringing the resolved count to 13; with flip3d on, the
-// fluid field stands and the count stays 15. (A scene with
-// flip3d on but the fluid field off would resolve to 14 —
-// only uFluidTex is returned — but that combination is not
-// among this test's configurations.)
-const expectedResolvedCount = (grainsFullScan, flip3dCouple) => (flip3dCouple ? 15 : 13);
+// fluid field stands and the count stays 15. Since
+// B-REM-6 the pyro pair is returned in these
+// configurations as well (the pyro coupling is not
+// requested), and since B-REM-7 the rigid pair is
+// likewise returned (neither the rigid solver nor the
+// free-particles key is requested), bringing the resolved
+// count to 9 with flip3d off and 11 with flip3d on. (A
+// scene with flip3d on but the fluid field off would
+// resolve to 10 — only uFluidTex is returned — but that
+// combination is not among this test's configurations.)
+const expectedResolvedCount = (grainsFullScan, flip3dCouple) => (flip3dCouple ? 11 : 9);
 // The config velocityVariantOptions resolves each requested
 // combination from. Every resolved dimension is driven by
 // its own config keys, mirroring how the product builds it.
