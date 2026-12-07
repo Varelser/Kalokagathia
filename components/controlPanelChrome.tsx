@@ -60,6 +60,7 @@ import { hudZoomPercent, publishHud } from '../lib/hudState';
 import { CAMERA_DISTANCE_MAX, CAMERA_DISTANCE_MIN } from '../lib/appStateConfigNormalization';
 import { getCaptureExportOptions, setCaptureExportOptions } from './sceneCapture';
 import { useT } from '../lib/i18n';
+import type { UiStringId } from '../lib/uiStrings';
 import {
   CAPTURE_ASPECT_PRESETS,
   CAPTURE_IMAGE_FORMATS,
@@ -76,7 +77,11 @@ export const CONTROL_PANEL_TABS: { id: ControlPanelTab; icon: LucideIcon; label:
   { id: 'layer3', icon: Sparkles, label: 'Layer 3', shortLabel: 'L3', description: 'Tertiary detail field, auxiliary sparks, and fine motion shaping.' },
   { id: 'ambient', icon: Haze, label: 'Ambient', shortLabel: 'Amb', description: 'Atmosphere, supporting particles, and space-filling texture.' },
   { id: 'audio', icon: Music, label: 'Audio FX', shortLabel: 'FX', description: 'Audio input, analysis, routing, and reactive deformation controls.' },
-  { id: 'ai', icon: Bot, label: 'AI', shortLabel: 'AI', description: '言葉で指示してAIがパラメータを調整します。' },
+  // The AI tab's description is intentionally empty here: the render
+  // site resolves it through the dictionary ('chrome.aiTabDescription')
+  // so it follows the UI language (F1 unit 11; same data-emptying shape
+  // as unit 10's SPECTRUM_BANDS Level range).
+  { id: 'ai', icon: Bot, label: 'AI', shortLabel: 'AI', description: '' },
 ];
 
 /**
@@ -88,10 +93,13 @@ export const CONTROL_PANEL_TABS: { id: ControlPanelTab; icon: LucideIcon; label:
  */
 export type PanelTier = 'play' | 'design' | 'lab';
 
-export const PANEL_TIERS: { id: PanelTier; label: string; gloss: string }[] = [
-  { id: 'play', label: 'Play', gloss: '遊ぶ' },
-  { id: 'design', label: 'Design', gloss: '作る' },
-  { id: 'lab', label: 'Lab', gloss: '全開' },
+/** Tier glosses are dictionary ids (F1 unit 11), resolved through
+ *  lib/i18n wherever a gloss is rendered — the same ID-keeping shape
+ *  as the generation axis glosses (play.* glossId). */
+export const PANEL_TIERS: { id: PanelTier; label: string; gloss: UiStringId }[] = [
+  { id: 'play', label: 'Play', gloss: 'chrome.tierPlayGloss' },
+  { id: 'design', label: 'Design', gloss: 'chrome.tierDesignGloss' },
+  { id: 'lab', label: 'Lab', gloss: 'chrome.tierLabGloss' },
 ];
 
 const TAB_TIER: Record<ControlPanelTab, PanelTier> = {
@@ -193,11 +201,11 @@ const TopSegDivider: React.FC = () => <span className="h-4 shrink-0 border-l bor
  * text-only form — tier, Basic/Pro, [3D|2D] (config.viewMode),
  * [WebGL|WebGPU] (wired to the gpgpuWebGPUEnabled sub-switch: the
  * first-move form; the wiring destination stays a §6 small decision,
- * recorded in the stage-3 report), the 「実効: ○○」 label (summarized
+ * recorded in the stage-3 report), the "effective: ..." label (summarized
  * from the same execution routing the diagnostics read, so the two
  * can never disagree), and render quality. The node-graph entrance
  * also lives here (its window itself is the separate PipelineGraph
- * feature). The カメラ・背景 toggle opens the top panel: a second row
+ * feature). The camera/background toggle opens the top panel: a second row
  * of summary-headed groups (camera control, background + dependents,
  * deterministic background) whose details stay in the classic
  * sections — the panel carries entrances and quick switches only.
@@ -799,7 +807,7 @@ const MacroStrip: React.FC<{
       // echo the position to the auto-dismiss HUD on every move (the
       // recent-items recording below keeps its own throttle).
       publishHud({ kind: 'value', label: definition.label, value: `${Math.round(position * 100)}%` });
-      // D-06 idea 2: macros are one of the よく使う targets — record
+      // D-06 idea 2: macros are one of the favorites targets — record
       // the application (with its position, so re-applying from the
       // favorites tab reproduces it) in the shared recent list. A
       // slider drag fires continuously, so recording is throttled to
@@ -822,7 +830,7 @@ const MacroStrip: React.FC<{
         <label
           key={definition.id}
           className="flex shrink-0 items-center gap-2"
-          title={`${definition.label} · ${definition.gloss}（${definition.lowLabel} → ${definition.highLabel}）`}
+          title={t('chrome.macroRangeTitle', { label: definition.label, gloss: definition.gloss, low: definition.lowLabel, high: definition.highLabel })}
         >
           <span className="text-[9px] uppercase tracking-[0.14em] text-white/50">{definition.label}</span>
           <input
@@ -949,11 +957,11 @@ export const ControlPanelShelf: React.FC<{
   pinned: boolean;
   presets: PresetRecord[];
   updateConfig: UpdateConfig;
-  /** UI shell stage 3a: the ユーザー tab hosts the existing user
+  /** UI shell stage 3a: the user tab hosts the existing user
    *  presets block (public build only, same guard as the Main tab). */
   userPresets?: UseUserPresetsResult;
   formatPresetDate?: (value: string) => string;
-  /** D-06 idea 2: re-apply targets for the よく使う tab. */
+  /** D-06 idea 2: re-apply targets for the favorites tab. */
   onApplyMode: (mode: 'perspective' | 'orthographic') => void;
   onApplyMacro: (macroId: string, position: number) => void;
 }> = ({
@@ -978,8 +986,8 @@ export const ControlPanelShelf: React.FC<{
 }) => {
   const t = useT();
   // UI shell stage 3a: the shelf panel's contents are reorganized
-  // into tabs — よく使う (D-06: pins + recent, the head group) /
-  // プリセット (the classic shelf) / ユーザー (user presets). The
+  // into tabs — favorites (D-06: pins + recent, the head group) /
+  // presets (the classic shelf) / user (user presets). The
   // tab choice is transient UI state; nothing is persisted and no
   // config key is involved.
   const [shelfTab, setShelfTab] = React.useState<'favorites' | 'presets' | 'user'>('favorites');
@@ -1093,7 +1101,7 @@ export const ControlPanelShelf: React.FC<{
         <div className="shrink-0 px-4 pt-3">
           <ShelfPreviewFrame
             preset={hoverPreview?.type === 'preset' ? hoverPreview.preset : shelfActivePreset}
-            note={hoverPreview?.type === 'generated' ? 'このプリセットは読み込む時に取得するため、ホバーだけでは描画できません' : null}
+            note={hoverPreview?.type === 'generated' ? t('chrome.generatedHoverNote') : null}
             noteTitle={hoverPreview?.type === 'generated' ? hoverPreview.entry.name : null}
           />
         </div>

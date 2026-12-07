@@ -41,6 +41,19 @@
 //  (h) run() contract: stateB is seeded only under the
 //      first-call guard (the warm start survives later
 //      calls — the scene/runner double call is idempotent).
+
+// NOTE (twin claim scope, 2026-12-07): the port above
+// mirrors the CPU twin's solver arithmetic, but NOT
+// the reference-factor correction. The corrected
+// density (rho-hat = rho / gamma_i, material keying;
+// STAGE6_L2_REFERENCE_LATTICE_MATERIAL_KEYING_DESIGN_
+// 20261207) lives only in the CPU paper-form
+// estimator in lib/gpgpuLiquid.ts; the GLSL density
+// in this port is the UNCORRECTED estimator's reading
+// and differs from the twin's corrected density by
+// the factor gamma. Carrying the correction to the
+// GLSL side is a separate unit's remainder. No pin
+// in this file changes.
 import { build } from 'esbuild';
 import { readFileSync, unlinkSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';

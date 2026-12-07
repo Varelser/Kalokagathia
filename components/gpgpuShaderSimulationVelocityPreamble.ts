@@ -832,6 +832,16 @@ uniform float uSheeterSurfaceThreshold;
 uniform float uSheeterRange;
 uniform float uSheeterRestDensity;
 `;
+// XP §2-08: the density repulsion uniform set (spliced in
+// only while the 'density-repel' chunk stands).
+const VEL_FRAG_PREAMBLE_DENSITY_REPEL = /* glsl */ `
+uniform float uDensityRepelStrength;
+uniform float uDensityRepelRadius;
+uniform float uDensityRepelStride;
+uniform float uDensityRepelSamples;
+uniform float uDensityRepelSampleScale;
+uniform float uDensityRepelRestDensity;
+`;
 const VEL_FRAG_PREAMBLE_LIQUID = /* glsl */ `  // Liquid solver (Stage 6, L0): the DFSPH solver's control
   // set — substep length, the density / divergence iteration
   // counts and the error tolerance the iterations stop at.
@@ -1105,6 +1115,8 @@ export interface VelocityPreambleVariantOptions {
   // Surface force family: the Sheeter uniform set, gated
   // identically (only while the Sheeter chunk stands).
   sheeter?: boolean;
+  // XP §2-08: the density repulsion uniform set.
+  densityRepel?: boolean;
   // Grammar 2.0 stage 2 (slice B2): the path-asset uniform
   // set over the same column texture, gated identically
   // (only while steering follows an extended path asset).
@@ -1593,6 +1605,7 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
     + (options?.steeringSeek ? VEL_FRAG_PREAMBLE_STEERING : '')
     + (options?.sphAkinci || options?.surfaceTension ? VEL_FRAG_PREAMBLE_AKINCI : '')
     + (options?.sheeter ? VEL_FRAG_PREAMBLE_SHEETER : '')
+    + (options?.densityRepel ? VEL_FRAG_PREAMBLE_DENSITY_REPEL : '')
     + (options?.liquidSolver ? VEL_FRAG_PREAMBLE_LIQUID : '')
     + (options?.grainsPileXsph ? VEL_FRAG_PREAMBLE_PILE : '')
     + (options?.attractor2 ? VEL_FRAG_PREAMBLE_ATTRACTOR2 : '')

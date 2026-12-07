@@ -1,5 +1,6 @@
 import React from 'react';
 import { Slider } from './controlPanelParts';
+import { useT } from '../lib/i18n';
 import { ControlPanelContentProps } from './controlPanelTabsShared';
 import {
   AUDIO_ROUTING_OUTPUTS,
@@ -66,6 +67,7 @@ interface SelectedEdge {
 }
 
 const RoutingGraphEditor: React.FC<ControlPanelContentProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const graph = resolveAudioRoutingGraph(config.audioRoutingGraph);
   const isDefault = isDefaultAudioRoutingGraph(graph);
   const [selectedOutput, setSelectedOutput] = React.useState<AudioRoutingOutputId>('shatter');
@@ -133,9 +135,7 @@ const RoutingGraphEditor: React.FC<ControlPanelContentProps> = ({ config, update
         Audio Routing Graph
       </div>
       <p className="mb-3 text-[11px] leading-relaxed text-white/50">
-        音の解析レベル（左）から粒子への効き（右）への配線です。線を選ぶと下で重みを変えられます。
-        出力のゲインは今までどおり各スライダの値（ここでも変更できます）。
-        Burst / Screen / Camera / Hue / Line への直接の効きは、上の「シーン側」タブで編集できます。
+        {t('audio.routing.intro')}
       </p>
 
       <div ref={wrapRef} className="relative mb-4 overflow-hidden rounded border border-white/10 bg-black/20" style={{ height: CANVAS_HEIGHT }}>
@@ -197,12 +197,12 @@ const RoutingGraphEditor: React.FC<ControlPanelContentProps> = ({ config, update
             onChange={(v) => updateConfig(outputInfo.gainKey!, v)}
           />
         ) : (
-          <div className="mb-2 text-[11px] text-white/45">ゲインは 1 固定です（従来どおり）。</div>
+          <div className="mb-2 text-[11px] text-white/45">{t('audio.routing.gainFixed')}</div>
         )}
 
         <div className="mb-2 mt-3 text-[10px] uppercase tracking-widest text-white/55">Inputs</div>
         {edgesOf(selectedOutput).length === 0 && (
-          <div className="mb-2 text-[11px] text-white/45">接続がありません（この出力は無音です）。</div>
+          <div className="mb-2 text-[11px] text-white/45">{t('audio.routing.noConnections')}</div>
         )}
         {edgesOf(selectedOutput).map((edge) => (
           <div key={edge.from} className="mb-1 flex items-center gap-2">
@@ -217,7 +217,7 @@ const RoutingGraphEditor: React.FC<ControlPanelContentProps> = ({ config, update
             </button>
             <button type="button" onClick={() => removeEdge(selectedOutput, edge.from)}
               className="rounded px-2 py-1 text-[11px] text-white/50 transition-colors hover:bg-white/[0.08] hover:text-white">
-              削除
+              {t('settings.delete')}
             </button>
           </div>
         ))}
@@ -241,7 +241,7 @@ const RoutingGraphEditor: React.FC<ControlPanelContentProps> = ({ config, update
             </select>
             <button type="button" onClick={() => addEdge(selectedOutput, pendingFrom)}
               className="rounded bg-white/[0.08] px-3 py-1 text-[11px] text-white/85 transition-colors hover:bg-white/[0.14]">
-              接続を追加
+              {t('audio.routing.addConnection')}
             </button>
           </div>
         )}
@@ -251,10 +251,10 @@ const RoutingGraphEditor: React.FC<ControlPanelContentProps> = ({ config, update
         <button type="button" disabled={isDefault}
           onClick={() => { updateConfig('audioRoutingGraph', ''); setSelectedEdge(null); }}
           className="rounded-md px-3 py-1.5 text-[10px] tracking-wider text-[#a3a3a3] transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-40">
-          既定の配線に戻す
+          {t('audio.routing.resetDefault')}
         </button>
         <span className="text-[10px] tracking-wider text-white/40">
-          {isDefault ? '現在の配線は既定（従来の固定配線）です' : '既定から変更されています（プリセットに保存されます）'}
+          {isDefault ? t('audio.routing.statusDefaultRouting') : t('audio.routing.statusModified')}
         </span>
       </div>
     </div>
@@ -292,6 +292,7 @@ interface SceneSelectedEdge {
 }
 
 const SceneGraphEditor: React.FC<ControlPanelContentProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const graph = resolveAudioSceneGraph(config.audioSceneGraph);
   const isDefault = isDefaultAudioSceneGraph(graph);
   const [selectedOutput, setSelectedOutput] = React.useState<AudioSceneOutputId>('camera');
@@ -369,9 +370,7 @@ const SceneGraphEditor: React.FC<ControlPanelContentProps> = ({ config, updateCo
         Audio Scene Graph
       </div>
       <p className="mb-3 text-[11px] leading-relaxed text-white/50">
-        音の解析レベル（左）から、シーン側の直接の効き（右）への配線です。重みは数値か、既存のスケールキーへの参照かを選べます
-        （Camera の従来式がキー参照を使います）。出力の最終ゲインは従来どおり各スケールキーです。
-        Line の入力は中心配線の出力（Bass In / Treble In など）を読みます。
+        {t('audio.routing.introScene')}
       </p>
 
       <div ref={wrapRef} className="relative mb-4 overflow-hidden rounded border border-white/10 bg-black/20" style={{ height: SCENE_CANVAS_HEIGHT }}>
@@ -449,7 +448,7 @@ const SceneGraphEditor: React.FC<ControlPanelContentProps> = ({ config, updateCo
 
         <div className="mb-2 mt-3 text-[10px] uppercase tracking-widest text-white/55">Inputs</div>
         {edgesOf(selectedOutput).length === 0 && (
-          <div className="mb-2 text-[11px] text-white/45">接続がありません（この出力は無音です）。</div>
+          <div className="mb-2 text-[11px] text-white/45">{t('audio.routing.noConnections')}</div>
         )}
         {edgesOf(selectedOutput).map((edge) => (
           <div key={edge.from} className="mb-1 flex items-center gap-2">
@@ -464,23 +463,23 @@ const SceneGraphEditor: React.FC<ControlPanelContentProps> = ({ config, updateCo
             </button>
             <button type="button" onClick={() => removeEdge(selectedOutput, edge.from)}
               className="rounded px-2 py-1 text-[11px] text-white/50 transition-colors hover:bg-white/[0.08] hover:text-white">
-              削除
+              {t('settings.delete')}
             </button>
           </div>
         ))}
         {selectedEdgeData && selectedEdge && (
           <div className="mt-3">
             <div className="mb-2 flex items-center gap-2">
-              <span className="text-[11px] text-white/55">重みの種類:</span>
+              <span className="text-[11px] text-white/55">{t('audio.routing.weightKind')}</span>
               <button type="button"
                 onClick={() => replaceEdge(selectedEdge.output, selectedEdge.from, { from: selectedEdge.from, weight: 1 })}
                 className={`rounded px-2 py-1 text-[11px] ${!selectedEdgeData.weightKey ? 'bg-white/15 text-white' : 'bg-white/[0.04] text-white/60 hover:bg-white/[0.08]'}`}>
-                定数
+                {t('audio.routing.weightConstant')}
               </button>
               <button type="button"
                 onClick={() => replaceEdge(selectedEdge.output, selectedEdge.from, { from: selectedEdge.from, weightKey: 'audioBeatScale' })}
                 className={`rounded px-2 py-1 text-[11px] ${selectedEdgeData.weightKey ? 'bg-white/15 text-white' : 'bg-white/[0.04] text-white/60 hover:bg-white/[0.08]'}`}>
-                キー参照
+                {t('audio.routing.weightKeyRef')}
               </button>
             </div>
             {!selectedEdgeData.weightKey ? (
@@ -493,7 +492,7 @@ const SceneGraphEditor: React.FC<ControlPanelContentProps> = ({ config, updateCo
             ) : (
               <div>
                 <div className="mb-2 flex items-center gap-2">
-                  <span className="text-[11px] text-white/55">参照キー:</span>
+                  <span className="text-[11px] text-white/55">{t('audio.routing.refKey')}</span>
                   <select
                     value={selectedEdgeData.weightKey}
                     onChange={(e) => replaceEdge(selectedEdge.output, selectedEdge.from, {
@@ -533,7 +532,7 @@ const SceneGraphEditor: React.FC<ControlPanelContentProps> = ({ config, updateCo
             </select>
             <button type="button" onClick={() => addEdge(selectedOutput, pendingFrom)}
               className="rounded bg-white/[0.08] px-3 py-1 text-[11px] text-white/85 transition-colors hover:bg-white/[0.14]">
-              接続を追加
+              {t('audio.routing.addConnection')}
             </button>
           </div>
         )}
@@ -543,10 +542,10 @@ const SceneGraphEditor: React.FC<ControlPanelContentProps> = ({ config, updateCo
         <button type="button" disabled={isDefault}
           onClick={() => { updateConfig('audioSceneGraph', ''); setSelectedEdge(null); }}
           className="rounded-md px-3 py-1.5 text-[10px] tracking-wider text-[#a3a3a3] transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-40">
-          既定の配線に戻す
+          {t('audio.routing.resetDefault')}
         </button>
         <span className="text-[10px] tracking-wider text-white/40">
-          {isDefault ? '現在の配線は既定（従来の固定式）です' : '既定から変更されています（プリセットに保存されます）'}
+          {isDefault ? t('audio.routing.statusDefaultScene') : t('audio.routing.statusModified')}
         </span>
       </div>
     </div>
@@ -555,10 +554,11 @@ const SceneGraphEditor: React.FC<ControlPanelContentProps> = ({ config, updateCo
 
 /**
  * The Audio tab's graph view: two tabs over the two graphs —
- * 「中心配線」 (stage 1, audioRoutingGraph) and 「シーン側」
+ * 'Central routing' (stage 1, audioRoutingGraph) and 'Scene'
  * (stage 2, audioSceneGraph). Separate keys, separate state.
  */
 export const AudioRoutingGraphContent: React.FC<ControlPanelContentProps> = (props) => {
+  const t = useT();
   const [tab, setTab] = React.useState<'routing' | 'scene'>('routing');
   return (
     <div>
@@ -568,14 +568,14 @@ export const AudioRoutingGraphContent: React.FC<ControlPanelContentProps> = (pro
           className={`rounded px-3 py-1.5 text-[11px] tracking-wider transition-colors ${
             tab === 'routing' ? 'bg-white/15 text-white' : 'bg-white/[0.04] text-white/60 hover:bg-white/[0.08]'
           }`}>
-          中心配線
+          {t('audio.routing.tabRouting')}
         </button>
         <button type="button"
           onClick={() => setTab('scene')}
           className={`rounded px-3 py-1.5 text-[11px] tracking-wider transition-colors ${
             tab === 'scene' ? 'bg-white/15 text-white' : 'bg-white/[0.04] text-white/60 hover:bg-white/[0.08]'
           }`}>
-          シーン側
+          {t('audio.routing.tabScene')}
         </button>
       </div>
       {tab === 'routing' ? <RoutingGraphEditor {...props} /> : <SceneGraphEditor {...props} />}

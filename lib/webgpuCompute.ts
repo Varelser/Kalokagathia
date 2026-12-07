@@ -314,6 +314,21 @@ struct Uniforms {
   ruleVelFxPad0 : f32,
   ruleVelFxPad1 : f32,
   ruleVelFxPad2 : f32,
+  // Density repulsion (XP §2-08): the operator's enable
+  // and resolved plan, indices 196-202 appended at the
+  // tail like every earlier addition (203 is the
+  // alignment pad, left 0). The total grows to 816
+  // bytes. While the enable is set, the velocity pass
+  // applies the twin block below (the density
+  // definition's sample set over posIn).
+  densityRepelEnabled : f32,
+  densityRepelStrength : f32,
+  densityRepelRadius : f32,
+  densityRepelStride : f32,
+  densityRepelSamples : f32,
+  densityRepelSampleScale : f32,
+  densityRepelRestDensity : f32,
+  densityRepelPad0 : f32,
 };
 
 @group(0) @binding(0) var<uniform> u : Uniforms;
@@ -799,6 +814,43 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       vel += normalize(sepForce + vec3f(0.0001)) * u.boidsSeparation * u.delta * 150.0;
       vel += normalize(aliForce * inv - vel + vec3f(0.0001)) * u.boidsAlignment * u.delta * 60.0;
       vel += normalize(cohPos * inv - pos + vec3f(0.0001)) * u.boidsCohesion * u.delta * 60.0;
+    }
+  }
+
+  // Density repulsion (XP §2-08): the WGSL twin of the
+  // GLSL 'density-repel' chunk, operation for operation
+  // (TS twin: densityRepelVector in lib/gpgpuDensity.ts).
+  // The estimate is the density definition's sample set
+  // over the whole pool with the SPH kernel; the push is
+  // the kernel-weighted away-direction, scaled by the
+  // particle's own normalised density.
+  if (u.densityRepelEnabled > 0.5) {
+    let drH = max(u.densityRepelRadius, 0.001);
+    let drH2 = drH * drH;
+    var drDensity = 0.0;
+    var drAcc = vec3f(0.0);
+    for (var k = 0; k < 256; k++) {
+      if (f32(k) >= u.densityRepelSamples) { break; }
+      let sj = floor(f32(k) * u.densityRepelStride);
+      let sIdx = u32(sj);
+      let sUv = (vec2f(f32(sIdx % texSizeU), f32(sIdx / texSizeU)) + 0.5) / texSizeF;
+      if (length(sUv - vUv) < 1.5 / texSizeF) { continue; }
+      let oPos = posIn[sIdx].xyz;
+      let r = pos - oPos;
+      let r2 = dot(r, r);
+      if (r2 < drH2 && r2 > drH2 * 0.001) {
+        let d = sqrt(r2);
+        let q = d / drH;
+        let w = max(0.0, 1.0 - q * q);
+        drDensity += w;
+        drAcc += w * (r / d);
+      }
+    }
+    drDensity *= u.densityRepelSampleScale;
+    let drDen = clamp(drDensity / max(u.densityRepelRestDensity, 0.0001), 0.0, 1.0);
+    let drLen = length(drAcc);
+    if (drDen > 0.0 && drLen > 0.0) {
+      vel += (drAcc / drLen) * drDen * u.densityRepelStrength * u.delta * 60.0;
     }
   }
 
@@ -1967,6 +2019,22 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // The floor and the bounce sphere are DEM contacts (the floor
 // with its own history slot); terrain / Mesh SDF stay positional
 // push-outs outside the substeps, as the design specifies.
+//
+// Ki-10 Sleeping under DEM ownership (wave C remainder):
+// while Sleeping consumption is enabled, the lifecycle and
+// integrate passes also read the Sleeping state (the
+// DEM_FLAG_SLEEP_MASK uniform bit) and keep sleepers
+// motionless — spin zeroed in the lifecycle, force / torque
+// integration skipped in the integrate — so the consumption
+// contract (a sleeper's velocity reads as zero everywhere
+// downstream; the particle contributes but does not move)
+// holds while DEM owns the position / velocity update too.
+// The grid still registers sleepers (neighbours' contacts
+// see them), the force pass still evaluates their contacts
+// (its per-particle contributions are consumed only by the
+// masked integrate), and the finalize valves stay
+// positional backstops that act only on already-invalid
+// positions.
 // ---------------------------------------------------------------------
 
 // 512 bytes (model 7): the struct itself is 384 bytes — the
@@ -2054,6 +2122,15 @@ struct DemUniforms {
 const DEM_MAX_SLOTS : i32 = 16;
 // flags bits
 const DEM_FLAG_CLEAR_HISTORY : u32 = 1u;
+const DEM_FLAG_SLEEP_MASK : u32 = 2u;
+// Ki-10 Sleeping state (lib/webgpuSleeping.ts), read-only
+// twin of SleepState: 12 bytes per particle (calm timer,
+// sleeping flag, woken flag). The DEM passes never write
+// it — the state machine stays its only writer — and only
+// the lifecycle / integrate shaders bind it (dSleep). The
+// declaration lives in the common block so the layout has
+// one home; the other shaders carry it unused.
+struct DemSleepSlot { timer : f32, sleeping : u32, woken : u32, };
 
 fn demCellOf(p: vec3f) -> i32 {
   var c = vec3i(floor((p - vec3f(du.gridMinX, du.gridMinY, du.gridMinZ)) / du.cellSize));
@@ -2351,11 +2428,27 @@ const DEM_INTEGRATE_WGSL = DEM_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(3) var<storage, read_write> dAngVel : array<vec4f>;
 @group(0) @binding(4) var<storage, read>       dContrib : array<vec4f>;
 @group(0) @binding(5) var<storage, read_write> dQuat    : array<vec4f>;
+@group(0) @binding(6) var<storage, read>       dSleep  : array<DemSleepSlot>;
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
   if (i >= du.nPart) { return; }
+  // Ki-10 DEM sleep mask (wave C remainder): while
+  // Sleeping consumption is on (DEM_FLAG_SLEEP_MASK), a
+  // sleeping particle's contact forces must not move it —
+  // the consumption contract is that a sleeper's velocity
+  // reads as zero everywhere downstream and the particle
+  // contributes but does not move. Velocity and spin are
+  // written back as zero (the .w channels — the velocity
+  // pass's phase state and the generation counter — are
+  // preserved); position and orientation keep the values
+  // the lifecycle pass wrote this frame.
+  if ((du.flags & DEM_FLAG_SLEEP_MASK) != 0u && dSleep[i].sleeping == 1u) {
+    dVel[i] = vec4f(vec3f(0.0), dVel[i].w);
+    dAngVel[i] = vec4f(vec3f(0.0), dAngVel[i].w);
+    return;
+  }
   var p = dPos[i];
   var v = dVel[i].xyz;
   var w = dAngVel[i].xyz;
@@ -2411,6 +2504,7 @@ const DEM_LIFECYCLE_WGSL = DEM_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(6) var<storage, read_write> dBHist  : array<DemBoundaryHist>;
 @group(0) @binding(7) var<storage, read>       dPrevPos : array<vec4f>;
 @group(0) @binding(8) var<storage, read_write> dQuat   : array<vec4f>;
+@group(0) @binding(9) var<storage, read>       dSleep  : array<DemSleepSlot>;
 struct DemSlot { partner : i32, gen : u32, xi : vec3f, uroll : vec3f, };
 struct DemBoundaryHist { xi : vec3f, uroll : vec3f, };
 
@@ -2483,6 +2577,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
   if (respawned) { gen += 1.0; w = vec3f(0.0); }
   if (clearAll) { w = vec3f(0.0); }
+  // Ki-10 DEM sleep mask: a sleeping particle's spin is
+  // zeroed here, before the substeps, so the force pass
+  // never reads a stale spin from a sleeping neighbour —
+  // spin is part of the velocity state the consumption
+  // contract zeroes for every downstream reader. The
+  // generation counter is preserved.
+  if ((du.flags & DEM_FLAG_SLEEP_MASK) != 0u && dSleep[idx].sleeping == 1u) {
+    w = vec3f(0.0);
+  }
   if (clearHist) {
     let K = u32(du.historySlots);
     let S = demSubCount();
@@ -3856,6 +3959,12 @@ type GrainsDemState = {
   statsBuf: GPUBuffer;
   statsStagingBuf: GPUBuffer;
   prevPosBuf: GPUBuffer;
+  /** Ki-10 DEM sleep mask: placeholder bound as dSleep in
+   * the lifecycle / integrate bind groups while no Sleeping
+   * state exists (12 zero bytes; the mask flag is 0 then,
+   * so the buffer is never read — and zeros would read as
+   * "awake" even if it were). */
+  sleepDummyBuf: GPUBuffer;
   /** Fixed-dt accumulator remainder (seconds). */
   accumulator: number;
   /** DEM was active on the previous stepped frame. */
@@ -3973,7 +4082,7 @@ const LIVE_REP_UNIFORM_BYTES = 48;
 
 // Vel uniform buffer: 164 f32 slots (see the WGSL Uniforms struct
 // field order; int fields are written through an Int32Array view).
-const VEL_UNIFORM_BYTES = 784;
+const VEL_UNIFORM_BYTES = 816;
 // Pos uniform buffer: 21 f32 slots.
 const POS_UNIFORM_BYTES = 128;
 
@@ -4449,8 +4558,8 @@ function ensureGrainsDemState(
       pipelines: {
         grid: makePipeline(DEM_GRID_WGSL, [UN, RO, RW, RW, RW, RO]),
         force: makePipeline(DEM_FORCE_WGSL, [UN, RO, RO, RO, RW, RW, RW, RW, RO, RW, RO]),
-        integrate: makePipeline(DEM_INTEGRATE_WGSL, [UN, RW, RW, RW, RO, RW]),
-        lifecycle: makePipeline(DEM_LIFECYCLE_WGSL, [UN, RO, RW, RW, RW, RW, RW, RO, RW]),
+        integrate: makePipeline(DEM_INTEGRATE_WGSL, [UN, RW, RW, RW, RO, RW, RO]),
+        lifecycle: makePipeline(DEM_LIFECYCLE_WGSL, [UN, RO, RW, RW, RW, RW, RW, RO, RW, RO]),
         finalize: makePipeline(DEM_FINALIZE_WGSL, [UN, RW, RW, RW, RW, RW]),
       },
       uBuf: device.createBuffer({ size: DEM_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
@@ -4468,6 +4577,7 @@ function ensureGrainsDemState(
       statsBuf: device.createBuffer(storageOpts(16)),
       statsStagingBuf: device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }),
       prevPosBuf: device.createBuffer(storageOpts(N * 16)),
+      sleepDummyBuf: device.createBuffer({ size: 12, usage: GPUBufferUsage.STORAGE }),
       accumulator: 0,
       wasActive: false,
       needsInit: true,
@@ -4503,6 +4613,7 @@ function destroyGrainsDemState(dem: GrainsDemState): void {
   dem.statsBuf.destroy();
   dem.statsStagingBuf.destroy();
   dem.prevPosBuf.destroy();
+  dem.sleepDummyBuf.destroy();
 }
 
 /** Create the MPM solver state on first use and recreate it
@@ -4753,6 +4864,17 @@ export interface WebGPUForceParams {
   // read).
   liveRuleFxEval?: WebGPULiveRuleEvalParams | null;
   ruleVelFxEnabled?: boolean;
+  // Density repulsion (XP §2-08): the operator's enable
+  // and resolved plan (lib/gpgpuDensityRepel.ts).
+  densityRepelEnabled?: boolean;
+  densityRepelPlan?: {
+    strength: number;
+    radius: number;
+    restDensity: number;
+    stride: number;
+    samples: number;
+    sampleScale: number;
+  };
   audioBlast: number;
   // Audio swirl (Golden Showcase GS-01, candidate E):
   // optional — the pass layer sets it from the same composed
@@ -5437,6 +5559,15 @@ export function stepWebGPUCompute(
   velU[189] = f ? (f.particleLifeMeanderScale ?? 1) : 1;
   velU[190] = f && f.meanderStandaloneEnabled ? 1 : 0;
   velU[192] = f && f.ruleVelFxEnabled ? 1 : 0;
+  // Density repulsion (XP §2-08): indices 196-202,
+  // appended at the tail (203 is the pad, left 0).
+  velU[196] = f && f.densityRepelEnabled ? 1 : 0;
+  velU[197] = f?.densityRepelPlan?.strength ?? 1;
+  velU[198] = f?.densityRepelPlan?.radius ?? 40;
+  velU[199] = f?.densityRepelPlan?.stride ?? 1;
+  velU[200] = f?.densityRepelPlan?.samples ?? 1;
+  velU[201] = f?.densityRepelPlan?.sampleScale ?? 1;
+  velU[202] = f?.densityRepelPlan?.restDensity ?? 2;
   new Uint32Array(velU.buffer)[0] = texSize; // texSizeはu32なのでUint32Arrayビューで書く
   device.queue.writeBuffer(velUBuf, 0, velU);
 
@@ -5982,7 +6113,14 @@ export function stepWebGPUCompute(
         const clearHistory = ds.needsInit || !ds.wasActive;
         u32[0] = texSize; u32[1] = N; u32[2] = dem!.historySlots; u32[3] = GRAINS_DEM_CELL_CAPACITY;
         u32[4] = dem!.gridDim; u32[5] = dem!.gridDim; u32[6] = dem!.gridDim;
-        u32[7] = clearHistory ? 1 : 0;
+        // Ki-10 DEM sleep mask: gated on exactly the
+        // consumption block's condition above, so while the
+        // gate is off the flag stays 0, dSleep is never
+        // read, and DEM behaviour is unchanged.
+        const demSleepMask = Boolean(
+          state.sleepingConsumption && state.sleeping && state.sleepingConsumer && delta > 0,
+        );
+        u32[7] = (clearHistory ? 1 : 0) | (demSleepMask ? 2 : 0);
         u[8] = GRAINS_DEM_DT; u[9] = dem!.kn; u[10] = dem!.kt;
         u[11] = dem!.cn; u[12] = dem!.cn * Math.SQRT2; u[13] = dem!.ct; u[14] = dem!.ct * Math.SQRT2;
         u[15] = dem!.muS; u[16] = dem!.muFloor; u[17] = dem!.rollingFriction;
@@ -6035,17 +6173,23 @@ export function stepWebGPUCompute(
           pass.end();
         };
         const particleGroups256 = Math.ceil(N / 256);
+        // Ki-10 DEM sleep mask: the lifecycle / integrate
+        // bind groups always carry a dSleep buffer — the
+        // sleep state's when one exists, the DEM state's
+        // zero dummy otherwise (never read while the mask
+        // flag is 0; its zeros also read as awake).
+        const sleepBuf = state.sleeping ? state.sleeping.sleepStateBuf : ds.sleepDummyBuf;
         if (!ds.prevSeeded) {
           enc.copyBufferToBuffer(posIn, 0, ds.prevPosBuf, 0, N * 16);
           ds.prevSeeded = true;
         }
-        dispatchDem(P.lifecycle, [posIn, velOut, posOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.prevPosBuf, ds.quatBuf], particleGroups256);
+        dispatchDem(P.lifecycle, [posIn, velOut, posOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.prevPosBuf, ds.quatBuf, sleepBuf], particleGroups256);
         const subTotal = N * dem!.subCount;
         for (let s = 0; s < acc.substeps; s++) {
           enc.clearBuffer(ds.cellCountBuf);
           dispatchDem(P.grid, [posOut, ds.cellCountBuf, ds.cellSlotsBuf, ds.statsBuf, ds.quatBuf], Math.ceil(subTotal / 256));
           dispatchDem(P.force, [posOut, velOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.contribBuf, ds.cellCountBuf, ds.cellSlotsBuf, ds.statsBuf, ds.quatBuf], Math.ceil(subTotal / 128));
-          dispatchDem(P.integrate, [posOut, velOut, ds.angVelBuf, ds.contribBuf, ds.quatBuf], particleGroups256);
+          dispatchDem(P.integrate, [posOut, velOut, ds.angVelBuf, ds.contribBuf, ds.quatBuf, sleepBuf], particleGroups256);
         }
         dispatchDem(P.finalize, [posOut, velOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf], particleGroups256);
         enc.copyBufferToBuffer(posOut, 0, ds.prevPosBuf, 0, N * 16);

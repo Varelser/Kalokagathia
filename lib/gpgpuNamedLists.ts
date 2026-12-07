@@ -9,14 +9,17 @@
 //
 // The static grammar lives here as pure functions so the graph
 // compiler, the expression layer and tests share one specification:
-//   series / range / sequence  - generation
+//   series / range / random    - generation
 //   item / shift / sort / cull / reverse - list operations
 //   format / join / split      - text operations
+//   sum / average / bounds     - statistics (DATA-VOCAB)
 //
 // Storage discipline follows gpgpuGroupsData: a JSON string in the
 // config, '' when empty, sanitised on parse, capped in count and
 // length so a corrupt or oversized value degrades to fewer lists
 // instead of breaking the scene.
+
+import { mulberry32 } from './gpgpuRandom';
 
 export type NamedListKind = 'numbers' | 'strings';
 
@@ -114,6 +117,20 @@ export function listRange(lo: number, hi: number, count: number): number[] {
   if (n === 1) return [lo];
   const out: number[] = [];
   for (let i = 0; i < n; i++) out.push(lo + ((hi - lo) * i) / (n - 1));
+  return out;
+}
+
+/** Random (DATA-VOCAB): `count` deterministic values in
+ *  [lo, hi) drawn from the shared seeded channel
+ *  (lib/gpgpuRandom.ts mulberry32). The same seed always
+ *  yields the same list — the authoring-time discipline of
+ *  this layer is that a folded value never depends on when
+ *  it was folded. */
+export function listRandom(seed: number, lo: number, hi: number, count: number): number[] {
+  const n = Math.max(0, Math.min(NAMED_LIST_MAX_VALUES, Math.floor(count)));
+  const next = mulberry32(seed);
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) out.push(lo + (hi - lo) * next());
   return out;
 }
 
@@ -295,6 +312,50 @@ export function listJoin(values: readonly (number | string)[], separator: string
 export function listSplit(text: string, separator: string): string[] {
   if (separator === '') return [text];
   return text.split(separator);
+}
+
+// ---------------------------------------------------------------------------
+// Statistics (DATA-VOCAB): the Grasshopper Bounds / Mass
+// Addition / Average forms over a static list. Numeric items
+// only: a non-numeric item yields null so the caller reports
+// the problem instead of faking a total over part of the
+// list. The empty list sums to 0 but has no average or
+// bounds (null).
+// ---------------------------------------------------------------------------
+
+/** Sum (Mass Addition): total of numeric items, null when
+ *  any item is not a number. The empty list sums to 0. */
+export function listSum(values: readonly (number | string)[]): number | null {
+  let total = 0;
+  for (const v of values) {
+    if (typeof v !== 'number') return null;
+    total += v;
+  }
+  return total;
+}
+
+/** Average: mean of numeric items; null for a non-numeric
+ *  item or an empty list. */
+export function listAverage(values: readonly (number | string)[]): number | null {
+  if (values.length === 0) return null;
+  const total = listSum(values);
+  return total === null ? null : total / values.length;
+}
+
+/** Bounds: { min, max } of numeric items; null for a
+ *  non-numeric item or an empty list. */
+export function listBounds(
+  values: readonly (number | string)[],
+): { min: number; max: number } | null {
+  if (values.length === 0) return null;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const v of values) {
+    if (typeof v !== 'number') return null;
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  return { min, max };
 }
 
 // ---------------------------------------------------------------------------

@@ -2,8 +2,11 @@ import React from 'react';
 import { Copy } from 'lucide-react';
 import { Layer1SourceSettings, Slider, SourcePositionConfig, Toggle } from './controlPanelParts';
 import { ControlPanelContentProps } from './controlPanelTabsShared';
+import { useT } from '../lib/i18n';
 
-export const Layer1TabContent: React.FC<ControlPanelContentProps> = ({ config, lockedPanelClass, updateConfig, updateLayer1Array, updatePositionArray }) => (
+export const Layer1TabContent: React.FC<ControlPanelContentProps> = ({ config, lockedPanelClass, updateConfig, updateLayer1Array, updatePositionArray }) => {
+  const t = useT();
+  return (
   <div className={lockedPanelClass}>
     <div>
       <h3 className="text-xs font-bold text-white/40 uppercase tracking-widest mb-4">L1: Core Structure</h3>
@@ -72,15 +75,15 @@ export const Layer1TabContent: React.FC<ControlPanelContentProps> = ({ config, l
         <Slider label="Chaos (Global Jitter)" value={config.jitter} min={0} max={500} step={0.1} onChange={(v) => updateConfig('jitter', v)} />
         <Slider label="Pulse Speed" value={config.pulseSpeed} min={0} max={10.0} step={0.001} onChange={(v) => updateConfig('pulseSpeed', v)} />
         <Slider label="Pulse Depth" value={config.pulseAmplitude} min={0} max={5000} step={1} onChange={(v) => updateConfig('pulseAmplitude', v)} />
-        <Slider label="Line Jitter （筆致ジッタ・手描き風）" value={config.layer1LineJitter} min={0} max={10} step={0.05} onChange={(v) => updateConfig('layer1LineJitter', v)} />
-        <Toggle label="Jitter Paths （筆致ジッタをパス描画にも・Phase AW）" value={config.layer1LineJitterPaths} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('layer1LineJitterPaths', v)} />
+        <Slider label={t('layer.layer1.lineJitter')} value={config.layer1LineJitter} min={0} max={10} step={0.05} onChange={(v) => updateConfig('layer1LineJitter', v)} />
+        <Toggle label={t('layer.layer1.jitterPaths')} value={config.layer1LineJitterPaths} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('layer1LineJitterPaths', v)} />
         <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-          On で同じジッタ量が L-System の線とモーフのパス配置（SVGパス／輪郭）にも効きます。位置ハッシュなので継ぎ目で線は切れません。Off＝従来同一。
+          {t('layer.layer1.jitterPathsNote')}
         </div>
-        <Slider label="Line Dash Length （破線のダッシュ長・Phase AM）" value={config.layer1LineDashLength} min={0} max={50} step={0.5} onChange={(v) => updateConfig('layer1LineDashLength', v)} />
-        <Slider label="Line Dash Gap （破線の間隔・Phase AM）" value={config.layer1LineDashGap} min={0} max={50} step={0.5} onChange={(v) => updateConfig('layer1LineDashGap', v)} />
+        <Slider label={t('layer.layer1.lineDashLength')} value={config.layer1LineDashLength} min={0} max={50} step={0.5} onChange={(v) => updateConfig('layer1LineDashLength', v)} />
+        <Slider label={t('layer.layer1.lineDashGap')} value={config.layer1LineDashGap} min={0} max={50} step={0.5} onChange={(v) => updateConfig('layer1LineDashGap', v)} />
         <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-          破線はライン描画（Classic／Brush 両方）に効きます。ダッシュ長 0 で実線＝従来同一です。線分ごとに位相がずれるため、隣り合う線の破線は揃いません。
+          {t('layer.layer1.dashNote')}
         </div>
       </div>
     )}
@@ -101,4 +104,5 @@ export const Layer1TabContent: React.FC<ControlPanelContentProps> = ({ config, l
       </div>
     )}
   </div>
-);
+  );
+};

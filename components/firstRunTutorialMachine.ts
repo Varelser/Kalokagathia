@@ -14,20 +14,24 @@
  * Nothing here touches the app config or any persisted preset/sequence
  * data — the only storage write is the tutorial's own seen flag.
  */
+import type { UiStringId } from '../lib/uiStrings';
 
 export const FIRST_RUN_TUTORIAL_STORAGE_KEY = 'kalokagathia.tutorial.v1';
 export const FIRST_RUN_TUTORIAL_SEEN_VALUE = '1';
 
 export interface FirstRunTutorialStep {
   id: string;
-  title: string;
+  /** Dictionary id of the step title (F1 unit 11): the host
+   *  component resolves it through lib/i18n at render time, the
+   *  same ID-keeping shape as the procedural mode guides. */
+  title: UiStringId;
 }
 
 export const FIRST_RUN_TUTORIAL_STEPS: readonly FirstRunTutorialStep[] = [
-  { id: 'welcome', title: 'ようこそ' },
-  { id: 'controls', title: '操作' },
-  { id: 'custom-code', title: 'カスタムコード' },
-  { id: 'gallery-export', title: 'ギャラリーと書き出し' },
+  { id: 'welcome', title: 'app.tutorial.titleWelcome' },
+  { id: 'controls', title: 'app.tutorial.titleControls' },
+  { id: 'custom-code', title: 'app.tutorial.titleCustomCode' },
+  { id: 'gallery-export', title: 'app.tutorial.titleGalleryExport' },
 ];
 
 export const FIRST_RUN_TUTORIAL_STEP_COUNT = FIRST_RUN_TUTORIAL_STEPS.length;

@@ -1525,6 +1525,50 @@ ${NEIGHBOR_STRIDE_OPEN_GLSL}${NEIGHBOR_SELF_SKIP_GLSL}        vec3 oPos = textur
       }
     }
 `;
+export const VEL_FRAG_FORCE_DENSITY_REPEL = /* glsl */ `
+    // Density repulsion (XP §2-08): the standalone
+    // operator that reads the local density and pushes
+    // away from the denser side, independent of the
+    // fluid solvers and of the Boids separation. The
+    // estimate is the density supply's definition
+    // (lib/gpgpuDensity.ts): the fixed strided sample
+    // set over the whole position texture with the SPH
+    // kernel, normalised by the rest density; the
+    // direction is the kernel-weighted sum of the
+    // away-from-sample unit vectors over the same set,
+    // and the push scales with the particle's own
+    // normalised density (TS twin: densityRepelVector
+    // in lib/gpgpuDensity.ts; the acceleration scale
+    // 60.0 is DENSITY_REPEL_ACCEL there).
+    {
+      float drH = max(uDensityRepelRadius, 0.001);
+      float drH2 = drH * drH;
+      float drDensity = 0.0;
+      vec3 drAcc = vec3(0.0);
+      for (int k = 0; k < 256; k++) {
+        if (float(k) >= uDensityRepelSamples) break;
+        float sj = floor(float(k) * uDensityRepelStride);
+        vec2 sUv = (vec2(mod(sj, uTexSizeF), floor(sj / uTexSizeF)) + 0.5) / uTexSizeF;
+        if (length(sUv - vUv) < 1.5 / uTexSizeF) continue;
+        vec3 oPos = texture2D(uPosTex, sUv).xyz;
+        vec3 r = pos - oPos;
+        float r2 = dot(r, r);
+        if (r2 < drH2 && r2 > drH2 * 0.001) {
+          float d = sqrt(r2);
+          float q = d / drH;
+          float w = max(0.0, 1.0 - q * q);
+          drDensity += w;
+          drAcc += w * (r / d);
+        }
+      }
+      drDensity *= uDensityRepelSampleScale;
+      float drDen = clamp(drDensity / max(uDensityRepelRestDensity, 0.0001), 0.0, 1.0);
+      float drLen = length(drAcc);
+      if (drDen > 0.0 && drLen > 0.0) {
+        vel += (drAcc / drLen) * drDen * uDensityRepelStrength * uDelta * 60.0;
+      }
+    }
+`;
 export const VEL_FRAG_FORCE_CHUNKS: Record<string, string> = {
   'pyro-buoyancy': VEL_FRAG_FORCE_PYRO_BUOYANCY,
   'turbulence': VEL_FRAG_FORCE_TURBULENCE,
@@ -1555,6 +1599,7 @@ export const VEL_FRAG_FORCE_CHUNKS: Record<string, string> = {
   'meander': VEL_FRAG_FORCE_MEANDER,
   'surface-tension': VEL_FRAG_FORCE_SURFACE_TENSION,
   'sheeter': VEL_FRAG_FORCE_SHEETER,
+  'density-repel': VEL_FRAG_FORCE_DENSITY_REPEL,
   'flow': VEL_FRAG_FORCE_FLOW,
   'path-follow': VEL_FRAG_FORCE_PATH_FOLLOW,
 };
@@ -1863,6 +1908,10 @@ export interface MainForcesVariantOptions {
   // only while the Sheeter strength key is above zero
   // (lib/gpgpuSheeter.ts: sheeterActive).
   sheeter?: boolean;
+  // XP §2-08: the 'density-repel' chunk, spliced in only
+  // while the operator's enable key stands
+  // (lib/gpgpuDensityRepel.ts: densityRepelActive).
+  densityRepel?: boolean;
   // Grammar 2.0 stage 2 (slice B2): while set (AND
   // steeringSeek, AND NOT crowd), the 'steer-seek' name
   // assembles the path-asset variant chunk — the polyline
@@ -2159,6 +2208,7 @@ export function buildMainForcesFragment(
     if (name === 'meander' && !options?.meanderStandalone) continue;
     if (name === 'surface-tension' && !options?.surfaceTension) continue;
     if (name === 'sheeter' && !options?.sheeter) continue;
+    if (name === 'density-repel' && !options?.densityRepel) continue;
     // Slice 1C: in the live variant the extension forces run
     // their gated chunk variants (the gate locals are
     // declared by the live segment spliced in above).

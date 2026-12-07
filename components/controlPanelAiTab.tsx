@@ -16,6 +16,7 @@ import {
   parseAiGenerateReply,
 } from '../lib/aiPresetGeneration';
 import { exitSharedView, isSharedView, subscribeSharedView } from '../lib/shareLink';
+import { useT, type UiStringId } from '../lib/i18n';
 import {
   callGeminiDirect,
   callGroqDirect,
@@ -95,13 +96,14 @@ function loadStored(): { messages: ChatMessage[]; provider: AiProvider; mode: Ai
   return { messages: [], provider: 'groq', mode: 'adjust' };
 }
 
-const BYOK_PROVIDERS: { id: ByokProvider; label: string; placeholder: string; issueUrl: string; issueLabel: string }[] = [
-  { id: 'groq', label: 'Groq', placeholder: 'gsk_…', issueUrl: 'https://console.groq.com/keys', issueLabel: 'console.groq.com で無料発行' },
-  { id: 'gemini', label: 'Gemini', placeholder: 'AIza…', issueUrl: 'https://aistudio.google.com/apikey', issueLabel: 'Google AI Studio で無料発行' },
-  { id: 'openrouter', label: 'OpenRouter', placeholder: 'sk-or-…', issueUrl: 'https://openrouter.ai/keys', issueLabel: 'openrouter.ai で無料発行' },
+const BYOK_PROVIDERS: { id: ByokProvider; label: string; placeholder: string; issueUrl: string; issueLabel: UiStringId }[] = [
+  { id: 'groq', label: 'Groq', placeholder: 'gsk_…', issueUrl: 'https://console.groq.com/keys', issueLabel: 'ai.byok.issueGroq' },
+  { id: 'gemini', label: 'Gemini', placeholder: 'AIza…', issueUrl: 'https://aistudio.google.com/apikey', issueLabel: 'ai.byok.issueGemini' },
+  { id: 'openrouter', label: 'OpenRouter', placeholder: 'sk-or-…', issueUrl: 'https://openrouter.ai/keys', issueLabel: 'ai.byok.issueOpenRouter' },
 ];
 
 const ByokSettings: React.FC<{ keys: ByokKeys; onChange: (next: ByokKeys) => void; defaultOpen?: boolean }> = ({ keys, onChange, defaultOpen }) => {
+  const t = useT();
   const [open, setOpen] = React.useState(Boolean(defaultOpen));
   const [draft, setDraft] = React.useState<ByokKeys>({ groq: '', gemini: '', openrouter: '' });
   const [testNote, setTestNote] = React.useState<Partial<Record<ByokProvider, string>>>({});
@@ -115,7 +117,7 @@ const ByokSettings: React.FC<{ keys: ByokKeys; onChange: (next: ByokKeys) => voi
     setTesting((prev) => ({ ...prev, [provider]: false }));
     setTestNote((prev) => ({
       ...prev,
-      [provider]: res.ok ? '接続OK（キーは有効です）' : `接続できませんでした（HTTP ${res.status || '—'}）。キーを確認してください`,
+      [provider]: res.ok ? t('ai.byok.testOk') : t('ai.byok.testFailed', { status: res.status || '—' }),
     }));
   };
 
@@ -126,7 +128,7 @@ const ByokSettings: React.FC<{ keys: ByokKeys; onChange: (next: ByokKeys) => voi
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center justify-between text-left text-[11px] font-semibold tracking-wider text-white/75"
       >
-        <span>APIキー設定（自分のキーを使う）</span>
+        <span>{t('ai.byok.heading')}</span>
         <span className="flex items-center gap-2 text-[10px] font-normal text-white/45">
           <span>{keys.groq ? 'Groq ●' : 'Groq ○'} {keys.gemini ? 'Gemini ●' : 'Gemini ○'} {keys.openrouter ? 'OpenRouter ●' : 'OpenRouter ○'}</span>
           <span>{open ? '−' : '+'}</span>
@@ -137,15 +139,15 @@ const ByokSettings: React.FC<{ keys: ByokKeys; onChange: (next: ByokKeys) => voi
           {BYOK_PROVIDERS.map((p) => (
             <div key={p.id}>
               <div className="mb-1 flex items-center justify-between text-[11px] text-white/60">
-                <span>{p.label}{keys[p.id] ? '（設定済み）' : '（未設定）'}</span>
-                <a href={p.issueUrl} target="_blank" rel="noreferrer" className="text-white/40 underline decoration-white/25 hover:text-white/70">{p.issueLabel}</a>
+                <span>{p.label}{keys[p.id] ? t('ai.byok.configured') : t('ai.byok.notConfigured')}</span>
+                <a href={p.issueUrl} target="_blank" rel="noreferrer" className="text-white/40 underline decoration-white/25 hover:text-white/70">{t(p.issueLabel)}</a>
               </div>
               <div className="flex gap-1.5">
                 <input
                   type="password"
                   value={draft[p.id]}
                   onChange={(e) => setDraft((prev) => ({ ...prev, [p.id]: e.target.value }))}
-                  placeholder={keys[p.id] ? '変更する場合だけ入力' : p.placeholder}
+                  placeholder={keys[p.id] ? t('ai.byok.changeOnlyPlaceholder') : p.placeholder}
                   autoComplete="off"
                   data-testid={`byok-input-${p.id}`}
                   className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2.5 py-1.5 text-[11px] text-white/85 placeholder:text-white/30"
@@ -165,36 +167,36 @@ const ByokSettings: React.FC<{ keys: ByokKeys; onChange: (next: ByokKeys) => voi
                     setTestNote((prev) => ({
                       ...prev,
                       [p.id]: storedBack[p.id] === cleaned
-                        ? '保存しました'
-                        : '保存できませんでした（ブラウザの保存領域が使えないようです）',
+                        ? t('ai.byok.saved')
+                        : t('ai.byok.saveFailed'),
                     }));
                   }}
                   className="rounded-lg border border-white/20 bg-white/10 px-2.5 py-1.5 text-[11px] text-white/80 transition hover:bg-white/20 disabled:opacity-30"
-                >保存</button>
+                >{t('ai.byok.save')}</button>
                 <button
                   type="button"
                   disabled={testing[p.id] || (!cleanByokKey(draft[p.id]) && !keys[p.id])}
                   onClick={() => runTest(p.id)}
                   data-testid={`byok-test-${p.id}`}
                   className="rounded-lg border border-white/20 bg-white/5 px-2.5 py-1.5 text-[11px] text-white/70 transition hover:bg-white/15 disabled:opacity-30"
-                >{testing[p.id] ? '…' : 'テスト'}</button>
+                >{testing[p.id] ? '…' : t('ai.byok.test')}</button>
                 {keys[p.id] ? (
                   <button
                     type="button"
                     onClick={() => {
                       const next = { ...keys, [p.id]: '' };
                       onChange(next);
-                      setTestNote((prev) => ({ ...prev, [p.id]: '削除しました' }));
+                      setTestNote((prev) => ({ ...prev, [p.id]: t('ai.byok.deleted') }));
                     }}
                     className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] text-white/50 transition hover:bg-white/15"
-                  >削除</button>
+                  >{t('settings.delete')}</button>
                 ) : null}
               </div>
               {testNote[p.id] ? <p className="mt-1 text-[10px] text-white/45">{testNote[p.id]}</p> : null}
             </div>
           ))}
           <p className="text-[10px] leading-relaxed text-white/40">
-            キーはこのブラウザの localStorage にだけ保存され、Groq / Gemini / OpenRouter へ直接送られます。このサイトのサーバー（中継）には送られません。自分のキーを設定したプロバイダは、サイト側のキーではなくあなたの枠で動きます。OpenRouter は自分のキー専用で、サイト側の中継には含まれません。共有端末では設定しないでください。
+            {t('ai.byok.note')}
           </p>
         </div>
       ) : null}
@@ -203,6 +205,7 @@ const ByokSettings: React.FC<{ keys: ByokKeys; onChange: (next: ByokKeys) => voi
 };
 
 export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'updateConfig' | 'presets' | 'onSaveBredPreset' | 'onApplyConfig'>> = ({ config, updateConfig, presets, onSaveBredPreset, onApplyConfig }) => {
+  const t = useT();
   const [stored] = React.useState(loadStored);
   const [messages, setMessages] = React.useState<ChatMessage[]>(stored.messages);
   const [provider, setProvider] = React.useState<AiProvider>(stored.provider);
@@ -262,7 +265,7 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
           : await callGeminiDirect(ownKey, messages).catch(() => null);
       if (direct) recordUsage({ lastVia: 'byok', lastModel: direct.model, lastAt: Date.now() });
       return direct
-        ? { text: direct.text, provider: `${PROVIDER_LABELS[useProvider]} (${direct.model}) · 自分のキー` }
+        ? { text: direct.text, provider: `${PROVIDER_LABELS[useProvider]} (${direct.model}) ${t('ai.provider.ownKeySuffix')}` }
         : null;
     }
     // OpenRouter is BYOK-only: the site relay does not offer it, so without
@@ -300,7 +303,7 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
       return { text: j.text, provider: `${j.provider ?? useProvider}${j.model ? ` (${j.model})` : ''}` };
     }
     return null;
-  }, [byokKeys, sharedView, recordUsage]);
+  }, [byokKeys, sharedView, recordUsage, t]);
 
   // Phase 2: natural-language -> brand-new preset. Two AI-directed routes
   // (breed from library parents / assemble within the catalog), validated
@@ -321,7 +324,7 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
       if (!result) result = await callAi(other, payload).catch(() => null);
       if (!result) {
         recordUsage({ failed: usage.failed + 1 });
-        setMessages((prev) => [...prev, { id: nextId++, role: 'assistant', text: 'AIに接続できなかったため、プリセットを作れませんでした。少し待ってからもう一度試してください。' }]);
+        setMessages((prev) => [...prev, { id: nextId++, role: 'assistant', text: t('ai.generate.connectFailed') }]);
         return;
       }
       const plan = parseAiGenerateReply(result.text);
@@ -333,12 +336,12 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
       onApplyConfig?.(outcome.config);
       recordUsage({ succeeded: usage.succeeded + 1 });
       const routeNote = plan.mode === 'breed'
-        ? `交配で作成：${(outcome.parentNames ?? []).join(' × ')}（位置 ${plan.t} / 変異 ${plan.mutation}）`
-        : `新規組立で作成：${outcome.applied?.length ?? 0} 項目を変更`;
+        ? t('ai.generate.routeBreed', { parents: (outcome.parentNames ?? []).join(' × '), pos: plan.t, mutation: plan.mutation })
+        : t('ai.generate.routeAssemble', { count: outcome.applied?.length ?? 0 });
       setMessages((prev) => [...prev, {
         id: nextId++,
         role: 'assistant',
-        text: `${plan.summary ? `${plan.summary}\n` : ''}プリセット「${name}」を作成して棚に追加し、適用しました。\n${routeNote}`,
+        text: `${plan.summary ? `${plan.summary}\n` : ''}${t('ai.generate.created', { name })}\n${routeNote}`,
         changes: plan.mode === 'assemble' ? outcome.applied : undefined,
         provider: result.provider,
       }]);
@@ -347,9 +350,9 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
     recordUsage({ failed: usage.failed + 1 });
     setMessages((prev) => [...prev, {
       id: nextId++, role: 'assistant',
-      text: `プリセットを生成できませんでした（検証で2回とも使えませんでした：${feedback}）。指示を変えてもう一度試してください。`,
+      text: t('ai.generate.failedFinal', { feedback }),
     }]);
-  }, [callAi, provider, presets, onSaveBredPreset, onApplyConfig, usage, recordUsage]);
+  }, [callAi, provider, presets, onSaveBredPreset, onApplyConfig, usage, recordUsage, t]);
 
   const send = React.useCallback(async (rawText: string) => {
     const text = rawText.trim();
@@ -383,13 +386,13 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
       let fallbackNote = '';
       if (!result && !rateLimitedSeconds) {
         result = await attempt(other);
-        if (result) fallbackNote = `（${PROVIDER_LABELS[provider]}が応答しなかったため、もう一方で実行しました）`;
+        if (result) fallbackNote = t('ai.adjust.fallbackNote', { provider: PROVIDER_LABELS[provider] });
       }
       if (rateLimitedSeconds && !result) {
         recordUsage({ failed: usage.failed + 1 });
         setMessages((prev) => [...prev, {
           id: nextId++, role: 'assistant',
-          text: `短時間にリクエストが集中したため、サイト側AIの利用を一時制限しています。約${rateLimitedSeconds}秒待ってからもう一度試してください。自分のAPIキーを設定している場合は、そちらは制限の対象外です。`,
+          text: t('ai.adjust.rateLimited', { seconds: rateLimitedSeconds }),
         }]);
         setBusy(false);
         return;
@@ -397,16 +400,16 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
       if (!result) {
         const ownKeyUsed = Boolean(byokKeys[provider]) || Boolean(byokKeys[other]);
         const hint = ownKeyUsed
-          ? '\n自分のAPIキーを設定している場合は、キーが無効か上限に達している可能性があります。「APIキー設定」のテストで確認できます。'
+          ? t('ai.adjust.ownKeyHint')
           : '';
         recordUsage({ failed: usage.failed + 1 });
-        setMessages((prev) => [...prev, { id: nextId++, role: 'assistant', text: `AIに接続できませんでした。少し待ってからもう一度試してください。${hint}` }]);
+        setMessages((prev) => [...prev, { id: nextId++, role: 'assistant', text: `${t('ai.adjust.connectFailed')}${hint}` }]);
         setBusy(false);
         return;
       }
       const parsed = parseAiReply(result.text);
       if (!parsed) {
-        setMessages((prev) => [...prev, { id: nextId++, role: 'assistant', text: `応答の形式を解釈できませんでした：${result.text.slice(0, 300)}`, provider: result.provider }]);
+        setMessages((prev) => [...prev, { id: nextId++, role: 'assistant', text: t('ai.adjust.parseFailed', { text: result.text.slice(0, 300) }), provider: result.provider }]);
         setBusy(false);
         return;
       }
@@ -419,14 +422,14 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
       }
       const parts: string[] = [];
       if (parsed.summary) parts.push(parsed.summary);
-      if (applied.length === 0 && !parsed.summary) parts.push('変更はありませんでした。');
-      if (rejected.length > 0) parts.push(`（使えない指定 ${rejected.length} 件は除きました）`);
+      if (applied.length === 0 && !parsed.summary) parts.push(t('ai.adjust.noChanges'));
+      if (rejected.length > 0) parts.push(t('ai.adjust.rejectedNote', { count: rejected.length }));
       if (fallbackNote) parts.push(fallbackNote);
       setMessages((prev) => [...prev, { id, role: 'assistant', text: parts.join('\n'), changes: applied.length > 0 ? applied : undefined, provider: result.provider }]);
     } finally {
       setBusy(false);
     }
-  }, [busy, messages, provider, callAi, applyValue, byokKeys, usage, recordUsage, mode, runGenerate]);
+  }, [busy, messages, provider, callAi, applyValue, byokKeys, usage, recordUsage, mode, runGenerate, t]);
 
   const undoLast = React.useCallback(() => {
     if (!lastApply) return;
@@ -447,10 +450,10 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
       <div className="space-y-4" data-testid="ai-panel">
         <div className="rounded-2xl border border-white/20 bg-[linear-gradient(165deg,rgba(255,255,255,0.11),rgba(255,255,255,0.02)_48%,rgba(255,255,255,0))] px-4 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]">
           <div className="flex items-center gap-2 text-[13px] font-semibold text-white/90">
-            <Bot className="h-4 w-4" /> サイトのAIはオフです（共有表示）
+            <Bot className="h-4 w-4" /> {t('ai.shared.heading')}
           </div>
           <p className="mt-2 text-[12px] leading-relaxed text-white/60">
-            共有リンクで開いているため、サイト側のキーを使うAI調整は無効になっています。下の「APIキー設定」で自分のキーを設定すれば、あなたのキーでAIが使えます。プリセットの鑑賞や手動の調整はそのままできます。
+            {t('ai.shared.description')}
           </p>
           <div className="mt-3">
             <ByokSettings keys={byokKeys} onChange={applyByokKeys} defaultOpen />
@@ -460,7 +463,7 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
             onClick={exitSharedView}
             className="mt-3 rounded-full bg-[linear-gradient(180deg,#ffffff,#d4d4d4)] px-4 py-1.5 text-[11px] font-semibold text-black shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] transition hover:brightness-95"
           >
-            フル版で開く（AIを有効にする）
+            {t('ai.shared.openFull')}
           </button>
         </div>
       </div>
@@ -472,7 +475,7 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
       <div className="rounded-2xl border border-white/20 bg-[linear-gradient(165deg,rgba(255,255,255,0.11),rgba(255,255,255,0.02)_48%,rgba(255,255,255,0))] px-4 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-[13px] font-semibold text-white/90">
-            <Bot className="h-4 w-4" /> AI アシスタント
+            <Bot className="h-4 w-4" /> {t('ai.heading')}
           </div>
           <div className="flex items-center gap-2">
             <div className="flex overflow-hidden rounded-lg border border-white/15 text-[11px]">
@@ -495,7 +498,7 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
                 className={`px-2.5 py-1 ${provider === 'openrouter' ? 'bg-white/85 text-black' : 'bg-white/5 text-white/70'}`}
               >OpenRouter</button>
             </div>
-            <button type="button" onClick={clearHistory} title="会話を消す" className="rounded-lg border border-white/15 bg-white/5 p-1.5 text-white/60 hover:text-white">
+            <button type="button" onClick={clearHistory} title={t('ai.clearHistoryTitle')} className="rounded-lg border border-white/15 bg-white/5 p-1.5 text-white/60 hover:text-white">
               <Trash2 className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -506,31 +509,27 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
             data-testid="ai-mode-adjust"
             onClick={() => setMode('adjust')}
             className={`flex-1 px-2.5 py-1.5 ${mode === 'adjust' ? 'bg-white/85 font-semibold text-black' : 'bg-white/5 text-white/70'}`}
-          >調整（今の見た目を変える）</button>
+          >{t('ai.modeAdjust')}</button>
           <button
             type="button"
             data-testid="ai-mode-generate"
             onClick={() => setMode('generate')}
             className={`flex-1 px-2.5 py-1.5 ${mode === 'generate' ? 'bg-white/85 font-semibold text-black' : 'bg-white/5 text-white/70'}`}
-          >プリセット生成（新しく作る）</button>
+          >{t('ai.modeGenerate')}</button>
         </div>
         <p className="mt-2 text-[12px] leading-relaxed text-white/60">
-          {mode === 'adjust' ? (
-            <>言葉で指示すると、AIがパラメータを調整します（例：「もっと混沌に」「静かな渦」）。変更は即時反映され、直前の変更は「元に戻す」で取り消せます。</>
-          ) : (
-            <>言葉で頼むと、AIが新しいプリセットを1つ作ります。既存プリセットの交配か、カタログ内での新規組立かをAIが選び、検証を通ったものだけが「AI:」付きの名前で棚に追加され、そのまま適用されます。</>
-          )}
+          {mode === 'adjust' ? t('ai.modeAdjustDescription') : t('ai.modeGenerateDescription')}
         </p>
         <div className="mt-3">
           <ByokSettings keys={byokKeys} onChange={applyByokKeys} />
         </div>
         <div className="mt-2.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-[10.5px] leading-relaxed text-white/50" data-testid="ai-usage">
-          <span className="font-semibold text-white/65">利用状況（このブラウザ）</span>
-          {'：'}リクエスト {usage.requests} 回（成功 {usage.succeeded} / 失敗 {usage.failed}）
-          {usage.lastModel ? <> ・ 前回モデル {usage.lastModel}{usage.lastVia === 'byok' ? '（自分のキー）' : ''}</> : null}
-          {(usage.inputTokens + usage.outputTokens) > 0 ? <> ・ トークン 入力 {usage.inputTokens.toLocaleString()} / 出力 {usage.outputTokens.toLocaleString()}</> : null}
-          {usage.lastRate ? <> ・ サイト中継の目安 残り約 {usage.lastRate.remaining} 回（{Math.round(usage.lastRate.windowSeconds / 60)} 分で最大 {usage.lastRate.limit} 回）</> : null}
-          <br />サイト側AIは Groq / Gemini の無料枠で動いています（料金は発生しません）。短時間の連投は枠を守るため自動で制限されます。自分のキーを設定した場合は、そのプロバイダは制限・枠ともあなたのものになります。
+          <span className="font-semibold text-white/65">{t('ai.usage.heading')}</span>
+          {t('ai.usage.requests', { requests: usage.requests, succeeded: usage.succeeded, failed: usage.failed })}
+          {usage.lastModel ? <>{t('ai.usage.lastModel', { model: usage.lastModel })}{usage.lastVia === 'byok' ? t('ai.usage.ownKey') : ''}</> : null}
+          {(usage.inputTokens + usage.outputTokens) > 0 ? <>{t('ai.usage.tokens', { input: usage.inputTokens.toLocaleString(), output: usage.outputTokens.toLocaleString() })}</> : null}
+          {usage.lastRate ? <>{t('ai.usage.relayEstimate', { remaining: usage.lastRate.remaining, minutes: Math.round(usage.lastRate.windowSeconds / 60), limit: usage.lastRate.limit })}</> : null}
+          <br />{t('ai.usage.note')}
         </div>
         <div className="mt-2.5 flex flex-wrap gap-1.5">
           {(mode === 'generate' ? GENERATE_EXAMPLES : EXAMPLES).map((ex) => (
@@ -547,7 +546,7 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
 
       <div ref={listRef} data-testid="ai-msg-list" className="max-h-[46vh] space-y-3 overflow-y-auto pr-1">
         {messages.length === 0 && (
-          <p className="px-1 py-6 text-center text-[12px] text-white/40">まだ会話がありません。下の入力欄から指示してみてください。</p>
+          <p className="px-1 py-6 text-center text-[12px] text-white/40">{t('ai.emptyState')}</p>
         )}
         {messages.map((m) => (
           <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
@@ -561,7 +560,7 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
                       {AI_SPEC_BY_KEY.get(c.key as string)?.gloss ?? (c.key as string)}：{String(c.from)} → {String(c.to)}
                     </div>
                   ))}
-                  {m.undone && <div className="text-[11px] opacity-60">（元に戻しました）</div>}
+                  {m.undone && <div className="text-[11px] opacity-60">{t('ai.message.undone')}</div>}
                 </div>
               )}
               {m.provider && <div className="mt-1.5 text-[10px] opacity-50">{m.provider}</div>}
@@ -570,7 +569,7 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
         ))}
         {busy && (
           <div className="flex items-center gap-2 px-1 text-[12px] text-white/50">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" /> 考え中…
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('ai.thinking')}
           </div>
         )}
       </div>
@@ -594,14 +593,14 @@ export const AiTabContent: React.FC<Pick<ControlPanelContentProps, 'config' | 'u
             disabled={busy || !input.trim()}
             onClick={() => void send(input)}
             className="flex items-center gap-1.5 rounded-xl bg-gradient-to-b from-white via-white to-neutral-300 px-3.5 py-2 text-[12.5px] font-semibold text-black shadow-[inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-8px_14px_-8px_rgba(0,0,0,0.28)] hover:brightness-95 disabled:opacity-40"
-          ><Send className="h-3.5 w-3.5" /> 送信</button>
+          ><Send className="h-3.5 w-3.5" /> {t('ai.send')}</button>
           <button
             type="button"
             data-testid="ai-undo"
             disabled={!lastApply || busy}
             onClick={undoLast}
             className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-[12.5px] text-white/75 hover:bg-white/10 disabled:opacity-40"
-          ><Undo2 className="h-3.5 w-3.5" /> 元に戻す</button>
+          ><Undo2 className="h-3.5 w-3.5" /> {t('palette.cmdUndo')}</button>
         </div>
       </div>
     </div>

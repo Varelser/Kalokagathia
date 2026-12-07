@@ -367,8 +367,33 @@ function mockEncoder() {
   const blockEnd = stepBody.indexOf('encodeSleepingAttrPublish(state.sleepingConsumer, enc);');
   const blockClose = blockEnd >= 0 ? stepBody.indexOf('\n  }\n', blockEnd) : -1;
   const after = blockClose >= 0 ? stepBody.slice(blockClose + 5) : '';
-  check('the step touches no sleeping state outside the gated block (default behaviour unchanged)',
-    markerAt >= 0 && blockClose >= 0 && !/sleeping|Sleeping/.test(before) && !/sleeping|Sleeping/.test(after),
+  // Follow-up (2026-12-07, Ki-10 DEM sleep stage): the DEM
+  // group now also reads the Sleeping state — the DEM sleep
+  // mask in its lifecycle / integrate passes, gated on
+  // exactly this block's condition (the gate lands in the
+  // DEM uniform's DEM_FLAG_SLEEP_MASK bit) — because while
+  // DEM owns the position / velocity update, its integrate
+  // pass otherwise re-moves sleepers with contact forces
+  // after this block has zeroed them. The invariant this
+  // pin protects is unchanged: outside the gated block and
+  // that gated DEM wiring (the two statements stripped
+  // below, whose presence is asserted), the step touches
+  // no sleeping state, and both are inert while the gate
+  // is off. The DEM wiring's shape is pinned by
+  // scripts/wavec-ki10-dem-sleep.test.mjs.
+  const demMaskAt = after.indexOf('const demSleepMask = Boolean(');
+  const demMaskEnd = demMaskAt >= 0 ? after.indexOf(');', demMaskAt) : -1;
+  const afterDem = demMaskAt >= 0 && demMaskEnd >= 0
+    ? after.slice(0, demMaskAt) + after.slice(demMaskEnd + 2)
+    : after;
+  const sleepBufStmt = 'const sleepBuf = state.sleeping ? state.sleeping.sleepStateBuf : ds.sleepDummyBuf;';
+  const sleepBufAt = afterDem.indexOf(sleepBufStmt);
+  const afterMasked = sleepBufAt >= 0
+    ? afterDem.slice(0, sleepBufAt) + afterDem.slice(sleepBufAt + sleepBufStmt.length)
+    : afterDem;
+  check('the step touches no sleeping state outside the gated block and the gated DEM sleep-mask wiring (default behaviour unchanged)',
+    markerAt >= 0 && blockClose >= 0 && demMaskAt >= 0 && sleepBufAt >= 0
+    && !/sleeping|Sleeping/.test(before) && !/sleeping|Sleeping/.test(afterMasked),
     before.slice(-80) + ' || ' + after.slice(0, 80));
 }
 

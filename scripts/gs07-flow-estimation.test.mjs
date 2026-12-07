@@ -354,7 +354,7 @@ check('estimator: pooled agreement >= 80% (the registered line, as ruler sanity)
   // SURFACE-FORCE (2026-12-05) appended 'sheeter' after
   // 'path-follow' under the same discipline; neither 'flow'
   // nor 'path-follow' moved. (Pin re-recorded at integration.)
-  check('force order: flow keeps its place, sheeter appended last after path-follow (append-only discipline)', order[order.length - 3] === 'flow' && order[order.length - 2] === 'path-follow' && order[order.length - 1] === 'sheeter' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 3] === 'flow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 2] === 'path-follow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 1] === 'sheeter');
+  check('force order: flow keeps its place, sheeter appended after path-follow and density-repel appended last (append-only discipline)', order[order.length - 4] === 'flow' && order[order.length - 3] === 'path-follow' && order[order.length - 2] === 'sheeter' && order[order.length - 1] === 'density-repel' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 4] === 'flow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 3] === 'path-follow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 2] === 'sheeter' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 1] === 'density-repel');
   check('force order: default order keeps every chunk exactly once', order.length === GPGPU_FORCE_CHUNK_NAMES.length && new Set(order).size === order.length);
 }
 

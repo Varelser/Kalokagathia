@@ -2,9 +2,13 @@
 // order. The stage adds a declaration layer over the
 // profile orders in lib/postFxStack.ts: the
 // postFxStackOrder key ('' = profile order). This test
-// pins: the metadata covers exactly the 29 stages, every
+// pins: the metadata covers exactly the 30 stages, every
 // PIN RE-RECORDED 2026-12-05 (GS-13-3CD re-implementation):
 // 28 -> 29 stages with the micro-contrast stage.
+// PIN RE-RECORDED 2026-12-07 (WC-KI9P2 remainder, foundation
+// lane): 29 -> 30 stages with the SVGF temporal denoise
+// stage (the increment is the unit's own legitimate
+// addition, recorded in the unit's implementation record).
 // profile order is a permutation of the same set, an unset
 // key resolves to the profile order and the ordered active
 // list matches the legacy profile filtering, a custom
@@ -45,14 +49,14 @@ const PROFILES = ['manual', 'touch-feedback', 'particular-glow', 'retro-feedback
 const MANUAL = getPostFxProfileOrder('manual');
 
 // --- set coverage -------------------------------------------------------
-check('profile orders are 29-stage permutations of one set',
+check('profile orders are 30-stage permutations of one set',
   PROFILES.every((p) => {
     const order = getPostFxProfileOrder(p);
-    return order.length === 29 && new Set(order).size === 29
+    return order.length === 30 && new Set(order).size === 30
       && [...order].sort().join(',') === [...MANUAL].sort().join(',');
   }));
-check('meta covers exactly the 29 stages',
-  POST_FX_STAGE_META.length === 29
+check('meta covers exactly the 30 stages',
+  POST_FX_STAGE_META.length === 30
   && POST_FX_STAGE_META.map((m) => m.id).sort().join(',') === [...MANUAL].sort().join(','));
 
 // --- identity with the key unset ----------------------------------------

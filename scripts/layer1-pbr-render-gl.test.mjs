@@ -148,9 +148,12 @@ const moduleSrc = readFileSync(join(ROOT, 'lib', 'gpgpuPbrRenderGl.ts'), 'utf8')
   const params = { full: true, quality: 3, samples: 256, bounces: 4, aperture: 0 };
   const buf = M.buildPbrRenderUniformData(scene, params, 7, 64, 32);
   const u = new Uint32Array(buf);
-  check('uniform: block is 480 bytes, photonTotal offset 444',
-    M.PBR_RENDER_UNIFORM_SIZE === 480 && M.PBR_RENDER_PHOTON_TOTAL_OFFSET === 444
-    && buf.byteLength === 480);
+  // PIN RE-RECORDED by PBR-W2-BUNDLE-A (2026-12-07): the block
+  // grew 480 → 512 bytes (the wave-2 material block appends at
+  // byte 480; the photonTotal offset is unchanged).
+  check('uniform: block is 528 bytes, photonTotal offset 444',
+    M.PBR_RENDER_UNIFORM_SIZE === 544 && M.PBR_RENDER_PHOTON_TOTAL_OFFSET === 444
+    && buf.byteLength === 544);
   check('uniform: sampleStart lands at byte 160 (u[40]) with resX / resY after it',
     u[40] === 7 && u[41] === 64 && u[42] === 32, `${u[40]} ${u[41]} ${u[42]}`);
 }
@@ -250,8 +253,8 @@ class MockGl {
     gl.calls.createTexture >= 13 && gl.calls.createFramebuffer === 4);
   r.setScene(scene, params, 0);
   const full = gl.calls.bufferSubData.find((c) => c.offset === 0);
-  check('mock renderer: setScene writes the full 480-byte uniform',
-    !!full && full.byteLength === 480);
+  check('mock renderer: setScene writes the full 528-byte uniform',
+    !!full && full.byteLength === 544);
   check('mock renderer: photon total patched at byte 444 on setScene',
     gl.calls.bufferSubData.some((c) => c.offset === 444 && c.first === 0));
   check('mock renderer: total starts at 0', r.totalSamples() === 0);

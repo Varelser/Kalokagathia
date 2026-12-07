@@ -31,6 +31,9 @@ export const APP_STATE_DEFAULT_POST_AMBIENT: Partial<ParticleConfig> = {
   postMbStrength: 1,
   postMicroContrastEnabled: false,
   postMicroContrastStrength: 1,
+  // SVGF temporal denoise (Wave C, foundation item 9 body):
+  // stage absent while disabled.
+  postSvgfEnabled: false,
   postMbSamples: 8,
   postMbParticleOnly: false,
   // DOF particle tracking (stage 4, S5): supply off while
@@ -84,6 +87,9 @@ export const APP_STATE_DEFAULT_POST_AMBIENT: Partial<ParticleConfig> = {
   postGlitchBlocks: 0,
   postGlitchChannelShift: 0,
   postGlitchChannelDrop: 0,
+  postGlitchMosh: 0,
+  postGlitchMoshDrag: 0.5,
+  postGlitchMoshDecay: 0.9,
   postPixelSortEnabled: false,
   postPixelSortDirection: 'horizontal' as const,
   postPixelSortLow: 0.25,

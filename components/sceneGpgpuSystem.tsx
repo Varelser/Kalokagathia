@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import type { PointCloudCaptureState } from '../lib/pointCloudExport';
 import { registerStateCacheFrameProvider } from '../lib/gpgpuStateCacheCapture';
+import { t } from '../lib/i18n';
 import {
   checkpointEnvFingerprint,
   checkpointRecipeHash,
@@ -2483,7 +2484,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           bytes = new Uint8Array(binary.length);
           for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
         } catch {
-          return { ok: false as const, error: 'base64 の解釈に失敗しました。' };
+          return { ok: false as const, error: t('runtime.gpgpu.base64DecodeFailed') };
         }
         const restored = restoreLiveCheckpoint(bytes, 'diag-checkpoint');
         if (!restored.ok) return { ok: false as const, error: restored.error };
@@ -2491,7 +2492,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       },
       restoreCheckpointLast: () => {
         if (!heldCheckpointBytes) {
-          return { ok: false as const, error: 'この diag セッションで保存したチェックポイントがありません。' };
+          return { ok: false as const, error: t('runtime.gpgpu.noHeldCheckpoint') };
         }
         const restored = restoreLiveCheckpoint(heldCheckpointBytes, 'diag-checkpoint');
         if (!restored.ok) return { ok: false as const, error: restored.error };
@@ -2780,7 +2781,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         const cfg = checkpointConfigRef.current;
         const unextractableAttributes = [...checkpointAttrNamesRef.current];
         if (clampAuxDepth(cfg.gpgpuAuxDepth) >= 2) {
-          unextractableAttributes.push('補助プール（Aux チェーン）');
+          unextractableAttributes.push(t('runtime.gpgpu.attrAuxPool'));
         }
         return {
           route: diagFrameRef.current?.route ?? 'webgl',
@@ -3455,10 +3456,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // per-particle state is not extracted into the checkpoint.
   useEffect(() => {
     const names: string[] = [];
-    if (attrFeedbackFragment) names.push('属性フィードバック');
-    if (attrDynFragment) names.push('属性ダイナミック');
-    if (attrChainFragment) names.push('属性チェーン');
-    if (attrMappingFragment) names.push('属性マッピング');
+    if (attrFeedbackFragment) names.push(t('runtime.gpgpu.attrFeedback'));
+    if (attrDynFragment) names.push(t('runtime.gpgpu.attrDynamic'));
+    if (attrChainFragment) names.push(t('runtime.gpgpu.attrChain'));
+    if (attrMappingFragment) names.push(t('runtime.gpgpu.attrMapping'));
     checkpointAttrNamesRef.current = names;
   });
   const attrMappingPassRef = useRef<GpgpuAttrDynPass | null>(null);
@@ -3514,7 +3515,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   );
   const ruleLiveInterval = resolveAttrDynInterval(config.gpgpuRuleEvalInterval);
   // Same-evaluation designation (stage 5 slice S5 follow-up,
-  // 分岐E): while a designated rule is live in the effective
+  // branch E): while a designated rule is live in the effective
   // list, the WebGL REP runs TWICE per evaluation — the
   // second run reads the first run's output through the
   // ping-pong, so a set-group / set-state transition is
@@ -4604,7 +4605,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           ruleEvalTextureRef.current = ruleEvalPass.run(glCtx, ruleEvalBindings);
           if (ruleLiveTwoPhase) {
             // Phase 2 of the same evaluation (same-evaluation
-            // designation, 分岐E): the ping-pong has swapped,
+            // designation, branch E): the ping-pong has swapped,
             // so this run reads phase 1's output as its
             // previous state and writes the other target. Two
             // runs return the ping-pong parity to where it

@@ -4,6 +4,7 @@ import type { AudioSourceMode, SynthScale, SynthWaveform } from '../types';
 import type { AudioLevels } from '../lib/audioControllerTypes';
 import { Slider, SynthPatternEditor, Toggle } from './controlPanelParts';
 import { ControlPanelContentProps } from './controlPanelTabsShared';
+import { useT } from '../lib/i18n';
 
 const SPECTRUM_BANDS: { key: 'sub' | 'low' | 'mid' | 'high' | 'presence' | 'level'; label: string; range: string }[] = [
   { key: 'sub', label: 'Sub', range: '20–60 Hz' },
@@ -11,7 +12,7 @@ const SPECTRUM_BANDS: { key: 'sub' | 'low' | 'mid' | 'high' | 'presence' | 'leve
   { key: 'mid', label: 'Mid', range: '250–2000 Hz' },
   { key: 'high', label: 'High', range: '2–6 kHz' },
   { key: 'presence', label: 'Presence', range: '6–16 kHz' },
-  { key: 'level', label: 'Level', range: '全体' },
+  { key: 'level', label: 'Level', range: '' }, // the Level band's range label is dictionary-resolved at render (audio.bandRangeLevel)
 ];
 
 const ZERO_SPECTRUM: Pick<AudioLevels, 'sub' | 'low' | 'mid' | 'high' | 'presence' | 'level'> = {
@@ -29,6 +30,7 @@ export const SpectrumMeter: React.FC<{
   isAudioActive: boolean;
   audioSourceMode: AudioSourceMode;
 }> = ({ audioLevelsRef, isAudioActive, audioSourceMode }) => {
+  const t = useT();
   const [levels, setLevels] = React.useState(ZERO_SPECTRUM);
 
   React.useEffect(() => {
@@ -57,7 +59,7 @@ export const SpectrumMeter: React.FC<{
   return (
     <div className="mb-4 rounded border border-white/10 bg-black/10 px-3 py-3" data-testid="spectrum-meter">
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-[10px] uppercase tracking-widest font-bold text-white/60">Spectrum スペクトラム</span>
+        <span className="text-[10px] uppercase tracking-widest font-bold text-white/60">{t('audio.spectrumTitle')}</span>
         <span className="text-[9px] uppercase tracking-widest text-white/35">FFT Bands</span>
       </div>
       <div className="space-y-1.5">
@@ -72,7 +74,7 @@ export const SpectrumMeter: React.FC<{
                   style={{ width: `${Math.round(value * 100)}%` }}
                 />
               </div>
-              <span className="w-14 shrink-0 text-right font-mono text-[9px] text-white/45">{band.range}</span>
+              <span className="w-14 shrink-0 text-right font-mono text-[9px] text-white/45">{band.key === 'level' ? t('audio.bandRangeLevel') : band.range}</span>
               <span className="w-9 shrink-0 text-right font-mono text-[9px] text-white/60" data-level={value.toFixed(3)}>
                 {Math.round(value * 100)}%
               </span>
@@ -83,8 +85,8 @@ export const SpectrumMeter: React.FC<{
       {!isAudioActive && (
         <div className="mt-2 text-[9px] uppercase tracking-widest text-amber-200/70" data-testid="spectrum-standby">
           {audioSourceMode === 'microphone'
-            ? 'マイク未接続のため待機中 — スペクトラム反応は停止しています'
-            : 'オーディオ未接続のため待機中 — スペクトラム反応は停止しています'}
+            ? t('audio.standbyMicrophone')
+            : t('audio.standbyAudio')}
         </div>
       )}
     </div>
@@ -132,7 +134,9 @@ export const AudioTabContent: React.FC<ControlPanelContentProps> = ({
   startAudio,
   stopAudio,
   updateConfig,
-}) => (
+}) => {
+  const t = useT();
+  return (
   <div>
     <h3 className="text-xs font-bold text-white/40 uppercase tracking-widest mb-4 flex items-center gap-2">
       <Mic size={12} /> Audio Analysis
@@ -218,7 +222,7 @@ export const AudioTabContent: React.FC<ControlPanelContentProps> = ({
         <Slider label="Synth Base Hz" value={config.synthBaseFrequency} min={40} max={440} step={1} onChange={(v) => updateConfig('synthBaseFrequency', v)} />
         <Slider label="Synth Tempo" value={config.synthTempo} min={60} max={180} step={1} onChange={(v) => updateConfig('synthTempo', v)} />
         <div className="mb-3 -mt-1 text-[10px] uppercase tracking-widest text-white/55">
-          BPM: {Math.round(config.synthTempo)}（1拍 {Math.round(60000 / Math.max(1, config.synthTempo))} ms / パルスは8分音符 {Math.round(30000 / Math.max(1, config.synthTempo))} ms）
+          {t('audio.synthTiming', { bpm: Math.round(config.synthTempo), beatMs: Math.round(60000 / Math.max(1, config.synthTempo)), pulseMs: Math.round(30000 / Math.max(1, config.synthTempo)) })}
         </div>
         <Slider label="Synth Volume" value={config.synthVolume} min={0.01} max={0.4} step={0.01} onChange={(v) => updateConfig('synthVolume', v)} />
         <Slider label="Synth Cutoff" value={config.synthCutoff} min={120} max={6000} step={10} onChange={(v) => updateConfig('synthCutoff', v)} />
@@ -299,4 +303,5 @@ export const AudioTabContent: React.FC<ControlPanelContentProps> = ({
       <Slider label="Band B → Alpha" value={config.audioBandBAlphaScale} min={0} max={4} step={0.1} onChange={(v) => updateConfig('audioBandBAlphaScale', v)} />
     </div>
   </div>
-);
+  );
+};

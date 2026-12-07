@@ -2,6 +2,7 @@ import React from 'react';
 import { Blend, Layers } from 'lucide-react';
 import type { ParticleConfig, PresetRecord } from '../types';
 import { PARTIAL_GROUPS, applyPartialConfig, blendConfigs, groupKeyCount } from '../lib/presetPartial';
+import { useT } from '../lib/i18n';
 
 // Partial apply / blend (programme item 9): take only chosen parameter
 // groups from another preset, or blend two presets numerically. Lives in
@@ -20,6 +21,7 @@ export const PartialApplySection: React.FC<{
   onApplyConfig?: (config: ParticleConfig) => void;
   onSaveBredPreset?: (config: ParticleConfig, name: string) => void;
 }> = ({ presets, config, isPublicLibrary, onApplyConfig, onSaveBredPreset }) => {
+  const t = useT();
   const [sourceId, setSourceId] = React.useState<string>('');
   const [groups, setGroups] = React.useState<ReadonlySet<string>>(new Set(['motion']));
   const [blendAId, setBlendAId] = React.useState<string>('');
@@ -46,7 +48,7 @@ export const PartialApplySection: React.FC<{
   const handlePartial = () => {
     if (!source || groups.size === 0) return;
     onApplyConfig(applyPartialConfig(config, source.config, groups));
-    setNote(`「${source.name}」から ${affected} 項目を適用しました`);
+    setNote(t('preset.partialApply.appliedNote', { name: source.name, count: affected }));
     window.setTimeout(() => setNote(''), 4000);
   };
 
@@ -55,10 +57,10 @@ export const PartialApplySection: React.FC<{
     const blended = blendConfigs(blendA.config, blendB.config, blendT);
     if (save && onSaveBredPreset) {
       onSaveBredPreset(blended, `Blend: ${blendA.name} × ${blendB.name} (${blendT.toFixed(2)})`);
-      setNote('ブレンド結果をプリセットとして保存しました');
+      setNote(t('preset.partialApply.blendSavedNote'));
     } else {
       onApplyConfig(blended);
-      setNote(`「${blendA.name}」と「${blendB.name}」を ${blendT.toFixed(2)} でブレンドして適用しました`);
+      setNote(t('preset.partialApply.blendAppliedNote', { a: blendA.name, b: blendB.name, t: blendT.toFixed(2) }));
     }
     window.setTimeout(() => setNote(''), 4000);
   };
@@ -74,15 +76,15 @@ export const PartialApplySection: React.FC<{
   return (
     <section>
       <h3 className="text-xs font-bold text-white/40 uppercase tracking-widest mb-4 flex items-center gap-2">
-        <Layers size={12} /> Partial Apply & Blend · 部分適用とブレンド
+        <Layers size={12} /> {t('preset.partialApply.heading')}
       </h3>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        プリセットの一部だけを今の設定に取り込む「部分適用」と、2つのプリセットを数値で混ぜる「ブレンド」です。部分適用は選んだグループのパラメータだけを上書きし、他は今のまま残ります。
+        {t('preset.partialApply.description')}
       </p>
 
       <div className="space-y-3">
         <div>
-          <div className="mb-1 text-[10px] uppercase tracking-widest text-white/50">取り込み元プリセット</div>
+          <div className="mb-1 text-[10px] uppercase tracking-widest text-white/50">{t('preset.partialApply.sourceLabel')}</div>
           {presetOptions(source?.id ?? '', (v) => setSourceId(v), 'partial-source')}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -105,14 +107,14 @@ export const PartialApplySection: React.FC<{
         </div>
         <div className="flex items-center gap-3">
           <button type="button" data-testid="partial-apply" className={buttonClass} disabled={!source || groups.size === 0} onClick={handlePartial}>
-            選択グループだけ適用（{affected} 項目）
+            {t('preset.partialApply.applyGroups', { count: affected })}
           </button>
         </div>
       </div>
 
       <div className="mt-6 space-y-3 border-t border-white/10 pt-5">
         <div className="flex items-center gap-2 text-[10px] uppercase tracking-widest text-white/50">
-          <Blend size={11} /> ブレンド（2プリセットを数値で混合）
+          <Blend size={11} /> {t('preset.partialApply.blendHeading')}
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
@@ -127,7 +129,7 @@ export const PartialApplySection: React.FC<{
         <label className="block">
           <span className="mb-1 flex justify-between text-[10px] uppercase tracking-widest text-white/50">
             <span>A 1.00</span>
-            <span>混合比 {blendT.toFixed(2)}</span>
+            <span>{t('preset.partialApply.blendRatio', { t: blendT.toFixed(2) })}</span>
             <span>B 1.00</span>
           </span>
           <input
@@ -143,11 +145,11 @@ export const PartialApplySection: React.FC<{
         </label>
         <div className="flex items-center gap-3">
           <button type="button" data-testid="blend-apply" className={buttonClass} disabled={!blendA || !blendB || blendA.id === blendB.id} onClick={() => handleBlend(false)}>
-            ブレンドを適用
+            {t('preset.partialApply.blendApply')}
           </button>
           {onSaveBredPreset && (
             <button type="button" data-testid="blend-save" className={buttonClass} disabled={!blendA || !blendB || blendA.id === blendB.id} onClick={() => handleBlend(true)}>
-              ブレンド結果を保存
+              {t('preset.partialApply.blendSave')}
             </button>
           )}
         </div>

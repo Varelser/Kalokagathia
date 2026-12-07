@@ -644,6 +644,13 @@ export function syncVisualUniforms(args: {
     if (drawMat.uniforms.uPbrClearcoat) drawMat.uniforms.uPbrClearcoat.value = pbr.clearcoat;
     if (drawMat.uniforms.uPbrClearcoatRoughness) drawMat.uniforms.uPbrClearcoatRoughness.value = pbr.clearcoatRoughness;
     if (drawMat.uniforms.uPbrSubsurface) drawMat.uniforms.uPbrSubsurface.value = pbr.subsurface;
+    if (drawMat.uniforms.uPbrSheen) drawMat.uniforms.uPbrSheen.value = pbr.sheen;
+    if (drawMat.uniforms.uPbrSheenRoughness) drawMat.uniforms.uPbrSheenRoughness.value = pbr.sheenRoughness;
+    if (drawMat.uniforms.uPbrAnisotropy) drawMat.uniforms.uPbrAnisotropy.value = pbr.anisotropy;
+    if (drawMat.uniforms.uPbrAnisotropyRotation) drawMat.uniforms.uPbrAnisotropyRotation.value = pbr.anisotropyRotation;
+    if (drawMat.uniforms.uPbrIridescence) drawMat.uniforms.uPbrIridescence.value = pbr.iridescence;
+    if (drawMat.uniforms.uPbrIridescenceIor) drawMat.uniforms.uPbrIridescenceIor.value = pbr.iridescenceIor;
+    if (drawMat.uniforms.uPbrIridescenceThickness) drawMat.uniforms.uPbrIridescenceThickness.value = pbr.iridescenceThickness;
     if (drawMat.uniforms.uPbrEnvIntensity) drawMat.uniforms.uPbrEnvIntensity.value = pbr.envIntensity;
     if (drawMat.uniforms.uPbrLightPos) (drawMat.uniforms.uPbrLightPos.value as THREE.Vector3).set(config.gpgpuLightPosX, config.gpgpuLightPosY, config.gpgpuLightPosZ);
     if (drawMat.uniforms.uPbrLightIntensity) drawMat.uniforms.uPbrLightIntensity.value = config.gpgpuLightEnabled ? config.gpgpuLightIntensity : 0;
@@ -1088,6 +1095,13 @@ export function syncVisualUniforms(args: {
       if (geomMat.uniforms.uPbrClearcoat) geomMat.uniforms.uPbrClearcoat.value = pbr.clearcoat;
       if (geomMat.uniforms.uPbrClearcoatRoughness) geomMat.uniforms.uPbrClearcoatRoughness.value = pbr.clearcoatRoughness;
       if (geomMat.uniforms.uPbrSubsurface) geomMat.uniforms.uPbrSubsurface.value = pbr.subsurface;
+      if (geomMat.uniforms.uPbrSheen) geomMat.uniforms.uPbrSheen.value = pbr.sheen;
+      if (geomMat.uniforms.uPbrSheenRoughness) geomMat.uniforms.uPbrSheenRoughness.value = pbr.sheenRoughness;
+      if (geomMat.uniforms.uPbrAnisotropy) geomMat.uniforms.uPbrAnisotropy.value = pbr.anisotropy;
+      if (geomMat.uniforms.uPbrAnisotropyRotation) geomMat.uniforms.uPbrAnisotropyRotation.value = pbr.anisotropyRotation;
+      if (geomMat.uniforms.uPbrIridescence) geomMat.uniforms.uPbrIridescence.value = pbr.iridescence;
+      if (geomMat.uniforms.uPbrIridescenceIor) geomMat.uniforms.uPbrIridescenceIor.value = pbr.iridescenceIor;
+      if (geomMat.uniforms.uPbrIridescenceThickness) geomMat.uniforms.uPbrIridescenceThickness.value = pbr.iridescenceThickness;
       if (geomMat.uniforms.uPbrEnvIntensity) geomMat.uniforms.uPbrEnvIntensity.value = pbr.envIntensity;
       if (geomMat.uniforms.uPbrLightPos) (geomMat.uniforms.uPbrLightPos.value as THREE.Vector3).set(config.gpgpuLightPosX, config.gpgpuLightPosY, config.gpgpuLightPosZ);
       if (geomMat.uniforms.uPbrLightIntensity) geomMat.uniforms.uPbrLightIntensity.value = config.gpgpuLightEnabled ? config.gpgpuLightIntensity : 0;

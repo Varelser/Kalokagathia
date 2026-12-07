@@ -139,6 +139,11 @@ export const WEBGPU_COMPUTE_SUPPORTED_FEATURES = [
   // engine replaces the position pass, the live kill /
   // true-kill are not consumed, exactly like the baked kill.
   'particle-rules-live',
+  // XP §2-08: the density repulsion operator — the WGSL
+  // velocity pass carries the twin block (the density
+  // definition's sample set over posIn), so an enabled
+  // config is genuinely implemented on this path.
+  'density-repel',
 ] as const;
 
 export type WebgpuComputeFeature = typeof WEBGPU_COMPUTE_SUPPORTED_FEATURES[number];
@@ -159,6 +164,7 @@ function getRequestedGpgpuFeatures(config: ParticleConfig): string[] {
   if (config.gpgpuNBodyEnabled) features.push('nbody');
   if (config.gpgpuCurlEnabled) features.push('curl');
   if (config.gpgpuBoidsEnabled) features.push('boids');
+  if (config.gpgpuDensityRepelEnabled) features.push('density-repel');
   if (config.gpgpuAttractorEnabled) features.push('attractor');
   if (config.gpgpuVortexEnabled) features.push('vortex');
   if (config.gpgpuWindEnabled) features.push('wind');

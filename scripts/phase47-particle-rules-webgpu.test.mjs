@@ -43,7 +43,7 @@ check('P4 kill uses the age placement law', posWgsl.includes('u.bounceRadius * (
 check('P5 kill runs outside the age switch', posWgsl.indexOf('u.particleRuleKillEnabled > 0.5') > posWgsl.indexOf('if (u.ageEnabled > 0.5)'));
 
 // ── JS plumbing ──
-check('J1 vel uniform bytes 784 (768 through the meander tail; re-pinned 2026-12-07 VEL-EFFECTS-WGSL)', src.includes('const VEL_UNIFORM_BYTES = 784;'));
+check('J1 vel uniform bytes 816 (768 through the meander tail; re-pinned 2026-12-07 VEL-EFFECTS-WGSL)', src.includes('const VEL_UNIFORM_BYTES = 816;'));
 check('J2 vel write at index 184', src.includes('velU[184] = f && f.particleRulesEnabled ? 1 : 0;'));
 check('J3 pos uniform bytes stay 128', src.includes('const POS_UNIFORM_BYTES = 128;'));
 check('J4 pos write at index 30', src.includes('posU[30] = f && f.particleRuleKillEnabled ? 1 : 0;'));

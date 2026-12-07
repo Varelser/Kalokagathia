@@ -19,6 +19,14 @@
  * 違いは、粒子が受けたインパルス J = m_p (v' - v) と同量・逆符号の
  * インパルス -J を、接触点を作用点として剛体へ返す点だけである。
  * 剛体の回転は製品の場トルクと同じ等方球スカラー慣性 I = (2/5) M R^2。
+ *
+ * 第2対（DEM⇄FLIP、基-1 の残作業・別段、2026-12-07）では、本モジュール
+ * 末尾の節 (4) に格子経由の two-way 登録 `dem-flip-grid` と格子形の交換
+ * レコード、その CPU twin を追加した。設計の正本は
+ * `WC_KI1_DEM_FLIP_DESIGN_20261207.md`。本対には製品配線がまだ無いため、
+ * 登録は既存配線の正直な記録である productPairsAsRegistered() へは混ぜず、
+ * 専用ファクトリ demFlipGridPair() で定義する（配線単位で製品配線が
+ * 成立した時点で製品登録簿へ移す）。
  */
 
 export type Vec3 = [number, number, number];
@@ -401,4 +409,356 @@ export function totalKineticEnergy(world: TwinWorld): number {
     e += 0.5 * (1 / bodyInvInertia(b)) * dot(b.angVel, b.angVel);
   }
   return e;
+}
+
+// ---------------------------------------------------------------------------
+// (4) 第2対: DEM⇄FLIP 格子連成（登録＋格子形交換形式＋CPU twin）
+// ---------------------------------------------------------------------------
+
+/**
+ * 第2対 `dem-flip-grid` の登録定義（設計 §3.5、関所の確認点2で承認）。
+ *
+ * 置き場の判断（本単位の型設計）: productPairsAsRegistered() は「製品の
+ * 既存配線を正直に写す」記録であり、第1対のテストがその内容を厳密に
+ * assert している。本対には製品配線がまだ無い（WGSL 配線は後続単位で、
+ * 粒子分割の機構の確定が前提）ため、既存配線の記録へは混ぜず、専用
+ * ファクトリで定義する。検証では製品分と合わせて CouplingRegistry へ
+ * 登録し、two-way の最低条件（反作用つきインパルス対＋independent でない
+ * 時間刻み）を通ることと、既存登録の内容が不変であることを示す。
+ * 同じ理由で productCouplingRegistry()（既存配線の実行時参照口）にも
+ * まだ含めない。製品配線が成立した時点で製品登録簿側へ移す。
+ */
+export function demFlipGridPair(): CouplingPairRegistration {
+  return {
+    id: 'dem-flip-grid',
+    a: 'dem',
+    b: 'grid',
+    direction: 'two-way',
+    exchanged: [
+      { kind: 'impulse', to: 'grid', hasReaction: true },
+      { kind: 'impulse', to: 'dem', hasReaction: true },
+    ],
+    dtPolicy: { mode: 'shared', dt: 1 / 60 },
+    stageOrder: 3,
+    enabled: true,
+    calibration: {
+      scale: 1,
+      note: 'DEM⇄FLIP 格子連成（基-1 第2対）: DEM の質量はプラン由来の製品単位、格子の質量は ρ×セル体積×占有率で同じ単位に定義でき、寄せる変換定数は無い。場面ごとの利得が必要になったら第1対の作法（登録簿へ寄せ＋校正ラダー）で扱う',
+    },
+  };
+}
+
+/**
+ * 格子経由の交換レコード（MomentumExchange の格子形プロファイル、設計 §3.4）。
+ *
+ * 型の置き方（本単位の型設計、関所の確認点3の条件つき承認）: 接触形の
+ * MomentumExchange は法線・剛体インデックス・反発係数・角インパルスを
+ * 必須フィールドとし、その不変条件は接触の生成関数が保証する。格子形では
+ * 相手はセルであり法線は意味を持たず、格子からの角インパルスの交換は
+ * 本対の範囲外であるため、接触形へ任意フィールドを足す拡張はせず、
+ * 格子専用レコードを新設した。これにより接触形の型と第1対のテストは
+ * 構成上無影響になる（実施記録で実測を示す）。
+ *
+ * 不変条件: impulseOnBody = -impulseOnParticle（生成関数
+ * stepDemFlipGridTwin が保証する）。
+ */
+export interface GridMomentumExchange {
+  pairId: string;
+  step: number;
+  /** インパルスを受けた DEM 粒子のインデックス。 */
+  particleIndex: number;
+  /**
+   * 代表セルの線形インデックス = x + n * (y + n * z)。
+   * 寄与重心（contactPoint）を含むセルを代表とする。既存フィールド
+   * bodyIndex の再解釈はしない（設計 §3.4）。
+   */
+  cellIndex: number;
+  /**
+   * 粒子の寄与重心 = deposit の三線形重みの重心（ワールド座標）。
+   * トルクの作用点としては使わない（格子からの角交換は範囲外）。
+   */
+  contactPoint: Vec3;
+  /** DEM 粒子が受けたインパルス J [製品単位]。 */
+  impulseOnParticle: Vec3;
+  /** 格子が受けたインパルス。= -impulseOnParticle。 */
+  impulseOnBody: Vec3;
+}
+
+// ---------------------------------------------------------------------------
+// (4b) CPU twin: DEM 粒子＋FLIP 格子（格子形交換）
+// ---------------------------------------------------------------------------
+
+export interface GridTwinParticle {
+  pos: Vec3;
+  vel: Vec3;
+  mass: number;
+  /**
+   * 粒子の種別。格子形の交換レコードが立つのは dem のみ。
+   * liquid は液体自身の deposit として composite の合成へ参加し、
+   * return で合成速度を受け取る（既存の FLIP G2P と同じ側）。
+   */
+  kind: 'dem' | 'liquid';
+}
+
+export interface GridTwinWorld {
+  particles: GridTwinParticle[];
+  /** 格子解像度（各軸のセル数）。ドメインは [-extent, extent]^3 の立方体。 */
+  n: number;
+  extent: number;
+  /**
+   * 液体密度 ρ（製品単位）。液体粒子の質量は場面側が ρ × 粒子体積として
+   * 与える（twin は粒子の質量そのものを受け取る）。圧力射影の密度には
+   * これを使う。
+   */
+  density: number;
+  exchanges: GridMomentumExchange[];
+}
+
+export interface GridTwinStepReport {
+  /** このステップで生成された格子形交換レコード（DEM 粒子分のみ）。 */
+  exchanges: GridMomentumExchange[];
+  /** deposit の帳簿: 格子が受けた運動量の総和 Σ_c P_c。粒子側の総和と一致する。 */
+  depositTotal: Vec3;
+  /**
+   * 格子解自身が作った運動量変化 Σ_c M_c (u'_c − u_c)。
+   * 格子解は交換ではなく外力（壁・圧力場）として帳簿を分けるための量
+   * （設計 §3.4）。解が恒等（project=false）のとき厳密に 0。
+   */
+  solveDelta: Vec3;
+  /** 粒子側の受け取り総和 Σ_i J_i（全粒子 = DEM＋液体）。 */
+  returnTotal: Vec3;
+  /** 反応の帳簿: Σ impulseOnBody（DEM レコード分）= −(DEM 粒子が受けた J の総和)。 */
+  reactionTotal: Vec3;
+  /** return に使った合成後のセル速度場（射影適用後）。検証・比較用。 */
+  cellVelocity: Vec3[];
+  /** composite に使ったセル質量 M_c = Σ_i w_ic m_i。検証・比較用。 */
+  cellMass: number[];
+}
+
+const gridCellSize = (world: GridTwinWorld): number => (2 * world.extent) / world.n;
+
+/** セル座標の線形化 = x + n * (y + n * z)。 */
+export const gridCellIndex = (n: number, x: number, y: number, z: number): number =>
+  x + n * (y + n * z);
+
+export function gridCellCenter(world: GridTwinWorld, cellIndex: number): Vec3 {
+  const n = world.n;
+  const x = cellIndex % n;
+  const y = Math.floor(cellIndex / n) % n;
+  const z = Math.floor(cellIndex / (n * n));
+  const h = gridCellSize(world);
+  const e = world.extent;
+  return [-e + (x + 0.5) * h, -e + (y + 0.5) * h, -e + (z + 0.5) * h];
+}
+
+/**
+ * セル中心格子に対する三線形の deposit 重み。軸ごとに中心の範囲へ
+ * クランプするため、ドメイン外の粒子でも重みの総和は 1 になる。
+ * deposit と return で同じ重みを使う限り、保存の恒等式は保たれる。
+ * 固定小数点の量子化は配線段の性質として分け、twin は float64 で行う
+ * （設計 §4）。
+ */
+export function gridTrilinearWeights(
+  world: GridTwinWorld,
+  pos: Vec3,
+): { cellIndex: number; weight: number }[] {
+  const n = world.n;
+  const h = gridCellSize(world);
+  const e = world.extent;
+  const clampI = (i: number) => Math.min(Math.max(i, 0), n - 1);
+  const idx: number[][] = [];
+  const wgt: number[][] = [];
+  for (let a = 0; a < 3; a++) {
+    const g = (pos[a] + e) / h - 0.5;
+    const i0 = Math.floor(g);
+    const f = g - i0;
+    idx.push([clampI(i0), clampI(i0 + 1)]);
+    wgt.push([1 - f, f]);
+  }
+  const out: { cellIndex: number; weight: number }[] = [];
+  for (let xi = 0; xi < 2; xi++)
+    for (let yi = 0; yi < 2; yi++)
+      for (let zi = 0; zi < 2; zi++) {
+        const w = wgt[0][xi] * wgt[1][yi] * wgt[2][zi];
+        if (w === 0) continue;
+        out.push({
+          cellIndex: gridCellIndex(n, idx[0][xi], idx[1][yi], idx[2][zi]),
+          weight: w,
+        });
+      }
+  return out;
+}
+
+/** ワールド座標を含むセルの線形インデックス（軸ごとにクランプ）。 */
+function gridCellIndexOfPoint(world: GridTwinWorld, pos: Vec3): number {
+  const n = world.n;
+  const h = gridCellSize(world);
+  const e = world.extent;
+  const clampI = (i: number) => Math.min(Math.max(i, 0), n - 1);
+  return gridCellIndex(
+    n,
+    clampI(Math.floor((pos[0] + e) / h)),
+    clampI(Math.floor((pos[1] + e) / h)),
+    clampI(Math.floor((pos[2] + e) / h)),
+  );
+}
+
+/**
+ * セル中心速度場への圧力射影（twin 用の最小形）。
+ * Poisson 方程式 ∇²p = (ρ/dt) ∇·u を通常の7点ラプラシアンで
+ * Neumann 境界（壁）の下で Jacobi 反復により解き、u' = u − (dt/ρ) ∇p
+ * を返す。発散と勾配は中心差分で取るため、合成作用素は広い
+ * ラプラシアンになるが、各フーリエモードの発散は cos²(θ/2) の重みで
+ * 減る側にしか動かず（チェッカーボード成分は中心差分の発散から見えず、
+ * その勾配も 0 になるため無害）、射影として安定である。広い
+ * ラプラシアン自体を Jacobi で解く形は高周波モードで反復が減衰しない
+ * ため採らない（実施記録に実測の経緯を残す）。
+ * 反復回数は固定（決定性のため）。射影が作る運動量変化そのものは
+ * 呼び出し側がセル質量の重みで独立に数える（本関数は速度場だけを返す）。
+ */
+function projectGridVelocity(world: GridTwinWorld, u: Vec3[], dt: number): Vec3[] {
+  const n = world.n;
+  const h = gridCellSize(world);
+  const rho = world.density;
+  const N = n * n * n;
+  const at = (x: number, y: number, z: number) => gridCellIndex(n, x, y, z);
+  const decode = (c: number): [number, number, number] => [
+    c % n,
+    Math.floor(c / n) % n,
+    Math.floor(c / (n * n)),
+  ];
+  const inside = (x: number, y: number, z: number) =>
+    x >= 0 && y >= 0 && z >= 0 && x < n && y < n && z < n;
+  // 発散（ドメイン外の速度は 0 = 壁として扱う）
+  const div = new Float64Array(N);
+  for (let c = 0; c < N; c++) {
+    const [x, y, z] = decode(c);
+    const vel = (xx: number, yy: number, zz: number, comp: number): number =>
+      inside(xx, yy, zz) ? u[at(xx, yy, zz)][comp] : 0;
+    div[c] =
+      (vel(x + 1, y, z, 0) - vel(x - 1, y, z, 0)) / (2 * h) +
+      (vel(x, y + 1, z, 1) - vel(x, y - 1, z, 1)) / (2 * h) +
+      (vel(x, y, z + 1, 2) - vel(x, y, z - 1, 2)) / (2 * h);
+  }
+  // 7点ラプラシアンへの Jacobi 反復。ドメイン外の p は内側端と同値
+  // （Neumann）。
+  const rhsScale = rho / dt;
+  let p = new Float64Array(N);
+  let pNext = new Float64Array(N);
+  const ITER = 400;
+  for (let it = 0; it < ITER; it++) {
+    for (let c = 0; c < N; c++) {
+      const [x, y, z] = decode(c);
+      const pv = (xx: number, yy: number, zz: number): number =>
+        inside(xx, yy, zz) ? p[at(xx, yy, zz)] : p[c];
+      let s = 0;
+      s += pv(x + 1, y, z) + pv(x - 1, y, z);
+      s += pv(x, y + 1, z) + pv(x, y - 1, z);
+      s += pv(x, y, z + 1) + pv(x, y, z - 1);
+      pNext[c] = (s - h * h * rhsScale * div[c]) / 6;
+    }
+    const tmp = p;
+    p = pNext;
+    pNext = tmp;
+  }
+  const out: Vec3[] = new Array<Vec3>(N);
+  const dtOverRho = dt / rho;
+  for (let c = 0; c < N; c++) {
+    const [x, y, z] = decode(c);
+    const pv = (xx: number, yy: number, zz: number): number =>
+      inside(xx, yy, zz) ? p[at(xx, yy, zz)] : p[c];
+    const gx = (pv(x + 1, y, z) - pv(x - 1, y, z)) / (2 * h);
+    const gy = (pv(x, y + 1, z) - pv(x, y - 1, z)) / (2 * h);
+    const gz = (pv(x, y, z + 1) - pv(x, y, z - 1)) / (2 * h);
+    out[c] = [u[c][0] - dtOverRho * gx, u[c][1] - dtOverRho * gy, u[c][2] - dtOverRho * gz];
+  }
+  return out;
+}
+
+/**
+ * 格子形交換の1ステップ（設計 §4）: 自由飛行 → deposit（全粒子が
+ * 三線形重みでセルへ運動量を渡す）→ 格子解（場面により恒等／圧力射影）
+ * → return（各粒子が J = m (û − v) を受け取る。û は合成後のセル速度の
+ * 補間値）。
+ *
+ * 保存の構造: deposit と return で同じ重みを使い、セル速度を質量加重
+ * 平均で作るため、解が恒等なら全系の線運動量は浮動小数の丸めの範囲で
+ * 保存する。解が運動量を変える場合は、その変化は solveDelta として
+ * 独立に数えて返す（交換の帳簿とは分ける）。角運動量の帳簿は主張しない
+ * （格子はオイラー型で、格子からの角交換は本対の範囲外）。
+ * 純粋ではない: world.particles をその場で進める（製品の solver 流儀）。
+ */
+export function stepDemFlipGridTwin(
+  world: GridTwinWorld,
+  opts: { dt: number; project: boolean; step: number },
+): GridTwinStepReport {
+  const n = world.n;
+  const N = n * n * n;
+  // 自由飛行（運動量は変えない）
+  for (const p of world.particles) p.pos = add(p.pos, scale(p.vel, opts.dt));
+  // deposit
+  const weightsPerParticle = world.particles.map((p) => gridTrilinearWeights(world, p.pos));
+  const cellMom: Vec3[] = Array.from({ length: N }, () => [0, 0, 0] as Vec3);
+  const cellMass = new Array<number>(N).fill(0);
+  world.particles.forEach((p, i) => {
+    for (const { cellIndex, weight } of weightsPerParticle[i]) {
+      cellMom[cellIndex] = add(cellMom[cellIndex], scale(p.vel, p.mass * weight));
+      cellMass[cellIndex] += p.mass * weight;
+    }
+  });
+  let depositTotal: Vec3 = [0, 0, 0];
+  for (let c = 0; c < N; c++) depositTotal = add(depositTotal, cellMom[c]);
+  // composite: 質量加重でセル速度を作る（設計 §3.2 の twin 形）
+  let u: Vec3[] = cellMom.map((pc, c) =>
+    cellMass[c] > 0 ? scale(pc, 1 / cellMass[c]) : ([0, 0, 0] as Vec3),
+  );
+  // 格子解（交換ではなく外力として帳簿を分ける）
+  let solveDelta: Vec3 = [0, 0, 0];
+  if (opts.project) {
+    const up = projectGridVelocity(world, u, opts.dt);
+    for (let c = 0; c < N; c++) {
+      if (cellMass[c] > 0) {
+        solveDelta = add(solveDelta, scale(sub(up[c], u[c]), cellMass[c]));
+      }
+    }
+    u = up;
+  }
+  // return
+  const exchanges: GridMomentumExchange[] = [];
+  let returnTotal: Vec3 = [0, 0, 0];
+  let reactionTotal: Vec3 = [0, 0, 0];
+  world.particles.forEach((p, i) => {
+    const ws = weightsPerParticle[i];
+    let uHat: Vec3 = [0, 0, 0];
+    let centroid: Vec3 = [0, 0, 0];
+    for (const { cellIndex, weight } of ws) {
+      uHat = add(uHat, scale(u[cellIndex], weight));
+      centroid = add(centroid, scale(gridCellCenter(world, cellIndex), weight));
+    }
+    const J = scale(sub(uHat, p.vel), p.mass);
+    p.vel = uHat;
+    returnTotal = add(returnTotal, J);
+    if (p.kind === 'dem') {
+      const impulseOnBody = scale(J, -1);
+      reactionTotal = add(reactionTotal, impulseOnBody);
+      exchanges.push({
+        pairId: 'dem-flip-grid',
+        step: opts.step,
+        particleIndex: i,
+        cellIndex: gridCellIndexOfPoint(world, centroid),
+        contactPoint: centroid,
+        impulseOnParticle: J,
+        impulseOnBody,
+      });
+    }
+  });
+  world.exchanges.push(...exchanges);
+  return { exchanges, depositTotal, solveDelta, returnTotal, reactionTotal, cellVelocity: u, cellMass };
+}
+
+/** 粒子側（DEM＋液体）の全線運動量。格子はステップ間に運動量を持たない。 */
+export function totalGridTwinMomentum(world: GridTwinWorld): Vec3 {
+  let m: Vec3 = [0, 0, 0];
+  for (const p of world.particles) m = add(m, scale(p.vel, p.mass));
+  return m;
 }

@@ -24,6 +24,7 @@ export const ControlPanelUserPresets: React.FC<ControlPanelUserPresetsProps> = (
   formatPresetDate,
   userPresetsApi,
 }) => {
+  const t = useT();
   const {
     userPresets,
     activeUserPresetId,
@@ -40,7 +41,6 @@ export const ControlPanelUserPresets: React.FC<ControlPanelUserPresetsProps> = (
     transitionToUserPreset,
   } = userPresetsApi;
 
-  const t = useT();
   const [newPresetName, setNewPresetName] = React.useState('');
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [editingName, setEditingName] = React.useState('');
@@ -61,10 +61,10 @@ export const ControlPanelUserPresets: React.FC<ControlPanelUserPresetsProps> = (
   return (
     <div className="mt-4 rounded border border-white/10 bg-white/5 p-3">
       <div className="mb-2 text-[10px] uppercase tracking-widest font-bold text-white/70">
-        My Presets （自分のプリセット）
+        {t('preset.user.heading')}
       </div>
       <p className="mb-3 text-[10px] leading-relaxed text-white/40">
-        現在の設定を自分のプリセットとして、このブラウザに保存できます。同梱ライブラリ（読み取り専用）とは別の保存先で、公開ビルドでも保存・読み込み・削除ができます。
+        {t('preset.user.description')}
       </p>
       <div className="grid grid-cols-[1fr_auto] gap-2 mb-2">
         <input
@@ -88,9 +88,9 @@ export const ControlPanelUserPresets: React.FC<ControlPanelUserPresetsProps> = (
         </button>
       </div>
       <div className="text-[10px] uppercase tracking-widest text-white/40">
-        {userPresets.length} / {userPresetLimit} 件
+        {t('preset.user.count', { count: userPresets.length, limit: userPresetLimit })}
         {isUserPresetLimitReached && (
-          <span className="ml-2 text-red-200">上限に達しています。古いプリセットを削除してください。</span>
+          <span className="ml-2 text-red-200">{t('preset.user.limitReached')}</span>
         )}
       </div>
       <NoticeBanner notice={userPresetNotice} onDismiss={dismissUserPresetNotice} className="mt-2" />
@@ -169,7 +169,7 @@ export const ControlPanelUserPresets: React.FC<ControlPanelUserPresetsProps> = (
                       <button
                         onClick={() => overwriteUserPreset(preset.id)}
                         className="px-3 py-2 text-[10px] font-bold uppercase rounded border border-white/20 hover:bg-white/10 transition-colors"
-                        title="現在の設定で上書き保存"
+                        title={t('preset.user.overwriteTitle')}
                       >
                         <Save size={12} />
                       </button>
@@ -177,7 +177,7 @@ export const ControlPanelUserPresets: React.FC<ControlPanelUserPresetsProps> = (
                         onClick={() => duplicateUserPreset(preset.id)}
                         disabled={isUserPresetLimitReached}
                         className="px-3 py-2 text-[10px] font-bold uppercase rounded border border-white/20 hover:bg-white/10 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                        title="複製"
+                        title={t('preset.user.duplicateTitle')}
                       >
                         <Copy size={12} />
                       </button>
@@ -187,14 +187,14 @@ export const ControlPanelUserPresets: React.FC<ControlPanelUserPresetsProps> = (
                           setEditingName(preset.name);
                         }}
                         className="px-3 py-2 text-[10px] font-bold uppercase rounded border border-white/20 hover:bg-white/10 transition-colors"
-                        title="名前変更"
+                        title={t('preset.user.renameTitle')}
                       >
                         <Pencil size={12} />
                       </button>
                       <button
                         onClick={() => deleteUserPreset(preset.id)}
                         className="px-3 py-2 text-[10px] font-bold uppercase rounded border border-red-400/30 text-red-200 hover:bg-red-400/10 transition-colors"
-                        title="削除"
+                        title={t('settings.delete')}
                       >
                         <Trash2 size={12} />
                       </button>
@@ -206,7 +206,7 @@ export const ControlPanelUserPresets: React.FC<ControlPanelUserPresetsProps> = (
           })}
         </div>
       ) : (
-        <p className="mt-3 text-[10px] text-white/35">保存済みの自分のプリセットはまだありません。</p>
+        <p className="mt-3 text-[10px] text-white/35">{t('preset.user.empty')}</p>
       )}
     </div>
   );

@@ -218,6 +218,11 @@ export interface ParticleConfigCore {
   postMbStrength: number;
   postMicroContrastEnabled: boolean;
   postMicroContrastStrength: number;
+  // SVGF temporal denoise (Wave C, foundation item 9 body):
+  // opt-in temporal accumulation stage over the shared
+  // history base. Default off — the 'svgf' stage does not
+  // exist then and the render is unchanged.
+  postSvgfEnabled: boolean;
   postMbSamples: number;
   postMbParticleOnly: boolean;
   postDofTrackParticles: boolean;
@@ -285,6 +290,13 @@ export interface ParticleConfigCore {
   postGlitchBlocks: number;
   postGlitchChannelShift: number;
   postGlitchChannelDrop: number;
+  // Glitch extension (data-mosh core): frame-to-frame
+  // transfer — the previous output is held and mixed back
+  // into gated blocks, dragged along the block field.
+  // Strength 0 (default) = no transfer, legacy glitch.
+  postGlitchMosh: number;
+  postGlitchMoshDrag: number;
+  postGlitchMoshDecay: number;
   // Pixel sort (Phase AM): odd-even compare-exchange sorting of
   // the in-span pixels along rows / columns, stateless per
   // frame. Default off.

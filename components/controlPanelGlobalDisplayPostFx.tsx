@@ -297,6 +297,9 @@ export const GlobalDisplayPostFxSection: React.FC<GlobalDisplayEffectsSharedProp
             <Slider label={t('global.postFx.glitchBlocks')} value={config.postGlitchBlocks} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postGlitchBlocks', v)} />
             <Slider label={t('global.postFx.glitchChannelShift')} value={config.postGlitchChannelShift} min={0} max={0.1} step={0.002} onChange={(v) => updateConfig('postGlitchChannelShift', v)} />
             <Slider label={t('global.postFx.glitchChannelDrop')} value={config.postGlitchChannelDrop} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postGlitchChannelDrop', v)} />
+            <Slider label={t('global.postFx.glitchMosh')} value={config.postGlitchMosh} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postGlitchMosh', v)} />
+            <Slider label={t('global.postFx.glitchMoshDrag')} value={config.postGlitchMoshDrag} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postGlitchMoshDrag', v)} />
+            <Slider label={t('global.postFx.glitchMoshDecay')} value={config.postGlitchMoshDecay} min={0} max={1} step={0.01} onChange={(v) => updateConfig('postGlitchMoshDecay', v)} />
             <div className="mt-1 text-[9px] leading-relaxed text-white/40">
               {t('global.postFx.glitchNote')}
             </div>
@@ -566,6 +569,17 @@ export const GlobalDisplayPostFxSection: React.FC<GlobalDisplayEffectsSharedProp
           options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
           onChange={(v) => updateConfig('postMicroContrastEnabled', v)}
         />
+        <Toggle
+          label="SVGF Temporal Denoise"
+          value={config.postSvgfEnabled}
+          options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+          onChange={(v) => updateConfig('postSvgfEnabled', v)}
+        />
+        {config.postSvgfEnabled && (
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+            {t('global.postFx.svgfNote')}
+          </div>
+        )}
         {config.postMicroContrastEnabled && (
           <Slider label="Micro Contrast Strength" value={config.postMicroContrastStrength} min={0} max={2} step={0.05} onChange={(v) => updateConfig('postMicroContrastStrength', v)} />
         )}

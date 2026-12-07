@@ -10,12 +10,12 @@ import {
   serializePresetReuseUnits,
   type PresetReuseUnit,
 } from '../lib/presetReuseUnits';
+import { useT } from '../lib/i18n';
 import { Slider } from './controlPanelParts';
 import { ControlPanelPresetCard } from './controlPanelPresetCard';
 import { ControlPanelUserPresets } from './controlPanelUserPresets';
 import { ControlPanelPresetLibraryIO } from './controlPanelPresetLibraryIO';
 import { ControlPanelContentProps, NoticeBanner } from './controlPanelTabsShared';
-import { useT } from '../lib/i18n';
 
 /**
  * Named reuse units (Layer 1 WP10 phase C wiring of the
@@ -119,32 +119,32 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
       groupIds: reuseGroups,
     });
     if (!unit) {
-      setReuseNote('選択したグループに該当する項目が現在の設定にありませんでした。');
+      setReuseNote(t('preset.groups.reuseNoItems'));
       return;
     }
     const next = [unit, ...reuseUnits];
     if (storeReuseUnits(next)) {
       setReuseUnits(next);
       setReuseUnitName('');
-      setReuseNote(`再利用単位「${unit.name}」（${unit.keys.length} 項目）を作成しました。`);
+      setReuseNote(t('preset.groups.reuseCreated', { name: unit.name, count: unit.keys.length }));
     } else {
-      setReuseNote('再利用単位を保存できませんでした。');
+      setReuseNote(t('preset.groups.reuseSaveFailed'));
     }
   };
 
   const handleApplyReuseUnit = (unit: PresetReuseUnit) => {
     if (!onApplyConfig) return;
     onApplyConfig(applyPresetReuseUnit(config, unit));
-    setReuseNote(`再利用単位「${unit.name}」（${unit.keys.length} 項目）を適用しました。`);
+    setReuseNote(t('preset.groups.reuseApplied', { name: unit.name, count: unit.keys.length }));
   };
 
   const handleDeleteReuseUnit = (unit: PresetReuseUnit) => {
     const next = reuseUnits.filter((item) => item.id !== unit.id);
     if (storeReuseUnits(next)) {
       setReuseUnits(next);
-      setReuseNote(`再利用単位「${unit.name}」を削除しました。`);
+      setReuseNote(t('preset.groups.reuseDeleted', { name: unit.name }));
     } else {
-      setReuseNote('再利用単位の削除を保存できませんでした。');
+      setReuseNote(t('preset.groups.reuseDeleteSaveFailed'));
     }
   };
 
@@ -236,19 +236,19 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
       step={0.1}
       onChange={onPresetBlendDurationChange}
     />
-    <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">Transition Shape （遷移の形状・Phase AW）</div>
+    <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">{t('preset.groups.transitionShapeLabel')}</div>
     <select
       value={config.presetTransitionShape}
       onChange={(e) => updateConfig('presetTransitionShape', e.target.value as typeof config.presetTransitionShape)}
       className="mb-3 w-full cursor-pointer rounded border border-white/20 bg-black/40 px-2 py-1.5 text-[11px] text-white/90 outline-none focus:border-white/40"
     >
-      <option value="crossfade">Crossfade (全キーが一様に遷移＝従来)</option>
-      <option value="wipe">Wipe (レイヤー→粒子→ポストの順)</option>
-      <option value="dissolve">Dissolve (キーがばらばらに遷移)</option>
-      <option value="circle">Circle (中心＝粒子→周囲→フレームの順)</option>
+      <option value="crossfade">{t('preset.groups.shapeCrossfade')}</option>
+      <option value="wipe">{t('preset.groups.shapeWipe')}</option>
+      <option value="dissolve">{t('preset.groups.shapeDissolve')}</option>
+      <option value="circle">{t('preset.groups.shapeCircle')}</option>
     </select>
     <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-      遷移先プリセットの Shape がモーフの進み方を決めます。パラメータの遷移順の文法で、画面のピクセルを拭う演出ではありません。
+      {t('preset.groups.transitionShapeNote')}
     </div>
     {!isPublicLibrary && (
       <ControlPanelPresetLibraryIO
@@ -268,17 +268,17 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
     {!isPublicLibrary && onApplyConfig && (
       <div className="mt-4 rounded border border-white/10 bg-white/5 p-3">
         <div className="mb-2 text-[10px] uppercase tracking-widest font-bold text-white/70">
-          Reuse Units （再利用単位）
+          {t('preset.groups.reuseHeading')}
         </div>
         <p className="mb-3 text-[10px] leading-relaxed text-white/40">
-          現在の設定の一部（選んだグループの項目だけ）を名前付きの「再利用単位」として切り出し、後から今の設定へ重ねて適用できます。部分適用の固定グループを、名前を付けて保存できる形に一般化したものです。単位の定義はこのブラウザに保存され、プリセット記録や設定キーには混ざりません。
+          {t('preset.groups.reuseDescription')}
         </p>
         <div className="grid grid-cols-[1fr_auto] gap-2 mb-2">
           <input
             type="text"
             value={reuseUnitName}
             onChange={(event) => setReuseUnitName(event.target.value)}
-            placeholder="再利用単位の名前"
+            placeholder={t('preset.groups.reuseNamePlaceholder')}
             className="w-full rounded border border-white/10 bg-black/20 px-3 py-2 text-xs outline-none focus:border-white/35"
           />
           <button
@@ -286,7 +286,7 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
             disabled={reuseGroups.size === 0}
             className="px-3 py-2 text-[10px] font-bold uppercase rounded border border-white/20 bg-white text-black disabled:opacity-30 disabled:cursor-not-allowed"
           >
-            現在の設定から作成
+            {t('preset.groups.reuseCreate')}
           </button>
         </div>
         <div className="flex flex-wrap gap-2 mb-3">
@@ -312,26 +312,26 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
               <div key={unit.id} className="flex flex-wrap items-center gap-2 rounded border border-white/10 px-2 py-1.5">
                 <span className="text-[11px] text-white/85">{unit.name}</span>
                 <span className="text-[10px] text-white/40">
-                  {unit.keys.length} 項目 · {new Date(unit.createdAt).toLocaleDateString()}
+                  {t('preset.groups.reuseItemCount', { count: unit.keys.length })} · {new Date(unit.createdAt).toLocaleDateString()}
                 </span>
                 <span className="flex-1" />
                 <button
                   onClick={() => handleApplyReuseUnit(unit)}
                   className="px-3 py-1 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10"
                 >
-                  適用
+                  {t('settings.apply')}
                 </button>
                 <button
                   onClick={() => handleDeleteReuseUnit(unit)}
                   className="px-3 py-1 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10"
                 >
-                  削除
+                  {t('settings.delete')}
                 </button>
               </div>
             ))}
           </div>
         ) : (
-          <p className="text-[10px] text-white/35">保存済みの再利用単位はまだありません。</p>
+          <p className="text-[10px] text-white/35">{t('preset.groups.reuseEmpty')}</p>
         )}
         {reuseNote && <p className="mt-2 text-[11px] text-white/55">{reuseNote}</p>}
       </div>
@@ -364,7 +364,7 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
       </div>
       <div className="mt-4 border-t border-white/10 pt-3">
         <div className="mb-2 text-[9px] uppercase tracking-widest text-white/40">
-          Hierarchy （系統 &gt; 家族・階層で絞る）
+          {t('preset.groups.hierarchyHeading')}
         </div>
         <div className="flex flex-wrap gap-2">
           <button
@@ -420,7 +420,7 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
         )}
         {hierarchyLineageId === 'designer-templates' && (
           <div className="mt-2 text-[10px] leading-relaxed text-white/40">
-            雛形（template）は完成形プリセットではなく Designer ブロック構成の保存物です。一覧は Play タブの Designer セクションにあります。
+            {t('preset.groups.designerTemplatesNote')}
           </div>
         )}
       </div>

@@ -436,23 +436,6 @@ const UI_STRINGS_SETTINGS = {
   'app.notSyncedYet': { ja: 'まだ同期していません', en: 'Not synced yet' },
 } as const;
 
-/* LIVEQA-FIX P-6 (2026-12-06, isolated unit): the preset save rows
-   were the last English hardcodes in the Main tab's name-input area.
-   This table mirrors the F1 deep-dictionary shape (UI_STRINGS_PRESET,
-   merged last) so the two units converge at integration: the ids and
-   values added here either do not exist in the F1 tables yet
-   (preset.groups.namePlaceholder / preset.groups.saveNew /
-   preset.user.saveNew) or repeat the F1 unit-6 entry verbatim
-   (preset.user.namePlaceholder), so a merge by id is conflict-free. */
-const UI_STRINGS_PRESET = {
-  /* ---- preset.groups: library save row (controlPanelGlobalPresets) ---- */
-  'preset.groups.namePlaceholder': { ja: '新しいプリセット名', en: 'New preset name' },
-  'preset.groups.saveNew': { ja: '新規保存', en: 'Save New' },
-  /* ---- preset.user: my-presets save row (controlPanelUserPresets) ---- */
-  'preset.user.namePlaceholder': { ja: '自分のプリセット名', en: 'Your preset name' },
-  'preset.user.saveNew': { ja: '新規保存', en: 'Save New' },
-} as const;
-
 const UI_STRINGS_GLOBAL = {
   /* ---- global: forces unit view switch (controlPanelGlobalDisplayGpgpuForces) ---- */
   'global.gpgpuForces.viewLabel': { ja: 'Forces 表示', en: 'Forces display' },
@@ -922,6 +905,9 @@ const UI_STRINGS_GLOBAL = {
   'global.postFx.glitchBlocks': { ja: 'Glitch Blocks （二次元ブロックの崩れ）', en: 'Glitch Blocks' },
   'global.postFx.glitchChannelShift': { ja: 'Glitch Channel Shift （色チャンネルのずれ）', en: 'Glitch Channel Shift' },
   'global.postFx.glitchChannelDrop': { ja: 'Glitch Channel Drop （色チャンネルの欠落）', en: 'Glitch Channel Drop' },
+  'global.postFx.glitchMosh': { ja: 'Glitch Mosh （データモッシュ・前フレームの転送）', en: 'Glitch Mosh' },
+  'global.postFx.glitchMoshDrag': { ja: 'Glitch Mosh Drag （引きずり量）', en: 'Glitch Mosh Drag' },
+  'global.postFx.glitchMoshDecay': { ja: 'Glitch Mosh Decay （前フレームの減衰）', en: 'Glitch Mosh Decay' },
   'global.postFx.pixelSort': { ja: 'Pixel Sort （ピクセルソート・Phase AM）', en: 'Pixel Sort' },
   'global.postFx.cellular': { ja: 'Cellular （離散セルオートマトン・Phase AM）', en: 'Cellular' },
   'global.postFx.auge': { ja: 'Auge (放射光)', en: 'Auge' },
@@ -970,6 +956,7 @@ const UI_STRINGS_GLOBAL = {
   'global.postFx.reservedPaletteNote': { ja: '完成画面を [Floor, Ceiling] の範囲へ写し直す予約枠です。出力グレード段の最後に効くので、露出や ACES で押しても純白・純黒には届かず、白飛びと黒つぶれが構造的に起きません。トーンマッピング（ACES）と束ねて使うのが前提の設計です。OFF の間は従来と完全一致します。', en: 'A reserved frame that remaps the finished screen into the [Floor, Ceiling] range. It applies at the very end of the output grade stage, so even when pushed by exposure or ACES it never reaches pure white or pure black, and blown highlights and crushed blacks structurally cannot occur. It is designed to be used bundled with tone mapping (ACES). While OFF it matches the previous behaviour exactly.' },
   'global.postFx.chromaKeyNote': { ja: '完成画面の最後で、キー色に近い部分を透明にする段です。透明度が効くのは PNG 書き出しと透明背景キャプチャで、動画書き出しは不透明のままです。背景色自体をキー色にすると背景だけが抜けます。OFF の間は段自体が無く、出力は従来と完全一致します。', en: 'A stage at the very end of the finished screen that makes parts close to the key colour transparent. Transparency takes effect in PNG exports and transparent-background captures; video exports stay opaque. Setting the background colour itself as the key colour keys out only the background. While OFF the stage itself is absent and the output matches the previous behaviour exactly.' },
   'global.postFx.brushAccumNote': { ja: 'ブラシ線（レイヤー2のブラシ接続スタイル）だけを専用の蓄積バッファに残し、筆が通った跡が残って重なっていく段です。ライブ表示専用で、決定論書き出しには入りません（フィードバック段と同じ扱い）。OFF の間は段自体が無く、出力は従来と完全一致します。', en: 'A stage that keeps only the brush strokes (the Layer 2 brush connection style) in a dedicated accumulation buffer, so the traces of the brush\'s path remain and build up. Live display only; it is not included in deterministic exports (same treatment as the feedback stage). While OFF the stage itself is absent and the output matches the previous behaviour exactly.' },
+  'global.postFx.svgfNote': { ja: '低ステップで描いたボリュームのノイズを、フレーム履歴の時間蓄積（再投影＋分散による棄却）と分散ガイドの空間フィルタで消す段です。ライブ表示専用で、決定論書き出しには入りません（フィードバック段と同じ扱い）。OFF の間は段自体が無く、出力は従来と完全一致します。', en: 'A stage that removes the noise of low-step volume rendering by temporal accumulation over the frame history (reprojection + variance-based rejection) and a variance-guided spatial filter. Live display only; it is not included in deterministic exports (same treatment as the feedback stage). While OFF the stage itself is absent and the output matches the previous behaviour exactly.' },
   'global.postFx.outputGradeNote': { ja: '出力グレード段が有効です（露出 ×{exposure}{aces}）。既定（露出1.0 / Legacy）では段自体が無効で従来出力と一致します。', en: 'The output grade stage is active (exposure ×{exposure}{aces}). At the defaults (exposure 1.0 / Legacy) the stage itself is disabled and matches the previous output.' },
 
   /* ---- global: importblocks-gpgpu-advrender-particlerules-forcesmaps ---- */
@@ -3582,6 +3569,714 @@ const UI_STRINGS_MODE = {
   },
 };
 
-export const UI_STRINGS = { ...UI_STRINGS_SHELL, ...UI_STRINGS_SETTINGS, ...UI_STRINGS_PRESET, ...UI_STRINGS_GLOBAL, ...UI_STRINGS_PLAY, ...UI_STRINGS_GRAPH, ...UI_STRINGS_MODE } as const;
+const UI_STRINGS_AI = {
+/* ---- ai: BYOK settings (controlPanelAiTab - ByokSettings) ---- */
+  'ai.byok.issueGroq': { ja: 'console.groq.com で無料発行', en: 'Free key at console.groq.com' },
+  'ai.byok.issueGemini': { ja: 'Google AI Studio で無料発行', en: 'Free key at Google AI Studio' },
+  'ai.byok.issueOpenRouter': { ja: 'openrouter.ai で無料発行', en: 'Free key at openrouter.ai' },
+  'ai.byok.testOk': { ja: '接続OK（キーは有効です）', en: 'Connected (the key is valid)' },
+  'ai.byok.testFailed': {
+    ja: '接続できませんでした（HTTP {status}）。キーを確認してください',
+    en: 'Could not connect (HTTP {status}). Please check your key',
+  },
+  'ai.byok.heading': { ja: 'APIキー設定（自分のキーを使う）', en: 'API key settings (use your own key)' },
+  'ai.byok.configured': { ja: '（設定済み）', en: ' (set)' },
+  'ai.byok.notConfigured': { ja: '（未設定）', en: ' (not set)' },
+  'ai.byok.changeOnlyPlaceholder': { ja: '変更する場合だけ入力', en: 'Enter only to change it' },
+  'ai.byok.saved': { ja: '保存しました', en: 'Saved' },
+  'ai.byok.saveFailed': {
+    ja: '保存できませんでした（ブラウザの保存領域が使えないようです）',
+    en: 'Could not save (browser storage seems unavailable)',
+  },
+  'ai.byok.save': { ja: '保存', en: 'Save' },
+  'ai.byok.test': { ja: 'テスト', en: 'Test' },
+  'ai.byok.deleted': { ja: '削除しました', en: 'Deleted' },
+  'ai.byok.note': {
+    ja: 'キーはこのブラウザの localStorage にだけ保存され、Groq / Gemini / OpenRouter へ直接送られます。このサイトのサーバー（中継）には送られません。自分のキーを設定したプロバイダは、サイト側のキーではなくあなたの枠で動きます。OpenRouter は自分のキー専用で、サイト側の中継には含まれません。共有端末では設定しないでください。',
+    en: 'Keys are stored only in this browser\'s localStorage and are sent directly to Groq / Gemini / OpenRouter. They are never sent to this site\'s server (relay). A provider with your own key runs on your quota, not the site\'s. OpenRouter works only with your own key and is not part of the site relay. Do not set keys on shared devices.',
+  },
+/* ---- ai: panel shell (heading / modes / shared view / usage) ---- */
+  'ai.provider.ownKeySuffix': { ja: '· 自分のキー', en: '· your key' },
+  'ai.shared.heading': { ja: 'サイトのAIはオフです（共有表示）', en: 'Site AI is off (shared view)' },
+  'ai.shared.description': {
+    ja: '共有リンクで開いているため、サイト側のキーを使うAI調整は無効になっています。下の「APIキー設定」で自分のキーを設定すれば、あなたのキーでAIが使えます。プリセットの鑑賞や手動の調整はそのままできます。',
+    en: 'You opened this from a shared link, so AI adjustment using the site\'s key is disabled. Set your own key in "API key settings" below to use the AI with your key. Browsing presets and manual adjustment still work as usual.',
+  },
+  'ai.shared.openFull': { ja: 'フル版で開く（AIを有効にする）', en: 'Open the full version (enable AI)' },
+  'ai.heading': { ja: 'AI アシスタント', en: 'AI Assistant' },
+  'ai.clearHistoryTitle': { ja: '会話を消す', en: 'Clear conversation' },
+  'ai.modeAdjust': { ja: '調整（今の見た目を変える）', en: 'Adjust (change the current look)' },
+  'ai.modeGenerate': { ja: 'プリセット生成（新しく作る）', en: 'Generate preset (create new)' },
+  'ai.modeAdjustDescription': {
+    ja: '言葉で指示すると、AIがパラメータを調整します（例：「もっと混沌に」「静かな渦」）。変更は即時反映され、直前の変更は「元に戻す」で取り消せます。',
+    en: 'Tell it in words and the AI adjusts the parameters (examples: "もっと混沌に", "静かな渦" — the example prompts themselves stay in Japanese). Changes apply immediately, and the last change can be undone with "Undo".',
+  },
+  'ai.modeGenerateDescription': {
+    ja: '言葉で頼むと、AIが新しいプリセットを1つ作ります。既存プリセットの交配か、カタログ内での新規組立かをAIが選び、検証を通ったものだけが「AI:」付きの名前で棚に追加され、そのまま適用されます。',
+    en: 'Ask in words and the AI creates one new preset. The AI chooses between breeding existing presets and assembling a new one within the catalog; only results that pass validation are added to the shelf with an "AI:" name prefix and applied right away.',
+  },
+  'ai.usage.heading': { ja: '利用状況（このブラウザ）', en: 'Usage (this browser)' },
+  'ai.usage.requests': {
+    ja: '：リクエスト {requests} 回（成功 {succeeded} / 失敗 {failed}）',
+    en: ': {requests} requests (succeeded {succeeded} / failed {failed})',
+  },
+  'ai.usage.lastModel': { ja: ' ・ 前回モデル {model}', en: ' · Last model {model}' },
+  'ai.usage.ownKey': { ja: '（自分のキー）', en: ' (your key)' },
+  'ai.usage.tokens': { ja: ' ・ トークン 入力 {input} / 出力 {output}', en: ' · Tokens in {input} / out {output}' },
+  'ai.usage.relayEstimate': {
+    ja: ' ・ サイト中継の目安 残り約 {remaining} 回（{minutes} 分で最大 {limit} 回）',
+    en: ' · Site relay guide: about {remaining} left (max {limit} per {minutes} min)',
+  },
+  'ai.usage.note': {
+    ja: 'サイト側AIは Groq / Gemini の無料枠で動いています（料金は発生しません）。短時間の連投は枠を守るため自動で制限されます。自分のキーを設定した場合は、そのプロバイダは制限・枠ともあなたのものになります。',
+    en: 'The site AI runs on the free tiers of Groq / Gemini (no charges). Rapid repeated requests are limited automatically to protect the quota. If you set your own key, that provider\'s limits and quota are yours.',
+  },
+/* ---- ai: chat surface and result messages ---- */
+  'ai.message.undone': { ja: '（元に戻しました）', en: '(Undone)' },
+  'ai.emptyState': {
+    ja: 'まだ会話がありません。下の入力欄から指示してみてください。',
+    en: 'No conversation yet. Try giving an instruction in the field below.',
+  },
+  'ai.thinking': { ja: '考え中…', en: 'Thinking…' },
+  'ai.send': { ja: '送信', en: 'Send' },
+  'ai.generate.connectFailed': {
+    ja: 'AIに接続できなかったため、プリセットを作れませんでした。少し待ってからもう一度試してください。',
+    en: 'Could not connect to the AI, so no preset was created. Please wait a moment and try again.',
+  },
+  'ai.generate.routeBreed': {
+    ja: '交配で作成：{parents}（位置 {pos} / 変異 {mutation}）',
+    en: 'Created by breeding: {parents} (position {pos} / mutation {mutation})',
+  },
+  'ai.generate.routeAssemble': {
+    ja: '新規組立で作成：{count} 項目を変更',
+    en: 'Created by new assembly: {count} items changed',
+  },
+  'ai.generate.created': {
+    ja: 'プリセット「{name}」を作成して棚に追加し、適用しました。',
+    en: 'Created the preset "{name}", added it to the shelf, and applied it.',
+  },
+  'ai.generate.failedFinal': {
+    ja: 'プリセットを生成できませんでした（検証で2回とも使えませんでした：{feedback}）。指示を変えてもう一度試してください。',
+    en: 'Could not generate a preset (both attempts failed validation: {feedback}). Please change the instruction and try again.',
+  },
+  'ai.adjust.fallbackNote': {
+    ja: '（{provider}が応答しなかったため、もう一方で実行しました）',
+    en: '({provider} did not respond, so the other provider was used)',
+  },
+  'ai.adjust.rateLimited': {
+    ja: '短時間にリクエストが集中したため、サイト側AIの利用を一時制限しています。約{seconds}秒待ってからもう一度試してください。自分のAPIキーを設定している場合は、そちらは制限の対象外です。',
+    en: 'Requests are concentrated in a short time, so site AI use is temporarily limited. Please wait about {seconds} seconds and try again. If you have set your own API key, it is not subject to this limit.',
+  },
+  'ai.adjust.connectFailed': {
+    ja: 'AIに接続できませんでした。少し待ってからもう一度試してください。',
+    en: 'Could not connect to the AI. Please wait a moment and try again.',
+  },
+  'ai.adjust.ownKeyHint': {
+    ja: '\n自分のAPIキーを設定している場合は、キーが無効か上限に達している可能性があります。「APIキー設定」のテストで確認できます。',
+    en: '\nIf you have set your own API key, it may be invalid or over its limit. You can check it with the test in "API key settings".',
+  },
+  'ai.adjust.parseFailed': {
+    ja: '応答の形式を解釈できませんでした：{text}',
+    en: 'Could not interpret the response format: {text}',
+  },
+  'ai.adjust.noChanges': { ja: '変更はありませんでした。', en: 'No changes were made.' },
+  'ai.adjust.rejectedNote': {
+    ja: '（使えない指定 {count} 件は除きました）',
+    en: '({count} unusable instructions were dropped)',
+  },
+};
+
+const UI_STRINGS_PRESET = {
+/* ---- preset.sync: device sync section (controlPanelPresetSync) ---- */
+  'preset.sync.heading': { ja: '端末間同期 (Sync)', en: 'Device Sync (Sync)' },
+  'preset.sync.description': {
+    ja: 'プリセットライブラリを他の端末と同期します（任意機能・既定ではオフ）。同期コードがそのまま鍵になります。コードを知る人はライブラリを読み書きできるため、他人に教えたり公開したりしないでください。',
+    en: 'Sync the preset library with your other devices (optional feature, off by default). The sync code itself is the key: anyone who knows the code can read and write the library, so do not share it or publish it.',
+  },
+  'preset.sync.issueAndEnable': { ja: '同期コードを発行して有効化', en: 'Issue a sync code and enable' },
+  'preset.sync.codeInputPlaceholder': { ja: '既存の同期コードを入力', en: 'Enter an existing sync code' },
+  'preset.sync.connectWithCode': { ja: '既存のコードで接続', en: 'Connect with existing code' },
+  'preset.sync.enabledNoCode': { ja: '同期は有効ですが、コードが未設定です。', en: 'Sync is enabled, but no code is set yet.' },
+  'preset.sync.copy': { ja: 'コピー', en: 'Copy' },
+  'preset.sync.copyTitle': { ja: '同期コードをコピー', en: 'Copy sync code' },
+  'preset.sync.push': { ja: 'アップロード', en: 'Upload' },
+  'preset.sync.pushBusy': { ja: '送信中…', en: 'Sending…' },
+  'preset.sync.pull': { ja: 'ダウンロードして統合', en: 'Download & merge' },
+  'preset.sync.pullBusy': { ja: '取得中…', en: 'Fetching…' },
+  'preset.sync.disable': { ja: '無効化', en: 'Disable' },
+  'preset.sync.discardCode': { ja: 'コードを破棄', en: 'Discard code' },
+  'preset.sync.promptLabel': { ja: '同期コード', en: 'Sync code' },
+  'preset.sync.issuedNotice': {
+    ja: '同期コードを発行しました。このコードを他の端末で入力してください。',
+    en: 'Sync code issued. Enter this code on your other devices.',
+  },
+  'preset.sync.invalidCodeNotice': {
+    ja: '同期コードの形式が正しくありません（英数字のコードを入力してください）。',
+    en: 'The sync code format is not valid (enter the alphanumeric code).',
+  },
+  'preset.sync.connectedNotice': {
+    ja: '同期コードで接続しました。「ダウンロードして統合」で他の端末のプリセットを取り込めます。',
+    en: 'Connected with the sync code. Use "Download & merge" to import presets from other devices.',
+  },
+  'preset.sync.disconnectedNotice': {
+    ja: '同期を解除しました（この端末のプリセットはそのまま残ります）。',
+    en: 'Sync disconnected (presets on this device remain as they are).',
+  },
+  'preset.sync.copiedNotice': { ja: '同期コードをコピーしました。', en: 'Sync code copied.' },
+  'preset.sync.pushDone': {
+    ja: 'アップロード完了: {received} 件を送信（サーバー保存 {stored} 件）',
+    en: 'Upload complete: sent {received} (server holds {stored})',
+  },
+  'preset.sync.pushDoneWithDeleted': {
+    ja: 'アップロード完了: {received} 件を送信（サーバー保存 {stored} 件、削除 {deleted} 件を反映）',
+    en: 'Upload complete: sent {received} (server holds {stored}, {deleted} deletions applied)',
+  },
+  'preset.sync.pushFailed': { ja: 'アップロードに失敗しました: {error}', en: 'Upload failed: {error}' },
+  'preset.sync.pullEmpty': {
+    ja: 'ダウンロード完了: サーバーにプリセットがありませんでした（コードが違う場合は空になります）',
+    en: 'Download complete: there were no presets on the server (a different code yields an empty library)',
+  },
+  'preset.sync.pullMerged': {
+    ja: 'ダウンロードして統合しました: 追加 {added} 件 / 更新 {updated} 件 / 削除反映 {removed} 件',
+    en: 'Downloaded and merged: {added} added / {updated} updated / {removed} deletions applied',
+  },
+  'preset.sync.pullFailed': { ja: 'ダウンロードに失敗しました: {error}', en: 'Download failed: {error}' },
+/* ---- preset.groups: global presets section (controlPanelGlobalPresets) ---- */
+  /* library save row (from LIVEQA-FIX P-6, merged into this table at F1-U6 integration) */
+  'preset.groups.namePlaceholder': { ja: '新しいプリセット名', en: 'New preset name' },
+  'preset.groups.saveNew': { ja: '新規保存', en: 'Save New' },
+  'preset.groups.transitionShapeLabel': { ja: 'Transition Shape （遷移の形状・Phase AW）', en: 'Transition Shape' },
+  'preset.groups.shapeCrossfade': { ja: 'Crossfade (全キーが一様に遷移＝従来)', en: 'Crossfade (all keys transition uniformly — classic)' },
+  'preset.groups.shapeWipe': { ja: 'Wipe (レイヤー→粒子→ポストの順)', en: 'Wipe (layer → particles → post, in order)' },
+  'preset.groups.shapeDissolve': { ja: 'Dissolve (キーがばらばらに遷移)', en: 'Dissolve (keys transition scattered)' },
+  'preset.groups.shapeCircle': { ja: 'Circle (中心＝粒子→周囲→フレームの順)', en: 'Circle (center = particles → surroundings → frame, in order)' },
+  'preset.groups.transitionShapeNote': {
+    ja: '遷移先プリセットの Shape がモーフの進み方を決めます。パラメータの遷移順の文法で、画面のピクセルを拭う演出ではありません。',
+    en: 'The destination preset\'s Shape decides how the morph proceeds. It is a grammar of parameter transition order, not a pixel-wiping screen effect.',
+  },
+  'preset.groups.reuseHeading': { ja: 'Reuse Units （再利用単位）', en: 'Reuse Units' },
+  'preset.groups.reuseDescription': {
+    ja: '現在の設定の一部（選んだグループの項目だけ）を名前付きの「再利用単位」として切り出し、後から今の設定へ重ねて適用できます。部分適用の固定グループを、名前を付けて保存できる形に一般化したものです。単位の定義はこのブラウザに保存され、プリセット記録や設定キーには混ざりません。',
+    en: 'Carve out part of the current settings (only the items of the groups you pick) as a named "reuse unit" and layer it onto the current settings later. It generalises partial apply\'s fixed groups into a named, savable form. Unit definitions are stored in this browser and never mix into preset records or config keys.',
+  },
+  'preset.groups.reuseNamePlaceholder': { ja: '再利用単位の名前', en: 'Reuse unit name' },
+  'preset.groups.reuseCreate': { ja: '現在の設定から作成', en: 'Create from current settings' },
+  'preset.groups.reuseNoItems': {
+    ja: '選択したグループに該当する項目が現在の設定にありませんでした。',
+    en: 'No items in the selected groups were found in the current settings.',
+  },
+  'preset.groups.reuseCreated': {
+    ja: '再利用単位「{name}」（{count} 項目）を作成しました。',
+    en: 'Created the reuse unit "{name}" ({count} items).',
+  },
+  'preset.groups.reuseSaveFailed': { ja: '再利用単位を保存できませんでした。', en: 'Could not save the reuse unit.' },
+  'preset.groups.reuseApplied': {
+    ja: '再利用単位「{name}」（{count} 項目）を適用しました。',
+    en: 'Applied the reuse unit "{name}" ({count} items).',
+  },
+  'preset.groups.reuseDeleted': { ja: '再利用単位「{name}」を削除しました。', en: 'Deleted the reuse unit "{name}".' },
+  'preset.groups.reuseDeleteSaveFailed': {
+    ja: '再利用単位の削除を保存できませんでした。',
+    en: 'Could not save the reuse unit deletion.',
+  },
+  'preset.groups.reuseItemCount': { ja: '{count} 項目', en: '{count} items' },
+  'preset.groups.reuseEmpty': { ja: '保存済みの再利用単位はまだありません。', en: 'No reuse units saved yet.' },
+  'preset.groups.hierarchyHeading': { ja: 'Hierarchy （系統 > 家族・階層で絞る）', en: 'Hierarchy (filter by lineage > family)' },
+  'preset.groups.designerTemplatesNote': {
+    ja: '雛形（template）は完成形プリセットではなく Designer ブロック構成の保存物です。一覧は Play タブの Designer セクションにあります。',
+    en: 'Templates are saved Designer block compositions, not finished presets. The list is in the Designer section of the Play tab.',
+  },
+/* ---- preset.user: my presets block (controlPanelUserPresets) ---- */
+  'preset.user.heading': { ja: 'My Presets （自分のプリセット）', en: 'My Presets' },
+  'preset.user.description': {
+    ja: '現在の設定を自分のプリセットとして、このブラウザに保存できます。同梱ライブラリ（読み取り専用）とは別の保存先で、公開ビルドでも保存・読み込み・削除ができます。',
+    en: 'You can save the current settings as your own preset in this browser. It is stored separately from the bundled library (read-only), and saving, loading, and deleting also work in the public build.',
+  },
+  'preset.user.namePlaceholder': { ja: '自分のプリセット名', en: 'Your preset name' },
+  'preset.user.saveNew': { ja: '新規保存', en: 'Save New' },
+  'preset.user.count': { ja: '{count} / {limit} 件', en: '{count} / {limit} presets' },
+  'preset.user.limitReached': {
+    ja: '上限に達しています。古いプリセットを削除してください。',
+    en: 'Limit reached. Please delete older presets.',
+  },
+  'preset.user.overwriteTitle': { ja: '現在の設定で上書き保存', en: 'Overwrite with current settings' },
+  'preset.user.duplicateTitle': { ja: '複製', en: 'Duplicate' },
+  'preset.user.renameTitle': { ja: '名前変更', en: 'Rename' },
+  'preset.user.empty': { ja: '保存済みの自分のプリセットはまだありません。', en: 'No saved presets of your own yet.' },
+/* ---- preset.partialApply: partial apply & blend (controlPanelPartialApply) ---- */
+  'preset.partialApply.heading': { ja: 'Partial Apply & Blend · 部分適用とブレンド', en: 'Partial Apply & Blend' },
+  'preset.partialApply.description': {
+    ja: 'プリセットの一部だけを今の設定に取り込む「部分適用」と、2つのプリセットを数値で混ぜる「ブレンド」です。部分適用は選んだグループのパラメータだけを上書きし、他は今のまま残ります。',
+    en: '"Partial apply" brings only part of a preset into the current settings; "blend" mixes two presets numerically. Partial apply overwrites only the parameters of the selected groups and leaves everything else as it is.',
+  },
+  'preset.partialApply.sourceLabel': { ja: '取り込み元プリセット', en: 'Source preset' },
+  'preset.partialApply.applyGroups': { ja: '選択グループだけ適用（{count} 項目）', en: 'Apply selected groups only ({count} items)' },
+  'preset.partialApply.appliedNote': { ja: '「{name}」から {count} 項目を適用しました', en: 'Applied {count} items from "{name}"' },
+  'preset.partialApply.blendHeading': { ja: 'ブレンド（2プリセットを数値で混合）', en: 'Blend (mix 2 presets numerically)' },
+  'preset.partialApply.blendRatio': { ja: '混合比 {t}', en: 'Blend ratio {t}' },
+  'preset.partialApply.blendApply': { ja: 'ブレンドを適用', en: 'Apply blend' },
+  'preset.partialApply.blendSave': { ja: 'ブレンド結果を保存', en: 'Save blend result' },
+  'preset.partialApply.blendSavedNote': { ja: 'ブレンド結果をプリセットとして保存しました', en: 'Saved the blend result as a preset' },
+  'preset.partialApply.blendAppliedNote': {
+    ja: '「{a}」と「{b}」を {t} でブレンドして適用しました',
+    en: 'Blended "{a}" and "{b}" at {t} and applied',
+  },
+};
+
+const UI_STRINGS_DESIGN = {
+/* ---- design: designer section (controlPanelDesignerSection) ---- */
+  'design.flowAriaLabel': { ja: 'ブロック構成の流れ図（読み取り専用）', en: 'Block composition flow diagram (read-only)' },
+  'design.nodeUndefined': { ja: ' · 未定義', en: ' · undefined' },
+  'design.nodeDisabled': { ja: ' · 無効', en: ' · disabled' },
+  'design.heading': { ja: 'Designer · ブロック構成', en: 'Designer · Block Composition' },
+  'design.description': {
+    ja: '現在のルールとグループを「ブロック構成」として眺める面です（第4段・案3ハイブリッドの第1弾）。下の図は読み取り専用で、左が粒子プール、中央がグループ、右がルール（上から評価順）です。組み立て自体は従来のルール編集・グループ編集で行い、図はその変更にそのまま追随します。構成に名前を付けて保存でき、保存物はルールとグループだけを持つ独立の保存領域に置かれます（プリセットとは混ざりません）。適用するとルールとグループだけが書き戻され、他の設定・描画には触れません。現在の設定にエミッタ構成や放出変形スタックがある場合は、それらも構成の一部として一緒に保存され、適用時に書き戻されます（構成が持たない場合は両方のキーに触れません）。保存形式（designer-blocks-v1）は第5段の配線キャンバスと互換なグラフ形式（ノード／エッジ）で、第5段でそのまま編集可能なキャンバスへ育てる前提です。',
+    en: 'A view of the current rules and groups as a "block composition" (stage 4, hybrid plan 3, first instalment). The diagram below is read-only: the particle pool is on the left, groups in the middle, and rules on the right (in evaluation order, top first). Assembly itself happens in the usual rule and group editors, and the diagram follows those edits as they happen. You can save a composition under a name; saved compositions live in their own storage area holding only rules and groups (they never mix with presets). Applying one writes back only the rules and groups and touches no other settings or rendering. If the current settings carry an emitter configuration or an emission deform stack, those are saved as part of the composition too and written back on apply (if the composition does not carry them, both keys are left untouched). The saved format (designer-blocks-v1) is a graph format (nodes / edges) compatible with the stage-5 wiring canvas, designed to grow into the directly editable canvas in stage 5.',
+  },
+  'design.caption': {
+    ja: 'ルール {rules} 件・グループ {groups} 件{extras}。破線は参照（ルール→グループ／合成グループの構成元）、実線はデータの流れと評価順です。無効なルールと未定義のグループ参照は薄く表示されます。',
+    en: '{rules} rules, {groups} groups{extras}. Dashed lines are references (rule → group / members of composite groups); solid lines show data flow and evaluation order. Disabled rules and undefined group references are dimmed.',
+  },
+  'design.countEmitters': { ja: 'エミッタ {count} 件', en: '{count} emitters' },
+  'design.countDeform': { ja: '変形 {count} 件', en: '{count} deform ops' },
+  'design.countNamedLists': { ja: '列 {count} 件', en: '{count} named lists' },
+  'design.countAttrDefinitions': { ja: '属性定義 {count} 件', en: '{count} attribute definitions' },
+  'design.countCurves': { ja: 'カーブ {count} 件', en: '{count} curves' },
+  'design.countGroupAssets': { ja: 'グループ資産 {count} 件', en: '{count} group assets' },
+  'design.listSeparator': { ja: '・', en: ', ' },
+  'design.joinAnd': { ja: 'と', en: ', ' },
+  'design.namePlaceholder': { ja: '構成の名前', en: 'Composition name' },
+  'design.saveButton': { ja: '現在の構成を保存', en: 'Save current composition' },
+  'design.storageUnavailable': { ja: '保存先（localStorage）にアクセスできませんでした。', en: 'Could not access the storage (localStorage).' },
+  'design.saveFailed': { ja: '保存できませんでした（{reason}）。', en: 'Could not save ({reason}).' },
+  'design.saveLimit': { ja: '保存できるブロック構成は {max} 件までです。', en: 'You can save at most {max} block compositions.' },
+  'design.savedStatus': {
+    ja: '現在の構成を「{name}」として保存しました（ルール {rules} 件・グループ {groups} 件{attachments}）。',
+    en: 'Saved the current composition as "{name}" ({rules} rules, {groups} groups{attachments}).',
+  },
+  'design.savedAttachments': { ja: '・{items}', en: ', {items}' },
+  'design.applyBlocked': { ja: 'グループの保存量が上限を超えるため、この構成は適用できませんでした。', en: 'This composition could not be applied because the stored group data exceeds the limit.' },
+  'design.wroteEmitters': { ja: 'エミッタ構成', en: 'the emitter configuration' },
+  'design.wroteDeform': { ja: '変形スタック', en: 'the deform stack' },
+  'design.wroteNamedLists': { ja: '名前つき列', en: 'the named lists' },
+  'design.wroteAttrDefinitions': { ja: '属性定義', en: 'the attribute definitions' },
+  'design.wroteCurves': { ja: 'カーブ資産', en: 'the curve assets' },
+  'design.wroteGroupAssets': { ja: 'グループ資産', en: 'the group assets' },
+  'design.appliedWithExtras': {
+    ja: '「{name}」を適用しました。ルールとグループに加え、構成が持つ{items}も書き戻されました。他の設定には触れていません。',
+    en: 'Applied "{name}". In addition to rules and groups, {items} carried by the composition were also written back. No other settings were touched.',
+  },
+  'design.appliedPlain': {
+    ja: '「{name}」を適用しました。ルールとグループだけが書き戻され、他の設定には触れていません。',
+    en: 'Applied "{name}". Only rules and groups were written back, and no other settings were touched.',
+  },
+  'design.deletedStatus': { ja: '「{name}」を削除しました。', en: 'Deleted "{name}".' },
+  'design.recordKindTemplate': { ja: '雛形', en: 'Template' },
+  'design.recordKindComposition': { ja: '構成', en: 'Composition' },
+  'design.recordMeta': {
+    ja: '{kind} · ルール {rules} · グループ {groups}{extras} · {date}',
+    en: '{kind} · {rules} rules · {groups} groups{extras} · {date}',
+  },
+  'design.recordExtraEmitters': { ja: ' · エミッタ {count}', en: ' · {count} emitters' },
+  'design.recordExtraDeform': { ja: ' · 変形 {count}', en: ' · {count} deform ops' },
+  'design.recordExtraNamedLists': { ja: ' · 列 {count}', en: ' · {count} named lists' },
+  'design.recordExtraAttrDefinitions': { ja: ' · 属性定義 {count}', en: ' · {count} attribute definitions' },
+  'design.recordExtraCurves': { ja: ' · カーブ {count}', en: ' · {count} curves' },
+  'design.recordExtraGroupAssets': { ja: ' · グループ資産 {count}', en: ' · {count} group assets' },
+  'design.emptyRecords': { ja: '保存済みのブロック構成はまだありません。', en: 'No block compositions saved yet.' },
+};
+
+const UI_STRINGS_EVENT = {
+/* ---- event: event rules section (controlPanelEventRules) ---- */
+  'event.heading': { ja: 'Event Rules · イベントルール', en: 'Event Rules' },
+  'event.description': {
+    ja: '「出来事 → 条件式 → シンセの音」というルールを編集します。出来事は5種: beat（拍ごと）/ pattern-boundary（パターンの頭）/ midi-note（MIDIの音が来たとき）/ predicate（条件式が成り立った瞬間だけ）/ rigid-contact（剛体が新しくぶつかったとき、 vel に衝撃の大きさが入ります）。条件式で使える変数は {variables} と x, t です。空欄なら無条件で発火します。 音はオーディオが有効なときだけ鳴ります。',
+    en: 'Edit rules of the form "event → condition → synth note". There are five event kinds: beat (every beat) / pattern-boundary (start of the pattern) / midi-note (when a MIDI note arrives) / predicate (only the moment the condition becomes true) / rigid-contact (when a rigid body newly collides; vel holds the impact size). Variables available in conditions are {variables} and x, t. Leave it empty to fire unconditionally. Sound plays only while audio is enabled.',
+  },
+  'event.conditionError': { ja: '条件式が解釈できません（保存してもこのルールは発火しません）', en: 'The condition could not be parsed (this rule will not fire even if saved)' },
+  'event.invalidRule': { ja: 'このルールは検証を通らないため発火しません。', en: 'This rule does not pass validation and will not fire.' },
+  'event.enabled': { ja: '有効', en: 'Enabled' },
+  'event.noteNumber': { ja: '音番号', en: 'Note no.' },
+  'event.noteAllPlaceholder': { ja: '全て', en: 'All' },
+  'event.conditionLabel': { ja: '条件式（空欄 = 無条件）', en: 'Condition (empty = unconditional)' },
+  'event.conditionPlaceholder': { ja: '例: velocity > 0.5', en: 'e.g. velocity > 0.5' },
+  'event.noteLabel': { ja: '鳴らす音 (0-127)', en: 'Note to play (0-127)' },
+  'event.notePlaceholder': { ja: '基準音', en: 'Base note' },
+  'event.semitoneLabel': { ja: '半音ずらし', en: 'Semitone shift' },
+  'event.durationLabel': { ja: '長さ (秒)', en: 'Length (sec)' },
+  'event.gainLabel': { ja: '強さ (0-1)', en: 'Velocity (0-1)' },
+  'event.addRule': { ja: 'ルールを追加', en: 'Add rule' },
+  'event.publicLocked': { ja: '公開ビルドではルールの編集はロックされています。', en: 'Rule editing is locked in the public build.' },
+};
+
+const UI_STRINGS_LAYER = {
+/* ---- layer.source: layer tab source sections (controlPanelLayerTabSourceSections) ---- */
+  'layer.source.dedicatedChain': {
+    ja: '第1段が専用システム系（堆積・成長・体積）のモーションのため、このレイヤーではチェーンを使えません。',
+    en: 'Stage 1 is a dedicated-system motion (deposition / growth / volume), so the chain cannot be used on this layer.',
+  },
+  'layer.source.dedicatedMotionRoute': {
+    ja: '第1段が専用システム系（堆積・成長・体積）のモーションのため、このレイヤーではモーションルーティングを使えません。',
+    en: 'Stage 1 is a dedicated-system motion (deposition / growth / volume), so motion routing cannot be used on this layer.',
+  },
+  'layer.source.dedicatedSourceRoute': {
+    ja: '第1段が専用システム系（堆積・成長・体積）のモーションのため、このレイヤーではソースルーティングを使えません。',
+    en: 'Stage 1 is a dedicated-system motion (deposition / growth / volume), so source routing cannot be used on this layer.',
+  },
+  'layer.source.dedicatedMotionGraph': {
+    ja: '第1段が専用システム系（堆積・成長・体積）のモーションのため、このレイヤーではモーショングラフを使えません。',
+    en: 'Stage 1 is a dedicated-system motion (deposition / growth / volume), so the motion graph cannot be used on this layer.',
+  },
+  'layer.source.dedicatedMotionDag': {
+    ja: '第1段が専用システム系（堆積・成長・体積）のモーションのため、このレイヤーではモーションDAGを使えません。',
+    en: 'Stage 1 is a dedicated-system motion (deposition / growth / volume), so the motion DAG cannot be used on this layer.',
+  },
+  'layer.source.routeMixNote': {
+    ja: 'ルーティング元が Mix のため、主タイプ（Type）のモーションスタックが使われます。',
+    en: 'Because the routing source uses Mix, the main type (Type) motion stack is used.',
+  },
+/* ---- layer.motion: motion parts (controlPanelPartsMotion) ---- */
+  'layer.motion.inputPrev': { ja: 'prev（直前の結果）', en: 'prev (previous result)' },
+  'layer.motion.inputSource': { ja: 'source（元の形）', en: 'source (original shape)' },
+  'layer.motion.inputBranch': { ja: 'branch（保存した形）', en: 'branch (saved shape)' },
+  'layer.motion.moveUp': { ja: '上へ', en: 'Move up' },
+  'layer.motion.moveDown': { ja: '下へ', en: 'Move down' },
+  'layer.motion.saveBranchTitle': { ja: 'このステップの開始時に現在の形を branch に保存', en: 'Save the current shape to branch at the start of this step' },
+  'layer.motion.branchSaveOn': { ja: 'branch保存: On', en: 'Branch save: On' },
+  'layer.motion.branchSaveOff': { ja: 'branch保存: Off', en: 'Branch save: Off' },
+  'layer.motion.addStep': { ja: '+ Step を追加（最大8）', en: '+ Add Step (max 8)' },
+  'layer.motion.graphNote': {
+    ja: '自レイヤーのスタック（第1段＋チェーン）の後段で動くステップ列です。branch に保存した形や source（元の形）を後段で合流できます（blend は合流の強さ）。',
+    en: 'A sequence of steps that runs after this layer’s own stack (stage 1 + chain). Shapes saved to branch and the source (original shape) can be merged in later steps (blend is the merge strength).',
+  },
+  'layer.motion.warpNote': {
+    ja: 'モーションを評価する空間そのものをノイズで歪めます（ドメインワープ）。ルート・本流・チェーン・グラフ・DAGの全段に効き、形が有機的にうねります。',
+    en: 'Warps the very space in which motion is evaluated, using noise (domain warp). It affects every stage — root, main flow, chain, graph and DAG — so shapes undulate organically.',
+  },
+  'layer.motion.warpSummary': {
+    ja: 'ドメインワープ：入力空間を歪めてからモーションを評価する理論レイヤー。',
+    en: 'Domain warp: a theory layer that warps the input space before evaluating motion.',
+  },
+  'layer.motion.feedbackNote': {
+    ja: '前フレームの最終位置を引きずります（feedback が大きいほど残像・蓄積が強く、decay は元の形への復帰力）。点の描画にのみ効きます。決定的書き出しでは自動で無効になります。',
+    en: 'Carries over the previous frame’s final positions (higher feedback means stronger afterimages and accumulation; decay is the pull back toward the original shape). Affects point rendering only. Automatically disabled in deterministic exports.',
+  },
+  'layer.motion.feedbackSummary': {
+    ja: '方式C：前フレームの位置を混合して蓄積・残像・緩和を生むフィードバック（段階④）。',
+    en: 'Method C: feedback that blends the previous frame’s positions to create accumulation, afterimages and relaxation (stage 4).',
+  },
+/* ---- layer.sourceMedia: source media settings (controlPanelPartsSourceMedia) ---- */
+  'layer.sourceMedia.verticalText': { ja: 'Vertical Text (縦書き)', en: 'Vertical Text' },
+  'layer.sourceMedia.verticalNote': {
+    ja: '縦書きは字形を正立のまま上から下へ、段は右から左へ配置します。禁則は最小集合、約物は位置補正のみ。縦中横は半角英数字の2〜4字まで（全高のまま横に圧縮して1字分に収めます）、ルビは青空文庫式の記法で親文字の右側に置きます（ルビ使用時は段間が自動で広がります）。段がラスタに収まらないときは、収まるように字の大きさが自動で調整されます。',
+    en: 'Vertical text keeps glyphs upright and lays them out from top to bottom, with columns ordered right to left. Kinsoku uses a minimal set, and yakumono receive position adjustment only. Tate-chu-yoko takes 2–4 half-width alphanumeric characters (compressed horizontally at full height into a single character slot), and ruby is placed to the right of its base characters in Aozora Bunko notation (column spacing widens automatically when ruby is used). When a column does not fit the raster, the character size is adjusted automatically so that it fits.',
+  },
+  'layer.sourceMedia.kinsoku': { ja: 'Kinsoku (禁則)', en: 'Kinsoku' },
+  'layer.sourceMedia.yakumono': { ja: 'Yakumono Position (約物)', en: 'Yakumono Position' },
+  'layer.sourceMedia.tateChuYoko': { ja: 'Tate-Chu-Yoko (縦中横)', en: 'Tate-Chu-Yoko' },
+  'layer.sourceMedia.ruby': { ja: 'Ruby (ルビ)', en: 'Ruby' },
+  'layer.sourceMedia.textPages': { ja: 'Text Pages (ページ送り)', en: 'Text Pages' },
+  'layer.sourceMedia.pagesNote': {
+    ja: '1ラスタに収まる段数を超えた段を次ページへ送り、選択中のページだけを描きます。段バランスは段の並び順を保ったまま段の長さを均します。',
+    en: 'Columns beyond the number that fits in one raster are sent to the next page, and only the selected page is drawn. Column balance evens out column lengths while preserving the column order.',
+  },
+  'layer.sourceMedia.columnBalance': { ja: 'Column Balance (段バランス)', en: 'Column Balance' },
+  'layer.sourceMedia.page': { ja: 'Page (ページ)', en: 'Page' },
+  'layer.sourceMedia.pageCount': {
+    ja: '全{count}ページ（256pxテクスチャ基準の段の収まりで計算）',
+    en: '{count} pages in total (calculated from how the columns fit at the 256px texture basis)',
+  },
+/* ---- layer.layer1: layer 1 tab (controlPanelTabLayer1) ---- */
+  'layer.layer1.lineJitter': { ja: 'Line Jitter （筆致ジッタ・手描き風）', en: 'Line Jitter' },
+  'layer.layer1.jitterPaths': { ja: 'Jitter Paths （筆致ジッタをパス描画にも・Phase AW）', en: 'Jitter Paths (Phase AW)' },
+  'layer.layer1.jitterPathsNote': {
+    ja: 'On で同じジッタ量が L-System の線とモーフのパス配置（SVGパス／輪郭）にも効きます。位置ハッシュなので継ぎ目で線は切れません。Off＝従来同一。',
+    en: 'When On, the same jitter amount also applies to L-System lines and morph path placement (SVG paths / outlines). It uses a position hash, so lines never break at seams. Off = identical to before.',
+  },
+  'layer.layer1.lineDashLength': { ja: 'Line Dash Length （破線のダッシュ長・Phase AM）', en: 'Line Dash Length (Phase AM)' },
+  'layer.layer1.lineDashGap': { ja: 'Line Dash Gap （破線の間隔・Phase AM）', en: 'Line Dash Gap (Phase AM)' },
+  'layer.layer1.dashNote': {
+    ja: '破線はライン描画（Classic／Brush 両方）に効きます。ダッシュ長 0 で実線＝従来同一です。線分ごとに位相がずれるため、隣り合う線の破線は揃いません。',
+    en: 'Dashes apply to line rendering (both Classic and Brush). A dash length of 0 is a solid line, identical to before. The phase shifts per segment, so dashes on neighbouring lines do not line up.',
+  },
+/* ---- layer.particle: layer tab particle sections (controlPanelLayerTabParticleSections) ---- */
+  'layer.particle.proceduralFocusNote': {
+    ja: '{type} は専用 Structure controls を優先するモードです。従来の粒子 Dynamics / Forces / Collision は既定で折りたたみました。',
+    en: '{type} is a mode that prioritises its dedicated Structure controls. The legacy particle Dynamics / Forces / Collision are collapsed by default.',
+  },
+  'layer.particle.ageGradient': { ja: 'Age Gradient (年齢グラデーション)', en: 'Age Gradient' },
+  'layer.particle.ageGradientNote': {
+    ja: '粒の年齢（Life の進行度）で3点グラデーションを引きます。Life が 0 のときは年齢が進まないため色は始点で固定されます。',
+    en: 'Draws a three-point gradient from each particle’s age (Life progress). When Life is 0 the age never advances, so the colour stays fixed at the starting point.',
+  },
+};
+
+const UI_STRINGS_BAKE = {
+/* ---- bake.erosion: erosion rebake + status (controlPanelErosionRebake) ---- */
+  'bake.erosion.statusInactive': {
+    ja: '状態: 侵食は無効です（Water / Thermal が両方 0）。',
+    en: 'Status: erosion is disabled (both Water / Thermal are 0).',
+  },
+  'bake.erosion.statusCurrent': {
+    ja: '状態: 現在の設定でベイク済みです（ベイク回数 {bakes} 回 / 前回 {lastMs} ms）',
+    en: 'Status: baked with the current settings ({bakes} bakes / last {lastMs} ms)',
+  },
+  'bake.erosion.statusPending': {
+    ja: '状態: 現在の設定はまだベイクされていません（表示側が使うときに自動でベイクされます）。',
+    en: 'Status: the current settings have not been baked yet (baked automatically when a display consumer needs it).',
+  },
+  'bake.erosion.baking': { ja: 'ベイク中…', en: 'Baking…' },
+  'bake.erosion.rebakeNow': { ja: '今すぐ再ベイク', en: 'Rebake now' },
+  'bake.erosion.bakingMessage': {
+    ja: 'ベイク中…（侵食シミュレーションを実行しています）',
+    en: 'Baking… (running the erosion simulation)',
+  },
+  'bake.erosion.doneMessage': {
+    ja: '再ベイク完了: {ms} ms（同じ設定では結果はビット単位で同一です）',
+    en: 'Rebake complete: {ms} ms (with the same settings, the result is bit-identical)',
+  },
+  'bake.erosion.skippedMessage': {
+    ja: '侵食が無効なためベイクしませんでした（Water / Thermal を 0 より大きくしてください）。',
+    en: 'Did not bake because erosion is disabled (set Water / Thermal above 0).',
+  },
+/* ---- bake.erosionMask: erosion mask draw / image (controlPanelErosionMaskDraw / controlPanelErosionMaskImage) ---- */
+  'bake.erosionMask.draw': { ja: 'Draw （描く）', en: 'Draw' },
+  'bake.erosionMask.erase': { ja: 'Erase （消す）', en: 'Erase' },
+  'bake.erosionMask.brushSmall': { ja: 'Brush S （細）', en: 'Brush S' },
+  'bake.erosionMask.brushLarge': { ja: 'Brush L （太）', en: 'Brush L' },
+  'bake.erosionMask.clearAll': { ja: 'Clear （全消去）', en: 'Clear' },
+  'bake.erosionMask.terrain': { ja: 'Terrain （下敷き）', en: 'Terrain' },
+  'bake.erosionMask.invert': { ja: 'Invert （表示反転）', en: 'Invert' },
+  'bake.erosionMask.drawnStatus': {
+    ja: '描画済み: 129×129 の輝度グリッド。明るい所ほど帯域（Low–High）の対象になります。ストロークを離した時点で反映されます。',
+    en: 'Drawn: a 129×129 luma grid. Brighter areas are the target of the band (Low–High). Applied when you release the stroke.',
+  },
+  'bake.erosionMask.notDrawnStatus': {
+    ja: '未描画: この状態では手描きマスクは無効（マスクなし）として扱われます。',
+    en: 'Not drawn: in this state the hand-drawn mask is treated as disabled (no mask).',
+  },
+  'bake.erosionMask.selectImage': { ja: 'Mask Image （マスク画像を選ぶ）', en: 'Mask Image' },
+  'bake.erosionMask.clear': { ja: 'Clear （消す）', en: 'Clear' },
+  'bake.erosionMask.loadFailed': {
+    ja: '読み込みに失敗しました（画像をデコードできませんでした）。',
+    en: 'Loading failed (the image could not be decoded).',
+  },
+  'bake.erosionMask.importedMessage': {
+    ja: 'マスク画像を取り込みました（129×129 の輝度グリッド）。',
+    en: 'Mask image imported (a 129×129 luma grid).',
+  },
+  'bake.erosionMask.importedStatus': {
+    ja: '取り込み済み: 129×129 の輝度グリッド。明るい所ほど帯域（Low–High）の対象になります。',
+    en: 'Imported: a 129×129 luma grid. Brighter areas are the target of the band (Low–High).',
+  },
+  'bake.erosionMask.notImportedStatus': {
+    ja: '未取り込み: この状態では画像マスクは無効（マスクなし）として扱われます。',
+    en: 'Not imported: in this state the image mask is treated as disabled (no mask).',
+  },
+};
+
+const UI_STRINGS_AUDIO = {
+/* ---- audio: audio tab spectrum / synth (controlPanelTabsAudio) ---- */
+  'audio.spectrumTitle': { ja: 'Spectrum スペクトラム', en: 'Spectrum' },
+  'audio.bandRangeLevel': { ja: '全体', en: 'Overall' },
+  'audio.standbyMicrophone': {
+    ja: 'マイク未接続のため待機中 — スペクトラム反応は停止しています',
+    en: 'Standby: microphone not connected — spectrum response is stopped',
+  },
+  'audio.standbyAudio': {
+    ja: 'オーディオ未接続のため待機中 — スペクトラム反応は停止しています',
+    en: 'Standby: audio not connected — spectrum response is stopped',
+  },
+  'audio.synthTiming': {
+    ja: 'BPM: {bpm}（1拍 {beatMs} ms / パルスは8分音符 {pulseMs} ms）',
+    en: 'BPM: {bpm} (1 beat = {beatMs} ms / pulse = eighth note {pulseMs} ms)',
+  },
+/* ---- audio.routing: audio routing graph (controlPanelAudioRoutingGraph) ---- */
+  'audio.routing.intro': {
+    ja: '音の解析レベル（左）から粒子への効き（右）への配線です。線を選ぶと下で重みを変えられます。出力のゲインは今までどおり各スライダの値（ここでも変更できます）。Burst / Screen / Camera / Hue / Line への直接の効きは、上の「シーン側」タブで編集できます。',
+    en: 'Wiring from the audio analysis levels (left) to their effects on particles (right). Select an edge to change its weight below. Output gains are still the values of the individual sliders (and can be changed here too). Direct effects on Burst / Screen / Camera / Hue / Line are edited in the "Scene" tab above.',
+  },
+  'audio.routing.introScene': {
+    ja: '音の解析レベル（左）から、シーン側の直接の効き（右）への配線です。重みは数値か、既存のスケールキーへの参照かを選べます（Camera の従来式がキー参照を使います）。出力の最終ゲインは従来どおり各スケールキーです。Line の入力は中心配線の出力（Bass In / Treble In など）を読みます。',
+    en: 'Wiring from the audio analysis levels (left) to the direct effects on the scene side (right). Each weight can be a number or a reference to an existing scale key (the legacy Camera formula uses a key reference). The final output gains are still the individual scale keys. Line inputs read the central routing outputs (such as Bass In / Treble In).',
+  },
+  'audio.routing.gainFixed': { ja: 'ゲインは 1 固定です（従来どおり）。', en: 'Gain is fixed at 1 (as before).' },
+  'audio.routing.noConnections': { ja: '接続がありません（この出力は無音です）。', en: 'No connections (this output is silent).' },
+  'audio.routing.addConnection': { ja: '接続を追加', en: 'Add connection' },
+  'audio.routing.resetDefault': { ja: '既定の配線に戻す', en: 'Restore default wiring' },
+  'audio.routing.statusDefaultRouting': {
+    ja: '現在の配線は既定（従来の固定配線）です',
+    en: 'The current wiring is the default (the legacy fixed wiring)',
+  },
+  'audio.routing.statusDefaultScene': {
+    ja: '現在の配線は既定（従来の固定式）です',
+    en: 'The current wiring is the default (the legacy fixed formulas)',
+  },
+  'audio.routing.statusModified': {
+    ja: '既定から変更されています（プリセットに保存されます）',
+    en: 'Modified from the default (saved into presets)',
+  },
+  'audio.routing.weightKind': { ja: '重みの種類:', en: 'Weight type:' },
+  'audio.routing.weightConstant': { ja: '定数', en: 'Constant' },
+  'audio.routing.weightKeyRef': { ja: 'キー参照', en: 'Key reference' },
+  'audio.routing.refKey': { ja: '参照キー:', en: 'Reference key:' },
+  'audio.routing.tabRouting': { ja: '中心配線', en: 'Central routing' },
+  'audio.routing.tabScene': { ja: 'シーン側', en: 'Scene' },
+};
+
+const UI_STRINGS_APP = {
+/* ---- app.tutorial: first-run tutorial (FirstRunTutorial / firstRunTutorialMachine) ---- */
+  'app.tutorial.titleWelcome': { ja: 'ようこそ', en: 'Welcome' },
+  'app.tutorial.titleControls': { ja: '操作', en: 'Controls' },
+  'app.tutorial.titleCustomCode': { ja: 'カスタムコード', en: 'Custom code' },
+  'app.tutorial.titleGalleryExport': { ja: 'ギャラリーと書き出し', en: 'Gallery and export' },
+  'app.tutorial.bodyWelcome': {
+    ja: 'Kalokagathia はブラウザで動くモノクロ基調の3D粒子シミュレーターです。プリセットを選ぶだけで再生が始まります。まずは下の「次へ」で基本の流れをどうぞ。',
+    en: 'Kalokagathia is a monochrome 3D particle simulator that runs in your browser. Just pick a preset and playback begins. Start with "Next" below for the basic flow.',
+  },
+  'app.tutorial.bodyControls': {
+    ja: 'Play タブでプリセットを選んで再生／停止します。プリセットを並べたシーケンス再生やランダム生成もここから。各タブのスライダーでパラメータを変えると、粒子の動きにその場で反映されます。',
+    en: 'In the Play tab you pick a preset and play or stop it. Sequence playback of lined-up presets and random generation also start here. Move a slider in any tab and the particles respond on the spot.',
+  },
+  'app.tutorial.bodyCustomCode': {
+    ja: 'カスタムGLSLでは、フォース／ポスト処理／粒子の頂点・フラグメント／ボリュームフォグ／ジオメトリの頂点・フラグメントの7箇所にGLSLスニペットを差し込めます。AIタブでは、文章で調整を頼んでプリセットを生成することもできます。',
+    en: 'Custom GLSL lets you insert snippets at seven points: forces, post-processing, particle vertex/fragment, volume fog, and geometry vertex/fragment. In the AI tab you can also ask for adjustments in words and have a preset generated.',
+  },
+  'app.tutorial.bodyGalleryExport': {
+    ja: 'カタログでは生成プリセットをサムネイルで探せます。気に入った形は共有リンクで渡したり、静止画PNG／決定論レンダー（連番ZIP）／動画（WebM・MP4）／点群（PLY・OBJ）として書き出したりできます。',
+    en: 'The catalog lets you browse generated presets by thumbnail. A shape you like can be handed over as a share link, or exported as a still PNG, a deterministic render (numbered ZIP), a video (WebM / MP4), or a point cloud (PLY / OBJ).',
+  },
+  'app.tutorial.dialogLabel': { ja: 'はじめてのガイド', en: 'First-run guide' },
+  'app.tutorial.skip': { ja: 'スキップ', en: 'Skip' },
+  'app.tutorial.back': { ja: '戻る', en: 'Back' },
+  'app.tutorial.start': { ja: 'はじめる', en: 'Get started' },
+  'app.tutorial.next': { ja: '次へ', en: 'Next' },
+/* ---- app.fallback: CPU fallback scene (CpuFallbackScene) ---- */
+  'app.fallback.reasonSoftware': {
+    ja: 'ソフトウェア描画の環境のため、軽量な CPU 表示に切り替えました',
+    en: 'This environment renders in software, so the view switched to the lightweight CPU display',
+  },
+  'app.fallback.reasonNoWebgl': {
+    ja: 'WebGL が使えない環境のため、軽量な CPU 表示に切り替えました',
+    en: 'WebGL is unavailable in this environment, so the view switched to the lightweight CPU display',
+  },
+  'app.fallback.reasonManual': {
+    ja: 'CPU フォールバックが手動で有効になっています',
+    en: 'The CPU fallback has been enabled manually',
+  },
+  'app.fallback.reasonQuery': { ja: 'CPU フォールバック（テスト指定）', en: 'CPU fallback (specified by test)' },
+  'app.fallback.reasonSafeMode': {
+    ja: '前回の異常終了を受けて、セーフモード（最軽量）で表示しています',
+    en: 'The previous session ended abnormally, so the view is shown in safe mode (lightest)',
+  },
+  'app.fallback.banner': { ja: 'CPUフォールバック表示中（軽量・劣化版）', en: 'CPU fallback display (lightweight, reduced)' },
+  'app.fallback.layoutNote': {
+    ja: ' ※レイアウトは簡易分布で代替中',
+    en: ' * The layout is substituted with a simple distribution',
+  },
+  'app.fallback.exit': { ja: '通常表示に戻す', en: 'Return to the normal display' },
+  'app.fallback.stats': { ja: 'CPU {fps} fps · {count} 粒子', en: 'CPU {fps} fps · {count} particles' },
+/* ---- app.embed: embed player (AppEmbedPlayer) ---- */
+  'app.embed.openFullAppTitle': { ja: 'Kalokagathia をフルアプリで開く', en: 'Open Kalokagathia in the full app' },
+/* ---- app.kiosk: kiosk player (AppKioskPlayer) ---- */
+  'app.kiosk.exitTitle': {
+    ja: 'キオスクモードを終了して通常画面に戻る',
+    en: 'Exit kiosk mode and return to the normal screen',
+  },
+  'app.kiosk.exitHint': { ja: 'キオスクモード — Esc / クリックで終了', en: 'Kiosk mode — Esc / click to exit' },
+/* ---- app.gpuWarning: GPU tier warning banners (GpuTierWarningHost) ---- */
+  'app.gpuWarning.dismissForever': { ja: '今後表示しない', en: "Don't show again" },
+};
+
+const UI_STRINGS_RUNTIME = {
+/* ---- runtime.gpgpu: GPGPU runtime refusal / restore messages (useGpgpuRuntime / sceneGpgpuSystem) ---- */
+  'runtime.gpgpu.cacheSizeMismatch': {
+    ja: 'キャッシュの粒子数（texSize {cacheTexSize}）が現在のプール（texSize {poolTexSize}）と一致しないため、初期状態として適用できません。粒子数のリサンプルはしません。',
+    en: 'The cached particle count (texSize {cacheTexSize}) does not match the current pool (texSize {poolTexSize}), so it cannot be applied as the initial state. The particle count is not resampled.',
+  },
+  'runtime.gpgpu.orientLengthMismatch': {
+    ja: '姿勢データの長さ（{length}）が粒子数と一致しないため、初期状態として適用できません。',
+    en: 'The posture data length ({length}) does not match the particle count, so it cannot be applied as the initial state.',
+  },
+  'runtime.gpgpu.orientChannelDisabled': {
+    ja: 'このフレームには姿勢が含まれていますが、現在の設定では Orient チャンネルが無効なため、姿勢を復元できません。姿勢を黙って落とすことはしません。Orient を有効にしてから適用してください。',
+    en: 'This frame contains posture, but the Orient channel is disabled in the current settings, so the posture cannot be restored. Posture is never dropped silently. Enable Orient, then apply.',
+  },
+  'runtime.gpgpu.orientSizeMismatch': {
+    ja: '姿勢チャンネルの粒子数（texSize {channelTexSize}）が現在のプール（texSize {poolTexSize}）と一致しないため、初期状態として適用できません。',
+    en: 'The posture channel particle count (texSize {channelTexSize}) does not match the current pool (texSize {poolTexSize}), so it cannot be applied as the initial state.',
+  },
+  'runtime.gpgpu.liquidQLengthMismatch': {
+    ja: '液体 q データの長さ（{length}）が粒子数と一致しないため、初期状態として適用できません。',
+    en: 'The liquid q data length ({length}) does not match the particle count, so it cannot be applied as the initial state.',
+  },
+  'runtime.gpgpu.liquidHooksMissing': {
+    ja: 'このフレームには液体ソルバの駐機状態（q）が含まれていますが、液体ソルバへの接続（チェックポイント橋のライブフック）が登録されていないため、q を復元できません。q を黙って落とすことはしません。',
+    en: "This frame contains the liquid solver's parked state (q), but no connection to the liquid solver (the checkpoint bridge's live hooks) is registered, so q cannot be restored. q is never dropped silently.",
+  },
+  'runtime.gpgpu.liquidSolverDisabled': {
+    ja: 'このフレームには液体ソルバの駐機状態（q）が含まれていますが、現在の設定では液体ソルバが無効なため、q を復元できません。q を黙って落とすことはしません。液体ソルバを有効にしてから適用してください。',
+    en: "This frame contains the liquid solver's parked state (q), but the liquid solver is disabled in the current settings, so q cannot be restored. q is never dropped silently. Enable the liquid solver, then apply.",
+  },
+  'runtime.gpgpu.poolNotInitialized': {
+    ja: 'GPGPU プールがまだ初期化されていません。',
+    en: 'The GPGPU pool has not been initialized yet.',
+  },
+  'runtime.gpgpu.orientRestoreFailed': {
+    ja: '姿勢データの長さが姿勢チャンネルと一致しないため、姿勢を復元できませんでした。',
+    en: 'The posture data length did not match the posture channel, so the posture could not be restored.',
+  },
+  'runtime.gpgpu.liquidQInjectFailed': {
+    ja: '液体ソルバの駐機状態（q）を液体パスへ注入できませんでした。',
+    en: "The liquid solver's parked state (q) could not be injected into the liquid pass.",
+  },
+  'runtime.gpgpu.base64DecodeFailed': { ja: 'base64 の解釈に失敗しました。', en: 'Failed to parse the base64 data.' },
+  'runtime.gpgpu.noHeldCheckpoint': {
+    ja: 'この diag セッションで保存したチェックポイントがありません。',
+    en: 'There is no checkpoint saved in this diag session.',
+  },
+  'runtime.gpgpu.attrAuxPool': { ja: '補助プール（Aux チェーン）', en: 'Auxiliary pool (Aux chain)' },
+  'runtime.gpgpu.attrFeedback': { ja: '属性フィードバック', en: 'Attribute feedback' },
+  'runtime.gpgpu.attrDynamic': { ja: '属性ダイナミック', en: 'Attribute dynamic' },
+  'runtime.gpgpu.attrChain': { ja: '属性チェーン', en: 'Attribute chain' },
+  'runtime.gpgpu.attrMapping': { ja: '属性マッピング', en: 'Attribute mapping' },
+};
+
+const UI_STRINGS_SURFACE = {
+/* ---- chrome additions (controlPanelChrome): tier glosses / macro title / shelf preview note ---- */
+  'chrome.tierPlayGloss': { ja: '遊ぶ', en: 'Play' },
+  'chrome.tierDesignGloss': { ja: '作る', en: 'Create' },
+  'chrome.tierLabGloss': { ja: '全開', en: 'Everything' },
+  'chrome.macroRangeTitle': {
+    ja: '{label} · {gloss}（{low} → {high}）',
+    en: '{label} · {gloss} ({low} → {high})',
+  },
+  'chrome.generatedHoverNote': {
+    ja: 'このプリセットは読み込む時に取得するため、ホバーだけでは描画できません',
+    en: 'This preset is fetched when it is loaded, so hovering alone cannot draw it',
+  },
+/* ---- settings.userParameters: user parameter declarations (controlPanelUserParameters) ---- */
+  'settings.userParameters.intro': {
+    ja: '公開パラメータの宣言です。既存のキーを名前・グループ・既定値つきで切り出すと、ここに公開面として並び、埋め込みスクリプト API からも名前で書けるようになります。宣言はこの端末にだけ保存されます（プロジェクトには含まれません）。',
+    en: 'Declare public parameters here. Carve out an existing key with a name, a group and a declared default, and it lines up here as a public surface that the embed script API can also write by name. Declarations are stored only on this device (they are not included in the project).',
+  },
+  'settings.userParameters.emptyNote': {
+    ja: '宣言はまだありません。下でキーを選んで追加してください。',
+    en: 'There are no declarations yet. Pick a key below to add one.',
+  },
+  'settings.userParameters.resetToDeclaredTitle': { ja: '宣言した既定値に戻す', en: 'Reset to the declared default value' },
+  'settings.userParameters.deleteDeclarationTitle': { ja: '宣言を削除', en: 'Delete the declaration' },
+  'settings.userParameters.recordCurrentTitle': {
+    ja: '現在の値を宣言の既定値として記録する',
+    en: 'Record the current value as the declared default',
+  },
+  'settings.userParameters.recordCurrentLabel': { ja: '既定値 = 現在値', en: 'Default = current value' },
+  'settings.userParameters.pickParameter': { ja: 'パラメータを選んで宣言…', en: 'Pick a parameter to declare…' },
+  'settings.userParameters.optionLabel': { ja: '{label}（{key}）', en: '{label} ({key})' },
+/* ---- project: project IO manifest section (controlPanelProjectIOManifestSection) ---- */
+  'project.computing': { ja: '集計中…', en: 'Computing…' },
+};
+
+export const UI_STRINGS = { ...UI_STRINGS_SHELL, ...UI_STRINGS_SETTINGS, ...UI_STRINGS_GLOBAL, ...UI_STRINGS_PLAY, ...UI_STRINGS_GRAPH, ...UI_STRINGS_MODE, ...UI_STRINGS_AI, ...UI_STRINGS_PRESET, ...UI_STRINGS_DESIGN, ...UI_STRINGS_EVENT, ...UI_STRINGS_LAYER, ...UI_STRINGS_BAKE, ...UI_STRINGS_AUDIO, ...UI_STRINGS_APP, ...UI_STRINGS_RUNTIME, ...UI_STRINGS_SURFACE } as const;
 
 export type UiStringId = keyof typeof UI_STRINGS;

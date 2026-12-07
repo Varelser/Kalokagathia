@@ -19,6 +19,7 @@ export interface PostFxStageMeta {
 export const POST_FX_STAGE_META: readonly PostFxStageMeta[] = [
   { id: 'brightness-contrast', label: 'Brightness / Contrast' },
   { id: 'noise', label: 'Noise' },
+  { id: 'svgf', label: 'SVGF Temporal Denoise', orderNote: '時間方向の蓄積でボリュームのノイズを消す段です。通常はブルームの前に置きます（後ろに置くと、ブルームで広がったノイズを蓄積することになります）。ライブ表示のみで、決定論書き出しには現れません' },
   { id: 'bloom', label: 'Bloom' },
   { id: 'light-fx', label: 'Light FX' },
   { id: 'chromatic-aberration', label: 'Chromatic Aberration' },

@@ -121,7 +121,7 @@ const base = { ...M.APP_STATE_DEFAULT_GPGPU, gpgpuSteerSeekPaths: TWO_PATHS };
   // 'sheeter' chunk was appended after 'path-follow' under the same
   // append-only discipline, so the follow chunk now sits next-to-last;
   // its own placement relative to every earlier chunk is unchanged.
-  ok(order[order.length - 2] === 'path-follow' && order[order.length - 1] === 'sheeter', 'the follow chunk keeps its appended place (sheeter appended after it by SURFACE-FORCE)');
+  ok(order[order.length - 3] === 'path-follow' && order[order.length - 2] === 'sheeter' && order[order.length - 1] === 'density-repel', 'the follow chunk keeps its appended place (sheeter appended after it by SURFACE-FORCE, density-repel appended last by XP §2-08)');
   const panel = readFileSync(join(process.cwd(), 'components/controlPanelGlobalDisplayGpgpuForcesCore.tsx'), 'utf8');
   ok(panel.includes('PathFollowSection') && panel.includes("updateConfig('gpgpuPathFollowSpeeds', parsed)"), 'the panel carries the follow section and the speeds draft');
   const d = M.APP_STATE_DEFAULT_GPGPU;

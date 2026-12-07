@@ -16,12 +16,14 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BUNDLE = join(ROOT, 'scripts', `.frt-bundle-${process.pid}.mjs`);
 await build({
   stdin: {
-    contents: `export * from './components/firstRunTutorialMachine.ts';`,
+    contents: `export * from './components/firstRunTutorialMachine.ts';
+export { UI_STRINGS } from './lib/uiStrings.ts';`,
     resolveDir: ROOT, loader: 'ts',
   },
   bundle: true, platform: 'node', format: 'esm', outfile: BUNDLE, logLevel: 'silent',
 });
 const {
+  UI_STRINGS,
   FIRST_RUN_TUTORIAL_SEEN_VALUE,
   FIRST_RUN_TUTORIAL_STEPS,
   FIRST_RUN_TUTORIAL_STEP_COUNT,
@@ -58,9 +60,13 @@ function fakeStorage(initial = {}) {
     FIRST_RUN_TUTORIAL_STEPS.map((s) => s.id).join(',') === 'welcome,controls,custom-code,gallery-export',
     FIRST_RUN_TUTORIAL_STEPS.map((s) => s.id).join(','),
   );
+  // F1-U11 pin transfer (2026-12-07): step titles now live in
+  // the UI dictionary as ids on the machine; the check pins the
+  // id sequence and the resolved ja titles, which are unchanged.
   check(
     'step titles are the planned four',
-    FIRST_RUN_TUTORIAL_STEPS.map((s) => s.title).join(',') === 'ようこそ,操作,カスタムコード,ギャラリーと書き出し',
+    FIRST_RUN_TUTORIAL_STEPS.map((s) => s.title).join(',') === 'app.tutorial.titleWelcome,app.tutorial.titleControls,app.tutorial.titleCustomCode,app.tutorial.titleGalleryExport'
+      && FIRST_RUN_TUTORIAL_STEPS.map((s) => UI_STRINGS[s.title].ja).join(',') === 'ようこそ,操作,カスタムコード,ギャラリーと書き出し',
   );
 }
 

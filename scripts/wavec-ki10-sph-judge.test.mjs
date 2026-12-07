@@ -312,8 +312,8 @@ function mockEncoder() {
   const end = computeSrc.indexOf('`;', start + marker.length);
   const stockVel = computeSrc.slice(start + marker.length, end);
   const sha = createHash('sha256').update(stockVel, 'utf8').digest('hex');
-  check('stock VEL_WGSL sha256 pin unchanged by stage 2 (re-pinned 2026-12-06 RULE-SWITCH-WGSL plan B — the pin branch was added inside VEL_WGSL, inert while no switch latch stands)',
-    sha === 'd4474dc374b43b148d561845906f67cd9b320c8f4944273181c0a295557280b4', sha);
+  check('stock VEL_WGSL sha256 pin unchanged by stage 2 (re-pinned 2026-12-06 RULE-SWITCH-WGSL plan B — the pin branch was added inside VEL_WGSL, inert while no switch latch stands; re-pinned 2026-12-07 XP208-DENSITY-REPEL — the density-repel twin block was added inside VEL_WGSL, inert while densityRepelEnabled is 0)',
+    sha === 'aa614bcfaf9d221b5f75183d1c380fd7a1d61442e396db61175c291978cfab3a', sha);
 }
 
 // ── Mechanism twin: grid judge = full-search judge ──────

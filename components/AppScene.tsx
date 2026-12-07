@@ -50,6 +50,7 @@ import { LightShadowCapture } from './LightShadowCapture';
 import { ParticleVelocityCapture } from './ParticleVelocityCapture';
 import { DofTrackCapture } from './DofTrackCapture';
 import { motionBlurOn } from '../lib/motionBlur';
+import { svgfOn } from '../lib/svgf';
 import { dofTrackOn } from '../lib/dofTracking';
 import { DynResController } from './DynResController';
 import { HudCameraProbe } from './AppSceneHudProbe';
@@ -196,8 +197,12 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
           unchanged. Wave C item 6 stage 1 (K6-7): the OIT key
           mounts it too, so the accumulation variant fragments
           of stage 2 always find a depth source while OIT
-          stands; at the default off the mount set is unchanged. */}
-      {(effectiveConfig.gpgpuDepthOcclusion > 0 || effectiveConfig.gpgpuLightVolumeDepthIntersect > 0 || effectiveConfig.gpgpuOitEnabled) && <SceneDepthCapture />}
+          stands; at the default off the mount set is unchanged.
+          Wave C item 9 body (WC-KI9P2 remainder): the SVGF
+          temporal denoise key mounts it too — the stage reads
+          the depth for reprojection and its à-trous guide; at
+          the default off the mount set is unchanged. */}
+      {(effectiveConfig.gpgpuDepthOcclusion > 0 || effectiveConfig.gpgpuLightVolumeDepthIntersect > 0 || effectiveConfig.gpgpuOitEnabled || svgfOn(effectiveConfig)) && <SceneDepthCapture />}
       {/* Weighted Blended OIT accumulation base (Wave C, item 6
           stage 1): mounted only while the OIT key stands; at the
           default off nothing is allocated, the composite store
@@ -212,8 +217,12 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
       {/* Motion-blur velocity source (stage 4, S5): mounted
           only while the resolved MB settings are on; at the
           defaults nothing is captured and the stage (which
-          is likewise absent) has no source. */}
-      {motionBlurOn(effectiveConfig) && <ParticleVelocityCapture config={effectiveConfig} />}
+          is likewise absent) has no source. Wave C item 9
+          body: the SVGF stage mounts it too — its temporal
+          accumulation adds the particle velocity to the
+          camera reprojection where the field has coverage;
+          at the defaults the mount set is unchanged. */}
+      {(motionBlurOn(effectiveConfig) || svgfOn(effectiveConfig)) && <ParticleVelocityCapture config={effectiveConfig} />}
       {/* DOF particle tracking supply (stage 4, S5): mounted
           only while DOF + tracking are both on; at the
           defaults the DOF stage keeps the config focus. */}

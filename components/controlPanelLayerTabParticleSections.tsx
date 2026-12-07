@@ -3,6 +3,7 @@ import { Gauge, GitCommit, Minimize2, Network, Share2, Sliders } from 'lucide-re
 import { Slider, Toggle } from './controlPanelParts';
 import { ProceduralModeSettings } from './controlPanelProceduralModeSettings';
 import { KINETIX_COLOR_GRADIENTS } from '../lib/kinetixGradients';
+import { useT } from '../lib/i18n';
 import type { SharedLayerParticleSectionsProps } from './controlPanelLayerTabSharedTypes';
 
 export const SharedLayerTabParticleSections: React.FC<SharedLayerParticleSectionsProps> = ({
@@ -17,13 +18,15 @@ export const SharedLayerTabParticleSections: React.FC<SharedLayerParticleSection
   setCompactProceduralUi,
   showLegacyDynamics,
   setShowLegacyDynamics,
-}) => (
+}) => {
+  const t = useT();
+  return (
   <>
     {isProceduralMode && (
       <div className="mb-4 rounded border border-emerald-400/20 bg-emerald-400/5 p-3">
         <div className="mb-2 text-[10px] font-bold uppercase tracking-widest text-emerald-200/80">Procedural focus mode</div>
         <div className="text-[10px] leading-relaxed text-white/55">
-          {read<string>('Type')} は専用 Structure controls を優先するモードです。従来の粒子 Dynamics / Forces / Collision は既定で折りたたみました。
+          {t('layer.particle.proceduralFocusNote', { type: read<string>('Type') })}
         </div>
         <div className="mt-3 flex gap-2">
           <button
@@ -159,7 +162,7 @@ export const SharedLayerTabParticleSections: React.FC<SharedLayerParticleSection
         </div>
       </div>
       <div className="mb-4">
-        <Toggle label="Age Gradient (年齢グラデーション)" value={read('GradEnabled') || false} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => write('GradEnabled', v)} />
+        <Toggle label={t('layer.particle.ageGradient')} value={read('GradEnabled') || false} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => write('GradEnabled', v)} />
         {read('GradEnabled') && (
           <>
             <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">Gradient Preset</div>
@@ -173,7 +176,7 @@ export const SharedLayerTabParticleSections: React.FC<SharedLayerParticleSection
               ))}
             </select>
             <div className="text-[9px] leading-relaxed text-white/40">
-              粒の年齢（Life の進行度）で3点グラデーションを引きます。Life が 0 のときは年齢が進まないため色は始点で固定されます。
+              {t('layer.particle.ageGradientNote')}
             </div>
           </>
         )}
@@ -313,4 +316,5 @@ export const SharedLayerTabParticleSections: React.FC<SharedLayerParticleSection
       )}
     </div>
   </>
-);
+  );
+};

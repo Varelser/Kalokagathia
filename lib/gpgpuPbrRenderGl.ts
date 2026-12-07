@@ -235,6 +235,8 @@ layout(std140) uniform KaloPtU {
   float texScale; float texB; float causticScale; float photonTotal;
   float sss; float sssRadius; float padB1; float padB2;
   vec3 volCenter; float volRadius;
+  float sheen; float sheenRoughness; float anisotropy; float anisotropyRotation;
+  float iridescence; float iridescenceIor; float iridescenceThickness; float padW2A;
 } u;
 `;
 
@@ -342,6 +344,53 @@ float kaloPtDGgx(float nh, float r) {
   float a = max(r * r, 1e-3); float a2 = a * a;
   float d = nh * nh * (a2 - 1.0) + 1.0;
   return a2 / (3.14159265 * d * d);
+}
+// PBR-W2 bundle A: the sheen / anisotropy / iridescence lobes,
+// mirrored from the WebGPU path (lib/gpgpuPbrRender.ts).
+float kaloPtSheenDV(float ndh, float ndl, float ndv) {
+  float aS = clamp(u.sheenRoughness, 0.03, 1.0);
+  float aS2 = aS * aS;
+  float sin2h = max(1.0 - ndh * ndh, 0.0078125);
+  float dCharlie = (2.0 + 1.0 / aS2) * pow(sin2h, 0.5 / aS2) / (2.0 * 3.14159265);
+  float vNeubelt = 1.0 / max(4.0 * (ndl + ndv - ndl * ndv), 1e-4);
+  return dCharlie * vNeubelt;
+}
+float kaloPtDaniso(vec3 N, vec3 Hv, float rough) {
+  float ndh = max(dot(N, Hv), 0.0);
+  float alpha = max(rough * rough, 1e-4);
+  float aspect = sqrt(max(1.0 - 0.9 * u.anisotropy, 0.01));
+  float ax = max(alpha / aspect, 1e-4);
+  float ay = max(alpha * aspect, 1e-4);
+  vec3 refv = vec3(0.0, 1.0, 0.0);
+  if (abs(N.y) > 0.9) { refv = vec3(1.0, 0.0, 0.0); }
+  vec3 T0 = normalize(refv - N * dot(refv, N));
+  vec3 B0 = cross(N, T0);
+  float th = u.anisotropyRotation * 6.2831853;
+  vec3 T = T0 * cos(th) + B0 * sin(th);
+  vec3 B = B0 * cos(th) - T0 * sin(th);
+  float tdh = dot(T, Hv); float bdh = dot(B, Hv);
+  float q = (tdh * tdh) / (ax * ax) + (bdh * bdh) / (ay * ay) + ndh * ndh;
+  return 1.0 / (3.14159265 * ax * ay * q * q);
+}
+vec3 kaloPtFilmFresnel(float cosT) {
+  // The film substrate is this route's scene IOR (u.ior).
+  float n0 = 1.0; float n1 = max(u.iridescenceIor, 1.0); float n2 = u.ior;
+  float sinT0 = sqrt(max(1.0 - cosT * cosT, 0.0));
+  float cosT1 = sqrt(max(1.0 - (sinT0 / n1) * (sinT0 / n1), 0.0));
+  float cosT2 = sqrt(max(1.0 - (sinT0 / n2) * (sinT0 / n2), 0.0));
+  float rs01 = (n0 * cosT - n1 * cosT1) / (n0 * cosT + n1 * cosT1);
+  float rp01 = (n1 * cosT - n0 * cosT1) / (n1 * cosT + n0 * cosT1);
+  float rs12 = (n1 * cosT1 - n2 * cosT2) / (n1 * cosT1 + n2 * cosT2);
+  float rp12 = (n2 * cosT1 - n1 * cosT2) / (n2 * cosT1 + n1 * cosT2);
+  vec3 ph = 4.0 * 3.14159265 * n1 * u.iridescenceThickness * cosT1 / vec3(650.0, 550.0, 450.0);
+  vec3 ec = cos(ph); vec3 es = sin(ph);
+  vec3 ns = vec3(rs01) + vec3(rs12) * ec; vec3 nsi = vec3(rs12) * es;
+  vec3 ds = vec3(1.0) + vec3(rs01 * rs12) * ec; vec3 dsi = vec3(rs01 * rs12) * es;
+  vec3 Rs = (ns * ns + nsi * nsi) / (ds * ds + dsi * dsi);
+  vec3 np = vec3(rp01) + vec3(rp12) * ec; vec3 npi = vec3(rp12) * es;
+  vec3 dp = vec3(1.0) + vec3(rp01 * rp12) * ec; vec3 dpi = vec3(rp01 * rp12) * es;
+  vec3 Rp = (np * np + npi * npi) / (dp * dp + dpi * dpi);
+  return clamp(0.5 * (Rs + Rp), 0.0, 1.0);
 }
 float kaloPtSphHit(vec3 ro, vec3 rd, vec3 c, float r) {
   vec3 oc = ro - c;
@@ -771,12 +820,22 @@ KaloPtTraceOut kaloPtTrace(vec3 ro0, vec3 rd0) {
           if (ndl2 <= 0.0) { continue; }
           float att2 = lg.intensity / (1.0 + 0.012 * dl2 * dl2);
           vec3 hv2 = normalize(v + ld2);
-          float sp2 = kaloPtDGgx(max(dot(n, hv2), 0.0), rough) * pow(max(dot(n, hv2), 0.0), 3.0);
+          float ndh2r = max(dot(n, hv2), 0.0);
+          float dgr = kaloPtDGgx(ndh2r, rough);
+          if (u.anisotropy > 0.001) { dgr = kaloPtDaniso(n, hv2, rough); }
+          float sp2 = dgr * pow(ndh2r, 3.0);
           // FIX-F6-GLASS: the prototype's (1 - transmission)
           // gate on the direct diffuse (the reservoir target),
           // mirrored from the WebGPU path.
           vec3 cd = albT * (1.0 - metal) * (1.0 - trans) * ndl2 * att2 * lg.col * specTintV;
-          vec3 cs = f0 * sp2 * 6.0 * ndl2 * att2 * lg.col * specTintV;
+          vec3 f0r = f0;
+          if (u.iridescence > 0.001) {
+            f0r = mix(f0, kaloPtFilmFresnel(max(dot(hv2, v), 0.0)), u.iridescence * (1.0 - metal));
+          }
+          vec3 cs = f0r * sp2 * 6.0 * ndl2 * att2 * lg.col * specTintV;
+          if (u.sheen > 0.001) {
+            cs += albT * kaloPtSheenDV(ndh2r, ndl2, max(dot(n, v), 0.0)) * ndl2 * att2 * lg.col * specTintV * 3.14159265 * u.sheen;
+          }
           float phat = max(cd.r + cs.r, max(cd.g + cs.g, cd.b + cs.b));
           if (phat <= 0.0) { continue; }
           wSum += phat;
@@ -807,12 +866,20 @@ KaloPtTraceOut kaloPtTrace(vec3 ro0, vec3 rd0) {
           float ndh2 = max(dot(n, hv2), 0.0);
           float hdv2 = max(dot(hv2, v), 0.0);
           vec3 fres2 = f0 + (vec3(1.0) - f0) * pow(1.0 - hdv2, 5.0);
-          vec3 sp2v = fres2 * (kaloPtDGgx(ndh2, rough) * 0.22 * 3.14159265 * ndl2);
+          if (u.iridescence > 0.001) {
+            fres2 = mix(fres2, kaloPtFilmFresnel(hdv2), u.iridescence * (1.0 - metal));
+          }
+          float dSpc2 = kaloPtDGgx(ndh2, rough);
+          if (u.anisotropy > 0.001) { dSpc2 = kaloPtDaniso(n, hv2, rough); }
+          vec3 sp2v = fres2 * (dSpc2 * 0.22 * 3.14159265 * ndl2);
           // FIX-F6-GLASS: the prototype's (1 - transmission)
           // gate on the direct diffuse, mirrored from the
           // WebGPU path.
           dirDif += thr * (albT * (1.0 - metal) * (1.0 - trans) * ndl2) * vis2 * att2 * lg.col * specTintV;
           dirSpc += thr * sp2v * vis2 * att2 * lg.col * specTintV;
+          if (u.sheen > 0.001) {
+            dirSpc += thr * albT * kaloPtSheenDV(ndh2, ndl2, max(dot(n, v), 0.0)) * ndl2 * vis2 * att2 * lg.col * specTintV * 3.14159265 * u.sheen;
+          }
         }
       }
       vec3 dirAll = dirDif + dirSpc;
@@ -1454,6 +1521,10 @@ export function createPbrRendererGl(
   };
 
   const renderer: PbrRenderer = {
+    // (24): the BVH geometry path is WebGPU-PT only; the GL
+    // fallback renderer accepts and ignores installs.
+    setBvhData(_data) {},
+    setStrandCurveData(_data) {},
     setScene(scene, params, sampleStart) {
       gl.bindBuffer(gl.UNIFORM_BUFFER, uniformBuf);
       gl.bufferSubData(

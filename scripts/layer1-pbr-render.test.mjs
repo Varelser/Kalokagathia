@@ -152,7 +152,10 @@ check('requiredLimits object carries the raised limit',
   // PIN RE-RECORDED by PBR-3 (2026-12-02): the uniform block
   // grew 256 → 480 bytes (the Phase B block appends at byte
   // 256; every Phase C offset below is unchanged).
-  check('uniform size is 480 bytes', M.PBR_RENDER_UNIFORM_SIZE === 480);
+  // PIN RE-RECORDED by PBR-W2-BUNDLE-A (2026-12-07): the block
+  // grew 480 → 512 bytes (the wave-2 material block appends at
+  // byte 480; every earlier offset is unchanged).
+  check('uniform size is 544 bytes', M.PBR_RENDER_UNIFORM_SIZE === 544);
   const scene = M.pbrRenderSceneFromConfig(
     { gpgpuPbrBaseColor: '#ffffff', gpgpuLightEnabled: true, gpgpuLightPosX: 3, gpgpuLightPosY: 14, gpgpuLightPosZ: 3, gpgpuLightIntensity: 2.2 },
     { camera: { pos: [14, 10, 20], target: [0, 6.35, 0], focal: 3.1152, focusDist: 26 } },

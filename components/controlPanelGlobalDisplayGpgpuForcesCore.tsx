@@ -1111,6 +1111,17 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
       )}
     </div>
 
+    {/* Density Repulsion (XP §2-08) */}
+    <div className="mt-4 border-t border-white/10 pt-4">
+      <Toggle label="Density Repulsion" value={config.gpgpuDensityRepelEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuDensityRepelEnabled', v)} />
+      {config.gpgpuDensityRepelEnabled && (
+        <>
+          <Slider label="Strength" value={config.gpgpuDensityRepelStrength} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuDensityRepelStrength', v)} />
+          <Slider label="Radius" value={config.gpgpuDensityRepelRadius} min={5} max={200} step={5} onChange={(v) => updateConfig('gpgpuDensityRepelRadius', v)} />
+        </>
+      )}
+    </div>
+
     {/* Strange Attractor */}
     <div className="mt-4 border-t border-white/10 pt-4">
       <Toggle label="Strange Attractor" value={config.gpgpuAttractorEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuAttractorEnabled', v)} />

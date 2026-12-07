@@ -20,6 +20,7 @@ import { spawnKinActive } from "../lib/gpgpuSpawnKin";
 import { crowdBehaviorSupplyStands } from "../lib/gpgpuCrowdBehavior";
 import { ageJitterVariantActive, genericSurfaceTensionActive } from "../lib/gpgpuLifecycle";
 import { sheeterActive } from "../lib/gpgpuSheeter";
+import { densityRepelActive } from "../lib/gpgpuDensityRepel";
 import { fieldInstancesActive, fieldInstancesExtended } from "../lib/gpgpuFieldInstances";
 import { distributionActive } from "../lib/gpgpuDistribution";
 import { deformColumnActive, deformVariantActive, DEFORM_UNIFORM_VEC4S } from "../lib/gpgpuDeformStack";
@@ -251,6 +252,10 @@ function velocityVariantOptionsBase(config: ParticleConfig, texSize?: number): V
     // the built string only while the Sheeter strength key
     // is above zero (same discipline).
     sheeter: sheeterActive(config),
+    // XP §2-08: the 'density-repel' chunk exists in the
+    // built string only while the operator's enable key
+    // stands (same discipline).
+    densityRepel: densityRepelActive(config),
     // Grammar 2.0 stage 2 (slice B2): the path-asset variant
     // of the steer-seek chunk + its uniform set over the
     // shared column texture exist in the built string only
@@ -706,6 +711,12 @@ export function createVelSimMaterial(texSize: number, config: ParticleConfig): T
       uSphSurfaceTensionAkinci: { value: 0 },
       // Surface force family: declared in the shader only in
       // the sheeter variant string; inert otherwise.
+      uDensityRepelStrength: { value: 1 },
+      uDensityRepelRadius: { value: 40 },
+      uDensityRepelStride: { value: 1 },
+      uDensityRepelSamples: { value: 1 },
+      uDensityRepelSampleScale: { value: 1 },
+      uDensityRepelRestDensity: { value: 2 },
       uSheeterStrength: { value: 0 },
       uSheeterSurfaceThreshold: { value: 0.15 },
       uSheeterRange: { value: 40.0 },
@@ -2698,7 +2709,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
   // config's variant), so a variant-only change swaps the shader
   // through this same path and the mount behaviour is unchanged.
   const variantKeyOf = (opts: VelocityFragmentVariantOptions) =>
-    `${opts.grainsFullScan ? 1 : 0}${opts.flip3dCouple ? 1 : 0}${opts.steeringSeek ? 1 : 0}${opts.sphAkinci ? 1 : 0}${opts.attractor2 ? 1 : 0}${opts.attractor3 ? 1 : 0}${opts.attractor4 ? 1 : 0}${opts.grainsPileXsph ? 1 : 0}${opts.crowd ? 1 : 0}${opts.particleRules ? 1 : 0}${opts.particleRulesLive ? 1 : 0}${opts.spawnAlloc ? 1 : 0}${opts.spawnEventDemand ? 1 : 0}${opts.emitterVelocity ? 1 : 0}${opts.fieldInstances ? 1 : 0}${opts.pathAssets ? 1 : 0}${opts.crowdPathAssets ? 1 : 0}${opts.relDrag ? 1 : 0}${opts.targetSpeed ? 1 : 0}${opts.ageFreeVelocity ? 1 : 0}${opts.ageFreeForce ? 1 : 0}${opts.meanderStandalone ? 1 : 0}${opts.mergedSupply ? 1 : 0}${opts.emitterList ? 1 : 0}${opts.fieldExt ? 1 : 0}${opts.surfaceTension ? 1 : 0}${opts.localTime ? 1 : 0}${opts.rigidFree ? 1 : 0}${opts.audioSwirl ? 1 : 0}${opts.parkedHold ? 1 : 0}${opts.flowForce ? 1 : 0}${opts.ruleVelEffects ? 1 : 0}${opts.pathFollow ? 1 : 0}${opts.meshSdfSamplerReturned ? 1 : 0}${opts.sheeter ? 1 : 0}${opts.spawnKin ? 1 : 0}${opts.crowdBehavior ? 1 : 0}${opts.ocean ? 1 : 0}${opts.fluidSamplerReturned ? 1 : 0}${opts.flipBaseSamplerReturned ? 1 : 0}${opts.pyroGridSamplerReturned ? 1 : 0}${opts.liveSamplerReturned ? 1 : 0}${opts.nbodyPhysics ? 1 : 0}${opts.rigidCellSamplerReturned ? 1 : 0}${opts.rigidBodySamplerReturned ? 1 : 0}`;
+    `${opts.grainsFullScan ? 1 : 0}${opts.flip3dCouple ? 1 : 0}${opts.steeringSeek ? 1 : 0}${opts.sphAkinci ? 1 : 0}${opts.attractor2 ? 1 : 0}${opts.attractor3 ? 1 : 0}${opts.attractor4 ? 1 : 0}${opts.grainsPileXsph ? 1 : 0}${opts.crowd ? 1 : 0}${opts.particleRules ? 1 : 0}${opts.particleRulesLive ? 1 : 0}${opts.spawnAlloc ? 1 : 0}${opts.spawnEventDemand ? 1 : 0}${opts.emitterVelocity ? 1 : 0}${opts.fieldInstances ? 1 : 0}${opts.pathAssets ? 1 : 0}${opts.crowdPathAssets ? 1 : 0}${opts.relDrag ? 1 : 0}${opts.targetSpeed ? 1 : 0}${opts.ageFreeVelocity ? 1 : 0}${opts.ageFreeForce ? 1 : 0}${opts.meanderStandalone ? 1 : 0}${opts.mergedSupply ? 1 : 0}${opts.emitterList ? 1 : 0}${opts.fieldExt ? 1 : 0}${opts.surfaceTension ? 1 : 0}${opts.localTime ? 1 : 0}${opts.rigidFree ? 1 : 0}${opts.audioSwirl ? 1 : 0}${opts.parkedHold ? 1 : 0}${opts.flowForce ? 1 : 0}${opts.ruleVelEffects ? 1 : 0}${opts.pathFollow ? 1 : 0}${opts.meshSdfSamplerReturned ? 1 : 0}${opts.sheeter ? 1 : 0}${opts.densityRepel ? 1 : 0}${opts.spawnKin ? 1 : 0}${opts.crowdBehavior ? 1 : 0}${opts.ocean ? 1 : 0}${opts.fluidSamplerReturned ? 1 : 0}${opts.flipBaseSamplerReturned ? 1 : 0}${opts.pyroGridSamplerReturned ? 1 : 0}${opts.liveSamplerReturned ? 1 : 0}${opts.nbodyPhysics ? 1 : 0}${opts.rigidCellSamplerReturned ? 1 : 0}${opts.rigidBodySamplerReturned ? 1 : 0}`;
   const appliedForceCodeRef = useRef<string | null>(
     `\n\n${variantKeyOf(velocityVariantOptions(config, texSize))}`,
   );

@@ -22,6 +22,7 @@ import { meanderStandaloneActive } from './gpgpuMeander';
 import { genericSurfaceTensionActive } from './gpgpuLifecycle';
 import { pathFollowActive } from './gpgpuPathFollow';
 import { sheeterActive } from './gpgpuSheeter';
+import { densityRepelActive } from './gpgpuDensityRepel';
 
 export type ForceChunkActivity = 'active' | 'inactive' | 'derived';
 
@@ -84,6 +85,10 @@ export const GPGPU_FORCE_CHUNK_META: readonly GpgpuForceChunkMeta[] = [
   // gpgpuSheeterStrength key (appended last, like every
   // variant-gated chunk before it).
   { name: 'sheeter', label: 'Sheeter', variantGated: true },
+  // XP §2-08: the density repulsion operator, gated by
+  // the gpgpuDensityRepelEnabled key (appended last,
+  // like every variant-gated chunk before it).
+  { name: 'density-repel', label: 'Density Repulsion', variantGated: true },
 ];
 
 const META_BY_NAME = new Map(GPGPU_FORCE_CHUNK_META.map((m) => [m.name, m]));
@@ -135,6 +140,7 @@ export function resolveForceChunkActive(name: GpgpuForceChunkName, config: Parti
     case 'flow': return 'derived';
     case 'path-follow': return on(pathFollowActive(config));
     case 'sheeter': return on(sheeterActive(config));
+    case 'density-repel': return on(densityRepelActive(config));
     default: return 'inactive';
   }
 }

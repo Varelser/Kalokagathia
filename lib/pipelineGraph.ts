@@ -52,6 +52,11 @@ import {
   validateDesignerBlockModel,
   type DesignerBlockModel,
 } from './designerBlocks';
+import {
+  evaluateFreeCurve,
+  normalizeFreeCurvePoints,
+  type FreeCurvePoint,
+} from './freeCurve';
 
 // ---------------------------------------------------------------------------
 // Value types (DESIGN §2)
@@ -140,6 +145,17 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
     { kind: 'pool-source', category: 'source', label: 'Particle Pool', inputs: [], outputs: [port('group', 'Group')] },
     { kind: 'group-def', category: 'source', label: 'Group', inputs: [], outputs: [port('group', 'Group')] },
     { kind: 'constant', category: 'source', label: 'Constant', inputs: [], outputs: [port('value', 'Scalar')] },
+    // Input parameters (unit INPUT-PUBLISH, B-gamma): authored
+    // parameter components in the Grasshopper shape - a named,
+    // ranged static source whose value resolves from params
+    // alone (see the resolvers below). A node with
+    // params.published === true is one of the definition's
+    // published inputs (lib/pipelineInputPublish.ts). The
+    // grammar lives in the graph document alone - no config
+    // key is added for it.
+    { kind: 'input-number', category: 'source', label: 'Input Number', inputs: [], outputs: [port('value', 'Scalar')] },
+    { kind: 'input-toggle', category: 'source', label: 'Input Toggle', inputs: [], outputs: [port('value', 'Bool')] },
+    { kind: 'input-list', category: 'source', label: 'Input List', inputs: [], outputs: [port('value', 'Scalar')] },
     {
       kind: 'sim-var', category: 'source', label: 'Sim Variable',
       inputs: [], outputs: [port('value', 'Scalar'), port('vec', 'Vec3')],
@@ -162,6 +178,14 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
     {
       kind: 'list-range', category: 'source', label: 'Range',
       inputs: [port('lo', 'Scalar'), port('hi', 'Scalar'), port('count', 'Scalar')],
+      outputs: [port('list', 'List')],
+    },
+    {
+      // Seeded random generation (DATA-VOCAB): the graph
+      // form of the shared deterministic random channel.
+      // The same seed folds to the same list, always.
+      kind: 'list-random', category: 'source', label: 'Random List',
+      inputs: [port('seed', 'Scalar'), port('lo', 'Scalar'), port('hi', 'Scalar'), port('count', 'Scalar')],
       outputs: [port('list', 'List')],
     },
     {
@@ -248,6 +272,38 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
       kind: 'list-length', category: 'logic', label: 'List Length',
       inputs: [port('list', 'List')], outputs: [port('value', 'Scalar')],
     },
+    // -- text operations (DATA-VOCAB; the pure grammar in
+    // gpgpuNamedLists.ts predates these nodes) ----------------
+    {
+      kind: 'text-format', category: 'logic', label: 'Text Format',
+      inputs: [port('list', 'List')], outputs: [port('list', 'List')],
+    },
+    {
+      kind: 'text-join', category: 'logic', label: 'Text Join',
+      inputs: [port('list', 'List')], outputs: [port('list', 'List')],
+    },
+    {
+      kind: 'text-split', category: 'logic', label: 'Text Split',
+      inputs: [port('list', 'List')], outputs: [port('list', 'List')],
+    },
+    // -- list statistics (DATA-VOCAB: Mass Addition /
+    // Average / Bounds over a static list) --------------------
+    {
+      kind: 'list-sum', category: 'logic', label: 'List Sum',
+      inputs: [port('list', 'List')], outputs: [port('value', 'Scalar')],
+    },
+    {
+      kind: 'list-average', category: 'logic', label: 'List Average',
+      inputs: [port('list', 'List')], outputs: [port('value', 'Scalar')],
+    },
+    {
+      kind: 'list-min', category: 'logic', label: 'List Min',
+      inputs: [port('list', 'List')], outputs: [port('value', 'Scalar')],
+    },
+    {
+      kind: 'list-max', category: 'logic', label: 'List Max',
+      inputs: [port('list', 'List')], outputs: [port('value', 'Scalar')],
+    },
     {
       kind: 'tree-graft', category: 'logic', label: 'Tree Graft',
       inputs: [port('tree', 'Tree')], outputs: [port('tree', 'Tree')],
@@ -259,6 +315,14 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
     {
       kind: 'tree-item', category: 'logic', label: 'Tree Item',
       inputs: [port('tree', 'Tree')], outputs: [port('list', 'List')],
+    },
+    {
+      kind: 'tree-simplify', category: 'logic', label: 'Tree Simplify',
+      inputs: [port('tree', 'Tree')], outputs: [port('tree', 'Tree')],
+    },
+    {
+      kind: 'tree-path-map', category: 'logic', label: 'Tree Path Map',
+      inputs: [port('tree', 'Tree')], outputs: [port('tree', 'Tree')],
     },
     {
       kind: 'logic-xor', category: 'logic', label: 'Xor',
@@ -304,6 +368,18 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
     },
     {
       kind: 'map-range', category: 'math', label: 'Map Range',
+      inputs: [port('value', 'Scalar')], outputs: [port('value', 'Scalar')],
+    },
+    {
+      // Graph Mapper (unit INPUT-PUBLISH): remap a scalar
+      // through a free curve - params.points is the flat
+      // free-curve form of lib/freeCurve.ts - over an input
+      // domain (params.inputMin / inputMax) onto an output
+      // range (params.outputMin / outputMax). The graph-side
+      // counterpart of the config-layer receptacle
+      // lib/gpgpuCurveRemap.ts; evaluation lives in
+      // evaluatePipelineGraphMapper below.
+      kind: 'graph-mapper', category: 'math', label: 'Graph Mapper',
       inputs: [port('value', 'Scalar')], outputs: [port('value', 'Scalar')],
     },
     {
@@ -467,6 +543,125 @@ export function pipelinePortType(
 }
 
 // ---------------------------------------------------------------------------
+// Input parameters and the Graph Mapper (unit INPUT-PUBLISH, B-gamma)
+// ---------------------------------------------------------------------------
+
+function finiteNumberParam(
+  params: Record<string, unknown> | undefined,
+  key: string,
+): number | undefined {
+  const v = params?.[key];
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
+
+function clampToRange(v: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, v));
+}
+
+/** The resolved [min, max] range of an input-number node (max >= min). */
+export function pipelineInputNumberRange(
+  params: Record<string, unknown> | undefined,
+): { min: number; max: number } {
+  const min = finiteNumberParam(params, 'min') ?? 0;
+  const maxRaw = finiteNumberParam(params, 'max') ?? 1;
+  return { min, max: Math.max(min, maxRaw) };
+}
+
+/**
+ * The current value of an input-number node: params.value
+ * when set, else params.default, else the range minimum -
+ * clamped into the range, rounded when params.integer.
+ */
+export function resolvePipelineInputNumberValue(
+  params: Record<string, unknown> | undefined,
+): number {
+  const { min, max } = pipelineInputNumberRange(params);
+  const raw = finiteNumberParam(params, 'value')
+    ?? finiteNumberParam(params, 'default')
+    ?? min;
+  const clamped = clampToRange(raw, min, max);
+  return params?.integer === true ? Math.round(clamped) : clamped;
+}
+
+/** The current value of an input-toggle node. */
+export function resolvePipelineInputToggleValue(
+  params: Record<string, unknown> | undefined,
+): boolean {
+  if (typeof params?.value === 'boolean') return params.value;
+  if (typeof params?.default === 'boolean') return params.default;
+  return false;
+}
+
+/** The choices of an input-list node (finite numbers; [0] when unusable). */
+export function pipelineInputListValues(
+  params: Record<string, unknown> | undefined,
+): readonly number[] {
+  const raw = params?.values;
+  if (!Array.isArray(raw)) return [0];
+  const values = raw.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  return values.length > 0 ? values : [0];
+}
+
+/** The resolved selected index of an input-list node. */
+export function resolvePipelineInputListIndex(
+  params: Record<string, unknown> | undefined,
+): number {
+  const values = pipelineInputListValues(params);
+  const raw = finiteNumberParam(params, 'value')
+    ?? finiteNumberParam(params, 'default')
+    ?? 0;
+  return Math.min(values.length - 1, Math.max(0, Math.floor(raw)));
+}
+
+/** The current value of an input-list node (the selected choice). */
+export function resolvePipelineInputListValue(
+  params: Record<string, unknown> | undefined,
+): number {
+  return pipelineInputListValues(params)[resolvePipelineInputListIndex(params)];
+}
+
+export interface PipelineGraphMapperForm {
+  /** Normalized free-curve knots (t in [0, 1], sorted, unique). */
+  knots: readonly FreeCurvePoint[];
+  interp: 'linear' | 'smooth';
+  inputMin: number;
+  inputMax: number;
+  outputMin: number;
+  outputMax: number;
+}
+
+/**
+ * The Graph Mapper form of a graph-mapper node: the curve
+ * rides params.points in the flat free-curve form of
+ * lib/freeCurve.ts; the input domain and the output range
+ * ride params (defaults 0..1 onto 0..1).
+ */
+export function pipelineGraphMapperForm(
+  params: Record<string, unknown> | undefined,
+): PipelineGraphMapperForm {
+  return {
+    knots: normalizeFreeCurvePoints(params?.points),
+    interp: params?.interp === 'smooth' ? 'smooth' : 'linear',
+    inputMin: finiteNumberParam(params, 'inputMin') ?? 0,
+    inputMax: finiteNumberParam(params, 'inputMax') ?? 1,
+    outputMin: finiteNumberParam(params, 'outputMin') ?? 0,
+    outputMax: finiteNumberParam(params, 'outputMax') ?? 1,
+  };
+}
+
+/** Evaluate a graph-mapper node at a static input value. */
+export function evaluatePipelineGraphMapper(
+  params: Record<string, unknown> | undefined,
+  input: number,
+): number {
+  const form = pipelineGraphMapperForm(params);
+  const span = form.inputMax - form.inputMin;
+  const t = span > 0 ? clampToRange((input - form.inputMin) / span, 0, 1) : 0;
+  const y = evaluateFreeCurve(form.knots, t, form.interp);
+  return form.outputMin + (form.outputMax - form.outputMin) * y;
+}
+
+// ---------------------------------------------------------------------------
 // Graph model
 // ---------------------------------------------------------------------------
 
@@ -542,6 +737,36 @@ function validateNode(raw: unknown): PipelineGraphNode | null {
     if (typeof raw.params.type !== 'string'
       || !(PIPELINE_VALUE_TYPES as readonly string[]).includes(raw.params.type)) {
       return null;
+    }
+  }
+  // Input parameters (unit INPUT-PUBLISH): the published
+  // name is an interface, so its shape is validated like the
+  // cluster boundary ports; ranges and choices are
+  // structural (resolution clamps values, but a shape that
+  // cannot resolve at all is refused).
+  if (raw.kind === 'input-number' || raw.kind === 'input-toggle' || raw.kind === 'input-list') {
+    if (!isRecord(raw.params)) return null;
+    const p = raw.params;
+    if (typeof p.name !== 'string' || !CLUSTER_PORT_NAME_RE.test(p.name)) return null;
+    if (p.published !== undefined && typeof p.published !== 'boolean') return null;
+    if (p.group !== undefined && (typeof p.group !== 'string' || p.group.length > 64)) return null;
+    if (raw.kind === 'input-number') {
+      for (const key of ['min', 'max', 'default', 'value'] as const) {
+        const v = p[key];
+        if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v))) return null;
+      }
+      if (typeof p.min === 'number' && typeof p.max === 'number' && p.min > p.max) return null;
+      if (p.integer !== undefined && typeof p.integer !== 'boolean') return null;
+    } else if (raw.kind === 'input-toggle') {
+      if (p.default !== undefined && typeof p.default !== 'boolean') return null;
+      if (p.value !== undefined && typeof p.value !== 'boolean') return null;
+    } else {
+      if (!Array.isArray(p.values) || p.values.length === 0 || p.values.length > 64) return null;
+      if (!p.values.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
+      for (const key of ['default', 'value'] as const) {
+        const v = p[key];
+        if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v))) return null;
+      }
     }
   }
   if (raw.kind === 'cluster') {

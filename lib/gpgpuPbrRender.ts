@@ -118,6 +118,7 @@
 // stock shader strings; this module adds no shader variants to
 // the existing draws).
 
+import type { PackedBlas, PackedCurveBlas, PackedTlas } from './gpgpuPbrBvh';
 import {
   hexToLinearRgb,
   type PbrConfigLike,
@@ -138,6 +139,15 @@ export interface PbrRenderConfigLike extends PbrConfigLike {
   gpgpuPbrRenderAdaptive?: boolean;
   gpgpuPbrRenderAdaptiveTau?: number;
   gpgpuPbrRenderDenoise?: boolean;
+  /** (24): BVH geometry path (mesh instances) in the PT renderer. */
+  gpgpuPbrRenderBvh?: boolean;
+  /** (24): strand curves as PT geometry (needs the BVH path). */
+  gpgpuPbrRenderStrandCurves?: boolean;
+  /** PBR-W2 bundle B: hair material (Chiang 2016); tilt in degrees. */
+  gpgpuHairRoughness?: number;
+  gpgpuHairMelanin?: number;
+  gpgpuHairPheomelanin?: number;
+  gpgpuHairTilt?: number;
   gpgpuPbrRenderSpectral?: boolean;
   gpgpuPbrRenderDispersion?: number;
   gpgpuPbrRenderCryptomatte?: boolean;
@@ -256,6 +266,10 @@ export interface PbrRenderExtensions {
   cryptomatte: boolean;
   /** B8: ReSTIR reservoir direct light stands. */
   restir: boolean;
+  /** (24): BVH geometry path stands (mesh instances via TLAS/BLAS). */
+  bvh: boolean;
+  /** (24): strand curves stand as PT geometry (curve BLAS). */
+  strandCurves: boolean;
   /** B9: caustic mode ('approx' = the Phase C analytic term). */
   causticMode: PbrRenderCausticMode;
   /** B9: physical caustic flux scale (prototype calibration). */
@@ -286,6 +300,8 @@ export const PBR_RENDER_EXTENSIONS_OFF: PbrRenderExtensions = {
   dispersion: 1,
   cryptomatte: false,
   restir: false,
+  bvh: false,
+  strandCurves: false,
   causticMode: 'approx',
   causticScale: 1450,
   lightPreset: 'single',
@@ -324,6 +340,8 @@ export function resolvePbrRenderExtensions(config: PbrRenderConfigLike): PbrRend
     dispersion: clamp(config.gpgpuPbrRenderDispersion ?? 1, 0, 3),
     cryptomatte: config.gpgpuPbrRenderCryptomatte === true,
     restir: config.gpgpuPbrRenderRestir === true,
+    bvh: config.gpgpuPbrRenderBvh === true,
+    strandCurves: config.gpgpuPbrRenderStrandCurves === true,
     causticMode: normalizePbrCausticMode(config.gpgpuPbrRenderCausticMode),
     causticScale: clamp(config.gpgpuPbrRenderCausticScale ?? 1450, 0, 10000),
     lightPreset: normalizePbrLightPreset(config.gpgpuPbrLightPreset),
@@ -561,6 +579,9 @@ export interface PbrRenderScene {
   /** Phase B extension resolution (PBR-3); unspecified = every
    * extension off (the Phase C behaviour). */
   extensions?: PbrRenderExtensions;
+  /** PBR-W2 bundle B: the hair material; unspecified = the
+   * approved defaults (PBR_HAIR_DEFAULTS). */
+  hair?: PbrHairParams;
   /** Environment rotation (radians) of the prototype. */
   envRot: number;
   camera: PbrRenderCamera;
@@ -600,6 +621,7 @@ export function pbrRenderSceneFromConfig(
 ): PbrRenderScene {
   const material = resolveLayeredPbrMaterial(config);
   const extensions = resolvePbrRenderExtensions(config);
+  const hair = resolvePbrHairParams(config);
   const lightPos: V3 = [
     config.gpgpuLightPosX ?? 0,
     config.gpgpuLightPosY ?? 0,
@@ -626,6 +648,7 @@ export function pbrRenderSceneFromConfig(
     light: keyLight,
     lights: pbrRenderLightsForPreset(extensions.lightPreset, keyLight),
     extensions,
+    hair,
     envRot: 0.6,
     mesh: { center: [...PBR_RENDER_PROTOTYPE_MESH.center] as V3, radius: PBR_RENDER_PROTOTYPE_MESH.radius },
     particles: null,
@@ -778,14 +801,47 @@ export function pbrPrototypeCloudCenters(count = 6000): Float32Array {
 
 // ── Uniform block (TS twin of the WGSL struct layout) ───────
 
-/** Byte size of the KaloPtU uniform struct (480, 16-aligned):
+/** Byte size of the KaloPtU uniform struct (512, 16-aligned):
  * the Phase C block occupies bytes 0..255 unchanged (sampleStart
- * stays at byte 160); the Phase B block appends at byte 256. */
-export const PBR_RENDER_UNIFORM_SIZE = 480;
+ * stays at byte 160); the Phase B block appends at byte 256 and
+ * the PBR-W2 bundle A block (sheen / anisotropy / iridescence)
+ * appends at byte 480. */
+export const PBR_RENDER_UNIFORM_SIZE = 544;
 
 /** Byte offset of the photonTotal field inside the uniform
  * block (the renderer patches it per photon batch). */
 export const PBR_RENDER_PHOTON_TOTAL_OFFSET = 444;
+/** (24): byte offset of the BVH flag words (bvhMode, strandCurves) in the uniform. */
+export const PBR_RENDER_BVH_FLAGS_OFFSET = 512;
+
+/** PBR-W2 bundle B: the hair material of a scene (Chiang 2016
+ * far field, melanin form). Tilt is stored in radians here;
+ * the config key carries degrees. IOR is fixed at 1.55 (the
+ * approved sheet keeps it out of the key set). */
+export interface PbrHairParams {
+  roughness: number;
+  melanin: number;
+  pheomelanin: number;
+  tilt: number;
+}
+
+export const PBR_HAIR_DEFAULTS: PbrHairParams = {
+  roughness: 0.3,
+  melanin: 0.6,
+  pheomelanin: 0.0,
+  tilt: -2 * Math.PI / 180,
+};
+
+export function resolvePbrHairParams(config: PbrRenderConfigLike): PbrHairParams {
+  const num = (v: number | undefined, d: number): number =>
+    (Number.isFinite(v) ? (v as number) : d);
+  return {
+    roughness: num(config.gpgpuHairRoughness, PBR_HAIR_DEFAULTS.roughness),
+    melanin: num(config.gpgpuHairMelanin, PBR_HAIR_DEFAULTS.melanin),
+    pheomelanin: num(config.gpgpuHairPheomelanin, PBR_HAIR_DEFAULTS.pheomelanin),
+    tilt: num(config.gpgpuHairTilt, -2) * Math.PI / 180,
+  };
+}
 
 /** The fog occlusion volume in particle mode (B5): the grid's
  * bounding sphere — the product adaptation of the prototype's
@@ -892,6 +948,19 @@ export function buildPbrRenderUniformData(
   const vol = pbrRenderFogVolume(grid);
   f[116] = vol.center[0]; f[117] = vol.center[1]; f[118] = vol.center[2];
   f[119] = vol.radius;
+  // PBR-W2 bundle A block (bytes 480..511): the wave-2 material
+  // lobes from the scene material, in struct order; the last
+  // float is struct padding.
+  f[120] = m.sheen; f[121] = m.sheenRoughness;
+  f[122] = m.anisotropy; f[123] = m.anisotropyRotation;
+  f[124] = m.iridescence; f[125] = m.iridescenceIor;
+  f[126] = m.iridescenceThickness; f[127] = 0;
+  // PBR-W2 bundle B block (bytes 528..543): the hair material
+  // from the scene, in struct order. Floats 128..131 stay zero
+  // here; the renderer patches the (24) BVH flags there.
+  const hair = scene.hair ?? PBR_HAIR_DEFAULTS;
+  f[132] = hair.roughness; f[133] = hair.melanin;
+  f[134] = hair.pheomelanin; f[135] = hair.tilt;
   return buf;
 }
 
@@ -981,6 +1050,12 @@ struct KaloPtU {
   texScale: f32, texB: f32, causticScale: f32, photonTotal: f32,
   sss: f32, sssRadius: f32, padB1: f32, padB2: f32,
   volCenter: vec3f, volRadius: f32,
+  sheen: f32, sheenRoughness: f32, anisotropy: f32, anisotropyRotation: f32,
+  iridescence: f32, iridescenceIor: f32, iridescenceThickness: f32, padW2A: f32,
+  // (24) block (bytes 512..527): BVH path flags, patched by the
+  // renderer per scene (extension on AND data installed).
+  bvhMode: u32, strandCurves: u32, padBvh1: f32, padBvh2: f32,
+  hairRough: f32, hairMelanin: f32, hairPheo: f32, hairTilt: f32,
 };
 @group(0) @binding(0) var<uniform> u: KaloPtU;
 @group(0) @binding(1) var<storage, read_write> accum: array<f32>;
@@ -993,6 +1068,235 @@ struct KaloPtU {
 @group(0) @binding(8) var<storage, read_write> guideAcc: array<f32>;
 @group(0) @binding(9) var<storage, read_write> cryptoAcc: array<f32>;
 @group(0) @binding(10) var<storage, read> causticGrid: array<u32>;
+// ---- (24): two-level BVH (TLAS over instances, BLAS over
+// triangles) plus a curve BLAS (capsule segments, leaf type 3).
+// Texture-resident packing as in gpgpuPbrBvh.ts. The traversal
+// is the prototype's form (fixed local stacks, guarded loops).
+@group(0) @binding(11) var bvhNodes: texture_2d<f32>;
+@group(0) @binding(12) var bvhTris: texture_2d<f32>;
+@group(0) @binding(13) var bvhTop: texture_2d<f32>;
+@group(0) @binding(14) var bvhInst: texture_2d<f32>;
+@group(0) @binding(15) var bvhCurves: texture_2d<f32>;
+@group(0) @binding(16) var bvhCurveNodes: texture_2d<f32>;
+fn kaloBvhTexel(t: texture_2d<f32>, i: i32) -> vec4f {
+  return textureLoad(t, vec2i(i % 4096, i / 4096), 0);
+}
+struct KaloBvhNode { mn: vec3f, mx: vec3f, a: i32, b: i32, typ: i32 };
+fn kaloBvhNode(t: texture_2d<f32>, i: i32) -> KaloBvhNode {
+  let A = kaloBvhTexel(t, i * 3); let B = kaloBvhTexel(t, i * 3 + 1); let C = kaloBvhTexel(t, i * 3 + 2);
+  return KaloBvhNode(A.xyz, B.xyz, i32(floor(A.w + 0.5)), i32(floor(B.w + 0.5)), i32(floor(C.x + 0.5)));
+}
+fn kaloBvhAabb(mn: vec3f, mx: vec3f, ro: vec3f, ird: vec3f, tMax: f32) -> bool {
+  let t0 = (mn - ro) * ird; let t1 = (mx - ro) * ird;
+  let tsm = min(t0, t1); let tbg = max(t0, t1);
+  let tmin = max(max(tsm.x, tsm.y), tsm.z);
+  let tmax = min(min(tbg.x, tbg.y), tbg.z);
+  return tmax >= max(tmin, 0.0) && tmin < tMax;
+}
+fn kaloBvhTri(ro: vec3f, rd: vec3f, v0: vec3f, v1: vec3f, v2: vec3f, tMax: f32) -> f32 {
+  let e1 = v1 - v0; let e2 = v2 - v0;
+  let pv = cross(rd, e2); let det = dot(e1, pv);
+  if (abs(det) < 1e-9) { return -1.0; }
+  let inv = 1.0 / det;
+  let tv = ro - v0; let uu = dot(tv, pv) * inv;
+  if (uu < -0.000001 || uu > 1.000001) { return -1.0; }
+  let qv = cross(tv, e1); let vv = dot(rd, qv) * inv;
+  if (vv < -0.000001 || uu + vv > 1.000001) { return -1.0; }
+  let t = dot(e2, qv) * inv;
+  if (t > 0.003 && t < tMax) { return t; }
+  return -1.0;
+}
+fn kaloBvhCurve(ro: vec3f, rd: vec3f, p0: vec3f, p1: vec3f, r: f32, tMax: f32, axOut: ptr<function, vec3f>) -> f32 {
+  let d = p1 - p0; let L = length(d); let dh = d / max(L, 1e-6);
+  let m = ro - p0;
+  let rdD = dot(rd, dh); let mD = dot(m, dh);
+  var bestT = -1.0; var bestAx = p0;
+  let a = dot(rd, rd) - rdD * rdD;
+  let bq = dot(rd, m) - rdD * mD;
+  let cq = dot(m, m) - mD * mD - r * r;
+  if (a > 1e-9) {
+    let disc = bq * bq - a * cq;
+    if (disc >= 0.0) {
+      let sq = sqrt(disc);
+      for (var sgn = 0; sgn < 2; sgn++) {
+        let t = (-bq + select(-sq, sq, sgn == 1)) / a;
+        if (t > 0.003 && t < tMax) {
+          let s = mD + t * rdD;
+          if (s >= 0.0 && s <= L && (bestT < 0.0 || t < bestT)) { bestT = t; bestAx = p0 + dh * s; }
+        }
+      }
+    }
+  }
+  for (var cap = 0; cap < 2; cap++) {
+    let cc = select(p0, p1, cap == 1);
+    let oc = ro - cc;
+    let aq = dot(rd, rd); let b2 = dot(oc, rd); let c2 = dot(oc, oc) - r * r;
+    let disc = b2 * b2 - aq * c2;
+    if (disc >= 0.0) {
+      let t = (-b2 - sqrt(disc)) / aq;
+      if (t > 0.003 && t < tMax && (bestT < 0.0 || t < bestT)) { bestT = t; bestAx = cc; }
+    }
+  }
+  *axOut = bestAx;
+  return bestT;
+}
+fn kaloBvhRotYcs(v: vec3f, cs: vec2f) -> vec3f {
+  return vec3f(cs.x * v.x + cs.y * v.z, v.y, -cs.y * v.x + cs.x * v.z);
+}
+struct KaloBvhHit { t: f32, n: vec3f, prim: i32, tan: vec3f, strand: i32, curve: bool };
+fn kaloBlasHit(ro: vec3f, rd: vec3f, tSeed: f32) -> KaloBvhHit {
+  var best = KaloBvhHit(tSeed, vec3f(0.0, 1.0, 0.0), -1, vec3f(0.0, 1.0, 0.0), -1, false);
+  let ird = 1.0 / rd;
+  var stack: array<i32, 40>;
+  var sp = 0; stack[0] = 0; sp = 1;
+  var guard = 0;
+  while (sp > 0 && guard < 512) {
+    guard += 1;
+    sp -= 1; let ni = stack[sp];
+    let nd = kaloBvhNode(bvhNodes, ni);
+    if (!kaloBvhAabb(nd.mn, nd.mx, ro, ird, best.t)) { continue; }
+    if (nd.typ == 1) {
+      for (var k = 0; k < 8; k++) {
+        if (k >= nd.b) { break; }
+        let ti = nd.a + k;
+        let v0 = kaloBvhTexel(bvhTris, ti * 3).xyz;
+        let v1 = kaloBvhTexel(bvhTris, ti * 3 + 1).xyz;
+        let v2 = kaloBvhTexel(bvhTris, ti * 3 + 2).xyz;
+        let t = kaloBvhTri(ro, rd, v0, v1, v2, best.t);
+        if (t > 0.0) {
+          best.t = t; best.prim = ti;
+          best.n = normalize(cross(v1 - v0, v2 - v0));
+        }
+      }
+    } else {
+      if (sp <= 37) { stack[sp] = nd.a; sp += 1; stack[sp] = nd.b; sp += 1; }
+    }
+  }
+  return best;
+}
+fn kaloBlasAny(ro: vec3f, rd: vec3f, tMax: f32) -> bool {
+  let ird = 1.0 / rd;
+  var stack: array<i32, 40>;
+  var sp = 0; stack[0] = 0; sp = 1;
+  var guard = 0;
+  while (sp > 0 && guard < 512) {
+    guard += 1;
+    sp -= 1; let ni = stack[sp];
+    let nd = kaloBvhNode(bvhNodes, ni);
+    if (!kaloBvhAabb(nd.mn, nd.mx, ro, ird, tMax)) { continue; }
+    if (nd.typ == 1) {
+      for (var k = 0; k < 8; k++) {
+        if (k >= nd.b) { break; }
+        let ti = nd.a + k;
+        let t = kaloBvhTri(ro, rd, kaloBvhTexel(bvhTris, ti * 3).xyz, kaloBvhTexel(bvhTris, ti * 3 + 1).xyz, kaloBvhTexel(bvhTris, ti * 3 + 2).xyz, tMax);
+        if (t > 0.0) { return true; }
+      }
+    } else {
+      if (sp <= 37) { stack[sp] = nd.a; sp += 1; stack[sp] = nd.b; sp += 1; }
+    }
+  }
+  return false;
+}
+fn kaloPtTraceBvh(ro: vec3f, rd: vec3f, tSeed: f32) -> KaloBvhHit {
+  var best = KaloBvhHit(tSeed, vec3f(0.0, 1.0, 0.0), -1, vec3f(0.0, 1.0, 0.0), -1, false);
+  let ird = 1.0 / rd;
+  var stack: array<i32, 32>;
+  var sp = 0; stack[0] = 0; sp = 1;
+  var guard = 0;
+  while (sp > 0 && guard < 256) {
+    guard += 1;
+    sp -= 1; let ni = stack[sp];
+    let nd = kaloBvhNode(bvhTop, ni);
+    if (!kaloBvhAabb(nd.mn, nd.mx, ro, ird, best.t)) { continue; }
+    if (nd.typ == 2) {
+      for (var k = 0; k < 8; k++) {
+        if (k >= nd.b) { break; }
+        let ii = nd.a + k;
+        let iA = kaloBvhTexel(bvhInst, ii * 2); let iB = kaloBvhTexel(bvhInst, ii * 2 + 1);
+        let csI = vec2f(iB.x, -iB.y);
+        let roL = kaloBvhRotYcs(ro - iA.xyz, csI) / iA.w;
+        let rdL = kaloBvhRotYcs(rd, csI) / iA.w;
+        let bh = kaloBlasHit(roL, rdL, best.t);
+        if (bh.prim >= 0) {
+          best.t = bh.t; best.prim = bh.prim;
+          best.n = normalize(kaloBvhRotYcs(bh.n, iB.xy));
+          best.tan = normalize(kaloBvhRotYcs(bh.tan, iB.xy));
+          best.strand = bh.strand; best.curve = bh.curve;
+        }
+      }
+    } else {
+      if (sp <= 29) { stack[sp] = nd.a; sp += 1; stack[sp] = nd.b; sp += 1; }
+    }
+  }
+  if (best.prim >= 0 && dot(best.n, rd) > 0.0) { best.n = -best.n; }
+  return best;
+}
+fn kaloPtCurveHit(ro: vec3f, rd: vec3f, tSeed: f32) -> KaloBvhHit {
+  var best = KaloBvhHit(tSeed, vec3f(0.0, 1.0, 0.0), -1, vec3f(0.0, 1.0, 0.0), -1, false);
+  let ird = 1.0 / rd;
+  var stack: array<i32, 40>;
+  var sp = 0; stack[0] = 0; sp = 1;
+  var guard = 0;
+  while (sp > 0 && guard < 512) {
+    guard += 1;
+    sp -= 1; let ni = stack[sp];
+    let nd = kaloBvhNode(bvhCurveNodes, ni);
+    if (!kaloBvhAabb(nd.mn, nd.mx, ro, ird, best.t)) { continue; }
+    if (nd.typ == 3) {
+      for (var k = 0; k < 8; k++) {
+        if (k >= nd.b) { break; }
+        let ci = nd.a + k;
+        let cA = kaloBvhTexel(bvhCurves, ci * 2); let cB = kaloBvhTexel(bvhCurves, ci * 2 + 1);
+        var ax = vec3f(0.0);
+        let t = kaloBvhCurve(ro, rd, cA.xyz, cB.xyz, cA.w, best.t, &ax);
+        if (t > 0.0) {
+          best.t = t; best.prim = ci; best.curve = true;
+          best.strand = i32(floor(cB.w + 0.5));
+          best.tan = normalize(cB.xyz - cA.xyz);
+          best.n = normalize((ro + rd * t) - ax);
+        }
+      }
+    } else {
+      if (sp <= 37) { stack[sp] = nd.a; sp += 1; stack[sp] = nd.b; sp += 1; }
+    }
+  }
+  if (best.prim >= 0 && dot(best.n, rd) > 0.0) { best.n = -best.n; }
+  return best;
+}
+fn kaloPtBvhOccluded(ro: vec3f, rd: vec3f, tMax: f32) -> bool {
+  // Mesh instances via the TLAS any-hit walk.
+  {
+    let ird = 1.0 / rd;
+    var stack: array<i32, 32>;
+    var sp = 0; stack[0] = 0; sp = 1;
+    var guard = 0;
+    while (sp > 0 && guard < 256) {
+      guard += 1;
+      sp -= 1; let ni = stack[sp];
+      let nd = kaloBvhNode(bvhTop, ni);
+      if (!kaloBvhAabb(nd.mn, nd.mx, ro, ird, tMax)) { continue; }
+      if (nd.typ == 2) {
+        for (var k = 0; k < 8; k++) {
+          if (k >= nd.b) { break; }
+          let ii = nd.a + k;
+          let iA = kaloBvhTexel(bvhInst, ii * 2); let iB = kaloBvhTexel(bvhInst, ii * 2 + 1);
+          let csI = vec2f(iB.x, -iB.y);
+          let roL = kaloBvhRotYcs(ro - iA.xyz, csI) / iA.w;
+          let rdL = kaloBvhRotYcs(rd, csI) / iA.w;
+          if (kaloBlasAny(roL, rdL, tMax)) { return true; }
+        }
+      } else {
+        if (sp <= 29) { stack[sp] = nd.a; sp += 1; stack[sp] = nd.b; sp += 1; }
+      }
+    }
+  }
+  if (u.strandCurves > 0u) {
+    let ch = kaloPtCurveHit(ro, rd, tMax);
+    if (ch.prim >= 0) { return true; }
+  }
+  return false;
+}
+
 
 var<private> gSeed: u32;
 fn kaloPtSeed(px: u32, py: u32, s: u32) {
@@ -1060,6 +1364,54 @@ fn kaloPtDGgx(nh: f32, r: f32) -> f32 {
   let a = max(r * r, 1e-3); let a2 = a * a;
   let d = nh * nh * (a2 - 1.0) + 1.0;
   return a2 / (3.14159265 * d * d);
+}
+// PBR-W2 bundle A: the sheen / anisotropy / iridescence lobes
+// (the prototype's adopted Phase B forms; TS twins in
+// lib/gpgpuPbrMaterial.ts). Strength 0 skips each lobe.
+fn kaloPtSheenDV(ndh: f32, ndl: f32, ndv: f32) -> f32 {
+  let aS = clamp(u.sheenRoughness, 0.03, 1.0);
+  let aS2 = aS * aS;
+  let sin2h = max(1.0 - ndh * ndh, 0.0078125);
+  let dCharlie = (2.0 + 1.0 / aS2) * pow(sin2h, 0.5 / aS2) / (2.0 * 3.14159265);
+  let vNeubelt = 1.0 / max(4.0 * (ndl + ndv - ndl * ndv), 1e-4);
+  return dCharlie * vNeubelt;
+}
+fn kaloPtDaniso(N: vec3f, Hv: vec3f, rough: f32) -> f32 {
+  let ndh = max(dot(N, Hv), 0.0);
+  let alpha = max(rough * rough, 1e-4);
+  let aspect = sqrt(max(1.0 - 0.9 * u.anisotropy, 0.01));
+  let ax = max(alpha / aspect, 1e-4);
+  let ay = max(alpha * aspect, 1e-4);
+  var refv = vec3f(0.0, 1.0, 0.0);
+  if (abs(N.y) > 0.9) { refv = vec3f(1.0, 0.0, 0.0); }
+  let T0 = normalize(refv - N * dot(refv, N));
+  let B0 = cross(N, T0);
+  let th = u.anisotropyRotation * 6.2831853;
+  let T = T0 * cos(th) + B0 * sin(th);
+  let B = B0 * cos(th) - T0 * sin(th);
+  let tdh = dot(T, Hv); let bdh = dot(B, Hv);
+  let q = (tdh * tdh) / (ax * ax) + (bdh * bdh) / (ay * ay) + ndh * ndh;
+  return 1.0 / (3.14159265 * ax * ay * q * q);
+}
+fn kaloPtFilmFresnel(cosT: f32) -> vec3f {
+  // The film substrate is this route's scene IOR (u.ior).
+  let n0 = 1.0; let n1 = max(u.iridescenceIor, 1.0); let n2 = u.ior;
+  let sinT0 = sqrt(max(1.0 - cosT * cosT, 0.0));
+  let cosT1 = sqrt(max(1.0 - (sinT0 / n1) * (sinT0 / n1), 0.0));
+  let cosT2 = sqrt(max(1.0 - (sinT0 / n2) * (sinT0 / n2), 0.0));
+  let rs01 = (n0 * cosT - n1 * cosT1) / (n0 * cosT + n1 * cosT1);
+  let rp01 = (n1 * cosT - n0 * cosT1) / (n1 * cosT + n0 * cosT1);
+  let rs12 = (n1 * cosT1 - n2 * cosT2) / (n1 * cosT1 + n2 * cosT2);
+  let rp12 = (n2 * cosT1 - n1 * cosT2) / (n2 * cosT1 + n1 * cosT2);
+  let ph = 4.0 * 3.14159265 * n1 * u.iridescenceThickness * cosT1 / vec3f(650.0, 550.0, 450.0);
+  let ec = cos(ph); let es = sin(ph);
+  let ns = vec3f(rs01) + vec3f(rs12) * ec; let nsi = vec3f(rs12) * es;
+  let ds = vec3f(1.0) + vec3f(rs01 * rs12) * ec; let dsi = vec3f(rs01 * rs12) * es;
+  let Rs = (ns * ns + nsi * nsi) / (ds * ds + dsi * dsi);
+  let np = vec3f(rp01) + vec3f(rp12) * ec; let npi = vec3f(rp12) * es;
+  let dp = vec3f(1.0) + vec3f(rp01 * rp12) * ec; let dpi = vec3f(rp01 * rp12) * es;
+  let Rp = (np * np + npi * npi) / (dp * dp + dpi * dpi);
+  return clamp(0.5 * (Rs + Rp), vec3f(0.0), vec3f(1.0));
 }
 fn kaloPtAces(x: vec3f) -> vec3f {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));
@@ -1181,25 +1533,33 @@ fn kaloPtLightPoint(n: vec3f) -> vec3f {
 }
 fn kaloPtVisToPoint(p: vec3f, targetPoint: vec3f) -> f32 {
   let lv = targetPoint - p; let dl = length(lv); let ld = lv / max(dl, 1e-6);
+  var vis = 1.0;
   if (u.mode > 0.5) {
     let ro2 = kaloPtRotY(p - u.rotCenter, -u.rot) + u.rotCenter;
     let ld2 = kaloPtRotY(ld, -u.rot);
     let h = kaloPtGridHit(ro2, ld2, dl, true);
-    return select(1.0, 0.0, h.y > 0.5);
+    vis = select(1.0, 0.0, h.y > 0.5);
+  } else {
+    let th = kaloPtSphHit(p, ld, u.meshCenter, u.meshRadius);
+    vis = select(1.0, 0.0, th > 1e-3 && th < dl);
   }
-  let th = kaloPtSphHit(p, ld, u.meshCenter, u.meshRadius);
-  return select(1.0, 0.0, th > 1e-3 && th < dl);
+  if (vis > 0.5 && u.bvhMode > 0u && kaloPtBvhOccluded(p, ld, dl)) { vis = 0.0; }
+  return vis;
 }
 fn kaloPtLightVis(p: vec3f) -> f32 {
   let lv = u.lightPosW - p; let dl = length(lv); let ld = lv / max(dl, 1e-6);
+  var vis = 1.0;
   if (u.mode > 0.5) {
     let ro2 = kaloPtRotY(p - u.rotCenter, -u.rot) + u.rotCenter;
     let ld2 = kaloPtRotY(ld, -u.rot);
     let h = kaloPtGridHit(ro2, ld2, dl, true);
-    return select(1.0, 0.0, h.y > 0.5);
+    vis = select(1.0, 0.0, h.y > 0.5);
+  } else {
+    let th = kaloPtSphHit(p, ld, u.meshCenter, u.meshRadius);
+    vis = select(1.0, 0.0, th > 1e-3 && th < dl);
   }
-  let th = kaloPtSphHit(p, ld, u.meshCenter, u.meshRadius);
-  return select(1.0, 0.0, th > 1e-3 && th < dl);
+  if (vis > 0.5 && u.bvhMode > 0u && kaloPtBvhOccluded(p, ld, dl)) { vis = 0.0; }
+  return vis;
 }
 // ── Phase B helpers (PBR-3) ────────────────────────────────
 // Disc-sampled point on an arbitrary light of the B1 array
@@ -1356,6 +1716,117 @@ fn kaloPtSampleFog(ro: ptr<function, vec3f>, rd: ptr<function, vec3f>, tMax: f32
   return false;
 }
 struct KaloPtTraceOut { col: vec3f, aov: vec3f, depth: f32, idv: f32, gn: vec3f, gd: f32, ckey: f32 };
+
+// PBR-W2 bundle B: hair BSDF (Chiang 2016 far field, melanin
+// form), evaluated at curve hits. Longitudinal lobes are
+// Gaussians in sin(theta) with tilted-incidence centres
+// (width ratios 1 : 0.707 : 1.414 after PBRT). The azimuthal
+// part runs the exact 2D optics of the circular section
+// (refraction in, chord absorption, internal reflection,
+// refraction out) for the R / TT / TRT classes, scored
+// against the light's azimuth with a Gaussian of width
+// betaN (the production approximation in place of the exact
+// Jacobian). Absorption from melanin (Chiang / d'Eon
+// coefficients); IOR fixed at 1.55. Continuation sampling
+// covers the R class only (recorded truncation).
+fn kaloHairSigmaA() -> vec3f {
+  let eu = vec3f(0.419, 0.697, 1.370);
+  let ph = vec3f(0.187, 0.404, 1.050);
+  return mix(eu, ph, clamp(u.hairPheo, 0.0, 1.0)) * (u.hairMelanin * 2.2);
+}
+fn kaloHairFresnel(cosI: f32) -> f32 {
+  let f0 = 0.046647;
+  return f0 + (1.0 - f0) * pow(1.0 - clamp(cosI, 0.0, 1.0), 5.0);
+}
+struct KaloHairPath { outA: vec2f, att: vec3f, ok: bool };
+fn kaloHairPath2D(p: i32, a: vec2f, sigA: vec3f) -> KaloHairPath {
+  var res = KaloHairPath(vec2f(0.0), vec3f(0.0), false);
+  let nE = vec2f(1.0, 0.0);
+  let cosI = clamp(-a.x, 0.0, 1.0);
+  let Fi = kaloHairFresnel(cosI);
+  if (p == 0) {
+    res.outA = reflect(a, nE);
+    res.att = vec3f(Fi);
+    res.ok = true;
+    return res;
+  }
+  let t1 = refract(a, nE, 1.0 / 1.55);
+  if (dot(t1, t1) < 0.5) { return res; }
+  let e1 = vec2f(1.0, 0.0);
+  let s1 = -2.0 * dot(e1, t1);
+  let e2 = e1 + t1 * s1;
+  let cos2 = clamp(dot(t1, e2), 0.0, 1.0);
+  let F2 = kaloHairFresnel(cos2);
+  if (p == 1) {
+    let t2 = refract(t1, -e2, 1.55);
+    if (dot(t2, t2) < 0.5) { return res; }
+    res.outA = t2;
+    res.att = vec3f((1.0 - Fi) * (1.0 - F2)) * exp(-sigA * s1);
+    res.ok = true;
+    return res;
+  }
+  let t2i = reflect(t1, e2);
+  let s2 = -2.0 * dot(e2, t2i);
+  let e3 = e2 + t2i * s2;
+  let t3 = refract(t2i, -e3, 1.55);
+  if (dot(t3, t3) < 0.5) { return res; }
+  let cos3 = clamp(dot(t2i, e3), 0.0, 1.0);
+  let F3 = kaloHairFresnel(cos3);
+  res.outA = t3;
+  res.att = vec3f((1.0 - Fi) * F2 * (1.0 - F3)) * exp(-sigA * (s1 + s2));
+  res.ok = true;
+  return res;
+}
+fn kaloHairGaussSin(x: f32, c: f32, beta: f32) -> f32 {
+  let d = x - c;
+  return exp(-d * d / (2.0 * beta * beta)) / (beta * 2.5066283);
+}
+fn kaloHairEval(T: vec3f, U: vec3f, rd: vec3f, L: vec3f) -> vec3f {
+  let W = normalize(cross(T, U));
+  let si = dot(rd, T);
+  let ci = sqrt(max(1.0 - si * si, 0.0));
+  var aIn = vec2f(dot(rd, U), dot(rd, W));
+  let al = length(aIn);
+  if (al < 1e-5) { return vec3f(0.0); }
+  aIn /= al;
+  let sigA = kaloHairSigmaA();
+  let so = dot(L, T);
+  let aOutL = vec2f(dot(L, U), dot(L, W));
+  let lo = length(aOutL);
+  let betaM = max(u.hairRough, 0.02);
+  let betaN = 0.22 + betaM * 0.8;
+  let ta = u.hairTilt;
+  var f = vec3f(0.0);
+  for (var p = 0; p < 3; p++) {
+    let hp2 = kaloHairPath2D(p, aIn, sigA);
+    if (!hp2.ok || lo < 1e-5) { continue; }
+    var cen = 0.0; var bet = betaM;
+    if (p == 0) { cen = -si * cos(2.0 * ta) + ci * sin(2.0 * ta); bet = betaM; }
+    if (p == 1) { cen = -si / 1.55 + ci * ta * 0.5; bet = betaM * 0.7071; }
+    if (p == 2) { cen = -si * cos(3.0 * ta) + ci * sin(3.0 * ta); bet = betaM * 1.4142; }
+    let mp = kaloHairGaussSin(so, cen, bet);
+    let cosD = clamp(dot(hp2.outA, aOutL / lo), -1.0, 1.0);
+    let dAng = acos(cosD);
+    let nAz = exp(-dAng * dAng / (2.0 * betaN * betaN)) / (betaN * 2.5066283);
+    f += hp2.att * (mp * nAz);
+  }
+  return f / max(ci, 0.25);
+}
+fn kaloHairDirect(hp: vec3f, T: vec3f, U: vec3f, rd: vec3f, tint: vec3f) -> vec3f {
+  var sum = vec3f(0.0);
+  for (var li = 0; li < 4; li++) {
+    if (li >= i32(u.lightCount)) { break; }
+    let lg = u.lights[li];
+    let lp = kaloPtLightPointAt(lg, hp);
+    var lv = lp - hp; let dl = length(lv); let ld = lv / max(dl, 1e-6);
+    let vis = kaloPtVisToPoint(hp + U * 0.03, lp);
+    if (vis <= 0.001) { continue; }
+    let att = lg.intensity / (1.0 + 0.012 * dl * dl);
+    sum += lg.col * tint * kaloHairEval(T, U, rd, ld) * (att * vis);
+  }
+  return sum;
+}
+
 fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
   var out: KaloPtTraceOut;
   out.col = vec3f(0.0); out.aov = vec3f(0.0); out.depth = 0.0; out.idv = 0.0;
@@ -1396,6 +1867,10 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
   for (var b = 0; b < 9; b++) {
     if (b > nB) { break; }
     var hitT = 1e30; var hitN = vec3f(0.0, 1.0, 0.0); var isGround = false; var hitP = vec3f(0.0); var hitIdx = -1.0;
+    // (24): BVH hit state. hitTan / hitStrand are the hit record
+    // the hair BSDF (bundle B) consumes; in this unit a curve hit
+    // shades with the subject material's opaque form.
+    var hitBvh = false; var hitCurve = false; var hitStrand = -1; var hitTan = vec3f(0.0, 1.0, 0.0);
     if (u.mode > 0.5) {
       // Cloud ray: rotate the camera ray into the grid's rest
       // frame, then intersect unrotated particles.
@@ -1417,6 +1892,24 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
     if (abs(rd.y) > 1e-6) {
       let tg = -ro.y / rd.y;
       if (tg > 1e-3 && tg < hitT) { hitT = tg; hitP = ro + rd * tg; hitN = vec3f(0.0, 1.0, 0.0); isGround = true; hitIdx = -1.0; }
+    }
+    // (24): BVH geometry competes on t with the analytic /
+    // grid / ground hits above (world space in both modes).
+    if (u.bvhMode > 0u) {
+      let bh = kaloPtTraceBvh(ro, rd, hitT);
+      if (bh.prim >= 0) {
+        hitT = bh.t; hitP = ro + rd * hitT; hitN = bh.n;
+        isGround = false; hitIdx = -1.0;
+        hitBvh = true; hitCurve = false; hitStrand = bh.strand; hitTan = bh.tan;
+      }
+      if (u.strandCurves > 0u) {
+        let ch = kaloPtCurveHit(ro, rd, hitT);
+        if (ch.prim >= 0) {
+          hitT = ch.t; hitP = ro + rd * hitT; hitN = ch.n;
+          isGround = false; hitIdx = -1.0;
+          hitBvh = true; hitCurve = true; hitStrand = ch.strand; hitTan = ch.tan;
+        }
+      }
     }
     // The hit sphere (centre + radius) for the SSS walk: the
     // mesh sphere, or the hit particle rotated into world
@@ -1494,7 +1987,36 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
     // F3) and nothing measurable on the single mesh sphere.
     let vis = kaloPtVisToPoint(hitP + n * 0.03, lp);
     let att = u.lights[0].intensity / (1.0 + 0.012 * dl * dl);
-    if (isGround) {
+    if (hitCurve) {
+      // PBR-W2 bundle B: the hair BSDF replaces the surface
+      // shading at curve hits. Direct light via the Chiang
+      // evaluation over all lights (visibility carries the
+      // (24) BVH occlusion); continuation sampled from the
+      // R class only (recorded truncation). Hair rides
+      // neither AOV bucket (the prototype's recorded form).
+      out.col += thr * kaloHairDirect(hitP, hitTan, hitN, rd, specTintV);
+      let W2 = normalize(cross(hitTan, hitN));
+      var aIn2 = vec2f(dot(rd, hitN), dot(rd, W2));
+      let al2 = length(aIn2);
+      if (al2 < 1e-5) { thr = vec3f(0.0); }
+      else {
+        aIn2 /= al2;
+        let hpR = kaloHairPath2D(0, aIn2, kaloHairSigmaA());
+        let si2 = dot(rd, hitTan);
+        let ci2 = sqrt(max(1.0 - si2 * si2, 0.0));
+        let cenR = -si2 * cos(2.0 * u.hairTilt) + ci2 * sin(2.0 * u.hairTilt);
+        let g1 = max(kaloPtRnd(), 1e-6);
+        let g2 = kaloPtRnd();
+        let gs = sqrt(-2.0 * log(g1)) * cos(6.2831853 * g2);
+        let soS = clamp(cenR + gs * max(u.hairRough, 0.02), -0.999, 0.999);
+        let coS = sqrt(1.0 - soS * soS);
+        rd = normalize(hitTan * soS + (hitN * hpR.outA.x + W2 * hpR.outA.y) * coS);
+        thr *= hpR.att / max(ci2, 0.25);
+        ro = hitP + hitN * 0.02;
+        lastSpec = true;
+        inside = false;
+      }
+    } else if (isGround) {
       // The caustic term is added ungated: it is light that
       // arrives THROUGH the sphere, so multiplying it by the
       // ground point's direct-light visibility would cancel it
@@ -1589,12 +2111,25 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
           if (ndl2 <= 0.0) { continue; }
           let att2 = lg.intensity / (1.0 + 0.012 * dl2 * dl2);
           let hv2 = normalize(v + ld2);
-          let sp2 = kaloPtDGgx(max(dot(n, hv2), 0.0), rough) * pow(max(dot(n, hv2), 0.0), 3.0);
+          let ndh2r = max(dot(n, hv2), 0.0);
+          var dgr = kaloPtDGgx(ndh2r, rough);
+          if (u.anisotropy > 0.001) { dgr = kaloPtDaniso(n, hv2, rough); }
+          let sp2 = dgr * pow(ndh2r, 3.0);
           // FIX-F6-GLASS: the prototype's (1 - transmission)
           // gate on the direct diffuse — the reservoir target
           // carries the same diffuse as the plain loop below.
           let cd = albT * (1.0 - metal) * (1.0 - trans) * ndl2 * att2 * lg.col * specTintV;
-          let cs = f0 * sp2 * 6.0 * ndl2 * att2 * lg.col * specTintV;
+          var f0r = f0;
+          if (u.iridescence > 0.001) {
+            f0r = mix(f0, kaloPtFilmFresnel(max(dot(hv2, v), 0.0)), u.iridescence * (1.0 - metal));
+          }
+          var cs = f0r * sp2 * 6.0 * ndl2 * att2 * lg.col * specTintV;
+          if (u.sheen > 0.001) {
+            // The candidate carries the same sheen lobe as the
+            // plain loop (the Wave2-18 rule), in the plain
+            // loop's own folded form.
+            cs += albT * kaloPtSheenDV(ndh2r, ndl2, max(dot(n, v), 0.0)) * ndl2 * att2 * lg.col * specTintV * 3.14159265 * u.sheen;
+          }
           let phat = max(cd.r + cs.r, max(cd.g + cs.g, cd.b + cs.b));
           if (phat <= 0.0) { continue; }
           wSum += phat;
@@ -1624,13 +2159,24 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
           // replacing f0 * D * ndh^3 * 6.0 with no ndl factor.
           let ndh2 = max(dot(n, hv2), 0.0);
           let hdv2 = max(dot(hv2, v), 0.0);
-          let fres2 = f0 + (vec3f(1.0) - f0) * pow(1.0 - hdv2, 5.0);
-          let sp2v = fres2 * (kaloPtDGgx(ndh2, rough) * 0.22 * 3.14159265 * ndl2);
+          var fres2 = f0 + (vec3f(1.0) - f0) * pow(1.0 - hdv2, 5.0);
+          if (u.iridescence > 0.001) {
+            fres2 = mix(fres2, kaloPtFilmFresnel(hdv2), u.iridescence * (1.0 - metal));
+          }
+          var dSpc2 = kaloPtDGgx(ndh2, rough);
+          if (u.anisotropy > 0.001) { dSpc2 = kaloPtDaniso(n, hv2, rough); }
+          let sp2v = fres2 * (dSpc2 * 0.22 * 3.14159265 * ndl2);
           // FIX-F6-GLASS: the prototype's (1 - transmission)
           // gate on the direct diffuse (a fully transmissive
           // surface has no direct diffuse of its own).
           dirDif += thr * (albT * (1.0 - metal) * (1.0 - trans) * ndl2) * vis2 * att2 * lg.col * specTintV;
           dirSpc += thr * sp2v * vis2 * att2 * lg.col * specTintV;
+          if (u.sheen > 0.001) {
+            // PBR-W2 (15): Charlie + Neubelt sheen on the
+            // surface albedo, the prototype's folded form; it
+            // rides the specular side (the AOV split follows).
+            dirSpc += thr * albT * kaloPtSheenDV(ndh2, ndl2, max(dot(n, v), 0.0)) * ndl2 * vis2 * att2 * lg.col * specTintV * 3.14159265 * u.sheen;
+          }
         }
       }
       let dirAll = dirDif + dirSpc;
@@ -1647,7 +2193,7 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
       // particle and the term came from a sphere the path never
       // touched. The formula is unchanged - the gate only keeps
       // the term from standing where its geometry does not exist.
-      if (trans > 0.01 && b == 0 && front && u.causticMode == 0u && u.mode < 0.5) {
+      if (trans > 0.01 && b == 0 && front && !hitBvh && u.causticMode == 0u && u.mode < 0.5) {
         let refr = refract(rd, n, 1.0 / iorL);
         if (dot(refr, refr) > 0.5) {
           let exitP = hitP + refr * (u.meshRadius * 1.15);
@@ -1667,13 +2213,13 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
       let fsch = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
       // BSDF sampling: the B4 SSS walk first while it stands,
       // then the transmission branch, else GGX / cosine.
-      if (u.sss > 0.0 && kaloPtRnd() < u.sss) {
+      if (u.sss > 0.0 && !hitBvh && kaloPtRnd() < u.sss) {
         var nro = ro; var nrd = rd; var nthr = thr;
         let sssOk = kaloPtWalkSss(hitP, n, front, hitC, hitR, clamp(albT, vec3f(0.02), vec3f(1.0)), &nro, &nrd, &nthr);
         ro = nro; rd = nrd; thr = nthr; lastSpec = false;
         inside = false;
         if (!sssOk) { break; }
-      } else if (trans > 0.01 && metal < 0.5 && kaloPtRnd() < trans) {
+      } else if (trans > 0.01 && metal < 0.5 && !hitBvh && kaloPtRnd() < trans) {
         // FIX-F6-GLASS: the prototype's transmission branch
         // form — metallic gate, a Schlick split to a mirror
         // reflection inside the branch, a per-path hero band
@@ -1883,6 +2429,12 @@ struct KaloPtU {
   texScale: f32, texB: f32, causticScale: f32, photonTotal: f32,
   sss: f32, sssRadius: f32, padB1: f32, padB2: f32,
   volCenter: vec3f, volRadius: f32,
+  sheen: f32, sheenRoughness: f32, anisotropy: f32, anisotropyRotation: f32,
+  iridescence: f32, iridescenceIor: f32, iridescenceThickness: f32, padW2A: f32,
+  // (24) block (bytes 512..527): BVH path flags, patched by the
+  // renderer per scene (extension on AND data installed).
+  bvhMode: u32, strandCurves: u32, padBvh1: f32, padBvh2: f32,
+  hairRough: f32, hairMelanin: f32, hairPheo: f32, hairTilt: f32,
 };
 @group(0) @binding(0) var<uniform> u: KaloPtU;
 @group(0) @binding(1) var<storage, read_write> causticGridW: array<atomic<u32>>;
@@ -2048,6 +2600,14 @@ fn kaloPtPresentVs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
 // to the raster export (the acceptance rule: this renderer only
 // ever ADDS a path).
 
+interface PbrGpuTexture {
+  createView: () => PbrGpuTextureView;
+  destroy?: () => void;
+}
+// A texture view is passed to a bind group as the resource
+// itself (the WebGPU binding-resource union), unlike buffers
+// which ride in a { buffer } record.
+type PbrGpuTextureView = object;
 interface PbrGpuBuffer {
   destroy?: () => void;
   mapAsync?: (mode: number) => Promise<void>;
@@ -2057,12 +2617,14 @@ interface PbrGpuBuffer {
 interface PbrGpuDevice {
   queue: {
     writeBuffer: (b: PbrGpuBuffer, off: number, data: ArrayBuffer) => void;
+    writeTexture: (dest: { texture: PbrGpuTexture }, data: ArrayBuffer, layout: { bytesPerRow: number; rowsPerImage: number }, size: [number, number]) => void;
     submit: (cmds: unknown[]) => void;
   };
   createBuffer: (desc: { size: number; usage: number }) => PbrGpuBuffer;
   createShaderModule: (desc: { code: string }) => unknown;
   createComputePipeline: (desc: { layout: string; compute: { module: unknown; entryPoint: string } }) => { getBindGroupLayout: (i: number) => unknown };
-  createBindGroup: (desc: { layout: unknown; entries: Array<{ binding: number; resource: { buffer: PbrGpuBuffer } }> }) => unknown;
+  createTexture: (desc: { size: [number, number]; format: string; usage: number }) => PbrGpuTexture;
+  createBindGroup: (desc: { layout: unknown; entries: Array<{ binding: number; resource: { buffer: PbrGpuBuffer } | PbrGpuTextureView }> }) => unknown;
   createCommandEncoder: () => {
     beginComputePass: () => { setPipeline: (p: unknown) => void; setBindGroup: (i: number, g: unknown) => void; dispatchWorkgroups: (x: number, y: number) => void; end: () => void };
     copyBufferToBuffer: (s: PbrGpuBuffer, so: number, d: PbrGpuBuffer, dof: number, size: number) => void;
@@ -2096,9 +2658,21 @@ export async function requestPbrRenderDevice(): Promise<unknown | null> {
   return adapter.requestDevice({ requiredLimits: { maxStorageBuffersPerShaderStage: limits.maxStorageBuffersPerShaderStage } });
 }
 
+export interface PbrBvhInstall {
+  blas: PackedBlas;
+  tlas: PackedTlas;
+}
+
 export interface PbrRenderer {
   /** Write the scene uniform for the next accumulation batch. */
   setScene(scene: PbrRenderScene, params: PbrRenderParams, sampleStart: number): void;
+  /** (24): install (or clear, with null) the BVH mesh data
+   *  (BLAS + TLAS). The path stands only while data is installed
+   *  AND the scene's bvh extension is on. */
+  setBvhData(data: PbrBvhInstall | null): void;
+  /** (24): install (or clear, with null) the strand curve BLAS
+   *  (the supply bridge's packed output). */
+  setStrandCurveData(data: PackedCurveBlas | null): void;
   /** Accumulate `samples` more samples per pixel (batches of 4). */
   accumulate(samples: number): void;
   /** Total samples accumulated so far per pixel. */
@@ -2175,6 +2749,27 @@ export function createPbrRenderer(device: unknown, resXIn: number, resYIn: numbe
     cells: mk(gridMinBytes.cells, PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_DST),
     entries: mk(gridMinBytes.entries, PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_DST),
   };
+  // (24): BVH textures. The layout is the prototype's texture-
+  // resident packing (see gpgpuPbrBvh.ts); 1x1 dummies stand in
+  // until data is installed so the bind group always validates,
+  // mirroring the grid buffers' minimum-size dummies.
+  const BVH_TEX_USAGE = 0x04 | 0x02; // TEXTURE_BINDING | COPY_DST
+  const mkBvhTex = (w: number, h: number): PbrGpuTexture =>
+    dev.createTexture({ size: [w, h], format: 'rgba32float', usage: BVH_TEX_USAGE });
+  // Mock devices (the GL test harness) may lack createTexture;
+  // the dummy view is then a placeholder object — a real device
+  // always provides createTexture, and installs require it.
+  const dummyView: PbrGpuTextureView = typeof dev.createTexture === 'function'
+    ? mkBvhTex(1, 1).createView()
+    : {};
+  let bvhTexReal: { nodes: PbrGpuTexture; tris: PbrGpuTexture; top: PbrGpuTexture; inst: PbrGpuTexture } | null = null;
+  let curveTexReal: { curves: PbrGpuTexture; curveNodes: PbrGpuTexture } | null = null;
+  let bvhViews = { nodes: dummyView, tris: dummyView, top: dummyView, inst: dummyView, curves: dummyView, curveNodes: dummyView };
+  let bvhInstalled = false;
+  let curveInstalled = false;
+  const writeBvhTex = (tex: PbrGpuTexture, data: Float32Array, h: number): void => {
+    dev.queue.writeTexture({ texture: tex }, data.buffer as ArrayBuffer, { bytesPerRow: 4096 * 16, rowsPerImage: h }, [4096, h]);
+  };
   const module_ = dev.createShaderModule({ code: PBR_RENDER_COMPUTE_WGSL });
   const pipeline = dev.createComputePipeline({ layout: 'auto', compute: { module: module_, entryPoint: 'kaloPtMain' } });
   const photonModule = dev.createShaderModule({ code: PBR_RENDER_PHOTON_WGSL });
@@ -2214,6 +2809,12 @@ export function createPbrRenderer(device: unknown, resXIn: number, resYIn: numbe
         { binding: 8, resource: { buffer: guideBuf } },
         { binding: 9, resource: { buffer: cryptoBuf } },
         { binding: 10, resource: { buffer: causticBuf } },
+        { binding: 11, resource: bvhViews.nodes },
+        { binding: 12, resource: bvhViews.tris },
+        { binding: 13, resource: bvhViews.top },
+        { binding: 14, resource: bvhViews.inst },
+        { binding: 15, resource: bvhViews.curves },
+        { binding: 16, resource: bvhViews.curveNodes },
       ],
     });
   };
@@ -2250,12 +2851,56 @@ export function createPbrRenderer(device: unknown, resXIn: number, resYIn: numbe
   };
 
   return {
+    setBvhData(data) {
+      if (!data) {
+        bvhInstalled = false;
+        bvhViews = { ...bvhViews, nodes: dummyView, tris: dummyView, top: dummyView, inst: dummyView };
+        rebuildBindGroup();
+        return;
+      }
+      if (!bvhTexReal) {
+        bvhTexReal = { nodes: mkBvhTex(4096, 64), tris: mkBvhTex(4096, 64), top: mkBvhTex(4096, 16), inst: mkBvhTex(4096, 4) };
+      }
+      writeBvhTex(bvhTexReal.nodes, data.blas.nodesData, 64);
+      writeBvhTex(bvhTexReal.tris, data.blas.trisData, 64);
+      writeBvhTex(bvhTexReal.top, data.tlas.topData, 16);
+      writeBvhTex(bvhTexReal.inst, data.tlas.instData, 4);
+      bvhViews = { ...bvhViews, nodes: bvhTexReal.nodes.createView(), tris: bvhTexReal.tris.createView(), top: bvhTexReal.top.createView(), inst: bvhTexReal.inst.createView() };
+      bvhInstalled = true;
+      rebuildBindGroup();
+    },
+    setStrandCurveData(data) {
+      if (!data) {
+        curveInstalled = false;
+        bvhViews = { ...bvhViews, curves: dummyView, curveNodes: dummyView };
+        rebuildBindGroup();
+        return;
+      }
+      if (!curveTexReal) {
+        curveTexReal = { curves: mkBvhTex(4096, 16), curveNodes: mkBvhTex(4096, 64) };
+      }
+      writeBvhTex(curveTexReal.curves, data.curvesData, 16);
+      writeBvhTex(curveTexReal.curveNodes, data.nodesData, 64);
+      bvhViews = { ...bvhViews, curves: curveTexReal.curves.createView(), curveNodes: curveTexReal.curveNodes.createView() };
+      curveInstalled = true;
+      rebuildBindGroup();
+    },
     setScene(scene, params, sampleStart) {
       dev.queue.writeBuffer(uniformBuf, 0, buildPbrRenderUniformData(scene, params, sampleStart, resX, resY));
       sampleCursor = sampleStart;
       currentScene = scene;
       currentParams = params;
       patchPhotonTotal();
+      // (24): the BVH flag words are patched like the photon
+      // total: the path stands only when the extension is on AND
+      // data is installed.
+      {
+        const fb = new ArrayBuffer(8);
+        const fu = new Uint32Array(fb);
+        fu[0] = scene.extensions?.bvh === true && bvhInstalled ? 1 : 0;
+        fu[1] = scene.extensions?.strandCurves === true && curveInstalled ? 1 : 0;
+        dev.queue.writeBuffer(uniformBuf, PBR_RENDER_BVH_FLAGS_OFFSET, fb);
+      }
       if (scene.particles && scene.particles !== uploadedGrid) {
         const g = scene.particles;
         const swap = (old: PbrGpuBuffer, bytes: ArrayBuffer, minBytes: number): PbrGpuBuffer => {

@@ -142,6 +142,28 @@ export interface ResolvedLiquid {
    *  LIQUID_EXPLODE_SPEED · √λ, derived at resolution.
    *  At λ=1 it is LIQUID_EXPLODE_SPEED exactly. */
   explodeSpeed: number;
+  /** Paper-form Jacobi update relaxation at the start of
+   *  the ω window (stage6 L2 ω adoption): the update
+   *  coefficient of liquidPaperPressureStage /
+   *  liquidPaperPressureStageEta ramps linearly from this
+   *  value back to LIQUID_PAPER_RELAXATION over the first
+   *  paperOmegaWindowFrames frames of a pressure state's
+   *  life (see liquidPaperOmegaForFrame). A solver
+   *  constant carried on the resolution — like
+   *  LIQUID_PAPER_RELAXATION itself, it is NOT a config
+   *  key: the adoption corrects the solver's mathematics,
+   *  it is not a user feature, and it is always on. At
+   *  LIQUID_PAPER_RELAXATION the ramp is the identity and
+   *  the form is the pre-adoption solver, byte for byte. */
+  paperOmegaStart: number;
+  /** Length of the ω window in frames, counted from the
+   *  pressure state's creation (the moment the initial
+   *  configuration is placed; a scene restart restarts
+   *  the window). The registered readings are all at
+   *  dt = 1/60, where the frame count and the solver time
+   *  agree; widening the form to variable dt would need
+   *  the key re-based on solver time. */
+  paperOmegaWindowFrames: number;
 }
 
 export const LIQUID_ITERATIONS_MIN = 1;
@@ -256,6 +278,8 @@ export function resolveLiquid(
     froudeScale,
     maxSpeed: LIQUID_MAX_SPEED * froudeSqrt,
     explodeSpeed: LIQUID_EXPLODE_SPEED * froudeSqrt,
+    paperOmegaStart: LIQUID_PAPER_OMEGA_START,
+    paperOmegaWindowFrames: LIQUID_PAPER_OMEGA_WINDOW_FRAMES,
   };
 }
 
@@ -1296,8 +1320,59 @@ export function liquidStatesFromFrame(
 
 /** Warm-start / Jacobi relaxation of the reference solver:
  *  p/ρ² starts at 0.5 × its previous value and each
- *  iteration moves it by 0.5 × residual × factor. */
+ *  iteration moves it by 0.5 × residual × factor. The
+ *  warm-start seed keeps this value at every frame; the
+ *  UPDATE coefficient is windowed (see
+ *  LIQUID_PAPER_OMEGA_START). */
 export const LIQUID_PAPER_RELAXATION = 0.5;
+/** Start value of the windowed Jacobi update relaxation ω
+ *  (stage6 L2 ω adoption, design
+ *  STAGE6_L2_OMEGA_ADOPTION_DESIGN_20261207, gate approval
+ *  2026-12-07): for the first
+ *  LIQUID_PAPER_OMEGA_WINDOW_FRAMES frames of a pressure
+ *  state's life the update coefficient ramps linearly
+ *  from this value back to LIQUID_PAPER_RELAXATION; from
+ *  the window's end on it IS LIQUID_PAPER_RELAXATION, so
+ *  the settled state's mathematics is the pre-adoption
+ *  solver unchanged. The mechanism reading it answers
+ *  (measured by the ω strength scan, ω0 = 0.25 / 0.125 /
+ *  0.0625): solving the pressure system at full strength
+ *  against the initial configuration manufactures a
+ *  correction overshoot that becomes part of the
+ *  pool/product density-error floor; the path-dependent
+ *  share is real but bounded (~0.03 of settled level),
+ *  and most of the floor remains a property of the
+ *  settled state. 0.125 is the scan's measured point
+ *  inside the gate-fixed candidate region [0.125, 0.25]
+ *  (at 0.125 the gains had not yet shrunk, the iteration
+ *  increment is at the map's interior minimum, and the
+ *  interior shrinkage is the region's largest). A solver
+ *  constant, not a config key (see
+ *  ResolvedLiquid.paperOmegaStart). */
+export const LIQUID_PAPER_OMEGA_START = 0.125;
+/** Window length of the ω ramp, in frames counted from
+ *  the pressure state's creation. 60 frames is the
+ *  measured generation window: frames 1–60 hold ~all of
+ *  the transient's clamp contact and of the accounting's
+ *  generation term. */
+export const LIQUID_PAPER_OMEGA_WINDOW_FRAMES = 60;
+
+/** The Jacobi update relaxation ω for the frame with
+ *  1-based index `frame` in a pressure state's life:
+ *  ω(f) = ω0 + (LIQUID_PAPER_RELAXATION − ω0)·(f−1)/(W−1)
+ *  for f < W, and LIQUID_PAPER_RELAXATION for f ≥ W
+ *  (W = the resolved window length). Constant within a
+ *  frame — every substep and both stages of the frame
+ *  use the same value. With ω0 = LIQUID_PAPER_RELAXATION
+ *  the value is LIQUID_PAPER_RELAXATION at every frame,
+ *  exactly (the disabled form of the adoption design's
+ *  verification, a test-level check, not a setting). */
+export function liquidPaperOmegaForFrame(liquid: ResolvedLiquid, frame: number): number {
+  const start = liquid.paperOmegaStart;
+  const window = liquid.paperOmegaWindowFrames;
+  if (!(frame < window)) return LIQUID_PAPER_RELAXATION;
+  return start + (LIQUID_PAPER_RELAXATION - start) * (frame - 1) / (window - 1);
+}
 /** Relative size of the factor guard: the guard threshold
  *  is this fraction of the scene's own denominator scale
  *  (see liquidPaperFactorEpsilon), so its effect is the
@@ -1462,21 +1537,82 @@ function liquidPaperPairGradients(
   return { gradX, gradY, gradZ };
 }
 
-/** Density ρ_i = m · (W(0) + Σ_j W_ij), 3D Poly6. */
+/** Reference-factor (material keying) compensation
+ *  strength (a solver constant, not a settings key):
+ *  1 = the corrected form; 0 = the estimator returns its
+ *  current form unchanged (the disabled form — the
+ *  assignment is never consulted, so the current form is
+ *  returned exactly). */
+export const LIQUID_PAPER_REFERENCE_MATERIAL_COMPENSATION = 1;
+
+/** The reference-lattice field of one scene: the current
+ *  estimator's own readings on the scene's initial lattice
+ *  placement, normalised by the calibrated rest density,
+ *  γ(k) = ρ_ref(k) / ρ0, held in the scene's grid order
+ *  (z layers outer, y rows, x fastest). The field is the
+ *  construction material of the per-particle assignment
+ *  (liquidPaperReferenceAssignment3D); it is never looked
+ *  up by position at run time. */
+export interface LiquidPaperReferenceField3D {
+  originX: number;
+  originY: number;
+  originZ: number;
+  spacing: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  gamma: Float64Array;
+}
+
+/** Density ρ_i = m · (W(0) + Σ_j W_ij), 3D Poly6.
+ *
+ *  With a per-particle reference assignment given (and
+ *  the compensation strength not 0), each reading is
+ *  divided by the factor assigned to that particle at
+ *  scene resolution, ρ̂_i = ρ_i / γ_i: the reference-
+ *  factor boundary compensation in its material-keying
+ *  form. γ_i = γ(k_i) is the reference field's value at
+ *  the lattice point particle i occupied in the initial
+ *  placement — a resolved constant carried by the
+ *  particle, constant along its trajectory (dγ_i/dt = 0
+ *  identically; no velocity-coupled source term exists).
+ *  The lookup reads the particle's index and the
+ *  assignment only: neither the current density nor the
+ *  current position is an input, so the corrected
+ *  estimator is a pure function of the configuration
+ *  and the particles' identities. Its meaning becomes
+ *  the density relative to the particle's own initial
+ *  neighbourhood. With no assignment, or strength 0,
+ *  the current form is returned unchanged (the
+ *  accumulation order is untouched). */
 export function liquidPaperComputeDensity3D(
   pairs: LiquidPairs3D,
   particleCount: number,
   mass: number,
   supportRadius: number,
+  referenceGamma: Float64Array | null = null,
+  strength: number = LIQUID_PAPER_REFERENCE_MATERIAL_COMPENSATION,
 ): Float64Array {
   const rho = new Float64Array(particleCount).fill(mass * liquidPaperKernelW(0, supportRadius));
   for (let p = 0; p < pairs.count; p += 1) {
     rho[pairs.idxI[p]] += mass * liquidPaperKernelW(pairs.dist[p], supportRadius);
   }
+  if (strength !== 0 && referenceGamma !== null) {
+    for (let i = 0; i < particleCount; i += 1) {
+      rho[i] /= referenceGamma[i];
+    }
+  }
   return rho;
 }
 
-/** Rest density calibration, the K1 median rule, 3D. */
+/** Rest density calibration, the K1 median rule, 3D.
+ *  The calibration anchor reads the UNCORRECTED estimator
+ *  (strength 0, no assignment): ρ0 stays the current
+ *  form's calibrated value, bit-identical to the
+ *  registered values, and the (a) check centres are not
+ *  replaced. The exception is scoped to this anchor
+ *  only — every other reading, (c) included, is taken
+ *  with the corrected estimator. */
 export function liquidPaperCalibrateRestDensity3D(
   positions: Float64Array,
   particleCount: number,
@@ -1488,6 +1624,8 @@ export function liquidPaperCalibrateRestDensity3D(
     particleCount,
     mass,
     supportRadius,
+    null,
+    0,
   );
   const sorted = Float64Array.from(rho).sort();
   const mid = Math.floor(particleCount / 2);
@@ -1632,7 +1770,10 @@ function liquidPaperClampSpeed3D(velocities: Float64Array, particleCount: number
  *  application at the end. `suppress` (the divergence
  *  stage's particle-deficiency guard) zeroes a particle's
  *  source and every residual. Returns the stage's final
- *  p/ρ² (the warm-start seed for the next substep). */
+ *  p/ρ² (the warm-start seed for the next substep). The
+ *  update coefficient is the caller's `omega` (the
+ *  frame's windowed ω, liquidPaperOmegaForFrame); the
+ *  warm-start seed keeps LIQUID_PAPER_RELAXATION. */
 function liquidPaperPressureStage(
   pairs: LiquidPairs3D,
   gradX: Float64Array,
@@ -1649,6 +1790,7 @@ function liquidPaperPressureStage(
   dtPower: 1 | 2,
   warm: Float64Array,
   maxSpeed: number,
+  omega: number,
 ): Float64Array {
   const scaled = new Float64Array(particleCount);
   const dtScale = dtPower === 2 ? subDt * subDt : subDt;
@@ -1665,7 +1807,7 @@ function liquidPaperPressureStage(
     for (let i = 0; i < particleCount; i += 1) {
       if (suppress && suppress[i]) continue;
       const residuum = source[i] - applied[i] * dtScale;
-      pressureRho2[i] = Math.max(pressureRho2[i] - LIQUID_PAPER_RELAXATION * residuum * scaled[i], 0);
+      pressureRho2[i] = Math.max(pressureRho2[i] - omega * residuum * scaled[i], 0);
     }
   }
   const { accX, accY, accZ } = liquidPaperPressureAccel(pairs, gradX, gradY, gradZ, volumes, pressureRho2, particleCount);
@@ -1684,12 +1826,23 @@ function liquidPaperPressureStage(
 export interface LiquidPaperPressureState {
   density: Float64Array;
   divergence: Float64Array;
+  /** Frames advanced since this state was created. The
+   *  ω window is keyed on this count: the state's
+   *  creation IS the moment the initial configuration is
+   *  placed, so a scene restart restarts the window, and
+   *  the window keys on the initial configuration's age,
+   *  not on the application's clock. Advanced once per
+   *  stepped frame by the frame functions (both forms
+   *  identically); a frame that does not step
+   *  (subDt = 0) does not age the configuration. */
+  frame: number;
 }
 
 export function liquidPaperInitialPressureState(particleCount: number): LiquidPaperPressureState {
   return {
     density: new Float64Array(particleCount),
     divergence: new Float64Array(particleCount),
+    frame: 0,
   };
 }
 
@@ -1739,10 +1892,12 @@ function liquidPaperDfsphSubstep3D(
   box: { width: number; height: number; depth: number },
   pressureState: LiquidPaperPressureState,
   maxSpeed: number,
+  omega: number,
+  referenceGamma: Float64Array | null,
 ): void {
   const pairs = liquidPaperBuildPairs3D(positions, particleCount, supportRadius);
   const { gradX, gradY, gradZ } = liquidPaperPairGradients(pairs, supportRadius);
-  const rho = liquidPaperComputeDensity3D(pairs, particleCount, mass, supportRadius);
+  const rho = liquidPaperComputeDensity3D(pairs, particleCount, mass, supportRadius, referenceGamma);
   const volumes = new Float64Array(particleCount);
   for (let i = 0; i < particleCount; i += 1) volumes[i] = mass / rho[i];
   const { factor, neighborCount } = liquidPaperFactor(
@@ -1765,7 +1920,7 @@ function liquidPaperDfsphSubstep3D(
     pressureState.divergence = liquidPaperPressureStage(
       pairs, gradX, gradY, gradZ, volumes, factor, velocities, particleCount,
       subDt, divergenceIterations, source, suppress, 1, pressureState.divergence,
-      maxSpeed,
+      maxSpeed, omega,
     );
   }
 
@@ -1781,7 +1936,7 @@ function liquidPaperDfsphSubstep3D(
     pressureState.density = liquidPaperPressureStage(
       pairs, gradX, gradY, gradZ, volumes, factor, velocities, particleCount,
       subDt, densityIterations, source, null, 2, pressureState.density,
-      maxSpeed,
+      maxSpeed, omega,
     );
   }
 
@@ -1807,6 +1962,12 @@ export interface LiquidScene3DDefinition {
   /** Support radius h = 2.5 · spacing. */
   supportRadius: number;
   box: { width: number; height: number; depth: number };
+  /** Lattice counts of the grid fill, present only for
+   *  scenes built on a regular lattice (liquidGridScene3D).
+   *  Scenes whose initial placement is not a lattice fill
+   *  carry no counts, and no reference assignment is built
+   *  for them (the compensation factor stays ≡ 1). */
+  gridCounts?: { nx: number; ny: number; nz: number };
 }
 
 function liquidGridScene3D(
@@ -1842,6 +2003,7 @@ function liquidGridScene3D(
     spacing,
     supportRadius: 2.5 * spacing,
     box,
+    gridCounts: { nx, ny, nz },
   };
 }
 
@@ -1873,6 +2035,69 @@ export function liquidSceneDamBreak3D(spacing: number): LiquidScene3DDefinition 
   return liquidGridScene3D('damBreak3d', spacing, 10, 12, nz, box, x0, z0);
 }
 
+/** Build the reference-lattice field of a scene: the
+ *  current (uncorrected) estimator applied once to the
+ *  scene's initial placement — the identical point set —
+ *  normalised by the calibrated rest density. Reading the
+ *  uncorrected estimator here is the construction itself
+ *  (the field is the estimator's own reading on the
+ *  scene definition's standard configuration), not the
+ *  calibration anchor's exception. Scenes whose initial
+ *  placement is not a lattice fill carry no field (null)
+ *  and the factor stays ≡ 1 for them. */
+export function liquidPaperBuildReferenceField3D(
+  scene: LiquidScene3DDefinition,
+  mass: number,
+  restDensity: number,
+): LiquidPaperReferenceField3D | null {
+  const counts = scene.gridCounts;
+  if (counts === undefined) return null;
+  const rhoRef = liquidPaperComputeDensity3D(
+    liquidPaperBuildPairs3D(scene.positions, scene.particleCount, scene.supportRadius),
+    scene.particleCount,
+    mass,
+    scene.supportRadius,
+  );
+  const gamma = new Float64Array(scene.particleCount);
+  for (let k = 0; k < scene.particleCount; k += 1) gamma[k] = rhoRef[k] / restDensity;
+  return {
+    originX: scene.positions[0],
+    originY: scene.positions[1],
+    originZ: scene.positions[2],
+    spacing: scene.spacing,
+    nx: counts.nx,
+    ny: counts.ny,
+    nz: counts.nz,
+    gamma,
+  };
+}
+
+/** The material-keying assignment of a scene: γ_i =
+ *  γ(k_i), the reference field's value at the lattice
+ *  point particle i occupied in the initial placement.
+ *  The lattice point is recovered from the particle's
+ *  initial position against the field's origin and
+ *  spacing, so the assignment is a deterministic
+ *  function of the scene definition (the initial
+ *  placement and the field) alone — no run-time state
+ *  of any kind is read, and the result is a resolved
+ *  constant per particle, carried unchanged for the
+ *  whole run. */
+export function liquidPaperReferenceAssignment3D(
+  field: LiquidPaperReferenceField3D,
+  initialPositions: Float64Array,
+  particleCount: number,
+): Float64Array {
+  const gamma = new Float64Array(particleCount);
+  for (let i = 0; i < particleCount; i += 1) {
+    const kx = Math.round((initialPositions[3 * i] - field.originX) / field.spacing);
+    const ky = Math.round((initialPositions[3 * i + 1] - field.originY) / field.spacing);
+    const kz = Math.round((initialPositions[3 * i + 2] - field.originZ) / field.spacing);
+    gamma[i] = field.gamma[(kz * field.ny + ky) * field.nx + kx];
+  }
+  return gamma;
+}
+
 /** A 3D scene as a frame-API starting point: flat
  *  positions, zero velocities, mass = spacing³
  *  (ρ0,nominal = 1) and the rest density calibrated from
@@ -1884,17 +2109,29 @@ export interface LiquidSceneFrame3D {
   particleCount: number;
   mass: number;
   restDensity: number;
+  /** The scene's resolved per-particle reference
+   *  assignment γ_i = γ(k_i), built once at frame
+   *  creation from the initial placement (null for
+   *  scenes without a lattice fill). A resolved
+   *  constant: never recomputed or updated at run
+   *  time, and carried unchanged by frame copies. */
+  referenceGamma: Float64Array | null;
 }
 
 export function liquidSceneFrame3D(scene: LiquidScene3DDefinition): LiquidSceneFrame3D {
   const mass = scene.spacing ** 3;
+  const restDensity = liquidPaperCalibrateRestDensity3D(scene.positions, scene.particleCount, mass, scene.supportRadius);
+  const referenceField = liquidPaperBuildReferenceField3D(scene, mass, restDensity);
   return {
     scene,
     positions: Float64Array.from(scene.positions),
     velocities: new Float64Array(scene.particleCount * 3),
     particleCount: scene.particleCount,
     mass,
-    restDensity: liquidPaperCalibrateRestDensity3D(scene.positions, scene.particleCount, mass, scene.supportRadius),
+    restDensity,
+    referenceGamma: referenceField === null
+      ? null
+      : liquidPaperReferenceAssignment3D(referenceField, scene.positions, scene.particleCount),
   };
 }
 
@@ -1957,7 +2194,7 @@ export function liquidMeasureFrame3D(
   }
   const pairs = liquidPaperBuildPairs3D(positions, particleCount, supportRadius);
   const { gradX, gradY, gradZ } = liquidPaperPairGradients(pairs, supportRadius);
-  const rho = liquidPaperComputeDensity3D(pairs, particleCount, mass, supportRadius);
+  const rho = liquidPaperComputeDensity3D(pairs, particleCount, mass, supportRadius, frame.referenceGamma);
   const volumes = new Float64Array(particleCount);
   for (let i = 0; i < particleCount; i += 1) volumes[i] = mass / rho[i];
   const rate = liquidPaperDensityRate(pairs, gradX, gradY, gradZ, velocities, volumes, particleCount);
@@ -2018,18 +2255,21 @@ export function liquidPaperDfsphStepFrame(
   const state: LiquidPaperPressureState = {
     density: Float64Array.from(pressureState.density),
     divergence: Float64Array.from(pressureState.divergence),
+    frame: pressureState.frame,
   };
   const plan = planLiquidSubsteps(frameDt, liquid);
   if (plan.subDt > 0) {
+    const omega = liquidPaperOmegaForFrame(liquid, state.frame + 1);
     for (let s = 0; s < plan.count; s += 1) {
       liquidPaperDfsphSubstep3D(
         pos, vel, plan.subDt,
         liquid.densityIterations, liquid.divergenceIterations,
         frame.mass, frame.restDensity, frame.particleCount,
         frame.scene.spacing, frame.scene.supportRadius, frame.scene.box,
-        state, liquid.maxSpeed,
+        state, liquid.maxSpeed, omega, frame.referenceGamma,
       );
     }
+    state.frame += 1;
   }
   const nextFrame: LiquidSceneFrame3D = { ...frame, positions: pos, velocities: vel };
   return {
@@ -2148,6 +2388,7 @@ function liquidPaperPressureStageEta(
   dtPower: 1 | 2,
   warm: Float64Array,
   maxSpeed: number,
+  omega: number,
 ): LiquidPaperStageEtaOutcome {
   const scaled = new Float64Array(particleCount);
   const dtScale = dtPower === 2 ? subDt * subDt : subDt;
@@ -2182,7 +2423,7 @@ function liquidPaperPressureStageEta(
     for (let i = 0; i < particleCount; i += 1) {
       if (suppress && suppress[i]) continue;
       const residuum = source[i] - applied[i] * dtScale;
-      pressureRho2[i] = Math.max(pressureRho2[i] - LIQUID_PAPER_RELAXATION * residuum * scaled[i], 0);
+      pressureRho2[i] = Math.max(pressureRho2[i] - omega * residuum * scaled[i], 0);
     }
     iterations += 1;
   }
@@ -2236,10 +2477,12 @@ function liquidPaperDfsphSubstep3DEta(
   box: { width: number; height: number; depth: number },
   pressureState: LiquidPaperPressureState,
   maxSpeed: number,
+  omega: number,
+  referenceGamma: Float64Array | null,
 ): LiquidPaperEtaSubstepRecord {
   const pairs = liquidPaperBuildPairs3D(positions, particleCount, supportRadius);
   const { gradX, gradY, gradZ } = liquidPaperPairGradients(pairs, supportRadius);
-  const rho = liquidPaperComputeDensity3D(pairs, particleCount, mass, supportRadius);
+  const rho = liquidPaperComputeDensity3D(pairs, particleCount, mass, supportRadius, referenceGamma);
   const volumes = new Float64Array(particleCount);
   for (let i = 0; i < particleCount; i += 1) volumes[i] = mass / rho[i];
   const { factor, neighborCount } = liquidPaperFactor(
@@ -2262,7 +2505,7 @@ function liquidPaperDfsphSubstep3DEta(
     divergence = liquidPaperPressureStageEta(
       pairs, gradX, gradY, gradZ, volumes, factor, velocities, particleCount,
       subDt, cap, etaStop, source, suppress, 1, pressureState.divergence,
-      maxSpeed,
+      maxSpeed, omega,
     );
     pressureState.divergence = divergence.pressureRho2;
   }
@@ -2279,7 +2522,7 @@ function liquidPaperDfsphSubstep3DEta(
     density = liquidPaperPressureStageEta(
       pairs, gradX, gradY, gradZ, volumes, factor, velocities, particleCount,
       subDt, cap, etaStop, source, null, 2, pressureState.density,
-      maxSpeed,
+      maxSpeed, omega,
     );
     pressureState.density = density.pressureRho2;
   }
@@ -2353,18 +2596,21 @@ export function liquidPaperDfsphStepFrameEta(
   const state: LiquidPaperPressureState = {
     density: Float64Array.from(pressureState.density),
     divergence: Float64Array.from(pressureState.divergence),
+    frame: pressureState.frame,
   };
   const plan = planLiquidSubsteps(frameDt, liquid);
   const etaRecords: LiquidPaperEtaSubstepRecord[] = [];
   if (plan.subDt > 0) {
+    const omega = liquidPaperOmegaForFrame(liquid, state.frame + 1);
     for (let s = 0; s < plan.count; s += 1) {
       etaRecords.push(liquidPaperDfsphSubstep3DEta(
         pos, vel, plan.subDt, cap, etaStop, etaLevels,
         frame.mass, frame.restDensity, frame.particleCount,
         frame.scene.spacing, frame.scene.supportRadius, frame.scene.box,
-        state, liquid.maxSpeed,
+        state, liquid.maxSpeed, omega, frame.referenceGamma,
       ));
     }
+    state.frame += 1;
   }
   const nextFrame: LiquidSceneFrame3D = { ...frame, positions: pos, velocities: vel };
   return {

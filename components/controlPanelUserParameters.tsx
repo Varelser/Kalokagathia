@@ -16,6 +16,7 @@ import {
   type UserParameterDeclaration,
 } from '../lib/userParameters';
 import { isSharedView, subscribeSharedView } from '../lib/shareLink';
+import { useT } from '../lib/i18n';
 
 /**
  * User Parameters (Phase AO): the declaration editor + public
@@ -42,6 +43,7 @@ export const UserParametersPublicSurface: React.FC<{
   config: ParticleConfig;
   updateConfig: UpdateConfig;
 }> = ({ config, updateConfig }) => {
+  const t = useT();
   const declarations = useUserParameters();
   if (declarations.length === 0) return null;
 
@@ -114,7 +116,7 @@ export const UserParametersPublicSurface: React.FC<{
                     type="button"
                     onClick={() => writeValue(declaration, declaration.defaultValue)}
                     className="flex items-center gap-1 rounded-full border border-white/15 px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
-                    title="宣言した既定値に戻す"
+                    title={t('settings.userParameters.resetToDeclaredTitle')}
                   >
                     <RotateCcw size={10} /> Reset
                   </button>
@@ -134,6 +136,7 @@ export const UserParametersSection: React.FC<{
   isPublicLibrary: boolean;
   updateConfig: UpdateConfig;
 }> = ({ config, isPublicLibrary, updateConfig }) => {
+  const t = useT();
   // Phase 18 stage 5: in shared view the visitor gets the
   // read-only generated surface for the bundled declarations —
   // never the declaration editor.
@@ -173,11 +176,11 @@ export const UserParametersSection: React.FC<{
         <SlidersHorizontal size={12} /> User Parameters
       </div>
       <div className="mb-3 text-[9px] leading-relaxed text-white/40">
-        公開パラメータの宣言です。既存のキーを名前・グループ・既定値つきで切り出すと、ここに公開面として並び、埋め込みスクリプト API からも名前で書けるようになります。宣言はこの端末にだけ保存されます（プロジェクトには含まれません）。
+        {t('settings.userParameters.intro')}
       </div>
 
       {declarations.length === 0 && (
-        <div className="mb-3 text-[10px] text-white/50">宣言はまだありません。下でキーを選んで追加してください。</div>
+        <div className="mb-3 text-[10px] text-white/50">{t('settings.userParameters.emptyNote')}</div>
       )}
 
       {groups.map(({ group, items }) => (
@@ -214,7 +217,7 @@ export const UserParametersSection: React.FC<{
                       type="button"
                       onClick={() => setUserParameters(removeUserParameter(declarations, declaration.id))}
                       className="rounded p-1 text-white/50 transition-colors hover:bg-white/10 hover:text-white"
-                      title="宣言を削除"
+                      title={t('settings.userParameters.deleteDeclarationTitle')}
                     >
                       <Trash2 size={13} />
                     </button>
@@ -255,7 +258,7 @@ export const UserParametersSection: React.FC<{
                     type="button"
                     onClick={() => writeValue(declaration, declaration.defaultValue)}
                     className="flex items-center gap-1 rounded-full border border-white/15 px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
-                    title="宣言した既定値に戻す"
+                    title={t('settings.userParameters.resetToDeclaredTitle')}
                   >
                     <RotateCcw size={10} /> Reset
                   </button>
@@ -269,9 +272,9 @@ export const UserParametersSection: React.FC<{
                         }
                       }}
                       className="rounded-full border border-white/15 px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
-                      title="現在の値を宣言の既定値として記録する"
+                      title={t('settings.userParameters.recordCurrentTitle')}
                     >
-                      既定値 = 現在値
+                      {t('settings.userParameters.recordCurrentLabel')}
                     </button>
                   )}
                   <span className="text-[9px] text-white/35">{declaration.key}</span>
@@ -290,9 +293,9 @@ export const UserParametersSection: React.FC<{
             className="min-w-0 flex-1 cursor-pointer rounded border border-white/20 bg-black/40 px-2 py-1.5 text-[11px] text-white/90 outline-none focus:border-white/40"
             aria-label="Declare a parameter"
           >
-            <option value="">パラメータを選んで宣言…</option>
-            {addable.map((t) => (
-              <option key={t.key as string} value={t.key as string}>{t.catalogLabel}（{t.key}）</option>
+            <option value="">{t('settings.userParameters.pickParameter')}</option>
+            {addable.map((target) => (
+              <option key={target.key as string} value={target.key as string}>{t('settings.userParameters.optionLabel', { label: target.catalogLabel, key: target.key as string })}</option>
             ))}
           </select>
           <button
@@ -305,7 +308,7 @@ export const UserParametersSection: React.FC<{
             }}
             className="flex items-center gap-1 rounded-full border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10 disabled:opacity-30"
           >
-            <Plus size={12} /> 追加
+            <Plus size={12} /> {t('graph.pcg.add')}
           </button>
         </div>
       )}

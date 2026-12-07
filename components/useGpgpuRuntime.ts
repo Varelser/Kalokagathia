@@ -3,6 +3,7 @@ import type { MutableRefObject } from 'react';
 import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import { buildGpgpuInitialData } from '../lib/gpgpuInitialData';
+import { t } from '../lib/i18n';
 import { registerStateCacheInitialStateApplier } from '../lib/gpgpuInitialState';
 import { getCheckpointLiveHooks } from '../lib/gpgpuCheckpointBridge';
 import { orientChannelActive, resolveOrient } from '../lib/gpgpuOrient';
@@ -1795,7 +1796,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       webgpuPosTexRef.current?.dispose();
       webgpuPosTexRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- フィールド単位の依存が意図的: 本体は config 全体をベイク関数へ渡すが、再シード条件は列挙したベイク入力だけに限る（config 全体を依存に入れると全ての設定変更でプールが再シードされる）
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Field-level deps are intentional: the body passes the whole config to the bake function, but the re-seed conditions are limited to the listed bake inputs (depending on the whole config would re-seed the pool on every settings change)
   }, [texSize, gl, config.gpgpuEmitShape, config.gpgpuBounceRadius, config.gpgpuSeed, config.gpgpuAgeMax, config.gpgpuMorphEnabled, config.gpgpuMorphReplicaCount, config.gpgpuMorphReplicaAgeStep,
     // Vellum (Phase AR): toggling the solver or its shape reseeds
     // the pool from the grid bake (the "reset = re-bake" rule).
@@ -1921,7 +1922,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     if (dataTexSize !== texSize) {
       return {
         ok: false,
-        error: `キャッシュの粒子数（texSize ${dataTexSize}）が現在のプール（texSize ${texSize}）と一致しないため、初期状態として適用できません。粒子数のリサンプルはしません。`,
+        error: t('runtime.gpgpu.cacheSizeMismatch', { cacheTexSize: dataTexSize, poolTexSize: texSize }),
       };
     }
     const { orientData } = initialData;
@@ -1930,20 +1931,20 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       if (orientData.length !== texSize * texSize * 4) {
         return {
           ok: false,
-          error: `姿勢データの長さ（${orientData.length}）が粒子数と一致しないため、初期状態として適用できません。`,
+          error: t('runtime.gpgpu.orientLengthMismatch', { length: orientData.length }),
         };
       }
       if (!orientChannelActive(config)) {
         return {
           ok: false,
-          error: 'このフレームには姿勢が含まれていますが、現在の設定では Orient チャンネルが無効なため、姿勢を復元できません。姿勢を黙って落とすことはしません。Orient を有効にしてから適用してください。',
+          error: t('runtime.gpgpu.orientChannelDisabled'),
         };
       }
       orientPass = getOrientPass?.() ?? null;
       if (orientPass && orientPass.texSize !== dataTexSize) {
         return {
           ok: false,
-          error: `姿勢チャンネルの粒子数（texSize ${orientPass.texSize}）が現在のプール（texSize ${texSize}）と一致しないため、初期状態として適用できません。`,
+          error: t('runtime.gpgpu.orientSizeMismatch', { channelTexSize: orientPass.texSize, poolTexSize: texSize }),
         };
       }
     }
@@ -2025,14 +2026,14 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       if (liquidQData.length !== texSize * texSize * 2) {
         return {
           ok: false,
-          error: `液体 q データの長さ（${liquidQData.length}）が粒子数と一致しないため、初期状態として適用できません。`,
+          error: t('runtime.gpgpu.liquidQLengthMismatch', { length: liquidQData.length }),
         };
       }
       liquidHooks = getCheckpointLiveHooks();
       if (!liquidHooks) {
         return {
           ok: false,
-          error: 'このフレームには液体ソルバの駐機状態（q）が含まれていますが、液体ソルバへの接続（チェックポイント橋のライブフック）が登録されていないため、q を復元できません。q を黙って落とすことはしません。',
+          error: t('runtime.gpgpu.liquidHooksMissing'),
         };
       }
       // The bridge restore's own discipline: ask for the
@@ -2042,14 +2043,14 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       if (!liquidHooks.hasLiquidPass()) {
         return {
           ok: false,
-          error: 'このフレームには液体ソルバの駐機状態（q）が含まれていますが、現在の設定では液体ソルバが無効なため、q を復元できません。q を黙って落とすことはしません。液体ソルバを有効にしてから適用してください。',
+          error: t('runtime.gpgpu.liquidSolverDisabled'),
         };
       }
     }
     const rt = rtRef.current;
     const prevPos = prevPosRTRef.current;
     if (!rt || !prevPos) {
-      return { ok: false, error: 'GPGPU プールがまだ初期化されていません。' };
+      return { ok: false, error: t('runtime.gpgpu.poolNotInitialized') };
     }
     const { posData, velData } = initialData;
     initDataRef.current = { posData, velData };
@@ -2095,7 +2096,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
         if (!orientPass.seedFromData(gl, orientData)) {
           return {
             ok: false,
-            error: '姿勢データの長さが姿勢チャンネルと一致しないため、姿勢を復元できませんでした。',
+            error: t('runtime.gpgpu.orientRestoreFailed'),
           };
         }
       } else {
@@ -2119,7 +2120,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       if (!liquidHooks.injectLiquidQ(qDen, qDiv)) {
         return {
           ok: false,
-          error: '液体ソルバの駐機状態（q）を液体パスへ注入できませんでした。',
+          error: t('runtime.gpgpu.liquidQInjectFailed'),
         };
       }
     }
@@ -2224,7 +2225,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   useEffect(() => {
     if (!config.gpgpuPyroGridEnabled) return;
     ensurePyroGridSupport();
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 外部診断ストアとの同期: 購読開始前に現在値を取り込む必要がある（初期値も同じストアから読んでいる）
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Sync with an external diagnostics store: the current value must be taken in before subscribing (the initial value is read from the same store)
     setPyroSupport(getPyroGridSupport());
     return subscribePyroGridSupport(() => setPyroSupport(getPyroGridSupport()));
   }, [config.gpgpuPyroGridEnabled]);
@@ -2255,7 +2256,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   useEffect(() => {
     if (!flip3dOn) return;
     ensurePyroGridSupport();
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 外部診断ストアとの同期: 購読開始前に現在値を取り込む必要がある（初期値も同じストアから読んでいる）
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Sync with an external diagnostics store: the current value must be taken in before subscribing (the initial value is read from the same store)
     setPyroSupport(getPyroGridSupport());
     return subscribePyroGridSupport(() => setPyroSupport(getPyroGridSupport()));
   }, [flip3dOn]);
@@ -3172,7 +3173,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
         if (rigidClusterLutTexRef.current === rigidClusterLutTex) rigidClusterLutTexRef.current = null;
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- フィールド単位の依存が意図的: 本体は config 全体を各ビルダーへ渡すが、再ベイク条件は上方で抽出したフィールドだけに限る（config 全体を依存に入れると全ての設定変更で再ベイクされる）
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Field-level deps are intentional: the body passes the whole config to each builder, but the re-bake conditions are limited to the fields extracted above (depending on the whole config would re-bake on every settings change)
   }, [
     texSize,
     morphEnabled,
@@ -3329,7 +3330,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       tex.dispose();
       if (emitCloudTexRef.current === tex) emitCloudTexRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- フィールド単位の依存が意図的: 雲の入力だけに限る（モーフ effect と同じ規律）
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Field-level deps are intentional: limited to the cloud inputs only (same discipline as the morph effect)
   }, [
     texSize,
     emitSourceKind,

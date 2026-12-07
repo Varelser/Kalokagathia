@@ -17,6 +17,7 @@ import {
 import { MotionDagConfig } from './controlPanelDagEditor';
 import { clearMediaFlowSamples, feedMediaFlowSample } from './controlPanelPartsSourceMediaFlow';
 import { isDedicatedSystemMotionType } from '../lib/motionChain';
+import { useT } from '../lib/i18n';
 import { getLayerKey } from './controlPanelLayerTabSharedTypes';
 import type { Layer2Type, MotionDagNode, MotionGraphStep } from '../types';
 import type { SharedLayerSourceSectionsProps } from './controlPanelLayerTabSharedTypes';
@@ -43,26 +44,27 @@ export const SharedLayerTabSourceSections: React.FC<SharedLayerSourceSectionsPro
   layerName,
   showSourceLayout,
 }) => {
+  const t = useT();
   const stage1Types: Layer2Type[] = read('MotionMix') ? (read('Motions') as Layer2Type[]) : [read('Type') as Layer2Type];
   const chainDisabledReason = stage1Types.some((type) => type && isDedicatedSystemMotionType(type))
-    ? '第1段が専用システム系（堆積・成長・体積）のモーションのため、このレイヤーではチェーンを使えません。'
+    ? t('layer.source.dedicatedChain')
     : null;
   const otherLayerIndex = (layerIndex === 2 ? 3 : 2) as 2 | 3;
   const otherStage1Type = config[getLayerKey(otherLayerIndex, 'Type')] as Layer2Type;
   const otherUsesMix = Boolean(config[getLayerKey(otherLayerIndex, 'MotionMix')]);
   const motionRouteDisabledReason = chainDisabledReason
-    ? '第1段が専用システム系（堆積・成長・体積）のモーションのため、このレイヤーではモーションルーティングを使えません。'
+    ? t('layer.source.dedicatedMotionRoute')
     : otherStage1Type && isDedicatedSystemMotionType(otherStage1Type)
-      ? 'ルーティング元の第1段が専用システム系のため、借りられるモーションスタックがありません。'
+      ? t('play.graph.routeSourceDedicated')
       : null;
   const sourceRouteDisabledReason = chainDisabledReason
-    ? '第1段が専用システム系（堆積・成長・体積）のモーションのため、このレイヤーではソースルーティングを使えません。'
+    ? t('layer.source.dedicatedSourceRoute')
     : null;
   const motionGraphDisabledReason = chainDisabledReason
-    ? '第1段が専用システム系（堆積・成長・体積）のモーションのため、このレイヤーではモーショングラフを使えません。'
+    ? t('layer.source.dedicatedMotionGraph')
     : null;
   const motionDagDisabledReason = chainDisabledReason
-    ? '第1段が専用システム系（堆積・成長・体積）のモーションのため、このレイヤーではモーションDAGを使えません。'
+    ? t('layer.source.dedicatedMotionDag')
     : null;
   return (
   <>
@@ -242,8 +244,8 @@ export const SharedLayerTabSourceSections: React.FC<SharedLayerSourceSectionsPro
         onChange={(next) => write('MotionRouteFrom', next)}
         disabledReason={motionRouteDisabledReason}
         note={otherUsesMix
-          ? 'ルーティング元が Mix のため、主タイプ（Type）のモーションスタックが使われます。'
-          : '相手レイヤーのモーションスタック（第1段＋チェーン）を、そのパラメータのまま自レイヤーの前段に実行します。'}
+          ? t('layer.source.routeMixNote')
+          : t('play.graph.motionRouteNote')}
         currentTheme={config.backgroundColor}
       />
     )}
@@ -256,7 +258,7 @@ export const SharedLayerTabSourceSections: React.FC<SharedLayerSourceSectionsPro
         onToggle={(v) => write('SourceRouteEnabled', v)}
         onChange={(next) => write('SourceRouteFrom', next)}
         disabledReason={sourceRouteDisabledReason}
-        note="粒子の初期配置（形・ソース配置・メディアマップ）を相手レイヤーのソース設定で生成します。粒子数やモーションは自レイヤーのままです。"
+        note={t('play.graph.sourceRouteNote')}
         currentTheme={config.backgroundColor}
       />
     )}

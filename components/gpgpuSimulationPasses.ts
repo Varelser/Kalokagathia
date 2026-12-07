@@ -14,6 +14,7 @@ import { resolveSpawnRateEff, spawnEventDemandFracAt } from '../lib/gpgpuSpawnAl
 import { spawnKinActive } from '../lib/gpgpuSpawnKin';
 import { clampAgeMaxJitter, resolveAkinciStrength } from '../lib/gpgpuLifecycle';
 import { resolveSheeterPlan } from '../lib/gpgpuSheeter';
+import { densityRepelActive, resolveDensityRepelPlan } from '../lib/gpgpuDensityRepel';
 import { clampVellumStripRows, resolveVellum } from '../lib/gpgpuVellum';
 import { XPBD_JACOBI_RELAXATION, xpbdAlphaTilde } from '../lib/xpbdConstraints';
 import { resolvePbfDensityPlan } from '../lib/gpgpuPbfDensity';
@@ -1015,6 +1016,11 @@ export function runSimulationPasses(args: {
           }
           : null,
         ruleVelFxEnabled: liveFxWgsl !== null && liveWgsl !== null,
+        // Density repulsion (XP §2-08): the WGSL twin
+        // block's enable + resolved plan, packed at the
+        // uniform tail in lib/webgpuCompute.ts.
+        densityRepelEnabled: densityRepelActive(config),
+        densityRepelPlan: resolveDensityRepelPlan(config, texSize),
         audioBlast: blast,
         audioSwirl: swirl,
         nBodyEnabled: config.gpgpuNBodyEnabled,
@@ -2017,6 +2023,19 @@ export function runSimulationPasses(args: {
     if (velSimMat.uniforms.uSheeterSurfaceThreshold) velSimMat.uniforms.uSheeterSurfaceThreshold.value = sheeterPlan.threshold;
     if (velSimMat.uniforms.uSheeterRange) velSimMat.uniforms.uSheeterRange.value = sheeterPlan.range;
     if (velSimMat.uniforms.uSheeterRestDensity) velSimMat.uniforms.uSheeterRestDensity.value = sheeterPlan.restDensity;
+  }
+  // Density repulsion (XP §2-08): the resolved plan rides
+  // the six uniforms (the estimate's shape depends on the
+  // pool size, so the plan resolves per frame like the
+  // sheeter's).
+  if (velSimMat.uniforms.uDensityRepelStrength) {
+    const drPlan = resolveDensityRepelPlan(config, texSize);
+    velSimMat.uniforms.uDensityRepelStrength.value = drPlan.strength;
+    if (velSimMat.uniforms.uDensityRepelRadius) velSimMat.uniforms.uDensityRepelRadius.value = drPlan.radius;
+    if (velSimMat.uniforms.uDensityRepelStride) velSimMat.uniforms.uDensityRepelStride.value = drPlan.stride;
+    if (velSimMat.uniforms.uDensityRepelSamples) velSimMat.uniforms.uDensityRepelSamples.value = drPlan.samples;
+    if (velSimMat.uniforms.uDensityRepelSampleScale) velSimMat.uniforms.uDensityRepelSampleScale.value = drPlan.sampleScale;
+    if (velSimMat.uniforms.uDensityRepelRestDensity) velSimMat.uniforms.uDensityRepelRestDensity.value = drPlan.restDensity;
   }
   // Grains (Phase AQ): guarded like the surface tension — stack
   // materials built before this phase simply lack the uniforms.

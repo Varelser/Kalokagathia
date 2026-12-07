@@ -1,6 +1,7 @@
 import React from 'react';
 import type * as THREE from 'three';
 import { AppScene } from './AppScene';
+import { useT } from '../lib/i18n';
 import { getInterLayerContactAmount } from '../lib/appState';
 import type { ParticleConfig } from '../types';
 import type { PointCloudCaptureState } from '../lib/pointCloudExport';
@@ -49,7 +50,9 @@ export const AppKioskPlayer: React.FC<AppKioskPlayerProps> = ({
   saveTrigger,
   sequenceStepProgress,
   pointCloudCaptureRef,
-}) => (
+}) => {
+  const t = useT();
+  return (
   <div
     data-testid="kiosk-player"
     className={`relative h-screen w-full ${config.backgroundColor === 'white' ? 'bg-white' : 'bg-black'}`}
@@ -77,9 +80,10 @@ export const AppKioskPlayer: React.FC<AppKioskPlayerProps> = ({
       className={`absolute bottom-5 left-1/2 z-[90] -translate-x-1/2 rounded-full border border-white/20 bg-black/55 px-4 py-2 text-[11px] tracking-wider text-white/85 backdrop-blur-md transition-opacity duration-500 hover:bg-black/75 hover:text-white ${
         hintVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
       }`}
-      title="キオスクモードを終了して通常画面に戻る"
+      title={t('app.kiosk.exitTitle')}
     >
-      キオスクモード — Esc / クリックで終了
+      {t('app.kiosk.exitHint')}
     </button>
   </div>
-);
+  );
+};

@@ -539,6 +539,9 @@ export interface ParticleConfigGpgpu {
   gpgpuBoidsAlignment: number;
   gpgpuBoidsCohesion: number;
   gpgpuBoidsRadius: number;
+  gpgpuDensityRepelEnabled: boolean;
+  gpgpuDensityRepelStrength: number;
+  gpgpuDensityRepelRadius: number;
   // Strange Attractor
   gpgpuAttractorEnabled: boolean;
   gpgpuAttractorType: 'lorenz' | 'rossler' | 'thomas' | 'halvorsen' | 'chen' | 'lu' | 'aizawa' | 'sprott' | 'rabinovich' | 'dejong' | 'ikeda' | 'chua';
@@ -2259,6 +2262,16 @@ export interface ParticleConfigGpgpu {
   gpgpuPbrClearcoat: number;
   gpgpuPbrClearcoatRoughness: number;
   gpgpuPbrSubsurface: number;
+  // PBR wave 2 bundle A (PBR-W2): sheen / anisotropy /
+  // iridescence lobes. Every strength defaults to 0, which is
+  // the pre-W2 behaviour in both consumption routes.
+  gpgpuPbrSheen: number;
+  gpgpuPbrSheenRoughness: number;
+  gpgpuPbrAnisotropy: number;
+  gpgpuPbrAnisotropyRotation: number;
+  gpgpuPbrIridescence: number;
+  gpgpuPbrIridescenceIor: number;
+  gpgpuPbrIridescenceThickness: number;
   gpgpuPbrEnvIntensity: number;
   // PBR export renderer (PBR-2): the WebGPU path tracer of
   // lib/gpgpuPbrRender.ts (AOVs and video renders included).
@@ -2287,6 +2300,12 @@ export interface ParticleConfigGpgpu {
   gpgpuPbrRenderAdaptive: boolean;
   gpgpuPbrRenderAdaptiveTau: number;
   gpgpuPbrRenderDenoise: boolean;
+  gpgpuPbrRenderBvh: boolean;
+  gpgpuPbrRenderStrandCurves: boolean;
+  gpgpuHairRoughness: number;
+  gpgpuHairMelanin: number;
+  gpgpuHairPheomelanin: number;
+  gpgpuHairTilt: number;
   gpgpuPbrRenderSpectral: boolean;
   gpgpuPbrRenderDispersion: number;
   gpgpuPbrRenderCryptomatte: boolean;

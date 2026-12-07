@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
+import { useT } from '../lib/i18n';
+import type { UiStringId } from '../lib/uiStrings';
 import {
   FIRST_RUN_TUTORIAL_STEPS,
   FIRST_RUN_TUTORIAL_STEP_COUNT,
@@ -20,7 +22,7 @@ import {
  * Standing UI rule for this app: overlays must not cover the canvas.
  * The card is therefore small, anchored to the bottom-left corner (the
  * GPU-tier warnings own the right side), and closable at any time via
- * the × button, the スキップ button, or Escape. Finishing, skipping or
+ * the × button, the Skip button, or Escape. Finishing, skipping or
  * closing writes the localStorage seen flag; from then on — and on
  * every later visit — this component renders null and the UI is
  * identical to before it existed. It never reads or writes app config.
@@ -29,18 +31,17 @@ import {
  * render branch only, so exhibition and stream surfaces never see it.
  */
 
-const STEP_BODIES: Record<string, string> = {
-  welcome:
-    'Kalokagathia はブラウザで動くモノクロ基調の3D粒子シミュレーターです。プリセットを選ぶだけで再生が始まります。まずは下の「次へ」で基本の流れをどうぞ。',
-  controls:
-    'Play タブでプリセットを選んで再生／停止します。プリセットを並べたシーケンス再生やランダム生成もここから。各タブのスライダーでパラメータを変えると、粒子の動きにその場で反映されます。',
-  'custom-code':
-    'カスタムGLSLでは、フォース／ポスト処理／粒子の頂点・フラグメント／ボリュームフォグ／ジオメトリの頂点・フラグメントの7箇所にGLSLスニペットを差し込めます。AIタブでは、文章で調整を頼んでプリセットを生成することもできます。',
-  'gallery-export':
-    'カタログでは生成プリセットをサムネイルで探せます。気に入った形は共有リンクで渡したり、静止画PNG／決定論レンダー（連番ZIP）／動画（WebM・MP4）／点群（PLY・OBJ）として書き出したりできます。',
+/** Step body copy lives in the UI dictionary (F1 unit 11); this map
+ *  keeps only the id per step and the render below resolves it. */
+const STEP_BODY_IDS: Record<string, UiStringId> = {
+  welcome: 'app.tutorial.bodyWelcome',
+  controls: 'app.tutorial.bodyControls',
+  'custom-code': 'app.tutorial.bodyCustomCode',
+  'gallery-export': 'app.tutorial.bodyGalleryExport',
 };
 
 export const FirstRunTutorial: React.FC = () => {
+  const t = useT();
   const [state, setState] = useState<FirstRunTutorialState | null>(() => (
     shouldShowFirstRunTutorial(getFirstRunTutorialStorage())
       ? initialFirstRunTutorialState
@@ -89,25 +90,25 @@ export const FirstRunTutorial: React.FC = () => {
         className="pointer-events-auto rounded border border-white/15 bg-black/85 px-3.5 py-3 text-[11px] leading-relaxed text-white/85 shadow-lg"
         role="dialog"
         aria-modal="false"
-        aria-label="はじめてのガイド"
+        aria-label={t('app.tutorial.dialogLabel')}
       >
         <div className="flex items-start gap-2">
           <p className="flex-1 text-[12px] font-semibold text-white">
-            {step.title}
+            {t(step.title)}
             <span className="ml-2 font-normal text-white/50">
               {state.stepIndex + 1} / {FIRST_RUN_TUTORIAL_STEP_COUNT}
             </span>
           </p>
           <button
             type="button"
-            aria-label="閉じる"
+            aria-label={t('global.gpgpuScriptBake.close')}
             onClick={() => dispatch({ type: 'close' })}
             className="shrink-0 rounded p-1 text-white/50 transition hover:bg-white/10 hover:text-white/85"
           >
             <X size={12} />
           </button>
         </div>
-        <p className="mt-1.5">{STEP_BODIES[step.id]}</p>
+        <p className="mt-1.5">{t(STEP_BODY_IDS[step.id])}</p>
         <div className="mt-2.5 flex items-center gap-1.5" aria-hidden="true">
           {FIRST_RUN_TUTORIAL_STEPS.map((entry, index) => (
             <span
@@ -122,7 +123,7 @@ export const FirstRunTutorial: React.FC = () => {
             onClick={() => dispatch({ type: 'skip' })}
             className="rounded-full px-2 py-1 text-[10px] text-white/50 transition hover:bg-white/10 hover:text-white/80"
           >
-            スキップ
+            {t('app.tutorial.skip')}
           </button>
           <div className="flex gap-1.5">
             {state.stepIndex > 0 && (
@@ -131,7 +132,7 @@ export const FirstRunTutorial: React.FC = () => {
                 onClick={() => dispatch({ type: 'back' })}
                 className="rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[10px] text-white/70 transition hover:bg-white/10"
               >
-                戻る
+                {t('app.tutorial.back')}
               </button>
             )}
             <button
@@ -139,7 +140,7 @@ export const FirstRunTutorial: React.FC = () => {
               onClick={() => dispatch(isLast ? { type: 'finish' } : { type: 'next' })}
               className="rounded-full border border-white/25 bg-white/15 px-3 py-1 text-[10px] font-semibold text-white transition hover:bg-white/25"
             >
-              {isLast ? 'はじめる' : '次へ'}
+              {isLast ? t('app.tutorial.start') : t('app.tutorial.next')}
             </button>
           </div>
         </div>

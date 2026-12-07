@@ -15,24 +15,46 @@
 // silently dropped or faked. Node parameters follow the graph's
 // defensive params reading (numbers/strings checked at read time):
 //   list-named  : params.listName
-//   list-series : params.start / step / count
-//   list-range  : params.lo / hi / count
+//   list-series : params.start / step / count (an edge into
+//                 the matching port wins, DATA-VOCAB)
+//   list-range  : params.lo / hi / count (same edge rule)
+//   list-random : params.seed / lo / hi / count (same edge
+//                 rule; seeded, so a fold is reproducible)
 //   list-item   : params.index (an edge into `index` wins)
 //   list-shift  : params.offset (an edge into `offset` wins)
+//   text-format : params.template ('{i}' placeholders)
+//   text-join   : params.separator
+//   text-split  : params.separator
+//   tree-path-map : params.pattern ('@1/@0/7' segments)
 //   script      : params.code (Python source, checked with
 //                 the script-bake static check) and
 //                 params.result (the baked number list)
-// Scalar edges are folded from `constant` nodes (params.value) and
-// from list-item / list-length outputs.
-import type { PipelineGraph, PipelineGraphNode } from './pipelineGraph';
+// Scalar edges are folded from `constant` nodes (params.value), from
+// list-item / list-length outputs, and (unit INPUT-PUBLISH) from the
+// input parameter nodes and a graph mapper over a static input.
+import {
+  evaluatePipelineGraphMapper,
+  resolvePipelineInputListValue,
+  resolvePipelineInputNumberValue,
+  resolvePipelineInputToggleValue,
+  type PipelineGraph,
+  type PipelineGraphNode,
+} from './pipelineGraph';
 import { staticCheckScript } from './gpgpuScriptBake';
 import {
   findNamedList,
+  listAverage,
+  listBounds,
+  listFormat,
   listItem,
+  listJoin,
+  listRandom,
   listRange,
   listSeries,
   listShift,
   listSort,
+  listSplit,
+  listSum,
   findNamedTree,
   type NamedListDef,
   type NamedTreeDef,
@@ -40,7 +62,10 @@ import {
 import {
   flattenTree,
   graftTree,
+  mapTreePaths,
   parseTreePath,
+  parseTreePathMapPattern,
+  simplifyTree,
   treeFromNamedDef,
   treeItem,
   type PipelineTree,
@@ -54,7 +79,7 @@ export type PipelineStaticValue =
 export interface PipelineListProblem {
   nodeId: string;
   reason: 'unknown-list' | 'unknown-tree' | 'unknown-branch' | 'missing-input' | 'cycle' | 'not-numeric' | 'unsupported-source'
-    | 'script-not-baked' | 'script-invalid';
+    | 'script-not-baked' | 'script-invalid' | 'empty-list' | 'invalid-pattern';
 }
 
 export interface PipelineListEvalResult {
@@ -64,13 +89,22 @@ export interface PipelineListEvalResult {
 }
 
 const LIST_KINDS = new Set([
-  'list-named', 'list-series', 'list-range',
+  'list-named', 'list-series', 'list-range', 'list-random',
   'list-item', 'list-shift', 'list-sort', 'list-length',
+  'text-format', 'text-join', 'text-split',
+  'list-sum', 'list-average', 'list-min', 'list-max',
   'script',
+]);
+
+/** Kinds whose fold yields a static scalar (the graph-mapper fold guard). */
+const STATIC_SCALAR_SOURCE_KINDS = new Set([
+  'constant', 'input-number', 'input-toggle', 'input-list',
+  'graph-mapper', 'list-item', 'list-length',
 ]);
 
 const TREE_KINDS = new Set([
   'tree-named', 'tree-graft', 'tree-flatten', 'tree-item',
+  'tree-simplify', 'tree-path-map',
 ]);
 
 /** Cap on a script node's baked result (values, not chars). */
@@ -99,6 +133,25 @@ export function evaluatePipelineLists(
       ?? graph.edges.find((e) => e.to === node.id && e.toPort === undefined && port === 'list');
     if (!edge) return undefined;
     return fold(byId.get(edge.from) as PipelineGraphNode);
+  };
+
+  /** A scalar parameter of a generation node: a wired edge
+   *  into the port wins over the param (the list-item /
+   *  list-shift rule, generalised to the generation kinds
+   *  by DATA-VOCAB). */
+  const scalarParam = (
+    node: PipelineGraphNode,
+    port: string,
+    key: string,
+    fallback: number,
+  ): number => {
+    const v = inputValue(node, port);
+    return v?.type === 'scalar' ? v.value : numParam(node, key, fallback);
+  };
+
+  const strParam = (node: PipelineGraphNode, key: string, fallback: string): string => {
+    const v = node.params?.[key];
+    return typeof v === 'string' ? v : fallback;
   };
 
   function fold(node: PipelineGraphNode | undefined): PipelineStaticValue | undefined {
@@ -134,6 +187,30 @@ export function evaluatePipelineLists(
           out = { type: 'list', values: result as number[] };
         }
       }
+    } else if (node.kind === 'input-number') {
+      // Input parameters (unit INPUT-PUBLISH): static
+      // sources resolved from params alone.
+      out = { type: 'scalar', value: resolvePipelineInputNumberValue(node.params) };
+    } else if (node.kind === 'input-toggle') {
+      // The grammar's one implicit conversion (Bool ->
+      // Scalar) applied to the static fold; the node's
+      // graph-level output type stays Bool.
+      out = { type: 'scalar', value: resolvePipelineInputToggleValue(node.params) ? 1 : 0 };
+    } else if (node.kind === 'input-list') {
+      out = { type: 'scalar', value: resolvePipelineInputListValue(node.params) };
+    } else if (node.kind === 'graph-mapper') {
+      // Folded only when the wired input is itself a
+      // static scalar source; a dynamic input leaves the
+      // mapper without a static value (not a problem -
+      // the mapper is not a list / tree source).
+      const edge = graph.edges.find((e) => e.to === node.id && (e.toPort ?? 'value') === 'value');
+      const source = edge ? byId.get(edge.from) : undefined;
+      if (source && STATIC_SCALAR_SOURCE_KINDS.has(source.kind)) {
+        const input = fold(source);
+        if (input?.type === 'scalar') {
+          out = { type: 'scalar', value: evaluatePipelineGraphMapper(node.params, input.value) };
+        }
+      }
     } else if (node.kind === 'list-named') {
       const name = typeof node.params?.listName === 'string' ? node.params.listName : '';
       const def = name ? findNamedList(namedLists, name) : undefined;
@@ -142,12 +219,30 @@ export function evaluatePipelineLists(
     } else if (node.kind === 'list-series') {
       out = {
         type: 'list',
-        values: listSeries(numParam(node, 'start', 0), numParam(node, 'step', 1), numParam(node, 'count', 0)),
+        values: listSeries(
+          scalarParam(node, 'start', 'start', 0),
+          scalarParam(node, 'step', 'step', 1),
+          scalarParam(node, 'count', 'count', 0),
+        ),
       };
     } else if (node.kind === 'list-range') {
       out = {
         type: 'list',
-        values: listRange(numParam(node, 'lo', 0), numParam(node, 'hi', 1), numParam(node, 'count', 0)),
+        values: listRange(
+          scalarParam(node, 'lo', 'lo', 0),
+          scalarParam(node, 'hi', 'hi', 1),
+          scalarParam(node, 'count', 'count', 0),
+        ),
+      };
+    } else if (node.kind === 'list-random') {
+      out = {
+        type: 'list',
+        values: listRandom(
+          scalarParam(node, 'seed', 'seed', 0),
+          scalarParam(node, 'lo', 'lo', 0),
+          scalarParam(node, 'hi', 'hi', 1),
+          scalarParam(node, 'count', 'count', 0),
+        ),
       };
     } else if (node.kind === 'tree-named') {
       const name = typeof node.params?.listName === 'string' ? node.params.listName : '';
@@ -167,6 +262,13 @@ export function evaluatePipelineLists(
         const values = path ? treeItem(input.tree, path) : undefined;
         if (!values) problems.push({ nodeId: node.id, reason: 'unknown-branch' });
         else out = { type: 'list', values };
+      } else if (node.kind === 'tree-simplify') {
+        out = { type: 'tree', tree: simplifyTree(input.tree) };
+      } else if (node.kind === 'tree-path-map') {
+        const pattern = parseTreePathMapPattern(node.params?.pattern);
+        const mapped = pattern ? mapTreePaths(input.tree, pattern) : null;
+        if (!mapped) problems.push({ nodeId: node.id, reason: 'invalid-pattern' });
+        else out = { type: 'tree', tree: mapped };
       }
     } else if (LIST_KINDS.has(node.kind)) {
       const input = inputValue(node, 'list');
@@ -186,6 +288,32 @@ export function evaluatePipelineLists(
         const v = listItem(input.values, index);
         if (typeof v !== 'number') problems.push({ nodeId: node.id, reason: 'not-numeric' });
         else out = { type: 'scalar', value: v };
+      } else if (node.kind === 'text-format') {
+        out = { type: 'list', values: [listFormat(strParam(node, 'template', ''), input.values)] };
+      } else if (node.kind === 'text-join') {
+        out = { type: 'list', values: [listJoin(input.values, strParam(node, 'separator', ''))] };
+      } else if (node.kind === 'text-split') {
+        const separator = strParam(node, 'separator', '');
+        out = {
+          type: 'list',
+          values: input.values.flatMap((v) => listSplit(String(v), separator)),
+        };
+      } else if (node.kind === 'list-sum') {
+        const total = listSum(input.values);
+        if (total === null) problems.push({ nodeId: node.id, reason: 'not-numeric' });
+        else out = { type: 'scalar', value: total };
+      } else if (node.kind === 'list-average' || node.kind === 'list-min' || node.kind === 'list-max') {
+        if (input.values.length === 0) {
+          problems.push({ nodeId: node.id, reason: 'empty-list' });
+        } else {
+          const v = node.kind === 'list-average'
+            ? listAverage(input.values)
+            : node.kind === 'list-min'
+              ? listBounds(input.values)?.min ?? null
+              : listBounds(input.values)?.max ?? null;
+          if (v === null) problems.push({ nodeId: node.id, reason: 'not-numeric' });
+          else out = { type: 'scalar', value: v };
+        }
       }
     } else {
       problems.push({ nodeId: node.id, reason: 'unsupported-source' });
@@ -196,7 +324,15 @@ export function evaluatePipelineLists(
   }
 
   for (const node of graph.nodes) {
-    if (LIST_KINDS.has(node.kind) || TREE_KINDS.has(node.kind)) fold(node);
+    // Input parameters fold at top level too (unit
+    // INPUT-PUBLISH): they are static sources whose values
+    // feed wired compare operands (the B2 route), and the
+    // graph mapper folds with them when its input is
+    // static. Graphs without these kinds fold exactly as
+    // before.
+    if (LIST_KINDS.has(node.kind) || TREE_KINDS.has(node.kind)
+      || node.kind === 'input-number' || node.kind === 'input-toggle'
+      || node.kind === 'input-list' || node.kind === 'graph-mapper') fold(node);
   }
   return { values, problems };
 }

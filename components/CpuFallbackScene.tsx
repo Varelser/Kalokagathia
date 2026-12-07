@@ -23,6 +23,8 @@ import { parseSvgPathGeometry } from '../lib/pathGeometry';
 import { sampleObjPointCloudWithNormals } from '../lib/objMorph';
 import { reportCpuRendererStats, type CpuFallbackReason } from '../lib/cpuFallback';
 import { scaleFrameDelta } from '../lib/playbackTime';
+import { formatUiNumber, useT } from '../lib/i18n';
+import type { UiStringId } from '../lib/uiStrings';
 
 // CPU fallback renderer (2026-11-15): a Canvas 2D degraded view of the
 // current config for machines where WebGL is effectively unusable.
@@ -40,12 +42,15 @@ interface CpuFallbackSceneProps {
   onExit: (() => void) | null;
 }
 
-const REASON_LABELS: Record<string, string> = {
-  software: 'ソフトウェア描画の環境のため、軽量な CPU 表示に切り替えました',
-  'no-webgl': 'WebGL が使えない環境のため、軽量な CPU 表示に切り替えました',
-  manual: 'CPU フォールバックが手動で有効になっています',
-  query: 'CPU フォールバック（テスト指定）',
-  'safe-mode': '前回の異常終了を受けて、セーフモード（最軽量）で表示しています',
+/** Reason copy lives in the UI dictionary (F1 unit 11); this map
+ *  keeps only the dictionary id per reason and the banner render
+ *  resolves it. The reason keys themselves are unchanged. */
+const REASON_LABEL_IDS: Record<string, UiStringId> = {
+  software: 'app.fallback.reasonSoftware',
+  'no-webgl': 'app.fallback.reasonNoWebgl',
+  manual: 'app.fallback.reasonManual',
+  query: 'app.fallback.reasonQuery',
+  'safe-mode': 'app.fallback.reasonSafeMode',
 };
 
 /** World-space homes from the existing CPU layout generator (layer 1). */
@@ -168,6 +173,7 @@ export const CpuFallbackScene: React.FC<CpuFallbackSceneProps> = ({
   reason,
   onExit,
 }) => {
+  const t = useT();
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const configRef = React.useRef(config);
   configRef.current = config;
@@ -393,9 +399,9 @@ export const CpuFallbackScene: React.FC<CpuFallbackSceneProps> = ({
       <div className="pointer-events-none absolute left-1/2 top-3 z-[80] flex -translate-x-1/2 flex-col items-center gap-2">
         <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-amber-200/30 bg-black/70 px-4 py-2 text-[11px] tracking-wide text-amber-100/90 backdrop-blur-md">
           <span>
-            CPUフォールバック表示中（軽量・劣化版）
-            {reason ? ` — ${REASON_LABELS[reason] ?? ''}` : ''}
-            {layoutNote ? ' ※レイアウトは簡易分布で代替中' : ''}
+            {t('app.fallback.banner')}
+            {reason ? ` — ${REASON_LABEL_IDS[reason] ? t(REASON_LABEL_IDS[reason]) : ''}` : ''}
+            {layoutNote ? t('app.fallback.layoutNote') : ''}
           </span>
           {onExit && (
             <button
@@ -403,13 +409,13 @@ export const CpuFallbackScene: React.FC<CpuFallbackSceneProps> = ({
               onClick={onExit}
               className="shrink-0 rounded-full border border-white/25 bg-white/10 px-3 py-1 text-[10px] font-bold text-white/85 transition hover:bg-white/20"
             >
-              通常表示に戻す
+              {t('app.fallback.exit')}
             </button>
           )}
         </div>
         {stats && (
           <div className="rounded-full bg-black/50 px-3 py-1 font-mono text-[10px] text-white/55">
-            CPU {stats.fps} fps · {stats.count.toLocaleString()} 粒子
+            {t('app.fallback.stats', { fps: stats.fps, count: formatUiNumber(stats.count) })}
           </div>
         )}
       </div>

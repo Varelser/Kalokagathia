@@ -769,6 +769,13 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
                   <Slider label="PBR Clearcoat" value={config.gpgpuPbrClearcoat} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrClearcoat', v)} />
                   <Slider label="PBR Clearcoat Roughness" value={config.gpgpuPbrClearcoatRoughness} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrClearcoatRoughness', v)} />
                   <Slider label="PBR Subsurface" value={config.gpgpuPbrSubsurface} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrSubsurface', v)} />
+                  <Slider label="PBR Sheen" value={config.gpgpuPbrSheen} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrSheen', v)} />
+                  <Slider label="PBR Sheen Roughness" value={config.gpgpuPbrSheenRoughness} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrSheenRoughness', v)} />
+                  <Slider label="PBR Anisotropy" value={config.gpgpuPbrAnisotropy} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrAnisotropy', v)} />
+                  <Slider label="PBR Anisotropy Rotation" value={config.gpgpuPbrAnisotropyRotation} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrAnisotropyRotation', v)} />
+                  <Slider label="PBR Iridescence" value={config.gpgpuPbrIridescence} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrIridescence', v)} />
+                  <Slider label="PBR Iridescence IOR" value={config.gpgpuPbrIridescenceIor} min={1} max={3} step={0.01} onChange={(v) => updateConfig('gpgpuPbrIridescenceIor', v)} />
+                  <Slider label="PBR Iridescence Thickness" value={config.gpgpuPbrIridescenceThickness} min={0} max={1000} step={1} onChange={(v) => updateConfig('gpgpuPbrIridescenceThickness', v)} />
                   <Slider label="PBR Env Intensity" value={config.gpgpuPbrEnvIntensity} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuPbrEnvIntensity', v)} />
                 </>
               )}

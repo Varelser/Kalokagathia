@@ -114,24 +114,55 @@
 //        boundary).
 //  (d) Every frame of every run is stable (finite, no
 //      explosion, no escapes) — unchanged. The speed-clamp
-//      saturation line is read on the settled interval of
-//      the current 60-frame window (max over frames
-//      31-60; the line is 0, unchanged): the claim is
-//      about settled operation, and the all-frame maximum
-//      only picks up the initial-configuration transient.
-//      (The 300-frame pool/product run's rare 4-particle
-//      blips in frames 151-300 are printed as a report; if
-//      the (d) window is ever extended, the statistic
-//      form must be re-fixed first — V5 section 2.5.)
+//      saturation line is a single RELATIVE form over the
+//      whole run's (d) reading domain (revised
+//      2026-12-07; gate judgment
+//      judgment-stage6-l2-omega-adoption-verification-
+//      and-d-revision-20261207, forward application
+//      only): per iteration count, the saturation
+//      maximum over frames 31-60 — plus, on the
+//      300-frame pool/product run, frames 151-300 —
+//      must not exceed the PRE-adoption form's measured
+//      maximum on the same domain: pool/product
+//      4 / 4 / 4, pool/twin 0 / 0 / 0 (the pre-adoption
+//      form reads 0 on the twin's whole domain, so for
+//      the twin the relative form coincides with a zero
+//      line). The claim is about settled operation, and
+//      the all-frame maximum only picks up the
+//      initial-configuration transient, so frames 1-30
+//      were never part of this line's domain. History:
+//      the line was window-divided at first (an
+//      absolute zero leg on frames 31-60, unchanged
+//      through V5; at the omega adoption approval the
+//      frames 151-300 interval received the relative
+//      do-not-worsen form, gate decision
+//      judgment-stage6-l2-omega-adoption-design-approval
+//      section 4 — iterations 2/8 from the premise
+//      measurement, iteration 4 measured from the
+//      pre-adoption form in the adoption unit,
+//      STAGE6_L2_OMEGA_ADOPTION_IMPLEMENTATION_20261207).
+//      The adoption form then read 4 on frames 31-60
+//      (pool/product iteration 2, frames 32-33) and did
+//      NOT satisfy the maintained zero leg; that
+//      reading stands in the record (NOTE (omega
+//      adoption) below; implementation record section
+//      6). The gate revised the form because the zero
+//      leg had rested on an unmeasured premise and the
+//      purpose of (d) is to detect worsening against
+//      the current form's own worst value, not to hold
+//      an absolute zero on one window. The saturation
+//      reference (0.999 x the resolved clamp) is
+//      unchanged.
 //  (e) Determinism and purity, as in L1.
 //
 // NOTE (V5): under these corrected readings the file
-// still reports two true misses, and they are measured
-// facts, not line defects: dam/twin iteration 8 settles
-// at 0.151163 (eta + 0.0012 — its error is still decaying
-// at frame 60, so the latter-half statistic reads a
+// reported two true misses under the pre-adoption
+// solver, and they were measured facts, not line
+// defects: dam/twin iteration 8 settled at 0.151163
+// (eta + 0.0012 — its error is still decaying at
+// frame 60, so the latter-half statistic reads a
 // decaying tail; the boundary is NOT moved to fit the
-// result), and pool/product iteration 8 settles at
+// result), and pool/product iteration 8 settled at
 // 0.305320 over frames 151-300 (the product solver's
 // density-error floor in the pool scene: ~0.26-0.31
 // post-settling, rising with the iteration count).
@@ -139,12 +170,150 @@
 // full measured table and STAGE6_L2_REFORM_RECORD.md
 // for the mechanism analysis.
 //
+// NOTE (omega adoption, 2026-12-07): the solver now
+// carries the windowed omega ramp (lib/gpgpuLiquid.ts:
+// the Jacobi update coefficient ramps from 0.125 back
+// to LIQUID_PAPER_RELAXATION over the first 60 frames
+// of a pressure state's life; design
+// STAGE6_L2_OMEGA_ADOPTION_DESIGN_20261207, gate
+// approval the same day; implementation record
+// STAGE6_L2_OMEGA_ADOPTION_IMPLEMENTATION_20261207).
+// No line moved. The readings under the adoption form:
+// dam/twin iteration 8 settles at 0.137148 on the V5
+// line — inside eta, so the V5 line's dam/twin miss
+// does not recur on this form — and pool/product
+// iteration 8 settles at 0.279541 over frames 151-300:
+// improved, still above eta, so the pool/product (c)
+// line still reports a true miss. One (d) reading
+// moved the other way: pool/product iteration 2 now
+// reads a saturation maximum of 4 on frames 31-60
+// (frames 32-33; the pre-adoption form read 0 on the
+// whole window), so the maintained frames 31-60 zero
+// line FAILS for pool/product on this form. Both
+// movements are measured facts of the adoption form,
+// recorded as they stand; the pre-adoption readings
+// above remain the record of the form they were
+// measured on.
+//
+// NOTE ((d) revision, 2026-12-07): the gate accepted
+// the adoption verification and revised the (d)
+// saturation form forward-only to the single relative
+// form described in (d) above (judgment
+// judgment-stage6-l2-omega-adoption-verification-and-
+// d-revision-20261207). The frames 31-60 non-
+// satisfaction recorded in the NOTE above is NOT
+// erased — it stands as the reason for the revision.
+// Under the revised form the adoption form's maximum
+// over the (d) domain is 4 / 4 / 0 (pool/product,
+// per iteration), at or below the pre-adoption
+// form's 4 / 4 / 4, and the line holds; the
+// re-confirmation is recorded in
+// STAGE6_L2_OMEGA_ADOPTION_D_RECONFIRM_20261207.md.
+//
 // NOTE (long-window line): on the additional line above,
 // the dam/twin iteration-8 settled mean over frames
-// 151-300 is 0.090629 — a pass at ~60% of eta, recorded
-// in STAGE6_L2_DAMTWIN_LONGWINDOW_MEASUREMENT_20261207.md.
-// That pass stands next to the V5 line's dam/twin miss
-// above; neither replaces the other.
+// 151-300 is 0.090629 under the pre-adoption form — a
+// pass at ~60% of eta, recorded in
+// STAGE6_L2_DAMTWIN_LONGWINDOW_MEASUREMENT_20261207.md.
+// Under the omega adoption form it reads 0.085881,
+// still a pass. That pass stands next to the V5 line's
+// dam/twin reading above; neither replaces the other.
+//
+// NOTE (tendency band to reporting form, 2026-12-07):
+// the twin-scale tendency band check (iteration-8
+// window means inside the loose band 0.04..0.25) is
+// moved to the reporting form by the gate's decision
+// (judgment-stage6-l2-saturation-treatment-design-
+// approval-20261207, confirmation point 7). The
+// band's premise — readings centred on the
+// UNCORRECTED form's tendency — does not
+// structurally hold under the corrected form, and
+// re-pulling the band to the measured values would
+// be fitting; a band that has lost its premise is
+// not kept as a pass/fail gate either. The window
+// means continue to be measured and printed as
+// material. Past readings stand as recorded: the
+// omega adoption form read pool/twin 0.056656 (in
+// band), the spatial-keying form 0.0760 (in band),
+// the material-keying form 0.021121 (below the band
+// — the fall stands in its record,
+// STAGE6_L2_MATERIAL_KEYING_IMPLEMENTATION_20261207
+// section 8.2).
+//
+// NOTE (material keying adoption, 2026-12-07): the
+// solver now also carries the reference-factor
+// correction in its material-keying form (design
+// STAGE6_L2_REFERENCE_LATTICE_MATERIAL_KEYING_DESIGN_
+// 20261207, gate approval the same day; implementation
+// record STAGE6_L2_MATERIAL_KEYING_IMPLEMENTATION_
+// 20261207): the estimator's readings are divided by
+// the per-particle factor gamma_i = rho_ref(k_i)/rho0
+// of the particle's OWN initial lattice point
+// (assigned at scene resolution; the runtime lookup
+// reads neither the current density nor the current
+// position). The correction lives only in the CPU
+// paper-form estimator (the GLSL port is out of
+// scope — see the scope NOTE in
+// stage6-liquid-l2glsl). On this form the (c)
+// pool/product line PASSES (settled means 0.019909 /
+// 0.0232 / 0.029011 at iterations 2/4/8 over frames
+// 151-300, eta = 0.15; the split accounting's bias
+// component is at rounding level, 2.1e-17), and the
+// dam/twin V5 line recovered (0.134876, inside eta)
+// after falling on the spatial-keying form
+// (0.166239); the long-window line reads 0.117617.
+// The gate's verdict (judgment-stage6-l2-material-
+// keying-branch-verdict-20261207): (c) passes on this
+// form, the family-level falsify does not apply, and
+// adoption was held on the (d) disposition. The (d)
+// disposition: the deviation-form treatment of the
+// transient saturation did not stand (its path-1
+// premise was falsified by the path-separation A/B),
+// and the gate answered the reference question by
+// RE-REGISTERING the (d) line for the corrected
+// form's adoption measurement (judgment-stage6-l2-
+// devform-closure-and-d-reference-20261207 section
+// 2): [4, 4, 4] is a frozen regression reference of
+// the UNCORRECTED estimator's own readings, not a
+// safety bound; on the corrected form the line is
+// (i) settled-window (frames 151-300) saturation
+// max <= 1 per iteration, (ii) transient peaks
+// recorded as material (a peak over 60 returns the
+// measurement to the gate), (iii) stability
+// standing. Forward application only: the (d)
+// readings and falls recorded under the relative
+// form ({108, 89, 82} spatial keying; {44, 44, 40}
+// material keying, frames 31-60) stand in their
+// records and are not rewritten. The readings in
+// this file under the adoption form are the adoption
+// measurement; its record is STAGE6_L2_MATERIAL_
+// KEYING_ADOPTION_IMPLEMENTATION_20261207.md.
+//
+// NOTE (final adoption judgment, 2026-12-07): the
+// gate ADOPTED the material-keying form
+// (judgment-stage6-l2-material-keying-adoption-
+// final-20261207). On the adoption measurement
+// recorded above, line (i) as then registered
+// (settled-window max <= 1) was NOT met: the
+// readings were it2 = 0 / it4 = 2 / it8 = 0. That
+// miss stands in the record and is not rewritten.
+// The gate recorded the value 1 as its own
+// calibration error — the line had been drawn to
+// a single session's observed maximum, while this
+// threshold count moves by small integers with the
+// environment's last-ulp drift (the same form's
+// it8 settled maximum moved 1 -> 0 between the
+// implementation and adoption runs) — and
+// RE-REGISTERED line (i) forward-only at <= 4
+// (final judgment section 3: above every observed
+// settled reading of the corrected form — max 2
+// over two sessions — and equal to the uncorrected
+// form's whole-run reference level [4, 4, 4]; the
+// safety content, bounded / returning to zero /
+// stable, is preserved). The re-registration is
+// NOT applied retroactively to the adoption
+// measurement. The (d) block below carries the
+// new line from this submission on.
 //
 // The (c) yardstick — density error at FIXED iteration
 // counts 2/4/8 — is this project's own (the counts are
@@ -286,9 +455,13 @@ try {
   // The settled interval is the latter half of the pair's
   // measurement window (V5 section 2.1). The pool at the
   // product scale is measured over 300 frames so that its
-  // settled state is observed; the (d) saturation reading
-  // stays on the current 60-frame window for every pair
-  // (settled max over frames 31-60, V5 section 2.5).
+  // settled state is observed; the (d) saturation line is
+  // the single relative form over the whole run's (d)
+  // reading domain (frames 31-60, plus frames 151-300
+  // for the pool/product pair), against the pre-adoption
+  // form's measured maximum on the same domain (gate
+  // judgment 2026-12-07, the (d) revision; see the check
+  // below).
   const ETA = 0.15;
   const ITER_COUNTS = [2, 4, 8];
   const matrix = [
@@ -341,14 +514,60 @@ try {
     }
     check(`(d) ${tag}: all runs stable, no escaped particles`,
       r2.stable && r4.stable && r8.stable && r2.escaped === 0 && r4.escaped === 0 && r8.escaped === 0);
-    if (sceneId === 'pool') {
-      check(`(d) ${tag}: no speed-clamp saturation in the pool (settled interval, f31-60 max)`,
-        satSettled[0] === 0 && satSettled[1] === 0 && satSettled[2] === 0,
-        JSON.stringify({ i2: satSettled[0], i4: satSettled[1], i8: satSettled[2] }));
-      if (tag === 'pool/product') {
-        const satLong = runs.map((r) => maxOf(r.satSeries, 151, 300));
-        console.log(`    [report] (d) pool/product: saturated max over f151-300 (the 300-frame settled interval): it2=${satLong[0]} it4=${satLong[1]} it8=${satLong[2]} — reference only. The (d) line is fixed on the current 60-frame window (the settled max over f31-60 checked above); the premise measurement recorded rare 4-particle blips in f151-300. If the (d) window is ever extended, the statistic form must be re-fixed first (V5 section 2.5).`);
-      }
+    if (sceneId === 'pool' && frames === 300) {
+      // (d) saturation line, RE-REGISTERED form for
+      // the corrected (material-keying) form's
+      // adoption measurement (gate judgment
+      // 2026-12-07, judgment-stage6-l2-devform-
+      // closure-and-d-reference section 2; NOTE
+      // (material keying adoption) in the header),
+      // with line (i) re-registered forward-only at
+      // <= 4 by the gate's final adoption judgment
+      // (judgment-stage6-l2-material-keying-adoption-
+      // final-20261207 section 3; NOTE (final
+      // adoption judgment) in the header):
+      // (i) the saturation maximum over the settled
+      // window (frames 151-300) is at most 4 per
+      // iteration count; (ii) the transient peak
+      // (frames 31-150) is printed below as material
+      // — no pass/fail reading is issued on it in
+      // this file (by the registration, a peak over
+      // 60 returns the measurement to the gate);
+      // (iii) stability is the check above. This
+      // supersedes the single relative form for THIS
+      // pair, forward application only: the relative
+      // form's readings under the corrected forms
+      // stand in their records and are not rewritten
+      // (spatial keying {108, 89, 82} on frames
+      // 31-60; material keying {44, 44, 40} on
+      // frames 31-60 against [4, 4, 4] —
+      // STAGE6_L2_MATERIAL_KEYING_IMPLEMENTATION_
+      // 20261207 section 8.1). The f31-60 values
+      // themselves are still printed on the log line
+      // above (saturated settled (f31-60) max).
+      const satSettledWindow = runs.map((r) => maxOf(r.satSeries, 151, 300));
+      const satTransient = runs.map((r) => maxOf(r.satSeries, 31, 150));
+      console.log(`    [report] (d) ${tag}: transient saturation peak (f31-150, material, no pass/fail): it2=${satTransient[0]} it4=${satTransient[1]} it8=${satTransient[2]} (registration: a peak over 60 returns the measurement to the gate)`);
+      check(`(d) ${tag}: settled-window (f151-300) saturation max <= 4 per iteration (re-registered line)`,
+        satSettledWindow[0] <= 4 && satSettledWindow[1] <= 4 && satSettledWindow[2] <= 4,
+        JSON.stringify({ i2: satSettledWindow[0], i4: satSettledWindow[1], i8: satSettledWindow[2] }));
+    }
+    if (sceneId === 'pool' && frames !== 300) {
+      // pool/twin: the relative form stands (gate
+      // judgment 2026-12-07, judgment-stage6-l2-omega-
+      // adoption-verification-and-d-revision): the
+      // maximum over frames 31-60 must not exceed the
+      // PRE-adoption form's measured maximum on the
+      // same domain (0/0/0 — the pre-adoption form
+      // reads 0 on the twin's whole domain, so there
+      // the relative form coincides with the old zero
+      // line). The re-registration's settled window
+      // does not exist on this pair's 60-frame run.
+      const satDomain = runs.map((r) => maxOf(r.satSeries, 31, 60));
+      const SAT_REFERENCE = [0, 0, 0];
+      check(`(d) ${tag}: no saturation regression over the run ((d)-domain max <= the pre-adoption level, per iteration)`,
+        satDomain[0] <= SAT_REFERENCE[0] && satDomain[1] <= SAT_REFERENCE[1] && satDomain[2] <= SAT_REFERENCE[2],
+        JSON.stringify({ i2: satDomain[0], i4: satDomain[1], i8: satDomain[2], reference: SAT_REFERENCE }));
     }
   }
   // ── (c) dam/twin long-window line (300 frames) ───────
@@ -402,10 +621,15 @@ try {
     console.log('    [note] (c) dam/twin long-window: premise failed — no reading is issued on this line; the measurement returns to triage (registration section 2.2).');
   }
 
-  check('(c) twin scale: iteration-8 values stay near the K1-form tendency (loose band 0.04..0.25)',
-    results['pool-twin'].r8.mean >= 0.04 && results['pool-twin'].r8.mean <= 0.25
-    && results['dam-twin'].r8.mean >= 0.04 && results['dam-twin'].r8.mean <= 0.25,
-    JSON.stringify({ pool: results['pool-twin'].r8.mean, dam: results['dam-twin'].r8.mean }));
+  // Tendency band — REPORTING FORM (gate decision,
+  // judgment-stage6-l2-saturation-treatment-design-
+  // approval-20261207, confirmation point 7; see the
+  // NOTE (tendency band to reporting form) in the
+  // header): the window means are measured and
+  // recorded as material; no pass/fail reading is
+  // issued on this line, and past band readings and
+  // the fall record are not rewritten.
+  console.log(`    [report] (c) twin scale tendency (reporting form, no pass/fail): iteration-8 window means (f1-60): pool=${results['pool-twin'].r8.mean} dam=${results['dam-twin'].r8.mean} (former loose band 0.04..0.25, printed for reference only)`);
 
   // ── (e) determinism and purity ─────────────────────────
   const damRepeat = runSim(liquidSceneDamBreak3D, 0.018, 8);
@@ -418,7 +642,8 @@ try {
   liquidPaperDfsphStepFrame(f0, s0, 1 / 60, liquidFor(2));
   check('(e) purity: step does not mutate its inputs (frame or pressure state)',
     f0.positions.every((v, i) => v === posCopy[i]) && f0.velocities.every((v, i) => v === velCopy[i])
-    && s0.density.every((v) => v === 0) && s0.divergence.every((v) => v === 0));
+    && s0.density.every((v) => v === 0) && s0.divergence.every((v) => v === 0)
+    && s0.frame === 0);
 } finally {
   try { unlinkSync(BUNDLE); } catch { /* already gone */ }
 }

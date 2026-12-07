@@ -6,9 +6,10 @@
  * non-negative integers (the Grasshopper addressing scheme)
  * and a flat list of scalar values. The flat 'List' value of
  * the existing layer is the one-branch special case, and the
- * operations here (graft / flatten / item) are the column
- * form of the tree operations — no canvas is involved at this
- * stage (案3: the column form is generalised first).
+ * operations here (graft / flatten / item, and — DATA-VOCAB —
+ * simplify / path-map) are the column form of the tree
+ * operations — no canvas is involved at this stage
+ * (案3: the column form is generalised first).
  *
  * The document form lives with the named lists
  * (lib/gpgpuNamedLists.ts: NamedTreeDef, entries with a
@@ -161,4 +162,96 @@ export function pairTreeBranches(
   const aSorted = { branches: [...a.branches].sort((x, y) => compareTreePaths(x.path, y.path)) };
   const bSorted = { branches: [...b.branches].sort((x, y) => compareTreePaths(x.path, y.path)) };
   return evaluateDataMatch(treeBranchesForMatch(aSorted), treeBranchesForMatch(bSorted), { mode });
+}
+
+// ---------------------------------------------------------------------------
+// Simplify / Path Mapper (DATA-VOCAB): the remaining
+// Grasshopper tree operations, in the same column form.
+// ---------------------------------------------------------------------------
+
+/**
+ * Simplify: drop the longest prefix every branch path
+ * shares, always keeping at least one trailing segment of
+ * every path. {0;0;1} / {0;0;2} simplify to {1} / {2};
+ * a tree whose branches share no prefix is returned
+ * unchanged, and a single branch {0;1;2} simplifies to {2}.
+ */
+export function simplifyTree(tree: PipelineTree): PipelineTree {
+  if (tree.branches.length === 0) return { branches: [] };
+  let prefix = [...tree.branches[0].path];
+  for (const branch of tree.branches.slice(1)) {
+    let i = 0;
+    while (i < prefix.length && i < branch.path.length && prefix[i] === branch.path[i]) i++;
+    prefix = prefix.slice(0, i);
+    if (prefix.length === 0) break;
+  }
+  const shortest = Math.min(...tree.branches.map((b) => b.path.length));
+  const drop = Math.min(prefix.length, Math.max(0, shortest - 1));
+  return {
+    branches: tree.branches.map((b) => ({
+      path: b.path.slice(drop),
+      values: [...b.values],
+    })),
+  };
+}
+
+export type TreePathMapSegment =
+  | { kind: 'copy'; index: number }
+  | { kind: 'literal'; value: number };
+
+/** Parse a path-mapper pattern ('@1/@0/7'): segments are
+ *  `@k` (copy segment k of the source path) or a
+ *  non-negative integer literal. Null when any segment is
+ *  neither. */
+export function parseTreePathMapPattern(raw: unknown): TreePathMapSegment[] | null {
+  if (typeof raw !== 'string' || raw.length === 0) return null;
+  const parts = raw.split('/').filter((s) => s.length > 0);
+  if (parts.length === 0) return null;
+  const out: TreePathMapSegment[] = [];
+  for (const part of parts) {
+    if (part.startsWith('@')) {
+      const digits = part.slice(1);
+      if (!/^\d+$/.test(digits)) return null;
+      out.push({ kind: 'copy', index: Number(digits) });
+    } else {
+      if (!/^\d+$/.test(part)) return null;
+      out.push({ kind: 'literal', value: Number(part) });
+    }
+  }
+  return out;
+}
+
+/**
+ * Path Mapper: rewrite every branch path through the
+ * pattern. Branches are visited in path order; branches
+ * whose mapped paths collide merge into one branch, values
+ * concatenated in that order. Returns null when a pattern
+ * reference names a segment some branch does not have —
+ * the caller reports the problem rather than dropping the
+ * branch silently.
+ */
+export function mapTreePaths(
+  tree: PipelineTree,
+  pattern: readonly TreePathMapSegment[],
+): PipelineTree | null {
+  const sorted = [...tree.branches].sort((x, y) => compareTreePaths(x.path, y.path));
+  const acc = new Map<string, { path: number[]; values: (number | string)[] }>();
+  for (const branch of sorted) {
+    const path: number[] = [];
+    for (const seg of pattern) {
+      if (seg.kind === 'literal') {
+        path.push(seg.value);
+      } else {
+        const v = branch.path[seg.index];
+        if (v === undefined) return null;
+        path.push(v);
+      }
+    }
+    const key = treePathKey(path);
+    const hit = acc.get(key);
+    if (hit) hit.values.push(...branch.values);
+    else acc.set(key, { path, values: [...branch.values] });
+  }
+  const branches = [...acc.values()].sort((x, y) => compareTreePaths(x.path, y.path));
+  return { branches };
 }

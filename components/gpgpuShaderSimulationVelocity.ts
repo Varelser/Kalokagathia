@@ -188,6 +188,9 @@ export interface VelocityFragmentVariantOptions {
   // preamble uniform set, spliced in in the same manner —
   // only while the Sheeter strength key is above zero.
   sheeter?: boolean;
+  // XP §2-08: the 'density-repel' chunk + its uniform
+  // set (lib/gpgpuDensityRepel.ts).
+  densityRepel?: boolean;
   // Grammar 2.0 stage 2 (slice B2): path assets (preamble
   // path uniform set over the same column texture + the
   // asset variant of the 'steer-seek' chunk), spliced in in
@@ -354,7 +357,7 @@ export function buildVelocityFragment(customCode: string, forceOrder?: string, o
   // Phase 19 gate fix: a Phase 19 variant option rebuilds the
   // affected chunks in their variant form. With no variant on,
   // the historical paths above are untouched.
-  const hasVariant = !!options?.grainsFullScan || !!options?.flip3dCouple || !!options?.audioSwirl || !!options?.steeringSeek || !!options?.sphAkinci || !!options?.attractor2 || !!options?.attractor3 || !!options?.attractor4 || !!options?.grainsPileXsph || !!options?.crowd || !!options?.particleRules || !!options?.particleRulesLive || !!options?.spawnAlloc || !!options?.spawnEventDemand || !!options?.emitterVelocity || !!options?.emitterList || !!options?.fieldInstances || !!options?.fieldExt || !!options?.surfaceTension || !!options?.sheeter || !!options?.pathAssets || !!options?.crowdPathAssets || !!options?.relDrag || !!options?.targetSpeed || !!options?.ageFreeVelocity || !!options?.ageFreeForce || !!options?.meanderStandalone || !!options?.liquidSolver || !!options?.localTime || !!options?.rigidFree || !!options?.parkedHold || !!options?.flowForce || !!options?.ruleVelEffects || !!options?.pathFollow || !!options?.spawnKin || !!options?.crowdBehavior || !!options?.ocean || !!options?.meshSdfSamplerReturned || !!options?.fluidSamplerReturned || !!options?.flipBaseSamplerReturned || !!options?.pyroGridSamplerReturned || !!options?.liveSamplerReturned || !!options?.mergedSupply || !!options?.nbodyPhysics || !!options?.rigidCellSamplerReturned || !!options?.rigidBodySamplerReturned;
+  const hasVariant = !!options?.grainsFullScan || !!options?.flip3dCouple || !!options?.audioSwirl || !!options?.steeringSeek || !!options?.sphAkinci || !!options?.attractor2 || !!options?.attractor3 || !!options?.attractor4 || !!options?.grainsPileXsph || !!options?.crowd || !!options?.particleRules || !!options?.particleRulesLive || !!options?.spawnAlloc || !!options?.spawnEventDemand || !!options?.emitterVelocity || !!options?.emitterList || !!options?.fieldInstances || !!options?.fieldExt || !!options?.surfaceTension || !!options?.sheeter || !!options?.densityRepel || !!options?.pathAssets || !!options?.crowdPathAssets || !!options?.relDrag || !!options?.targetSpeed || !!options?.ageFreeVelocity || !!options?.ageFreeForce || !!options?.meanderStandalone || !!options?.liquidSolver || !!options?.localTime || !!options?.rigidFree || !!options?.parkedHold || !!options?.flowForce || !!options?.ruleVelEffects || !!options?.pathFollow || !!options?.spawnKin || !!options?.crowdBehavior || !!options?.ocean || !!options?.meshSdfSamplerReturned || !!options?.fluidSamplerReturned || !!options?.flipBaseSamplerReturned || !!options?.pyroGridSamplerReturned || !!options?.liveSamplerReturned || !!options?.mergedSupply || !!options?.nbodyPhysics || !!options?.rigidCellSamplerReturned || !!options?.rigidBodySamplerReturned;
   const base = !hasVariant && (!forceOrder || isDefaultGpgpuForceOrder(forceOrder))
     ? SIM_VEL_FRAG
     : buildVelocityPreamble(options) + buildVelocityHelpers(options) + buildMainForcesFragment(forceOrder, options)

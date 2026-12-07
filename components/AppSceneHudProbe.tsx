@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { hudDistanceFromOrthoZoom, hudZoomPercent, publishHud } from '../lib/hudState';
+import { t } from '../lib/i18n';
 
 /**
  * UI shell stage 4 (2026-12-02): read-only camera probe feeding the
@@ -109,7 +110,7 @@ export const HudCameraProbe: React.FC<{
         (lastPercentRef.current === null ||
           Math.abs(pendingPercentRef.current - lastPercentRef.current) >= 1)
       ) {
-        publishHud({ kind: 'zoom', label: 'ズーム', value: `${pendingPercentRef.current}%` });
+        publishHud({ kind: 'zoom', label: t('chrome.zoomLabel'), value: `${pendingPercentRef.current}%` });
       }
       lastPercentRef.current = null;
       prevPercentRef.current = null;
@@ -142,7 +143,7 @@ export const HudCameraProbe: React.FC<{
       (lastPercentRef.current === null || Math.abs(percent - lastPercentRef.current) >= 1)
     ) {
       lastPercentRef.current = percent;
-      publishHud({ kind: 'zoom', label: 'ズーム', value: `${percent}%` });
+      publishHud({ kind: 'zoom', label: t('chrome.zoomLabel'), value: `${percent}%` });
     }
   });
 

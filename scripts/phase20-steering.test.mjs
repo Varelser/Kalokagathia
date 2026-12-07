@@ -115,7 +115,7 @@ const {
 
 // --- force order registration + variant gating ---
 {
-  check("'steer-seek' registered (B1 appended 'field-instances', B3 'rel-drag', B7 'meander' after it; WP5 phase D appended 'surface-tension', 2026-11-28; GS-07 appended 'flow', 2026-12-01; PATH-FOLLOW appended 'path-follow', 2026-12-01; SURFACE-FORCE appended 'sheeter' last, 2026-12-05)", GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 8] === 'steer-seek' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 7] === 'field-instances' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 6] === 'rel-drag' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 5] === 'meander' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 4] === 'surface-tension' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 3] === 'flow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 2] === 'path-follow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 1] === 'sheeter');
+  check("'steer-seek' registered (B1 appended 'field-instances', B3 'rel-drag', B7 'meander' after it; WP5 phase D appended 'surface-tension', 2026-11-28; GS-07 appended 'flow', 2026-12-01; PATH-FOLLOW appended 'path-follow', 2026-12-01; SURFACE-FORCE appended 'sheeter', 2026-12-05; XP §2-08 appended 'density-repel' last, 2026-12-07)", GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 9] === 'steer-seek' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 8] === 'field-instances' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 7] === 'rel-drag' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 6] === 'meander' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 5] === 'surface-tension' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 4] === 'flow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 3] === 'path-follow' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 2] === 'sheeter' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 1] === 'density-repel');
   check('chunk registry carries steer-seek', VEL_FRAG_FORCE_CHUNKS['steer-seek'] === VEL_FRAG_FORCE_STEER_SEEK);
   check('normalize keeps steer-seek placement', normalizeGpgpuForceOrder('steer-seek,wind')[0] === 'steer-seek');
   check('variant-off builder skips steer-seek even when ordered first',
@@ -212,7 +212,7 @@ const {
   check('WGSL: steering block present', src.includes('if (u.steerEnabled > 0.5)'));
   check('WGSL: same application law', src.includes('vel += steerForce * u.steerStrength * u.delta * 60.0;'));
   check('WGSL: arrive ramp mirrors', src.includes('u.steerMaxSpeed * sDist / u.steerSlowingRadius'));
-  check('WGSL: uniform buffer is 784 bytes (736 through G10 stage 2; stage 3 appended the particle-rules field at index 184; VEL-EFFECTS-WGSL appended the fx flag at 192 -> 784)', src.includes('const VEL_UNIFORM_BYTES = 784;'));
+  check('WGSL: uniform buffer is 816 bytes (736 through G10 stage 2; stage 3 appended the particle-rules field at index 184; VEL-EFFECTS-WGSL appended the fx flag at 192 -> 784)', src.includes('const VEL_UNIFORM_BYTES = 816;'));
   check('WGSL: writes at indices 99..116', src.includes('velU[99] = st && st.active ? 1 : 0;') && src.includes('velU[116 + pi * 4]'));
   check('WGSL: state mode implemented (Phase 28, 9-5)', src.includes('slotValue >= u.steerStateThreshold') && src.includes('@binding(13) var attrTex'));
 }

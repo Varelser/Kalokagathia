@@ -2,6 +2,8 @@ import React from 'react';
 import { Link2, List, Route, Workflow } from 'lucide-react';
 import type { Layer2Type, MotionGraphStep } from '../types';
 import { isPlacementMotionType, MOTION_CHAIN_MAX_EXTRA_STAGES } from '../lib/motionChain';
+import { useT } from '../lib/i18n';
+import type { UiStringId } from '../lib/uiStrings';
 import { MOTION_OPTIONS } from './controlPanelMotionCatalog';
 import { MotionSelector } from './controlPanelMotionSelector';
 
@@ -15,6 +17,7 @@ export const MotionChainConfig: React.FC<{
   disabledReason?: string | null;
   currentTheme: 'white' | 'black';
 }> = ({ enabled, chain, onToggle, onChange, disabledReason, currentTheme }) => {
+  const t = useT();
   const selectClass = `text-[10px] uppercase font-bold p-1 rounded border-none outline-none cursor-pointer ${
     currentTheme === 'white' ? 'bg-black text-white' : 'bg-white text-black'
   }`;
@@ -62,7 +65,7 @@ export const MotionChainConfig: React.FC<{
             </div>
           ))}
           {hasPlacement && (
-            <p className="text-[9px] leading-relaxed text-white/35">配置系のモーションは前段の形状をそのまま変位させるのではなく、再配置します。</p>
+            <p className="text-[9px] leading-relaxed text-white/35">{t('play.graph.motionChainPlacementNote')}</p>
           )}
         </div>
       ) : null}
@@ -155,10 +158,10 @@ export const LayerRouteConfig: React.FC<{
   );
 };
 
-const GRAPH_INPUT_LABELS: { value: MotionGraphStep['input']; label: string }[] = [
-  { value: 'prev', label: 'prev（直前の結果）' },
-  { value: 'source', label: 'source（元の形）' },
-  { value: 'branch', label: 'branch（保存した形）' },
+const GRAPH_INPUT_LABELS: { value: MotionGraphStep['input']; labelId: UiStringId }[] = [
+  { value: 'prev', labelId: 'layer.motion.inputPrev' },
+  { value: 'source', labelId: 'layer.motion.inputSource' },
+  { value: 'branch', labelId: 'layer.motion.inputBranch' },
 ];
 
 export const MotionGraphConfig: React.FC<{
@@ -169,6 +172,7 @@ export const MotionGraphConfig: React.FC<{
   disabledReason?: string | null;
   currentTheme: 'white' | 'black';
 }> = ({ enabled, steps, onToggle, onChange, disabledReason, currentTheme }) => {
+  const t = useT();
   const selectClass = `text-[10px] uppercase font-bold p-1 rounded border-none outline-none cursor-pointer ${
     currentTheme === 'white' ? 'bg-black text-white' : 'bg-white text-black'
   }`;
@@ -207,12 +211,12 @@ export const MotionGraphConfig: React.FC<{
               <div className="flex items-center justify-between">
                 <span className="text-[9px] font-mono text-white/50">Step {index + 1}</span>
                 <span className="flex gap-1">
-                  <button onClick={() => move(index, -1)} className="px-1.5 text-[10px] bg-white/10 rounded" title="上へ">↑</button>
-                  <button onClick={() => move(index, 1)} className="px-1.5 text-[10px] bg-white/10 rounded" title="下へ">↓</button>
-                  <button onClick={() => patch(index, { saveBranch: !step.saveBranch })} className={`px-1.5 text-[9px] rounded ${step.saveBranch ? 'bg-white text-black font-bold' : 'bg-white/10 text-white/50'}`} title="このステップの開始時に現在の形を branch に保存">
-                    {step.saveBranch ? 'branch保存: On' : 'branch保存: Off'}
+                  <button onClick={() => move(index, -1)} className="px-1.5 text-[10px] bg-white/10 rounded" title={t('layer.motion.moveUp')}>↑</button>
+                  <button onClick={() => move(index, 1)} className="px-1.5 text-[10px] bg-white/10 rounded" title={t('layer.motion.moveDown')}>↓</button>
+                  <button onClick={() => patch(index, { saveBranch: !step.saveBranch })} className={`px-1.5 text-[9px] rounded ${step.saveBranch ? 'bg-white text-black font-bold' : 'bg-white/10 text-white/50'}`} title={t('layer.motion.saveBranchTitle')}>
+                    {step.saveBranch ? t('layer.motion.branchSaveOn') : t('layer.motion.branchSaveOff')}
                   </button>
-                  <button onClick={() => onChange(steps.filter((_, i) => i !== index))} className="px-1.5 text-[10px] bg-white/10 rounded" title="削除">✕</button>
+                  <button onClick={() => onChange(steps.filter((_, i) => i !== index))} className="px-1.5 text-[10px] bg-white/10 rounded" title={t('settings.delete')}>✕</button>
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
@@ -227,7 +231,7 @@ export const MotionGraphConfig: React.FC<{
                 <span className="text-[9px] text-white/45">Input</span>
                 <select value={step.input} onChange={(e) => patch(index, { input: e.target.value as MotionGraphStep['input'] })} className={selectClass}>
                   {GRAPH_INPUT_LABELS.map((option) => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
+                    <option key={option.value} value={option.value}>{t(option.labelId)}</option>
                   ))}
                 </select>
               </div>
@@ -246,11 +250,11 @@ export const MotionGraphConfig: React.FC<{
               onClick={() => onChange([...steps, { motion: 'flow', input: 'prev', blend: 1, saveBranch: false }])}
               className="w-full py-1 text-[10px] uppercase font-bold bg-white/10 rounded hover:bg-white/20"
             >
-              + Step を追加（最大8）
+              {t('layer.motion.addStep')}
             </button>
           )}
           <p className="text-[9px] leading-relaxed text-white/35">
-            自レイヤーのスタック（第1段＋チェーン）の後段で動くステップ列です。branch に保存した形や source（元の形）を後段で合流できます（blend は合流の強さ）。
+            {t('layer.motion.graphNote')}
           </p>
         </div>
       ) : null}
@@ -265,7 +269,9 @@ export const WarpConfig: React.FC<{
   onToggle: (enabled: boolean) => void;
   onChange: (amount: number, scale: number) => void;
   disabledReason?: string | null;
-}> = ({ enabled, amount, scale, onToggle, onChange, disabledReason }) => (
+}> = ({ enabled, amount, scale, onToggle, onChange, disabledReason }) => {
+  const t = useT();
+  return (
   <div className="mb-5">
     <div className="mb-2 flex items-center justify-between border border-white/20 p-2 rounded bg-white/5">
       <div className="flex items-center gap-2 text-[10px] uppercase font-bold text-white/80">
@@ -295,16 +301,17 @@ export const WarpConfig: React.FC<{
           <span className="w-8 font-mono text-right">{scale.toFixed(3)}</span>
         </label>
         <p className="text-[9px] leading-relaxed text-white/35">
-          モーションを評価する空間そのものをノイズで歪めます（ドメインワープ）。ルート・本流・チェーン・グラフ・DAGの全段に効き、形が有機的にうねります。
+          {t('layer.motion.warpNote')}
         </p>
       </div>
     ) : (
       <p className="text-[10px] leading-relaxed text-white/40">
-        ドメインワープ：入力空間を歪めてからモーションを評価する理論レイヤー。
+        {t('layer.motion.warpSummary')}
       </p>
     )}
   </div>
-);
+  );
+};
 
 export const PositionFeedbackConfig: React.FC<{
   enabled: boolean;
@@ -313,7 +320,9 @@ export const PositionFeedbackConfig: React.FC<{
   onToggle: (enabled: boolean) => void;
   onChange: (feedback: number, decay: number) => void;
   disabledReason?: string | null;
-}> = ({ enabled, feedback, decay, onToggle, onChange, disabledReason }) => (
+}> = ({ enabled, feedback, decay, onToggle, onChange, disabledReason }) => {
+  const t = useT();
+  return (
   <div className="mb-5">
     <div className="mb-2 flex items-center justify-between border border-white/20 p-2 rounded bg-white/5">
       <div className="flex items-center gap-2 text-[10px] uppercase font-bold text-white/80">
@@ -343,13 +352,14 @@ export const PositionFeedbackConfig: React.FC<{
           <span className="w-8 font-mono text-right">{decay.toFixed(2)}</span>
         </label>
         <p className="text-[9px] leading-relaxed text-white/35">
-          前フレームの最終位置を引きずります（feedback が大きいほど残像・蓄積が強く、decay は元の形への復帰力）。点の描画にのみ効きます。決定的書き出しでは自動で無効になります。
+          {t('layer.motion.feedbackNote')}
         </p>
       </div>
     ) : (
       <p className="text-[10px] leading-relaxed text-white/40">
-        方式C：前フレームの位置を混合して蓄積・残像・緩和を生むフィードバック（段階④）。
+        {t('layer.motion.feedbackSummary')}
       </p>
     )}
   </div>
-);
+  );
+};

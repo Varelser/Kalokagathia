@@ -132,6 +132,16 @@ export const GPGPU_FORCE_CHUNK_NAMES = [
   // byte-identical. Appended last (the append-only discipline
   // again).
   'sheeter',
+  // XP §2-08: the density repulsion operator — a
+  // standalone modifier reading the local density (the
+  // lib/gpgpuDensity.ts definition) and pushing away
+  // from the denser side. Variant-gated identically:
+  // spliced in only while the enable key stands
+  // (lib/gpgpuDensityRepel.ts: densityRepelActive), so
+  // the default-order assembly without it stays
+  // byte-identical. Appended last (the append-only
+  // discipline again).
+  'density-repel',
 ] as const;
 
 export type GpgpuForceChunkName = (typeof GPGPU_FORCE_CHUNK_NAMES)[number];

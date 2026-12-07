@@ -3,6 +3,7 @@ import { Layers3 } from 'lucide-react';
 import type { ProjectManifest } from '../types';
 import { StatChip, CoverageRow, CoverageRollupRow, AugmentationSuggestionRow, ProductPackScorecardRow, LayerSummaryCard } from './controlPanelProjectIOShared';
 import { coverageTargetKeyLabel, specialistFamilyLabel } from '../lib/productPackLibraryTypes';
+import { useT } from '../lib/i18n';
 
 const InlineTags: React.FC<{ values: string[]; emptyLabel?: string; tone?: 'neutral' | 'warning' }> = ({ values, emptyLabel = 'None', tone = 'neutral' }) => (
   <div className="flex flex-wrap gap-1">
@@ -18,6 +19,7 @@ const InlineTags: React.FC<{ values: string[]; emptyLabel?: string; tone?: 'neut
 );
 
 export const ControlPanelProjectIOManifestSection: React.FC<{ projectManifest: ProjectManifest | null }> = ({ projectManifest }) => {
+  const t = useT();
   // Perf stage 4: the manifest is computed off the render path and is
   // null until the first debounced computation lands.
   if (!projectManifest) {
@@ -26,7 +28,7 @@ export const ControlPanelProjectIOManifestSection: React.FC<{ projectManifest: P
         <div className="flex items-center gap-2 text-[10px] uppercase tracking-widest text-white/50">
           <Layers3 size={11} /> Schema-aware snapshot
         </div>
-        <div className="mt-2 text-[10px] text-white/35">集計中…</div>
+        <div className="mt-2 text-[10px] text-white/35">{t('project.computing')}</div>
       </div>
     );
   }

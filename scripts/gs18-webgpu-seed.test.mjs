@@ -153,6 +153,7 @@ const sameBytes = (x, y) => x.length === y.length && x.every((v, i) => v === y[i
 
 // ── (d)/(e) Applier wiring pins ───────────────────────────
 const runtime = readFileSync(join(ROOT, 'components', 'useGpgpuRuntime.ts'), 'utf8');
+const uiStrings = readFileSync(join(ROOT, 'lib', 'uiStrings.ts'), 'utf8');
 check('applier imports seedWebGPUComputeState',
   runtime.includes('seedWebGPUComputeState,'));
 check('webgpu branch seeds the live state with the runtime ping flag',
@@ -178,8 +179,13 @@ check('WebGL path still copies into posIn / prevPos / velIn as before',
   runtime.includes('gl.setRenderTarget(posIn);') &&
   runtime.includes('gl.setRenderTarget(prevPos);') &&
   runtime.includes('gl.setRenderTarget(velIn);'));
+// F1-U11 pin transfer (2026-12-07): the missing-pool refusal
+// message moved into the UI dictionary (runtime.gpgpu.
+// poolNotInitialized); the refusal line and its message are
+// pinned in their new homes, with the ja text unchanged.
 check('WebGL path still refuses a missing pool as before',
-  runtime.includes("return { ok: false, error: 'GPGPU プールがまだ初期化されていません。' };"));
+  runtime.includes("return { ok: false, error: t('runtime.gpgpu.poolNotInitialized') };")
+  && uiStrings.includes("'runtime.gpgpu.poolNotInitialized': {\n    ja: 'GPGPU プールがまだ初期化されていません。',"));
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

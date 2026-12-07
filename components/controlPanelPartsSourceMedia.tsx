@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Slider, Toggle } from './controlPanelPartsCore';
 import { MEDIA_SAMPLE_SIZE, extractLumaMap, extractTextLumaMap } from './controlPanelPartsSourceMediaUtils';
 import { textPageCount } from '../lib/textPageLayout';
+import { useT } from '../lib/i18n';
 
 export type MediaSourceSettingsProps = {
   mode: 'image' | 'video' | 'text';
@@ -121,6 +122,7 @@ export const SourceMediaSettings: React.FC<MediaSourceSettingsProps> = ({
   textPageIndex,
   onTextPageIndexChange,
 }) => {
+  const t = useT();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const intervalRef = useRef<number | null>(null);
@@ -429,12 +431,12 @@ export const SourceMediaSettings: React.FC<MediaSourceSettingsProps> = ({
           <Slider label="Padding" value={textPadding ?? 0.1} min={0} max={0.35} step={0.01} onChange={(value) => onTextPaddingChange?.(value)} />
           <Toggle label="Invert Text Mask" value={textInvert ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextInvertChange?.(value)} />
           {onTextVerticalChange && (
-            <Toggle label="Vertical Text (縦書き)" value={textVertical ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextVerticalChange(value)} />
+            <Toggle label={t('layer.sourceMedia.verticalText')} value={textVertical ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextVerticalChange(value)} />
           )}
           {onTextVerticalChange && textVertical && (
             <>
               <div className="mb-3 rounded border border-white/10 bg-white/5 p-2 text-[10px] text-white/55">
-                縦書きは字形を正立のまま上から下へ、段は右から左へ配置します。禁則は最小集合、約物は位置補正のみ。縦中横は半角英数字の2〜4字まで（全高のまま横に圧縮して1字分に収めます）、ルビは青空文庫式の記法で親文字の右側に置きます（ルビ使用時は段間が自動で広がります）。段がラスタに収まらないときは、収まるように字の大きさが自動で調整されます。
+                {t('layer.sourceMedia.verticalNote')}
               </div>
               {onTextColumnLengthChange && (
                 <Slider label="Column Length (0 = Auto)" value={textColumnLength ?? 0} min={0} max={40} step={1} onChange={(value) => onTextColumnLengthChange(value)} />
@@ -446,33 +448,33 @@ export const SourceMediaSettings: React.FC<MediaSourceSettingsProps> = ({
                 <Slider label="Letter Spacing" value={textLetterSpacing ?? 0} min={0} max={1} step={0.05} onChange={(value) => onTextLetterSpacingChange(value)} />
               )}
               {onTextKinsokuChange && (
-                <Toggle label="Kinsoku (禁則)" value={textKinsoku ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextKinsokuChange(value)} />
+                <Toggle label={t('layer.sourceMedia.kinsoku')} value={textKinsoku ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextKinsokuChange(value)} />
               )}
               {onTextYakumonoChange && (
-                <Toggle label="Yakumono Position (約物)" value={textYakumono ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextYakumonoChange(value)} />
+                <Toggle label={t('layer.sourceMedia.yakumono')} value={textYakumono ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextYakumonoChange(value)} />
               )}
               {onTextTateChuYokoChange && (
-                <Toggle label="Tate-Chu-Yoko (縦中横)" value={textTateChuYoko ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextTateChuYokoChange(value)} />
+                <Toggle label={t('layer.sourceMedia.tateChuYoko')} value={textTateChuYoko ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextTateChuYokoChange(value)} />
               )}
               {onTextRubyChange && (
-                <Toggle label="Ruby (ルビ)" value={textRuby ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextRubyChange(value)} />
+                <Toggle label={t('layer.sourceMedia.ruby')} value={textRuby ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextRubyChange(value)} />
               )}
               {onTextPageEnabledChange && (
-                <Toggle label="Text Pages (ページ送り)" value={textPageEnabled ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextPageEnabledChange(value)} />
+                <Toggle label={t('layer.sourceMedia.textPages')} value={textPageEnabled ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextPageEnabledChange(value)} />
               )}
               {onTextPageEnabledChange && textPageEnabled && (
                 <>
                   <div className="mb-3 rounded border border-white/10 bg-white/5 p-2 text-[10px] text-white/55">
-                    1ラスタに収まる段数を超えた段を次ページへ送り、選択中のページだけを描きます。段バランスは段の並び順を保ったまま段の長さを均します。
+                    {t('layer.sourceMedia.pagesNote')}
                   </div>
                   {onTextColumnBalanceChange && (
-                    <Toggle label="Column Balance (段バランス)" value={textColumnBalance ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextColumnBalanceChange(value)} />
+                    <Toggle label={t('layer.sourceMedia.columnBalance')} value={textColumnBalance ?? false} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(value) => onTextColumnBalanceChange(value)} />
                   )}
                   {onTextPageIndexChange && (
                     <>
-                      <Slider label="Page (ページ)" value={Math.min(textPageIndex ?? 0, Math.max(0, totalTextPages - 1))} min={0} max={Math.max(0, totalTextPages - 1)} step={1} onChange={(value) => onTextPageIndexChange(Math.round(value))} />
+                      <Slider label={t('layer.sourceMedia.page')} value={Math.min(textPageIndex ?? 0, Math.max(0, totalTextPages - 1))} min={0} max={Math.max(0, totalTextPages - 1)} step={1} onChange={(value) => onTextPageIndexChange(Math.round(value))} />
                       <div className="mb-3 text-[10px] text-white/55">
-                        全{totalTextPages}ページ（256pxテクスチャ基準の段の収まりで計算）
+                        {t('layer.sourceMedia.pageCount', { count: totalTextPages })}
                       </div>
                     </>
                   )}

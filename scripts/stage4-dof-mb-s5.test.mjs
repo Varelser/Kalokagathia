@@ -188,8 +188,13 @@ check('(b) safe mode drops motion-blur at level >= 2',
   check('(b) MB on with zero strength inserts no stage',
     !getActivePostFxStageIds({ ...DEFAULT_CONFIG, postMbEnabled: true, postMbStrength: 0 }).includes('motion-blur'));
 }
+// PIN RE-RECORDED 2026-12-07 (WC-KI9P2 remainder, foundation
+// lane): the velocity capture's mount predicate gained the
+// SVGF stage's term — the stage reads the same velocity
+// supply, so it mounts the capture while it stands (the
+// motion-blur term is unchanged).
 check('(b) AppScene mounts the captures only behind the predicates (source pin)',
-  readSrc('components/AppScene.tsx').includes('motionBlurOn(effectiveConfig) && <ParticleVelocityCapture')
+  readSrc('components/AppScene.tsx').includes('(motionBlurOn(effectiveConfig) || svgfOn(effectiveConfig)) && <ParticleVelocityCapture')
   && readSrc('components/AppScene.tsx').includes('dofTrackOn(effectiveConfig) && <DofTrackCapture'));
 check('(b) motion-blur stage is mounted by the post stack (source pin)',
   readSrc('components/AppScenePostFx.tsx').includes("case 'motion-blur':"));

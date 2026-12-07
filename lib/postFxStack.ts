@@ -3,11 +3,13 @@ import { configUsesEdgeSupply } from './mapSourceSupply';
 import { validateCustomPostGlslCode } from './customPostGlsl';
 import { validatePostGlslReplacementCode } from './glslReplacementPoints';
 import { motionBlurOn } from './motionBlur';
+import { svgfOn } from './svgf';
 import { resolvePhysicalCamera } from './cameraPhysicalModel';
 
 export type PostFxStageId =
   | 'brightness-contrast'
   | 'noise'
+  | 'svgf'
   | 'bloom'
   | 'chromatic-aberration'
   | 'depth-of-field'
@@ -87,12 +89,20 @@ export type PostFxStackProfile = ParticleConfig['postFxStackProfile'];
 // in every profile — the two are the spatial lens pair the
 // limit plan judges together (DOF+MB), and the blur gathers
 // the focused frame before the other spatial warps move it.
+// Wave C (foundation item 9 body): 'svgf' (temporal denoise
+// over the shared history base) sits immediately before
+// 'bloom' in every profile — the frame there is the finished
+// volume composite still in linear space, and the temporal
+// noise of the low-step march must be accumulated away before
+// bloom smears it spatially. It is a frame-history stage:
+// live only, never in deterministic exports (the same rule
+// as 'feedback' / 'brush-accum').
 const STACK_ORDERS: Record<PostFxStackProfile, PostFxStageId[]> = {
-  manual: ['brightness-contrast', 'noise', 'bloom', 'light-fx', 'chromatic-aberration', 'depth-of-field', 'motion-blur', 'radial-blur', 'vignette', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
-  'touch-feedback': ['brightness-contrast', 'noise', 'chromatic-aberration', 'bloom', 'light-fx', 'vignette', 'depth-of-field', 'motion-blur', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
-  'particular-glow': ['brightness-contrast', 'bloom', 'light-fx', 'chromatic-aberration', 'noise', 'vignette', 'depth-of-field', 'motion-blur', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
-  'retro-feedback': ['brightness-contrast', 'noise', 'chromatic-aberration', 'vignette', 'bloom', 'light-fx', 'depth-of-field', 'motion-blur', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
-  'dream-smear': ['brightness-contrast', 'depth-of-field', 'motion-blur', 'bloom', 'light-fx', 'chromatic-aberration', 'noise', 'vignette', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
+  manual: ['brightness-contrast', 'noise', 'svgf', 'bloom', 'light-fx', 'chromatic-aberration', 'depth-of-field', 'motion-blur', 'radial-blur', 'vignette', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
+  'touch-feedback': ['brightness-contrast', 'noise', 'chromatic-aberration', 'svgf', 'bloom', 'light-fx', 'vignette', 'depth-of-field', 'motion-blur', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
+  'particular-glow': ['brightness-contrast', 'svgf', 'bloom', 'light-fx', 'chromatic-aberration', 'noise', 'vignette', 'depth-of-field', 'motion-blur', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
+  'retro-feedback': ['brightness-contrast', 'noise', 'chromatic-aberration', 'vignette', 'svgf', 'bloom', 'light-fx', 'depth-of-field', 'motion-blur', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
+  'dream-smear': ['brightness-contrast', 'depth-of-field', 'motion-blur', 'svgf', 'bloom', 'light-fx', 'chromatic-aberration', 'noise', 'vignette', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
 };
 
 export function getActivePostFxStageIds(config: ParticleConfig): PostFxStageId[] {
@@ -105,6 +115,13 @@ export function getActivePostFxStageIds(config: ParticleConfig): PostFxStageId[]
   }
   if (config.postBloomEnabled) {
     active.add('bloom');
+  }
+  // Wave C (foundation item 9 body): the SVGF temporal
+  // denoise stage exists only while the opt-in key stands —
+  // disabled means no stage and a bit-identical output (the
+  // brush-accum / chroma-key form, resolved in lib/svgf.ts).
+  if (svgfOn(config)) {
+    active.add('svgf');
   }
   if (config.postChromaticAberrationEnabled && config.postChromaticAberrationOffset > 0.00001) {
     active.add('chromatic-aberration');

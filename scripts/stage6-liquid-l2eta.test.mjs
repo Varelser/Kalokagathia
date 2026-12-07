@@ -170,7 +170,7 @@ try {
     const f = liquidSceneFrame3D(liquidScenePool3D(spacing));
     const rho = liquidPaperComputeDensity3D(
       liquidPaperBuildPairs3D(f.positions, f.particleCount, f.scene.supportRadius),
-      f.particleCount, f.mass, f.scene.supportRadius,
+      f.particleCount, f.mass, f.scene.supportRadius, f.referenceGamma,
     );
     let overSum = 0;
     for (let i = 0; i < f.particleCount; i += 1) overSum += Math.max(rho[i] / f.restDensity - 1, 0);

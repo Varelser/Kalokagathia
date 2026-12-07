@@ -8,6 +8,7 @@ import { buildFullAppUrl } from '../lib/embedMode';
 import { handleEmbedControlMessage, type EmbedControlHandlers } from '../lib/embedControl';
 import { UserParametersPublicSurface } from './controlPanelUserParameters';
 import { useUserParameters } from '../lib/userParameters';
+import { useT } from '../lib/i18n';
 import type { UpdateConfig } from './controlPanelTabsShared';
 import type { ParticleConfig } from '../types';
 import type { PointCloudCaptureState } from '../lib/pointCloudExport';
@@ -59,6 +60,7 @@ export const AppEmbedPlayer: React.FC<AppEmbedPlayerProps> = ({
   pointCloudCaptureRef,
   embedControl,
 }) => {
+  const t = useT();
   // Script API (Phase AO): the handlers close over live App state,
   // so they are re-read through a ref on every message instead of
   // re-registering the listener per render.
@@ -151,8 +153,8 @@ export const AppEmbedPlayer: React.FC<AppEmbedPlayerProps> = ({
           data-testid="embed-fullscreen"
           onClick={toggleFullscreen}
           aria-pressed={isFullscreen}
-          aria-label={isFullscreen ? '全画面を終了' : '全画面表示'}
-          title={isFullscreen ? '全画面を終了' : '全画面表示'}
+          aria-label={isFullscreen ? t('chrome.fullscreenExit') : t('chrome.fullscreenEnter')}
+          title={isFullscreen ? t('chrome.fullscreenExit') : t('chrome.fullscreenEnter')}
           className={buttonClass}
         >
           {isFullscreen ? <Minimize size={15} /> : <Maximize size={15} />}
@@ -163,7 +165,7 @@ export const AppEmbedPlayer: React.FC<AppEmbedPlayerProps> = ({
           target="_blank"
           rel="noreferrer"
           className="px-2 text-[10px] font-light uppercase tracking-[0.2em] text-white/70 transition-colors hover:text-white"
-          title="Kalokagathia をフルアプリで開く"
+          title={t('app.embed.openFullAppTitle')}
         >
           Kalokagathia
         </a>

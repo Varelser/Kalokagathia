@@ -1,6 +1,7 @@
 import React from 'react';
 import type { ParticleConfig } from '../types';
 import { getTerrainDerivedMaps, terrainDerivedMapLuma } from '../lib/terrainDerivedMaps';
+import { useT } from '../lib/i18n';
 
 /**
  * Hand-drawn erosion mask (Round 83 gap 1): painting on this
@@ -22,6 +23,7 @@ export const ErosionMaskDrawBlock: React.FC<{
   config: ParticleConfig;
   updateConfig: <K extends keyof ParticleConfig>(key: K, value: ParticleConfig[K]) => void;
 }> = ({ config, updateConfig }) => {
+  const t = useT();
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const gridRef = React.useRef<Float32Array>(new Float32Array(SIDE * SIDE));
   const drawingRef = React.useRef(false);
@@ -150,18 +152,18 @@ export const ErosionMaskDrawBlock: React.FC<{
         onPointerCancel={() => { drawingRef.current = false; }}
       />
       <div className="mt-1 flex flex-wrap items-center gap-1">
-        <button type="button" className={tool === 'paint' ? btnOn : btn} onClick={() => setTool('paint')}>Draw （描く）</button>
-        <button type="button" className={tool === 'erase' ? btnOn : btn} onClick={() => setTool('erase')}>Erase （消す）</button>
-        <button type="button" className={brush === 'small' ? btnOn : btn} onClick={() => setBrush('small')}>Brush S （細）</button>
-        <button type="button" className={brush === 'large' ? btnOn : btn} onClick={() => setBrush('large')}>Brush L （太）</button>
-        <button type="button" className={btn} onClick={clearAll}>Clear （全消去）</button>
-        <button type="button" className={underlay ? btnOn : btn} onClick={() => setUnderlay((v) => !v)}>Terrain （下敷き）</button>
-        <button type="button" className={invertPreview ? btnOn : btn} onClick={() => setInvertPreview((v) => !v)}>Invert （表示反転）</button>
+        <button type="button" className={tool === 'paint' ? btnOn : btn} onClick={() => setTool('paint')}>{t('bake.erosionMask.draw')}</button>
+        <button type="button" className={tool === 'erase' ? btnOn : btn} onClick={() => setTool('erase')}>{t('bake.erosionMask.erase')}</button>
+        <button type="button" className={brush === 'small' ? btnOn : btn} onClick={() => setBrush('small')}>{t('bake.erosionMask.brushSmall')}</button>
+        <button type="button" className={brush === 'large' ? btnOn : btn} onClick={() => setBrush('large')}>{t('bake.erosionMask.brushLarge')}</button>
+        <button type="button" className={btn} onClick={clearAll}>{t('bake.erosionMask.clearAll')}</button>
+        <button type="button" className={underlay ? btnOn : btn} onClick={() => setUnderlay((v) => !v)}>{t('bake.erosionMask.terrain')}</button>
+        <button type="button" className={invertPreview ? btnOn : btn} onClick={() => setInvertPreview((v) => !v)}>{t('bake.erosionMask.invert')}</button>
       </div>
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
         {hasContent
-          ? '描画済み: 129×129 の輝度グリッド。明るい所ほど帯域（Low–High）の対象になります。ストロークを離した時点で反映されます。'
-          : '未描画: この状態では手描きマスクは無効（マスクなし）として扱われます。'}
+          ? t('bake.erosionMask.drawnStatus')
+          : t('bake.erosionMask.notDrawnStatus')}
       </div>
     </div>
   );

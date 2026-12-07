@@ -1,6 +1,7 @@
 import React from 'react';
 import { Workflow } from 'lucide-react';
 import type { ParticleConfig } from '../types';
+import { useT } from '../lib/i18n';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { SectionTitle } from './controlPanelPlayTabShared';
 import {
@@ -70,6 +71,7 @@ const KIND_LABEL: Record<DesignerBlockModel['nodes'][number]['kind'], string> = 
 };
 
 const FlowDiagram: React.FC<{ model: DesignerBlockModel }> = ({ model }) => {
+  const t = useT();
   const layout: DesignerBlockLayout = React.useMemo(() => layoutDesignerBlockModel(model), [model]);
   const nodeById = React.useMemo(() => new Map(model.nodes.map((node) => [node.id, node])), [model]);
   return (
@@ -77,7 +79,7 @@ const FlowDiagram: React.FC<{ model: DesignerBlockModel }> = ({ model }) => {
       viewBox={`0 0 ${layout.width} ${layout.height}`}
       className="w-full max-w-[640px] rounded border border-white/10 bg-black/30"
       role="img"
-      aria-label="ブロック構成の流れ図（読み取り専用）"
+      aria-label={t('design.flowAriaLabel')}
     >
       <defs>
         <marker id="designer-arrow" viewBox="0 0 8 8" refX={7} refY={4} markerWidth={6} markerHeight={6} orient="auto-start-reverse">
@@ -111,7 +113,7 @@ const FlowDiagram: React.FC<{ model: DesignerBlockModel }> = ({ model }) => {
               stroke="rgba(255,255,255,0.3)"
             />
             <text x={placed.x + 8} y={placed.y + 14} fontSize={8} fill="rgba(255,255,255,0.5)" letterSpacing={1}>
-              {KIND_LABEL[node.kind]}{node.dangling ? ' · 未定義' : ''}{node.enabled ? '' : ' · 無効'}
+              {KIND_LABEL[node.kind]}{node.dangling ? t('design.nodeUndefined') : ''}{node.enabled ? '' : t('design.nodeDisabled')}
             </text>
             <text x={placed.x + 8} y={placed.y + 28} fontSize={10} fill="rgba(255,255,255,0.9)">
               {node.label.length > 24 ? `${node.label.slice(0, 24)}…` : node.label}
@@ -128,6 +130,7 @@ export const DesignerSection: React.FC<{
   updateConfig: ControlPanelContentProps['updateConfig'];
   isPublicLibrary: boolean;
 }> = ({ config, updateConfig, isPublicLibrary }) => {
+  const t = useT();
   const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
   const [records, setRecords] = React.useState<DesignerBlockRecord[]>(() => {
     const storage = defaultDesignerBlocksStorage();
@@ -161,12 +164,12 @@ export const DesignerSection: React.FC<{
   const persist = (next: DesignerBlockRecord[]): boolean => {
     const storage = defaultDesignerBlocksStorage();
     if (!storage) {
-      setStatus('保存先（localStorage）にアクセスできませんでした。');
+      setStatus(t('design.storageUnavailable'));
       return false;
     }
     const result = persistDesignerBlockRecords(storage, next);
     if (!result.ok) {
-      setStatus(`保存できませんでした（${result.reason}）。`);
+      setStatus(t('design.saveFailed', { reason: result.reason }));
       return false;
     }
     setRecords(next);
@@ -175,28 +178,33 @@ export const DesignerSection: React.FC<{
 
   const handleSave = () => {
     if (records.length >= DESIGNER_BLOCKS_MAX_RECORDS) {
-      setStatus(`保存できるブロック構成は ${DESIGNER_BLOCKS_MAX_RECORDS} 件までです。`);
+      setStatus(t('design.saveLimit', { max: DESIGNER_BLOCKS_MAX_RECORDS }));
       return;
     }
     const record = createDesignerBlockRecord({ name: name || 'Designer Blocks', model });
     if (persist([record, ...records])) {
       setName('');
       const attachments = [
-        designerBlockModelHasEmitters(record.model) ? `エミッタ ${emitterCount} 件` : null,
-        designerBlockModelHasDeformOps(record.model) ? `変形 ${deformCount} 件` : null,
-        designerBlockModelHasNamedLists(record.model) ? `列 ${namedListCount} 件` : null,
-        designerBlockModelHasAttrDefinitions(record.model) ? `属性定義 ${attrDefinitionCount} 件` : null,
-        designerBlockModelHasCurveAssets(record.model) ? `カーブ ${curveAssetCount} 件` : null,
-        designerBlockModelHasGroupAssets(record.model) ? `グループ資産 ${groupAssetCount} 件` : null,
-      ].filter(Boolean).join('・');
-      setStatus(`現在の構成を「${record.name}」として保存しました（ルール ${ruleCount} 件・グループ ${groupCount} 件${attachments ? `・${attachments}` : ''}）。`);
+        designerBlockModelHasEmitters(record.model) ? t('design.countEmitters', { count: emitterCount }) : null,
+        designerBlockModelHasDeformOps(record.model) ? t('design.countDeform', { count: deformCount }) : null,
+        designerBlockModelHasNamedLists(record.model) ? t('design.countNamedLists', { count: namedListCount }) : null,
+        designerBlockModelHasAttrDefinitions(record.model) ? t('design.countAttrDefinitions', { count: attrDefinitionCount }) : null,
+        designerBlockModelHasCurveAssets(record.model) ? t('design.countCurves', { count: curveAssetCount }) : null,
+        designerBlockModelHasGroupAssets(record.model) ? t('design.countGroupAssets', { count: groupAssetCount }) : null,
+      ].filter(Boolean).join(t('design.listSeparator'));
+      setStatus(t('design.savedStatus', {
+        name: record.name,
+        rules: ruleCount,
+        groups: groupCount,
+        attachments: attachments ? t('design.savedAttachments', { items: attachments }) : '',
+      }));
     }
   };
 
   const handleApply = (record: DesignerBlockRecord) => {
     const updates = designerBlockModelToConfigUpdates(record.model);
     if (updates.gpgpuGroupsData === null) {
-      setStatus('グループの保存量が上限を超えるため、この構成は適用できませんでした。');
+      setStatus(t('design.applyBlocked'));
       return;
     }
     write('gpgpuParticleRules', updates.gpgpuParticleRules);
@@ -208,51 +216,61 @@ export const DesignerSection: React.FC<{
     const wrote: string[] = [];
     if (updates.gpgpuEmitters !== undefined) {
       write('gpgpuEmitters', updates.gpgpuEmitters);
-      wrote.push('エミッタ構成');
+      wrote.push(t('design.wroteEmitters'));
     }
     if (updates.gpgpuEmitDeform !== undefined) {
       write('gpgpuEmitDeform', updates.gpgpuEmitDeform);
-      wrote.push('変形スタック');
+      wrote.push(t('design.wroteDeform'));
     }
     if (updates.gpgpuNamedLists !== undefined) {
       write('gpgpuNamedLists', updates.gpgpuNamedLists);
-      wrote.push('名前つき列');
+      wrote.push(t('design.wroteNamedLists'));
     }
     if (updates.gpgpuAttrDefinitions !== undefined) {
       write('gpgpuAttrDefinitions', updates.gpgpuAttrDefinitions);
-      wrote.push('属性定義');
+      wrote.push(t('design.wroteAttrDefinitions'));
     }
     if (updates.gpgpuCurveAssets !== undefined) {
       write('gpgpuCurveAssets', updates.gpgpuCurveAssets);
-      wrote.push('カーブ資産');
+      wrote.push(t('design.wroteCurves'));
     }
     if (updates.gpgpuPipelineGroupAssets !== undefined) {
       write('gpgpuPipelineGroupAssets', updates.gpgpuPipelineGroupAssets);
-      wrote.push('グループ資産');
+      wrote.push(t('design.wroteGroupAssets'));
     }
     setStatus(
       wrote.length > 0
-        ? `「${record.name}」を適用しました。ルールとグループに加え、構成が持つ${wrote.join('と')}も書き戻されました。他の設定には触れていません。`
-        : `「${record.name}」を適用しました。ルールとグループだけが書き戻され、他の設定には触れていません。`,
+        ? t('design.appliedWithExtras', { name: record.name, items: wrote.join(t('design.joinAnd')) })
+        : t('design.appliedPlain', { name: record.name }),
     );
   };
 
   const handleDelete = (record: DesignerBlockRecord) => {
     if (persist(records.filter((item) => item.id !== record.id))) {
-      setStatus(`「${record.name}」を削除しました。`);
+      setStatus(t('design.deletedStatus', { name: record.name }));
     }
   };
 
   return (
     <section>
-      <SectionTitle icon={<Workflow size={12} />}>Designer · ブロック構成</SectionTitle>
+      <SectionTitle icon={<Workflow size={12} />}>{t('design.heading')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        現在のルールとグループを「ブロック構成」として眺める面です（第4段・案3ハイブリッドの第1弾）。下の図は読み取り専用で、左が粒子プール、中央がグループ、右がルール（上から評価順）です。組み立て自体は従来のルール編集・グループ編集で行い、図はその変更にそのまま追随します。構成に名前を付けて保存でき、保存物はルールとグループだけを持つ独立の保存領域に置かれます（プリセットとは混ざりません）。適用するとルールとグループだけが書き戻され、他の設定・描画には触れません。現在の設定にエミッタ構成や放出変形スタックがある場合は、それらも構成の一部として一緒に保存され、適用時に書き戻されます（構成が持たない場合は両方のキーに触れません）。保存形式（designer-blocks-v1）は第5段の配線キャンバスと互換なグラフ形式（ノード／エッジ）で、第5段でそのまま編集可能なキャンバスへ育てる前提です。
+        {t('design.description')}
       </p>
       <div className="mb-3">
         <FlowDiagram model={model} />
         <p className="text-[10px] text-white/35 mt-1">
-          ルール {ruleCount} 件・グループ {groupCount} 件{emitterCount > 0 ? `・エミッタ ${emitterCount} 件` : ''}{deformCount > 0 ? `・変形 ${deformCount} 件` : ''}{namedListCount > 0 ? `・列 ${namedListCount} 件` : ''}{attrDefinitionCount > 0 ? `・属性定義 ${attrDefinitionCount} 件` : ''}{groupAssetCount > 0 ? `・グループ資産 ${groupAssetCount} 件` : ''}。破線は参照（ルール→グループ／合成グループの構成元）、実線はデータの流れと評価順です。無効なルールと未定義のグループ参照は薄く表示されます。
+          {t('design.caption', {
+            rules: ruleCount,
+            groups: groupCount,
+            extras: [
+              emitterCount > 0 ? t('design.countEmitters', { count: emitterCount }) : '',
+              deformCount > 0 ? t('design.countDeform', { count: deformCount }) : '',
+              namedListCount > 0 ? t('design.countNamedLists', { count: namedListCount }) : '',
+              attrDefinitionCount > 0 ? t('design.countAttrDefinitions', { count: attrDefinitionCount }) : '',
+              groupAssetCount > 0 ? t('design.countGroupAssets', { count: groupAssetCount }) : '',
+            ].filter(Boolean).map((piece) => `${t('design.listSeparator')}${piece}`).join(''),
+          })}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -260,7 +278,7 @@ export const DesignerSection: React.FC<{
           type="text"
           value={name}
           onChange={(event) => setName(event.target.value)}
-          placeholder="構成の名前"
+          placeholder={t('design.namePlaceholder')}
           disabled={isPublicLibrary}
           className="w-44 bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40 disabled:opacity-40"
         />
@@ -269,7 +287,7 @@ export const DesignerSection: React.FC<{
           disabled={isPublicLibrary}
           className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
         >
-          現在の構成を保存
+          {t('design.saveButton')}
         </button>
       </div>
       {records.length > 0 ? (
@@ -287,7 +305,19 @@ export const DesignerSection: React.FC<{
               <div key={record.id} className="flex flex-wrap items-center gap-2 rounded border border-white/10 px-2 py-1.5">
                 <span className="text-[11px] text-white/85">{record.name}</span>
                 <span className="text-[10px] text-white/40">
-                  {record.kind === 'template' ? '雛形' : '構成'} · ルール {rules} · グループ {groups}{emitters > 0 ? ` · エミッタ ${emitters}` : ''}{deformOps > 0 ? ` · 変形 ${deformOps}` : ''}{namedLists > 0 ? ` · 列 ${namedLists}` : ''}{attrDefs > 0 ? ` · 属性定義 ${attrDefs}` : ''}{curves > 0 ? ` · カーブ ${curves}` : ''}{groupAssets > 0 ? ` · グループ資産 ${groupAssets}` : ''} · {new Date(record.createdAt).toLocaleDateString()}
+                  {t('design.recordMeta', {
+                    kind: record.kind === 'template' ? t('design.recordKindTemplate') : t('design.recordKindComposition'),
+                    rules,
+                    groups,
+                    extras:
+                      (emitters > 0 ? t('design.recordExtraEmitters', { count: emitters }) : '') +
+                      (deformOps > 0 ? t('design.recordExtraDeform', { count: deformOps }) : '') +
+                      (namedLists > 0 ? t('design.recordExtraNamedLists', { count: namedLists }) : '') +
+                      (attrDefs > 0 ? t('design.recordExtraAttrDefinitions', { count: attrDefs }) : '') +
+                      (curves > 0 ? t('design.recordExtraCurves', { count: curves }) : '') +
+                      (groupAssets > 0 ? t('design.recordExtraGroupAssets', { count: groupAssets }) : ''),
+                    date: new Date(record.createdAt).toLocaleDateString(),
+                  })}
                 </span>
                 <span className="flex-1" />
                 <button
@@ -295,21 +325,21 @@ export const DesignerSection: React.FC<{
                   disabled={isPublicLibrary}
                   className="px-3 py-1 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
                 >
-                  適用
+                  {t('settings.apply')}
                 </button>
                 <button
                   onClick={() => handleDelete(record)}
                   disabled={isPublicLibrary}
                   className="px-3 py-1 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
                 >
-                  削除
+                  {t('settings.delete')}
                 </button>
               </div>
             );
           })}
         </div>
       ) : (
-        <p className="text-[11px] text-white/35 mb-3">保存済みのブロック構成はまだありません。</p>
+        <p className="text-[11px] text-white/35 mb-3">{t('design.emptyRecords')}</p>
       )}
       {status && <p className="text-[11px] text-white/55">{status}</p>}
     </section>

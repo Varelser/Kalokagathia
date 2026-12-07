@@ -30,6 +30,7 @@ import { MotionBlurPass } from './motionBlurPass';
 import { DofEffect } from './DofEffect';
 import { MicroContrastPass } from './microContrastPass';
 import { resolveMicroContrastSettings } from '../lib/microContrast';
+import { SvgfPass } from './svgfPass';
 import { resolveMotionBlurSettings } from '../lib/motionBlur';
 import { resolveEffectiveDofFocusDistance, useDofFocusSource } from '../lib/dofTracking';
 import { resolvePhysicalBokehScale, resolvePhysicalExposure } from '../lib/cameraPhysicalModel';
@@ -50,7 +51,7 @@ import { PixelSortPass } from './pixelSortPass';
 import { CellularPass } from './cellularPass';
 import { MoirePass } from './moirePass';
 import { getGradImageTexture } from '../lib/gradImageTexture';
-import { clampGlitchBlocks, clampGlitchChannelDrop, clampGlitchChannelShift } from '../lib/glitchField';
+import { clampGlitchBlocks, clampGlitchChannelDrop, clampGlitchChannelShift, clampGlitchMosh, clampGlitchMoshDecay, clampGlitchMoshDrag } from '../lib/glitchField';
 import { resolveMapSourceTexture } from '../lib/terrainDerivedMaps';
 import { displaceChannelIndex } from '../lib/postFxMath';
 import { afMapSource, parseAfMapSource, resolveAfMapSourceTexture, TEXT_RASTER_LAYER3_SOURCE } from '../lib/mapSourceSupply';
@@ -124,6 +125,17 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
   const microContrastPass = React.useMemo(() => new MicroContrastPass(), []);
   React.useEffect(() => () => microContrastPass.dispose(), [microContrastPass]);
   microContrastPass.strength = resolveMicroContrastSettings(config).strength;
+  // SVGF temporal denoise (Wave C, foundation item 9 body):
+  // the stage is inserted by the stack only while the opt-in
+  // key stands (lib/postFxStack.ts), so this pass renders
+  // only then. Its supplies (velocity / depth / previous
+  // camera) are read from their shared stores inside the
+  // pass at composite time (the motion-blur binding rule);
+  // the only host assignment is the live camera, for the
+  // current frame's inverse view-projection.
+  const svgfPass = React.useMemo(() => new SvgfPass(), []);
+  React.useEffect(() => () => svgfPass.dispose(), [svgfPass]);
+  svgfPass.viewCamera = useThree((state) => state.camera);
   // DOF stage (GS-14 candidate A adopted form): the in-house
   // DofEffect replaces the library wrapper. focalLength goes to
   // the constructor (resolved there as the library focusRange);
@@ -281,7 +293,9 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
   } else {
     compositePass.sourceTexture = null;
   }
-  // Glitch (Phase AM): stateless apart from its frame counter.
+  // Glitch (Phase AM): stateless apart from its frame counter
+  // while the transfer strength is 0; above 0 the pass holds
+  // its previous output for the data-mosh transfer.
   const glitchPass = React.useMemo(() => new GlitchPass(), []);
   React.useEffect(() => () => glitchPass.dispose(), [glitchPass]);
   glitchPass.amount = config.postGlitchAmount;
@@ -290,6 +304,9 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
   glitchPass.blocks = clampGlitchBlocks(config.postGlitchBlocks);
   glitchPass.channelShift = clampGlitchChannelShift(config.postGlitchChannelShift);
   glitchPass.channelDrop = clampGlitchChannelDrop(config.postGlitchChannelDrop);
+  glitchPass.mosh = clampGlitchMosh(config.postGlitchMosh);
+  glitchPass.moshDrag = clampGlitchMoshDrag(config.postGlitchMoshDrag);
+  glitchPass.moshDecay = clampGlitchMoshDecay(config.postGlitchMoshDecay);
   // Pixel sort (Phase AM): stateless across frames.
   const pixelSortPass = React.useMemo(() => new PixelSortPass(), []);
   React.useEffect(() => () => pixelSortPass.dispose(), [pixelSortPass]);
@@ -442,6 +459,8 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
                 blendFunction={BlendFunction.NORMAL}
               />
             );
+          case 'svgf':
+            return <primitive key={stage} object={svgfPass} />;
           case 'bloom':
             return (
               <Bloom

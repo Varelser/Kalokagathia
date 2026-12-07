@@ -3,10 +3,11 @@ import { dmHash11 } from './gpgpuRandom';
 // The CPU twin of components/glitchPass.ts: horizontal bands
 // of the frame displaced sideways by a deterministic hash of
 // (band, time quantum) — the block-displacement / scanline
-// slice grammar of the 2D audit §3 glitch row (the data-mosh
-// part, frame-to-frame motion transfer, is out of scope per
-// the plan). The pass quantises its own frame counter, so the
-// pattern is reproducible under the deterministic renderer.
+// slice grammar of the 2D audit §3 glitch row. The pass
+// quantises its own frame counter, so the pattern is
+// reproducible under the deterministic renderer. The
+// frame-to-frame transfer (the data-mosh core) is the
+// second extension section at the bottom of this file.
 // Amount 0 returns every shift as exactly 0 (and the stage is
 // absent while disabled), keeping the default render identical.
 
@@ -108,4 +109,60 @@ export function glitchDroppedChannel(band: number, quantum: number, drop: number
   const gate = dmHash11(band * 23.77 + quantum * 67.31 + 5.13);
   if (gate >= d * 0.5) return -1;
   return Math.floor(dmHash11(band * 59.19 + quantum * 19.87 + 9.41) * 3) % 3;
+}
+
+// ── Extension (data-mosh core): frame-to-frame transfer ──
+// The transfer grammar is the audit row's core: the pass
+// holds its own previous output and, in blocks whose gate
+// hash clears 0.6, mixes that previous frame back into the
+// current one — sampled at a UV dragged along the block's
+// own displacement field, so the old content smears along
+// the motion the block grammar already describes, and
+// damped by the decay so the contamination fades instead
+// of freezing. Exactly inert at the default strength 0:
+// the pass keeps its legacy direct path and never touches
+// the held frame. The transfer is a function of the frame
+// sequence, not of one frame; given the same sequence it
+// reproduces exactly (the same shape the feedback stage
+// already takes in the product).
+
+export function clampGlitchMosh(v: number): number {
+  if (!Number.isFinite(v)) return 0;
+  return Math.max(0, Math.min(1, v));
+}
+
+export function clampGlitchMoshDrag(v: number): number {
+  if (!Number.isFinite(v)) return 0.5;
+  return Math.max(0, Math.min(1, v));
+}
+
+export function clampGlitchMoshDecay(v: number): number {
+  if (!Number.isFinite(v)) return 0.9;
+  return Math.max(0, Math.min(1, v));
+}
+
+/** The transfer gate for one block at one quantum: only
+ *  blocks whose hash clears 0.6 take the previous frame
+ *  at all — the rest stay purely current, which is what
+ *  makes the contamination read as torn blocks of old
+ *  frame rather than a uniform ghost. */
+export function glitchMoshGate(blockX: number, blockY: number, quantum: number): boolean {
+  return dmHash11(blockX * 23.31 + blockY * 51.77 + quantum * 29.13 + 8.53) > 0.6;
+}
+
+/** The drag offset (UV units) applied when sampling the
+ *  previous frame for one block: the block's raw
+ *  displacement field (the same hx / hy hashes as the
+ *  block grammar, without its gate) scaled by the drag.
+ *  Bounded by drag x 0.15, and exactly 0 at drag 0 (the
+ *  previous frame is then sampled in place — a pure
+ *  persistence ghost with no smear). */
+export function glitchMoshDragOffset(
+  blockX: number, blockY: number, quantum: number, drag: number,
+): [number, number] {
+  const d = clampGlitchMoshDrag(drag);
+  if (d <= 0) return [0, 0];
+  const hx = dmHash11(blockX * 41.13 + blockY * 13.73 + quantum * 91.17);
+  const hy = dmHash11(blockX * 7.93 + blockY * 53.31 + quantum * 47.53 + 3.19);
+  return [(hx * 2 - 1) * d * 0.15, (hy * 2 - 1) * d * 0.15];
 }

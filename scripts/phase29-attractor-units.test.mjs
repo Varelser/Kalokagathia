@@ -117,7 +117,7 @@ for (const unit of [3, 4]) {
 
 // ── WGSL twin ───────────────────────────────────────────────────
 const wgsl = readFileSync(join(ROOT, 'lib/webgpuCompute.ts'), 'utf8');
-check('VEL uniform buffer is 784 bytes (736 through G10 stage 2; stage 3 appended the particle-rules field; VEL-EFFECTS-WGSL appended the fx flag at 192 -> 784)', wgsl.includes('const VEL_UNIFORM_BYTES = 784;'));
+check('VEL uniform buffer is 816 bytes (736 through G10 stage 2; stage 3 appended the particle-rules field; VEL-EFFECTS-WGSL appended the fx flag at 192 -> 784)', wgsl.includes('const VEL_UNIFORM_BYTES = 816;'));
 check('uniform struct appends unit-3/4 fields at the tail (after the Phase 28 pads)',
   wgsl.indexOf('attractor3Enabled : f32') > wgsl.indexOf('steerStatePad1 : f32')
   && wgsl.indexOf('attractor4Enabled : f32') > wgsl.indexOf('attractor3Enabled : f32')

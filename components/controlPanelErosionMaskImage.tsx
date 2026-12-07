@@ -1,6 +1,7 @@
 import React from 'react';
 import type { ParticleConfig } from '../types';
 import { extractLumaMap } from './controlPanelPartsSourceMediaUtils';
+import { useT } from '../lib/i18n';
 
 /**
  * Erosion mask image capture (Phase 30, §11-2 T2): importing an
@@ -17,6 +18,7 @@ export const ErosionMaskImageBlock: React.FC<{
   config: ParticleConfig;
   updateConfig: <K extends keyof ParticleConfig>(key: K, value: ParticleConfig[K]) => void;
 }> = ({ config, updateConfig }) => {
+  const t = useT();
   const grid = config.gpgpuMorphTerrainErosionMaskImageGrid;
   const captured = Array.isArray(grid) && grid.length === 129 * 129;
   const [status, setStatus] = React.useState('');
@@ -33,20 +35,20 @@ export const ErosionMaskImageBlock: React.FC<{
       const map = extractLumaMap(img, 129, 129);
       URL.revokeObjectURL(url);
       if (map.length !== 129 * 129) {
-        setStatus('読み込みに失敗しました（画像をデコードできませんでした）。');
+        setStatus(t('bake.erosionMask.loadFailed'));
         return;
       }
       updateConfig('gpgpuMorphTerrainErosionMaskImageGrid', map);
-      setStatus('マスク画像を取り込みました（129×129 の輝度グリッド）。');
+      setStatus(t('bake.erosionMask.importedMessage'));
     } catch {
-      setStatus('読み込みに失敗しました（画像をデコードできませんでした）。');
+      setStatus(t('bake.erosionMask.loadFailed'));
     }
   };
   return (
     <div className="mt-1">
       <div className="flex items-center gap-2">
         <label className="cursor-pointer rounded border border-white/20 px-2 py-1 text-[9px] uppercase tracking-widest hover:bg-white/10">
-          Mask Image （マスク画像を選ぶ）
+          {t('bake.erosionMask.selectImage')}
           <input
             type="file"
             accept="image/*"
@@ -60,14 +62,14 @@ export const ErosionMaskImageBlock: React.FC<{
             className="rounded border border-white/20 px-2 py-1 text-[9px] uppercase tracking-widest hover:bg-white/10"
             onClick={() => { updateConfig('gpgpuMorphTerrainErosionMaskImageGrid', []); setStatus(''); }}
           >
-            Clear （消す）
+            {t('bake.erosionMask.clear')}
           </button>
         )}
       </div>
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
         {captured
-          ? '取り込み済み: 129×129 の輝度グリッド。明るい所ほど帯域（Low–High）の対象になります。'
-          : '未取り込み: この状態では画像マスクは無効（マスクなし）として扱われます。'}
+          ? t('bake.erosionMask.importedStatus')
+          : t('bake.erosionMask.notImportedStatus')}
         {status ? ` ${status}` : ''}
       </div>
     </div>

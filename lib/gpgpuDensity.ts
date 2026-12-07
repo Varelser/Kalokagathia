@@ -156,3 +156,80 @@ export function buildDensityFragment(): string {
     '',
   ].join('\n');
 }
+
+/** Acceleration scale of the density repulsion operator
+ *  (XP §2-08): the velocity shaders apply
+ *  dir * strength * delta * DENSITY_REPEL_ACCEL, in the
+ *  same range as the Boids terms (60-150). */
+export const DENSITY_REPEL_ACCEL = 60;
+
+/**
+ * The density repulsion vector (XP §2-08): the direction
+ * away from the denser side for particle `index`, scaled
+ * by the particle's own normalised density — so sparse
+ * neighbourhoods feel (almost) nothing and crowded ones
+ * are pushed apart, with the push vanishing exactly
+ * where the density does.
+ *
+ * The estimate is the density definition above, extended
+ * over the SAME sample set and kernel: each contributing
+ * sample adds w * (r / |r|) (the kernel-weighted unit
+ * vector away from the sample) to an accumulator, and
+ * the result is the accumulator's direction times den.
+ * The GLSL chunk ('density-repel' in the velocity
+ * forces) and the WGSL twin block mirror this function
+ * operation for operation.
+ */
+export function densityRepelVector(
+  posData: ArrayLike<number>,
+  texSize: number,
+  index: number,
+  radius: number,
+  restDensity: number,
+): [number, number, number] {
+  const count = texSize * texSize;
+  if (count <= 0 || index < 0 || index >= count) return [0, 0, 0];
+  const px = posData[index * 4] ?? 0;
+  const py = posData[index * 4 + 1] ?? 0;
+  const pz = posData[index * 4 + 2] ?? 0;
+  const uvx = ((index % texSize) + 0.5) / texSize;
+  const uvy = (Math.floor(index / texSize) + 0.5) / texSize;
+  const h = Math.max(radius, 0.001);
+  const h2 = h * h;
+  const samples = Math.min(DENSITY_SAMPLES, count);
+  const stride = count / samples;
+  let density = 0;
+  let ax = 0;
+  let ay = 0;
+  let az = 0;
+  for (let k = 0; k < samples; k++) {
+    const j = Math.floor(k * stride);
+    if (j >= count) break;
+    const sx = ((j % texSize) + 0.5) / texSize;
+    const sy = (Math.floor(j / texSize) + 0.5) / texSize;
+    const du = sx - uvx;
+    const dv = sy - uvy;
+    if (Math.sqrt(du * du + dv * dv) < 1.5 / texSize) continue;
+    const ox = posData[j * 4] ?? 0;
+    const oy = posData[j * 4 + 1] ?? 0;
+    const oz = posData[j * 4 + 2] ?? 0;
+    const rx = px - ox;
+    const ry = py - oy;
+    const rz = pz - oz;
+    const r2 = rx * rx + ry * ry + rz * rz;
+    if (r2 < h2 && r2 > h2 * 0.001) {
+      const d = Math.sqrt(r2);
+      const q = d / h;
+      const w = Math.max(0, 1 - q * q);
+      density += w;
+      ax += w * (rx / d);
+      ay += w * (ry / d);
+      az += w * (rz / d);
+    }
+  }
+  density *= DENSITY_SAMPLES / samples;
+  const den = clamp01(density / Math.max(restDensity, 0.0001));
+  const len = Math.sqrt(ax * ax + ay * ay + az * az);
+  if (den <= 0 || len <= 0) return [0, 0, 0];
+  return [(ax / len) * den, (ay / len) * den, (az / len) * den];
+}

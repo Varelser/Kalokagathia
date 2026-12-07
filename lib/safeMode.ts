@@ -180,6 +180,7 @@ export function useSafeMode(): SafeModeState {
 
 /** Post stages dropped at ladder level >= 2 (the heavy ones). */
 export const SAFE_MODE_HEAVY_POST_STAGES: ReadonlySet<string> = new Set([
+  'svgf',
   'bloom',
   'light-fx',
   'depth-of-field',

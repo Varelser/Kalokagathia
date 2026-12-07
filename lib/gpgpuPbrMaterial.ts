@@ -44,6 +44,24 @@
 // variants stand only while a target predicate below is true,
 // so with the feature off every shader string is byte-identical
 // to the stock build (phase18 pins the stock strings).
+//
+// PBR wave 2 bundle A (PBR-W2-BUNDLE-A, 2026-12-07): the
+// sheen / anisotropy / iridescence lobes join this model in all
+// three implementations (TS twin, GLSL chunk, WGSL chunk),
+// ported from the prototype's adopted Phase B forms
+// (kalokagathia-pbr-prototype/webgpu.html). Every strength
+// defaults to 0 and at 0 each lobe is skipped entirely, so the
+// shading is the pre-W2 model. Boundaries, matching the
+// prototype: anisotropy replaces the GGX distribution only
+// (evaluation side; sampling is untouched), iridescence mixes
+// the direct-light Fresnel toward the thin-film Fresnel by
+// strength * (1 - metallic) and never touches the environment
+// term, and the sheen colour is the base albedo. The raster
+// route has no scene IOR of its own, so its film substrate is
+// the dielectric base 1.5 (the PT route passes its scene IOR).
+// The raster route also keeps its own physical convention
+// (diffuse / PI): the prototype PT evaluator's folded xPI
+// convention is NOT carried into this route's sheen term.
 
 export type PbrTarget = 'points' | 'geometry' | 'both';
 
@@ -61,6 +79,19 @@ export interface PbrMaterialParams {
   clearcoat: number;
   clearcoatRoughness: number;
   subsurface: number;
+  /** PBR-W2 bundle A: sheen strength (0 = the pre-W2 model). */
+  sheen: number;
+  sheenRoughness: number;
+  /** PBR-W2 bundle A: anisotropy strength (0 = isotropic GGX). */
+  anisotropy: number;
+  /** Anisotropy frame rotation, in turns (0..1). */
+  anisotropyRotation: number;
+  /** PBR-W2 bundle A: thin-film iridescence strength (0 = off). */
+  iridescence: number;
+  /** Thin-film IOR (KHR_materials_iridescence, default 1.3). */
+  iridescenceIor: number;
+  /** Thin-film thickness in nm (single value, default 400). */
+  iridescenceThickness: number;
   envIntensity: number;
 }
 
@@ -80,6 +111,13 @@ export interface PbrConfigLike {
   gpgpuPbrClearcoat?: number;
   gpgpuPbrClearcoatRoughness?: number;
   gpgpuPbrSubsurface?: number;
+  gpgpuPbrSheen?: number;
+  gpgpuPbrSheenRoughness?: number;
+  gpgpuPbrAnisotropy?: number;
+  gpgpuPbrAnisotropyRotation?: number;
+  gpgpuPbrIridescence?: number;
+  gpgpuPbrIridescenceIor?: number;
+  gpgpuPbrIridescenceThickness?: number;
   gpgpuPbrEnvIntensity?: number;
 }
 
@@ -107,6 +145,13 @@ export const PBR_MATERIAL_DEFAULTS: PbrMaterialParams = {
   clearcoat: 0.25,
   clearcoatRoughness: 0.25,
   subsurface: 0.15,
+  sheen: 0,
+  sheenRoughness: 0.5,
+  anisotropy: 0,
+  anisotropyRotation: 0,
+  iridescence: 0,
+  iridescenceIor: 1.3,
+  iridescenceThickness: 400,
   envIntensity: 0.9,
 };
 
@@ -120,6 +165,13 @@ export function resolvePbrMaterial(config: PbrConfigLike): PbrMaterialParams {
     clearcoat: clamp(config.gpgpuPbrClearcoat ?? 0.25, 0, 1),
     clearcoatRoughness: clamp(config.gpgpuPbrClearcoatRoughness ?? 0.25, 0, 1),
     subsurface: clamp(config.gpgpuPbrSubsurface ?? 0.15, 0, 1),
+    sheen: clamp(config.gpgpuPbrSheen ?? 0, 0, 1),
+    sheenRoughness: clamp(config.gpgpuPbrSheenRoughness ?? 0.5, 0, 1),
+    anisotropy: clamp(config.gpgpuPbrAnisotropy ?? 0, 0, 1),
+    anisotropyRotation: clamp(config.gpgpuPbrAnisotropyRotation ?? 0, 0, 1),
+    iridescence: clamp(config.gpgpuPbrIridescence ?? 0, 0, 1),
+    iridescenceIor: clamp(config.gpgpuPbrIridescenceIor ?? 1.3, 1, 3),
+    iridescenceThickness: clamp(config.gpgpuPbrIridescenceThickness ?? 400, 0, 1000),
     envIntensity: clamp(config.gpgpuPbrEnvIntensity ?? 0.9, 0, 2),
   };
 }
@@ -148,6 +200,9 @@ type V3 = [number, number, number];
 const vAdd = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const vScale = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s];
 const vMul = (a: V3, b: V3): V3 => [a[0] * b[0], a[1] * b[1], a[2] * b[2]];
+const vCross = (a: V3, b: V3): V3 => [
+  a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0],
+];
 const vDot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const vLen = (a: V3): number => Math.sqrt(vDot(a, a));
 const vNorm = (a: V3): V3 => { const l = vLen(a); return l > 1e-6 ? vScale(a, 1 / l) : [0, 1, 0]; };
@@ -172,6 +227,84 @@ export function pbrFSchlick(cos: number, f0: V3): V3 {
   const m2 = m * m;
   const m5 = m2 * m2 * m;
   return [f0[0] + (1 - f0[0]) * m5, f0[1] + (1 - f0[1]) * m5, f0[2] + (1 - f0[2]) * m5];
+}
+
+/** Sheen Charlie distribution (Estevez & Kulla 2017), the
+ *  prototype's adopted form: a = clamp(roughness, 0.03, 1) and
+ *  sin^2(h) floored at 1/128. */
+export function pbrSheenCharlieD(ndh: number, sheenRoughness: number): number {
+  const a = clamp(sheenRoughness, 0.03, 1);
+  const a2 = a * a;
+  const sin2h = Math.max(1 - ndh * ndh, 0.0078125);
+  return ((2 + 1 / a2) * Math.pow(sin2h, 0.5 / a2)) / (2 * Math.PI);
+}
+
+/** Neubelt sheen visibility: 1 / (4 * (ndl + ndv - ndl * ndv)). */
+export function pbrSheenVisibility(ndl: number, ndv: number): number {
+  return 1 / Math.max(4 * (ndl + ndv - ndl * ndv), 0.0001);
+}
+
+/** Anisotropic GGX distribution (KHR_materials_anisotropy,
+ *  the Filament aspect mapping), the prototype's adopted form:
+ *  the tangent frame is built from the normal (Y reference, X
+ *  when |N.y| > 0.9) and rotated by `rotation` turns. At
+ *  anisotropy 0 it is numerically the isotropic pbrDGGX. */
+export function pbrDAniso(N: V3, H: V3, rough: number, anisotropy: number, rotation: number): number {
+  const ndh = Math.max(vDot(N, H), 0);
+  const alpha = Math.max(rough * rough, 0.0001);
+  const aspect = Math.sqrt(Math.max(1 - 0.9 * anisotropy, 0.01));
+  const ax = Math.max(alpha / aspect, 0.0001);
+  const ay = Math.max(alpha * aspect, 0.0001);
+  const refv: V3 = Math.abs(N[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const T0 = vNorm(vAdd(refv, vScale(N, -vDot(refv, N))));
+  const B0 = vCross(N, T0);
+  const th = rotation * 6.2831853;
+  const c = Math.cos(th);
+  const s = Math.sin(th);
+  const T = vAdd(vScale(T0, c), vScale(B0, s));
+  const B = vAdd(vScale(B0, c), vScale(T0, -s));
+  const tdh = vDot(T, H);
+  const bdh = vDot(B, H);
+  const q = (tdh * tdh) / (ax * ax) + (bdh * bdh) / (ay * ay) + ndh * ndh;
+  return 1 / (Math.PI * ax * ay * q * q);
+}
+
+/** Thin-film Fresnel (Belcour & Barla 2017), the prototype's
+ *  adopted three-wavelength form (650 / 550 / 450 nm): the
+ *  complex-amplitude Airy sum r = (r01 + r12 e) / (1 + r01 r12 e)
+ *  per polarisation, R = |r|^2, returned as 0.5 * (Rs + Rp).
+ *  baseIor is the substrate IOR: the raster route's dielectric
+ *  base 1.5, the PT route's scene IOR. */
+export function pbrFilmFresnel(cosT: number, filmIor: number, thicknessNm: number, baseIor: number): V3 {
+  const n0 = 1;
+  const n1 = Math.max(filmIor, 1);
+  const n2 = baseIor;
+  const sinT0 = Math.sqrt(Math.max(1 - cosT * cosT, 0));
+  const cosT1 = Math.sqrt(Math.max(1 - (sinT0 / n1) * (sinT0 / n1), 0));
+  const cosT2 = Math.sqrt(Math.max(1 - (sinT0 / n2) * (sinT0 / n2), 0));
+  const rs01 = (n0 * cosT - n1 * cosT1) / (n0 * cosT + n1 * cosT1);
+  const rp01 = (n1 * cosT - n0 * cosT1) / (n1 * cosT + n0 * cosT1);
+  const rs12 = (n1 * cosT1 - n2 * cosT2) / (n1 * cosT1 + n2 * cosT2);
+  const rp12 = (n2 * cosT1 - n1 * cosT2) / (n2 * cosT1 + n1 * cosT2);
+  const out: V3 = [0, 0, 0];
+  const lambda: V3 = [650, 550, 450];
+  for (let i = 0; i < 3; i++) {
+    const ph = (4 * Math.PI * n1 * thicknessNm * cosT1) / lambda[i];
+    const ec = Math.cos(ph);
+    const es = Math.sin(ph);
+    const ns = rs01 + rs12 * ec;
+    const nsi = rs12 * es;
+    const ds = 1 + rs01 * rs12 * ec;
+    const dsi = rs01 * rs12 * es;
+    const Rs = (ns * ns + nsi * nsi) / (ds * ds + dsi * dsi);
+    const np = rp01 + rp12 * ec;
+    const npi = rp12 * es;
+    const dp = 1 + rp01 * rp12 * ec;
+    const dpi = rp01 * rp12 * es;
+    const Rp = (np * np + npi * npi) / (dp * dp + dpi * dpi);
+    out[i] = clamp(0.5 * (Rs + Rp), 0, 1);
+  }
+  return out;
 }
 
 /** Lazarov environment BRDF fit: returns [scale, bias]. */
@@ -267,12 +400,29 @@ export function shadePbrMaterial(
     const ndv = Math.max(vDot(N, V), 0.0001);
     const ndh = Math.max(vDot(N, H), 0);
     const vdh = Math.max(vDot(V, H), 0);
-    const D = pbrDGGX(ndh, rough);
+    const D = params.anisotropy > 0.001
+      ? pbrDAniso(N, H, rough, params.anisotropy, params.anisotropyRotation)
+      : pbrDGGX(ndh, rough);
     const G = pbrGSchlick(ndv, rough) * pbrGSchlick(ndl, rough);
-    const F = pbrFSchlick(vdh, f0);
+    let F = pbrFSchlick(vdh, f0);
+    if (params.iridescence > 0.001) {
+      // PBR-W2 (17): the direct-light Fresnel mixes toward the
+      // thin-film Fresnel; the substrate is this route's
+      // dielectric base IOR 1.5. The environment term below
+      // keeps the plain Fresnel (the prototype's boundary).
+      const film = pbrFilmFresnel(vdh, params.iridescenceIor, params.iridescenceThickness, 1.5);
+      F = mix3(F, film, params.iridescence * (1 - params.metallic));
+    }
     const spec = vScale(F, (D * G) / Math.max(4 * ndv * ndl, 0.001));
     const kd = vScale(vAdd([1, 1, 1], vScale(F, -1)), 1 - params.metallic);
     col = vAdd(col, vScale(vAdd(vScale(vMul(kd, params.baseColor), 1 / Math.PI), spec), ndl * atten));
+    if (params.sheen > 0.001) {
+      // PBR-W2 (15): Charlie + Neubelt sheen on the base
+      // albedo, in this route's physical convention (no folded
+      // PI factor — see the header note).
+      const dvS = pbrSheenCharlieD(ndh, params.sheenRoughness) * pbrSheenVisibility(ndl, Math.max(vDot(N, V), 0));
+      col = vAdd(col, vScale(params.baseColor, dvS * ndl * atten * params.sheen));
+    }
     if (params.clearcoat > 0.001) {
       const ccRough = clamp(params.clearcoatRoughness, 0.03, 1);
       const Dc = pbrDGGX(ndh, ccRough);
@@ -325,6 +475,13 @@ uniform float uPbrSpecularLevel;
 uniform float uPbrClearcoat;
 uniform float uPbrClearcoatRoughness;
 uniform float uPbrSubsurface;
+uniform float uPbrSheen;
+uniform float uPbrSheenRoughness;
+uniform float uPbrAnisotropy;
+uniform float uPbrAnisotropyRotation;
+uniform float uPbrIridescence;
+uniform float uPbrIridescenceIor;
+uniform float uPbrIridescenceThickness;
 uniform float uPbrEnvIntensity;
 uniform vec3 uPbrLightPos;
 uniform float uPbrLightIntensity;
@@ -381,6 +538,53 @@ vec3 kaloPbrFSchlick(float c, vec3 f0) {
   float m = 1.0 - c; float m2 = m * m;
   return f0 + (1.0 - f0) * (m2 * m2 * m);
 }
+// PBR-W2 bundle A lobes (TS twins: pbrSheenCharlieD /
+// pbrSheenVisibility / pbrDAniso / pbrFilmFresnel).
+float kaloPbrSheenCharlieD(float ndh, float sheenRoughness) {
+  float a = clamp(sheenRoughness, 0.03, 1.0); float a2 = a * a;
+  float sin2h = max(1.0 - ndh * ndh, 0.0078125);
+  return (2.0 + 1.0 / a2) * pow(sin2h, 0.5 / a2) / (2.0 * KALO_PBR_PI);
+}
+float kaloPbrSheenVisibility(float ndl, float ndv) {
+  return 1.0 / max(4.0 * (ndl + ndv - ndl * ndv), 0.0001);
+}
+float kaloPbrDAniso(vec3 N, vec3 H, float rough) {
+  float ndh = max(dot(N, H), 0.0);
+  float alpha = max(rough * rough, 0.0001);
+  float aspect = sqrt(max(1.0 - 0.9 * uPbrAnisotropy, 0.01));
+  float ax = max(alpha / aspect, 0.0001);
+  float ay = max(alpha * aspect, 0.0001);
+  vec3 refv = vec3(0.0, 1.0, 0.0);
+  if (abs(N.y) > 0.9) { refv = vec3(1.0, 0.0, 0.0); }
+  vec3 T0 = normalize(refv - N * dot(refv, N));
+  vec3 B0 = cross(N, T0);
+  float th = uPbrAnisotropyRotation * 6.2831853;
+  vec3 T = T0 * cos(th) + B0 * sin(th);
+  vec3 B = B0 * cos(th) - T0 * sin(th);
+  float tdh = dot(T, H); float bdh = dot(B, H);
+  float q = (tdh * tdh) / (ax * ax) + (bdh * bdh) / (ay * ay) + ndh * ndh;
+  return 1.0 / (KALO_PBR_PI * ax * ay * q * q);
+}
+vec3 kaloPbrFilmFresnel(float cosT) {
+  // Substrate: this route's dielectric base IOR 1.5.
+  float n0 = 1.0; float n1 = max(uPbrIridescenceIor, 1.0); float n2 = 1.5;
+  float sinT0 = sqrt(max(1.0 - cosT * cosT, 0.0));
+  float cosT1 = sqrt(max(1.0 - (sinT0 / n1) * (sinT0 / n1), 0.0));
+  float cosT2 = sqrt(max(1.0 - (sinT0 / n2) * (sinT0 / n2), 0.0));
+  float rs01 = (n0 * cosT - n1 * cosT1) / (n0 * cosT + n1 * cosT1);
+  float rp01 = (n1 * cosT - n0 * cosT1) / (n1 * cosT + n0 * cosT1);
+  float rs12 = (n1 * cosT1 - n2 * cosT2) / (n1 * cosT1 + n2 * cosT2);
+  float rp12 = (n2 * cosT1 - n1 * cosT2) / (n2 * cosT1 + n1 * cosT2);
+  vec3 ph = 4.0 * KALO_PBR_PI * n1 * uPbrIridescenceThickness * cosT1 / vec3(650.0, 550.0, 450.0);
+  vec3 ec = cos(ph); vec3 es = sin(ph);
+  vec3 ns = vec3(rs01) + vec3(rs12) * ec; vec3 nsi = vec3(rs12) * es;
+  vec3 ds = vec3(1.0) + vec3(rs01 * rs12) * ec; vec3 dsi = vec3(rs01 * rs12) * es;
+  vec3 Rs = (ns * ns + nsi * nsi) / (ds * ds + dsi * dsi);
+  vec3 np = vec3(rp01) + vec3(rp12) * ec; vec3 npi = vec3(rp12) * es;
+  vec3 dp = vec3(1.0) + vec3(rp01 * rp12) * ec; vec3 dpi = vec3(rp01 * rp12) * es;
+  vec3 Rp = (np * np + npi * npi) / (dp * dp + dpi * dpi);
+  return clamp(0.5 * (Rs + Rp), 0.0, 1.0);
+}
 vec2 kaloPbrEnvBRDF(float ndv, float rough) {
   vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
   vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
@@ -409,12 +613,19 @@ vec3 kaloPbrShade(vec3 N, vec3 worldPos) {
     float ndv = max(dot(N, V), 0.0001);
     float ndh = max(dot(N, H), 0.0);
     float vdh = max(dot(V, H), 0.0);
-    float D = kaloPbrDGGX(ndh, rough);
+    float D = uPbrAnisotropy > 0.001 ? kaloPbrDAniso(N, H, rough) : kaloPbrDGGX(ndh, rough);
     float G = kaloPbrGSchlick(ndv, rough) * kaloPbrGSchlick(ndl, rough);
     vec3 F = kaloPbrFSchlick(vdh, f0);
+    if (uPbrIridescence > 0.001) {
+      F = mix(F, kaloPbrFilmFresnel(vdh), uPbrIridescence * (1.0 - uPbrMetallic));
+    }
     vec3 spec = (D * G) * F / max(4.0 * ndv * ndl, 0.001);
     vec3 kd = (vec3(1.0) - F) * (1.0 - uPbrMetallic);
     col += (kd * uPbrBaseColor / KALO_PBR_PI + spec) * ndl * atten;
+    if (uPbrSheen > 0.001) {
+      float dvS = kaloPbrSheenCharlieD(ndh, uPbrSheenRoughness) * kaloPbrSheenVisibility(ndl, max(dot(N, V), 0.0));
+      col += uPbrBaseColor * dvS * ndl * atten * uPbrSheen;
+    }
     if (uPbrClearcoat > 0.001) {
       float ccRough = clamp(uPbrClearcoatRoughness, 0.03, 1.0);
       float Dc = kaloPbrDGGX(ndh, ccRough);
@@ -483,6 +694,13 @@ struct KaloPbrParams {
   clearcoat: f32,
   clearcoatRoughness: f32,
   subsurface: f32,
+  sheen: f32,
+  sheenRoughness: f32,
+  anisotropy: f32,
+  anisotropyRotation: f32,
+  iridescence: f32,
+  iridescenceIor: f32,
+  iridescenceThickness: f32,
   envIntensity: f32,
   lightPos: vec3f,
   lightIntensity: f32,
@@ -539,6 +757,53 @@ fn kaloPbrFSchlick(c: f32, f0: vec3f) -> vec3f {
   let m = 1.0 - c; let m2 = m * m;
   return f0 + (1.0 - f0) * (m2 * m2 * m);
 }
+// PBR-W2 bundle A lobes (TS twins: pbrSheenCharlieD /
+// pbrSheenVisibility / pbrDAniso / pbrFilmFresnel).
+fn kaloPbrSheenCharlieD(ndh: f32, sheenRoughness: f32) -> f32 {
+  let a = clamp(sheenRoughness, 0.03, 1.0); let a2 = a * a;
+  let sin2h = max(1.0 - ndh * ndh, 0.0078125);
+  return (2.0 + 1.0 / a2) * pow(sin2h, 0.5 / a2) / (2.0 * KALO_PBR_PI);
+}
+fn kaloPbrSheenVisibility(ndl: f32, ndv: f32) -> f32 {
+  return 1.0 / max(4.0 * (ndl + ndv - ndl * ndv), 0.0001);
+}
+fn kaloPbrDAniso(p: KaloPbrParams, N: vec3f, H: vec3f, rough: f32) -> f32 {
+  let ndh = max(dot(N, H), 0.0);
+  let alpha = max(rough * rough, 0.0001);
+  let aspect = sqrt(max(1.0 - 0.9 * p.anisotropy, 0.01));
+  let ax = max(alpha / aspect, 0.0001);
+  let ay = max(alpha * aspect, 0.0001);
+  var refv = vec3f(0.0, 1.0, 0.0);
+  if (abs(N.y) > 0.9) { refv = vec3f(1.0, 0.0, 0.0); }
+  let T0 = normalize(refv - N * dot(refv, N));
+  let B0 = cross(N, T0);
+  let th = p.anisotropyRotation * 6.2831853;
+  let T = T0 * cos(th) + B0 * sin(th);
+  let B = B0 * cos(th) - T0 * sin(th);
+  let tdh = dot(T, H); let bdh = dot(B, H);
+  let q = (tdh * tdh) / (ax * ax) + (bdh * bdh) / (ay * ay) + ndh * ndh;
+  return 1.0 / (KALO_PBR_PI * ax * ay * q * q);
+}
+fn kaloPbrFilmFresnel(p: KaloPbrParams, cosT: f32) -> vec3f {
+  // Substrate: this route's dielectric base IOR 1.5.
+  let n0 = 1.0; let n1 = max(p.iridescenceIor, 1.0); let n2 = 1.5;
+  let sinT0 = sqrt(max(1.0 - cosT * cosT, 0.0));
+  let cosT1 = sqrt(max(1.0 - (sinT0 / n1) * (sinT0 / n1), 0.0));
+  let cosT2 = sqrt(max(1.0 - (sinT0 / n2) * (sinT0 / n2), 0.0));
+  let rs01 = (n0 * cosT - n1 * cosT1) / (n0 * cosT + n1 * cosT1);
+  let rp01 = (n1 * cosT - n0 * cosT1) / (n1 * cosT + n0 * cosT1);
+  let rs12 = (n1 * cosT1 - n2 * cosT2) / (n1 * cosT1 + n2 * cosT2);
+  let rp12 = (n2 * cosT1 - n1 * cosT2) / (n2 * cosT1 + n1 * cosT2);
+  let ph = 4.0 * KALO_PBR_PI * n1 * p.iridescenceThickness * cosT1 / vec3f(650.0, 550.0, 450.0);
+  let ec = cos(ph); let es = sin(ph);
+  let ns = vec3f(rs01) + vec3f(rs12) * ec; let nsi = vec3f(rs12) * es;
+  let ds = vec3f(1.0) + vec3f(rs01 * rs12) * ec; let dsi = vec3f(rs01 * rs12) * es;
+  let Rs = (ns * ns + nsi * nsi) / (ds * ds + dsi * dsi);
+  let np = vec3f(rp01) + vec3f(rp12) * ec; let npi = vec3f(rp12) * es;
+  let dp = vec3f(1.0) + vec3f(rp01 * rp12) * ec; let dpi = vec3f(rp01 * rp12) * es;
+  let Rp = (np * np + npi * npi) / (dp * dp + dpi * dpi);
+  return clamp(0.5 * (Rs + Rp), vec3f(0.0), vec3f(1.0));
+}
 fn kaloPbrEnvBRDF(ndv: f32, rough: f32) -> vec2f {
   let c0 = vec4f(-1.0, -0.0275, -0.572, 0.022);
   let c1 = vec4f(1.0, 0.0425, 1.04, -0.04);
@@ -568,12 +833,20 @@ fn kaloPbrShade(p: KaloPbrParams, N: vec3f, worldPos: vec3f, camPos: vec3f) -> v
     let ndv = max(dot(N, V), 0.0001);
     let ndh = max(dot(N, H), 0.0);
     let vdh = max(dot(V, H), 0.0);
-    let D = kaloPbrDGGX(ndh, rough);
+    var D = kaloPbrDGGX(ndh, rough);
+    if (p.anisotropy > 0.001) { D = kaloPbrDAniso(p, N, H, rough); }
     let G = kaloPbrGSchlick(ndv, rough) * kaloPbrGSchlick(ndl, rough);
-    let F = kaloPbrFSchlick(vdh, f0);
+    var F = kaloPbrFSchlick(vdh, f0);
+    if (p.iridescence > 0.001) {
+      F = mix(F, kaloPbrFilmFresnel(p, vdh), p.iridescence * (1.0 - p.metallic));
+    }
     let spec = (D * G) * F / max(4.0 * ndv * ndl, 0.001);
     let kd = (vec3f(1.0) - F) * (1.0 - p.metallic);
     col += (kd * p.baseColor / KALO_PBR_PI + spec) * ndl * atten;
+    if (p.sheen > 0.001) {
+      let dvS = kaloPbrSheenCharlieD(ndh, p.sheenRoughness) * kaloPbrSheenVisibility(ndl, max(dot(N, V), 0.0));
+      col += p.baseColor * dvS * ndl * atten * p.sheen;
+    }
     if (p.clearcoat > 0.001) {
       let ccRough = clamp(p.clearcoatRoughness, 0.03, 1.0);
       let Dc = kaloPbrDGGX(ndh, ccRough);

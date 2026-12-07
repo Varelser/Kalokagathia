@@ -65,8 +65,8 @@ const posWgsl = src.slice(src.indexOf('const POS_WGSL'), src.indexOf('export typ
   check('1 meander uniform fields appended after the G10 pads',
     tail.includes('meanderAmount : f32') && tail.includes('meanderScale : f32')
     && tail.includes('meanderStandaloneEnabled : f32') && tail.includes('meanderPad0 : f32'));
-  check('1 velocity uniform buffer is 784 bytes (768 at the meander append; re-pinned 2026-12-07 VEL-EFFECTS-WGSL)',
-    src.includes('const VEL_UNIFORM_BYTES = 784;'));
+  check('1 velocity uniform buffer is 816 bytes (768 at the meander append; re-pinned 2026-12-07 VEL-EFFECTS-WGSL)',
+    src.includes('const VEL_UNIFORM_BYTES = 816;'));
 }
 
 // ── 2. velU supply indices ──────────────────────────────────
@@ -171,8 +171,13 @@ const posWgsl = src.slice(src.indexOf('const POS_WGSL'), src.indexOf('export typ
   // and v2.42.0; the region is byte-identical to the shipped
   // v2.44.0 tree. POS_WGSL's own live segments did not move.
   // Collation: kalokagathia-pro/PIN_REFRESH_20261206_RECORD.md.
-  check('8 POS_WGSL sha256 pin unchanged (re-pinned 2026-12-06 RULE-SWITCH-WGSL — the pin-hold segment was added inside POS_WGSL)',
-    sha(posWgsl) === 'ed88ad10809c0ff451dbff874d1c1a5c252a24397625d04e2dcb0e2810a1fae3', sha(posWgsl));
+  // Re-pinned 2026-12-07 (WC-KI10 DEM sleep mask): the DEM
+  // lifecycle / integrate passes below POS_WGSL gained the
+  // dSleep binding and the sleep mask; POS_WGSL itself is
+  // byte-identical. Record:
+  // kalokagathia-pro/WAVEC_KI10_DEM_SLEEP_RECORD.md.
+  check('8 POS_WGSL sha256 pin unchanged (re-pinned 2026-12-06 RULE-SWITCH-WGSL — the pin-hold segment was added inside POS_WGSL; re-pinned 2026-12-07 WC-KI10 DEM sleep mask — the DEM lifecycle / integrate passes below POS_WGSL gained the dSleep binding and the sleep mask, POS_WGSL itself byte-identical)',
+    sha(posWgsl) === '9a32f727f9a2284aa17223597bba1cf24e4839a04cad0507f6c44a3e05c5e047', sha(posWgsl));
 }
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

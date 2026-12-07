@@ -83,6 +83,10 @@ import {
   expandPipelineGraphClusters,
   lowerLogicNodeToExpression,
   pipelineForceChunkName,
+  pipelineGraphMapperForm,
+  resolvePipelineInputListValue,
+  resolvePipelineInputNumberValue,
+  resolvePipelineInputToggleValue,
   validatePipelineGraph,
   PIPELINE_GRAPH_FORMAT,
   type PipelineGraph,
@@ -208,6 +212,7 @@ const CONDITION_SOURCE_KINDS: ReadonlySet<string> = new Set([
   'math-neg', 'math-func', 'math-min', 'math-max', 'math-clamp',
   'math-lerp', 'math-smoothstep', 'math-ternary',
   'map-range', 'quantize', 'saturate', 'channel-read', 'slot-read',
+  'input-number', 'input-toggle', 'input-list', 'graph-mapper',
 ]);
 
 function incomingEdges(graph: PipelineGraph, nodeId: string): PipelineGraph['edges'] {
@@ -289,6 +294,47 @@ export function synthesizePipelineCondition(
     case 'state-is': {
       const state = typeof params.state === 'number' ? params.state : 0;
       return `state == ${fmtNum(state)}`;
+    }
+    case 'input-number':
+      // Input parameters (unit INPUT-PUBLISH) are static
+      // sources: their synthesized form is the resolved
+      // value literal.
+      return fmtNum(resolvePipelineInputNumberValue(params));
+    case 'input-toggle':
+      return resolvePipelineInputToggleValue(params) ? '1' : '0';
+    case 'input-list':
+      return fmtNum(resolvePipelineInputListValue(params));
+    case 'graph-mapper': {
+      // The dynamic lowering is the piecewise-linear form
+      // of the same knots (exact against evaluateFreeCurve's
+      // linear mode). The smooth mode has no expression
+      // form: the node is not synthesisable dynamically,
+      // while its static fold (lib/pipelineListEval.ts)
+      // stays exact.
+      const form = pipelineGraphMapperForm(params);
+      if (form.interp === 'smooth') return null;
+      if (!(form.inputMax > form.inputMin)) return null;
+      const edge = incomingEdges(graph, nodeId)
+        .find((e) => (e.toPort ?? 'value') === 'value');
+      if (!edge) return null;
+      let inner = synthesizePipelineCondition(graph, edge.from, nextSeen, staticValues);
+      if (inner === null && staticValues) {
+        const folded = staticValues.get(edge.from);
+        if (folded && folded.type === 'scalar') inner = fmtNum(folded.value);
+      }
+      if (inner === null) return null;
+      const tExpr = `clamp(((${inner}) - ${fmtNum(form.inputMin)}) / ${fmtNum(form.inputMax - form.inputMin)}, 0, 1)`;
+      let yExpr = fmtNum(form.knots[0].v);
+      for (let i = 1; i < form.knots.length; i++) {
+        const a = form.knots[i - 1];
+        const b = form.knots[i];
+        const dv = b.v - a.v;
+        if (dv === 0) continue;
+        yExpr += ` + ${fmtNum(dv)} * clamp((${tExpr} - ${fmtNum(a.t)}) / ${fmtNum(b.t - a.t)}, 0, 1)`;
+      }
+      const outSpan = form.outputMax - form.outputMin;
+      if (outSpan === 0) return fmtNum(form.outputMin);
+      return `(${fmtNum(form.outputMin)} + ${fmtNum(outSpan)} * (${yExpr}))`;
     }
     default:
       return null;

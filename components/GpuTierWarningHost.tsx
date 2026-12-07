@@ -5,6 +5,7 @@ import {
   getGpuTierWarnings,
   subscribeGpuTierWarnings,
 } from '../lib/gpuTierWarnings';
+import { useT } from '../lib/i18n';
 
 /**
  * Renders queued GPU-tier warnings (lib/gpuTierWarnings.ts) as a small
@@ -14,6 +15,7 @@ import {
  * larger screens.
  */
 export const GpuTierWarningHost: React.FC = () => {
+  const t = useT();
   const warnings = useSyncExternalStore(
     subscribeGpuTierWarnings,
     getGpuTierWarnings,
@@ -33,7 +35,7 @@ export const GpuTierWarningHost: React.FC = () => {
             <p className="flex-1">{warning.message}</p>
             <button
               type="button"
-              aria-label="閉じる"
+              aria-label={t('global.gpgpuScriptBake.close')}
               onClick={() => dismissGpuTierWarning(warning.id, false)}
               className="shrink-0 rounded p-1 text-white/50 transition hover:bg-white/10 hover:text-white/85"
             >
@@ -46,7 +48,7 @@ export const GpuTierWarningHost: React.FC = () => {
               onClick={() => dismissGpuTierWarning(warning.id, true)}
               className="rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[10px] text-white/70 transition hover:bg-white/10"
             >
-              今後表示しない
+              {t('app.gpuWarning.dismissForever')}
             </button>
           </div>
         </div>
