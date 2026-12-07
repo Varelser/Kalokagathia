@@ -24,6 +24,7 @@ import { useCpuFallback } from '../lib/cpuFallback';
 import { KALOKAGATHIA_APP_VERSION } from './controlPanelPlayTabRender';
 import { SectionTitle } from './controlPanelPlayTabShared';
 import { getSnapshotDiff, setWedgeDiffFields } from './controlPanelProjectIOSnapshotDiff';
+import { t, useT } from '../lib/i18n';
 
 /**
  * Wedge (parameter sweep) section — Foundation Ki-12, UI stage.
@@ -53,9 +54,9 @@ const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 function parseAxis(key: string, text: string): WedgeAxis {
   const spec = AI_SPEC_BY_KEY.get(key as keyof ParticleConfig);
-  if (!spec) throw new Error(`${key}: カタログにないキーです`);
+  if (!spec) throw new Error(t('play.wedge.errUnknownKey', { key }));
   const trimmed = text.trim();
-  if (!trimmed) throw new Error(`${key}: 値を入力してください`);
+  if (!trimmed) throw new Error(t('play.wedge.errEmptyValue', { key }));
   if (spec.kind === 'number') {
     const range = RANGE_RE.exec(trimmed);
     if (range) {
@@ -67,15 +68,15 @@ function parseAxis(key: string, text: string): WedgeAxis {
       };
     }
     const values = trimmed.split(',').map((t) => Number(t.trim()));
-    if (values.some((v) => !Number.isFinite(v))) throw new Error(`${key}: 数値として読めない値があります`);
+    if (values.some((v) => !Number.isFinite(v))) throw new Error(t('play.wedge.errNotNumeric', { key }));
     return { key, values };
   }
   if (spec.kind === 'boolean') {
-    const values = trimmed.split(',').map((t) => {
-      const token = t.trim().toLowerCase();
+    const values = trimmed.split(',').map((part) => {
+      const token = part.trim().toLowerCase();
       if (token === 'on' || token === 'true') return true;
       if (token === 'off' || token === 'false') return false;
-      throw new Error(`${key}: on / off で入力してください`);
+      throw new Error(t('play.wedge.errBooleanFormat', { key }));
     });
     return { key, values };
   }
@@ -83,11 +84,11 @@ function parseAxis(key: string, text: string): WedgeAxis {
 }
 
 async function lastFrameBlob(parts: DeterministicSequencePart[]): Promise<Blob> {
-  if (parts.length === 0) throw new Error('レンダリング結果が返りませんでした');
+  if (parts.length === 0) throw new Error(t('play.wedge.errNoRenderResult'));
   const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(parts[parts.length - 1].blob);
   const names = Object.keys(zip.files).filter((n) => n.endsWith('.png')).sort();
-  if (names.length === 0) throw new Error('レンダリング結果にフレームがありません');
+  if (names.length === 0) throw new Error(t('play.wedge.errNoFrames'));
   return zip.files[names[names.length - 1]].async('blob');
 }
 
@@ -99,7 +100,7 @@ async function frameStatsFromBlob(blob: Blob): Promise<Record<string, number>> {
   canvas.width = targetW;
   canvas.height = targetH;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('2D コンテキストが使えません');
+  if (!ctx) throw new Error(t('play.wedge.errNo2dContext'));
   ctx.drawImage(bmp, 0, 0, targetW, targetH);
   bmp.close();
   return { ...computeFrameStats(ctx.getImageData(0, 0, targetW, targetH).data) };
@@ -150,6 +151,7 @@ export const WedgeSection: React.FC<{
   config: ParticleConfig;
   onApplyConfig?: (config: ParticleConfig) => void;
 }> = ({ config, onApplyConfig }) => {
+  const t = useT();
   const [axisAKey, setAxisAKey] = React.useState<string>('opacity');
   const [axisAText, setAxisAText] = React.useState('0.3, 0.6, 1');
   const [useAxisB, setUseAxisB] = React.useState(false);
@@ -203,7 +205,7 @@ export const WedgeSection: React.FC<{
 
   const runCell = async (cell: WedgeCell): Promise<Record<string, number>> => {
     const base = runBaseRef.current;
-    if (!base || !onApplyConfig) throw new Error('適用先がありません');
+    if (!base || !onApplyConfig) throw new Error(t('play.wedge.errNoApplyTarget'));
     const cellConfig = normalizeConfig(
       buildCellConfig(base as unknown as Record<string, unknown>, cell) as unknown as Partial<ParticleConfig>,
     );
@@ -257,16 +259,16 @@ export const WedgeSection: React.FC<{
     const queue = new WedgeQueue(built.preview, runCell);
     queueRef.current = queue;
     setSnap(queue.snapshot());
-    setStatus(`${built.preview.length} セルの掃引を開始します（1セル数秒かかります）…`);
+    setStatus(t('play.wedge.statusStarting', { count: built.preview.length }));
     await driveQueue(queue);
     const done = queue.snapshot();
-    setStatus(`掃引が終わりました: 成功 ${done.done} / 失敗 ${done.failed} / 残り ${done.pending}。元の設定に戻しています。`);
+    setStatus(t('play.wedge.statusFinished', { done: done.done, failed: done.failed, pending: done.pending }));
   };
 
   const handleResume = async () => {
     const queue = queueRef.current;
     if (!queue) return;
-    setStatus('掃引を再開します…');
+    setStatus(t('play.wedge.statusResuming'));
     await driveQueue(queue);
   };
 
@@ -275,7 +277,7 @@ export const WedgeSection: React.FC<{
     if (!queue) return;
     const n = queue.retryFailed();
     setSnap(queue.snapshot());
-    setStatus(n > 0 ? `失敗した ${n} セルを再実行待ちに戻しました` : '失敗したセルはありません');
+    setStatus(n > 0 ? t('play.wedge.statusRetryQueued', { count: n }) : t('play.wedge.statusNoFailed'));
   };
 
   const applyCell = (cell: WedgeCell) => {
@@ -283,7 +285,7 @@ export const WedgeSection: React.FC<{
     onApplyConfig(normalizeConfig(
       buildCellConfig(config as unknown as Record<string, unknown>, cell) as unknown as Partial<ParticleConfig>,
     ));
-    setStatus(`セル ${cell.index + 1}（${Object.entries(cell.values).map(([k, v]) => `${k}=${formatCellValue(v)}`).join(' / ')}）を適用しました`);
+    setStatus(t('play.wedge.statusCellApplied', { index: cell.index + 1, values: Object.entries(cell.values).map(([k, v]) => `${k}=${formatCellValue(v)}`).join(' / ') }));
   };
 
   const toggleSelected = (index: number) => {
@@ -318,48 +320,46 @@ export const WedgeSection: React.FC<{
 
   return (
     <>
-      <SectionTitle icon={<SlidersHorizontal size={12} />}>Wedge · パラメータ掃引</SectionTitle>
+      <SectionTitle icon={<SlidersHorizontal size={12} />}>{t('play.wedge.heading')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        1〜2個のパラメータを振って全組み合わせを決定的レンダリングで焼き比べます。軸は AI カタログのキーから選び、
-        値はカンマ区切り（数値は <span className="text-white/70">0.1..1:0.3</span> のような範囲指定も可）。
-        実行中は設定がセルごとに入れ替わり、終わると元の設定に戻ります。定義と結果はこのセッション内だけに残ります。
+        {t('play.wedge.introPart1')}<span className="text-white/70">0.1..1:0.3</span>{t('play.wedge.introPart2')}
       </p>
       <div className="flex flex-col gap-2 mb-3">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[10px] text-white/50 w-10">軸 A</span>
+          <span className="text-[10px] text-white/50 w-10">{t('play.wedge.axisA')}</span>
           {keyOptions(axisAKey, setAxisAKey, running)}
-          <input value={axisAText} disabled={running} onChange={(event) => setAxisAText(event.target.value)} className={textInputClass} placeholder="例: 0.3, 0.6, 1" />
+          <input value={axisAText} disabled={running} onChange={(event) => setAxisAText(event.target.value)} className={textInputClass} placeholder={t('play.wedge.placeholderA')} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1 text-[10px] text-white/50 w-10">
             <input type="checkbox" checked={useAxisB} disabled={running} onChange={(event) => setUseAxisB(event.target.checked)} />
-            軸 B
+            {t('play.wedge.axisB')}
           </label>
           {keyOptions(axisBKey, setAxisBKey, running || !useAxisB)}
-          <input value={axisBText} disabled={running || !useAxisB} onChange={(event) => setAxisBText(event.target.value)} className={textInputClass} placeholder="例: 0.5, 1" />
+          <input value={axisBText} disabled={running || !useAxisB} onChange={(event) => setAxisBText(event.target.value)} className={textInputClass} placeholder={t('play.wedge.placeholderB')} />
         </div>
       </div>
       {cpuFallback.active && (
         <p className="text-[11px] leading-relaxed text-amber-200/80 mb-3">
-          ソフトウェア描画環境では掃引は使えません。通常表示に戻すと使えます。
+          {t('play.wedge.cpuFallbackNote')}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <button type="button" disabled={running || !onApplyConfig || cpuFallback.active} onClick={handleStart} className={buttonClass}>
-          掃引を開始{previewCount !== null ? `（${previewCount} セル）` : ''}
+          {t('play.wedge.startButton')}{previewCount !== null ? t('play.wedge.startButtonCountSuffix', { count: previewCount }) : ''}
         </button>
         {running && (
-          <button type="button" onClick={() => queueRef.current?.cancel()} className={buttonClass}>中断</button>
+          <button type="button" onClick={() => queueRef.current?.cancel()} className={buttonClass}>{t('play.wedge.cancelButton')}</button>
         )}
         {!running && snap && snap.pending > 0 && snap.state !== 'idle' && (
-          <button type="button" disabled={cpuFallback.active} onClick={handleResume} className={buttonClass}>再開（残り {snap.pending}）</button>
+          <button type="button" disabled={cpuFallback.active} onClick={handleResume} className={buttonClass}>{t('play.wedge.resumeButton', { pending: snap.pending })}</button>
         )}
         {!running && snap && snap.failed > 0 && (
-          <button type="button" onClick={handleRetryFailed} className={buttonClass}>失敗セルを再実行待ちへ（{snap.failed}）</button>
+          <button type="button" onClick={handleRetryFailed} className={buttonClass}>{t('play.wedge.retryButton', { failed: snap.failed })}</button>
         )}
         {snap && (
           <span className="text-[10px] text-white/50">
-            成功 {snap.done} / 失敗 {snap.failed} / 実行待ち {snap.pending} / 全 {snap.total}
+            {t('play.wedge.summaryLine', { done: snap.done, failed: snap.failed, pending: snap.pending, total: snap.total })}
           </span>
         )}
       </div>
@@ -378,20 +378,20 @@ export const WedgeSection: React.FC<{
                   <img src={thumbs[cell.index]} alt={`cell ${cell.index + 1}`} className="w-full aspect-video object-cover rounded mb-1" />
                 ) : (
                   <div className="w-full aspect-video rounded mb-1 bg-black/40 flex items-center justify-center text-[10px] text-white/35">
-                    {result?.status === 'running' ? '実行中…' : result?.status === 'failed' ? '失敗' : '未実行'}
+                    {result?.status === 'running' ? t('play.wedge.cellRunning') : result?.status === 'failed' ? t('play.wedge.cellFailed') : t('play.wedge.cellPending')}
                   </div>
                 )}
                 <div className="text-[10px] text-white/50 mb-1">
-                  状態: {result?.status ?? 'pending'}
+                  {t('play.wedge.cellStatusLine', { status: result?.status ?? 'pending' })}
                   {result?.metrics && (
-                    <> · 輝度 {result.metrics.lumMean} · 明部 {result.metrics.lumBright}</>
+                    <>{t('play.wedge.cellMetrics', { lumMean: result.metrics.lumMean, lumBright: result.metrics.lumBright })}</>
                   )}
                 </div>
                 {result?.error && <div className="text-[10px] text-red-300/80 mb-1">{result.error}</div>}
                 <div className="flex gap-1">
-                  <button type="button" disabled={!onApplyConfig || running} onClick={() => applyCell(cell)} className={buttonClass}>適用</button>
+                  <button type="button" disabled={!onApplyConfig || running} onClick={() => applyCell(cell)} className={buttonClass}>{t('settings.apply')}</button>
                   <button type="button" onClick={() => toggleSelected(cell.index)} className={buttonClass}>
-                    {isSelected ? '比較から外す' : '比較に入れる'}
+                    {isSelected ? t('play.wedge.compareRemove') : t('play.wedge.compareAdd')}
                   </button>
                 </div>
               </div>
@@ -402,9 +402,9 @@ export const WedgeSection: React.FC<{
       {diff && (
         <div className="rounded border border-white/10 bg-white/5 p-2 mb-3">
           <div className="text-[10px] text-white/60 mb-1">
-            選択した2セルの差分（{diff.total} 件、軸キーを先頭に表示）
+            {t('play.wedge.diffHeading', { total: diff.total })}
           </div>
-          {diff.highlights.length === 0 && <div className="text-[11px] text-white/45">差分はありません</div>}
+          {diff.highlights.length === 0 && <div className="text-[11px] text-white/45">{t('play.wedge.diffNone')}</div>}
           {diff.highlights.map((h) => (
             <div key={h.label} className="text-[11px] text-white/70">
               {h.label}: {h.current} ↔ {h.compare}

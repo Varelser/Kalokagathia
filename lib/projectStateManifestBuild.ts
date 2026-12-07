@@ -20,7 +20,7 @@ import {
 } from './productPackScorecards';
 import { PROJECT_MANIFEST_SCHEMA_VERSION, PROJECT_SERIALIZATION_SCHEMA_VERSION, uniqueNonEmpty } from './projectStateShared';
 import { buildProjectExecutionRouting, getExecutionCapabilityFlagsForLayer } from './projectExecutionRouting';
-import { createChunkBudget, type ChunkBudget } from './projectAutosaveAsync';
+import { createYieldOnlyChunkBudget, type ChunkBudget } from './projectAutosaveAsync';
 
 function buildLayerProceduralFeatures(mode: ParticleConfig['layer2Type'], temporalProfile: ParticleConfig['layer2TemporalProfile']) {
   return uniqueNonEmpty([
@@ -261,6 +261,12 @@ export function buildProjectManifest(config: ParticleConfig, presets: PresetReco
 // twice with identical arguments and results, so sharing does
 // not change the output. Pinned to deep equality with the
 // synchronous builder by scripts/autosave-async.test.mjs.
+// Stage 8: the budget is yield-only, here and at the save
+// path's call site. The manifest build also runs on the load
+// path, and the stage-7 pausing budget — shared in from the
+// save run — measurably slowed that path's cadence
+// (column-63 bisection); the pauses stay inside the save
+// path's own loops instead.
 function buildProjectManifestStatsAsync(
   config: ParticleConfig,
   layers: ProjectLayerSnapshot[],
@@ -326,7 +332,7 @@ function buildProjectManifestStatsAsync(
   };
 }
 
-export async function buildProjectManifestAsync(config: ParticleConfig, presets: PresetRecord[], presetSequence: PresetSequenceItem[], budget: ChunkBudget = createChunkBudget()): Promise<ProjectManifest> {
+export async function buildProjectManifestAsync(config: ParticleConfig, presets: PresetRecord[], presetSequence: PresetSequenceItem[], budget: ChunkBudget = createYieldOnlyChunkBudget()): Promise<ProjectManifest> {
   const layers: ProjectLayerSnapshot[] = [
     buildLayerSnapshot(config, 'layer1'),
     buildLayerSnapshot(config, 'layer2'),

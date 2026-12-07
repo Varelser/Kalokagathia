@@ -10,6 +10,7 @@ import {
   type PipelineGraph,
   type PipelineGraphNode,
 } from '../lib/pipelineGraph';
+import { t, useT } from '../lib/i18n';
 import { GPGPU_FORCE_CHUNK_NAMES } from '../lib/gpgpuForceOrder';
 import {
   groupAssetGraphOfNode,
@@ -118,12 +119,12 @@ const slotStatusNote = (slots: {
   if (!slots) return '';
   const parts: string[] = [];
   if (slots.assignments.length > 0) {
-    parts.push(`属性出力 ${slots.assignments.map((a) => `${a.name}→${a.slot}`).join('、')}`);
+    parts.push(t('graph.pipeline.slotAssignments', { list: slots.assignments.map((a) => `${a.name}→${a.slot}`).join(t('graph.pipeline.listSeparator')) }));
   }
   if (slots.rejections.length > 0) {
-    parts.push(`書込不可 ${slots.rejections.map((r) => `${r.name}（${r.reason}）`).join('、')}`);
+    parts.push(t('graph.pipeline.slotRejections', { list: slots.rejections.map((r) => t('graph.pipeline.slotRejectionItem', { name: r.name, reason: r.reason })).join(t('graph.pipeline.listSeparator')) }));
   }
-  return parts.length > 0 ? `（${parts.join(' / ')}）` : '';
+  return parts.length > 0 ? t('graph.pipeline.slotNote', { parts: parts.join(' / ') }) : '';
 };
 
 export const PipelineCanvasSection: React.FC<{
@@ -137,6 +138,7 @@ export const PipelineCanvasSection: React.FC<{
    *  separate graph window: no nested window controls. */
   embeddedInGraphWindow?: boolean;
 }> = ({ config, updateConfig, isPublicLibrary, canvasHeight: canvasHeightProp, embeddedInGraphWindow }) => {
+  const t = useT();
   const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
 
   const configSlice = React.useMemo(() => ({
@@ -290,14 +292,14 @@ export const PipelineCanvasSection: React.FC<{
       pipelineWindowFeatures(geometry),
     );
     if (!popup) {
-      setStatus('ポップアップがブロックされました。ブラウザのアドレスバー付近でこのサイトのポップアップを許可してから、「別ウィンドウで開く」をもう一度押してください。');
+      setStatus(t('graph.pipeline.popupBlocked'));
       return;
     }
     graphWindowRef.current = popup;
     lastEchoedSliceJsonRef.current = null;
     graphWindowOpenRef.current = true;
     setGraphWindowOpen(true);
-    setStatus('配線キャンバスを別ウィンドウで開きました。');
+    setStatus(t('graph.pipeline.windowOpened'));
     popup.focus();
   };
 
@@ -344,7 +346,7 @@ export const PipelineCanvasSection: React.FC<{
       namedTrees: parseNamedTrees(config.gpgpuNamedLists),
     });
     if (!result.ok || !result.patch) {
-      setStatus(`保存できませんでした（${result.reason ?? 'invalid-graph'}）。`);
+      setStatus(t('graph.pipeline.saveFailed', { reason: result.reason ?? 'invalid-graph' }));
       return;
     }
     loadedFromRef.current = {
@@ -443,27 +445,27 @@ export const PipelineCanvasSection: React.FC<{
     const result = connectPipelineNodes(graph, wire);
     if (result.ok) {
       setPending(null);
-      commit(result.graph, '配線しました。');
+      commit(result.graph, t('graph.pipeline.wired'));
       return;
     }
     if (result.proposal) {
       setPending({ proposal: result.proposal, wire });
-      setStatus('型が合わないため、そのままでは繋げません。下の提案を確認してください。');
+      setStatus(t('graph.pipeline.typeMismatch'));
       return;
     }
     setPending(null);
-    setStatus(`繋げませんでした（${result.reason}）。`);
+    setStatus(t('graph.pipeline.wireFailed', { reason: result.reason }));
   };
 
   const acceptProposal = () => {
     if (!pending) return;
     const next = applyPipelineConversionForWire(graph, pending.wire, pending.proposal);
     if (!next) {
-      setStatus('提案を適用できませんでした。');
+      setStatus(t('graph.pipeline.proposalFailed'));
       return;
     }
     setPending(null);
-    commit(next, '変換ノードを挿入して配線しました。変換はキャンバス上に常に見えます。');
+    commit(next, t('graph.pipeline.conversionInserted'));
   };
 
   const handleAdd = () => {
@@ -474,11 +476,11 @@ export const PipelineCanvasSection: React.FC<{
         : undefined;
     const result = addPipelineNode(graph, paletteKind, params ? { params } : undefined);
     if (!result) {
-      setStatus('ノードを追加できませんでした。');
+      setStatus(t('graph.pipeline.nodeAddFailed'));
       return;
     }
     setSelectedId(result.node.id);
-    commit(result.graph, `ノード「${result.node.label}」を追加しました。`);
+    commit(result.graph, t('graph.pipeline.nodeAdded', { label: result.node.label }));
   };
 
   // -- group assets (node bundle, reuse grammar) -----------------------------
@@ -494,41 +496,41 @@ export const PipelineCanvasSection: React.FC<{
   const handleSaveAsset = () => {
     const name = assetName.trim();
     if (!selected || selected.kind !== 'cluster') {
-      setStatus('資産として保存できるのは、選択中のクラスタ（グループ）だけです。');
+      setStatus(t('graph.pipeline.assetOnlyCluster'));
       return;
     }
     if (!name) {
-      setStatus('資産の名前を入力してください。');
+      setStatus(t('graph.pipeline.assetNameRequired'));
       return;
     }
     const body = groupAssetGraphOfNode(selected);
     if (!body) {
-      setStatus('選択中のクラスタに有効なサブグラフがありません。');
+      setStatus(t('graph.pipeline.assetNoSubgraph'));
       return;
     }
     const next = upsertGroupAsset(parseGroupAssets(config.gpgpuPipelineGroupAssets), name, body);
     if (!next) {
-      setStatus('資産を保存できませんでした（件数の上限か、グラフが無効です）。');
+      setStatus(t('graph.pipeline.assetSaveFailed'));
       return;
     }
     write('gpgpuPipelineGroupAssets', serializeGroupAssets(next));
     const saved = next.assets.find((a) => a.name === name);
-    setStatus(`グループ資産「${name}」（版 ${saved?.version ?? 1}）を保存しました。`);
+    setStatus(t('graph.pipeline.assetSaved', { name, version: saved?.version ?? 1 }));
   };
 
   const handleImportAsset = () => {
     const asset = groupAssets.find((a) => a.name === assetPick) ?? groupAssets[0];
     if (!asset) {
-      setStatus('取り込めるグループ資産がありません。');
+      setStatus(t('graph.pipeline.assetNoneToImport'));
       return;
     }
     const result = instantiateGroupAsset(graph, asset);
     if (!result) {
-      setStatus('資産を取り込めませんでした（グラフの上限）。');
+      setStatus(t('graph.pipeline.assetImportFailed'));
       return;
     }
     setSelectedId(result.node.id);
-    commit(result.graph, `グループ資産「${asset.name}」（版 ${asset.version}）をコピーとして取り込みました。元の資産の変更は波及しません。`);
+    commit(result.graph, t('graph.pipeline.assetImported', { name: asset.name, version: asset.version }));
   };
 
   const handleRemoveAsset = () => {
@@ -536,7 +538,7 @@ export const PipelineCanvasSection: React.FC<{
     if (!asset) return;
     const next = removeGroupAsset(parseGroupAssets(config.gpgpuPipelineGroupAssets), asset.name);
     write('gpgpuPipelineGroupAssets', serializeGroupAssets(next));
-    setStatus(`グループ資産「${asset.name}」を削除しました（取り込み済みのコピーには影響しません）。`);
+    setStatus(t('graph.pipeline.assetRemoved', { name: asset.name }));
   };
 
   const handleRemove = (nodeId: string) => {
@@ -544,17 +546,17 @@ export const PipelineCanvasSection: React.FC<{
     if (!next) return;
     setOpenBoxes(openBoxes.filter((id) => id !== nodeId));
     if (selectedId === nodeId) setSelectedId(null);
-    commit(next, 'ノードを削除しました。');
+    commit(next, t('graph.pipeline.nodeRemoved'));
   };
 
   const handleToggle = (node: PipelineGraphNode) => {
     const next = setPipelineNodeEnabled(graph, node.id, !node.enabled);
-    if (next) commit(next, `「${node.label}」を${node.enabled ? '無効' : '有効'}にしました。`);
+    if (next) commit(next, node.enabled ? t('graph.pipeline.nodeDisabled', { label: node.label }) : t('graph.pipeline.nodeEnabled', { label: node.label }));
   };
 
   const handleMoveRow = (nodeId: string, delta: -1 | 1) => {
     const next = movePipelineColumnRow(graph, nodeId, delta);
-    if (next) commit(next, '列の順序を変更しました（キャンバスと同じデータです）。');
+    if (next) commit(next, t('graph.pipeline.rowOrderChanged'));
   };
 
   const toggleBox = (boxId: string, open: boolean) => {
@@ -579,24 +581,23 @@ export const PipelineCanvasSection: React.FC<{
 
   return (
     <section>
-      <SectionTitle icon={<Workflow size={12} />}>Pipeline Canvas · 配線キャンバス</SectionTitle>
+      <SectionTitle icon={<Workflow size={12} />}>{t('graph.pipeline.title')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        ルールとフォースを型付きの配線で組む編集面です（第5段）。キャンバスと列ビューは同じデータの両方の見え方で、どちらの編集も同じ保存（グラフ＋行リストの両表現）へ反映されます。Rule
-        箱は開くと条件・作用の細かいノードに展開し、閉じると1箱に戻ります。型が合わない配線は黙って変換せず、変換ノードの挿入を提案します（入れるかどうかはボタンで決めます）。ノードの位置は表示だけの設定で、構成には入りません。未使用の間は従来の行リスト編集のまま何も変わりません。
+        {t('graph.pipeline.description')}
       </p>
 
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <button onClick={() => setView('canvas')}
           className={view === 'canvas' ? 'px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest' : buttonClass}>
-          キャンバス
+          {t('graph.pipeline.viewCanvas')}
         </button>
         <button onClick={() => setView('column')}
           className={view === 'column' ? 'px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest' : buttonClass}>
-          列ビュー
+          {t('graph.pipeline.viewColumn')}
         </button>
         <span className="text-[10px] text-white/40">
-          ノード {graph.nodes.length} 件・配線 {graph.edges.length} 件
-          {graph.nodes.length === 0 ? '（未使用：従来どおり）' : ''}
+          {t('graph.pipeline.countSummary', { nodes: graph.nodes.length, edges: graph.edges.length })}
+          {graph.nodes.length === 0 ? t('graph.pipeline.countUnused') : ''}
         </span>
         {(() => {
           // WP28 stage 2: read-only summary of the group tree
@@ -606,7 +607,7 @@ export const PipelineCanvasSection: React.FC<{
           const summary = groupTreeSummary(defs);
           return (
             <span className="text-[10px] text-white/40">
-              グループの木: 最上位 {summary.roots} 件・深さ {summary.depth}・枝の最大 {summary.maxChildren} 件
+              {t('graph.pipeline.groupTreeSummary', { roots: summary.roots, depth: summary.depth, maxChildren: summary.maxChildren })}
             </span>
           );
         })()}
@@ -617,7 +618,7 @@ export const PipelineCanvasSection: React.FC<{
           if (aggCount === 0) return null;
           return (
             <span className="text-[10px] text-white/40">
-              集計の供給: 実行で有効（集計ノード {aggCount} 件）
+              {t('graph.pipeline.aggregateSupply', { count: aggCount })}
             </span>
           );
         })()}
@@ -625,27 +626,27 @@ export const PipelineCanvasSection: React.FC<{
           <>
             <span className="flex-1" />
             <select value={graphWindowPreset} onChange={(event) => changeGraphWindowPreset(event.target.value as PipelineWindowPreset)}
-              disabled={graphWindowOpen} aria-label="別ウィンドウの大きさと場所"
+              disabled={graphWindowOpen} aria-label={t('graph.pipeline.windowPresetAria')}
               className="rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40">
-              <option value="last" className="bg-neutral-900">前回の大きさと場所</option>
-              <option value="right-half" className="bg-neutral-900">右半分</option>
-              <option value="left-half" className="bg-neutral-900">左半分</option>
-              <option value="full" className="bg-neutral-900">画面いっぱい</option>
+              <option value="last" className="bg-neutral-900">{t('graph.pipeline.windowPresetLast')}</option>
+              <option value="right-half" className="bg-neutral-900">{t('graph.pipeline.windowPresetRight')}</option>
+              <option value="left-half" className="bg-neutral-900">{t('graph.pipeline.windowPresetLeft')}</option>
+              <option value="full" className="bg-neutral-900">{t('graph.pipeline.windowPresetFull')}</option>
             </select>
-            <button onClick={openGraphWindow} className={buttonClass}>別ウィンドウで開く</button>
+            <button onClick={openGraphWindow} className={buttonClass}>{t('graph.pipeline.openWindow')}</button>
           </>
         )}
       </div>
 
       {graphWindowOpen ? (
         <div className="rounded border border-white/20 bg-white/5 px-4 py-3">
-          <p className="text-[12px] font-bold text-white/90">配線キャンバスは別ウィンドウで開いています</p>
+          <p className="text-[12px] font-bold text-white/90">{t('graph.pipeline.windowOpenTitle')}</p>
           <p className="mt-1 text-[11px] leading-relaxed text-white/55">
-            二重に開かないよう、このパネルでの表示と編集は止めています。別ウィンドウでの編集は本体の構成へその場で反映され、本体側の変更（プリセットの読み込みなど）も別ウィンドウへ反映されます。
+            {t('graph.pipeline.windowOpenNote')}
           </p>
           <div className="mt-2 flex gap-2">
-            <button onClick={focusGraphWindow} className={buttonClass}>別ウィンドウを前面に出す</button>
-            <button onClick={closeGraphWindow} className={buttonClass}>別ウィンドウを閉じる</button>
+            <button onClick={focusGraphWindow} className={buttonClass}>{t('graph.pipeline.focusWindow')}</button>
+            <button onClick={closeGraphWindow} className={buttonClass}>{t('graph.pipeline.closeWindow')}</button>
           </div>
         </div>
       ) : view === 'canvas' ? (
@@ -702,17 +703,17 @@ export const PipelineCanvasSection: React.FC<{
                     <span className="flex items-center gap-1">
                       {isBox && (
                         <button onClick={() => toggleBox(node.id, true)} disabled={isPublicLibrary}
-                          className="px-1 py-0.5 text-[8px] rounded bg-white/10 text-white/60">開く</button>
+                          className="px-1 py-0.5 text-[8px] rounded bg-white/10 text-white/60">{t('graph.pipeline.openBox')}</button>
                       )}
                       {fragmentOf && (
                         <button onClick={() => toggleBox(fragmentOf, false)}
-                          className="px-1 py-0.5 text-[8px] rounded bg-white text-black font-bold">閉じる</button>
+                          className="px-1 py-0.5 text-[8px] rounded bg-white text-black font-bold">{t('graph.pipeline.closeFragment')}</button>
                       )}
                       {!fragmentOf && (
                         <>
                           <button onClick={() => handleToggle(node)} disabled={isPublicLibrary}
                             className="px-1 py-0.5 text-[8px] rounded bg-white/10 text-white/60">
-                            {node.enabled ? '無効化' : '有効化'}
+                            {node.enabled ? t('graph.pipeline.disable') : t('graph.pipeline.enable')}
                           </button>
                           <button onClick={() => handleRemove(node.id)} disabled={isPublicLibrary}
                             className="px-1 py-0.5 text-[8px] rounded bg-white/10 text-white/60">✕</button>
@@ -755,7 +756,7 @@ export const PipelineCanvasSection: React.FC<{
                       </div>
                     ))}
                     {def.inputs.length === 0 && def.outputs.length === 0 && (
-                      <div className="text-[9px] text-white/35">ポートなし（保持専用）</div>
+                      <div className="text-[9px] text-white/35">{t('graph.pipeline.noPorts')}</div>
                     )}
                   </div>
                 </div>
@@ -765,37 +766,37 @@ export const PipelineCanvasSection: React.FC<{
 
           <div className="mt-2 flex flex-wrap items-center gap-1">
             <select value={paletteKind} onChange={(event) => setPaletteKind(event.target.value)}
-              disabled={isPublicLibrary} aria-label="追加するノードの種類"
+              disabled={isPublicLibrary} aria-label={t('graph.pipeline.paletteKindAria')}
               className="rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80">
               {pipelinePaletteKinds().map((kind) => (
                 <option key={kind} value={kind} className="bg-neutral-900">
-                  {KIND_BADGE[kind] ?? kind}（{kind}）
+                  {KIND_BADGE[kind] ?? kind}{t('graph.pipeline.kindOptionSuffix', { kind })}
                 </option>
               ))}
             </select>
-            <button onClick={handleAdd} disabled={isPublicLibrary} className={smallButtonClass}>+ ノード追加</button>
-            <button onClick={() => { persistLayout({}); }} className={smallButtonClass}>自動整列</button>
-            <span className="text-[9px] text-white/40">出力ポート（右の白丸）から入力ポート（左の丸）へドラッグして配線します</span>
+            <button onClick={handleAdd} disabled={isPublicLibrary} className={smallButtonClass}>{t('graph.pipeline.addNode')}</button>
+            <button onClick={() => { persistLayout({}); }} className={smallButtonClass}>{t('graph.pipeline.autoLayout')}</button>
+            <span className="text-[9px] text-white/40">{t('graph.pipeline.wiringHint')}</span>
           </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-1">
-            <span className="text-[10px] text-white/60">グループ資産（コピーで再利用）:</span>
+            <span className="text-[10px] text-white/60">{t('graph.pipeline.groupAssetsLabel')}</span>
             <select value={assetPick || groupAssets[0]?.name || ''} onChange={(event) => setAssetPick(event.target.value)}
-              disabled={isPublicLibrary || groupAssets.length === 0} aria-label="取り込むグループ資産"
+              disabled={isPublicLibrary || groupAssets.length === 0} aria-label={t('graph.pipeline.importAssetAria')}
               className="rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40">
               {groupAssets.map((asset) => (
                 <option key={asset.name} value={asset.name} className="bg-neutral-900">
-                  {asset.name}（版 {asset.version}）
+                  {t('graph.pipeline.assetOption', { name: asset.name, version: asset.version })}
                 </option>
               ))}
             </select>
-            <button onClick={handleImportAsset} disabled={isPublicLibrary || groupAssets.length === 0} className={smallButtonClass}>取り込む</button>
-            <button onClick={handleRemoveAsset} disabled={isPublicLibrary || groupAssets.length === 0} className={smallButtonClass}>資産を削除</button>
+            <button onClick={handleImportAsset} disabled={isPublicLibrary || groupAssets.length === 0} className={smallButtonClass}>{t('graph.pipeline.import')}</button>
+            <button onClick={handleRemoveAsset} disabled={isPublicLibrary || groupAssets.length === 0} className={smallButtonClass}>{t('graph.pipeline.removeAsset')}</button>
             <input type="text" value={assetName} onChange={(event) => setAssetName(event.target.value)}
-              placeholder="資産名" aria-label="保存する資産の名前" disabled={isPublicLibrary}
+              placeholder={t('graph.pipeline.assetNamePlaceholder')} aria-label={t('graph.pipeline.assetNameAria')} disabled={isPublicLibrary}
               className="w-28 rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40" />
-            <button onClick={handleSaveAsset} disabled={isPublicLibrary || !selected || selected.kind !== 'cluster'} className={smallButtonClass}>選択中のクラスタを資産として保存</button>
-            <span className="text-[9px] text-white/40">取り込みはコピーです（出典と版はノードに注記され、元の変更は波及しません）</span>
+            <button onClick={handleSaveAsset} disabled={isPublicLibrary || !selected || selected.kind !== 'cluster'} className={smallButtonClass}>{t('graph.pipeline.saveAsAsset')}</button>
+            <span className="text-[9px] text-white/40">{t('graph.pipeline.importNote')}</span>
           </div>
 
           {graph.edges.length > 0 && (
@@ -809,8 +810,8 @@ export const PipelineCanvasSection: React.FC<{
                   <span className="flex-1" />
                   <button onClick={() => {
                     const next = disconnectPipelineEdge(graph, edge.id);
-                    if (next) commit(next, '配線を外しました。');
-                  }} disabled={isPublicLibrary} className={smallButtonClass}>外す</button>
+                    if (next) commit(next, t('graph.pipeline.disconnected'));
+                  }} disabled={isPublicLibrary} className={smallButtonClass}>{t('graph.pipeline.disconnect')}</button>
                 </div>
               ))}
             </div>
@@ -819,8 +820,8 @@ export const PipelineCanvasSection: React.FC<{
       ) : (
         <div className="flex flex-col gap-4">
           <div>
-            <p className="text-[10px] uppercase tracking-widest text-white/40 mb-2">ルール行（上から評価順）</p>
-            {rows.rules.length === 0 && <p className="text-[11px] text-white/35">ルール行はまだありません。</p>}
+            <p className="text-[10px] uppercase tracking-widest text-white/40 mb-2">{t('graph.pipeline.rulesHeading')}</p>
+            {rows.rules.length === 0 && <p className="text-[11px] text-white/35">{t('graph.pipeline.noRules')}</p>}
             {rows.rules.map((node, i) => (
               <div key={node.id} className="flex items-center gap-2 rounded border border-white/10 px-2 py-1.5 mb-1">
                 <span className="text-[10px] text-white/35">{i + 1}</span>
@@ -829,14 +830,14 @@ export const PipelineCanvasSection: React.FC<{
                 <span className="flex-1" />
                 <button onClick={() => handleMoveRow(node.id, -1)} disabled={isPublicLibrary || i === 0} className={smallButtonClass}>▲</button>
                 <button onClick={() => handleMoveRow(node.id, 1)} disabled={isPublicLibrary || i === rows.rules.length - 1} className={smallButtonClass}>▼</button>
-                <button onClick={() => handleToggle(node)} disabled={isPublicLibrary} className={smallButtonClass}>{node.enabled ? '無効化' : '有効化'}</button>
-                <button onClick={() => handleRemove(node.id)} disabled={isPublicLibrary} className={smallButtonClass}>削除</button>
+                <button onClick={() => handleToggle(node)} disabled={isPublicLibrary} className={smallButtonClass}>{node.enabled ? t('graph.pipeline.disable') : t('graph.pipeline.enable')}</button>
+                <button onClick={() => handleRemove(node.id)} disabled={isPublicLibrary} className={smallButtonClass}>{t('settings.delete')}</button>
               </div>
             ))}
           </div>
           <div>
-            <p className="text-[10px] uppercase tracking-widest text-white/40 mb-2">フォース列（適用順）</p>
-            {rows.forces.length === 0 && <p className="text-[11px] text-white/35">フォース列はまだありません（既定順）。</p>}
+            <p className="text-[10px] uppercase tracking-widest text-white/40 mb-2">{t('graph.pipeline.forcesHeading')}</p>
+            {rows.forces.length === 0 && <p className="text-[11px] text-white/35">{t('graph.pipeline.noForces')}</p>}
             {rows.forces.map((node, i) => (
               <div key={node.id} className="flex items-center gap-2 rounded border border-white/10 px-2 py-1.5 mb-1">
                 <span className="text-[10px] text-white/35">{i + 1}</span>
@@ -853,7 +854,7 @@ export const PipelineCanvasSection: React.FC<{
       {!graphWindowOpen && graph.nodes.length > 0 && webgpuDisabled.length > 0 && (
         <div className="mt-3 rounded border border-white/20 bg-white/5 px-3 py-2">
           <p className="text-[11px] font-bold text-white/90">
-            WebGPU 経路では一部が無効化されます（分岐F）— 構成の保存は常にできます
+            {t('graph.pipeline.webgpuNoticeTitle')}
           </p>
           {webgpuDisabled.map((n) => (
             <p key={n.nodeId} className="text-[11px] leading-relaxed text-white/60">
@@ -865,17 +866,16 @@ export const PipelineCanvasSection: React.FC<{
 
       {!graphWindowOpen && pending && (
         <div className="mt-3 rounded border-2 border-white/50 bg-white/5 px-3 py-2">
-          <p className="text-[11px] font-bold text-white/90">変換ノードの挿入を提案します（分岐D）</p>
+          <p className="text-[11px] font-bold text-white/90">{t('graph.pipeline.proposalTitle')}</p>
           <p className="text-[11px] leading-relaxed text-white/60">
-            {pending.proposal.fromType} を {pending.proposal.toType} に直接は繋げません。{pending.proposal.reason}。
-            黙って変換はしません — 入れるかどうかはあなたが決めます。
+            {t('graph.pipeline.proposalBody', { from: pending.proposal.fromType, to: pending.proposal.toType, reason: pending.proposal.reason })}
           </p>
           <div className="flex gap-2 mt-2">
             <button onClick={acceptProposal} disabled={isPublicLibrary}
               className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30">
-              {pending.proposal.insertNodeKinds.map((k) => KIND_BADGE[k] ?? k).join(' → ') || '変換'}を挿入する
+              {t('graph.pipeline.insertKinds', { kinds: pending.proposal.insertNodeKinds.map((k) => KIND_BADGE[k] ?? k).join(' → ') || t('graph.pipeline.conversionFallback') })}
             </button>
-            <button onClick={() => setPending(null)} className={buttonClass}>やめる</button>
+            <button onClick={() => setPending(null)} className={buttonClass}>{t('graph.pipeline.cancelProposal')}</button>
           </div>
         </div>
       )}
@@ -883,39 +883,39 @@ export const PipelineCanvasSection: React.FC<{
       {!graphWindowOpen && selected && (
         <div className="mt-3 rounded border border-white/10 px-3 py-2">
           <p className="text-[10px] uppercase tracking-widest text-white/40 mb-2">
-            選択中: {KIND_BADGE[selected.kind] ?? selected.kind}（{selected.id}）
+            {t('graph.pipeline.selectedHeading', { kind: KIND_BADGE[selected.kind] ?? selected.kind, id: selected.id })}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <input type="text" value={selected.label} aria-label="ノードのラベル"
+            <input type="text" value={selected.label} aria-label={t('graph.pipeline.nodeLabelAria')}
               disabled={isPublicLibrary}
               onChange={(event) => {
                 const next = updatePipelineNode(graph, selected.id, { label: event.target.value });
                 if (next) setGraph(next);
               }}
-              onBlur={() => commit(graph, 'ラベルを変更しました。')}
+              onBlur={() => commit(graph, t('graph.pipeline.labelChanged'))}
               className="w-44 bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40 disabled:opacity-40"
             />
             {selected.kind === 'expression' && (
-              <input type="text" value={String(selected.params?.expr ?? '')} aria-label="条件式"
-                placeholder="条件式（例: age > 0.5）" disabled={isPublicLibrary}
+              <input type="text" value={String(selected.params?.expr ?? '')} aria-label={t('graph.pipeline.exprAria')}
+                placeholder={t('graph.pipeline.exprPlaceholder')} disabled={isPublicLibrary}
                 onChange={(event) => {
                   const next = updatePipelineNode(graph, selected.id, {
                     params: { ...(selected.params ?? {}), expr: event.target.value },
                   });
                   if (next) setGraph(next);
                 }}
-                onBlur={() => commit(graph, '条件式を変更しました。')}
+                onBlur={() => commit(graph, t('graph.pipeline.exprChanged'))}
                 className="w-64 bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40 disabled:opacity-40"
               />
             )}
             {selected.kind === 'force-chunk' && (
-              <select value={String(selected.params?.chunk ?? '')} aria-label="フォースチャンク"
+              <select value={String(selected.params?.chunk ?? '')} aria-label={t('graph.pipeline.forceChunkAria')}
                 disabled={isPublicLibrary}
                 onChange={(event) => {
                   const next = updatePipelineNode(graph, selected.id, {
                     params: { ...(selected.params ?? {}), chunk: event.target.value },
                   });
-                  if (next) commit(next, 'フォースチャンクを変更しました。');
+                  if (next) commit(next, t('graph.pipeline.forceChunkChanged'));
                 }}
                 className="rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80">
                 {GPGPU_FORCE_CHUNK_NAMES.map((name) => (
@@ -924,10 +924,10 @@ export const PipelineCanvasSection: React.FC<{
               </select>
             )}
             {selected.kind === 'rule-box' && !openBoxes.includes(selected.id) && (
-              <button onClick={() => toggleBox(selected.id, true)} className={smallButtonClass}>箱を開く</button>
+              <button onClick={() => toggleBox(selected.id, true)} className={smallButtonClass}>{t('graph.pipeline.openBoxButton')}</button>
             )}
             {selected.kind === 'rule-box' && openBoxes.includes(selected.id) && (
-              <button onClick={() => toggleBox(selected.id, false)} className={smallButtonClass}>箱を閉じる</button>
+              <button onClick={() => toggleBox(selected.id, false)} className={smallButtonClass}>{t('graph.pipeline.closeBoxButton')}</button>
             )}
           </div>
         </div>

@@ -4,6 +4,7 @@ import { MATERIAL_MOOD_BUNDLES } from '../lib/materialMoodBundles';
 import { getPostFxStackBundleById } from '../lib/postFxLibrary';
 import { SOURCE_FAMILY_BUNDLES } from '../lib/sourceFamilyBundles';
 import { Layers3 } from 'lucide-react';
+import { useT } from '../lib/i18n';
 import type { ParticleConfig } from '../types';
 import { Toggle } from './controlPanelParts';
 import type { UpdateConfig } from './controlPanelTabsShared';
@@ -66,7 +67,9 @@ export const ProceduralModeOverview: React.FC<ProceduralModeOverviewProps> = ({
   quickPresets,
   applyQuickPreset,
   resetModeDefaults,
-}) => (
+}) => {
+  const t = useT();
+  return (
   <>
 <SectionTitle label={label} />
 <div className="mb-3 text-[10px] uppercase tracking-widest text-white/35">
@@ -147,7 +150,7 @@ export const ProceduralModeOverview: React.FC<ProceduralModeOverviewProps> = ({
 
 <div className="mt-3 rounded border border-white/5 bg-black/10 p-3">
   <div className="mb-2 text-[10px] uppercase tracking-widest font-bold text-white/60">Expression atlas bundles</div>
-  <div className="mb-3 text-[10px] leading-relaxed text-white/50">mood と source を別々に触らず、1クリックで表現方向を大きく切り替える束です。探索を高速化するための atlas です。</div>
+  <div className="mb-3 text-[10px] leading-relaxed text-white/50">{t('mode.overview.expressionAtlas')}</div>
   <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
     {EXPRESSION_ATLAS_BUNDLES.map((bundle) => (
       <button
@@ -172,7 +175,7 @@ export const ProceduralModeOverview: React.FC<ProceduralModeOverviewProps> = ({
 
 <div className="mt-3 rounded border border-white/5 bg-black/10 p-3">
   <div className="mb-2 text-[10px] uppercase tracking-widest font-bold text-white/60">Material mood bundles</div>
-  <div className="mb-3 text-[10px] leading-relaxed text-white/50">質感の方向をまとめて切り替えます。mode を変えずに、glass / resin / ash / ion などの mood を素早く当てられます。</div>
+  <div className="mb-3 text-[10px] leading-relaxed text-white/50">{t('mode.overview.materialMood')}</div>
   <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
     {MATERIAL_MOOD_BUNDLES.map((bundle) => (
       <button
@@ -190,7 +193,7 @@ export const ProceduralModeOverview: React.FC<ProceduralModeOverviewProps> = ({
 
 <div className="mt-3 rounded border border-white/5 bg-black/10 p-3">
   <div className="mb-2 text-[10px] uppercase tracking-widest font-bold text-white/60">Source family bundles</div>
-  <div className="mb-3 text-[10px] leading-relaxed text-white/50">source を family 単位で即切り替えます。リング起点、文字起点、画像起点などをすぐ試せます。</div>
+  <div className="mb-3 text-[10px] leading-relaxed text-white/50">{t('mode.overview.sourceFamily')}</div>
   <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
     {SOURCE_FAMILY_BUNDLES.map((bundle) => (
       <button
@@ -232,4 +235,5 @@ export const ProceduralModeOverview: React.FC<ProceduralModeOverviewProps> = ({
   </div>
 </div>
   </>
-);
+  );
+};

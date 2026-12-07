@@ -18,15 +18,16 @@ import {
   scriptBakeWindowFeatures,
   type ScriptBakeWindowHostMessage,
 } from '../lib/scriptBakeWindow';
+import { t as tText, useT, type UiStringId } from '../lib/i18n';
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
 import { buildScriptBakeInputsForConfig, executeScriptBakeRun } from '../lib/gpgpuScriptBakeHost';
 import { createDefaultScriptBakeRunner } from '../lib/gpgpuScriptBakeWorkerFactory';
 
-const TARGET_LABELS: Record<GpgpuScriptTarget, string> = {
-  attrBake: '属性ベイク',
-  initialState: '初期状態生成',
-  fieldBake: 'フィールドベイク',
-  emitterList: '放出リスト生成',
+const TARGET_LABELS: Record<GpgpuScriptTarget, UiStringId> = {
+  attrBake: 'global.gpgpuScriptBake.targetAttrBake',
+  initialState: 'global.gpgpuScriptBake.targetInitialState',
+  fieldBake: 'global.gpgpuScriptBake.targetFieldBake',
+  emitterList: 'global.gpgpuScriptBake.targetEmitterList',
 };
 
 // Script bake (Layer 1 WP11, phases B/C + the authoring
@@ -49,6 +50,7 @@ const TARGET_LABELS: Record<GpgpuScriptTarget, string> = {
 // initial data, runs the bake, records the output hash
 // in the config, and returns the result to the window.
 export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const slice: GpgpuScriptConfigSlice = {
     gpgpuScriptEnabled: config.gpgpuScriptEnabled,
     gpgpuScriptTarget: config.gpgpuScriptTarget,
@@ -121,7 +123,7 @@ export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
             type: 'script-bake-window-bake-result',
             sessionId,
             ok: false,
-            summary: `ベイク実行: 失敗 — 設定全体の検証: ${runValidation.error}`,
+            summary: tText('global.gpgpuScriptBake.bakeRunValidationError', { error: runValidation.error }),
             outputHash: '',
           });
           return;
@@ -130,7 +132,7 @@ export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
           lastEchoedRef.current = JSON.stringify(runSlice);
           updateConfig('gpgpuScriptSource', event.data.source);
         }
-        setStatus('スクリプトベイクを実行中…');
+        setStatus(tText('global.gpgpuScriptBake.running'));
         void (async () => {
           try {
             const inputs = buildScriptBakeInputsForConfig(configRef.current);
@@ -212,7 +214,7 @@ export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
       scriptBakeWindowFeatures(),
     );
     if (!popup) {
-      setStatus('ポップアップがブロックされました。ブラウザのアドレスバー付近でこのサイトのポップアップを許可してから、もう一度押してください。');
+      setStatus(tText('global.gpgpuScriptBake.popupBlocked'));
       return;
     }
     windowRef.current = popup;
@@ -234,12 +236,12 @@ export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
       <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">Script Bake (Python / C1)</div>
       <Toggle label="Script Bake (Python)" value={config.gpgpuScriptEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuScriptEnabled', v)} />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        ベイク段の計算（属性ベイク／初期状態生成／検証支援）だけに使う Python スクリプトの受け皿です。ソースの編集・対象の選択・検証と結果の確認は別ウィンドウの著述面で行います（大きな編集面を格納に押し込まないため）。取り込み時に静的検査を行い、検査・実行に失敗した場合は直前の動作版のベイク出力を維持します。
+        {t('global.gpgpuScriptBake.description')}
       </div>
       <div className="mt-2 flex items-center justify-between">
         <span className="text-[11px] text-white/70">
-          対象: {TARGET_LABELS[config.gpgpuScriptTarget]} ／ 出力ハッシュ: {config.gpgpuScriptOutputHash ? '記録あり' : '未記録'}
-          {config.gpgpuScriptSource ? ` ／ ソース: ${hashScriptSource(config.gpgpuScriptSource).slice(0, 12)}…` : ' ／ ソース: 未記入'}
+          {t('global.gpgpuScriptBake.targetLabel')} {t(TARGET_LABELS[config.gpgpuScriptTarget])} ／ {t('global.gpgpuScriptBake.outputHashLabel')} {config.gpgpuScriptOutputHash ? t('global.gpgpuScriptBake.hashRecorded') : t('global.gpgpuScriptBake.hashNotRecorded')}
+          {config.gpgpuScriptSource ? ` ／ ${t('global.gpgpuScriptBake.sourceHash', { hash: hashScriptSource(config.gpgpuScriptSource).slice(0, 12) })}` : ` ／ ${t('global.gpgpuScriptBake.sourceEmpty')}`}
         </span>
         {windowOpen ? (
           <span className="flex gap-1">
@@ -248,14 +250,14 @@ export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
               onClick={() => windowRef.current?.focus()}
               className="px-2 py-0.5 text-[11px] rounded border border-white/25 text-white/85 hover:border-white/50"
             >
-              著述ウィンドウへ
+              {t('global.gpgpuScriptBake.toAuthoringWindow')}
             </button>
             <button
               type="button"
               onClick={closeWindow}
               className="px-2 py-0.5 text-[11px] rounded border border-white/25 text-white/85 hover:border-white/50"
             >
-              閉じる
+              {t('global.gpgpuScriptBake.close')}
             </button>
           </span>
         ) : (
@@ -264,18 +266,18 @@ export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
             onClick={openWindow}
             className="px-2 py-0.5 text-[11px] rounded border border-white/25 text-white/85 hover:border-white/50"
           >
-            別ウィンドウで編集
+            {t('global.gpgpuScriptBake.editInWindow')}
           </button>
         )}
       </div>
       {status && <div className="mt-1 text-[11px] text-amber-300">{status}</div>}
       {!sliceValidation.ok && (
         <div className="mt-1 text-[9px] leading-relaxed text-red-300/90">
-          現在の設定が検証で拒否されています: {sliceValidation.error}。ベイク側では最後に動いた版が立っています。
+          {t('global.gpgpuScriptBake.validationRefused', { error: sliceValidation.error ?? '' })}
         </div>
       )}
       <div className="mt-1 text-[9px] text-white/35">
-        対象の選択肢: {SCRIPT_TARGETS.map((t) => TARGET_LABELS[t]).join(' / ')}
+        {t('global.gpgpuScriptBake.targetOptionsLabel')} {SCRIPT_TARGETS.map((target) => t(TARGET_LABELS[target])).join(' / ')}
       </div>
     </div>
   );

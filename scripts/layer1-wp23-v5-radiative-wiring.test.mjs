@@ -65,9 +65,15 @@ check('a description: a Japanese description is registered',
 check('a ai catalog: entry and range are registered',
   read('lib/aiControlCatalog.ts').includes("['gpgpuPyroRadiativeCooling',")
   && read('lib/aiControlCatalog.ts').includes('gpgpuPyroRadiativeCooling: { min: 0, max: 4, step: 0.05 }'));
+// F1-U1-GLOBAL follow-up (2026-12-07): the slider label
+// moved into the deep dictionary; the pin follows the
+// reference (the exact string must still exist verbatim,
+// in its new home).
 check('a panel: the Pyro Grid block carries the slider',
   read('components/controlPanelGlobalDisplayGpgpuForcesCore.tsx').includes(
-    'label="Radiative Cooling （放射冷却）" value={config.gpgpuPyroRadiativeCooling}'));
+    "label={t('global.gpgpuForcesCore.pyroRadiativeCooling')} value={config.gpgpuPyroRadiativeCooling}")
+  && read('lib/uiStrings.ts').includes(
+    "'global.gpgpuForcesCore.pyroRadiativeCooling': { ja: 'Radiative Cooling （放射冷却）'"));
 
 // ── b. shader term, guard and order ─────────────────────────────
 const shader = read('components/gpgpuShaderPyroGrid.ts');

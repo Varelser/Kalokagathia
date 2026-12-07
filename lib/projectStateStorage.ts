@@ -20,7 +20,7 @@ import {
   normalizeSequenceItem,
 } from './projectStateShared';
 import { buildProjectManifest, buildProjectManifestAsync, normalizeProjectManifest } from './projectStateManifest';
-import { createChunkBudget } from './projectAutosaveAsync';
+import { createChunkBudget, createYieldOnlyChunkBudget } from './projectAutosaveAsync';
 import { buildProjectSerializationSnapshot, normalizeProjectSerializationSnapshot } from './projectSerializationSnapshot';
 import { getHydratedPayload, isIndexedDbAvailable, isStorageHydrationSettled, putStoragePayload } from './storageDb';
 import { getWorkspaceBundleForExport } from './workspaces';
@@ -347,6 +347,16 @@ export function buildProjectData(input: {
 // and the manifest computed in yielded slices. Pinned to deep
 // equality with buildProjectData by
 // scripts/autosave-async.test.mjs.
+// Stage 8: the two halves run on different budgets. This
+// module is the save path — it is invoked by the autosave
+// scheduler (useProjectTransfer) and its writes land through
+// saveProjectData — so the preset normalization loop below
+// keeps the pausing budget (createChunkBudget): a save run
+// still cannot starve the timer queue. The manifest build
+// gets a yield-only budget instead: the same builder also
+// runs on the load path, and the shared pausing budget
+// measurably slowed that path's cadence (column-63
+// bisection).
 export async function buildProjectDataAsync(input: {
   name?: string;
   config: ParticleConfig;
@@ -365,7 +375,7 @@ export async function buildProjectDataAsync(input: {
     await budget.maybeYield();
   }
   const normalizedSequence = input.presetSequence.map(normalizeSequenceItem);
-  const manifest = await buildProjectManifestAsync(normalizedConfig, normalizedPresets, normalizedSequence, budget);
+  const manifest = await buildProjectManifestAsync(normalizedConfig, normalizedPresets, normalizedSequence, createYieldOnlyChunkBudget());
   const schema = buildProjectExportSchema({
     projectDataVersion: PROJECT_DATA_VERSION,
     manifestSchemaVersion: manifest.schemaVersion,

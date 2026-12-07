@@ -78,6 +78,40 @@
 //        K1-form twin's tendency (iteration 8 ~= 0.10-0.12;
 //        checked as the loose band 0.04..0.25, not a pin)
 //        — unchanged from the original assignment.
+//      - ADDITIONAL LINE (dam/twin only), coexisting with
+//        the V5 line above: the dam break at the twin
+//        scale is also measured over a 300-frame window
+//        under GATE_STAGE6_L2_DAMTWIN_LONGWINDOW_PREREG
+//        (effective 2026-12-07; gate confirmation
+//        judgment-stage6-l2-damtwin-longwindow-
+//        prereg-approval-20261207.md). The settled
+//        interval is the SAME fractional rule applied to
+//        the longer window (frames 151-300), and the
+//        iteration-8 settled mean is read against the
+//        same eta = 0.15. The two lines answer two
+//        different questions (the latter-half statistic
+//        of a 60-frame window vs the post-settling level
+//        read on a long window) and their readings stand
+//        SIDE BY SIDE: a pass on this line does not
+//        overwrite the V5 line's dam/twin miss. The
+//        reporting form is printed for this line too,
+//        with the reached-iteration count read on the
+//        settled mean (the gate's fixed interpretation
+//        of V5 section 2.2). The (d) saturation line has
+//        NO pass/fail reading on this long window: the
+//        saturation over the full 300 frames is printed
+//        as a reference record, and the long runs'
+//        stability is confirmed as a premise only (a
+//        long-window (d) reading would first need the
+//        statistic form re-fixed, V5 section 2.5).
+//        Premise for the whole line: each iteration's
+//        first 60 frames of the 300-frame run must be
+//        frame-identical to the pair's 60-frame run
+//        (max diff 0.0); if the premise fails, no
+//        reading is issued on this line (the
+//        registration returns the measurement to triage
+//        instead of absorbing it by moving a line or a
+//        boundary).
 //  (d) Every frame of every run is stable (finite, no
 //      explosion, no escapes) — unchanged. The speed-clamp
 //      saturation line is read on the settled interval of
@@ -104,6 +138,13 @@
 // See STAGE6_L2_SETTLED_MEASUREMENT_20261206.md for the
 // full measured table and STAGE6_L2_REFORM_RECORD.md
 // for the mechanism analysis.
+//
+// NOTE (long-window line): on the additional line above,
+// the dam/twin iteration-8 settled mean over frames
+// 151-300 is 0.090629 — a pass at ~60% of eta, recorded
+// in STAGE6_L2_DAMTWIN_LONGWINDOW_MEASUREMENT_20261207.md.
+// That pass stands next to the V5 line's dam/twin miss
+// above; neither replaces the other.
 //
 // The (c) yardstick — density error at FIXED iteration
 // counts 2/4/8 — is this project's own (the counts are
@@ -310,6 +351,57 @@ try {
       }
     }
   }
+  // ── (c) dam/twin long-window line (300 frames) ───────
+  // An additional measurement line that coexists with
+  // the V5 line above (GATE_STAGE6_L2_DAMTWIN_
+  // LONGWINDOW_PREREG, effective 2026-12-07). The V5
+  // readings printed above are untouched; this line's
+  // reading is printed and checked next to them, and a
+  // pass here does not overwrite the V5 line's miss.
+  const lwRuns = [
+    runSim(liquidSceneDamBreak3D, 0.018, 2, 300),
+    runSim(liquidSceneDamBreak3D, 0.018, 4, 300),
+    runSim(liquidSceneDamBreak3D, 0.018, 8, 300),
+  ];
+  const shortDam = [results['dam-twin'].r2, results['dam-twin'].r4, results['dam-twin'].r8];
+  const lwMaxDiff = lwRuns.map((r, k) => {
+    let mx = 0;
+    for (let i = 0; i < 60; i += 1) mx = Math.max(mx, Math.abs(r.errSeries[i] - shortDam[k].errSeries[i]));
+    return mx;
+  });
+  const lwSettled = lwRuns.map((r) => meanOf(r.errSeries, 151, 300));
+  console.log(`    [dam/twin long-window] frames=300; settled mean (f151-300): it2=${lwSettled[0].toFixed(4)} it4=${lwSettled[1].toFixed(4)} it8=${lwSettled[2].toFixed(4)}; it8 final frame=${lwRuns[2].errSeries[299].toFixed(4)}; fidelity max diff (first 60 frames vs the 60-frame runs): it2=${lwMaxDiff[0]} it4=${lwMaxDiff[1]} it8=${lwMaxDiff[2]}; saturated max (all 300 frames, reference): it2=${lwRuns[0].saturated} it4=${lwRuns[1].saturated} it8=${lwRuns[2].saturated}`);
+  // Reporting form for this line (registration
+  // section 2.3): trajectory plus the reached-iteration
+  // count, read on the settled mean (the gate's fixed
+  // interpretation of V5 section 2.2).
+  console.log(`    [report] (c) dam/twin long-window: it8 density-error trajectory: ${trajectoryOf(lwRuns[2].errSeries, 300)}`);
+  const lwFirstReach = lwSettled.findIndex((v) => v <= ETA);
+  let lwReachedReport;
+  if (lwFirstReach === -1) {
+    lwReachedReport = 'not reached';
+  } else if (lwSettled.slice(lwFirstReach).every((v) => v <= ETA)) {
+    lwReachedReport = `reached at iteration ${ITER_COUNTS[lwFirstReach]}`;
+  } else {
+    lwReachedReport = `undefined (non-monotone: iteration ${ITER_COUNTS[lwFirstReach]} reaches eta, a larger iteration count leaves it)`;
+  }
+  console.log(`    [report] (c) dam/twin long-window: reached-iteration count for eta=${ETA} (settled mean, f151-300): ${lwReachedReport} (it2=${lwSettled[0].toFixed(6)} it4=${lwSettled[1].toFixed(6)} it8=${lwSettled[2].toFixed(6)})`);
+  console.log(`    [report] (d) dam/twin long-window: NO pass/fail reading on this line. The saturation over the full 300 frames (printed above) is a reference record, and the runs' stability is confirmed as a premise below — a long-window (d) reading would first need the statistic form re-fixed (V5 section 2.5).`);
+  // Premise (registration section 2.2): frame-identity
+  // of the first 60 frames, plus the stability premise
+  // for the long runs. If the premise fails, no reading
+  // is issued on this line.
+  const lwPremise = lwMaxDiff.every((d) => d === 0)
+    && lwRuns.every((r) => r.stable && r.escaped === 0);
+  check('(premise) dam/twin long-window: first 60 frames frame-identical to the 60-frame runs (max diff 0.0), long runs stable, no escapes',
+    lwPremise, JSON.stringify({ maxDiff: lwMaxDiff, stable: lwRuns.map((r) => r.stable), escaped: lwRuns.map((r) => r.escaped) }));
+  if (lwPremise) {
+    check('(c) dam/twin [long-window line]: iteration-8 settled-interval mean density error <= 0.15 (settled = f151-300 of the 300-frame window)',
+      lwSettled[2] <= ETA, JSON.stringify({ i8settled: lwSettled[2] }));
+  } else {
+    console.log('    [note] (c) dam/twin long-window: premise failed — no reading is issued on this line; the measurement returns to triage (registration section 2.2).');
+  }
+
   check('(c) twin scale: iteration-8 values stay near the K1-form tendency (loose band 0.04..0.25)',
     results['pool-twin'].r8.mean >= 0.04 && results['pool-twin'].r8.mean <= 0.25
     && results['dam-twin'].r8.mean >= 0.04 && results['dam-twin'].r8.mean <= 0.25,

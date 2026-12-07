@@ -16,12 +16,45 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
+/** Load the ja label of every entry in lib/uiStrings.ts, keyed by
+ *  string id. The F1 deep-dictionary migration (F1-U1-GLOBAL,
+ *  2026-12-07) moved the Global panel labels behind t('global.…')
+ *  references; the extractor resolves those references through
+ *  this table so a migrated toggle keeps the exact label it shows
+ *  on screen (the dictionary ja text is the pre-migration literal,
+ *  verbatim). Resolution covers every namespace in the dictionary
+ *  (global.*, settings.*, chrome.*, …): F1-U1 scoped it to global.*
+ *  — the surface that unit migrated — and FIX-PANEL-INDEX-DICT-SCOPE
+ *  (2026-12-07) generalized it, which brought in the settings-page
+ *  toggles behind settings.* references (migrated by the earlier
+ *  stage-7 pass, before this mechanism existed) that had never
+ *  entered the table. Entries are read in file order, matching the
+ *  spread order of UI_STRINGS itself, so a duplicated id resolves
+ *  to the same text the runtime would show. */
+export function loadDictionaryLabels(root) {
+  const labels = new Map();
+  let src = '';
+  try {
+    src = readFileSync(join(root, 'lib', 'uiStrings.ts'), 'utf8');
+  } catch { /* no dictionary — literal extraction only */ }
+  const re = /'([A-Za-z0-9_.]+)':\s*\{\s*ja:\s*'((?:[^'\\]|\\.)*)'/g;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    labels.set(m[1], m[2].replace(/\\'/g, "'").replace(/\\\\/g, '\\'));
+  }
+  return labels;
+}
+
 /** Extract literal-label Toggles wired to updateConfig.
  *  Returns Map<key, Map<label, count>>. A Toggle's label and its
  *  updateConfig call can sit on different lines, so the scan runs
- *  from `<Toggle` to the element's closing `/>`. */
+ *  from `<Toggle` to the element's closing `/>`. A label given as
+ *  label={t('…')} is resolved through lib/uiStrings.ts (see
+ *  loadDictionaryLabels); an unresolvable reference is skipped,
+ *  exactly like a label the literal scan cannot see. */
 export function extractPanelToggles(root) {
   const found = new Map();
+  const dictLabels = loadDictionaryLabels(root);
   const dir = join(root, 'components');
   for (const name of readdirSync(dir)) {
     if (!name.endsWith('.tsx')) continue;
@@ -34,10 +67,15 @@ export function extractPanelToggles(root) {
       const win = src.slice(at, close < 0 ? at + 1500 : close + 2);
       const lm = win.match(/label="([^"]+)"/);
       const km = win.match(/updateConfig\('([A-Za-z0-9]+)'/);
-      if (lm && km) {
+      let label = lm ? lm[1] : null;
+      if (label === null) {
+        const tm = win.match(/label=\{\s*t\(\s*'([^']+)'/) ?? win.match(/label=\{\s*t\(\s*"([^"]+)"/);
+        if (tm && dictLabels.has(tm[1])) label = dictLabels.get(tm[1]);
+      }
+      if (label !== null && km) {
         if (!found.has(km[1])) found.set(km[1], new Map());
         const labels = found.get(km[1]);
-        labels.set(lm[1], (labels.get(lm[1]) ?? 0) + 1);
+        labels.set(label, (labels.get(label) ?? 0) + 1);
       }
       i = at + 7;
     }

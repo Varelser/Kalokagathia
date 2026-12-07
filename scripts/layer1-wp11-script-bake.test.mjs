@@ -329,6 +329,13 @@ check('e a non-object output set is refused without throwing',
     // (execution stays in the bake route). The containment
     // point stands.
     'lib/gpgpuExtensionScriptNodes.ts',
+    // F1-U1-GLOBAL (2026-12-07): the deep dictionary
+    // (lib/uiStrings.ts) joins the mention set — the
+    // script-bake dictionary ids (global.gpgpuScriptBake.*)
+    // contain the key stem as text only: it reads no script
+    // config values, holds no config, and runs no Worker.
+    // The containment point stands.
+    'lib/uiStrings.ts',
   ]);
   const found = [];
   const walk = (dir) => {

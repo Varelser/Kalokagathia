@@ -2,7 +2,7 @@ import React from 'react';
 import { Box, FileDown, Keyboard, Network, Sparkles } from 'lucide-react';
 import type { Layer2Type, MotionDagNode, MotionGraphStep, ParticleConfig, PresetRecord } from '../types';
 import { MOTION_GROUPS } from '../lib/motionGrouping';
-import { formatUiDateTime } from '../lib/i18n';
+import { formatUiDateTime, useT, type UiStringId } from '../lib/i18n';
 import { isDedicatedSystemMotionType, isPlacementMotionType } from '../lib/motionChain';
 import { PARAMETER_CATALOG } from '../lib/parameterCatalog';
 import { DEFAULT_GRAPH_LAYOUT, GRAPH_CONNECTION_OPTIONS, GRAPH_EDGES, GRAPH_EMIT_SHAPE_OPTIONS, GRAPH_NODE_WIDTH, GRAPH_SOURCE_OPTIONS, GRAPH_SPRITE_OPTIONS, loadGraphLayout, saveGraphLayout, type GraphNodeId, type GraphOption } from '../lib/graphModel';
@@ -63,6 +63,7 @@ export const PromptDraftSection: React.FC<{
   onApplyConfig?: (config: ParticleConfig) => void;
   onSaveBredPreset?: (config: ParticleConfig, name: string) => void;
 }> = ({ config, presets, isPublicLibrary, onApplyConfig, onSaveBredPreset }) => {
+  const t = useT();
   const [text, setText] = React.useState('');
   const [drafts, setDrafts] = React.useState<PromptDraft[]>([]);
   const [notes, setNotes] = React.useState<string[]>([]);
@@ -77,9 +78,9 @@ export const PromptDraftSection: React.FC<{
 
   return (
     <section>
-      <SectionTitle icon={<Sparkles size={12} />}>Prompt Draft · 言葉からプリセット</SectionTitle>
+      <SectionTitle icon={<Sparkles size={12} />}>{t('play.graph.promptTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-3">
-        言葉でイメージを書くと、叩き台プリセットを3件作ります。外部AIは使わず、運動の語彙（渦・雲・結晶…）と気分の語彙（儚い・激しい・静か…）をローカルで解釈して、既存プリセットを土台にマクロを当て、種つき変異を加えたものです。解釈内容はすべて下に表示されます。
+        {t('play.graph.promptDescription')}
       </p>
       <div className="flex gap-2 mb-3">
         <input
@@ -87,20 +88,20 @@ export const PromptDraftSection: React.FC<{
           value={text}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => { if (event.key === 'Enter') generate(); }}
-          placeholder="例: 渦巻いて上昇する儚い雲"
+          placeholder={t('play.graph.promptPlaceholder')}
           className="min-w-0 flex-1 bg-white/5 border border-white/10 rounded px-3 py-2 text-xs outline-none focus:border-white/40"
         />
         <button
           onClick={generate}
           className="shrink-0 px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors"
         >
-          叩き台を生成
+          {t('play.graph.promptGenerate')}
         </button>
       </div>
       {notes.length > 0 && (
         <ul className="mb-3 space-y-0.5">
           {notes.map((note) => (
-            <li key={note} className="text-[10px] text-white/40">・{note}</li>
+            <li key={note} className="text-[10px] text-white/40">{t('play.graph.noteBullet')}{note}</li>
           ))}
         </ul>
       )}
@@ -116,7 +117,7 @@ export const PromptDraftSection: React.FC<{
                   disabled={!onApplyConfig}
                   className="px-2.5 py-1 rounded-full border border-white/20 text-[9px] uppercase tracking-wider text-white/70 hover:bg-white/10 disabled:opacity-40"
                 >
-                  適用
+                  {t('settings.apply')}
                 </button>
                 <button
                   onClick={() => {
@@ -126,7 +127,7 @@ export const PromptDraftSection: React.FC<{
                   disabled={isPublicLibrary || isSaved || !onSaveBredPreset}
                   className="px-2.5 py-1 rounded-full bg-white text-black text-[9px] font-bold uppercase tracking-wider disabled:opacity-40"
                 >
-                  {isSaved ? '保存済み' : '保存'}
+                  {isSaved ? t('play.graph.promptSaved') : t('play.graph.promptSave')}
                 </button>
               </span>
             </div>
@@ -143,6 +144,7 @@ export const GraphSection: React.FC<{
   updateMotionArray?: ControlPanelContentProps['updateMotionArray'];
   isPublicLibrary: boolean;
 }> = ({ config, updateConfig, updateMotionArray, isPublicLibrary }) => {
+  const t = useT();
   const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
   const [layout, setLayout] = React.useState(() =>
     loadGraphLayout(typeof window !== 'undefined' ? window.localStorage : undefined),
@@ -249,7 +251,7 @@ export const GraphSection: React.FC<{
     return (
       <div className="mt-2 border-t border-white/10 pt-2">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] uppercase tracking-widest text-white/45">Motion Mix · 発生源ごとの動き</span>
+          <span className="text-[10px] uppercase tracking-widest text-white/45">{t('play.graph.motionMixTitle')}</span>
           <button
             onClick={() => write(mixKey, !mixOn)}
             className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-widest ${mixOn ? 'bg-white text-black' : 'bg-white/10 text-white/50'}`}
@@ -276,7 +278,7 @@ export const GraphSection: React.FC<{
                 ))}
               </select>
             ))}
-            <p className="text-[9px] leading-relaxed text-white/35">発生源ごとに別の運動を配線します（エンジン標準の MotionMix）。</p>
+            <p className="text-[9px] leading-relaxed text-white/35">{t('play.graph.motionMixNote')}</p>
           </div>
         )}
       </div>
@@ -303,18 +305,18 @@ export const GraphSection: React.FC<{
     return (
       <div className="mt-2 border-t border-white/10 pt-2">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] uppercase tracking-widest text-white/45">Motion Chain · 直列チェーン</span>
+          <span className="text-[10px] uppercase tracking-widest text-white/45">{t('play.graph.motionChainTitle')}</span>
           <button
             onClick={() => write(enabledKey, !chainOn)}
             disabled={dedicated}
-            title={dedicated ? '第1段が専用システム系のため使えません' : ''}
+            title={dedicated ? t('play.graph.dedicatedShortTitle') : ''}
             className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-widest ${chainOn ? 'bg-white text-black' : 'bg-white/10 text-white/50'} ${dedicated ? 'opacity-40 cursor-not-allowed' : ''}`}
           >
             {chainOn ? 'On' : 'Off'}
           </button>
         </div>
         {dedicated ? (
-          <p className="mt-1.5 text-[9px] leading-relaxed text-white/35">第1段が専用システム系（堆積・成長・体積）のため、このレイヤーではチェーンを使えません。</p>
+          <p className="mt-1.5 text-[9px] leading-relaxed text-white/35">{t('play.graph.dedicatedChainNote')}</p>
         ) : chainOn ? (
           <div className="mt-1.5 space-y-1">
             {[0, 1].map((stageIndex) => (
@@ -336,9 +338,9 @@ export const GraphSection: React.FC<{
                 ))}
               </select>
             ))}
-            <p className="text-[9px] leading-relaxed text-white/35">第1段の出力に次のモーションを直列で重ねます（最大3段）。</p>
+            <p className="text-[9px] leading-relaxed text-white/35">{t('play.graph.motionChainNote')}</p>
             {hasPlacement && (
-              <p className="text-[9px] leading-relaxed text-white/35">配置系のモーションは前段の形状をそのまま変位させるのではなく、再配置します。</p>
+              <p className="text-[9px] leading-relaxed text-white/35">{t('play.graph.motionChainPlacementNote')}</p>
             )}
           </div>
         ) : null}
@@ -365,15 +367,15 @@ export const GraphSection: React.FC<{
     const ownDedicated = ownStage1.some((type) => type && isDedicatedSystemMotionType(type));
     const sourceDedicated = kind === 'motion' && isDedicatedSystemMotionType(config[otherTypeKey] as Layer2Type);
     const disabledReason = ownDedicated
-      ? '第1段が専用システム系（堆積・成長・体積）のため、このレイヤーでは使えません。'
+      ? t('play.graph.routeOwnDedicated')
       : sourceDedicated
-        ? 'ルーティング元の第1段が専用システム系のため、借りられるモーションスタックがありません。'
+        ? t('play.graph.routeSourceDedicated')
         : null;
     const otherValue = `layer${other}` as 'layer2' | 'layer3';
     return (
       <div className="mt-2 border-t border-white/10 pt-2">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] uppercase tracking-widest text-white/45">{kind === 'motion' ? 'Motion Route · モーション経路' : 'Source Route · ソース形状'}</span>
+          <span className="text-[10px] uppercase tracking-widest text-white/45">{kind === 'motion' ? t('play.graph.motionRouteTitle') : t('play.graph.sourceRouteTitle')}</span>
           <button
             onClick={() => write(enabledKey, !on)}
             disabled={Boolean(disabledReason)}
@@ -398,11 +400,11 @@ export const GraphSection: React.FC<{
             </select>
             {kind === 'motion' ? (
               <p className="text-[9px] leading-relaxed text-white/35">
-                相手レイヤーのモーションスタック（第1段＋チェーン）を、そのパラメータのまま自レイヤーの前段に実行します。
-                {config[otherMixKey] ? 'ルーティング元が Mix のため、主タイプ（Type）が使われます。' : ''}
+                {t('play.graph.motionRouteNote')}
+                {config[otherMixKey] ? t('play.graph.motionRouteMixNote') : ''}
               </p>
             ) : (
-              <p className="text-[9px] leading-relaxed text-white/35">粒子の初期配置（形・ソース配置・メディアマップ）を相手レイヤーのソース設定で生成します。粒子数やモーションは自レイヤーのままです。</p>
+              <p className="text-[9px] leading-relaxed text-white/35">{t('play.graph.sourceRouteNote')}</p>
             )}
           </div>
         ) : null}
@@ -426,18 +428,18 @@ export const GraphSection: React.FC<{
     return (
       <div className="mt-2 border-t border-white/10 pt-2">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] uppercase tracking-widest text-white/45">Motion Graph · モーショングラフ</span>
+          <span className="text-[10px] uppercase tracking-widest text-white/45">{t('play.graph.motionGraphTitle')}</span>
           <button
             onClick={() => write(enabledKey, !on)}
             disabled={dedicated}
-            title={dedicated ? '第1段が専用システム系のため使えません' : ''}
+            title={dedicated ? t('play.graph.dedicatedShortTitle') : ''}
             className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-widest ${on ? 'bg-white text-black' : 'bg-white/10 text-white/50'} ${dedicated ? 'opacity-40 cursor-not-allowed' : ''}`}
           >
             {on ? 'On' : 'Off'}
           </button>
         </div>
         {dedicated ? (
-          <p className="mt-1.5 text-[9px] leading-relaxed text-white/35">第1段が専用システム系（堆積・成長・体積）のため、このレイヤーではグラフを使えません。</p>
+          <p className="mt-1.5 text-[9px] leading-relaxed text-white/35">{t('play.graph.dedicatedGraphNote')}</p>
         ) : on ? (
           <div className="mt-1.5 space-y-1.5">
             {steps.map((step, index) => (
@@ -445,7 +447,7 @@ export const GraphSection: React.FC<{
                 <div className="flex items-center justify-between">
                   <span className="text-[9px] font-mono text-white/40">Step {index + 1}</span>
                   <span className="flex gap-1">
-                    <button onClick={() => patch(index, { saveBranch: !step.saveBranch })} className={`px-1.5 py-0.5 rounded text-[8px] ${step.saveBranch ? 'bg-white text-black font-bold' : 'bg-white/10 text-white/50'}`}>branch保存</button>
+                    <button onClick={() => patch(index, { saveBranch: !step.saveBranch })} className={`px-1.5 py-0.5 rounded text-[8px] ${step.saveBranch ? 'bg-white text-black font-bold' : 'bg-white/10 text-white/50'}`}>{t('play.graph.branchSave')}</button>
                     <button onClick={() => write(graphKey, steps.filter((_, i) => i !== index))} className="px-1.5 py-0.5 rounded bg-white/10 text-[8px]">✕</button>
                   </span>
                 </div>
@@ -474,10 +476,10 @@ export const GraphSection: React.FC<{
             ))}
             {steps.length < 8 && (
               <button onClick={() => write(graphKey, [...steps, { motion: 'flow', input: 'prev', blend: 1, saveBranch: false }])} className="w-full py-0.5 rounded bg-white/10 text-[9px] uppercase tracking-widest">
-                + Step（最大8）
+                {t('play.graph.addStep')}
               </button>
             )}
-            <p className="text-[9px] leading-relaxed text-white/35">スタックの後段で動くステップ列。branch 保存で分岐し、source / branch から合流できます。</p>
+            <p className="text-[9px] leading-relaxed text-white/35">{t('play.graph.motionGraphNote')}</p>
           </div>
         ) : null}
       </div>
@@ -494,7 +496,7 @@ export const GraphSection: React.FC<{
     return (
       <div className="mt-2 border-t border-white/10 pt-2">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] uppercase tracking-widest text-white/45">Position Feedback · 位置フィードバック</span>
+          <span className="text-[10px] uppercase tracking-widest text-white/45">{t('play.graph.positionFeedbackTitle')}</span>
           <button
             onClick={() => write(enabledKey, !on)}
             className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-widest ${on ? 'bg-white text-black' : 'bg-white/10 text-white/50'}`}
@@ -514,7 +516,7 @@ export const GraphSection: React.FC<{
               <input type="range" min={0} max={1} step={0.05} value={decay} onChange={(event) => write(decayKey, Number(event.target.value))} className="w-full" />
               <span className="font-mono">{decay.toFixed(2)}</span>
             </label>
-            <p className="text-[9px] leading-relaxed text-white/35">前フレームの位置を引きずる方式C。点の描画のみ・決定的書き出しでは自動無効。</p>
+            <p className="text-[9px] leading-relaxed text-white/35">{t('play.graph.positionFeedbackNote')}</p>
           </div>
         ) : null}
       </div>
@@ -531,7 +533,7 @@ export const GraphSection: React.FC<{
     return (
       <div className="mt-2 border-t border-white/10 pt-2">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] uppercase tracking-widest text-white/45">Domain Warp · ドメインワープ</span>
+          <span className="text-[10px] uppercase tracking-widest text-white/45">{t('play.graph.domainWarpTitle')}</span>
           <button
             onClick={() => write(enabledKey, !on)}
             className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-widest ${on ? 'bg-white text-black' : 'bg-white/10 text-white/50'}`}
@@ -551,7 +553,7 @@ export const GraphSection: React.FC<{
               <input type="range" min={0.002} max={0.05} step={0.001} value={scale} onChange={(event) => write(scaleKey, Number(event.target.value))} className="w-full" />
               <span className="font-mono">{scale.toFixed(3)}</span>
             </label>
-            <p className="text-[9px] leading-relaxed text-white/35">入力空間をノイズで歪めてから全モーション段を評価する。</p>
+            <p className="text-[9px] leading-relaxed text-white/35">{t('play.graph.domainWarpNote')}</p>
           </div>
         ) : null}
       </div>
@@ -640,10 +642,9 @@ export const GraphSection: React.FC<{
 
   return (
     <section>
-      <SectionTitle icon={<Network size={12} />}>Node Graph · ノードグラフ</SectionTitle>
+      <SectionTitle icon={<Network size={12} />}>{t('play.graph.nodeGraphTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        シーンの構成をノードのつながりとして見る編集画面です。各レイヤーは「発生源（Source）→
-        動き（Motion）→ 描画（Render）」の直列で、全レイヤーが出力に合流します。ノード内のプルダウンとスライダーは通常のパネルと同じ設定を直接書き換えます（プリセットや保存データの形式は変わりません）。ノードは見出しをドラッグして並べ替えでき、配置はこのブラウザに保存されます。配線の順序そのものはエンジンの構造で固定です。
+        {t('play.graph.nodeGraphDescription')}
       </p>
       <div
         ref={canvasRef}
@@ -734,16 +735,16 @@ export const GraphSection: React.FC<{
         ))}
         {nodeCard('output', 'Output', 'Composite', null, null, false, (
           <p className="text-[11px] leading-relaxed text-white/50">
-            全レイヤーを合成して描画します。ポストFX（残像・発光など）の調整は FX タブ側です。このノードは構成の終端を示す表示専用です。
+            {t('play.graph.outputNote')}
           </p>
         ))}
       </div>
       <div className="mt-2 flex justify-end">
         <button onClick={resetLayout} className="text-white/35 hover:text-white/80 text-[10px] uppercase tracking-widest">
-          ノード配置をリセット
+          {t('play.graph.resetLayout')}
         </button>
       </div>
-      {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">公開ビルドではノードからの編集はできません。</p>}
+      {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">{t('play.graph.publicLibraryNote')}</p>}
     </section>
   );
 };
@@ -753,6 +754,7 @@ export const ExportSection: React.FC<{
   config: ParticleConfig;
   updateConfig: ControlPanelContentProps['updateConfig'];
 }> = ({ captureRef, config, updateConfig }) => {
+  const t = useT();
   const [status, setStatus] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [svgPlane, setSvgPlane] = React.useState<SvgPlane>('xy');
@@ -768,13 +770,13 @@ export const ExportSection: React.FC<{
   const requestExport = (format: 'ply' | 'svg' | 'obj' | 'stl') => {
     const state = captureRef?.current;
     if (!state) {
-      setStatus('書き出しチャネルが接続されていません。');
+      setStatus(t('play.graph.exportNoChannel'));
       return;
     }
     if (busy) return;
     state.requested = true;
     setBusy(true);
-    setStatus('現在の粒子位置を取得しています…');
+    setStatus(t('play.graph.exportCapturing'));
     const startedAt = state.capturedAt;
     let tries = 0;
     timerRef.current = window.setInterval(() => {
@@ -786,7 +788,7 @@ export const ExportSection: React.FC<{
         const data = state.buffer.current;
         const count = countExportablePoints(data);
         if (count === 0) {
-          setStatus('有効な粒子位置が取得できませんでした。');
+          setStatus(t('play.graph.exportNoPoints'));
           return;
         }
         let contents: string;
@@ -797,25 +799,25 @@ export const ExportSection: React.FC<{
           contents = buildPlyPointCloud(data);
           filename = 'monosphere-particles.ply';
           mime = 'application/octet-stream';
-          statusMessage = `${count.toLocaleString()} 点を PLY に書き出しました（位置 + 年齢）。`;
+          statusMessage = t('play.graph.exportPlyDone', { count: count.toLocaleString() });
         } else if (format === 'svg') {
           const built = buildSvgPointCloud(data, { plane: svgPlane });
           contents = built.svg;
           filename = svgPlane === 'xy' ? 'monosphere-particles-front.svg' : 'monosphere-particles-top.svg';
           mime = 'image/svg+xml';
-          statusMessage = `${count.toLocaleString()} 点を SVG に書き出しました（${svgPlane === 'xy' ? '前面 XY' : '上面 XZ'}投影、年齢で濃淡）。`;
+          statusMessage = t('play.graph.exportSvgDone', { count: count.toLocaleString(), plane: svgPlane === 'xy' ? t('play.graph.exportFrontPlane') : t('play.graph.exportTopPlane') });
         } else {
           // Mesh formats reuse this same captured buffer: the particle
           // field is a texSize × texSize grid, so neighbouring texels
           // triangulate directly (see lib/meshExport.ts).
           const grid = extractGridPositions(data, state.texSize);
           if (!grid) {
-            setStatus('粒子グリッドの寸法が分からないため、メッシュ化できませんでした。');
+            setStatus(t('play.graph.exportNoGrid'));
             return;
           }
           const stats = countMeshExport(grid.positions, grid.width, grid.height);
           if (stats.faces === 0) {
-            setStatus('メッシュ化できる面がありませんでした（有効な粒子がグリッド上で隣接していない可能性があります）。');
+            setStatus(t('play.graph.exportNoFaces'));
             return;
           }
           if (format === 'obj') {
@@ -826,7 +828,7 @@ export const ExportSection: React.FC<{
             filename = 'monosphere-mesh.stl';
           }
           mime = 'application/octet-stream';
-          statusMessage = `${stats.faces.toLocaleString()} 面 / ${stats.vertices.toLocaleString()} 頂点を ${format.toUpperCase()} メッシュに書き出しました（グリッド ${grid.width}×${grid.height}、無効な頂点を含む面は除外）。`;
+          statusMessage = t('play.graph.exportMeshDone', { faces: stats.faces.toLocaleString(), vertices: stats.vertices.toLocaleString(), format: format.toUpperCase(), width: grid.width, height: grid.height });
         }
         const blob = new Blob([contents], { type: mime });
         const url = URL.createObjectURL(blob);
@@ -842,16 +844,16 @@ export const ExportSection: React.FC<{
         if (timerRef.current !== null) window.clearInterval(timerRef.current);
         timerRef.current = null;
         setBusy(false);
-        setStatus('位置を取得できませんでした。GPGPU系の表示（粒子・メタボール等）が有効な状態でお試しください。WebGPU計算が有効な場合は WebGL 経路では書き出せません。');
+        setStatus(t('play.graph.exportCaptureTimeout'));
       }
     }, 200);
   };
 
   return (
     <section>
-      <SectionTitle icon={<FileDown size={12} />}>Export · 書き出し</SectionTitle>
+      <SectionTitle icon={<FileDown size={12} />}>{t('play.graph.exportTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        いま表示している GPGPU 粒子の位置を書き出します。PLY は点群（位置＋年齢）で Blender や MeshLab、TouchDesigner などに持ち込めます。SVG は粒子を点として投影したベクター画像で、前面（XY）／上面（XZ）が選べ、年齢が濃淡になります。OBJ／STL は粒子グリッドの隣接関係をそのまま三角形メッシュにしたもので、Blender での加工や 3D プリントに持ち込めます（無効な頂点を含む面と面積ゼロの面は除外されます）。
+        {t('play.graph.exportDescription')}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -859,36 +861,36 @@ export const ExportSection: React.FC<{
           disabled={busy}
           className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors disabled:opacity-40"
         >
-          {busy ? '取得中…' : 'PLY書き出し（GPGPU粒子）'}
+          {busy ? t('play.graph.exportFetching') : t('play.graph.exportPlyButton')}
         </button>
         <button
           onClick={() => requestExport('svg')}
           disabled={busy}
           className="px-4 py-2 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
         >
-          {busy ? '取得中…' : 'SVG書き出し'}
+          {busy ? t('play.graph.exportFetching') : t('play.graph.exportSvgButton')}
         </button>
         <select
           value={svgPlane}
           onChange={(event) => setSvgPlane(event.target.value as SvgPlane)}
           className="bg-white/5 border border-white/10 rounded px-2 py-2 text-xs outline-none focus:border-white/40"
         >
-          <option value="xy" className="bg-neutral-900">前面（XY）</option>
-          <option value="xz" className="bg-neutral-900">上面（XZ）</option>
+          <option value="xy" className="bg-neutral-900">{t('play.graph.exportFrontOption')}</option>
+          <option value="xz" className="bg-neutral-900">{t('play.graph.exportTopOption')}</option>
         </select>
         <button
           onClick={() => requestExport('obj')}
           disabled={busy}
           className="px-4 py-2 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
         >
-          {busy ? '取得中…' : 'OBJ書き出し（メッシュ）'}
+          {busy ? t('play.graph.exportFetching') : t('play.graph.exportObjButton')}
         </button>
         <button
           onClick={() => requestExport('stl')}
           disabled={busy}
           className="px-4 py-2 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
         >
-          {busy ? '取得中…' : 'STL書き出し（メッシュ）'}
+          {busy ? t('play.graph.exportFetching') : t('play.graph.exportStlButton')}
         </button>
       </div>
       {status && <p className="text-[11px] text-white/55 mt-3">{status}</p>}
@@ -899,14 +901,14 @@ export const ExportSection: React.FC<{
 
 type CsgOperandKindUi = CsgPrimitiveKind | 'extrude' | 'mesh';
 
-const CSG_PRIMITIVE_OPTIONS: { value: CsgOperandKindUi; label: string }[] = [
-  { value: 'cube', label: '立方体' },
-  { value: 'sphere', label: '球' },
-  { value: 'cylinder', label: '円柱' },
-  { value: 'cone', label: '円錐' },
-  { value: 'torus', label: 'トーラス' },
-  { value: 'extrude', label: '押し出し（断面→立体）' },
-  { value: 'mesh', label: 'メッシュ（OBJ読み込み）' },
+const CSG_PRIMITIVE_OPTIONS: { value: CsgOperandKindUi; labelId: UiStringId }[] = [
+  { value: 'cube', labelId: 'play.graph.primCube' },
+  { value: 'sphere', labelId: 'play.graph.primSphere' },
+  { value: 'cylinder', labelId: 'play.graph.primCylinder' },
+  { value: 'cone', labelId: 'play.graph.primCone' },
+  { value: 'torus', labelId: 'play.graph.primTorus' },
+  { value: 'extrude', labelId: 'play.graph.primExtrude' },
+  { value: 'mesh', labelId: 'play.graph.primMesh' },
 ];
 
 // Phase CC: CSG panel (final CSG brief, 第1弾). Primitives are
@@ -919,6 +921,7 @@ export const CsgSection: React.FC<{
   config: ParticleConfig;
   updateConfig: ControlPanelContentProps['updateConfig'];
 }> = ({ config, updateConfig }) => {
+  const t = useT();
   const [busy, setBusy] = React.useState(false);
   const [status, setStatus] = React.useState('');
   const [result, setResult] = React.useState<CsgResultData | null>(() => getLastCsgRun()?.result ?? null);
@@ -987,7 +990,7 @@ export const CsgSection: React.FC<{
   const meshParseUi = React.useMemo(() => {
     if (!usesMeshUi) return null;
     const mesh = parseCsgMeshText(config.gpgpuCsgMeshObjText);
-    if (!mesh) return { ok: false, reason: 'OBJとして読み取れませんでした。' } as const;
+    if (!mesh) return { ok: false, reason: t('play.graph.meshParseFail') } as const;
     const gate = checkWatertightGate(mesh.positions, mesh.indices);
     return {
       ok: gate.ok || gate.skipped,
@@ -1000,7 +1003,7 @@ export const CsgSection: React.FC<{
   const meshParseUiB = React.useMemo(() => {
     if (config.gpgpuCsgPrimitiveB !== 'mesh') return null;
     const mesh = parseCsgMeshText(effectiveMeshTextB);
-    if (!mesh) return { ok: false, reason: 'OBJとして読み取れませんでした。' } as const;
+    if (!mesh) return { ok: false, reason: t('play.graph.meshParseFail') } as const;
     const gate = checkWatertightGate(mesh.positions, mesh.indices);
     return {
       ok: gate.ok || gate.skipped,
@@ -1055,12 +1058,12 @@ export const CsgSection: React.FC<{
   const run = async () => {
     if (busy) return;
     setBusy(true);
-    setStatus('CSG を計算しています…（初回は WASM の読み込みを含みます）');
+    setStatus(t('play.graph.csgComputing'));
     const usesCustom = (config.gpgpuCsgPrimitiveA === 'extrude' || config.gpgpuCsgPrimitiveB === 'extrude')
       && config.gpgpuCsgExtrudeProfile === 'custom';
     const customParse = usesCustom ? parseFreeformText(config.gpgpuCsgExtrudeCustomText) : null;
     if (customParse && !customParse.ok) {
-      setStatus(`カスタム断面を読めません: ${customParse.reason}`);
+      setStatus(t('play.graph.customProfileUnreadable', { reason: customParse.reason }));
       setBusy(false);
       return;
     }
@@ -1082,7 +1085,7 @@ export const CsgSection: React.FC<{
       : null;
     const meshFail = (meshA && !meshA.ok ? meshA : null) ?? (meshB && !meshB.ok ? meshB : null);
     if (meshFail) {
-      setStatus(`メッシュを読めません: ${meshFail.reason}`);
+      setStatus(t('play.graph.meshUnreadable', { reason: meshFail.reason }));
       setBusy(false);
       return;
     }
@@ -1095,7 +1098,7 @@ export const CsgSection: React.FC<{
       const cached = getLastCsgRun()?.fromCache ?? false;
       setResult(out);
       setFromCache(cached);
-      const opLabel = config.gpgpuCsgOperation === 'union' ? '和 A∪B' : config.gpgpuCsgOperation === 'difference' ? '差 A−B' : '積 A∩B';
+      const opLabel = config.gpgpuCsgOperation === 'union' ? t('play.graph.opUnion') : config.gpgpuCsgOperation === 'difference' ? t('play.graph.opDifference') : t('play.graph.opIntersection');
       updateConfig(
         'gpgpuCsgHistoryJson',
         appendCsgHistory(
@@ -1104,16 +1107,21 @@ export const CsgSection: React.FC<{
         ),
       );
       setStatus(
-        `完了: 体積 ${out.volume.toFixed(4)} / ${out.triangles.toLocaleString()} 三角形` +
-          `（出力再検査: 閉・オイラー標数 ${out.gate.euler}・成分 ${out.gate.components}・種数 ${out.gate.genus}）` +
-          (config.gpgpuCsgFinish === 'hull' ? ' ※仕上げ: ハル（凸包）' : '') +
-          (config.gpgpuCsgFinish === 'refine' ? ` ※仕上げ: 細分化（分割数 ${config.gpgpuCsgRefineDivisions}）` : '') +
-          (cached ? ' ※同じ被演算子・演算のキャッシュ結果です' : ''),
+        t('play.graph.csgDone', {
+          volume: out.volume.toFixed(4),
+          triangles: out.triangles.toLocaleString(),
+          euler: out.gate.euler,
+          components: out.gate.components,
+          genus: out.gate.genus,
+        }) +
+          (config.gpgpuCsgFinish === 'hull' ? t('play.graph.csgFinishHull') : '') +
+          (config.gpgpuCsgFinish === 'refine' ? t('play.graph.csgFinishRefine', { divisions: config.gpgpuCsgRefineDivisions }) : '') +
+          (cached ? t('play.graph.csgCached') : ''),
       );
     } catch (e) {
       setResult(null);
       if (e instanceof CsgError && e.code === 'EMPTY_RESULT') {
-        setStatus('演算結果は空でした（体積 0）。被演算子の重なり方を変えてください。');
+        setStatus(t('play.graph.csgEmptyResult'));
       } else {
         setStatus(e instanceof Error ? e.message : String(e));
       }
@@ -1130,17 +1138,13 @@ export const CsgSection: React.FC<{
     updateConfig('gpgpuMorphObjSource', plan.morphObjSource);
     updateConfig('gpgpuObjMeshEnabled', true);
     setMorphBackupTaken(true);
-    setStatus(
-      'CSG 結果をモーフ経路へ取り込みました（OBJ メッシュ描画も ON）。' +
-        '取り込み前のモーフ OBJ ソースは退避しました（「取り込みを戻す」で復元できます）。' +
-        '注意: 中空の結果はメッシュ SDF では中身詰まりとして扱われます。薄い結果は SDF の解像度を 96³ に上げてください。',
-    );
+    setStatus(t('play.graph.morphTakeInDone'));
   };
 
   const restoreMorphBackup = () => {
     const plan = planMorphRestore(config.gpgpuCsgMorphBackupObjText);
     updateConfig('gpgpuMorphObjSource', plan.morphObjSource);
-    setStatus('モーフ経路の OBJ ソースを、CSG 取り込み前の退避値に戻しました。');
+    setStatus(t('play.graph.morphRestoreDone'));
   };
 
   const handleTextFontFile = (f: File | undefined) => {
@@ -1148,7 +1152,7 @@ export const CsgSection: React.FC<{
     if (!isTextExtrudeFontFileName(f.name)) {
       clearTextExtrudeSessionFont();
       setTextFontLabel('');
-      setTextStatus(`「${f.name}」は対応形式ではありません。TTF / OTF ファイルを選んでください。`);
+      setTextStatus(t('play.graph.textFontUnsupported', { name: f.name }));
       return;
     }
     void (async () => {
@@ -1162,7 +1166,7 @@ export const CsgSection: React.FC<{
       const entry: TextExtrudeSessionFont = { font: parsed.font, info: parsed.info, fileName: f.name };
       setTextExtrudeSessionFont(entry);
       setTextFontLabel(formatTextFontLabel(entry));
-      setTextStatus('フォントを読み込みました。テキストを入れて「押し出してモーフへ取り込む」を押してください。');
+      setTextStatus(t('play.graph.textFontLoaded'));
     })();
   };
 
@@ -1170,7 +1174,7 @@ export const CsgSection: React.FC<{
     if (textBusy) return;
     const session = getTextExtrudeSessionFont();
     if (!session) {
-      setTextStatus('フォントが読み込まれていません。先に TTF / OTF ファイルを読み込んでください。');
+      setTextStatus(t('play.graph.textFontNotLoaded'));
       return;
     }
     const layoutRes = layoutTextExtrudeContours(
@@ -1189,17 +1193,17 @@ export const CsgSection: React.FC<{
       setTextStatus(layoutRes.reason);
       return;
     }
-    const v = validateContours(layoutRes.layout.contours, '文字');
+    const v = validateContours(layoutRes.layout.contours, t('play.graph.contourLabelText'));
     if (!v.ok) {
       setTextStatus(v.reason);
       return;
     }
     if (!(config.gpgpuTextExtrudeDepth > 0)) {
-      setTextStatus('押し出しの深さは正の値にしてください。');
+      setTextStatus(t('play.graph.textDepthPositive'));
       return;
     }
     setTextBusy(true);
-    setTextStatus('フォント押し出しを計算しています…（初回は WASM の読み込みを含みます）');
+    setTextStatus(t('play.graph.textComputing'));
     try {
       const out = await runCrossSectionExtrude({
         contours: layoutRes.layout.contours,
@@ -1216,9 +1220,11 @@ export const CsgSection: React.FC<{
       setMorphBackupTaken(true);
       setTextResult({ volume: out.volume, triangles: out.triangles, area: out.area });
       setTextStatus(
-        `押し出してモーフ経路へ取り込みました（OBJ メッシュ描画も ON）。` +
-          `輪郭: 島 ${layoutRes.layout.islandCount}・穴 ${layoutRes.layout.holeCount}、正味面積 ${out.area.toFixed(4)}。` +
-          '取り込み前のモーフ OBJ ソースは退避しました（「取り込みを戻す」で復元できます）。',
+        t('play.graph.textTakeInDone', {
+          islands: layoutRes.layout.islandCount,
+          holes: layoutRes.layout.holeCount,
+          area: out.area.toFixed(4),
+        }),
       );
     } catch (e) {
       setTextResult(null);
@@ -1231,18 +1237,21 @@ export const CsgSection: React.FC<{
   const importSceneObjMesh = () => {
     const res = buildSceneObjMeshOperandText(config.gpgpuMorphObjSource);
     if (!res.ok) {
-      setStatus(`OBJ メッシュを取り込めません: ${res.reason}`);
+      setStatus(t('play.graph.sceneObjImportFail', { reason: res.reason }));
       return;
     }
     if (res.objText.length > MESH_OBJ_TEXT_MAX_CHARS) {
-      setStatus('OBJ メッシュを取り込めません: 変換後のテキストが上限（' + MESH_OBJ_TEXT_MAX_CHARS.toLocaleString() + ' 文字）を超えました。面の少ない OBJ で取り込んでください。');
+      setStatus(t('play.graph.sceneObjTooLarge', { max: MESH_OBJ_TEXT_MAX_CHARS.toLocaleString() }));
       return;
     }
     updateConfig('gpgpuCsgMeshObjText', res.objText);
     updateConfig('gpgpuCsgPrimitiveA', 'mesh');
     setStatus(
-      `表示中の OBJ メッシュを被演算子 A（メッシュ）に取り込みました（頂点 ${res.vertexCount.toLocaleString()}・三角形 ${res.triangleCount.toLocaleString()}・体積 ${res.volume.toFixed(4)}）。` +
-        '座標は OBJ メッシュ表示側の正規化（中心が原点・外接球の半径が 1）が掛かった表示座標で、モーフ OBJ ソースの生座標ではありません。',
+      t('play.graph.sceneObjImported', {
+        vertices: res.vertexCount.toLocaleString(),
+        triangles: res.triangleCount.toLocaleString(),
+        volume: res.volume.toFixed(4),
+      }),
     );
   };
 
@@ -1250,12 +1259,12 @@ export const CsgSection: React.FC<{
     if (!result) return;
     const text = buildResultChainOperandText(result);
     if (text.length > MESH_OBJ_TEXT_MAX_CHARS) {
-      setStatus('結果を A にできません: 変換後のテキストが上限（' + MESH_OBJ_TEXT_MAX_CHARS.toLocaleString() + ' 文字）を超えました。');
+      setStatus(t('play.graph.chainTooLarge', { max: MESH_OBJ_TEXT_MAX_CHARS.toLocaleString() }));
       return;
     }
     updateConfig('gpgpuCsgMeshObjText', text);
     updateConfig('gpgpuCsgPrimitiveA', 'mesh');
-    setStatus('CSG 結果を被演算子 A（メッシュ）にしました。演算や B を変えて再実行すると連鎖できます。過去の結果は下の履歴からも A／B に戻せます。');
+    setStatus(t('play.graph.chainDone'));
   };
 
   const setHistoryEntryAsOperand = (entry: CsgHistoryEntry, side: 'A' | 'B') => {
@@ -1266,7 +1275,7 @@ export const CsgSection: React.FC<{
       updateConfig('gpgpuCsgMeshObjTextB', entry.objText);
       updateConfig('gpgpuCsgPrimitiveB', 'mesh');
     }
-    setStatus(`履歴「${entry.label}」を被演算子 ${side}（メッシュ）にしました（体積 ${entry.volume.toFixed(4)}・${entry.triangles.toLocaleString()} 三角形）。`);
+    setStatus(t('play.graph.historySetOperand', { label: entry.label, side, volume: entry.volume.toFixed(4), triangles: entry.triangles.toLocaleString() }));
   };
 
   const exportResult = async (format: 'glb' | '3mf' | 'stl') => {
@@ -1283,12 +1292,12 @@ export const CsgSection: React.FC<{
       anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 4000);
       setStatus(
-        `CSG 結果を ${format.toUpperCase()} に書き出しました（${out.bytes.byteLength.toLocaleString()} バイト）。` +
+        t('play.graph.exportResultDone', { format: format.toUpperCase(), bytes: out.bytes.byteLength.toLocaleString() }) +
           (format === 'glb'
-            ? 'GLB は m・Y-up、EXT_mesh_manifold つきです。'
+            ? t('play.graph.exportGlbNote')
             : format === '3mf'
-              ? '3MF は mm・Z-up に変換済みです（スライサでそのまま開けます）。'
-              : 'STL は互換用フォーマットです。'),
+              ? t('play.graph.export3mfNote')
+              : t('play.graph.exportStlNote')),
       );
     } catch (e) {
       setStatus(e instanceof Error ? e.message : String(e));
@@ -1303,17 +1312,13 @@ export const CsgSection: React.FC<{
 
   return (
     <section>
-      <SectionTitle icon={<Box size={12} />}>CSG · メッシュ演算</SectionTitle>
+      <SectionTitle icon={<Box size={12} />}>{t('play.graph.csgTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        プリミティブ同士、または断面の押し出しや読み込んだ OBJ メッシュとの和・差・積を manifold-3d（Worker＋WASM）で計算し、結果をモーフ経路へ取り込めます。
-        仕上げにハル（凸包）を選ぶと、結果全体を1つの凸立体に置き換えます（離れた部品同士も橋渡しされます）。
-        細分化は形を変えずに三角形を細かく割り、モーフ先としての密度を上げます。
-        演算は1回実行型で、同じ被演算子・演算の再実行はキャッシュを返します。完全に一致する形同士の演算は通常より時間がかかる場合があります。
-        無効の間は Worker も WASM も読み込まれません。
+        {t('play.graph.csgDescription')}
       </p>
       <ShapeAuthorHostRow config={config} updateConfig={updateConfig} />
       <Toggle
-        label="CSG 有効"
+        label={t('play.graph.csgEnabledLabel')}
         value={config.gpgpuCsgEnabled}
         options={[
           { label: 'OFF', val: false },
@@ -1325,7 +1330,7 @@ export const CsgSection: React.FC<{
         <div>
           <div className="grid grid-cols-2 gap-3 mb-4">
             <label className="block">
-              <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">被演算子 A</span>
+              <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('play.graph.operandA')}</span>
               <select
                 value={config.gpgpuCsgPrimitiveA}
                 onChange={(e) => updateConfig('gpgpuCsgPrimitiveA', e.target.value as CsgOperandKindUi)}
@@ -1333,12 +1338,12 @@ export const CsgSection: React.FC<{
                 style={selectStyle}
               >
                 {CSG_PRIMITIVE_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value} className="bg-neutral-900">{o.label}</option>
+                  <option key={o.value} value={o.value} className="bg-neutral-900">{t(o.labelId)}</option>
                 ))}
               </select>
             </label>
             <label className="block">
-              <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">被演算子 B</span>
+              <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('play.graph.operandB')}</span>
               <select
                 value={config.gpgpuCsgPrimitiveB}
                 onChange={(e) => updateConfig('gpgpuCsgPrimitiveB', e.target.value as CsgOperandKindUi)}
@@ -1346,81 +1351,80 @@ export const CsgSection: React.FC<{
                 style={selectStyle}
               >
                 {CSG_PRIMITIVE_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value} className="bg-neutral-900">{o.label}</option>
+                  <option key={o.value} value={o.value} className="bg-neutral-900">{t(o.labelId)}</option>
                 ))}
               </select>
             </label>
           </div>
           <Toggle
-            label="演算"
+            label={t('play.graph.operationLabel')}
             value={config.gpgpuCsgOperation}
             options={[
-              { label: '和 A∪B', val: 'union' as const },
-              { label: '差 A−B', val: 'difference' as const },
-              { label: '積 A∩B', val: 'intersection' as const },
+              { label: t('play.graph.opUnion'), val: 'union' as const },
+              { label: t('play.graph.opDifference'), val: 'difference' as const },
+              { label: t('play.graph.opIntersection'), val: 'intersection' as const },
             ]}
             onChange={(v) => updateConfig('gpgpuCsgOperation', v)}
           />
           <Toggle
-            label="仕上げ"
+            label={t('play.graph.finishLabel')}
             value={config.gpgpuCsgFinish}
             options={[
-              { label: 'そのまま', val: 'none' as const },
-              { label: 'ハル（凸包）', val: 'hull' as const },
-              { label: '細分化', val: 'refine' as const },
+              { label: t('play.graph.finishNone'), val: 'none' as const },
+              { label: t('play.graph.finishHull'), val: 'hull' as const },
+              { label: t('play.graph.finishRefine'), val: 'refine' as const },
             ]}
             onChange={(v) => updateConfig('gpgpuCsgFinish', v)}
           />
           {config.gpgpuCsgFinish === 'refine' && (
-            <Slider label="細分化の分割数" value={config.gpgpuCsgRefineDivisions} min={2} max={3} step={1} onChange={(v) => updateConfig('gpgpuCsgRefineDivisions', v)} />
+            <Slider label={t('play.graph.refineDivisions')} value={config.gpgpuCsgRefineDivisions} min={2} max={3} step={1} onChange={(v) => updateConfig('gpgpuCsgRefineDivisions', v)} />
           )}
-          <Slider label="A のサイズ" value={config.gpgpuCsgSizeA} min={0.2} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuCsgSizeA', v)} />
-          <Slider label="A オフセット X" value={config.gpgpuCsgOffsetAX} min={-3} max={3} step={0.1} onChange={(v) => updateConfig('gpgpuCsgOffsetAX', v)} />
-          <Slider label="A オフセット Y" value={config.gpgpuCsgOffsetAY} min={-3} max={3} step={0.1} onChange={(v) => updateConfig('gpgpuCsgOffsetAY', v)} />
-          <Slider label="A オフセット Z" value={config.gpgpuCsgOffsetAZ} min={-3} max={3} step={0.1} onChange={(v) => updateConfig('gpgpuCsgOffsetAZ', v)} />
-          <Slider label="B のサイズ" value={config.gpgpuCsgSizeB} min={0.2} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuCsgSizeB', v)} />
-          <Slider label="円分割数" value={config.gpgpuCsgSegments} min={4} max={128} step={4} onChange={(v) => updateConfig('gpgpuCsgSegments', v)} />
-          <Slider label="B オフセット X" value={config.gpgpuCsgOffsetBX} min={-3} max={3} step={0.1} onChange={(v) => updateConfig('gpgpuCsgOffsetBX', v)} />
-          <Slider label="B オフセット Y" value={config.gpgpuCsgOffsetBY} min={-3} max={3} step={0.1} onChange={(v) => updateConfig('gpgpuCsgOffsetBY', v)} />
-          <Slider label="B オフセット Z" value={config.gpgpuCsgOffsetBZ} min={-3} max={3} step={0.1} onChange={(v) => updateConfig('gpgpuCsgOffsetBZ', v)} />
+          <Slider label={t('play.graph.sizeA')} value={config.gpgpuCsgSizeA} min={0.2} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuCsgSizeA', v)} />
+          <Slider label={t('play.graph.offsetAX')} value={config.gpgpuCsgOffsetAX} min={-3} max={3} step={0.1} onChange={(v) => updateConfig('gpgpuCsgOffsetAX', v)} />
+          <Slider label={t('play.graph.offsetAY')} value={config.gpgpuCsgOffsetAY} min={-3} max={3} step={0.1} onChange={(v) => updateConfig('gpgpuCsgOffsetAY', v)} />
+          <Slider label={t('play.graph.offsetAZ')} value={config.gpgpuCsgOffsetAZ} min={-3} max={3} step={0.1} onChange={(v) => updateConfig('gpgpuCsgOffsetAZ', v)} />
+          <Slider label={t('play.graph.sizeB')} value={config.gpgpuCsgSizeB} min={0.2} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuCsgSizeB', v)} />
+          <Slider label={t('play.graph.segmentsLabel')} value={config.gpgpuCsgSegments} min={4} max={128} step={4} onChange={(v) => updateConfig('gpgpuCsgSegments', v)} />
+          <Slider label={t('play.graph.offsetBX')} value={config.gpgpuCsgOffsetBX} min={-3} max={3} step={0.1} onChange={(v) => updateConfig('gpgpuCsgOffsetBX', v)} />
+          <Slider label={t('play.graph.offsetBY')} value={config.gpgpuCsgOffsetBY} min={-3} max={3} step={0.1} onChange={(v) => updateConfig('gpgpuCsgOffsetBY', v)} />
+          <Slider label={t('play.graph.offsetBZ')} value={config.gpgpuCsgOffsetBZ} min={-3} max={3} step={0.1} onChange={(v) => updateConfig('gpgpuCsgOffsetBZ', v)} />
           {(config.gpgpuCsgPrimitiveA === 'extrude' || config.gpgpuCsgPrimitiveB === 'extrude') && (
             <div className="mt-2">
               <label className="block mb-3">
-                <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">押し出しの断面</span>
+                <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('play.graph.extrudeProfileLabel')}</span>
                 <select
                   value={config.gpgpuCsgExtrudeProfile}
                   onChange={(e) => updateConfig('gpgpuCsgExtrudeProfile', e.target.value as 'square' | 'circle' | 'polygon' | 'custom')}
                   className={selectClass}
                   style={selectStyle}
                 >
-                  <option value="square" className="bg-neutral-900">四角形</option>
-                  <option value="circle" className="bg-neutral-900">円</option>
-                  <option value="polygon" className="bg-neutral-900">多角形（辺数＝円分割数）</option>
-                  <option value="custom" className="bg-neutral-900">カスタム（自由形）</option>
+                  <option value="square" className="bg-neutral-900">{t('play.graph.profileSquare')}</option>
+                  <option value="circle" className="bg-neutral-900">{t('play.graph.profileCircle')}</option>
+                  <option value="polygon" className="bg-neutral-900">{t('play.graph.profilePolygon')}</option>
+                  <option value="custom" className="bg-neutral-900">{t('play.graph.profileCustom')}</option>
                 </select>
               </label>
-              <Slider label="押し出しの高さ" value={config.gpgpuCsgExtrudeHeight} min={0.1} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuCsgExtrudeHeight', v)} />
-              <Slider label="ねじり（度）" value={config.gpgpuCsgExtrudeTwist} min={-360} max={360} step={5} onChange={(v) => updateConfig('gpgpuCsgExtrudeTwist', v)} />
-              <Slider label="先端スケール" value={config.gpgpuCsgExtrudeScaleTop} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuCsgExtrudeScaleTop', v)} />
-              <Slider label="ねじり分割数" value={config.gpgpuCsgExtrudeDivisions} min={0} max={32} step={1} onChange={(v) => updateConfig('gpgpuCsgExtrudeDivisions', v)} />
+              <Slider label={t('play.graph.extrudeHeight')} value={config.gpgpuCsgExtrudeHeight} min={0.1} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuCsgExtrudeHeight', v)} />
+              <Slider label={t('play.graph.extrudeTwist')} value={config.gpgpuCsgExtrudeTwist} min={-360} max={360} step={5} onChange={(v) => updateConfig('gpgpuCsgExtrudeTwist', v)} />
+              <Slider label={t('play.graph.extrudeScaleTop')} value={config.gpgpuCsgExtrudeScaleTop} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuCsgExtrudeScaleTop', v)} />
+              <Slider label={t('play.graph.extrudeDivisions')} value={config.gpgpuCsgExtrudeDivisions} min={0} max={32} step={1} onChange={(v) => updateConfig('gpgpuCsgExtrudeDivisions', v)} />
               <p className="text-[11px] leading-relaxed text-white/45 mt-1">
-                押し出しは A・B 共通の設定です。サイズは断面の大きさ（四角形の一辺／円の直径／多角形の外接直径）に使います。
-                ねじると体積が変わり、変わり方は分割数に依存します。カスタム断面は座標がそのまま世界単位で、サイズは適用されません。
+                {t('play.graph.extrudeNote')}
               </p>
               {config.gpgpuCsgExtrudeProfile === 'custom' && (
                 <div className="mt-2">
-                  <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">カスタム断面（点リスト／SVG）</span>
+                  <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('play.graph.customProfileLabel')}</span>
                   <textarea
                     value={config.gpgpuCsgExtrudeCustomText}
                     onChange={(event) => updateConfig('gpgpuCsgExtrudeCustomText', event.target.value.slice(0, 200_000))}
                     spellCheck={false}
                     rows={5}
                     className="w-full rounded border border-white/15 bg-black/40 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
-                    placeholder={'点リスト: "0, 1.1" のような行（空行で図形を区切る）／ SVG パス "M ... Z" ／ SVG 文書そのまま'}
+                    placeholder={t('play.graph.customProfilePlaceholder')}
                   />
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <label className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10 cursor-pointer">
-                      SVG／テキストを読み込む
+                      {t('play.graph.loadSvgText')}
                       <input
                         type="file"
                         accept=".svg,.txt,image/svg+xml,text/plain"
@@ -1435,8 +1439,12 @@ export const CsgSection: React.FC<{
                     <span className="text-[10px] text-white/50">
                       {customParseUi
                         ? customParseUi.ok
-                          ? `${customParseUi.polygons.length} 図形・${customParseUi.pointCount} 点（${customParseUi.format === 'points' ? '点リスト' : customParseUi.format === 'svg-path' ? 'SVG パス' : 'SVG 文書'}）`
-                          : `読めません: ${customParseUi.reason}`
+                          ? t('play.graph.customParseSummary', {
+                              shapes: customParseUi.polygons.length,
+                              points: customParseUi.pointCount,
+                              format: customParseUi.format === 'points' ? t('play.graph.formatPoints') : customParseUi.format === 'svg-path' ? t('play.graph.formatSvgPath') : t('play.graph.formatSvgDoc'),
+                            })
+                          : t('play.graph.parseUnreadable', { reason: customParseUi.reason })
                         : ''}
                     </span>
                   </div>
@@ -1450,18 +1458,18 @@ export const CsgSection: React.FC<{
           )}
           {usesMeshUi && (
             <div className="mt-2">
-              <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">メッシュ（OBJ／STL／glTF）</span>
+              <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('play.graph.meshLabel')}</span>
               <textarea
                 value={config.gpgpuCsgMeshObjText}
                 onChange={(event) => updateConfig('gpgpuCsgMeshObjText', event.target.value.slice(0, MESH_OBJ_TEXT_MAX_CHARS))}
                 spellCheck={false}
                 rows={5}
                 className="w-full rounded border border-white/15 bg-black/40 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
-                placeholder={'OBJテキスト（v と f を含むもの）。閉じたメッシュだけが演算できます'}
+                placeholder={t('play.graph.meshPlaceholder')}
               />
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <label className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10 cursor-pointer">
-                  OBJ／テキストを読み込む
+                  {t('play.graph.loadObjText')}
                   <input
                     type="file"
                     accept=".obj,.txt,text/plain"
@@ -1474,7 +1482,7 @@ export const CsgSection: React.FC<{
                   />
                 </label>
                 <label className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10 cursor-pointer">
-                  STL／glTF を読み込む
+                  {t('play.graph.loadStlGltf')}
                   <input
                     type="file"
                     accept=".stl,.glb,.gltf"
@@ -1488,12 +1496,15 @@ export const CsgSection: React.FC<{
                         if (res.ok) {
                           updateConfig('gpgpuCsgMeshObjText', res.objText);
                           setMeshImportNote(
-                            (res.format === 'stl' ? 'STL' : 'glTF') + '「' + f.name + '」を取り込みました（頂点 ' +
-                            res.vertexCount.toLocaleString() + '・三角形 ' + res.triangleCount.toLocaleString() +
-                            '）。OBJテキストに変換して上の欄に入っています。',
+                            t('play.graph.meshFileImported', {
+                              format: res.format === 'stl' ? 'STL' : 'glTF',
+                              name: f.name,
+                              vertices: res.vertexCount.toLocaleString(),
+                              triangles: res.triangleCount.toLocaleString(),
+                            }),
                           );
                         } else {
-                          setMeshImportNote('取り込めません: ' + res.reason);
+                          setMeshImportNote(t('play.graph.meshImportFail', { reason: res.reason }));
                         }
                       })();
                     }}
@@ -1502,12 +1513,12 @@ export const CsgSection: React.FC<{
                 <span className="text-[10px] text-white/50">
                   {meshParseUi
                     ? 'reason' in meshParseUi
-                      ? `読めません: ${meshParseUi.reason}`
+                      ? t('play.graph.parseUnreadable', { reason: String(meshParseUi.reason) })
                       : meshParseUi.gate.skipped
-                        ? `頂点 ${meshParseUi.vertexCount}・三角形 ${meshParseUi.triangleCount}（面が多すぎるため閉検査は省略され、Worker 側で判定されます）`
+                        ? t('play.graph.meshGateSkipped', { vertices: meshParseUi.vertexCount, triangles: meshParseUi.triangleCount })
                         : meshParseUi.ok
-                          ? `頂点 ${meshParseUi.vertexCount}・三角形 ${meshParseUi.triangleCount}（閉じたメッシュ・種数 ${meshParseUi.gate.genus}）`
-                          : `閉じたメッシュではありません: ${meshParseUi.gate.reason}`
+                          ? t('play.graph.meshGateOk', { vertices: meshParseUi.vertexCount, triangles: meshParseUi.triangleCount, genus: meshParseUi.gate.genus })
+                          : t('play.graph.meshGateFail', { reason: String(meshParseUi.gate.reason) })
                     : ''}
                 </span>
               </div>
@@ -1515,32 +1526,30 @@ export const CsgSection: React.FC<{
                 <p className="text-[11px] leading-relaxed text-white/60 mt-1">{meshImportNote}</p>
               )}
               <p className="text-[11px] leading-relaxed text-white/45 mt-1">
-                メッシュの共通テキストは A が使い、B は下の B 専用テキストが空のときに使います。座標はそのまま世界単位で、サイズは適用されません（配置は A・B それぞれのオフセットが効きます）。
-                頂点は 1e-6 で重なりを同一視してから判定します。開いたメッシュや自己交差するメッシュは、理由を表示して弾きます（自動修復はしません）。
-                STL／glTF は読み込み時に OBJ テキストへ変換されます（glTF はノードの変形を座標に焼き付け、最初のメッシュだけを使います。外部ファイルを参照する .gltf は .glb で読み込んでください）。
+                {t('play.graph.meshNote')}
               </p>
               {config.gpgpuCsgPrimitiveB === 'mesh' && (
                 <div className="mt-3">
-                  <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">B 専用メッシュ（OBJ）</span>
+                  <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('play.graph.meshBLabel')}</span>
                   <textarea
                     value={config.gpgpuCsgMeshObjTextB}
                     onChange={(event) => updateConfig('gpgpuCsgMeshObjTextB', event.target.value.slice(0, MESH_OBJ_TEXT_MAX_CHARS))}
                     spellCheck={false}
                     rows={5}
                     className="w-full rounded border border-white/15 bg-black/40 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
-                    placeholder={'B 専用の OBJテキスト。空のときは上の共通テキストを B にも使います'}
+                    placeholder={t('play.graph.meshBPlaceholder')}
                   />
                   <span className="text-[10px] text-white/50">
                     {config.gpgpuCsgMeshObjTextB === ''
-                      ? 'B 専用テキストは空のため、共通テキストを B に使います。'
+                      ? t('play.graph.meshBEmpty')
                       : meshParseUiB
                         ? 'reason' in meshParseUiB
-                          ? `読めません: ${meshParseUiB.reason}`
+                          ? t('play.graph.parseUnreadable', { reason: String(meshParseUiB.reason) })
                           : meshParseUiB.gate.skipped
-                            ? `頂点 ${meshParseUiB.vertexCount}・三角形 ${meshParseUiB.triangleCount}（面が多すぎるため閉検査は省略され、Worker 側で判定されます）`
+                            ? t('play.graph.meshGateSkipped', { vertices: meshParseUiB.vertexCount, triangles: meshParseUiB.triangleCount })
                             : meshParseUiB.ok
-                              ? `頂点 ${meshParseUiB.vertexCount}・三角形 ${meshParseUiB.triangleCount}（閉じたメッシュ・種数 ${meshParseUiB.gate.genus}）`
-                              : `閉じたメッシュではありません: ${meshParseUiB.gate.reason}`
+                              ? t('play.graph.meshGateOk', { vertices: meshParseUiB.vertexCount, triangles: meshParseUiB.triangleCount, genus: meshParseUiB.gate.genus })
+                              : t('play.graph.meshGateFail', { reason: String(meshParseUiB.gate.reason) })
                         : ''}
                   </span>
                 </div>
@@ -1553,9 +1562,9 @@ export const CsgSection: React.FC<{
               disabled={busy}
               className="px-4 py-2 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
             >
-              表示中のOBJメッシュをAに取り込む
+              {t('play.graph.importSceneObjButton')}
             </button>
-            <span className="text-[10px] text-white/40">座標は表示側の正規化（中心＝原点・外接球半径 1）が掛かった表示座標です</span>
+            <span className="text-[10px] text-white/40">{t('play.graph.displayCoordsNote')}</span>
           </div>
           <div className="flex flex-wrap items-center gap-2 mt-2">
             <button
@@ -1563,77 +1572,77 @@ export const CsgSection: React.FC<{
               disabled={busy}
               className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors disabled:opacity-40"
             >
-              {busy ? '計算中…' : 'CSG を実行'}
+              {busy ? t('play.graph.computing') : t('play.graph.runCsg')}
             </button>
             <button
               onClick={takeIntoMorph}
               disabled={!result || busy}
               className="px-4 py-2 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
             >
-              結果をモーフへ取り込む
+              {t('play.graph.takeIntoMorphButton')}
             </button>
             <button
               onClick={chainResultToA}
               disabled={!result || busy}
               className="px-4 py-2 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
             >
-              結果をAにする
+              {t('play.graph.chainToAButton')}
             </button>
             <button
               onClick={restoreMorphBackup}
               disabled={busy || (!morphBackupTaken && config.gpgpuCsgMorphBackupObjText === '')}
               className="px-4 py-2 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
             >
-              取り込みを戻す
+              {t('play.graph.restoreButton')}
             </button>
             <button
               onClick={() => void exportResult('glb')}
               disabled={!result || busy}
               className="px-4 py-2 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
             >
-              GLBで書き出し
+              {t('play.graph.exportGlbButton')}
             </button>
             <button
               onClick={() => void exportResult('3mf')}
               disabled={!result || busy}
               className="px-4 py-2 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
             >
-              3MFで書き出し
+              {t('play.graph.export3mfButton')}
             </button>
             <button
               onClick={() => void exportResult('stl')}
               disabled={!result || busy}
               className="px-4 py-2 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
             >
-              STLで書き出し
+              {t('play.graph.csgExportStlButton')}
             </button>
-            {fromCache && result && <span className="text-[10px] text-white/40">キャッシュ済み結果を表示中</span>}
+            {fromCache && result && <span className="text-[10px] text-white/40">{t('play.graph.cachedShowing')}</span>}
           </div>
           <p className="text-[11px] leading-relaxed text-white/45 mt-1">
-            書き出し: GLB は m・Y-up（EXT_mesh_manifold つき）、3MF はスライサ用に mm・Z-up へ変換して書き出します。STL は互換用です。
+            {t('play.graph.exportFormatsNote')}
           </p>
           {historyEntries.length > 0 && (
             <div className="mt-3">
-              <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">結果の履歴（新しい順・最大8件）</span>
+              <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('play.graph.historyTitle')}</span>
               <ul className="space-y-1.5">
                 {historyEntries.map((entry, i) => (
                   <li key={`${entry.label}-${i}`} className="flex flex-wrap items-center gap-2 text-[11px] text-white/60">
                     <span className="min-w-0 flex-1 truncate" title={entry.label}>
-                      {entry.label} — 体積 {entry.volume.toFixed(4)}・{entry.triangles.toLocaleString()} 三角形
+                      {t('play.graph.historyEntry', { label: entry.label, volume: entry.volume.toFixed(4), triangles: entry.triangles.toLocaleString() })}
                     </span>
                     <button
                       onClick={() => setHistoryEntryAsOperand(entry, 'A')}
                       disabled={busy}
                       className="px-3 py-1 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
                     >
-                      Aにする
+                      {t('play.graph.setAsA')}
                     </button>
                     <button
                       onClick={() => setHistoryEntryAsOperand(entry, 'B')}
                       disabled={busy}
                       className="px-3 py-1 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors disabled:opacity-40"
                     >
-                      Bにする
+                      {t('play.graph.setAsB')}
                     </button>
                   </li>
                 ))}
@@ -1641,15 +1650,13 @@ export const CsgSection: React.FC<{
             </div>
           )}
           <div className="mt-4 rounded border border-white/10 bg-white/5 p-3">
-            <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">フォント押し出し（Text Extrude）</span>
+            <span className="block mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('play.graph.textExtrudeTitle')}</span>
             <p className="text-[11px] leading-relaxed text-white/45 mb-2">
-              読み込んだフォントの字形輪郭を押し出して立体にし、モーフ経路へ取り込みます。穴のある字（O や あ 等）は穴が貫通します。ベベルはありません。
-              フォントはこのセッション内だけに保持され、プリセットには保存されません — 同じ形を再現するには、同じフォントファイルの再読み込みが必要です。
-              実行するまで Worker も WASM も読み込まれません。
+              {t('play.graph.textExtrudeNote')}
             </p>
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <label className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10 cursor-pointer">
-                フォント（TTF/OTF）を読み込む
+                {t('play.graph.loadFont')}
                 <input
                   type="file"
                   accept=".ttf,.otf"
@@ -1660,7 +1667,7 @@ export const CsgSection: React.FC<{
                   }}
                 />
               </label>
-              <span className="text-[10px] text-white/50">{textFontLabel || 'フォント未読込'}</span>
+              <span className="text-[10px] text-white/50">{textFontLabel || t('play.graph.fontNone')}</span>
             </div>
             <textarea
               value={config.gpgpuTextExtrudeText}
@@ -1668,14 +1675,14 @@ export const CsgSection: React.FC<{
               spellCheck={false}
               rows={3}
               className="w-full rounded border border-white/15 bg-black/40 p-2 font-mono text-[11px] leading-relaxed text-white/85 outline-none focus:border-white/40"
-              placeholder={'押し出すテキスト（改行で複数行）'}
+              placeholder={t('play.graph.textExtrudePlaceholder')}
             />
-            <Slider label="押し出しの深さ" value={config.gpgpuTextExtrudeDepth} min={0.05} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuTextExtrudeDepth', v)} />
-            <Slider label="平坦化公差（em）" value={config.gpgpuTextExtrudeFlatness} min={0.0005} max={0.05} step={0.0005} onChange={(v) => updateConfig('gpgpuTextExtrudeFlatness', v)} />
-            <Toggle label="書字方向" value={config.gpgpuTextWritingMode} options={[{ label: '横書き', val: 'horizontal' }, { label: '縦書き', val: 'vertical' }]} onChange={(v) => updateConfig('gpgpuTextWritingMode', v)} />
-            <Slider label="字送り（em）" value={config.gpgpuTextLetterSpacing} min={-0.05} max={0.5} step={0.01} onChange={(v) => updateConfig('gpgpuTextLetterSpacing', v)} />
-            <Slider label="行・列の送り（em、0で自動）" value={config.gpgpuTextLinePitch} min={0} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuTextLinePitch', v)} />
-            <Toggle label="揃え" value={config.gpgpuTextAlign} options={[{ label: '先頭', val: 'start' }, { label: '中央', val: 'center' }, { label: '末尾', val: 'end' }]} onChange={(v) => updateConfig('gpgpuTextAlign', v)} />
+            <Slider label={t('play.graph.textDepth')} value={config.gpgpuTextExtrudeDepth} min={0.05} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuTextExtrudeDepth', v)} />
+            <Slider label={t('play.graph.textFlatness')} value={config.gpgpuTextExtrudeFlatness} min={0.0005} max={0.05} step={0.0005} onChange={(v) => updateConfig('gpgpuTextExtrudeFlatness', v)} />
+            <Toggle label={t('play.graph.writingModeLabel')} value={config.gpgpuTextWritingMode} options={[{ label: t('play.graph.writingHorizontal'), val: 'horizontal' }, { label: t('play.graph.writingVertical'), val: 'vertical' }]} onChange={(v) => updateConfig('gpgpuTextWritingMode', v)} />
+            <Slider label={t('play.graph.letterSpacing')} value={config.gpgpuTextLetterSpacing} min={-0.05} max={0.5} step={0.01} onChange={(v) => updateConfig('gpgpuTextLetterSpacing', v)} />
+            <Slider label={t('play.graph.linePitch')} value={config.gpgpuTextLinePitch} min={0} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuTextLinePitch', v)} />
+            <Toggle label={t('play.graph.alignLabel')} value={config.gpgpuTextAlign} options={[{ label: t('play.graph.alignStart'), val: 'start' }, { label: t('play.graph.alignCenter'), val: 'center' }, { label: t('play.graph.alignEnd'), val: 'end' }]} onChange={(v) => updateConfig('gpgpuTextAlign', v)} />
             <Toggle label="組版の作法（縦書き）" value={config.gpgpuTextTypesettingRules} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuTextTypesettingRules', v)} />
             <div className="flex flex-wrap items-center gap-2 mt-2">
               <select
@@ -1728,11 +1735,11 @@ export const CsgSection: React.FC<{
                 disabled={textBusy || busy}
                 className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors disabled:opacity-40"
               >
-                {textBusy ? '計算中…' : '押し出してモーフへ取り込む'}
+                {textBusy ? t('play.graph.computing') : t('play.graph.textExtrudeButton')}
               </button>
               {textResult && (
                 <span className="text-[10px] text-white/50">
-                  体積 {textResult.volume.toFixed(4)} / {textResult.triangles.toLocaleString()} 三角形（正味面積 {textResult.area.toFixed(4)}）
+                  {t('play.graph.textResultSummary', { volume: textResult.volume.toFixed(4), triangles: textResult.triangles.toLocaleString(), area: textResult.area.toFixed(4) })}
                 </span>
               )}
             </div>
@@ -1745,18 +1752,21 @@ export const CsgSection: React.FC<{
   );
 };
 
-export const KeyboardShortcutsSection: React.FC = () => (
+export const KeyboardShortcutsSection: React.FC = () => {
+  const t = useT();
+  return (
   <section>
-    <SectionTitle icon={<Keyboard size={12} />}>Keyboard Shortcuts · ショートカット</SectionTitle>
+    <SectionTitle icon={<Keyboard size={12} />}>{t('play.graph.shortcutsTitle')}</SectionTitle>
     <ul className="space-y-1.5 text-[11px] leading-relaxed text-white/55">
-      <li><span className="font-mono text-white/85">Space</span> — 再生 / 一時停止</li>
-      <li><span className="font-mono text-white/85">[</span> / <span className="font-mono text-white/85">]</span> — 前 / 次のプリセット（棚の並び順）</li>
-      <li><span className="font-mono text-white/85">F</span> — 全画面表示の切り替え</li>
-      <li><span className="font-mono text-white/85">B</span> — コントロールシートの開閉</li>
+      <li><span className="font-mono text-white/85">Space</span> — {t('play.graph.shortcutPlayPause')}</li>
+      <li><span className="font-mono text-white/85">[</span> / <span className="font-mono text-white/85">]</span> — {t('play.graph.shortcutPrevNext')}</li>
+      <li><span className="font-mono text-white/85">F</span> — {t('play.graph.shortcutFullscreen')}</li>
+      <li><span className="font-mono text-white/85">B</span> — {t('play.graph.shortcutSheet')}</li>
     </ul>
     <p className="mt-3 text-[11px] leading-relaxed text-white/45">
-      入力欄にフォーカスがある間はショートカットは効きません。
+      {t('play.graph.shortcutNote')}
     </p>
   </section>
-);
+  );
+};
 

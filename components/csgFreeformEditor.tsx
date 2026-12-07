@@ -9,6 +9,7 @@
  */
 import React from 'react';
 import { parseFreeformText, parsePointListLenient, serializePolygonsToPointList } from '../lib/csgFreeform';
+import { useT } from '../lib/i18n';
 
 type Pt = [number, number];
 const RANGE = 2.5;
@@ -17,6 +18,7 @@ export const CsgFreeformEditor: React.FC<{
   text: string;
   onChange: (text: string) => void;
 }> = ({ text, onChange }) => {
+  const t = useT();
   const parsed = React.useMemo(() => parseFreeformText(text), [text]);
   const basePolygons: Pt[][] = React.useMemo(() => {
     if (parsed.ok) return parsed.polygons.map((p) => p.map(([x, y]) => [x, y] as Pt));
@@ -26,9 +28,9 @@ export const CsgFreeformEditor: React.FC<{
     // accumulate instead of restarting from empty. An
     // SVG text that fails strict parsing still starts
     // from empty (its first edit converts it).
-    const t = (text || '').trim();
-    const isSvgText = /<(svg|path|polygon|polyline|rect|circle|ellipse)\b/.test(t)
-      || /^[Mm]\s*[-+0-9.]/.test(t) || /^d\s*=\s*"/.test(t);
+    const trimmedText = (text || '').trim();
+    const isSvgText = /<(svg|path|polygon|polyline|rect|circle|ellipse)\b/.test(trimmedText)
+      || /^[Mm]\s*[-+0-9.]/.test(trimmedText) || /^d\s*=\s*"/.test(trimmedText);
     if (isSvgText) return [];
     return parsePointListLenient(text).map((p) => p.map(([x, y]) => [x, y] as Pt));
   }, [parsed, text]);
@@ -158,14 +160,13 @@ export const CsgFreeformEditor: React.FC<{
         </g>
       </svg>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <button type="button" className={btnClass} onClick={undoPoint}>点を1つ戻す</button>
-        <button type="button" className={btnClass} onClick={() => setStartNew(true)}>図形を閉じて次へ</button>
-        <button type="button" className={btnClass} onClick={() => { setStartNew(false); onChange(''); }}>全消去</button>
-        {startNew && <span className="text-[10px] text-white/50">次のクリックで新しい図形を始めます</span>}
+        <button type="button" className={btnClass} onClick={undoPoint}>{t('graph.csg.undoPoint')}</button>
+        <button type="button" className={btnClass} onClick={() => setStartNew(true)}>{t('graph.csg.closeAndNext')}</button>
+        <button type="button" className={btnClass} onClick={() => { setStartNew(false); onChange(''); }}>{t('graph.csg.clearAll')}</button>
+        {startNew && <span className="text-[10px] text-white/50">{t('graph.csg.nextShapeHint')}</span>}
       </div>
       <p className="mt-1 text-[9px] leading-relaxed text-white/40">
-        クリックで点を追加、点はドラッグで移動できます（範囲 ±2.5、座標はそのまま世界単位）。
-        SVG 形式のテキストを編集すると点リストに変換されます。図形同士の重なり・入れ子は実行時に弾かれます。
+        {t('graph.csg.hint')}
       </p>
     </div>
   );

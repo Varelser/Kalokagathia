@@ -8,6 +8,7 @@ import {
   type GpgpuForceChunkName,
 } from '../lib/gpgpuForceOrder';
 import { gpgpuForceChunkMeta, resolveForceChunkActive } from '../lib/gpgpuForceChunkMeta';
+import { useT } from '../lib/i18n';
 
 /**
  * Force order graph view (TD §7 stage 2, Phase 34).
@@ -49,6 +50,7 @@ const Connector: React.FC = () => (
 );
 
 export const GpgpuForceOrderGraph: React.FC<Props> = ({ config, updateConfig }) => {
+  const t = useT();
   const order = normalizeGpgpuForceOrder(config.gpgpuForceOrder);
   const isDefault = isDefaultGpgpuForceOrder(config.gpgpuForceOrder);
   const [selected, setSelected] = React.useState<GpgpuForceChunkName>('attractor');
@@ -70,12 +72,10 @@ export const GpgpuForceOrderGraph: React.FC<Props> = ({ config, updateConfig }) 
         Force Order Graph
       </div>
       <p className="mb-3 text-[11px] leading-relaxed text-white/50">
-        速度シェーダの中で内蔵フォースが適用される順序です。↑↓ で並べ替えると、その場でシェーダが組み立て直されます。
-        有効・無効は各フォース自身の設定で決まり、ここでは現在の状態を表示するだけです。
-        点線の枠は順序キーでは動かせない固定部品です。
+        {t('graph.forceOrder.description')}
       </p>
 
-      <FixedBlock title="固定ヘッド" detail="rigid 早期判定 / スポーン / 属性とグループ倍率 / 重力" />
+      <FixedBlock title={t('graph.forceOrder.fixedHead')} detail={t('graph.forceOrder.fixedHeadDetail')} />
       <Connector />
       {order.map((rawName, index) => {
         const name = rawName as GpgpuForceChunkName;
@@ -93,17 +93,17 @@ export const GpgpuForceOrderGraph: React.FC<Props> = ({ config, updateConfig }) 
                 <span className="text-[10px] text-white/35">{index + 1}</span>
                 <span className={`text-[12px] ${activity === 'inactive' ? 'text-white/40' : 'text-white/90'}`}>{meta.label}</span>
                 <span className="text-[9px] text-white/30">{name}</span>
-                {meta.orderNote && <span className="text-[9px] text-amber-200/70">順序で結果が変わる</span>}
+                {meta.orderNote && <span className="text-[9px] text-amber-200/70">{t('graph.forceOrder.orderMatters')}</span>}
               </button>
               <span className={`rounded px-1.5 py-0.5 text-[9px] ${
                 activity === 'active' ? 'bg-emerald-300/15 text-emerald-200'
                   : activity === 'derived' ? 'bg-white/[0.07] text-white/50'
                     : 'bg-white/[0.05] text-white/35'
               }`}>
-                {activity === 'active' ? '有効' : activity === 'derived' ? '地形依存' : '無効'}
+                {activity === 'active' ? t('graph.forceOrder.active') : activity === 'derived' ? t('graph.forceOrder.derived') : t('graph.forceOrder.inactive')}
               </span>
               {meta.variantGated && (
-                <span className="rounded bg-white/[0.07] px-1.5 py-0.5 text-[9px] text-white/50">有効時のみ挿入</span>
+                <span className="rounded bg-white/[0.07] px-1.5 py-0.5 text-[9px] text-white/50">{t('graph.forceOrder.variantGated')}</span>
               )}
               <span className="flex flex-col">
                 <button type="button" disabled={index === 0} onClick={() => move(index, -1)}
@@ -116,9 +116,9 @@ export const GpgpuForceOrderGraph: React.FC<Props> = ({ config, updateConfig }) 
           </React.Fragment>
         );
       })}
-      <FixedBlock title="固定部品" detail="SPH / Grains / VField / Spring" />
+      <FixedBlock title={t('graph.forceOrder.fixedParts')} detail="SPH / Grains / VField / Spring" />
       <Connector />
-      <FixedBlock title="固定末尾" detail="morph / Hypha / paint / FLIP / カスタムフォース / 速度クランプ" />
+      <FixedBlock title={t('graph.forceOrder.fixedTail')} detail={t('graph.forceOrder.fixedTailDetail')} />
 
       {selectedMeta?.orderNote && (
         <div className="mt-4 rounded border border-amber-300/20 bg-amber-400/5 px-3 py-2 text-[11px] leading-relaxed text-amber-100/80">
@@ -130,10 +130,10 @@ export const GpgpuForceOrderGraph: React.FC<Props> = ({ config, updateConfig }) 
         <button type="button" disabled={isDefault}
           onClick={() => updateConfig('gpgpuForceOrder', '')}
           className="rounded-md px-3 py-1.5 text-[10px] tracking-wider text-[#a3a3a3] transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-40">
-          既定順に戻す
+          {t('graph.forceOrder.resetDefault')}
         </button>
         <span className="text-[10px] tracking-wider text-white/40">
-          {isDefault ? '現在の順序は既定です' : '既定から変更されています（プリセットに保存されます）'}
+          {isDefault ? t('graph.forceOrder.stateDefault') : t('graph.forceOrder.stateCustom')}
         </span>
       </div>
     </div>

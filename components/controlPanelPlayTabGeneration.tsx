@@ -9,13 +9,14 @@ import { GRAPH_SOURCE_OPTIONS } from '../lib/graphModel';
 import { COVERAGE_BATCH_LIMIT, COVERAGE_MOTIONS, COVERAGE_SOURCES, generateCoverageCandidates, getCoveredSourceMotionPairs, listUncoveredPairs } from '../lib/coverageCompletion';
 import { Slider } from './controlPanelParts';
 import { SectionTitle } from './controlPanelPlayTabShared';
+import { useT, type UiStringId } from '../lib/i18n';
 
 export type CoverageAxis = {
   label: string;
-  gloss: string;
+  glossId: UiStringId;
   covered: string[];
   targets: readonly string[];
-  note?: string;
+  noteId?: UiStringId;
 };
 
 export const SourceMotionCombos: React.FC<{
@@ -23,6 +24,7 @@ export const SourceMotionCombos: React.FC<{
   presets: PresetRecord[];
   allMotionTypeCount: number;
 }> = ({ config, presets, allMotionTypeCount }) => {
+  const t = useT();
   const data = React.useMemo(() => {
     const sourceFrequency = new Map<string, number>();
     const pairs = new Set<string>();
@@ -60,17 +62,17 @@ export const SourceMotionCombos: React.FC<{
   return (
     <div className="mt-7 border-t border-white/10 pt-5">
       <div className="flex justify-between text-[10px] uppercase tracking-widest font-medium opacity-70 mb-1.5">
-        <span>Source × Motion · 発生源×運動</span>
+        <span>{t('play.generation.sourceMotionTitle')}</span>
         <span className="font-mono">
           {data.pairs.size}/{theoretical}
         </span>
       </div>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        系統や型が揃っていても、その組み合わせはまだ1割ほどしか試されていません。いま表示中の運動タイプについて、どの発生源と組んだプリセットがあるか（実線）／まだ無いか（破線）を示します。破線はそのまま「次の実験」の候補です。
+        {t('play.generation.sourceMotionIntro')}
       </p>
       {rows.length === 0 && (
         <p className="text-[11px] text-white/40 mb-4">
-          現在の設定では Layer 2 / Layer 3 が両方とも無効です。有効なレイヤーの運動タイプについて組み合わせを表示します。
+          {t('play.generation.noEnabledLayers')}
         </p>
       )}
       <div className="space-y-4">
@@ -102,11 +104,8 @@ export const SourceMotionCombos: React.FC<{
         ))}
       </div>
       <p className="text-[10px] text-white/35 mt-4">
-        使用頻度が最も低い発生源：
-        {data.sources
-          .slice(-4)
-          .map((source) => `${source}（${data.sourceFrequency.get(source) ?? 0}）`)
-          .join('、')}
+        {t('play.generation.leastUsedSourcesLabel')}
+        {data.sources.slice(-4).map((source) => t('play.generation.sourceFrequencyItem', { source, count: data.sourceFrequency.get(source) ?? 0 })).join(t('play.generation.listSeparator'))}
       </p>
     </div>
   );
@@ -118,6 +117,7 @@ export const ExpressionMap: React.FC<{
   isPublicLibrary?: boolean;
   onSaveBredPreset?: (config: ParticleConfig, name: string) => void;
 }> = ({ config, presets, isPublicLibrary, onSaveBredPreset }) => {
+  const t = useT();
   const axes = React.useMemo<CoverageAxis[]>(() => {
     const unions = {
       motionFamilies: new Set<string>(),
@@ -146,27 +146,27 @@ export const ExpressionMap: React.FC<{
     absorbTypes(config);
     const allMotionTypes = MOTION_GROUPS.flatMap((group) => group.ids as unknown as string[]);
     return [
-      { label: 'Motion Types', gloss: '運動の型', covered: [...usedMotionTypes], targets: allMotionTypes },
-      { label: 'Motion', gloss: '運動系統', covered: [...unions.motionFamilies], targets: TARGET_MOTION_FAMILIES },
-      { label: 'Sources', gloss: '発生源', covered: [...unions.sourceFamilies], targets: TARGET_SOURCE_FAMILIES },
-      { label: 'Rendering', gloss: '描画', covered: [...unions.renderFamilies], targets: TARGET_RENDER_FAMILIES },
-      { label: 'Post FX', gloss: '画面効果', covered: [...unions.postFamilies], targets: TARGET_POST_FAMILIES },
-      { label: 'Compute', gloss: '計算', covered: [...unions.computeBackends], targets: TARGET_COMPUTE_BACKENDS },
+      { label: 'Motion Types', glossId: 'play.generation.axisMotionTypes', covered: [...usedMotionTypes], targets: allMotionTypes },
+      { label: 'Motion', glossId: 'play.generation.axisMotion', covered: [...unions.motionFamilies], targets: TARGET_MOTION_FAMILIES },
+      { label: 'Sources', glossId: 'play.generation.axisSources', covered: [...unions.sourceFamilies], targets: TARGET_SOURCE_FAMILIES },
+      { label: 'Rendering', glossId: 'play.generation.axisRendering', covered: [...unions.renderFamilies], targets: TARGET_RENDER_FAMILIES },
+      { label: 'Post FX', glossId: 'play.generation.axisPostFx', covered: [...unions.postFamilies], targets: TARGET_POST_FAMILIES },
+      { label: 'Compute', glossId: 'play.generation.axisCompute', covered: [...unions.computeBackends], targets: TARGET_COMPUTE_BACKENDS },
       {
         label: 'Solvers',
-        gloss: '物理',
+        glossId: 'play.generation.axisSolvers',
         covered: [...unions.solverFamilies],
         targets: TARGET_SOLVER_FAMILIES,
-        note: 'pbd-solver / mpm-material / destruction-fracture は、物理ソルバーそのものではなく、シェーダーモード（布・粘性・破砕などの見た目）による分類です。',
+        noteId: 'play.generation.solversNote',
       },
     ];
-  }, [config, presets]);
+  }, [config, presets, t]);
 
   return (
     <section>
-      <SectionTitle icon={<Compass size={12} />}>Expression Map · 表現マップ</SectionTitle>
+      <SectionTitle icon={<Compass size={12} />}>{t('play.generation.expressionMapTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-5">
-        ライブラリ全体（現在の設定を含む）が、表現の各系統をどこまで踏んでいるかの地図です。系統レベルはほぼ飽和していますが、「運動の型」レベルにはまだプリセット未使用の型が残っています。破線チップが未踏の領域です。
+        {t('play.generation.expressionMapIntro')}
       </p>
       <div className="space-y-5">
         {axes.map((axis) => {
@@ -177,7 +177,7 @@ export const ExpressionMap: React.FC<{
             <div key={axis.label}>
               <div className="flex justify-between text-[10px] uppercase tracking-widest font-medium opacity-70 mb-1.5">
                 <span>
-                  {axis.label} · {axis.gloss}
+                  {axis.label} · {t(axis.glossId)}
                 </span>
                 <span className="font-mono">
                   {coveredCount}/{axis.targets.length}
@@ -203,7 +203,7 @@ export const ExpressionMap: React.FC<{
               ) : (
                 <p className="text-[10px] text-white/40">Fully covered by the current library.</p>
               )}
-              {axis.note && <p className="text-[10px] leading-relaxed text-white/35 mt-1.5">{axis.note}</p>}
+              {axis.noteId && <p className="text-[10px] leading-relaxed text-white/35 mt-1.5">{t(axis.noteId)}</p>}
             </div>
           );
         })}
@@ -225,6 +225,7 @@ export const CoverageGenerator: React.FC<{
   isPublicLibrary?: boolean;
   onSaveBredPreset?: (config: ParticleConfig, name: string) => void;
 }> = ({ config, presets, isPublicLibrary, onSaveBredPreset }) => {
+  const t = useT();
   const [axis, setAxis] = React.useState<'motion' | 'source'>('motion');
   const [motion, setMotion] = React.useState<string>(COVERAGE_MOTIONS[0]);
   const [source, setSource] = React.useState<string>(COVERAGE_SOURCES[0]);
@@ -251,16 +252,16 @@ export const CoverageGenerator: React.FC<{
     candidates.forEach((candidate) => onSaveBredPreset(candidate.config, candidate.name));
     setMessage(
       candidates.length > 0
-        ? `${candidates.length} 件のプリセットを追加しました（${request.value} の未踏ペア ${uncovered.length} 件中）。カバー率は ${covered.size} → ${covered.size + candidates.length} / ${totalPairs} ペア相当です。`
-        : '生成できる未踏ペアがありませんでした。',
+        ? t('play.generation.coverageAddedMessage', { count: candidates.length, value: request.value, uncovered: uncovered.length, before: covered.size, after: covered.size + candidates.length, total: totalPairs })
+        : t('play.generation.coverageNoPairs'),
     );
   };
 
   return (
     <div className="mt-5 rounded-xl border border-white/10 bg-white/5 p-3 space-y-3">
-      <p className="text-[11px] font-semibold tracking-wide">Coverage Completion · カバレッジ補完</p>
+      <p className="text-[11px] font-semibold tracking-wide">{t('play.generation.coverageTitle')}</p>
       <p className="text-[11px] leading-relaxed text-white/45">
-        未踏の「発生源 × 運動」ペアを埋めるプリセットを自動生成してライブラリに追加します。その運動を使っている既存プリセットを土台に発生源だけを差し替える（無ければ逆）ので、調整済みの動きのまま新しい組み合わせを試せます。1回で最大 {COVERAGE_BATCH_LIMIT} 件まで。
+        {t('play.generation.coverageIntro', { limit: COVERAGE_BATCH_LIMIT })}
       </p>
       <div className="flex items-center gap-2">
         {(['motion', 'source'] as const).map((option) => (
@@ -269,7 +270,7 @@ export const CoverageGenerator: React.FC<{
             onClick={() => setAxis(option)}
             className={`px-3 py-1 rounded-full text-[10px] font-bold ${axis === option ? 'bg-white text-black' : 'bg-white/10 text-white/60'}`}
           >
-            {option === 'motion' ? '運動から' : '発生源から'}
+            {option === 'motion' ? t('play.generation.fromMotion') : t('play.generation.fromSource')}
           </button>
         ))}
         {axis === 'motion' ? (
@@ -300,17 +301,17 @@ export const CoverageGenerator: React.FC<{
           disabled={isPublicLibrary || !onSaveBredPreset || batchCount === 0}
           className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors disabled:opacity-40"
         >
-          未踏ペアを生成して追加（{batchCount}件）
+          {t('play.generation.generateUnexploredButton', { count: batchCount })}
         </button>
         <span className="font-mono text-[10px] text-white/40">
           covered {covered.size}/{totalPairs}
         </span>
       </div>
       {uncovered.length === 0 && (
-        <p className="text-[11px] text-white/50">この{axis === 'motion' ? '運動' : '発生源'}のペアはすべて踏破済みです。</p>
+        <p className="text-[11px] text-white/50">{t('play.generation.allPairsCovered', { axis: axis === 'motion' ? t('play.generation.axisWordMotion') : t('play.generation.axisWordSource') })}</p>
       )}
       {isPublicLibrary && (
-        <p className="text-[11px] text-white/50">公開ライブラリは読み取り専用のため生成できません。</p>
+        <p className="text-[11px] text-white/50">{t('play.generation.publicLibraryReadOnly')}</p>
       )}
       {message && <p className="text-[11px] text-white/55">{message}</p>}
     </div>
@@ -326,6 +327,7 @@ export const BreedingSection: React.FC<{
   onApplyConfig?: (config: ParticleConfig) => void;
   onSaveBredPreset?: (config: ParticleConfig, name: string) => void;
 }> = ({ presets, config, isPublicLibrary, onApplyConfig, onSaveBredPreset }) => {
+  const t = useT();
   const [bredParents, setBredParents] = React.useState<ParentOption[]>([]);
   const [parentAKey, setParentAKey] = React.useState<string>('');
   const [parentBKey, setParentBKey] = React.useState<string>('');
@@ -397,7 +399,7 @@ export const BreedingSection: React.FC<{
       if (screenAbort.current === runId) {
         onApplyConfig(original);
         setScreenResults(results);
-        setLabNote(`スクリーニング完了: ${Object.keys(results).length} 件を実測しました`);
+        setLabNote(t('play.generation.screeningDone', { count: Object.keys(results).length }));
       }
       setScreening(false);
     }
@@ -414,7 +416,7 @@ export const BreedingSection: React.FC<{
     const ranked = [...children].sort((a, b) => rankOf(b) - rankOf(a));
     const keep = ranked.slice(0, Math.max(2, Math.ceil(ranked.length / 2)));
     setChildren(keep);
-    setLabNote(`淘汰: ${ranked.length} 件 → ${keep.length} 件（${Object.keys(screenResults).length > 0 ? '実測' : '適応度推定'}の上位を残しました）`);
+    setLabNote(t('play.generation.culledNote', { from: ranked.length, to: keep.length, basis: Object.keys(screenResults).length > 0 ? t('play.generation.basisMeasured') : t('play.generation.basisEstimated') }));
   };
 
   const handleAdoptTop = () => {
@@ -422,7 +424,7 @@ export const BreedingSection: React.FC<{
     const ranked = [...children].sort((a, b) => rankOf(b) - rankOf(a));
     if (ranked[0]) adoptAsParent(ranked[0], 'A');
     if (ranked[1] && ranked[1].key !== ranked[0]?.key) adoptAsParent(ranked[1], 'B');
-    setLabNote('最上位2件を次世代の親にセットしました');
+    setLabNote(t('play.generation.adoptTopNote'));
   };
 
   const adoptAsParent = (child: BredChild & { key: string }, slot: 'A' | 'B') => {
@@ -437,9 +439,9 @@ export const BreedingSection: React.FC<{
 
   return (
     <section>
-      <SectionTitle icon={<Dna size={12} />}>Breeding · 交配と突然変異（進化ラボ）</SectionTitle>
+      <SectionTitle icon={<Dna size={12} />}>{t('play.generation.breedingTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        2つのプリセットを親にして、数値の補間と項目ごとの遺伝、それに突然変異で子をまとめて作ります。スクリーニングで各子を実際に描画して明るさを実測し、下位を淘汰して上位を次世代の親にする「進化ラボ」として使えます。気に入った子は保存すれば棚に増えます。
+        {t('play.generation.breedingIntro')}
       </p>
       <div className="grid grid-cols-2 gap-2 mb-3">
         <label className="block">
@@ -463,9 +465,9 @@ export const BreedingSection: React.FC<{
           </select>
         </label>
       </div>
-      <Slider label="Mutation Scale · 変異の強さ" value={mutationScale} min={0} max={2} step={0.1} onChange={setMutationScale} />
+      <Slider label={t('play.generation.mutationScaleLabel')} value={mutationScale} min={0} max={2} step={0.1} onChange={setMutationScale} />
       <label className="block mb-3">
-        <span className="block text-[9px] uppercase tracking-widest text-white/40 mb-1">Batch · 子の数</span>
+        <span className="block text-[9px] uppercase tracking-widest text-white/40 mb-1">{t('play.generation.batchLabel')}</span>
         <select data-testid="evo-batch" value={batchSize} onChange={(event) => setBatchSize(Number(event.target.value))} className={selectClass}>
           <option value={6} className="bg-neutral-900">6</option>
           <option value={12} className="bg-neutral-900">12</option>
@@ -477,7 +479,7 @@ export const BreedingSection: React.FC<{
         disabled={!parentA || !parentB || parentA.key === parentB.key || screening}
         className="w-full py-2.5 text-[11px] font-bold uppercase tracking-wider rounded bg-white text-black disabled:opacity-30 disabled:cursor-not-allowed"
       >
-        Breed · 交配する
+        {t('play.generation.breedButton')}
       </button>
       {children.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-2">
@@ -488,7 +490,7 @@ export const BreedingSection: React.FC<{
             disabled={screening || !onApplyConfig}
             className="rounded border border-white/20 px-3 py-1.5 text-[10px] tracking-wider text-white/80 transition-colors hover:bg-white/10 disabled:opacity-40"
           >
-            {screening ? 'スクリーニング中…' : 'スクリーニング（実測）'}
+            {screening ? t('play.generation.screeningInProgress') : t('play.generation.screeningButton')}
           </button>
           <button
             type="button"
@@ -497,7 +499,7 @@ export const BreedingSection: React.FC<{
             disabled={screening || children.length <= 2}
             className="rounded border border-white/20 px-3 py-1.5 text-[10px] tracking-wider text-white/80 transition-colors hover:bg-white/10 disabled:opacity-40"
           >
-            下位半分を淘汰
+            {t('play.generation.cullButton')}
           </button>
           <button
             type="button"
@@ -506,7 +508,7 @@ export const BreedingSection: React.FC<{
             disabled={screening}
             className="rounded border border-white/20 px-3 py-1.5 text-[10px] tracking-wider text-white/80 transition-colors hover:bg-white/10 disabled:opacity-40"
           >
-            最上位2件を次世代の親に
+            {t('play.generation.adoptTopButton')}
           </button>
           {labNote ? <span className="w-full text-[10px] text-emerald-300/90" data-testid="evo-note">{labNote}</span> : null}
         </div>
@@ -525,9 +527,9 @@ export const BreedingSection: React.FC<{
                   {child.config.layer2Type} / {child.config.layer3Type}
                 </div>
                 <div className="mt-1 text-[9px] uppercase tracking-widest text-white/35">
-                  適応度 {scoreChild(child.config).score}
+                  {t('play.generation.fitnessLabel', { score: scoreChild(child.config).score })}
                   {screenResults[child.key]
-                    ? ` · 実測 lit ${screenResults[child.key].litPct}% / 輝度 ${screenResults[child.key].meanLum}`
+                    ? t('play.generation.measuredSuffix', { lit: screenResults[child.key].litPct, lum: screenResults[child.key].meanLum })
                     : ''}
                 </div>
                 <div className="mt-3 grid grid-cols-4 gap-1">
@@ -535,19 +537,19 @@ export const BreedingSection: React.FC<{
                     onClick={() => onApplyConfig?.(child.config)}
                     className="py-1.5 text-[9px] font-bold uppercase rounded border border-white/20 hover:bg-white/10"
                   >
-                    試す
+                    {t('play.generation.tryButton')}
                   </button>
                   <button
                     onClick={() => adoptAsParent(child, 'A')}
                     className="py-1.5 text-[9px] font-bold uppercase rounded border border-white/20 hover:bg-white/10"
                   >
-                    親A
+                    {t('play.generation.parentAButton')}
                   </button>
                   <button
                     onClick={() => adoptAsParent(child, 'B')}
                     className="py-1.5 text-[9px] font-bold uppercase rounded border border-white/20 hover:bg-white/10"
                   >
-                    親B
+                    {t('play.generation.parentBButton')}
                   </button>
                   <button
                     onClick={() => {
@@ -557,7 +559,7 @@ export const BreedingSection: React.FC<{
                     disabled={isPublicLibrary || isSaved || !onSaveBredPreset}
                     className="py-1.5 text-[9px] font-bold uppercase rounded bg-white text-black disabled:opacity-30 disabled:cursor-not-allowed"
                   >
-                    {isSaved ? '保存済' : '保存'}
+                    {isSaved ? t('play.generation.savedButton') : t('play.generation.saveButton')}
                   </button>
                 </div>
               </div>
@@ -566,7 +568,7 @@ export const BreedingSection: React.FC<{
         </div>
       )}
       {isPublicLibrary && (
-        <p className="mt-3 text-[10px] text-white/40">Public build では保存できません（試す・交配は可能です）。</p>
+        <p className="mt-3 text-[10px] text-white/40">{t('play.generation.publicBuildNoSave')}</p>
       )}
     </section>
   );

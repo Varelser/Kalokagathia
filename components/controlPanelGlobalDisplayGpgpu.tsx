@@ -24,6 +24,7 @@ import {
   serializeMaterialLayers,
   type MaterialLayerDef,
 } from '../lib/gpgpuMaterialLayers';
+import { useT } from '../lib/i18n';
 
 /** Distribution operators + shader seed (Grammar 2.0 stage 2,
  *  B5): the operator layer over the shape law (JSON list,
@@ -152,13 +153,14 @@ const PlacementBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, upd
 };
 
 const DistributionSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const [distDraft, setDistDraft] = React.useState<string | null>(null);
   const resolvedOps = resolveDistributionOps(config);
   return (
     <>
-      <div className="mb-2 mt-3 text-[10px] uppercase tracking-widest font-medium opacity-70">Distribution Operators （分布演算子 — 文法2.0第2段B5）</div>
+      <div className="mb-2 mt-3 text-[10px] uppercase tracking-widest font-medium opacity-70">{t('global.gpgpu.distributionHeading')}</div>
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        形状法則で置いた点に、分布を変える演算を順に重ねます（ベイクとリスポーンの両方に同じ層がかかります）。power = 半径の冪（a: 指数）、invert = 半径の反転、stratify = 層化（a: 帯の数）、cluster = 方位のクラスタ（a: セクタ数、b: 強さ）。現在 {resolvedOps.length} 演算子が有効です。
+        {t('global.gpgpu.distributionNote', { count: resolvedOps.length })}
       </div>
       <textarea
         value={distDraft ?? config.gpgpuEmitDistribution}
@@ -174,12 +176,12 @@ const DistributionSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config
           onClick={() => { updateConfig('gpgpuEmitDistribution', distDraft); setDistDraft(null); }}
           className="mt-1 rounded border border-white/25 px-2 py-1 text-[10px] text-white/85 hover:border-white/50"
         >
-          演算子を適用
+          {t('global.gpgpu.applyOperators')}
         </button>
       )}
-      <Slider label="Shader Seed （シェーダ側シード・opt-in）" value={config.gpgpuShaderSeed} min={0} max={1000} step={1} onChange={(v) => updateConfig('gpgpuShaderSeed', v)} />
+      <Slider label={t('global.gpgpu.shaderSeed')} value={config.gpgpuShaderSeed} min={0} max={1000} step={1} onChange={(v) => updateConfig('gpgpuShaderSeed', v)} />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        0（既定）では何も変わりません。0 以外にするとリスポーンのハッシュ位相にシードが届き、再配置の散らばりがシード依存になります（CPU 側ベイクのシード gpgpuSeed とは別系統です）。
+        {t('global.gpgpu.shaderSeedNote')}
       </div>
     </>
   );
@@ -362,7 +364,9 @@ const MaterialLayersSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ conf
 export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps> = ({
   config,
   updateConfig,
-}) => (
+}) => {
+  const t = useT();
+  return (
   <>
     <div className="mt-5 rounded border border-white/10 bg-white/5 p-3">
       <div className="mb-3 text-[10px] uppercase tracking-widest font-bold text-white/70">GPGPU Layer (GPU Particles)</div>
@@ -384,7 +388,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
             ]}
             onChange={(v) => updateConfig('gpgpuExecutionPreference', v)}
           />
-          <div className="mt-2 text-[10px] leading-relaxed text-white/55">WebGPU を要求しても、未対応の GPGPU 機能が有効な場合は自動で WebGL にフォールバックします。Diagnostics を有効にすると unsupported features を確認できます。</div>
+          <div className="mt-2 text-[10px] leading-relaxed text-white/55">{t('global.gpgpu.webgpuFallback')}</div>
           <div className="mt-4 border-t border-white/10 pt-4">
             <Toggle
               label="Execution Diagnostics"
@@ -445,7 +449,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
           />
           {config.gpgpuEmitShape === 'light' && (
             <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-              Light 形状は下の 3D Light の位置から放出します（ライト自体の On/Off とは独立です）。
+              {t('global.gpgpu.lightShapeNote')}
             </div>
           )}
           <Toggle
@@ -461,7 +465,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
             onChange={(v) => updateConfig('gpgpuRespawnShape', v)}
           />
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-            リスポーン（寿命・キルでの再配置）の形状です。Auto は従来配置（原点の球、Emit Shape が Light の時はライト位置）。形状を指定するとベイクと同じ形状法則で再配置します。
+            {t('global.gpgpu.respawnShapeNote')}
           </div>
           <DistributionSection config={config} updateConfig={updateConfig} />
           <div className="mb-2 mt-3 text-[10px] uppercase tracking-widest font-medium opacity-70">Emitter Frame</div>
@@ -473,9 +477,9 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
           <Slider label="Emitter Rot Z" value={config.gpgpuEmitterRotZ} min={-180} max={180} step={5} onChange={(v) => updateConfig('gpgpuEmitterRotZ', v)} />
           <Slider label="Emitter Scale" value={config.gpgpuEmitterScale} min={0.1} max={10} step={0.1} onChange={(v) => updateConfig('gpgpuEmitterScale', v)} />
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-            エミッタ座標系（位置・回転・スケール）です。ベイク初期配置とリスポーンの両方に同じ変換がかかります（速度にはかかりません）。全て既定値のときは従来と同一です。
+            {t('global.gpgpu.emitterFrameNote')}
           </div>
-          <div className="mb-2 mt-3 text-[10px] uppercase tracking-widest font-medium opacity-70">Emitter Initial Velocity （初速 — 文法2.0第2段E2）</div>
+          <div className="mb-2 mt-3 text-[10px] uppercase tracking-widest font-medium opacity-70">{t('global.gpgpu.emitterVelHeading')}</div>
           <Toggle
             label="Initial Velocity Mode"
             value={config.gpgpuEmitterVelMode}
@@ -490,14 +494,14 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
               <Slider label="Vel Dir X" value={config.gpgpuEmitterVelDirX} min={-1} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuEmitterVelDirX', v)} />
               <Slider label="Vel Dir Y" value={config.gpgpuEmitterVelDirY} min={-1} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuEmitterVelDirY', v)} />
               <Slider label="Vel Dir Z" value={config.gpgpuEmitterVelDirZ} min={-1} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuEmitterVelDirZ', v)} />
-              <Slider label="Vel Speed （初速・直接指定）" value={config.gpgpuEmitterVelSpeed} min={0} max={50} step={0.1} onChange={(v) => updateConfig('gpgpuEmitterVelSpeed', v)} />
-              <Slider label="Vel Spread （初速の広がり）" value={config.gpgpuEmitterVelSpread} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuEmitterVelSpread', v)} />
+              <Slider label={t('global.gpgpu.velSpeed')} value={config.gpgpuEmitterVelSpeed} min={0} max={50} step={0.1} onChange={(v) => updateConfig('gpgpuEmitterVelSpeed', v)} />
+              <Slider label={t('global.gpgpu.velSpread')} value={config.gpgpuEmitterVelSpread} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuEmitterVelSpread', v)} />
             </>
           )}
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-            Directed はスポーンイベントの初速指定を一般化したものです。ベイク初速と、放出ゲートの解放フレーム（バーストで絞った粒子が生まれる瞬間）に適用されます。年齢リスポーンでは従来どおり速度リセットはしません。Cube は従来同一です。
+            {t('global.gpgpu.emitterVelNote')}
           </div>
-          <div className="mb-2 mt-3 text-[10px] uppercase tracking-widest font-medium opacity-70">Emission Source （放出源 — 文法2.0第2段E3）</div>
+          <div className="mb-2 mt-3 text-[10px] uppercase tracking-widest font-medium opacity-70">{t('global.gpgpu.emissionSourceHeading')}</div>
           <ModuleStackSection config={config} updateConfig={updateConfig} />
           <Toggle
             label="Emit Source"
@@ -538,16 +542,16 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
             </>
           )}
           {config.gpgpuEmitSource === 'path' && (
-            <Slider label="Path Speed （パス接線方向の初速）" value={config.gpgpuEmitPathSpeed} min={0} max={50} step={0.5} onChange={(v) => updateConfig('gpgpuEmitPathSpeed', v)} />
+            <Slider label={t('global.gpgpu.pathSpeed')} value={config.gpgpuEmitPathSpeed} min={0} max={50} step={0.5} onChange={(v) => updateConfig('gpgpuEmitPathSpeed', v)} />
           )}
           <Toggle
-            label="Emit Mask （マスクで発生を制限）"
+            label={t('global.gpgpu.emitMask')}
             value={config.gpgpuEmitMaskEnabled}
             options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
             onChange={(v) => updateConfig('gpgpuEmitMaskEnabled', v)}
           />
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-            発生源です。Shape は従来の形状法則（Emit Shape）。Morph Cloud はモーフ目標のサンプル雲から発生します（モーフ On/Off とは独立に雲をベイクします）。Bitmap はレイヤー2のメディア輝度マップから雲を作ります。Path はステアリングのパス点列（Path Follow と同じ資産）の上に発生し、ベイク初速はパスの接線方向です（リスポーンでは速度リセットなし、従来どおり）。Emit Mask はラスタマスク（Mask の設定）で発生位置を制限します: ベイク側はマスクグリッド、リスポーン側はマスクテクスチャ（Mask Source が必要）で判定します。Shape + Mask Off は従来同一です。
+            {t('global.gpgpu.emissionSourceNote')}
           </div>
           <div className="mb-2 mt-3 text-[10px] uppercase tracking-widest font-medium opacity-70">Secondary Emission （二次放出 — 泡・飛沫の生成文法）</div>
           <div className="mb-1 text-[9px] font-medium uppercase tracking-wider opacity-60">Secondary Emission Rules (JSON)</div>
@@ -573,9 +577,9 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
           <Slider label="Seed" value={config.gpgpuSeed} min={0} max={999} step={1} onChange={(v) => updateConfig('gpgpuSeed', v)} />
           <Slider label="Particle Size" value={config.gpgpuSize} min={0.5} max={10} step={0.1} onChange={(v) => updateConfig('gpgpuSize', v)} />
           <Slider label="Speed" value={config.gpgpuSpeed} min={0.1} max={5} step={0.1} onChange={(v) => updateConfig('gpgpuSpeed', v)} />
-          <Slider label="Time Scale (全体)" value={config.timeScale} min={-2} max={3} step={0.05} onChange={(v) => updateConfig('timeScale', v)} />
+          <Slider label={t('global.gpgpu.timeScale')} value={config.timeScale} min={-2} max={3} step={0.05} onChange={(v) => updateConfig('timeScale', v)} />
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-            レイヤーと GPGPU の時間の進み方を全体で拡縮します（Kinetix timeScale）。負値で逆再生。決定論的レンダー書き出し中は自動で 1 に固定されます。
+            {t('global.gpgpu.timeScaleNote')}
           </div>
           <Slider label="Opacity" value={config.gpgpuOpacity} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuOpacity', v)} />
           <Toggle label="Density Compensation" value={config.gpgpuDensityCompEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuDensityCompEnabled', v)} />
@@ -583,7 +587,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
             <Slider label="Density Target ρ" value={config.gpgpuDensityCompTarget} min={0.05} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuDensityCompTarget', v)} />
           )}
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-            密度補償は粒子数・点サイズ・画面サイズが変わっても見かけの濃度を目標密度ρに揃えます（下げる方向のみ、上限1.0）。対象は points と solids です。
+            {t('global.gpgpu.densityCompNote')}
           </div>
           <div className="mb-4">
             <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">GPGPU Color</div>
@@ -607,7 +611,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
               onChange={(v) => updateConfig('gpgpuLightEnabled', v)}
             />
             <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-              粒子の描画輝度だけを変える3Dライトです（物理には干渉しません）。PostFx の Lux とは別物です。
+              {t('global.gpgpu.lightNote')}
             </div>
             {(config.gpgpuLightEnabled || config.gpgpuEmitShape === 'light') && (
               <>
@@ -639,7 +643,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
             <div className="mt-3 border-t border-white/10 pt-3">
               <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">Light Units 2-4 (E4)</div>
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                追加の点光源です（コーンなし）。有効なユニットは描画輝度へ合成され、シャドウ（遮蔽マップ近似）の遮蔽ベイクにも光源として接続されます。体積光・軌跡・シャドウマップは Unit 1 専用のままです。
+                {t('global.gpgpu.lightUnitsNote')}
               </div>
               {([2, 3, 4] as const).map((n) => {
                 const p = `gpgpuLight${n}` as 'gpgpuLight2' | 'gpgpuLight3' | 'gpgpuLight4';
@@ -667,26 +671,26 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
               })}
               <div className="mt-2">
                 <Toggle
-                  label="Emit Light Unit (発生源)"
+                  label={t('global.gpgpu.emitLightUnit')}
                   value={config.gpgpuEmitLightUnit}
                   options={[{ label: '1', val: 1 }, { label: '2', val: 2 }, { label: '3', val: 3 }, { label: '4', val: 4 }]}
                   onChange={(v) => updateConfig('gpgpuEmitLightUnit', v)}
                 />
                 <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                  発生形状 light がどのユニットの位置から生むかです（ユニットの On/Off とは独立した位置参照です）。
+                  {t('global.gpgpu.emitLightUnitNote')}
                 </div>
               </div>
             </div>
             <div className="mt-3 border-t border-white/10 pt-3">
               <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">Light Volume / Trail (Phase Y)</div>
               <Toggle
-                label="Volume Enabled (見える光)"
+                label={t('global.gpgpu.volumeEnabled')}
                 value={config.gpgpuLightVolumeEnabled}
                 options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
                 onChange={(v) => updateConfig('gpgpuLightVolumeEnabled', v)}
               />
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                ライトの位置に体積光を描きます（描画のみ）。既定では深度との交差・遮蔽はしないため、輪郭は Softness でぼかします（下の Depth Intersect を上げると交差します）。PostFx の Lux とは別物です。
+                {t('global.gpgpu.volumeNote')}
               </div>
               {config.gpgpuLightVolumeEnabled && (
                 <>
@@ -699,28 +703,28 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
                   <Slider label="Volume Intensity" value={config.gpgpuLightVolumeIntensity} min={0} max={3} step={0.05} onChange={(v) => updateConfig('gpgpuLightVolumeIntensity', v)} />
                   <Slider label="Volume Length / Radius" value={config.gpgpuLightVolumeLength} min={0} max={500} step={5} onChange={(v) => updateConfig('gpgpuLightVolumeLength', v)} />
                   {config.gpgpuLightVolumeShape === 'cone' && (
-                    <Slider label="Volume Angle (deg, 半角)" value={config.gpgpuLightVolumeAngle} min={1} max={89} step={1} onChange={(v) => updateConfig('gpgpuLightVolumeAngle', v)} />
+                    <Slider label={t('global.gpgpu.volumeAngle')} value={config.gpgpuLightVolumeAngle} min={1} max={89} step={1} onChange={(v) => updateConfig('gpgpuLightVolumeAngle', v)} />
                   )}
                   <Slider label="Volume Steps (1-32)" value={config.gpgpuLightVolumeSteps} min={1} max={32} step={1} onChange={(v) => updateConfig('gpgpuLightVolumeSteps', Math.round(v))} />
                   <Slider label="Volume Softness" value={config.gpgpuLightVolumeSoftness} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuLightVolumeSoftness', v)} />
                 </>
               )}
-              <Slider label="Depth Occlusion （深度遮蔽・Phase 16）" value={config.gpgpuDepthOcclusion} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuDepthOcclusion', v)} />
+              <Slider label={t('global.gpgpu.depthOcclusion')} value={config.gpgpuDepthOcclusion} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuDepthOcclusion', v)} />
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                シーン深度で体積光と PostFx の Lux コーンを減衰させます（深度を書く不透明メッシュの背後に漏れません）。0 では深度キャプチャ自体を行わず従来と同一です。深度を書かない描画（粒子・加算パス等）は遮蔽しません。
+                {t('global.gpgpu.depthOcclusionNote')}
               </div>
-              <Slider label="Volume Depth Intersect （体積光の深度交差・WP7相B）" value={config.gpgpuLightVolumeDepthIntersect} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuLightVolumeDepthIntersect', v)} />
+              <Slider label={t('global.gpgpu.volumeDepthIntersect')} value={config.gpgpuLightVolumeDepthIntersect} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuLightVolumeDepthIntersect', v)} />
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                体積光のビームがシーン幾何と交差する分だけ減衰させます（視線コードの見える割合で蓄積を切り取ります）。0 では従来のフラグメント文字列のまま同一です。このキーだけでも深度キャプチャは行われます。
+                {t('global.gpgpu.volumeDepthIntersectNote')}
               </div>
               <Toggle
-                label="Light Trail (ライト軌跡リボン)"
+                label={t('global.gpgpu.lightTrail')}
                 value={config.gpgpuLightTrailEnabled}
                 options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
                 onChange={(v) => updateConfig('gpgpuLightTrailEnabled', v)}
               />
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                ライトが動いた軌跡をリボンとして描きます（粒子への影響はありません）。ライト位置を動かすと軌跡が伸びます。
+                {t('global.gpgpu.lightTrailNote')}
               </div>
               {config.gpgpuLightTrailEnabled && (
                 <>
@@ -738,7 +742,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
                 onChange={(v) => updateConfig('gpgpuPbrEnabled', v)}
               />
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                Principled BSDFコア（GGX＋Schlick＋クリアコート＋表面下散乱＋手続き環境IBL）で対象の描画をシェーディングします。直接光は上の 3D ライト（位置・強さ・半径）を使います。既定OFFで、OFFの間は従来と完全同一です。
+                {t('global.gpgpu.pbrNote')}
               </div>
               {config.gpgpuPbrEnabled && (
                 <>
@@ -773,13 +777,13 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
             <div className="mt-3 border-t border-white/10 pt-3">
               <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">PBR Render (PBR-2)</div>
               <Toggle
-                label="Render Full (PT書き出し)"
+                label={t('global.gpgpu.renderFull')}
                 value={config.gpgpuPbrRenderFull}
                 options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
                 onChange={(v) => updateConfig('gpgpuPbrRenderFull', v)}
               />
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                書き出しにWebGPUパストレーシング（球＋地面／粒子クラウド、AOV 6種、動画の回転＋モーションブラー）を使います。マテリアルとライトは上の PBR Material と 3D ライトを使います。既定OFFで、OFFの間は従来と完全同一です。
+                {t('global.gpgpu.pbrRenderNote')}
               </div>
               {config.gpgpuPbrRenderFull && (
                 <>
@@ -791,11 +795,11 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
             <div className="mt-3 border-t border-white/10 pt-3">
               <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">PBR Extensions (PBR-3)</div>
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                書き出しレンダーの拡張群（PT拡張 B1〜B9）です。全て既定で従来形（PBR-2の振る舞い）になり、ONにしたものだけが効きます。ライトの個別編集は別ウィンドウで行います（この節はプリセットまで）。
+                {t('global.gpgpu.pbrExtensionsNote')}
               </div>
-              <div className="mt-2 text-[9px] uppercase tracking-widest opacity-60">表面下・表面模様（質感）</div>
+              <div className="mt-2 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpu.textureHeading')}</div>
               <Toggle
-                label="SSS Enabled（表面下散乱）"
+                label={t('global.gpgpu.sssEnabled')}
                 value={config.gpgpuPbrSssEnabled}
                 options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
                 onChange={(v) => updateConfig('gpgpuPbrSssEnabled', v)}
@@ -804,7 +808,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
                 <Slider label="SSS Radius" value={config.gpgpuPbrSssRadius} min={0.05} max={10} step={0.05} onChange={(v) => updateConfig('gpgpuPbrSssRadius', v)} />
               )}
               <Toggle
-                label="Texture Mode（表面模様）"
+                label={t('global.gpgpu.textureMode')}
                 value={config.gpgpuPbrTexMode}
                 options={[{ label: 'None', val: 'none' as const }, { label: 'Checker', val: 'checker' as const }, { label: 'Bands', val: 'bands' as const }]}
                 onChange={(v) => updateConfig('gpgpuPbrTexMode', v)}
@@ -815,9 +819,9 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
                   <Slider label="Texture Strength" value={config.gpgpuPbrTexStrength} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPbrTexStrength', v)} />
                 </>
               )}
-              <div className="mt-2 text-[9px] uppercase tracking-widest opacity-60">品質・AOV（書き出し）</div>
+              <div className="mt-2 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpu.qualityHeading')}</div>
               <Toggle
-                label="Adaptive Sampling（適応）"
+                label={t('global.gpgpu.adaptiveSampling')}
                 value={config.gpgpuPbrRenderAdaptive}
                 options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
                 onChange={(v) => updateConfig('gpgpuPbrRenderAdaptive', v)}
@@ -832,7 +836,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
                 onChange={(v) => updateConfig('gpgpuPbrRenderDenoise', v)}
               />
               <Toggle
-                label="Spectral（ヒーロー波長）"
+                label={t('global.gpgpu.spectral')}
                 value={config.gpgpuPbrRenderSpectral}
                 options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
                 onChange={(v) => updateConfig('gpgpuPbrRenderSpectral', v)}
@@ -847,7 +851,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
                 onChange={(v) => updateConfig('gpgpuPbrRenderCryptomatte', v)}
               />
               <Toggle
-                label="ReSTIR Direct（リザーバ核）"
+                label={t('global.gpgpu.restirDirect')}
                 value={config.gpgpuPbrRenderRestir}
                 options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
                 onChange={(v) => updateConfig('gpgpuPbrRenderRestir', v)}
@@ -861,7 +865,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
               {config.gpgpuPbrRenderCausticMode === 'physical' && (
                 <Slider label="Caustic Scale" value={config.gpgpuPbrRenderCausticScale} min={0} max={10000} step={10} onChange={(v) => updateConfig('gpgpuPbrRenderCausticScale', v)} />
               )}
-              <div className="mt-2 text-[9px] uppercase tracking-widest opacity-60">環境／ライト</div>
+              <div className="mt-2 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpu.envLightHeading')}</div>
               <Toggle
                 label="Light Preset"
                 value={config.gpgpuPbrLightPreset}
@@ -869,7 +873,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
                 onChange={(v) => updateConfig('gpgpuPbrLightPreset', v)}
               />
               <Toggle
-                label="Fog Enabled（霧・媒質）"
+                label={t('global.gpgpu.fogEnabled')}
                 value={config.gpgpuPbrFogEnabled}
                 options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
                 onChange={(v) => updateConfig('gpgpuPbrFogEnabled', v)}
@@ -895,57 +899,57 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
             <div className="mt-3 border-t border-white/10 pt-3">
               <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">Shadow / Fog Self-Shadow (Phase Z)</div>
               <Toggle
-                label="Shadow Enabled (シャドウ（遮蔽マップ近似）)"
+                label={t('global.gpgpu.shadowEnabled')}
                 value={config.gpgpuShadowEnabled}
                 options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
                 onChange={(v) => updateConfig('gpgpuShadowEnabled', v)}
               />
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                地形と OBJ から 3D ライトへの遮蔽をベイクし、粒子・地形・体積光を減衰させます。本格的なシャドウマップではなく遮蔽マップによる近似です。遮蔽はライトオブジェクトに対してのみ適用されます。
+                {t('global.gpgpu.shadowNote')}
               </div>
               {config.gpgpuShadowEnabled && (
                 <>
                   <Slider label="Shadow Strength" value={config.gpgpuShadowStrength} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuShadowStrength', v)} />
                   <Slider label="Shadow Softness" value={config.gpgpuShadowSoftness} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuShadowSoftness', v)} />
                   <Toggle
-                    label="Source: Terrain (地形を遮蔽源)"
+                    label={t('global.gpgpu.shadowSourceTerrain')}
                     value={config.gpgpuShadowSourceTerrain}
                     options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
                     onChange={(v) => updateConfig('gpgpuShadowSourceTerrain', v)}
                   />
                   <Toggle
-                    label="Source: OBJ (OBJ を遮蔽源)"
+                    label={t('global.gpgpu.shadowSourceObj')}
                     value={config.gpgpuShadowSourceObj}
                     options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
                     onChange={(v) => updateConfig('gpgpuShadowSourceObj', v)}
                   />
                 </>
               )}
-              <Slider label="Fog Self-Shadow (煙・霧の自己影)" value={config.gpgpuFogSelfShadow} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuFogSelfShadow', v)} />
+              <Slider label={t('global.gpgpu.fogSelfShadow')} value={config.gpgpuFogSelfShadow} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuFogSelfShadow', v)} />
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                ボリューメトリック煙の内部で、ライト方向の密度積分により反対側が沈みます（Volumetric 表示用）。炎の色・温度はモノクロ方針のため対象外です。
+                {t('global.gpgpu.fogSelfShadowNote')}
               </div>
               {config.gpgpuFogSelfShadow > 0 && (
                 <Slider label="Fog Shadow Steps (1-16)" value={config.gpgpuFogShadowSteps} min={1} max={16} step={1} onChange={(v) => updateConfig('gpgpuFogShadowSteps', Math.round(v))} />
               )}
-              <Slider label="Fog Multi-Scatter （多重散乱近似・基-7）" value={config.gpgpuFogMultiScatter} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuFogMultiScatter', v)} />
-              <Slider label="Fog Phase G （位相関数・基-7）" value={config.gpgpuFogPhaseG} min={-0.9} max={0.9} step={0.05} onChange={(v) => updateConfig('gpgpuFogPhaseG', v)} />
+              <Slider label={t('global.gpgpu.fogMultiScatter')} value={config.gpgpuFogMultiScatter} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuFogMultiScatter', v)} />
+              <Slider label={t('global.gpgpu.fogPhaseG')} value={config.gpgpuFogPhaseG} min={-0.9} max={0.9} step={0.05} onChange={(v) => updateConfig('gpgpuFogPhaseG', v)} />
               <div className="mt-3 border-t border-white/10 pt-3">
-                <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">Shadow Map (シャドウマップ)</div>
+                <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">{t('global.gpgpu.shadowMapHeading')}</div>
                 <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                  3D ライトの視点から実深度を描き直す本方式です（上の遮蔽マップ近似とは別物）。第1段では地形メッシュだけが影を受け、粒子は影を落としません。
+                  {t('global.gpgpu.shadowMapNote')}
                 </div>
                 <Slider label="Shadow Map Strength" value={config.gpgpuShadowMapStrength} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuShadowMapStrength', v)} />
                 {config.gpgpuShadowMapStrength > 0 && (
                   <>
                     <Slider label="Shadow Map Bias" value={config.gpgpuShadowMapBias} min={0} max={0.01} step={0.0001} onChange={(v) => updateConfig('gpgpuShadowMapBias', v)} />
                     <Slider label="Shadow Map Softness (texels)" value={config.gpgpuShadowMapSoftness} min={0} max={4} step={0.25} onChange={(v) => updateConfig('gpgpuShadowMapSoftness', v)} />
-                    <Toggle label="Cast Particles （粒子が影を落とす・自己影、第4段S4）" value={config.gpgpuShadowMapCastParticles} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuShadowMapCastParticles', v)} />
+                    <Toggle label={t('global.gpgpu.castParticles')} value={config.gpgpuShadowMapCastParticles} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuShadowMapCastParticles', v)} />
                     {config.gpgpuShadowMapCastParticles && (
                       <Slider label="Shadow Map Particle Size" value={config.gpgpuShadowMapParticleSize} min={0.1} max={8} step={0.05} onChange={(v) => updateConfig('gpgpuShadowMapParticleSize', v)} />
                     )}
                     <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                      自己影: ジオメトリ配置は実寸のインスタンス深度、ポイントは円形の深度スプライトで影を落とします。Particle Size はポイントのスプライト径の倍率で、ジオメトリ配置の影には効きません。
+                      {t('global.gpgpu.shadowMapSelfNote')}
                     </div>
                   </>
                 )}
@@ -974,4 +978,5 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
       )}
     </div>
   </>
-);
+  );
+};

@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { Slider, Toggle } from './controlPanelParts';
+import { useT, type UiStringId } from '../lib/i18n';
 import { AGE_CURVE_POINT_MAX, AGE_CURVE_PRESETS, normalizeAgeCurvePoints } from '../lib/ageCurve';
 import { extractLumaMap, extractTextLumaMap } from './controlPanelPartsSourceMediaUtils';
 import { textLayoutOptionsFromTextMap } from '../lib/textColumnLayout';
@@ -159,38 +160,38 @@ export function downscaledDataUrl(img: HTMLImageElement, maxPx: number): string 
  * silent fallback.
  */
 
-const DERIVED_KIND_LABELS: Record<TerrainDerivedMapKind, string> = {
-  normal: '法線',
-  slope: '勾配',
-  curvature: '曲率',
-  flow: '流量',
-  deposit: '堆積',
-  erosion: '侵食量',
-  moisture: '湿り気',
+const DERIVED_KIND_LABELS: Record<TerrainDerivedMapKind, UiStringId> = {
+  normal: 'global.gpgpuForcesMapBlocks.derivedKind.normal',
+  slope: 'global.gpgpuForcesMapBlocks.derivedKind.slope',
+  curvature: 'global.gpgpuForcesMapBlocks.derivedKind.curvature',
+  flow: 'global.gpgpuForcesMapBlocks.derivedKind.flow',
+  deposit: 'global.gpgpuForcesMapBlocks.derivedKind.deposit',
+  erosion: 'global.gpgpuForcesMapBlocks.derivedKind.erosion',
+  moisture: 'global.gpgpuForcesMapBlocks.derivedKind.moisture',
 };
 
 /** Generalized derived sources (Layer 1 WP7 phase E): the
  *  differential kinds off non-terrain height material. */
-const GENERALIZED_SOURCE_LABELS: Record<GeneralizedDerivedSourceId, string> = {
-  noise: 'ノイズ場',
-  drawn: '手描きグリッド',
-  image: '画像グリッド',
+const GENERALIZED_SOURCE_LABELS: Record<GeneralizedDerivedSourceId, UiStringId> = {
+  noise: 'global.gpgpuForcesMapBlocks.generalizedSource.noise',
+  drawn: 'global.gpgpuForcesMapBlocks.generalizedSource.drawn',
+  image: 'global.gpgpuForcesMapBlocks.generalizedSource.image',
 };
 
-const AF_SOURCE_KIND_LABELS: Record<AfMapSourceKind, string> = {
-  text: '文字',
-  path: 'パス',
-  edge: 'エッジ',
-  noise: 'ノイズ場（静的スライス）',
+const AF_SOURCE_KIND_LABELS: Record<AfMapSourceKind, UiStringId> = {
+  text: 'global.gpgpuForcesMapBlocks.afKind.text',
+  path: 'global.gpgpuForcesMapBlocks.afKind.path',
+  edge: 'global.gpgpuForcesMapBlocks.afKind.edge',
+  noise: 'global.gpgpuForcesMapBlocks.afKind.noise',
   // GS-07 premise work: the flow field is a 2-component vector
   // field consumed by the dedicated flow force — it resolves
   // through the supply but is not offered in the scalar source
   // picker (AF_SOURCE_KINDS below stays unchanged).
-  flow: '映像フロー場',
+  flow: 'global.gpgpuForcesMapBlocks.afKind.flow',
   // E02: the reaction-diffusion field is a LIVE supply (the
   // simulation's current texture), offered in the picker; the
   // layer-3 variant rides the extra button below.
-  reaction: '反応拡散場',
+  reaction: 'global.gpgpuForcesMapBlocks.afKind.reaction',
 };
 
 const AF_SOURCE_KINDS: readonly AfMapSourceKind[] = ['text', 'path', 'edge', 'noise', 'reaction'];
@@ -218,9 +219,11 @@ const AfSourceButtons: React.FC<{
    *  the layer-3 TextMap settings. Optional like the reaction
    *  variant — blocks pass it to offer the second layer's text. */
   onPickTextLayer3?: () => void;
-}> = ({ source, onPick, onPickFill, onPickReactionLayer3, onPickTextLayer3 }) => (
+}> = ({ source, onPick, onPickFill, onPickReactionLayer3, onPickTextLayer3 }) => {
+  const t = useT();
+  return (
   <div className="mt-2 flex flex-wrap items-center gap-1.5">
-    <span className="text-[9px] font-bold uppercase tracking-widest text-white/40">内部供給</span>
+    <span className="text-[9px] font-bold uppercase tracking-widest text-white/40">{t('global.gpgpuForcesMapBlocks.internalSupply')}</span>
     {AF_SOURCE_KINDS.map((kind) => {
       const active = parseAfMapSource(source) === kind
         && (kind !== 'path' || parsePathRasterFillMode(source) === 'none')
@@ -232,7 +235,7 @@ const AfSourceButtons: React.FC<{
           onClick={() => onPick(kind)}
           className={`rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-widest transition-colors ${active ? 'border-white/70 bg-white/20 text-white' : 'border-white/15 text-white/60 hover:bg-white/10'}`}
         >
-          {AF_SOURCE_KIND_LABELS[kind]}
+          {t(AF_SOURCE_KIND_LABELS[kind])}
         </button>
       );
     })}
@@ -241,7 +244,7 @@ const AfSourceButtons: React.FC<{
         onClick={onPickReactionLayer3}
         className={`rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-widest transition-colors ${source === REACTION_FIELD_LAYER3_SOURCE ? 'border-white/70 bg-white/20 text-white' : 'border-white/15 text-white/60 hover:bg-white/10'}`}
       >
-        反応拡散場（レイヤー3）
+        {t('global.gpgpuForcesMapBlocks.reactionFieldLayer3')}
       </button>
     )}
     {onPickTextLayer3 && (
@@ -263,14 +266,15 @@ const AfSourceButtons: React.FC<{
               onClick={() => onPickFill(mode)}
               className={`rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-widest transition-colors ${active ? 'border-white/70 bg-white/20 text-white' : 'border-white/15 text-white/60 hover:bg-white/10'}`}
             >
-              {mode === 'evenodd' ? 'パス塗り（偶奇）' : 'パス塗り（非ゼロ）'}
+              {mode === 'evenodd' ? t('global.gpgpuForcesMapBlocks.pathFillEvenOdd') : t('global.gpgpuForcesMapBlocks.pathFillNonZero')}
             </button>
           );
         })}
       </>
     )}
   </div>
-);
+  );
+};
 
 /** Small picker row for the terrain derived maps (Phase AE):
  *  choosing one stores the sentinel source, which resolves to
@@ -282,10 +286,12 @@ const DerivedSourceButtons: React.FC<{
   onPick: (kind: TerrainDerivedMapKind) => void;
   onPickHandDrawn?: () => void;
   onPickGeneralized?: (source: GeneralizedDerivedSourceId, kind: TerrainDerivedMapKind) => void;
-}> = ({ source, onPick, onPickHandDrawn, onPickGeneralized }) => (
+}> = ({ source, onPick, onPickHandDrawn, onPickGeneralized }) => {
+  const t = useT();
+  return (
   <>
     <div className="mt-2 flex flex-wrap items-center gap-1.5">
-      <span className="text-[9px] font-bold uppercase tracking-widest text-white/40">地形派生</span>
+      <span className="text-[9px] font-bold uppercase tracking-widest text-white/40">{t('global.gpgpuForcesMapBlocks.terrainDerived')}</span>
       {TERRAIN_DERIVED_KINDS.map((kind) => {
         const active = parseTerrainDerivedSource(source) === kind;
         return (
@@ -294,7 +300,7 @@ const DerivedSourceButtons: React.FC<{
             onClick={() => onPick(kind)}
             className={`rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-widest transition-colors ${active ? 'border-white/70 bg-white/20 text-white' : 'border-white/15 text-white/60 hover:bg-white/10'}`}
           >
-            {DERIVED_KIND_LABELS[kind]}
+            {t(DERIVED_KIND_LABELS[kind])}
           </button>
         );
       })}
@@ -303,16 +309,16 @@ const DerivedSourceButtons: React.FC<{
           onClick={onPickHandDrawn}
           className={`rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-widest transition-colors ${source === HAND_DRAWN_MASK_SOURCE ? 'border-white/70 bg-white/20 text-white' : 'border-white/15 text-white/60 hover:bg-white/10'}`}
         >
-          手描きマスク
+          {t('global.gpgpuForcesMapBlocks.handDrawnMask')}
         </button>
       )}
     </div>
     {onPickGeneralized && (
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <span className="text-[9px] font-bold uppercase tracking-widest text-white/40">派生（汎用）</span>
+        <span className="text-[9px] font-bold uppercase tracking-widest text-white/40">{t('global.gpgpuForcesMapBlocks.derivedGeneralized')}</span>
         {GENERALIZED_DERIVED_SOURCES.map((sourceId) => (
           <span key={sourceId} className="flex items-center gap-1">
-            <span className="text-[9px] font-bold uppercase tracking-widest text-white/40">{GENERALIZED_SOURCE_LABELS[sourceId]}</span>
+            <span className="text-[9px] font-bold uppercase tracking-widest text-white/40">{t(GENERALIZED_SOURCE_LABELS[sourceId])}</span>
             {GENERALIZED_DERIVED_KINDS.map((kind) => {
               const parsed = parseGeneralizedDerivedSource(source);
               const active = parsed !== null && parsed.source === sourceId && parsed.kind === kind;
@@ -322,7 +328,7 @@ const DerivedSourceButtons: React.FC<{
                   onClick={() => onPickGeneralized(sourceId, kind)}
                   className={`rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-widest transition-colors ${active ? 'border-white/70 bg-white/20 text-white' : 'border-white/15 text-white/60 hover:bg-white/10'}`}
                 >
-                  {DERIVED_KIND_LABELS[kind]}
+                  {t(DERIVED_KIND_LABELS[kind])}
                 </button>
               );
             })}
@@ -331,7 +337,8 @@ const DerivedSourceButtons: React.FC<{
       </div>
     )}
   </>
-);
+  );
+};
 
 /**
  * Terrain derived maps (Phase AE): previews + PNG export of the
@@ -343,6 +350,7 @@ const DerivedSourceButtons: React.FC<{
  */
 
 export const TerrainDerivedMapsBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const seed = config.gpgpuSeed;
   // Phase 20 stage 3: the previews read the SAME terrain options
   // as the PNG export (terrainOptionsFromConfig — generation
@@ -371,38 +379,38 @@ export const TerrainDerivedMapsBlock: React.FC<GlobalDisplayEffectsSharedProps> 
   };
   return (
     <div className="mt-3 border-t border-white/10 pt-3">
-      <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">Derived Maps （派生マップ・Phase AE）</div>
+      <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuForcesMapBlocks.derivedMapsHeading')}</div>
       <div className="flex flex-wrap gap-2">
         {TERRAIN_DERIVED_KINDS.map((kind) => (
           <div key={kind} className="flex flex-col items-center gap-1">
             {previews[kind]
               ? <img src={previews[kind]} alt="" className="h-16 w-16 rounded border border-white/20 object-cover" />
               : <div className="h-16 w-16 rounded border border-white/20" />}
-            <div className="text-[9px] font-bold uppercase tracking-widest text-white/50">{DERIVED_KIND_LABELS[kind]} {kind}</div>
+            <div className="text-[9px] font-bold uppercase tracking-widest text-white/50">{t(DERIVED_KIND_LABELS[kind])} {kind}</div>
             <button
               onClick={() => exportPng(kind)}
               className="rounded-full border border-white/15 px-2.5 py-1 text-[9px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
             >
-              PNG 書き出し
+              {t('global.gpgpuForcesMapBlocks.pngExport')}
             </button>
           </div>
         ))}
       </div>
-      <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">Slope Force （勾配フォース）</div>
-      <Toggle label="Slope Force （斜面を流れる）" value={config.gpgpuSlopeForceEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuSlopeForceEnabled', v)} />
+      <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuForcesMapBlocks.slopeForceHeading')}</div>
+      <Toggle label={t('global.gpgpuForcesMapBlocks.slopeForceToggle')} value={config.gpgpuSlopeForceEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuSlopeForceEnabled', v)} />
       {config.gpgpuSlopeForceEnabled && (
-        <Slider label="Strength （強さ）" value={config.gpgpuSlopeForceStrength} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuSlopeForceStrength', v)} />
+        <Slider label={t('global.gpgpuForcesMapBlocks.strength')} value={config.gpgpuSlopeForceStrength} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuSlopeForceStrength', v)} />
       )}
-      <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">Flow Force （映像フローフォース）</div>
-      <Toggle label="Flow Force （映像の動きに沿う）" value={config.gpgpuFlowForceEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuFlowForceEnabled', v)} />
+      <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuForcesMapBlocks.flowForceHeading')}</div>
+      <Toggle label={t('global.gpgpuForcesMapBlocks.flowForceToggle')} value={config.gpgpuFlowForceEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuFlowForceEnabled', v)} />
       {config.gpgpuFlowForceEnabled && (
-        <Slider label="Strength （強さ）" value={config.gpgpuFlowForceStrength} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuFlowForceStrength', v)} />
+        <Slider label={t('global.gpgpuForcesMapBlocks.strength')} value={config.gpgpuFlowForceStrength} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuFlowForceStrength', v)} />
       )}
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        映像フローフォースは、レイヤー2の映像／カメラのフレーム間の動きを CPU で推定した場（Lucas-Kanade）に粒子を沿わせます。映像が再生中で推定場が供給されているときだけ効きます。
+        {t('global.gpgpuForcesMapBlocks.flowForceNote')}
       </div>
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        派生マップは高度場から決定的に生成されます（同じ地形パラメータではビット一致）。勾配はこの地形の最大斜度で、曲率は平坦が中グレーになるよう正規化しています。各マップは Layer Maps とラスタマスクのソース選択にある「地形派生」ボタンからも割り当てでき、そちらは画像ではなく地形パラメータに追随する内部供給です。勾配フォースは地形メッシュ有効・平面モードのときだけ効きます（トンネルでは無力）。
+        {t('global.gpgpuForcesMapBlocks.derivedMapsNote')}
       </div>
     </div>
   );
@@ -415,6 +423,7 @@ export const MapSourceBlock: React.FC<{
   config: ParticleConfig;
   updateConfig: GlobalDisplayEffectsSharedProps['updateConfig'];
 }> = ({ title, source, onSource, config, updateConfig }) => {
+  const t = useT();
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
     try {
@@ -430,7 +439,7 @@ export const MapSourceBlock: React.FC<{
       <div className="mb-1 text-[9px] font-bold uppercase tracking-widest text-white/50">{title}</div>
       <div className="flex flex-wrap items-center gap-2">
         <label className="cursor-pointer rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10">
-          画像を開く
+          {t('global.gpgpuForcesMapBlocks.openImage')}
           <input
             type="file"
             accept="image/*"
@@ -448,7 +457,7 @@ export const MapSourceBlock: React.FC<{
               onClick={() => onSource('')}
               className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
             >
-              クリア
+              {t('global.gpgpuForcesMapBlocks.clear')}
             </button>
           </>
         )}
@@ -462,30 +471,30 @@ export const MapSourceBlock: React.FC<{
         onPickTextLayer3={() => onSource(TEXT_RASTER_LAYER3_SOURCE)}
       />
       {parseAfMapSource(source) === 'path' && (
-        <Slider label="Path Stroke Width （パスの線幅）" value={config.gpgpuPathRasterStrokeWidth} min={0.005} max={0.2} step={0.005} onChange={(v) => updateConfig('gpgpuPathRasterStrokeWidth', v)} />
+        <Slider label={t('global.gpgpuForcesMapBlocks.pathStrokeWidth')} value={config.gpgpuPathRasterStrokeWidth} min={0.005} max={0.2} step={0.005} onChange={(v) => updateConfig('gpgpuPathRasterStrokeWidth', v)} />
       )}
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
         {isTerrainDerivedSource(source)
-          ? `地形派生マップ（${DERIVED_KIND_LABELS[parseTerrainDerivedSource(source) ?? 'slope']}）を設定済み: 地形パラメータに追随する内部供給です。`
+          ? t('global.gpgpuForcesMapBlocks.mapTerrainDerivedSet', { kind: t(DERIVED_KIND_LABELS[parseTerrainDerivedSource(source) ?? 'slope']) })
           : isGeneralizedDerivedSource(source)
-          ? `派生マップ（汎用・${GENERALIZED_SOURCE_LABELS[parseGeneralizedDerivedSource(source)?.source ?? 'noise']}の${DERIVED_KIND_LABELS[parseGeneralizedDerivedSource(source)?.kind ?? 'slope']}）を設定済み: 元の素材に追随する内部供給です。浸食系（流量／堆積／侵食量／湿り気）は地形ソース専用です。`
+          ? t('global.gpgpuForcesMapBlocks.mapGeneralizedSet', { source: t(GENERALIZED_SOURCE_LABELS[parseGeneralizedDerivedSource(source)?.source ?? 'noise']), kind: t(DERIVED_KIND_LABELS[parseGeneralizedDerivedSource(source)?.kind ?? 'slope']) })
           : isAfMapSource(source)
           ? parseAfMapSource(source) === 'text'
             ? source === TEXT_RASTER_LAYER3_SOURCE
               ? '文字ラスタ（レイヤー3）を設定済み: 現在のテキスト設定（レイヤー3 TextMap）に追随する内部供給です。'
-              : '文字ラスタを設定済み: 現在のテキスト設定（レイヤー2 TextMap）に追随する内部供給です。'
+              : t('global.gpgpuForcesMapBlocks.mapTextRasterSet')
             : parseAfMapSource(source) === 'path'
               ? parsePathRasterFillMode(source) !== 'none'
-                ? `パス塗り（${parsePathRasterFillMode(source) === 'evenodd' ? '偶奇' : '非ゼロ'}ルール）を設定済み: SVG パスの閉領域を塗った内部供給です。線幅は輪郭の太さとして効きます。`
-                : 'パスラスタを設定済み: 現在の SVG パス（モーフの SVG ソース）に追随する内部供給です。SVG が未設定の間は効きません。'
+                ? t('global.gpgpuForcesMapBlocks.mapPathFillSet', { fillRule: t(parsePathRasterFillMode(source) === 'evenodd' ? 'global.gpgpuForcesMapBlocks.fillRuleEvenOdd' : 'global.gpgpuForcesMapBlocks.fillRuleNonZero') })
+                : t('global.gpgpuForcesMapBlocks.mapPathRasterSet')
               : parseAfMapSource(source) === 'noise'
-              ? 'ノイズ場（静的スライス）を設定済み: ノイズ場マップの定義（Scale／Kind／Octaves）で決まる静止した断面を供給する内部供給です。式ではなく場の定義キーで形が決まり、Evolve（時間発展）は供給には効きません。'
+              ? t('global.gpgpuForcesMapBlocks.mapNoiseSliceSet')
               : parseAfMapSource(source) === 'reaction'
               ? source === REACTION_FIELD_LAYER3_SOURCE
-                ? '反応拡散場（レイヤー3）を設定済み: レイヤー3の反応拡散シミュレーションの現在の場に追随する内部供給です。場は時間発展し、供給は最大1フレーム遅れます。RD レイヤーが無い間は効きません。'
-                : '反応拡散場を設定済み: レイヤー2の反応拡散シミュレーションの現在の場に追随する内部供給です。場は時間発展し、供給は最大1フレーム遅れます。RD レイヤーが無い間は効きません。'
-              : 'エッジ出力を設定済み: ポストの輪郭（前フレームのエッジ場）を供給する内部供給です。エッジ表示の ON/OFF とは独立に働きます。'
-          : source ? '専用画像を設定済み: このプロパティは共通マップではなくこの画像を使います。' : '未設定: このプロパティは共通マップを使います。'}
+                ? t('global.gpgpuForcesMapBlocks.mapReactionLayer3Set')
+                : t('global.gpgpuForcesMapBlocks.mapReactionSet')
+              : t('global.gpgpuForcesMapBlocks.mapEdgeSet')
+          : source ? t('global.gpgpuForcesMapBlocks.mapDedicatedImageSet') : t('global.gpgpuForcesMapBlocks.mapUnsetUsesCommon')}
       </div>
     </div>
   );
@@ -500,6 +509,7 @@ export const MapSourceBlock: React.FC<{
  */
 
 export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const source = config.gpgpuMaskSource;
   // Vector Boolean (Phase 17 stage 2): transient run state only;
   // the durable outputs live in the gpgpuVectorBool* keys.
@@ -746,12 +756,12 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
     if (vectorBusy) return;
     const aContours = svgTextToContours(config.gpgpuMorphSvgSource);
     if (!aContours) {
-      setVectorStatus('A（モーフ SVG ソース）に閉じた図形がありません。先に SVG を設定してください。');
+      setVectorStatus(t('global.gpgpuForcesMapBlocks.vectorNoClosedA'));
       return;
     }
     const bContours = svgTextToContours(config.gpgpuVectorBoolSourceB);
     if (!bContours) {
-      setVectorStatus('B の SVG テキストに閉じた図形がありません。');
+      setVectorStatus(t('global.gpgpuForcesMapBlocks.vectorNoClosedB'));
       return;
     }
     const va = validateContours(aContours, 'A');
@@ -765,20 +775,20 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
       return;
     }
     setVectorBusy(true);
-    setVectorStatus('合成中…');
+    setVectorStatus(t('global.gpgpuForcesMapBlocks.vectorComposing'));
     try {
       const result = await runVectorBoolean(aContours, bContours, normalizeVectorBoolOp(config.gpgpuVectorBoolOp));
       if (result.contours.length === 0) {
         updateConfig('gpgpuVectorBoolResultSvg', '');
-        setVectorStatus('合成結果は空です（面積 0）。結果 SVG はクリアしました。');
+        setVectorStatus(t('global.gpgpuForcesMapBlocks.vectorEmptyResult'));
         return;
       }
       updateConfig('gpgpuVectorBoolResultSvg', contoursToSvgText(result.contours));
       setVectorStatus(
-        `合成しました: 面積 ${result.area.toFixed(4)}、島 ${result.islandCount}、穴 ${result.holeCount}、輪郭 ${result.contours.length}。`,
+        t('global.gpgpuForcesMapBlocks.vectorComposed', { area: result.area.toFixed(4), islands: result.islandCount, holes: result.holeCount, contours: result.contours.length }),
       );
     } catch (e) {
-      setVectorStatus(e instanceof Error ? e.message : 'ベクタ合成に失敗しました。');
+      setVectorStatus(e instanceof Error ? e.message : t('global.gpgpuForcesMapBlocks.vectorFailed'));
     } finally {
       setVectorBusy(false);
     }
@@ -790,12 +800,12 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
   const takeVectorResultIntoMask = () => {
     const contours = svgTextToContours(config.gpgpuVectorBoolResultSvg);
     if (!contours) {
-      setVectorStatus('取り込めるベクタ合成結果がありません。先に合成してください。');
+      setVectorStatus(t('global.gpgpuForcesMapBlocks.vectorNoResult'));
       return;
     }
     const geom = contoursToPathGeometry(contours);
     if (!geom) {
-      setVectorStatus('ベクタ合成結果をパスへ変換できませんでした。');
+      setVectorStatus(t('global.gpgpuForcesMapBlocks.vectorConvertFailed'));
       return;
     }
     const luma = rasterizePathGeometryLuma(geom, 128, pathRasterStrokeRadius(config), 'evenodd');
@@ -803,13 +813,13 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
     updateConfig('gpgpuMaskMapWidth', 128);
     updateConfig('gpgpuMaskMapHeight', 128);
     updateConfig('gpgpuMaskSource', lumaMapDataUrl(luma, 128, 128));
-    setVectorStatus('ベクタ合成結果をマスクに取り込みました（128×128、偶奇ルールで塗り）。');
+    setVectorStatus(t('global.gpgpuForcesMapBlocks.vectorTakenIntoMask'));
   };
   return (
     <div className="mb-2 mt-2 rounded border border-white/10 bg-white/5 p-2">
       <div className="flex flex-wrap items-center gap-2">
         <label className="cursor-pointer rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10">
-          マスク画像を開く
+          {t('global.gpgpuForcesMapBlocks.openMaskImage')}
           <input
             type="file"
             accept="image/*"
@@ -827,7 +837,7 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
               onClick={clear}
               className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
             >
-              クリア
+              {t('global.gpgpuForcesMapBlocks.clear')}
             </button>
           </>
         )}
@@ -835,48 +845,48 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
       <DerivedSourceButtons source={source} onPick={applyDerived} onPickHandDrawn={applyHandDrawn} onPickGeneralized={applyGeneralized} />
       <AfSourceButtons source={source} onPick={applyAf} onPickFill={applyAfFill} onPickReactionLayer3={applyAfReactionLayer3} onPickTextLayer3={applyAfTextLayer3} />
       {parseAfMapSource(source) === 'path' && (
-        <Slider label="Path Stroke Width （パスの線幅）" value={config.gpgpuPathRasterStrokeWidth} min={0.005} max={0.2} step={0.005} onChange={(v) => updateConfig('gpgpuPathRasterStrokeWidth', v)} />
+        <Slider label={t('global.gpgpuForcesMapBlocks.pathStrokeWidth')} value={config.gpgpuPathRasterStrokeWidth} min={0.005} max={0.2} step={0.005} onChange={(v) => updateConfig('gpgpuPathRasterStrokeWidth', v)} />
       )}
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
         {isTerrainDerivedSource(source)
-          ? `地形派生マップ（${DERIVED_KIND_LABELS[parseTerrainDerivedSource(source) ?? 'slope']}）をマスクに供給中: 描画 clip と Kill は地形パラメータに追随し、輝度マップ（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}）はベイク用に選択時点の地形から抽出済みです。`
+          ? t('global.gpgpuForcesMapBlocks.maskTerrainDerivedSupplying', { kind: t(DERIVED_KIND_LABELS[parseTerrainDerivedSource(source) ?? 'slope']), width: config.gpgpuMaskMapWidth, height: config.gpgpuMaskMapHeight })
           : isGeneralizedDerivedSource(source)
-          ? `派生マップ（汎用・${GENERALIZED_SOURCE_LABELS[parseGeneralizedDerivedSource(source)?.source ?? 'noise']}の${DERIVED_KIND_LABELS[parseGeneralizedDerivedSource(source)?.kind ?? 'slope']}）をマスクに供給中: 描画 clip と Kill は元の素材に追随し、輝度マップ（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}）はベイク用に選択時点の素材から抽出済みです。素材を変えたら選び直してください。浸食系は地形ソース専用です。`
+          ? t('global.gpgpuForcesMapBlocks.maskGeneralizedSupplying', { source: t(GENERALIZED_SOURCE_LABELS[parseGeneralizedDerivedSource(source)?.source ?? 'noise']), kind: t(DERIVED_KIND_LABELS[parseGeneralizedDerivedSource(source)?.kind ?? 'slope']), width: config.gpgpuMaskMapWidth, height: config.gpgpuMaskMapHeight })
           : isAfMapSource(source)
           ? parseAfMapSource(source) === 'text'
             ? source === TEXT_RASTER_LAYER3_SOURCE
               ? `文字ラスタ（レイヤー3）をマスクに供給中: 描画 clip と Kill はレイヤー3のテキスト設定に追随し、輝度マップ（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}）はベイク用に選択時点の文字から抽出済みです。文字を変えたら選び直してください。`
-              : `文字ラスタをマスクに供給中: 描画 clip と Kill は現在のテキスト設定に追随し、輝度マップ（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}）はベイク用に選択時点の文字から抽出済みです。文字を変えたら選び直してください。`
+              : t('global.gpgpuForcesMapBlocks.maskTextSupplying', { width: config.gpgpuMaskMapWidth, height: config.gpgpuMaskMapHeight })
             : parseAfMapSource(source) === 'path'
               ? parsePathRasterFillMode(source) !== 'none'
                 ? config.gpgpuMaskMap.length > 0
-                  ? `パス塗り（${parsePathRasterFillMode(source) === 'evenodd' ? '偶奇' : '非ゼロ'}ルール）をマスクに供給中: 描画 clip と Kill は現在の SVG パスの閉領域に追随し、輝度マップ（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}）はベイク用に選択時点のパスから抽出済みです。パスを変えたら選び直してください。`
-                  : 'パス塗りをマスクに供給中: ただし SVG ソースが未設定（または図形なし）のため、パスが設定されるまでマスクは効きません。'
+                  ? t('global.gpgpuForcesMapBlocks.maskPathFillSupplying', { fillRule: t(parsePathRasterFillMode(source) === 'evenodd' ? 'global.gpgpuForcesMapBlocks.fillRuleEvenOdd' : 'global.gpgpuForcesMapBlocks.fillRuleNonZero'), width: config.gpgpuMaskMapWidth, height: config.gpgpuMaskMapHeight })
+                  : t('global.gpgpuForcesMapBlocks.maskPathFillNoSvg')
                 : config.gpgpuMaskMap.length > 0
-                ? `パスラスタをマスクに供給中: 描画 clip と Kill は現在の SVG パスに追随し、輝度マップ（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}）はベイク用に選択時点のパスから抽出済みです。パスを変えたら選び直してください。`
-                : 'パスラスタをマスクに供給中: ただし SVG ソースが未設定（または図形なし）のため、パスが設定されるまでマスクは効きません。'
+                ? t('global.gpgpuForcesMapBlocks.maskPathRasterSupplying', { width: config.gpgpuMaskMapWidth, height: config.gpgpuMaskMapHeight })
+                : t('global.gpgpuForcesMapBlocks.maskPathRasterNoSvg')
               : parseAfMapSource(source) === 'noise'
-              ? `ノイズ場（静的スライス）をマスクに供給中: 描画 clip と Kill はノイズ場マップの定義（Scale／Kind／Octaves）に追随し、輝度マップ（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}）はベイク用に選択時点の場から抽出済みです。場の定義を変えたら選び直してください。供給は静止した断面で、Evolve は効きません。`
+              ? t('global.gpgpuForcesMapBlocks.maskNoiseSupplying', { width: config.gpgpuMaskMapWidth, height: config.gpgpuMaskMapHeight })
               : parseAfMapSource(source) === 'reaction'
               ? source === REACTION_FIELD_LAYER3_SOURCE
-                ? '反応拡散場（レイヤー3）をマスクに供給中: 描画 clip と Kill はレイヤー3の反応拡散シミュレーションの現在の場に追随します。生きた場由来のため輝度マップは無く、ベイクとメディア配置には効きません。供給は最大1フレーム遅れます。'
-                : '反応拡散場をマスクに供給中: 描画 clip と Kill はレイヤー2の反応拡散シミュレーションの現在の場に追随します。生きた場由来のため輝度マップは無く、ベイクとメディア配置には効きません。供給は最大1フレーム遅れます。'
-              : 'エッジ出力をマスクに供給中: 描画 clip と Kill はポストの輪郭（前フレームのエッジ場、閾値はエッジ表示と共用）に追随します。生きたフレーム由来のため輝度マップは無く、ベイクとメディア配置には効きません。エッジ表示の ON/OFF とは独立です。'
+                ? t('global.gpgpuForcesMapBlocks.maskReactionLayer3Supplying')
+                : t('global.gpgpuForcesMapBlocks.maskReactionSupplying')
+              : t('global.gpgpuForcesMapBlocks.maskEdgeSupplying')
           : source
-          ? `マスク設定済み（輝度マップ ${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight} を取り込み時に抽出）。白い領域が残り、黒い領域が間引かれます。`
+          ? t('global.gpgpuForcesMapBlocks.maskSet', { width: config.gpgpuMaskMapWidth, height: config.gpgpuMaskMapHeight })
           : config.gpgpuMaskMap.length > 0
-            ? `輝度マップのみ設定済み（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}、プリセット由来）。ベイクとメディア配置には効きますが、描画時のフラグメント clip には画像本体が必要です。`
-            : 'マスク画像が未設定のため、Mode を切り替えてもマスクは効きません。'}
+            ? t('global.gpgpuForcesMapBlocks.maskLumaOnlySet', { width: config.gpgpuMaskMapWidth, height: config.gpgpuMaskMapHeight })
+            : t('global.gpgpuForcesMapBlocks.maskUnset')}
       </div>
       {/* Boolean composition (Phase BF): soft Boolean ops over
           the captured luminance grids — A is the current mask,
           B is the stored operand. Capture-time, like every
           supply above; nothing is recomputed per frame. */}
       <div className="mt-3 border-t border-white/10 pt-2">
-        <div className="mb-1 text-[9px] font-bold uppercase tracking-widest text-white/50">Boolean 合成（マスク同士の和・差・積・排他 — Phase BF）</div>
+        <div className="mb-1 text-[9px] font-bold uppercase tracking-widest text-white/50">{t('global.gpgpuForcesMapBlocks.boolComposeHeading')}</div>
         <div className="flex flex-wrap items-center gap-2">
           <label className="cursor-pointer rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10">
-            B の画像を開く
+            {t('global.gpgpuForcesMapBlocks.openOperandImage')}
             <input
               type="file"
               accept="image/*"
@@ -891,38 +901,38 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
             onClick={captureOperandText}
             className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
           >
-            現在のテキストを B に
+            {t('global.gpgpuForcesMapBlocks.currentTextToB')}
           </button>
           <button
             onClick={() => captureOperandPathFill('evenodd')}
             className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
           >
-            パス塗り（偶奇）を B に
+            {t('global.gpgpuForcesMapBlocks.pathFillEvenOddToB')}
           </button>
           <button
             onClick={() => captureOperandPathFill('nonzero')}
             className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
           >
-            パス塗り（非ゼロ）を B に
+            {t('global.gpgpuForcesMapBlocks.pathFillNonZeroToB')}
           </button>
           {config.gpgpuMaskBoolOperandMap.length > 0 && (
             <button
               onClick={clearOperand}
               className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
             >
-              B をクリア
+              {t('global.gpgpuForcesMapBlocks.clearB')}
             </button>
           )}
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <span className="text-[9px] font-bold uppercase tracking-widest text-white/40">地形を B に</span>
+          <span className="text-[9px] font-bold uppercase tracking-widest text-white/40">{t('global.gpgpuForcesMapBlocks.terrainToB')}</span>
           {TERRAIN_DERIVED_KINDS.map((kind) => (
             <button
               key={kind}
               onClick={() => captureOperandDerived(kind)}
               className="rounded-full border border-white/15 px-2.5 py-1 text-[10px] font-bold tracking-widest text-white/60 transition-colors hover:bg-white/10"
             >
-              {DERIVED_KIND_LABELS[kind]}
+              {t(DERIVED_KIND_LABELS[kind])}
             </button>
           ))}
         </div>
@@ -932,24 +942,24 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
             onChange={(e) => updateConfig('gpgpuMaskBoolOp', normalizeMaskBoolOp(e.target.value))}
             className="cursor-pointer rounded border border-white/20 bg-black/40 px-2 py-1.5 text-[11px] text-white/90 outline-none focus:border-white/40"
           >
-            <option value="union">Union（和）</option>
-            <option value="difference">Difference（差 A−B）</option>
-            <option value="intersection">Intersection（積）</option>
-            <option value="xor">XOR（排他）</option>
+            <option value="union">{t('global.gpgpuForcesMapBlocks.boolOpUnion')}</option>
+            <option value="difference">{t('global.gpgpuForcesMapBlocks.boolOpDifference')}</option>
+            <option value="intersection">{t('global.gpgpuForcesMapBlocks.boolOpIntersection')}</option>
+            <option value="xor">{t('global.gpgpuForcesMapBlocks.boolOpXor')}</option>
           </select>
           <button
             onClick={applyBool}
             disabled={config.gpgpuMaskMap.length === 0}
             className="rounded-full border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            合成してマスクに適用
+            {t('global.gpgpuForcesMapBlocks.composeApplyMask')}
           </button>
         </div>
         <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-          {`合成は取り込み方式です。A（現在のマスク）は合成結果に置き換わり、B は保持されるので演算を変えて再合成できます。演算は輝度のソフト Boolean（二値では通常の真理表と一致）で、B の寸法が A と違う場合は A に合わせてリサンプルします。`
+          {t('global.gpgpuForcesMapBlocks.boolComposeNote')
             + (config.gpgpuMaskBoolOperandMap.length > 0
-              ? ` B は ${config.gpgpuMaskBoolOperandWidth}×${config.gpgpuMaskBoolOperandHeight} を取り込み済み。`
-              : ' B は未取り込みのため空集合として合成します（union / difference / xor は A のまま、intersection は全域 0）。')}
+              ? t('global.gpgpuForcesMapBlocks.boolOperandCaptured', { width: config.gpgpuMaskBoolOperandWidth, height: config.gpgpuMaskBoolOperandHeight })
+              : t('global.gpgpuForcesMapBlocks.boolOperandEmpty'))}
         </div>
       </div>
       {/* Vector Boolean composition (Phase 17 stage 2): closed
@@ -958,14 +968,14 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
           stay smooth and holes stay holes. A is the morph SVG
           source; B is the SVG text below. */}
       <div className="mt-3 border-t border-white/10 pt-2">
-        <div className="mb-1 text-[9px] font-bold uppercase tracking-widest text-white/50">ベクタ合成（閉図形同士の Boolean — Phase 17）</div>
+        <div className="mb-1 text-[9px] font-bold uppercase tracking-widest text-white/50">{t('global.gpgpuForcesMapBlocks.vectorBoolHeading')}</div>
         <div className="text-[9px] leading-relaxed text-white/40">
-          {`A はモーフ SVG ソース（${config.gpgpuMorphSvgSource ? '設定済み' : '未設定'}）。A・B とも閉じた図形だけが対象で、それぞれ自身の枠で正規化されてから合成されます。`}
+          {t('global.gpgpuForcesMapBlocks.vectorANote', { state: config.gpgpuMorphSvgSource ? t('global.gpgpuForcesMapBlocks.stateConfigured') : t('global.gpgpuForcesMapBlocks.stateUnconfigured') })}
         </div>
         <textarea
           value={config.gpgpuVectorBoolSourceB}
           onChange={(e) => updateConfig('gpgpuVectorBoolSourceB', e.target.value)}
-          placeholder="B の SVG テキスト（<svg>…</svg> または path の d 文字列）"
+          placeholder={t('global.gpgpuForcesMapBlocks.vectorBPlaceholder')}
           rows={3}
           className="mt-2 w-full rounded border border-white/20 bg-black/40 px-2 py-1.5 text-[10px] leading-relaxed text-white/90 outline-none focus:border-white/40"
         />
@@ -975,31 +985,31 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
             onChange={(e) => updateConfig('gpgpuVectorBoolOp', normalizeVectorBoolOp(e.target.value))}
             className="cursor-pointer rounded border border-white/20 bg-black/40 px-2 py-1.5 text-[11px] text-white/90 outline-none focus:border-white/40"
           >
-            <option value="union">Union（和）</option>
-            <option value="difference">Difference（差 A−B）</option>
-            <option value="intersection">Intersection（積）</option>
-            <option value="xor">XOR（排他）</option>
+            <option value="union">{t('global.gpgpuForcesMapBlocks.boolOpUnion')}</option>
+            <option value="difference">{t('global.gpgpuForcesMapBlocks.boolOpDifference')}</option>
+            <option value="intersection">{t('global.gpgpuForcesMapBlocks.boolOpIntersection')}</option>
+            <option value="xor">{t('global.gpgpuForcesMapBlocks.boolOpXor')}</option>
           </select>
           <button
             onClick={() => void applyVectorBool()}
             disabled={vectorBusy}
             className="rounded-full border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            ベクタ合成する
+            {t('global.gpgpuForcesMapBlocks.runVectorBool')}
           </button>
           <button
             onClick={takeVectorResultIntoMask}
             disabled={vectorBusy || !config.gpgpuVectorBoolResultSvg}
             className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            結果をマスクに取り込む
+            {t('global.gpgpuForcesMapBlocks.takeResultIntoMask')}
           </button>
         </div>
         {vectorStatus && (
           <div className="mt-1 text-[9px] leading-relaxed text-white/50">{vectorStatus}</div>
         )}
         <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-          合成はボタン押下時のみ CSG ワーカーで実行され、結果は SVG として保持されます（未使用時はワーカーも WASM も読みません）。検証（自己交差・面積）を通らない結果は理由を表示し、結果 SVG には書きません。
+          {t('global.gpgpuForcesMapBlocks.vectorBoolNote')}
         </div>
       </div>
     </div>
@@ -1018,6 +1028,7 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
  */
 
 export const GradImageBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const source = config.gpgpuGradImageSource;
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
@@ -1047,7 +1058,7 @@ export const GradImageBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ conf
     <div className="mb-3 rounded border border-white/10 bg-white/5 p-2">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <label className="cursor-pointer rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10">
-          画像を開く
+          {t('global.gpgpuForcesMapBlocks.openImage')}
           <input
             type="file"
             accept="image/*"
@@ -1065,15 +1076,15 @@ export const GradImageBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ conf
               onClick={() => updateConfig('gpgpuGradImageSource', '')}
               className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
             >
-              クリア
+              {t('global.gpgpuForcesMapBlocks.clear')}
             </button>
           </>
         )}
       </div>
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
         {source
-          ? '画像を設定済み: 粒子は自分の位置（XY 平面、バウンス範囲全体に画像を広げる）で画像の色を拾います。画像は 256px 以下に縮小され、config に保持されます。'
-          : '画像が未設定のため、いまは Life グラデーションで代替しています。画像を設定すると、粒子が位置ごとに画像の色を拾うようになります。'}
+          ? t('global.gpgpuForcesMapBlocks.gradImageSet')
+          : t('global.gpgpuForcesMapBlocks.gradImageUnset')}
       </div>
     </div>
   );

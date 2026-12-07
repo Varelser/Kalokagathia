@@ -67,7 +67,11 @@ ok('defaults reproduce the S1a scenario', M.DEFAULT_CONFIG.gpgpuStrandCount === 
   && M.DEFAULT_CONFIG.gpgpuStrandDamping === 0.01);
 
 // ── パネルとマウントの形 ────────────────────────────────────
-const fiberIdx = panelSrc.indexOf('Surface Fibers');
+// F1-U1-GLOBAL 統合時の追随 (2026-12-07): 'Surface Fibers' の節見出しは
+// 辞書参照 t('global.gpgpuForcesMorph.surfaceFibers') へ移行したため、
+// 位置の錨を参照文字列へ移す (辞書 ja は移行前のリテラル
+// 'Surface Fibers （モーフ面ファイバー）' と完全一致。並び順の主張は不変)。
+const fiberIdx = panelSrc.indexOf("t('global.gpgpuForcesMorph.surfaceFibers')");
 const strandIdx = panelSrc.indexOf('Dynamic Strands');
 const strengthIdx = panelSrc.indexOf('gpgpuMorphStrength');
 ok('strand block sits between Surface Fibers and the morph strength controls',

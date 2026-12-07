@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { useT } from '../lib/i18n';
 import { Slider, Toggle } from './controlPanelParts';
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
 import { FreeCurveEditor } from './controlPanelGlobalDisplayGpgpuForcesCore';
@@ -8,7 +9,9 @@ import { flattenFreeCurvePoints, normalizeFreeCurvePoints } from '../lib/freeCur
 export const GlobalDisplayGpgpuTrailsSection: React.FC<GlobalDisplayEffectsSharedProps> = ({
   config,
   updateConfig,
-}) => (
+}) => {
+  const t = useT();
+  return (
   <>
     {/* Trail */}
     <div className="mt-4 border-t border-white/10 pt-4">
@@ -18,15 +21,15 @@ export const GlobalDisplayGpgpuTrailsSection: React.FC<GlobalDisplayEffectsShare
           <Slider label="Trail Length" value={config.gpgpuTrailLength} min={2} max={16} step={1} onChange={(v) => updateConfig('gpgpuTrailLength', v)} />
           <Slider label="Trail Fade" value={config.gpgpuTrailFade} min={0} max={0.99} step={0.01} onChange={(v) => updateConfig('gpgpuTrailFade', v)} />
           <Slider label="Velocity Scale" value={config.gpgpuTrailVelocityScale} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuTrailVelocityScale', v)} />
-          <Toggle label="Trail Mode （軌跡の作り方・第4段S6）" value={config.gpgpuTrailMode} options={[{ label: 'History', val: 'history' as const }, { label: 'Aux', val: 'aux' as const }]} onChange={(v) => updateConfig('gpgpuTrailMode', v)} />
+          <Toggle label={t('global.gpgpuTrails.trailMode')} value={config.gpgpuTrailMode} options={[{ label: 'History', val: 'history' as const }, { label: 'Aux', val: 'aux' as const }]} onChange={(v) => updateConfig('gpgpuTrailMode', v)} />
           {config.gpgpuTrailMode === 'aux' && (
             <>
               <div className="mt-1 mb-2 text-[9px] text-white/40 leading-relaxed">
-                Aux 方式では副粒子（Aux プール）が親粒子から一定間隔で子を落として軌跡を作ります。履歴 RT は構築されず、履歴系の描画（トレイル点・リボン・チューブ）は描かれません。
+                {t('global.gpgpuTrails.auxNote')}
               </div>
-              <Slider label="Emit Interval （発生間隔・フレーム）" value={config.gpgpuTrailEmitInterval} min={1} max={240} step={1} onChange={(v) => updateConfig('gpgpuTrailEmitInterval', Math.round(v))} />
-              <Slider label="Emit Rate （発生対象率）" value={config.gpgpuTrailEmitRate} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuTrailEmitRate', v)} />
-              <Slider label="Aux Life （副粒子の寿命・秒、0=長さから換算）" value={config.gpgpuTrailAuxLife} min={0} max={60} step={0.05} onChange={(v) => updateConfig('gpgpuTrailAuxLife', v)} />
+              <Slider label={t('global.gpgpuTrails.emitInterval')} value={config.gpgpuTrailEmitInterval} min={1} max={240} step={1} onChange={(v) => updateConfig('gpgpuTrailEmitInterval', Math.round(v))} />
+              <Slider label={t('global.gpgpuTrails.emitRate')} value={config.gpgpuTrailEmitRate} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuTrailEmitRate', v)} />
+              <Slider label={t('global.gpgpuTrails.auxLife')} value={config.gpgpuTrailAuxLife} min={0} max={60} step={0.05} onChange={(v) => updateConfig('gpgpuTrailAuxLife', v)} />
             </>
           )}
         </>
@@ -70,33 +73,33 @@ export const GlobalDisplayGpgpuTrailsSection: React.FC<GlobalDisplayEffectsShare
           <Slider label="Particle Count" value={config.gpgpuSmoothTubeCount} min={4} max={128} step={4} onChange={(v) => updateConfig('gpgpuSmoothTubeCount', Math.round(v))} />
           <Slider label="History Frames" value={config.gpgpuSmoothTubeHistory} min={4} max={32} step={2} onChange={(v) => updateConfig('gpgpuSmoothTubeHistory', Math.round(v))} />
           <Slider label="Tube Radius" value={config.gpgpuSmoothTubeRadius} min={0.5} max={15} step={0.5} onChange={(v) => updateConfig('gpgpuSmoothTubeRadius', v)} />
-          <Slider label="Tube Taper （断面テーパー）" value={config.gpgpuSmoothTubeTaper} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuSmoothTubeTaper', v)} />
-          <Toggle label="Section Shape （断面形状）" value={config.gpgpuSmoothTubeSectionShape} options={[{ label: 'Circle', val: 'circle' as const }, { label: 'Polygon', val: 'polygon' as const }, { label: 'Star', val: 'star' as const }, { label: 'Custom', val: 'custom' as const }]} onChange={(v) => updateConfig('gpgpuSmoothTubeSectionShape', v)} />
-          <Slider label="Section Sides （断面の頂点数）" value={config.gpgpuSmoothTubeSectionSides} min={3} max={12} step={1} onChange={(v) => updateConfig('gpgpuSmoothTubeSectionSides', Math.round(v))} />
+          <Slider label={t('global.gpgpuTrails.tubeTaper')} value={config.gpgpuSmoothTubeTaper} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuSmoothTubeTaper', v)} />
+          <Toggle label={t('global.gpgpuTrails.sectionShape')} value={config.gpgpuSmoothTubeSectionShape} options={[{ label: 'Circle', val: 'circle' as const }, { label: 'Polygon', val: 'polygon' as const }, { label: 'Star', val: 'star' as const }, { label: 'Custom', val: 'custom' as const }]} onChange={(v) => updateConfig('gpgpuSmoothTubeSectionShape', v)} />
+          <Slider label={t('global.gpgpuTrails.sectionSides')} value={config.gpgpuSmoothTubeSectionSides} min={3} max={12} step={1} onChange={(v) => updateConfig('gpgpuSmoothTubeSectionSides', Math.round(v))} />
           {config.gpgpuSmoothTubeSectionShape === 'star' && (
-            <Slider label="Section Inner Ratio （星形の内側比）" value={config.gpgpuSmoothTubeSectionInnerRatio} min={0.1} max={0.95} step={0.01} onChange={(v) => updateConfig('gpgpuSmoothTubeSectionInnerRatio', v)} />
+            <Slider label={t('global.gpgpuTrails.sectionInnerRatio')} value={config.gpgpuSmoothTubeSectionInnerRatio} min={0.1} max={0.95} step={0.01} onChange={(v) => updateConfig('gpgpuSmoothTubeSectionInnerRatio', v)} />
           )}
           {config.gpgpuSmoothTubeSectionShape === 'custom' && (
             <>
-              <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">Section Profile （任意断面・角度→半径倍率 — Phase AM）</div>
+              <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuTrails.sectionProfile')}</div>
               <FreeCurveEditor
                 points={normalizeFreeCurvePoints(config.gpgpuSmoothTubeSectionProfile)}
                 onChange={(points) => updateConfig('gpgpuSmoothTubeSectionProfile', flattenFreeCurvePoints(points))}
               />
             </>
           )}
-          <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">Width Profile （幅・長さ方向 — Phase AM）</div>
+          <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuTrails.widthProfile')}</div>
           <FreeCurveEditor
             points={normalizeFreeCurvePoints(config.gpgpuSmoothTubeWidthProfile)}
             onChange={(points) => updateConfig('gpgpuSmoothTubeWidthProfile', flattenFreeCurvePoints(points))}
           />
-          <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">Height Profile （高さ・長さ方向 — Phase AM）</div>
+          <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuTrails.heightProfile')}</div>
           <FreeCurveEditor
             points={normalizeFreeCurvePoints(config.gpgpuSmoothTubeHeightProfile)}
             onChange={(points) => updateConfig('gpgpuSmoothTubeHeightProfile', flattenFreeCurvePoints(points))}
           />
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-            幅・高さプロファイルはリング位置（古い履歴→最新）に対する倍率です。全点 1（Flat）で従来同一です。Custom 断面は角度に対する半径倍率を自由曲線で与えます。
+            {t('global.gpgpuTrails.profileNote')}
           </div>
           <Slider label="Opacity" value={config.gpgpuSmoothTubeOpacity} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuSmoothTubeOpacity', v)} />
           <div className="mt-2 flex items-center gap-3">
@@ -123,4 +126,5 @@ export const GlobalDisplayGpgpuTrailsSection: React.FC<GlobalDisplayEffectsShare
       )}
     </div>
   </>
-);
+  );
+};

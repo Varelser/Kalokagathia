@@ -1,5 +1,6 @@
 import React from 'react';
 import { Sparkles } from 'lucide-react';
+import { useT } from '../lib/i18n';
 import type { ParticleConfig } from '../types';
 import { Slider, Toggle } from './controlPanelParts';
 import { L_SYSTEM_FRACTAL_RULES } from '../lib/lSystem';
@@ -19,6 +20,7 @@ export const ProceduralModeSpecificControls: React.FC<ProceduralModeSpecificCont
   updateConfig,
   mode,
 }) => {
+  const t = useT();
   const prefix = layerIndex === 2 ? 'layer2' : 'layer3';
   const key = (suffix: string) => `${prefix}${suffix}` as keyof ParticleConfig;
   const numberValue = (suffix: string) => config[key(suffix)] as number;
@@ -35,7 +37,7 @@ export const ProceduralModeSpecificControls: React.FC<ProceduralModeSpecificCont
     <Sparkles size={12} /> Temporal profile
   </div>
   <div className="mb-3 text-[10px] leading-relaxed text-white/50">
-    時間変化の傾向をレイヤー全体へ付与します。steady は静的、growth は増殖、decay は減衰、crystallize は段階的硬化、melt は軟化、rupture は破断、oscillate は揺動、accrete は堆積、evaporate は蒸散、shed は剥離、resonate は共鳴、condense は凝縮、ignite は発火、unravel はほどけ、accumulate は蓄積循環、exfoliate は剥離循環、phase shift は相転移、inhale は呼吸、rewrite は再記述、saturate は飽和、delaminate は層剥離、anneal は焼きなまし、bifurcate は分岐、recur は再帰循環、percolate は浸透、slump は崩れ沈み、rebound は反発復元、fissure は亀裂化、ossify は硬化固定、intermittent は断続、hysteresis は履歴遅れ、fatigue は疲労、recover は回復、erupt は噴出、latency は潜伏、emerge は出現、collapse は崩壊、regrow は再成長、invert は反転です。
+    {t('mode.controls.temporalDescription')}
   </div>
   <Toggle
     label="Profile"
@@ -226,7 +228,7 @@ export const ProceduralModeSpecificControls: React.FC<ProceduralModeSpecificCont
     <Slider label="Opacity" value={numberValue('DlaOpacity')} min={0} max={1} step={0.01} onChange={(value) => setNumber('DlaOpacity', value)} />
     <Toggle label="Seed Shape" value={stringValue('DlaSeedShape')} options={[{ label: 'Point', val: 'point' }, { label: 'Line', val: 'line' }, { label: 'Ring', val: 'ring' }, { label: 'Multi', val: 'multi' }]} onChange={(value) => setString('DlaSeedShape', value)} />
     <div className="flex items-end">
-      <button type="button" className="rounded border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] font-bold text-white/80 hover:bg-white/10" onClick={() => setNumber('DlaSeed', numberValue('DlaSeed') + 1)}>Regrow（再成長）</button>
+      <button type="button" className="rounded border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] font-bold text-white/80 hover:bg-white/10" onClick={() => setNumber('DlaSeed', numberValue('DlaSeed') + 1)}>{t('mode.controls.regrow')}</button>
     </div>
   </div>
 )}
@@ -234,14 +236,14 @@ export const ProceduralModeSpecificControls: React.FC<ProceduralModeSpecificCont
 {mode === 'raymarch' && (
   <div className="grid grid-cols-2 gap-4 mt-3">
     <div className="col-span-2 rounded border border-amber-300/30 bg-amber-400/10 px-3 py-2 text-[11px] leading-relaxed text-amber-200">
-      注意：レイマーチングSDFは重い処理です。描画スケールとステップ数を上げるとフレームレートが大きく下がります。
+      {t('mode.controls.raymarchWarning')}
     </div>
-    <Toggle label="Shape（形状）" value={stringValue('RaymarchShape')} options={[{ label: 'Mandelbulb', val: 'mandelbulb' }, { label: 'Blobs', val: 'blobs' }, { label: 'Columns', val: 'columns' }]} onChange={(value) => setString('RaymarchShape', value)} />
-    <Slider label="Render Scale（解像度）" value={numberValue('RaymarchScale')} min={0.25} max={1} step={0.01} onChange={(value) => setNumber('RaymarchScale', value)} />
-    <Slider label="Steps（ステップ数）" value={numberValue('RaymarchSteps')} min={16} max={128} step={1} onChange={(value) => setNumber('RaymarchSteps', value)} />
-    <Slider label="Power（Mandelbulb冪）" value={numberValue('RaymarchPower')} min={2} max={16} step={0.1} onChange={(value) => setNumber('RaymarchPower', value)} />
-    <Slider label="Rotation（回転）" value={numberValue('RaymarchRotation')} min={0} max={1} step={0.01} onChange={(value) => setNumber('RaymarchRotation', value)} />
-    <Slider label="Distance（距離）" value={numberValue('RaymarchDistance')} min={0.5} max={2} step={0.01} onChange={(value) => setNumber('RaymarchDistance', value)} />
+    <Toggle label={t('mode.controls.raymarchShape')} value={stringValue('RaymarchShape')} options={[{ label: 'Mandelbulb', val: 'mandelbulb' }, { label: 'Blobs', val: 'blobs' }, { label: 'Columns', val: 'columns' }]} onChange={(value) => setString('RaymarchShape', value)} />
+    <Slider label={t('mode.controls.raymarchRenderScale')} value={numberValue('RaymarchScale')} min={0.25} max={1} step={0.01} onChange={(value) => setNumber('RaymarchScale', value)} />
+    <Slider label={t('mode.controls.raymarchSteps')} value={numberValue('RaymarchSteps')} min={16} max={128} step={1} onChange={(value) => setNumber('RaymarchSteps', value)} />
+    <Slider label={t('mode.controls.raymarchPower')} value={numberValue('RaymarchPower')} min={2} max={16} step={0.1} onChange={(value) => setNumber('RaymarchPower', value)} />
+    <Slider label={t('mode.controls.raymarchRotation')} value={numberValue('RaymarchRotation')} min={0} max={1} step={0.01} onChange={(value) => setNumber('RaymarchRotation', value)} />
+    <Slider label={t('mode.controls.raymarchDistance')} value={numberValue('RaymarchDistance')} min={0.5} max={2} step={0.01} onChange={(value) => setNumber('RaymarchDistance', value)} />
     <Slider label="Opacity" value={numberValue('RaymarchOpacity')} min={0} max={1} step={0.01} onChange={(value) => setNumber('RaymarchOpacity', value)} />
   </div>
 )}
@@ -249,15 +251,15 @@ export const ProceduralModeSpecificControls: React.FC<ProceduralModeSpecificCont
 {mode === 'l-system' && (
   <div className="grid grid-cols-2 gap-4 mt-3">
     <Toggle label="Preset" value={stringValue('LsysPreset')} options={[{ label: 'Plant', val: 'plant' }, { label: 'Fern', val: 'fern' }, { label: 'Tree', val: 'tree' }, { label: 'Coral', val: 'coral' }, { label: 'Lightning', val: 'lightning' }]} onChange={(value) => setString('LsysPreset', value)} />
-    <Slider label="Depth（再帰）" value={numberValue('LsysDepth')} min={1} max={8} step={1} onChange={(value) => setNumber('LsysDepth', value)} />
-    <Slider label="Angle（分岐角）" value={numberValue('LsysAngle')} min={5} max={60} step={0.5} onChange={(value) => setNumber('LsysAngle', value)} />
+    <Slider label={t('mode.controls.lsysDepth')} value={numberValue('LsysDepth')} min={1} max={8} step={1} onChange={(value) => setNumber('LsysDepth', value)} />
+    <Slider label={t('mode.controls.lsysAngle')} value={numberValue('LsysAngle')} min={5} max={60} step={0.5} onChange={(value) => setNumber('LsysAngle', value)} />
     <Slider label="Length Decay" value={numberValue('LsysLengthDecay')} min={0.5} max={0.95} step={0.01} onChange={(value) => setNumber('LsysLengthDecay', value)} />
     <Slider label="Seed" value={numberValue('LsysSeed')} min={1} max={64} step={1} onChange={(value) => setNumber('LsysSeed', value)} />
-    <Slider label="Curvature（湾曲）" value={numberValue('LsysCurvature')} min={-15} max={15} step={0.5} onChange={(value) => setNumber('LsysCurvature', value)} />
-    <Slider label="Wind（風揺れ）" value={numberValue('LsysWind')} min={0} max={1} step={0.01} onChange={(value) => setNumber('LsysWind', value)} />
+    <Slider label={t('mode.controls.lsysCurvature')} value={numberValue('LsysCurvature')} min={-15} max={15} step={0.5} onChange={(value) => setNumber('LsysCurvature', value)} />
+    <Slider label={t('mode.controls.lsysWind')} value={numberValue('LsysWind')} min={0} max={1} step={0.01} onChange={(value) => setNumber('LsysWind', value)} />
     <Slider label="Opacity" value={numberValue('LsysOpacity')} min={0} max={1} step={0.01} onChange={(value) => setNumber('LsysOpacity', value)} />
     <div className="col-span-2">
-      <div className="mb-1 text-[10px] uppercase tracking-widest text-white/50">Custom Rules（ルール文字列・Phase AG）</div>
+      <div className="mb-1 text-[10px] uppercase tracking-widest text-white/50">{t('mode.controls.lsysCustomRules')}</div>
       <textarea
         value={stringValue('LsysCustomRules') ?? ''}
         onChange={(e) => setString('LsysCustomRules', e.target.value)}
@@ -267,7 +269,7 @@ export const ProceduralModeSpecificControls: React.FC<ProceduralModeSpecificCont
         className="w-full rounded border border-white/10 bg-black/30 px-2 py-1.5 font-mono text-[11px] leading-relaxed text-white/85 placeholder:text-white/25 focus:border-white/30 focus:outline-none"
       />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        書式: axiom = 公理; 記号 = 書換規則（; または改行区切り）。使える文字は英数字と + - [ ] 、確率分岐は | で区切ります。空欄ならプリセットのルールセットそのもの、不正な文字列はプリセットへ安全に戻ります。
+        {t('mode.controls.lsysRulesFormat')}
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {Object.entries(L_SYSTEM_FRACTAL_RULES).map(([id, fractal]) => (
@@ -289,11 +291,11 @@ export const ProceduralModeSpecificControls: React.FC<ProceduralModeSpecificCont
           onClick={() => setString('LsysCustomRules', '')}
           className="rounded border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-white/75 transition hover:bg-white/15 hover:text-white"
         >
-          Clear（プリセットに戻す）
+          {t('mode.controls.lsysClear')}
         </button>
       </div>
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        フラクタルボタンは古典的な再帰図形（Koch／雪片／ドラゴン／シェルピンスキー／ヒルベルト）のルールと推奨の角度・深さを投入します。
+        {t('mode.controls.lsysFractalNote')}
       </div>
     </div>
   </div>
@@ -309,14 +311,14 @@ export const ProceduralModeSpecificControls: React.FC<ProceduralModeSpecificCont
     <Slider label="Audio Reactive" value={numberValue('ReactionAudioReactive')} min={0} max={2} step={0.01} onChange={(value) => setNumber('ReactionAudioReactive', value)} />
     <Toggle label="Model" value={stringValue('ReactionModel')} options={[{ label: 'Gray-Scott', val: 'gray-scott' }, { label: 'FitzHugh-Nagumo', val: 'fhn' }, { label: 'Lenia', val: 'lenia' }, { label: 'Deposit-Bleed', val: 'deposit-bleed' }]} onChange={(value) => setString('ReactionModel', value)} />
     {stringValue('ReactionModel') === 'deposit-bleed' && (
-    <Slider label="Deposit Retention（堆積の保持率）" value={numberValue('ReactionDepositRetention')} min={0.9} max={1} step={0.001} onChange={(value) => setNumber('ReactionDepositRetention', value)} />
+    <Slider label={t('mode.controls.reactionDepositRetention')} value={numberValue('ReactionDepositRetention')} min={0.9} max={1} step={0.001} onChange={(value) => setNumber('ReactionDepositRetention', value)} />
     )}
     <Slider label="FHN Epsilon" value={numberValue('ReactionFhnEpsilon')} min={0.01} max={0.3} step={0.005} onChange={(value) => setNumber('ReactionFhnEpsilon', value)} />
     <Slider label="FHN a" value={numberValue('ReactionFhnA')} min={0} max={1.5} step={0.01} onChange={(value) => setNumber('ReactionFhnA', value)} />
     <Slider label="FHN b" value={numberValue('ReactionFhnB')} min={0} max={1.5} step={0.01} onChange={(value) => setNumber('ReactionFhnB', value)} />
     <Slider label="FHN Display Gain" value={numberValue('ReactionFhnGain')} min={0.2} max={4} step={0.05} onChange={(value) => setNumber('ReactionFhnGain', value)} />
     {stringValue('ReactionModel') === 'lenia' && (<>
-    <Toggle label="Lenia Kernel（カーネル）" value={stringValue('ReactionLeniaKernel')} options={[{ label: 'Ring', val: 'ring' }, { label: 'Double', val: 'double' }, { label: 'Blob', val: 'blob' }]} onChange={(value) => setString('ReactionLeniaKernel', value)} />
+    <Toggle label={t('mode.controls.reactionLeniaKernel')} value={stringValue('ReactionLeniaKernel')} options={[{ label: 'Ring', val: 'ring' }, { label: 'Double', val: 'double' }, { label: 'Blob', val: 'blob' }]} onChange={(value) => setString('ReactionLeniaKernel', value)} />
     <Slider label="Lenia Mu（μ）" value={numberValue('ReactionLeniaMu')} min={0.05} max={0.5} step={0.005} onChange={(value) => setNumber('ReactionLeniaMu', value)} />
     <Slider label="Lenia Sigma（σ）" value={numberValue('ReactionLeniaSigma')} min={0.002} max={0.08} step={0.001} onChange={(value) => setNumber('ReactionLeniaSigma', value)} />
     <Slider label="Lenia Radius" value={numberValue('ReactionLeniaRadius')} min={5} max={15} step={1} onChange={(value) => setNumber('ReactionLeniaRadius', value)} />

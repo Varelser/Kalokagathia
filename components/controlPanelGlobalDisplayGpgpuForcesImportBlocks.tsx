@@ -4,8 +4,10 @@ import { Slider, Toggle } from './controlPanelParts';
 import { SAMPLE_SVG_STAR, sampleSvgPointCloud } from '../lib/svgMorph';
 import { SAMPLE_OBJ_SPHERE, SAMPLE_OBJ_TORUS_KNOT, parseObjGeometry, isObjClosedMesh } from '../lib/objMorph';
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
+import { useT } from '../lib/i18n';
 
 export const MorphSvgImportBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const source = config.gpgpuMorphSvgSource;
   const cloud = React.useMemo(() => (source ? sampleSvgPointCloud(source) : null), [source]);
   const handleFile = async (file: File | undefined) => {
@@ -17,7 +19,7 @@ export const MorphSvgImportBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({
     <div className="mb-3 rounded border border-white/10 bg-white/5 p-2">
       <div className="mb-2 flex flex-wrap gap-2">
         <label className="cursor-pointer rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10">
-          SVG ファイルを開く
+          {t('global.gpgpuForcesImportBlocks.svgOpenFile')}
           <input
             type="file"
             accept=".svg,image/svg+xml,text/plain"
@@ -32,14 +34,14 @@ export const MorphSvgImportBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({
           onClick={() => updateConfig('gpgpuMorphSvgSource', SAMPLE_SVG_STAR)}
           className="rounded-full border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10"
         >
-          サンプル (星)
+          {t('global.gpgpuForcesImportBlocks.svgSampleStar')}
         </button>
         {source && (
           <button
             onClick={() => updateConfig('gpgpuMorphSvgSource', '')}
             className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
           >
-            クリア
+            {t('global.gpgpuForcesImportBlocks.clear')}
           </button>
         )}
       </div>
@@ -49,14 +51,14 @@ export const MorphSvgImportBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({
         spellCheck={false}
         rows={4}
         className="w-full rounded border border-white/15 bg-black/40 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
-        placeholder={'<svg viewBox="0 0 100 100"><path d="M ..."/></svg> を貼り付け'}
+        placeholder={t('global.gpgpuForcesImportBlocks.svgPlaceholder')}
       />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
         {source
           ? cloud
-            ? `輪郭を ${cloud.length / 2} 点にサンプリングしました（弧長均等）。パス基本コマンド M/L/H/V/C/S/Q/T/A/Z と基本図形に対応。塗りつぶしは輪郭として扱います。`
-            : '読み取れる図形がありません（path 等の図形要素が必要です）。'
-          : 'SVG を取り込むと、その輪郭点群へ粒子が集まります（ロゴ・リビール用）。ソースは config に保持され、再読み込みでも消えません。'}
+            ? t('global.gpgpuForcesImportBlocks.svgSampled', { count: cloud.length / 2 })
+            : t('global.gpgpuForcesImportBlocks.svgNoShape')
+          : t('global.gpgpuForcesImportBlocks.svgIntro')}
       </div>
     </div>
   );
@@ -74,6 +76,7 @@ export const MorphSvgImportBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({
  */
 
 export const MorphObjImportBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const source = config.gpgpuMorphObjSource;
   const geometry = React.useMemo(() => (source ? parseObjGeometry(source) : null), [source]);
   const sampleMode = config.gpgpuMorphObjSampleMode;
@@ -90,7 +93,7 @@ export const MorphObjImportBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({
     <div className="mb-3 rounded border border-white/10 bg-white/5 p-2">
       <div className="mb-2 flex flex-wrap gap-2">
         <label className="cursor-pointer rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10">
-          OBJ ファイルを開く
+          {t('global.gpgpuForcesImportBlocks.objOpenFile')}
           <input
             type="file"
             accept=".obj,text/plain"
@@ -105,20 +108,20 @@ export const MorphObjImportBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({
           onClick={() => updateConfig('gpgpuMorphObjSource', SAMPLE_OBJ_SPHERE)}
           className="rounded-full border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10"
         >
-          サンプル (球)
+          {t('global.gpgpuForcesImportBlocks.objSampleSphere')}
         </button>
         <button
           onClick={() => updateConfig('gpgpuMorphObjSource', SAMPLE_OBJ_TORUS_KNOT)}
           className="rounded-full border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10"
         >
-          サンプル (結び目)
+          {t('global.gpgpuForcesImportBlocks.objSampleKnot')}
         </button>
         {source && (
           <button
             onClick={() => updateConfig('gpgpuMorphObjSource', '')}
             className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
           >
-            クリア
+            {t('global.gpgpuForcesImportBlocks.clear')}
           </button>
         )}
       </div>
@@ -128,35 +131,35 @@ export const MorphObjImportBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({
         spellCheck={false}
         rows={4}
         className="w-full rounded border border-white/15 bg-black/40 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
-        placeholder={'v 0 0 0 / f 1 2 3 ... の OBJ テキストを貼り付け'}
+        placeholder={t('global.gpgpuForcesImportBlocks.objPlaceholder')}
       />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
         {source
           ? geometry
-            ? `頂点 ${geometry.vertexCount}・面 ${geometry.faceCount}（三角形 ${geometry.triangleCount}）を読み取りました。8,192 点にサンプリングします（決定的）。`
-            : '読み取れる頂点/面がありません（v と f の行が必要です）。現在は球シェルで代替しています。'
-          : 'OBJ を取り込むと、その点群へ粒子が集まります（3Dモデル・ロゴ立体用）。未設定の間は球シェルで代替しています。ソースは config に保持され、再読み込みでも消えません。'}
+            ? t('global.gpgpuForcesImportBlocks.objRead', { vertexCount: geometry.vertexCount, faceCount: geometry.faceCount, triangleCount: geometry.triangleCount })
+            : t('global.gpgpuForcesImportBlocks.objNoGeometry')
+          : t('global.gpgpuForcesImportBlocks.objIntro')}
       </div>
-      <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">Sample Mode （サンプリング方式）</div>
+      <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuForcesImportBlocks.sampleModeHeading')}</div>
       <select
         value={sampleMode}
         onChange={(e) => updateConfig('gpgpuMorphObjSampleMode', e.target.value as typeof config.gpgpuMorphObjSampleMode)}
         className="mb-2 w-full cursor-pointer rounded border border-white/20 bg-black/40 px-2 py-1.5 text-[11px] text-white/90 outline-none focus:border-white/40"
       >
-        <option value="surface">Surface （表面・面積重み）</option>
-        <option value="vertices">Vertices （頂点そのもの）</option>
-        <option value="volume">Volume （内部を充填・閉メッシュのみ）</option>
+        <option value="surface">{t('global.gpgpuForcesImportBlocks.sampleSurface')}</option>
+        <option value="vertices">{t('global.gpgpuForcesImportBlocks.sampleVertices')}</option>
+        <option value="volume">{t('global.gpgpuForcesImportBlocks.sampleVolume')}</option>
       </select>
-      <Slider label="Normal Speed （法線初速）" value={config.gpgpuMorphObjNormalSpeed} min={0} max={80} step={1} onChange={(v) => updateConfig('gpgpuMorphObjNormalSpeed', v)} />
+      <Slider label={t('global.gpgpuForcesImportBlocks.normalSpeed')} value={config.gpgpuMorphObjNormalSpeed} min={0} max={80} step={1} onChange={(v) => updateConfig('gpgpuMorphObjNormalSpeed', v)} />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
         {sampleMode === 'vertices'
-          ? '頂点そのものに粒子を置きます（疎なモデルでは頂点の粗さがそのまま見えます）。'
+          ? t('global.gpgpuForcesImportBlocks.sampleVerticesNote')
           : sampleMode === 'volume'
             ? volumeFallsBack
-              ? 'このメッシュは閉じていないため（内部を定義できません）、Volume は Surface にフォールバックしています。'
-              : '閉メッシュの内部を一様に充填します（中身のある立体になります）。'
-            : '表面を面積重みで一様にサンプリングします（Phase J からの従来方式）。'}
-        {' '}法線初速は、配置時（開始時とリスポーン時）にサンプル法線の方向へ粒子を放つ初速です。常時かかる力ではないので、膨らんだ粒子はモーフの引力で形に戻ります。0 で無効です。
+              ? t('global.gpgpuForcesImportBlocks.sampleVolumeFallback')
+              : t('global.gpgpuForcesImportBlocks.sampleVolumeNote')
+            : t('global.gpgpuForcesImportBlocks.sampleSurfaceNote')}
+        {' '}{t('global.gpgpuForcesImportBlocks.normalSpeedNote')}
       </div>
     </div>
   );
@@ -174,6 +177,7 @@ export const MorphObjImportBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({
  */
 
 export const TerrainTextureImageBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const source = config.gpgpuTerrainTextureImage;
   const fallback = config.backgroundImageSource;
   const handleFile = async (file: File | undefined) => {
@@ -202,10 +206,10 @@ export const TerrainTextureImageBlock: React.FC<GlobalDisplayEffectsSharedProps>
   };
   return (
     <div className="mb-3 rounded border border-white/10 bg-white/5 p-2">
-      <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">Terrain Texture Image（地形専用画像）</div>
+      <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuForcesImportBlocks.terrainHeading')}</div>
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <label className="cursor-pointer rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10">
-          画像を開く
+          {t('global.gpgpuForcesImportBlocks.openImage')}
           <input
             type="file"
             accept="image/*"
@@ -223,17 +227,17 @@ export const TerrainTextureImageBlock: React.FC<GlobalDisplayEffectsSharedProps>
               onClick={() => updateConfig('gpgpuTerrainTextureImage', '')}
               className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
             >
-              クリア
+              {t('global.gpgpuForcesImportBlocks.clear')}
             </button>
           </>
         )}
       </div>
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
         {source
-          ? '地形専用画像を設定済み: 背景画像より優先して面の map になります。画像は 256px 以下に縮小され、config に保持されます。'
+          ? t('global.gpgpuForcesImportBlocks.terrainSet')
           : fallback
-            ? '専用画像は未設定のため、Terma 背景画像を流用しています。専用画像を設定するとそちらが優先されます。'
-            : '専用画像も背景画像も未設定のため、設定されるまでは単色陰影で表示します。'}
+            ? t('global.gpgpuForcesImportBlocks.terrainFallbackBg')
+            : t('global.gpgpuForcesImportBlocks.terrainNone')}
       </div>
     </div>
   );
@@ -249,46 +253,47 @@ export const TerrainTextureImageBlock: React.FC<GlobalDisplayEffectsSharedProps>
  */
 
 export const ObjMeshBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const source = config.gpgpuMorphObjSource;
   const geometry = React.useMemo(() => (source ? parseObjGeometry(source) : null), [source]);
   const enabled = config.gpgpuObjMeshEnabled;
   return (
     <div className="mt-4 border-t border-white/10 pt-4">
-      <Toggle label="OBJ Mesh （OBJメッシュ描画）" value={enabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuObjMeshEnabled', v)} />
+      <Toggle label={t('global.gpgpuForcesImportBlocks.objMeshToggle')} value={enabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuObjMeshEnabled', v)} />
       {enabled && (
         <>
           {!geometry && (
             <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-              OBJ が未設定（または読み取れる頂点/面がない）ため、何も描きません。Morph の OBJ 取り込みで OBJ を設定してください（データ源はモーフと共有です）。
+              {t('global.gpgpuForcesImportBlocks.objMeshNoGeometry')}
             </div>
           )}
           {geometry && (
             <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-              {`頂点 ${geometry.vertexCount}・三角形 ${geometry.triangleCount} のメッシュを描きます。`}
+              {t('global.gpgpuForcesImportBlocks.objMeshDraws', { vertexCount: geometry.vertexCount, triangleCount: geometry.triangleCount })}
             </div>
           )}
-          <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">Display （表示形態）</div>
+          <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuForcesImportBlocks.displayHeading')}</div>
           <Toggle label="Display" value={config.gpgpuObjMeshDisplay} options={[{ label: 'Wireframe', val: 'wireframe' as const }, { label: 'Solid', val: 'solid' as const }]} onChange={(v) => updateConfig('gpgpuObjMeshDisplay', v)} />
-          <Slider label="Repeat （反復）" value={config.gpgpuObjMeshRepeat} min={1} max={64} step={1} onChange={(v) => updateConfig('gpgpuObjMeshRepeat', Math.round(v))} />
-          <Toggle label="Repeat Mode （反復配置）" value={config.gpgpuObjMeshRepeatMode} options={[{ label: 'Grid', val: 'grid' as const }, { label: 'Radial', val: 'radial' as const }]} onChange={(v) => updateConfig('gpgpuObjMeshRepeatMode', v)} />
-          <Slider label="Repeat Rotation （反復ごとの回転°）" value={config.gpgpuObjMeshRepeatRotation} min={-180} max={180} step={5} onChange={(v) => updateConfig('gpgpuObjMeshRepeatRotation', v)} />
-          <Slider label="Repeat Scale Step （反復ごとの拡縮比）" value={config.gpgpuObjMeshRepeatScaleStep} min={0.5} max={1.5} step={0.05} onChange={(v) => updateConfig('gpgpuObjMeshRepeatScaleStep', v)} />
-          <Toggle label="Deform （頂点変形・Phase 30)" value={config.gpgpuObjMeshDeformMode} options={[{ label: 'Off', val: 'off' as const }, { label: 'Wave （波）', val: 'wave' as const }, { label: 'Twist （ねじり）', val: 'twist' as const }, { label: 'Bend （曲げ）', val: 'bend' as const }]} onChange={(v) => updateConfig('gpgpuObjMeshDeformMode', v)} />
+          <Slider label={t('global.gpgpuForcesImportBlocks.repeat')} value={config.gpgpuObjMeshRepeat} min={1} max={64} step={1} onChange={(v) => updateConfig('gpgpuObjMeshRepeat', Math.round(v))} />
+          <Toggle label={t('global.gpgpuForcesImportBlocks.repeatMode')} value={config.gpgpuObjMeshRepeatMode} options={[{ label: 'Grid', val: 'grid' as const }, { label: 'Radial', val: 'radial' as const }]} onChange={(v) => updateConfig('gpgpuObjMeshRepeatMode', v)} />
+          <Slider label={t('global.gpgpuForcesImportBlocks.repeatRotation')} value={config.gpgpuObjMeshRepeatRotation} min={-180} max={180} step={5} onChange={(v) => updateConfig('gpgpuObjMeshRepeatRotation', v)} />
+          <Slider label={t('global.gpgpuForcesImportBlocks.repeatScaleStep')} value={config.gpgpuObjMeshRepeatScaleStep} min={0.5} max={1.5} step={0.05} onChange={(v) => updateConfig('gpgpuObjMeshRepeatScaleStep', v)} />
+          <Toggle label={t('global.gpgpuForcesImportBlocks.deform')} value={config.gpgpuObjMeshDeformMode} options={[{ label: 'Off', val: 'off' as const }, { label: t('global.gpgpuForcesImportBlocks.deformWave'), val: 'wave' as const }, { label: t('global.gpgpuForcesImportBlocks.deformTwist'), val: 'twist' as const }, { label: t('global.gpgpuForcesImportBlocks.deformBend'), val: 'bend' as const }]} onChange={(v) => updateConfig('gpgpuObjMeshDeformMode', v)} />
           {config.gpgpuObjMeshDeformMode !== 'off' && (
             <>
-              <Slider label="Deform Amount （変形の深さ）" value={config.gpgpuObjMeshDeformAmount} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuObjMeshDeformAmount', v)} />
-              <Slider label="Deform Frequency （周波数）" value={config.gpgpuObjMeshDeformFrequency} min={0} max={3} step={0.05} onChange={(v) => updateConfig('gpgpuObjMeshDeformFrequency', v)} />
-              <Slider label="Deform Speed （位相速度）" value={config.gpgpuObjMeshDeformSpeed} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuObjMeshDeformSpeed', v)} />
+              <Slider label={t('global.gpgpuForcesImportBlocks.deformAmount')} value={config.gpgpuObjMeshDeformAmount} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuObjMeshDeformAmount', v)} />
+              <Slider label={t('global.gpgpuForcesImportBlocks.deformFrequency')} value={config.gpgpuObjMeshDeformFrequency} min={0} max={3} step={0.05} onChange={(v) => updateConfig('gpgpuObjMeshDeformFrequency', v)} />
+              <Slider label={t('global.gpgpuForcesImportBlocks.deformSpeed')} value={config.gpgpuObjMeshDeformSpeed} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuObjMeshDeformSpeed', v)} />
             </>
           )}
-          <Slider label="Scale （大きさ）" value={config.gpgpuObjMeshScale} min={0.25} max={3} step={0.05} onChange={(v) => updateConfig('gpgpuObjMeshScale', v)} />
+          <Slider label={t('global.gpgpuForcesImportBlocks.scale')} value={config.gpgpuObjMeshScale} min={0.25} max={3} step={0.05} onChange={(v) => updateConfig('gpgpuObjMeshScale', v)} />
           <Slider label="Position X" value={config.gpgpuObjMeshPosX} min={-200} max={200} step={1} onChange={(v) => updateConfig('gpgpuObjMeshPosX', v)} />
           <Slider label="Position Y" value={config.gpgpuObjMeshPosY} min={-200} max={200} step={1} onChange={(v) => updateConfig('gpgpuObjMeshPosY', v)} />
           <Slider label="Position Z" value={config.gpgpuObjMeshPosZ} min={-200} max={200} step={1} onChange={(v) => updateConfig('gpgpuObjMeshPosZ', v)} />
-          <Slider label="Rotation Y （回転°）" value={config.gpgpuObjMeshRotY} min={-180} max={180} step={5} onChange={(v) => updateConfig('gpgpuObjMeshRotY', v)} />
-          <Slider label="Opacity （不透明度）" value={config.gpgpuObjMeshOpacity} min={0.05} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuObjMeshOpacity', v)} />
+          <Slider label={t('global.gpgpuForcesImportBlocks.rotationY')} value={config.gpgpuObjMeshRotY} min={-180} max={180} step={5} onChange={(v) => updateConfig('gpgpuObjMeshRotY', v)} />
+          <Slider label={t('global.gpgpuForcesImportBlocks.opacity')} value={config.gpgpuObjMeshOpacity} min={0.05} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuObjMeshOpacity', v)} />
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-            取り込み済み OBJ をポリゴンメッシュとして描きます（Oros 型）。正規化と寸法はモーフ点群と一致するため、点群と重ねて表示できます。Repeat は格子状の複製で、モーフの複製文法（Replicas）とは独立です。
+            {t('global.gpgpuForcesImportBlocks.objMeshNote')}
           </div>
         </>
       )}

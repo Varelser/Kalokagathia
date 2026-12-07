@@ -2,7 +2,8 @@ import React from 'react';
 import { DEFAULT_CONFIG } from '../lib/appStateConfig';
 import { getDepictionArchitecture } from '../lib/depictionArchitecture';
 import type { ParticleConfig } from '../types';
-import { PROCEDURAL_GUIDES, PROCEDURAL_LABELS, PROCEDURAL_MODES, PROCEDURAL_QUICK_PRESETS, proceduralLayerPatch } from './proceduralModeSettingsCatalog';
+import { useT } from '../lib/i18n';
+import { PROCEDURAL_GUIDES, PROCEDURAL_LABELS, PROCEDURAL_MODES, PROCEDURAL_QUICK_PRESETS, proceduralLayerPatch, resolveProceduralGuide } from './proceduralModeSettingsCatalog';
 import { ProceduralModeOverview } from './proceduralModeSettingsOverview';
 import { ProceduralModeSpecificControls } from './proceduralModeSpecificControls';
 import type { UpdateConfig } from './controlPanelTabsShared';
@@ -16,12 +17,13 @@ type ProceduralModeSettingsProps = {
 };
 
 export const ProceduralModeSettings: React.FC<ProceduralModeSettingsProps> = ({ config, layerIndex, updateConfig }) => {
+  const t = useT();
   const mode = layerIndex === 2 ? config.layer2Type : config.layer3Type;
   if (!PROCEDURAL_MODES.has(mode)) {
     return null;
   }
 
-  const guide = PROCEDURAL_GUIDES[mode];
+  const guide = resolveProceduralGuide(PROCEDURAL_GUIDES[mode], t);
   const quickPresets = PROCEDURAL_QUICK_PRESETS[mode] ?? [];
   const depictionArchitecture = getDepictionArchitecture(mode);
   const resetSource = guide?.bestSources[0] ?? 'sphere';

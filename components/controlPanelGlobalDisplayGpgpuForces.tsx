@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { useT } from '../lib/i18n';
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
 import { GlobalDisplayGpgpuForcesCoreSection } from './controlPanelGlobalDisplayGpgpuForcesCore';
 import { GlobalDisplayGpgpuForcesMorphSection } from './controlPanelGlobalDisplayGpgpuForcesMorph';
@@ -25,6 +26,7 @@ export const GlobalDisplayGpgpuForcesSection: React.FC<GlobalDisplayEffectsShare
   config,
   updateConfig,
 }) => {
+  const t = useT();
   const [view, setView] = React.useState<ForcesView>(loadForcesView);
   const changeView = (next: ForcesView) => {
     setView(next);
@@ -47,8 +49,8 @@ export const GlobalDisplayGpgpuForcesSection: React.FC<GlobalDisplayEffectsShare
   return (
     <>
       <div className="mb-4 flex items-center gap-2">
-        <span className="text-[10px] uppercase tracking-widest text-white/45">Forces 表示</span>
-        <span className="flex items-center gap-1 rounded-md bg-[#171717] p-1" title="フォース節の表示: 節（スライダ）/ グラフ（適用順）">
+        <span className="text-[10px] uppercase tracking-widest text-white/45">{t('global.gpgpuForces.viewLabel')}</span>
+        <span className="flex items-center gap-1 rounded-md bg-[#171717] p-1" title={t('global.gpgpuForces.viewTitle')}>
           {(['panel', 'graph'] as ForcesView[]).map((v) => (
             <button
               key={v}
@@ -58,7 +60,7 @@ export const GlobalDisplayGpgpuForcesSection: React.FC<GlobalDisplayEffectsShare
                 view === v ? 'bg-white/[0.14] text-white' : 'text-[#a3a3a3] hover:text-white'
               }`}
             >
-              {v === 'panel' ? '節' : 'グラフ'}
+              {v === 'panel' ? t('tabs.viewPanel') : t('tabs.viewGraph')}
             </button>
           ))}
         </span>

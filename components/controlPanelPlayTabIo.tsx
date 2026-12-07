@@ -12,6 +12,7 @@ import { noteModulationMidiTrigger } from '../lib/modulation';
 import { fireEventRulesLive } from '../lib/eventRules';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { SectionTitle, TAB_SHORT_LABELS } from './controlPanelPlayTabShared';
+import { useT } from '../lib/i18n';
 
 export interface MidiMessageEventLike {
   data: Uint8Array | null;
@@ -64,6 +65,7 @@ export const MidiSection: React.FC<{
   onStopSequencePlayback,
 }) => {
   const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
+  const t = useT();
   const supported =
     typeof navigator !== 'undefined' &&
     'requestMIDIAccess' in (navigator as unknown as Record<string, unknown>);
@@ -554,7 +556,7 @@ export const MidiSection: React.FC<{
       access.onstatechange = attach;
       setConnected(true);
     } catch {
-      setError('MIDI へのアクセスが許可されませんでした。ブラウザの許可設定を確認してください。');
+      setError(t('play.io.midiAccessDenied'));
     }
   };
 
@@ -606,13 +608,13 @@ export const MidiSection: React.FC<{
 
   return (
     <section>
-      <SectionTitle icon={<Piano size={12} />}>MIDI Control · MIDI入出力</SectionTitle>
+      <SectionTitle icon={<Piano size={12} />}>{t('play.io.midiTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        MIDIコントローラのノブやフェーダを、マクロやパラメータに割り当てて演奏できます。ノートへの操作割り当てと、外部クロック／Ableton Link とのシーケンス同期にも対応します。割り当てはこのブラウザに保存されます（プリセットには含まれません）。Playタブを開いている間だけ有効です。マクロの動き・シーケンスのステップ・プリセット切替をMIDI出力としてDAWなどへ送り返すこともできます（下部の MIDI Output）。
+        {t('play.io.midiIntro')}
       </p>
       {!supported && (
         <p className="text-[11px] text-white/40">
-          このブラウザは Web MIDI に対応していません（Chrome / Edge などで利用できます）。
+          {t('play.io.midiUnsupported')}
         </p>
       )}
       {supported && !connected && (
@@ -620,25 +622,25 @@ export const MidiSection: React.FC<{
           onClick={connect}
           className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors"
         >
-          MIDI機器に接続
+          {t('play.io.midiConnect')}
         </button>
       )}
       {error && <p className="text-[11px] text-red-300/80 mt-2">{error}</p>}
       {connected && (
         <div className="space-y-3">
           <p className="text-[11px] text-white/55">
-            接続中：{inputs.length === 0 ? '入力機器が見つかりません（接続すると自動で表示されます）' : inputs.map((input) => input.name).join('、')}
+            {t('play.io.connectedLabel')}{inputs.length === 0 ? t('play.io.noInputDevices') : inputs.map((input) => input.name).join(t('play.io.listSeparator'))}
           </p>
           <div className="grid grid-cols-[1fr_auto] gap-2">
             <select value={targetValue} onChange={(event) => setTargetValue(event.target.value)} className={selectClass}>
-              <optgroup label="マクロ">
+              <optgroup label={t('play.io.macroGroup')}>
                 {MACRO_DEFINITIONS.map((macro) => (
                   <option key={macro.id} value={`macro:${macro.id}`} className="bg-neutral-900">
                     {macro.label}
                   </option>
                 ))}
               </optgroup>
-              <optgroup label="パラメータ">
+              <optgroup label={t('play.io.parameterGroup')}>
                 {PARAMETER_CATALOG.map((entry) => (
                   <option key={`${entry.tab}:${entry.key}`} value={`param:${entry.key}`} className="bg-neutral-900">
                     {(TAB_SHORT_LABELS[entry.tab] ?? entry.tab)} · {entry.label}
@@ -653,7 +655,7 @@ export const MidiSection: React.FC<{
                 learning ? 'bg-amber-200 text-black' : 'bg-white text-black hover:bg-gray-200'
               }`}
             >
-              {learning ? 'ノブを動かしてください…' : 'Learn · 学習'}
+              {learning ? t('play.io.turnKnobPrompt') : t('play.io.learn')}
             </button>
           </div>
           {assignments.length > 0 && (
@@ -673,7 +675,7 @@ export const MidiSection: React.FC<{
                     onClick={() => removeAssignment(index)}
                     className="text-white/35 hover:text-white/80 text-[10px] uppercase tracking-widest"
                   >
-                    削除
+                    {t('settings.delete')}
                   </button>
                 </li>
               ))}
@@ -681,10 +683,10 @@ export const MidiSection: React.FC<{
           )}
           <div className="border-t border-white/10 pt-3 space-y-3">
             <p className="text-[11px] font-semibold tracking-wide">
-              Note Actions · ノート割り当て
+              {t('play.io.noteActionsTitle')}
             </p>
             <p className="text-[11px] leading-relaxed text-white/45">
-              鍵盤やパッドのノートに、プリセット送りやシーケンス操作を割り当てます（Note On のみ反応し、離鍵では発火しません）。
+              {t('play.io.noteActionsIntro')}
             </p>
             <div className="grid grid-cols-[1fr_auto] gap-2">
               <select
@@ -705,7 +707,7 @@ export const MidiSection: React.FC<{
                   learningNote ? 'bg-amber-200 text-black' : 'bg-white text-black hover:bg-gray-200'
                 }`}
               >
-                {learningNote ? 'キーを押してください…' : 'Learn · 学習'}
+                {learningNote ? t('play.io.pressKeyPrompt') : t('play.io.learn')}
               </button>
             </div>
             {noteAssignments.length > 0 && (
@@ -725,7 +727,7 @@ export const MidiSection: React.FC<{
                       onClick={() => removeNoteAssignment(index)}
                       className="text-white/35 hover:text-white/80 text-[10px] uppercase tracking-widest"
                     >
-                      削除
+                      {t('settings.delete')}
                     </button>
                   </li>
                 ))}
@@ -734,9 +736,9 @@ export const MidiSection: React.FC<{
           </div>
           <div className="border-t border-white/10 pt-3 space-y-3">
             <p className="text-[11px] font-semibold tracking-wide">
-              Sequence Sync · シーケンス同期
+              {t('play.io.sequenceSyncTitle')}
             </p>
-            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="同期ソース">
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('play.io.syncSourceLabel')}>
               {SEQUENCE_SYNC_SOURCES.map((entry) => (
                 <button
                   key={entry.id}
@@ -755,11 +757,11 @@ export const MidiSection: React.FC<{
                 value={clockPrefs.division}
                 onChange={(event) => setSyncPref({ division: event.target.value as MidiClockDivision })}
                 className="bg-white/5 border border-white/10 rounded px-2 py-2 text-xs outline-none focus:border-white/40"
-                aria-label="同期の単位"
+                aria-label={t('play.io.syncDivisionLabel')}
               >
                 {MIDI_CLOCK_DIVISIONS.map((entry) => (
                   <option key={entry.id} value={entry.id} className="bg-neutral-900">
-                    {entry.label}ごとに進める
+                    {t('play.io.advancePerDivision', { label: entry.label })}
                   </option>
                 ))}
               </select>
@@ -771,10 +773,10 @@ export const MidiSection: React.FC<{
                     ? `clock: ${clockSnapshot.running ? 'running' : 'stopped'} · BPM ${
                         clockSnapshot.bpm !== null ? clockSnapshot.bpm.toFixed(1) : '—'
                       } · tick ${clockSnapshot.tickCount}`
-                    : 'clock: 未受信（DAWやシーケンサーからクロックを送ると表示されます）'}
+                    : t('play.io.clockNotReceived')}
                 </p>
                 <p className="text-[11px] leading-relaxed text-white/45">
-                  外部クロックの Start でシーケンスを先頭から始め、選択した単位の境界ごとに1ステップ進めます。ステップ送りはシーケンス項目のクリックと同じ経路（即時切り替え）を使うため、内蔵タイマーとの二重送りは起きません。Stop で再生を止めます。
+                  {t('play.io.clockExplanation')}
                 </p>
               </>
             )}
@@ -782,34 +784,30 @@ export const MidiSection: React.FC<{
               <>
                 <p className="font-mono text-[10px] text-white/50">
                   {!linkSnapshot.connected
-                    ? 'Link: ブリッジ未接続（自動で再接続を試みています）'
+                    ? t('play.io.linkBridgeDisconnected')
                     : !linkSnapshot.available
-                      ? `Link: ブリッジは応答中ですが Link を利用できません${linkSnapshot.reason ? `（${linkSnapshot.reason}）` : ''}`
+                      ? t('play.io.linkUnavailable', { reason: linkSnapshot.reason ? t('play.io.linkReasonSuffix', { reason: linkSnapshot.reason }) : '' })
                       : `Link: ${linkSnapshot.isPlaying ? 'playing' : 'stopped'} · BPM ${
                           linkSnapshot.bpm !== null ? linkSnapshot.bpm.toFixed(1) : '—'
                         } · peers ${linkSnapshot.numPeers !== null ? linkSnapshot.numPeers : '—'}`}
                 </p>
                 <p className="text-[11px] leading-relaxed text-white/45">
-                  Ableton Link のセッションに同期します。ブリッジの起動が初回のみ必要です：
-                  tools/link-bridge で <span className="font-mono">npm install</span>（初回だけ）、
-                  以後は <span className="font-mono">node tools/link-bridge/link-bridge.mjs</span>。
-                  セッションの再生開始でシーケンスを始め、選択した単位の境界ごとに1ステップ進め、停止で再生も止めます（MIDI
-                  Clock と同じ送り経路）。ブリッジが切断されると送りは止まります — 内蔵タイマーが勝手に引き継ぐことはありません。
+                  {t('play.io.linkExplanationBeforeInstall')} <span className="font-mono">npm install</span>{t('play.io.linkExplanationMiddle')} <span className="font-mono">node tools/link-bridge/link-bridge.mjs</span>{t('play.io.linkExplanationAfter')}
                 </p>
               </>
             )}
             {clockPrefs.source === 'off' && (
               <p className="text-[11px] leading-relaxed text-white/45">
-                外部同期はオフです。MIDI Clock（DAWやシーケンサーのクロック）か Ableton Link（ローカルブリッジ経由）を選ぶと、シーケンスを外部テンポに同期できます。
+                {t('play.io.syncOffNote')}
               </p>
             )}
           </div>
           <div className="border-t border-white/10 pt-3 space-y-3">
             <p className="text-[11px] font-semibold tracking-wide">
-              MIDI Output · MIDI出力
+              {t('play.io.midiOutputTitle')}
             </p>
             <p className="text-[11px] leading-relaxed text-white/45">
-              演奏の動きをMIDIで送り返します。マクロの位置は CC（基準CC＋マクロ番号、約30msに間引き）で、シーケンスが次の項目へ進むたびステップノートのパルスを、プリセットを読み込むたび棚順のプログラムチェンジを送ります。モーターフェーダーの追従や、DAW側の音色切替との連動に使えます。設定はこのブラウザに保存されます。
+              {t('play.io.midiOutputIntro')}
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -823,7 +821,7 @@ export const MidiSection: React.FC<{
                     : 'bg-white/10 text-white/60 hover:bg-white/20'
                 }`}
               >
-                {outputSettings.enabled ? '出力 ON' : '出力 OFF'}
+                {outputSettings.enabled ? t('play.io.outputOn') : t('play.io.outputOff')}
               </button>
               <select
                 value={outputSettings.outputId ?? ''}
@@ -834,10 +832,10 @@ export const MidiSection: React.FC<{
                   })
                 }
                 className="bg-white/5 border border-white/10 rounded px-2 py-2 text-xs outline-none focus:border-white/40"
-                aria-label="MIDI出力デバイス"
+                aria-label={t('play.io.outputDeviceLabel')}
               >
                 <option value="" className="bg-neutral-900">
-                  出力先を選択…
+                  {t('play.io.selectOutputPlaceholder')}
                 </option>
                 {outputs.map((output) => (
                   <option key={output.id} value={output.id} className="bg-neutral-900">
@@ -848,13 +846,13 @@ export const MidiSection: React.FC<{
             </div>
             {outputs.length === 0 && (
               <p className="text-[11px] text-white/40">
-                出力機器が見つかりません（仮想MIDIポートやDAWを起動すると表示されます）。
+                {t('play.io.noOutputDevices')}
               </p>
             )}
             {outputSettings.outputId !== null &&
               !outputs.some((output) => output.id === outputSettings.outputId) && (
                 <p className="text-[11px] text-white/40">
-                  選択中の出力機器が接続されていません（接続すると自動で再開します）。
+                  {t('play.io.selectedOutputDisconnected')}
                 </p>
               )}
             <div className="grid grid-cols-3 gap-2">
@@ -875,7 +873,7 @@ export const MidiSection: React.FC<{
                 />
               </label>
               <label className="block">
-                <span className="block text-[10px] uppercase tracking-widest text-white/40 mb-1">基準CC (＋0〜7)</span>
+                <span className="block text-[10px] uppercase tracking-widest text-white/40 mb-1">{t('play.io.baseCcLabel')}</span>
                 <input
                   type="number"
                   min={0}
@@ -891,7 +889,7 @@ export const MidiSection: React.FC<{
                 />
               </label>
               <label className="block">
-                <span className="block text-[10px] uppercase tracking-widest text-white/40 mb-1">ステップノート</span>
+                <span className="block text-[10px] uppercase tracking-widest text-white/40 mb-1">{t('play.io.stepNoteLabel')}</span>
                 <input
                   type="number"
                   min={0}
@@ -910,13 +908,13 @@ export const MidiSection: React.FC<{
             <p className="font-mono text-[10px] text-white/50">
               {outputSettings.enabled
                 ? outputSettings.outputId === null
-                  ? 'output: 出力先が未選択です'
-                  : `output: CH${outputSettings.channel + 1} · CC ${outputSettings.baseCc}–${outputSettings.baseCc + 7} (macros) · Note ${outputSettings.stepNote} (${describeMidiNote(outputSettings.stepNote)}) step · Program Change = プリセット棚順`
+                  ? t('play.io.outputNoDestination')
+                  : t('play.io.outputStatus', { channel: outputSettings.channel + 1, baseCc: outputSettings.baseCc, baseCcEnd: outputSettings.baseCc + 7, stepNote: outputSettings.stepNote, noteName: describeMidiNote(outputSettings.stepNote) })
                 : 'output: OFF'}
             </p>
           </div>
           {lastEvent && <p className="font-mono text-[10px] text-white/35">last: {lastEvent}</p>}
-          {isPublicLibrary && <p className="text-[11px] text-white/35">公開ビルドでは割り当てを適用できません。</p>}
+          {isPublicLibrary && <p className="text-[11px] text-white/35">{t('play.io.publicBuildNoAssignments')}</p>}
         </div>
       )}
     </section>
@@ -928,6 +926,7 @@ export const OscSection: React.FC<{
   isPublicLibrary: boolean;
 }> = ({ updateConfig, isPublicLibrary }) => {
   const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
+  const t = useT();
   const [bridgeUrl, setBridgeUrl] = React.useState(DEFAULT_OSC_BRIDGE_URL);
   const [connected, setConnected] = React.useState(false);
   const [assignments, setAssignments] = React.useState<OscAssignment[]>(() =>
@@ -995,7 +994,7 @@ export const OscSection: React.FC<{
     try {
       socket = new WebSocket(bridgeUrl);
     } catch {
-      setError('ブリッジのアドレスが不正です。');
+      setError(t('play.io.oscBridgeAddressInvalid'));
       return;
     }
     socketRef.current = socket;
@@ -1005,7 +1004,7 @@ export const OscSection: React.FC<{
       setConnected(false);
     };
     socket.onerror = () => {
-      setError('ブリッジに接続できませんでした。先に node tools/osc-bridge/osc-bridge.mjs を起動してください。');
+      setError(t('play.io.oscBridgeConnectFailed'));
     };
     socket.onmessage = (event) => {
       try {
@@ -1059,10 +1058,9 @@ export const OscSection: React.FC<{
 
   return (
     <section>
-      <SectionTitle icon={<Radio size={12} />}>OSC Control · OSC入力</SectionTitle>
+      <SectionTitle icon={<Radio size={12} />}>{t('play.io.oscTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        TouchOSC等のOSCコントローラから、マクロやパラメータを操作できます。ブラウザはOSC（UDP）を直接扱えないため、PC上で小さなブリッジ（node
-        tools/osc-bridge/osc-bridge.mjs）を起動し、そこへ接続します。割り当てはこのブラウザに保存されます（プリセットには含まれません）。Playタブを開いている間だけ有効です。値は最初の引数を使い、0..1はそのまま、大きい値は0..127スケールとして読みます。
+        {t('play.io.oscIntro')}
       </p>
       {!connected && (
         <div className="space-y-2">
@@ -1071,13 +1069,13 @@ export const OscSection: React.FC<{
               value={bridgeUrl}
               onChange={(event) => setBridgeUrl(event.target.value)}
               className={selectClass}
-              aria-label="OSCブリッジのWebSocketアドレス"
+              aria-label={t('play.io.oscBridgeUrlLabel')}
             />
             <button
               onClick={connect}
               className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors"
             >
-              ブリッジに接続
+              {t('play.io.connectToBridge')}
             </button>
           </div>
           {error && <p className="text-[11px] text-red-300/80">{error}</p>}
@@ -1086,24 +1084,24 @@ export const OscSection: React.FC<{
       {connected && (
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] text-white/55">接続中：{bridgeUrl}（OSC受信ポートはブリッジ側の設定）</p>
+            <p className="text-[11px] text-white/55">{t('play.io.oscConnected', { url: bridgeUrl })}</p>
             <button
               onClick={disconnect}
               className="text-white/35 hover:text-white/80 text-[10px] uppercase tracking-widest"
             >
-              切断
+              {t('play.io.disconnect')}
             </button>
           </div>
           <div className="grid grid-cols-[1fr_auto] gap-2">
             <select value={targetValue} onChange={(event) => setTargetValue(event.target.value)} className={selectClass}>
-              <optgroup label="マクロ">
+              <optgroup label={t('play.io.macroGroup')}>
                 {MACRO_DEFINITIONS.map((macro) => (
                   <option key={macro.id} value={`macro:${macro.id}`} className="bg-neutral-900">
                     {macro.label}
                   </option>
                 ))}
               </optgroup>
-              <optgroup label="パラメータ">
+              <optgroup label={t('play.io.parameterGroup')}>
                 {PARAMETER_CATALOG.map((entry) => (
                   <option key={`${entry.tab}:${entry.key}`} value={`param:${entry.key}`} className="bg-neutral-900">
                     {(TAB_SHORT_LABELS[entry.tab] ?? entry.tab)} · {entry.label}
@@ -1118,7 +1116,7 @@ export const OscSection: React.FC<{
                 learning ? 'bg-amber-200 text-black' : 'bg-white text-black hover:bg-gray-200'
               }`}
             >
-              {learning ? 'OSCを送ってください…' : 'Learn · 学習'}
+              {learning ? t('play.io.sendOscPrompt') : t('play.io.learn')}
             </button>
           </div>
           {assignments.length > 0 && (
@@ -1135,14 +1133,14 @@ export const OscSection: React.FC<{
                     onClick={() => removeAssignment(index)}
                     className="text-white/35 hover:text-white/80 text-[10px] uppercase tracking-widest"
                   >
-                    削除
+                    {t('settings.delete')}
                   </button>
                 </li>
               ))}
             </ul>
           )}
           {lastEvent && <p className="font-mono text-[10px] text-white/35">last: {lastEvent}</p>}
-          {isPublicLibrary && <p className="text-[11px] text-white/35">公開ビルドでは割り当てを適用できません。</p>}
+          {isPublicLibrary && <p className="text-[11px] text-white/35">{t('play.io.publicBuildNoAssignments')}</p>}
         </div>
       )}
     </section>

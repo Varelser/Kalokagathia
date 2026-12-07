@@ -1,3 +1,4 @@
+import type { UiStringId } from '../lib/uiStrings';
 import type { ProceduralGuide, ProceduralMode } from './proceduralModeSettingsTypes';
 
 export const PROCEDURAL_LABELS: Partial<Record<ProceduralMode, string>> = {
@@ -42,12 +43,20 @@ export const PROCEDURAL_LABELS: Partial<Record<ProceduralMode, string>> = {
   sublimate_cloud: 'Sublimate Cloud',
 };
 
-export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>> = {
+export type ProceduralGuideText = {
+  summary: UiStringId;
+  bestSources: string[];
+  useCases: UiStringId[];
+  tips: UiStringId[];
+  recommendedRanges: Array<{ label: string; value: string }>;
+};
+
+export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuideText>> = {
   sheet: {
-    summary: '膜・布・板のような面表現。構造を見せたい時の基準形です。',
+    summary: 'mode.labels.sheet.summary',
     bestSources: ['plane', 'grid', 'text'],
-    useCases: ['膜面', '図版的な平面', '透過シート'],
-    tips: ['Fresnel を上げると輪郭が見えやすくなります。', 'Wireframe は構造寄り、Glass は空間寄りです。'],
+    useCases: ['mode.labels.sheet.useCase1', 'mode.labels.sheet.useCase2', 'mode.labels.sheet.useCase3'],
+    tips: ['mode.labels.sheet.tip1', 'mode.labels.sheet.tip2'],
     recommendedRanges: [
       { label: 'Opacity', value: '0.35–0.80' },
       { label: 'Fresnel', value: '0.30–0.85' },
@@ -55,10 +64,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   surface_shell: {
-    summary: '外殻・ハル系。輪郭と厚みを見せる表現に向いています。',
+    summary: 'mode.labels.surface_shell.summary',
     bestSources: ['sphere', 'cube'],
-    useCases: ['外殻', '物体表面', '建築的ボリューム'],
-    tips: ['Point Budget は見た目と負荷の両方に効きます。', 'Jitter を上げすぎると殻の印象が崩れます。'],
+    useCases: ['mode.labels.surface_shell.useCase1', 'mode.labels.surface_shell.useCase2', 'mode.labels.surface_shell.useCase3'],
+    tips: ['mode.labels.surface_shell.tip1', 'mode.labels.surface_shell.tip2'],
     recommendedRanges: [
       { label: 'Opacity', value: '0.30–0.75' },
       { label: 'Point Budget', value: '768–4096' },
@@ -66,10 +75,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   surface_patch: {
-    summary: 'パネルや布片のような面分割表現です。',
+    summary: 'mode.labels.surface_patch.summary',
     bestSources: ['plane', 'text'],
-    useCases: ['パッチ面', '柔らかい構造', '分節表現'],
-    tips: ['Resolution は上げすぎると重くなります。', 'Relax は 0.2–0.5 が扱いやすいです。'],
+    useCases: ['mode.labels.surface_patch.useCase1', 'mode.labels.surface_patch.useCase2', 'mode.labels.surface_patch.useCase3'],
+    tips: ['mode.labels.surface_patch.tip1', 'mode.labels.surface_patch.tip2'],
     recommendedRanges: [
       { label: 'Resolution', value: '24–72' },
       { label: 'Relax', value: '0.15–0.50' },
@@ -77,10 +86,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   brush_surface: {
-    summary: '筆致・塗膜系。画材感を足したい時の面表現です。',
+    summary: 'mode.labels.brush_surface.summary',
     bestSources: ['plane', 'text', 'image'],
-    useCases: ['画材感', '絵画的表面', '荒れた皮膜'],
-    tips: ['Layers と Jitter を一緒に上げると筆致感が強くなります。', 'Scale は 0.8–1.6 から始めると崩れにくいです。'],
+    useCases: ['mode.labels.brush_surface.useCase1', 'mode.labels.brush_surface.useCase2', 'mode.labels.brush_surface.useCase3'],
+    tips: ['mode.labels.brush_surface.tip1', 'mode.labels.brush_surface.tip2'],
     recommendedRanges: [
       { label: 'Layers', value: '3–8' },
       { label: 'Jitter', value: '0.10–0.40' },
@@ -88,10 +97,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   fiber_field: {
-    summary: '繊維・糸・束のような線群表現です。',
+    summary: 'mode.labels.fiber_field.summary',
     bestSources: ['cylinder', 'sphere'],
-    useCases: ['糸束', '神経線維', '流線'],
-    tips: ['Length と Curl を同時に上げると暴れやすいです。', 'Density は 0.35–0.65 が基準です。'],
+    useCases: ['mode.labels.fiber_field.useCase1', 'mode.labels.fiber_field.useCase2', 'mode.labels.fiber_field.useCase3'],
+    tips: ['mode.labels.fiber_field.tip1', 'mode.labels.fiber_field.tip2'],
     recommendedRanges: [
       { label: 'Length', value: '0.45–1.10' },
       { label: 'Density', value: '0.30–0.65' },
@@ -99,10 +108,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   growth_field: {
-    summary: '枝分かれ・増殖・樹状構造に向いた表現です。',
+    summary: 'mode.labels.growth_field.summary',
     bestSources: ['sphere', 'plane'],
-    useCases: ['樹状構造', '神経網', '増殖場'],
-    tips: ['Branches を増やしたら Count を少し下げると破綻しにくいです。', 'Spread は 0.35–0.60 が基準です。'],
+    useCases: ['mode.labels.growth_field.useCase1', 'mode.labels.growth_field.useCase2', 'mode.labels.growth_field.useCase3'],
+    tips: ['mode.labels.growth_field.tip1', 'mode.labels.growth_field.tip2'],
     recommendedRanges: [
       { label: 'Branches', value: '4–9' },
       { label: 'Length', value: '0.70–1.15' },
@@ -110,10 +119,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   deposition_field: {
-    summary: '堆積・地層・表面累積系の表現です。',
+    summary: 'mode.labels.deposition_field.summary',
     bestSources: ['plane', 'image'],
-    useCases: ['堆積層', '地形', '積層面'],
-    tips: ['Relief を上げすぎると輪郭が潰れやすいです。', 'Bands は 4–7 が見やすいです。'],
+    useCases: ['mode.labels.deposition_field.useCase1', 'mode.labels.deposition_field.useCase2', 'mode.labels.deposition_field.useCase3'],
+    tips: ['mode.labels.deposition_field.tip1', 'mode.labels.deposition_field.tip2'],
     recommendedRanges: [
       { label: 'Relief', value: '0.25–0.65' },
       { label: 'Erosion', value: '0.10–0.35' },
@@ -121,10 +130,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   crystal_aggregate: {
-    summary: '結晶塊・クラスター表現です。',
+    summary: 'mode.labels.crystal_aggregate.summary',
     bestSources: ['sphere', 'cube'],
-    useCases: ['結晶群', '鉱物感', '凝集体'],
-    tips: ['Scale と Density を上げすぎると塊感が失われます。', 'Glass か Chrome が相性良好です。'],
+    useCases: ['mode.labels.crystal_aggregate.useCase1', 'mode.labels.crystal_aggregate.useCase2', 'mode.labels.crystal_aggregate.useCase3'],
+    tips: ['mode.labels.crystal_aggregate.tip1', 'mode.labels.crystal_aggregate.tip2'],
     recommendedRanges: [
       { label: 'Scale', value: '0.90–1.60' },
       { label: 'Density', value: '0.35–0.70' },
@@ -132,10 +141,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   erosion_trail: {
-    summary: '風化痕・侵食痕・流れ跡のような痕跡表現です。',
+    summary: 'mode.labels.erosion_trail.summary',
     bestSources: ['plane', 'text'],
-    useCases: ['痕跡', '風化', '擦過線'],
-    tips: ['Length を上げたら Drift は控えめが安定です。', 'Density は 0.4–0.6 から始めると見やすいです。'],
+    useCases: ['mode.labels.erosion_trail.useCase1', 'mode.labels.erosion_trail.useCase2', 'mode.labels.erosion_trail.useCase3'],
+    tips: ['mode.labels.erosion_trail.tip1', 'mode.labels.erosion_trail.tip2'],
     recommendedRanges: [
       { label: 'Density', value: '0.35–0.65' },
       { label: 'Length', value: '0.60–1.10' },
@@ -143,10 +152,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   voxel_lattice: {
-    summary: '格子・ブロック・足場構造の表現です。',
+    summary: 'mode.labels.voxel_lattice.summary',
     bestSources: ['cube', 'plane'],
-    useCases: ['格子体', '足場', '構造モデル'],
-    tips: ['Snap を高めるとブロック感が強くなります。', 'Wireframe は構造閲覧向きです。'],
+    useCases: ['mode.labels.voxel_lattice.useCase1', 'mode.labels.voxel_lattice.useCase2', 'mode.labels.voxel_lattice.useCase3'],
+    tips: ['mode.labels.voxel_lattice.tip1', 'mode.labels.voxel_lattice.tip2'],
     recommendedRanges: [
       { label: 'Scale', value: '1.00–1.40' },
       { label: 'Density', value: '0.30–0.55' },
@@ -154,10 +163,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   crystal_deposition: {
-    summary: '堆積面に結晶が生える混成表現です。',
+    summary: 'mode.labels.crystal_deposition.summary',
     bestSources: ['plane', 'image'],
-    useCases: ['鉱化表面', '析出', '地質皮膜'],
-    tips: ['Relief と Crystal Scale の両方を上げすぎない方が見やすいです。', 'Density は 0.45–0.65 が基準です。'],
+    useCases: ['mode.labels.crystal_deposition.useCase1', 'mode.labels.crystal_deposition.useCase2', 'mode.labels.crystal_deposition.useCase3'],
+    tips: ['mode.labels.crystal_deposition.tip1', 'mode.labels.crystal_deposition.tip2'],
     recommendedRanges: [
       { label: 'Crystal Scale', value: '1.05–1.50' },
       { label: 'Density', value: '0.42–0.66' },
@@ -165,10 +174,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   reaction_diffusion: {
-    summary: '反応拡散の模様形成表現です。',
+    summary: 'mode.labels.reaction_diffusion.summary',
     bestSources: ['plane', 'text'],
-    useCases: ['皮膚模様', '有機パターン', 'セル状面'],
-    tips: ['Feed と Kill は近い値でも模様が大きく変わります。', 'Scale は 0.9–1.4 が安定です。'],
+    useCases: ['mode.labels.reaction_diffusion.useCase1', 'mode.labels.reaction_diffusion.useCase2', 'mode.labels.reaction_diffusion.useCase3'],
+    tips: ['mode.labels.reaction_diffusion.tip1', 'mode.labels.reaction_diffusion.tip2'],
     recommendedRanges: [
       { label: 'Feed', value: '0.020–0.036' },
       { label: 'Kill', value: '0.045–0.062' },
@@ -176,22 +185,21 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   volume_fog: {
-    summary: '霧・煙・大気層のような体積表現です。',
+    summary: 'mode.labels.volume_fog.summary',
     bestSources: ['sphere', 'cube'],
-    useCases: ['霧層', '気配', '空間密度'],
-    tips: ['Opacity は低めから始めると破綻しにくいです。', 'Slices は 14–28 が実用域です。'],
+    useCases: ['mode.labels.volume_fog.useCase1', 'mode.labels.volume_fog.useCase2', 'mode.labels.volume_fog.useCase3'],
+    tips: ['mode.labels.volume_fog.tip1', 'mode.labels.volume_fog.tip2'],
     recommendedRanges: [
       { label: 'Density', value: '0.18–0.42' },
       { label: 'Depth', value: '0.45–0.90' },
       { label: 'Slices', value: '14–28' },
     ],
   },
-
   cloth_membrane: {
-    summary: '布や膜がたわみながら保持される物理寄りの面表現です。',
+    summary: 'mode.labels.cloth_membrane.summary',
     bestSources: ['plane', 'text', 'cylinder'],
-    useCases: ['布膜', '帆布', '折れと垂れ'],
-    tips: ['Fresnel を上げると縁の布感が見えやすくなります。', 'Opacity を少し下げると drape と fold が追いやすくなります。'],
+    useCases: ['mode.labels.cloth_membrane.useCase1', 'mode.labels.cloth_membrane.useCase2', 'mode.labels.cloth_membrane.useCase3'],
+    tips: ['mode.labels.cloth_membrane.tip1', 'mode.labels.cloth_membrane.tip2'],
     recommendedRanges: [
       { label: 'Opacity', value: '0.38–0.78' },
       { label: 'Fresnel', value: '0.32–0.82' },
@@ -199,10 +207,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   viscous_flow: {
-    summary: '粘性を持つ液膜や流れ跡のような表面表現です。',
+    summary: 'mode.labels.viscous_flow.summary',
     bestSources: ['plane', 'image', 'video'],
-    useCases: ['液だれ', '粘性塗膜', '流体的な引きずり'],
-    tips: ['Layers と Jitter を上げすぎると smear よりノイズに寄ります。', 'Scale と Opacity を少し高めると pooling が見えやすくなります。'],
+    useCases: ['mode.labels.viscous_flow.useCase1', 'mode.labels.viscous_flow.useCase2', 'mode.labels.viscous_flow.useCase3'],
+    tips: ['mode.labels.viscous_flow.tip1', 'mode.labels.viscous_flow.tip2'],
     recommendedRanges: [
       { label: 'Layers', value: '4–9' },
       { label: 'Jitter', value: '0.10–0.34' },
@@ -210,10 +218,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   granular_fall: {
-    summary: '砂・灰・粒状体が落下し堆積するような結晶寄り粒子表現です。',
+    summary: 'mode.labels.granular_fall.summary',
     bestSources: ['sphere', 'plane', 'video'],
-    useCases: ['砂山', '灰の落下', '粒状堆積'],
-    tips: ['Spread を上げると pile 感が減るので Density と併用してください。', 'Halftone や Classic が粒状感を確認しやすいです。'],
+    useCases: ['mode.labels.granular_fall.useCase1', 'mode.labels.granular_fall.useCase2', 'mode.labels.granular_fall.useCase3'],
+    tips: ['mode.labels.granular_fall.tip1', 'mode.labels.granular_fall.tip2'],
     recommendedRanges: [
       { label: 'Scale', value: '0.78–1.25' },
       { label: 'Density', value: '0.48–0.82' },
@@ -221,10 +229,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   fracture_grammar: {
-    summary: '割れの文法で枝と亀裂を生成する構造表現です。',
+    summary: 'mode.labels.fracture_grammar.summary',
     bestSources: ['plane', 'text', 'grid'],
-    useCases: ['亀裂網', '破断記法', 'plate fracture'],
-    tips: ['Branches は多すぎると growth に寄るため、Spread を狭めると fracture 感が保てます。', 'Grid source では syntax 感が強く出ます。'],
+    useCases: ['mode.labels.fracture_grammar.useCase1', 'mode.labels.fracture_grammar.useCase2', 'mode.labels.fracture_grammar.useCase3'],
+    tips: ['mode.labels.fracture_grammar.tip1', 'mode.labels.fracture_grammar.tip2'],
     recommendedRanges: [
       { label: 'Branches', value: '4–8' },
       { label: 'Length', value: '0.60–1.00' },
@@ -232,10 +240,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   growth_grammar: {
-    summary: '再帰的な成長文法で枝・梢・接続を増やす構造表現です。',
+    summary: 'mode.labels.growth_grammar.summary',
     bestSources: ['sphere', 'plane', 'text'],
-    useCases: ['樹状増殖', '成長記法', 'recursive scaffold'],
-    tips: ['Length と Branches を一緒に上げると grammar 感が増します。', 'Sphere source では arbor、Text source では script 的な伸長が追えます。'],
+    useCases: ['mode.labels.growth_grammar.useCase1', 'mode.labels.growth_grammar.useCase2', 'mode.labels.growth_grammar.useCase3'],
+    tips: ['mode.labels.growth_grammar.tip1', 'mode.labels.growth_grammar.tip2'],
     recommendedRanges: [
       { label: 'Branches', value: '5–10' },
       { label: 'Length', value: '0.72–1.18' },
@@ -243,10 +251,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   elastic_sheet: {
-    summary: '張力と反発をもつ弾性シート表現です。',
+    summary: 'mode.labels.elastic_sheet.summary',
     bestSources: ['plane', 'cylinder', 'text'],
-    useCases: ['張力膜', '反発面', 'elastic rebound'],
-    tips: ['Fresnel は高め、Opacity はやや低めから始めると反発差が見えます。'],
+    useCases: ['mode.labels.elastic_sheet.useCase1', 'mode.labels.elastic_sheet.useCase2', 'mode.labels.elastic_sheet.useCase3'],
+    tips: ['mode.labels.elastic_sheet.tip1'],
     recommendedRanges: [
       { label: 'Opacity', value: '0.40–0.78' },
       { label: 'Fresnel', value: '0.36–0.86' },
@@ -254,10 +262,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   capillary_sheet: {
-    summary: '吸い上げと浸潤をもつ受け皿面です。',
+    summary: 'mode.labels.capillary_sheet.summary',
     bestSources: ['text', 'image', 'plane'],
-    useCases: ['吸い込み面', 'capillary ledger', '受け皿'],
-    tips: ['Relief と Bands を少し高めると soak band が見やすいです。'],
+    useCases: ['mode.labels.capillary_sheet.useCase1', 'mode.labels.capillary_sheet.useCase2', 'mode.labels.capillary_sheet.useCase3'],
+    tips: ['mode.labels.capillary_sheet.tip1'],
     recommendedRanges: [
       { label: 'Relief', value: '0.28–0.62' },
       { label: 'Erosion', value: '0.08–0.28' },
@@ -265,10 +273,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   sediment_stack: {
-    summary: '層理と滑り面を持つ堆積体です。',
+    summary: 'mode.labels.sediment_stack.summary',
     bestSources: ['plane', 'sphere', 'grid'],
-    useCases: ['地層体', 'pile strata', '堆積塊'],
-    tips: ['Density を少し高め、Spread を抑えると stack 感が保てます。'],
+    useCases: ['mode.labels.sediment_stack.useCase1', 'mode.labels.sediment_stack.useCase2', 'mode.labels.sediment_stack.useCase3'],
+    tips: ['mode.labels.sediment_stack.tip1'],
     recommendedRanges: [
       { label: 'Scale', value: '0.72–1.08' },
       { label: 'Density', value: '0.56–0.84' },
@@ -276,10 +284,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   cellular_front: {
-    summary: '前線状に進行し分岐するセル表現です。',
+    summary: 'mode.labels.cellular_front.summary',
     bestSources: ['grid', 'text', 'plane'],
-    useCases: ['front edge', 'cellular automata', '分岐前線'],
-    tips: ['Feed/Kill を小さく変えるだけでも front の性質が変わります。'],
+    useCases: ['mode.labels.cellular_front.useCase1', 'mode.labels.cellular_front.useCase2', 'mode.labels.cellular_front.useCase3'],
+    tips: ['mode.labels.cellular_front.tip1'],
     recommendedRanges: [
       { label: 'Feed', value: '0.020–0.034' },
       { label: 'Kill', value: '0.044–0.058' },
@@ -287,10 +295,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   biofilm_skin: {
-    summary: '湿り気を帯びた群体膜が広がる、生物皮膜寄りの反応拡散面です。',
+    summary: 'mode.labels.biofilm_skin.summary',
     bestSources: ['image', 'video', 'plane'],
-    useCases: ['biofilm colony', '濡れた群体膜', 'living skin surface'],
-    tips: ['Image / Video source を使うと colony pooling が見えやすくなります。', 'Warp を少し高めると湿った縁と瘢痕の差が出やすくなります。'],
+    useCases: ['mode.labels.biofilm_skin.useCase1', 'mode.labels.biofilm_skin.useCase2', 'mode.labels.biofilm_skin.useCase3'],
+    tips: ['mode.labels.biofilm_skin.tip1', 'mode.labels.biofilm_skin.tip2'],
     recommendedRanges: [
       { label: 'Feed', value: '0.018–0.030' },
       { label: 'Kill', value: '0.038–0.050' },
@@ -298,10 +306,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   elastic_lattice: {
-    summary: '弾性をもつ格子足場表現です。',
+    summary: 'mode.labels.elastic_lattice.summary',
     bestSources: ['grid', 'cube', 'cylinder'],
-    useCases: ['elastic scaffold', 'span beam', '張力格子'],
-    tips: ['Snap は中程度、Scale は少し高めが span 差を見やすくします。'],
+    useCases: ['mode.labels.elastic_lattice.useCase1', 'mode.labels.elastic_lattice.useCase2', 'mode.labels.elastic_lattice.useCase3'],
+    tips: ['mode.labels.elastic_lattice.tip1'],
     recommendedRanges: [
       { label: 'Scale', value: '1.00–1.28' },
       { label: 'Density', value: '0.28–0.52' },
@@ -309,10 +317,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   viscoelastic_membrane: {
-    summary: '記憶を持つ粘弾性膜で、垂れと反発が同居する面表現です。',
+    summary: 'mode.labels.viscoelastic_membrane.summary',
     bestSources: ['plane', 'cylinder', 'text'],
-    useCases: ['粘弾性膜', '遅れて戻る皮膜', 'memory sheet'],
-    tips: ['Fresnel を高め、Audio を低中域にすると rebound lag が見やすくなります。'],
+    useCases: ['mode.labels.viscoelastic_membrane.useCase1', 'mode.labels.viscoelastic_membrane.useCase2', 'mode.labels.viscoelastic_membrane.useCase3'],
+    tips: ['mode.labels.viscoelastic_membrane.tip1'],
     recommendedRanges: [
       { label: 'Opacity', value: '0.42–0.78' },
       { label: 'Fresnel', value: '0.42–0.86' },
@@ -320,10 +328,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   percolation_sheet: {
-    summary: '浸透経路が枝分かれしながら広がる受け皿面です。',
+    summary: 'mode.labels.percolation_sheet.summary',
     bestSources: ['text', 'image', 'plane'],
-    useCases: ['浸潤面', 'percolation ledger', 'channel soak'],
-    tips: ['Relief と Bands を少し高め、Erosion を低めにすると channel 差が見やすいです。'],
+    useCases: ['mode.labels.percolation_sheet.useCase1', 'mode.labels.percolation_sheet.useCase2', 'mode.labels.percolation_sheet.useCase3'],
+    tips: ['mode.labels.percolation_sheet.tip1'],
     recommendedRanges: [
       { label: 'Relief', value: '0.34–0.68' },
       { label: 'Erosion', value: '0.06–0.24' },
@@ -331,10 +339,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   talus_heap: {
-    summary: '斜面で崩積した角張った粒塊表現です。',
+    summary: 'mode.labels.talus_heap.summary',
     bestSources: ['plane', 'sphere', 'grid'],
-    useCases: ['talus slope', '崩積斜面', 'angular pile'],
-    tips: ['Spread を低め、Density を高めにすると heap 感が保てます。'],
+    useCases: ['mode.labels.talus_heap.useCase1', 'mode.labels.talus_heap.useCase2', 'mode.labels.talus_heap.useCase3'],
+    tips: ['mode.labels.talus_heap.tip1'],
     recommendedRanges: [
       { label: 'Scale', value: '0.62–1.02' },
       { label: 'Density', value: '0.62–0.90' },
@@ -342,10 +350,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   corrosion_front: {
-    summary: '腐食が前線として這い、穴食いと縁食いが進む表現です。',
+    summary: 'mode.labels.corrosion_front.summary',
     bestSources: ['grid', 'text', 'plane'],
-    useCases: ['etch front', '腐食面', 'pitted plate'],
-    tips: ['Feed/Kill を近づけると front edge が強く、Warp を上げると pit が増えます。'],
+    useCases: ['mode.labels.corrosion_front.useCase1', 'mode.labels.corrosion_front.useCase2', 'mode.labels.corrosion_front.useCase3'],
+    tips: ['mode.labels.corrosion_front.tip1'],
     recommendedRanges: [
       { label: 'Feed', value: '0.018–0.030' },
       { label: 'Kill', value: '0.040–0.054' },
@@ -353,10 +361,10 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
   creep_lattice: {
-    summary: 'ゆっくりたわみながら流れるように変形する格子足場です。',
+    summary: 'mode.labels.creep_lattice.summary',
     bestSources: ['grid', 'cube', 'cylinder'],
-    useCases: ['creeping scaffold', '梁のたわみ', 'slow span drift'],
-    tips: ['Snap をやや低め、Scale を高めると creep が見やすくなります。'],
+    useCases: ['mode.labels.creep_lattice.useCase1', 'mode.labels.creep_lattice.useCase2', 'mode.labels.creep_lattice.useCase3'],
+    tips: ['mode.labels.creep_lattice.tip1'],
     recommendedRanges: [
       { label: 'Scale', value: '1.02–1.34' },
       { label: 'Density', value: '0.26–0.48' },
@@ -364,3 +372,17 @@ export const PROCEDURAL_GUIDES: Partial<Record<ProceduralMode, ProceduralGuide>>
     ],
   },
 };
+
+export const resolveProceduralGuide = (
+  guide: ProceduralGuideText | undefined,
+  t: (id: UiStringId) => string,
+): ProceduralGuide | undefined =>
+  guide
+    ? {
+        summary: t(guide.summary),
+        bestSources: guide.bestSources,
+        useCases: guide.useCases.map((id) => t(id)),
+        tips: guide.tips.map((id) => t(id)),
+        recommendedRanges: guide.recommendedRanges,
+      }
+    : undefined;

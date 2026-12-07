@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { useT } from '../lib/i18n';
 import { Toggle } from './controlPanelParts';
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
 import { allColumnStats, rowValues, tableFromLastBake } from '../lib/attrView';
@@ -26,6 +27,7 @@ const fmt = (v: number | null): string => {
 };
 
 export const AttributeViewSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const enabled = config.gpgpuAttrDebuggerEnabled;
   const [refreshTick, setRefreshTick] = React.useState(0);
   const bake = enabled ? getLastAttrBake() : null;
@@ -44,15 +46,15 @@ export const AttributeViewSection: React.FC<GlobalDisplayEffectsSharedProps> = (
 
   return (
     <div className="mt-4 border-t border-white/10 pt-4">
-      <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">Attribute View · 属性ビューア（基盤 基-3）</div>
+      <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">{t('global.gpgpuAttrView.heading')}</div>
       <Toggle
-        label="Attr Debugger （属性ビューア）"
+        label={t('global.gpgpuAttrView.debuggerLabel')}
         value={enabled}
         options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
         onChange={(v) => updateConfig('gpgpuAttrDebuggerEnabled', v)}
       />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        直近の属性ベイク（スロット1〜4、拡張があれば5〜8も）の統計と先頭の値を表示します。ベイクが差し替わった時だけ再計算し、通常の描画には触れません。中央値は真の中央値です（診断パスの p50 とは定義が異なります）。
+        {t('global.gpgpuAttrView.description')}
       </div>
       {enabled && (
         <div className="mt-2">
@@ -60,27 +62,27 @@ export const AttributeViewSection: React.FC<GlobalDisplayEffectsSharedProps> = (
             onClick={() => setRefreshTick((t) => t + 1)}
             className="px-3 py-1.5 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10"
           >
-            再読み込み
+            {t('global.gpgpuAttrView.reload')}
           </button>
           {!bake && (
-            <p className="mt-2 text-[11px] text-white/35">表示できる属性ベイクがまだありません（ベイクが実行されると、ここに統計が出ます）。</p>
+            <p className="mt-2 text-[11px] text-white/35">{t('global.gpgpuAttrView.noBake')}</p>
           )}
           {view && (
             <>
               <p className="mt-2 text-[11px] text-white/55">
-                {view.table.count.toLocaleString()} 粒子 × {view.table.slotNames.length} スロット
-                {ext ? '（拡張スロット 5〜8 を含む）' : '（拡張スロットのベイクは未発行）'}
+                {t('global.gpgpuAttrView.particleSlotCount', { count: view.table.count.toLocaleString(), slots: view.table.slotNames.length })}
+                {ext ? t('global.gpgpuAttrView.extIncluded') : t('global.gpgpuAttrView.extNotBaked')}
               </p>
               <div className="mt-2 overflow-x-auto">
                 <table className="w-full text-[10px] text-white/70">
                   <thead>
                     <tr className="text-left text-white/40">
-                      <th className="pr-2 py-0.5 font-medium">スロット</th>
-                      <th className="pr-2 py-0.5 font-medium">有効</th>
-                      <th className="pr-2 py-0.5 font-medium">最小</th>
-                      <th className="pr-2 py-0.5 font-medium">最大</th>
-                      <th className="pr-2 py-0.5 font-medium">平均</th>
-                      <th className="py-0.5 font-medium">中央値</th>
+                      <th className="pr-2 py-0.5 font-medium">{t('global.gpgpuAttrView.colSlot')}</th>
+                      <th className="pr-2 py-0.5 font-medium">{t('global.gpgpuAttrView.colValid')}</th>
+                      <th className="pr-2 py-0.5 font-medium">{t('global.gpgpuAttrView.colMin')}</th>
+                      <th className="pr-2 py-0.5 font-medium">{t('global.gpgpuAttrView.colMax')}</th>
+                      <th className="pr-2 py-0.5 font-medium">{t('global.gpgpuAttrView.colMean')}</th>
+                      <th className="py-0.5 font-medium">{t('global.gpgpuAttrView.colMedian')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -120,7 +122,7 @@ export const AttributeViewSection: React.FC<GlobalDisplayEffectsSharedProps> = (
                 </table>
               </div>
               {view.table.count > ROW_LIMIT && (
-                <p className="mt-1 text-[9px] text-white/35">先頭 {ROW_LIMIT} 行のみ表示しています（第1段の範囲）。</p>
+                <p className="mt-1 text-[9px] text-white/35">{t('global.gpgpuAttrView.rowLimitNote', { limit: ROW_LIMIT })}</p>
               )}
             </>
           )}

@@ -5,6 +5,7 @@ import { PRESET_CATEGORY_OPTIONS, getPresetCategories, getPresetPerformanceTier,
 import { deriveGeneratedSeries, generatedSeriesLabel, loadGeneratedCollectionIndex, probeGeneratedCollectionAvailable, type GeneratedPresetEntry } from '../lib/generatedCollection';
 import { getPresetTagCounts, getPresetTags } from '../lib/presetTags';
 import { SectionTitle } from './controlPanelPlayTabShared';
+import { useT } from '../lib/i18n';
 import { loadRecentItems, subscribeRecentItems, type RecentItem } from '../lib/recentItems';
 import { presetThumbUrl } from '../lib/presetThumb';
 
@@ -34,6 +35,7 @@ export const ShelfFavorites: React.FC<{
    *  preset tab can change pins while this tab is mounted). */
   active: boolean;
 }> = ({ presets, activePresetId, onLoadPreset, onLoadGeneratedPreset, onApplyMode, onApplyMacro, active }) => {
+  const t = useT();
   const [pins, setPins] = React.useState<string[]>(loadPins);
   const [recents, setRecents] = React.useState<RecentItem[]>(loadRecentItems);
   React.useEffect(() => subscribeRecentItems(() => setRecents(loadRecentItems())), []);
@@ -45,10 +47,10 @@ export const ShelfFavorites: React.FC<{
   }, [active]);
   const pinnedPresets = presets.filter((preset) => pins.includes(preset.id));
   const kindLabel = (item: RecentItem): string => {
-    if (item.kind === 'preset') return 'プリセット';
-    if (item.kind === 'generated') return '生成';
-    if (item.kind === 'mode') return 'モード';
-    return 'マクロ';
+    if (item.kind === 'preset') return t('play.shelf.kindPreset');
+    if (item.kind === 'generated') return t('play.shelf.kindGenerated');
+    if (item.kind === 'mode') return t('play.shelf.kindMode');
+    return t('play.shelf.kindMacro');
   };
   const applyRecent = (item: RecentItem) => {
     if (item.kind === 'preset') onLoadPreset(item.id);
@@ -58,10 +60,10 @@ export const ShelfFavorites: React.FC<{
   };
   return (
     <div data-testid="shelf-favorites">
-      <div className="mb-2 text-[9px] uppercase tracking-widest text-amber-200/70">★ ピン留め</div>
+      <div className="mb-2 text-[9px] uppercase tracking-widest text-amber-200/70">{t('play.shelf.pinnedHeading')}</div>
       {pinnedPresets.length === 0 ? (
         <p className="mb-4 text-[11px] leading-relaxed text-white/40">
-          ピン留めはまだありません。プリセットのタブでカードの ☆ を押すと、ここに集まります。
+          {t('play.shelf.pinsEmpty')}
         </p>
       ) : (
         <div className="mb-4 flex flex-wrap gap-1.5">
@@ -81,10 +83,10 @@ export const ShelfFavorites: React.FC<{
           ))}
         </div>
       )}
-      <div className="mb-2 text-[9px] uppercase tracking-widest text-white/45">最近使った</div>
+      <div className="mb-2 text-[9px] uppercase tracking-widest text-white/45">{t('play.shelf.recentsHeading')}</div>
       {recents.length === 0 ? (
         <p className="text-[11px] leading-relaxed text-white/40">
-          プリセット・描写モード・マクロを使うと、ここに自動で並びます。
+          {t('play.shelf.recentsEmpty')}
         </p>
       ) : (
         <div className="flex flex-col gap-1">
@@ -187,6 +189,7 @@ export const PresetShelf: React.FC<{
   onHoverGenerated?: (entry: GeneratedPresetEntry) => void;
   onHoverClear?: () => void;
 }> = ({ presets, activePresetId, onLoadPreset, onLoadGeneratedPreset, bare = false, showPinsBlock = true, onHoverPreset, onHoverGenerated, onHoverClear }) => {
+  const t = useT();
   const [pins, setPins] = React.useState<string[]>(loadPins);
   const togglePin = (id: string) => {
     setPins((prev) => {
@@ -418,7 +421,7 @@ export const PresetShelf: React.FC<{
     if (!onLoadGeneratedPreset) return;
     setGenApplyNote('');
     void onLoadGeneratedPreset(entry.id).then((ok) => {
-      if (!ok) setGenApplyNote('プリセットを取得できませんでした');
+      if (!ok) setGenApplyNote(t('play.shelf.genApplyFailed'));
     });
   };
 
@@ -558,8 +561,8 @@ export const PresetShelf: React.FC<{
         </button>
         <button
           type="button"
-          aria-label={isPinned ? 'ピン留めを外す' : 'ピン留め'}
-          title={isPinned ? 'ピン留めを外す' : 'ピン留め'}
+          aria-label={isPinned ? t('common.unpin') : t('play.shelf.pinAction')}
+          title={isPinned ? t('common.unpin') : t('play.shelf.pinAction')}
           onClick={() => togglePin(preset.id)}
           className={`absolute bottom-2 right-2 z-10 rounded-full px-1 text-sm leading-none transition-colors ${
             isPinned ? 'text-amber-300' : 'text-white/30 hover:text-amber-200'
@@ -573,10 +576,10 @@ export const PresetShelf: React.FC<{
 
   return (
     <section>
-      {!bare && <SectionTitle icon={<Library size={12} />}>Preset Shelf · プリセット棚</SectionTitle>}
+      {!bare && <SectionTitle icon={<Library size={12} />}>{t('chrome.shelfHeading')}</SectionTitle>}
       {showPinsBlock && pinnedPresets.length > 0 && (
         <div className="mb-4">
-          <div className="mb-2 text-[9px] uppercase tracking-widest text-amber-200/70">★ ピン留め</div>
+          <div className="mb-2 text-[9px] uppercase tracking-widest text-amber-200/70">{t('play.shelf.pinnedHeading')}</div>
           <div className="flex flex-wrap gap-1.5">
             {pinnedPresets.map((preset) => (
               <button
@@ -645,7 +648,7 @@ export const PresetShelf: React.FC<{
           onClick={() => setAllGenresOpen(true)}
           className="text-[11px] tracking-wider text-white/50 transition-colors hover:text-white"
         >
-          すべて開く
+          {t('play.shelf.openAll')}
         </button>
         <button
           type="button"
@@ -653,7 +656,7 @@ export const PresetShelf: React.FC<{
           onClick={() => setAllGenresOpen(false)}
           className="text-[11px] tracking-wider text-white/50 transition-colors hover:text-white"
         >
-          すべて閉じる
+          {t('tabs.closeAll')}
         </button>
         <span className="ml-auto text-[10px] tracking-wider text-white/35">
           {presets.length} presets · {genres.length} genres
@@ -709,7 +712,7 @@ export const PresetShelf: React.FC<{
             className="relative flex w-full flex-wrap items-center gap-2 rounded-lg bg-black/35 py-[9px] pl-3 pr-11 text-left transition-colors hover:bg-black/55"
           >
             <Sparkles size={13} className="shrink-0 text-white/50" />
-            <span className="whitespace-nowrap text-xs font-semibold uppercase tracking-[0.12em] text-white/70">生成コレクション · Generated</span>
+            <span className="whitespace-nowrap text-xs font-semibold uppercase tracking-[0.12em] text-white/70">{t('play.shelf.generatedHeading')}</span>
             {genStatus === 'ready' && genEntries && (
               <span className="shrink-0 whitespace-nowrap text-[10px] tracking-wider text-white/40">
                 {genEntries.length} presets · {genSeries.length} series
@@ -728,13 +731,13 @@ export const PresetShelf: React.FC<{
           {(genGroupOpen || (filtering && genMatches.length > 0)) && (
             <div className="mt-3">
               {(genStatus === 'idle' || genStatus === 'loading') && (
-                <p className="text-[11px] text-white/40">読み込み中…</p>
+                <p className="text-[11px] text-white/40">{t('play.shelf.loading')}</p>
               )}
               {genStatus === 'error' && (
-                <p className="text-[11px] text-white/40">生成コレクションを読み込めませんでした</p>
+                <p className="text-[11px] text-white/40">{t('play.shelf.genLoadFailed')}</p>
               )}
               {genStatus === 'unavailable' && (
-                <p className="text-[11px] text-white/40">この環境では生成コレクションを利用できません（プリセットデータに接続できません）</p>
+                <p className="text-[11px] text-white/40">{t('play.shelf.genUnavailable')}</p>
               )}
               {genStatus === 'ready' && (
                 <>
@@ -745,7 +748,7 @@ export const PresetShelf: React.FC<{
                       onClick={() => setAllGenSeriesOpen(true)}
                       className="text-[11px] tracking-wider text-white/50 transition-colors hover:text-white"
                     >
-                      すべて開く
+                      {t('play.shelf.openAll')}
                     </button>
                     <button
                       type="button"
@@ -753,7 +756,7 @@ export const PresetShelf: React.FC<{
                       onClick={() => setAllGenSeriesOpen(false)}
                       className="text-[11px] tracking-wider text-white/50 transition-colors hover:text-white"
                     >
-                      すべて閉じる
+                      {t('tabs.closeAll')}
                     </button>
                   </div>
                   {genApplyNote && <p className="mb-3 text-[11px] text-amber-200/80">{genApplyNote}</p>}

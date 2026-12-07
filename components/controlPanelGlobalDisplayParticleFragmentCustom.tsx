@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { useT } from '../lib/i18n';
 import { Toggle } from './controlPanelParts';
 import {
   PARTICLE_POINTS_FRAGMENT_GLSL_EXAMPLE,
@@ -25,6 +26,7 @@ import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDispla
 // varyings are unchanged). Each form keeps its own code key
 // and its own status store.
 export const ParticleFragmentGlslBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const status = useParticlePointsFragmentGlslStatus();
   const replaceStatus = useParticlePointsFragmentReplacementStatus();
   const [draft, setDraft] = React.useState(config.particlePointsFragmentGlslCode);
@@ -37,20 +39,20 @@ export const ParticleFragmentGlslBlock: React.FC<GlobalDisplayEffectsSharedProps
       <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">Particle Fragment GLSL</div>
       <Toggle label="Particle Points Fragment (GLSL)" value={config.particlePointsFragmentGlslEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('particlePointsFragmentGlslEnabled', v)} />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        粒子ポイントの断片シェーダへ自分の GLSL を入れます（WebGL 経路）。著述形式は2つあります: 「断片」は色が確定した後・書き込みの直前に断片を差し込む従来の形、「全体差し替え」はフラグメント全体を自分のコードで置く形です。断片形式では共有スニペット定義（GLSL Shared Snippets）を「// @use 名前」で参照できます（全体差し替え形式は対象外）。コンパイル確認を通ったコードだけが差し替わり、失敗時は前の動作版を維持します。CPU フォールバック表示では適用されません。
+        {t('global.particleFragmentCustom.description')}
       </div>
       {config.particlePointsFragmentGlslEnabled && (
         <>
           <Toggle
-            label="著述形式"
+            label={t('global.particleFragmentCustom.authoringFormat')}
             value={replacement}
-            options={[{ label: '断片 (Snippet)', val: false }, { label: '全体差し替え (Replace)', val: true }]}
+            options={[{ label: t('global.particleFragmentCustom.formSnippet'), val: false }, { label: t('global.particleFragmentCustom.formReplace'), val: true }]}
             onChange={(v) => updateConfig('particlePointsFragmentGlslReplacementEnabled', v)}
           />
           {!replacement && (
             <>
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                vUv / vLife / vVelocity / vAlpha / uTime が読めます。色は color（vec4）を読み書きしてください。
+                {t('global.particleFragmentCustom.snippetNote')}
               </div>
               <textarea
                 value={draft}
@@ -58,7 +60,7 @@ export const ParticleFragmentGlslBlock: React.FC<GlobalDisplayEffectsSharedProps
                 spellCheck={false}
                 rows={7}
                 className="mt-2 w-full rounded bg-black/40 border border-white/15 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
-                placeholder={'// 例: color = vec4(vec3(1.0) - color.rgb, color.a);'}
+                placeholder={t('global.particleFragmentCustom.snippetPlaceholder')}
               />
               <div className="mt-2 flex items-center gap-2">
                 <button
@@ -66,26 +68,26 @@ export const ParticleFragmentGlslBlock: React.FC<GlobalDisplayEffectsSharedProps
                   disabled={!dirty}
                   className="px-3 py-1.5 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors disabled:opacity-40"
                 >
-                  適用
+                  {t('global.particleFragmentCustom.apply')}
                 </button>
                 <button
                   onClick={() => setDraft(PARTICLE_POINTS_FRAGMENT_GLSL_EXAMPLE)}
                   className="px-3 py-1.5 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors"
                 >
-                  例を読み込む
+                  {t('global.particleFragmentCustom.loadExample')}
                 </button>
-                {dirty && <span className="text-[10px] text-amber-200/80">未適用の変更があります</span>}
+                {dirty && <span className="text-[10px] text-amber-200/80">{t('global.particleFragmentCustom.unappliedChanges')}</span>}
               </div>
-              {status.state === 'active' && <p className="mt-2 text-[10px] text-emerald-200/80">粒子断片 GLSL 適用中</p>}
+              {status.state === 'active' && <p className="mt-2 text-[10px] text-emerald-200/80">{t('global.particleFragmentCustom.active')}</p>}
               {status.state === 'error' && (
-                <p className="mt-2 text-[10px] leading-relaxed text-red-300/90">適用できませんでした（前のシェーダを維持しています）: {status.message}</p>
+                <p className="mt-2 text-[10px] leading-relaxed text-red-300/90">{t('global.particleFragmentCustom.applyError', { message: status.message })}</p>
               )}
             </>
           )}
           {replacement && (
             <>
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                フラグメント全体を自分のコードで置きます。宣言はホスト側が供給します（vUv / vLife / vVelocity / vAlpha / uTime が読めます。宣言し直すことはできません）。main を定義し、最終色を gl_FragColor へ書いてください。本体側のスプライト形状・SDF・レイヤーグラデーション等の決定は差し替えに含まれません（頂点シェーダと varying は従来のまま）。サンプリングと discard は使えません。
+                {t('global.particleFragmentCustom.replaceNote')}
               </div>
               <textarea
                 value={replaceDraft}
@@ -93,7 +95,7 @@ export const ParticleFragmentGlslBlock: React.FC<GlobalDisplayEffectsSharedProps
                 spellCheck={false}
                 rows={9}
                 className="mt-2 w-full rounded bg-black/40 border border-white/15 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
-                placeholder={'// 例: void main() { gl_FragColor = vec4(vec3(vLife), vAlpha); }'}
+                placeholder={t('global.particleFragmentCustom.replacePlaceholder')}
               />
               <div className="mt-2 flex items-center gap-2">
                 <button
@@ -101,19 +103,19 @@ export const ParticleFragmentGlslBlock: React.FC<GlobalDisplayEffectsSharedProps
                   disabled={!replaceDirty}
                   className="px-3 py-1.5 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors disabled:opacity-40"
                 >
-                  適用
+                  {t('global.particleFragmentCustom.apply')}
                 </button>
                 <button
                   onClick={() => setReplaceDraft(PARTICLE_POINTS_FRAGMENT_REPLACEMENT_EXAMPLE)}
                   className="px-3 py-1.5 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors"
                 >
-                  例を読み込む
+                  {t('global.particleFragmentCustom.loadExample')}
                 </button>
-                {replaceDirty && <span className="text-[10px] text-amber-200/80">未適用の変更があります</span>}
+                {replaceDirty && <span className="text-[10px] text-amber-200/80">{t('global.particleFragmentCustom.unappliedChanges')}</span>}
               </div>
-              {replaceStatus.state === 'active' && <p className="mt-2 text-[10px] text-emerald-200/80">全体差し替え 適用中</p>}
+              {replaceStatus.state === 'active' && <p className="mt-2 text-[10px] text-emerald-200/80">{t('global.particleFragmentCustom.replaceActive')}</p>}
               {replaceStatus.state === 'error' && (
-                <p className="mt-2 text-[10px] leading-relaxed text-red-300/90">適用できませんでした（前のシェーダを維持しています）: {replaceStatus.message}</p>
+                <p className="mt-2 text-[10px] leading-relaxed text-red-300/90">{t('global.particleFragmentCustom.applyError', { message: replaceStatus.message })}</p>
               )}
             </>
           )}

@@ -11,7 +11,10 @@
 //   (stage 7: the budget also bounds any single
 //   yield-continuation segment with a real timer pause, so a
 //   run can no longer starve the timer task queue — see
-//   createChunkBudget),
+//   createChunkBudget; stage 8: the budgets are split by
+//   path, the pausing budget serving the save path only and
+//   a yield-only budget serving computations that also run
+//   on the load path — see createYieldOnlyChunkBudget),
 // - a chunked JSON serializer that produces byte-identical
 //   output to JSON.stringify for plain JSON-shaped data,
 // - a single-flight scheduler that coalesces save requests,
@@ -52,6 +55,8 @@ export type ChunkBudget = {
 // window allows. The save itself is unchanged: same
 // triggers, same latest-state coalescing, byte-identical
 // output; a run just takes the pauses as extra wall time.
+// Stage 8 narrows where this pausing budget applies: it
+// serves the save path only (see createYieldOnlyChunkBudget).
 export const AUTOSAVE_SEGMENT_CAP_MS = 40;
 export const AUTOSAVE_TIMER_PAUSE_MS = 10;
 
@@ -92,6 +97,44 @@ export function yieldToMainThread(): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
+}
+
+// Stage 8 (GS-07 write-cost defect, column-63 bisection):
+// the stage-7 pauses were designed for the save run, but
+// the budget was shared — buildProjectDataAsync created one
+// pausing budget and handed it to buildProjectManifestAsync,
+// so the pauses also landed inside the manifest build. The
+// manifest build is not save-only work: the same builder
+// runs on the load path, and the bisection isolated the
+// premise window's cadence change to exactly this sharing
+// (state 13 vs state 12: the intervals turned uniformly
+// ~2.5x longer once the pauses reached the manifest build,
+// the opposite sign and a different magnitude from the
+// pauses' intended effect of bounding the save run's own
+// sampler holes). The split: the pausing budget stays where
+// the pauses are the point — the save path's own loops (the
+// preset normalization in buildProjectDataAsync and the
+// chunked serializer, whose runs are what shares the main
+// thread with the media sampler) — and the manifest build
+// is handed this yield-only budget instead. It still yields
+// in short slices, so the build never forms one long task,
+// but it never inserts a real timer pause, so it cannot
+// impose the save run's cadence on the load path. The two
+// budgets are separate objects with separate clocks, and
+// neither changes any output: the builders' results are
+// pinned to deep equality with the synchronous builders by
+// scripts/autosave-async.test.mjs.
+export function createYieldOnlyChunkBudget(budgetMs = 8): ChunkBudget {
+  let sliceStart = performance.now();
+  return {
+    async maybeYield() {
+      const now = performance.now();
+      if (now - sliceStart >= budgetMs) {
+        await yieldToMainThread();
+        sliceStart = performance.now();
+      }
+    },
+  };
 }
 
 /**

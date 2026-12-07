@@ -5,6 +5,7 @@ import { getConfigPerformanceScore, getConfigPerformanceTier, getRenderQualityDe
 import { getActiveRenderModes, getRenderCategorySummary, getRenderSupportSummary } from '../lib/renderModeRegistry';
 import { KINETIX_STAGE_BACKGROUNDS } from '../lib/kinetixGradients';
 import { HORIZON_GRADIENT_PRESETS } from '../lib/horizonBackground';
+import { useT } from '../lib/i18n';
 import { Slider, Toggle } from './controlPanelParts';
 import { ControlPanelContentProps } from './controlPanelTabsShared';
 import { GlobalDisplayEffectsSection } from './controlPanelGlobalDisplayEffects';
@@ -19,6 +20,7 @@ export const GlobalDisplaySection: React.FC<ControlPanelContentProps> = ({
   isPublicLibrary,
   updateConfig,
 }) => {
+  const t = useT();
   const performanceTier = getConfigPerformanceTier(config);
   const performanceScore = getConfigPerformanceScore(config);
   const activeRenderModes = getActiveRenderModes(config);
@@ -164,7 +166,7 @@ export const GlobalDisplaySection: React.FC<ControlPanelContentProps> = ({
             className="h-8 w-14 cursor-pointer rounded border border-white/20 bg-transparent p-0.5"
           />
           <div className="flex-1 text-[10px] text-white/50">
-            {config.backgroundHex ? `Custom background ${config.backgroundHex}（トーン判定は Background 側）` : '任意色は未設定（従来の黒/白トーン）'}
+            {config.backgroundHex ? t('global.customBackgroundNote', { hex: config.backgroundHex }) : t('global.customBackgroundUnset')}
           </div>
           {config.backgroundHex && (
             <button onClick={() => updateConfig('backgroundHex', '')} className="rounded border border-white/15 px-2 py-1 text-[10px] text-white/70 hover:bg-white/5">Clear</button>
@@ -229,7 +231,7 @@ export const GlobalDisplaySection: React.FC<ControlPanelContentProps> = ({
                   className="h-8 w-12 cursor-pointer rounded border border-white/20 bg-transparent p-0.5"
                 />
               </label>
-              <div className="flex-1 text-[10px] text-white/50">2色グラデーション（A → B）</div>
+              <div className="flex-1 text-[10px] text-white/50">{t('global.gradientTwoColor')}</div>
             </div>
             <Toggle
               label="Gradient Type"
@@ -244,7 +246,7 @@ export const GlobalDisplaySection: React.FC<ControlPanelContentProps> = ({
               <Slider label="Gradient Angle" value={config.backgroundGradientAngle} min={0} max={360} step={1} onChange={(value) => updateConfig('backgroundGradientAngle', value)} />
             )}
             <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-              角度は画面空間（0=左→右、90=下→上）。放射は中心（A）→ 外周（B）。透過書き出し・配信の透過面では背景は従来どおり無効になります。
+              {t('global.gradientAngleNote')}
             </div>
           </div>
         )}
@@ -426,14 +428,14 @@ export const GlobalDisplaySection: React.FC<ControlPanelContentProps> = ({
         <Slider label="Impulse Speed" value={config.cameraImpulseSpeed} min={0.05} max={4} step={0.01} onChange={(value) => updateConfig('cameraImpulseSpeed', value)} />
         <Slider label="Impulse Drift" value={config.cameraImpulseDrift} min={0} max={2} step={0.01} onChange={(value) => updateConfig('cameraImpulseDrift', value)} />
         <Slider label="Burst Camera Boost" value={config.cameraBurstBoost} min={0} max={2} step={0.01} onChange={(value) => updateConfig('cameraBurstBoost', value)} />
-        <Toggle label="Physical Camera (物理カメラ)" value={config.cameraPhysicalEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(value) => updateConfig('cameraPhysicalEnabled', value)} />
+        <Toggle label={t('global.physicalCamera')} value={config.cameraPhysicalEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(value) => updateConfig('cameraPhysicalEnabled', value)} />
         {config.cameraPhysicalEnabled && (
           <>
-            <Slider label="Aperture (絞り F)" value={config.cameraAperture} min={0.95} max={22} step={0.05} onChange={(value) => updateConfig('cameraAperture', value)} />
-            <Slider label="Shutter (秒)" value={config.cameraShutterSeconds} min={0.000125} max={30} step={0.000125} onChange={(value) => updateConfig('cameraShutterSeconds', value)} />
-            <Slider label="ISO (感度)" value={config.cameraIso} min={50} max={102400} step={10} onChange={(value) => updateConfig('cameraIso', value)} />
+            <Slider label={t('global.aperture')} value={config.cameraAperture} min={0.95} max={22} step={0.05} onChange={(value) => updateConfig('cameraAperture', value)} />
+            <Slider label={t('global.shutter')} value={config.cameraShutterSeconds} min={0.000125} max={30} step={0.000125} onChange={(value) => updateConfig('cameraShutterSeconds', value)} />
+            <Slider label={t('global.iso')} value={config.cameraIso} min={50} max={102400} step={10} onChange={(value) => updateConfig('cameraIso', value)} />
             <div className="text-[10px] text-white/45">
-              物理カメラがオンの間、露出は絞り・シャッタ・感度の関係（EV）から、DOF のボケ量は絞りから解決されます（基準 f/2.8・1/125・ISO100 で露出 1.0）。ポスト側の露出とボケ量の著述値は、オフのときの値として残ります。
+              {t('global.physicalCameraNote')}
             </div>
           </>
         )}
@@ -482,6 +484,7 @@ export const GlobalDisplaySection: React.FC<ControlPanelContentProps> = ({
  * shows; the status line states that explicitly.
  */
 const HorizonImageBlock: React.FC<Pick<ControlPanelContentProps, 'config' | 'updateConfig'>> = ({ config, updateConfig }) => {
+  const t = useT();
   const source = config.backgroundImageSource;
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
@@ -511,7 +514,7 @@ const HorizonImageBlock: React.FC<Pick<ControlPanelContentProps, 'config' | 'upd
     <div className="mb-2 rounded border border-white/10 bg-white/5 p-2">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <label className="cursor-pointer rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10">
-          画像を開く
+          {t('global.openImage')}
           <input
             type="file"
             accept="image/*"
@@ -529,7 +532,7 @@ const HorizonImageBlock: React.FC<Pick<ControlPanelContentProps, 'config' | 'upd
               onClick={() => updateConfig('backgroundImageSource', '')}
               className="rounded-full border border-white/15 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/60 transition-colors hover:bg-white/10"
             >
-              クリア
+              {t('global.imageClear')}
             </button>
           </>
         )}
@@ -548,8 +551,8 @@ const HorizonImageBlock: React.FC<Pick<ControlPanelContentProps, 'config' | 'upd
           <Slider label="Equirect Yaw" value={config.backgroundEquirectYaw} min={-180} max={180} step={1} onChange={(value) => updateConfig('backgroundEquirectYaw', value)} />
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
             {source
-              ? '360°パノラマとして球体内面に表示され、カメラの向きに連動します。2:1 のパノラマ画像推奨（それ以外のアスペクトは球面に引き伸ばして表示されます）。Yaw で水平方向の向きをずらせます。透過書き出し・配信の透過面では背景は従来どおり無効になります。'
-              : '画像が未設定のため、いまは従来の単色背景が表示されています。2:1 のパノラマ画像を設定すると 360°背景として表示されます。'}
+              ? t('global.equirectSetNote')
+              : t('global.equirectUnsetNote')}
           </div>
         </>
       ) : (
@@ -565,8 +568,8 @@ const HorizonImageBlock: React.FC<Pick<ControlPanelContentProps, 'config' | 'upd
           />
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
             {source
-              ? '画像を設定済み: 背景として表示されます（Cover=画面いっぱいに拡大して余りを切り取り、Fit=全体を表示して余白は単色背景）。画像は 1024px 以下に縮小され、config に保持されます。透過書き出し・配信の透過面では背景は従来どおり無効になります。'
-              : '画像が未設定のため、いまは従来の単色背景が表示されています。画像を設定すると背景として表示されます。'}
+              ? t('global.imageSetNote')
+              : t('global.imageUnsetNote')}
           </div>
         </>
       )}

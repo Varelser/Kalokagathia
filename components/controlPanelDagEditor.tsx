@@ -3,6 +3,7 @@ import { Share2 } from 'lucide-react';
 import type { Layer2Type, MotionDagNode, MotionDagNodeKind } from '../types';
 import { MOTION_OPTIONS } from './controlPanelMotionCatalog';
 import { MOTION_DAG_MAX_NODES } from '../lib/motionDag';
+import { t, useT } from '../lib/i18n';
 
 /**
  * Motion DAG editor (free-wiring stage 4): a canvas where layer motion
@@ -17,7 +18,7 @@ export const DAG_NODE_WIDTH = 168;
 const SRC_W = 118;
 
 export function dagRegisterLabel(reg: number): string {
-  if (reg === 0) return '入力';
+  if (reg === 0) return t('graph.dag.registerInput');
   if (reg === 1) return 'source';
   return `N${reg - 1}`;
 }
@@ -59,6 +60,7 @@ export const MotionDagEditor: React.FC<{
   layoutKey: string;
   currentTheme: 'white' | 'black';
 }> = ({ nodes, output, onChange, onOutputChange, layoutKey, currentTheme }) => {
+  const t = useT();
   const selectClass = `w-full text-[10px] p-0.5 rounded border-none outline-none cursor-pointer ${
     currentTheme === 'white' ? 'bg-black text-white' : 'bg-white text-black'
   }`;
@@ -176,8 +178,8 @@ export const MotionDagEditor: React.FC<{
           )}
         </svg>
         {[
-          { reg: 0, label: '入力（main）', y: 16 },
-          { reg: 1, label: 'source（元の形）', y: 92 },
+          { reg: 0, label: t('graph.dag.sourceMain'), y: 16 },
+          { reg: 1, label: t('graph.dag.sourceOriginal'), y: 92 },
         ].map((src) => (
           <div key={src.reg} className="absolute rounded border border-white/30 bg-neutral-900 px-2 py-1.5" style={{ left: 8, top: src.y, width: SRC_W }}>
             <div className="text-[9px] font-bold uppercase tracking-wider text-white/80">{src.label}</div>
@@ -216,10 +218,10 @@ export const MotionDagEditor: React.FC<{
                 <span className="flex items-center gap-1">
                   <button
                     onClick={() => onOutputChange(isOutput && output >= 0 ? -1 : reg)}
-                    title="このノードをDAGの出力にする"
+                    title={t('graph.dag.outputTitle')}
                     className={`px-1 py-0.5 text-[8px] rounded ${isOutput ? 'bg-white text-black font-bold' : 'bg-white/10 text-white/50'}`}
                   >
-                    出力
+                    {t('graph.dag.output')}
                   </button>
                   <button
                     onClick={() => {
@@ -322,12 +324,12 @@ export const MotionDagEditor: React.FC<{
           }}
           className="px-2 py-0.5 rounded bg-white/10 text-[9px]"
         >
-          自動整列
+          {t('graph.pipeline.autoLayout')}
         </button>
-        <span className="text-[9px] text-white/40">{nodes.length} / {MOTION_DAG_MAX_NODES} ノード · 出力: {dagRegisterLabel(effectiveOutput)}</span>
+        <span className="text-[9px] text-white/40">{t('graph.dag.countSummary', { count: nodes.length, max: MOTION_DAG_MAX_NODES, output: dagRegisterLabel(effectiveOutput) })}</span>
       </div>
       <p className="mt-1.5 text-[9px] leading-relaxed text-white/35">
-        出力ポート（右の白丸）から入力ポート（左の丸）へドラッグして配線します。入力は自分より前のノードからしか取れないため、循環は作れません。
+        {t('graph.dag.wiringHint')}
       </p>
     </div>
   );
@@ -343,7 +345,9 @@ export const MotionDagConfig: React.FC<{
   disabledReason?: string | null;
   currentTheme: 'white' | 'black';
   layoutKey: string;
-}> = ({ enabled, nodes, output, onToggle, onChange, onOutputChange, disabledReason, currentTheme, layoutKey }) => (
+}> = ({ enabled, nodes, output, onToggle, onChange, onOutputChange, disabledReason, currentTheme, layoutKey }) => {
+  const t = useT();
+  return (
   <div className="mb-5">
     <div className="mb-2 flex items-center justify-between border border-white/20 p-2 rounded bg-white/5">
       <div className="flex items-center gap-2 text-[10px] uppercase font-bold text-white/80">
@@ -371,11 +375,12 @@ export const MotionDagConfig: React.FC<{
       />
     ) : (
       <p className="text-[10px] leading-relaxed text-white/40">
-        ノードを配線してモーションを合成する自由配線（段階④）。モーショングラフの後段で評価されます。
+        {t('graph.dag.configDescription')}
       </p>
     )}
   </div>
-);
+  );
+};
 
 /** Compact Play-tab section: toggle + count + opens the canvas editor in an overlay. */
 export const PlayDagSection: React.FC<{
@@ -388,27 +393,28 @@ export const PlayDagSection: React.FC<{
   onOutputChange: (output: number) => void;
   layoutKey: string;
 }> = ({ enabled, nodes, output, dedicated, onToggle, onChange, onOutputChange, layoutKey }) => {
+  const t = useT();
   const [open, setOpen] = React.useState(false);
   return (
     <div className="mt-2 border-t border-white/10 pt-2">
       <div className="flex items-center justify-between">
-        <span className="text-[10px] uppercase tracking-widest text-white/45">Motion DAG · モーションDAG</span>
+        <span className="text-[10px] uppercase tracking-widest text-white/45">{t('graph.dag.playTitle')}</span>
         <button
           onClick={() => onToggle(!enabled)}
           disabled={dedicated}
-          title={dedicated ? '第1段が専用システム系のため使えません' : ''}
+          title={dedicated ? t('graph.dag.dedicatedTitle') : ''}
           className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-widest ${enabled ? 'bg-white text-black' : 'bg-white/10 text-white/50'} ${dedicated ? 'opacity-40 cursor-not-allowed' : ''}`}
         >
           {enabled ? 'On' : 'Off'}
         </button>
       </div>
       {dedicated ? (
-        <p className="mt-1.5 text-[9px] leading-relaxed text-white/35">第1段が専用システム系（堆積・成長・体積）のため、このレイヤーではDAGを使えません。</p>
+        <p className="mt-1.5 text-[9px] leading-relaxed text-white/35">{t('graph.dag.dedicatedNote')}</p>
       ) : (
         <div className="mt-1.5 flex items-center justify-between">
-          <span className="text-[9px] text-white/40">{nodes.length} ノード</span>
+          <span className="text-[9px] text-white/40">{t('graph.dag.nodeCount', { count: nodes.length })}</span>
           <button onClick={() => setOpen(true)} className="px-2 py-0.5 rounded bg-white/10 text-[9px] uppercase tracking-widest">
-            配線エディタを開く
+            {t('graph.dag.openEditor')}
           </button>
         </div>
       )}
@@ -416,8 +422,8 @@ export const PlayDagSection: React.FC<{
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="max-h-full w-full max-w-3xl overflow-auto rounded border border-white/20 bg-neutral-950 p-3">
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-[10px] uppercase tracking-widest text-white/60">Motion DAG 配線エディタ</span>
-              <button onClick={() => setOpen(false)} className="px-2 py-0.5 rounded bg-white text-[10px] font-bold text-black">閉じる</button>
+              <span className="text-[10px] uppercase tracking-widest text-white/60">{t('graph.dag.editorTitle')}</span>
+              <button onClick={() => setOpen(false)} className="px-2 py-0.5 rounded bg-white text-[10px] font-bold text-black">{t('graph.pipeline.closeFragment')}</button>
             </div>
             <MotionDagEditor
               nodes={nodes}

@@ -32,6 +32,7 @@ import {
 } from '../lib/gpgpuRuleSets';
 import { normalizeAttrNames, normalizeAttrNames2 } from '../lib/gpgpuAttributes';
 import { compileExpression } from '../lib/expression';
+import { useT, type UiStringId } from '../lib/i18n';
 
 /**
  * Particle Rules editor (G10 stage 2): the row-list authoring
@@ -51,19 +52,19 @@ import { compileExpression } from '../lib/expression';
  * wins), hence the plain up/down buttons.
  */
 
-const FORCE_OPTIONS: { label: string; val: ParticleRuleForceTarget }[] = [
-  { label: '全フォース', val: 'all' },
-  { label: '重力 gravity', val: 'gravity' },
-  { label: '乱流 turbulence', val: 'turbulence' },
-  { label: 'カール curl', val: 'curl' },
-  { label: '風 wind', val: 'wind' },
-  { label: 'モーフ morph', val: 'morph' },
+const FORCE_OPTIONS: { label: UiStringId; val: ParticleRuleForceTarget }[] = [
+  { label: 'global.gpgpuParticleRules.forceAll', val: 'all' },
+  { label: 'global.gpgpuParticleRules.forceGravity', val: 'gravity' },
+  { label: 'global.gpgpuParticleRules.forceTurbulence', val: 'turbulence' },
+  { label: 'global.gpgpuParticleRules.forceCurl', val: 'curl' },
+  { label: 'global.gpgpuParticleRules.forceWind', val: 'wind' },
+  { label: 'global.gpgpuParticleRules.forceMorph', val: 'morph' },
 ];
 
-const MODE_OPTIONS = [
-  { label: '以上（low 以上）', val: 'above' },
-  { label: '未満（low 未満）', val: 'below' },
-  { label: '範囲（low〜high）', val: 'band' },
+const MODE_OPTIONS: { label: UiStringId; val: string }[] = [
+  { label: 'global.gpgpuParticleRules.modeAbove', val: 'above' },
+  { label: 'global.gpgpuParticleRules.modeBelow', val: 'below' },
+  { label: 'global.gpgpuParticleRules.modeBand', val: 'band' },
 ];
 
 const rgbToHex = (color: [number, number, number]): string =>
@@ -366,6 +367,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
   config,
   updateConfig,
 }) => {
+  const t = useT();
   const names = normalizeAttrNames(config.gpgpuAttrNames);
   const names2 = normalizeAttrNames2(config.gpgpuAttrNames2);
   const groupDefs = parseGpgpuGroups(config.gpgpuGroupsData ?? '');
@@ -389,13 +391,13 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
     if (next.length > 0 && text === '') {
       // Over the character cap: keep the on-screen edit, refuse
       // the save, say so (the named-groups precedent).
-      setNote('ルールの保存容量上限を超えるため保存できませんでした。');
+      setNote(t('global.gpgpuParticleRules.saveCapNote'));
       return;
     }
     setNote('');
     lastWritten.current = text;
     updateConfig('gpgpuParticleRules', text);
-  }, [updateConfig]);
+  }, [updateConfig, t]);
 
   const patchRule = (id: string, patch: Partial<ParticleRule>) => {
     commit(entries.map((entry) => (isRuleSetRef(entry) ? entry : entry.id === id ? { ...entry, ...patch } : entry)));
@@ -438,23 +440,22 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
   const conditionError = (rule: ParticleRule): string | null => {
     if (!rule.condition.trim()) return null;
     const compiled = compileExpression(rule.condition, particleRuleConditionVariables(names, names2));
-    return compiled.ok ? null : '条件式が解釈できません（保存してもこのルールは一致しません）';
+    return compiled.ok ? null : t('global.gpgpuParticleRules.conditionError');
   };
 
-  const slotOptions = names.map((name, i) => ({ label: `Slot ${i + 1}（${name}）`, val: String(i) }));
+  const forceOptions = FORCE_OPTIONS.map((o) => ({ label: t(o.label), val: o.val }));
+  const modeOptions = MODE_OPTIONS.map((o) => ({ label: t(o.label), val: o.val }));
+  const slotOptions = names.map((name, i) => ({ label: t('global.gpgpuParticleRules.slotLabel', { index: i + 1, name }), val: String(i) }));
   const groupOptions = groupDefs.map((def) => ({ label: def.name || def.id, val: def.id }));
   const inputCls = 'rounded border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-white/90 outline-none focus:border-white/40';
 
   return (
     <div className="mt-4 border-t border-white/10 pt-4">
       <div className="text-[9px] uppercase tracking-widest opacity-60">
-        Particle Rules — 条件→適用ルール（G10）
+        {t('global.gpgpuParticleRules.heading')}
       </div>
       <p className="mt-2 text-[11px] leading-relaxed text-white/50">
-        「対象＋条件式 → 適用」を1行1ルールで組み立てる汎用文法です。評価は属性ベイクの時点（初期状態）で行われ、
-        条件で使えるのは属性スロットの値と名前、vel（初速の大きさ）・age・rad（初期位置）、g（対象の所属 0/1）です。
-        フォース許可は「そのフォースのルールが1件でもあれば、一致した粒子だけに効く」という意味で、kill は一致した粒子を
-        リスポーンさせ、色は最後に一致したルールが勝ちます（順序は ▲▼ で変更）。ルールが無いときは従来動作のままです。
+        {t('global.gpgpuParticleRules.intro')}
       </p>
       <div className="mt-3">
         {entries.map((entry, index) => {
@@ -486,12 +487,12 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                     checked={rule.enabled}
                     onChange={(e) => patchRule(rule.id, { enabled: e.target.checked })}
                   />
-                  有効
+                  {t('global.gpgpuParticleRules.enabled')}
                 </label>
                 <input
                   type="text"
                   className={`${inputCls} w-40`}
-                  placeholder="名前（任意）"
+                  placeholder={t('global.gpgpuParticleRules.namePlaceholder')}
                   value={rule.name ?? ''}
                   onChange={(e) => patchRule(rule.id, { name: e.target.value })}
                 />
@@ -517,19 +518,19 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                     className="text-[11px] text-white/60 hover:text-white"
                     onClick={() => commit(entries.filter((e) => isRuleSetRef(e) || e.id !== rule.id))}
                   >
-                    削除
+                    {t('global.gpgpuParticleRules.delete')}
                   </button>
                 </span>
               </div>
 
               <div className="mb-2 flex flex-wrap items-center gap-2">
-                <span className="text-[10px] uppercase tracking-wider text-white/50">対象</span>
+                <span className="text-[10px] uppercase tracking-wider text-white/50">{t('global.gpgpuParticleRules.targetLabel')}</span>
                 <RuleSelect
                   value={rule.target.type}
                   options={[
-                    { label: '全ての粒子', val: 'all' },
-                    { label: '属性の条件（述語）', val: 'predicate' },
-                    { label: '名前付きグループ', val: 'group' },
+                    { label: t('global.gpgpuParticleRules.targetAll'), val: 'all' },
+                    { label: t('global.gpgpuParticleRules.targetPredicate'), val: 'predicate' },
+                    { label: t('global.gpgpuParticleRules.targetGroup'), val: 'group' },
                   ]}
                   onChange={(v) => switchTarget(rule, v)}
                 />
@@ -544,7 +545,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                     />
                     <RuleSelect
                       value={rule.target.mode}
-                      options={MODE_OPTIONS}
+                      options={modeOptions}
                       onChange={(v) =>
                         patchTarget(rule.id, {
                           ...(rule.target as Extract<ParticleRuleTarget, { type: 'predicate' }>),
@@ -583,7 +584,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                           })
                         }
                       />
-                      反転
+                      {t('global.gpgpuParticleRules.invert')}
                     </label>
                   </>
                 )}
@@ -597,7 +598,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                       />
                     ) : (
                       <span className="text-[11px] text-amber-200/80">
-                        名前付きグループが未定義です（Attributes の Named Groups で作成してください）
+                        {t('global.gpgpuParticleRules.groupUndefined')}
                       </span>
                     )}
                   </>
@@ -605,38 +606,38 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
               </div>
               {danglingGroup && (
                 <p className="mb-2 text-[11px] text-red-300">
-                  参照しているグループが見つかりません（このルールは一致しません）。
+                  {t('global.gpgpuParticleRules.danglingGroup')}
                 </p>
               )}
 
               <label className="mb-1 block text-[10px] uppercase tracking-wider text-white/50">
-                条件式（空欄 = 無条件）
+                {t('global.gpgpuParticleRules.conditionLabel')}
               </label>
               <input
                 type="text"
                 className={`${inputCls} w-full`}
-                placeholder="例: (slot1 > 0.8) * (vel < 0.2)"
+                placeholder={t('global.gpgpuParticleRules.conditionPlaceholder')}
                 value={rule.condition}
                 onChange={(e) => patchRule(rule.id, { condition: e.target.value })}
               />
               {error && <p className="mt-1 text-[11px] text-red-300">{error}</p>}
               {!error && !structurallyValid && (
-                <p className="mt-1 text-[11px] text-red-300">このルールは検証を通らないため適用されません。</p>
+                <p className="mt-1 text-[11px] text-red-300">{t('global.gpgpuParticleRules.invalidRule')}</p>
               )}
 
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <span className="text-[10px] uppercase tracking-wider text-white/50">適用</span>
+                <span className="text-[10px] uppercase tracking-wider text-white/50">{t('global.gpgpuParticleRules.actionLabel')}</span>
                 <RuleSelect
                   value={rule.action.type}
                   options={[
-                    { label: 'フォースを許可', val: 'force-gate' },
-                    { label: '消す（リスポーン）', val: 'kill' },
-                    { label: '色を付ける', val: 'color' },
-                    { label: '速度の倍率', val: 'vel-scale' },
-                    { label: '速度の上限', val: 'vel-cap' },
-                    { label: '速度を方向へ寄せる', val: 'vel-align' },
-                    { label: '時間の倍率', val: 'time-scale' },
-                    { label: '大きさ・姿勢', val: 'pose' },
+                    { label: t('global.gpgpuParticleRules.actionForceGate'), val: 'force-gate' },
+                    { label: t('global.gpgpuParticleRules.actionKill'), val: 'kill' },
+                    { label: t('global.gpgpuParticleRules.actionColor'), val: 'color' },
+                    { label: t('global.gpgpuParticleRules.actionVelScale'), val: 'vel-scale' },
+                    { label: t('global.gpgpuParticleRules.actionVelCap'), val: 'vel-cap' },
+                    { label: t('global.gpgpuParticleRules.actionVelAlign'), val: 'vel-align' },
+                    { label: t('global.gpgpuParticleRules.actionTimeScale'), val: 'time-scale' },
+                    { label: t('global.gpgpuParticleRules.actionPose'), val: 'pose' },
                     { label: '速度をランダム化', val: 'rand' },
                     { label: '固定／解放', val: 'switch' },
                     { label: '破砕する', val: 'fracture' },
@@ -646,7 +647,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                 {rule.action.type === 'force-gate' && (
                   <RuleSelect
                     value={rule.action.force}
-                    options={FORCE_OPTIONS}
+                    options={forceOptions}
                     onChange={(v) => patchAction(rule.id, { type: 'force-gate', force: v as ParticleRuleForceTarget })}
                   />
                 )}
@@ -662,7 +663,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                 )}
                 {(rule.action.type === 'vel-scale' || rule.action.type === 'time-scale') && (
                   <label className="flex items-center gap-2 text-[11px] text-white/70">
-                    倍率
+                    {t('global.gpgpuParticleRules.factorLabel')}
                     <input
                       type="number"
                       step={0.05}
@@ -676,7 +677,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                 )}
                 {rule.action.type === 'vel-cap' && (
                   <label className="flex items-center gap-2 text-[11px] text-white/70">
-                    上限
+                    {t('global.gpgpuParticleRules.capLabel')}
                     <input
                       type="number"
                       step={1}
@@ -689,7 +690,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                 )}
                 {rule.action.type === 'vel-align' && (
                   <label className="flex items-center gap-2 text-[11px] text-white/70">
-                    寄せる量
+                    {t('global.gpgpuParticleRules.alignAmountLabel')}
                     <input
                       type="number"
                       step={0.05}
@@ -702,7 +703,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                       }}
                       className="w-20 rounded bg-white/10 px-2 py-1 text-[11px]"
                     />
-                    <span className="text-white/40">方向はルールのデータで保持（作成時は上向き）</span>
+                    <span className="text-white/40">{t('global.gpgpuParticleRules.alignDirectionNote')}</span>
                   </label>
                 )}
                 {rule.action.type === 'switch' && (
@@ -738,7 +739,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                 )}
                 {rule.action.type === 'pose' && (
                   <label className="flex items-center gap-2 text-[11px] text-white/70">
-                    大きさ
+                    {t('global.gpgpuParticleRules.poseSizeLabel')}
                     <input
                       type="number"
                       step={0.1}
@@ -759,7 +760,7 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
                           if (a.type === 'pose') patchAction(rule.id, { type: 'pose', size: a.size, align: e.target.checked });
                         }}
                       />
-                      進行方向へ整列
+                      {t('global.gpgpuParticleRules.poseAlignLabel')}
                     </label>
                   </label>
                 )}
@@ -774,14 +775,13 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
         className="rounded-full bg-white px-4 py-2 text-[10px] font-bold uppercase tracking-widest text-black transition-colors hover:bg-gray-200 disabled:opacity-40"
         onClick={() => commit([...entries, createParticleRule()])}
       >
-        ルールを追加
+        {t('global.gpgpuParticleRules.addRule')}
       </button>
       <LifecycleSection config={config} updateConfig={updateConfig} />
       <RuleSetsSection config={config} updateConfig={updateConfig} entries={entries} commit={commit} />
       {note && <p className="mt-2 text-[11px] text-amber-200/80">{note}</p>}
       <p className="mt-2 text-[9px] leading-relaxed text-white/40">
-        ルールはシーンの一部として保存されます（設定キー gpgpuParticleRules）。WebGPU 実行時はルールのある設定は
-        WebGL へ自動で切り替わります。
+        {t('global.gpgpuParticleRules.footerNote')}
       </p>
     </div>
   );

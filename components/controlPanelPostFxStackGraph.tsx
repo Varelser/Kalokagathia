@@ -9,6 +9,7 @@ import {
   type PostFxStageId,
 } from '../lib/postFxStack';
 import { postFxStageMeta } from '../lib/postFxStageMeta';
+import { useT } from '../lib/i18n';
 
 /**
  * PostFx stack graph view (TD §7 stage 3, Phase 35).
@@ -37,6 +38,7 @@ const Connector: React.FC = () => (
 );
 
 export const PostFxStackGraph: React.FC<Props> = ({ config, updateConfig }) => {
+  const t = useT();
   const order = resolvePostFxStackOrder(config);
   const active = new Set(getActivePostFxStageIds(config));
   const isProfile = isProfilePostFxStackOrder(config.postFxStackOrder, config.postFxStackProfile);
@@ -56,14 +58,12 @@ export const PostFxStackGraph: React.FC<Props> = ({ config, updateConfig }) => {
   return (
     <div>
       <p className="mb-3 text-[11px] leading-relaxed text-white/50">
-        描画済みフレームがポスト段を通る順序です。↑↓ で並べ替えると、その場で適用順が変わります。
-        段が存在するかどうかは各段自身の設定で決まり、ここでは現在の状態を表示するだけです。
-        カスタム順を設定している間は、Stack Profile の順序よりカスタム順が優先されます。
+        {t('graph.postFxStack.description')}
       </p>
 
       <div className="rounded border border-dashed border-white/15 bg-black/10 px-3 py-2">
-        <span className="text-[11px] text-white/50">入力フレーム</span>
-        <span className="ml-2 text-[10px] text-white/35">シーンの描画結果</span>
+        <span className="text-[11px] text-white/50">{t('graph.postFxStack.inputFrame')}</span>
+        <span className="ml-2 text-[10px] text-white/35">{t('graph.postFxStack.inputDetail')}</span>
       </div>
       <Connector />
       {order.map((id, index) => {
@@ -81,12 +81,12 @@ export const PostFxStackGraph: React.FC<Props> = ({ config, updateConfig }) => {
                 <span className="text-[10px] text-white/35">{index + 1}</span>
                 <span className={`text-[12px] ${isActive ? 'text-white/90' : 'text-white/40'}`}>{meta.label}</span>
                 <span className="text-[9px] text-white/30">{id}</span>
-                {meta.orderNote && <span className="text-[9px] text-amber-200/70">順序に理由あり</span>}
+                {meta.orderNote && <span className="text-[9px] text-amber-200/70">{t('graph.postFxStack.orderReason')}</span>}
               </button>
               <span className={`rounded px-1.5 py-0.5 text-[9px] ${
                 isActive ? 'bg-emerald-300/15 text-emerald-200' : 'bg-white/[0.05] text-white/35'
               }`}>
-                {isActive ? '有効' : '無効'}
+                {isActive ? t('graph.postFxStack.active') : t('graph.postFxStack.inactive')}
               </span>
               <span className="flex flex-col">
                 <button type="button" disabled={index === 0} onClick={() => move(index, -1)}
@@ -100,7 +100,7 @@ export const PostFxStackGraph: React.FC<Props> = ({ config, updateConfig }) => {
         );
       })}
       <div className="rounded border border-dashed border-white/15 bg-black/10 px-3 py-2">
-        <span className="text-[11px] text-white/50">画面出力</span>
+        <span className="text-[11px] text-white/50">{t('graph.postFxStack.output')}</span>
       </div>
 
       {selectedMeta?.orderNote && (
@@ -113,12 +113,12 @@ export const PostFxStackGraph: React.FC<Props> = ({ config, updateConfig }) => {
         <button type="button" disabled={isProfile}
           onClick={() => updateConfig('postFxStackOrder', '')}
           className="rounded-md px-3 py-1.5 text-[10px] tracking-wider text-[#a3a3a3] transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-40">
-          プロファイル順に戻す
+          {t('graph.postFxStack.resetProfile')}
         </button>
         <span className="text-[10px] tracking-wider text-white/40">
           {isProfile
-            ? `現在の順序はプロファイル（${config.postFxStackProfile}）の順序です`
-            : 'カスタム順が有効です（プリセットに保存されます）'}
+            ? t('graph.postFxStack.stateProfile', { profile: config.postFxStackProfile })
+            : t('graph.postFxStack.stateCustom')}
         </span>
       </div>
     </div>

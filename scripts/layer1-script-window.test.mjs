@@ -79,7 +79,14 @@ const sliceIn = {
 {
   const panel = readFileSync(join(ROOT, 'components', 'controlPanelGlobalDisplayGpgpuScriptBake.tsx'), 'utf8');
   ok(!panel.includes('<textarea'), 'the panel no longer carries a source editor');
-  ok(panel.includes('別ウィンドウで編集') && panel.includes('出力ハッシュ:'),
+  // F1-U1-GLOBAL follow-up (2026-12-07): both strings moved
+  // into the deep dictionary; the pin follows the references
+  // (the exact strings must still exist verbatim, in their
+  // new home).
+  const uiStrings = readFileSync(join(ROOT, 'lib', 'uiStrings.ts'), 'utf8');
+  ok(panel.includes("t('global.gpgpuScriptBake.editInWindow')") && panel.includes("t('global.gpgpuScriptBake.outputHashLabel')")
+    && uiStrings.includes("'global.gpgpuScriptBake.editInWindow': { ja: '別ウィンドウで編集'")
+    && uiStrings.includes("'global.gpgpuScriptBake.outputHashLabel': { ja: '出力ハッシュ:'"),
     'the panel is a summary plus the window entry');
   ok(panel.includes('validateScriptConfig(merged)'), 'the host validates every patch through the script contract');
   const win = readFileSync(join(ROOT, 'components', 'ScriptBakeWindow.tsx'), 'utf8');

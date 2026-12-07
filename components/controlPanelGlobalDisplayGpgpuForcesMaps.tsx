@@ -30,6 +30,7 @@ import { VolumeFogGlslBlock } from './controlPanelGlobalDisplayVolumeFogCustom';
 import { GeomCustomFragmentGlslBlock, GeomCustomVertexGlslBlock } from './controlPanelGlobalDisplayGpgpuGeomCustom';
 import { GlslSharedSnippetsBlock } from './controlPanelGlobalDisplayGlslSharedSnippets';
 import { ScriptBakeBlock } from './controlPanelGlobalDisplayGpgpuScriptBake';
+import { useT } from '../lib/i18n';
 
 /** Age free curve (Grammar 2.0 stage 2, B4): one target's
  *  free-mode switch. While the free mode is on, the target's
@@ -44,6 +45,7 @@ const AgeFreeCurveBlock: React.FC<{
   points5: number[];
   onFreeToggle: (v: boolean) => void;
 }> = ({ freeEnabled, freePoints, points5, onFreeToggle }) => {
+  const t = useT();
   // Summary only (lifetime curve editor unit): the editing
   // surface moved to the Age Curves window; the panel shows
   // the effective curve's shape and the free point count.
@@ -52,13 +54,13 @@ const AgeFreeCurveBlock: React.FC<{
     : normalizeFreeCurvePoints(ageCurveToFreeCurvePoints(points5));
   return (
     <div className="mb-3 ml-3 border-l border-white/10 pl-3">
-      <Toggle label="Free Curve（自由制御点で置き換え）" value={freeEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={onFreeToggle} />
+      <Toggle label={t('global.gpgpuForcesMaps.freeCurveToggle')} value={freeEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={onFreeToggle} />
       <div className="mt-1 flex items-center gap-3">
         <AgeCurveSparkline flatPoints={flattenFreeCurvePoints(effective)} />
         <div className="text-[9px] leading-relaxed text-white/40">
           {freeEnabled
-            ? `自由曲線（制御点 ${effective.length} 点）が有効です。編集は上の「別ウィンドウで編集」から。`
-            : '5点カーブが有効です。自由曲線の編集は上の「別ウィンドウで編集」から。'}
+            ? t('global.gpgpuForcesMaps.freeCurveOn', { count: effective.length })
+            : t('global.gpgpuForcesMaps.freeCurveOff')}
         </div>
       </div>
     </div>
@@ -73,6 +75,7 @@ const AgeFreeCurveBlock: React.FC<{
  * updateConfig; external changes echo back to the window.
  */
 const AgeCurveWindowHost: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const slice = buildAgeCurveWindowSlice(config as unknown as Record<string, unknown>);
   const [windowOpen, setWindowOpen] = React.useState(false);
   const [status, setStatus] = React.useState('');
@@ -161,7 +164,7 @@ const AgeCurveWindowHost: React.FC<GlobalDisplayEffectsSharedProps> = ({ config,
       ageCurveWindowFeatures(),
     );
     if (!popup) {
-      setStatus('ポップアップがブロックされました。ブラウザのアドレスバー付近でこのサイトのポップアップを許可してから、もう一度押してください。');
+      setStatus(t('global.gpgpuForcesMaps.popupBlocked'));
       return;
     }
     windowRef.current = popup;
@@ -178,7 +181,7 @@ const AgeCurveWindowHost: React.FC<GlobalDisplayEffectsSharedProps> = ({ config,
         onClick={openWindow}
         className="rounded-full border border-white/25 px-3 py-1.5 text-[9px] font-bold uppercase tracking-widest text-white/75 hover:bg-white/10"
       >
-        {windowOpen ? '寿命カーブの窓（開いています）' : '寿命カーブを別ウィンドウで編集'}
+        {windowOpen ? t('global.gpgpuForcesMaps.windowOpenLabel') : t('global.gpgpuForcesMaps.windowEditLabel')}
       </button>
       {status && <span className="text-[9px] text-amber-200/80">{status}</span>}
     </div>
@@ -188,16 +191,18 @@ const AgeCurveWindowHost: React.FC<GlobalDisplayEffectsSharedProps> = ({ config,
 export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsSharedProps> = ({
   config,
   updateConfig,
-}) => (
+}) => {
+  const t = useT();
+  return (
   <>
     {/* Age Curves (Phase U): fixed-position 5-point curves over the
         normalised age. Each curve multiplies the legacy age path, so
         a flat curve changes nothing. */}
     <div className="mt-4 border-t border-white/10 pt-4">
-      <div className="mb-2 text-[10px] font-bold uppercase tracking-widest text-white/70">Age Curves（年齢カーブ・5点）</div>
+      <div className="mb-2 text-[10px] font-bold uppercase tracking-widest text-white/70">{t('global.gpgpuForcesMaps.ageCurvesHeading')}</div>
       <AgeCurveWindowHost config={config} updateConfig={updateConfig} />
       <AgeCurveBlock
-        title="Size Curve（サイズ）"
+        title={t('global.gpgpuForcesMaps.sizeCurveTitle')}
         enabled={config.gpgpuAgeCurveSizeEnabled}
         points={config.gpgpuAgeCurveSizePoints}
         onToggle={(v) => updateConfig('gpgpuAgeCurveSizeEnabled', v)}
@@ -212,7 +217,7 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
         />
       )}
       <AgeCurveBlock
-        title="Opacity Curve（不透明度）"
+        title={t('global.gpgpuForcesMaps.opacityCurveTitle')}
         enabled={config.gpgpuAgeCurveOpacityEnabled}
         points={config.gpgpuAgeCurveOpacityPoints}
         onToggle={(v) => updateConfig('gpgpuAgeCurveOpacityEnabled', v)}
@@ -227,7 +232,7 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
         />
       )}
       <AgeCurveBlock
-        title="Velocity Curve（速度）"
+        title={t('global.gpgpuForcesMaps.velocityCurveTitle')}
         enabled={config.gpgpuAgeCurveVelocityEnabled}
         points={config.gpgpuAgeCurveVelocityPoints}
         onToggle={(v) => updateConfig('gpgpuAgeCurveVelocityEnabled', v)}
@@ -242,7 +247,7 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
         />
       )}
       <AgeCurveBlock
-        title="Force Curve（フォース）"
+        title={t('global.gpgpuForcesMaps.forceCurveTitle')}
         enabled={config.gpgpuAgeCurveForceEnabled}
         points={config.gpgpuAgeCurveForcePoints}
         onToggle={(v) => updateConfig('gpgpuAgeCurveForceEnabled', v)}
@@ -257,7 +262,7 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
         />
       )}
       <AgeCurveBlock
-        title="Rotation Curve（回転・ジオメトリ自転）"
+        title={t('global.gpgpuForcesMaps.rotationCurveTitle')}
         enabled={config.gpgpuAgeCurveRotationEnabled}
         points={config.gpgpuAgeCurveRotationPoints}
         onToggle={(v) => updateConfig('gpgpuAgeCurveRotationEnabled', v)}
@@ -272,7 +277,7 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
         />
       )}
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        年齢比 t = 0 / 0.25 / 0.5 / 0.75 / 1 の5点に倍率を持ち、間を線形補間します。カーブは従来の年齢系（Size over Lifetime、フェードイン／アウト）やシミュレーション（速度・内蔵フォース・ジオメトリ自転の速さ）に乗算されるため、全点 1.0 のままでは見た目は変わりません。フォースは重力〜モーフの内蔵フォースが対象で、衝突・マウス・流体・カスタムフォースには掛かりません。各カーブの Free Curve を On にすると、その対象の倍率は5点ではなく自由制御点カーブ（位置も自由、最大8点）で決まります。
+        {t('global.gpgpuForcesMaps.ageCurvesNote')}
       </div>
     </div>
 
@@ -282,45 +287,45 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
         the common gradient image), displacement joins the set,
         and a raster mask section follows below. */}
     <div className="mt-4 border-t border-white/10 pt-4">
-      <div className="mb-2 text-[10px] font-bold uppercase tracking-widest text-white/70">Layer Maps（画像マップ）</div>
+      <div className="mb-2 text-[10px] font-bold uppercase tracking-widest text-white/70">{t('global.gpgpuForcesMaps.layerMapsHeading')}</div>
       <Slider label="Map Size Amount" value={config.gpgpuMapSizeAmount} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuMapSizeAmount', v)} />
       <Slider label="Map Opacity Amount" value={config.gpgpuMapOpacityAmount} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuMapOpacityAmount', v)} />
       <Slider label="Map Displace Amount" value={config.gpgpuMapDisplaceAmount} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuMapDisplaceAmount', v)} />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
         {config.gpgpuGradImageSource
-          ? '共通マップは Color Gradient の Image ドライバと同じ画像（設定済み）を使います。粒子は自分の位置（XY 平面、バウンス範囲全体）で画像の輝度を引き、Amount 1 で輝度がそのまま倍率になります。変位は輝度で配置点を半径方向にずらします。'
-          : '共通画像が未設定のため、専用画像を設定したプロパティ以外は Amount を上げても変調は効きません。Color Gradient の Driver を Image にして画像を設定すると、その画像が共通マップとして使われます。'}
+          ? t('global.gpgpuForcesMaps.layerMapCommonSet')
+          : t('global.gpgpuForcesMaps.layerMapCommonUnset')}
       </div>
       <MapSourceBlock
-        title="Size Map（サイズ専用）"
+        title={t('global.gpgpuForcesMaps.sizeMapTitle')}
         source={config.gpgpuMapSizeSource}
         onSource={(v) => updateConfig('gpgpuMapSizeSource', v)}
         config={config}
         updateConfig={updateConfig}
       />
       <MapSourceBlock
-        title="Opacity Map（不透明度専用）"
+        title={t('global.gpgpuForcesMaps.opacityMapTitle')}
         source={config.gpgpuMapOpacitySource}
         onSource={(v) => updateConfig('gpgpuMapOpacitySource', v)}
         config={config}
         updateConfig={updateConfig}
       />
       <MapSourceBlock
-        title="Color Map（色専用）"
+        title={t('global.gpgpuForcesMaps.colorMapTitle')}
         source={config.gpgpuMapColorSource}
         onSource={(v) => updateConfig('gpgpuMapColorSource', v)}
         config={config}
         updateConfig={updateConfig}
       />
       <MapSourceBlock
-        title="Displace Map（変位専用）"
+        title={t('global.gpgpuForcesMaps.displaceMapTitle')}
         source={config.gpgpuMapDisplaceSource}
         onSource={(v) => updateConfig('gpgpuMapDisplaceSource', v)}
         config={config}
         updateConfig={updateConfig}
       />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        専用画像が未設定のプロパティは共通マップにフォールバックします。Color Map を設定すると、Image ドライバの入力はその画像になります（色は輝度ドライバとして消費されます）。
+        {t('global.gpgpuForcesMaps.layerMapsFallbackNote')}
       </div>
     </div>
 
@@ -332,7 +337,7 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
         the render clock — no rebake, no snapshot. Amounts 0 keep
         every consumer off. */}
     <div className="mt-4 border-t border-white/10 pt-4">
-      <div className="mb-2 text-[10px] font-bold uppercase tracking-widest text-white/70">Noise Field Map（ノイズ場マップ）</div>
+      <div className="mb-2 text-[10px] font-bold uppercase tracking-widest text-white/70">{t('global.gpgpuForcesMaps.noiseFieldHeading')}</div>
       <Slider label="Noise Scale" value={config.gpgpuNoiseMapScale} min={0.001} max={0.1} step={0.001} onChange={(v) => updateConfig('gpgpuNoiseMapScale', v)} />
       <Toggle
         label="Noise Kind"
@@ -342,14 +347,14 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
       />
       <Slider label="Noise Octaves" value={config.gpgpuNoiseMapOctaves} min={1} max={5} step={1} onChange={(v) => updateConfig('gpgpuNoiseMapOctaves', Math.round(v))} />
       <Slider label="Noise Evolve" value={config.gpgpuNoiseMapEvolve} min={0} max={4} step={0.01} onChange={(v) => updateConfig('gpgpuNoiseMapEvolve', v)} />
-      <Slider label="Noise Supply Time （供給断面の時刻）" value={config.gpgpuNoiseFieldSupplyTime} min={0} max={120} step={0.5} onChange={(v) => updateConfig('gpgpuNoiseFieldSupplyTime', v)} />
+      <Slider label={t('global.gpgpuForcesMaps.noiseSupplyTime')} value={config.gpgpuNoiseFieldSupplyTime} min={0} max={120} step={0.5} onChange={(v) => updateConfig('gpgpuNoiseFieldSupplyTime', v)} />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        レイヤーマップやモーフへ供給されるノイズ場の断面を、場が発展した時刻の姿で切り取ります（Evolve が 0 のときは時刻を変えても断面は変わりません）。0 が従来の断面です。毎フレームの再生成はしません。
+        {t('global.gpgpuForcesMaps.noiseSupplyNote')}
       </div>
       <Slider label="Noise Size Amount" value={config.gpgpuNoiseMapSizeAmount} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuNoiseMapSizeAmount', v)} />
       <Slider label="Noise Displace Amount" value={config.gpgpuNoiseMapDisplaceAmount} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuNoiseMapDisplaceAmount', v)} />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        画像ではなく空間ノイズ場そのものをマップ源にします。粒子は自分の位置の場の値（0〜1）を引き、サイズ倍率・半径方向の変位に使います。色は Color Gradient の Driver を Noise Field にすると同じ場で決まります。Kind は場の読み方（Perlin＝通常／Ridge＝尾根／Turbulence＝乱流）、Octaves は細部の重ね数（fBm）で、Perlin＋1 では従来の場そのものです。Evolve は場の時間発展で、0 では静止した場、上げるほど色・大きさ・変位がゆっくり流れます（決定レンダーでも同じ時刻で同じ場になります）。変位は画像変位（上の Map Displace）が有効な間はそちらが優先されます。同じ場は内部供給「ノイズ場（静的スライス）」としてマスクや各 Map の源にも選べます（そちらは Scale／Kind／Octaves で決まる静止した断面で、Evolve は効きません）。
+        {t('global.gpgpuForcesMaps.noiseFieldNote')}
       </div>
       {/* Field generation (field-generation unit): a
           definition of how the field is generated (one
@@ -371,7 +376,7 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
         layer media placement, and enforced live by the draw
         shader's fragment clip. */}
     <div className="mt-4 border-t border-white/10 pt-4">
-      <div className="mb-2 text-[10px] font-bold uppercase tracking-widest text-white/70">Raster Mask（ラスタマスク）</div>
+      <div className="mb-2 text-[10px] font-bold uppercase tracking-widest text-white/70">{t('global.gpgpuForcesMaps.rasterMaskHeading')}</div>
       <Toggle
         label="Mask Mode"
         value={config.gpgpuMaskMode}
@@ -386,7 +391,7 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
       )}
       <MaskSourceBlock config={config} updateConfig={updateConfig} />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        clip は閾値未満の領域を間引き（ベイク時はマスク内へ再配置、描画時はフラグメントを破棄）、shape は輝度を確率としてマスク形状そのものから配置をサンプリングします。モーフ目標の配置とレイヤーのメディア配置の両方に同じ意味で効きます。
+        {t('global.gpgpuForcesMaps.rasterMaskNote')}
       </div>
     </div>
 
@@ -405,16 +410,16 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
           <Slider label="Radius" value={config.gpgpuMouseRadius} min={10} max={500} step={10} onChange={(v) => updateConfig('gpgpuMouseRadius', v)} />
           {config.gpgpuMouseMode === 'paint' && (
             <>
-              <Slider label="Paint Rate (描く量)" value={config.gpgpuMousePaintRate} min={0.05} max={3} step={0.05} onChange={(v) => updateConfig('gpgpuMousePaintRate', v)} />
+              <Slider label={t('global.gpgpuForcesMaps.paintRate')} value={config.gpgpuMousePaintRate} min={0.05} max={3} step={0.05} onChange={(v) => updateConfig('gpgpuMousePaintRate', v)} />
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                Paint: ポインタ位置から粒子が湧き出します（Kinetix の pointer paint）。プールの一部が毎ティック、ブラシ位置へ再放出されます。Strength が初速、Radius がブラシの広がりです。
+                {t('global.gpgpuForcesMaps.paintNote')}
               </div>
             </>
           )}
-          <Toggle label="Multi-Touch (同時干渉)" value={config.gpgpuMouseMultiTouch} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuMouseMultiTouch', v)} />
+          <Toggle label={t('global.gpgpuForcesMaps.multiTouch')} value={config.gpgpuMouseMultiTouch} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuMouseMultiTouch', v)} />
           {config.gpgpuMouseMultiTouch && (
             <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-              最大4つのポインタ（タッチ／ペン／マウス）が同時に干渉します。強さ・半径・モードは全ポインタ共通で、2本指のカメラ操作中も干渉は入ります。WebGPU 経路は未対応のため、この設定では WebGL へ誘導されます。レイヤー2／3のポインタは従来どおり単一です。
+              {t('global.gpgpuForcesMaps.multiTouchNote')}
             </div>
           )}
         </>
@@ -448,9 +453,9 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
               <Slider label="Transfer" value={config.gpgpuFlipTransfer} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuFlipTransfer', v)} />
               <div className="mt-1 text-[9px] text-white/40">2D planar FLIP on the field grid: particles &lt;-&gt; grid transfer + pressure projection (incompressible xz flow). No free surface / y-pressure — gravity, SPH and colliders still own the vertical.</div>
               <Toggle
-                label="FLIP Mode (格子モード)"
+                label={t('global.gpgpuForcesMaps.flipMode')}
                 value={config.gpgpuFlipMode}
-                options={[{ label: '2D (従来)', val: '2d' as const }, { label: '3D (完全化)', val: '3d' as const }]}
+                options={[{ label: t('global.gpgpuForcesMaps.flipMode2d'), val: '2d' as const }, { label: t('global.gpgpuForcesMaps.flipMode3d'), val: '3d' as const }]}
                 onChange={(v) => updateConfig('gpgpuFlipMode', v)}
               />
               {config.gpgpuFlipMode === '3d' && (
@@ -531,4 +536,5 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
     {/* Simple LFO (B3, Kinetix-style single-target view of the modulation engine) */}
     <SimpleLfoBlock config={config} updateConfig={updateConfig} />
   </>
-);
+  );
+};

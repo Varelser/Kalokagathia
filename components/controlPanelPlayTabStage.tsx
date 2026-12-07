@@ -19,6 +19,7 @@ import { applyTransitionEasing, interpolateConfig } from '../lib/appState';
 import { Slider } from './controlPanelParts';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { SectionTitle, TAB_SHORT_LABELS } from './controlPanelPlayTabShared';
+import { useT } from '../lib/i18n';
 
 export interface StageDeck {
   name: string;
@@ -29,6 +30,7 @@ export const GpuDiagnosticsSection: React.FC<{
   config: ParticleConfig;
   updateConfig: ControlPanelContentProps['updateConfig'];
 }> = ({ config, updateConfig }) => {
+  const t = useT();
   const [report, setReport] = React.useState<GpuDiagnosticsReport | null>(null);
   const [running, setRunning] = React.useState(false);
   const [lightened, setLightened] = React.useState(false);
@@ -54,43 +56,43 @@ export const GpuDiagnosticsSection: React.FC<{
   };
 
   const rows: Array<{ label: string; value: string; warn?: boolean }> = report ? [
-    { label: 'WebGL2', value: report.webgl2 ? '対応' : '使えません', warn: !report.webgl2 },
-    { label: 'Renderer', value: report.renderer ?? '不明' },
-    { label: '描画方式', value: report.softwareRendering ? 'ソフトウェア描画（GPU未使用）' : 'GPU描画', warn: report.softwareRendering },
-    { label: 'Float カラーバッファ', value: report.colorBufferFloat ? '対応（GPGPU可）' : report.colorBufferHalfFloat ? 'Half のみ' : 'なし', warn: !report.colorBufferFloat && !report.colorBufferHalfFloat },
-    { label: '最大テクスチャ', value: report.maxTextureSize ? `${report.maxTextureSize}px` : '不明' },
-    { label: 'Fragment 高精度 float', value: report.fragmentHighp ? '対応' : '非対応', warn: !report.fragmentHighp },
-    { label: 'WebGPU', value: report.webgpu === 'supported' ? `対応（${report.webgpuAdapter ?? 'adapter'}）` : report.webgpu === 'no-adapter' ? 'アダプタなし → WebGL にフォールバック' : '非対応 → WebGL にフォールバック' },
+    { label: 'WebGL2', value: report.webgl2 ? t('play.stage.supported') : t('play.stage.diagWebgl2Unavailable'), warn: !report.webgl2 },
+    { label: 'Renderer', value: report.renderer ?? t('play.stage.unknown') },
+    { label: t('play.stage.diagRenderMethod'), value: report.softwareRendering ? t('play.stage.diagSoftwareRendering') : t('play.stage.diagGpuRendering'), warn: report.softwareRendering },
+    { label: t('play.stage.diagFloatColorBuffer'), value: report.colorBufferFloat ? t('play.stage.diagFloatSupported') : report.colorBufferHalfFloat ? t('play.stage.diagHalfOnly') : t('play.stage.diagNone'), warn: !report.colorBufferFloat && !report.colorBufferHalfFloat },
+    { label: t('play.stage.diagMaxTexture'), value: report.maxTextureSize ? `${report.maxTextureSize}px` : t('play.stage.unknown') },
+    { label: t('play.stage.diagFragmentHighp'), value: report.fragmentHighp ? t('play.stage.supported') : t('play.stage.diagUnsupported'), warn: !report.fragmentHighp },
+    { label: 'WebGPU', value: report.webgpu === 'supported' ? t('play.stage.diagWebgpuSupported', { adapter: report.webgpuAdapter ?? 'adapter' }) : report.webgpu === 'no-adapter' ? t('play.stage.diagWebgpuNoAdapter') : t('play.stage.diagWebgpuUnsupported') },
   ] : [];
 
   return (
     <section className="space-y-4">
-      <SectionTitle icon={<Monitor size={12} />}>GPU Diagnostics · GPU診断</SectionTitle>
+      <SectionTitle icon={<Monitor size={12} />}>{t('play.stage.diagTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45">
-        このブラウザと GPU で何が動くかを実測します。WebGL2 が土台で、WebGPU が使えない環境では WebGL に自動で落ちます。ソフトウェア描画の環境では粒子数を下げると滑らかになります。
+        {t('play.stage.diagIntro')}
       </p>
       <div className="space-y-1.5 rounded border border-white/10 bg-black/20 p-3">
         <div className="flex items-baseline justify-between gap-3 text-[11px]">
-          <span className="shrink-0 text-white/40">GPUティア</span>
+          <span className="shrink-0 text-white/40">{t('play.stage.gpuTierLabel')}</span>
           <span className="text-right text-white/80">
             {GPU_TIER_LABELS_JA[tierInfo.tier]}
-            <span className="text-white/40">（検出: {GPU_TIER_LABELS_JA[tierInfo.detectedTier]}{tierInfo.override ? '・手動で上書き中' : ''}）</span>
+            <span className="text-white/40">{t('play.stage.diagDetected', { detected: GPU_TIER_LABELS_JA[tierInfo.detectedTier], override: tierInfo.override ? t('play.stage.diagOverrideSuffix') : '' })}</span>
           </span>
         </div>
         <div className="flex items-baseline justify-between gap-3 text-[11px]">
           <span className="shrink-0 text-white/40">Renderer</span>
-          <span className="text-right text-white/75">{tierInfo.renderer ?? '不明'}</span>
+          <span className="text-right text-white/75">{tierInfo.renderer ?? t('play.stage.unknown')}</span>
         </div>
         <div className="flex items-baseline justify-between gap-3 text-[11px]">
-          <span className="shrink-0 text-white/40">レイマーチ既定</span>
-          <span className="text-right text-white/75">スケール {tierRaymarchDefaults.renderScale} / ステップ {tierRaymarchDefaults.maxSteps}</span>
+          <span className="shrink-0 text-white/40">{t('play.stage.raymarchDefaultsLabel')}</span>
+          <span className="text-right text-white/75">{t('play.stage.diagScaleSteps', { scale: tierRaymarchDefaults.renderScale, steps: tierRaymarchDefaults.maxSteps })}</span>
         </div>
         <div className="flex items-baseline justify-between gap-3 text-[11px]">
-          <span className="shrink-0 text-white/40">GPGPU上限テクスチャ</span>
+          <span className="shrink-0 text-white/40">{t('play.stage.gpgpuCapLabel')}</span>
           <span className="text-right text-white/75">{tierGpgpuCap}</span>
         </div>
         <p className="pt-1 text-[11px] leading-relaxed text-white/40">
-          ティアは GPU 名からの判定（不明な場合は簡易ベンチマーク）で決まります。重い機能の既定値と推奨警告に使われます。判定が実機と違う場合は手動で上書きできます（新しいレイヤー・プリセットの既定値から反映されます）。
+          {t('play.stage.diagTierNote')}
         </p>
         <div className="flex flex-wrap items-center gap-1.5 pt-1">
           {([null, 'entry', 'standard', 'high', 'flagship'] as Array<GpuTier | null>).map((option) => {
@@ -102,7 +104,7 @@ export const GpuDiagnosticsSection: React.FC<{
                 onClick={() => setGpuTierOverride(option)}
                 className={`rounded-full border px-2.5 py-1 text-[10px] transition ${isActive ? 'border-amber-200/50 bg-amber-200/15 text-amber-100' : 'border-white/15 bg-white/5 text-white/65 hover:bg-white/10'}`}
               >
-                {option === null ? '自動' : GPU_TIER_LABELS_JA[option]}
+                {option === null ? t('play.stage.auto') : GPU_TIER_LABELS_JA[option]}
               </button>
             );
           })}
@@ -111,26 +113,26 @@ export const GpuDiagnosticsSection: React.FC<{
             onClick={() => redetectGpuTier()}
             className="rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[10px] text-white/65 transition hover:bg-white/10"
           >
-            再検出
+            {t('play.stage.redetect')}
           </button>
         </div>
         <div className="space-y-1.5 border-t border-white/10 pt-2.5">
           <div className="flex items-baseline justify-between gap-3 text-[11px]">
-            <span className="shrink-0 text-white/40">CPUフォールバック</span>
+            <span className="shrink-0 text-white/40">{t('play.stage.cpuFallbackLabel')}</span>
             <span className="text-right text-white/80">
-              {cpuFallback.active ? '有効（CPU表示中）' : '無効'}
+              {cpuFallback.active ? t('play.stage.cpuFallbackActive') : t('settings.solverDisabled')}
               {cpuFallback.active && cpuFallback.fps !== null && (
-                <span className="text-white/40"> · {cpuFallback.fps} fps / {cpuFallback.particleCount?.toLocaleString()} 粒子</span>
+                <span className="text-white/40">{t('play.stage.diagFpsParticles', { fps: cpuFallback.fps, count: cpuFallback.particleCount?.toLocaleString() ?? '' })}</span>
               )}
             </span>
           </div>
           <p className="text-[11px] leading-relaxed text-white/40">
-            WebGL が実質使えない弱いマシン向けの軽量表示です（Canvas 2D、上限4,000粒子、運動は近似）。「自動」ではソフトウェア描画の検出時に切り替わります。
+            {t('play.stage.cpuFallbackNote')}
           </p>
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             {([
-              { value: 'auto', label: '自動' },
-              { value: 'on', label: 'ON（強制）' },
+              { value: 'auto', label: t('play.stage.auto') },
+              { value: 'on', label: t('play.stage.cpuFallbackForceOn') },
               { value: 'off', label: 'OFF' },
             ] as Array<{ value: CpuFallbackSetting; label: string }>).map((option) => {
               const isActive = cpuFallback.setting === option.value;
@@ -154,7 +156,7 @@ export const GpuDiagnosticsSection: React.FC<{
         disabled={running}
         className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] text-white/75 transition hover:bg-white/10 disabled:opacity-40"
       >
-        {running ? '診断中…' : report ? '再診断' : '診断する'}
+        {running ? t('play.stage.diagRunning') : report ? t('play.stage.diagAgain') : t('play.stage.diagRun')}
       </button>
       {report && (
         <div className="space-y-1.5">
@@ -165,12 +167,12 @@ export const GpuDiagnosticsSection: React.FC<{
             </div>
           ))}
           {!report.webgl2 && (
-            <p className="pt-1 text-[11px] leading-relaxed text-red-200/85">WebGL2 が使えないため、この環境では描画できません。別のブラウザをお試しください。</p>
+            <p className="pt-1 text-[11px] leading-relaxed text-red-200/85">{t('play.stage.diagNoWebgl2')}</p>
           )}
           {report.webgl2 && report.softwareRendering && (
             <div className="space-y-2 pt-1">
               <p className="text-[11px] leading-relaxed text-amber-200/85">
-                ソフトウェア描画です。動作はしますが重くなります。粒子数（Layer2/3 を半分、GPGPU を 1/4）を下げる軽量化を適用できます。
+                {t('play.stage.diagSoftwareNote')}
               </p>
               <button
                 type="button"
@@ -178,12 +180,12 @@ export const GpuDiagnosticsSection: React.FC<{
                 disabled={lightened}
                 className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] text-white/75 transition hover:bg-white/10 disabled:opacity-40"
               >
-                {lightened ? '軽量化を適用しました' : '軽量化を適用'}
+                {lightened ? t('play.stage.diagLightened') : t('play.stage.diagLighten')}
               </button>
             </div>
           )}
           {report.webgl2 && !report.softwareRendering && (
-            <p className="pt-1 text-[11px] text-white/50">GPU 描画が使えています。この環境では全機能が動作する見込みです。</p>
+            <p className="pt-1 text-[11px] text-white/50">{t('play.stage.diagGpuOk')}</p>
           )}
         </div>
       )}
@@ -192,6 +194,7 @@ export const GpuDiagnosticsSection: React.FC<{
 };
 
 export const CleanOutputSection: React.FC = () => {
+  const t = useT();
   const [isOpen, setIsOpen] = React.useState(false);
   const [message, setMessage] = React.useState('');
 
@@ -204,31 +207,31 @@ export const CleanOutputSection: React.FC = () => {
     if (isCleanOutputOpen()) {
       closeCleanOutput();
       setIsOpen(false);
-      setMessage('出力ウィンドウを閉じました。');
+      setMessage(t('play.stage.cleanClosedMsg'));
       return;
     }
     const status = openCleanOutput();
     if (status.state === 'open') {
       setIsOpen(true);
-      setMessage('出力ウィンドウを開きました。プロジェクター側の画面へドラッグし、映像をクリックすると全画面になります。');
+      setMessage(t('play.stage.cleanOpenedMsg'));
     } else if (status.state === 'blocked') {
-      setMessage('ポップアップがブロックされました。ブラウザのポップアップ許可が必要です。');
+      setMessage(t('play.stage.cleanBlockedMsg'));
     } else {
-      setMessage('キャンバスが見つかりませんでした。シーンが表示されてから開いてください。');
+      setMessage(t('play.stage.cleanNoCanvasMsg'));
     }
   };
 
   return (
     <section>
-      <SectionTitle icon={<Monitor size={12} />}>Clean Output · クリーン出力</SectionTitle>
+      <SectionTitle icon={<Monitor size={12} />}>{t('play.stage.cleanTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-3">
-        UI の無いキャンバスだけの別ウィンドウを開きます。メイン画面の描画をそのまま鏡映しするので、操作はすべてこちら側で行い、出力側はプロジェクターや送出先の画面に置くだけです。映像のクリックで全画面を切り替えます（音声は出力されません）。
+        {t('play.stage.cleanIntro')}
       </p>
       <button
         onClick={toggle}
         className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors"
       >
-        {isOpen ? '出力ウィンドウを閉じる' : '出力ウィンドウを開く'}
+        {isOpen ? t('play.stage.cleanClose') : t('play.stage.cleanOpen')}
       </button>
       {message && <p className="text-[11px] text-white/55 mt-2">{message}</p>}
     </section>
@@ -241,6 +244,7 @@ export const StageSection: React.FC<{
   isPublicLibrary: boolean;
   onApplyConfig?: (config: ParticleConfig) => void;
 }> = ({ config, presets, isPublicLibrary, onApplyConfig }) => {
+  const t = useT();
   const [deckA, setDeckA] = React.useState<StageDeck | null>(null);
   const [deckB, setDeckB] = React.useState<StageDeck | null>(null);
   const [mix, setMix] = React.useState(0);
@@ -284,7 +288,7 @@ export const StageSection: React.FC<{
 
   const captureCurrent = (side: 'A' | 'B') => {
     stopFade();
-    const deck = { name: '現在のシーン', config };
+    const deck = { name: t('play.stage.currentScene'), config };
     if (side === 'A') {
       setDeckA(deck);
       if (deckB) applyMix(mixRef.current, deck.config, deckB.config);
@@ -333,10 +337,10 @@ export const StageSection: React.FC<{
           if (event.target.value) loadPreset(side, event.target.value);
         }}
         className={selectClass}
-        aria-label={`Deck ${side} にプリセットを読み込む`}
+        aria-label={t('play.stage.deckLoadAria', { side })}
       >
         <option value="" className="bg-neutral-900">
-          {deck ? deck.name : 'プリセットを選ぶ…'}
+          {deck ? deck.name : t('play.stage.deckSelectPreset')}
         </option>
         {presets.map((preset) => (
           <option key={preset.id} value={preset.id} className="bg-neutral-900">
@@ -348,16 +352,16 @@ export const StageSection: React.FC<{
         onClick={() => captureCurrent(side)}
         className="w-full py-1.5 rounded-lg border border-white/15 text-white/60 text-[10px] uppercase tracking-widest hover:bg-white/10 transition-colors"
       >
-        現在のシーンを取り込む
+        {t('play.stage.deckCapture')}
       </button>
     </div>
   );
 
   return (
     <section>
-      <SectionTitle icon={<ArrowLeftRight size={12} />}>Stage · A/Bデッキ</SectionTitle>
+      <SectionTitle icon={<ArrowLeftRight size={12} />}>{t('play.stage.stageTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        2つのプリセット（または今のシーン）をデッキA／Bに置き、クロスフェーダーで連続的に混ぜる演奏用セクションです。混ぜ合わせはシーケンスのモーフと同じ補間で、数値は滑らかに、種類の切り替えは中点で起こります。フェーダーを動かすとライブの設定が書き換わります（プリセット自体は変わりません）。気に入った中間状態はそのままプリセットとして保存できます。
+        {t('play.stage.stageIntro')}
       </p>
       <div className={isPublicLibrary ? 'pointer-events-none opacity-60' : ''}>
         <div className="grid grid-cols-2 gap-2 mb-4">
@@ -382,7 +386,7 @@ export const StageSection: React.FC<{
             }}
             className="w-full h-2 bg-current rounded-lg appearance-none cursor-pointer focus:outline-none opacity-70 hover:opacity-100 transition-opacity disabled:cursor-not-allowed"
             style={{ accentColor: 'currentColor' }}
-            aria-label="クロスフェーダー"
+            aria-label={t('play.stage.crossfaderAria')}
           />
           <div className="flex items-center gap-2">
             <button
@@ -393,14 +397,14 @@ export const StageSection: React.FC<{
               disabled={!canPerform}
               className="px-3 py-1.5 rounded-full bg-white/10 text-white/70 text-[10px] font-bold uppercase tracking-widest hover:bg-white/20 transition-colors disabled:opacity-40"
             >
-              Aに切替
+              {t('play.stage.switchToA')}
             </button>
             <button
               onClick={() => autoFade(mixRef.current < 0.5 ? 1 : 0)}
               disabled={!canPerform}
               className="px-3 py-1.5 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors disabled:opacity-40"
             >
-              自動フェード
+              {t('play.stage.autoFade')}
             </button>
             <button
               onClick={() => {
@@ -410,7 +414,7 @@ export const StageSection: React.FC<{
               disabled={!canPerform}
               className="px-3 py-1.5 rounded-full bg-white/10 text-white/70 text-[10px] font-bold uppercase tracking-widest hover:bg-white/20 transition-colors disabled:opacity-40"
             >
-              Bに切替
+              {t('play.stage.switchToB')}
             </button>
             <span className="ml-auto flex items-center gap-1 text-[10px] text-white/40">
               {([1, 2, 4, 8] as const).map((seconds) => (
@@ -425,9 +429,9 @@ export const StageSection: React.FC<{
             </span>
           </div>
         </div>
-        {!onApplyConfig && <p className="text-[11px] text-white/35 mt-2">このビルドではデッキを適用できません。</p>}
+        {!onApplyConfig && <p className="text-[11px] text-white/35 mt-2">{t('play.stage.stageCannotApply')}</p>}
       </div>
-      {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">公開ビルドではステージ操作はできません。</p>}
+      {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">{t('play.stage.stagePublicNote')}</p>}
     </section>
   );
 };
@@ -445,6 +449,7 @@ const SourceParamEditors: React.FC<{
   onChange: (source: ModulationSource) => void;
   routeId?: string;
 }> = ({ source, onChange, routeId }) => {
+  const t = useT();
   const dataTable = useDataTable();
   const declarations = useUserParameters();
   if (source.kind === 'vnoise') {
@@ -464,7 +469,7 @@ const SourceParamEditors: React.FC<{
             value={source.trigger}
             onChange={(event) => onChange({ ...source, trigger: event.target.value as EnvelopeTrigger })}
             className={MOD_SELECT_CLASS}
-            aria-label="エンベロープのトリガ"
+            aria-label={t('play.stage.envTriggerAria')}
           >
             {ENVELOPE_TRIGGER_OPTIONS.map((option) => (
               <option key={option.value} value={option.value} className="bg-neutral-900">
@@ -477,11 +482,11 @@ const SourceParamEditors: React.FC<{
               onClick={() => routeId && fireModulationEnvelope(routeId, performance.now() / 1000)}
               className="px-3 py-1.5 rounded bg-white text-black text-[11px] font-bold hover:bg-gray-200 transition-colors"
             >
-              トリガ Trigger
+              {t('play.stage.envTriggerButton')}
             </button>
           ) : (
             <span className="text-[10px] text-white/40 leading-relaxed">
-              {source.trigger === 'audio' ? '音声パルスの立ち上がりで発火します' : 'MIDI ノートオンで発火します'}
+              {source.trigger === 'audio' ? t('play.stage.envAudioNote') : t('play.stage.envMidiNote')}
             </span>
           )}
         </div>
@@ -500,20 +505,20 @@ const SourceParamEditors: React.FC<{
             value={source.column}
             onChange={(event) => onChange({ ...source, column: event.target.value })}
             className={MOD_SELECT_CLASS}
-            aria-label="データ列"
+            aria-label={t('play.stage.dataColumnAria')}
           >
             {dataTable.columns.map((name) => (
               <option key={name} value={name} className="bg-neutral-900">
-                列 {name}（{dataTable.rows.length} 行）
+                {t('play.stage.dataColumnOption', { name, rows: dataTable.rows.length })}
               </option>
             ))}
           </select>
         ) : (
           <p className="text-[10px] text-white/40 leading-relaxed">
-            データ列が未登録です。Play タブの Data Source で CSV／JSON を「信号列として登録」すると、ここで列を選べます（未登録の間は無影響）。
+            {t('play.stage.dataNoColumn')}
           </p>
         )}
-        <Slider label="読取速度 Rate（行/秒）" value={source.rate} min={0.05} max={60} step={0.05} onChange={(v) => onChange({ ...source, rate: v })} />
+        <Slider label={t('play.stage.dataRateLabel')} value={source.rate} min={0.05} max={60} step={0.05} onChange={(v) => onChange({ ...source, rate: v })} />
       </div>
     );
   }
@@ -533,27 +538,27 @@ const SourceParamEditors: React.FC<{
             value={resolved ? resolved.label : ''}
             onChange={(event) => onChange({ ...source, name: event.target.value })}
             className={MOD_SELECT_CLASS}
-            aria-label="ユーザーパラメータ名"
+            aria-label={t('play.stage.uparamAria')}
           >
             <option value="" className="bg-neutral-900">
-              （宣言名を選択）
+              {t('play.stage.uparamSelectPlaceholder')}
             </option>
             {declarations.map((declaration) => (
               <option key={declaration.id} value={declaration.label} className="bg-neutral-900">
-                {declaration.label}（{declaration.key}）
+                {t('play.stage.uparamOption', { label: declaration.label, key: declaration.key })}
               </option>
             ))}
           </select>
         ) : (
           <p className="text-[10px] text-white/40 leading-relaxed">
-            宣言済みパラメータがありません。Global タブの User Parameters でパラメータを宣言すると、ここで名前を選べます（宣言が無い間は無影響）。
+            {t('play.stage.uparamNone')}
           </p>
         )}
         {declarations.length > 0 && !resolved && (
           <p className="text-[10px] text-amber-300/90 leading-relaxed">
             {source.name
-              ? `指定された名前「${source.name}」の宣言が見つかりません（無影響のままです）。`
-              : '宣言名が未指定です（無影響のままです）。'}
+              ? t('play.stage.uparamNotFound', { name: source.name })
+              : t('play.stage.uparamUnspecified')}
           </p>
         )}
       </div>
@@ -567,6 +572,7 @@ const ChainEditor: React.FC<{
   route: ModulationRoute;
   onChange: (chain: ModulationChainOp[] | undefined) => void;
 }> = ({ route, onChange }) => {
+  const t = useT();
   const chain = route.chain ?? [];
   const [pendingOp, setPendingOp] = React.useState<'spring' | 'trim' | 'filter'>('spring');
   const updateOp = (index: number, patch: Partial<ModulationChainOp>) => {
@@ -583,34 +589,34 @@ const ChainEditor: React.FC<{
   };
   return (
     <div className="space-y-2">
-      <p className="text-[10px] uppercase tracking-widest text-white/40">連鎖 Chain（CHOP）— 源 → 連鎖 → ラグ → 変調先</p>
+      <p className="text-[10px] uppercase tracking-widest text-white/40">{t('play.stage.chainHeading')}</p>
       {chain.map((op, index) => (
         <div key={index} className="rounded-lg border border-white/10 bg-black/20 p-2 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold">
-              {index + 1}. {op.op === 'spring' ? 'Spring ばね' : op.op === 'filter' ? 'Filter ローパス' : 'Trim 範囲'}
+              {index + 1}. {op.op === 'spring' ? t('play.stage.chainSpring') : op.op === 'filter' ? t('play.stage.chainFilter') : t('play.stage.chainTrim')}
             </span>
             <button
               onClick={() => onChange(chain.filter((_, i) => i !== index))}
               className="text-white/35 hover:text-white/80 text-[10px] uppercase tracking-widest"
             >
-              段を削除
+              {t('play.stage.chainRemoveStep')}
             </button>
           </div>
           {op.op === 'spring' && (
             <div className="grid grid-cols-2 gap-2">
-              <Slider label="周波数 Freq (Hz)" value={op.freq} min={0.1} max={10} step={0.1} onChange={(v) => updateOp(index, { freq: v })} />
-              <Slider label="減衰比 Damping" value={op.damping} min={0} max={2} step={0.05} onChange={(v) => updateOp(index, { damping: v })} />
+              <Slider label={t('play.stage.chainFreqLabel')} value={op.freq} min={0.1} max={10} step={0.1} onChange={(v) => updateOp(index, { freq: v })} />
+              <Slider label={t('play.stage.chainDampingLabel')} value={op.damping} min={0} max={2} step={0.05} onChange={(v) => updateOp(index, { damping: v })} />
             </div>
           )}
           {op.op === 'filter' && (
-            <Slider label="カットオフ Cutoff (Hz)" value={op.cutoff} min={0.1} max={40} step={0.1} onChange={(v) => updateOp(index, { cutoff: v })} />
+            <Slider label={t('play.stage.chainCutoffLabel')} value={op.cutoff} min={0.1} max={40} step={0.1} onChange={(v) => updateOp(index, { cutoff: v })} />
           )}
           {op.op === 'trim' && (
             <div className="space-y-2">
               <div className="grid grid-cols-2 gap-2">
-                <Slider label="下限 Low" value={op.low} min={0} max={1} step={0.01} onChange={(v) => updateOp(index, { low: v })} />
-                <Slider label="上限 High" value={op.high} min={0} max={1} step={0.01} onChange={(v) => updateOp(index, { high: v })} />
+                <Slider label={t('play.stage.chainLowLabel')} value={op.low} min={0} max={1} step={0.01} onChange={(v) => updateOp(index, { low: v })} />
+                <Slider label={t('play.stage.chainHighLabel')} value={op.high} min={0} max={1} step={0.01} onChange={(v) => updateOp(index, { high: v })} />
               </div>
               <label className="flex items-center gap-2 text-[11px] text-white/60">
                 <input
@@ -619,7 +625,7 @@ const ChainEditor: React.FC<{
                   onChange={(event) => updateOp(index, { invert: event.target.checked })}
                   className="accent-white"
                 />
-                反転 Invert
+                {t('play.stage.chainInvert')}
               </label>
             </div>
           )}
@@ -627,13 +633,13 @@ const ChainEditor: React.FC<{
       ))}
       {chain.length < 4 && (
         <div className="grid grid-cols-[1fr_auto] gap-2">
-          <select value={pendingOp} onChange={(event) => setPendingOp(event.target.value as 'spring' | 'trim' | 'filter')} className={MOD_SELECT_CLASS} aria-label="追加する段">
-            <option value="spring" className="bg-neutral-900">Spring ばね</option>
-            <option value="trim" className="bg-neutral-900">Trim 範囲リマップ</option>
-            <option value="filter" className="bg-neutral-900">Filter ローパス</option>
+          <select value={pendingOp} onChange={(event) => setPendingOp(event.target.value as 'spring' | 'trim' | 'filter')} className={MOD_SELECT_CLASS} aria-label={t('play.stage.chainAddAria')}>
+            <option value="spring" className="bg-neutral-900">{t('play.stage.chainSpring')}</option>
+            <option value="trim" className="bg-neutral-900">{t('play.stage.chainTrimRemap')}</option>
+            <option value="filter" className="bg-neutral-900">{t('play.stage.chainFilter')}</option>
           </select>
           <button onClick={addOp} className="px-3 py-1.5 rounded bg-white/10 text-white/70 text-[11px] hover:bg-white/20 transition-colors">
-            段を追加
+            {t('play.stage.chainAddStep')}
           </button>
         </div>
       )}
@@ -646,6 +652,7 @@ export const ModulationSection: React.FC<{
   updateConfig: ControlPanelContentProps['updateConfig'];
   isPublicLibrary: boolean;
 }> = ({ config, updateConfig, isPublicLibrary }) => {
+  const t = useT();
   // WP9 Phase C: display the resolved setup (config key
   // `modulationSetup` when authored, the localStorage store
   // otherwise) and write every edit into the config key — the
@@ -778,21 +785,21 @@ export const ModulationSection: React.FC<{
 
   return (
     <section>
-      <SectionTitle icon={<Activity size={12} />}>Modulation · モジュレーション</SectionTitle>
+      <SectionTitle icon={<Activity size={12} />}>{t('play.stage.modTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        LFO（周期的な信号）や音声の帯域をパラメータに配線し、触っていない間もシーンを揺らし続ける仕組みです。変調は描画直前の実効値だけに重なり、プリセットや保存データは書き換えません。設定はこのブラウザに保存されます。一時停止中は変調も止まります。別タブで開いた Noise アプリの音量も変調元にできます（Noise連携）。
+        {t('play.stage.modIntro')}
       </p>
       <p className="font-mono text-[10px] text-white/50 mb-4">
         {noiseStatus.receiving
-          ? `Noise Link: 受信中 · ${noiseStatus.playing ? '再生中' : '停止中'} · master ${noiseStatus.master.toFixed(2)}`
-          : 'Noise Link: 未接続（Noise側で連携を有効にし、再生すると受信します）'}
+          ? t('play.stage.noiseLinkReceiving', { playing: noiseStatus.playing ? t('play.stage.noiseLinkPlaying') : t('play.stage.noiseLinkStopped'), master: noiseStatus.master.toFixed(2) })
+          : t('play.stage.noiseLinkDisconnected')}
       </p>
       <div className={isPublicLibrary ? 'pointer-events-none opacity-60' : ''}>
         <div className="rounded-xl border border-white/10 bg-white/5 p-3 mb-4 space-y-2">
           {carriedSetup ? (
             <>
               <p className="text-[11px] leading-relaxed text-white/60">
-                このプリセットには配線が同梱されています（ルート{carriedSetup.routes.length}件）。同梱がある間は同梱側が優先して鳴ります。下の編集はこのブラウザの設定に対するもので、同梱には触れません。
+                {t('play.stage.modCarriedNote', { count: carriedSetup.routes.length })}
               </p>
               <div className="flex items-center gap-2">
                 <button
@@ -807,27 +814,27 @@ export const ModulationSection: React.FC<{
                   }}
                   className="px-3 py-1.5 rounded-full bg-white/10 text-white/70 text-[10px] font-bold uppercase tracking-widest hover:bg-white/20 transition-colors"
                 >
-                  同梱をこのブラウザに読み込む
+                  {t('play.stage.modLoadCarried')}
                 </button>
                 <button
                   onClick={() => updateConfig('modulationGraph', '')}
                   className="px-3 py-1.5 rounded-full text-white/35 text-[10px] uppercase tracking-widest hover:text-white/80"
                 >
-                  同梱をやめる
+                  {t('play.stage.modStopCarried')}
                 </button>
               </div>
             </>
           ) : (
             <>
               <p className="text-[11px] leading-relaxed text-white/60">
-                配線は通常このブラウザだけの保存です。「同梱」すると現在の配線がプリセットや共有リンクに載り、他の環境でも同じ揺れを再現できます。
+                {t('play.stage.modCarryNote')}
               </p>
               <button
                 onClick={() => updateConfig('modulationGraph', localCarryJson)}
                 disabled={localCarryJson === ''}
                 className="px-3 py-1.5 rounded-full bg-white/10 text-white/70 text-[10px] font-bold uppercase tracking-widest hover:bg-white/20 transition-colors disabled:opacity-40 disabled:hover:bg-white/10"
               >
-                現在の配線を同梱する
+                {t('play.stage.modCarryCurrent')}
               </button>
             </>
           )}
@@ -839,20 +846,20 @@ export const ModulationSection: React.FC<{
               setup.enabled ? 'bg-white text-black hover:bg-gray-200' : 'bg-white/10 text-white/60 hover:bg-white/20'
             }`}
           >
-            {setup.enabled ? 'エンジン ON' : 'エンジン OFF'}
+            {setup.enabled ? t('play.stage.modEngineOn') : t('play.stage.modEngineOff')}
           </button>
           <button
             onClick={addStarterRoutes}
             className="px-4 py-2 rounded-full bg-white/10 text-white/70 text-[10px] font-bold uppercase tracking-widest hover:bg-white/20 transition-colors"
           >
-            おすすめセットを追加
+            {t('play.stage.modAddStarter')}
           </button>
           {setup.routes.length > 0 && (
             <button
               onClick={() => update({ ...setup, routes: [] })}
               className="px-4 py-2 rounded-full text-white/35 text-[10px] uppercase tracking-widest hover:text-white/80"
             >
-              全ルート削除
+              {t('play.stage.modDeleteAllRoutes')}
             </button>
           )}
         </div>
@@ -873,7 +880,7 @@ export const ModulationSection: React.FC<{
                   value={lfo.waveform}
                   onChange={(event) => setLfo(index, { waveform: event.target.value as LfoWaveform })}
                   className={selectClass}
-                  aria-label={`LFO ${index + 1} 波形`}
+                  aria-label={t('play.stage.modLfoWaveformAria', { index: index + 1 })}
                 >
                   {LFO_WAVEFORM_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value} className="bg-neutral-900">
@@ -902,7 +909,7 @@ export const ModulationSection: React.FC<{
                   value={sourceValue(route.source)}
                   onChange={(event) => updateRoute(route.id, { source: parseSource(event.target.value) })}
                   className={selectClass}
-                  aria-label="変調元"
+                  aria-label={t('play.stage.modSourceAria')}
                 >
                   <optgroup label="LFO">
                     {setup.lfos.map((_, index) => (
@@ -911,37 +918,37 @@ export const ModulationSection: React.FC<{
                       </option>
                     ))}
                   </optgroup>
-                  <optgroup label="音声">
+                  <optgroup label={t('play.stage.modGroupAudio')}>
                     {AUDIO_BAND_OPTIONS.map((option) => (
                       <option key={option.value} value={`audio:${option.value}`} className="bg-neutral-900">
                         {option.label}
                       </option>
                     ))}
                   </optgroup>
-                  <optgroup label="Noise連携">
+                  <optgroup label={t('play.stage.modGroupNoise')}>
                     {NOISE_SOURCE_OPTIONS.map((option) => (
                       <option key={option.value} value={`noise:${option.value}`} className="bg-neutral-900">
                         {option.label}
                       </option>
                     ))}
                   </optgroup>
-                  <optgroup label="生成 Generated">
+                  <optgroup label={t('play.stage.modGroupGenerated')}>
                     <option value="vnoise:internal" className="bg-neutral-900">
-                      内部ノイズ (Value Noise)
+                      {t('play.stage.modSourceVnoise')}
                     </option>
                     <option value="envelope:oneshot" className="bg-neutral-900">
-                      エンベロープ (Envelope)
+                      {t('play.stage.modSourceEnvelope')}
                     </option>
                   </optgroup>
-                  <optgroup label="文法 Grammar">
+                  <optgroup label={t('play.stage.modGroupGrammar')}>
                     <option value="expr:formula" className="bg-neutral-900">
-                      式 Expression
+                      {t('play.stage.modSourceExpr')}
                     </option>
                     <option value="data:column" className="bg-neutral-900">
-                      データ列 Data Column
+                      {t('play.stage.modSourceData')}
                     </option>
                     <option value="uparam:param" className="bg-neutral-900">
-                      ユーザーパラメータ User Parameter
+                      {t('play.stage.modSourceUparam')}
                     </option>
                   </optgroup>
                 </select>
@@ -949,7 +956,7 @@ export const ModulationSection: React.FC<{
                   value={route.target}
                   onChange={(event) => updateRoute(route.id, { target: event.target.value as ModulationRoute['target'] })}
                   className={selectClass}
-                  aria-label="変調先パラメータ"
+                  aria-label={t('play.stage.modTargetAria')}
                 >
                   {tabOrder.map((tab) => (
                     <optgroup key={tab} label={TAB_SHORT_LABELS[tab] ?? tab}>
@@ -964,7 +971,7 @@ export const ModulationSection: React.FC<{
               </div>
               <div className="grid grid-cols-[1fr_auto] gap-2 items-start">
                 <Slider
-                  label="深さ Depth"
+                  label={t('play.stage.modDepthLabel')}
                   value={route.depth}
                   min={-1}
                   max={1}
@@ -975,11 +982,11 @@ export const ModulationSection: React.FC<{
                   onClick={() => removeRoute(route.id)}
                   className="mt-4 text-white/35 hover:text-white/80 text-[10px] uppercase tracking-widest"
                 >
-                  削除
+                  {t('settings.delete')}
                 </button>
               </div>
               <Slider
-                label="ラグ Lag (s)"
+                label={t('play.stage.modLagLabel')}
                 value={route.lag ?? 0}
                 min={0}
                 max={2}
@@ -996,41 +1003,41 @@ export const ModulationSection: React.FC<{
                       })
                     }
                     className={selectClass}
-                    aria-label="式の入力信号"
+                    aria-label={t('play.stage.modExprInputAria')}
                   >
                     <optgroup label="LFO">
                       {setup.lfos.map((_, index) => (
                         <option key={index} value={`lfo:${index}`} className="bg-neutral-900">
-                          入力: LFO {index + 1}
+                          {t('play.stage.modInputLfo', { index: index + 1 })}
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="音声">
+                    <optgroup label={t('play.stage.modGroupAudio')}>
                       {AUDIO_BAND_OPTIONS.map((option) => (
                         <option key={option.value} value={`audio:${option.value}`} className="bg-neutral-900">
-                          入力: {option.label}
+                          {t('play.stage.modInputLabel', { label: option.label })}
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="Noise連携">
+                    <optgroup label={t('play.stage.modGroupNoise')}>
                       {NOISE_SOURCE_OPTIONS.map((option) => (
                         <option key={option.value} value={`noise:${option.value}`} className="bg-neutral-900">
-                          入力: {option.label}
+                          {t('play.stage.modInputLabel', { label: option.label })}
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="生成 Generated">
+                    <optgroup label={t('play.stage.modGroupGenerated')}>
                       <option value="vnoise:internal" className="bg-neutral-900">
-                        入力: 内部ノイズ (Value Noise)
+                        {t('play.stage.modInputVnoise')}
                       </option>
                       <option value="envelope:oneshot" className="bg-neutral-900">
-                        入力: エンベロープ (Envelope)
+                        {t('play.stage.modInputEnvelope')}
                       </option>
                       <option value="data:column" className="bg-neutral-900">
-                        入力: データ列 Data Column
+                        {t('play.stage.modInputData')}
                       </option>
                       <option value="uparam:param" className="bg-neutral-900">
-                        入力: ユーザーパラメータ User Parameter
+                        {t('play.stage.modInputUparam')}
                       </option>
                     </optgroup>
                   </select>
@@ -1046,18 +1053,18 @@ export const ModulationSection: React.FC<{
                     }
                     className="w-full bg-black/30 border border-white/10 rounded px-2 py-1.5 font-mono text-[11px] outline-none focus:border-white/40"
                     placeholder="x*x, smoothstep(0.2, 0.8, x), 0.5+0.5*sin(t)…"
-                    aria-label="式"
+                    aria-label={t('play.stage.exprAria')}
                     spellCheck={false}
                   />
                   {(() => {
                     const compiled = compileExpression(route.source.text, EXPRESSION_PARAM_REF_NAMES);
                     return compiled.ok ? (
                       <p className="text-[10px] text-white/40 leading-relaxed">
-                        変数 x = 入力信号（0..1）、t = 時刻（秒）。結果は 0..1 に収められます。他のパラメータも参照できます: p_＋キー名（小文字）— 例 p_gpgpuboidsalignment。参照値はそのパラメータの基本値（変調前の値）を範囲で 0..1 に正規化したもので、循環参照にはなりません。
+                        {t('play.stage.exprNote')}
                       </p>
                     ) : (
                       <p className="text-[10px] text-amber-300/90 leading-relaxed">
-                        式エラー: {compiled.error} — 修正されるまで入力信号がそのまま通ります。
+                        {t('play.stage.exprError', { error: compiled.error })}
                       </p>
                     );
                   })()}
@@ -1076,11 +1083,11 @@ export const ModulationSection: React.FC<{
             onClick={addRoute}
             className="w-full py-2 rounded-xl border border-dashed border-white/20 text-white/60 text-[11px] hover:bg-white/5 transition-colors"
           >
-            ＋ ルートを追加（信号 → パラメータ）
+            {t('play.stage.modAddRoute')}
           </button>
         </div>
       </div>
-      {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">公開ビルドではモジュレーションを編集できません。</p>}
+      {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">{t('play.stage.modPublicNote')}</p>}
     </section>
   );
 };

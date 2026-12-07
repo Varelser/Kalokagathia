@@ -14,6 +14,12 @@
 //    a run cannot starve the timer task queue (the browser
 //    half of this pin is the column-63 premise rehearsal;
 //    here the pauses are pinned directly via wall time)
+//  - stage 8: the budget is split by path — the manifest
+//    build (which also runs on the load path) runs on a
+//    yield-only budget whose cadence contains no real timer
+//    pauses, while the save path keeps the pausing budget
+//    (pauses still land in its builds, and the event-loop
+//    holes stay under the 50ms line above)
 import { build } from 'esbuild';
 import { unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -26,7 +32,7 @@ await build({
     contents: `
       export { buildProjectData, buildProjectDataAsync } from './lib/projectStateStorage.ts';
       export { buildProjectManifest, buildProjectManifestAsync } from './lib/projectStateManifest.ts';
-      export { stringifyJsonChunked, AutosaveScheduler, createChunkBudget } from './lib/projectAutosaveAsync.ts';
+      export { stringifyJsonChunked, AutosaveScheduler, createChunkBudget, createYieldOnlyChunkBudget } from './lib/projectAutosaveAsync.ts';
       export { normalizeConfig } from './lib/appStateConfig.ts';
       export { APP_STATE_DEFAULT_GPGPU } from './lib/appStateDefaultGpgpu.ts';
     `,
@@ -36,7 +42,7 @@ await build({
 });
 const lib = await import(pathToFileURL(BUNDLE).href);
 unlinkSync(BUNDLE);
-const { buildProjectData, buildProjectDataAsync, buildProjectManifest, buildProjectManifestAsync, stringifyJsonChunked, AutosaveScheduler, createChunkBudget, normalizeConfig, APP_STATE_DEFAULT_GPGPU } = lib;
+const { buildProjectData, buildProjectDataAsync, buildProjectManifest, buildProjectManifestAsync, stringifyJsonChunked, AutosaveScheduler, createChunkBudget, createYieldOnlyChunkBudget, normalizeConfig, APP_STATE_DEFAULT_GPGPU } = lib;
 
 let failures = 0;
 const check = (name, cond) => {
@@ -174,6 +180,69 @@ const driveBudget = async (budget, busyTotalMs) => {
 {
   const wall = await driveBudget(createChunkBudget(8, 600000, 60), 150);
   check(`timer delivery: fast yields alone add no timer pauses (wall ${wall.toFixed(0)}ms < busy 150ms + 2 pauses)`, wall < 150 + 2 * 60);
+}
+
+// ---------- budget split by path (stage 8) ----------
+// The stage-7 pauses belong to the save path only. Three
+// pins: the yield-only budget itself never takes a real
+// timer pause, the manifest build's cadence (on its default
+// budget) contains no pauses either, and the save path's
+// build still takes its pauses. setTimeout is instrumented
+// for each pin: a real pause is a >= 5ms timeout, while the
+// yield fallback is 0ms, so the counts separate the two
+// budgets exactly.
+const withRecordedTimeouts = async (fn) => {
+  const delays = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (handler, ms, ...rest) => {
+    delays.push(ms ?? 0);
+    return realSetTimeout(handler, ms, ...rest);
+  };
+  try {
+    return { value: await fn(), pauses: delays.filter((d) => d >= 5).length };
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+};
+{
+  // ~200ms of busy work in 4ms units crosses the pausing
+  // budget's 40ms segment cap about five times, so a budget
+  // that paused would record several 10ms timeouts here and
+  // add them to the wall time.
+  const { value: wall, pauses } = await withRecordedTimeouts(() => driveBudget(createYieldOnlyChunkBudget(8), 200));
+  check(`budget split: yield-only budget takes no timer pauses (wall ${wall.toFixed(0)}ms for 200ms busy, ${pauses} pauses)`, pauses === 0 && wall < 200 + 120);
+}
+{
+  // The manifest build over the full-size preset set, run
+  // on its default budget. The clock is scaled x50 while it
+  // runs, so a pausing budget's segment cap is crossed at
+  // the first yield regardless of machine speed and a
+  // pausing default would record its 10ms pauses here.
+  // (Nothing in the manifest build reads performance.now
+  // except the budget itself, and the manifest carries no
+  // timestamps, so the scaled clock cannot change the
+  // output — the deep-equality check below pins that too.)
+  const realNow = performance.now.bind(performance);
+  const epoch = realNow();
+  performance.now = () => epoch + (realNow() - epoch) * 50;
+  let outcome;
+  try {
+    outcome = await withRecordedTimeouts(() => buildProjectManifestAsync(cfgNorm, syncBig.presets, syncBig.presetSequence));
+  } finally {
+    performance.now = realNow;
+  }
+  check(`budget split: manifest build cadence has no timer pauses (${outcome.pauses} pauses)`, outcome.pauses === 0);
+  check('budget split: manifest build on its default budget still deep-equals sync', deepEqual(buildProjectManifest(cfgNorm, syncBig.presets, syncBig.presetSequence), outcome.value));
+}
+{
+  // The save path keeps its pauses: a full-size
+  // buildProjectDataAsync run spends seconds in the preset
+  // normalization loop, which crosses the segment cap
+  // repeatedly, so real pauses must land. Their size stays
+  // bounded by the stage-7 design (segment cap + pause,
+  // ~50ms) and by the < 50ms event-loop gap pins above.
+  const { pauses } = await withRecordedTimeouts(() => buildProjectDataAsync(bigInput));
+  check(`budget split: save-path build still takes real timer pauses (${pauses} pauses)`, pauses >= 1);
 }
 
 // ---------- scheduler ----------

@@ -115,7 +115,13 @@ ok(postFxHost.includes("afKind === 'reaction' ? config.postCompositeSource : afM
 const mapBlocks = readFileSync(join(process.cwd(), 'components/controlPanelGlobalDisplayGpgpuForcesMapBlocks.tsx'), 'utf8');
 ok(mapBlocks.includes("'text', 'path', 'edge', 'noise', 'reaction'"), 'pin: picker kinds include reaction');
 ok(mapBlocks.includes('REACTION_FIELD_LAYER3_SOURCE'), 'pin: map blocks wire the layer-3 variant');
-ok(mapBlocks.includes('反応拡散場（レイヤー3）'), 'pin: layer-3 button label present');
+// F1-U1-GLOBAL follow-up (2026-12-07): the label moved into
+// the deep dictionary; the pin follows the reference (the
+// exact string must still exist verbatim, in its new home).
+const uiStrings = readFileSync(join(process.cwd(), 'lib/uiStrings.ts'), 'utf8');
+ok(mapBlocks.includes("t('global.gpgpuForcesMapBlocks.reactionFieldLayer3')")
+  && uiStrings.includes("'global.gpgpuForcesMapBlocks.reactionFieldLayer3': { ja: '反応拡散場（レイヤー3）'"),
+  'pin: layer-3 button label present');
 
 console.log(`e02-reaction-field-supply: ${checks} checks, ${failures} failures`);
 if (failures > 0) process.exit(1);

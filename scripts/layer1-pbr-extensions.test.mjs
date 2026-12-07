@@ -309,9 +309,17 @@ try { unlinkSync(BUNDLE); } catch {}
   const desc = read('lib/parameterDescriptions.ts');
   check('descriptions cover all 19 keys', keys19.every((k) => desc.includes(`${k}:`)));
   const panel = read('components/controlPanelGlobalDisplayGpgpu.tsx');
+  // F1-U1-GLOBAL follow-up (2026-12-07): the three group
+  // headings moved into the deep dictionary; the pin follows
+  // the references (the exact strings must still exist
+  // verbatim, in their new home).
+  const uiStrings = read('lib/uiStrings.ts');
   check('panel has the PBR Extensions section with the sheet groups', panel.includes('PBR Extensions (PBR-3)')
-    && panel.includes('表面下・表面模様（質感）') && panel.includes('品質・AOV（書き出し）')
-    && panel.includes('環境／ライト'));
+    && panel.includes("t('global.gpgpu.textureHeading')") && panel.includes("t('global.gpgpu.qualityHeading')")
+    && panel.includes("t('global.gpgpu.envLightHeading')")
+    && uiStrings.includes("'global.gpgpu.textureHeading': { ja: '表面下・表面模様（質感）'")
+    && uiStrings.includes("'global.gpgpu.qualityHeading': { ja: '品質・AOV（書き出し）'")
+    && uiStrings.includes("'global.gpgpu.envLightHeading': { ja: '環境／ライト'"));
   check('panel wires the extension controls', keys19.every((k) => panel.includes(`updateConfig('${k}', v)`) || panel.includes(`updateConfig('${k}', e.target.value)`)));
   const lib = read('lib/gpgpuPbrRender.ts');
   check('lib header records the fog colour judgement + the separate-window light editor',

@@ -89,7 +89,8 @@ check('sourceValue maps uparam to its select value before the audio fallback',
 check('uparam is offered in both source selects (route + expression input)',
   (stage.match(/value="uparam:param"/g) ?? []).length >= 2);
 check('SourceParamEditors renders the declared-name picker for uparam',
-  stage.includes("aria-label=\"ユーザーパラメータ名\"")
+  stage.includes("aria-label={t('play.stage.uparamAria')}")
+  && read('lib/uiStrings.ts').includes("'play.stage.uparamAria': { ja: 'ユーザーパラメータ名'")
   && stage.includes('findUserParameterByName(declarations, source.name)'));
 
 // The fresh-route default the panel builds for a new uparam

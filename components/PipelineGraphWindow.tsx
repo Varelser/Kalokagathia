@@ -11,6 +11,7 @@ import {
 } from '../lib/pipelineGraphWindow';
 import { PipelineCanvasSection } from './controlPanelPipelineCanvasSection';
 import type { UpdateConfig } from './controlPanelTabsShared';
+import { useT } from '../lib/i18n';
 
 /**
  * The wiring canvas in its own window (stage 5 follow-up).
@@ -30,6 +31,7 @@ import type { UpdateConfig } from './controlPanelTabsShared';
  * reopen it where the user left it.
  */
 export const PipelineGraphWindow: React.FC = () => {
+  const t = useT();
   const sessionId = React.useMemo(() => {
     if (typeof window === 'undefined') return 'pipeline-window-local';
     return new URLSearchParams(window.location.search).get(PIPELINE_WINDOW_SESSION_PARAM) ?? 'pipeline-window-local';
@@ -135,8 +137,8 @@ export const PipelineGraphWindow: React.FC = () => {
   }, [postToHost, sessionId]);
 
   React.useEffect(() => {
-    document.title = 'Kalokagathia — 配線キャンバス';
-  }, []);
+    document.title = t('graph.window.documentTitle');
+  }, [t]);
 
   // The canvas grows with the window (the in-panel default
   // stays 430px; here the point of the window is size).
@@ -170,24 +172,23 @@ export const PipelineGraphWindow: React.FC = () => {
     <div className="min-h-screen bg-neutral-950 text-white">
       <div className="mx-auto max-w-[1400px] px-5 py-4">
         <div className="mb-3 flex flex-wrap items-center gap-3">
-          <h1 className="text-[13px] font-bold uppercase tracking-widest">Pipeline Canvas · 配線キャンバス（別ウィンドウ）</h1>
+          <h1 className="text-[13px] font-bold uppercase tracking-widest">{t('graph.window.title')}</h1>
           <span className="text-[10px] text-white/40">
             {!hasOpener
-              ? 'メイン画面から開かれていません'
+              ? t('graph.window.notOpened')
               : connected
-                ? 'メイン画面と連動中 — こちらの編集は本体へ、その場で反映されます'
-                : 'メイン画面と接続しています…'}
+                ? t('graph.window.linked')
+                : t('graph.window.connecting')}
           </span>
         </div>
         {!hasOpener ? (
           <div className="rounded border border-white/20 bg-white/5 px-4 py-3">
             <p className="text-[12px] leading-relaxed text-white/70">
-              このウィンドウは、メイン画面の「配線キャンバス」にある「別ウィンドウで開く」から開くものです。
-              単独で開いても本体と連動しないため、編集はできません。このウィンドウを閉じて、メイン画面から開き直してください。
+              {t('graph.window.notOpenedNote')}
             </p>
           </div>
         ) : !connected ? (
-          <p className="text-[12px] text-white/50">メイン画面からの構成を受け取っています…</p>
+          <p className="text-[12px] text-white/50">{t('graph.window.receiving')}</p>
         ) : (
           <PipelineCanvasSection
             config={config}

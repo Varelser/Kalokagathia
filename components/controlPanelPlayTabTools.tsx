@@ -2,7 +2,7 @@ import React from 'react';
 import { Camera, Database, Film, Gamepad2, Grid3x3, History, Search } from 'lucide-react';
 import type { ParticleConfig } from '../types';
 import { PARAMETER_CATALOG, searchParameters, type ParameterCatalogEntry } from '../lib/parameterCatalog';
-import { formatUiTime } from '../lib/i18n';
+import { formatUiTime, useT } from '../lib/i18n';
 import { buildDataLumaMap, buildSampleDataPoints, getDataSourceUpdates, parseDataPoints, type ParsedData } from '../lib/dataSource';
 import { parseDataTable, setDataTable, useDataTable } from '../lib/dataTable';
 import { parseAttrPointCloud, setAttrPointCloud, useAttrPointCloud } from '../lib/attrPointCloud';
@@ -104,25 +104,26 @@ export const ParameterSearchSection: React.FC<{
   updateConfig: ControlPanelContentProps['updateConfig'];
   onJumpToTab?: ControlPanelContentProps['onJumpToTab'];
 }> = ({ config, updateConfig, onJumpToTab }) => {
+  const t = useT();
   const [query, setQuery] = React.useState('');
   const results = React.useMemo(() => searchParameters(query, 30), [query]);
   const write = updateConfig as (key: keyof ParticleConfig, value: number) => void;
 
   return (
     <section>
-      <SectionTitle icon={<Search size={12} />}>Parameter Search · パラメータ検索</SectionTitle>
+      <SectionTitle icon={<Search size={12} />}>{t('play.tools.parameterSearchTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        詳細タブにある数値パラメータ {PARAMETER_CATALOG.length} 件を、名前やキーで横断検索できます。その場で値を変えるか、タブ名を押して本来の場所へ移動できます。⌘K（Ctrl+K）のコマンドパレットからも、プリセットとパラメータを横断検索できます。
+        {t('play.tools.parameterSearchDescription', { count: PARAMETER_CATALOG.length })}
       </p>
       <input
         type="text"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder="e.g. gravity, bloom, flow speed, 粒子の重さ…"
+        placeholder={t('play.tools.parameterSearchPlaceholder')}
         className="w-full bg-white/5 border border-white/10 rounded px-3 py-2 text-xs tracking-wide outline-none focus:border-white/40 mb-3"
       />
       {query.trim() && results.length === 0 && (
-        <p className="text-[11px] text-white/40">該当するパラメータがありません。</p>
+        <p className="text-[11px] text-white/40">{t('play.tools.noMatchingParameters')}</p>
       )}
       <div className="space-y-3">
         {results.map((entry) => {
@@ -138,7 +139,7 @@ export const ParameterSearchSection: React.FC<{
                   onClick={() => onJumpToTab?.(entry.tab)}
                   className="shrink-0 px-2 py-0.5 rounded-full border border-white/20 text-[9px] uppercase tracking-wider text-white/60 hover:bg-white/10 hover:text-white"
                 >
-                  {TAB_SHORT_LABELS[entry.tab] ?? entry.tab} へ
+                  {t('play.tools.goToTab', { tab: TAB_SHORT_LABELS[entry.tab] ?? entry.tab })}
                 </button>
               </div>
               {entry.description && (
@@ -171,6 +172,7 @@ export const XyPadSection: React.FC<{
   config: ParticleConfig;
   updateConfig: ControlPanelContentProps['updateConfig'];
 }> = ({ config, updateConfig }) => {
+  const t = useT();
   const [xKey, setXKey] = React.useState<keyof ParticleConfig>('layer2FlowSpeed');
   const [yKey, setYKey] = React.useState<keyof ParticleConfig>('layer2Complexity');
   const padRef = React.useRef<HTMLDivElement | null>(null);
@@ -201,9 +203,9 @@ export const XyPadSection: React.FC<{
 
   return (
     <section>
-      <SectionTitle icon={<Gamepad2 size={12} />}>XY Pad · 演奏パッド</SectionTitle>
+      <SectionTitle icon={<Gamepad2 size={12} />}>{t('play.tools.xyPadTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        2つのパラメータを指先で同時に弾くためのパッドです。横がX、縦がY（上が最大）に対応します。
+        {t('play.tools.xyPadDescription')}
       </p>
       <div className="grid grid-cols-2 gap-2 mb-3">
         <label className="block">
@@ -252,22 +254,23 @@ export const HistorySection: React.FC<{
   onApplyConfig?: (config: ParticleConfig) => void;
   onClearConfigHistory?: () => void;
 }> = ({ entries, config, onApplyConfig, onClearConfigHistory }) => {
+  const t = useT();
   const currentJson = React.useMemo(() => JSON.stringify(config), [config]);
   if (!entries || entries.length === 0) return null;
   const ordered = [...entries].reverse();
   return (
     <section>
       <div className="flex items-center justify-between mb-4">
-        <SectionTitle icon={<History size={12} />}>History · 履歴</SectionTitle>
+        <SectionTitle icon={<History size={12} />}>{t('play.tools.historyTitle')}</SectionTitle>
         <button
           onClick={onClearConfigHistory}
           className="text-[9px] uppercase tracking-widest text-white/35 hover:text-white/70 -mt-4"
         >
-          古い履歴を消す
+          {t('play.tools.historyClearOld')}
         </button>
       </div>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4 -mt-2">
-        設定が落ち着くたびに自動で記録しています（最大{entries.length > 0 ? 16 : 16}件、このセッション限り）。カードを押すとその状態に戻ります。偶然できた形の回収用です。
+        {t('play.tools.historyDescription', { max: entries.length > 0 ? 16 : 16 })}
       </p>
       <div className="flex gap-2 overflow-x-auto pb-2">
         {ordered.map((entry) => {
@@ -285,7 +288,7 @@ export const HistorySection: React.FC<{
                 <span className="font-mono text-[10px] text-white/70">{time}</span>
                 {isCurrent && (
                   <span className="px-1.5 py-0.5 rounded bg-white text-black text-[8px] font-bold uppercase tracking-wider">
-                    現在
+                    {t('play.tools.historyCurrent')}
                   </span>
                 )}
               </div>
@@ -307,6 +310,7 @@ export const DataSourceSection: React.FC<{
   updateConfig: ControlPanelContentProps['updateConfig'];
   isPublicLibrary: boolean;
 }> = ({ config, updateConfig, isPublicLibrary }) => {
+  const t = useT();
   const [text, setText] = React.useState('');
   const [layer, setLayer] = React.useState<2 | 3>(2);
   const [parsed, setParsed] = React.useState<ParsedData | null>(null);
@@ -318,18 +322,18 @@ export const DataSourceSection: React.FC<{
     const result = parseDataPoints(input);
     setParsed(result);
     if (!result) {
-      setStatus(input.trim() ? '点を読み取れませんでした。x, y の2列が必要です。' : '');
+      setStatus(input.trim() ? t('play.tools.dataReadFailed') : '');
       return;
     }
     setStatus(
-      `${result.points.length.toLocaleString()} 点を読み取りました（X ${result.xRange[0]}〜${result.xRange[1]}、Y ${result.yRange[0]}〜${result.yRange[1]}${result.hasValue ? '、値あり' : ''}）。`,
+      t('play.tools.dataReadSuccess', { points: result.points.length.toLocaleString(), xMin: result.xRange[0], xMax: result.xRange[1], yMin: result.yRange[0], yMax: result.yRange[1], valueNote: result.hasValue ? t('play.tools.dataValuePresent') : '' }),
     );
   };
 
   const applyParsed = (data: ParsedData) => {
     const map = buildDataLumaMap(data);
     getDataSourceUpdates(layer, map).forEach(([key, value]) => write(key, value));
-    setStatus(`Layer ${layer} に適用しました。発生源は画像（データ）になり、現在の運動タイプのままデータの形を取ります。`);
+    setStatus(t('play.tools.dataApplied', { layer }));
   };
 
   const applySample = () => {
@@ -351,12 +355,12 @@ export const DataSourceSection: React.FC<{
   const registerColumns = () => {
     const table = parseDataTable(text);
     if (!table) {
-      setStatus('列として読み取れませんでした。数値の列が必要です。');
+      setStatus(t('play.tools.dataColumnsReadFailed'));
       return;
     }
     setDataTable(table);
     setStatus(
-      `信号列として登録しました（列: ${table.columns.join(' / ')}、${table.rows.length.toLocaleString()} 行）。Modulation の「データ列」から列を選んで配線できます。`,
+      t('play.tools.dataColumnsRegistered', { columns: table.columns.join(' / '), rows: table.rows.length.toLocaleString() }),
     );
   };
 
@@ -369,12 +373,12 @@ export const DataSourceSection: React.FC<{
   const registerAttrCloud = () => {
     const cloud = parseAttrPointCloud(text);
     if (!cloud) {
-      setStatus('属性点群として読み取れませんでした。x, y の2列（数値）が必要です。');
+      setStatus(t('play.tools.dataAttrCloudReadFailed'));
       return;
     }
     setAttrPointCloud(cloud);
     setStatus(
-      `属性点群として登録しました（列: ${cloud.table.columns.join(' / ')}、${cloud.table.rows.length.toLocaleString()} 行）。Morph の Data ターゲットと、属性の Data 源で使えます。`,
+      t('play.tools.dataAttrCloudRegistered', { columns: cloud.table.columns.join(' / '), rows: cloud.table.rows.length.toLocaleString() }),
     );
   };
 
@@ -386,17 +390,17 @@ export const DataSourceSection: React.FC<{
   // state, so registration happens here, at file-pick time.
   const registerAttrCloudBin = (buffer: ArrayBuffer) => {
     if (isPublicLibrary) {
-      setStatus('公開ビルドでは適用できません。');
+      setStatus(t('play.tools.publicBuildUnavailable'));
       return;
     }
     const cloud = parseAttrPointCloudBin(buffer);
     if (!cloud) {
-      setStatus('BIN 点群として読み取れませんでした。（x, y, z, intensity）の float32 形式で、1,048,576 点までが対象です。');
+      setStatus(t('play.tools.dataBinReadFailed'));
       return;
     }
     setAttrPointCloud(cloud);
     setStatus(
-      `属性点群として登録しました（BIN、${cloud.table.rows.length.toLocaleString()} 点）。Morph の Data ターゲットと、属性の Data 源で使えます。`,
+      t('play.tools.dataAttrCloudBinRegistered', { points: cloud.table.rows.length.toLocaleString() }),
     );
   };
 
@@ -411,17 +415,17 @@ export const DataSourceSection: React.FC<{
   // file-pick time (the BIN dispatch's shape).
   const registerSplatGaussian = (buffer: ArrayBuffer, fileName: string) => {
     if (isPublicLibrary) {
-      setStatus('公開ビルドでは適用できません。');
+      setStatus(t('play.tools.publicBuildUnavailable'));
       return;
     }
     const columns = parseGaussianSplatFile(buffer, fileName);
     if (!columns) {
-      setStatus(`Gaussian スプラットとして読み取れませんでした。3DGS PLY（f_dc / scale / rot / opacity）または KHR_gaussian_splatting GLB で、${SPLAT_INGEST_MAX_SPLATS.toLocaleString()} 点までが対象です。`);
+      setStatus(t('play.tools.dataSplatReadFailed', { max: SPLAT_INGEST_MAX_SPLATS.toLocaleString() }));
       return;
     }
     setSplatColumns(columns);
     setStatus(
-      `スプラット列として登録しました（Gaussian ${/\.glb$/i.test(fileName) ? 'GLB' : 'PLY'}、${columns.count.toLocaleString()} 点、shY あり）。スプラットの列形式の入力になります。`,
+      t('play.tools.dataSplatGaussianRegistered', { format: /\.glb$/i.test(fileName) ? 'GLB' : 'PLY', count: columns.count.toLocaleString() }),
     );
   };
 
@@ -436,20 +440,20 @@ export const DataSourceSection: React.FC<{
     const table = parseDataTable(text);
     const columns = table ? buildSplatColumns(table) : null;
     if (!columns) {
-      setStatus('スプラット列として読み取れませんでした。x, y の2列（数値）が必要です。');
+      setStatus(t('play.tools.dataSplatColumnsReadFailed'));
       return;
     }
     setSplatColumns(columns);
     setStatus(
-      `スプラット列として登録しました（${columns.count.toLocaleString()} 行${columns.hasColor ? '、色あり' : ''}）。スプラットの列形式の入力になります。`,
+      t('play.tools.dataSplatColumnsRegistered', { count: columns.count.toLocaleString(), colorNote: columns.hasColor ? t('play.tools.dataColorPresent') : '' }),
     );
   };
 
   return (
     <section>
-      <SectionTitle icon={<Database size={12} />}>Data Source · データ発生源</SectionTitle>
+      <SectionTitle icon={<Database size={12} />}>{t('play.tools.dataSourceTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        CSV や JSON の点データを粒子の形にします。XY が形になり、値（または Z）が明るさになります。画像発生源の仕組みをそのまま使うので、運動や描画は現在の設定が引き継がれます。
+        {t('play.tools.dataSourceDescription')}
       </p>
       <textarea
         value={text}
@@ -457,7 +461,7 @@ export const DataSourceSection: React.FC<{
           setText(event.target.value);
           analyze(event.target.value);
         }}
-        placeholder={'x, y, value\n0, 0, 1\n10, 4, 0.6\n… または JSON 配列'}
+        placeholder={t('play.tools.dataSourcePlaceholder')}
         rows={4}
         className="w-full bg-white/5 border border-white/10 rounded px-3 py-2 text-xs font-mono outline-none focus:border-white/40 mb-3"
       />
@@ -467,21 +471,21 @@ export const DataSourceSection: React.FC<{
           onChange={(event) => setLayer(Number(event.target.value) as 2 | 3)}
           className="bg-white/5 border border-white/10 rounded px-2 py-2 text-xs outline-none focus:border-white/40"
         >
-          <option value={2} className="bg-neutral-900">Layer 2 に適用</option>
-          <option value={3} className="bg-neutral-900">Layer 3 に適用</option>
+          <option value={2} className="bg-neutral-900">{t('play.tools.applyToLayer2')}</option>
+          <option value={3} className="bg-neutral-900">{t('play.tools.applyToLayer3')}</option>
         </select>
         <button
           onClick={() => parsed && applyParsed(parsed)}
           disabled={!parsed || isPublicLibrary}
           className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
         >
-          適用する
+          {t('play.tools.apply')}
         </button>
         <button
           onClick={() => fileRef.current?.click()}
           className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10"
         >
-          ファイルを選ぶ
+          {t('play.tools.chooseFile')}
         </button>
         <input
           ref={fileRef}
@@ -513,25 +517,25 @@ export const DataSourceSection: React.FC<{
           disabled={isPublicLibrary}
           className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
         >
-          サンプル（渦巻銀河）
+          {t('play.tools.dataSampleSpiralGalaxy')}
         </button>
         <button
           onClick={registerColumns}
           disabled={!text.trim() || isPublicLibrary}
           className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
         >
-          信号列として登録
+          {t('play.tools.dataRegisterColumns')}
         </button>
         {registeredTable && (
           <button
             onClick={() => {
               setDataTable(null);
-              setStatus('信号列の登録を解除しました。');
+              setStatus(t('play.tools.dataColumnsCleared'));
             }}
             disabled={isPublicLibrary}
             className="px-3 py-2 rounded-full text-[10px] uppercase tracking-widest text-white/35 hover:text-white/80 disabled:opacity-30"
           >
-            信号列を解除（{registeredTable.columns.length}列・{registeredTable.rows.length.toLocaleString()}行）
+            {t('play.tools.dataClearColumns', { columns: registeredTable.columns.length, rows: registeredTable.rows.length.toLocaleString() })}
           </button>
         )}
         <button
@@ -539,18 +543,18 @@ export const DataSourceSection: React.FC<{
           disabled={!text.trim() || isPublicLibrary}
           className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
         >
-          属性点群として登録
+          {t('play.tools.dataRegisterAttrCloud')}
         </button>
         {registeredCloud && (
           <button
             onClick={() => {
               setAttrPointCloud(null);
-              setStatus('属性点群の登録を解除しました。');
+              setStatus(t('play.tools.dataAttrCloudCleared'));
             }}
             disabled={isPublicLibrary}
             className="px-3 py-2 rounded-full text-[10px] uppercase tracking-widest text-white/35 hover:text-white/80 disabled:opacity-30"
           >
-            属性点群を解除（{registeredCloud.table.columns.length}列・{registeredCloud.table.rows.length.toLocaleString()}行）
+            {t('play.tools.dataClearAttrCloud', { columns: registeredCloud.table.columns.length, rows: registeredCloud.table.rows.length.toLocaleString() })}
           </button>
         )}
         <button
@@ -558,26 +562,25 @@ export const DataSourceSection: React.FC<{
           disabled={!text.trim() || isPublicLibrary}
           className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
         >
-          スプラット列として登録
+          {t('play.tools.dataRegisterSplatColumns')}
         </button>
         {registeredSplatColumns && (
           <button
             onClick={() => {
               setSplatColumns(null);
-              setStatus('スプラット列の登録を解除しました。');
+              setStatus(t('play.tools.dataSplatColumnsCleared'));
             }}
             disabled={isPublicLibrary}
             className="px-3 py-2 rounded-full text-[10px] uppercase tracking-widest text-white/35 hover:text-white/80 disabled:opacity-30"
           >
-            スプラット列を解除（{registeredSplatColumns.count.toLocaleString()}行）
+            {t('play.tools.dataClearSplatColumns', { count: registeredSplatColumns.count.toLocaleString() })}
           </button>
         )}
       </div>
       {status && <p className="text-[11px] text-white/55">{status}</p>}
-      {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">公開ビルドでは適用できません。</p>}
+      {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.publicBuildUnavailable')}</p>}
       <p className="text-[10px] text-white/30 mt-2">
-        現在の Layer {layer} 発生源：{layer === 2 ? config.layer2Source : config.layer3Source}
-        {(layer === 2 ? config.layer2MediaLumaMap : config.layer3MediaLumaMap).length > 0 ? '（データ／画像マップあり）' : ''}
+        {t('play.tools.dataCurrentSource', { layer, source: layer === 2 ? config.layer2Source : config.layer3Source, mapNote: (layer === 2 ? config.layer2MediaLumaMap : config.layer3MediaLumaMap).length > 0 ? t('play.tools.dataMapPresent') : '' })}
       </p>
     </section>
   );
@@ -594,6 +597,7 @@ export const PointCacheSection: React.FC<{
   isPublicLibrary: boolean;
 }> = ({ config, updateConfig, isPublicLibrary }) => {
   const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
+  const t = useT();
   const cache = usePointCache();
   const status = usePointCacheStatus();
   const playback = usePointCachePlaybackState();
@@ -623,41 +627,41 @@ export const PointCacheSection: React.FC<{
 
   return (
     <section>
-      <SectionTitle icon={<Film size={12} />}>Point Cache · ポイントキャッシュ</SectionTitle>
+      <SectionTitle icon={<Film size={12} />}>{t('play.tools.pointCacheTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        連番の binary PLY とマニフェスト（JSON）を一緒に選ぶと、外部で焼いた点群アニメーションを取り込めます。再生はシーケンスの時計に連動し（再生・停止は Sequence のトランスポート）、属性点群として Morph の Data ターゲットや属性の Data 源へ流れます。上限は {POINT_CACHE_MAX_POINTS.toLocaleString()} 点 × {POINT_CACHE_MAX_FRAMES} フレームで、超えるもの・点数が合わないもの・欠けたファイルがあるものは、理由を表示して読み込みません。対応は位置のみです（色や属性のフレーム保持は今後の拡張）。
+        {t('play.tools.pointCacheDescription', { maxPoints: POINT_CACHE_MAX_POINTS.toLocaleString(), maxFrames: POINT_CACHE_MAX_FRAMES })}
       </p>
       <Toggle
-        label="Point Cache Playback （ポイントキャッシュ再生）"
+        label={t('play.tools.pointCachePlaybackLabel')}
         value={config.pointCacheEnabled}
         options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
         onChange={(v) => write('pointCacheEnabled', v)}
       />
       <Toggle
-        label="Loop （キャッシュのループ）"
+        label={t('play.tools.pointCacheLoopLabel')}
         value={config.pointCacheLoop}
         options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
         onChange={(v) => write('pointCacheLoop', v)}
       />
       <Toggle
-        label="Bundled Sample （同梱サンプル）"
+        label={t('play.tools.pointCacheBundledSampleLabel')}
         value={config.pointCacheBundledSample}
         options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
         onChange={(v) => write('pointCacheBundledSample', v)}
       />
       <Toggle
-        label="Retimer （リタイマー）"
+        label={t('play.tools.pointCacheRetimerLabel')}
         value={config.pointCacheRetimerEnabled}
         options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
         onChange={(v) => write('pointCacheRetimerEnabled', v)}
       />
       <p className="text-[11px] leading-relaxed text-white/45 mb-4 -mt-2">
-        リタイマーは再生側だけのフレーム写像です（倍率・区間・逆再生・補間の上書き・速度カーブ）。この下の状態キャッシュの再生にも同じ設定が効きます（再生路が共通のため）。シミュレーション自体の timeScale とは別物で、sim には触れません。Off（既定）では従来どおりの再生です。
+        {t('play.tools.pointCacheRetimerDescription')}
       </p>
       {config.pointCacheRetimerEnabled && (
         <>
           <Slider
-            label="Retimer Rate （再生倍率）"
+            label={t('play.tools.pointCacheRetimerRateLabel')}
             value={config.pointCacheRetimerRate}
             min={0.1}
             max={4}
@@ -666,55 +670,55 @@ export const PointCacheSection: React.FC<{
           />
           <div className="flex flex-wrap items-center gap-2 mb-3">
             <label className="flex items-center gap-1 text-[10px] text-white/50">
-              開始フレーム
+              {t('play.tools.retimerStartFrame')}
               <input type="number" min={0} step={1} value={config.pointCacheRetimerStartFrame}
                 onChange={(event) => write('pointCacheRetimerStartFrame', Number(event.target.value))}
                 className="w-20 bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40" />
             </label>
             <label className="flex items-center gap-1 text-[10px] text-white/50">
-              終了フレーム（-1 = 最終）
+              {t('play.tools.retimerEndFrame')}
               <input type="number" min={-1} step={1} value={config.pointCacheRetimerEndFrame}
                 onChange={(event) => write('pointCacheRetimerEndFrame', Number(event.target.value))}
                 className="w-20 bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40" />
             </label>
           </div>
           <Toggle
-            label="Reverse （逆再生）"
+            label={t('play.tools.pointCacheRetimerReverseLabel')}
             value={config.pointCacheRetimerReverse}
             options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
             onChange={(v) => write('pointCacheRetimerReverse', v)}
           />
           <Toggle
-            label="Interpolation （補間）"
+            label={t('play.tools.pointCacheRetimerInterpolationLabel')}
             value={config.pointCacheRetimerInterpolation}
             options={[
-              { label: 'Inherit （マニフェストどおり）', val: 'inherit' as const },
+              { label: t('play.tools.pointCacheRetimerInterpolationInherit'), val: 'inherit' as const },
               { label: 'Linear', val: 'linear' as const },
               { label: 'Nearest', val: 'nearest' as const },
             ]}
             onChange={(v) => write('pointCacheRetimerInterpolation', v)}
           />
           <Toggle
-            label="Speed Curve （速度カーブ）"
+            label={t('play.tools.pointCacheRetimerSpeedCurveLabel')}
             value={config.pointCacheRetimerSpeedCurveEnabled}
             options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
             onChange={(v) => write('pointCacheRetimerSpeedCurveEnabled', v)}
           />
           {config.pointCacheRetimerSpeedCurveEnabled && (
             <>
-              <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">Speed Curve （自由制御点カーブ — 再生位置ごとの速度倍率）</div>
+              <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">{t('play.tools.pointCacheSpeedCurveHeading')}</div>
               <FreeCurveEditor
                 points={normalizeFreeCurvePoints(config.pointCacheRetimerSpeedCurvePoints)}
                 onChange={(points) => write('pointCacheRetimerSpeedCurvePoints', flattenFreeCurvePoints(points))}
               />
               <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-                横軸は区間の再生の進み具合（0〜1）、値はその位置での瞬時速度の倍率（再生倍率に掛かります）。カーブ全体の積分で正規化するため、区間の総再生時間は再生倍率が決めたまま変わらず、カーブは速さの配分だけを変えます。値 0 の区間はその間フレームが止まります。全点 1（Flat）は有効でも従来同一です。
+                {t('play.tools.pointCacheSpeedCurveNote')}
               </div>
             </>
           )}
           {frameTotal > 0 && !retimerCheck.ok && (
             <p className="text-[11px] text-red-300/90 mb-3">
-              リタイマーを適用できません: {retimerCheck.error}（この間はリタイマーなしで再生します）
+              {t('play.tools.pointCacheRetimerError', { error: retimerCheck.error })}
             </p>
           )}
         </>
@@ -725,7 +729,7 @@ export const PointCacheSection: React.FC<{
           disabled={isPublicLibrary}
           className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
         >
-          ファイルを選ぶ（マニフェスト＋PLY）
+          {t('play.tools.pointCacheChooseFiles')}
         </button>
         <input
           ref={fileRef}
@@ -744,34 +748,34 @@ export const PointCacheSection: React.FC<{
             disabled={isPublicLibrary}
             className="px-3 py-2 rounded-full text-[10px] uppercase tracking-widest text-white/35 hover:text-white/80 disabled:opacity-30"
           >
-            キャッシュを解除
+            {t('play.tools.pointCacheClear')}
           </button>
         )}
       </div>
       {status.kind === 'error' && (
-        <p className="text-[11px] text-red-300/90">読み込めませんでした: {status.message}</p>
+        <p className="text-[11px] text-red-300/90">{t('play.tools.loadFailed', { message: status.message })}</p>
       )}
       {status.kind === 'ready' && (
         <p className="text-[11px] text-white/55">
-          {status.bundled ? '同梱サンプル' : status.sourceName}: {status.count.toLocaleString()} 点 × {status.frameCount} フレーム / {status.fps} fps
+          {t('play.tools.pointCacheStatusLine', { name: status.bundled ? t('play.tools.bundledSample') : status.sourceName, count: status.count.toLocaleString(), frameCount: status.frameCount, fps: status.fps })}
         </p>
       )}
       {status.kind === 'empty' && config.pointCacheBundledSample && (
-        <p className="text-[11px] text-white/55">再生元: 同梱サンプル（512 点 × 48 フレーム / 24 fps）</p>
+        <p className="text-[11px] text-white/55">{t('play.tools.pointCacheBundledSource')}</p>
       )}
       {status.kind === 'empty' && !config.pointCacheBundledSample && (
-        <p className="text-[11px] text-white/35">キャッシュは読み込まれていません。</p>
+        <p className="text-[11px] text-white/35">{t('play.tools.pointCacheEmpty')}</p>
       )}
       {config.pointCacheEnabled && (cache || config.pointCacheBundledSample) && (
         <p className="text-[11px] text-white/55 mt-1">
           {playback.suspended
-            ? '属性点群が差し替えられたため、キャッシュ再生は保留中です（再生を切り替えるか、キャッシュを読み直すと再開します）。'
+            ? t('play.tools.pointCacheSuspended')
             : playback.running
-              ? `再生中: フレーム ${playback.frameFloat.toFixed(1)} / ${frameTotal}`
-              : `停止中: フレーム ${playback.frameFloat.toFixed(1)} / ${frameTotal}（Sequence の再生で進みます）`}
+              ? t('play.tools.pointCachePlaying', { frame: playback.frameFloat.toFixed(1), total: frameTotal })
+              : t('play.tools.pointCacheStopped', { frame: playback.frameFloat.toFixed(1), total: frameTotal })}
         </p>
       )}
-      {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">公開ビルドでは適用できません。</p>}
+      {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.publicBuildUnavailable')}</p>}
     </section>
   );
 };
@@ -852,6 +856,7 @@ export const StateCacheSection: React.FC<{
   isPublicLibrary: boolean;
 }> = ({ config, updateConfig, isPublicLibrary }) => {
   const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
+  const t = useT();
   const [fps, setFps] = React.useState(30);
   const [frames, setFrames] = React.useState(60);
   const [warmupFrames, setWarmupFrames] = React.useState(30);
@@ -994,21 +999,21 @@ export const StateCacheSection: React.FC<{
       // read + decode through the stream player).
       const result = await prepareBakeV21PlaybackFrame(frameIndex);
       if (!result.ok) {
-        setPlaybackStatus(`フレームを指定できませんでした: ${result.error}`);
+        setPlaybackStatus(t('play.tools.frameSetFailed', { error: result.error }));
         return;
       }
       if (getBakeV21Playback()?.active) {
-        setPlaybackStatus(`フレーム ${result.frameIndex} を表示しています（姿勢つき専用再生路・v2.1）。`);
+        setPlaybackStatus(t('play.tools.playbackShowingFrameV21', { frame: result.frameIndex }));
       }
       return;
     }
     const result = setStateCachePlaybackFrameIndex(frameIndex);
     if (!result.ok) {
-      setPlaybackStatus(`フレームを指定できませんでした: ${result.error}`);
+      setPlaybackStatus(t('play.tools.frameSetFailed', { error: result.error }));
       return;
     }
     if (getStateCachePlayback()?.active) {
-      setPlaybackStatus(`フレーム ${result.frameIndex} を表示しています（姿勢つき専用再生路）。`);
+      setPlaybackStatus(t('play.tools.playbackShowingFrame', { frame: result.frameIndex }));
     }
   };
 
@@ -1020,12 +1025,12 @@ export const StateCacheSection: React.FC<{
       });
       if (!result.ok) {
         setPlaybackActive(false);
-        setPlaybackStatus(`再生できませんでした: ${result.error}`);
+        setPlaybackStatus(t('play.tools.playbackFailed', { error: result.error }));
         return;
       }
       setPlaybackActive(true);
       setPlaybackStatus(
-        `フレーム ${result.frameIndex} を専用再生路で表示しています（v2.1・ストリーミング再生）。位置と姿勢はベイクのフレームそのもので、ライブのシミュレーションは裏で動き続けています（停止するとライブの描画に戻ります）。`,
+        t('play.tools.playbackStartedV21', { frame: result.frameIndex }),
       );
       return;
     }
@@ -1035,40 +1040,40 @@ export const StateCacheSection: React.FC<{
     });
     if (!result.ok) {
       setPlaybackActive(false);
-      setPlaybackStatus(`再生できませんでした: ${result.error}`);
+      setPlaybackStatus(t('play.tools.playbackFailed', { error: result.error }));
       return;
     }
     setPlaybackActive(true);
     setPlaybackStatus(
-      `フレーム ${result.frameIndex} を専用再生路で表示しています。位置と姿勢はキャッシュのフレームそのもので、ライブのシミュレーションは裏で動き続けています（停止するとライブの描画に戻ります）。`,
+      t('play.tools.playbackStarted', { frame: result.frameIndex }),
     );
   };
 
   const handleStopPlayback = () => {
     stopStateCachePlayback();
     setPlaybackActive(false);
-    setPlaybackStatus('専用再生を停止しました。描画はライブのシミュレーションに戻っています。');
+    setPlaybackStatus(t('play.tools.playbackStopped'));
   };
 
   const handleApplyInitialState = () => {
     const result = applyHeldStateCacheFrameAsInitialState({ frameIndex: initFrame });
     if (!result.ok) {
-      setInitStatus(`適用できませんでした: ${result.error}`);
+      setInitStatus(t('play.tools.applyFailed', { error: result.error }));
       return;
     }
     setInitStatus(
-      `フレーム ${result.frameIndex} を初期状態として適用しました。この状態からシミュレーションが解き直されます（プールの再ベイクではありません。設定を変えると通常どおりベイクから再シードされます）。`,
+      t('play.tools.initialStateApplied', { frame: result.frameIndex }),
     );
   };
 
   const handleApplyInitialStateV2 = () => {
     const result = applyHeldStateCacheFrameV2AsInitialState({ frameIndex: initFrameV2 });
     if (!result.ok) {
-      setInitStatusV2(`適用できませんでした: ${result.error}`);
+      setInitStatusV2(t('play.tools.applyFailed', { error: result.error }));
       return;
     }
     setInitStatusV2(
-      `フレーム ${result.frameIndex} を初期状態として適用しました（姿勢つき）。この状態からシミュレーションが解き直されます（プールの再ベイクではありません。設定を変えると通常どおりベイクから再シードされます）。`,
+      t('play.tools.initialStateAppliedV2', { frame: result.frameIndex }),
     );
   };
 
@@ -1079,12 +1084,12 @@ export const StateCacheSection: React.FC<{
     try {
       const result = await buildPrtFileForFrame(current.cache, prtFrame, edition);
       if (!result.ok) {
-        setPrtStatus(`書き出せませんでした: ${result.error}`);
+        setPrtStatus(t('play.tools.exportFailed', { error: result.error }));
         return;
       }
       download(result.fileName, new Blob([result.buffer], { type: 'application/octet-stream' }));
       setPrtStatus(
-        `フレーム ${prtFrame} を PRT（${result.fileName}）で保存しました。ID チャンネルは粒子インデックスから生成したものです（正本形式に ID の実体はありません）。`,
+        t('play.tools.prtExported', { frame: prtFrame, fileName: result.fileName }),
       );
     } finally {
       setBusy(false);
@@ -1096,12 +1101,12 @@ export const StateCacheSection: React.FC<{
     if (!current || busy) return;
     const result = buildAlembicFile(current.cache, edition);
     if (!result.ok) {
-      setAbcStatus(`書き出せませんでした: ${result.error}`);
+      setAbcStatus(t('play.tools.exportFailed', { error: result.error }));
       return;
     }
     download(result.fileName, new Blob([result.buffer], { type: 'application/octet-stream' }));
     setAbcStatus(
-      `全 ${current.cache.manifest.frameCount} フレームを Alembic（${result.fileName}）で保存しました。.pointIds は粒子インデックスから生成したものです（正本形式に ID の実体はありません）。`,
+      t('play.tools.alembicExported', { frameCount: current.cache.manifest.frameCount, fileName: result.fileName }),
     );
   };
 
@@ -1112,12 +1117,12 @@ export const StateCacheSection: React.FC<{
     try {
       const result = await buildStateCacheMeshSeriesZip(current.cache, { format: meshFormat, edition });
       if (!result.ok) {
-        setMeshStatus(`書き出せませんでした: ${result.error}`);
+        setMeshStatus(t('play.tools.exportFailed', { error: result.error }));
         return;
       }
       download(result.fileName, new Blob([result.buffer], { type: 'application/zip' }));
       setMeshStatus(
-        `全 ${result.fileCount} フレームの時系列メッシュを ZIP（${result.fileName}）で保存しました（合計 ${result.totalVertices.toLocaleString()} 頂点／${result.totalFaces.toLocaleString()} 面）。中身はフレームごとの ${meshFormat.toUpperCase()} ファイルです。`,
+        t('play.tools.meshSeriesExported', { fileCount: result.fileCount, fileName: result.fileName, totalVertices: result.totalVertices.toLocaleString(), totalFaces: result.totalFaces.toLocaleString(), format: meshFormat.toUpperCase() }),
       );
     } finally {
       setBusy(false);
@@ -1129,19 +1134,19 @@ export const StateCacheSection: React.FC<{
     if (!current || busy) return;
     const resolved = resolveStateCacheSkinningFromConfig(config);
     if (!resolved.ok) {
-      setSkinStatus(`書き出せませんでした: ${resolved.error}`);
+      setSkinStatus(t('play.tools.exportFailed', { error: resolved.error }));
       return;
     }
     setBusy(true);
     try {
       const result = await buildStateCacheSkinningSeriesZip(current.cache, resolved.params, { format: skinFormat, edition });
       if (!result.ok) {
-        setSkinStatus(`書き出せませんでした: ${result.error}`);
+        setSkinStatus(t('play.tools.exportFailed', { error: result.error }));
         return;
       }
       download(result.fileName, new Blob([result.buffer], { type: 'application/zip' }));
       setSkinStatus(
-        `全 ${result.fileCount} フレームの等値面メッシュを ZIP（${result.fileName}）で保存しました（合計 ${result.totalVertices.toLocaleString()} 頂点／${result.totalFaces.toLocaleString()} 面）。中身はフレームごとの ${skinFormat.toUpperCase()} ファイルです。`,
+        t('play.tools.skinningExported', { fileCount: result.fileCount, fileName: result.fileName, totalVertices: result.totalVertices.toLocaleString(), totalFaces: result.totalFaces.toLocaleString(), format: skinFormat.toUpperCase() }),
       );
     } finally {
       setBusy(false);
@@ -1153,22 +1158,22 @@ export const StateCacheSection: React.FC<{
     if (!current || busy) return;
     const resolved = resolveStateCacheTrailFromConfig(config);
     if (!resolved.ok) {
-      setTrailStatus(`書き出せませんでした: ${resolved.error}`);
+      setTrailStatus(t('play.tools.exportFailed', { error: resolved.error }));
       return;
     }
     setBusy(true);
     try {
       const result = await buildStateCacheTrailGeometryZip(current.cache, resolved.params, { format: trailFormat, edition });
       if (!result.ok) {
-        setTrailStatus(`書き出せませんでした: ${result.error}`);
+        setTrailStatus(t('play.tools.exportFailed', { error: result.error }));
         return;
       }
       download(result.fileName, new Blob([result.buffer], { type: 'application/zip' }));
       const windowNote = result.window.framesUsed < result.window.framesTotal
-        ? `履歴は直近 ${result.window.framesUsed} フレーム（フレーム ${result.window.windowStartFrame} から）を使いました。`
-        : `履歴は全 ${result.window.framesTotal} フレームを使いました。`;
+        ? t('play.tools.trailWindowRecent', { used: result.window.framesUsed, start: result.window.windowStartFrame })
+        : t('play.tools.trailWindowAll', { total: result.window.framesTotal });
       setTrailStatus(
-        `粒子 ${result.fileCount} 点ぶんのトレイルチューブを ZIP（${result.fileName}）で保存しました（合計 ${result.totalVertices.toLocaleString()} 頂点／${result.totalFaces.toLocaleString()} 面）。中身は粒子ごとの ${trailFormat.toUpperCase()} ファイルです。${windowNote}`,
+        t('play.tools.trailExported', { fileCount: result.fileCount, fileName: result.fileName, totalVertices: result.totalVertices.toLocaleString(), totalFaces: result.totalFaces.toLocaleString(), format: trailFormat.toUpperCase(), windowNote }),
       );
     } finally {
       setBusy(false);
@@ -1185,28 +1190,28 @@ export const StateCacheSection: React.FC<{
     // what the imported cache is stamped with.
     const loaded = await decodePrtFiles(files, { fps });
     if (!loaded.ok) {
-      setPrtStatus(`読み込めませんでした: ${loaded.error}`);
+      setPrtStatus(t('play.tools.loadFailed', { message: loaded.error }));
       return;
     }
-    holdCache(loaded.cache, '読み込んだ PRT');
+    holdCache(loaded.cache, t('play.tools.sourceLoadedPrt'));
     const notes: string[] = [];
     if (loaded.report.droppedChannels.length > 0) {
-      notes.push(`取り込めなかったチャンネル: ${loaded.report.droppedChannels.map((d) => `${d.name}（${d.reason}）`).join('、')}`);
+      notes.push(t('play.tools.prtDroppedChannels', { list: loaded.report.droppedChannels.map((d) => t('play.tools.channelNoteItem', { name: d.name, reason: d.reason })).join(t('play.tools.listSeparator')) }));
     }
     if (loaded.report.convertedChannels.length > 0) {
-      notes.push(`型を変換したチャンネル: ${loaded.report.convertedChannels.map((c) => `${c.name}（${c.fromType} → float32）`).join('、')}`);
+      notes.push(t('play.tools.prtConvertedChannels', { list: loaded.report.convertedChannels.map((c) => t('play.tools.channelConvertedItem', { name: c.name, fromType: c.fromType })).join(t('play.tools.listSeparator')) }));
     }
     if (loaded.report.filledChannels.length > 0) {
-      notes.push(`補ったチャンネル: ${loaded.report.filledChannels.join('、')}`);
+      notes.push(t('play.tools.prtFilledChannels', { list: loaded.report.filledChannels.join(t('play.tools.listSeparator')) }));
     }
     const converted = stateCacheToPointCacheData(loaded.cache);
     if (!converted.ok) {
-      setPrtStatus(`読み込みましたが再生できません: ${converted.error}${notes.length > 0 ? ` ${notes.join(' ')}` : ''}`);
+      setPrtStatus(t('play.tools.loadedButCannotPlay', { error: converted.error, notesSuffix: notes.length > 0 ? ` ${notes.join(' ')}` : '' }));
       return;
     }
     setPointCache(converted.data, 'PRT');
     setPrtStatus(
-      `PRT を読み込みました（${loaded.cache.manifest.count.toLocaleString()} 点 × ${loaded.cache.manifest.frameCount} フレーム）。上の Point Cache セクションで再生を On にすると再生します。${notes.length > 0 ? ` ${notes.join(' ')}` : ''}`,
+      t('play.tools.prtLoaded', { count: loaded.cache.manifest.count.toLocaleString(), frameCount: loaded.cache.manifest.frameCount, notesSuffix: notes.length > 0 ? ` ${notes.join(' ')}` : '' }),
     );
   };
 
@@ -1220,13 +1225,13 @@ export const StateCacheSection: React.FC<{
   };
 
   const describeCkptSummary = (summary: CheckpointSummary) =>
-    `フレーム ${summary.frameIndex} / サブステップ累計 ${summary.totalSubsteps} / 時刻 ${summary.simTimeSec.toFixed(3)}s / ${summary.particleCount.toLocaleString()} 点 / 節: ${summary.sections.join('・')} / ${summary.byteLength.toLocaleString()} バイト`;
+    t('play.tools.ckptSummary', { frameIndex: summary.frameIndex, totalSubsteps: summary.totalSubsteps, simTime: summary.simTimeSec.toFixed(3), particleCount: summary.particleCount.toLocaleString(), sections: summary.sections.join(t('global.gpgpuForcesMorph.fieldSeparator')), byteLength: summary.byteLength.toLocaleString() });
 
   const handleCheckpointSave = async () => {
     if (busy) return;
     const saved = saveLiveCheckpoint();
     if (!saved.ok) {
-      setCkptStatus(`保存できません: ${saved.error}`);
+      setCkptStatus(t('play.tools.saveFailed', { error: saved.error }));
       return;
     }
     setCkptHeld({ bytes: saved.bytes, summary: saved.summary });
@@ -1235,9 +1240,9 @@ export const StateCacheSection: React.FC<{
         const store = await openBakeV21OpfsStore(BAKE_V21_OPFS_BAKE_ID);
         await store.writeCheckpoint(saved.summary.frameIndex, saved.bytes);
         setCkptOpfsFrames(await store.listCheckpoints());
-        setCkptStatus(`チェックポイントを保存し、OPFS にも配置しました（${describeCkptSummary(saved.summary)}）。`);
+        setCkptStatus(t('play.tools.ckptSavedOpfs', { summary: describeCkptSummary(saved.summary) }));
       } catch (err) {
-        setCkptStatus(`チェックポイントは保持しましたが、OPFS への配置に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
+        setCkptStatus(t('play.tools.ckptOpfsPlaceFailed', { error: err instanceof Error ? err.message : String(err) }));
       }
       return;
     }
@@ -1245,17 +1250,17 @@ export const StateCacheSection: React.FC<{
       `checkpoint_frame${saved.summary.frameIndex}.bin`,
       new Blob([saved.bytes as BlobPart], { type: 'application/octet-stream' }),
     );
-    setCkptStatus(`チェックポイントを保存しました（${describeCkptSummary(saved.summary)}）。`);
+    setCkptStatus(t('play.tools.ckptSaved', { summary: describeCkptSummary(saved.summary) }));
   };
 
   const handleCheckpointRestore = () => {
     if (!ckptHeld) return;
     const restored = restoreLiveCheckpoint(ckptHeld.bytes, 'panel-checkpoint');
     if (!restored.ok) {
-      setCkptStatus(`復元できません: ${restored.error}`);
+      setCkptStatus(t('play.tools.restoreFailed', { error: restored.error }));
       return;
     }
-    setCkptStatus(`チェックポイントから復元しました（${describeCkptSummary(restored.summary)}）。この状態から解き直します。`);
+    setCkptStatus(t('play.tools.ckptRestored', { summary: describeCkptSummary(restored.summary) }));
   };
 
   const handleCheckpointRestoreOpfs = async () => {
@@ -1265,20 +1270,20 @@ export const StateCacheSection: React.FC<{
       const frames = await store.listCheckpoints();
       setCkptOpfsFrames(frames);
       if (frames.length === 0) {
-        setCkptStatus('OPFS にチェックポイントがありません。先に保存先を OPFS にして保存してください。');
+        setCkptStatus(t('play.tools.ckptOpfsEmpty'));
         return;
       }
       const frame = frames[frames.length - 1];
       const bytes = await store.readCheckpoint(frame);
       const restored = restoreLiveCheckpoint(bytes, `opfs-checkpoint-${frame}`);
       if (!restored.ok) {
-        setCkptStatus(`復元できません: ${restored.error}`);
+        setCkptStatus(t('play.tools.restoreFailed', { error: restored.error }));
         return;
       }
       setCkptHeld({ bytes, summary: restored.summary });
-      setCkptStatus(`OPFS のチェックポイント（フレーム ${frame}）から復元しました（${describeCkptSummary(restored.summary)}）。`);
+      setCkptStatus(t('play.tools.ckptRestoredOpfs', { frame, summary: describeCkptSummary(restored.summary) }));
     } catch (err) {
-      setCkptStatus(`OPFS からの復元に失敗しました: ${err instanceof Error ? err.message : String(err)}`);
+      setCkptStatus(t('play.tools.ckptOpfsRestoreFailed', { error: err instanceof Error ? err.message : String(err) }));
     }
   };
 
@@ -1287,7 +1292,7 @@ export const StateCacheSection: React.FC<{
     setBusy(true);
     try {
       setProgress('');
-      setStatus('決定性レンダー（固定ステップ）で撮影しています…');
+      setStatus(t('play.tools.captureInProgress'));
       // Bake v2 wiring: while the Orient channel is enabled,
       // the capture assembles and saves as v2 (posture channel
       // + provenance, lib/gpgpuStateCacheV2.ts) instead of v1.
@@ -1332,11 +1337,11 @@ export const StateCacheSection: React.FC<{
           setBusy(false);
           setProgress('');
           if (!resultV21.ok) {
-            setStatus(`撮影できませんでした: ${resultV21.error}`);
+            setStatus(t('play.tools.captureFailed', { error: resultV21.error }));
             return;
           }
           if (!resultV21.manifest.orientation) {
-            setStatus('姿勢（Orient）が有効ですが、撮影に姿勢チャンネルが収録されなかったため保存しませんでした。');
+            setStatus(t('play.tools.captureNoOrientation'));
             return;
           }
           const filesV21 = buildStateCacheFilesV21(resultV21.manifest, resultV21.binary);
@@ -1350,7 +1355,7 @@ export const StateCacheSection: React.FC<{
                 totalBytes,
               );
               if (verdict.pausedQuotaLow) {
-                setStatus(`OPFS の空き容量が不足しているため保存しませんでした（残り約 ${Math.floor(verdict.remainingBytes / 1024 / 1024).toLocaleString()} MB、必要 ${Math.floor(totalBytes / 1024 / 1024).toLocaleString()} MB 級）。ファイル保存に切り替えてください。`);
+                setStatus(t('play.tools.captureOpfsQuota', { remainingMb: Math.floor(verdict.remainingBytes / 1024 / 1024).toLocaleString(), requiredMb: Math.floor(totalBytes / 1024 / 1024).toLocaleString() }));
                 return;
               }
               const store = await openBakeV21OpfsStore(BAKE_V21_OPFS_BAKE_ID);
@@ -1361,12 +1366,12 @@ export const StateCacheSection: React.FC<{
                 framesPerChunk: BAKE_V21_FILES_FRAMES_PER_CHUNK,
                 v21Manifest: resultV21.manifest,
               });
-              holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), '撮影したベイク（v2.1・OPFS）');
+              holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), t('play.tools.sourceCapturedBakeV21Opfs'));
               setStatus(
-                `${resultV21.manifest.count.toLocaleString()} 点 × ${resultV21.manifest.frameCount} フレームを v2.1 形式で OPFS に保存しました（世代 ${sealed.generation}、チャンク ${chunkBytes.length} 件）。ブラウザを再起動しても「OPFS から読む（v2.1）」で復旧できます。下の「状態キャッシュ専用再生」で姿勢つき表示できます。`,
+                t('play.tools.captureV21OpfsSaved', { count: resultV21.manifest.count.toLocaleString(), frameCount: resultV21.manifest.frameCount, generation: sealed.generation, chunkCount: chunkBytes.length }),
               );
             } catch (error) {
-              setStatus(`OPFS へ保存できませんでした: ${error instanceof Error ? error.message : String(error)}`);
+              setStatus(t('play.tools.opfsSaveFailed', { error: error instanceof Error ? error.message : String(error) }));
             }
             return;
           }
@@ -1374,9 +1379,9 @@ export const StateCacheSection: React.FC<{
           for (const chunk of filesV21.chunkFiles) {
             download(chunk.fileName, new Blob([chunk.bytes as BlobPart], { type: 'application/octet-stream' }));
           }
-          holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), '撮影したベイク（v2.1）');
+          holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), t('play.tools.sourceCapturedBakeV21'));
           setStatus(
-            `${resultV21.manifest.count.toLocaleString()} 点 × ${resultV21.manifest.frameCount} フレームを v2.1 形式（姿勢つき・チャンク分割）で保存しました（マニフェスト .json ＋ チャンク ${filesV21.chunkFiles.length} ファイル）。読み込むと下の「状態キャッシュ専用再生」で姿勢つき表示できます（Point Cache 変換と初期状態の適用は v2.1 では未対応です）。`,
+            t('play.tools.captureV21Saved', { count: resultV21.manifest.count.toLocaleString(), frameCount: resultV21.manifest.frameCount, chunkCount: filesV21.chunkFiles.length }),
           );
           return;
         }
@@ -1387,19 +1392,19 @@ export const StateCacheSection: React.FC<{
         setBusy(false);
         setProgress('');
         if (!resultV2.ok) {
-          setStatus(`撮影できませんでした: ${resultV2.error}`);
+          setStatus(t('play.tools.captureFailed', { error: resultV2.error }));
           return;
         }
         if (!resultV2.cache.manifest.orientation) {
-          setStatus('姿勢（Orient）が有効ですが、撮影に姿勢チャンネルが収録されなかったため保存しませんでした。');
+          setStatus(t('play.tools.captureNoOrientation'));
           return;
         }
-        holdCacheV2(resultV2.cache, '撮影した状態キャッシュ（v2）');
+        holdCacheV2(resultV2.cache, t('play.tools.sourceCapturedStateCacheV2'));
         const filesV2 = buildStateCacheFilesV2(resultV2.cache);
         download(filesV2.manifestFileName, new Blob([filesV2.manifestText], { type: 'application/json' }));
         download(filesV2.framesFileName, new Blob([filesV2.framesBuffer], { type: 'application/octet-stream' }));
         setStatus(
-          `${resultV2.cache.manifest.count.toLocaleString()} 点 × ${resultV2.cache.manifest.frameCount} フレームを v2 形式（姿勢つき）で保存しました（マニフェスト .json ＋ バイナリ .bin の2ファイル）。${resultV2.cache.manifest.validCount !== undefined ? `ファイルには有効粒子 ${resultV2.cache.manifest.validCount.toLocaleString()} 点分だけを保存しています（プール全体ではなく有効分のみの間引き保存）。` : ''}この撮影は v2 として保持され、下の「初期状態として再開（v2・姿勢つき）」から姿勢ごと適用できます。派生書き出し（PRT・Alembic 等）は v1 の保持ストアが対象のため、この撮影では更新されません（派生書き出しには Orient を切って v1 で撮影してください）。`,
+          t('play.tools.captureV2Saved', { count: resultV2.cache.manifest.count.toLocaleString(), frameCount: resultV2.cache.manifest.frameCount, validNote: resultV2.cache.manifest.validCount !== undefined ? t('play.tools.captureV2ValidNote', { validCount: resultV2.cache.manifest.validCount.toLocaleString() }) : '' }),
         );
         return;
       }
@@ -1409,15 +1414,15 @@ export const StateCacheSection: React.FC<{
       );
       setProgress('');
       if (!result.ok) {
-        setStatus(`撮影できませんでした: ${result.error}`);
+        setStatus(t('play.tools.captureFailed', { error: result.error }));
         return;
       }
-      holdCache(result.cache, '撮影した状態キャッシュ');
+      holdCache(result.cache, t('play.tools.sourceCapturedStateCache'));
       const files = buildStateCacheFiles(result.cache);
       download(files.manifestFileName, new Blob([files.manifestText], { type: 'application/json' }));
       download(files.framesFileName, new Blob([files.framesBuffer], { type: 'application/octet-stream' }));
       setStatus(
-        `${result.cache.manifest.count.toLocaleString()} 点 × ${result.cache.manifest.frameCount} フレームを保存しました（マニフェスト .json ＋ バイナリ .bin の2ファイル）。読み込むと上の Point Cache の再生路でそのまま再生できます。`,
+        t('play.tools.captureV1Saved', { count: result.cache.manifest.count.toLocaleString(), frameCount: result.cache.manifest.frameCount }),
       );
     } finally {
       setBusy(false);
@@ -1440,53 +1445,53 @@ export const StateCacheSection: React.FC<{
     if (detectStateCacheFormat(files) === 'v2.1') {
       const loadedV21 = loadStateCacheFromFilesV21(files);
       if (!loadedV21.ok) {
-        setStatus(`読み込めませんでした: ${loadedV21.error}`);
+        setStatus(t('play.tools.loadFailed', { message: loadedV21.error }));
         return;
       }
-      holdV21(loadedV21.manifest, loadedV21.source, '読み込んだベイク（v2.1）');
+      holdV21(loadedV21.manifest, loadedV21.source, t('play.tools.sourceLoadedBakeV21'));
       setStatus(
-        `ベイク（v2.1）を読み込みました（${loadedV21.manifest.count.toLocaleString()} 点 × ${loadedV21.manifest.frameCount} フレーム / ${loadedV21.manifest.fps} fps）。下の「状態キャッシュ専用再生」で姿勢つき表示できます。Point Cache 変換と初期状態の適用は v2.1 では未対応です（必要な場合は v2 形式で保存してください）。`,
+        t('play.tools.bakeV21Loaded', { count: loadedV21.manifest.count.toLocaleString(), frameCount: loadedV21.manifest.frameCount, fps: loadedV21.manifest.fps }),
       );
       return;
     }
     if (detectStateCacheFormat(files) === 'v2') {
       const loadedV2 = loadStateCacheFromFilesV2(files);
       if (!loadedV2.ok) {
-        setStatus(`読み込めませんでした: ${loadedV2.error}`);
+        setStatus(t('play.tools.loadFailed', { message: loadedV2.error }));
         return;
       }
       // Held for the v2 initial-state path even when the
       // playback conversion below refuses (the same hold
       // discipline as the v1 flow below).
-      holdCacheV2(loadedV2.cache, '読み込んだ状態キャッシュ（v2）');
+      holdCacheV2(loadedV2.cache, t('play.tools.sourceLoadedStateCacheV2'));
       const convertedV2 = stateCacheV2ToPointCacheData(loadedV2.cache);
       if (!convertedV2.ok) {
-        setStatus(`読み込みましたが再生できません: ${convertedV2.error}`);
+        setStatus(t('play.tools.loadedButCannotPlay', { error: convertedV2.error, notesSuffix: '' }));
         return;
       }
-      setPointCache(convertedV2.data, '状態キャッシュ（v2）');
+      setPointCache(convertedV2.data, t('play.tools.sourceStateCacheV2'));
       setStatus(
-        `状態キャッシュ（v2）を読み込みました（${loadedV2.cache.manifest.count.toLocaleString()} 点 × ${loadedV2.cache.manifest.frameCount} フレーム / ${loadedV2.cache.manifest.fps} fps）。上の Point Cache セクションで再生を On にすると再生します。${convertedV2.note} 姿勢つきの初期状態適用は下の「初期状態として再開（v2・姿勢つき）」から行えます。`,
+        t('play.tools.stateCacheV2Loaded', { count: loadedV2.cache.manifest.count.toLocaleString(), frameCount: loadedV2.cache.manifest.frameCount, fps: loadedV2.cache.manifest.fps, note: convertedV2.note }),
       );
       return;
     }
     const loaded = loadStateCacheFromFiles(files);
     if (!loaded.ok) {
-      setStatus(`読み込めませんでした: ${loaded.error}`);
+      setStatus(t('play.tools.loadFailed', { message: loaded.error }));
       return;
     }
     // Held for Initial State (S1) even when the playback
     // conversion below refuses (the playback caps are the
     // point-cache consumer's, not the initial-state path's).
-    holdCache(loaded.cache, '読み込んだ状態キャッシュ');
+    holdCache(loaded.cache, t('play.tools.sourceLoadedStateCache'));
     const converted = stateCacheToPointCacheData(loaded.cache);
     if (!converted.ok) {
-      setStatus(`読み込みましたが再生できません: ${converted.error}`);
+      setStatus(t('play.tools.loadedButCannotPlay', { error: converted.error, notesSuffix: '' }));
       return;
     }
-    setPointCache(converted.data, '状態キャッシュ');
+    setPointCache(converted.data, t('play.tools.sourceStateCache'));
     setStatus(
-      `状態キャッシュを読み込みました（${loaded.cache.manifest.count.toLocaleString()} 点 × ${loaded.cache.manifest.frameCount} フレーム / ${loaded.cache.manifest.fps} fps）。上の Point Cache セクションで再生を On にすると、シーケンスの時計に連動して再生します。`,
+      t('play.tools.stateCacheLoaded', { count: loaded.cache.manifest.count.toLocaleString(), frameCount: loaded.cache.manifest.frameCount, fps: loaded.cache.manifest.fps }),
     );
   };
 
@@ -1499,16 +1504,16 @@ export const StateCacheSection: React.FC<{
       const store = await openBakeV21OpfsStore(BAKE_V21_OPFS_BAKE_ID);
       const recovery = await recoverBakeV21(store, { discardOrphans: true });
       if (!recovery.adopted) {
-        setStatus('OPFS に読み込めるベイク（v2.1）がありません。先に保存形式 v2.1・保存先 OPFS で撮影してください。');
+        setStatus(t('play.tools.opfsNoBake'));
         return;
       }
       const adopted = recovery.adopted;
-      holdV21(adopted.v21Manifest, opfsChunkSource(store, adopted.chunkCount), 'OPFS のベイク（v2.1）');
+      holdV21(adopted.v21Manifest, opfsChunkSource(store, adopted.chunkCount), t('play.tools.sourceOpfsBakeV21'));
       setStatus(
-        `OPFS からベイク（v2.1）を読み込みました（${adopted.v21Manifest.count.toLocaleString()} 点 × ${adopted.v21Manifest.frameCount} フレーム / ${adopted.v21Manifest.fps} fps / 世代 ${adopted.generation}）。下の「状態キャッシュ専用再生」で姿勢つき表示できます。`,
+        t('play.tools.opfsBakeLoaded', { count: adopted.v21Manifest.count.toLocaleString(), frameCount: adopted.v21Manifest.frameCount, fps: adopted.v21Manifest.fps, generation: adopted.generation }),
       );
     } catch (error) {
-      setStatus(`OPFS から読み込めませんでした: ${error instanceof Error ? error.message : String(error)}`);
+      setStatus(t('play.tools.opfsLoadFailed', { error: error instanceof Error ? error.message : String(error) }));
     } finally {
       setBusy(false);
     }
@@ -1526,9 +1531,9 @@ export const StateCacheSection: React.FC<{
 
   return (
     <section>
-      <SectionTitle icon={<Camera size={12} />}>State Cache · 状態キャッシュ</SectionTitle>
+      <SectionTitle icon={<Camera size={12} />}>{t('play.tools.stateCacheTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        自分のシミュレーション結果（位置・速度・年齢）を、決定性レンダーの固定ステップでフレームごとに撮影してファイルに保存します。保存はマニフェスト（.json）＋バイナリ（.bin）の2ファイルで、読み込むと上の Point Cache と同じ再生路に乗ります（再シミュレーションなしの再生＝展示・ライブ用途）。姿勢（Orient）が有効な間は、姿勢チャンネルを含む v2 形式で保存します。v2 保存ではプール全体ではなく有効粒子（粒子数で指定した分）だけをファイルに保存し、読み込み時にプール幅へ戻します（戻した尾部は停止粒子の位置に置かれます）。v2 ファイルは読み込みもでき、v2 として保持されて下の「初期状態として再開（v2・姿勢つき）」から姿勢ごと適用できます（Point Cache 変換経由の再生では姿勢は載りません。姿勢つきで表示するには下の「状態キャッシュ専用再生（v2・姿勢つき）」を使ってください）。派生書き出し（初期状態以外の保持の消費先）は v1 の経路のままです。保存形式で v2.1（チャンク）を選ぶと、姿勢ありの撮影をチャンク分割のストリーミング形式で保存します（ファイルの場合はマニフェスト＋チャンク群、保存先に OPFS を選ぶとブラウザ内に世代管理で保存され、再起動後も読み戻せます）。v2.1 の読み込みは専用再生路専用で、Point Cache 変換と初期状態の適用は未対応です。撮影中は内部で PNG 連番レンダーも走りますが、その画像は破棄され、残るのはキャッシュの2ファイルだけです。形式の上限は 65,536 点 × 3,600 フレーム、再生側の上限は Point Cache と同じ 8,192 点 × 240 フレームで、超えるものは理由を表示して扱いません（間引きはしません）。撮影・保存は完全版の機能です。
+        {t('play.tools.stateCacheDescription')}
       </p>
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <label className="flex items-center gap-1 text-[10px] text-white/50">
@@ -1537,26 +1542,26 @@ export const StateCacheSection: React.FC<{
             onChange={(event) => setFps(Number(event.target.value))} className={numberInputClass} />
         </label>
         <label className="flex items-center gap-1 text-[10px] text-white/50">
-          フレーム数
+          {t('play.tools.frameCountLabel')}
           <input type="number" min={1} max={3600} step={1} value={frames} disabled={busy}
             onChange={(event) => setFrames(Number(event.target.value))} className={numberInputClass} />
         </label>
         <label className="flex items-center gap-1 text-[10px] text-white/50">
-          ウォームアップ
+          {t('play.tools.warmupLabel')}
           <input type="number" min={0} max={3600} step={1} value={warmupFrames} disabled={busy}
             onChange={(event) => setWarmupFrames(Number(event.target.value))} className={numberInputClass} />
         </label>
         <label className="flex items-center gap-1 text-[10px] text-white/50">
-          保存形式（姿勢あり時）
+          {t('play.tools.bakeFormatLabel')}
           <select value={bakeFormat} disabled={busy} onChange={(event) => setBakeFormat(event.target.value as 'v2' | 'v21')} className={selectClass}>
-            <option value="v2">v2（従来）</option>
-            <option value="v21">v2.1（チャンク）</option>
+            <option value="v2">{t('play.tools.bakeFormatV2')}</option>
+            <option value="v21">{t('play.tools.bakeFormatV21')}</option>
           </select>
         </label>
         <label className="flex items-center gap-1 text-[10px] text-white/50">
-          保存先（v2.1時）
+          {t('play.tools.bakeDestLabel')}
           <select value={bakeDest} disabled={busy} onChange={(event) => setBakeDest(event.target.value as 'file' | 'opfs')} className={selectClass}>
-            <option value="file">ファイル</option>
+            <option value="file">{t('play.tools.bakeDestFile')}</option>
             <option value="opfs">OPFS</option>
           </select>
         </label>
@@ -1565,21 +1570,21 @@ export const StateCacheSection: React.FC<{
           disabled={busy || !exportAllowed}
           className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
         >
-          {busy ? `撮影中… ${progress}` : '撮影して保存（.json＋.bin）'}
+          {busy ? t('play.tools.capturing', { progress }) : t('play.tools.captureAndSave')}
         </button>
         <button
           onClick={() => fileRef.current?.click()}
           disabled={busy || isPublicLibrary}
           className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
         >
-          状態キャッシュを読む（.json＋.bin）
+          {t('play.tools.loadStateCache')}
         </button>
         <button
           onClick={() => void handleLoadOpfs()}
           disabled={busy || isPublicLibrary}
           className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
         >
-          OPFS から読む（v2.1）
+          {t('play.tools.loadFromOpfsV21')}
         </button>
         <input
           ref={fileRef}
@@ -1594,21 +1599,21 @@ export const StateCacheSection: React.FC<{
         />
       </div>
       {status && <p className="text-[11px] text-white/55">{status}</p>}
-      {!exportAllowed && <p className="text-[11px] text-white/35 mt-1">公開版では撮影・保存はできません（完全版の機能です）。</p>}
-      {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">公開ビルドでは適用できません。</p>}
+      {!exportAllowed && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.stateCachePublicEditionNote')}</p>}
+      {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.publicBuildUnavailable')}</p>}
       <div className="mt-5 border-t border-white/10 pt-4">
-        <p className="text-[11px] font-bold text-white/70 mb-2">Initial State · 初期状態として再開</p>
+        <p className="text-[11px] font-bold text-white/70 mb-2">{t('play.tools.initialStateTitle')}</p>
         <p className="text-[11px] leading-relaxed text-white/45 mb-3">
-          撮影・読み込みで保持した状態キャッシュの任意フレーム（位置・速度・年齢）を、シミュレーションの初期状態としてプールに戻し、そこから解き直します。適用はこのボタンを押したときだけです。キャッシュの粒子数（texSize）が現在のプールと一致しないもの、年齢（age）属性の無いものは、理由を表示して適用しません（リサンプルや年齢の捏造はしません）。速度の w レーン（Kuramoto 位相）は形式に含まれないため、ベイクと同じ 0 から始まります。WebGPU 経路では未対応で、理由を表示して適用しません。
+          {t('play.tools.initialStateDescription')}
         </p>
         {held ? (
           <>
             <p className="text-[11px] text-white/55 mb-3">
-              保持中: {held.sourceName}（{held.cache.manifest.count.toLocaleString()} 点 × {held.cache.manifest.frameCount} フレーム / {held.cache.manifest.fps} fps / texSize {held.cache.manifest.texSize}）
+              {t('play.tools.heldStateCacheLine', { sourceName: held.sourceName, count: held.cache.manifest.count.toLocaleString(), frameCount: held.cache.manifest.frameCount, fps: held.cache.manifest.fps, texSize: held.cache.manifest.texSize })}
             </p>
             <div className="flex flex-wrap items-center gap-2 mb-3">
               <label className="flex items-center gap-1 text-[10px] text-white/50">
-                フレーム
+                {t('play.tools.frameLabel')}
                 <input type="number" min={0} max={held.cache.manifest.frameCount - 1} step={1} value={initFrame} disabled={busy}
                   onChange={(event) => setInitFrame(Number(event.target.value))} className={numberInputClass} />
               </label>
@@ -1617,28 +1622,28 @@ export const StateCacheSection: React.FC<{
                 disabled={busy || isPublicLibrary}
                 className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
               >
-                このフレームを初期状態として適用
+                {t('play.tools.applyFrameAsInitialState')}
               </button>
             </div>
           </>
         ) : (
-          <p className="text-[11px] text-white/35 mb-3">保持中の状態キャッシュはありません。上の「撮影して保存」か「状態キャッシュを読む」で用意してください。</p>
+          <p className="text-[11px] text-white/35 mb-3">{t('play.tools.noHeldStateCache')}</p>
         )}
         {initStatus && <p className="text-[11px] text-white/55">{initStatus}</p>}
       </div>
       <div className="mt-5 border-t border-white/10 pt-4">
-        <p className="text-[11px] font-bold text-white/70 mb-2">Initial State (v2) · 初期状態として再開（v2・姿勢つき）</p>
+        <p className="text-[11px] font-bold text-white/70 mb-2">{t('play.tools.initialStateV2Title')}</p>
         <p className="text-[11px] leading-relaxed text-white/45 mb-3">
-          姿勢（Orient）有効で撮影した v2 形式のキャッシュ、または読み込んだ v2 ファイルはこちらに保持されます。任意フレームを、位置・速度・年齢に加えて姿勢ごと初期状態として適用し、Orient パスへ姿勢をシードします。適用はこのボタンを押したときだけです。キャッシュの粒子数（texSize）が現在のプールと一致しないもの、年齢（age）属性の無いもの、姿勢チャンネルを宣言しながら姿勢データの無いものは、理由を表示して適用しません（姿勢を黙って落として適用することはしません）。姿勢チャンネルの無い v2 は、姿勢なしで v1 と同じく適用されます。上の v1 の保持ストアとは独立で、派生書き出し（PRT・Alembic 等）は引き続き v1 側が対象です。
+          {t('play.tools.initialStateV2Description')}
         </p>
         {heldV2 ? (
           <>
             <p className="text-[11px] text-white/55 mb-3">
-              保持中: {heldV2.sourceName}（{heldV2.cache.manifest.count.toLocaleString()} 点 × {heldV2.cache.manifest.frameCount} フレーム / {heldV2.cache.manifest.fps} fps / texSize {heldV2.cache.manifest.texSize} / 姿勢チャンネル {heldV2.cache.manifest.orientation ? 'あり' : 'なし'}）
+              {t('play.tools.heldStateCacheV2Line', { sourceName: heldV2.sourceName, count: heldV2.cache.manifest.count.toLocaleString(), frameCount: heldV2.cache.manifest.frameCount, fps: heldV2.cache.manifest.fps, texSize: heldV2.cache.manifest.texSize, orientation: heldV2.cache.manifest.orientation ? t('play.tools.orientationPresent') : t('settings.none') })}
             </p>
             <div className="flex flex-wrap items-center gap-2 mb-3">
               <label className="flex items-center gap-1 text-[10px] text-white/50">
-                フレーム
+                {t('play.tools.frameLabel')}
                 <input type="number" min={0} max={heldV2.cache.manifest.frameCount - 1} step={1} value={initFrameV2} disabled={busy}
                   onChange={(event) => setInitFrameV2(Number(event.target.value))} className={numberInputClass} />
               </label>
@@ -1647,19 +1652,19 @@ export const StateCacheSection: React.FC<{
                 disabled={busy || isPublicLibrary}
                 className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
               >
-                このフレームを初期状態として適用（姿勢つき）
+                {t('play.tools.applyFrameAsInitialStateV2')}
               </button>
             </div>
           </>
         ) : (
-          <p className="text-[11px] text-white/35 mb-3">保持中の v2 状態キャッシュはありません。姿勢（Orient）を有効にして「撮影して保存」するか、v2 形式の状態キャッシュ（.json＋.bin）を上のボタンで読んでください。</p>
+          <p className="text-[11px] text-white/35 mb-3">{t('play.tools.noHeldStateCacheV2')}</p>
         )}
         {initStatusV2 && <p className="text-[11px] text-white/55">{initStatusV2}</p>}
       </div>
       <div className="mt-5 border-t border-white/10 pt-4">
-        <p className="text-[11px] font-bold text-white/70 mb-2">Checkpoint · チェックポイント（完全再開）</p>
+        <p className="text-[11px] font-bold text-white/70 mb-2">{t('play.tools.checkpointTitle')}</p>
         <p className="text-[11px] leading-relaxed text-white/45 mb-3">
-          いま解いているシミュレーションの完全な再開状態を、ベイク v2.1 のチェックポイント形式で保存・復元します。上の初期状態（位置・速度・年齢）では運べないものまで含みます: 速度の w レーン（Kuramoto 位相）、姿勢、シミュレーション時刻、そして DFSPH ソルバがフレームを跨いで保持する圧力の反復状態（q_den / q_div）。復元すると、その状態からそのまま解き直します。保存先は上の「保存先（v2.1時）」セレクトに従います（ファイルは .bin のダウンロード、OPFS は同じストアのチェックポイント配置）。形式に欄の無い状態が効いている間（CFL 制御、液体の適応制御、スポーンエポック再設定済み、スポーンエンベロープ有効、抽出できない属性が有効）は、理由を表示して保存しません。粒子数が現在のプールと一致しないチェックポイント、扱わない節（MPM / FLIP / XPBD）を含むチェックポイントは、理由を表示して復元しません（状態を黙って落とすことはしません）。WebGPU 経路では保存・復元とも未対応です。
+          {t('play.tools.checkpointDescription')}
         </p>
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <button
@@ -1667,50 +1672,50 @@ export const StateCacheSection: React.FC<{
             disabled={busy || isPublicLibrary}
             className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
           >
-            チェックポイントを保存
+            {t('play.tools.ckptSaveButton')}
           </button>
           <button
             onClick={handleCheckpointRestore}
             disabled={busy || isPublicLibrary || !ckptHeld}
             className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
           >
-            保持中のチェックポイントから復元
+            {t('play.tools.ckptRestoreButton')}
           </button>
           <button
             onClick={() => void handleCheckpointRestoreOpfs()}
             disabled={busy || isPublicLibrary}
             className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
           >
-            OPFS から復元（最新のチェックポイント）
+            {t('play.tools.ckptRestoreOpfsButton')}
           </button>
         </div>
         {ckptHeld ? (
           <p className="text-[11px] text-white/55 mb-3">
-            保持中: {describeCkptSummary(ckptHeld.summary)} / 姿勢 {ckptHeld.summary.hasOrientation ? 'あり' : 'なし'}
+            {t('play.tools.ckptHeldLine', { summary: describeCkptSummary(ckptHeld.summary), orientation: ckptHeld.summary.hasOrientation ? t('play.tools.orientationPresent') : t('settings.none') })}
           </p>
         ) : (
-          <p className="text-[11px] text-white/35 mb-3">保持中のチェックポイントはありません。</p>
+          <p className="text-[11px] text-white/35 mb-3">{t('play.tools.noHeldCheckpoint')}</p>
         )}
         {ckptOpfsFrames.length > 0 && (
           <p className="text-[11px] text-white/55 mb-3">
-            OPFS 内のチェックポイント: フレーム {ckptOpfsFrames.join('、')}
+            {t('play.tools.ckptOpfsList', { frames: ckptOpfsFrames.join(t('play.tools.listSeparator')) })}
           </p>
         )}
         {ckptStatus && <p className="text-[11px] text-white/55">{ckptStatus}</p>}
       </div>
       <div className="mt-5 border-t border-white/10 pt-4">
-        <p className="text-[11px] font-bold text-white/70 mb-2">State Cache Playback (v2 / v2.1) · 状態キャッシュ専用再生（姿勢つき）</p>
+        <p className="text-[11px] font-bold text-white/70 mb-2">{t('play.tools.stateCachePlaybackTitle')}</p>
         <p className="text-[11px] leading-relaxed text-white/45 mb-3">
-          保持中の v2 キャッシュ／v2.1 ベイクの指定フレームを、位置と姿勢のままジオメトリ描画に表示します。キャッシュのフレームから位置テクスチャと姿勢テクスチャを作り、描画の姿勢入力（uOrientTex）へ姿勢を供給する専用再生路です。v2.1 はチャンクを読みながら再生するストリーミング再生で、全量をメモリに載せません。Point Cache 変換経由の再生（姿勢は載りません）とは別の経路で、そちらは従来どおりです。再生中もライブのシミュレーションは裏で動き続け、描画へ渡す位置・姿勢テクスチャだけをキャッシュのものに差し替えます（停止するとライブの描画に戻ります）。姿勢を実際に画面で回すには、設定側の姿勢（Orient）チャンネルが有効でジオメトリ描画が姿勢入力を持つことが必要です（ライブ供給と同じ条件）。姿勢チャンネルの無いキャッシュ、年齢（age）属性の無いキャッシュ、粒子数（texSize）が現在のプールと一致しないキャッシュは、理由を表示して再生しません（姿勢を黙って落として再生することはしません）。
+          {t('play.tools.stateCachePlaybackDescription')}
         </p>
         {playbackHeld ? (
           <>
             <p className="text-[11px] text-white/55 mb-3">
-              保持中: {playbackHeld.sourceName}（{playbackHeld.count.toLocaleString()} 点 × {playbackHeld.frameCount} フレーム / {playbackHeld.fps} fps / texSize {playbackHeld.texSize} / 姿勢チャンネル {playbackHeld.hasOrientation ? 'あり' : 'なし'} / 形式 {playbackHeld.kind}）{playbackActive ? ' / 専用再生路で表示中' : ''}
+              {t('play.tools.playbackHeldLine', { sourceName: playbackHeld.sourceName, count: playbackHeld.count.toLocaleString(), frameCount: playbackHeld.frameCount, fps: playbackHeld.fps, texSize: playbackHeld.texSize, orientation: playbackHeld.hasOrientation ? t('play.tools.orientationPresent') : t('settings.none'), kind: playbackHeld.kind, activeNote: playbackActive ? t('play.tools.playbackActiveNote') : '' })}
             </p>
             <div className="flex flex-wrap items-center gap-2 mb-3">
               <label className="flex items-center gap-1 text-[10px] text-white/50">
-                フレーム
+                {t('play.tools.frameLabel')}
                 <input type="number" min={0} max={playbackHeld.frameCount - 1} step={1} value={playbackFrame} disabled={busy}
                   onChange={(event) => void handlePlaybackFrameChange(Number(event.target.value))} className={numberInputClass} />
               </label>
@@ -1720,7 +1725,7 @@ export const StateCacheSection: React.FC<{
                   disabled={busy}
                   className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
                 >
-                  専用再生を停止
+                  {t('play.tools.playbackStopButton')}
                 </button>
               ) : (
                 <button
@@ -1728,25 +1733,25 @@ export const StateCacheSection: React.FC<{
                   disabled={busy || isPublicLibrary}
                   className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
                 >
-                  このフレームを専用再生路で表示（姿勢つき）
+                  {t('play.tools.playbackShowFrameButton')}
                 </button>
               )}
             </div>
           </>
         ) : (
-          <p className="text-[11px] text-white/35 mb-3">保持中の v2 状態キャッシュ／v2.1 ベイクはありません。姿勢（Orient）を有効にして「撮影して保存」するか、v2 形式の状態キャッシュ（.json＋.bin）／v2.1 ベイク（.json＋チャンク）を上のボタンで読んでください。</p>
+          <p className="text-[11px] text-white/35 mb-3">{t('play.tools.noHeldPlaybackCache')}</p>
         )}
         {playbackStatus && <p className="text-[11px] text-white/55">{playbackStatus}</p>}
       </div>
       <div className="mt-5 border-t border-white/10 pt-4">
-        <p className="text-[11px] font-bold text-white/70 mb-2">PRT · 粒子フォーマット入出力</p>
+        <p className="text-[11px] font-bold text-white/70 mb-2">{t('play.tools.prtTitle')}</p>
         <p className="text-[11px] leading-relaxed text-white/45 mb-3">
-          保持中の状態キャッシュを Thinkbox PRT 形式（Krakatoa の粒子ファイル形式、v1.1）で書き出し・読み込みします。PRT は1ファイルに1フレームだけを持つ形式のため、書き出しは指定した1フレーム分です。読み込みは連番の .prt を複数選ぶと、ファイル名の番号順にフレーム列として取り込みます。位置・速度・年齢とカスタム属性が往復します。ID チャンネルは正本形式に実体が無いため、書き出し時に粒子インデックスから生成し、読み込み時は保存しません。PRT にはフレームレートが無いため、読み込んだキャッシュの fps は上の fps 欄の値になります。座標の値は変換せずそのまま通し、座標系はメタデータ（CoordSys）で伝えます。粒子数が平方数でない PRT は、正本形式（texSize の二乗が点数）に取り込めないため、理由を表示して読み込みません（リサンプルはしません）。書き出しは完全版の機能です。
+          {t('play.tools.prtDescription')}
         </p>
         {held ? (
           <div className="flex flex-wrap items-center gap-2 mb-3">
             <label className="flex items-center gap-1 text-[10px] text-white/50">
-              フレーム
+              {t('play.tools.frameLabel')}
               <input type="number" min={0} max={held.cache.manifest.frameCount - 1} step={1} value={prtFrame} disabled={busy}
                 onChange={(event) => setPrtFrame(Number(event.target.value))} className={numberInputClass} />
             </label>
@@ -1755,26 +1760,26 @@ export const StateCacheSection: React.FC<{
               disabled={busy || !exportAllowed}
               className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
             >
-              このフレームを PRT で保存（.prt）
+              {t('play.tools.prtSaveButton')}
             </button>
             <button
               onClick={() => prtFileRef.current?.click()}
               disabled={busy || isPublicLibrary}
               className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
             >
-              PRT を読む（.prt、複数可）
+              {t('play.tools.prtLoadButton')}
             </button>
           </div>
         ) : (
           <>
-            <p className="text-[11px] text-white/35 mb-3">保持中の状態キャッシュはありません。上の「撮影して保存」か「状態キャッシュを読む」で用意してください（PRT の読み込みだけなら、そのまま選べます）。</p>
+            <p className="text-[11px] text-white/35 mb-3">{t('play.tools.noHeldStateCachePrt')}</p>
             <div className="flex flex-wrap items-center gap-2 mb-3">
               <button
                 onClick={() => prtFileRef.current?.click()}
                 disabled={busy || isPublicLibrary}
                 className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
               >
-                PRT を読む（.prt、複数可）
+                {t('play.tools.prtLoadButton')}
               </button>
             </div>
           </>
@@ -1791,12 +1796,12 @@ export const StateCacheSection: React.FC<{
           }}
         />
         {prtStatus && <p className="text-[11px] text-white/55">{prtStatus}</p>}
-        {!exportAllowed && <p className="text-[11px] text-white/35 mt-1">公開版では PRT の書き出しはできません（完全版の機能です）。</p>}
+        {!exportAllowed && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.prtPublicEditionNote')}</p>}
       </div>
       <div className="mt-5 border-t border-white/10 pt-4">
-        <p className="text-[11px] font-bold text-white/70 mb-2">Alembic · 書き出し</p>
+        <p className="text-[11px] font-bold text-white/70 mb-2">{t('play.tools.alembicTitle')}</p>
         <p className="text-[11px] leading-relaxed text-white/45 mb-3">
-          保持中の状態キャッシュを Alembic 形式（.abc、Ogawa 形式）で書き出します。書き出し形式は上の PRT とこちらから選べます。PRT と違い、1ファイルに全フレームが Points オブジェクトの時刻サンプル列として入ります。位置・速度・年齢とカスタム属性が入り、座標の値は変換せずそのまま通し、フレームレートは時刻サンプルの間隔（TimeSampling）として伝えます。.pointIds は PRT の ID と同じく粒子インデックスから生成します（正本形式に ID の実体はありません）。Alembic の読み込みには対応していません。書き出しは完全版の機能です。
+          {t('play.tools.alembicDescription')}
         </p>
         {held ? (
           <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -1805,19 +1810,19 @@ export const StateCacheSection: React.FC<{
               disabled={busy || !exportAllowed}
               className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
             >
-              全フレームを Alembic で保存（.abc）
+              {t('play.tools.alembicSaveButton')}
             </button>
           </div>
         ) : (
-          <p className="text-[11px] text-white/35 mb-3">保持中の状態キャッシュはありません。上の「撮影して保存」か「状態キャッシュを読む」で用意してください。</p>
+          <p className="text-[11px] text-white/35 mb-3">{t('play.tools.noHeldStateCache')}</p>
         )}
         {abcStatus && <p className="text-[11px] text-white/55">{abcStatus}</p>}
-        {!exportAllowed && <p className="text-[11px] text-white/35 mt-1">公開版では Alembic の書き出しはできません（完全版の機能です）。</p>}
+        {!exportAllowed && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.alembicPublicEditionNote')}</p>}
       </div>
       <div className="mt-5 border-t border-white/10 pt-4">
-        <p className="text-[11px] font-bold text-white/70 mb-2">Mesh Series · 時系列メッシュ書き出し</p>
+        <p className="text-[11px] font-bold text-white/70 mb-2">{t('play.tools.meshSeriesTitle')}</p>
         <p className="text-[11px] leading-relaxed text-white/45 mb-3">
-          保持中の状態キャッシュの各フレームを、グリッド位相メッシュ（単発のメッシュ書き出しと同じ生成方法）でジオメトリ化し、フレームごとの OBJ／STL ファイルとして書き出します。メッシュはキャッシュから再生成できる派生データで、正本は状態キャッシュのままです。粒子は texSize × texSize のグリッド順（キャッシュの保持順そのまま）で並んでいる前提で面を張ります。キャッシュの粒子数がグリッドの二乗と一致しないものは、理由を表示して書き出しません（並べ替えやリサンプルはしません）。ファイルはフレーム数だけできます（最大 3,600 ファイル）が、ブラウザの複数ダウンロード制限に触れないよう、連番ファイル一式を1つの ZIP にまとめて1回でダウンロードします。フレーム数・粒子数が大きいと ZIP も大きくなります（特に STL はテキスト形式のため大きくなります）。書き出しは完全版の機能です。
+          {t('play.tools.meshSeriesDescription')}
         </p>
         {held ? (
           <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -1827,30 +1832,30 @@ export const StateCacheSection: React.FC<{
               disabled={busy}
               className="bg-white/5 border border-white/10 rounded px-2 py-2 text-[11px] outline-none focus:border-white/40 disabled:opacity-40"
             >
-              <option value="obj" className="bg-neutral-900">OBJ 連番</option>
-              <option value="stl" className="bg-neutral-900">STL 連番</option>
+              <option value="obj" className="bg-neutral-900">{t('play.tools.formatObjSequence')}</option>
+              <option value="stl" className="bg-neutral-900">{t('play.tools.formatStlSequence')}</option>
             </select>
             <button
               onClick={() => void handleMeshSeriesExport()}
               disabled={busy || !exportAllowed}
               className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
             >
-              全フレームを時系列メッシュで保存（ZIP）
+              {t('play.tools.meshSeriesSaveButton')}
             </button>
           </div>
         ) : (
-          <p className="text-[11px] text-white/35 mb-3">保持中の状態キャッシュはありません。上の「撮影して保存」か「状態キャッシュを読む」で用意してください。</p>
+          <p className="text-[11px] text-white/35 mb-3">{t('play.tools.noHeldStateCache')}</p>
         )}
         {meshStatus && <p className="text-[11px] text-white/55">{meshStatus}</p>}
-        {!exportAllowed && <p className="text-[11px] text-white/35 mt-1">公開版では時系列メッシュの書き出しはできません（完全版の機能です）。</p>}
+        {!exportAllowed && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.meshSeriesPublicEditionNote')}</p>}
       </div>
       <div className="mt-5 border-t border-white/10 pt-4">
-        <p className="text-[11px] font-bold text-white/70 mb-2">Skinning · 等値面メッシュ書き出し</p>
+        <p className="text-[11px] font-bold text-white/70 mb-2">{t('play.tools.skinningTitle')}</p>
         <p className="text-[11px] leading-relaxed text-white/45 mb-3">
-          保持中の状態キャッシュの各フレームを、等値面メッシュ（スキニング）としてジオメトリ化し、フレームごとの OBJ／STL ファイルを1つの ZIP にまとめて書き出します。密度場は GPU から読み戻すのではなく、キャッシュの粒子位置から SPH と同じカーネル（半径は SPH 半径キー、割る数は rest density キー）で CPU 上に組み立て直し、対象範囲（跳ね返り半径キーの立方体）の中に等値の面を張ります。表示用のメタボール描画とは独立したデータ生成で、描画には影響しません。メッシュはキャッシュから再生成できる派生データで、正本は状態キャッシュのままです。粒子数が上限を超えるキャッシュや、カーネル半径がグリッド間隔より小さい設定は、理由を表示して書き出しません。等値まで届かないフレームは空のメッシュ（0面）として系列に残ります。フレーム数・解像度が大きいと ZIP も大きくなります。書き出しは完全版の機能です。
+          {t('play.tools.skinningDescription')}
         </p>
         <Slider
-          label="Skinning Resolution （密度グリッド解像度）"
+          label={t('play.tools.skinningResolutionLabel')}
           value={config.stateCacheSkinningResolution}
           min={8}
           max={96}
@@ -1858,7 +1863,7 @@ export const StateCacheSection: React.FC<{
           onChange={(v) => write('stateCacheSkinningResolution', v)}
         />
         <Slider
-          label="Skinning Iso Level （等値）"
+          label={t('play.tools.skinningIsoLevelLabel')}
           value={config.stateCacheSkinningIsoLevel}
           min={0.05}
           max={2}
@@ -1867,7 +1872,7 @@ export const StateCacheSection: React.FC<{
         />
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <label className="flex items-center gap-1 text-[10px] text-white/50">
-            粒子数上限
+            {t('play.tools.maxParticlesLabel')}
             <input type="number" min={1} step={1} value={config.stateCacheSkinningMaxParticles}
               onChange={(event) => write('stateCacheSkinningMaxParticles', Number(event.target.value))}
               className="w-24 bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40" />
@@ -1875,7 +1880,7 @@ export const StateCacheSection: React.FC<{
         </div>
         {held && !resolveStateCacheSkinningFromConfig(config).ok && (
           <p className="text-[11px] text-red-300/90 mb-3">
-            スキニングを適用できません: {(resolveStateCacheSkinningFromConfig(config) as { error: string }).error}
+            {t('play.tools.skinningApplyError', { error: (resolveStateCacheSkinningFromConfig(config) as { error: string }).error })}
           </p>
         )}
         {held ? (
@@ -1886,30 +1891,30 @@ export const StateCacheSection: React.FC<{
               disabled={busy}
               className="bg-white/5 border border-white/10 rounded px-2 py-2 text-[11px] outline-none focus:border-white/40 disabled:opacity-40"
             >
-              <option value="obj" className="bg-neutral-900">OBJ 連番</option>
-              <option value="stl" className="bg-neutral-900">STL 連番</option>
+              <option value="obj" className="bg-neutral-900">{t('play.tools.formatObjSequence')}</option>
+              <option value="stl" className="bg-neutral-900">{t('play.tools.formatStlSequence')}</option>
             </select>
             <button
               onClick={() => void handleSkinningExport()}
               disabled={busy || !exportAllowed}
               className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
             >
-              全フレームを等値面メッシュで保存（ZIP）
+              {t('play.tools.skinningSaveButton')}
             </button>
           </div>
         ) : (
-          <p className="text-[11px] text-white/35 mb-3">保持中の状態キャッシュはありません。上の「撮影して保存」か「状態キャッシュを読む」で用意してください。</p>
+          <p className="text-[11px] text-white/35 mb-3">{t('play.tools.noHeldStateCache')}</p>
         )}
         {skinStatus && <p className="text-[11px] text-white/55">{skinStatus}</p>}
-        {!exportAllowed && <p className="text-[11px] text-white/35 mt-1">公開版では等値面メッシュの書き出しはできません（完全版の機能です）。</p>}
+        {!exportAllowed && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.skinningPublicEditionNote')}</p>}
       </div>
       <div className="mt-5 border-t border-white/10 pt-4">
-        <p className="text-[11px] font-bold text-white/70 mb-2">Trail Geometry · トレイルジオメトリ書き出し</p>
+        <p className="text-[11px] font-bold text-white/70 mb-2">{t('play.tools.trailTitle')}</p>
         <p className="text-[11px] leading-relaxed text-white/45 mb-3">
-          保持中の状態キャッシュから、粒子ごとの軌跡（全フレームにわたる同じ粒子の位置の列）を再構成し、その軌跡に円断面のチューブを沿わせたジオメトリを、粒子ごとの OBJ／STL ファイルとして1つの ZIP にまとめて書き出します。表示側のトレイル（リボン／チューブ描画）の履歴は GPU テクスチャとコンポーネント内バッファに閉じていてデータとして取り出せないため、軌跡はキャッシュから再構成します。描画側のトレイルには一切触れません。チューブの座標系は平行移動フレーム（軌跡に沿ってねじれを運ばない決め方）で、両端は開いています。静止した粒子はチューブにならず空のファイルとして系列に残ります。キャッシュが履歴フレーム上限より長い場合は直近のフレームだけを使い、その範囲を結果に明示します。粒子数が上限を超えるキャッシュは、理由を表示して書き出しません。メッシュはキャッシュから再生成できる派生データで、正本は状態キャッシュのままです。書き出しは完全版の機能です。
+          {t('play.tools.trailDescription')}
         </p>
         <Slider
-          label="Trail Radius （チューブ半径）"
+          label={t('play.tools.trailRadiusLabel')}
           value={config.stateCacheTrailRadius}
           min={0.1}
           max={20}
@@ -1917,7 +1922,7 @@ export const StateCacheSection: React.FC<{
           onChange={(v) => write('stateCacheTrailRadius', v)}
         />
         <Slider
-          label="Trail Radial Segments （断面分割数）"
+          label={t('play.tools.trailRadialSegmentsLabel')}
           value={config.stateCacheTrailRadialSegments}
           min={3}
           max={32}
@@ -1926,13 +1931,13 @@ export const StateCacheSection: React.FC<{
         />
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <label className="flex items-center gap-1 text-[10px] text-white/50">
-            粒子数上限
+            {t('play.tools.maxParticlesLabel')}
             <input type="number" min={1} step={1} value={config.stateCacheTrailMaxParticles}
               onChange={(event) => write('stateCacheTrailMaxParticles', Number(event.target.value))}
               className="w-24 bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40" />
           </label>
           <label className="flex items-center gap-1 text-[10px] text-white/50">
-            履歴フレーム上限
+            {t('play.tools.trailMaxFramesLabel')}
             <input type="number" min={2} step={1} value={config.stateCacheTrailMaxFrames}
               onChange={(event) => write('stateCacheTrailMaxFrames', Number(event.target.value))}
               className="w-24 bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40" />
@@ -1940,7 +1945,7 @@ export const StateCacheSection: React.FC<{
         </div>
         {held && !resolveStateCacheTrailFromConfig(config).ok && (
           <p className="text-[11px] text-red-300/90 mb-3">
-            トレイルジオメトリを適用できません: {(resolveStateCacheTrailFromConfig(config) as { error: string }).error}
+            {t('play.tools.trailApplyError', { error: (resolveStateCacheTrailFromConfig(config) as { error: string }).error })}
           </p>
         )}
         {held ? (
@@ -1951,22 +1956,22 @@ export const StateCacheSection: React.FC<{
               disabled={busy}
               className="bg-white/5 border border-white/10 rounded px-2 py-2 text-[11px] outline-none focus:border-white/40 disabled:opacity-40"
             >
-              <option value="obj" className="bg-neutral-900">OBJ（粒子ごと）</option>
-              <option value="stl" className="bg-neutral-900">STL（粒子ごと）</option>
+              <option value="obj" className="bg-neutral-900">{t('play.tools.formatObjPerParticle')}</option>
+              <option value="stl" className="bg-neutral-900">{t('play.tools.formatStlPerParticle')}</option>
             </select>
             <button
               onClick={() => void handleTrailExport()}
               disabled={busy || !exportAllowed}
               className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors"
             >
-              全粒子のトレイルをジオメトリで保存（ZIP）
+              {t('play.tools.trailSaveButton')}
             </button>
           </div>
         ) : (
-          <p className="text-[11px] text-white/35 mb-3">保持中の状態キャッシュはありません。上の「撮影して保存」か「状態キャッシュを読む」で用意してください。</p>
+          <p className="text-[11px] text-white/35 mb-3">{t('play.tools.noHeldStateCache')}</p>
         )}
         {trailStatus && <p className="text-[11px] text-white/55">{trailStatus}</p>}
-        {!exportAllowed && <p className="text-[11px] text-white/35 mt-1">公開版ではトレイルジオメトリの書き出しはできません（完全版の機能です）。</p>}
+        {!exportAllowed && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.trailPublicEditionNote')}</p>}
       </div>
     </section>
   );
@@ -2006,6 +2011,7 @@ export const TexturePackSection: React.FC<{
   isPublicLibrary: boolean;
 }> = ({ config, updateConfig, isPublicLibrary }) => {
   const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
+  const t = useT();
   const [layer, setLayer] = React.useState<2 | 3>(2);
   const [applied, setApplied] = React.useState('');
   // Phase AD: the cloud-noise tile is generated from the config
@@ -2024,14 +2030,14 @@ export const TexturePackSection: React.FC<{
   const applyTexture = (id: string, map: number[]) => {
     getDataSourceUpdates(layer, map).forEach(([key, value]) => write(key, value));
     const definition = getTextureDefinition(id);
-    setApplied(`「${definition?.label ?? id}」を Layer ${layer} に適用しました`);
+    setApplied(t('play.tools.textureApplied', { label: definition?.label ?? id, layer }));
   };
 
   return (
     <section>
-      <SectionTitle icon={<Grid3x3 size={12} />}>Texture Pack · モノクロ質感パック</SectionTitle>
+      <SectionTitle icon={<Grid3x3 size={12} />}>{t('play.tools.texturePackTitle')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        白黒の模様を粒子の形として使えます。タイルを選ぶと、その模様が選んだレイヤーの発生源（画像）になります。運動や描画は現在の設定のままです。
+        {t('play.tools.texturePackDescription')}
       </p>
       <div className="flex items-center gap-2 mb-3">
         <select
@@ -2039,13 +2045,13 @@ export const TexturePackSection: React.FC<{
           onChange={(event) => setLayer(Number(event.target.value) as 2 | 3)}
           className="bg-white/5 border border-white/10 rounded px-2 py-2 text-xs outline-none focus:border-white/40"
         >
-          <option value={2} className="bg-neutral-900">Layer 2 に適用</option>
-          <option value={3} className="bg-neutral-900">Layer 3 に適用</option>
+          <option value={2} className="bg-neutral-900">{t('play.tools.applyToLayer2')}</option>
+          <option value={3} className="bg-neutral-900">{t('play.tools.applyToLayer3')}</option>
         </select>
         {applied && <p className="text-[11px] text-white/55">{applied}</p>}
       </div>
       <div className="mb-3 rounded border border-white/10 bg-black/20 p-2">
-        <div className="mb-2 text-[9px] uppercase tracking-widest text-white/40">雲ノイズの生成パラメータ（Phase AD）</div>
+        <div className="mb-2 text-[9px] uppercase tracking-widest text-white/40">{t('play.tools.textureNoiseParamsHeading')}</div>
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={config.textureNoiseKind}
@@ -2053,12 +2059,12 @@ export const TexturePackSection: React.FC<{
             disabled={isPublicLibrary}
             className="bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40 disabled:opacity-40"
           >
-            <option value="value" className="bg-neutral-900">Value（なめらか）</option>
-            <option value="ridge" className="bg-neutral-900">Ridge（稜線）</option>
-            <option value="turbulence" className="bg-neutral-900">Turbulence（乱流）</option>
+            <option value="value" className="bg-neutral-900">{t('play.tools.textureNoiseValue')}</option>
+            <option value="ridge" className="bg-neutral-900">{t('play.tools.textureNoiseRidge')}</option>
+            <option value="turbulence" className="bg-neutral-900">{t('play.tools.textureNoiseTurbulence')}</option>
           </select>
           <label className="flex items-center gap-1 text-[10px] text-white/50">
-            周期
+            {t('play.tools.textureNoisePeriod')}
             <input
               type="number"
               min={1}
@@ -2071,7 +2077,7 @@ export const TexturePackSection: React.FC<{
             />
           </label>
           <label className="flex items-center gap-1 text-[10px] text-white/50">
-            オクターブ
+            {t('play.tools.textureNoiseOctaves')}
             <input
               type="number"
               min={1}
@@ -2084,7 +2090,7 @@ export const TexturePackSection: React.FC<{
             />
           </label>
           <label className="flex items-center gap-1 text-[10px] text-white/50">
-            シード
+            {t('play.tools.textureNoiseSeed')}
             <input
               type="number"
               min={0}
@@ -2097,7 +2103,7 @@ export const TexturePackSection: React.FC<{
             />
           </label>
         </div>
-        <p className="mt-1 text-[10px] text-white/35">既定（Value／周期4／オクターブ3／シード0）は従来の雲ノイズと完全一致します。シードを変えると雲の配置が変わります（適用はタイルの再クリックで反映）。</p>
+        <p className="mt-1 text-[10px] text-white/35">{t('play.tools.textureNoiseNote')}</p>
       </div>
       <div className="grid grid-cols-4 gap-2">
         {maps.map(({ definition, map }) => (
@@ -2115,10 +2121,9 @@ export const TexturePackSection: React.FC<{
           </button>
         ))}
       </div>
-      {isPublicLibrary && <p className="text-[11px] text-white/35 mt-2">公開ビルドでは適用できません。</p>}
+      {isPublicLibrary && <p className="text-[11px] text-white/35 mt-2">{t('play.tools.publicBuildUnavailable')}</p>}
       <p className="text-[10px] text-white/30 mt-2">
-        現在の Layer {layer} 発生源：{layer === 2 ? config.layer2Source : config.layer3Source}
-        {(layer === 2 ? config.layer2MediaLumaMap : config.layer3MediaLumaMap).length > 0 ? '（マップあり）' : ''}
+        {t('play.tools.dataCurrentSource', { layer, source: layer === 2 ? config.layer2Source : config.layer3Source, mapNote: (layer === 2 ? config.layer2MediaLumaMap : config.layer3MediaLumaMap).length > 0 ? t('play.tools.textureMapPresent') : '' })}
       </p>
     </section>
   );

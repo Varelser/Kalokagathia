@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { useT } from '../lib/i18n';
 import { Slider, Toggle } from './controlPanelParts';
 import { CUSTOM_FORCE_CTRL_EXAMPLE, CUSTOM_FORCE_EXAMPLE, useCustomForceStatus } from '../lib/gpgpuCustomForce';
 import { extractCustomForceControls, resolveCtrlValues } from '../lib/gpgpuCustomForceControls';
@@ -9,6 +10,7 @@ import type { ParticleConfig } from '../types';
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
 
 export const CustomForceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const t = useT();
   const status = useCustomForceStatus();
   const [draft, setDraft] = React.useState(config.gpgpuCustomForceCode);
   const dirty = draft !== config.gpgpuCustomForceCode;
@@ -27,8 +29,8 @@ export const CustomForceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ co
     <div className="mt-4 border-t border-white/10 pt-4">
       <Toggle label="Custom Force (GLSL)" value={config.gpgpuCustomForceEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuCustomForceEnabled', v)} />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        速度シミュレーションの最後に自分の GLSL を差し込みます（WebGL 経路）。pos / vel（vec3）、uTime / uDelta（float）が読めます。vel に加算してください。コンパイル確認を通ったコードだけが差し替わります。
-        <br />スライダー宣言: <span className="font-mono">float speed = ctrl("speed", 0.0, 5.0, 1.0);</span> のように書くと、適用後にスライダーが自動生成され、値が uniform（uCtrl_speed）として渡ります。
+        {t('global.gpgpuForcesCustom.description')}
+        <br />{t('global.gpgpuForcesCustom.sliderDeclarationIntro')} <span className="font-mono">float speed = ctrl("speed", 0.0, 5.0, 1.0);</span>{t('global.gpgpuForcesCustom.sliderDeclarationOutro')}
       </div>
       {config.gpgpuCustomForceEnabled && (
         <>
@@ -38,9 +40,9 @@ export const CustomForceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ co
             spellCheck={false}
             rows={7}
             className="mt-2 w-full rounded bg-black/40 border border-white/15 p-2 font-mono text-[10px] leading-relaxed text-white/85 outline-none focus:border-white/40"
-            placeholder={'// 例: vel.y += sin(pos.x * 0.05 + uTime) * 20.0 * uDelta;'}
+            placeholder={t('global.gpgpuForcesCustom.placeholder')}
           />
-          <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">Logos Deform Presets (名前付き変形)</div>
+          <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuForcesCustom.logosPresets')}</div>
           <div className="flex flex-wrap gap-2">
             {VEX_PRESETS.map((preset) => (
               <button
@@ -54,7 +56,7 @@ export const CustomForceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ co
             ))}
           </div>
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-            Kinetix の Logos 変形4種を Custom Force のプリセットとして読み込みます（押すと即適用）。変形先の位置へ速度を寄せる方式で、他のフォースと併用できます。
+            {t('global.gpgpuForcesCustom.logosNote')}
           </div>
           <div className="mt-2 flex items-center gap-2">
             <button
@@ -62,25 +64,25 @@ export const CustomForceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ co
               disabled={!dirty}
               className="px-3 py-1.5 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors disabled:opacity-40"
             >
-              適用
+              {t('global.gpgpuForcesCustom.apply')}
             </button>
             <button
               onClick={() => setDraft(CUSTOM_FORCE_EXAMPLE)}
               className="px-3 py-1.5 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors"
             >
-              例を読み込む
+              {t('global.gpgpuForcesCustom.loadExample')}
             </button>
             <button
               onClick={() => setDraft(CUSTOM_FORCE_CTRL_EXAMPLE)}
               className="px-3 py-1.5 rounded-full border border-white/25 text-white/80 text-[10px] font-bold uppercase tracking-widest hover:bg-white/10 transition-colors"
             >
-              ctrl例を読み込む
+              {t('global.gpgpuForcesCustom.loadCtrlExample')}
             </button>
-            {dirty && <span className="text-[10px] text-amber-200/80">未適用の変更があります</span>}
+            {dirty && <span className="text-[10px] text-amber-200/80">{t('global.gpgpuForcesCustom.unappliedChanges')}</span>}
           </div>
           {appliedCtrls.decls.length > 0 && (
             <div className="mt-3 border-t border-white/10 pt-3">
-              <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">Custom Controls (ctrl宣言)</div>
+              <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuForcesCustom.customControls')}</div>
               {appliedCtrls.decls.map((decl) => (
                 <Slider
                   key={decl.id}
@@ -95,14 +97,14 @@ export const CustomForceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ co
             </div>
           )}
           {!appliedCtrls.ok && (
-            <p className="mt-2 text-[10px] leading-relaxed text-red-300/90">ctrl宣言エラー: {appliedCtrls.error}</p>
+            <p className="mt-2 text-[10px] leading-relaxed text-red-300/90">{t('global.gpgpuForcesCustom.ctrlError', { error: appliedCtrls.error ?? '' })}</p>
           )}
           {dirty && draftCtrlCount !== appliedCtrls.decls.length && (
-            <p className="mt-1 text-[9px] leading-relaxed text-white/40">下書きには ctrl 宣言が {draftCtrlCount} 件あります（「適用」でスライダーに反映されます）。</p>
+            <p className="mt-1 text-[9px] leading-relaxed text-white/40">{t('global.gpgpuForcesCustom.draftCtrlNote', { count: draftCtrlCount })}</p>
           )}
-          {status.state === 'active' && <p className="mt-2 text-[10px] text-emerald-200/80">カスタムフォース適用中</p>}
+          {status.state === 'active' && <p className="mt-2 text-[10px] text-emerald-200/80">{t('global.gpgpuForcesCustom.active')}</p>}
           {status.state === 'error' && (
-            <p className="mt-2 text-[10px] leading-relaxed text-red-300/90">適用できませんでした（前のシェーダを維持しています）: {status.message}</p>
+            <p className="mt-2 text-[10px] leading-relaxed text-red-300/90">{t('global.gpgpuForcesCustom.applyError', { message: status.message })}</p>
           )}
         </>
       )}
@@ -126,6 +128,7 @@ const SIMPLE_LFO_TARGETS: { value: keyof ParticleConfig; label: string }[] = [
 ];
 
 export const SimpleLfoBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const t = useT();
   // WP9 Phase C: resolved setup (config key `modulationSetup`
   // when authored, the localStorage store otherwise); edits
   // write into the config key like the Play tab editor.
@@ -151,9 +154,9 @@ export const SimpleLfoBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ conf
   };
   return (
     <div className="mt-4 border-t border-white/10 pt-4">
-      <Toggle label="Simple LFO (簡易LFO)" value={enabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => write({ on: v })} />
+      <Toggle label={t('global.gpgpuForcesCustom.simpleLfo')} value={enabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => write({ on: v })} />
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        1つのパラメータを正弦波で揺らす簡易版です（Kinetix の LFO の見せ方）。実体はモジュレーション基盤の LFO 0 + 専用ルートで、Play タブの詳細なルーティングと併存します。
+        {t('global.gpgpuForcesCustom.simpleLfoNote')}
       </div>
       {enabled && route && (
         <>
@@ -168,7 +171,7 @@ export const SimpleLfoBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ conf
             ))}
           </select>
           <Slider label="Rate (Hz)" value={lfo.rate} min={0.05} max={3} step={0.05} onChange={(v) => write({ rate: v })} />
-          <Slider label="Amount (深さ)" value={route.depth} min={0} max={1} step={0.01} onChange={(v) => write({ depth: v })} />
+          <Slider label={t('global.gpgpuForcesCustom.amount')} value={route.depth} min={0} max={1} step={0.01} onChange={(v) => write({ depth: v })} />
         </>
       )}
     </div>

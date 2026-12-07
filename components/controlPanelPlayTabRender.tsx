@@ -11,6 +11,7 @@ import { effectivePositionWithParents } from '../lib/sourceHierarchy';
 import { Slider } from './controlPanelParts';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { SectionTitle } from './controlPanelPlayTabShared';
+import { useT } from '../lib/i18n';
 
 // App version handed to the deterministic renderer for its render.json
 // manifest. Keep in sync with package.json "version" (the renderer must
@@ -21,11 +22,11 @@ export const KALOKAGATHIA_APP_VERSION = '2.12.0';
 // captures at the canvas's current size (the pre-Phase-C behaviour);
 // the others resize the renderer for the duration of the job.
 export const DETERMINISTIC_RESOLUTION_PRESETS = [
-  { id: 'canvas', label: '現在のキャンバス', width: 0, height: 0 },
-  { id: '1920x1080', label: '1920×1080 (16:9)', width: 1920, height: 1080 },
-  { id: '3840x2160', label: '3840×2160 (4K)', width: 3840, height: 2160 },
-  { id: '1080x1920', label: '1080×1920 (9:16)', width: 1080, height: 1920 },
-  { id: '1080x1080', label: '1080×1080 (1:1)', width: 1080, height: 1080 },
+  { id: 'canvas', labelId: 'play.render.resolutionCanvas', width: 0, height: 0 },
+  { id: '1920x1080', labelId: 'play.render.resolution1920x1080', width: 1920, height: 1080 },
+  { id: '3840x2160', labelId: 'play.render.resolution3840x2160', width: 3840, height: 2160 },
+  { id: '1080x1920', labelId: 'play.render.resolution1080x1920', width: 1080, height: 1920 },
+  { id: '1080x1080', labelId: 'play.render.resolution1080x1080', width: 1080, height: 1080 },
 ] as const;
 
 export type DeterministicResolutionPresetId = (typeof DETERMINISTIC_RESOLUTION_PRESETS)[number]['id'];
@@ -37,31 +38,32 @@ export type DeterministicResolutionPresetId = (typeof DETERMINISTIC_RESOLUTION_P
  * changes the config or the render.
  */
 const MotionReviewFindingsList: React.FC = () => {
+  const t = useT();
   const [, setTick] = React.useState(0);
   React.useEffect(() => subscribeMotionReviewFindings(() => setTick((t) => t + 1)), []);
   const findings = getMotionReviewFindings();
   if (findings.length === 0) return null;
-  const kindLabel = (kind: string) => (kind === 'loop-pop' ? 'Loop Pop （巻き戻しの跳び）' : kind === 'loop-drift' ? 'Loop Drift （周期ずれ）' : kind);
+  const kindLabel = (kind: string) => (kind === 'loop-pop' ? t('play.render.motionKindLoopPop') : kind === 'loop-drift' ? t('play.render.motionKindLoopDrift') : kind);
   return (
     <div className="mt-2 rounded border border-white/10 p-2">
       <div className="mb-1 flex items-center justify-between">
-        <div className="text-[9px] uppercase tracking-widest opacity-60">Motion Review 所見</div>
-        <button type="button" className="text-[10px] text-white/50 underline" onClick={() => clearMotionReviewFindings()}>消去</button>
+        <div className="text-[9px] uppercase tracking-widest opacity-60">{t('play.render.motionHeading')}</div>
+        <button type="button" className="text-[10px] text-white/50 underline" onClick={() => clearMotionReviewFindings()}>{t('global.gpgpuForcesMorph.eraseSaved')}</button>
       </div>
       <ul className="space-y-1">
         {findings.slice(0, 12).map((f) => (
           <li key={f.id} className="text-[11px] leading-relaxed text-white/70">
             <span className={f.severity === 'warn' ? 'text-amber-300' : 'text-white/50'}>
-              {f.severity === 'warn' ? '▲' : '・'} {kindLabel(f.kind)}
+              {f.severity === 'warn' ? '▲' : t('play.render.motionBullet')} {kindLabel(f.kind)}
             </span>
-            {' '}フレーム {f.frameStart}→{f.frameEnd} / 平均差 {f.value.toFixed(2)}
-            {f.ratio !== null && ` / 不一致 ${(f.ratio * 100).toFixed(2)}%`}
+            {' '}{t('play.render.motionFrameLine', { frameStart: f.frameStart, frameEnd: f.frameEnd, value: f.value.toFixed(2) })}
+            {f.ratio !== null && t('play.render.motionMismatchPart', { ratio: (f.ratio * 100).toFixed(2) })}
             <span className="text-white/50"> — {f.note}</span>
           </li>
         ))}
       </ul>
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        所見はこのセッションのメモリ内だけに記録され、設定や保存データは変更しません（小版：記録と提示のみ）。
+        {t('play.render.motionNote')}
       </div>
     </div>
   );
@@ -71,6 +73,7 @@ export const DeterministicRenderControls: React.FC<{
   config: ParticleConfig;
   updateConfig: ControlPanelContentProps['updateConfig'];
 }> = ({ config, updateConfig }) => {
+  const t = useT();
   const [seconds, setSeconds] = React.useState(3);
   const [fps, setFps] = React.useState(24);
   const [format, setFormat] = React.useState<'zip' | VideoFormat>('zip');
@@ -114,7 +117,7 @@ export const DeterministicRenderControls: React.FC<{
   const startRender = async () => {
     if (rendering) return;
     if (videoBlockedByBackground) {
-      setRenderStatus('透過系の背景モードは動画（WebM／MP4）では書き出せません。形式を PNG連番 ZIP にするか、背景を「背景あり（従来）」にしてください。');
+      setRenderStatus(t('play.render.statusBgVideoBlocked'));
       return;
     }
     setRendering(true);
@@ -138,9 +141,9 @@ export const DeterministicRenderControls: React.FC<{
       loopMode,
     };
     const loopStatusText = () => (measuredLoop
-      ? ` ループ継ぎ目（1周期後のプローブ vs 先頭）: 平均差分 ${measuredLoop.seamDriftMeanAbsDiff.toFixed(2)} / 不一致ピクセル ${(measuredLoop.seamDriftMismatchRatio * 100).toFixed(2)}% / 最大 ${measuredLoop.seamMaxAbsDiff}。`
+      ? t('play.render.loopSeamStatus', { mean: measuredLoop.seamDriftMeanAbsDiff.toFixed(2), mismatch: (measuredLoop.seamDriftMismatchRatio * 100).toFixed(2), max: measuredLoop.seamMaxAbsDiff })
       : '');
-    setRenderStatus('決定的レンダリングを開始します…');
+    setRenderStatus(t('play.render.statusStarting'));
     try {
       if (format === 'zip') {
         let partTotal = 1;
@@ -152,42 +155,42 @@ export const DeterministicRenderControls: React.FC<{
           );
           setRenderStatus(
             part.partCount > 1
-              ? `パート ${part.part} / ${part.partCount} をダウンロードしました（フレーム ${part.firstFrame + 1}〜${part.firstFrame + part.frames}）。残りをレンダリング中…`
-              : 'ZIP をダウンロードしました。',
+              ? t('play.render.statusPartDownloaded', { part: part.part, partCount: part.partCount, first: part.firstFrame + 1, last: part.firstFrame + part.frames })
+              : t('play.render.statusZipDownloaded'),
           );
         };
         await renderDeterministicSequence(
           { fps, frames, warmupFrames: DEFAULT_WARMUP_FRAMES, appVersion: KALOKAGATHIA_APP_VERSION, backgroundMode, ...jobExtras },
           (done, total) => {
-            setRenderStatus(`レンダリング中… ${done} / ${total} フレーム`);
+            setRenderStatus(t('play.render.statusRenderingFrames', { done, total }));
           },
           downloadPart,
           onLoopMeasured,
         );
         setRenderStatus(
           partTotal > 1
-            ? `${frames} フレームを ${partTotal} 個の ZIP パートに分けて書き出しました（${fps}fps 固定ステップ・ウォームアップ ${DEFAULT_WARMUP_FRAMES} フレーム）。各パートのフレーム番号は通し番号なので、同じフォルダに展開すれば1本の連番になります。ffmpeg -framerate ${fps} -i frame-%04d.png などで動画化できます。${loopStatusText()}`
-            : `${frames} フレームを ZIP に書き出しました（${fps}fps 固定ステップ・ウォームアップ ${DEFAULT_WARMUP_FRAMES} フレーム）。ffmpeg -framerate ${fps} -i frame-%04d.png などで動画化できます。${loopStatusText()}`,
+            ? t('play.render.statusExportedParts', { frames, partTotal, fps, warmup: DEFAULT_WARMUP_FRAMES, loop: loopStatusText() })
+            : t('play.render.statusExportedZip', { frames, fps, warmup: DEFAULT_WARMUP_FRAMES, loop: loopStatusText() }),
         );
       } else {
         const video = await renderDeterministicVideo(
           { fps, frames, warmupFrames: DEFAULT_WARMUP_FRAMES, appVersion: KALOKAGATHIA_APP_VERSION, backgroundMode, ...jobExtras },
           format,
           (done, total) => {
-            setRenderStatus(`レンダリング／エンコード中… ${done} / ${total} フレーム`);
+            setRenderStatus(t('play.render.statusEncodingFrames', { done, total }));
           },
           onLoopMeasured,
         );
         download(video, `monosphere-render.${format}`);
         setRenderStatus(
-          `${frames} フレームを ${format.toUpperCase()} 動画に書き出しました（${fps}fps 固定ステップ・フレーム時刻ちょうど・ウォームアップ ${DEFAULT_WARMUP_FRAMES} フレーム）。${loopStatusText()}`,
+          t('play.render.statusExportedVideo', { frames, format: format.toUpperCase(), fps, warmup: DEFAULT_WARMUP_FRAMES, loop: loopStatusText() }),
         );
       }
     } catch (error) {
       if (error instanceof VideoEncodeUnsupportedError) {
-        setRenderStatus('このブラウザではその動画形式のエンコード（WebCodecs）に対応していません。PNG連番（ZIP）なら書き出せます。');
+        setRenderStatus(t('play.render.statusVideoUnsupported'));
       } else {
-        setRenderStatus('レンダリングに失敗しました。シーンが表示されている状態でもう一度お試しください。');
+        setRenderStatus(t('play.render.statusRenderFailed'));
       }
     } finally {
       setRendering(false);
@@ -196,14 +199,14 @@ export const DeterministicRenderControls: React.FC<{
 
   return (
     <div className="mt-5 rounded-xl border border-white/10 bg-white/5 p-3 space-y-3">
-      <p className="text-[11px] font-semibold tracking-wide">Deterministic Render · 決定的レンダリング</p>
+      <p className="text-[11px] font-semibold tracking-wide">{t('play.render.heading')}</p>
       <p className="text-[11px] leading-relaxed text-white/45">
-        シーンを初期状態に組み直し、時計を 0 に戻して、1フレーム = 1/{fps} 秒の固定ステップで進めながら PNG 連番を書き出します。機械の速さに依存せず、フレーム i は常にシミュレーション時刻 (i+1)/{fps} 秒の絵になります（通常の動画書き出しは実時間録画のため再現しません）。GPGPU の初期状態はシードで決まります。時間で動くオーバーレイ（テンポラルプロファイル／モジュレーション／音反応）は再現の範囲外なので、厳密な再現が必要なときは切ってください。GPUシミュレーションの粒子単位の完全一致は GPU の浮動小数点の決定性にも依存します（ソフトウェアGL環境では形状・個数・タイミングが一致しても粒子単位で数%ずれることを確認済み）。
+        {t('play.render.intro1', { fps })}
       </p>
       <p className="text-[11px] leading-relaxed text-white/45">
-        解像度は「現在のキャンバス」かプリセット（1920×1080 / 3840×2160 / 1080×1920 / 1080×1080）から選べます。プリセット選択時はレンダリング中だけその解像度に切り替わり、実解像度とプリセット名は各 ZIP の render.json に記録されます。撮影前に点火直後の過渡をやり過ごすため、最初の {DEFAULT_WARMUP_FRAMES} フレームは撮影せずにステップだけ進めます（ウォームアップ。フレーム i のシミュレーション時刻は ({DEFAULT_WARMUP_FRAMES}+i+1)/{fps} 秒になります）。PNG連番（ZIP）は最大 {MAX_DETERMINISTIC_FRAMES} フレームまで、600フレームごとにパート分割して順次ダウンロードします。動画（WebM／MP4）は全フレームをメモリに保持するため最大 {MAX_DETERMINISTIC_VIDEO_FRAMES} フレームまでです{capped ? `（現在の設定は上限で ${frames} フレームに制限されています）` : ''}。
+        {t('play.render.intro2', { warmup: DEFAULT_WARMUP_FRAMES, fps, maxFrames: MAX_DETERMINISTIC_FRAMES, maxVideoFrames: MAX_DETERMINISTIC_VIDEO_FRAMES, cappedSuffix: capped ? t('play.render.intro2CappedSuffix', { frames }) : '' })}
       </p>
-      <Slider label="Seconds · 長さ（秒）" value={seconds} min={1} max={30} step={1} onChange={setSeconds} />
+      <Slider label={t('play.render.secondsLabel')} value={seconds} min={1} max={30} step={1} onChange={setSeconds} />
       <div className="flex items-center gap-2">
         <span className="text-[11px] text-white/50">FPS</span>
         {([12, 24, 30, 60] as const).map((option) => (
@@ -218,34 +221,34 @@ export const DeterministicRenderControls: React.FC<{
         <span className="ml-auto font-mono text-[10px] text-white/40">{frames} frames</span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[11px] text-white/50">解像度</span>
+        <span className="text-[11px] text-white/50">{t('play.render.resolutionLabel')}</span>
         {DETERMINISTIC_RESOLUTION_PRESETS.map((option) => (
           <button
             key={option.id}
             onClick={() => setResolution(option.id)}
             className={`px-3 py-1 rounded-full text-[10px] font-bold ${resolution === option.id ? 'bg-white text-black' : 'bg-white/10 text-white/60'}`}
           >
-            {option.label}
+            {t(option.labelId)}
           </button>
         ))}
       </div>
       {resolution === '3840x2160' && isVideo && (
         <p className="text-[11px] leading-relaxed text-amber-200/80">
-          4K 動画は全フレームをメモリに保持するため非常に重くなります。長尺では PNG連番 ZIP を推奨します。
+          {t('play.render.video4kWarning')}
         </p>
       )}
       <div className="flex items-center gap-2">
-        <span className="text-[11px] text-white/50">形式</span>
+        <span className="text-[11px] text-white/50">{t('play.render.formatLabel')}</span>
         {([
-          { val: 'zip', label: 'PNG連番 ZIP' },
-          { val: 'webm', label: 'WebM 動画' },
-          { val: 'mp4', label: 'MP4 動画' },
+          { val: 'zip', label: t('play.render.formatZip') },
+          { val: 'webm', label: t('play.render.formatWebm') },
+          { val: 'mp4', label: t('play.render.formatMp4') },
         ] as const).map((option) => (
           <button
             key={option.val}
             onClick={() => setFormat(option.val)}
             disabled={backgroundMode !== 'opaque' && option.val !== 'zip'}
-            title={backgroundMode !== 'opaque' && option.val !== 'zip' ? '透過系の背景モードは PNG連番 ZIP 専用です' : undefined}
+            title={backgroundMode !== 'opaque' && option.val !== 'zip' ? t('play.render.formatTitleBgZipOnly') : undefined}
             className={`px-3 py-1 rounded-full text-[10px] font-bold disabled:cursor-not-allowed disabled:opacity-30 ${format === option.val ? 'bg-white text-black' : 'bg-white/10 text-white/60'}`}
           >
             {option.label}
@@ -253,17 +256,17 @@ export const DeterministicRenderControls: React.FC<{
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[11px] text-white/50">背景</span>
+        <span className="text-[11px] text-white/50">{t('chrome.captionBackground')}</span>
         {([
-          { val: 'opaque', label: '背景あり（従来）' },
-          { val: 'transparent', label: '透過（PostFxなし）' },
-          { val: 'unmult', label: '透過 + PostFx（Lysis）' },
+          { val: 'opaque', label: t('play.render.bgOpaque') },
+          { val: 'transparent', label: t('play.render.bgTransparent') },
+          { val: 'unmult', label: t('play.render.bgUnmult') },
         ] as const).map((option) => (
           <button
             key={option.val}
             onClick={() => updateConfig('deterministicBackgroundMode', option.val)}
             disabled={isVideo && option.val !== 'opaque'}
-            title={isVideo && option.val !== 'opaque' ? '動画は alpha を持てないため、透過系は PNG連番 ZIP 専用です' : undefined}
+            title={isVideo && option.val !== 'opaque' ? t('play.render.bgTitleVideoZipOnly') : undefined}
             className={`px-3 py-1 rounded-full text-[10px] font-bold disabled:cursor-not-allowed disabled:opacity-30 ${backgroundMode === option.val ? 'bg-white text-black' : 'bg-white/10 text-white/60'}`}
           >
             {option.label}
@@ -272,29 +275,29 @@ export const DeterministicRenderControls: React.FC<{
       </div>
       {backgroundMode === 'unmult' && (
         <p className="text-[11px] leading-relaxed text-white/45">
-          Lysis: 黒背景で PostFx 全段を効かせて描き、キャプチャ時に alpha = smoothstep(max(r,g,b)) を導出して非プリマルチプライで出します。Bloom の光も alpha 付きで残ります。PNG連番 ZIP 専用です。
+          {t('play.render.unmultNote')}
         </p>
       )}
       {backgroundMode === 'transparent' && (
         <p className="text-[11px] leading-relaxed text-white/45">
-          従来方式の透過: PostFx を通さずシーンを直接描くため、Bloom 等のポスト効果は乗りません。PNG連番 ZIP 専用です。
+          {t('play.render.transparentNote')}
         </p>
       )}
       {videoBlockedByBackground && (
         <p className="text-[11px] leading-relaxed text-amber-200/80">
-          現在は透過系の背景モードと動画形式が組み合わさっています（プリセット読込等で変わった場合）。動画は alpha を持てないため、この組合せでは書き出せません。
+          {t('play.render.bgVideoComboWarning')}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[11px] text-white/50">ループ</span>
+        <span className="text-[11px] text-white/50">{t('play.render.loopLabel')}</span>
         <button
           onClick={() => setLoopMode((prev) => !prev)}
           className={`px-3 py-1 rounded-full text-[10px] font-bold ${loopMode ? 'bg-white text-black' : 'bg-white/10 text-white/60'}`}
         >
-          {loopMode ? '継ぎ目計測 ON' : '継ぎ目計測 OFF'}
+          {loopMode ? t('play.render.loopMeasureOn') : t('play.render.loopMeasureOff')}
         </button>
         <span className="text-[10px] leading-relaxed text-white/40">
-          ON では最終フレームの後に1周期分進めたプローブを描き、先頭フレームとの差分（ドリフト）を計測して結果と render.json に記録します。時間駆動の要素は周期が一致すれば差分≈0 になりますが、状態を持つシミュレーション（GPGPU 等）は蓄積するため、これは保証ではなく計測値です。シーン全体の回転速度（表示設定）も動きの一部です — ループさせる場合は、書き出し長でちょうど整数周する速度にするか 0 にしてください（既定の 0.001 rad/frame のままだと継ぎ目がずれます）。
+          {t('play.render.loopNote')}
         </span>
       </div>
       <button
@@ -302,17 +305,17 @@ export const DeterministicRenderControls: React.FC<{
         disabled={rendering || videoBlockedByBackground}
         className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors disabled:opacity-40"
       >
-        {rendering ? 'レンダリング中…' : format === 'zip' ? 'PNG連番を書き出す（ZIP）' : `${format.toUpperCase()} 動画を書き出す`}
+        {rendering ? t('play.render.renderingBusy') : format === 'zip' ? t('play.render.exportPngZip') : t('play.render.exportVideo', { format: format.toUpperCase() })}
       </button>
       {renderStatus && <p className="text-[11px] text-white/55">{renderStatus}</p>}
       {loopReport && (
         <p className="text-[11px] leading-relaxed text-white/55">
-          ループ継ぎ目計測（{loopReport.periodFrames} フレーム = {loopReport.periodSeconds.toFixed(2)} 秒周期）:
-          ドリフト（1周期後 vs 先頭）平均 {loopReport.seamDriftMeanAbsDiff.toFixed(2)} / 不一致 {(loopReport.seamDriftMismatchRatio * 100).toFixed(2)}% / 最大 {loopReport.seamMaxAbsDiff}、
-          ジャンプ（末尾 vs 先頭）平均 {loopReport.seamJumpMeanAbsDiff.toFixed(2)} / 不一致 {(loopReport.seamJumpMismatchRatio * 100).toFixed(2)}%。
+          {t('play.render.loopReportLine1', { periodFrames: loopReport.periodFrames, periodSeconds: loopReport.periodSeconds.toFixed(2) })}
+          {t('play.render.loopReportDrift', { mean: loopReport.seamDriftMeanAbsDiff.toFixed(2), mismatch: (loopReport.seamDriftMismatchRatio * 100).toFixed(2), max: loopReport.seamMaxAbsDiff })}
+          {t('play.render.loopReportJump', { mean: loopReport.seamJumpMeanAbsDiff.toFixed(2), mismatch: (loopReport.seamJumpMismatchRatio * 100).toFixed(2) })}
           {loopReport.seamDriftMeanAbsDiff < 0.5
-            ? 'ドリフトはほぼ 0 で、この長さでは継ぎ目なくループします。'
-            : 'ドリフトが残っています（状態を持つシミュレーションの蓄積）。継ぎ目が目立つ場合は編集側のクロスフェードが対処になります。'}
+            ? t('play.render.loopReportDriftNearZero')
+            : t('play.render.loopReportDriftRemains')}
         </p>
       )}
       <MotionReviewFindingsList />
@@ -327,6 +330,7 @@ export const PerformanceSection: React.FC<{
   config: ParticleConfig;
   onApplyConfig?: ControlPanelContentProps['onApplyConfig'];
 }> = ({ config, onApplyConfig }) => {
+  const t = useT();
   const [isRecording, setIsRecording] = React.useState(false);
   const [take, setTake] = React.useState<PerformanceTake | null>(null);
   const [recordElapsed, setRecordElapsed] = React.useState(0);
@@ -439,13 +443,13 @@ export const PerformanceSection: React.FC<{
   const handleImportTake = async (file: File) => {
     const parsed = parseTake(await file.text());
     if (!parsed) {
-      setExportNote('テイクファイルを読み込めませんでした');
+      setExportNote(t('play.render.perfImportFailed'));
       return;
     }
     setIsPlaying(false);
     setTake(parsed);
     setPlayhead(0);
-    setExportNote(`テイクを読み込みました（${parsed.frames.length} フレーム）`);
+    setExportNote(t('play.render.perfImported', { frames: parsed.frames.length }));
   };
 
   // Export the take through the deterministic render pipeline: the take
@@ -478,7 +482,7 @@ export const PerformanceSection: React.FC<{
           backgroundMode: 'opaque',
           applyAt: (tSec: number) => onApplyConfig(reconstructInterpolatedAt(take, Math.max(0, (tSec - warmupSeconds) * 1000))),
         },
-        (done, total) => setExportNote(`決定論的書き出し中 ${done}/${total}`),
+        (done, total) => setExportNote(t('play.render.perfDeterministicProgress', { done, total })),
         (part) => {
           partTotal = part.partCount;
           const url = URL.createObjectURL(part.blob);
@@ -491,9 +495,9 @@ export const PerformanceSection: React.FC<{
           URL.revokeObjectURL(url);
         },
       );
-      setExportNote(`決定論的書き出しが完了しました（${frames} フレーム / 30fps${partTotal > 1 ? `、${partTotal} パートに分割` : ''}${truncated ? `、上限 ${MAX_DETERMINISTIC_FRAMES} フレームで打ち切り` : ''}）`);
+      setExportNote(t('play.render.perfDeterministicDone', { frames, parts: partTotal > 1 ? t('play.render.perfDeterministicPartsSuffix', { partTotal }) : '', truncated: truncated ? t('play.render.perfDeterministicTruncatedSuffix', { max: MAX_DETERMINISTIC_FRAMES }) : '' }));
     } catch {
-      setExportNote('決定論的書き出しに失敗しました');
+      setExportNote(t('play.render.perfDeterministicFailed'));
     } finally {
       setExportBusy(false);
     }
@@ -504,9 +508,9 @@ export const PerformanceSection: React.FC<{
 
   return (
     <section>
-      <SectionTitle icon={<Video size={12} />}>Performance · 演奏の記録</SectionTitle>
+      <SectionTitle icon={<Video size={12} />}>{t('play.render.perfHeading')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        マクロや XY パッド、MIDI、プリセット切替の動きをそのまま録画して、再生・スクラブできます（最大2分）。キーフレームの時刻変更・削除ができるタイムライン編集、補間再生、テイクの JSON 書き出し/読み込み、決定論的レンダリングでの PNG 連番書き出しに対応します。
+        {t('play.render.perfIntro')}
       </p>
       <div className="flex flex-wrap items-center gap-2 mb-3">
         {!isRecording ? (
@@ -514,19 +518,19 @@ export const PerformanceSection: React.FC<{
             onClick={startRecording}
             className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors"
           >
-            ● 録画開始
+            {t('play.render.perfRecordStart')}
           </button>
         ) : (
           <button
             onClick={stopRecording}
             className="px-4 py-2 rounded-full bg-red-400 text-black text-[10px] font-bold uppercase tracking-widest hover:bg-red-300 transition-colors"
           >
-            ■ 録画停止（{formatTime(recordElapsed)}）
+            {t('play.render.perfRecordStop', { time: formatTime(recordElapsed) })}
           </button>
         )}
         {take && !isRecording && (
           <span className="text-[11px] text-white/55">
-            テイク：{formatTime(take.durationMs)} / {take.frames.length} フレーム
+            {t('play.render.perfTakeInfo', { duration: formatTime(take.durationMs), frames: take.frames.length })}
           </span>
         )}
       </div>
@@ -539,14 +543,14 @@ export const PerformanceSection: React.FC<{
                 disabled={!canPlay}
                 className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors disabled:opacity-40"
               >
-                ▶ 再生
+                {t('play.render.perfPlay')}
               </button>
             ) : (
               <button
                 onClick={() => setIsPlaying(false)}
                 className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors"
               >
-                ❚❚ 一時停止
+                {t('play.render.perfPause')}
               </button>
             )}
             <button
@@ -555,17 +559,17 @@ export const PerformanceSection: React.FC<{
                 loop ? 'border-white/60 text-white' : 'border-white/15 text-white/40'
               }`}
             >
-              ループ {loop ? 'ON' : 'OFF'}
+              {t('play.render.loopLabel')} {loop ? 'ON' : 'OFF'}
             </button>
             <button
               onClick={() => setInterpolate((prev) => !prev)}
               data-testid="take-interpolate"
-              title="数値キーをキーフレーム間でなめらかに補間して再生します"
+              title={t('play.render.perfInterpolateTitle')}
               className={`px-3 py-2 rounded-full border text-[10px] uppercase tracking-widest transition-colors ${
                 interpolate ? 'border-white/60 text-white' : 'border-white/15 text-white/40'
               }`}
             >
-              補間再生 {interpolate ? 'ON' : 'OFF'}
+              {t('play.render.perfInterpolate')} {interpolate ? 'ON' : 'OFF'}
             </button>
             <button
               onClick={() => {
@@ -575,7 +579,7 @@ export const PerformanceSection: React.FC<{
               }}
               className="px-3 py-2 rounded-full border border-white/15 text-[10px] uppercase tracking-widest text-white/40 hover:bg-white/10"
             >
-              テイクを消す
+              {t('play.render.perfClearTake')}
             </button>
             <span className="font-mono text-[11px] text-white/50">
               {formatTime(playhead)} / {formatTime(take.durationMs)}
@@ -589,13 +593,13 @@ export const PerformanceSection: React.FC<{
             value={Math.min(playhead, take.durationMs)}
             onChange={(event) => scrub(Number(event.target.value))}
             className="w-full accent-white"
-            aria-label="再生位置（スクラブ）"
+            aria-label={t('play.render.perfScrubAria')}
           />
           <p className="text-[10px] text-white/30">
-            スライダーを動かすと、その瞬間の状態にスクラブできます。再生は録画開始時点の設定から始まります。
+            {t('play.render.perfScrubNote')}
           </p>
           <div className="border-t border-white/10 pt-3">
-            <div className="mb-2 text-[10px] uppercase tracking-widest text-white/50">タイムライン編集（{take.frames.length} キーフレーム）</div>
+            <div className="mb-2 text-[10px] uppercase tracking-widest text-white/50">{t('play.render.perfTimelineHeading', { frames: take.frames.length })}</div>
             <div className="max-h-44 space-y-1 overflow-y-auto pr-1" data-testid="take-timeline">
               {take.frames.map((frame, index) => (
                 <div key={`${frame.t}-${index}`} className="flex items-center gap-2 rounded border border-white/10 bg-white/5 px-2 py-1">
@@ -607,22 +611,22 @@ export const PerformanceSection: React.FC<{
                     value={frame.t}
                     onChange={(event) => setTake((prev) => (prev ? shiftTakeFrame(prev, index, Number(event.target.value)) : prev))}
                     className="w-20 rounded bg-black/40 px-1 py-0.5 font-mono text-[10px] text-white/85 outline-none"
-                    aria-label="キーフレーム時刻 (ms)"
+                    aria-label={t('play.render.perfKeyframeTimeAria')}
                   />
                   <span className="flex-1 truncate text-[10px] text-white/50">
                     {Object.keys(frame.changes).slice(0, 3).join(', ')}
-                    {Object.keys(frame.changes).length > 3 ? ` ほか ${Object.keys(frame.changes).length - 3}` : ''}
+                    {Object.keys(frame.changes).length > 3 ? t('play.render.perfOthersSuffix', { count: Object.keys(frame.changes).length - 3 }) : ''}
                   </span>
                   <button
                     type="button"
                     onClick={() => setTake((prev) => (prev ? deleteTakeFrame(prev, index) : prev))}
                     className="rounded border border-white/15 px-2 py-0.5 text-[9px] uppercase tracking-widest text-white/60 hover:bg-white/10"
                   >
-                    削除
+                    {t('settings.delete')}
                   </button>
                 </div>
               ))}
-              {take.frames.length === 0 && <p className="text-[10px] text-white/35">キーフレームがありません。</p>}
+              {take.frames.length === 0 && <p className="text-[10px] text-white/35">{t('play.render.perfNoKeyframes')}</p>}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
@@ -632,14 +636,14 @@ export const PerformanceSection: React.FC<{
               data-testid="take-export-json"
               className="rounded border border-white/20 px-3 py-1.5 text-[10px] tracking-wider text-white/80 transition-colors hover:bg-white/10"
             >
-              テイクを書き出す（JSON）
+              {t('play.render.perfExportJson')}
             </button>
             <button
               type="button"
               onClick={() => takeFileRef.current?.click()}
               className="rounded border border-white/20 px-3 py-1.5 text-[10px] tracking-wider text-white/80 transition-colors hover:bg-white/10"
             >
-              テイクを読み込む
+              {t('play.render.perfImport')}
             </button>
             <input
               ref={takeFileRef}
@@ -659,7 +663,7 @@ export const PerformanceSection: React.FC<{
               data-testid="take-export-deterministic"
               className="rounded border border-white/20 px-3 py-1.5 text-[10px] tracking-wider text-white/80 transition-colors hover:bg-white/10 disabled:opacity-40"
             >
-              {exportBusy ? '書き出し中…' : '決定論的書き出し（PNG ZIP）'}
+              {exportBusy ? t('play.render.perfExportBusy') : t('play.render.perfExportDeterministic')}
             </button>
             {exportNote ? <span className="w-full text-[10px] text-emerald-300/90" data-testid="take-export-note">{exportNote}</span> : null}
           </div>
@@ -675,6 +679,7 @@ export const SourceEditorSection: React.FC<{
   config: ParticleConfig;
   updateConfig: ControlPanelContentProps['updateConfig'];
 }> = ({ config, updateConfig }) => {
+  const t = useT();
   const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
   const [layer, setLayer] = React.useState<SourceLayerIndex>(2);
   const [selected, setSelected] = React.useState(0);
@@ -744,9 +749,9 @@ export const SourceEditorSection: React.FC<{
 
   return (
     <section>
-      <SectionTitle icon={<LocateFixed size={12} />}>Source Editor · 発生源エディタ</SectionTitle>
+      <SectionTitle icon={<LocateFixed size={12} />}>{t('play.render.sourceHeading')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        発生源（エミッタ）の配置を真上から見た図で直接ドラッグできます。点は実際の配置（手動オフセット＋Spread の円環配置）を表し、ドラッグするとオフセットに換算して保存されます。高さは下のスライダーで調整します。
+        {t('play.render.sourceIntro')}
       </p>
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <select
@@ -762,14 +767,14 @@ export const SourceEditorSection: React.FC<{
           <option value={3} className="bg-neutral-900">Layer 3</option>
         </select>
         <span className="text-[11px] text-white/55">
-          発生源 {count} 個 / Spread {spread}
+          {t('play.render.sourceCountInfo', { count, spread })}
         </span>
         {spread !== 0 && (
           <button
             onClick={() => write(spreadKey, 0)}
             className="px-3 py-1.5 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10"
           >
-            Spread を 0 にする（絶対配置）
+            {t('play.render.sourceResetSpread')}
           </button>
         )}
       </div>
@@ -806,7 +811,7 @@ export const SourceEditorSection: React.FC<{
       <div className="space-y-2">
         <label className="block">
           <span className="block text-[10px] uppercase tracking-widest text-white/40 mb-1">
-            発生源 {validSelected + 1} の高さ Y（現在 {Math.round(selectedOffset.y)}）
+            {t('play.render.sourceHeightLabel', { index: validSelected + 1, y: Math.round(selectedOffset.y) })}
           </span>
           <input
             type="range"
@@ -823,7 +828,7 @@ export const SourceEditorSection: React.FC<{
         </label>
         <label className="block">
           <span className="block text-[10px] uppercase tracking-widest text-white/40 mb-1">
-            発生源 {validSelected + 1} の親（-1＝根／親なし、0以上＝その番号の発生源の実配置を加える）
+            {t('play.render.sourceParentLabel', { index: validSelected + 1 })}
           </span>
           <input
             type="number"
@@ -842,7 +847,7 @@ export const SourceEditorSection: React.FC<{
         </label>
         <label className="block">
           <span className="block text-[10px] uppercase tracking-widest text-white/40 mb-1">
-            Spread（円環配置の半径、現在 {spread}）
+            {t('play.render.sourceSpreadLabel', { spread })}
           </span>
           <input
             type="range"
@@ -855,9 +860,7 @@ export const SourceEditorSection: React.FC<{
           />
         </label>
         <p className="font-mono text-[10px] text-white/35">
-          #{validSelected + 1} 実配置 ({Math.round(selectedEffective.x)}, {Math.round(selectedEffective.y)},{' '}
-          {Math.round(selectedEffective.z)}) / オフセット ({Math.round(selectedOffset.x)},{' '}
-          {Math.round(selectedOffset.y)}, {Math.round(selectedOffset.z)})
+          {t('play.render.sourceEffectiveInfo', { index: validSelected + 1, x: Math.round(selectedEffective.x), y: Math.round(selectedEffective.y), z: Math.round(selectedEffective.z), ox: Math.round(selectedOffset.x), oy: Math.round(selectedOffset.y), oz: Math.round(selectedOffset.z) })}
         </p>
       </div>
     </section>
@@ -869,6 +872,7 @@ export const SimilaritySection: React.FC<{
   activePresetId: string | null;
   onLoadPreset: (presetId: string) => void;
 }> = ({ presets, activePresetId, onLoadPreset }) => {
+  const t = useT();
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const effectiveSelectedId =
     selectedId && presets.some((preset) => preset.id === selectedId)
@@ -902,12 +906,12 @@ export const SimilaritySection: React.FC<{
 
   return (
     <section>
-      <SectionTitle icon={<Network size={12} />}>Similarity Map · 類似マップ</SectionTitle>
+      <SectionTitle icon={<Network size={12} />}>{t('play.render.similarityHeading')}</SectionTitle>
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        全プリセットを「パラメータの形」で地図化したものです。数値パラメータ355種を主成分2軸に圧縮して配置しているので、近くにある点同士は似た見た目・動きの傾向を持ちます。点を選ぶと、そのプリセットに最も似た8件を表示します。類似度は数値の形にモーションとソースの種類も加えて計算しています。
+        {t('play.render.similarityIntro')}
       </p>
       <div className="rounded-xl border border-white/10 bg-black/40 overflow-hidden mb-3">
-        <svg viewBox="0 0 100 62" className="w-full block" role="img" aria-label="プリセット類似マップ">
+        <svg viewBox="0 0 100 62" className="w-full block" role="img" aria-label={t('play.render.similarityMapAria')}>
           {points.map((point) => {
             const isSelected = point.id === effectiveSelectedId;
             const isActive = point.id === activePresetId;
@@ -933,7 +937,7 @@ export const SimilaritySection: React.FC<{
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[11px] text-white/70 truncate">
-              選択中：<span className="text-white font-medium">{selectedPreset.name}</span>
+              {t('play.render.similaritySelected')}<span className="text-white font-medium">{selectedPreset.name}</span>
               <span className="font-mono text-[9px] uppercase tracking-wider text-white/35 ml-2">
                 {selectedPreset.config.layer2Type} / {selectedPreset.config.layer3Type}
               </span>
@@ -942,7 +946,7 @@ export const SimilaritySection: React.FC<{
               onClick={() => onLoadPreset(selectedPreset.id)}
               className="px-3 py-1.5 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors shrink-0"
             >
-              試す
+              {t('play.render.similarityTry')}
             </button>
           </div>
           <ul className="divide-y divide-white/5">
@@ -960,13 +964,13 @@ export const SimilaritySection: React.FC<{
                     onClick={() => onLoadPreset(preset.id)}
                     className="px-2.5 py-1 rounded-full bg-white/10 text-white/70 text-[10px] font-bold uppercase tracking-widest hover:bg-white/20 transition-colors"
                   >
-                    試す
+                    {t('play.render.similarityTry')}
                   </button>
                 </span>
               </li>
             ))}
           </ul>
-          {pointById.size === 0 && <p className="text-[11px] text-white/35">プリセットがありません。</p>}
+          {pointById.size === 0 && <p className="text-[11px] text-white/35">{t('play.render.similarityNoPresets')}</p>}
         </div>
       )}
     </section>
