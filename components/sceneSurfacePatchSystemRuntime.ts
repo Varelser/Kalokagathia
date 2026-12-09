@@ -12,6 +12,36 @@ const tempPos = new THREE.Vector3();
 const accumPos = new THREE.Vector3();
 const scratchPos = new THREE.Vector3();
 
+/**
+ * HOTSPOT-10: per-frame memo for estimateLayerPositionApprox.
+ * Within one frame every argument of the estimator (config, layerIndex,
+ * particleData, globalRadius, time) is fixed, and the estimator is a pure
+ * function of those arguments plus the particle index, so a repeated index
+ * in the same frame always yields exactly the same values. The patch loop
+ * asks for each vertex plus its left / up / diagonal neighbours — up to
+ * four estimates per vertex — while the neighbours' own main estimates are
+ * the very same indices, so memoising by index removes up to ~3/4 of the
+ * estimator calls with bit-identical results. Callers here never mutate
+ * the returned vectors (they copy out of them), so sharing one instance
+ * per index within the frame is safe. The cache is created fresh per
+ * frame and never outlives it.
+ */
+export function createFrameEstimateCache() {
+  const cache = new Map<number, THREE.Vector3>();
+  return {
+    estimate(sourceIndex: number, compute: () => THREE.Vector3): THREE.Vector3 {
+      const hit = cache.get(sourceIndex);
+      if (hit) return hit;
+      const value = compute();
+      cache.set(sourceIndex, value);
+      return value;
+    },
+    get size() {
+      return cache.size;
+    },
+  };
+}
+
 type AudioRef = React.MutableRefObject<{ bass: number; treble: number; pulse: number; bandA: number; bandB: number }>;
 
 type SurfacePatchRuntimeArgs = {
@@ -85,29 +115,32 @@ export function useSurfacePatchRuntime({
     const previous = previousPositionsRef.current ?? new Float32Array(layout.vertexCount * 3);
     previousPositionsRef.current = previous;
 
+    const frameEstimates = createFrameEstimateCache();
+    const estimateCached = (sourceIndex: number) => frameEstimates.estimate(sourceIndex, () => estimateLayerPositionApprox({ config, layerIndex, particleData: layout.particleData, index: sourceIndex, globalRadius, time: t }));
+
     for (let y = 0; y < layout.resolution; y += 1) {
       for (let x = 0; x < layout.resolution; x += 1) {
         const index = y * layout.resolution + x;
         const sourceIndex = layout.sampledIndices[index] ?? 0;
-        const estimated = estimateLayerPositionApprox({ config, layerIndex, particleData: layout.particleData, index: sourceIndex, globalRadius, time: t });
+        const estimated = estimateCached(sourceIndex);
         accumPos.set(estimated.x, estimated.y, estimated.z);
         let weight = 1;
 
         if (x > 0) {
           const leftIndex = layout.sampledIndices[index - 1] ?? sourceIndex;
-          scratchPos.copy(estimateLayerPositionApprox({ config, layerIndex, particleData: layout.particleData, index: leftIndex, globalRadius, time: t }));
+          scratchPos.copy(estimateCached(leftIndex));
           accumPos.addScaledVector(scratchPos, 0.45);
           weight += 0.45;
         }
         if (y > 0) {
           const upIndex = layout.sampledIndices[index - layout.resolution] ?? sourceIndex;
-          scratchPos.copy(estimateLayerPositionApprox({ config, layerIndex, particleData: layout.particleData, index: upIndex, globalRadius, time: t }));
+          scratchPos.copy(estimateCached(upIndex));
           accumPos.addScaledVector(scratchPos, 0.45);
           weight += 0.45;
         }
         if (x > 0 && y > 0) {
           const diagIndex = layout.sampledIndices[index - layout.resolution - 1] ?? sourceIndex;
-          scratchPos.copy(estimateLayerPositionApprox({ config, layerIndex, particleData: layout.particleData, index: diagIndex, globalRadius, time: t }));
+          scratchPos.copy(estimateCached(diagIndex));
           accumPos.addScaledVector(scratchPos, 0.2);
           weight += 0.2;
         }

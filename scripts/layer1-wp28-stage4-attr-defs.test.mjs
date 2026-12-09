@@ -87,8 +87,8 @@ const cyc = M.orderAttrDefinitions([
 ]);
 check('a dependency cycle is reported', cyc.problems.some((p) => p.reason === 'cycle'));
 const bad = M.orderAttrDefinitions([{ name: 'z', expression: 'nosuchvar + 1', stage: 0 }]);
-check('an unresolvable expression is reported invalid',
-  bad.problems.some((p) => p.name === 'z' && p.reason === 'expression-invalid'));
+check('an unresolvable expression is reported as an unknown reference (FIX-S4-DEFORDER)',
+  bad.problems.some((p) => p.name === 'z' && p.reason === 'unknown-reference'));
 
 // -- staged evaluation ----------------------------------------------------------------------------
 const ev = M.evaluateAttrDefinitions(staged, { a: 3, x: 0, t: 0 });

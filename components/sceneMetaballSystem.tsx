@@ -8,7 +8,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { MarchingCubes } from 'three-stdlib';
 import type { ParticleConfig } from '../types';
-import { getMaxGpgpuTexSize } from './useGpgpuRuntime';
+import { getMaxGpgpuTexSize } from '../lib/gpuTier';
 import { resolveMetaballPbr } from '../lib/materialGrammar';
 
 type Props = {
@@ -112,6 +112,12 @@ export const MetaballSystem: React.FC<Props> = React.memo(
       if (bx < 0 || bx > 1 || by < 0 || by > 1 || bz < 0 || bz > 1) continue;
       obj.addBall(bx, by, bz, strength, sub);
     }
+
+    // Polygonize the accumulated field into the mesh. MarchingCubes
+    // builds triangles only inside update(); without this call the
+    // geometry draw range stays 0 and no isosurface is ever rendered
+    // (FIX-METABALL-UPDATE).
+    obj.update();
   });
 
   return <primitive object={mc} />;

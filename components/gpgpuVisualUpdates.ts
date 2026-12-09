@@ -29,7 +29,13 @@ import { allocateSpeciesCounts } from '../lib/speciesAllocation';
 import { horizonEquirectYawRadians } from '../lib/horizonBackground';
 import { clampNoiseMapAmount, clampNoiseMapEvolve, clampNoiseMapOctaves, clampNoiseMapScale, noiseMapKindIndex, normalizeNoiseMapKind } from '../lib/noiseFieldMap';
 import { resolveColorMaster } from '../lib/appStateConfigNormalization';
-import { splatColumnsColorActive } from '../lib/gpgpuSplatColumns';
+import { getSplatColumns, splatColumnsColorActive } from '../lib/gpgpuSplatColumns';
+import {
+  destroyStreamedSplatSession,
+  streamedSplatSessionActive,
+  updateStreamedSplatSessionCamera,
+} from '../lib/gaussianSplatStream';
+import { createSplatLodDriverState, stepSplatLodDriver, type SplatLodDriverState } from '../lib/gpgpuSplatLod';
 import { getOitCompositeSource } from '../lib/oitComposite';
 
 // Occlusion-map shadow (Phase Z): the bake is a pure function of
@@ -251,6 +257,43 @@ export function applyLodPolicy(args: {
   drawGeo.setDrawRange(0, activeCount);
   streakGeo.setDrawRange(0, activeCount * 2);
   return activeCount;
+}
+
+const splatLodDriverState: SplatLodDriverState = createSplatLodDriverState();
+
+/**
+ * Splat distance LOD (plan (3) unit S4): the frame driver
+ * for the columns LOD. Publishes the display set to its
+ * store slot when a chunk's level flips for the current
+ * camera; the draw assets resolve and consume it. A
+ * no-op while the LOD key is off (the slot stays clear).
+ */
+export function applySplatLodPolicy(args: {
+  config: ParticleConfig;
+  camera: THREE.Camera;
+}): void {
+  const p = args.camera.position;
+  stepSplatLodDriver(splatLodDriverState, args.config, getSplatColumns(), [p.x, p.y, p.z]);
+}
+
+/**
+ * Streamed SOG (plan (3) unit S5): the frame driver for
+ * the active streamed session — it follows the camera for
+ * level selection and chunk fetching, republishing the
+ * display set as finer chunks arrive. With the stream key
+ * off, an active session is ended (its last published set
+ * stays as a static column set).
+ */
+export function applyStreamedSplatPolicy(args: {
+  config: ParticleConfig;
+  camera: THREE.Camera;
+}): void {
+  if (args.config.gpgpuSplatStreamEnabled !== true) {
+    if (streamedSplatSessionActive()) destroyStreamedSplatSession();
+    return;
+  }
+  const p = args.camera.position;
+  updateStreamedSplatSessionCamera([p.x, p.y, p.z]);
 }
 
 export function syncVisualUniforms(args: {

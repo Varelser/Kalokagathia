@@ -107,7 +107,24 @@
       "type": [
        "object",
        "null"
-      ]
+      ],
+      "properties": {
+       "min": {
+        "type": "number"
+       },
+       "max": {
+        "type": "number"
+       },
+       "step": {
+        "type": "number"
+       },
+       "allowedValues": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        }
+       }
+      }
      },
      "rangeSource": {
       "type": [

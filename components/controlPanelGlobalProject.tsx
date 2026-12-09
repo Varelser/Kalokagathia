@@ -6,6 +6,10 @@ export const GlobalProjectSection: React.FC<ControlPanelContentProps> = ({
   handleProjectFileChange,
   onDismissProjectNotice,
   onExportProject,
+  onPickProjectFile,
+  savedProjectFileName,
+  onReloadSavedProjectFile,
+  onForgetSavedProjectFile,
   projectInputRef,
   projectManifest,
   projectNotice,
@@ -35,6 +39,10 @@ export const GlobalProjectSection: React.FC<ControlPanelContentProps> = ({
     handleProjectFileChange={handleProjectFileChange}
     onDismissProjectNotice={onDismissProjectNotice}
     onExportProject={onExportProject}
+    onLoadProjectFile={onPickProjectFile}
+    savedProjectFileName={savedProjectFileName}
+    onReloadSavedProjectFile={onReloadSavedProjectFile}
+    onForgetSavedProjectFile={onForgetSavedProjectFile}
     projectInputRef={projectInputRef}
     projectManifest={projectManifest}
     projectNotice={projectNotice}

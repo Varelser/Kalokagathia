@@ -227,3 +227,27 @@ fingerprints = [
 paths = [
   "lib/panelToggleEntries\\.ts",
 ]
+
+# Exception 7 (added 2026-12-09, v2.48.0 shipment):
+#   lib/gpuTier.ts line 33.
+#   The flagged line is
+#     export const GPU_TIER_STORAGE_KEY = 'kalokagathia.gpuTier.v1';
+#   which is the localStorage key NAME used to persist the GPU tier
+#   override. It is not a credential, token or API key; the
+#   generic-api-key rule matched the identifier/value shape only.
+#   False positive, verified by reading the source. Same class as
+#   Exception 1 (AppRootLayout.tsx localStorage key name) and
+#   Exception 5 (the same key string in a test file). The file is
+#   new in this shipment (BUNDLE-03+03B), and the staged scan would
+#   otherwise stop the shipment commit on this one finding. The
+#   addition was approved by the commander (2026-12-09).
+
+[[allowlists]]
+description = "Audited false positive: localStorage key name in lib/gpuTier.ts (not a credential)."
+condition = "AND"
+fingerprints = [
+  "lib/gpuTier.ts:generic-api-key:33",
+]
+paths = [
+  "lib/gpuTier\\.ts",
+]

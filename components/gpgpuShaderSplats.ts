@@ -85,6 +85,17 @@ const SPLAT_VERT_HEAD_VARYING = /* glsl */ `  varying vec2 vEllip;
   varying vec4 vColor;
 `;
 
+// Splat normal capture head (WC-KI9P2 SVGF2 — the SVGF
+// second stage): the colour varyings are replaced by the
+// derived plane normal and the splat opacity; the colour
+// segments (attribute drive / columns DC) are absent, as
+// on the Fast Path head — the variant derives geometry
+// only. Only the normal variant declares these.
+const SPLAT_VERT_HEAD_VARYING_NORMAL = /* glsl */ `  varying vec2 vEllip;
+  varying vec3 vNormal;
+  varying float vSplatOpacity;
+`;
+
 const SPLAT_VERT_HEAD_ATTR_CHANNEL = /* glsl */ `  // Attribute channel picker: identical to the points draw's
   // copy — R/G/B/A are attribute slots 0/1/2/3
   // (buildAttributeData in lib/gpgpuAttributes.ts).
@@ -236,6 +247,32 @@ const SPLAT_VERT_BODY_COLOR = /* glsl */ `    vec3 splatColor = uColor;
   }
 `;
 
+// Splat normal capture body tail (WC-KI9P2 SVGF2): replaces
+// the colour assembly over the stock geometry main. The
+// covariance's minor axis — the rotation column of the
+// smallest scale — is the splat's plane normal (the CPU
+// twin is splatNormalFromScaleQuat + splatNormalToView +
+// splatNormalOrientView in lib/splatNormals.ts, term for
+// term): carried to view space by the same viewRot the
+// covariance projection uses, oriented toward the camera
+// (view space looks down −z, so a facing normal has
+// z > 0), and scaled by the anisotropy strength
+// 1 − sMin/sMax, so a near-isotropic splat (no defined
+// plane) contributes a near-zero normal. `rot` here is the
+// spin-composed rotation when the spin variant stands —
+// the normal follows the drawn orientation exactly.
+const SPLAT_VERT_NORMAL_TAIL = /* glsl */ `    vec3 splatNormalAxis = splatScale.x <= splatScale.y && splatScale.x <= splatScale.z
+      ? rot[0] : (splatScale.y <= splatScale.z ? rot[1] : rot[2]);
+    float splatScaleMin = min(splatScale.x, min(splatScale.y, splatScale.z));
+    float splatScaleMax = max(splatScale.x, max(splatScale.y, splatScale.z));
+    float splatAniso = splatScaleMax > 0.0 ? 1.0 - splatScaleMin / splatScaleMax : 0.0;
+    vec3 splatNormalView = viewRot * splatNormalAxis;
+    if (splatNormalView.z < 0.0) splatNormalView = -splatNormalView;
+    vNormal = splatNormalView * splatAniso;
+    vSplatOpacity = opacity;
+  }
+`;
+
 // Monochrome Fast Path body tail (Area 3, Phase 3A): the
 // colour assembly is replaced by the tint's Rec.709
 // luminance — the same weights the output grade's
@@ -310,6 +347,25 @@ const SPLAT_FRAG_BODY = /* glsl */ `
     if (d2 > ${CUTOFF_SQ}) discard;
     float alpha = vColor.a * exp(-0.5 * d2);
     gl_FragColor = vec4(vColor.rgb, alpha);
+  }
+`;
+
+// Splat normal capture fragment (WC-KI9P2 SVGF2): writes
+// the coverage-weighted normal sum (normal · w, w) with
+// the stock Gaussian weight w = opacity · exp(−½·d2) —
+// the capture accumulates ONE / ONE, so the stored texel
+// decodes as rgb/a (lib/splatNormals.ts). The cutoff
+// discard is the stock fragment's.
+const SPLAT_FRAG_NORMAL = /* glsl */ `
+  precision highp float;
+  varying vec2 vEllip;
+  varying vec3 vNormal;
+  varying float vSplatOpacity;
+  void main() {
+    float d2 = dot(vEllip, vEllip);
+    if (d2 > ${CUTOFF_SQ}) discard;
+    float w = vSplatOpacity * exp(-0.5 * d2);
+    gl_FragColor = vec4(vNormal * w, w);
   }
 `;
 
@@ -452,6 +508,20 @@ export interface SplatShaderOptions {
    * byte-identically.
    */
   colorRamp?: boolean;
+  /**
+   * Splat normal capture variant (WC-KI9P2 SVGF2 — the
+   * SVGF second stage): the colour assembly is replaced by
+   * the covariance minor-axis derivation (the vNormal /
+   * vSplatOpacity varyings) over the stock geometry body.
+   * The colour-only axes (Fast Path / SH / colour ramp /
+   * SH1 / OIT) do not compose with it — they change no
+   * geometry — while the spin axis still composes, since
+   * it rotates the splats themselves. Only the normal
+   * capture's private material ever builds this variant.
+   * Off (the default) assembles the existing strings
+   * byte-identically.
+   */
+  normalCapture?: boolean;
 }
 
 const SPLAT_VERT_COLOR_RAMP_UNIFORMS = /* glsl */ `  // Colour ramp expansion (gradient LUT + age colour on
@@ -505,12 +575,17 @@ const SPLAT_VERT_COLOR_RAMP_SEGMENT = /* glsl */ `    // Colour ramp expansion: 
 `;
 
 export function buildSplatVert(options?: SplatShaderOptions): string {
-  const fastPath = options?.monochromeFastPath === true;
-  const shYPath = options?.shYPath === true;
-  const head = shYPath ? SPLAT_VERT_HEAD_FAST_SH : fastPath ? SPLAT_VERT_HEAD_FAST : SPLAT_VERT_HEAD;
-  let body = shYPath ? SPLAT_VERT_BODY_FAST_SH : fastPath ? SPLAT_VERT_BODY_FAST : SPLAT_VERT_BODY;
+  const normalCapture = options?.normalCapture === true;
+  const fastPath = !normalCapture && options?.monochromeFastPath === true;
+  const shYPath = !normalCapture && options?.shYPath === true;
+  const head = normalCapture
+    ? SPLAT_VERT_HEAD_CORE + SPLAT_VERT_HEAD_VARYING_NORMAL + SPLAT_VERT_HEAD_QUAT
+    : shYPath ? SPLAT_VERT_HEAD_FAST_SH : fastPath ? SPLAT_VERT_HEAD_FAST : SPLAT_VERT_HEAD;
+  let body = normalCapture
+    ? SPLAT_VERT_BODY_MAIN + SPLAT_VERT_NORMAL_TAIL
+    : shYPath ? SPLAT_VERT_BODY_FAST_SH : fastPath ? SPLAT_VERT_BODY_FAST : SPLAT_VERT_BODY;
   let out = head;
-  if (options?.sh1Path && !fastPath && !shYPath) {
+  if (!normalCapture && options?.sh1Path && !fastPath && !shYPath) {
     out += SPLAT_VERT_SH1_UNIFORMS;
     body = body.replace(
       '    vec3 splatColor = uColor;\n'
@@ -520,7 +595,7 @@ export function buildSplatVert(options?: SplatShaderOptions): string {
       SPLAT_VERT_BODY_COLOR_SH1_BLOCK,
     );
   }
-  if (options?.colorRamp && !fastPath && !shYPath) {
+  if (!normalCapture && options?.colorRamp && !fastPath && !shYPath) {
     out += SPLAT_VERT_COLOR_RAMP_UNIFORMS;
     body = body.replace(
       '    vec3 center = texture2D(uCenterTex, particleUv).xyz;\n',
@@ -540,7 +615,7 @@ export function buildSplatVert(options?: SplatShaderOptions): string {
       '    mat3 rot = kaloQuatMat3(quat);\n' + SPLAT_VERT_SPIN_SEGMENT,
     );
   }
-  if (options?.oitDepth || options?.oitAccum) {
+  if (!normalCapture && (options?.oitDepth || options?.oitAccum)) {
     out += SPLAT_VERT_OIT_DEPTH_VARYING;
     body = body.replace(SPLAT_VERT_CLIP_LINE, SPLAT_VERT_OIT_DEPTH_WRITE);
   }
@@ -594,7 +669,10 @@ const SPLAT_FRAG_OIT_TAIL = /* glsl */ `    if (uOitDepthReady > 0.5) {
   }
 `;
 
-export function buildSplatFrag(options?: { analyticAa?: boolean; oitAccum?: boolean }): string {
+export function buildSplatFrag(options?: { analyticAa?: boolean; oitAccum?: boolean; normalCapture?: boolean }): string {
+  if (options?.normalCapture === true) {
+    return SPLAT_FRAG_NORMAL;
+  }
   if (options?.oitAccum === true) {
     return SPLAT_FRAG_OIT_HEAD
       + (options?.analyticAa === true ? SPLAT_FRAG_OIT_ALPHA_AA : SPLAT_FRAG_OIT_ALPHA)
@@ -607,3 +685,4 @@ export const SPLAT_VERT = buildSplatVert();
 export const SPLAT_VERT_OIT_DEPTH = buildSplatVert({ oitDepth: true });
 export const SPLAT_FRAG = buildSplatFrag();
 export const SPLAT_FRAG_OIT_ACCUM = buildSplatFrag({ oitAccum: true });
+export const SPLAT_FRAG_NORMAL_CAPTURE = buildSplatFrag({ normalCapture: true });

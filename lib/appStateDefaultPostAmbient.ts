@@ -34,6 +34,9 @@ export const APP_STATE_DEFAULT_POST_AMBIENT: Partial<ParticleConfig> = {
   // SVGF temporal denoise (Wave C, foundation item 9 body):
   // stage absent while disabled.
   postSvgfEnabled: false,
+  // TAA temporal anti-aliasing (next-term plan 2, TAA track):
+  // stage absent while disabled.
+  postTaaEnabled: false,
   postMbSamples: 8,
   postMbParticleOnly: false,
   // DOF particle tracking (stage 4, S5): supply off while

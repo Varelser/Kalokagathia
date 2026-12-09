@@ -15,12 +15,31 @@
 //     and its default, the stack case, the capture mounts
 //     extended for the stage, the safe-mode heavy set, the
 //     stage metadata and the parameter description.
+// Second stage (WC-KI9P2 SVGF2) extension:
+//   - the splat-normal derivation twins (lib/splatNormals.ts):
+//     minor axis, anisotropy strength, view transform,
+//     camera-facing orientation, and the à-trous normal
+//     guide weight's edge rules;
+//   - the albedo separation (components/gpgpuShaderPyroVolume.ts
+//     albedo variant + the pyroVolumeShadeMarch twin fields):
+//     the separated albedo of a marched field is the medium
+//     colour, with the temperature emission kept out;
+//   - the demodulated guide (lib/svgfAlbedo.ts): an albedo
+//     step no longer stops the à-trous luminance weight
+//     while an illumination step still does (the cleaning
+//     effect and the non-softening half, at twin level);
+//   - the untouched-core pins: the accumulation fragment
+//     carries neither new guide, the shared history base
+//     file is byte-identical to the passed form, and every
+//     pre-stage-2 shader string (splat stock, pyro stock)
+//     is byte-identical under the new builder options.
 // GPU-side image behaviour (convergence / ghosting /
 // flicker on the real frame) is the real-GPU gate's
 // territory, preregistered separately; it is not judged
 // here (the unit's stop point).
 import { build } from 'esbuild';
 import { readFileSync, unlinkSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -46,7 +65,22 @@ await build({
         temporalDepthRejects,
         temporalReproject,
       } from './lib/temporalHistory.ts';
-      export { svgfOn, resolveSvgfSettings, SVGF_ATROUS_ITERATIONS } from './lib/svgf.ts';
+      export {
+        svgfOn, resolveSvgfSettings, SVGF_ATROUS_ITERATIONS,
+        SVGF_ATROUS_FRAG, SVGF_ACCUM_FRAG, SVGF_ATROUS_PHI_NORMAL, SVGF_ATROUS_PHI_LUMA,
+      } from './lib/svgf.ts';
+      export {
+        splatNormalAxisIndex,
+        splatAnisotropyStrength,
+        splatNormalFromScaleQuat,
+        splatNormalToView,
+        splatNormalOrientView,
+        splatNormalGuideWeight,
+      } from './lib/splatNormals.ts';
+      export { svgfDemodulatedGuideColor } from './lib/svgfAlbedo.ts';
+      export { pyroVolumeShadeMarch } from './lib/pyroVolumeMath.ts';
+      export { buildPyroVolumeFrag, PYRO_VOLUME_FRAG } from './components/gpgpuShaderPyroVolume.ts';
+      export { buildSplatVert, buildSplatFrag, SPLAT_VERT, SPLAT_FRAG } from './components/gpgpuShaderSplats.ts';
       export { getPostFxProfileOrder, getActivePostFxStageIds } from './lib/postFxStack.ts';
       export { DEFAULT_CONFIG } from './lib/appStateConfigDefaults.ts';
     `,
@@ -147,8 +181,12 @@ check('config field declared', read('types/configCore.ts').includes('postSvgfEna
 check('default is false in the post defaults', read('lib/appStateDefaultPostAmbient.ts').includes('postSvgfEnabled: false'));
 check('pass case wired in the composer host', read('components/AppScenePostFx.tsx').includes("case 'svgf'")
   && read('components/AppScenePostFx.tsx').includes('new SvgfPass()'));
-check('depth capture mounts for the stage', read('components/AppScene.tsx').includes('gpgpuOitEnabled || svgfOn(effectiveConfig)'));
-check('velocity capture mounts for the stage', read('components/AppScene.tsx').includes('(motionBlurOn(effectiveConfig) || svgfOn(effectiveConfig))'));
+// PIN RE-RECORDED 2026-12-08 (NP2-TAA-T2): the two capture mount
+// predicates gained the TAA stage's term — the stage reads the same
+// depth / velocity supplies, so it mounts the captures while it
+// stands (the SVGF terms are unchanged).
+check('depth capture mounts for the stage', read('components/AppScene.tsx').includes('gpgpuOitEnabled || svgfOn(effectiveConfig) || taaOn(effectiveConfig)'));
+check('velocity capture mounts for the stage', read('components/AppScene.tsx').includes('(motionBlurOn(effectiveConfig) || svgfOn(effectiveConfig) || taaOn(effectiveConfig))'));
 check('safe mode treats the stage as heavy', read('lib/safeMode.ts').includes("'svgf',"));
 check('stage metadata covers svgf', read('lib/postFxStageMeta.ts').includes("id: 'svgf'"));
 check('parameter description exists (ja)', read('lib/parameterDescriptions.ts').includes('postSvgfEnabled'));
@@ -161,6 +199,145 @@ check('pass reads its supplies from the shared stores',
 check('history base is a shared module with the TAA connection point',
   read('lib/temporalHistory.ts').includes('class TemporalHistory')
   && read('lib/temporalHistory.ts').includes('TEMPORAL_HISTORY_GLSL'));
+
+// --- second stage: splat normal derivation twins --------------------------
+const v3near = (v, x, y, z) => near(v[0], x, 1e-9) && near(v[1], y, 1e-9) && near(v[2], z, 1e-9);
+check('normal axis: smallest scale wins', M.splatNormalAxisIndex([1, 3, 2]) === 0
+  && M.splatNormalAxisIndex([3, 1, 2]) === 1 && M.splatNormalAxisIndex([3, 2, 1]) === 2);
+check('normal axis: ties resolve x then y', M.splatNormalAxisIndex([1, 1, 2]) === 0
+  && M.splatNormalAxisIndex([2, 1, 1]) === 1);
+check('anisotropy strength: flat / isotropic / zero',
+  near(M.splatAnisotropyStrength([1, 3, 2]), 1 - 1 / 3, 1e-12)
+  && M.splatAnisotropyStrength([2, 2, 2]) === 0
+  && M.splatAnisotropyStrength([0, 0, 0]) === 0);
+{
+  const id = M.splatNormalFromScaleQuat([2, 1, 3], [0, 0, 0, 1]);
+  check('normal derivation: identity rotation picks the minor column',
+    v3near(id.normal, 0, 1, 0) && near(id.strength, 1 - 1 / 3, 1e-12), JSON.stringify(id));
+  // 90 degrees about Y: q = (0, sin45, 0, cos45) maps the
+  // local x axis to world (0, 0, -1).
+  const s = Math.SQRT1_2;
+  const rot = M.splatNormalFromScaleQuat([1, 3, 2], [0, s, 0, s]);
+  check('normal derivation: rotation carries the minor axis',
+    v3near(rot.normal, 0, 0, -1) && near(rot.strength, 1 - 1 / 3, 1e-12), JSON.stringify(rot));
+}
+check('normal view transform: identity view keeps the normal',
+  v3near(M.splatNormalToView([1, 0, 0], [1, 0, 0, 0, 1, 0, 0, 0, 1]), 1, 0, 0));
+check('normal view transform: view rotation applies column-wise',
+  v3near(M.splatNormalToView([1, 0, 0], [0, 0, -1, 0, 1, 0, 1, 0, 0]), 0, 0, -1));
+check('normal orient: away-facing flips toward the camera',
+  v3near(M.splatNormalOrientView([0, 0, -1]), 0, 0, 1)
+  && v3near(M.splatNormalOrientView([0, 0, 1]), 0, 0, 1));
+
+// --- second stage: the normal guide weight --------------------------------
+const PHI_N = M.SVGF_ATROUS_PHI_NORMAL;
+check('normal phi is the registered 32', PHI_N === 32);
+check('normal weight: identical full-strength normals pass',
+  near(M.splatNormalGuideWeight([0, 0, 1, 1], [0, 0, 1, 1], PHI_N), 1, 1e-12));
+check('normal weight: perpendicular full-strength normals stop',
+  near(M.splatNormalGuideWeight([0, 0, 1, 1], [1, 0, 0, 1], PHI_N), 0, 1e-12));
+check('normal weight: no coverage degrades to 1',
+  M.splatNormalGuideWeight([0, 0, 0, 0], [0, 0, 1, 1], PHI_N) === 1
+  && M.splatNormalGuideWeight([0, 0, 1, 1], [0, 0, 0, 0], PHI_N) === 1);
+check('normal weight: half strength halves the stop',
+  near(M.splatNormalGuideWeight([0, 0, 0.5, 1], [0.5, 0, 0, 1], PHI_N), 0.5, 1e-12));
+check('normal weight: stored sums decode by their coverage',
+  near(M.splatNormalGuideWeight([0, 0, 2, 2], [0, 0, 3, 3], PHI_N), 1, 1e-12));
+
+// --- second stage: albedo separation in the march twin ---------------------
+{
+  const opt = { segLen: 1, norm: 1, color: [0.2, 0.4, 0.6] };
+  const uni = M.pyroVolumeShadeMarch([1, 1], [0, 0], opt);
+  check('albedo march: a uniform field separates to the medium colour',
+    near(uni.albedo[0], 0.2) && near(uni.albedo[1], 0.4) && near(uni.albedo[2], 0.6),
+    JSON.stringify(uni.albedo));
+  check('albedo march: at unit shading the albedo shares the colour weights',
+    near(uni.albedoAcc[0], uni.colorAcc[0]) && near(uni.albedoAcc[1], uni.colorAcc[1])
+    && near(uni.albedoAcc[2], uni.colorAcc[2]),
+    `${uni.albedoAcc} vs ${uni.colorAcc}`);
+  const hot = M.pyroVolumeShadeMarch([1, 1], [3, 0], { ...opt, tempAmount: 0.5 });
+  check('albedo march: temperature emission stays out of the albedo',
+    near(hot.albedo[0], 0.2) && near(hot.albedo[1], 0.4) && hot.color[0] > hot.albedo[0] + 0.1,
+    `albedo=${hot.albedo} color=${hot.color}`);
+  const sparse = M.pyroVolumeShadeMarch([0, 2, 0.5], [0, 0, 0], opt);
+  check('albedo march: the weights telescope over gated samples',
+    near(sparse.albedo[0], 0.2) && near(sparse.albedo[1], 0.4) && near(sparse.albedo[2], 0.6),
+    JSON.stringify(sparse.albedo));
+}
+
+// --- second stage: the demodulated guide's effect --------------------------
+{
+  // One illumination (1.0) under two medium colours (0.2 /
+  // 0.8 grey): the raw luminance difference nearly stops
+  // the à-trous weight; the demodulated guide recognises
+  // one illumination and the weight passes (the cleaning
+  // effect). One albedo (0.5) under two illuminations
+  // (0.2 / 0.8): the guide keeps the step and the weight
+  // still stops (the non-softening half).
+  const sigma = 0.1;
+  const kw = 0.25;
+  const wOf = (dl) => kw * Math.exp(-Math.abs(dl) / (M.SVGF_ATROUS_PHI_LUMA * sigma + 0.0001));
+  const lum = (c) => M.temporalLuminance(c[0], c[1], c[2]);
+  const cA = [0.2, 0.2, 0.2];
+  const cB = [0.8, 0.8, 0.8];
+  const rawDl = Math.abs(lum(cB) - lum(cA));
+  const gA = M.svgfDemodulatedGuideColor(cA, [0.2, 0.2, 0.2, 1]);
+  const gB = M.svgfDemodulatedGuideColor(cB, [0.8, 0.8, 0.8, 1]);
+  const guideDl = Math.abs(lum(gB) - lum(gA));
+  check('demodulated guide: an albedo step no longer stops the filter',
+    wOf(rawDl) < 0.01 * kw && near(guideDl, 0) && near(wOf(guideDl), kw),
+    `raw=${wOf(rawDl)} guide=${wOf(guideDl)}`);
+  const cC = [0.1, 0.1, 0.1];
+  const cD = [0.4, 0.4, 0.4];
+  const gC = M.svgfDemodulatedGuideColor(cC, [0.5, 0.5, 0.5, 1]);
+  const gD = M.svgfDemodulatedGuideColor(cD, [0.5, 0.5, 0.5, 1]);
+  check('demodulated guide: an illumination step still stops the filter',
+    wOf(Math.abs(lum(gD) - lum(gC))) < 0.01 * kw,
+    `w=${wOf(Math.abs(lum(gD) - lum(gC)))}`);
+  check('demodulated guide: no coverage returns the colour',
+    JSON.stringify(M.svgfDemodulatedGuideColor(cA, [0, 0, 0, 0])) === JSON.stringify(cA));
+  check('demodulated guide: half coverage mixes the factor',
+    near(M.svgfDemodulatedGuideColor([0.4, 0.4, 0.4], [0.1, 0.1, 0.1, 0.5])[0], 0.4 / 0.6));
+}
+
+// --- second stage: untouched core + string invariance ----------------------
+check('accumulation core carries neither stage-2 guide',
+  !M.SVGF_ACCUM_FRAG.includes('tNormal') && !M.SVGF_ACCUM_FRAG.includes('tAlbedo')
+  && M.SVGF_ACCUM_FRAG.includes('kaloTemporalClampToBox'));
+check('atrous carries the two stage-2 guides with their ready flags',
+  M.SVGF_ATROUS_FRAG.includes('kaloSplatNormalWeight')
+  && M.SVGF_ATROUS_FRAG.includes('kaloSvgfDemodulatedGuide')
+  && M.SVGF_ATROUS_FRAG.includes('uNormalReady') && M.SVGF_ATROUS_FRAG.includes('uAlbedoReady'));
+check('history base file is byte-identical to the passed form',
+  createHash('sha256').update(read('lib/temporalHistory.ts')).digest('hex')
+    === '15f1ee67c234c6b7ed36ca86a97eaedb982ad5d0beba87ae6ca130626b0c5a60');
+check('splat stock strings stay byte-identical under the new option',
+  M.buildSplatVert() === M.SPLAT_VERT && M.buildSplatFrag() === M.SPLAT_FRAG);
+check('splat normal variant derives the minor axis in the vertex',
+  M.buildSplatVert({ normalCapture: true }).includes('splatNormalAxis')
+  && M.buildSplatVert({ normalCapture: true }).includes('vNormal')
+  && !M.buildSplatVert({ normalCapture: true }).includes('vColor'));
+check('splat normal fragment accumulates (normal * w, w)',
+  M.buildSplatFrag({ normalCapture: true }).includes('vec4(vNormal * w, w)'));
+check('pyro stock fragment stays byte-identical under the new option',
+  M.buildPyroVolumeFrag() === M.PYRO_VOLUME_FRAG
+  && M.buildPyroVolumeFrag({ gradTemp: true }) !== M.PYRO_VOLUME_FRAG);
+check('pyro albedo variant accumulates the base colour with the march weights',
+  M.buildPyroVolumeFrag({ albedo: true }).includes('albedoAcc += transmittance * a * uColor;')
+  && M.buildPyroVolumeFrag({ gradTemp: true, albedo: true }).includes('albedoAcc += transmittance * a * pyroBase;')
+  && M.buildPyroVolumeFrag({ albedo: true }).includes('vec3 color = albedoAcc / max(alpha, 1e-4);'));
+
+// --- second stage: wiring pins ----------------------------------------------
+check('pass feeds the two guides from the shared stores',
+  read('components/svgfPass.ts').includes('getSplatNormalSource()')
+  && read('components/svgfPass.ts').includes('getSvgfAlbedoSource()'));
+check('normal capture mounts for the stage',
+  read('components/AppScene.tsx').includes('svgfOn(effectiveConfig) && <SplatNormalCapture'));
+check('albedo capture mounts beside the volume system',
+  read('components/AppSceneLayerContent.tsx').includes('<VolumeAlbedoCapture'));
+check('draw assets publish the normal supply while the key stands',
+  read('components/useGpgpuDrawAssets.ts').includes('setSplatNormalDrawSupply')
+  && read('components/useGpgpuDrawAssets.ts').includes('normalCapture: true'));
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

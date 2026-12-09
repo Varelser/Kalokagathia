@@ -27,6 +27,12 @@
 
 import { PYRO_GRID_LAYOUTS, pyroGridAtlasSize } from './pyroGrid';
 import {
+  createGpuStepTimer,
+  gpuTimestampDiagArmed,
+  noteGpuStepTimerCreated,
+  type GpuStepTimer,
+} from './gpuTimestampDiag';
+import {
   FLIP3D_VISCOSITY_ITERATIONS,
   flip3dPassCount,
   setFlip3dRuntimeStatus,
@@ -83,6 +89,10 @@ import {
   encodeSleepingAttrPublish,
   type WebgpuSleepingConsumerState,
 } from './webgpuSleepingConsumer';
+import {
+  canonicalDescriptorKey,
+  getOrCreateComputePipeline,
+} from './webgpuPipelineCache';
 
 const VEL_WGSL = /* wgsl */ `
 struct Uniforms {
@@ -415,6 +425,14 @@ struct Flip3dUniforms {
 // u.ruleVelFxEnabled is set, so the dummy texture bound
 // otherwise is never loaded.
 @group(0) @binding(18) var fxTex : texture_2d<f32>;
+// WC-KI1 wiring: the particle-kind mask texture (.r = 1 for
+// DEM-owned particles; see updateWebGPUDemKindData). A texture
+// for the same reason as the couple pair above: this stage's 8
+// storage buffers are all bound. Loaded only while the couple
+// flag carries the DEM-skip value (2), so a state without kind
+// data never reads it (the all-zero texture would read
+// all-liquid anyway).
+@group(0) @binding(19) var demKindTex : texture_2d<f32>;
 // The rand step's direction: the WGSL twin of the WebGL
 // velocity preamble's kaloRuleRandDirection (the hash
 // components mapped to [-1, 1), normalised, with the same
@@ -1609,7 +1627,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   // change this step (projected minus the pre-projection
   // base). The domain fade drops the transfer at the cube
   // faces, where the grid holds no liquid.
-  if (f3u.couple > 0.5) {
+  // WC-KI1 wiring: while the DEM<->FLIP pair stands the couple
+  // flag carries 2 (the step writes it), and DEM-owned
+  // particles skip this G2P — their grid impulse arrives once,
+  // through the DEM boundary application after the DEM
+  // lifecycle; applying both would double-count the exchange
+  // and break the pair's impulse ledger. Flag values 0 / 1 are
+  // the legacy form and never load the kind texture.
+  let coupleDemOwned = f3u.couple > 1.5
+    && textureLoad(demKindTex, vec2i(i32(idx % texSizeU), i32(idx / texSizeU)), 0).r > 0.5;
+  if (f3u.couple > 0.5 && !coupleDemOwned) {
     let cellPos = ((pos / (2.0 * f3u.halfExtent)) + 0.5) * f3u.gridN - 0.5;
     let dFade = min(cellPos, vec3f(f3u.gridN - 1.0) - cellPos);
     let fade = clamp(min(dFade.x, min(dFade.y, dFade.z)) + 0.5, 0.0, 1.0);
@@ -2123,6 +2150,18 @@ const DEM_MAX_SLOTS : i32 = 16;
 // flags bits
 const DEM_FLAG_CLEAR_HISTORY : u32 = 1u;
 const DEM_FLAG_SLEEP_MASK : u32 = 2u;
+// WC-KI1 wiring: the particle-kind mask (the Ki-10 mask's
+// sibling). While DEM_FLAG_KIND_MASK stands, the DEM passes
+// own only the DEM-designated particles (dKind == 1); liquid
+// particles (dKind == 0) are skipped by the lifecycle / grid /
+// integrate / finalize passes and keep the standard position
+// pass's results. The force pass needs no mask: the grid pass
+// never registers liquid sub-spheres, so no DEM thread ever
+// sees a liquid neighbour, and a liquid thread's own writes
+// land in its own (never consumed) rows. While the flag is 0
+// dKind is bound but never read and DEM behaviour is the
+// legacy form bit for bit.
+const DEM_FLAG_KIND_MASK : u32 = 4u;
 // Ki-10 Sleeping state (lib/webgpuSleeping.ts), read-only
 // twin of SleepState: 12 bytes per particle (calm timer,
 // sleeping flag, woken flag). The DEM passes never write
@@ -2183,6 +2222,7 @@ const DEM_GRID_WGSL = DEM_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(3) var<storage, read_write> cellSlots : array<u32>;
 @group(0) @binding(4) var<storage, read_write> dStats    : array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read>       dQuat     : array<vec4f>;
+@group(0) @binding(6) var<storage, read>       dKind     : array<u32>;
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -2195,6 +2235,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (sid >= du.nPart * S) { return; }
   let i = sid / S;
   let a = sid % S;
+  // WC-KI1 kind mask: liquid sub-spheres never register, so
+  // the cell lists hold DEM particles only (this is what
+  // purifies the force pass's neighbour set).
+  if ((du.flags & DEM_FLAG_KIND_MASK) != 0u && dKind[i] == 0u) { return; }
   let centre = dPos[i].xyz + demQuatRotate(dQuat[i], demSubLocalOffset(a));
   let cell = demCellOf(centre);
   let slot = atomicAdd(&cellCount[cell], 1u);
@@ -2429,11 +2473,16 @@ const DEM_INTEGRATE_WGSL = DEM_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(4) var<storage, read>       dContrib : array<vec4f>;
 @group(0) @binding(5) var<storage, read_write> dQuat    : array<vec4f>;
 @group(0) @binding(6) var<storage, read>       dSleep  : array<DemSleepSlot>;
+@group(0) @binding(7) var<storage, read>       dKind   : array<u32>;
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
   if (i >= du.nPart) { return; }
+  // WC-KI1 kind mask: liquid particles are not integrated
+  // here (their contributions are never consumed; the
+  // position pass owns their posOut / velOut).
+  if ((du.flags & DEM_FLAG_KIND_MASK) != 0u && dKind[i] == 0u) { return; }
   // Ki-10 DEM sleep mask (wave C remainder): while
   // Sleeping consumption is on (DEM_FLAG_SLEEP_MASK), a
   // sleeping particle's contact forces must not move it —
@@ -2505,6 +2554,7 @@ const DEM_LIFECYCLE_WGSL = DEM_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(7) var<storage, read>       dPrevPos : array<vec4f>;
 @group(0) @binding(8) var<storage, read_write> dQuat   : array<vec4f>;
 @group(0) @binding(9) var<storage, read>       dSleep  : array<DemSleepSlot>;
+@group(0) @binding(10) var<storage, read>      dKind   : array<u32>;
 struct DemSlot { partner : i32, gen : u32, xi : vec3f, uroll : vec3f, };
 struct DemBoundaryHist { xi : vec3f, uroll : vec3f, };
 
@@ -2536,6 +2586,12 @@ fn demHashQuat(idx: u32, gen: f32) -> vec4f {
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let idx = gid.x;
   if (idx >= du.nPart) { return; }
+  // WC-KI1 kind mask: a liquid particle is not seeded,
+  // converted or age-advanced here — the standard position
+  // pass (which runs before the DEM group while the pair
+  // stands) owns its frame, and this pass must not overwrite
+  // its posOut / velOut.
+  if ((du.flags & DEM_FLAG_KIND_MASK) != 0u && dKind[idx] == 0u) { return; }
   let texSizeF = f32(du.texSize);
   let vUv = (vec2f(f32(idx % du.texSize), f32(idx / du.texSize)) + 0.5) / texSizeF;
   var pos = dPosIn[idx].xyz;
@@ -2617,6 +2673,7 @@ const DEM_FINALIZE_WGSL = DEM_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(3) var<storage, read_write> dAngVel : array<vec4f>;
 @group(0) @binding(4) var<storage, read_write> dHist   : array<DemSlot>;
 @group(0) @binding(5) var<storage, read_write> dBHist  : array<DemBoundaryHist>;
+@group(0) @binding(6) var<storage, read>       dKind   : array<u32>;
 struct DemSlot { partner : i32, gen : u32, xi : vec3f, uroll : vec3f, };
 struct DemBoundaryHist { xi : vec3f, uroll : vec3f, };
 
@@ -2651,6 +2708,11 @@ fn demGyroidNormal(p: vec3f, sc: vec3f, size: f32) -> vec3f {
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let idx = gid.x;
   if (idx >= du.nPart) { return; }
+  // WC-KI1 kind mask: no safety valves and no velocity
+  // conversion for liquid particles — the position pass
+  // already applied its own, and converting here would
+  // corrupt the velocity it produced.
+  if ((du.flags & DEM_FLAG_KIND_MASK) != 0u && dKind[idx] == 0u) { return; }
   let texSizeF = f32(du.texSize);
   let vUv = (vec2f(f32(idx % du.texSize), f32(idx / du.texSize)) + 0.5) / texSizeF;
   var pos = dPos[idx].xyz;
@@ -2740,6 +2802,151 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 }
 `;
 
+// WC-KI1 wiring: the DEM boundary application — the grid's
+// return to the DEM-owned particles (design sections 3.1 /
+// 3.4). Dispatched by the step inside the DEM group, after
+// the lifecycle and before the substeps, once per frame step
+// (outside the substeps): each DEM particle samples the
+// PREVIOUS step's couple pair (the same pair the velocity
+// pass consumed this step — the standing one-step ledger),
+// evaluates the same PIC/FLIP form as the velocity pass's
+// couple block, and applies J = m_dem * dv to its own
+// velocity. The negated impulse is deposited into the
+// reaction channel over the splat stencil with the deposit
+// pass's quantised mass-weights, so the next step's composite
+// adds exactly -sum(J) (weighted) back into the grid: the
+// ledger's two sides are the same numbers with opposite
+// signs. The grid solve itself stays an external force in
+// its own ledger (the composite's solveDelta side), exactly
+// as the CPU twin separates it. No angular impulse: the grid
+// side of the pair exchanges linear momentum only (design
+// section 3.4, out of scope).
+// The velocity the lifecycle leaves is physical (world/s);
+// the couple form is evaluated in product velocity
+// (world/frame) and dv is converted back with the lifecycle's
+// own factor (speed * 60), so the application composes with
+// the conversion instead of bypassing it.
+const DEM_BOUNDARY_UNIFORM_BYTES = 64;
+const DEM_BOUNDARY_WGSL = /* wgsl */ `
+struct DemBoundaryUniforms {
+  texSize : u32,
+  nPart : u32,
+  gridN : f32,
+  atlasW : f32,
+  tilesX : f32,
+  halfExtent : f32,
+  velScale : f32,
+  blend : f32,
+  transfer : f32,
+  demMass : f32,
+  speedFactor : f32,
+  fixedScale : f32,
+};
+@group(0) @binding(0) var<uniform>             bu : DemBoundaryUniforms;
+@group(0) @binding(1) var<storage, read>       dPos : array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> dVel : array<vec4f>;
+@group(0) @binding(3) var<storage, read>       dKind : array<u32>;
+@group(0) @binding(4) var coupleVelTex : texture_2d<f32>;
+@group(0) @binding(5) var coupleBaseTex : texture_2d<f32>;
+@group(0) @binding(6) var<storage, read_write> reactionI : array<atomic<i32>>;
+
+fn bTexelXY(cellRaw: vec3f) -> vec2i {
+  let c = clamp(cellRaw, vec3f(0.0), vec3f(bu.gridN - 1.0));
+  let z = u32(c.z);
+  let tileX = z % u32(bu.tilesX);
+  let tileY = z / u32(bu.tilesX);
+  let tx = tileX * u32(bu.gridN) + u32(c.x);
+  let ty = tileY * u32(bu.gridN) + u32(c.y);
+  return vec2i(i32(tx), i32(ty));
+}
+fn bTexelOf(cellRaw: vec3f) -> u32 {
+  let xy = bTexelXY(cellRaw);
+  return u32(xy.y) * u32(bu.atlasW) + u32(xy.x);
+}
+fn bFetchVel(cell: vec3f) -> vec4f {
+  return textureLoad(coupleVelTex, bTexelXY(cell), 0);
+}
+fn bFetchBase(cell: vec3f) -> vec4f {
+  return textureLoad(coupleBaseTex, bTexelXY(cell), 0);
+}
+fn bTri(c000: vec4f, c100: vec4f, c010: vec4f, c110: vec4f,
+        c001: vec4f, c101: vec4f, c011: vec4f, c111: vec4f, f: vec3f) -> vec4f {
+  return mix(mix(mix(c000, c100, f.x), mix(c010, c110, f.x), f.y),
+             mix(mix(c001, c101, f.x), mix(c011, c111, f.x), f.y), f.z);
+}
+fn bSampleVel(p: vec3f) -> vec4f {
+  let pc = clamp(p, vec3f(0.0), vec3f(bu.gridN - 1.0));
+  let b = floor(pc);
+  let f = pc - b;
+  return bTri(
+    bFetchVel(b), bFetchVel(b + vec3f(1.0, 0.0, 0.0)),
+    bFetchVel(b + vec3f(0.0, 1.0, 0.0)), bFetchVel(b + vec3f(1.0, 1.0, 0.0)),
+    bFetchVel(b + vec3f(0.0, 0.0, 1.0)), bFetchVel(b + vec3f(1.0, 0.0, 1.0)),
+    bFetchVel(b + vec3f(0.0, 1.0, 1.0)), bFetchVel(b + vec3f(1.0, 1.0, 1.0)), f);
+}
+fn bSampleBase(p: vec3f) -> vec4f {
+  let pc = clamp(p, vec3f(0.0), vec3f(bu.gridN - 1.0));
+  let b = floor(pc);
+  let f = pc - b;
+  return bTri(
+    bFetchBase(b), bFetchBase(b + vec3f(1.0, 0.0, 0.0)),
+    bFetchBase(b + vec3f(0.0, 1.0, 0.0)), bFetchBase(b + vec3f(1.0, 1.0, 0.0)),
+    bFetchBase(b + vec3f(0.0, 0.0, 1.0)), bFetchBase(b + vec3f(1.0, 0.0, 1.0)),
+    bFetchBase(b + vec3f(0.0, 1.0, 1.0)), bFetchBase(b + vec3f(1.0, 1.0, 1.0)), f);
+}
+
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= bu.nPart) { return; }
+  if (dKind[i] == 0u) { return; }
+  let pos = dPos[i].xyz;
+  let vPhys = dVel[i].xyz;
+  let vProd = vPhys / bu.speedFactor;
+  // The velocity pass's couple evaluation, verbatim in form:
+  // same cell position, same domain fade, same PIC/FLIP mix.
+  let cellPos = ((pos / (2.0 * bu.halfExtent)) + 0.5) * bu.gridN - 0.5;
+  let dFade = min(cellPos, vec3f(bu.gridN - 1.0) - cellPos);
+  let fade = clamp(min(dFade.x, min(dFade.y, dFade.z)) + 0.5, 0.0, 1.0);
+  if (fade <= 0.0) { return; }
+  let gridVel = bSampleVel(cellPos).xyz;
+  let baseVel = bSampleBase(cellPos).xyz;
+  let picVel = gridVel * bu.velScale;
+  let flipVel = vProd + (gridVel - baseVel) * bu.velScale;
+  let targetVel = mix(picVel, flipVel, bu.blend);
+  let dv = (targetVel - vProd) * (bu.transfer * fade);
+  dVel[i] = vec4f(vPhys + dv * bu.speedFactor, dVel[i].w);
+  // Reaction deposit: -J = -demMass * dv over the splat
+  // stencil, momentum weighted by the SAME quantised
+  // mass-weight the deposit pass uses for this particle, so
+  // the composite's reaction term is the deposit-form sum of
+  // -J. The channel's w component stays 0 (no mass).
+  let g = cellPos;
+  let base = floor(g);
+  let frac = g - base;
+  for (var oz = 0; oz <= 1; oz++) {
+    for (var oy = 0; oy <= 1; oy++) {
+      for (var ox = 0; ox <= 1; ox++) {
+        let off = vec3f(f32(ox), f32(oy), f32(oz));
+        let axisW = mix(1.0 - frac, frac, off);
+        let w = axisW.x * axisW.y * axisW.z;
+        let cell = base + off;
+        if (w <= 0.0 || cell.x < 0.0 || cell.y < 0.0 || cell.z < 0.0
+            || cell.x > bu.gridN - 1.0 || cell.y > bu.gridN - 1.0 || cell.z > bu.gridN - 1.0) {
+          continue;
+        }
+        let mq = i32(round(bu.demMass * w * bu.fixedScale));
+        if (mq <= 0) { continue; }
+        let t = bTexelOf(cell) * 4u;
+        atomicAdd(&reactionI[t + 0u], i32(round(-dv.x * f32(mq))));
+        atomicAdd(&reactionI[t + 1u], i32(round(-dv.y * f32(mq))));
+        atomicAdd(&reactionI[t + 2u], i32(round(-dv.z * f32(mq))));
+      }
+    }
+  }
+}
+`;
+
 // ---------------------------------------------------------------------
 // MPM sand solver (GS-18 W2): a Drucker–Prager sand solver in
 // the stress-space form (the PoC's dpv=6), ported from the
@@ -2752,7 +2959,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // shape): the velocity pass's forces do not act on the
 // particles that frame — the step seeds posOut / velOut from
 // posIn / velIn, then runs S substeps of
-//   clear (enc.clearBuffer) -> p2g -> gridUpdate -> g2p
+//   clear -> p2g -> gridUpdate -> g2p (HOTSPOT-03: the clear is
+//   folded into the grid pass and both run on touched nodes only;
+//   see the sparse-grid note at MPM_SPARSE_META_FLOATS below)
 // and the standard position pass is skipped. Gravity is added
 // inside gridUpdate (the shared gravity key, applied as
 // gravity x 9.8 downward — the velocity pass's own law).
@@ -2772,10 +2981,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
 const MPM_UNIFORM_BYTES = 256;
 // Storage buffers bound by the widest MPM pass (p2g: pos, vel,
-// stateF, stateC, gridMomMass, stats). The device must grant
+// stateF, stateC, gridMomMass, stats, sparse — HOTSPOT-03 added
+// the sparse touched-node buffer, raising the widest pass from
+// 6 storage buffers to 7). The device must grant
 // at least this many per shader stage (init requests the
 // adapter maximum; the step checks before engaging).
-const MPM_REQUIRED_STORAGE_BUFFERS = 6;
+const MPM_REQUIRED_STORAGE_BUFFERS = 7;
 
 const MPM_COMMON_WGSL = /* wgsl */ `
 struct MpmUniforms {
@@ -2933,6 +3144,88 @@ fn mpmConstitutive(e: vec3f, mu: f32, bulkK: f32) -> MpmConstResult {
 }
 `;
 
+
+// -------------------------------------------------------------------
+// HOTSPOT-03 — MPM sparse grid (touched-node restriction).
+//
+// Design: P2G claims every in-bounds stencil node it visits in a
+// per-substep touched list (epoch-stamp dedup: atomicExchange of
+// the node's stamp against the current epoch has exactly one
+// winner per node per substep, and only the winner appends). The
+// grid update then runs ONLY over that list (indirect dispatch
+// sized by a one-thread prep pass), and each grid thread clears
+// its own node's gridMomMass slot after use, so the full-buffer
+// enc.clearBuffer of the shipped form is gone and gridMomMass is
+// all-zero again at every substep boundary (buffers are zero-
+// initialised at creation, which seeds the invariant).
+//
+// Bit-identity argument (the design goal):
+//  - gridMomMass: P2G's atomic adds are unchanged, in formula and
+//    order-freedom (i32 fixed point). Untouched nodes hold zero,
+//    exactly as after a full clear. Touched nodes accumulate the
+//    same integers as the shipped form.
+//  - gridVel of touched nodes: computed by the same formula, from
+//    the same accumulation, by exactly one thread per node.
+//  - gridVel of UNtouched nodes is the one place the physical
+//    buffer differs: the shipped form rewrites every node with
+//    the mass==0 background (gravity is added even when mass is
+//    zero, so untouched nodes with y >= 3 hold (0, dt*g, 0) after
+//    boundary rules, NOT zero), while the sparse form leaves the
+//    stale entry in place. That difference is unobservable: the
+//    only reader of gridVel is G2P, a particle's G2P stencil is
+//    computed from the same position with the same base/fx as its
+//    P2G stencil, so every node G2P reads was claimed by P2G in
+//    the same substep and holds the freshly computed value. A
+//    node whose stencil weight is exactly zero contributes
+//    0 * v = 0 whatever v is, and it is claimed anyway. Parked
+//    particles are skipped by G2P before any gather, and P2G's
+//    out-of-bounds stencil nodes are skipped by both passes.
+//  - The next substep's grid pass rewrites every node it reads
+//    before G2P runs (pass order in the encoder), so a stale
+//    entry can never leak into a later substep either: a node is
+//    read by G2P only in a substep where it was touched, and in
+//    that substep the grid pass wrote it first.
+//
+// Sparse buffer layout (u32 words, one buffer):
+//   [0] append counter (atomicAdd by P2G claim winners)
+//   [1] snapshot count (written by the prep pass; read by grid)
+//   [2] current epoch (starts at 1; the prep pass increments it
+//       after each substep, skipping 0 — stamps are zero at
+//       creation, so epoch 0 would read as "already claimed")
+//   [3] spare
+//   [4 .. 4+nodes)            epoch stamps, one per node
+//   [4+nodes .. 4+2*nodes)    touched node ids (capacity = nodes,
+//                             an upper bound on distinct claims)
+// Epoch wrap: the epoch is a u32; after 2^31 substeps the TS side
+// clears the stamp region inside the encoder and rewrites the
+// epoch word to 1 via queue.writeBuffer before the frame's
+// submit (see the step loop), so a wrapped epoch can never alias
+// a live stamp.
+// -------------------------------------------------------------------
+const MPM_SPARSE_META_WORDS = 4;
+
+// One-thread prep pass between p2g and grid (HOTSPOT-03):
+// snapshots the append counter for the grid pass, resets it for
+// the next substep, writes the grid pass's indirect dispatch
+// arguments (ceil(count / 256), 1, 1), and advances the epoch.
+const MPM_PREP_GRID_WGSL = /* wgsl */ `
+@group(0) @binding(0) var<storage, read_write> sparse : array<atomic<u32>>;
+@group(0) @binding(1) var<storage, read_write> indirectArgs : array<u32>;
+
+@compute @workgroup_size(1)
+fn main() {
+  let cnt = atomicLoad(&sparse[0]);
+  atomicStore(&sparse[1], cnt);
+  atomicStore(&sparse[0], 0u);
+  indirectArgs[0] = (cnt + 255u) / 256u;
+  indirectArgs[1] = 1u;
+  indirectArgs[2] = 1u;
+  var e = atomicLoad(&sparse[2]) + 1u;
+  if (e == 0u) { e = 1u; }
+  atomicStore(&sparse[2], e);
+}
+`;
+
 const MPM_INIT_WGSL = MPM_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(1) var<storage, read_write> stateF : array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> stateC : array<vec4f>;
@@ -2962,6 +3255,7 @@ const MPM_P2G_WGSL = MPM_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(4) var<storage, read>       stateC    : array<vec4f>;
 @group(0) @binding(5) var<storage, read_write> gridMomMass : array<atomic<i32>>;
 @group(0) @binding(6) var<storage, read_write> mpmStats  : array<atomic<u32>>;
+@group(0) @binding(7) var<storage, read_write> sparse    : array<atomic<u32>>;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -3029,7 +3323,20 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         let dpos = (vec3f(f32(ox), f32(oy), f32(oz)) - fx) * u.dx;
         let weight = wx[ox] * wy[oy] * wz[oz];
         let mom = weight * (u.pMass * vel + aff[0] * dpos.x + aff[1] * dpos.y + aff[2] * dpos.z);
-        let id = mpmNodeId(node.x, node.y, node.z) * 4u;
+        let nid = mpmNodeId(node.x, node.y, node.z);
+        // HOTSPOT-03: claim the node for this substep's touched
+        // list. atomicExchange against the current epoch has
+        // exactly one winner per node; only the winner appends.
+        // The claim is unconditional (even a zero-weight visit
+        // claims), so the touched set is a superset of every
+        // node G2P can read with a non-zero weight.
+        let epoch = atomicLoad(&sparse[2]);
+        if (atomicExchange(&sparse[4u + nid], epoch) != epoch) {
+          let slot = atomicAdd(&sparse[0], 1u);
+          let totalNodes = u.gridDimX * u.gridDimY * u.gridDimZ;
+          atomicStore(&sparse[4u + totalNodes + slot], nid);
+        }
+        let id = nid * 4u;
         atomicAdd(&gridMomMass[id + 0u], mpmQuantize(mom.x * u.scale));
         atomicAdd(&gridMomMass[id + 1u], mpmQuantize(mom.y * u.scale));
         atomicAdd(&gridMomMass[id + 2u], mpmQuantize(mom.z * u.scale));
@@ -3043,12 +3350,20 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 const MPM_GRID_WGSL = MPM_COMMON_WGSL + /* wgsl */ `
 @group(0) @binding(1) var<storage, read_write> gridMomMass : array<atomic<i32>>;
 @group(0) @binding(2) var<storage, read_write> gridVel : array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> sparse : array<atomic<u32>>;
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
-  let id = gid.x;
+  // HOTSPOT-03: this pass is dispatched indirectly with
+  // ceil(touched / 256) workgroups and walks the touched list
+  // written by p2g, instead of sweeping every grid node. The
+  // per-node formula below is the shipped one, unchanged; the
+  // node id comes from the list instead of the invocation id.
+  let slot = gid.x;
+  let touched = atomicLoad(&sparse[1]);
+  if (slot >= touched) { return; }
   let total = u.gridDimX * u.gridDimY * u.gridDimZ;
-  if (id >= total) { return; }
+  let id = atomicLoad(&sparse[4u + total + slot]);
   let mass = atomicLoad(&gridMomMass[id * 4u + 3u]);
   var v = vec3f(0.0);
   if (mass != 0) {
@@ -3085,6 +3400,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (u.floorNoslipLowest != 0u && y == 2) { v.x = 0.0; v.z = 0.0; }
   }
   gridVel[id] = vec4f(v, 0.0);
+  // HOTSPOT-03: clear this node's accumulation for the next
+  // substep. This thread is the node's only grid visitor and
+  // g2p never reads gridMomMass, so folding the clear in here
+  // replaces the shipped full-buffer enc.clearBuffer with
+  // touched-node traffic only, and gridMomMass is all-zero
+  // again when the pass ends.
+  atomicStore(&gridMomMass[id * 4u + 0u], 0);
+  atomicStore(&gridMomMass[id * 4u + 1u], 0);
+  atomicStore(&gridMomMass[id * 4u + 2u], 0);
+  atomicStore(&gridMomMass[id * 4u + 3u], 0);
 }
 `;
 
@@ -3239,6 +3564,31 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // where the WebGL blend accumulation is not. Composite / phi
 // read the deposits back as value / 2^10.
 const FLIP3D_FIXED_SCALE = 1024.0;
+// WC-KI1 wiring (DEM<->FLIP pair, design WC_KI1_DEM_FLIP_DESIGN_20261207):
+// the DEM deposit channel and the reaction channel are fixed-point
+// at scale 2^8, not 2^10 — their deposits carry a particle MASS
+// factor (the DEM plan's mass reaches ~512 for the largest grains)
+// on top of the trilinear weight, so the coarser scale keeps the
+// per-cell accumulation two orders of magnitude inside i32 while
+// the weight-quantisation step (1/256 of a mass-weighted unit)
+// stays far below the composite's other error sources. The
+// quantise-the-weight-first discipline is the splat's own: the
+// momentum deposit is computed FROM the quantised mass-weight, so
+// the composite's ratio is a true weighted average bounded by the
+// depositors' velocities.
+const FLIP3D_DEM_FIXED_SCALE = 256.0;
+// The liquid density for the composite's mass weighting, in the
+// DEM plan's own mass convention: the plan's unit mass is the
+// R = 0.5 reference sphere (lib/gpgpuGrains.ts
+// GRAINS_DEM_REFERENCE_RADIUS, mass = (R / 0.5)^3), whose volume
+// is (4/3) * pi * 0.5^3 = pi / 6, so the implied density is
+// 6 / pi mass per unit volume. The composite's liquid particle
+// mass is DEM_FLIP_LIQUID_DENSITY * domainVolume / particleCount
+// — the twin's m_l = rho * particle volume (design section 4) on
+// the same mass basis as the DEM side, so the registration's
+// calibration scale stays 1 (design section 3.6). This is a
+// definition, not a calibration dial.
+const DEM_FLIP_LIQUID_DENSITY = 6.0 / Math.PI;
 const FLIP3D_WGSL_COMMON = /* wgsl */ `
 struct FlipU {
   gridN        : f32,
@@ -3254,9 +3604,16 @@ struct FlipU {
   bounceRadius : f32,
   fluidScale   : f32,
   particleCount : u32,
-  pad0         : u32,
-  pad1         : u32,
-  pad2         : u32,
+  // WC-KI1 wiring: the composite's mass weighting. liquidMass is
+  // the per-particle liquid mass (see DEM_FLIP_LIQUID_DENSITY);
+  // demCouple is 1 exactly while the DEM<->FLIP pair's grid side
+  // stands (the step's engagement condition) and gates every
+  // DEM-channel read, so a disengaged step's composite is the
+  // legacy form bit for bit; demMass is the DEM plan's particle
+  // mass, the deposit pass's mass-weight factor.
+  liquidMass   : f32,
+  demCouple    : u32,
+  demMass      : f32,
 };
 fn flipTexelOf(u: FlipU, cellRaw: vec3f) -> u32 {
   let c = clamp(cellRaw, vec3f(0.0), vec3f(u.gridN - 1.0));
@@ -3291,10 +3648,20 @@ ${FLIP3D_WGSL_COMMON}
 @group(0) @binding(1) var<storage, read>       posIn : array<vec4f>;
 @group(0) @binding(2) var<storage, read>       velIn : array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> transferI : array<atomic<i32>>;
+// WC-KI1 wiring: the particle-kind mask (1 = DEM-owned, see
+// updateWebGPUDemKindData). Bound on every splat; while no kind
+// data stands the buffer is all zeros (every particle liquid)
+// and while the pair is disengaged (u.demCouple == 0) it is
+// never read, so the legacy splat is bit-identical.
+@group(0) @binding(4) var<storage, read>       kindIn : array<u32>;
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let idx = gid.x;
   if (idx >= u.particleCount) { return; }
+  // DEM-owned particles deposit through the dedicated DEM
+  // channel (FLIP3D_DEPOSIT_WGSL), never the liquid transfer:
+  // the liquid occupancy (phi) must not see them.
+  if (u.demCouple != 0u && kindIn[idx] != 0u) { return; }
   let pos = posIn[idx].xyz;
   let vel = velIn[idx].xyz;
   let extent = u.bounceRadius * u.fluidScale;
@@ -3336,6 +3703,60 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 }
 `;
 
+// WC-KI1 wiring: the DEM deposit — the FLIP block's own pass
+// (design section 3.2 rule 2: the grid's writers live in the
+// FLIP block; the DEM side only decides the input). DEM-owned
+// particles deposit MOMENTUM into the dedicated DEM channel:
+// per corner, the mass-weight mq = round(m_dem * w * S_dem) is
+// quantised FIRST and the momentum deposit is vel * mq, exactly
+// the splat's quantise-the-weight-first discipline with the
+// mass folded into the weight. Read back at / S_dem the channel
+// holds (sum w * m * vel, sum w * m) per cell, which the
+// composite mass-weights against the liquid transfer. The
+// stencil (frame-start positions, out-of-domain corners
+// dropped) is the splat's own.
+const FLIP3D_DEPOSIT_WGSL = /* wgsl */ `
+${FLIP3D_WGSL_COMMON}
+@group(0) @binding(0) var<uniform>             u : FlipU;
+@group(0) @binding(1) var<storage, read>       posIn : array<vec4f>;
+@group(0) @binding(2) var<storage, read>       velIn : array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> demTransferI : array<atomic<i32>>;
+@group(0) @binding(4) var<storage, read>       kindIn : array<u32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let idx = gid.x;
+  if (idx >= u.particleCount) { return; }
+  if (kindIn[idx] == 0u) { return; }
+  let pos = posIn[idx].xyz;
+  let vel = velIn[idx].xyz;
+  let extent = u.bounceRadius * u.fluidScale;
+  let g = (pos / (2.0 * extent) + 0.5) * u.gridN - 0.5;
+  let base = floor(g);
+  let frac = g - base;
+  for (var oz = 0; oz <= 1; oz++) {
+    for (var oy = 0; oy <= 1; oy++) {
+      for (var ox = 0; ox <= 1; ox++) {
+        let off = vec3f(f32(ox), f32(oy), f32(oz));
+        let axisW = mix(1.0 - frac, frac, off);
+        let w = axisW.x * axisW.y * axisW.z;
+        let cell = base + off;
+        if (w <= 0.0 || cell.x < 0.0 || cell.y < 0.0 || cell.z < 0.0
+            || cell.x > u.gridN - 1.0 || cell.y > u.gridN - 1.0 || cell.z > u.gridN - 1.0) {
+          continue;
+        }
+        let t = flipTexelOf(u, cell) * 4u;
+        let mq = i32(round(u.demMass * w * ${FLIP3D_DEM_FIXED_SCALE}));
+        if (mq <= 0) { continue; }
+        atomicAdd(&demTransferI[t + 0u], i32(round(vel.x * f32(mq))));
+        atomicAdd(&demTransferI[t + 1u], i32(round(vel.y * f32(mq))));
+        atomicAdd(&demTransferI[t + 2u], i32(round(vel.z * f32(mq))));
+        atomicAdd(&demTransferI[t + 3u], mq);
+      }
+    }
+  }
+}
+`;
+
 const FLIP3D_TRANSFER_READ = /* wgsl */ `
 fn flipTransferAt(cell: vec3f) -> vec4f {
   let t = flipTexelOf(u, cell) * 4u;
@@ -3351,7 +3772,28 @@ ${FLIP3D_WGSL_COMMON}
 @group(0) @binding(0) var<uniform>             u : FlipU;
 @group(0) @binding(1) var<storage, read_write> transferI : array<atomic<i32>>;
 @group(0) @binding(2) var<storage, read_write> dataOut : array<vec4f>;
+// WC-KI1 wiring: the DEM deposit channel and the reaction
+// channel (both fixed-point at FLIP3D_DEM_FIXED_SCALE; the
+// reaction channel's w component is always 0 — a reaction is a
+// momentum correction, not matter). Bound on every composite;
+// read only while u.demCouple stands.
+@group(0) @binding(3) var<storage, read_write> demTransferI : array<atomic<i32>>;
+@group(0) @binding(4) var<storage, read_write> reactionI : array<atomic<i32>>;
 ${FLIP3D_TRANSFER_READ}
+fn flipDemAt(cell: vec3f) -> vec4f {
+  let t = flipTexelOf(u, cell) * 4u;
+  return vec4f(f32(atomicLoad(&demTransferI[t + 0u])),
+               f32(atomicLoad(&demTransferI[t + 1u])),
+               f32(atomicLoad(&demTransferI[t + 2u])),
+               f32(atomicLoad(&demTransferI[t + 3u]))) / ${FLIP3D_DEM_FIXED_SCALE};
+}
+fn flipReactionAt(cell: vec3f) -> vec4f {
+  let t = flipTexelOf(u, cell) * 4u;
+  return vec4f(f32(atomicLoad(&reactionI[t + 0u])),
+               f32(atomicLoad(&reactionI[t + 1u])),
+               f32(atomicLoad(&reactionI[t + 2u])),
+               f32(atomicLoad(&reactionI[t + 3u]))) / ${FLIP3D_DEM_FIXED_SCALE};
+}
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let idx = gid.x;
@@ -3360,8 +3802,26 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (co.w > 0.5) { dataOut[idx] = vec4f(0.0); return; }
   let tr = flipTransferAt(co.xyz);
   let w = tr.w;
-  let vel = select(vec3f(0.0), tr.xyz / w, w > 1e-6);
+  var vel = select(vec3f(0.0), tr.xyz / w, w > 1e-6);
   let cov = clamp(w / max(u.avgWeight, 1e-4), 0.0, 1.0);
+  if (u.demCouple != 0u) {
+    // Mass-weighted composite (design section 3.2): the cell
+    // velocity is the total momentum over the total mass, the
+    // liquid part from the liquid transfer at the defined
+    // per-particle liquid mass, the DEM part from the DEM
+    // channel (already mass-weighted at deposit), plus the
+    // previous step's reaction deposits (the -J ledger of the
+    // boundary applications, design section 3.4). The coverage
+    // stays the LIQUID coverage: the DEM channel never feeds
+    // phi's occupancy.
+    let dm = flipDemAt(co.xyz);
+    let rx = flipReactionAt(co.xyz);
+    let mLiq = w * u.liquidMass;
+    let mTot = mLiq + dm.w;
+    if (mTot > 1e-6) {
+      vel = (tr.xyz * u.liquidMass + dm.xyz + rx.xyz) / mTot;
+    }
+  }
   dataOut[idx] = vec4f(vel, cov);
 }
 `;
@@ -3692,6 +4152,8 @@ export type WebGPUComputeState = {
   device: GPUDevice;
   /** Hardware capability registry (foundation Ki-17): built once at init from the adapter snapshot; read-only afterwards. Solver feature resolution stays in webgpuComputeFoundation.ts — this is the hardware axis next to it. */
   capabilities?: CapabilityRegistry | null;
+  /** Stage-2 audit C2: timestamp-query step timer (lib/gpuTimestampDiag.ts). Created at init only when the device carries the feature; null otherwise. Inert unless the ?diag=1 surface arms it. */
+  gpuStepTimer?: GpuStepTimer | null;
   velPipeline: GPUComputePipeline;
   posPipeline: GPUComputePipeline;
   posABuf: GPUBuffer;
@@ -3720,6 +4182,15 @@ export type WebGPUComputeState = {
   /** 事前確保済みuniformバッファ（毎フレームの new Float32Array を避ける） */
   velUData: Float32Array<ArrayBuffer>;
   posUData: Float32Array<ArrayBuffer>;
+  /** HOTSPOT-25: cached integer views over the pre-allocated uniform
+   *  buffers above (was a new Int32Array/Uint32Array view per step).
+   *  A typed-array view is a pure alias of the same buffer, so the
+   *  written values are bit-identical. */
+  velUDataI: Int32Array<ArrayBuffer>;
+  velUDataU32: Uint32Array<ArrayBuffer>;
+  posUDataI: Int32Array<ArrayBuffer>;
+  posUDataU32: Uint32Array<ArrayBuffer>;
+  flipUDataU32: Uint32Array<ArrayBuffer>;
   /** 最後に書き込んだ Particle Life 行列（参照が変わった時だけ再送する） */
   lastParticleLifeMatrix: Float32Array | null;
   /** stagingBuf への readback mapAsync が未解決の間は true */
@@ -3795,6 +4266,20 @@ export type WebGPUComputeState = {
   /** Named-attribute bake mirror (Phase 28, 9-5): rgba32float,
    * texSize x texSize; zeros until the first bake upload. */
   attrTexture: GPUTexture;
+  /** WC-KI1 wiring: the particle-kind separation carriers
+   * (design section 3.7 first proposal). demKindData is the
+   * CPU-side mask (1 = DEM-owned, 0 = liquid; null = no
+   * designation stands, the pre-wiring world); demKindBuf is
+   * its storage-buffer mirror read by the FLIP splat /
+   * deposit and the DEM passes, demKindTex its texture mirror
+   * read by the velocity pass (whose storage budget is full —
+   * the couple pair's own reason for riding textures). Both
+   * mirrors are written only by updateWebGPUDemKindData, from
+   * the one CPU array, so they cannot disagree. Zero-filled
+   * at creation: all-liquid. */
+  demKindData: Uint32Array | null;
+  demKindBuf: GPUBuffer;
+  demKindTex: GPUTexture;
   /** Live rule aggregate placeholder (Grammar 2.0 stage 1,
    * WGSL slice): 1x1 rgba32float bound at the velocity /
    * position live bindings while no REP exists (never
@@ -3867,6 +4352,7 @@ export type WebGPUComputeState = {
 
 type Flip3dPipelines = {
   splat: GPUComputePipeline;
+  deposit: GPUComputePipeline;
   composite: GPUComputePipeline;
   phi: GPUComputePipeline;
   phiAdvect: GPUComputePipeline;
@@ -3909,6 +4395,19 @@ type Flip3dGridState = {
    * already at the default limit of 8). */
   coupleVelTex: GPUTexture;
   coupleBaseTex: GPUTexture;
+  /** WC-KI1 wiring: the DEM deposit channel and the reaction
+   * channel (fixed-point i32, FLIP3D_DEM_FIXED_SCALE), atlas-
+   * sized like transferI and allocated with the grid whether
+   * or not the pair ever engages — the composite binds them
+   * unconditionally and reads them only while the pair's grid
+   * side stands. demTransferI is written and consumed inside
+   * one step's FLIP block; reactionI accumulates during a
+   * step's DEM group and is consumed by the NEXT step's
+   * composite, after which the step clears it (reactionDirty
+   * tracks the pending clear). */
+  demTransferI: GPUBuffer;
+  reactionI: GPUBuffer;
+  reactionDirty: boolean;
   velPingIsA: boolean;
   phiPingIsA: boolean;
   framesStepped: number;
@@ -3936,6 +4435,15 @@ type GrainsDemState = {
   };
   uBuf: GPUBuffer;
   uData: Float32Array<ArrayBuffer>;
+  /** WC-KI1 wiring: the DEM boundary application pass (the
+   * DEM<->FLIP pair's return), created with the DEM state —
+   * its own pipeline (a hand-built layout: the couple pair
+   * rides textures, which the DEM makePipeline's buffer-only
+   * form cannot express) and its own uniform block. Bound
+   * per dispatch by the step, only while the pair stands. */
+  boundaryPipeline: GPUComputePipeline;
+  boundaryUBuf: GPUBuffer;
+  boundaryUData: Float32Array<ArrayBuffer>;
   /** xyz = angular velocity, w = generation counter. */
   angVelBuf: GPUBuffer;
   /** Grain orientation quaternions (x, y, z, w), model 5. */
@@ -4004,6 +4512,9 @@ type MpmState = {
     p2g: GPUComputePipeline;
     grid: GPUComputePipeline;
     g2p: GPUComputePipeline;
+    /** HOTSPOT-03: one-thread prep pass (count snapshot +
+     * indirect args + epoch advance) between p2g and grid. */
+    prepGrid: GPUComputePipeline;
   };
   uBuf: GPUBuffer;
   uData: Float32Array<ArrayBuffer>;
@@ -4015,6 +4526,15 @@ type MpmState = {
   gridMomMassBuf: GPUBuffer;
   /** Per node vec4f grid velocity. */
   gridVelBuf: GPUBuffer;
+  /** HOTSPOT-03 sparse grid: meta + epoch stamps + touched
+   * list (layout at MPM_SPARSE_META_WORDS). */
+  sparseBuf: GPUBuffer;
+  /** HOTSPOT-03: indirect dispatch arguments for the grid
+   * pass (3 u32 + padding), written by the prep pass. */
+  sparseIndirectBuf: GPUBuffer;
+  /** HOTSPOT-03: substeps since the last epoch-stamp reset;
+   * drives the 2^31-substep wrap maintenance in the step. */
+  sparseEpochSubsteps: number;
   /** Projection / apex counters (2 u32 atomics). */
   statsBuf: GPUBuffer;
   statsStagingBuf: GPUBuffer;
@@ -4113,8 +4633,10 @@ export async function initWebGPUCompute(
   // the adapter actually supports are merged in (the plan never lists
   // an unsupported feature, so requestDevice cannot fail on them);
   // the DEM storage limits above stay exactly as they were. Nothing
-  // consumes subgroups / timestamp-query yet — this only makes the
-  // capabilities available and recorded on the state.
+  // consumes subgroups yet; timestamp-query is consumed only by the
+  // diag step timer (stage-2 audit C2, lib/gpuTimestampDiag.ts) —
+  // this still only makes the capabilities available and recorded
+  // on the state.
   const capabilityLimits: Record<string, number | undefined> = {};
   for (const name of [
     'maxTextureDimension1D', 'maxTextureDimension2D', 'maxTextureDimension3D',
@@ -4177,6 +4699,11 @@ export async function initWebGPUCompute(
   // most recently initialised device reports — older devices
   // from previous seeds are expected to go away quietly.
   latestWebgpuDevice = device;
+  // Stage-2 audit C2: create the timestamp-query step timer now
+  // that the device exists. Null on devices without the feature;
+  // either way nothing is timed until the ?diag=1 surface arms it.
+  const gpuStepTimer = createGpuStepTimer(device);
+  noteGpuStepTimerCreated(gpuStepTimer !== null);
   // A device without a lost promise (a partial
   // implementation or a test double) simply has nothing
   // to attach; init must not die on the receiver itself.
@@ -4263,10 +4790,15 @@ export async function initWebGPUCompute(
   const velUBuf = device.createBuffer({ size: VEL_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const posUBuf = device.createBuffer({ size: POS_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
-  const velModule = device.createShaderModule({ code: VEL_WGSL });
-  const posModule = device.createShaderModule({ code: POS_WGSL });
-
-  const velBGL = device.createBindGroupLayout({
+  // HOTSPOT-17: the vel/pos/fluid pipelines and the FLIP /
+  // DEM / MPM / live-rule pipelines below are built through
+  // the per-device pipeline cache (lib/webgpuPipelineCache.ts):
+  // recreating this state on the same device reuses the
+  // immutable pipelines instead of recompiling every WGSL
+  // module. The bind-group-layout descriptors stay the data
+  // they were — the cache derives its key from them and
+  // creates the layouts itself on a miss.
+  const velBGLDesc: GPUBindGroupLayoutDescriptor = {
     entries: [
       { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
       { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
@@ -4284,9 +4816,10 @@ export async function initWebGPUCompute(
       { binding: 13, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
       { binding: 14, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
       { binding: 18, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+      { binding: 19, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
     ],
-  });
-  const posBGL = device.createBindGroupLayout({
+  };
+  const posBGLDesc: GPUBindGroupLayoutDescriptor = {
     entries: [
       { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
       { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
@@ -4296,31 +4829,32 @@ export async function initWebGPUCompute(
       { binding: 5, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
       { binding: 6, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
     ],
-  });
+  };
 
-  const velPipeline = device.createComputePipeline({
-    layout: device.createPipelineLayout({ bindGroupLayouts: [velBGL] }),
-    compute: { module: velModule, entryPoint: 'main' },
+  const velPipeline = getOrCreateComputePipeline(device, {
+    code: VEL_WGSL, entryPoint: 'main',
+    layout: { kind: 'explicit', bindGroupLayoutDescriptors: [velBGLDesc] },
   });
-  const posPipeline = device.createComputePipeline({
-    layout: device.createPipelineLayout({ bindGroupLayouts: [posBGL] }),
-    compute: { module: posModule, entryPoint: 'main' },
+  const posPipeline = getOrCreateComputePipeline(device, {
+    code: POS_WGSL, entryPoint: 'main',
+    layout: { kind: 'explicit', bindGroupLayoutDescriptors: [posBGLDesc] },
   });
 
   // Fluid field (Phase 25): third pipeline + its uniform block.
   // The grid buffers themselves stay unallocated until the first
   // fluid-enabled step (see ensureFluidGrid).
-  const fluidModule = device.createShaderModule({ code: FLUID_WGSL });
-  const fluidBGL = device.createBindGroupLayout({
-    entries: [
-      { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
-      { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
-      { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-    ],
-  });
-  const fluidPipeline = device.createComputePipeline({
-    layout: device.createPipelineLayout({ bindGroupLayouts: [fluidBGL] }),
-    compute: { module: fluidModule, entryPoint: 'main' },
+  const fluidPipeline = getOrCreateComputePipeline(device, {
+    code: FLUID_WGSL, entryPoint: 'main',
+    layout: {
+      kind: 'explicit',
+      bindGroupLayoutDescriptors: [{
+        entries: [
+          { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+          { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+          { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        ],
+      }],
+    },
   });
   const fluidUBuf = device.createBuffer({ size: FLUID_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const fluidUData = new Float32Array(new ArrayBuffer(FLUID_UNIFORM_BYTES));
@@ -4329,31 +4863,34 @@ export async function initWebGPUCompute(
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
 
-  // FLIP 3D (Phase 26): eleven solver pipelines over one shared
+  // FLIP 3D (Phase 26): twelve solver pipelines over one shared
   // uniform-slot buffer. The grid buffers stay unallocated
   // until the first flip3d-active step (see ensureFlip3dGrid).
   const makeFlipPipeline = (
     code: string,
     types: Array<'uniform' | 'read-only-storage' | 'storage'>,
   ): GPUComputePipeline => {
-    const layout = device.createBindGroupLayout({
-      entries: types.map((type, binding) => ({
-        binding,
-        visibility: GPUShaderStage.COMPUTE,
-        buffer: { type },
-      })),
-    });
-    return device.createComputePipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-      compute: { module: device.createShaderModule({ code }), entryPoint: 'main' },
+    return getOrCreateComputePipeline(device, {
+      code, entryPoint: 'main',
+      layout: {
+        kind: 'explicit',
+        bindGroupLayoutDescriptors: [{
+          entries: types.map((type, binding) => ({
+            binding,
+            visibility: GPUShaderStage.COMPUTE,
+            buffer: { type },
+          })),
+        }],
+      },
     });
   };
   const RO = 'read-only-storage' as const;
   const RW = 'storage' as const;
   const UN = 'uniform' as const;
   const flip3dPipelines: Flip3dPipelines = {
-    splat: makeFlipPipeline(FLIP3D_SPLAT_WGSL, [UN, RO, RO, RW]),
-    composite: makeFlipPipeline(FLIP3D_COMPOSITE_WGSL, [UN, RW, RW]),
+    splat: makeFlipPipeline(FLIP3D_SPLAT_WGSL, [UN, RO, RO, RW, RO]),
+    deposit: makeFlipPipeline(FLIP3D_DEPOSIT_WGSL, [UN, RO, RO, RW, RO]),
+    composite: makeFlipPipeline(FLIP3D_COMPOSITE_WGSL, [UN, RW, RW, RW, RW]),
     phi: makeFlipPipeline(FLIP3D_PHI_WGSL, [UN, RW, RW]),
     phiAdvect: makeFlipPipeline(FLIP3D_PHI_ADVECT_WGSL, [UN, RO, RO, RW, RW]),
     viscosity: makeFlipPipeline(FLIP3D_VISCOSITY_WGSL, [UN, RO, RO, RO, RW]),
@@ -4387,6 +4924,28 @@ export async function initWebGPUCompute(
     { width: texSize, height: texSize },
   );
 
+  // WC-KI1 wiring: the particle-kind separation carriers
+  // (see the state type). Created zero-filled at the full
+  // texSize like the attribute mirror, so every bind group
+  // that names them is always valid; the runtime uploads the
+  // mask through updateWebGPUDemKindData whenever the group
+  // designation resolves.
+  const demKindBuf = device.createBuffer({
+    size: texSize * texSize * 4,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+  });
+  const demKindTex = device.createTexture({
+    size: { width: texSize, height: texSize },
+    format: 'rgba32float',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  device.queue.writeTexture(
+    { texture: demKindTex },
+    new Float32Array(texSize * texSize * 4),
+    { bytesPerRow: texSize * 16, rowsPerImage: texSize },
+    { width: texSize, height: texSize },
+  );
+
   const flipDummyTex = device.createTexture({
     size: [1, 1, 1],
     format: 'rgba32float',
@@ -4407,9 +4966,12 @@ export async function initWebGPUCompute(
   const posUData = new Float32Array(new ArrayBuffer(POS_UNIFORM_BYTES));
 
   return {
-    device, capabilities, velPipeline, posPipeline, posABuf, posBBuf, velABuf, velBBuf,
+    device, capabilities, gpuStepTimer, velPipeline, posPipeline, posABuf, posBBuf, velABuf, velBBuf,
     morphBuf, morphNormalBuf, initPosBuf, prevPosBuf, particleLifeBuf,
     velUBuf, posUBuf, stagingBuf, velStagingBuf, texSize, velUData, posUData,
+    velUDataI: new Int32Array(velUData.buffer), velUDataU32: new Uint32Array(velUData.buffer),
+    posUDataI: new Int32Array(posUData.buffer), posUDataU32: new Uint32Array(posUData.buffer),
+    flipUDataU32: new Uint32Array(flipUData.buffer),
     lastParticleLifeMatrix: null, readbackPending: false,
     velReadbackPending: false,
     diagFrameCounter: 0, diagStagedFrame: -1, diagSnapshot: null, diagReadbackPending: false,
@@ -4419,6 +4981,9 @@ export async function initWebGPUCompute(
     flip3dPipelines, flipUBuf, flipUData, flipVelUBuf, flipVelUData,
     flipDummyTex,
     attrTexture,
+    demKindData: null,
+    demKindBuf,
+    demKindTex,
     liveDummyTex,
     liveRep: null,
     liveFx: null,
@@ -4484,6 +5049,7 @@ function ensureFlip3dGrid(state: WebGPUComputeState, resolution: number): Flip3d
     velA: mk(), velB: mk(), presA: mk(), presB: mk(),
     transferI: mk(), phiA: mk(), phiB: mk(), scratch: mk(), curv: mk(), star: mk(),
     coupleVelTex: mkTex(), coupleBaseTex: mkTex(),
+    demTransferI: mk(), reactionI: mk(), reactionDirty: false,
     velPingIsA: true,
     phiPingIsA: true,
     framesStepped: 0,
@@ -4504,6 +5070,8 @@ function destroyFlip3dGrid(grid: Flip3dGridState): void {
   grid.star.destroy();
   grid.coupleVelTex.destroy();
   grid.coupleBaseTex.destroy();
+  grid.demTransferI.destroy();
+  grid.reactionI.destroy();
 }
 
 /** Create the Grains DEM state on first use (stage 2-1) and
@@ -4533,16 +5101,18 @@ function ensureGrainsDemState(
     code: string,
     types: Array<'uniform' | 'read-only-storage' | 'storage'>,
   ): GPUComputePipeline => {
-    const layout = device.createBindGroupLayout({
-      entries: types.map((type, binding) => ({
-        binding,
-        visibility: GPUShaderStage.COMPUTE,
-        buffer: { type },
-      })),
-    });
-    return device.createComputePipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-      compute: { module: device.createShaderModule({ code }), entryPoint: 'main' },
+    return getOrCreateComputePipeline(device, {
+      code, entryPoint: 'main',
+      layout: {
+        kind: 'explicit',
+        bindGroupLayoutDescriptors: [{
+          entries: types.map((type, binding) => ({
+            binding,
+            visibility: GPUShaderStage.COMPUTE,
+            buffer: { type },
+          })),
+        }],
+      },
     });
   };
   const RO = 'read-only-storage' as const;
@@ -4553,17 +5123,44 @@ function ensureGrainsDemState(
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
   });
   try {
+    // WC-KI1 wiring: the boundary application pipeline. Its
+    // layout is hand-built (the couple pair rides textures,
+    // which the buffer-only makePipeline above cannot
+    // express); it is created with the DEM state and bound
+    // per dispatch by the step.
+    const boundaryPipeline = getOrCreateComputePipeline(device, {
+      code: DEM_BOUNDARY_WGSL, entryPoint: 'main',
+      layout: {
+        kind: 'explicit',
+        bindGroupLayoutDescriptors: [{
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+            { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+            { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+            { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+            { binding: 4, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+            { binding: 5, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+            { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+          ],
+        }],
+      },
+    });
+    const boundaryUBuf = device.createBuffer({ size: DEM_BOUNDARY_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const boundaryUData = new Float32Array(new ArrayBuffer(DEM_BOUNDARY_UNIFORM_BYTES));
     state.dem = {
       signature,
       pipelines: {
-        grid: makePipeline(DEM_GRID_WGSL, [UN, RO, RW, RW, RW, RO]),
+        grid: makePipeline(DEM_GRID_WGSL, [UN, RO, RW, RW, RW, RO, RO]),
         force: makePipeline(DEM_FORCE_WGSL, [UN, RO, RO, RO, RW, RW, RW, RW, RO, RW, RO]),
-        integrate: makePipeline(DEM_INTEGRATE_WGSL, [UN, RW, RW, RW, RO, RW, RO]),
-        lifecycle: makePipeline(DEM_LIFECYCLE_WGSL, [UN, RO, RW, RW, RW, RW, RW, RO, RW, RO]),
-        finalize: makePipeline(DEM_FINALIZE_WGSL, [UN, RW, RW, RW, RW, RW]),
+        integrate: makePipeline(DEM_INTEGRATE_WGSL, [UN, RW, RW, RW, RO, RW, RO, RO]),
+        lifecycle: makePipeline(DEM_LIFECYCLE_WGSL, [UN, RO, RW, RW, RW, RW, RW, RO, RW, RO, RO]),
+        finalize: makePipeline(DEM_FINALIZE_WGSL, [UN, RW, RW, RW, RW, RW, RO]),
       },
       uBuf: device.createBuffer({ size: DEM_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
       uData: new Float32Array(new ArrayBuffer(DEM_UNIFORM_BYTES)),
+      boundaryPipeline,
+      boundaryUBuf,
+      boundaryUData,
       angVelBuf: device.createBuffer(storageOpts(N * 16)),
       quatBuf: device.createBuffer(storageOpts(N * 16)),
       subCount: dem.subCount,
@@ -4603,6 +5200,7 @@ function ensureGrainsDemState(
 
 function destroyGrainsDemState(dem: GrainsDemState): void {
   dem.uBuf.destroy();
+  dem.boundaryUBuf.destroy();
   dem.angVelBuf.destroy();
   dem.quatBuf.destroy();
   dem.histBuf.destroy();
@@ -4641,16 +5239,18 @@ function ensureMpmState(
     code: string,
     types: Array<'uniform' | 'read-only-storage' | 'storage'>,
   ): GPUComputePipeline => {
-    const layout = device.createBindGroupLayout({
-      entries: types.map((type, binding) => ({
-        binding,
-        visibility: GPUShaderStage.COMPUTE,
-        buffer: { type },
-      })),
-    });
-    return device.createComputePipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-      compute: { module: device.createShaderModule({ code }), entryPoint: 'main' },
+    return getOrCreateComputePipeline(device, {
+      code, entryPoint: 'main',
+      layout: {
+        kind: 'explicit',
+        bindGroupLayoutDescriptors: [{
+          entries: types.map((type, binding) => ({
+            binding,
+            visibility: GPUShaderStage.COMPUTE,
+            buffer: { type },
+          })),
+        }],
+      },
     });
   };
   const RO = 'read-only-storage' as const;
@@ -4665,9 +5265,10 @@ function ensureMpmState(
       signature,
       pipelines: {
         init: makePipeline(MPM_INIT_WGSL, [UN, RW, RW]),
-        p2g: makePipeline(MPM_P2G_WGSL, [UN, RO, RO, RW, RO, RW, RW]),
-        grid: makePipeline(MPM_GRID_WGSL, [UN, RW, RW]),
+        p2g: makePipeline(MPM_P2G_WGSL, [UN, RO, RO, RW, RO, RW, RW, RW]),
+        grid: makePipeline(MPM_GRID_WGSL, [UN, RW, RW, RW]),
         g2p: makePipeline(MPM_G2P_WGSL, [UN, RO, RW, RW, RW]),
+        prepGrid: makePipeline(MPM_PREP_GRID_WGSL, [RW, RW]),
       },
       uBuf: device.createBuffer({ size: MPM_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
       uData: new Float32Array(new ArrayBuffer(MPM_UNIFORM_BYTES)),
@@ -4675,6 +5276,9 @@ function ensureMpmState(
       stateCBuf: device.createBuffer(storageOpts(N * 48)),
       gridMomMassBuf: device.createBuffer(storageOpts(nodes * 16)),
       gridVelBuf: device.createBuffer(storageOpts(nodes * 16)),
+      sparseBuf: device.createBuffer(storageOpts((MPM_SPARSE_META_WORDS + nodes * 2) * 4)),
+      sparseIndirectBuf: device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST }),
+      sparseEpochSubsteps: 0,
       statsBuf: device.createBuffer(storageOpts(16)),
       statsStagingBuf: device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }),
       needsInit: true,
@@ -4691,6 +5295,10 @@ function ensureMpmState(
     state.mpm = null;
     return null;
   }
+  // HOTSPOT-03: seed the sparse epoch at 1 (stamps are zero-
+  // initialised; epoch 0 would read as already-claimed). The
+  // write is queued before any step submit that uses it.
+  device.queue.writeBuffer(state.mpm.sparseBuf, 8, new Uint32Array([1]));
   return state.mpm;
 }
 
@@ -4700,6 +5308,8 @@ function destroyMpmState(mpm: MpmState): void {
   mpm.stateCBuf.destroy();
   mpm.gridMomMassBuf.destroy();
   mpm.gridVelBuf.destroy();
+  mpm.sparseBuf.destroy();
+  mpm.sparseIndirectBuf.destroy();
   mpm.statsBuf.destroy();
   if (mpm.statsPending) {
     // A stats readback is in flight on the staging buffer:
@@ -4760,6 +5370,43 @@ export function updateWebGPUAttrData(state: WebGPUComputeState, attrData: Float3
   state.device.queue.writeTexture(
     { texture: state.attrTexture },
     attrData.buffer as ArrayBuffer,
+    { bytesPerRow: state.texSize * 16, rowsPerImage: state.texSize },
+    { width: state.texSize, height: state.texSize },
+  );
+}
+
+/** Publish the particle-kind separation mask (WC-KI1 wiring,
+ * design section 3.7 first proposal): kindData[i] = 1 marks
+ * particle i as DEM-owned, 0 as liquid. The mask is resolved
+ * by the runtime from the group framework
+ * (lib/gpgpuGroups.ts resolveDemKindMembership, over the same
+ * attribute bake the attribute mirror carries) and uploaded
+ * here into both GPU carriers — the storage buffer the FLIP
+ * splat / deposit and the DEM passes read, and the texture
+ * the velocity pass reads — from this one CPU array, so the
+ * carriers cannot disagree. Passing null (no designation
+ * stands) clears both carriers back to all-liquid and drops
+ * the CPU copy, so the step's engagement condition falls back
+ * to the pre-wiring form everywhere. A size mismatch (a stale
+ * mask from a previous texSize) is ignored, the attribute
+ * mirror's own rule. */
+export function updateWebGPUDemKindData(state: WebGPUComputeState, kindData: Uint32Array | null): void {
+  const N = state.texSize * state.texSize;
+  if (kindData && kindData.length !== N) return;
+  state.demKindData = kindData ? kindData.slice() : null;
+  const bufData = new Uint32Array(N);
+  const texData = new Float32Array(N * 4);
+  if (kindData) {
+    for (let i = 0; i < N; i += 1) {
+      const k = kindData[i] ? 1 : 0;
+      bufData[i] = k;
+      texData[i * 4] = k;
+    }
+  }
+  state.device.queue.writeBuffer(state.demKindBuf, 0, bufData);
+  state.device.queue.writeTexture(
+    { texture: state.demKindTex },
+    texData,
     { bytesPerRow: state.texSize * 16, rowsPerImage: state.texSize },
     { width: state.texSize, height: state.texSize },
   );
@@ -5204,6 +5851,52 @@ export interface WebGPUSteeringParams {
  * run yet). Recreation on a signature change IS the reset:
  * the WebGL wiring rebuilds its REP the same way when the
  * rule list changes. */
+/** The explicit bind group layout shared by the live REP
+ * and fx pipelines. Both generated programs declare all
+ * six bindings unconditionally (uniform / sim position /
+ * sim velocity / attribute texture / previous aggregate /
+ * output), but the sim buffers are only *read* while a
+ * live rule condition references a sim variable — with an
+ * 'auto' pipeline layout the unread bindings drop out of
+ * the reflected layout, the step's bind groups (which
+ * always supply all six entries) fail validation, and the
+ * invalid command buffer silently discards the whole
+ * frame's compute, freezing the simulation at its initial
+ * state (FIX-RULESWITCH-PIN-RELEASE: the column-79 defect,
+ * where the WebGPU route stayed frozen under a pin rule
+ * and a release in the same list could not unfreeze it).
+ * The explicit layout — the same discipline as the
+ * velocity / position passes' layouts above — keeps
+ * every declared binding present regardless of which
+ * conditions the current rule list carries. */
+function liveRepBindGroupLayout(device: GPUDevice): GPUBindGroupLayout {
+  return device.createBindGroupLayout(liveRepBglDesc());
+}
+
+/** The layout above as plain descriptor data (HOTSPOT-17):
+ * the device pipeline cache derives the live pipelines'
+ * layout key from this data (canonicalDescriptorKey),
+ * while the layout object itself is still built by
+ * liveRepBindGroupLayout from the same data — one source
+ * of truth for the six entries, consumed in both forms.
+ * A builder rather than a module-level constant: the
+ * entries reference GPUShaderStage, which exists only
+ * where a device does, so the descriptor is built on
+ * first pipeline creation, never during module
+ * evaluation. */
+function liveRepBglDesc(): GPUBindGroupLayoutDescriptor {
+  return {
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+      { binding: 3, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+      { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+      { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+    ],
+  };
+}
+
 function ensureLiveRepState(
   state: WebGPUComputeState,
   evalParams: WebGPULiveRuleEvalParams,
@@ -5212,8 +5905,24 @@ function ensureLiveRepState(
   if (existing && existing.signature === evalParams.signature) return existing;
   if (existing) destroyLiveRepState(existing);
   const { device } = state;
-  const module = device.createShaderModule({ code: evalParams.wgsl });
-  const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+  // HOTSPOT-17 (hand-composed with FIX-RULESWITCH-PIN-RELEASE):
+  // the pipeline now comes from the device pipeline cache,
+  // but the layout stays the explicit shared one — the
+  // cache treats it as a custom layout whose key is the
+  // canonical serialisation of liveRepBglDesc() and whose
+  // factory builds exactly the pipeline layout that was
+  // created inline here before, so the column-79 fix is
+  // preserved verbatim; only the re-creation is skipped
+  // when the same program is requested again.
+  const pipeline = getOrCreateComputePipeline(device, {
+    code: evalParams.wgsl,
+    entryPoint: 'main',
+    layout: {
+      kind: 'custom',
+      key: canonicalDescriptorKey(liveRepBglDesc()),
+      createLayout: () => device.createPipelineLayout({ bindGroupLayouts: [liveRepBindGroupLayout(device)] }),
+    },
+  });
   const count = state.texSize * state.texSize;
   const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
   const stateA = device.createBuffer({ size: count * 16, usage });
@@ -5298,8 +6007,18 @@ function ensureLiveFxState(
   if (existing && existing.signature === evalParams.signature) return existing;
   if (existing) destroyLiveFxState(existing);
   const { device } = state;
-  const module = device.createShaderModule({ code: evalParams.wgsl });
-  const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+  // HOTSPOT-17: the same cache route as the REP pipeline
+  // above, against the same explicit shared layout (see
+  // ensureLiveRepState for the composition note).
+  const pipeline = getOrCreateComputePipeline(device, {
+    code: evalParams.wgsl,
+    entryPoint: 'main',
+    layout: {
+      kind: 'custom',
+      key: canonicalDescriptorKey(liveRepBglDesc()),
+      createLayout: () => device.createPipelineLayout({ bindGroupLayouts: [liveRepBindGroupLayout(device)] }),
+    },
+  });
   const count = state.texSize * state.texSize;
   const outBuf = device.createBuffer({
     size: count * 3 * 16,
@@ -5386,7 +6105,7 @@ export function stepWebGPUCompute(
 
   // Write vel uniforms into pre-allocated buffer (no new Float32Array per frame)
   const velU = state.velUData;
-  const velI = new Int32Array(velU.buffer);
+  const velI = state.velUDataI;
   velU[1] = delta; velU[2] = time; velU[3] = gravity;
   velU[4] = turbulence; velU[5] = bounceRadius; velU[6] = bounce; velU[7] = speed;
   velU[8] = morph && morph.enabled ? 1 : 0;
@@ -5568,7 +6287,7 @@ export function stepWebGPUCompute(
   velU[200] = f?.densityRepelPlan?.samples ?? 1;
   velU[201] = f?.densityRepelPlan?.sampleScale ?? 1;
   velU[202] = f?.densityRepelPlan?.restDensity ?? 2;
-  new Uint32Array(velU.buffer)[0] = texSize; // texSizeはu32なのでUint32Arrayビューで書く
+  state.velUDataU32[0] = texSize; // texSizeはu32なのでUint32Arrayビューで書く
   device.queue.writeBuffer(velUBuf, 0, velU);
 
   // Particle Life matrix: resent only when the caller hands over a
@@ -5582,7 +6301,7 @@ export function stepWebGPUCompute(
 
   // Write pos uniforms into pre-allocated buffer
   const posU = state.posUData;
-  const posI = new Int32Array(posU.buffer);
+  const posI = state.posUDataI;
   posU[1] = delta; posU[2] = speed; posU[3] = bounceRadius; posU[4] = time;
   posU[5] = f && f.verletEnabled ? 1 : 0;
   posU[6] = f && f.sdfEnabled ? 1 : 0;
@@ -5618,7 +6337,7 @@ export function stepWebGPUCompute(
   // (bit 0 = live kill, bit 1 = live true-kill, bit 2 = live
   // pin) so the buffer stays 128 bytes.
   posU[31] = ((f && f.liveRuleKillEnabled ? 1 : 0) | (f && f.liveRuleTrueKillEnabled ? 2 : 0) | (f && f.liveRulePinnedEnabled ? 4 : 0));
-  new Uint32Array(posU.buffer)[0] = texSize;
+  state.posUDataU32[0] = texSize;
   device.queue.writeBuffer(posUBuf, 0, posU);
 
   // Fluid field (Phase 25): write the shared fluid uniform block
@@ -5642,6 +6361,13 @@ export function stepWebGPUCompute(
   device.queue.writeBuffer(state.fluidUBuf, 0, fluidU);
 
   const enc = device.createCommandEncoder();
+
+  // Stage-2 audit C2: bracket this step with GPU timestamps only
+  // while the ?diag=1 surface has armed the timer. Unarmed (or no
+  // timer on this device) the passes below receive `undefined`
+  // descriptors, exactly the pre-C2 calls.
+  const stepTimer = state.gpuStepTimer ?? null;
+  const stepTiming = Boolean(stepTimer && gpuTimestampDiagArmed());
 
   let fluidReadBuf: GPUBuffer = state.fluidDummyBuf;
   if (fluidOn) {
@@ -5682,11 +6408,39 @@ export function stepWebGPUCompute(
   if (f3Active) {
     f3Grid = ensureFlip3dGrid(state, f3!.resolution);
   }
+  // WC-KI1 wiring (DEM<->FLIP pair): the engagement condition,
+  // computed once here because every consumer keys off it —
+  // the FLIP block's deposit dispatch and composite branch,
+  // the velocity pass's DEM-owned couple skip, the DEM kind
+  // masks and boundary application, and the position pass's
+  // early run for the liquid set. The DEM state is ensured
+  // HERE (not only inside the DEM group below) so a state-
+  // creation failure reads as disengaged everywhere instead
+  // of leaving the FLIP side engaged against a DEM group
+  // that will never run; the DEM group re-ensures and gets
+  // this same state back.
+  //   grid side: the FLIP solver steps this frame, the DEM
+  //     group can run, and a kind mask stands.
+  //   pair side: grid side + a previous step's couple pair
+  //     exists to consume (the velocity couple flag's own
+  //     condition), plus a nonzero speed factor for the
+  //     boundary application's velocity conversion.
+  const demWantedEarly = Boolean(dem && dem.active);
+  const demStatePre = demWantedEarly
+    && state.device.limits.maxStorageBuffersPerShaderStage >= DEM_REQUIRED_STORAGE_BUFFERS
+    ? ensureGrainsDemState(state, dem!)
+    : null;
+  const demKindPresent = state.demKindData !== null && state.demKindData.length === N;
+  const demFlipGridSide = Boolean(f3Active && f3Grid && f3Dt > 0 && demStatePre && demKindPresent);
+  const demFlipPairSide = demFlipGridSide && f3Grid!.framesStepped > 0 && speed !== 0;
   const flipVelU = state.flipVelUData;
   {
     const halfExtent = Math.max(1e-3, (f3 ? f3.bounceRadius : 0) * (f3 ? f3.fluidScale : 0));
     const res = f3Grid ? f3Grid.resolution : 32;
-    flipVelU[0] = f3Active && f3Grid && f3Grid.framesStepped > 0 ? 1 : 0;
+    // WC-KI1 wiring: while the pair stands the flag carries 2
+    // (couple on + DEM-owned particles skip this pass's G2P;
+    // their return is the DEM boundary application).
+    flipVelU[0] = demFlipPairSide ? 2 : (f3Active && f3Grid && f3Grid.framesStepped > 0 ? 1 : 0);
     flipVelU[1] = f3 ? f3.blend : 0;
     flipVelU[2] = f3 ? f3.transfer : 0;
     flipVelU[3] = (2 * halfExtent / res) / 60;
@@ -5701,8 +6455,15 @@ export function stepWebGPUCompute(
     const grid = f3Grid;
     const P = state.flip3dPipelines;
     const fu2 = state.flipUData;
-    const fu2i = new Uint32Array(fu2.buffer);
+    const fu2i = state.flipUDataU32;
     const avgWeight = Math.max(1, f3!.count) / (grid.resolution ** 3);
+    // WC-KI1 wiring: the composite's liquid mass basis (see
+    // DEM_FLIP_LIQUID_DENSITY) — rho * domain volume / count,
+    // over the same half-extent the velocity coupling uniform
+    // carries.
+    const demFlipLiquidMass = (DEM_FLIP_LIQUID_DENSITY
+      * Math.pow(2 * Math.max(1e-3, f3!.bounceRadius * f3!.fluidScale), 3))
+      / Math.max(1, f3!.count);
     for (let s = 0; s < FLIP3D_UNIFORM_SLOTS; s++) {
       const o = s * (FLIP3D_UNIFORM_STRIDE / 4);
       fu2[o] = grid.resolution;
@@ -5718,20 +6479,44 @@ export function stepWebGPUCompute(
       fu2[o + 10] = f3!.bounceRadius;
       fu2[o + 11] = f3!.fluidScale;
       fu2i[o + 12] = N;
-      fu2i[o + 13] = 0;
-      fu2i[o + 14] = 0;
-      fu2i[o + 15] = 0;
+      fu2[o + 13] = demFlipLiquidMass;
+      fu2i[o + 14] = demFlipGridSide ? 1 : 0;
+      fu2[o + 15] = dem ? dem.mass : 0;
     }
     device.queue.writeBuffer(state.flipUBuf, 0, fu2);
 
+    // HOTSPOT-22: step-local bind-group cache for the FLIP grid
+    // passes. The viscosity loop (fixed 4 iterations) and the
+    // pressure Jacobi loop (up to 32 iterations) ping-pong
+    // between exactly two buffer combinations each, so creating
+    // a fresh bind group on every iteration was pure churn:
+    // a bind group is an immutable descriptor of the same
+    // buffers, so the alternating pair is created once per
+    // step and reused. The cache lives for this step only (it
+    // is created here, alongside gridPass) because the buffer
+    // combinations are step-local state; the descriptor
+    // contents handed to the GPU are unchanged.
+    const flipBgIds = new WeakMap<object, number>();
+    let flipBgNextId = 1;
+    const flipBgId = (obj: object): number => {
+      let id = flipBgIds.get(obj);
+      if (id === undefined) { id = flipBgNextId++; flipBgIds.set(obj, id); }
+      return id;
+    };
+    const flipBgCache = new Map<string, GPUBindGroup>();
     const gridPass = (pipeline: GPUComputePipeline, slot: number, bufs: GPUBuffer[], workgroups: number) => {
-      const bg = device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: state.flipUBuf, offset: slot * FLIP3D_UNIFORM_STRIDE, size: FLIP3D_UNIFORM_BYTES } },
-          ...bufs.map((buffer, i) => ({ binding: i + 1, resource: { buffer } })),
-        ],
-      });
+      const cacheKey = `${flipBgId(pipeline)}|${slot}|${bufs.map((b) => flipBgId(b)).join(',')}`;
+      let bg = flipBgCache.get(cacheKey);
+      if (!bg) {
+        bg = device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: state.flipUBuf, offset: slot * FLIP3D_UNIFORM_STRIDE, size: FLIP3D_UNIFORM_BYTES } },
+            ...bufs.map((buffer, i) => ({ binding: i + 1, resource: { buffer } })),
+          ],
+        });
+        flipBgCache.set(cacheKey, bg);
+      }
       const pass = enc.beginComputePass();
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, bg);
@@ -5741,17 +6526,38 @@ export function stepWebGPUCompute(
     const texelGroups = Math.ceil(grid.texels / 256);
 
     // 0. Clears (FLIP rule: transfer and pressure restart at 0).
+    // The DEM deposit channel restarts with them (it is written
+    // and consumed inside this block); the reaction channel is
+    // NOT cleared here — it holds the previous step's boundary
+    // deposits for this step's composite and is cleared right
+    // after the composite consumes it.
     enc.clearBuffer(grid.transferI);
     enc.clearBuffer(grid.presA);
     enc.clearBuffer(grid.presB);
+    enc.clearBuffer(grid.demTransferI);
 
     // 1. P2G splat (fixed-point scatter, see FLIP3D_SPLAT_WGSL).
-    gridPass(P.splat, 0, [posIn, velIn, grid.transferI], Math.ceil(N / 64));
+    gridPass(P.splat, 0, [posIn, velIn, grid.transferI, state.demKindBuf], Math.ceil(N / 64));
+
+    // 1b. WC-KI1 wiring: the DEM deposit (FLIP-block-owned, see
+    // FLIP3D_DEPOSIT_WGSL) — DEM-owned particles' momentum
+    // into the dedicated channel, only while the pair's grid
+    // side stands.
+    if (demFlipGridSide) {
+      gridPass(P.deposit, 0, [posIn, velIn, grid.demTransferI, state.demKindBuf], Math.ceil(N / 64));
+    }
 
     // 2. Composite into the free velocity buffer.
     const velCur = grid.velPingIsA ? grid.velA : grid.velB;
     const velFree = grid.velPingIsA ? grid.velB : grid.velA;
-    gridPass(P.composite, 1, [grid.transferI, velFree], texelGroups);
+    gridPass(P.composite, 1, [grid.transferI, velFree, grid.demTransferI, grid.reactionI], texelGroups);
+    // The reaction channel's contents are consumed by the
+    // composite above; clear them for this step's boundary
+    // application (in the DEM group below) to accumulate into.
+    if (grid.reactionDirty) {
+      enc.clearBuffer(grid.reactionI);
+      grid.reactionDirty = false;
+    }
     let velLive: GPUBuffer = velFree;
     let velSpare: GPUBuffer = velCur;
 
@@ -6013,6 +6819,7 @@ export function stepWebGPUCompute(
     { binding: 13, resource: state.attrTexture.createView() },
     { binding: 14, resource: (state.liveRep?.tex ?? state.liveDummyTex).createView() },
     { binding: 18, resource: (state.liveFx?.tex ?? state.liveDummyTex).createView() },
+    { binding: 19, resource: state.demKindTex.createView() },
   ];
   let activeVelPipeline = velPipeline;
   if (sphGrid) {
@@ -6030,7 +6837,7 @@ export function stepWebGPUCompute(
     layout: activeVelPipeline.getBindGroupLayout(0),
     entries: velEntries,
   });
-  const velPass = enc.beginComputePass();
+  const velPass = enc.beginComputePass(stepTiming ? { timestampWrites: stepTimer!.beginWrites() } : undefined);
   velPass.setPipeline(activeVelPipeline);
   velPass.setBindGroup(0, velBG);
   velPass.dispatchWorkgroups(Math.ceil(N / 64));
@@ -6073,6 +6880,38 @@ export function stepWebGPUCompute(
     }
     encodeSleepingAttrPublish(state.sleepingConsumer, enc);
   }
+
+  // The standard position pass, factored into a closure
+  // because the WC-KI1 wiring runs it at two possible points:
+  // while the pair's grid side stands it runs HERE, before
+  // the DEM group — liquid particles keep its results, and
+  // the DEM lifecycle then overwrites the DEM-owned
+  // particles' posOut from the frame-start state (its seeding
+  // is unconditional), so DEM ownership is unaffected.
+  // Otherwise it runs at its legacy point below, after the
+  // DEM / MPM groups, exactly as before.
+  let posPassRan = false;
+  const runPositionPass = () => {
+    const posBG = device.createBindGroup({
+      layout: posPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: posUBuf } },
+        { binding: 1, resource: { buffer: posIn } },
+        { binding: 2, resource: { buffer: velOut } },
+        { binding: 3, resource: { buffer: posOut } },
+        { binding: 4, resource: { buffer: prevPosBuf } },
+        { binding: 5, resource: state.attrTexture.createView() },
+        { binding: 6, resource: (state.liveRep?.tex ?? state.liveDummyTex).createView() },
+      ],
+    });
+    const posPass = enc.beginComputePass(stepTiming ? { timestampWrites: stepTimer!.endWrites() } : undefined);
+    posPass.setPipeline(posPipeline);
+    posPass.setBindGroup(0, posBG);
+    posPass.dispatchWorkgroups(Math.ceil(N / 64));
+    posPass.end();
+    posPassRan = true;
+  };
+  if (demFlipGridSide) runPositionPass();
 
   // Grains DEM (stage 2-1): while the DEM plan is active and
   // the device granted enough storage buffers, the DEM pass
@@ -6121,6 +6960,11 @@ export function stepWebGPUCompute(
           state.sleepingConsumption && state.sleeping && state.sleepingConsumer && delta > 0,
         );
         u32[7] = (clearHistory ? 1 : 0) | (demSleepMask ? 2 : 0);
+        // WC-KI1 kind mask: engages exactly while the pair's
+        // grid side stands (the step's demFlipGridSide); while
+        // 0, dKind is bound but never read and the DEM group
+        // owns the whole pool as before.
+        if (demFlipGridSide) u32[7] |= 4;
         u[8] = GRAINS_DEM_DT; u[9] = dem!.kn; u[10] = dem!.kt;
         u[11] = dem!.cn; u[12] = dem!.cn * Math.SQRT2; u[13] = dem!.ct; u[14] = dem!.ct * Math.SQRT2;
         u[15] = dem!.muS; u[16] = dem!.muFloor; u[17] = dem!.rollingFriction;
@@ -6158,14 +7002,14 @@ export function stepWebGPUCompute(
         device.queue.writeBuffer(ds.uBuf, 0, u);
 
         const P = ds.pipelines;
-        const dispatchDem = (pipeline: GPUComputePipeline, bufs: GPUBuffer[], groups: number) => {
-          const bg = device.createBindGroup({
-            layout: pipeline.getBindGroupLayout(0),
-            entries: [
-              { binding: 0, resource: { buffer: ds.uBuf } },
-              ...bufs.map((buffer, i) => ({ binding: i + 1, resource: { buffer } })),
-            ],
-          });
+        const makeDemBindGroup = (pipeline: GPUComputePipeline, bufs: GPUBuffer[]) => device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: ds.uBuf } },
+            ...bufs.map((buffer, i) => ({ binding: i + 1, resource: { buffer } })),
+          ],
+        });
+        const dispatchDem = (pipeline: GPUComputePipeline, bg: GPUBindGroup, groups: number) => {
           const pass = enc.beginComputePass();
           pass.setPipeline(pipeline);
           pass.setBindGroup(0, bg);
@@ -6183,15 +7027,58 @@ export function stepWebGPUCompute(
           enc.copyBufferToBuffer(posIn, 0, ds.prevPosBuf, 0, N * 16);
           ds.prevSeeded = true;
         }
-        dispatchDem(P.lifecycle, [posIn, velOut, posOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.prevPosBuf, ds.quatBuf, sleepBuf], particleGroups256);
+        dispatchDem(P.lifecycle, makeDemBindGroup(P.lifecycle, [posIn, velOut, posOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.prevPosBuf, ds.quatBuf, sleepBuf, state.demKindBuf]), particleGroups256);
+        // WC-KI1 wiring: the boundary application — once per
+        // frame step, after the lifecycle (the velocities it
+        // leaves are in the physical form) and before the
+        // substeps. Its uniform mirrors the velocity coupling
+        // block's own values, read back from flipVelU (the
+        // single source both consumers share), plus the DEM
+        // plan's mass and the lifecycle's conversion factor.
+        if (demFlipPairSide && f3Grid) {
+          const bU = ds.boundaryUData;
+          const bU32 = new Uint32Array(bU.buffer);
+          bU32[0] = texSize; bU32[1] = N;
+          bU[2] = flipVelU[5]; bU[3] = flipVelU[6]; bU[4] = flipVelU[7];
+          bU[5] = flipVelU[4]; bU[6] = flipVelU[3]; bU[7] = flipVelU[1];
+          bU[8] = flipVelU[2]; bU[9] = dem!.mass; bU[10] = speed * 60;
+          bU[11] = FLIP3D_DEM_FIXED_SCALE;
+          device.queue.writeBuffer(ds.boundaryUBuf, 0, bU);
+          const bBG = device.createBindGroup({
+            layout: ds.boundaryPipeline.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: ds.boundaryUBuf } },
+              { binding: 1, resource: { buffer: posOut } },
+              { binding: 2, resource: { buffer: velOut } },
+              { binding: 3, resource: { buffer: state.demKindBuf } },
+              { binding: 4, resource: f3Grid.coupleVelTex.createView() },
+              { binding: 5, resource: f3Grid.coupleBaseTex.createView() },
+              { binding: 6, resource: { buffer: f3Grid.reactionI } },
+            ],
+          });
+          const bPass = enc.beginComputePass();
+          bPass.setPipeline(ds.boundaryPipeline);
+          bPass.setBindGroup(0, bBG);
+          bPass.dispatchWorkgroups(particleGroups256);
+          bPass.end();
+          f3Grid.reactionDirty = true;
+        }
         const subTotal = N * dem!.subCount;
+        // The three substep bind groups are created once and
+        // reused across the whole loop (HOTSPOT-06, the same
+        // optimisation GS-17 applied to MPM): the bound buffers
+        // are the same objects for every substep, so per-substep
+        // creation (3 x substeps per frame) was pure churn.
+        const gridBG = makeDemBindGroup(P.grid, [posOut, ds.cellCountBuf, ds.cellSlotsBuf, ds.statsBuf, ds.quatBuf, state.demKindBuf]);
+        const forceBG = makeDemBindGroup(P.force, [posOut, velOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.contribBuf, ds.cellCountBuf, ds.cellSlotsBuf, ds.statsBuf, ds.quatBuf]);
+        const integrateBG = makeDemBindGroup(P.integrate, [posOut, velOut, ds.angVelBuf, ds.contribBuf, ds.quatBuf, sleepBuf, state.demKindBuf]);
         for (let s = 0; s < acc.substeps; s++) {
           enc.clearBuffer(ds.cellCountBuf);
-          dispatchDem(P.grid, [posOut, ds.cellCountBuf, ds.cellSlotsBuf, ds.statsBuf, ds.quatBuf], Math.ceil(subTotal / 256));
-          dispatchDem(P.force, [posOut, velOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.contribBuf, ds.cellCountBuf, ds.cellSlotsBuf, ds.statsBuf, ds.quatBuf], Math.ceil(subTotal / 128));
-          dispatchDem(P.integrate, [posOut, velOut, ds.angVelBuf, ds.contribBuf, ds.quatBuf, sleepBuf], particleGroups256);
+          dispatchDem(P.grid, gridBG, Math.ceil(subTotal / 256));
+          dispatchDem(P.force, forceBG, Math.ceil(subTotal / 128));
+          dispatchDem(P.integrate, integrateBG, particleGroups256);
         }
-        dispatchDem(P.finalize, [posOut, velOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf], particleGroups256);
+        dispatchDem(P.finalize, makeDemBindGroup(P.finalize, [posOut, velOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, state.demKindBuf]), particleGroups256);
         enc.copyBufferToBuffer(posOut, 0, ds.prevPosBuf, 0, N * 16);
         demRan = true;
         ds.framesStepped += 1;
@@ -6271,21 +7158,53 @@ export function stepWebGPUCompute(
         dispatchMpm(P.init, makeMpmBindGroup(P.init, [ms.stateFBuf, ms.stateCBuf]), particleGroups64);
         ms.needsInit = false;
       }
-      const nodeGroups256 = Math.ceil((mpm!.gridDimX * mpm!.gridDimY * mpm!.gridDimZ) / 256);
+      const nodeCount = mpm!.gridDimX * mpm!.gridDimY * mpm!.gridDimZ;
       // The three substep bind groups are created once and
       // reused across the whole loop (GS-17): the bound
       // buffers are the same objects for every substep, so
       // per-substep creation (3 x substeps per frame) was
       // pure churn.
-      const p2gBG = makeMpmBindGroup(P.p2g, [posOut, velOut, ms.stateFBuf, ms.stateCBuf, ms.gridMomMassBuf, ms.statsBuf]);
-      const gridBG = makeMpmBindGroup(P.grid, [ms.gridMomMassBuf, ms.gridVelBuf]);
+      const p2gBG = makeMpmBindGroup(P.p2g, [posOut, velOut, ms.stateFBuf, ms.stateCBuf, ms.gridMomMassBuf, ms.statsBuf, ms.sparseBuf]);
+      const gridBG = makeMpmBindGroup(P.grid, [ms.gridMomMassBuf, ms.gridVelBuf, ms.sparseBuf]);
       const g2pBG = makeMpmBindGroup(P.g2p, [ms.gridVelBuf, ms.stateCBuf, posOut, velOut]);
+      // The prep pass binds no uniform block (its layout starts
+      // at the sparse buffer), so its bind group is built
+      // directly instead of via makeMpmBindGroup.
+      const prepBG = device.createBindGroup({
+        layout: P.prepGrid.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: ms.sparseBuf } },
+          { binding: 1, resource: { buffer: ms.sparseIndirectBuf } },
+        ],
+      });
+      const dispatchMpmIndirect = (pipeline: GPUComputePipeline, bg: GPUBindGroup, indirectBuf: GPUBuffer) => {
+        const pass = enc.beginComputePass();
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroupsIndirect(indirectBuf, 0);
+        pass.end();
+      };
+      // HOTSPOT-03 epoch-wrap maintenance: after 2^31 substeps
+      // the u32 epoch could alias a live stamp. Clear the stamp
+      // region inside the encoder and restart the epoch at 1;
+      // the queue write lands before this frame's submit. This
+      // runs at most once per 2^31 substeps (days of continuous
+      // MPM stepping), never in ordinary frames.
+      if (ms.sparseEpochSubsteps > 2147483648) {
+        enc.clearBuffer(ms.sparseBuf, MPM_SPARSE_META_WORDS * 4, nodeCount * 4);
+        device.queue.writeBuffer(ms.sparseBuf, 8, new Uint32Array([1]));
+        ms.sparseEpochSubsteps = 0;
+      }
       for (let s = 0; s < mpm!.substeps; s++) {
-        enc.clearBuffer(ms.gridMomMassBuf);
+        // No full-buffer clear: the grid pass clears each
+        // touched node's accumulation itself (HOTSPOT-03), and
+        // untouched nodes are already zero.
         dispatchMpm(P.p2g, p2gBG, particleGroups64);
-        dispatchMpm(P.grid, gridBG, nodeGroups256);
+        dispatchMpm(P.prepGrid, prepBG, 1);
+        dispatchMpmIndirect(P.grid, gridBG, ms.sparseIndirectBuf);
         dispatchMpm(P.g2p, g2pBG, particleGroups64);
       }
+      ms.sparseEpochSubsteps += mpm!.substeps;
       mpmRan = true;
       ms.framesStepped += 1;
       ms.substepsLastFrame = mpm!.substeps;
@@ -6297,25 +7216,10 @@ export function stepWebGPUCompute(
     }
   }
 
-  // Position pass (skipped while the DEM or MPM group ran).
-  if (!demRan && !mpmRan) {
-    const posBG = device.createBindGroup({
-      layout: posPipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: posUBuf } },
-        { binding: 1, resource: { buffer: posIn } },
-        { binding: 2, resource: { buffer: velOut } },
-        { binding: 3, resource: { buffer: posOut } },
-        { binding: 4, resource: { buffer: prevPosBuf } },
-        { binding: 5, resource: state.attrTexture.createView() },
-        { binding: 6, resource: (state.liveRep?.tex ?? state.liveDummyTex).createView() },
-      ],
-    });
-    const posPass = enc.beginComputePass();
-    posPass.setPipeline(posPipeline);
-    posPass.setBindGroup(0, posBG);
-    posPass.dispatchWorkgroups(Math.ceil(N / 64));
-    posPass.end();
+  // Position pass (skipped while the DEM or MPM group ran,
+  // or while the pair stood and it already ran early).
+  if (!demRan && !mpmRan && !posPassRan) {
+    runPositionPass();
   }
 
   // FLIP 3D (Phase 26): publish this step's projected / base
@@ -6361,7 +7265,9 @@ export function stepWebGPUCompute(
     state.diagStagedFrame = -1;
   }
   const demQualityT0 = demRan && dem && dem.autoQuality ? performance.now() : 0;
+  if (stepTiming && stepTimer) stepTimer.resolveInto(enc);
   device.queue.submit([enc.finish()]);
+  if (stepTiming && stepTimer) stepTimer.poll();
 
   // Grains DEM: consume the queued overflow-stats readback and
   // feed the auto-quality ladder with the GPU queue drain time
@@ -7112,6 +8018,7 @@ const VEL_VARIANT_BINDINGS: readonly FreeListBindingDecl[] = [
   { binding: 16, name: 'sphCellSlots', type: 'read-only-storage' },
   { binding: 17, name: 'sg', type: 'uniform' },
   { binding: 18, name: 'fxTex', type: 'texture' },
+  { binding: 19, name: 'demKindTex', type: 'texture' },
 ];
 const VEL_VARIANT_USED_BINDINGS: readonly number[] =
   VEL_VARIANT_BINDINGS.map((d) => d.binding);
@@ -7125,16 +8032,25 @@ const VEL_VARIANT_USED_BINDINGS: readonly number[] =
 function ensureWebGPUSphVelPipeline(state: WebGPUComputeState): GPUComputePipeline | null {
   if (state.sphVelPipeline) return state.sphVelPipeline;
   try {
-    const layout = createEntryPointBindGroupLayout(
-      state.device,
-      VEL_VARIANT_BINDINGS,
-      VEL_VARIANT_USED_BINDINGS,
-    );
-    state.sphVelPipeline = state.device.createComputePipeline({
-      layout: state.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-      compute: {
-        module: state.device.createShaderModule({ code: buildSphGridVelWgsl(VEL_WGSL, true) }),
-        entryPoint: 'main',
+    // HOTSPOT-17: the variant pipeline goes through the
+    // device cache too. Its layout is built by the Ki-2
+    // table builder, so the cache key is derived from the
+    // same tables the builder consumes (the decl list and
+    // the used-binding list, canonically serialised), and
+    // the builder runs only on a cache miss.
+    state.sphVelPipeline = getOrCreateComputePipeline(state.device, {
+      code: buildSphGridVelWgsl(VEL_WGSL, true),
+      entryPoint: 'main',
+      layout: {
+        kind: 'custom',
+        key: canonicalDescriptorKey([VEL_VARIANT_BINDINGS, VEL_VARIANT_USED_BINDINGS]),
+        createLayout: () => state.device.createPipelineLayout({
+          bindGroupLayouts: [createEntryPointBindGroupLayout(
+            state.device,
+            VEL_VARIANT_BINDINGS,
+            VEL_VARIANT_USED_BINDINGS,
+          )],
+        }),
       },
     });
   } catch {
@@ -7447,6 +8363,8 @@ export function destroyWebGPUCompute(state: WebGPUComputeState): void {
   state.flipVelUBuf.destroy();
   state.flipDummyTex.destroy();
   state.attrTexture.destroy();
+  state.demKindBuf.destroy();
+  state.demKindTex.destroy();
   state.liveDummyTex.destroy();
   if (state.liveRep) destroyLiveRepState(state.liveRep);
   if (state.liveFx) destroyLiveFxState(state.liveFx);

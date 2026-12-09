@@ -51,6 +51,17 @@ export interface ParticleConfigGpgpu {
   // with the monochrome Fast Path; off (the default) the
   // stock fragment renders byte-identically.
   gpgpuSplatAaEnabled: boolean;
+  // Distance LOD for ingested / table splat columns
+  // (plan (3) unit S4): when on, the columns supply draws
+  // a per-chunk level set — far chunks collapse to one
+  // moment-matched representative each — instead of the
+  // full set. Default off: the supply and draw stay
+  // byte-identical to the pre-LOD path. The distance key
+  // scales the coarse threshold (neutral at 1).
+  gpgpuSplatLodEnabled: boolean;
+  gpgpuSplatLodDistance: number;
+  gpgpuSplatStreamEnabled: boolean;
+  gpgpuSplatStreamBudget: number;
   // Degree-1 spherical-harmonics colour for ingested
   // Gaussian splats (colour bundle S5, stage 1): the
   // view-dependent evaluation of the PLY f_rest degree-1
@@ -494,6 +505,12 @@ export interface ParticleConfigGpgpu {
   // subgraphs, lib/pipelineGroupAssets.ts). Import is by
   // copy; empty = no assets.
   gpgpuPipelineGroupAssets: string;
+  // Pipeline graph definitions (unit GRAPH-SURFACE): the
+  // versioned definitions document (named whole graphs,
+  // lib/pipelineDefinitions.ts). Loading a definition
+  // replaces the current graph through the ordinary save
+  // path; empty = no definitions.
+  gpgpuPipelineGraphDefinitions: string;
   gpgpuRuleEvalInterval: number;
   // Phase DG: the named group referenced by gpgpuGroupRef also
   // drives two more consumers — a position-pass kill (non-members
@@ -2301,6 +2318,10 @@ export interface ParticleConfigGpgpu {
   gpgpuPbrRenderAdaptiveTau: number;
   gpgpuPbrRenderDenoise: boolean;
   gpgpuPbrRenderBvh: boolean;
+  /** Next-plan (1): subgroup fast path for the PT renderer. */
+  gpgpuSubgroupsFastPath: boolean;
+  /** Next-plan (1): f16 storage for eligible usages (SH/colour/density). */
+  gpgpuF16Storage: boolean;
   gpgpuPbrRenderStrandCurves: boolean;
   gpgpuHairRoughness: number;
   gpgpuHairMelanin: number;
@@ -2313,6 +2334,11 @@ export interface ParticleConfigGpgpu {
   gpgpuPbrRenderCausticMode: 'approx' | 'physical' | 'off';
   gpgpuPbrRenderCausticScale: number;
   gpgpuPbrLightPreset: 'single' | 'studio';
+  /** Custom light array for the export PBR renderer as one
+   * serialised document (lib/gpgpuPbrLights.ts); '' = no
+   * custom document stands and the preset above stays in
+   * effect. Authored in the separate light editor window. */
+  gpgpuPbrLights: string;
   gpgpuPbrFogEnabled: boolean;
   /** Fog (medium) colour as an sRGB hex string; a dedicated
    * key — no existing environment-colour key means the

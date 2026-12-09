@@ -176,8 +176,8 @@ const posWgsl = src.slice(src.indexOf('const POS_WGSL'), src.indexOf('export typ
   // dSleep binding and the sleep mask; POS_WGSL itself is
   // byte-identical. Record:
   // kalokagathia-pro/WAVEC_KI10_DEM_SLEEP_RECORD.md.
-  check('8 POS_WGSL sha256 pin unchanged (re-pinned 2026-12-06 RULE-SWITCH-WGSL — the pin-hold segment was added inside POS_WGSL; re-pinned 2026-12-07 WC-KI10 DEM sleep mask — the DEM lifecycle / integrate passes below POS_WGSL gained the dSleep binding and the sleep mask, POS_WGSL itself byte-identical)',
-    sha(posWgsl) === '9a32f727f9a2284aa17223597bba1cf24e4839a04cad0507f6c44a3e05c5e047', sha(posWgsl));
+  check('8 POS_WGSL sha256 pin unchanged (re-pinned 2026-12-06 RULE-SWITCH-WGSL — the pin-hold segment was added inside POS_WGSL; re-pinned 2026-12-07 WC-KI10 DEM sleep mask — the DEM lifecycle / integrate passes below POS_WGSL gained the dSleep binding and the sleep mask, POS_WGSL itself byte-identical; re-pinned 2026-12-07 WC-KI1-DEM-FLIP-WIRING — the DEM passes below POS_WGSL gained the read-only dKind binding and the kind mask, and the DEM boundary pass was added below them (POS_WGSL itself byte-identical); re-pinned 2026-12-08 HOTSPOT-03 — the MPM pass code below POS_WGSL was sparsified (sparse stamp/list buffers + indirect dispatch; POS_WGSL itself byte-identical))',
+    sha(posWgsl) === '19d07bea00fb2b95e4694d4a76efe30011ec00cbfcf82576adef91bdb529420e', sha(posWgsl));
 }
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

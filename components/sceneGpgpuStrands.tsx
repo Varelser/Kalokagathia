@@ -37,7 +37,12 @@ import {
   stepStrandTwist,
   type StrandTwistState,
 } from '../lib/gpgpuStrandTwist';
-import { computeBishopFrames, materialNormal } from '../lib/gpgpuStrandFrames';
+import {
+  computeBishopFramesInto,
+  createStrandFramesScratch,
+  materialNormal,
+  type StrandFrames,
+} from '../lib/gpgpuStrandFrames';
 import { shadeFiberPoint } from '../lib/gpgpuHairScatter';
 import {
   resolveStrandBundleParams,
@@ -82,6 +87,23 @@ export const GpgpuStrands: React.FC<Props> = React.memo(({ config }) => {
   const simRef = useRef<StrandSim | null>(null);
   simRef.current = sim;
   const accRef = useRef(0);
+  // HOTSPOT-14: per-frame scratch for the Bishop-frame pass,
+  // sized to the current bundle and reused across frames
+  // (rebuilt only when the bundle dimensions change).
+  const frameScratchRef = useRef<{
+    per: number;
+    total: number;
+    frames: StrandFrames;
+    left: Float32Array;
+    right: Float32Array;
+    // Float64 on purpose: the original code kept shade tuples in
+    // float64 until the final intensity multiply; a Float32Array
+    // here would double-round and break bit-identity of colors.
+    shades: Float64Array;
+    m: [number, number, number];
+    tangent: [number, number, number];
+    view: [number, number, number];
+  } | null>(null);
 
   const lineGeometry = useMemo(() => {
     if (!sim || ribbon) return null;
@@ -149,6 +171,61 @@ export const GpgpuStrands: React.FC<Props> = React.memo(({ config }) => {
       accRef.current -= STRAND_DT;
     }
     const per = bundle.params.particlesPerStrand;
+    // S2c scatter parameters are resolved once per frame (the
+    // original code resolved them after the geometry pass; the
+    // resolver is pure, so the value is the same).
+    const scatter = resolveStrandScatterParams(config);
+    // HOTSPOT-14: Bishop frames are computed exactly once per
+    // strand per frame, into a reused scratch, and shared by the
+    // ribbon pass and the scatter pass. Previously the scatter
+    // pass recomputed the same frames a second time, and every
+    // call allocated three Float32Arrays plus per-particle
+    // tuples. All arithmetic (operations and order) is unchanged,
+    // so vertex and color data are bit-identical.
+    let fs = frameScratchRef.current;
+    if (!fs || fs.per !== per || fs.total !== bundle.count) {
+      fs = {
+        per,
+        total: bundle.count,
+        frames: createStrandFramesScratch(per),
+        left: new Float32Array(per * 3),
+        right: new Float32Array(per * 3),
+        shades: new Float64Array(bundle.count * 3),
+        m: [0, 0, 0],
+        tangent: [0, 0, 0],
+        view: [0, 0, 0],
+      };
+      frameScratchRef.current = fs;
+    }
+    // Per-particle scatter shades for strand s, from the frames
+    // currently held in fs.frames; written into fs.shades.
+    const camPos = state.camera.position;
+    const computeShades = (
+      sc: NonNullable<ReturnType<typeof resolveStrandScatterParams>>,
+      s: number,
+    ) => {
+      const start = bundle.strandStart[s];
+      for (let k = 0; k < per; k++) {
+        const i = start + k;
+        const px = bundle.positions[i * 3];
+        const py = bundle.positions[i * 3 + 1];
+        const pz = bundle.positions[i * 3 + 2];
+        const vx = camPos.x - px;
+        const vy = camPos.y - py;
+        const vz = camPos.z - pz;
+        const vl = Math.hypot(vx, vy, vz) || 1;
+        fs.tangent[0] = fs.frames.tangents[k * 3];
+        fs.tangent[1] = fs.frames.tangents[k * 3 + 1];
+        fs.tangent[2] = fs.frames.tangents[k * 3 + 2];
+        fs.view[0] = vx / vl;
+        fs.view[1] = vy / vl;
+        fs.view[2] = vz / vl;
+        const rgb = shadeFiberPoint(fs.tangent, sc.lightDir, fs.view, sc.params);
+        fs.shades[i * 3] = rgb[0];
+        fs.shades[i * 3 + 1] = rgb[1];
+        fs.shades[i * 3 + 2] = rgb[2];
+      }
+    };
     if (ribbonGeometry) {
       const attr = ribbonGeometry.getAttribute('position') as THREE.BufferAttribute;
       const arr = attr.array as Float32Array;
@@ -159,22 +236,29 @@ export const GpgpuStrands: React.FC<Props> = React.memo(({ config }) => {
       };
       for (let s = 0; s < bundle.strandStart.length; s++) {
         const start = bundle.strandStart[s];
-        const frames = computeBishopFrames(bundle.positions, start * 3, per);
-        const left: Array<[number, number, number]> = [];
-        const right: Array<[number, number, number]> = [];
+        computeBishopFramesInto(bundle.positions, start * 3, per, fs.frames);
         for (let k = 0; k < per; k++) {
           const i = start + k;
-          const m = materialNormal(frames, k, twist.phi[i]);
+          const m = materialNormal(fs.frames, k, twist.phi[i], fs.m);
           const cx = bundle.positions[i * 3];
           const cy = bundle.positions[i * 3 + 1];
           const cz = bundle.positions[i * 3 + 2];
-          left.push([cx - half * m[0], cy - half * m[1], cz - half * m[2]]);
-          right.push([cx + half * m[0], cy + half * m[1], cz + half * m[2]]);
+          fs.left[k * 3] = cx - half * m[0];
+          fs.left[k * 3 + 1] = cy - half * m[1];
+          fs.left[k * 3 + 2] = cz - half * m[2];
+          fs.right[k * 3] = cx + half * m[0];
+          fs.right[k * 3 + 1] = cy + half * m[1];
+          fs.right[k * 3 + 2] = cz + half * m[2];
         }
         for (let k = 0; k < per - 1; k++) {
-          put(...left[k]); put(...right[k]); put(...left[k + 1]);
-          put(...right[k]); put(...right[k + 1]); put(...left[k + 1]);
+          put(fs.left[k * 3], fs.left[k * 3 + 1], fs.left[k * 3 + 2]);
+          put(fs.right[k * 3], fs.right[k * 3 + 1], fs.right[k * 3 + 2]);
+          put(fs.left[(k + 1) * 3], fs.left[(k + 1) * 3 + 1], fs.left[(k + 1) * 3 + 2]);
+          put(fs.right[k * 3], fs.right[k * 3 + 1], fs.right[k * 3 + 2]);
+          put(fs.right[(k + 1) * 3], fs.right[(k + 1) * 3 + 1], fs.right[(k + 1) * 3 + 2]);
+          put(fs.left[(k + 1) * 3], fs.left[(k + 1) * 3 + 1], fs.left[(k + 1) * 3 + 2]);
         }
+        if (scatter) computeShades(scatter, s);
       }
       attr.needsUpdate = true;
       ribbonGeometry.computeBoundingSphere();
@@ -196,54 +280,39 @@ export const GpgpuStrands: React.FC<Props> = React.memo(({ config }) => {
           arr[v * 3 + 2] = bundle.positions[b * 3 + 2];
           v++;
         }
+        if (scatter) {
+          computeBishopFramesInto(bundle.positions, start * 3, per, fs.frames);
+          computeShades(scatter, s);
+        }
       }
       attr.needsUpdate = true;
       lineGeometry.computeBoundingSphere();
     }
     // S2c: hair-scattering colors, recomputed per frame while
     // the scatter key is on (view dependent). The vertex order
-    // matches each geometry's baked gradient order.
-    const scatter = resolveStrandScatterParams(config);
+    // matches each geometry's baked gradient order. Shades were
+    // computed above from the same single frame computation.
     const colorGeo = ribbonGeometry ?? lineGeometry;
     if (scatter && colorGeo) {
       const colAttr = colorGeo.getAttribute('color') as THREE.BufferAttribute;
       const carr = colAttr.array as Float32Array;
-      const cam = state.camera.position;
       let v = 0;
-      const putC = (rgb: [number, number, number]) => {
-        carr[v * 3] = rgb[0] * scatter.intensity;
-        carr[v * 3 + 1] = rgb[1] * scatter.intensity;
-        carr[v * 3 + 2] = rgb[2] * scatter.intensity;
+      const putC = (i: number) => {
+        carr[v * 3] = fs.shades[i * 3] * scatter.intensity;
+        carr[v * 3 + 1] = fs.shades[i * 3 + 1] * scatter.intensity;
+        carr[v * 3 + 2] = fs.shades[i * 3 + 2] * scatter.intensity;
         v++;
       };
       for (let s = 0; s < bundle.strandStart.length; s++) {
         const start = bundle.strandStart[s];
-        const frames = computeBishopFrames(bundle.positions, start * 3, per);
-        const shades: Array<[number, number, number]> = [];
-        for (let k = 0; k < per; k++) {
-          const i = start + k;
-          const px = bundle.positions[i * 3];
-          const py = bundle.positions[i * 3 + 1];
-          const pz = bundle.positions[i * 3 + 2];
-          const vx = cam.x - px;
-          const vy = cam.y - py;
-          const vz = cam.z - pz;
-          const vl = Math.hypot(vx, vy, vz) || 1;
-          const tangent: [number, number, number] = [
-            frames.tangents[k * 3], frames.tangents[k * 3 + 1], frames.tangents[k * 3 + 2],
-          ];
-          shades.push(shadeFiberPoint(
-            tangent, scatter.lightDir, [vx / vl, vy / vl, vz / vl], scatter.params,
-          ));
-        }
         if (ribbonGeometry) {
           for (let k = 0; k < per - 1; k++) {
-            putC(shades[k]); putC(shades[k]); putC(shades[k + 1]);
-            putC(shades[k]); putC(shades[k + 1]); putC(shades[k + 1]);
+            putC(start + k); putC(start + k); putC(start + k + 1);
+            putC(start + k); putC(start + k + 1); putC(start + k + 1);
           }
         } else {
           for (let k = 0; k < per - 1; k++) {
-            putC(shades[k]); putC(shades[k + 1]);
+            putC(start + k); putC(start + k + 1);
           }
         }
       }

@@ -24,9 +24,9 @@ const ZERO: Vec3 = [0, 0, 0];
 // --- 登録 ---------------------------------------------------------------
 
 test('登録: dem-flip-grid は two-way の最低条件を通り、既存登録の内容は不変', () => {
-  // 既存登録のスナップショット（本単位の着手時点の productPairsAsRegistered() の実物）。
-  // 本対の登録は既存配線の記録へ混ぜないため、この形が変わらないこと自体が
-  // 「既存登録の内容は不変」の実証になる。
+  // 製品登録のスナップショット（配線単位の着手時点の productPairsAsRegistered() の実物）。
+  // 先行単位時点の4件は1文字も変えず、本対の登録を末尾へ加えた形であり、
+  // 先行4件がこの形で残っていること自体が「既存登録の内容は不変」の実証になる。
   const snapshot: CouplingPairRegistration[] = [
     {
       id: 'field-rigid-curl',
@@ -90,6 +90,23 @@ test('登録: dem-flip-grid は two-way の最低条件を通り、既存登録�
         note: '本 twin の形: stage 2 の接触量から剛体へ逆符号インパルス＋接触点トルクを返す',
       },
     },
+    {
+      id: 'dem-flip-grid',
+      a: 'dem',
+      b: 'grid',
+      direction: 'two-way',
+      exchanged: [
+        { kind: 'impulse', to: 'grid', hasReaction: true },
+        { kind: 'impulse', to: 'dem', hasReaction: true },
+      ],
+      dtPolicy: { mode: 'shared', dt: 1 / 60 },
+      stageOrder: 3,
+      enabled: true,
+      calibration: {
+        scale: 1,
+        note: 'DEM⇄FLIP 格子連成（基-1 第2対）: DEM の質量はプラン由来の製品単位、格子の質量は ρ×セル体積×占有率で同じ単位に定義でき、寄せる変換定数は無い。場面ごとの利得が必要になったら第1対の作法（登録簿へ寄せ＋校正ラダー）で扱う',
+      },
+    },
   ];
   assert.deepEqual(productPairsAsRegistered(), snapshot);
 
@@ -106,11 +123,11 @@ test('登録: dem-flip-grid は two-way の最低条件を通り、既存登録�
     { kind: 'impulse', to: 'dem', hasReaction: true },
   ]);
 
-  // 製品分と合わせて登録しても two-way の最低条件を通り、実行順は
-  // stageOrder 昇順（同順なら id 順）で格子連成の帯（3）に並ぶ。
+  // 製品登録簿（本対を含む）をそのまま登録しても two-way の最低条件を
+  // 通り、実行順は stageOrder 昇順（同順なら id 順）で格子連成の帯（3）
+  // に並ぶ。
   const reg = new CouplingRegistry();
   for (const p of productPairsAsRegistered()) reg.register(p);
-  reg.register(pair);
   assert.deepEqual(
     reg.list().map((p) => p.id),
     [
@@ -124,10 +141,10 @@ test('登録: dem-flip-grid は two-way の最低条件を通り、既存登録�
   // 重複 ID は例外（既存の検証が本対にも効く）
   assert.throws(() => reg.register(demFlipGridPair()), /duplicate/);
 
-  // 製品配線がまだ無いため、実行時参照口（既存配線の登録簿）には未収載。
-  // 収載は配線単位で製品配線が成立した時点で行う。
-  assert.equal(productCouplingRegistry().get('dem-flip-grid'), undefined);
-  assert.throws(() => couplingCalibrationScale('dem-flip-grid'), /not registered/);
+  // 配線単位で製品配線が成立したため、実行時参照口（製品登録簿）にも
+  // 収載済みで、校正係数は登録どおり 1 が引ける。
+  assert.equal(productCouplingRegistry().get('dem-flip-grid')?.id, 'dem-flip-grid');
+  assert.equal(couplingCalibrationScale('dem-flip-grid'), 1);
 });
 
 // --- deposit 重み -----------------------------------------------------------

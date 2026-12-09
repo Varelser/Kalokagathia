@@ -32,6 +32,7 @@ function lazySystem<K extends string, C extends React.ComponentType<never>>(
 
 const GpgpuSystem = lazySystem(() => import('./sceneGpgpuSystem'), 'GpgpuSystem');
 const PyroVolumeSystem = lazySystem(() => import('./scenePyroVolumeSystem'), 'PyroVolumeSystem');
+const VolumeAlbedoCapture = lazySystem(() => import('./VolumeAlbedoCapture'), 'VolumeAlbedoCapture');
 const LightVolume = lazySystem(() => import('./LightVolume'), 'LightVolume');
 const GpgpuSmoothTube = lazySystem(() => import('./sceneGpgpuSmoothTube'), 'GpgpuSmoothTube');
 const MembraneSystem = lazySystem(() => import('./sceneMembraneSystem'), 'MembraneSystem');
@@ -74,6 +75,7 @@ import {
   gpgpuSceneNeedsTubeLights,
 } from '../lib/sceneRenderRouting';
 import { ParallaxGroup } from './sceneParallaxGroup';
+import { svgfOn } from '../lib/svgf';
 import { resolveParallaxFactors } from '../lib/parallax';
 import type { SceneAudioRef } from './AppSceneTypes';
 import type { PointCloudCaptureState } from '../lib/pointCloudExport';
@@ -319,6 +321,14 @@ export const AppSceneLayerContent: React.FC<LayerContentProps> = ({
           default scene graph is unchanged. */}
       {gpgpuPlan.core && config.gpgpuPyroVolumeRender === 'raymarch' && (
         <PyroVolumeSystem config={config} pyroFeedRef={pyroFeedRef} />
+      )}
+      {/* Volume albedo source (WC-KI9P2 SVGF2): the SVGF
+          second stage's demodulated guide — the volume
+          system's own conditions plus the SVGF key; at
+          either default nothing is captured and the store
+          stays null. */}
+      {gpgpuPlan.core && config.gpgpuPyroVolumeRender === 'raymarch' && svgfOn(config) && (
+        <VolumeAlbedoCapture config={config} pyroFeedRef={pyroFeedRef} />
       )}
       {gpgpuPlan.smoothTubes && (
         <GpgpuSmoothTube config={config} posReadbackRef={metaballPosRef} isPlaying={isPlaying} />

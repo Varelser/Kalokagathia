@@ -15,7 +15,7 @@ import type { MorphMediaMap } from '../lib/gpgpuMorphTargets';
 import { extractTextLumaMap } from './controlPanelPartsSourceMediaUtils';
 import { getNoiseFieldLuma } from '../lib/mapSourceSupply';
 import { textLayoutOptionsFromTextMap } from '../lib/textColumnLayout';
-import { buildContourGeometryOption, buildTextOnPathOption } from './useGpgpuRuntime';
+import { buildContourGeometryOption, buildTextOnPathOption } from '../lib/gpgpuMorphOptions';
 import { buildFreestylePointsOption } from '../lib/freestyleEdges';
 import { resolveMorphTextFont } from '../lib/gpgpuEmissionSource';
 import { sampleSvgPointCloud } from '../lib/svgMorph';

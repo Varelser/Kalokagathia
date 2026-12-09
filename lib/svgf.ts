@@ -16,13 +16,23 @@
 //
 // Scope of this unit: the accumulation target is the finished
 // frame at the stage's position in the stack (after the
-// volume composite, before bloom). Albedo demodulation and
-// splat-normal derivation are the recorded second stage and
-// are NOT part of this form; the depth guide only reaches the
-// surfaces the depth capture can see (the depth base's
-// recorded precision wall — particles and volumes do not
-// write depth), everywhere else the variance guide works
+// volume composite, before bloom). The depth guide only
+// reaches the surfaces the depth capture can see (the depth
+// base's recorded precision wall — particles and volumes do
+// not write depth), everywhere else the variance guide works
 // alone.
+//
+// Second stage (WC-KI9P2 SVGF2): the à-trous filter gains
+// the two recorded stage-2 guides — the splat-normal guide
+// (lib/splatNormals.ts, derived from the splats' covariance
+// minor axes) and the demodulated luminance guide (the
+// volume's separated albedo, lib/svgfAlbedo.ts) — which
+// extend edge-stopping into exactly the region the depth
+// guide cannot reach. Both are guides only: the signal
+// path and the accumulation below are unchanged from the
+// first stage's passed form, and with no guide source
+// published the à-trous weights reduce to the first
+// stage's form exactly.
 //
 // LIVE ONLY, by construction (the deterministic renderer
 // never runs the composer) — see lib/temporalHistory.ts.
@@ -33,6 +43,8 @@ import {
   TEMPORAL_HISTORY_CLAMP_GAMMA,
   TEMPORAL_HISTORY_MAX_SAMPLES,
 } from './temporalHistory';
+import { SPLAT_NORMAL_GLSL } from './splatNormals';
+import { SVGF_ALBEDO_GLSL } from './svgfAlbedo';
 
 /** Relative depth disagreement beyond which a reprojected
  *  history sample is rejected as disoccluded / mismatched. */
@@ -57,6 +69,13 @@ export const SVGF_ATROUS_PHI_LUMA = 1.0;
  *  the centre pixel's view depth (with SVGF_DEPTH_REJECT_ABS
  *  as the absolute floor, shared with the rejection). */
 export const SVGF_ATROUS_PHI_DEPTH_REL = 0.05;
+
+/** Normal-guide exponent of the à-trous weight (second
+ *  stage): w *= (1 − s) + s · pow(max(dot(n̂c, n̂n), 0), PHI)
+ *  with s the weaker decoded anisotropy strength of the
+ *  pair (lib/splatNormals.ts). 32 halves the weight at a
+ *  ~12° plane change under full strength. */
+export const SVGF_ATROUS_PHI_NORMAL = 32;
 
 export interface SvgfSettings {
   enabled: boolean;
@@ -199,31 +218,47 @@ void main() {
 
 // ---------------------------------------------------------------------------
 // À-trous spatial filter: 3 iterations at strides 1 / 2 / 4
-// with the SVGF edge-stopping weights in their minimal form —
-// luminance difference weighted by the accumulated variance
-// at the centre pixel, and the relative depth difference.
-// With no depth source the depth weight is 1 and the variance
-// guide works alone.
+// with the SVGF edge-stopping weights — luminance difference
+// weighted by the accumulated variance at the centre pixel,
+// and the relative depth difference. With no depth source
+// the depth weight is 1 and the variance guide works alone.
+// Second stage (WC-KI9P2 SVGF2): two more guides, each with
+// an explicit ready flag and a degrade-to-identity rule —
+// the splat-normal weight (tNormal; 1 where either texel
+// has no coverage) and the demodulated luminance guide
+// (tAlbedo: the luminance difference is computed on the
+// guide image g = F / mix(1, Av, coverage), so medium-
+// colour steps stop stopping the filter while illumination
+// steps still do). With neither source ready the filter is
+// the first stage's form verbatim.
 
 export const SVGF_ATROUS_FRAG = /* glsl */ `
 uniform sampler2D tColor;
 uniform sampler2D tMoments;
 uniform sampler2D tDepth;
+uniform sampler2D tNormal;
+uniform sampler2D tAlbedo;
 uniform vec2 uTexel;
 uniform float uStride;
 uniform float uNear;
 uniform float uFar;
 uniform float uDepthReady;
+uniform float uNormalReady;
+uniform float uAlbedoReady;
 uniform float uPhiLuma;
 uniform float uPhiDepthRel;
 uniform float uPhiDepthAbs;
+uniform float uPhiNormal;
 varying vec2 vUv;
 ${SCENE_DEPTH_GLSL}
 ${TEMPORAL_HISTORY_GLSL}
+${SPLAT_NORMAL_GLSL}
+${SVGF_ALBEDO_GLSL}
 void main() {
   vec4 center = texture2D(tColor, vUv);
   vec3 c0 = center.rgb;
-  float l0 = kaloTemporalLuminance(c0);
+  float g0 = kaloTemporalLuminance(kaloSvgfDemodulatedGuide(c0, texture2D(tAlbedo, vUv), uAlbedoReady));
+  vec4 nrm0 = texture2D(tNormal, vUv);
   vec4 mom = texture2D(tMoments, vUv);
   float sigma0 = sqrt(kaloTemporalMomentsVariance(mom.r, mom.g));
   float z0 = uDepthReady > 0.5
@@ -236,7 +271,11 @@ void main() {
       vec2 offset = vec2(float(dx), float(dy)) * uStride * uTexel;
       vec3 cn = texture2D(tColor, vUv + offset).rgb;
       float kw = (dx == 0 ? 0.5 : 0.25) * (dy == 0 ? 0.5 : 0.25);
-      float w = kw * exp(-abs(kaloTemporalLuminance(cn) - l0) / (uPhiLuma * sigma0 + 0.0001));
+      float gn = kaloTemporalLuminance(kaloSvgfDemodulatedGuide(cn, texture2D(tAlbedo, vUv + offset), uAlbedoReady));
+      float w = kw * exp(-abs(gn - g0) / (uPhiLuma * sigma0 + 0.0001));
+      if (uNormalReady > 0.5) {
+        w *= kaloSplatNormalWeight(nrm0, texture2D(tNormal, vUv + offset), uPhiNormal);
+      }
       if (uDepthReady > 0.5) {
         float zn = kaloViewDepthFromBuffer(texture2D(tDepth, vUv + offset).r, uNear, uFar);
         w *= exp(-abs(zn - z0) / max(uPhiDepthRel * abs(z0), uPhiDepthAbs));

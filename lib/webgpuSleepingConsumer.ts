@@ -167,11 +167,16 @@ fn sleep_alive_rebuild_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 fn sleep_attr_publish_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.x;
   if (i >= cap) { return; }
+  let sleeping = atomicLoad(&sleepState[i].sleeping) == 1u;
   var progress = 0.0;
   if (params.sleepDelay > 0.0) {
     progress = clamp(sleepState[i].timer / params.sleepDelay, 0.0, 1.0);
+  } else if (sleeping) {
+    // A non-positive delay has always already elapsed, so
+    // a sleeper's progress is complete: it publishes
+    // exactly -1 below, never -0.
+    progress = 1.0;
   }
-  let sleeping = atomicLoad(&sleepState[i].sleeping) == 1u;
   let packed = select(progress, -progress, sleeping);
   attrOut[i] = vec4f(packed, 0.0, 0.0, 0.0);
 }
@@ -179,12 +184,18 @@ fn sleep_attr_publish_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 /** JS twin of the publish pass's packing (see the WGSL):
  * +clamp(timer / sleepDelay, 0, 1) while awake, negated
- * while sleeping; a non-positive delay publishes 0. */
+ * while sleeping. A non-positive delay has always already
+ * elapsed, so a sleeper's progress is complete and it
+ * publishes exactly -1 (never -0), while an awake particle
+ * publishes 0. A non-finite outcome (a NaN timer) publishes
+ * the flag's settled value (-1 asleep, 0 awake) instead of
+ * leaking NaN into the read-only copy. */
 export function packSleepAttrValue(sleeping: boolean, timer: number, sleepDelay: number): number {
   const progress = sleepDelay > 0
     ? Math.min(Math.max(timer / sleepDelay, 0), 1)
-    : 0;
-  return sleeping ? -progress : progress;
+    : (sleeping ? 1 : 0);
+  const packed = sleeping ? -progress : progress;
+  return Number.isFinite(packed) ? packed : (sleeping ? -1 : 0);
 }
 
 export type WebgpuSleepingConsumerState = {
@@ -212,6 +223,14 @@ const ENTRY_POINT_KEYS: readonly SleepingConsumerEntryPoint[] = [
   'aliveRebuild',
   'attrPublish',
 ];
+
+/** Write the publish params block (SleepAttrParams layout:
+ * the delay in slot 0, the rest padding). */
+function writeSleepAttrParams(device: GPUDevice, paramsBuf: GPUBuffer, sleepDelay: number): void {
+  const params = new Float32Array(SLEEPING_ATTR_PARAMS_BYTES / 4);
+  params[0] = sleepDelay;
+  device.queue.writeBuffer(paramsBuf, 0, params);
+}
 
 export function createWebgpuSleepingConsumer(
   device: GPUDevice,
@@ -245,9 +264,7 @@ export function createWebgpuSleepingConsumer(
     size: SLEEPING_ATTR_PARAMS_BYTES,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
-  const params = new Float32Array(SLEEPING_ATTR_PARAMS_BYTES / 4);
-  params[0] = sl.config.sleepDelay;
-  device.queue.writeBuffer(paramsBuf, 0, params);
+  writeSleepAttrParams(device, paramsBuf, sl.config.sleepDelay);
   const attrBuf = device.createBuffer({
     size: capacity * SLEEPING_ATTR_BYTES_PER_PARTICLE,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
@@ -272,6 +289,25 @@ export function createWebgpuSleepingConsumer(
     });
   }
   return { capacity, pipelines, bindGroups, paramsBuf, attrBuf };
+}
+
+/**
+ * Refresh the publish params' sleep delay. The state
+ * machine re-reads its config on every step, but the
+ * publish params are a snapshot taken at creation; a
+ * caller that changes the Sleeping config's sleepDelay
+ * pushes the new value through here so the publication
+ * keeps packing with the delay the machine itself runs
+ * with. (Nothing changes the config mid-run today — this
+ * is the update path whose absence left the snapshot
+ * silently stale the moment any caller did.)
+ */
+export function updateSleepingConsumerSleepDelay(
+  device: GPUDevice,
+  cs: WebgpuSleepingConsumerState,
+  sleepDelay: number,
+): void {
+  writeSleepAttrParams(device, cs.paramsBuf, sleepDelay);
 }
 
 export function destroyWebgpuSleepingConsumer(cs: WebgpuSleepingConsumerState): void {

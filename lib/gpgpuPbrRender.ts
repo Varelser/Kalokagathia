@@ -125,6 +125,21 @@ import {
   type PbrMaterialParams,
 } from './gpgpuPbrMaterial';
 import { resolveLayeredPbrMaterial } from './gpgpuMaterialLayers';
+import { parsePbrLightsDocument } from './gpgpuPbrLights';
+import {
+  getOrCreateComputePipeline,
+  type PipelineCacheDevice,
+} from './webgpuPipelineCache';
+import { createCapabilityRegistry } from './capabilityRegistry';
+import {
+  buildPbrFastPathPrelude,
+  resolvePbrFastPathModes,
+  type PbrFastPathModes,
+  type PbrFastPathOptions,
+} from './gpgpuFastPath';
+
+export type { PbrFastPathModes, PbrFastPathOptions } from './gpgpuFastPath';
+export { pbrFastPathOptionsFromConfig } from './gpgpuFastPath';
 
 export interface PbrRenderConfigLike extends PbrConfigLike {
   gpgpuPbrRenderFull?: boolean;
@@ -616,6 +631,7 @@ export function pbrRenderSceneFromConfig(
   config: PbrRenderConfigLike & {
     gpgpuLightPosX?: number; gpgpuLightPosY?: number; gpgpuLightPosZ?: number;
     gpgpuLightIntensity?: number; gpgpuLightEnabled?: boolean;
+    gpgpuPbrLights?: string;
   },
   overrides: Partial<PbrRenderScene> & { camera: PbrRenderCamera },
 ): PbrRenderScene {
@@ -641,12 +657,24 @@ export function pbrRenderSceneFromConfig(
       : 0,
     radius: 1.6,
   };
+  // Custom light array (unit PBR-LIGHT-WINDOW): a document
+  // in gpgpuPbrLights that parses to at least one valid
+  // light wins over the preset resolution, and its first
+  // light takes the key-light seat (the B1 law: lights[0]
+  // is the key light). No document — or one whose items all
+  // dropped — leaves the preset exactly as before. Broken
+  // items are reported by lib/gpgpuPbrLights.ts's parser;
+  // the scene consumes only the surviving lights.
+  const customLights = parsePbrLightsDocument(config.gpgpuPbrLights).lights;
+  const sceneLights: PbrRenderLight[] = customLights.length > 0
+    ? customLights
+    : pbrRenderLightsForPreset(extensions.lightPreset, keyLight);
   const scene: PbrRenderScene = {
     material,
     transmission: 0,
     ior: 1.5,
-    light: keyLight,
-    lights: pbrRenderLightsForPreset(extensions.lightPreset, keyLight),
+    light: sceneLights[0],
+    lights: sceneLights,
     extensions,
     hair,
     envRot: 0.6,
@@ -2620,6 +2648,9 @@ interface PbrGpuDevice {
     writeTexture: (dest: { texture: PbrGpuTexture }, data: ArrayBuffer, layout: { bytesPerRow: number; rowsPerImage: number }, size: [number, number]) => void;
     submit: (cmds: unknown[]) => void;
   };
+  /** Negotiated device features (real GPUDevice only; mock
+   *  devices in tests omit it and read as "no features"). */
+  features?: { has: (name: string) => boolean };
   createBuffer: (desc: { size: number; usage: number }) => PbrGpuBuffer;
   createShaderModule: (desc: { code: string }) => unknown;
   createComputePipeline: (desc: { layout: string; compute: { module: unknown; entryPoint: string } }) => { getBindGroupLayout: (i: number) => unknown };
@@ -2639,14 +2670,27 @@ const PBR_GPU_USAGE = {
 
 /** Request a device for the export renderer, with the storage-
  * buffer limit raised per pbrRenderRequiredLimits. Returns null
- * when WebGPU is unavailable. */
+ * when WebGPU is unavailable.
+ *
+ * Next-plan (1) stage 1: the fast-path features (subgroups /
+ * shader-f16) are planned through the capability registry and
+ * requested only when the adapter reports them, so the request
+ * can never fail on an unsupported feature; on adapters without
+ * them the descriptor is exactly the pre-fast-path form. The
+ * features are inert until a renderer opts in (see
+ * createPbrRenderer's options). */
 export async function requestPbrRenderDevice(): Promise<unknown | null> {
   const nav = (globalThis as {
     navigator?: {
       gpu?: {
         requestAdapter: () => Promise<{
           limits: { maxStorageBuffersPerShaderStage: number };
-          requestDevice: (d: { requiredLimits: Record<string, number> }) => Promise<unknown>;
+          features?: Iterable<string>;
+          wgslLanguageFeatures?: Iterable<string>;
+          requestDevice: (d: {
+            requiredLimits: Record<string, number>;
+            requiredFeatures?: string[];
+          }) => Promise<unknown>;
         } | null>;
       };
     };
@@ -2655,7 +2699,21 @@ export async function requestPbrRenderDevice(): Promise<unknown | null> {
   const adapter = await nav.gpu.requestAdapter();
   if (!adapter) return null;
   const limits = pbrRenderRequiredLimits(adapter.limits.maxStorageBuffersPerShaderStage);
-  return adapter.requestDevice({ requiredLimits: { maxStorageBuffersPerShaderStage: limits.maxStorageBuffersPerShaderStage } });
+  const capabilities = createCapabilityRegistry({
+    features: adapter.features ?? [],
+    wgslLanguageFeatures: adapter.wgslLanguageFeatures ?? [],
+    limits: {},
+  });
+  const plan = capabilities.planDeviceRequest([
+    { id: 'subgroups' },
+    { id: 'shader-f16' },
+  ]);
+  return adapter.requestDevice({
+    requiredLimits: { maxStorageBuffersPerShaderStage: limits.maxStorageBuffersPerShaderStage },
+    ...(plan.requiredFeatures.length > 0
+      ? { requiredFeatures: plan.requiredFeatures }
+      : {}),
+  });
 }
 
 export interface PbrBvhInstall {
@@ -2664,6 +2722,11 @@ export interface PbrBvhInstall {
 }
 
 export interface PbrRenderer {
+  /** Next-plan (1) stage 1: the fast-path modes this renderer
+   *  resolved at creation (option x negotiated device feature).
+   *  'fallback' means the option is on but the feature is absent
+   *  and the portable path is in use — reported, never silent. */
+  fastPathModes(): PbrFastPathModes;
   /** Write the scene uniform for the next accumulation batch. */
   setScene(scene: PbrRenderScene, params: PbrRenderParams, sampleStart: number): void;
   /** (24): install (or clear, with null) the BVH mesh data
@@ -2713,7 +2776,12 @@ export interface PbrRenderer {
  * sizes so the bind group passes WebGPU validation, and are
  * reallocated when a cloud scene is first set.
  */
-export function createPbrRenderer(device: unknown, resXIn: number, resYIn: number): PbrRenderer {
+export function createPbrRenderer(
+  device: unknown,
+  resXIn: number,
+  resYIn: number,
+  fastPathOptions?: PbrFastPathOptions,
+): PbrRenderer {
   const dev = device as PbrGpuDevice;
   const { resX, resY } = pbrRenderClampResolution(resXIn, resYIn);
   const accBytes = resX * resY * 4 * 4;
@@ -2770,10 +2838,31 @@ export function createPbrRenderer(device: unknown, resXIn: number, resYIn: numbe
   const writeBvhTex = (tex: PbrGpuTexture, data: Float32Array, h: number): void => {
     dev.queue.writeTexture({ texture: tex }, data.buffer as ArrayBuffer, { bytesPerRow: 4096 * 16, rowsPerImage: h }, [4096, h]);
   };
-  const module_ = dev.createShaderModule({ code: PBR_RENDER_COMPUTE_WGSL });
-  const pipeline = dev.createComputePipeline({ layout: 'auto', compute: { module: module_, entryPoint: 'kaloPtMain' } });
-  const photonModule = dev.createShaderModule({ code: PBR_RENDER_PHOTON_WGSL });
-  const photonPipeline = dev.createComputePipeline({ layout: 'auto', compute: { module: photonModule, entryPoint: 'kaloPhMain' } });
+  // HOTSPOT-17: the three pipelines are 'auto'-layout, so
+  // their identity is exactly (WGSL source, entry point) —
+  // they are built through the per-device pipeline cache
+  // (lib/webgpuPipelineCache.ts) and a second renderer on
+  // the same device reuses them instead of recompiling.
+  // The narrowed device type above lacks createBindGroupLayout
+  // / createPipelineLayout, which an 'auto' request never
+  // calls; the cast only widens the type, not the behaviour.
+  const cacheDevice = dev as unknown as PipelineCacheDevice;
+  // Next-plan (1) stage 1: resolve the fast-path modes from the
+  // options and the negotiated device features, and prepend the
+  // precision prelude to the two atomic-consuming modules (main
+  // trace + photon). Both-off yields an empty prelude, so the
+  // shader sources stay byte-identical to the pre-fast-path form.
+  // No kernel consumes the prelude's alias or helpers yet. The
+  // prelude is part of the WGSL source strings below, hence part
+  // of the pipeline cache identity (HOTSPOT-17) as well.
+  const fastPathModes = resolvePbrFastPathModes(dev.features, fastPathOptions);
+  const fastPathPrelude = buildPbrFastPathPrelude(fastPathModes);
+  const pipeline = getOrCreateComputePipeline(cacheDevice, {
+    code: fastPathPrelude + PBR_RENDER_COMPUTE_WGSL, entryPoint: 'kaloPtMain', layout: { kind: 'auto' },
+  });
+  const photonPipeline = getOrCreateComputePipeline(cacheDevice, {
+    code: fastPathPrelude + PBR_RENDER_PHOTON_WGSL, entryPoint: 'kaloPhMain', layout: { kind: 'auto' },
+  });
   const photonBindGroup = dev.createBindGroup({
     layout: photonPipeline.getBindGroupLayout(0),
     entries: [
@@ -2781,8 +2870,9 @@ export function createPbrRenderer(device: unknown, resXIn: number, resYIn: numbe
       { binding: 1, resource: { buffer: causticBuf } },
     ],
   });
-  const denoiseModule = dev.createShaderModule({ code: PBR_RENDER_DENOISE_WGSL });
-  const denoisePipeline = dev.createComputePipeline({ layout: 'auto', compute: { module: denoiseModule, entryPoint: 'kaloDnMain' } });
+  const denoisePipeline = getOrCreateComputePipeline(cacheDevice, {
+    code: PBR_RENDER_DENOISE_WGSL, entryPoint: 'kaloDnMain', layout: { kind: 'auto' },
+  });
   let bindGroup: unknown = null;
   let total = 0;
   let sampleCursor = 0;
@@ -2851,6 +2941,9 @@ export function createPbrRenderer(device: unknown, resXIn: number, resYIn: numbe
   };
 
   return {
+    fastPathModes() {
+      return fastPathModes;
+    },
     setBvhData(data) {
       if (!data) {
         bvhInstalled = false;

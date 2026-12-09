@@ -195,18 +195,54 @@ export function createClothBakeStepper(sheet: ClothSheet, opts: ClothBakeOptions
       }
       if (!selfCollision) return;
       const cell = thickness;
-      const hash = new Map<string, number[]>();
+      // HOTSPOT-16: integer-packed cell keys instead of
+      // template-string keys (one string per particle plus
+      // 27 per lookup, rebuilt on every collide() call).
+      // Packing: each axis gets a 17-bit field with a 2^16
+      // bias, key = ((x + B) * R + (y + B)) * R + (z + B)
+      // with R = 2^17. In-range keys are < 2^51, far below
+      // the 2^53 exact-integer limit of a double, and the
+      // base-R representation of a triple is unique, so
+      // distinct in-range cells never share a key (negative
+      // coordinates included, via the bias). The hash is
+      // only ever probed by key — never iterated — and each
+      // cell's list is appended in particle order exactly
+      // as before, so the candidate enumeration order (and
+      // therefore the collision resolution order) is
+      // unchanged. Cells outside [-2^16, 2^16) on any axis
+      // (at the default thickness 0.01 that is a position
+      // beyond ±655 units, far outside any cloth sheet) —
+      // and non-finite coordinates — fall back to the exact
+      // string key in a separate map, so no coordinate can
+      // ever collide through the packing.
+      const CELL_BIAS = 65536;
+      const CELL_RANGE = 131072;
+      const cellInRange = (c: number) => c >= -CELL_BIAS && c < CELL_BIAS;
+      const packCell = (x: number, y: number, z: number) =>
+        ((x + CELL_BIAS) * CELL_RANGE + (y + CELL_BIAS)) * CELL_RANGE + (z + CELL_BIAS);
+      const hash = new Map<number, number[]>();
+      const hashFar = new Map<string, number[]>();
       for (let i = 0; i < count; i++) {
-        const key = `${Math.floor(p[i * 3] / cell)},${Math.floor(p[i * 3 + 1] / cell)},${Math.floor(p[i * 3 + 2] / cell)}`;
-        const arr = hash.get(key);
-        if (arr) arr.push(i); else hash.set(key, [i]);
+        const cx = Math.floor(p[i * 3] / cell), cy = Math.floor(p[i * 3 + 1] / cell), cz = Math.floor(p[i * 3 + 2] / cell);
+        if (cellInRange(cx) && cellInRange(cy) && cellInRange(cz)) {
+          const key = packCell(cx, cy, cz);
+          const arr = hash.get(key);
+          if (arr) arr.push(i); else hash.set(key, [i]);
+        } else {
+          const key = `${cx},${cy},${cz}`;
+          const arr = hashFar.get(key);
+          if (arr) arr.push(i); else hashFar.set(key, [i]);
+        }
       }
       const seen = new Set<number>();
       for (let i = 0; i < count; i++) {
         const cx = Math.floor(p[i * 3] / cell), cy = Math.floor(p[i * 3 + 1] / cell), cz = Math.floor(p[i * 3 + 2] / cell);
         const ix = i % n, iy = Math.floor(i / n);
         for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) for (let oz = -1; oz <= 1; oz++) {
-          const arr = hash.get(`${cx + ox},${cy + oy},${cz + oz}`);
+          const nx = cx + ox, ny = cy + oy, nz = cz + oz;
+          const arr = cellInRange(nx) && cellInRange(ny) && cellInRange(nz)
+            ? hash.get(packCell(nx, ny, nz))
+            : hashFar.get(`${nx},${ny},${nz}`);
           if (!arr) continue;
           for (const j of arr) {
             if (j <= i) continue;

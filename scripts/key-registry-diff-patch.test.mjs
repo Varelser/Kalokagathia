@@ -94,5 +94,26 @@ check('bad category rejected', !M.validatePatch({ format: 'kalokagathia-delta-pa
   check('patch files compose in category order', applied.state[key] === someNumber.range.max && applied.provenance[key] === 'patch:a-optics');
 }
 
+// ---- THEME2 (2026-12-07, 2-A): validatePatch enforces allowedValues
+// and tolerates open-ended ranges (absent max constrains nothing).
+{
+  const disc = registry.find((e) => Array.isArray(e.range?.allowedValues));
+  check('theme2 a discrete (allowedValues) entry exists', !!disc, 'none found');
+  if (disc) {
+    const okVal = { format: 'kalokagathia-delta-patch', version: 1, id: 'x', category: 'physics', ops: { [disc.key]: disc.range.allowedValues[0] } };
+    check('theme2 allowedValues member accepted', M.validatePatch(okVal, registry).ok);
+    const badVal = { format: 'kalokagathia-delta-patch', version: 1, id: 'x', category: 'physics', ops: { [disc.key]: disc.range.allowedValues[disc.range.allowedValues.length - 1] + 1 } };
+    check('theme2 allowedValues non-member rejected', !M.validatePatch(badVal, registry).ok);
+  }
+  const open = registry.find((e) => e.range && typeof e.range.min === 'number' && e.range.max === undefined && e.range.step === 1);
+  check('theme2 an open-ended entry exists', !!open, 'none found');
+  if (open) {
+    const big = { format: 'kalokagathia-delta-patch', version: 1, id: 'x', category: 'physics', ops: { [open.key]: open.range.min + 100000 } };
+    check('theme2 open-ended range accepts a large value (no max)', M.validatePatch(big, registry).ok);
+    const below = { format: 'kalokagathia-delta-patch', version: 1, id: 'x', category: 'physics', ops: { [open.key]: open.range.min - 1 } };
+    check('theme2 open-ended range still rejects below-min', !M.validatePatch(below, registry).ok);
+  }
+}
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

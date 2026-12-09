@@ -74,7 +74,7 @@ check('subtract: forward differences, air pressure 0, air cells verbatim', subtr
 check('atlas addressing: tile = z slice, per-cell clamp', src.includes('let tileX = z % u.tilesX;') && src.includes('clamp(cellRaw, vec3f(0.0), vec3f(u.gridN - 1.0))'));
 check('outside texels flagged from slice index', src.includes('select(0.0, 1.0, z >= n)'));
 
-check('eleven pipelines created', (src.match(/makeFlipPipeline\(FLIP3D_/g) || []).length === 11);
+check('twelve pipelines created (WC-KI1 wiring added the DEM deposit pipeline)', (src.match(/makeFlipPipeline\(FLIP3D_/g) || []).length === 12);
 check('grid lazily created (null at init)', src.includes('flipGrid: null,') && src.includes('function ensureFlip3dGrid'));
 check('grid recreated on resolution change', src.includes('state.flipGrid.resolution === resolution') && src.includes('destroyFlip3dGrid(state.flipGrid)'));
 check('VEL uniform buffer 816 (736 through G10 stage 2; stage 3 appended the particle-rules field; VEL-EFFECTS-WGSL appended the fx flag at 192 -> 784)', src.includes('const VEL_UNIFORM_BYTES = 816;'));
@@ -86,7 +86,7 @@ check('couple texture bindings are unfilterable-float (rgba32float)', src.includ
 check('couple fetches use textureLoad', velWgsl.includes('textureLoad(flipVelTex, flipTexelXY(cell, f3u.gridN, f3u.tilesX), 0)') && velWgsl.includes('textureLoad(flipBaseTex, flipTexelXY(cell, f3u.gridN, f3u.tilesX), 0)'));
 check('velocity coupling law (PIC/FLIP blend + fade)', velWgsl.includes('let picVel = gridVel * f3u.velScale;') && velWgsl.includes('let flipVel = vel + (gridVel - baseVel) * f3u.velScale;') && velWgsl.includes('vel = mix(vel, targetVel, f3u.transfer * fade);'));
 check('no WGSL reserved word as identifier (target bit Phase 26 gate round 1)', !/let target\s*=/.test(velWgsl) && !/let target\s*=/.test(src.slice(src.indexOf('const FLIP3D_SPLAT_WGSL'), src.indexOf('const FLIP3D_SUBTRACT_WGSL'))));
-check('velocity coupling after fluid block', velWgsl.indexOf('if (f3u.couple > 0.5)') > velWgsl.indexOf('if (fu.enabled > 0.5)'));
+check('velocity coupling after fluid block', velWgsl.indexOf('if (f3u.couple > 0.5 && !coupleDemOwned)') > velWgsl.indexOf('if (fu.enabled > 0.5)'));
 check('coupling cell-of-world law', velWgsl.includes('((pos / (2.0 * f3u.halfExtent)) + 0.5) * f3u.gridN - 0.5'));
 
 const order = [

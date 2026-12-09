@@ -8,7 +8,7 @@ import { PBR_MATERIAL_DEFAULTS } from "../lib/gpgpuPbrMaterial";
 import { buildObjGeomBaseData } from "../lib/objMesh";
 import { SHADOW_CASTER_GEOM_USERDATA } from "../lib/lightShadowMap";
 import { FOG_VOLUME_MULTI_SCATTER_COEF } from "../lib/shadowOcclusion";
-import { compileCheckShader } from "../lib/glslInjection";
+import { compileCheckShader, scheduleGlslCompileCheck } from "../lib/glslInjection";
 import {
   GEOM_CUSTOM_CHECK_FRAGMENT,
   GEOM_CUSTOM_CHECK_VERTEX,
@@ -145,18 +145,21 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
       setGeomCustomVertexGlslStatus({ state: 'error', message: validation.error ?? 'invalid code' });
       return;
     }
-    const check = compileCheckShader(
-      gl.getContext() as WebGL2RenderingContext,
-      buildGeomCustomVertexHarness(code),
-      GEOM_CUSTOM_CHECK_FRAGMENT,
-    );
-    if (!check.ok) {
-      setGeomCustomVertexGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
-      return;
-    }
-    setGeomVertShader(buildGeomVert(code, { vellumCrack: crack, shadowMap: smap, spinChannel: spin, orientChannel: orient, ageFreeRotation }));
-    appliedGeomVertCodeRef.current = appliedKey;
-    setGeomCustomVertexGlslStatus({ state: 'active' });
+    // HOTSPOT-23: debounced compile check (see lib/glslInjection).
+    return scheduleGlslCompileCheck(() => {
+      const check = compileCheckShader(
+        gl.getContext() as WebGL2RenderingContext,
+        buildGeomCustomVertexHarness(code),
+        GEOM_CUSTOM_CHECK_FRAGMENT,
+      );
+      if (!check.ok) {
+        setGeomCustomVertexGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
+        return;
+      }
+      setGeomVertShader(buildGeomVert(code, { vellumCrack: crack, shadowMap: smap, spinChannel: spin, orientChannel: orient, ageFreeRotation }));
+      appliedGeomVertCodeRef.current = appliedKey;
+      setGeomCustomVertexGlslStatus({ state: 'active' });
+    });
   }, [config.gpgpuGeomCustomVertexEnabled, config.gpgpuGeomCustomVertexCode, config.glslSharedSnippets, config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuShadowMapStrength, config.gpgpuSpinEnabled, config.gpgpuOrientEnabled, config.gpgpuAgeCurveRotationEnabled, config.gpgpuAgeCurveRotationFreeEnabled, gl]);
   useEffect(() => {
     const rawCode = config.gpgpuGeomCustomFragmentEnabled ? config.gpgpuGeomCustomFragmentCode : '';
@@ -189,18 +192,21 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
       setGeomCustomFragmentGlslStatus({ state: 'error', message: validation.error ?? 'invalid code' });
       return;
     }
-    const check = compileCheckShader(
-      gl.getContext() as WebGL2RenderingContext,
-      GEOM_CUSTOM_CHECK_VERTEX,
-      buildGeomCustomFragmentHarness(code),
-    );
-    if (!check.ok) {
-      setGeomCustomFragmentGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
-      return;
-    }
-    setGeomFragShader(buildGeomFrag(code, { vellumCrack: crack, shadowMap: smap, opacityMap: omap, pbr }));
-    appliedGeomFragCodeRef.current = appliedKey;
-    setGeomCustomFragmentGlslStatus({ state: 'active' });
+    // HOTSPOT-23: debounced compile check (see lib/glslInjection).
+    return scheduleGlslCompileCheck(() => {
+      const check = compileCheckShader(
+        gl.getContext() as WebGL2RenderingContext,
+        GEOM_CUSTOM_CHECK_VERTEX,
+        buildGeomCustomFragmentHarness(code),
+      );
+      if (!check.ok) {
+        setGeomCustomFragmentGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
+        return;
+      }
+      setGeomFragShader(buildGeomFrag(code, { vellumCrack: crack, shadowMap: smap, opacityMap: omap, pbr }));
+      appliedGeomFragCodeRef.current = appliedKey;
+      setGeomCustomFragmentGlslStatus({ state: 'active' });
+    });
   }, [config.gpgpuGeomCustomFragmentEnabled, config.gpgpuGeomCustomFragmentCode, config.glslSharedSnippets, config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuShadowMapStrength, config.gpgpuOpacityMapSource, config.gpgpuPbrEnabled, config.gpgpuPbrTarget, gl]);
 
   const instGeo = useMemo(() => {

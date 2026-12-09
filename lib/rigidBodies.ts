@@ -237,6 +237,12 @@ export interface RigidSolverState {
    *  the last substep — the rising-edge memory for contact events
    *  (Phase 21 stage 3). */
   contactKeys: Set<number>;
+  /** HOTSPOT-13: preallocated per-substep scratch (snapshot /
+   *  broadphase / touching buffers), reused across substeps so
+   *  the solver's hot loop allocates nothing per substep. Pure
+   *  storage — no physics reads it except through the values
+   *  copied in and out each substep, in the legacy order. */
+  scratch?: RigidSolverScratch;
   /** New-contact events not yet drained by the caller. Capped;
    *  see RIGID_CONTACT_EVENT_CAP. */
   pendingContactEvents: RigidContactEvent[];
@@ -245,6 +251,96 @@ export interface RigidSolverState {
 /** Cap on undrained contact events: a solver nobody drains (every
  *  legacy caller) must not accumulate without bound. */
 export const RIGID_CONTACT_EVENT_CAP = 256;
+
+/** HOTSPOT-13 scratch storage for the substep hot loop. All
+ * buffers are sized for RIGID_BODY_MAX bodies and grown only if
+ * a hand-built state carries more. Reuse rules: a buffer's
+ * contents are meaningful only within the substep phase that
+ * filled it; every fill rewrites the used prefix completely and
+ * in the same order the legacy per-substep allocations did, so
+ * iteration order, sort results and floating-point operation
+ * order are unchanged. */
+export interface RigidSolverScratch {
+  /** Pre-pass body positions (also the suspect check's startPos). */
+  startPos: Float64Array;
+  snapQuat: Float64Array;
+  snapVel: Float64Array;
+  snapAngVel: Float64Array;
+  snapSleepTimer: Float64Array;
+  snapImpact: Float64Array;
+  snapSleeping: Uint8Array;
+  /** Per-body correction path lengths of the candidate pass. */
+  path: Float64Array;
+  /** Broadphase spatial-hash buckets, reused across substeps:
+   *  bucket arrays are emptied (length = 0) after each call and
+   *  the Map itself is never cleared, so no bucket is allocated
+   *  again once its cell has been seen. */
+  buckets: Map<number, number[]>;
+  bucketKeys: number[];
+  /** Per-i visited marks for the broadphase scan (epoch stamp
+   *  instead of a fresh Set per body). */
+  seenStamp: Int32Array;
+  seenEpoch: number;
+  js: number[];
+  candidateKeys: number[];
+  allKeys: number[];
+  candidateSet: Set<number>;
+  /** Copy of the pre-pair-pass touching keys, in insertion
+   *  order, for the suspect redo's restore. */
+  touchingBefore: number[];
+  /** The two touching sets, ping-ponged: the one that is not
+   *  state.contactKeys is cleared and filled each substep, then
+   *  becomes state.contactKeys — the same contents and insertion
+   *  order as the legacy fresh Set. */
+  touchingA: Set<number>;
+  touchingB: Set<number>;
+  capacity: number;
+}
+
+function createRigidSolverScratch(capacity: number = RIGID_BODY_MAX): RigidSolverScratch {
+  return {
+    startPos: new Float64Array(capacity * 3),
+    snapQuat: new Float64Array(capacity * 4),
+    snapVel: new Float64Array(capacity * 3),
+    snapAngVel: new Float64Array(capacity * 3),
+    snapSleepTimer: new Float64Array(capacity),
+    snapImpact: new Float64Array(capacity),
+    snapSleeping: new Uint8Array(capacity),
+    path: new Float64Array(capacity),
+    buckets: new Map<number, number[]>(),
+    bucketKeys: [],
+    seenStamp: new Int32Array(capacity),
+    seenEpoch: 0,
+    js: [],
+    candidateKeys: [],
+    allKeys: [],
+    candidateSet: new Set<number>(),
+    touchingBefore: [],
+    touchingA: new Set<number>(),
+    touchingB: new Set<number>(),
+    capacity,
+  };
+}
+
+function ensureRigidScratch(state: RigidSolverState, n: number): RigidSolverScratch {
+  let sc = state.scratch;
+  if (!sc) {
+    sc = createRigidSolverScratch(Math.max(RIGID_BODY_MAX, n));
+    state.scratch = sc;
+    return sc;
+  }
+  if (n > sc.capacity) {
+    const grown = createRigidSolverScratch(n);
+    // Preserve the live touching ping-pong identity: whichever
+    // set state.contactKeys currently is must stay that object.
+    if (state.contactKeys === sc.touchingA) grown.touchingA = sc.touchingA;
+    if (state.contactKeys === sc.touchingB) grown.touchingB = sc.touchingB;
+    grown.buckets = sc.buckets;
+    state.scratch = grown;
+    return grown;
+  }
+  return sc;
+}
 
 /** Drain the pending new-contact events (Phase 21 stage 3). */
 export function drainRigidContactEvents(state: RigidSolverState): RigidContactEvent[] {
@@ -623,7 +719,7 @@ export function createRigidSolver(
       }
     }
   }
-  return { bodies, bonds, joints, restDist, accumulator: 0, time: 0, contactKeys: new Set(), pendingContactEvents: [] };
+  return { bodies, bonds, joints, restDist, accumulator: 0, time: 0, contactKeys: new Set(), pendingContactEvents: [], scratch: createRigidSolverScratch() };
 }
 
 // ── Stepping ──
@@ -723,12 +819,12 @@ export function stepRigidBodies(
 }
 
 /** Every (i, j) pair key in legacy visit order. */
-function allPairKeys(n: number): number[] {
-  const keys: number[] = [];
+function allPairKeysInto(out: number[], n: number): number[] {
+  out.length = 0;
   for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) keys.push(i * RIGID_BODY_MAX + j);
+    for (let j = i + 1; j < n; j++) out.push(i * RIGID_BODY_MAX + j);
   }
-  return keys;
+  return out;
 }
 
 /**
@@ -759,39 +855,55 @@ function allPairKeys(n: number): number[] {
  * re-run the narrow phase on already-corrected positions and
  * break the identity, as the phase46 test caught.)
  */
-function broadphasePairKeys(bodies: RigidBody[]): number[] {
+function broadphasePairKeys(bodies: RigidBody[], scratch: RigidSolverScratch): number[] {
   const n = bodies.length;
-  if (n < 2) return [];
+  const keys = scratch.candidateKeys;
+  keys.length = 0;
+  if (n < 2) return keys;
   let maxR = 0;
   for (const b of bodies) if (b.radius > maxR) maxR = b.radius;
-  if (!(maxR > 0)) return allPairKeys(n);
+  if (!(maxR > 0)) return allPairKeysInto(keys, n);
   const cell = 3 * maxR;
   const cellOf = (v: number) => Math.floor(v / cell);
   const hash = (cx: number, cy: number, cz: number) => ((cx * 73856093) ^ (cy * 19349663) ^ (cz * 83492791)) | 0;
-  const buckets = new Map<number, number[]>();
+  const buckets = scratch.buckets;
+  const bucketKeys = scratch.bucketKeys;
+  bucketKeys.length = 0;
   for (let i = 0; i < n; i++) {
     const p = bodies[i].pos;
     const key = hash(cellOf(p[0]), cellOf(p[1]), cellOf(p[2]));
-    const bucket = buckets.get(key);
-    if (bucket) bucket.push(i);
-    else buckets.set(key, [i]);
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(key, bucket);
+    }
+    if (bucket.length === 0) bucketKeys.push(key);
+    bucket.push(i);
   }
-  const keys: number[] = [];
+  const js = scratch.js;
+  const seenStamp = scratch.seenStamp;
   for (let i = 0; i < n; i++) {
+    // The legacy code built a fresh seen Set per body i; the
+    // epoch stamp is therefore advanced per i, not per call.
+    scratch.seenEpoch += 1;
+    if (scratch.seenEpoch >= 2147483647) {
+      scratch.seenStamp.fill(0);
+      scratch.seenEpoch = 1;
+    }
+    const epoch = scratch.seenEpoch;
     const a = bodies[i];
     const cx = cellOf(a.pos[0]);
     const cy = cellOf(a.pos[1]);
     const cz = cellOf(a.pos[2]);
-    const js: number[] = [];
-    const seen = new Set<number>();
+    js.length = 0;
     for (let ox = -1; ox <= 1; ox++) {
       for (let oy = -1; oy <= 1; oy++) {
         for (let oz = -1; oz <= 1; oz++) {
           const bucket = buckets.get(hash(cx + ox, cy + oy, cz + oz));
           if (!bucket) continue;
           for (const j of bucket) {
-            if (j <= i || seen.has(j)) continue;
-            seen.add(j);
+            if (j <= i || seenStamp[j] === epoch) continue;
+            seenStamp[j] = epoch;
             const b = bodies[j];
             const cutoff = a.radius + b.radius + maxR;
             const dx = b.pos[0] - a.pos[0];
@@ -805,6 +917,11 @@ function broadphasePairKeys(bodies: RigidBody[]): number[] {
     js.sort((x, y) => x - y);
     for (const j of js) keys.push(i * RIGID_BODY_MAX + j);
   }
+  for (const key of bucketKeys) {
+    const bucket = buckets.get(key);
+    if (bucket) bucket.length = 0;
+  }
+  bucketKeys.length = 0;
   return keys;
 }
 
@@ -851,7 +968,12 @@ function substep(state: RigidSolverState, h: number, options: RigidStepOptions):
   // a·(MAX+1)+b with b = MAX for the environment. Compared against
   // the previous substep's set at the end to emit rising-edge
   // contact events. Bookkeeping only — no physics reads this.
-  const touching = new Set<number>();
+  const scratch = ensureRigidScratch(state, n);
+  // HOTSPOT-13: reuse the touching set that is not the previous
+  // substep's contactKeys; cleared and refilled in the same
+  // insertion order as the legacy fresh Set.
+  const touching = scratch.touchingA === state.contactKeys ? scratch.touchingB : scratch.touchingA;
+  touching.clear();
   const CONTACT_STRIDE = RIGID_BODY_MAX + 1;
 
   // 1. Integrate forces + positions for awake bodies.
@@ -1107,41 +1229,56 @@ function substep(state: RigidSolverState, h: number, options: RigidStepOptions):
     }
   };
   if (options.broadphase === false) {
-    runPairPass(allPairKeys(n), null);
+    runPairPass(allPairKeysInto(scratch.allKeys, n), null);
   } else {
-    const candidateKeys = broadphasePairKeys(bodies);
-    const startPos = new Float64Array(n * 3);
-    const snapshot = bodies.map((body, bi) => {
+    const candidateKeys = broadphasePairKeys(bodies, scratch);
+    // HOTSPOT-13: flat pre-pass snapshot in scratch arrays (the
+    // legacy snapshot's per-body objects and tuple arrays are
+    // gone); startPos doubles as the suspect check's input,
+    // exactly as the legacy code filled it inside the map.
+    const startPos = scratch.startPos;
+    for (let bi = 0; bi < n; bi++) {
+      const body = bodies[bi];
       startPos[bi * 3] = body.pos[0];
       startPos[bi * 3 + 1] = body.pos[1];
       startPos[bi * 3 + 2] = body.pos[2];
-      return {
-        pos: [...body.pos] as [number, number, number],
-        quat: [...body.quat] as [number, number, number, number],
-        vel: [...body.vel] as [number, number, number],
-        angVel: [...body.angVel] as [number, number, number],
-        sleeping: body.sleeping,
-        sleepTimer: body.sleepTimer,
-        impactDeltaV: body.impactDeltaV,
-      };
-    });
-    const touchingBefore = new Set(touching);
-    const path = new Float64Array(n);
+      scratch.snapQuat[bi * 4] = body.quat[0];
+      scratch.snapQuat[bi * 4 + 1] = body.quat[1];
+      scratch.snapQuat[bi * 4 + 2] = body.quat[2];
+      scratch.snapQuat[bi * 4 + 3] = body.quat[3];
+      scratch.snapVel[bi * 3] = body.vel[0];
+      scratch.snapVel[bi * 3 + 1] = body.vel[1];
+      scratch.snapVel[bi * 3 + 2] = body.vel[2];
+      scratch.snapAngVel[bi * 3] = body.angVel[0];
+      scratch.snapAngVel[bi * 3 + 1] = body.angVel[1];
+      scratch.snapAngVel[bi * 3 + 2] = body.angVel[2];
+      scratch.snapSleeping[bi] = body.sleeping ? 1 : 0;
+      scratch.snapSleepTimer[bi] = body.sleepTimer;
+      scratch.snapImpact[bi] = body.impactDeltaV;
+    }
+    const touchingBefore = scratch.touchingBefore;
+    touchingBefore.length = 0;
+    for (const key of touching) touchingBefore.push(key);
+    const path = scratch.path;
+    path.fill(0, 0, n);
     runPairPass(candidateKeys, path);
-    if (broadphasePassSuspect(bodies, startPos, path, new Set(candidateKeys))) {
-      bodies.forEach((body, bi) => {
-        const s = snapshot[bi];
-        body.pos[0] = s.pos[0]; body.pos[1] = s.pos[1]; body.pos[2] = s.pos[2];
-        body.quat[0] = s.quat[0]; body.quat[1] = s.quat[1]; body.quat[2] = s.quat[2]; body.quat[3] = s.quat[3];
-        body.vel[0] = s.vel[0]; body.vel[1] = s.vel[1]; body.vel[2] = s.vel[2];
-        body.angVel[0] = s.angVel[0]; body.angVel[1] = s.angVel[1]; body.angVel[2] = s.angVel[2];
-        body.sleeping = s.sleeping;
-        body.sleepTimer = s.sleepTimer;
-        body.impactDeltaV = s.impactDeltaV;
-      });
+    const candidateSet = scratch.candidateSet;
+    candidateSet.clear();
+    for (const key of candidateKeys) candidateSet.add(key);
+    if (broadphasePassSuspect(bodies, startPos, path, candidateSet)) {
+      for (let bi = 0; bi < n; bi++) {
+        const body = bodies[bi];
+        body.pos[0] = startPos[bi * 3]; body.pos[1] = startPos[bi * 3 + 1]; body.pos[2] = startPos[bi * 3 + 2];
+        body.quat[0] = scratch.snapQuat[bi * 4]; body.quat[1] = scratch.snapQuat[bi * 4 + 1]; body.quat[2] = scratch.snapQuat[bi * 4 + 2]; body.quat[3] = scratch.snapQuat[bi * 4 + 3];
+        body.vel[0] = scratch.snapVel[bi * 3]; body.vel[1] = scratch.snapVel[bi * 3 + 1]; body.vel[2] = scratch.snapVel[bi * 3 + 2];
+        body.angVel[0] = scratch.snapAngVel[bi * 3]; body.angVel[1] = scratch.snapAngVel[bi * 3 + 1]; body.angVel[2] = scratch.snapAngVel[bi * 3 + 2];
+        body.sleeping = scratch.snapSleeping[bi] === 1;
+        body.sleepTimer = scratch.snapSleepTimer[bi];
+        body.impactDeltaV = scratch.snapImpact[bi];
+      }
       touching.clear();
       for (const key of touchingBefore) touching.add(key);
-      runPairPass(allPairKeys(n), null);
+      runPairPass(allPairKeysInto(scratch.allKeys, n), null);
     }
   }
 
@@ -1723,6 +1860,18 @@ function updateSleep(state: RigidSolverState, h: number, options: RigidStepOptio
 
 // ── GPU supply ──
 
+/** Shared scratch for float32 bit extraction (HOTSPOT-21). One
+ * element, reused by every comparison; never retained. */
+const rigidPackBitsF = new Float32Array(1);
+const rigidPackBitsU = new Uint32Array(rigidPackBitsF.buffer);
+/** The exact float32 bit pattern a value lands in the texture
+ * backing array with (the same rounding the `out[idx] = v`
+ * assignment itself performs). */
+function rigidF32Bits(v: number): number {
+  rigidPackBitsF[0] = v;
+  return rigidPackBitsU[0];
+}
+
 /**
  * Pack the body state into the RIGID_BODY_MAX×4 RGBA float backing array of
  * the supply DataTexture. Row 0: position xyz + bounding radius.
@@ -1730,20 +1879,59 @@ function updateSleep(state: RigidSolverState, h: number, options: RigidStepOptio
  * flag. Row 3: angular velocity xyz + 0. Bodies past the count
  * stay zeroed (identity position at the origin with radius 0 —
  * never sampled, since cell indices only name real bodies).
+ *
+ * HOTSPOT-21: returns whether the packed contents CHANGED versus
+ * what `out` already held, so the caller can set the texture's
+ * needsUpdate only on change frames (a fully sleeping, static
+ * scene previously re-uploaded the same 16KB every frame).
+ * The comparison is on float32 BIT PATTERNS, not numeric
+ * equality, which is what makes a "no change" answer exact:
+ * - it is false-negative-free: the return is false only when
+ *   every one of the packed elements keeps the identical bit
+ *   pattern it already had in `out` — i.e. the backing array is
+ *   byte-identical to what the GPU already holds (the texture
+ *   is created with needsUpdate set, and every change frame
+ *   sets it again, so the GPU copy always equals the last
+ *   changed pack). Skipping the upload then cannot change any
+ *   sampled value.
+ * - NaN: numeric `!==` would report NaN as changed forever;
+ *   bit comparison reports a NaN as changed only when its bit
+ *   pattern actually differs, and any differing NaN payload IS
+ *   reported (a different pattern is different texture bytes).
+ * - −0 vs +0 differ in bits and are reported as a change
+ *   (conservative; numeric equality would have merged them).
+ * - subnormal / rounding: both sides pass through the same
+ *   float32 rounding (the scratch write for the new value, the
+ *   backing-array write for the stored one), so a body value
+ *   whose float64 form moved but whose float32 form is the
+ *   same is correctly "no change" — the texture could not have
+ *   represented the difference anyway.
+ * Cost: the scan touches exactly the 4,096 floats (16KB) the
+ * pack itself is already writing — cache-hot, sequential, no
+ * allocation, no driver call. An upload, by contrast, is a
+ * fixed driver submission (validation + texSubImage2D of the
+ * full 16KB) regardless of how small the payload is, so the
+ * scan is strictly cheaper than the upload it can skip.
  */
-export function writeRigidBodyTexture(state: RigidSolverState, out: Float32Array): void {
+export function writeRigidBodyTexture(state: RigidSolverState, out: Float32Array): boolean {
   const n = Math.min(state.bodies.length, RIGID_BODY_MAX);
+  let changed = false;
+  const pack = (idx: number, v: number): void => {
+    if (rigidF32Bits(out[idx]) !== rigidF32Bits(v)) changed = true;
+    out[idx] = v;
+  };
   for (let i = 0; i < n; i++) {
     const body = state.bodies[i];
     const row0 = i * 4;
-    out[row0] = body.pos[0]; out[row0 + 1] = body.pos[1]; out[row0 + 2] = body.pos[2]; out[row0 + 3] = body.radius;
+    pack(row0, body.pos[0]); pack(row0 + 1, body.pos[1]); pack(row0 + 2, body.pos[2]); pack(row0 + 3, body.radius);
     const row1 = (RIGID_BODY_MAX + i) * 4;
-    out[row1] = body.quat[0]; out[row1 + 1] = body.quat[1]; out[row1 + 2] = body.quat[2]; out[row1 + 3] = body.quat[3];
+    pack(row1, body.quat[0]); pack(row1 + 1, body.quat[1]); pack(row1 + 2, body.quat[2]); pack(row1 + 3, body.quat[3]);
     const row2 = (2 * RIGID_BODY_MAX + i) * 4;
-    out[row2] = body.vel[0]; out[row2 + 1] = body.vel[1]; out[row2 + 2] = body.vel[2]; out[row2 + 3] = body.sleeping ? 1 : 0;
+    pack(row2, body.vel[0]); pack(row2 + 1, body.vel[1]); pack(row2 + 2, body.vel[2]); pack(row2 + 3, body.sleeping ? 1 : 0);
     const row3 = (3 * RIGID_BODY_MAX + i) * 4;
-    out[row3] = body.angVel[0]; out[row3 + 1] = body.angVel[1]; out[row3 + 2] = body.angVel[2]; out[row3 + 3] = 0;
+    pack(row3, body.angVel[0]); pack(row3 + 1, body.angVel[1]); pack(row3 + 2, body.angVel[2]); pack(row3 + 3, 0);
   }
+  return changed;
 }
 
 // ── Config resolution ──
@@ -1774,7 +1962,27 @@ export const RIGID_STATIC_BOX_MAX = 16;
  * be finite within ±2000, half extents are clamped to
  * 0.05..1000, and at most RIGID_STATIC_BOX_MAX boxes are kept.
  */
+// HOTSPOT-25: single-entry memo for parseRigidStaticBoxes. The input
+// is an immutable config string, so caching by string value is exact:
+// the same string always parses to the same list. Callers treat the
+// result as read-only (the step reads boxes; nothing mutates them),
+// so sharing the array across frames changes no value.
+let staticBoxesCacheKey: string | null = null;
+let staticBoxesCacheValue: RigidObb[] = [];
+
 export function parseRigidStaticBoxes(json: unknown): RigidObb[] {
+  if (typeof json === 'string' && json !== '' && json === staticBoxesCacheKey) {
+    return staticBoxesCacheValue;
+  }
+  const parsed = parseRigidStaticBoxesUncached(json);
+  if (typeof json === 'string' && json !== '') {
+    staticBoxesCacheKey = json;
+    staticBoxesCacheValue = parsed;
+  }
+  return parsed;
+}
+
+function parseRigidStaticBoxesUncached(json: unknown): RigidObb[] {
   if (typeof json !== 'string' || json === '') return [];
   let raw: unknown;
   try { raw = JSON.parse(json); } catch { return []; }
@@ -1935,7 +2143,48 @@ export function resolveRigid(config: ParticleConfig): RigidResolved {
  *  0..4). The clock is the SOLVER's own time, so the sample is a
  *  pure function of the stepped substep count. Replica 0's seed
  *  offset is (0,0,0) (the main stack). */
+// HOTSPOT-25: single-entry memo for rigidCurlParamsFromConfig. The
+// scene caller asks for the same (config, time) up to twice per frame
+// (linear + angular fill); the params object is only read by the
+// samplers, never mutated, so returning the identical object for
+// identical inputs is value-preserving. The seedOffset is the shared
+// frozen-by-convention [0,0,0] of the main stack (replica 0).
+const CURL_SEED_OFFSET: [number, number, number] = [0, 0, 0];
+let curlParamsCache: {
+  enabled: boolean; scale: number; speedKey: number; modeKey: string;
+  octavesKey: number; symmetryKey: string; time: number;
+  value: CurlFieldParams;
+} | null = null;
+
 export function rigidCurlParamsFromConfig(config: ParticleConfig, time: number): CurlFieldParams {
+  const c = curlParamsCache;
+  if (
+    c
+    && c.enabled === !!config.gpgpuCurlEnabled
+    && c.scale === config.gpgpuCurlScale
+    && c.speedKey === config.gpgpuCurlSpeed
+    && c.modeKey === config.gpgpuCurlMode
+    && c.octavesKey === config.gpgpuCurlOctaves
+    && c.symmetryKey === config.gpgpuCurlSymmetry
+    && c.time === time
+  ) {
+    return c.value;
+  }
+  const value = rigidCurlParamsFromConfigUncached(config, time);
+  curlParamsCache = {
+    enabled: !!config.gpgpuCurlEnabled,
+    scale: config.gpgpuCurlScale,
+    speedKey: config.gpgpuCurlSpeed,
+    modeKey: config.gpgpuCurlMode,
+    octavesKey: config.gpgpuCurlOctaves,
+    symmetryKey: config.gpgpuCurlSymmetry,
+    time,
+    value,
+  };
+  return value;
+}
+
+function rigidCurlParamsFromConfigUncached(config: ParticleConfig, time: number): CurlFieldParams {
   const modeMap: Record<string, number> = { curl: 0, ridged: 1, vortex: 2 };
   const symMap: Record<string, number> = { none: 0, mirrorX: 1, radial4: 2, radial6: 3, octahedral: 4 };
   return {
@@ -1945,7 +2194,7 @@ export function rigidCurlParamsFromConfig(config: ParticleConfig, time: number):
     mode: modeMap[config.gpgpuCurlMode] ?? 0,
     octaves: Math.max(1, Math.min(3, Math.round(config.gpgpuCurlOctaves))),
     symmetry: symMap[config.gpgpuCurlSymmetry] ?? 0,
-    seedOffset: [0, 0, 0],
+    seedOffset: CURL_SEED_OFFSET,
     time,
   };
 }

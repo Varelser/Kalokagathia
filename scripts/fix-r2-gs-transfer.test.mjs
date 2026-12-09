@@ -175,6 +175,10 @@ export const saveProjectData = (data) => { globalThis.__transferShim.saves.push(
 `,
   platformFeatures: `
 export const saveBlobFile = (...a) => globalThis.__transferShim.exportImpl(...a);
+export const isOpenFilePickerSupported = () => false;
+export const pickOpenFile = async () => null;
+export const queryFileHandlePermission = async () => 'unsupported';
+export const requestFileHandlePermission = async () => 'unsupported';
 `,
   workspaces: `
 export const mergeWorkspaceBundle = () => {};

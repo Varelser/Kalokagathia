@@ -499,7 +499,44 @@ function astCallToWgsl(name: string, args: string[]): string | null {
  * caller supplies the ext slot names, slots 4..7 of the ext
  * bake texture are readable as read-only inputs (w0..w3).
  */
+/** HOTSPOT-04 memoization: the fragment builders are pure
+ *  functions of their normalized inputs (exprs / names / ext
+ *  names) and were re-run uncached on every render. The cache
+ *  key is the JSON of exactly those normalized inputs, so a hit
+ *  returns the identical string the uncached builder would
+ *  produce. Bounded LRU (FRAGMENT_CACHE_MAX entries). */
+export const FRAGMENT_CACHE_MAX = 64;
+const dynFragmentCache = new Map<string, string | null>();
+export const buildAttrDynFragmentCacheStats = { hits: 0, misses: 0 };
+
 export function buildAttrDynFragment(
+  exprsInput: readonly string[] | unknown,
+  namesInput: readonly string[] | unknown,
+  extNamesInput?: readonly string[] | unknown,
+): string | null {
+  const key = JSON.stringify([
+    normalizeAttrExprs(exprsInput),
+    normalizeAttrNames(namesInput),
+    extNamesInput === undefined ? null : normalizeAttrNames2(extNamesInput),
+  ]);
+  const hit = dynFragmentCache.get(key);
+  if (hit !== undefined) {
+    dynFragmentCache.delete(key);
+    dynFragmentCache.set(key, hit);
+    buildAttrDynFragmentCacheStats.hits += 1;
+    return hit;
+  }
+  buildAttrDynFragmentCacheStats.misses += 1;
+  const out = buildAttrDynFragmentUncached(exprsInput, namesInput, extNamesInput);
+  if (dynFragmentCache.size >= FRAGMENT_CACHE_MAX) {
+    const oldest = dynFragmentCache.keys().next().value;
+    if (oldest !== undefined) dynFragmentCache.delete(oldest);
+  }
+  dynFragmentCache.set(key, out);
+  return out;
+}
+
+function buildAttrDynFragmentUncached(
   exprsInput: readonly string[] | unknown,
   namesInput: readonly string[] | unknown,
   extNamesInput?: readonly string[] | unknown,

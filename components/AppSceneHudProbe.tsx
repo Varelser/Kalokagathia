@@ -21,31 +21,104 @@ import { t } from '../lib/i18n';
  * impulse / drift motion at idle can never light the HUD up, and a
  * change under one percentage point is not reported.
  *
- * Publish timing (WHEEL-ZOOM-PROBE-FIX): the opening frames of a
- * wheel gesture still carry the pre-dolly radius — OrbitControls
- * dollies inside its event task, but the rig adopts that move into
- * its base a few frames later, so the first computed percentages
- * can sit far from where the gesture settles (measured: a two-notch
- * gesture flashing 112% on its way to 156%). To keep that stale
- * opening value off the HUD, the gesture's FIRST publish waits
- * until the value has held (within one point) across two
- * consecutive frames; once the first value is out, later updates
- * follow the established rule (publish on a change of one point or
- * more). If the gesture ends while its final value is still
- * unpublished, that value is published once on the closing frame
- * so a short gesture still reports its result. The percentage
+ * Publish timing (WHEEL-ZOOM-PROBE-FIX, corrected by WZ1-FIX):
+ * the earlier note here claimed the opening frames of a wheel
+ * gesture carry a pre-dolly radius. That premise was wrong.
+ * OrbitControls applies each wheel notch immediately inside its
+ * event task (radius x 0.95 per notch, independent of the deltaY
+ * magnitude) and the rig adopts the moved camera in the same
+ * step, so the first computed percentage IS the first notch's
+ * settled value, exactly (real-GPU WZ-1: 128% after one notch,
+ * 173% after the second, with no error). The frame-count
+ * stability hold from WHEEL-ZOOM-PROBE-FIX opened after two
+ * frames — about 33ms at 60fps — long before the next notch of
+ * a typical 150ms-spaced gesture arrived, so the first notch's
+ * value still published as the gesture's opening value (gap
+ * 45pt on the real GPU, while the software-rendered verification
+ * had hidden this behind its low frame rate). The gesture's
+ * FIRST publish now waits for BOTH the value to hold (within
+ * one point) across two consecutive frames AND
+ * FIRST_PUBLISH_WHEEL_SILENCE_MS of wheel silence since the
+ * most recent wheel event, so the hold means the same thing at
+ * any frame rate. The wait is bounded: the gesture window
+ * closes GESTURE_WINDOW_MS after the last wheel event and the
+ * closing frame publishes an unpublished final value once, so
+ * the first publish always lands within that window of the
+ * last wheel input, even under continuous input that keeps
+ * resetting the silence timer. Once the first value is out,
+ * later updates follow the established rule (publish on a
+ * change of one point or more). A gesture with no wheel input
+ * (pinch only) keeps the stability-only hold. The percentage
  * definition, the rail path and the HUD's display timing are
- * unchanged. The published
- * percentage is the rail label's definition (100% = the default
- * distance 60), derived from the effective distance: perspective
- * uses the orbit radius minus the rig's +200 framing offset,
- * orthographic inverts the canonical zoom (1500 / distance).
+ * unchanged. The published percentage is the rail label's
+ * definition (100% = the default distance 60), derived from
+ * the effective distance: perspective uses the orbit radius
+ * minus the rig's +200 framing offset, orthographic inverts
+ * the canonical zoom (1500 / distance).
  *
  * Mounted by AppScene next to BenchProbe. The compare preview
  * mounts a second AppScene (and therefore a second probe); wheeling
  * over that canvas reports that view's zoom, which is the value the
  * user is actually producing there — display-only either way.
  */
+/**
+ * Wheel silence (ms) the first publish of a wheel gesture waits
+ * for, on top of the two-frame value stability (WZ1-FIX). Fixed
+ * at 160ms by the definition owner's fixation note
+ * (showcase-stage1/fixation-wz1-window-and-stage1-frame-20261208.md):
+ * of the 120-160ms class under consideration, only 160ms clears
+ * the yardstick's 150ms notch interval with margin against timer
+ * jitter, so the result cannot flip with timing noise.
+ */
+export const FIRST_PUBLISH_WHEEL_SILENCE_MS = 160;
+
+/**
+ * Gesture window (ms) after the most recent wheel event. The
+ * window's closing frame publishes an unpublished final value
+ * once, which makes this the maximum wait for the first publish
+ * measured from the last wheel input (the WZ-3 bound in the
+ * same fixation note: the first publish must land within 300ms
+ * of the last wheel, even while continuous input keeps
+ * resetting the silence timer).
+ */
+export const GESTURE_WINDOW_MS = 300;
+
+export interface FirstPublishHoldInput {
+  /** Last published percentage of this gesture, or null before the first publish. */
+  lastPercent: number | null;
+  /** Consecutive frames the computed value has held within one point. */
+  stableRun: number;
+  /** Whether this gesture has seen any wheel input. */
+  wheelSeen: boolean;
+  /** Timestamp (performance.now) of the most recent wheel event, if any. */
+  lastWheelAt: number | null;
+  /** Current timestamp (performance.now). */
+  now: number;
+}
+
+/**
+ * Whether the gesture's FIRST publish is still held (WZ1-FIX,
+ * hybrid hold): the value must have steadied (two consecutive
+ * frames within one point, the WHEEL-ZOOM-PROBE-FIX condition)
+ * AND, for a wheel gesture, FIRST_PUBLISH_WHEEL_SILENCE_MS must
+ * have elapsed since the most recent wheel event. Pure and
+ * exported so the dedicated test can drive it with recorded
+ * timelines; the maximum wait is bounded separately by the
+ * gesture window's closing publish (see GESTURE_WINDOW_MS).
+ */
+export const firstPublishHeld = (input: FirstPublishHoldInput): boolean => {
+  if (input.lastPercent !== null) return false;
+  if (input.stableRun < 1) return true;
+  if (
+    input.wheelSeen &&
+    input.lastWheelAt !== null &&
+    input.now - input.lastWheelAt < FIRST_PUBLISH_WHEEL_SILENCE_MS
+  ) {
+    return true;
+  }
+  return false;
+};
+
 export const HudCameraProbe: React.FC<{
   controlsRef: React.MutableRefObject<OrbitControlsImpl | null>;
 }> = ({ controlsRef }) => {
@@ -57,6 +130,8 @@ export const HudCameraProbe: React.FC<{
   const prevPercentRef = React.useRef<number | null>(null);
   const stableRunRef = React.useRef(0);
   const pendingPercentRef = React.useRef<number | null>(null);
+  const lastWheelAtRef = React.useRef<number | null>(null);
+  const wheelSeenRef = React.useRef(false);
   const attachedControlsRef = React.useRef<OrbitControlsImpl | null>(null);
   const handlersRef = React.useRef<{ start: () => void; end: () => void } | null>(null);
   if (!handlersRef.current) {
@@ -69,7 +144,10 @@ export const HudCameraProbe: React.FC<{
   React.useEffect(() => {
     const element = gl.domElement;
     const onWheel = () => {
-      gestureUntilRef.current = performance.now() + 300;
+      const now = performance.now();
+      gestureUntilRef.current = now + GESTURE_WINDOW_MS;
+      lastWheelAtRef.current = now;
+      wheelSeenRef.current = true;
     };
     element.addEventListener('wheel', onWheel, { passive: true });
     return () => element.removeEventListener('wheel', onWheel);
@@ -116,6 +194,8 @@ export const HudCameraProbe: React.FC<{
       prevPercentRef.current = null;
       stableRunRef.current = 0;
       pendingPercentRef.current = null;
+      lastWheelAtRef.current = null;
+      wheelSeenRef.current = false;
       return;
     }
     let effectiveDistance: number;
@@ -133,13 +213,22 @@ export const HudCameraProbe: React.FC<{
       stableRunRef.current = 0;
     }
     prevPercentRef.current = percent;
-    // Hold the gesture's first publish until the value steadies:
-    // the first frames can still show the pre-dolly radius (see the
-    // header note), far from the value the gesture settles at. Once
-    // the first value is out, updates follow the established rule.
-    const firstPublishHeld = lastPercentRef.current === null && stableRunRef.current < 1;
+    // Hold the gesture's first publish until the value steadies
+    // AND the wheel has been silent for the fixed window: the
+    // first computed value is the first notch's own settled
+    // value, and at 60fps the two-frame stability alone releases
+    // it long before the next notch arrives (see the header
+    // note). Once the first value is out, updates follow the
+    // established rule.
+    const held = firstPublishHeld({
+      lastPercent: lastPercentRef.current,
+      stableRun: stableRunRef.current,
+      wheelSeen: wheelSeenRef.current,
+      lastWheelAt: lastWheelAtRef.current,
+      now: performance.now(),
+    });
     if (
-      !firstPublishHeld &&
+      !held &&
       (lastPercentRef.current === null || Math.abs(percent - lastPercentRef.current) >= 1)
     ) {
       lastPercentRef.current = percent;

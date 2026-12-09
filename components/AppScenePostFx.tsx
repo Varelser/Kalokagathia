@@ -7,7 +7,7 @@ import type { ParticleConfig } from '../types';
 import { getOrderedActivePostFxStageIds } from '../lib/postFxStack';
 import { colorMasterEnabled } from '../lib/appStateConfigNormalization';
 import { SAFE_MODE_HEAVY_POST_STAGES, useSafeMode } from '../lib/safeMode';
-import { compileCheckShader } from '../lib/glslInjection';
+import { compileCheckShader, scheduleGlslCompileCheck } from '../lib/glslInjection';
 import {
   buildCustomPostStageHarness,
   customPostStageLabel,
@@ -31,6 +31,7 @@ import { DofEffect } from './DofEffect';
 import { MicroContrastPass } from './microContrastPass';
 import { resolveMicroContrastSettings } from '../lib/microContrast';
 import { SvgfPass } from './svgfPass';
+import { TaaPass } from './taaPass';
 import { resolveMotionBlurSettings } from '../lib/motionBlur';
 import { resolveEffectiveDofFocusDistance, useDofFocusSource } from '../lib/dofTracking';
 import { resolvePhysicalBokehScale, resolvePhysicalExposure } from '../lib/cameraPhysicalModel';
@@ -136,6 +137,17 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
   const svgfPass = React.useMemo(() => new SvgfPass(), []);
   React.useEffect(() => () => svgfPass.dispose(), [svgfPass]);
   svgfPass.viewCamera = useThree((state) => state.camera);
+  // TAA temporal anti-aliasing (next-term plan 2, TAA track):
+  // the history base's second consumer, inserted by the stack
+  // immediately before 'output-grade' only while the opt-in
+  // key stands. Same host discipline as the SVGF pass: the
+  // supplies are read from their shared stores inside the
+  // pass at composite time; the only host assignment is the
+  // live camera (still carrying the frame's jittered
+  // projection at composite time — see TaaJitterCapture).
+  const taaPass = React.useMemo(() => new TaaPass(), []);
+  React.useEffect(() => () => taaPass.dispose(), [taaPass]);
+  taaPass.viewCamera = useThree((state) => state.camera);
   // DOF stage (GS-14 candidate A adopted form): the in-house
   // DofEffect replaces the library wrapper. focalLength goes to
   // the constructor (resolved there as the library focusRange);
@@ -363,27 +375,31 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
     const replaceCode = config.postCustomGlslReplacementEnabled ? config.postCustomGlslReplacementCode : '';
     if (replaceCode.trim()) {
       const replaceKey = `replace|${replaceCode}`;
+      let cancelPendingCheck: (() => void) | undefined;
       if (appliedPostCodeRef.current !== replaceKey) {
         const validation = validatePostGlslReplacementCode(replaceCode);
         if (!validation.ok) {
           setPostGlslReplacementStatus({ state: 'error', message: validation.error ?? 'invalid code' });
           return;
         }
-        const check = compileCheckShader(
-          gl.getContext() as WebGL2RenderingContext,
-          CUSTOM_POST_GLSL_CHECK_VERTEX,
-          POST_GLSL_REPLACEMENT_CONTRACT.buildHarness(replaceCode),
-        );
-        if (!check.ok) {
-          setPostGlslReplacementStatus({ state: 'error', message: check.error ?? 'compile failed' });
-          return;
-        }
-        customGlslPostPass.setUserFragment(POST_GLSL_REPLACEMENT_CONTRACT.buildFragment(replaceCode));
-        appliedPostCodeRef.current = replaceKey;
-        setPostGlslReplacementStatus({ state: 'active' });
+        // HOTSPOT-23: debounced compile check (see lib/glslInjection).
+        cancelPendingCheck = scheduleGlslCompileCheck(() => {
+          const check = compileCheckShader(
+            gl.getContext() as WebGL2RenderingContext,
+            CUSTOM_POST_GLSL_CHECK_VERTEX,
+            POST_GLSL_REPLACEMENT_CONTRACT.buildHarness(replaceCode),
+          );
+          if (!check.ok) {
+            setPostGlslReplacementStatus({ state: 'error', message: check.error ?? 'compile failed' });
+            return;
+          }
+          customGlslPostPass.setUserFragment(POST_GLSL_REPLACEMENT_CONTRACT.buildFragment(replaceCode));
+          appliedPostCodeRef.current = replaceKey;
+          setPostGlslReplacementStatus({ state: 'active' });
+        });
       }
       setCustomPostGlslStatus({ state: 'inactive' });
-      return;
+      return cancelPendingCheck;
     }
     setPostGlslReplacementStatus({ state: 'inactive' });
     const code = config.postCustomGlslEnabled ? config.postCustomGlslCode : '';
@@ -413,25 +429,31 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
       setCustomPostGlslStatus({ state: 'error', message: resolved.error ?? 'invalid code' });
       return;
     }
-    for (const stage of resolved.stages) {
-      const check = compileCheckShader(
-        gl.getContext() as WebGL2RenderingContext,
-        CUSTOM_POST_GLSL_CHECK_VERTEX,
-        buildCustomPostStageHarness(stage),
-      );
-      if (!check.ok) {
-        setCustomPostGlslStatus({
-          state: 'error',
-          message: resolved.stages.length > 1 || stage.name !== null
-            ? `${customPostStageLabel(stage)}: ${check.error ?? 'compile failed'}`
-            : (check.error ?? 'compile failed'),
-        });
-        return;
+    const stages = resolved.stages;
+    // HOTSPOT-23: debounced compile check (see lib/glslInjection) —
+    // every stage is harness-compiled in the one deferred run, and
+    // the stage set swaps only after all of them pass, as before.
+    return scheduleGlslCompileCheck(() => {
+      for (const stage of stages) {
+        const check = compileCheckShader(
+          gl.getContext() as WebGL2RenderingContext,
+          CUSTOM_POST_GLSL_CHECK_VERTEX,
+          buildCustomPostStageHarness(stage),
+        );
+        if (!check.ok) {
+          setCustomPostGlslStatus({
+            state: 'error',
+            message: stages.length > 1 || stage.name !== null
+              ? `${customPostStageLabel(stage)}: ${check.error ?? 'compile failed'}`
+              : (check.error ?? 'compile failed'),
+          });
+          return;
+        }
       }
-    }
-    customGlslPostPass.setUserStages(resolved.stages);
-    appliedPostCodeRef.current = applyKey;
-    setCustomPostGlslStatus({ state: 'active' });
+      customGlslPostPass.setUserStages(stages);
+      appliedPostCodeRef.current = applyKey;
+      setCustomPostGlslStatus({ state: 'active' });
+    });
   }, [config.postCustomGlslEnabled, config.postCustomGlslCode, config.postCustomGlslReplacementEnabled, config.postCustomGlslReplacementCode, config.glslSharedSnippets, gl, customGlslPostPass]);
 
   if (orderedPostFxStages.length === 0) {
@@ -461,6 +483,8 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
             );
           case 'svgf':
             return <primitive key={stage} object={svgfPass} />;
+          case 'taa':
+            return <primitive key={stage} object={taaPass} />;
           case 'bloom':
             return (
               <Bloom

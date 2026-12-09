@@ -937,6 +937,14 @@ export const CsgSection: React.FC<{
     const s = getTextExtrudeSessionFont();
     return s ? formatTextFontLabel(s) : '';
   });
+  // Font-selection race guard (BUNDLE-02-OPENTYPE): parsing is
+  // async now (opentype.js loads on demand), so an earlier
+  // selection can finish AFTER a later one — the first pick
+  // waits on the chunk fetch while a later pick may find the
+  // library already cached. Every selection takes the next
+  // token; a completion whose token is no longer the latest is
+  // dropped instead of overwriting the newer selection.
+  const textFontSelectionRef = React.useRef(0);
   const [textBusy, setTextBusy] = React.useState(false);
   const [textStatus, setTextStatus] = React.useState('');
   const [textResult, setTextResult] = React.useState<{ volume: number; triangles: number; area: number } | null>(null);
@@ -1149,6 +1157,9 @@ export const CsgSection: React.FC<{
 
   const handleTextFontFile = (f: File | undefined) => {
     if (!f) return;
+    // Any new selection supersedes a parse still in flight.
+    textFontSelectionRef.current += 1;
+    const selection = textFontSelectionRef.current;
     if (!isTextExtrudeFontFileName(f.name)) {
       clearTextExtrudeSessionFont();
       setTextFontLabel('');
@@ -1156,7 +1167,8 @@ export const CsgSection: React.FC<{
       return;
     }
     void (async () => {
-      const parsed = parseTextExtrudeFont(await f.arrayBuffer());
+      const parsed = await parseTextExtrudeFont(await f.arrayBuffer());
+      if (selection !== textFontSelectionRef.current) return; // superseded by a newer selection
       if (!parsed.ok) {
         clearTextExtrudeSessionFont();
         setTextFontLabel('');

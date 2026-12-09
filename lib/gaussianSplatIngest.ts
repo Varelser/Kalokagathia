@@ -1,15 +1,22 @@
-import { parseGlb, readSplats, SH_DEGREE_0_BASIS } from './gaussianSplattingExport';
+import { findSpzCompressionBlobs, parseGlb, readSplats, SH_DEGREE_0_BASIS } from './gaussianSplattingExport';
 import {
   buildSplatColumnsFromChannels,
   type SplatColumns,
 } from './gpgpuSplatColumns';
 import type { DataTable } from './dataTable';
+import { decodeSpzPacked } from './gaussianSplatSpz';
+import {
+  decodeSogPixels,
+  parseSogMeta,
+  unzipSogBundle,
+  type SogImagePixels,
+} from './gaussianSplatSog';
 
 /**
  * Gaussian splat file ingest (GS-15 premise work) — the
  * Layer 3 input side for the splat columns form, sibling of
  * lib/gpgpuSplatColumns.ts (which by its own scope statement
- * reads no file formats). Two formats land in the same
+ * reads no file formats). Four formats land in the same
  * splat-columns store the table path feeds:
  *
  *   - Classical 3DGS PLY (ascii 1.0 or binary_little_endian
@@ -20,11 +27,42 @@ import type { DataTable } from './dataTable';
  *     and rot_* are stored w-first (rot_0 is the scalar
  *     part, the Inria reference layout) while the payload
  *     quaternion is (x, y, z, w).
- *   - KHR_gaussian_splatting GLB: the existing reader
+ *   - KHR_gaussian_splatting GLB: the reader
  *     (lib/gaussianSplattingExport.ts parseGlb / readSplats)
- *     reused as-is — the GLB form is linear-scale /
+ *     covers the ratified attribute surface — quantized
+ *     accessors, every splat primitive in the file, SH
+ *     degrees 1-3 (degree 1 kept, 2/3 validated and
+ *     dropped). The GLB form is linear-scale /
  *     normalised-opacity already, so no exp / sigmoid
- *     applies there.
+ *     applies there. A primitive carrying the draft
+ *     SPZ-compression child extension is decoded from its
+ *     blob through the SPZ path below (raw streams on the
+ *     synchronous path, gzip streams on the async one).
+ *   - SPZ (Niantic), gzip form (versions 1–3): the packed
+ *     decoder (lib/gaussianSplatSpz.ts) produces PLY-domain
+ *     channels (RUB→RDF frame conversion applied there),
+ *     so this path applies the same conversions as the PLY
+ *     path — exp on the log scales, colour from the
+ *     degree-0 coefficients; the opacity needs no sigmoid
+ *     because the packed byte already sits in the sigmoid
+ *     domain (opacity = byte / 255 exactly). The gzip step
+ *     is asynchronous (DecompressionStream), so this path
+ *     and the async dispatch below return promises.
+ *   - SOG (PlayCanvas), version 3, bundled form (a ZIP
+ *     of meta.json plus lossless WebP property images):
+ *     the decoder (lib/gaussianSplatSog.ts) produces
+ *     PLY-domain channels — the format stores gaussians
+ *     in the PLY frame, so no coordinate conversion
+ *     applies — and this path applies the PLY path's
+ *     conversions (colour from the degree-0
+ *     coefficients; the scales arrive already linear
+ *     from the codebook, the opacity already
+ *     normalised). WebP pixel decoding is asynchronous
+ *     and platform-provided (see decodeSogImageDefault),
+ *     so this path also returns a promise. The
+ *     unbundled form (a meta.json plus its images as
+ *     separate files) shares the same decode through
+ *     parseGaussianSplatSogSet.
  *
  * Both paths also derive the per-splat single-coefficient
  * SH (shY) the GS-15 monochrome path consumes:
@@ -202,7 +240,7 @@ function fillTableStats(table: DataTable, built: SplatColumns): void {
   }
 }
 
-interface IngestChannels {
+export interface IngestChannels {
   positions: Float32Array;
   scales: Float32Array;
   rotations: Float32Array;
@@ -245,6 +283,16 @@ function buildFromChannels(channels: IngestChannels, version: number): SplatColu
   holder.built = built;
   fillTableStats(table, built);
   return built;
+}
+
+/**
+ * The ingested-columns build, exported for the streamed
+ * SOG reader (lib/gaussianSplatStream.ts), whose chunk
+ * channels arrive in the same converted form and land
+ * through the same table and finiteness discipline.
+ */
+export function buildIngestedSplatColumns(channels: IngestChannels, version: number): SplatColumns | null {
+  return buildFromChannels(channels, version);
 }
 
 /* ---------------- PLY ---------------- */
@@ -611,6 +659,12 @@ export function parseGaussianSplatPly(buffer: ArrayBuffer, version = 0): SplatCo
 
 /* ---------------- GLB (KHR_gaussian_splatting) ---------------- */
 
+/** True when the bytes start with the SPZ stream magic. */
+function isSpzStream(bytes: Uint8Array): boolean {
+  return bytes.length >= 4
+    && bytes[0] === 0x4e && bytes[1] === 0x47 && bytes[2] === 0x53 && bytes[3] === 0x50;
+}
+
 /**
  * Parse a KHR_gaussian_splatting GLB buffer through the
  * existing reader into a splat column set, or null when
@@ -618,13 +672,42 @@ export function parseGaussianSplatPly(buffer: ArrayBuffer, version = 0): SplatCo
  * (over cap / non-finite). The GLB form needs no conversion
  * rules (linear scale, normalised opacity, SH degree-0
  * coefficients read directly); shY is the Rec.709-weighted
- * sum of the degree-0 coefficients, as in the PLY path.
+ * sum of the degree-0 coefficients, as in the PLY path,
+ * and SH degree 1 passes through (degrees 2/3 are
+ * validated by the reader and dropped). When the file's
+ * primitives carry the SPZ-compression child extension,
+ * each blob is decoded through the SPZ path instead; the
+ * synchronous path accepts raw SPZ streams only — a
+ * gzip-wrapped blob needs parseGaussianSplatGlbAsync.
  */
 export function parseGaussianSplatGlb(buffer: ArrayBuffer, version = 0): SplatColumns | null {
   if (!buffer || buffer.byteLength === 0) return null;
+  let json: ReturnType<typeof parseGlb>['json'];
+  let bin: Uint8Array;
+  try {
+    ({ json, bin } = parseGlb(new Uint8Array(buffer)));
+  } catch {
+    return null;
+  }
+  let blobs: Uint8Array[] | null;
+  try {
+    blobs = findSpzCompressionBlobs(json, bin);
+  } catch {
+    return null;
+  }
+  if (blobs) {
+    const parts: IngestChannels[] = [];
+    for (const blob of blobs) {
+      if (!isSpzStream(blob)) return null;
+      const channels = spzChannelsFromPacked(blob);
+      if (!channels) return null;
+      parts.push(channels);
+    }
+    const joined = concatSplatChannels(parts);
+    return joined ? buildFromChannels(joined, version) : null;
+  }
   let read: ReturnType<typeof readSplats>;
   try {
-    const { json, bin } = parseGlb(new Uint8Array(buffer));
     read = readSplats(json, bin);
   } catch {
     return null;
@@ -642,6 +725,11 @@ export function parseGaussianSplatGlb(buffer: ArrayBuffer, version = 0): SplatCo
       + REC709[1] * read.shDegree0[i * 3 + 1]
       + REC709[2] * read.shDegree0[i * 3 + 2];
   }
+  if (read.sh1) {
+    for (let i = 0; i < read.sh1.length; i++) {
+      if (!Number.isFinite(read.sh1[i])) return null;
+    }
+  }
   return buildFromChannels({
     positions: read.positions,
     scales: read.scales,
@@ -649,10 +737,393 @@ export function parseGaussianSplatGlb(buffer: ArrayBuffer, version = 0): SplatCo
     opacities: read.opacities,
     colors: read.colors,
     shY,
-    // glTF degree-1 coefficients are a later stage's
-    // question (the placement sheet's stated scope).
-    sh1: null,
+    sh1: read.sh1,
   }, version);
+}
+
+/**
+ * The asynchronous GLB path: identical to
+ * parseGaussianSplatGlb, except that SPZ-compression
+ * blobs wrapped in gzip (the .spz file form) are also
+ * accepted — gunzip is asynchronous, so the synchronous
+ * entry above returns null for them.
+ */
+export async function parseGaussianSplatGlbAsync(buffer: ArrayBuffer, version = 0): Promise<SplatColumns | null> {
+  const sync = parseGaussianSplatGlb(buffer, version);
+  if (sync) return sync;
+  if (!buffer || buffer.byteLength === 0) return null;
+  let json: ReturnType<typeof parseGlb>['json'];
+  let bin: Uint8Array;
+  try {
+    ({ json, bin } = parseGlb(new Uint8Array(buffer)));
+  } catch {
+    return null;
+  }
+  let blobs: Uint8Array[] | null;
+  try {
+    blobs = findSpzCompressionBlobs(json, bin);
+  } catch {
+    return null;
+  }
+  if (!blobs) return null;
+  const parts: IngestChannels[] = [];
+  for (const blob of blobs) {
+    let raw: Uint8Array | null = blob;
+    if (!isSpzStream(blob)) {
+      try {
+        raw = await gunzipCapped(blob, SPZ_GUNZIP_CAP);
+      } catch {
+        return null;
+      }
+      if (!raw) return null;
+    }
+    const channels = spzChannelsFromPacked(raw);
+    if (!channels) return null;
+    parts.push(channels);
+  }
+  const joined = concatSplatChannels(parts);
+  return joined ? buildFromChannels(joined, version) : null;
+}
+
+/* ---------------- SPZ (gzip form, versions 1–3) ---------------- */
+
+/** Decompressed-size cap for the SPZ gunzip step: the
+ *  largest payload the point cap could ever accept (the
+ *  widest per-point stride is 92 bytes, at SH degree 4),
+ *  plus slack. Anything past it necessarily exceeds the
+ *  point cap or is malformed, so the read aborts there
+ *  instead of expanding a deflate bomb whole (the
+ *  shareLink inflate discipline). */
+const SPZ_GUNZIP_CAP = 16 + SPLAT_INGEST_MAX_SPLATS * 92 + (1 << 20);
+
+async function gunzipCapped(bytes: Uint8Array, cap: number): Promise<Uint8Array | null> {
+  if (typeof DecompressionStream === 'undefined') return null;
+  const transform = new DecompressionStream('gzip') as unknown as TransformStream<Uint8Array, Uint8Array>;
+  const reader = new Blob([bytes as BlobPart]).stream().pipeThrough(transform).getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value && value.byteLength > 0) {
+      total += value.byteLength;
+      if (total > cap) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Parse an SPZ file (gzip form, versions 1–3) into a splat
+ * column set, or null when the file is not an acceptable
+ * SPZ or the set is unacceptable (over cap / non-finite —
+ * the shared buildFromChannels validation decides). The
+ * version 4 form (plaintext header, per-attribute Zstd
+ * streams) is NOT read here: it does not start with the
+ * gzip magic, so it is rejected whole like any non-gzip
+ * input.
+ */
+export async function parseGaussianSplatSpz(buffer: ArrayBuffer, version = 0): Promise<SplatColumns | null> {
+  if (!buffer || buffer.byteLength < 2) return null;
+  const bytes = new Uint8Array(buffer);
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return null;
+  let raw: Uint8Array | null;
+  try {
+    raw = await gunzipCapped(bytes, SPZ_GUNZIP_CAP);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  const channels = spzChannelsFromPacked(raw);
+  if (!channels) return null;
+  return buildFromChannels(channels, version);
+}
+
+/**
+ * Decode one raw SPZ stream (already gunzipped) into
+ * ingest channels with the PLY-path conversions applied
+ * (exp on the log scales, colour from the degree-0
+ * coefficients, opacity = byte / 255), or null when the
+ * stream is unacceptable. Shared by the .spz file path
+ * and the GLB SPZ-compression child path.
+ */
+function spzChannelsFromPacked(raw: Uint8Array): IngestChannels | null {
+  const decoded = decodeSpzPacked(raw);
+  if (!decoded) return null;
+  const count = decoded.count;
+  if (count > SPLAT_INGEST_MAX_SPLATS) return null;
+  const scales = new Float32Array(count * 3);
+  const opacities = new Float32Array(count);
+  const colors = new Float32Array(count * 3);
+  const shY = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const fdc0 = decoded.colorCoefs[i * 3];
+    const fdc1 = decoded.colorCoefs[i * 3 + 1];
+    const fdc2 = decoded.colorCoefs[i * 3 + 2];
+    colors[i * 3] = fdc0 * SH_DEGREE_0_BASIS + 0.5;
+    colors[i * 3 + 1] = fdc1 * SH_DEGREE_0_BASIS + 0.5;
+    colors[i * 3 + 2] = fdc2 * SH_DEGREE_0_BASIS + 0.5;
+    shY[i] = REC709[0] * fdc0 + REC709[1] * fdc1 + REC709[2] * fdc2;
+    opacities[i] = decoded.alphaBytes[i] / 255;
+    scales[i * 3] = Math.exp(decoded.logScales[i * 3]);
+    scales[i * 3 + 1] = Math.exp(decoded.logScales[i * 3 + 1]);
+    scales[i * 3 + 2] = Math.exp(decoded.logScales[i * 3 + 2]);
+  }
+  return {
+    positions: decoded.positions,
+    scales,
+    rotations: decoded.rotations,
+    opacities,
+    colors,
+    shY,
+    sh1: decoded.sh1,
+  };
+}
+
+/**
+ * Concatenate per-primitive channel sets into one set
+ * (the GLB paths read every splat primitive in a file).
+ * The point cap applies to the total; SH degree 1 must
+ * be carried by every part or by none.
+ */
+function concatSplatChannels(parts: IngestChannels[]): IngestChannels | null {
+  if (parts.length === 0) return null;
+  if (parts.length === 1) return parts[0];
+  const total = parts.reduce((n, p) => n + p.positions.length / 3, 0);
+  if (total <= 0 || total > SPLAT_INGEST_MAX_SPLATS) return null;
+  const join = (pick: (p: IngestChannels) => Float32Array): Float32Array => {
+    const out = new Float32Array(parts.reduce((n, p) => n + pick(p).length, 0));
+    let offset = 0;
+    for (const p of parts) {
+      out.set(pick(p), offset);
+      offset += pick(p).length;
+    }
+    return out;
+  };
+  // SH degree 1 is all-or-nothing across the parts, the
+  // same rule the attribute reader applies across
+  // primitives.
+  const sh1Flags = parts.map((p) => p.sh1 !== null);
+  if (sh1Flags.some((f) => f) && !sh1Flags.every((f) => f)) return null;
+  return {
+    positions: join((p) => p.positions),
+    scales: join((p) => p.scales),
+    rotations: join((p) => p.rotations),
+    opacities: join((p) => p.opacities),
+    colors: join((p) => p.colors),
+    shY: join((p) => p.shY),
+    sh1: sh1Flags[0] ? join((p) => p.sh1 as Float32Array) : null,
+  };
+}
+
+
+/* ---------------- SOG (PlayCanvas) ---------------- */
+
+/** A WebP image decoder for the SOG reader: bytes in,
+ *  straight (unpremultiplied) RGBA pixels out, or null.
+ *  Injectable so tests can supply decoded pixels; the
+ *  default is the platform decoder below. */
+export type SogImageDecoder = (bytes: Uint8Array) => Promise<SogImagePixels | null>;
+
+interface WebCodecsFrame {
+  displayWidth: number;
+  displayHeight: number;
+  copyTo: (dst: Uint8Array, opts: { format: string }) => Promise<unknown>;
+  close?: () => void;
+}
+interface WebCodecsDecoder {
+  decode: () => Promise<{ image: WebCodecsFrame }>;
+  close?: () => void;
+}
+
+/**
+ * WebCodecs image decode (the lossless route: frames are
+ * straight-alpha, so the sh0 image's RGB — codebook
+ * indices — survive under any opacity byte, which a
+ * premultiplying canvas readback would distort).
+ */
+async function decodeSogImageWebCodecs(bytes: Uint8Array): Promise<SogImagePixels | null> {
+  const Ctor = (globalThis as { ImageDecoder?: unknown }).ImageDecoder;
+  if (typeof Ctor !== 'function') return null;
+  let decoder: WebCodecsDecoder | null = null;
+  try {
+    decoder = new (Ctor as new (init: { data: Uint8Array; type: string }) => WebCodecsDecoder)(
+      { data: bytes, type: 'image/webp' },
+    );
+    const { image } = await decoder.decode();
+    try {
+      const width = image.displayWidth;
+      const height = image.displayHeight;
+      if (!(width > 0) || !(height > 0)) return null;
+      const buf = new Uint8Array(width * height * 4);
+      await image.copyTo(buf, { format: 'RGBA' });
+      return { width, height, data: new Uint8ClampedArray(buf.buffer, 0, buf.byteLength) };
+    } finally {
+      image.close?.();
+    }
+  } catch {
+    return null;
+  } finally {
+    try { decoder?.close?.(); } catch { /* already closed */ }
+  }
+}
+
+/**
+ * WebGL readback fallback: the bitmap is uploaded with
+ * premultiplication off (the WebGL default) and read back
+ * verbatim, so the pixel values stay exact.
+ */
+async function decodeSogImageWebGl(bytes: Uint8Array): Promise<SogImagePixels | null> {
+  if (typeof createImageBitmap === 'undefined' || typeof document === 'undefined') return null;
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(
+      new Blob([bytes as BlobPart], { type: 'image/webp' }),
+      { premultiplyAlpha: 'none', colorSpaceConversion: 'none' },
+    );
+  } catch {
+    return null;
+  }
+  try {
+    const width = bitmap.width;
+    const height = bitmap.height;
+    if (!(width > 0) || !(height > 0)) return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const gl = canvas.getContext('webgl', { premultipliedAlpha: false }) as WebGLRenderingContext | null;
+    if (!gl) return null;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+    const fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
+    const out = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, out);
+    // readPixels rows start at the framebuffer's bottom;
+    // the texture's first row is the image's top row and
+    // the framebuffer maps it to the bottom, so flip.
+    const data = new Uint8ClampedArray(width * height * 4);
+    const rowBytes = width * 4;
+    for (let y = 0; y < height; y++) {
+      data.set(out.subarray((height - 1 - y) * rowBytes, (height - y) * rowBytes), y * rowBytes);
+    }
+    return { width, height, data };
+  } catch {
+    return null;
+  } finally {
+    bitmap.close?.();
+  }
+}
+
+/**
+ * The platform WebP decoder for SOG images: WebCodecs
+ * first, WebGL readback as the fallback, null when the
+ * platform offers neither.
+ */
+export async function decodeSogImageDefault(bytes: Uint8Array): Promise<SogImagePixels | null> {
+  return (await decodeSogImageWebCodecs(bytes)) ?? (await decodeSogImageWebGl(bytes));
+}
+
+/**
+ * Parse an unbundled SOG set — a meta.json text plus a
+ * file reader for its images — into a splat column set,
+ * or null. This is the shared decode for the bundled form
+ * below and the entry the streamed form (lod-meta.json)
+ * will build on; the file reader keeps the source (an
+ * archive, a folder pick, a fetch) outside the decode.
+ */
+export async function parseGaussianSplatSogSet(
+  metaText: string,
+  readFile: (name: string) => Promise<Uint8Array | null>,
+  version = 0,
+  decodeImage: SogImageDecoder = decodeSogImageDefault,
+): Promise<SplatColumns | null> {
+  const meta = parseSogMeta(metaText);
+  if (!meta) return null;
+  if (meta.count > SPLAT_INGEST_MAX_SPLATS) return null;
+  const names = [
+    meta.meansFiles[0], meta.meansFiles[1], meta.scalesFile,
+    meta.quatsFile, meta.sh0File,
+    ...(meta.shN ? [meta.shN.centroidsFile, meta.shN.labelsFile] : []),
+  ];
+  const images = new Map<string, SogImagePixels>();
+  for (const name of new Set(names)) {
+    const bytes = await readFile(name);
+    if (!bytes) return null;
+    const pixels = await decodeImage(bytes);
+    if (!pixels) return null;
+    images.set(name, pixels);
+  }
+  const decoded = decodeSogPixels(meta, images);
+  if (!decoded) return null;
+  const count = decoded.count;
+  const colors = new Float32Array(count * 3);
+  const shY = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const fdc0 = decoded.colorCoefs[i * 3];
+    const fdc1 = decoded.colorCoefs[i * 3 + 1];
+    const fdc2 = decoded.colorCoefs[i * 3 + 2];
+    colors[i * 3] = fdc0 * SH_DEGREE_0_BASIS + 0.5;
+    colors[i * 3 + 1] = fdc1 * SH_DEGREE_0_BASIS + 0.5;
+    colors[i * 3 + 2] = fdc2 * SH_DEGREE_0_BASIS + 0.5;
+    shY[i] = REC709[0] * fdc0 + REC709[1] * fdc1 + REC709[2] * fdc2;
+  }
+  return buildFromChannels({
+    positions: decoded.positions,
+    scales: decoded.scales,
+    rotations: decoded.rotations,
+    opacities: decoded.opacities,
+    colors,
+    shY,
+    sh1: decoded.sh1,
+  }, version);
+}
+
+/**
+ * Parse a bundled SOG file (.sog: a ZIP of the file set)
+ * into a splat column set, or null.
+ */
+export async function parseGaussianSplatSogBundle(
+  buffer: ArrayBuffer,
+  version = 0,
+  decodeImage: SogImageDecoder = decodeSogImageDefault,
+): Promise<SplatColumns | null> {
+  if (!buffer || buffer.byteLength < 22) return null;
+  const files = await unzipSogBundle(new Uint8Array(buffer));
+  if (!files) return null;
+  const metaBytes = files.get('meta.json');
+  if (!metaBytes) return null;
+  let metaText: string;
+  try {
+    metaText = new TextDecoder().decode(metaBytes);
+  } catch {
+    return null;
+  }
+  return parseGaussianSplatSogSet(
+    metaText,
+    async (name) => files.get(name) ?? null,
+    version,
+    decodeImage,
+  );
 }
 
 /* ---------------- dispatch ---------------- */
@@ -661,6 +1132,8 @@ export function parseGaussianSplatGlb(buffer: ArrayBuffer, version = 0): SplatCo
  * Extension dispatch for the Data Source file input (the
  * GS-14 BIN dispatch's shape): .ply goes to the 3DGS PLY
  * reader, .glb to the KHR reader; anything else is null.
+ * The SPZ reader is asynchronous (gzip), so it dispatches
+ * through parseGaussianSplatFileAsync below instead.
  */
 export function parseGaussianSplatFile(
   buffer: ArrayBuffer,
@@ -670,4 +1143,23 @@ export function parseGaussianSplatFile(
   if (/\.ply$/i.test(fileName)) return parseGaussianSplatPly(buffer, version);
   if (/\.glb$/i.test(fileName)) return parseGaussianSplatGlb(buffer, version);
   return null;
+}
+
+/**
+ * The full dispatch, including the asynchronous paths:
+ * .spz goes to the SPZ reader, .sog to the bundled SOG
+ * reader, .glb to the asynchronous GLB path (which adds
+ * gzip-wrapped SPZ-compression blobs to the synchronous
+ * GLB read); every other name resolves through the
+ * synchronous dispatch.
+ */
+export async function parseGaussianSplatFileAsync(
+  buffer: ArrayBuffer,
+  fileName: string,
+  version = 0,
+): Promise<SplatColumns | null> {
+  if (/\.spz$/i.test(fileName)) return parseGaussianSplatSpz(buffer, version);
+  if (/\.sog$/i.test(fileName)) return parseGaussianSplatSogBundle(buffer, version);
+  if (/\.glb$/i.test(fileName)) return parseGaussianSplatGlbAsync(buffer, version);
+  return parseGaussianSplatFile(buffer, fileName, version);
 }

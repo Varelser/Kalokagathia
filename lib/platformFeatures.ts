@@ -219,3 +219,119 @@ export async function openCanvasPictureInPicture(
     return false;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* File System Access — open side (FSA-OPEN-HANDLES).                  */
+/*                                                                     */
+/* The save side above uses showSaveFilePicker; this section adds the  */
+/* mirror image: showOpenFilePicker plus the permission flow that     */
+/* lets a persisted handle (see lib/fileHandleStore.ts) be re-opened   */
+/* on a later visit. Same discipline as the rest of this file:         */
+/* feature-detected, nothing throws, unsupported reports a sentinel    */
+/* so callers can fall back to the classic <input type="file"> path.   */
+/* ------------------------------------------------------------------ */
+
+type OpenFilePickerOptionsLike = {
+  types?: { description?: string; accept: Record<string, string[]> }[];
+  multiple?: boolean;
+};
+
+export type FileHandlePermissionMode = 'read' | 'readwrite';
+export type FileHandlePermissionResult = 'granted' | 'denied' | 'prompt' | 'unsupported';
+
+/**
+ * The slice of FileSystemFileHandle the open side relies on. Declared
+ * locally (like the save-side Like types above) because the picker and
+ * the permission methods are not in the standard DOM lib types.
+ */
+export type OpenFileHandleLike = {
+  name: string;
+  getFile: () => Promise<File>;
+  queryPermission?: (options?: { mode?: FileHandlePermissionMode }) => Promise<string>;
+  requestPermission?: (options?: { mode?: FileHandlePermissionMode }) => Promise<string>;
+};
+
+type WindowWithOpenPicker = Window & {
+  showOpenFilePicker?: (options?: OpenFilePickerOptionsLike) => Promise<OpenFileHandleLike[]>;
+};
+
+export type PickedOpenFile = { file: File; handle: OpenFileHandleLike };
+
+export function isOpenFilePickerSupported(): boolean {
+  return typeof window !== 'undefined'
+    && typeof (window as WindowWithOpenPicker).showOpenFilePicker === 'function';
+}
+
+/**
+ * Open a single file through the File System Access picker.
+ * Returns the picked file together with its handle (so the caller can
+ * persist the handle for a later reconnect), 'cancelled' when the user
+ * dismissed the picker, and null when the API is unsupported or the
+ * pick failed unexpectedly — null is the caller's cue to fall back to
+ * the classic <input type="file"> path.
+ */
+export async function pickOpenFile(options?: {
+  description?: string;
+  accept?: Record<string, string[]>;
+}): Promise<PickedOpenFile | 'cancelled' | null> {
+  const picker = typeof window !== 'undefined'
+    ? (window as WindowWithOpenPicker).showOpenFilePicker
+    : undefined;
+  if (typeof picker !== 'function') return null;
+  const pickerOptions: OpenFilePickerOptionsLike = { multiple: false };
+  if (options?.accept) {
+    pickerOptions.types = [{
+      description: options.description ?? 'File',
+      accept: options.accept,
+    }];
+  }
+  try {
+    const handles = await picker.call(window, pickerOptions);
+    const handle = handles?.[0];
+    if (!handle) return 'cancelled';
+    const file = await handle.getFile();
+    return { file, handle };
+  } catch (error) {
+    if ((error as DOMException | null)?.name === 'AbortError') return 'cancelled';
+    return null;
+  }
+}
+
+function normalizePermissionResult(value: unknown): FileHandlePermissionResult {
+  return value === 'granted' || value === 'denied' || value === 'prompt' ? value : 'unsupported';
+}
+
+/**
+ * Read the current permission state of a persisted handle without
+ * prompting. Returns 'unsupported' when the handle has no permission
+ * API (or it fails), so callers can decide to try getFile() directly.
+ */
+export async function queryFileHandlePermission(
+  handle: OpenFileHandleLike | null | undefined,
+  mode: FileHandlePermissionMode = 'read',
+): Promise<FileHandlePermissionResult> {
+  if (!handle || typeof handle.queryPermission !== 'function') return 'unsupported';
+  try {
+    return normalizePermissionResult(await handle.queryPermission({ mode }));
+  } catch {
+    return 'unsupported';
+  }
+}
+
+/**
+ * Ask for permission on a persisted handle. Must be called from a user
+ * gesture (a click handler) for the browser to show the prompt. A
+ * throwing request (e.g. no gesture) is reported as 'denied': access
+ * was not granted either way.
+ */
+export async function requestFileHandlePermission(
+  handle: OpenFileHandleLike | null | undefined,
+  mode: FileHandlePermissionMode = 'read',
+): Promise<FileHandlePermissionResult> {
+  if (!handle || typeof handle.requestPermission !== 'function') return 'unsupported';
+  try {
+    return normalizePermissionResult(await handle.requestPermission({ mode }));
+  } catch {
+    return 'denied';
+  }
+}

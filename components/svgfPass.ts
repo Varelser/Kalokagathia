@@ -4,7 +4,11 @@
 //   1. temporal accumulation into the history targets
 //      (reprojection + variance-clamped EMA + moments), and
 //   2. a 3-iteration à-trous filter (variance + depth
-//      gradient guides) whose result is presented.
+//      gradient guides; second stage, WC-KI9P2 SVGF2: plus
+//      the splat-normal guide and the demodulated
+//      luminance guide, each read from its shared store
+//      here and degrading to the first-stage form when no
+//      source stands) whose result is presented.
 // The stage exists in the stack only while the opt-in key
 // stands (lib/postFxStack.ts), so a disabled configuration
 // never constructs a frame cost here.
@@ -34,6 +38,7 @@ import {
   SVGF_ATROUS_ITERATIONS,
   SVGF_ATROUS_PHI_DEPTH_REL,
   SVGF_ATROUS_PHI_LUMA,
+  SVGF_ATROUS_PHI_NORMAL,
   SVGF_CLAMP_GAMMA,
   SVGF_DEPTH_REJECT_ABS,
   SVGF_DEPTH_REJECT_REL,
@@ -42,6 +47,8 @@ import {
 import { TemporalHistory } from '../lib/temporalHistory';
 import { getMotionVelocitySource } from '../lib/motionBlur';
 import { getSceneDepthSource } from '../lib/sceneDepth';
+import { getSplatNormalSource } from '../lib/splatNormals';
+import { getSvgfAlbedoSource } from '../lib/svgfAlbedo';
 import { getPrevCameraMatrix } from '../lib/prevCameraMatrix';
 import { getSharedFrameIndex } from '../lib/frameIndex';
 
@@ -144,14 +151,19 @@ export class SvgfPass extends Pass {
         tColor: { value: null },
         tMoments: { value: null },
         tDepth: { value: null },
+        tNormal: { value: null },
+        tAlbedo: { value: null },
         uTexel: { value: new THREE.Vector2(1, 1) },
         uStride: { value: 1 },
         uNear: { value: 0.1 },
         uFar: { value: 10000 },
         uDepthReady: { value: 0 },
+        uNormalReady: { value: 0 },
+        uAlbedoReady: { value: 0 },
         uPhiLuma: { value: SVGF_ATROUS_PHI_LUMA },
         uPhiDepthRel: { value: SVGF_ATROUS_PHI_DEPTH_REL },
         uPhiDepthAbs: { value: SVGF_DEPTH_REJECT_ABS },
+        uPhiNormal: { value: SVGF_ATROUS_PHI_NORMAL },
       },
       depthTest: false,
       depthWrite: false,
@@ -255,13 +267,22 @@ export class SvgfPass extends Pass {
       return;
     }
 
-    // -- 2. à-trous (variance + depth gradient guides) ------
+    // -- 2. à-trous (variance + depth gradient guides;
+    //       second stage: + splat-normal and demodulated
+    //       luminance guides, each absent-source = the
+    //       first-stage form) --------------------------------
     const atr = this.atrousMaterial.uniforms;
     atr.tMoments.value = this.history.momentsRead.texture;
     atr.tDepth.value = depthSource.texture;
     atr.uNear.value = depthSource.near;
     atr.uFar.value = depthSource.far;
     atr.uDepthReady.value = 1;
+    const normalSource = getSplatNormalSource();
+    atr.tNormal.value = normalSource ? normalSource.texture : null;
+    atr.uNormalReady.value = normalSource ? 1 : 0;
+    const albedoSource = getSvgfAlbedoSource();
+    atr.tAlbedo.value = albedoSource ? albedoSource.texture : null;
+    atr.uAlbedoReady.value = albedoSource ? 1 : 0;
     this.fullscreenMaterial = this.atrousMaterial;
     let source: THREE.Texture = this.history.colorRead.texture;
     for (let i = 0; i < SVGF_ATROUS_ITERATIONS; i += 1) {

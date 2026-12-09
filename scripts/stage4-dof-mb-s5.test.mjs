@@ -193,8 +193,12 @@ check('(b) safe mode drops motion-blur at level >= 2',
 // SVGF stage's term — the stage reads the same velocity
 // supply, so it mounts the capture while it stands (the
 // motion-blur term is unchanged).
+// PIN RE-RECORDED 2026-12-08 (NP2-TAA-T2): the velocity capture's
+// mount predicate gained the TAA stage's term — the stage reads the
+// same velocity supply, so it mounts the capture while it stands
+// (the motion-blur and SVGF terms are unchanged).
 check('(b) AppScene mounts the captures only behind the predicates (source pin)',
-  readSrc('components/AppScene.tsx').includes('(motionBlurOn(effectiveConfig) || svgfOn(effectiveConfig)) && <ParticleVelocityCapture')
+  readSrc('components/AppScene.tsx').includes('(motionBlurOn(effectiveConfig) || svgfOn(effectiveConfig) || taaOn(effectiveConfig)) && <ParticleVelocityCapture')
   && readSrc('components/AppScene.tsx').includes('dofTrackOn(effectiveConfig) && <DofTrackCapture'));
 check('(b) motion-blur stage is mounted by the post stack (source pin)',
   readSrc('components/AppScenePostFx.tsx').includes("case 'motion-blur':"));

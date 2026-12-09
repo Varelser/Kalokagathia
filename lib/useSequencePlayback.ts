@@ -277,10 +277,22 @@ export function useSequencePlayback({
     const holdDurationMs = Math.max(200, currentItem.holdSeconds * 1000);
     sequenceStepStartedAtRef.current = performance.now();
 
+    // HOTSPOT-15: publish at the same ~50ms cadence as the sequence
+    // clock below instead of on every rAF (an unthrottled setState
+    // re-renders the whole App every frame). The first frame of a
+    // step and the step end (progress >= 1) always publish
+    // immediately, so the values observed at a step start, at the
+    // step end, and after a stop (the reset branch above) are
+    // exactly the values the unthrottled loop produced; throttling
+    // only drops intermediate values, it never alters one.
+    let lastProgressPublishedAt = -1;
     const tick = (now: number) => {
       const startedAt = sequenceStepStartedAtRef.current ?? now;
       const progress = Math.min(1, Math.max(0, (now - startedAt) / holdDurationMs));
-      setSequenceStepProgress(progress);
+      if (lastProgressPublishedAt < 0 || now - lastProgressPublishedAt >= 50 || progress >= 1) {
+        lastProgressPublishedAt = now;
+        setSequenceStepProgress(progress);
+      }
 
       if (progress < 1 && isSequencePlaying && !isPresetTransitioning) {
         sequenceProgressFrameRef.current = requestAnimationFrame(tick);

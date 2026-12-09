@@ -95,7 +95,7 @@ import {
   flip3dCurrentVelTexture,
   type Flip3dTargets,
 } from './gpgpuFlip3dPasses';
-import { contactReplayEnabled, type GpgpuContactPass } from './gpgpuContactPass';
+import { contactReplayEnabled, type GpgpuContactBindings, type GpgpuContactPass } from './gpgpuContactPass';
 import { LIQUID_SPACING_PER_SUPPORT, liquidSolverActive, planLiquidSubsteps, planLiquidSubstepsCfl, resolveLiquid } from '../lib/gpgpuLiquid';
 import { LIQUID_STAGE_ORDER } from './gpgpuLiquidPass';
 import type { GpgpuLiquidPass, LiquidSortSupply, LiquidStageId } from './gpgpuLiquidPass';
@@ -574,6 +574,39 @@ export function getWebGPUFxBridgeTexture(
 ): THREE.Texture | null {
   return fxBridgeTexByState.get(state) ?? null;
 }
+
+// HOTSPOT-25: held scratch for the contact pass bindings (was a fresh
+// bindings object + sub-objects + a new THREE.Vector3 every frame).
+// GpgpuContactPass.run reads every field synchronously and copies the
+// origin into its own uniform, so nothing retains these objects past
+// the call; runSimulationPasses is never re-entered mid-call.
+const contactSdfScratch = { enabled: false, shape: 0, x: 0, y: 0, z: 0, size: 0 };
+const contactMeshSdfScratch = {
+  texture: null as unknown as THREE.Texture,
+  origin: new THREE.Vector3(),
+  domainWorld: 0,
+  scale: 0,
+  voxelWorld: 0,
+};
+const contactFloorScratch = { enabled: false, y: 0 };
+const contactTerrainScratch = {
+  texture: null as unknown as THREE.Texture,
+  extent: 1,
+  heightWorld: 0,
+  gradScale: 0,
+  texSize: 1,
+};
+const contactBindingsScratch: GpgpuContactBindings = {
+  posTex: null as unknown as THREE.Texture,
+  velTex: null as unknown as THREE.Texture,
+  delta: 0,
+  speed: 0,
+  bounceRadius: 0,
+  sdf: contactSdfScratch,
+  meshSdf: null,
+  floor: contactFloorScratch,
+  terrain: null,
+};
 
 export function runSimulationPasses(args: {
   useWebGPU: boolean;
@@ -1303,16 +1336,26 @@ export function runSimulationPasses(args: {
       // texSize) so a contended / timed-out frame re-displays
       // that frame instead of all zeros, and retain whatever
       // comes back for the next frame. On the fallback path
-      // the retained array itself is returned, so the display
-      // write below re-writes the previous frame unchanged.
+      // the retained array itself is returned, and the display
+      // write below is skipped by the HOTSPOT-07 identity
+      // guard (the texture already holds that frame).
       const retainedPos = lastDisplayPosByState.get(webgpuState);
       const lastPos = retainedPos && retainedPos.length === texSize * texSize * 4 ? retainedPos : undefined;
       readbackWebGPUPositions(webgpuState, lastPos).then((data) => {
         lastDisplayPosByState.set(webgpuState, data);
-        const target = posTex.image.data;
-        if (target) {
-          target.set(data);
-          posTex.needsUpdate = true;
+        // HOTSPOT-07: identity guard, same shape as the fx
+        // bridge below (`data === lastFx`): the fallback path
+        // returns the retained array itself and the texture
+        // already holds those values, so a rewrite would only
+        // re-upload the unchanged texture (1MB at texSize
+        // 256). Fresh reads return a new array and write as
+        // before.
+        if (data !== lastPos) {
+          const target = posTex.image.data;
+          if (target) {
+            target.set(data);
+            posTex.needsUpdate = true;
+          }
         }
         // DEM S62 supply fix: while a diagnostic pair is
         // wanted, take the velocity mirror in the same cycle
@@ -2722,36 +2765,41 @@ export function runSimulationPasses(args: {
       rigid: rigidActive,
     })) {
       const meshHalfWorld = meshSdfPos ? (meshSdfPos.grid.sideNorm * meshSdfWorldPos) / 2 : 0;
-      args.contactPass.run(gl, {
-        posTex: posIn.texture,
-        velTex: velOut.texture,
-        delta: dt,
-        speed: config.gpgpuSpeed,
-        bounceRadius: config.gpgpuBounceRadius,
-        sdf: {
-          enabled: config.gpgpuSdfEnabled,
-          shape: SDF_SHAPE_IDS[config.gpgpuSdfShape] ?? 0,
-          x: config.gpgpuSdfX,
-          y: config.gpgpuSdfY,
-          z: config.gpgpuSdfZ,
-          size: config.gpgpuSdfSize,
-        },
-        meshSdf: meshSdfPos ? {
-          texture: meshSdfPos.texture,
-          origin: new THREE.Vector3(-meshHalfWorld, -meshHalfWorld, -meshHalfWorld),
-          domainWorld: meshSdfPos.grid.sideNorm * meshSdfWorldPos,
-          scale: meshSdfWorldPos,
-          voxelWorld: meshSdfPos.grid.voxelNorm * meshSdfWorldPos,
-        } : null,
-        floor: { enabled: config.gpgpuFloorEnabled, y: config.gpgpuFloorY },
-        terrain: terrainColliderTex ? {
-          texture: terrainColliderTex,
-          extent: Math.max(terrainSlopeWorldExtent(config), 0.001),
-          heightWorld: terrainColliderHeightWorld(config),
-          gradScale: terrainColliderGradientScale(config),
-          texSize: TERRAIN_DERIVED_SIZE,
-        } : null,
-      });
+      const cb = contactBindingsScratch;
+      cb.posTex = posIn.texture;
+      cb.velTex = velOut.texture;
+      cb.delta = dt;
+      cb.speed = config.gpgpuSpeed;
+      cb.bounceRadius = config.gpgpuBounceRadius;
+      contactSdfScratch.enabled = config.gpgpuSdfEnabled;
+      contactSdfScratch.shape = SDF_SHAPE_IDS[config.gpgpuSdfShape] ?? 0;
+      contactSdfScratch.x = config.gpgpuSdfX;
+      contactSdfScratch.y = config.gpgpuSdfY;
+      contactSdfScratch.z = config.gpgpuSdfZ;
+      contactSdfScratch.size = config.gpgpuSdfSize;
+      if (meshSdfPos) {
+        contactMeshSdfScratch.texture = meshSdfPos.texture;
+        contactMeshSdfScratch.origin.set(-meshHalfWorld, -meshHalfWorld, -meshHalfWorld);
+        contactMeshSdfScratch.domainWorld = meshSdfPos.grid.sideNorm * meshSdfWorldPos;
+        contactMeshSdfScratch.scale = meshSdfWorldPos;
+        contactMeshSdfScratch.voxelWorld = meshSdfPos.grid.voxelNorm * meshSdfWorldPos;
+        cb.meshSdf = contactMeshSdfScratch;
+      } else {
+        cb.meshSdf = null;
+      }
+      contactFloorScratch.enabled = config.gpgpuFloorEnabled;
+      contactFloorScratch.y = config.gpgpuFloorY;
+      if (terrainColliderTex) {
+        contactTerrainScratch.texture = terrainColliderTex;
+        contactTerrainScratch.extent = Math.max(terrainSlopeWorldExtent(config), 0.001);
+        contactTerrainScratch.heightWorld = terrainColliderHeightWorld(config);
+        contactTerrainScratch.gradScale = terrainColliderGradientScale(config);
+        contactTerrainScratch.texSize = TERRAIN_DERIVED_SIZE;
+        cb.terrain = contactTerrainScratch;
+      } else {
+        cb.terrain = null;
+      }
+      args.contactPass.run(gl, cb);
     } else {
       args.contactPass.suppress();
     }

@@ -5,6 +5,7 @@ import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { SectionTitle } from './controlPanelPlayTabShared';
 import {
   pipelineNodeDefinition,
+  pipelineNodePorts,
   PIPELINE_NODE_DEFINITIONS,
   type PipelineConversionProposal,
   type PipelineGraph,
@@ -21,6 +22,19 @@ import {
   upsertGroupAsset,
 } from '../lib/pipelineGroupAssets';
 import { analyzePipelineWebGpuCoverage } from '../lib/pipelineCross';
+import { evaluatePipelineLists } from '../lib/pipelineListEval';
+import { pipelinePanelDisplayLines } from '../lib/pipelinePanel';
+import {
+  collectPipelinePublishedInputs,
+  applyPipelinePublishedInputValues,
+} from '../lib/pipelineInputPublish';
+import {
+  parsePipelineDefinitions,
+  pipelineDefinitionGraph,
+  removePipelineDefinition,
+  serializePipelineDefinitions,
+  upsertPipelineDefinition,
+} from '../lib/pipelineDefinitions';
 import { parseGpgpuGroups, groupTreeSummary } from '../lib/gpgpuGroups';
 import { normalizeAttrExprs } from '../lib/gpgpuAttributes';
 import {
@@ -47,6 +61,8 @@ import {
   connectPipelineNodes,
   defaultPipelineCanvasLayoutStorage,
   disconnectPipelineEdge,
+  encapsulatePipelineNodes,
+  explodePipelineCluster,
   layoutPipelineCanvasNodes,
   loadPipelineCanvasLayout,
   movePipelineColumnRow,
@@ -161,14 +177,23 @@ export const PipelineCanvasSection: React.FC<{
     setGraph(loadPipelineCore(configSlice).graph);
     setOpenBoxes([]);
     setPending(null);
+    setSelectedIds([]);
   }, [configSlice]);
 
   const [view, setView] = React.useState<'canvas' | 'column'>('canvas');
   const [openBoxes, setOpenBoxes] = React.useState<string[]>([]);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  // Multi-selection for componentisation (unit
+  // GRAPH-SURFACE): shift+click toggles membership; a plain
+  // click resets to the single selection (the inspector's
+  // target). The encapsulate action uses this set, falling
+  // back to the single selection when it is empty.
+  const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
   const [paletteKind, setPaletteKind] = React.useState('expression');
   const [assetName, setAssetName] = React.useState('');
   const [assetPick, setAssetPick] = React.useState('');
+  const [definitionName, setDefinitionName] = React.useState('');
+  const [definitionPick, setDefinitionPick] = React.useState('');
   const [status, setStatus] = React.useState('');
   const [pending, setPending] = React.useState<{ proposal: PipelineConversionProposal; wire: Wire } | null>(null);
 
@@ -381,6 +406,33 @@ export const PipelineCanvasSection: React.FC<{
     [graph, selectedId],
   );
 
+  // -- authoring surface (unit GRAPH-SURFACE) --------------------------------
+  // Published inputs (B-γ's declarations, surfaced here):
+  // the graph's declared controls, edited through B-γ's
+  // pure write-back and the one save path.
+  const publishedInputs = React.useMemo(
+    () => collectPipelinePublishedInputs(graph),
+    [graph],
+  );
+  // Static evaluation for panel displays: panels show what
+  // their wired inputs fold to (lib/pipelinePanel.ts).
+  const panelEvaluation = React.useMemo(
+    () => evaluatePipelineLists(
+      graph,
+      parseNamedLists(config.gpgpuNamedLists),
+      parseNamedTrees(config.gpgpuNamedLists),
+    ),
+    [graph, config.gpgpuNamedLists],
+  );
+  const definitions = React.useMemo(
+    () => parsePipelineDefinitions(config.gpgpuPipelineGraphDefinitions).definitions,
+    [config.gpgpuPipelineGraphDefinitions],
+  );
+  const effectiveSelection = React.useMemo(
+    () => (selectedIds.length > 0 ? selectedIds : (selectedId ? [selectedId] : [])),
+    [selectedIds, selectedId],
+  );
+
   // -- canvas geometry ---------------------------------------------------------
   const canvasRef = React.useRef<HTMLDivElement>(null);
   const canvasPoint = (event: { clientX: number; clientY: number }) => {
@@ -541,10 +593,97 @@ export const PipelineCanvasSection: React.FC<{
     setStatus(t('graph.pipeline.assetRemoved', { name: asset.name }));
   };
 
+  // -- componentisation (unit GRAPH-SURFACE) ---------------------------------
+  const handleEncapsulate = () => {
+    const ids = effectiveSelection;
+    if (ids.length === 0) return;
+    const result = encapsulatePipelineNodes(graph, ids);
+    if (!result.ok) {
+      setStatus(t('graph.pipeline.encapsulateFailed', { reason: result.reason }));
+      return;
+    }
+    setSelectedIds([]);
+    setSelectedId(result.node.id);
+    commit(result.graph, t('graph.pipeline.encapsulated', { count: ids.length, label: result.node.label }));
+  };
+
+  const handleExplode = () => {
+    if (!selected || selected.kind !== 'cluster') return;
+    const label = selected.label;
+    const next = explodePipelineCluster(graph, selected.id);
+    if (!next) {
+      setStatus(t('graph.pipeline.explodeFailed'));
+      return;
+    }
+    setSelectedIds([]);
+    setSelectedId(null);
+    commit(next, t('graph.pipeline.exploded', { label }));
+  };
+
+  // -- published inputs (unit GRAPH-SURFACE, on B-γ's pure functions) --------
+  const handlePublishedValue = (name: string, value: number | boolean) => {
+    const result = applyPipelinePublishedInputValues(graph, { [name]: value });
+    if (result.applied.length === 0) {
+      const problem = result.problems[result.problems.length - 1];
+      setStatus(t('graph.pipeline.publishedApplyFailed', { reason: problem?.reason ?? 'invalid-value' }));
+      return;
+    }
+    commit(result.graph, t('graph.pipeline.publishedChanged', { name }));
+  };
+
+  // -- definitions (unit GRAPH-SURFACE) ---------------------------------------
+  const handleSaveDefinition = () => {
+    const name = definitionName.trim();
+    if (!name) {
+      setStatus(t('graph.pipeline.definitionNameRequired'));
+      return;
+    }
+    const next = upsertPipelineDefinition(
+      parsePipelineDefinitions(config.gpgpuPipelineGraphDefinitions), name, graph,
+    );
+    if (!next) {
+      setStatus(t('graph.pipeline.definitionSaveFailed'));
+      return;
+    }
+    write('gpgpuPipelineGraphDefinitions', serializePipelineDefinitions(next));
+    const saved = next.definitions.find((d) => d.name === name);
+    setStatus(t('graph.pipeline.definitionSaved', { name, version: saved?.version ?? 1 }));
+  };
+
+  const handleLoadDefinition = () => {
+    const def = definitions.find((d) => d.name === definitionPick) ?? definitions[0];
+    if (!def) {
+      setStatus(t('graph.pipeline.definitionNoneToLoad'));
+      return;
+    }
+    const stored = pipelineDefinitionGraph(
+      parsePipelineDefinitions(config.gpgpuPipelineGraphDefinitions), def.name,
+    );
+    if (!stored) {
+      setStatus(t('graph.pipeline.definitionLoadFailed'));
+      return;
+    }
+    setSelectedIds([]);
+    setSelectedId(null);
+    setOpenBoxes([]);
+    commit(stored, t('graph.pipeline.definitionLoaded', { name: def.name, version: def.version }));
+  };
+
+  const handleRemoveDefinition = () => {
+    const def = definitions.find((d) => d.name === definitionPick) ?? definitions[0];
+    if (!def) return;
+    const next = removePipelineDefinition(
+      parsePipelineDefinitions(config.gpgpuPipelineGraphDefinitions), def.name,
+    );
+    write('gpgpuPipelineGraphDefinitions', serializePipelineDefinitions(next));
+    setStatus(t('graph.pipeline.definitionRemoved', { name: def.name }));
+  };
+
   const handleRemove = (nodeId: string) => {
     const next = removePipelineNode(graph, nodeId);
     if (!next) return;
     setOpenBoxes(openBoxes.filter((id) => id !== nodeId));
+    setSelectedIds(selectedIds.filter((id) => id !== nodeId));
     if (selectedId === nodeId) setSelectedId(null);
     commit(next, t('graph.pipeline.nodeRemoved'));
   };
@@ -661,10 +800,8 @@ export const PipelineCanvasSection: React.FC<{
                 const fromNode = projection.nodes.find((n) => n.id === edge.from);
                 const toNode = projection.nodes.find((n) => n.id === edge.to);
                 if (!fromNode || !toNode) return null;
-                const fromDef = pipelineNodeDefinition(fromNode.kind);
-                const toDef = pipelineNodeDefinition(toNode.kind);
-                const fromIndex = Math.max(0, fromDef?.outputs.findIndex((p) => p.name === edge.fromPort) ?? 0);
-                const toIndex = Math.max(0, toDef?.inputs.findIndex((p) => p.name === edge.toPort) ?? 0);
+                const fromIndex = Math.max(0, pipelineNodePorts(fromNode, 'output').findIndex((p) => p.name === edge.fromPort));
+                const toIndex = Math.max(0, pipelineNodePorts(toNode, 'input').findIndex((p) => p.name === edge.toPort));
                 return (
                   <path key={edge.id} d={wirePath(portPos(edge.from, 'output', fromIndex), portPos(edge.to, 'input', toIndex))}
                     fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth={1.2} />
@@ -678,16 +815,30 @@ export const PipelineCanvasSection: React.FC<{
             {projection.nodes.map((node) => {
               const def = pipelineNodeDefinition(node.kind);
               if (!def) return null;
+              const nodeInputs = pipelineNodePorts(node, 'input');
+              const nodeOutputs = pipelineNodePorts(node, 'output');
               const p = positions[node.id] ?? { x: 12, y: 12 };
               const fragmentOf = isFragmentNode(node);
               const isBox = node.kind === 'rule-box';
               const dimmed = !node.enabled || node.dangling === true;
+              const highlighted = selectedId === node.id || selectedIds.includes(node.id);
               return (
                 <div
                   key={node.id}
-                  className={`absolute rounded border bg-neutral-900/95 shadow ${selectedId === node.id ? 'border-white' : 'border-white/25'}`}
+                  className={`absolute rounded border bg-neutral-900/95 shadow ${highlighted ? 'border-white' : 'border-white/25'}`}
                   style={{ left: p.x, top: p.y, width: NODE_W, opacity: dimmed ? 0.5 : 1 }}
-                  onClick={() => { if (!fragmentOf) setSelectedId(node.id); }}
+                  onClick={(event) => {
+                    if (fragmentOf) return;
+                    if (event.shiftKey) {
+                      setSelectedIds((prev) => (prev.includes(node.id)
+                        ? prev.filter((id) => id !== node.id)
+                        : [...prev, node.id]));
+                      setSelectedId(node.id);
+                    } else {
+                      setSelectedIds([]);
+                      setSelectedId(node.id);
+                    }
+                  }}
                 >
                   <div
                     className="flex cursor-move items-center justify-between px-2 py-1"
@@ -725,7 +876,7 @@ export const PipelineCanvasSection: React.FC<{
                     {node.label.length > 26 ? `${node.label.slice(0, 26)}…` : node.label}
                   </div>
                   <div className="relative px-2 pb-2">
-                    {def.inputs.map((port, i) => (
+                    {nodeInputs.map((port, i) => (
                       <div key={port.name} className="flex items-center gap-1 text-[9px] text-white/45">
                         <span
                           data-pipeline-input
@@ -738,7 +889,7 @@ export const PipelineCanvasSection: React.FC<{
                         <span className="text-white/30">{port.type}</span>
                       </div>
                     ))}
-                    {def.outputs.map((port, i) => (
+                    {nodeOutputs.map((port, i) => (
                       <div key={port.name} className="flex items-center justify-end gap-1 text-[9px] text-white/45">
                         <span>{port.name}</span>
                         <span className="text-white/30">{port.type}</span>
@@ -755,10 +906,19 @@ export const PipelineCanvasSection: React.FC<{
                         />
                       </div>
                     ))}
-                    {def.inputs.length === 0 && def.outputs.length === 0 && (
+                    {nodeInputs.length === 0 && nodeOutputs.length === 0 && (
                       <div className="text-[9px] text-white/35">{t('graph.pipeline.noPorts')}</div>
                     )}
                   </div>
+                  {node.kind === 'panel' && (
+                    <div className="border-t border-white/10 px-2 py-1.5">
+                      {pipelinePanelDisplayLines(graph, node, panelEvaluation).map((line, i) => (
+                        <div key={i} className="whitespace-pre-wrap break-words text-[9px] leading-snug text-white/70">
+                          {line.length > 0 ? line : ' '}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -797,6 +957,32 @@ export const PipelineCanvasSection: React.FC<{
               className="w-28 rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40" />
             <button onClick={handleSaveAsset} disabled={isPublicLibrary || !selected || selected.kind !== 'cluster'} className={smallButtonClass}>{t('graph.pipeline.saveAsAsset')}</button>
             <span className="text-[9px] text-white/40">{t('graph.pipeline.importNote')}</span>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-1">
+            <button onClick={handleEncapsulate} disabled={isPublicLibrary || effectiveSelection.length === 0} className={smallButtonClass}>{t('graph.pipeline.encapsulate')}</button>
+            <button onClick={handleExplode} disabled={isPublicLibrary || !selected || selected.kind !== 'cluster'} className={smallButtonClass}>{t('graph.pipeline.explode')}</button>
+            <span className="text-[9px] text-white/40">{t('graph.pipeline.multiSelectHint', { count: effectiveSelection.length })}</span>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-1">
+            <span className="text-[10px] text-white/60">{t('graph.pipeline.definitionsLabel')}</span>
+            <select value={definitionPick || definitions[0]?.name || ''} onChange={(event) => setDefinitionPick(event.target.value)}
+              disabled={isPublicLibrary || definitions.length === 0} aria-label={t('graph.pipeline.definitionPickAria')}
+              className="rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40">
+              {definitions.map((def) => (
+                <option key={def.name} value={def.name} className="bg-neutral-900">
+                  {t('graph.pipeline.definitionOption', { name: def.name, version: def.version })}
+                </option>
+              ))}
+            </select>
+            <button onClick={handleLoadDefinition} disabled={isPublicLibrary || definitions.length === 0} className={smallButtonClass}>{t('graph.pipeline.loadDefinition')}</button>
+            <button onClick={handleRemoveDefinition} disabled={isPublicLibrary || definitions.length === 0} className={smallButtonClass}>{t('graph.pipeline.removeDefinition')}</button>
+            <input type="text" value={definitionName} onChange={(event) => setDefinitionName(event.target.value)}
+              placeholder={t('graph.pipeline.definitionNamePlaceholder')} aria-label={t('graph.pipeline.definitionNameAria')} disabled={isPublicLibrary}
+              className="w-28 rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40" />
+            <button onClick={handleSaveDefinition} disabled={isPublicLibrary} className={smallButtonClass}>{t('graph.pipeline.saveAsDefinition')}</button>
+            <span className="text-[9px] text-white/40">{t('graph.pipeline.definitionNote')}</span>
           </div>
 
           {graph.edges.length > 0 && (
@@ -880,6 +1066,64 @@ export const PipelineCanvasSection: React.FC<{
         </div>
       )}
 
+      {!graphWindowOpen && publishedInputs.inputs.length > 0 && (
+        <div className="mt-3 rounded border border-white/10 px-3 py-2">
+          <p className="text-[10px] uppercase tracking-widest text-white/40 mb-2">
+            {t('graph.pipeline.publishedHeading')}
+          </p>
+          <div className="flex flex-col gap-1.5">
+            {publishedInputs.inputs.map((input) => (
+              <div key={input.nodeId} className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] text-white/85">{input.name}</span>
+                <span className="text-[9px] text-white/30">{input.label}</span>
+                {input.group && <span className="text-[9px] text-white/30">{input.group}</span>}
+                {input.kind === 'number' && typeof input.min === 'number' && typeof input.max === 'number' && (
+                  <input type="range" min={input.min} max={input.max} step={input.integer ? 1 : 'any'}
+                    value={typeof input.value === 'number' ? input.value : 0}
+                    disabled={isPublicLibrary} aria-label={input.name}
+                    onChange={(event) => handlePublishedValue(input.name, Number(event.target.value))}
+                    className="w-32 accent-white"
+                  />
+                )}
+                {input.kind === 'number' && (
+                  <input type="number" min={input.min} max={input.max} step={input.integer ? 1 : 'any'}
+                    key={`${input.nodeId}:${String(input.value)}`}
+                    defaultValue={typeof input.value === 'number' ? input.value : 0}
+                    disabled={isPublicLibrary} aria-label={input.name}
+                    onBlur={(event) => {
+                      const v = Number(event.target.value);
+                      if (Number.isFinite(v) && v !== input.value) handlePublishedValue(input.name, v);
+                    }}
+                    className="w-24 rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40"
+                  />
+                )}
+                {input.kind === 'toggle' && (
+                  <input type="checkbox" checked={input.value === true}
+                    disabled={isPublicLibrary} aria-label={input.name}
+                    onChange={(event) => handlePublishedValue(input.name, event.target.checked)}
+                    className="h-3.5 w-3.5 accent-white"
+                  />
+                )}
+                {input.kind === 'list' && (
+                  <select value={String(input.value)} disabled={isPublicLibrary} aria-label={input.name}
+                    onChange={(event) => handlePublishedValue(input.name, Number(event.target.value))}
+                    className="rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80">
+                    {(input.values ?? []).map((choice) => (
+                      <option key={choice} value={String(choice)} className="bg-neutral-900">{choice}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            ))}
+            {publishedInputs.problems.map((problem, i) => (
+              <p key={i} className="text-[10px] text-amber-200/70">
+                {t('graph.pipeline.publishedProblem', { name: problem.name ?? problem.nodeId ?? '', reason: problem.reason })}
+              </p>
+            ))}
+          </div>
+        </div>
+      )}
+
       {!graphWindowOpen && selected && (
         <div className="mt-3 rounded border border-white/10 px-3 py-2">
           <p className="text-[10px] uppercase tracking-widest text-white/40 mb-2">
@@ -922,6 +1166,20 @@ export const PipelineCanvasSection: React.FC<{
                   <option key={name} value={name} className="bg-neutral-900">{name}</option>
                 ))}
               </select>
+            )}
+            {selected.kind === 'panel' && (
+              <textarea value={String(selected.params?.text ?? '')} rows={4}
+                aria-label={t('graph.pipeline.panelTextAria')}
+                placeholder={t('graph.pipeline.panelTextPlaceholder')} disabled={isPublicLibrary}
+                onChange={(event) => {
+                  const next = updatePipelineNode(graph, selected.id, {
+                    params: { ...(selected.params ?? {}), text: event.target.value },
+                  });
+                  if (next) setGraph(next);
+                }}
+                onBlur={() => commit(graph, t('graph.pipeline.panelTextChanged'))}
+                className="w-full bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40 disabled:opacity-40"
+              />
             )}
             {selected.kind === 'rule-box' && !openBoxes.includes(selected.id) && (
               <button onClick={() => toggleBox(selected.id, true)} className={smallButtonClass}>{t('graph.pipeline.openBoxButton')}</button>

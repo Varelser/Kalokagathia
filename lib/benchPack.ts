@@ -15,6 +15,15 @@
  * __kaloDiag hook), fed by a probe component inside the Canvas.
  */
 
+import { getGpuTimestampDiagState, type GpuTimestampDiagState } from './gpuTimestampDiag';
+import {
+  getLoafDiagReport,
+  resetLoafDiag,
+  startLoafObservation,
+  stopLoafObservation,
+  type LoafDiagReport,
+} from './loafDiag';
+
 export interface BenchStats {
   n: number;
   avg: number;
@@ -120,6 +129,10 @@ export interface KaloBenchSurface {
   criticPack: (tourName: string, poses: CriticPose[]) => CriticPack;
   reset: () => void;
   samples: () => number;
+  /** Stage-2 audit C2: WebGPU timestamp-query step timing state (lib/gpuTimestampDiag.ts). */
+  gpuTiming: () => GpuTimestampDiagState;
+  /** Stage-2 audit C3: Long Animation Frames observation (lib/loafDiag.ts). */
+  loafReport: () => LoafDiagReport;
 }
 
 const sharedBench = new Bench();
@@ -140,9 +153,17 @@ export function installBenchSurface(): void {
   w.__kaloBench = {
     report: (label = '') => sharedBench.report(label),
     criticPack: (tourName, poses) => buildCriticPack(tourName, poses),
-    reset: () => sharedBench.reset(),
+    reset: () => {
+      sharedBench.reset();
+      resetLoafDiag();
+    },
     samples: () => sharedBench.report().frame?.n ?? 0,
+    gpuTiming: () => getGpuTimestampDiagState(),
+    loafReport: () => getLoafDiagReport(),
   };
+  // Stage-2 audit C3: LoAF observation lives and dies with
+  // this diag surface. Unsupported platforms stay inert.
+  startLoafObservation();
 }
 
 /**
@@ -154,6 +175,7 @@ export function installBenchSurface(): void {
  * collector.
  */
 export function uninstallBenchSurface(): void {
+  stopLoafObservation();
   if (typeof window === 'undefined') return;
   const w = window as unknown as { __kaloBench?: KaloBenchSurface };
   delete w.__kaloBench;

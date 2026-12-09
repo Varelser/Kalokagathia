@@ -4,12 +4,14 @@ import { validateCustomPostGlslCode } from './customPostGlsl';
 import { validatePostGlslReplacementCode } from './glslReplacementPoints';
 import { motionBlurOn } from './motionBlur';
 import { svgfOn } from './svgf';
+import { taaOn } from './taa';
 import { resolvePhysicalCamera } from './cameraPhysicalModel';
 
 export type PostFxStageId =
   | 'brightness-contrast'
   | 'noise'
   | 'svgf'
+  | 'taa'
   | 'bloom'
   | 'chromatic-aberration'
   | 'depth-of-field'
@@ -97,12 +99,19 @@ export type PostFxStackProfile = ParticleConfig['postFxStackProfile'];
 // bloom smears it spatially. It is a frame-history stage:
 // live only, never in deterministic exports (the same rule
 // as 'feedback' / 'brush-accum').
+// Next-term plan 2 (TAA track): 'taa' (temporal anti-aliasing
+// over the same shared history base, the base's second
+// consumer) sits immediately before 'output-grade' in every
+// profile — the frame there is the finished linear frame, and
+// the grade (with the silver / BN finishes inside it) must
+// keep the final word. It is a frame-history stage: live
+// only, never in deterministic exports.
 const STACK_ORDERS: Record<PostFxStackProfile, PostFxStageId[]> = {
-  manual: ['brightness-contrast', 'noise', 'svgf', 'bloom', 'light-fx', 'chromatic-aberration', 'depth-of-field', 'motion-blur', 'radial-blur', 'vignette', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
-  'touch-feedback': ['brightness-contrast', 'noise', 'chromatic-aberration', 'svgf', 'bloom', 'light-fx', 'vignette', 'depth-of-field', 'motion-blur', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
-  'particular-glow': ['brightness-contrast', 'svgf', 'bloom', 'light-fx', 'chromatic-aberration', 'noise', 'vignette', 'depth-of-field', 'motion-blur', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
-  'retro-feedback': ['brightness-contrast', 'noise', 'chromatic-aberration', 'vignette', 'svgf', 'bloom', 'light-fx', 'depth-of-field', 'motion-blur', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
-  'dream-smear': ['brightness-contrast', 'depth-of-field', 'motion-blur', 'svgf', 'bloom', 'light-fx', 'chromatic-aberration', 'noise', 'vignette', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'output-grade', 'edge-capture', 'chroma-key'],
+  manual: ['brightness-contrast', 'noise', 'svgf', 'bloom', 'light-fx', 'chromatic-aberration', 'depth-of-field', 'motion-blur', 'radial-blur', 'vignette', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'taa', 'output-grade', 'edge-capture', 'chroma-key'],
+  'touch-feedback': ['brightness-contrast', 'noise', 'chromatic-aberration', 'svgf', 'bloom', 'light-fx', 'vignette', 'depth-of-field', 'motion-blur', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'taa', 'output-grade', 'edge-capture', 'chroma-key'],
+  'particular-glow': ['brightness-contrast', 'svgf', 'bloom', 'light-fx', 'chromatic-aberration', 'noise', 'vignette', 'depth-of-field', 'motion-blur', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'taa', 'output-grade', 'edge-capture', 'chroma-key'],
+  'retro-feedback': ['brightness-contrast', 'noise', 'chromatic-aberration', 'vignette', 'svgf', 'bloom', 'light-fx', 'depth-of-field', 'motion-blur', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'taa', 'output-grade', 'edge-capture', 'chroma-key'],
+  'dream-smear': ['brightness-contrast', 'depth-of-field', 'motion-blur', 'svgf', 'bloom', 'light-fx', 'chromatic-aberration', 'noise', 'vignette', 'radial-blur', 'kaleidoscope', 'slit-scan', 'displace', 'glitch', 'pixel-sort', 'fractal', 'cellular', 'moire', 'feedback', 'brush-accum', 'posterize', 'ordered-dither', 'halftone', 'edge-detect', 'composite', 'custom-glsl-post', 'micro-contrast', 'taa', 'output-grade', 'edge-capture', 'chroma-key'],
 };
 
 export function getActivePostFxStageIds(config: ParticleConfig): PostFxStageId[] {
@@ -122,6 +131,13 @@ export function getActivePostFxStageIds(config: ParticleConfig): PostFxStageId[]
   // brush-accum / chroma-key form, resolved in lib/svgf.ts).
   if (svgfOn(config)) {
     active.add('svgf');
+  }
+  // Next-term plan 2 (TAA track): the TAA temporal
+  // anti-aliasing stage exists only while the opt-in key
+  // stands — disabled means no stage and a bit-identical
+  // output (the same form as 'svgf', resolved in lib/taa.ts).
+  if (taaOn(config)) {
+    active.add('taa');
   }
   if (config.postChromaticAberrationEnabled && config.postChromaticAberrationOffset > 0.00001) {
     active.add('chromatic-aberration');

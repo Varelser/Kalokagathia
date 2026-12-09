@@ -17,7 +17,8 @@ import {
 import { VOLUME_VERTEX, buildLightVolumeFragment } from './lightVolumeShader';
 import {
   appendTrailPoint,
-  buildLightTrailRibbon,
+  buildLightTrailRibbonInto,
+  lightTrailStationCount,
   type TrailVec3,
 } from '../lib/lightTrail';
 import { bakeShadowOcclusionMap, bakeTunnelShadowOcclusionMap, buildShadowScene } from '../lib/shadowOcclusion';
@@ -89,43 +90,72 @@ export const LightVolume: React.FC<{ config: ParticleConfig }> = ({ config }) =>
 
   // ── Trail history (frame-ordered, deterministic) ──
   const historyRef = React.useRef<TrailVec3[]>([]);
-  const [historyVersion, setHistoryVersion] = React.useState(0);
+  // HOTSPOT-24: the trail geometry is pre-allocated once (the
+  // ribbon station count is fixed by the default segment count)
+  // and updated imperatively in useFrame below. The previous
+  // shape — a historyVersion state bump per appended point, a
+  // React re-render, and a full BufferGeometry rebuild in
+  // useMemo — is gone: appending a point now writes the same
+  // vertex values (buildLightTrailRibbonInto shares its
+  // arithmetic with buildLightTrailRibbon) into the existing
+  // BufferAttributes and flags them for upload. While nothing
+  // was appended and width/fade are unchanged the frame step
+  // does no trail work at all, exactly as before.
+  const trailBuffers = React.useMemo(() => {
+    const stations = lightTrailStationCount(undefined);
+    const positions = new Float32Array(stations * 2 * 3);
+    const brightness = new Float32Array(stations * 2);
+    const colors = new Float32Array(stations * 2 * 3);
+    const indices = new Uint32Array((stations - 1) * 6);
+    const geo = new THREE.BufferGeometry();
+    const posAttr = new THREE.BufferAttribute(positions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posAttr);
+    const colorAttr = new THREE.BufferAttribute(colors, 3);
+    colorAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('color', colorAttr);
+    const indexAttr = new THREE.BufferAttribute(indices, 1);
+    indexAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setIndex(indexAttr);
+    geo.setDrawRange(0, 0);
+    return {
+      geo, positions, brightness, colors, indices, posAttr, colorAttr, indexAttr,
+      lastWidth: Number.NaN, lastFade: Number.NaN,
+    };
+  }, []);
+
   useFrame(() => {
     if (!trailEnabled) return;
     const next = appendTrailPoint(historyRef.current, lightPos);
-    if (next !== historyRef.current) {
-      historyRef.current = next;
-      setHistoryVersion((v) => v + 1);
+    const appended = next !== historyRef.current;
+    if (appended) historyRef.current = next;
+    const width = config.gpgpuLightTrailWidth;
+    const fade = config.gpgpuLightTrailFade;
+    if (!appended && trailBuffers.lastWidth === width && trailBuffers.lastFade === fade) return;
+    trailBuffers.lastWidth = width;
+    trailBuffers.lastFade = fade;
+    const built = buildLightTrailRibbonInto(historyRef.current, { width, fade }, trailBuffers);
+    if (!built) {
+      trailBuffers.geo.setDrawRange(0, 0);
+      return;
     }
+    const { brightness, colors } = trailBuffers;
+    for (let i = 0; i < brightness.length; i++) {
+      colors[i * 3] = brightness[i];
+      colors[i * 3 + 1] = brightness[i];
+      colors[i * 3 + 2] = brightness[i];
+    }
+    trailBuffers.posAttr.needsUpdate = true;
+    trailBuffers.colorAttr.needsUpdate = true;
+    trailBuffers.indexAttr.needsUpdate = true;
+    trailBuffers.geo.setDrawRange(0, (built.stations - 1) * 6);
   });
-
-  const trailGeometry = React.useMemo(() => {
-    if (!trailEnabled || historyVersion === 0) return null;
-    const ribbon = buildLightTrailRibbon(historyRef.current, {
-      width: config.gpgpuLightTrailWidth,
-      fade: config.gpgpuLightTrailFade,
-    });
-    if (!ribbon) return null;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(ribbon.positions, 3));
-    const colors = new Float32Array(ribbon.brightness.length * 3);
-    for (let i = 0; i < ribbon.brightness.length; i++) {
-      colors[i * 3] = ribbon.brightness[i];
-      colors[i * 3 + 1] = ribbon.brightness[i];
-      colors[i * 3 + 2] = ribbon.brightness[i];
-    }
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.setIndex(new THREE.BufferAttribute(ribbon.indices, 1));
-    return geo;
-    // historyVersion is the rebuild trigger for the ref's contents.
-     
-  }, [trailEnabled, historyVersion, config.gpgpuLightTrailWidth, config.gpgpuLightTrailFade]);
 
   React.useEffect(() => {
     return () => {
-      trailGeometry?.dispose();
+      trailBuffers.geo.dispose();
     };
-  }, [trailGeometry]);
+  }, [trailBuffers]);
 
   // ── Volume geometry / material ──
   const volumeGeometry = React.useMemo(() => {
@@ -325,8 +355,8 @@ export const LightVolume: React.FC<{ config: ParticleConfig }> = ({ config }) =>
           )}
         </group>
       )}
-      {trailEnabled && trailGeometry && (
-        <mesh geometry={trailGeometry} renderOrder={4} frustumCulled={false}>
+      {trailEnabled && (
+        <mesh geometry={trailBuffers.geo} renderOrder={4} frustumCulled={false}>
           <meshBasicMaterial
             vertexColors
             transparent

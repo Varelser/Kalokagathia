@@ -182,7 +182,14 @@ export function resolveAttrMappings(
       return;
     }
     claimedTargets.add(toSlot);
-    resolved.push(entry.expr ? { fromSlot, toSlot, expr: entry.expr } : { fromSlot, toSlot });
+    // The expr is normalised the way parseAttrMappings
+    // normalises it — trimmed, and empty after trimming means
+    // omitted (the identity copy). Resolution is a public
+    // layer of its own: an entry built by hand must not carry
+    // a whitespace-only expr downstream, where it would fail
+    // to compile and be skipped instead of copying.
+    const expr = typeof entry.expr === 'string' ? entry.expr.trim() : '';
+    resolved.push(expr ? { fromSlot, toSlot, expr } : { fromSlot, toSlot });
   });
   return { resolved, rejections };
 }
@@ -202,12 +209,22 @@ function mappingGuardPasses(r: number): boolean {
  * that fails to compile, or a result the guard rejects, keeps
  * the target's current value (the bake's "a slot whose
  * expression fails keeps its value" precedent).
+ *
+ * `t` is the sim clock the expressions read as `t` — the GPU
+ * fragment binds it to uTime, so a caller previewing or
+ * testing a time-dependent mapping passes the same time here
+ * (default 0, the bake-time value). A row shorter than the
+ * four writable slots is not a slot row at all: it is
+ * returned unchanged rather than letting a target write
+ * extend the array and leave holes in it.
  */
 export function applyAttrMappings(
   values: readonly number[],
   resolved: ReadonlyArray<ResolvedAttrMapping>,
+  t = 0,
 ): number[] {
   const out = [...values];
+  if (values.length < ATTR_SLOT_COUNT) return out;
   for (const m of resolved) {
     const input = m.fromSlot < out.length ? out[m.fromSlot] : NaN;
     let r: number;
@@ -216,7 +233,7 @@ export function applyAttrMappings(
     } else {
       const compiled = compileExpression(m.expr);
       if (!compiled.ok) continue;
-      r = evaluateCompiledExpression(compiled.ast, input, 0);
+      r = evaluateCompiledExpression(compiled.ast, input, t);
     }
     if (mappingGuardPasses(r)) {
       out[m.toSlot] = Math.min(1, Math.max(0, r));

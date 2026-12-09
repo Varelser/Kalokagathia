@@ -44,7 +44,13 @@ check('FLUID_WGSL vortex forcing', fluidWgsl.includes('newVel += rot * fu.streng
 check('FLUID_WGSL perturbation forcing', fluidWgsl.includes('sin(uv.y * 6.2832 + t)') && fluidWgsl.includes('cos(uv.x * 6.2832 - t)') && fluidWgsl.includes('* fu.strength * 0.3 * fu.delta'));
 check('FLUID_WGSL output shape (z=0, w=1)', fluidWgsl.includes('fluidOut[idx] = vec4f(newVel, 0.0, 1.0);'));
 check('FLUID_WGSL workgroup 8x8', fluidWgsl.includes('@workgroup_size(8, 8)'));
-check('third pipeline created', src.includes('const fluidPipeline = device.createComputePipeline({'));
+// re-pinned by HOTSPOT-17 (2026-12-08): the fluid pipeline is
+// now created through the device pipeline cache
+// (lib/webgpuPipelineCache.ts); the pin follows the creation
+// site's new form. Design-value follow-up, not an assertion
+// weakening — the check still pins that the third pipeline is
+// created at this assignment in init.
+check('third pipeline created', src.includes('const fluidPipeline = getOrCreateComputePipeline(device, {'));
 check('grid lazily created (null at init)', src.includes('fluidABuf: null, fluidBBuf: null, fluidPingIsA: true'));
 check('ensureFluidGrid seeds both sides', src.includes('function ensureFluidGrid') && src.includes('writeBuffer(state.fluidABuf') && src.includes('writeBuffer(state.fluidBBuf'));
 check('fluid dispatch sized 8x8 workgroups', stepSrc.includes('fluidPass.dispatchWorkgroups(WEBGPU_FLUID_SIZE / 8, WEBGPU_FLUID_SIZE / 8)'));

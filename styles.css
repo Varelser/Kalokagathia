@@ -637,6 +637,33 @@
   }
   .mg-deck [data-testid="top-node-graph"] { display: block; }
 
+  /* --- 1c. S3-2 stage 2: the stowed bar is the entry tap surface ---
+     杉の判断 (2026-12-08): the stowed bar stays 28px thin — the 44px
+     line is NOT applied to the entry height — and the whole bar
+     becomes the tap surface instead. Stage-1 measurement
+     (S3_2_STAGE1_MEASUREMENT §3): top-expand's layout box is 22×44px,
+     but the bar (h-7, overflow-hidden) clips it, so the effective tap
+     area was only ~22×28px; a tap on the nominal box's upper band
+     (outside the bar) did not open the header. The collapsed bar
+     carries no other interactive element (status dot + title text +
+     this button only — the collapsed branch of ControlPanelTopBar),
+     so the button's hit area is stretched over the bar itself: the
+     collapsed bar (marked by its h-7 class, the same [class*=...]
+     pattern §2 uses) becomes the positioning context, the button
+     stays static so its ::after resolves against the bar, and the
+     pseudo-element — positioned, so it paints above the bar's
+     non-positioned spans — covers the bar's padding box. A tap
+     anywhere on the bar now lands on the button. The button's own
+     box, the bar's 28px height and the stowed look are unchanged,
+     and every rule is inside max-width:640px, so the ≥641px form is
+     untouched. */
+  .mg-deck .mg-topbar[class*="h-7"] { position: relative; }
+  .mg-deck .mg-topbar [data-testid="top-expand"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+
   /* Compact footer so the scrollable content keeps usable height. */
   .mg-deck .mg-footer { padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }
   /* The footer's secondary row (Transparent BG / export Resolution)

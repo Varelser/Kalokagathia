@@ -223,6 +223,12 @@ export interface ParticleConfigCore {
   // history base. Default off — the 'svgf' stage does not
   // exist then and the render is unchanged.
   postSvgfEnabled: boolean;
+  // TAA temporal anti-aliasing (next-term plan 2, TAA track):
+  // opt-in temporal accumulation stage over the shared
+  // history base, immediately before 'output-grade'. Default
+  // off — the 'taa' stage does not exist then and the render
+  // is unchanged.
+  postTaaEnabled: boolean;
   postMbSamples: number;
   postMbParticleOnly: boolean;
   postDofTrackParticles: boolean;

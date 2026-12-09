@@ -72,7 +72,41 @@ const RESERVED_NAMES: ReadonlySet<string> = new Set([
   DENSITY_VAR_NAME,
 ]);
 
+/** HOTSPOT-04 memoization: see expressionGlsl.ts — the cache key
+ *  is the JSON of the normalized inputs this pure builder reads,
+ *  so a hit returns the identical string. Bounded LRU. */
+export const FRAGMENT_CACHE_MAX = 64;
+const chainFragmentCache = new Map<string, string | null>();
+export const buildAttrChainFragmentCacheStats = { hits: 0, misses: 0 };
+
 export function buildAttrChainFragment(
+  exprsInput: readonly string[] | unknown,
+  namesInput: readonly string[] | unknown,
+  extNamesInput?: readonly string[] | unknown,
+): string | null {
+  const key = JSON.stringify([
+    normalizeAttrExprs(exprsInput),
+    normalizeAttrNames(namesInput),
+    extNamesInput === undefined ? null : normalizeAttrNames2(extNamesInput),
+  ]);
+  const hit = chainFragmentCache.get(key);
+  if (hit !== undefined) {
+    chainFragmentCache.delete(key);
+    chainFragmentCache.set(key, hit);
+    buildAttrChainFragmentCacheStats.hits += 1;
+    return hit;
+  }
+  buildAttrChainFragmentCacheStats.misses += 1;
+  const out = buildAttrChainFragmentUncached(exprsInput, namesInput, extNamesInput);
+  if (chainFragmentCache.size >= FRAGMENT_CACHE_MAX) {
+    const oldest = chainFragmentCache.keys().next().value;
+    if (oldest !== undefined) chainFragmentCache.delete(oldest);
+  }
+  chainFragmentCache.set(key, out);
+  return out;
+}
+
+function buildAttrChainFragmentUncached(
   exprsInput: readonly string[] | unknown,
   namesInput: readonly string[] | unknown,
   extNamesInput?: readonly string[] | unknown,

@@ -78,6 +78,16 @@ export interface SpawnKinDriveState {
   /** Slots birthed by the previous cycle: their age wrap
    *  at the next cycle is the birth itself, not a death. */
   justBorn: Set<number>;
+  /** HOTSPOT-18: the per-cycle birth supply arrays, held
+   *  as state scratch. Each cycle zeroes and re-packs
+   *  these same two arrays instead of allocating fresh
+   *  ones, so a cycle with no births allocates nothing.
+   *  A cycle result's birth arrays ARE these arrays: they
+   *  stay valid only until the next cycle runs, and the
+   *  one product caller copies them into the supply
+   *  textures' data in the same step it receives them. */
+  readonly birthPosScratch: Float32Array;
+  readonly birthVelScratch: Float32Array;
   cycle: number;
 }
 
@@ -94,6 +104,8 @@ export function createSpawnKinDriveState(
     prevPos: new Float32Array(cap * 4),
     prevVel: new Float32Array(cap * 4),
     justBorn: new Set(),
+    birthPosScratch: new Float32Array(cap * 4),
+    birthVelScratch: new Float32Array(cap * 4),
     cycle: 0,
   };
 }
@@ -113,10 +125,16 @@ export interface SpawnKinDriveCycleResult {
   /** Slots noted dead this cycle (the birth supply). */
   deaths: number[];
   /** RGBA per index: birth position xyz, w = generation
-   *  + 1 (0 = no birth this cycle). */
+   *  + 1 (0 = no birth this cycle). HOTSPOT-18: this is
+   *  the drive state's scratch array — its contents are
+   *  overwritten by the next cycle, so a caller that
+   *  needs them beyond the current step must copy them
+   *  (the runtime does, via `.set(...)` into the supply
+   *  data, in the same step). */
   birthPosData: Float32Array;
   /** RGBA per index: birth velocity xyz, w = 1 on a
-   *  birth (0 = no birth this cycle). */
+   *  birth (0 = no birth this cycle). Same scratch
+   *  ownership as birthPosData. */
   birthVelData: Float32Array;
 }
 
@@ -257,9 +275,15 @@ export function runSpawnKinDriveCycle(
     }), { births: [], unborn: 0, cappedTotal: 0, cappedPerTrigger: 0, cappedGeneration: 0 });
 
   // Pack the supply and remember the birthed slots (their
-  // next age wrap is the birth, not a death).
-  const birthPosData = new Float32Array(capacity * 4);
-  const birthVelData = new Float32Array(capacity * 4);
+  // next age wrap is the birth, not a death). HOTSPOT-18:
+  // pack into the state's scratch pair (zeroed first, so
+  // a slot with no birth this cycle reads 0 exactly as a
+  // fresh array did) instead of allocating two fresh
+  // arrays per cycle.
+  const birthPosData = state.birthPosScratch;
+  const birthVelData = state.birthVelScratch;
+  birthPosData.fill(0);
+  birthVelData.fill(0);
   for (const birth of plan.births) {
     const o = birth.slot * 4;
     birthPosData[o] = birth.position[0];

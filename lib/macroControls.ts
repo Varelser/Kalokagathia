@@ -44,7 +44,7 @@ export const MACRO_DEFINITIONS: MacroDefinition[] = [
     targets: [
       { key: 'layer2Count', from: 200, to: 20000, scale: 'log', roundTo: 50 },
       { key: 'layer3Count', from: 100, to: 12000, scale: 'log', roundTo: 50 },
-      { key: 'gpgpuCount', from: 1024, to: 262144, scale: 'log', roundTo: 1024 },
+      { key: 'gpgpuCount', from: 1024, to: 1048576, scale: 'log', roundTo: 1024 },
     ],
   },
   {

@@ -190,13 +190,34 @@ try { unlinkSync(BUNDLE); } catch {}
 // 1974 → 1975 (the 1 SVGF temporal denoise key
 // postSvgfEnabled; the increment is the unit's own legitimate
 // registration, recorded in WC_KI9P2_SVGF_INTEGRATION_RECORD.md).
-check('registry key count is 1975', M.KEY_REGISTRY_KEY_COUNT === 1975 && M.KEY_REGISTRY.length === 1975,
+// PIN RE-RECORDED by GRAPH-SURFACE (batch-2 landing integration,
+// 2026-12-08): 1975 → 1976 (the 1 pipeline-graph definitions key
+// gpgpuPipelineGraphDefinitions; the increment is the unit's own
+// legitimate registration, recorded in
+// BATCH2_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by SPLAT-S5-STREAM (integration, 2026-12-09):
+// 1978 → 1980 (the 2 streamed-LOD keys gpgpuSplatStreamEnabled /
+// gpgpuSplatStreamBudget; the increment is the unit's own legitimate
+// registration, recorded in SPLAT_S5_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by PBR-LIGHT-WINDOW (landing integration, 2026-12-09):
+// 1980 → 1981 (the 1 custom-light document key gpgpuPbrLights; the
+// increment is the unit's own legitimate registration, recorded in
+// PBR_LIGHT_WINDOW_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by NP2-TAA-T2 (landing integration, 2026-12-09):
+// 1981 → 1982 (the 1 TAA temporal anti-aliasing key
+// postTaaEnabled; the increment is the unit's own legitimate
+// registration, recorded in NP2_TAA_T2_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by PBR-NEXT1-STAGE1 (integration, 2026-12-09):
+// 1982 → 1984 (the 2 fast-path keys gpgpuSubgroupsFastPath /
+// gpgpuF16Storage; the increment is the unit's own legitimate
+// registration, recorded in PBR_NEXT1_STAGE1_INTEGRATION_RECORD.md).
+check('registry key count is 1984', M.KEY_REGISTRY_KEY_COUNT === 1984 && M.KEY_REGISTRY.length === 1984,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (05d46c33…)', M.KEY_REGISTRY_FINGERPRINT === '05d46c334eb0df56cecd732f94dc1a929fa878e2e6d8441dcdc97728e8d539a6');
+check('fingerprint matches the product record (025cac26…)', M.KEY_REGISTRY_FINGERPRINT === '025cac266a0fecb6d5be286d17a770f0fab89714440b6c7cb5b8273fb5710f4b');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 {
   const e = M.getKeyEntry('screenScanlineEnabled');
@@ -612,6 +633,15 @@ check('PBR-3 enum types are the sheet unions',
 // state verbatim; the thickness defaults to 0.05.
 // Registered as type/default only after the
 // gpgpuVellumFractureSurface precedent; no catalog range).
+// PIN RE-RECORDED by C4 (2026-12-07, stage3 metadata completion): the 7
+// number keys previously pinned as "no catalog range"
+// (gpgpuVellumSelfThickness, gpgpuMorphFiberGuideRadius,
+// layer1BrushAccumFieldFollow, gpgpuTextLetterSpacing,
+// gpgpuTextLinePitch, gpgpuVellumTetCompliance,
+// gpgpuVellumTetRelaxSeconds) now carry the ranges their panel
+// slider definitions declare in the product code; the checks
+// below assert those ranges instead of null. The key set and
+// defaults are unchanged (fingerprint unchanged).
 {
   const en = M.getKeyEntry('gpgpuVellumSelfCollide');
   check('default of gpgpuVellumSelfCollide is false (no self-collision)', en !== undefined && en.default === false, en ? JSON.stringify(en.default) : 'missing');
@@ -619,8 +649,8 @@ check('PBR-3 enum types are the sheet unions',
     en !== undefined && en.type === 'boolean' && en.range === null, en ? JSON.stringify(en.range) : 'missing');
   const th = M.getKeyEntry('gpgpuVellumSelfThickness');
   check('default of gpgpuVellumSelfThickness is 0.05', th !== undefined && th.default === 0.05, th ? JSON.stringify(th.default) : 'missing');
-  check('gpgpuVellumSelfThickness is a number key with no catalog range',
-    th !== undefined && th.type === 'number' && th.range === null, th ? JSON.stringify(th.range) : 'missing');
+  check('gpgpuVellumSelfThickness is a number key with the C4-completed catalog range',
+    th !== undefined && th.type === 'number' && JSON.stringify(th.range) === JSON.stringify({ min: 0, max: 0.5, step: 0.01 }), th ? JSON.stringify(th.range) : 'missing');
 }
 // Defaults of the FIBER-GUIDE keys (fiber bundle guide
 // generation: the source defaults to 'parametric' = the
@@ -635,8 +665,8 @@ check('PBR-3 enum types are the sheet unions',
     so !== undefined && so.type === "'parametric' | 'guide'" && so.range === null, so ? JSON.stringify(so.range) : 'missing');
   const ra = M.getKeyEntry('gpgpuMorphFiberGuideRadius');
   check('default of gpgpuMorphFiberGuideRadius is 0.5', ra !== undefined && ra.default === 0.5, ra ? JSON.stringify(ra.default) : 'missing');
-  check('gpgpuMorphFiberGuideRadius is a number key with no catalog range',
-    ra !== undefined && ra.type === 'number' && ra.range === null, ra ? JSON.stringify(ra.range) : 'missing');
+  check('gpgpuMorphFiberGuideRadius is a number key with the C4-completed catalog range',
+    ra !== undefined && ra.type === 'number' && JSON.stringify(ra.range) === JSON.stringify({ min: 0, max: 3, step: 0.05 }), ra ? JSON.stringify(ra.range) : 'missing');
 }
 // Default of the FIBER-BRUSH key (fiber bundle brush
 // grooming, consumer side: the groom map source defaults
@@ -863,8 +893,8 @@ check('PBR-3 enum types are the sheet unions',
     pr !== undefined && pr.type === "'flat' | 'round' | 'sharp'" && pr.range === null, pr ? JSON.stringify(pr.range) : 'missing');
   const ff = M.getKeyEntry('layer1BrushAccumFieldFollow');
   check('default of layer1BrushAccumFieldFollow is 0 (no field follow)', ff !== undefined && ff.default === 0, ff ? JSON.stringify(ff.default) : 'missing');
-  check('layer1BrushAccumFieldFollow is a number key with no catalog range',
-    ff !== undefined && ff.type === 'number' && ff.range === null, ff ? JSON.stringify(ff.range) : 'missing');
+  check('layer1BrushAccumFieldFollow is a number key with the C4-completed catalog range',
+    ff !== undefined && ff.type === 'number' && JSON.stringify(ff.range) === JSON.stringify({ min: 0, max: 1, step: 0.01 }), ff ? JSON.stringify(ff.range) : 'missing');
 }
 // Defaults of the POST-GLITCH keys (glitch extension: the
 // two-dimensional block displacement, the R/B channel shift
@@ -901,12 +931,12 @@ check('PBR-3 enum types are the sheet unions',
     wm !== undefined && wm.type === "'horizontal' | 'vertical'", wm ? wm.type : 'missing');
   const ls = M.getKeyEntry('gpgpuTextLetterSpacing');
   check('default of gpgpuTextLetterSpacing is 0 (font advance as-is)', ls !== undefined && ls.default === 0, ls ? JSON.stringify(ls.default) : 'missing');
-  check('gpgpuTextLetterSpacing is a number key with no catalog range',
-    ls !== undefined && ls.type === 'number' && ls.range === null, ls ? JSON.stringify(ls.range) : 'missing');
+  check('gpgpuTextLetterSpacing is a number key with the C4-completed catalog range',
+    ls !== undefined && ls.type === 'number' && JSON.stringify(ls.range) === JSON.stringify({ min: -0.05, max: 0.5, step: 0.01 }), ls ? JSON.stringify(ls.range) : 'missing');
   const lp = M.getKeyEntry('gpgpuTextLinePitch');
   check('default of gpgpuTextLinePitch is 0 (automatic pitch)', lp !== undefined && lp.default === 0, lp ? JSON.stringify(lp.default) : 'missing');
-  check('gpgpuTextLinePitch is a number key with no catalog range',
-    lp !== undefined && lp.type === 'number' && lp.range === null, lp ? JSON.stringify(lp.range) : 'missing');
+  check('gpgpuTextLinePitch is a number key with the C4-completed catalog range',
+    lp !== undefined && lp.type === 'number' && JSON.stringify(lp.range) === JSON.stringify({ min: 0, max: 4, step: 0.05 }), lp ? JSON.stringify(lp.range) : 'missing');
   const al = M.getKeyEntry('gpgpuTextAlign');
   check('default of gpgpuTextAlign is start', al !== undefined && al.default === 'start', al ? JSON.stringify(al.default) : 'missing');
   check('gpgpuTextAlign is the start|center|end union',
@@ -961,12 +991,12 @@ check('PBR-3 enum types are the sheet unions',
   check('default of gpgpuVellumTetEnabled is false (off)', te !== undefined && te.default === false, te ? JSON.stringify(te.default) : 'missing');
   const tc = M.getKeyEntry('gpgpuVellumTetCompliance');
   check('default of gpgpuVellumTetCompliance is 0 (rigid)', tc !== undefined && tc.default === 0, tc ? JSON.stringify(tc.default) : 'missing');
-  check('gpgpuVellumTetCompliance is a number key with no catalog range',
-    tc !== undefined && tc.type === 'number' && tc.range === null, tc ? JSON.stringify(tc.range) : 'missing');
+  check('gpgpuVellumTetCompliance is a number key with the C4-completed catalog range',
+    tc !== undefined && tc.type === 'number' && JSON.stringify(tc.range) === JSON.stringify({ min: 0, max: 0.01, step: 0.0001 }), tc ? JSON.stringify(tc.range) : 'missing');
   const tr = M.getKeyEntry('gpgpuVellumTetRelaxSeconds');
   check('default of gpgpuVellumTetRelaxSeconds is 0 (purely elastic)', tr !== undefined && tr.default === 0, tr ? JSON.stringify(tr.default) : 'missing');
-  check('gpgpuVellumTetRelaxSeconds is a number key with no catalog range',
-    tr !== undefined && tr.type === 'number' && tr.range === null, tr ? JSON.stringify(tr.range) : 'missing');
+  check('gpgpuVellumTetRelaxSeconds is a number key with the C4-completed catalog range',
+    tr !== undefined && tr.type === 'number' && JSON.stringify(tr.range) === JSON.stringify({ min: 0, max: 10, step: 0.05 }), tr ? JSON.stringify(tr.range) : 'missing');
 }
 // Defaults of the CROWD-BEHAVIOR keys (crowd unit 2:
 // behaviour generalisation — the fixed target-selection
@@ -1021,8 +1051,8 @@ check('PBR-3 enum types are the sheet unions',
     !!whr && whr.min === 0 && whr.max === 10 && whr.step === 0.05, JSON.stringify(whr));
   const gs = M.getKeyEntry('gpgpuOceanGridSize');
   check('default of gpgpuOceanGridSize is 128', gs !== undefined && gs.default === 128, gs ? JSON.stringify(gs.default) : 'missing');
-  check('gpgpuOceanGridSize is a number key with no catalog range (select-style panel value)',
-    gs !== undefined && gs.type === 'number' && gs.range === null, gs ? JSON.stringify(gs.range) : 'missing');
+  check('gpgpuOceanGridSize is a number key with the theme2 discrete range (select-style panel value, FFT_SIZES)',
+    gs !== undefined && gs.type === 'number' && JSON.stringify(gs.range) === JSON.stringify({ allowedValues: [64, 128, 256, 512] }), gs ? JSON.stringify(gs.range) : 'missing');
   const ex = M.getKeyEntry('gpgpuOceanExtent');
   check('default of gpgpuOceanExtent is 20', ex !== undefined && ex.default === 20, ex ? JSON.stringify(ex.default) : 'missing');
   const exr = ex?.range;
@@ -1097,6 +1127,65 @@ check('gpgpuBoundaryClampRadius is a number key with no catalog range (registere
   return e !== undefined && e.type === 'number' && e.range === null;
 })());
 check('unknown key lookup is undefined', M.getKeyEntry('noSuchKeyAnywhere') === undefined && !M.hasKeyEntry('noSuchKeyAnywhere'));
+
+// ---- THEME2 (2026-12-07, decision 2-A + 2-C): the 160 number keys C4
+// left with range unfilled. 15 are defined from product-code sources
+// (asserted here), 3 investigated keys stay null, and the 142 layer
+// keys stay null as reasoned nulls. (FOLLOWUP7, 2026-12-07 unit landed
+// 2026-12-09: layer3FogSlices was superseded out of the reasoned-null
+// set with the layer2-identical range {4..64, step 1}, so the count
+// below follows to 141 — design-value follow, the guard's meaning is
+// unchanged.) Key set / defaults / fingerprint
+// are unchanged (the PIN checks above still pin the key set: 1976 keys
+// / fingerprint bd5d7aec... — PIN values as re-recorded by the C4 /
+// SVGF / GRAPH-SURFACE integrations; theme2 itself changes no key,
+// default or fingerprint. SPLAT-S4-LOD, 2026-12-09: the PIN has
+// since been re-recorded to 1978 keys / fingerprint 8f2d78ce... by
+// that unit's own legitimate registration. SPLAT-S5-STREAM,
+// 2026-12-09: the PIN has since been re-recorded to 1980 keys /
+// fingerprint f47b4eee... by that unit's own legitimate
+// registration; the figures in this note describe the state at
+// theme2's landing.)
+check('theme2 discrete allowedValues ranges are recorded', (() => {
+  const eq = (k, vals) => JSON.stringify(M.getKeyEntry(k)?.range?.allowedValues) === JSON.stringify(vals);
+  return eq('exportScale', [1, 2, 4, 8]) && eq('gpgpuOceanGridSize', [64, 128, 256, 512])
+    && eq('gpgpuMeshSdfResolution', [32, 48, 64, 96, 128]) && eq('gpgpuSdfExprResolution', [32, 48, 64, 96, 128])
+    && eq('gpgpuPyroGridResolution', [0, 32, 48, 64, 96]);
+})());
+check('theme2 clamp / slider / sequenceTracks ranges are recorded', (() => {
+  const eq = (k, min, max, step) => {
+    const r = M.getKeyEntry(k)?.range;
+    return !!r && r.min === min && r.max === max && r.step === step;
+  };
+  return eq('gpgpuVortexTilt', -Math.PI, Math.PI, 0.05)
+    && eq('manualRotationX', -Math.PI, Math.PI, 0.01) && eq('manualRotationY', -Math.PI, Math.PI, 0.01)
+    && eq('manualRotationZ', -Math.PI, Math.PI, 0.01)
+    && (() => { const r = M.getKeyEntry('gpgpuAgeMaxJitter')?.range; return !!r && r.min === 0 && r.max === 1 && r.step === undefined; })();
+})());
+check('theme2 open-ended numeric-input ranges carry min+step and no max', (() => {
+  const eq = (k, min) => {
+    const r = M.getKeyEntry(k)?.range;
+    return !!r && r.min === min && r.step === 1 && r.max === undefined;
+  };
+  return eq('pointCacheRetimerStartFrame', 0) && eq('pointCacheRetimerEndFrame', -1)
+    && eq('stateCacheSkinningMaxParticles', 1) && eq('stateCacheTrailMaxFrames', 2)
+    && eq('stateCacheTrailMaxParticles', 1);
+})());
+check('theme2 investigated keys stay null with a recorded reason', (() => {
+  const isNull = (k) => { const e = M.getKeyEntry(k); return !!e && e.range === null && typeof e.rangeSource === 'string' && e.rangeSource.includes('theme2'); };
+  return isNull('gpgpuSplatOpacity') && isNull('gpgpuSplatScale');
+})());
+check('theme2 layer keys stay null as reasoned nulls (2-C)', (() => {
+  const layer = M.KEY_REGISTRY.filter((e) => e.range === null && typeof e.rangeSource === 'string' && e.rangeSource.startsWith('theme2 (2-C reasoned null)'));
+  // Re-pinned 142 -> 141 at the FOLLOWUP7 landing (2026-12-09): FOLLOWUP7
+  // superseded layer3FogSlices only (fog-slices asymmetry resolved as not
+  // intentional); the remaining 141 reasoned nulls are unchanged.
+  return layer.length === 141 && layer.every((e) => e.key.startsWith('layer2') || e.key.startsWith('layer3'));
+})());
+check('followup7 layer3FogSlices range supersedes the theme2 reasoned null', (() => {
+  const r = M.getKeyEntry('layer3FogSlices')?.range;
+  return !!r && r.min === 4 && r.max === 64 && r.step === 1;
+})());
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

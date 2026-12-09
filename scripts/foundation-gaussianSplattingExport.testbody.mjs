@@ -146,10 +146,18 @@ test('round-trip .gltf JSON + .bin pair', () => {
   assertClose(out.colors, input.colors, 1e-6, 'colors');
 });
 
-test('colorSpace lin_rec709_display is written through', () => {
-  const { json, bin } = parseGlb(buildGaussianSplattingGlb(makeSplats(2), { colorSpace: 'lin_rec709_display' }));
+test('colorSpace is fixed to srgb_rec709_display (WC-KI16C determination)', () => {
+  // The writer takes no colour-space option: the declaration was
+  // determined as srgb_rec709_display (candidate A, 2026-12-07),
+  // not left as a default. Even a caller passing a lin request
+  // (an ignored extra property at runtime) gets the fixed
+  // declaration, and the emitted bytes are the previous default's.
+  const plain = buildGaussianSplattingGlb(makeSplats(2));
+  const withLinRequest = buildGaussianSplattingGlb(makeSplats(2), { colorSpace: 'lin_rec709_display' });
+  assert.deepEqual([...withLinRequest], [...plain], 'bytes identical to the plain build');
+  const { json, bin } = parseGlb(withLinRequest);
   const out = readSplats(json, bin);
-  assert.equal(out.colorSpace, 'lin_rec709_display');
+  assert.equal(out.colorSpace, 'srgb_rec709_display');
 });
 
 test('rotations omitted: identity quaternions on read', () => {
@@ -216,10 +224,10 @@ test('validation rejects malformed input', () => {
   for (const [input, pattern] of cases) {
     assert.throws(() => buildGaussianSplattingGlb(input), pattern);
   }
-  assert.throws(
-    () => buildGaussianSplattingGlb(good, { colorSpace: 'adobergb' }),
-    /unsupported colorSpace/,
-  );
+  // The former "unsupported colorSpace" rejection is gone with
+  // the option itself (WC-KI16C determination): an unknown value
+  // is ignored and the fixed declaration is written — pinned by
+  // the 'colorSpace is fixed' test above.
 });
 
 test('parseGlb rejects non-GLB bytes', () => {

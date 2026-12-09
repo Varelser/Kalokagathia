@@ -40,12 +40,19 @@ export interface AttrBakeInput {
   texSize?: number;
   /** スロット名 (長さ = スロット数)。 */
   slotNames: readonly string[];
-  /** 1粒子あたりのチャンネル数。省略時は slotNames.length。 */
+  /**
+   * 1粒子あたりのチャンネル数 (ストライド)。省略時は slotNames.length。
+   * 名前を付けたスロット数より大きくてもよい (その場合、名前の無い
+   * チャンネルは読み飛ばし、名前のあるスロットだけを列にする)。
+   * 名前数より小さい指定は不可 (名前のあるスロットが読めなくなる)。
+   */
   slotsPerParticle?: number;
   /** 拡張スロット 4..7 のインターリーブ配列 (任意)。 */
   extData?: ArrayLike<number> | null;
   /** 拡張スロット名 (extData がある場合必須、通常 4 本)。 */
   extSlotNames?: readonly string[];
+  /** 拡張側の 1 粒子あたりチャンネル数 (ストライド)。省略時は extSlotNames.length。 */
+  extSlotsPerParticle?: number;
 }
 
 export interface AttrTable {
@@ -128,10 +135,13 @@ function checkSlot(table: AttrTable, slot: number): void {
 /** ベイク入力を列優先の表に変換する。入力は変更しない。 */
 export function buildAttrTable(input: AttrBakeInput): AttrTable {
   const slotsPerParticle = input.slotsPerParticle ?? input.slotNames.length;
-  if (slotsPerParticle !== input.slotNames.length) {
+  if (!Number.isInteger(slotsPerParticle) || slotsPerParticle < 1 || slotsPerParticle < input.slotNames.length) {
     throw new Error(
-      `slotsPerParticle (${slotsPerParticle}) must equal slotNames.length (${input.slotNames.length})`,
+      `slotsPerParticle (${slotsPerParticle}) must be a positive integer >= slotNames.length (${input.slotNames.length})`,
     );
+  }
+  if (input.texSize !== undefined && (!Number.isInteger(input.texSize) || input.texSize < 0)) {
+    throw new Error(`texSize must be a non-negative integer, got ${input.texSize}`);
   }
   const count =
     input.count ?? (input.texSize !== undefined ? input.texSize * input.texSize : input.data.length / slotsPerParticle);
@@ -147,13 +157,16 @@ export function buildAttrTable(input: AttrBakeInput): AttrTable {
   const names: string[] = [...input.slotNames];
   const columns: Float32Array[] = [];
   const valid: Uint8Array[] = [];
-  for (let s = 0; s < slotsPerParticle; s++) {
+  for (let s = 0; s < input.slotNames.length; s++) {
     const col = new Float32Array(count);
     const val = new Uint8Array(count);
     for (let i = 0; i < count; i++) {
       const v = input.data[i * slotsPerParticle + s];
       col[i] = v;
-      val[i] = isValid(v) ? 1 : 0;
+      // 有効性は格納後の float32 値で判定する。double では有限でも
+      // float32 の範囲を超える値 (例: 1e40) は Infinity として格納
+      // されるため、格納前の値で判定すると有効扱いになってしまう。
+      val[i] = isValid(col[i]) ? 1 : 0;
     }
     columns.push(col);
     valid.push(val);
@@ -165,18 +178,24 @@ export function buildAttrTable(input: AttrBakeInput): AttrTable {
     if (extNames.length === 0) {
       throw new Error('extSlotNames is required when extData is given');
     }
-    if (input.extData.length < count * extNames.length) {
+    const extSlotsPerParticle = input.extSlotsPerParticle ?? extNames.length;
+    if (!Number.isInteger(extSlotsPerParticle) || extSlotsPerParticle < 1 || extSlotsPerParticle < extNames.length) {
       throw new Error(
-        `extData too short: need ${count * extNames.length}, got ${input.extData.length}`,
+        `extSlotsPerParticle (${extSlotsPerParticle}) must be a positive integer >= extSlotNames.length (${extNames.length})`,
+      );
+    }
+    if (input.extData.length < count * extSlotsPerParticle) {
+      throw new Error(
+        `extData too short: need ${count * extSlotsPerParticle}, got ${input.extData.length}`,
     );
     }
     for (let s = 0; s < extNames.length; s++) {
       const col = new Float32Array(count);
       const val = new Uint8Array(count);
       for (let i = 0; i < count; i++) {
-        const v = input.extData[i * extNames.length + s];
+        const v = input.extData[i * extSlotsPerParticle + s];
         col[i] = v;
-        val[i] = isValid(v) ? 1 : 0;
+        val[i] = isValid(col[i]) ? 1 : 0;
       }
       names.push(extNames[s]);
       columns.push(col);
@@ -197,12 +216,18 @@ export function tableFromLastBake(
   ext?: { data: ArrayLike<number>; slotNames: readonly string[] } | null,
 ): AttrTable | null {
   if (bake == null) return null;
+  // 橋のベイクは基本・拡張とも 4 チャンネル固定のインターリーブ
+  // (モジュール冒頭の入力形式を参照)。ストライドを名前数から
+  // 導かせると、名前が 4 本未満のときにチャンネル境界がずれて
+  // 全粒子を誤読するため、この入口で 4 に固定する。
   return buildAttrTable({
     data: bake.data,
     texSize: bake.texSize,
     slotNames,
+    slotsPerParticle: 4,
     extData: ext?.data ?? null,
     extSlotNames: ext?.slotNames,
+    extSlotsPerParticle: 4,
   });
 }
 

@@ -14,9 +14,22 @@
 import registryJson from './key_registry.json';
 
 export interface KeyRegistryRange {
-  min: number;
-  max: number;
-  step: number;
+  /** Lower bound. Absent on discrete (allowedValues) ranges. */
+  min?: number;
+  /** Upper bound. Absent when the product code defines no upper
+   *  bound (open-ended numeric inputs, theme2 2-A). */
+  max?: number;
+  /** Step. Absent when the product code defines no step
+   *  (e.g. a pure clamp range, theme2 2-A). */
+  step?: number;
+  /** Discrete set of permitted values (theme2 2-A): the key takes
+   *  exactly one of these values (button / select / toggle choices
+   *  in the product UI). Recorded inside the range object because
+   *  every existing consumer reads range metadata through
+   *  `entry.range` (lib/keyRegistry/index.ts type, deltaPatch
+   *  validation); loader.ts / reader.ts / adapter.ts do not read
+   *  the range shape at all. */
+  allowedValues?: number[];
 }
 
 export interface KeyRegistryEntry {

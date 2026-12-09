@@ -107,7 +107,7 @@ const makeFakeDevice = () => {
     },
     createCommandEncoder() {
       return {
-        beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }),
+        beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, dispatchWorkgroupsIndirect() {}, end() {} }),
         copyBufferToBuffer(src, srcOff, dst, dstOff, size) {
           new Uint8Array(dst._data, dstOff, size).set(new Uint8Array(src._data, srcOff, size));
         },
@@ -207,7 +207,7 @@ const nodeBytes = plan.gridDim.x * plan.gridDim.y * plan.gridDim.z * 16;
 const gridBufs = created.filter((b) => b.size === nodeBytes);
 const gridMomMassBuf = gridBufs[0];
 const gridVelBuf = gridBufs[1];
-const statsBuf = created.find((b) => b.size === 16 && (b.usage & GPUBufferUsage.MAP_READ) === 0);
+const statsBuf = created.find((b) => b.size === 16 && (b.usage & GPUBufferUsage.MAP_READ) === 0 && (b.usage & GPUBufferUsage.INDIRECT) === 0);
 const statsStaging = created.find((b) => b.size === 16 && (b.usage & GPUBufferUsage.MAP_READ) !== 0);
 const stateCBuf = created.find((b) => b.size === N * 48 && b !== created.find((x) => x.size === N * 48));
 check('B2 the first MPM step runs and reports active with one frame stepped',

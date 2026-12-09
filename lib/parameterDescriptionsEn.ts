@@ -52,6 +52,7 @@ const DESCRIPTIONS_EN: Record<string, string> = {
   "postMicroContrastEnabled": "Use micro-contrast (local contrast in the log-luminance mid-tones)",
   "postMicroContrastStrength": "Strength of micro-contrast (multiplier on the mid-tone-masked detail add-back)",
   "postSvgfEnabled": "Use SVGF temporal denoise (temporal accumulation with a variance guide removes low-step volume noise; live view only)",
+  "postTaaEnabled": "Use TAA temporal anti-aliasing (sub-pixel jitter plus temporal accumulation removes geometric aliasing; live view only)",
   "postMbSamples": "Motion blur sample count (more = smoother and heavier)",
   "postMbParticleOnly": "Apply motion blur only where particles are",
   "postDofTrackParticles": "Make the depth-of-field focus track the particle cloud",

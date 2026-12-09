@@ -84,12 +84,39 @@ const fft1dInPlace = (
   }
 };
 
-const fft2d = (field: Float32Array, size: number, inverse: boolean): Float32Array => {
+/** Reusable work arrays for fft2d (HOTSPOT-01): the split
+ *  real/imaginary planes and the interleaved output. The
+ *  arithmetic is identical whether the arrays are fresh or
+ *  reused — only their storage location changes. A scratch
+ *  is valid for one grid size; a size mismatch falls back
+ *  to fresh allocation. The returned output aliases
+ *  scratch.out, so callers must consume it before the next
+ *  transform that shares the scratch. */
+export interface Fft2dScratch {
+  size: number;
+  re: Float64Array;
+  im: Float64Array;
+  out: Float32Array;
+}
+
+export function createFft2dScratch(size: number): Fft2dScratch {
+  return {
+    size,
+    re: new Float64Array(size * size),
+    im: new Float64Array(size * size),
+    out: new Float32Array(size * size * 2),
+  };
+}
+
+const fft2d = (field: Float32Array, size: number, inverse: boolean, scratch?: Fft2dScratch): Float32Array => {
   if (!isPow2(size) || field.length !== size * size * 2) {
     throw new Error(`fft2d: bad size ${size} or field length ${field.length}`);
   }
-  const re = new Float64Array(size * size);
-  const im = new Float64Array(size * size);
+  const reuse = scratch !== undefined && scratch.size === size
+    && scratch.re.length === size * size && scratch.im.length === size * size
+    && scratch.out.length === size * size * 2;
+  const re = reuse ? scratch.re : new Float64Array(size * size);
+  const im = reuse ? scratch.im : new Float64Array(size * size);
   for (let i = 0; i < size * size; i++) {
     re[i] = field[i * 2];
     im[i] = field[i * 2 + 1];
@@ -98,7 +125,7 @@ const fft2d = (field: Float32Array, size: number, inverse: boolean): Float32Arra
   // (stride = size along y).
   for (let y = 0; y < size; y++) fft1dInPlace(re, im, y * size, 1, size, inverse);
   for (let x = 0; x < size; x++) fft1dInPlace(re, im, x, size, size, inverse);
-  const out = new Float32Array(size * size * 2);
+  const out = reuse ? scratch.out : new Float32Array(size * size * 2);
   for (let i = 0; i < size * size; i++) {
     out[i * 2] = re[i];
     out[i * 2 + 1] = im[i];
@@ -108,14 +135,14 @@ const fft2d = (field: Float32Array, size: number, inverse: boolean): Float32Arra
 
 /** The forward 2D FFT (unnormalized: a constant field c
  *  gives DC = c * size^2). The specification twin. */
-export function fft2dForward(field: Float32Array, size: number): Float32Array {
-  return fft2d(field, size, false);
+export function fft2dForward(field: Float32Array, size: number, scratch?: Fft2dScratch): Float32Array {
+  return fft2d(field, size, false, scratch);
 }
 
 /** The inverse 2D FFT (normalized: forward then inverse
  *  returns the input). The specification twin. */
-export function fft2dInverse(field: Float32Array, size: number): Float32Array {
-  return fft2d(field, size, true);
+export function fft2dInverse(field: Float32Array, size: number, scratch?: Fft2dScratch): Float32Array {
+  return fft2d(field, size, true, scratch);
 }
 
 // ---------------------------------------------------------------------------

@@ -88,7 +88,41 @@ import {
 
 const CHANNELS = ['r', 'g', 'b', 'a'] as const;
 
+/** HOTSPOT-04 memoization: see expressionGlsl.ts — the cache key
+ *  is the JSON of the normalized inputs this pure builder reads,
+ *  so a hit returns the identical string. Bounded LRU. */
+export const FRAGMENT_CACHE_MAX = 64;
+const feedbackFragmentCache = new Map<string, string | null>();
+export const buildAttrFeedbackFragmentCacheStats = { hits: 0, misses: 0 };
+
 export function buildAttrFeedbackFragment(
+  exprsInput: readonly string[] | unknown,
+  namesInput: readonly string[] | unknown,
+  extNamesInput?: readonly string[] | unknown,
+): string | null {
+  const key = JSON.stringify([
+    normalizeAttrExprs(exprsInput),
+    normalizeAttrNames(namesInput),
+    extNamesInput === undefined ? null : normalizeAttrNames2(extNamesInput),
+  ]);
+  const hit = feedbackFragmentCache.get(key);
+  if (hit !== undefined) {
+    feedbackFragmentCache.delete(key);
+    feedbackFragmentCache.set(key, hit);
+    buildAttrFeedbackFragmentCacheStats.hits += 1;
+    return hit;
+  }
+  buildAttrFeedbackFragmentCacheStats.misses += 1;
+  const out = buildAttrFeedbackFragmentUncached(exprsInput, namesInput, extNamesInput);
+  if (feedbackFragmentCache.size >= FRAGMENT_CACHE_MAX) {
+    const oldest = feedbackFragmentCache.keys().next().value;
+    if (oldest !== undefined) feedbackFragmentCache.delete(oldest);
+  }
+  feedbackFragmentCache.set(key, out);
+  return out;
+}
+
+function buildAttrFeedbackFragmentUncached(
   exprsInput: readonly string[] | unknown,
   namesInput: readonly string[] | unknown,
   extNamesInput?: readonly string[] | unknown,

@@ -39,6 +39,7 @@ export const PIPELINE_WINDOW_PRESET_STORAGE_KEY = 'kalokagathia.pipelineGraphWin
 export const PIPELINE_WINDOW_SLICE_KEYS = [
   'gpgpuPipelineGraph',
   'gpgpuPipelineGroupAssets',
+  'gpgpuPipelineGraphDefinitions',
   'gpgpuParticleRulesLive',
   'gpgpuForceOrder',
   'gpgpuAttrNames',

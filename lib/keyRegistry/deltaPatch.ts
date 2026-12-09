@@ -109,7 +109,15 @@ export function validatePatch(patch: DeltaPatch | null | undefined, entries: rea
     const sentinelShaped = (v === '[]' || v === '{}') && (e.type === 'array' || e.type === 'object')
       && (sentinels.has(k) || e.persistence?.emptySentinelConfirmed === true);
     if (!sentinelShaped && !typeOk(e, v)) errors.push(`type mismatch: ${k} expects ${e.type}`);
-    if (e.range && typeof v === 'number' && (v < e.range.min || v > e.range.max)) errors.push(`out of range: ${k}=${v} not in [${e.range.min}, ${e.range.max}]`);
+    if (e.range && typeof v === 'number') {
+      // theme2 (2-A): min/max/step are individually optional (open-ended
+      // numeric inputs carry no max; clamp ranges carry no step), and a
+      // discrete range carries allowedValues instead of bounds. Each
+      // present constraint is enforced; absent ones constrain nothing.
+      if (typeof e.range.min === 'number' && v < e.range.min) errors.push(`out of range: ${k}=${v} not in [${e.range.min}, ${e.range.max}]`);
+      if (typeof e.range.max === 'number' && v > e.range.max) errors.push(`out of range: ${k}=${v} not in [${e.range.min}, ${e.range.max}]`);
+      if (Array.isArray(e.range.allowedValues) && !e.range.allowedValues.includes(v)) errors.push(`out of range: ${k}=${v} not in allowedValues [${e.range.allowedValues.join(', ')}]`);
+    }
     if (e.persistence?.emptySentinelConfirmed && (v === '[]' || v === '{}') && !sentinels.has(k)) {
       errors.push(`sentinel value for ${k} must be listed in explicitEmptySentinels`);
     }

@@ -504,9 +504,19 @@ export default {
     let cache = null;
     if (url.pathname.startsWith('/assets/')) cache = 'public, max-age=31536000, immutable';
     else if (url.pathname.startsWith('/catalog/thumbs/') || url.pathname.startsWith('/presets/') || url.pathname.startsWith('/icons/')) cache = 'public, max-age=604800';
-    if (!cache) return res;
+    // Cross-origin isolation (WASM Threads foundation): the document must
+    // carry COOP/COEP for crossOriginIsolated to hold. The same values are
+    // declared in _headers for direct asset serving; they are set here as
+    // well — the same belt-and-braces pattern as the Cache-Control rules
+    // above — so they stay on responses this worker passes through or
+    // rebuilds. COEP is credentialless, not require-corp: every subresource
+    // the pages load is same-origin or CORS, and credentialless keeps
+    // user-configured cross-origin image URLs loading (without credentials)
+    // instead of blocking them.
     const out = new Response(res.body, res);
-    out.headers.set('Cache-Control', cache);
+    if (cache) out.headers.set('Cache-Control', cache);
+    out.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+    out.headers.set('Cross-Origin-Embedder-Policy', 'credentialless');
     return out;
   },
 };

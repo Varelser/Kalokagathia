@@ -108,6 +108,7 @@ import {
 } from "./gpgpuShaderSimulationFlip3dReseed";
 import { useThree } from "@react-three/fiber";
 import { buildCustomForceHarness, compileCheckShader, extractCustomForceControls, resolveCustomForceSnippet, setCustomForceStatus, syncCtrlUniforms, validateCustomForceCode } from "../lib/gpgpuCustomForce";
+import { scheduleGlslCompileCheck } from "../lib/glslInjection";
 import { resolveGlslSharedSnippetDefs } from "../lib/glslSharedSnippets";
 import type { UseGpgpuAssetsArgs } from "./gpgpuAssetShared";
 import type { ParticleConfig } from "../types";
@@ -2759,15 +2760,22 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       return;
     }
     const built = buildVelocityFragment(code, order, variantOpts);
-    const check = compileCheckShader(gl.getContext() as WebGL2RenderingContext, SIM_VERT, buildCustomForceHarness(code));
-    if (!check.ok) {
-      setCustomForceStatus({ state: 'error', message: check.error ?? 'compile failed' });
-      return;
-    }
-    velSimMat.fragmentShader = built;
-    velSimMat.needsUpdate = true;
-    appliedForceCodeRef.current = appliedKey;
-    setCustomForceStatus({ state: 'active' });
+    // HOTSPOT-23: the compile check (and the swap it gates) is
+    // debounced — while the user keeps typing, nothing compiles;
+    // one check runs against the final code once editing pauses.
+    // The cancel is this effect's cleanup, so a newer edit drops
+    // the pending check and a stale result is never applied.
+    return scheduleGlslCompileCheck(() => {
+      const check = compileCheckShader(gl.getContext() as WebGL2RenderingContext, SIM_VERT, buildCustomForceHarness(code));
+      if (!check.ok) {
+        setCustomForceStatus({ state: 'error', message: check.error ?? 'compile failed' });
+        return;
+      }
+      velSimMat.fragmentShader = built;
+      velSimMat.needsUpdate = true;
+      appliedForceCodeRef.current = appliedKey;
+      setCustomForceStatus({ state: 'active' });
+    });
   }, [config.gpgpuCustomForceEnabled, config.gpgpuCustomForceCode, config.gpgpuCustomForceCtrlValues, config.gpgpuForceOrder, config.gpgpuGrainsNeighborhood, config.gpgpuGrainsPileEnabled, config.gpgpuGrainsXsphStrength, config.gpgpuFlipMode, config.gpgpuFlipEnabled, config.gpgpuFluidEnabled, config.gpgpuAttractor2Enabled, config.gpgpuAttractor3Enabled, config.gpgpuAttractor4Enabled, config.gpgpuAudioSwirl, config.gpgpuParticleRules, config.gpgpuParticleRulesLive, config.gpgpuSpawnRateAbsolute, config.gpgpuSpawnEnvelopeEnabled, config.gpgpuSpawnEventEnabled, config.gpgpuSpawnEventTime, config.gpgpuSpawnEventCount, config.gpgpuEmitterVelMode, config.gpgpuEmitters, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuSteerSeekEnabled, config.gpgpuSteerSeekMode, config.gpgpuCrowdEnabled, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuTargetSpeed, config.gpgpuRelDragRate, config.gpgpuAgeCurveVelocityEnabled, config.gpgpuAgeCurveVelocityFreeEnabled, config.gpgpuAgeCurveForceEnabled, config.gpgpuAgeCurveForceFreeEnabled, config.gpgpuMeanderEnabled, config.gpgpuParticleLifeMeanderAmount, config.gpgpuPredationEnabled, config.gpgpuPredationOutcome, config.gpgpuPredationStrike, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuGroupsData, config.gpgpuGroupRef, config.gpgpuLocalTimeGroups, config.gpgpuSphEnabled, config.gpgpuSphSurfaceTensionAkinci, config.gpgpuSphSurfaceTensionAkinciMode, config.gpgpuSheeterStrength, config.gpgpuSheeterSurfaceThreshold, config.gpgpuSheeterRange, config.gpgpuFlipParkedHoldEnabled, config.gpgpuNBodyEnabled, config.gpgpuNBodyPhysicsMode, config.gpgpuFlowForceEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.glslSharedSnippets, config.gpgpuSpawnKinEnabled, config.gpgpuSpawnKinMaxTotal, config.gpgpuCrowdVariation, config.gpgpuOceanEnabled, gl, velSimMat]);
 
   // Phase 19 gate fix: the position material's string variant

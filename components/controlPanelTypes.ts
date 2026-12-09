@@ -134,6 +134,11 @@ export interface ControlPanelLibraryProps {
   onImportLibrary: (file: File, mode: 'append' | 'replace') => void;
   libraryNotice: { tone: 'success' | 'error'; message: string } | null;
   onDismissLibraryNotice: () => void;
+  /** FSA-OPEN-HANDLES (optional): File System Access open-side wiring. */
+  onPickLibraryFile?: (mode: 'append' | 'replace', fallbackOpen: () => void) => void;
+  savedLibraryFileName?: string | null;
+  onReloadSavedLibraryFile?: (mode: 'append' | 'replace') => void;
+  onForgetSavedLibraryFile?: () => void;
 }
 
 
@@ -144,6 +149,11 @@ export interface ControlPanelProjectProps {
   projectInputRef: React.RefObject<HTMLInputElement | null>;
   projectManifest: ProjectManifest | null;
   projectNotice: { tone: 'success' | 'error'; message: string } | null;
+  /** FSA-OPEN-HANDLES (optional): File System Access open-side wiring. */
+  onPickProjectFile?: (fallbackOpen: () => void) => void;
+  savedProjectFileName?: string | null;
+  onReloadSavedProjectFile?: () => void;
+  onForgetSavedProjectFile?: () => void;
 }
 
 export interface ControlPanelWorkspaceProps {

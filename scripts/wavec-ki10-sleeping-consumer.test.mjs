@@ -179,8 +179,8 @@ function entryBody(wgsl, entryName) {
     && packSleepAttrValue(true, 2, 0.5) === -1);
   check('pack: sleeping negates a partial progress',
     packSleepAttrValue(true, 0.25, 0.5) === -0.5);
-  check('pack: a non-positive delay publishes 0',
-    packSleepAttrValue(false, 1, 0) === 0 && packSleepAttrValue(true, 1, 0) === 0);
+  check('pack: a non-positive delay publishes 0 awake and exactly -1 asleep (FIX-S4-SLEEPING)',
+    packSleepAttrValue(false, 1, 0) === 0 && packSleepAttrValue(true, 1, 0) === -1);
 }
 
 // ── Host wiring against a mock device ───────────────────

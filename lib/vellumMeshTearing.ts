@@ -164,6 +164,17 @@ export function meshVertexNormals(
   positions: Float32Array,
 ): Float32Array {
   const normals = new Float32Array(vertexCount * 3);
+  writeMeshVertexNormals(normals, vertexCount, indices, positions);
+  return normals;
+}
+
+function writeMeshVertexNormals(
+  normals: Float32Array,
+  vertexCount: number,
+  indices: ArrayLike<number>,
+  positions: Float32Array,
+): void {
+  normals.fill(0, 0, vertexCount * 3);
   for (let f = 0; f + 2 < indices.length; f += 3) {
     const a = indices[f];
     const b = indices[f + 1];
@@ -196,7 +207,6 @@ export function meshVertexNormals(
       normals[v * 3 + 2] = 1;
     }
   }
-  return normals;
 }
 
 export interface FractureSurface {
@@ -212,21 +222,84 @@ export interface FractureSurface {
  * quads (two triangles). Closed chains wrap. A chain of
  * one vertex emits no quad. The width is in world units.
  */
-export function buildFractureSurface(
+/**
+ * Caller-owned reusable buffers for buildFractureSurfaceInto
+ * (HOTSPOT-19). The arrays only ever grow (capacity doubling);
+ * a steady-state rebuild allocates none of them.
+ */
+export interface FractureSurfaceScratch {
+  positions: Float32Array;
+  indices: Uint32Array;
+  normals: Float32Array;
+}
+
+export function createFractureSurfaceScratch(): FractureSurfaceScratch {
+  return {
+    positions: new Float32Array(0),
+    indices: new Uint32Array(0),
+    normals: new Float32Array(0),
+  };
+}
+
+export interface FractureSurfaceInto {
+  /** View into scratch.positions; valid until the next Into call on the same scratch. */
+  positions: Float32Array;
+  /** View into scratch.indices; valid until the next Into call on the same scratch. */
+  indices: Uint32Array;
+  positionCount: number;
+  indexCount: number;
+  chains: CutChain[];
+}
+
+function grownCapacity(current: number, needed: number): number {
+  let cap = Math.max(16, current);
+  while (cap < needed) cap *= 2;
+  return cap;
+}
+
+/**
+ * Reusable-buffer form of buildFractureSurface: identical
+ * arithmetic in identical order, written into the scratch
+ * arrays instead of freshly pushed JS arrays. The returned
+ * positions / indices are views over the scratch storage,
+ * so the caller must copy or upload them before the next
+ * call with the same scratch.
+ */
+export function buildFractureSurfaceInto(
+  scratch: FractureSurfaceScratch,
   links: readonly VellumMeshLink[],
   faceIndices: ArrayLike<number>,
   positions: Float32Array,
   alive: ArrayLike<number>,
   vertexCount: number,
   width: number = FRACTURE_SURFACE_DEFAULT_WIDTH,
-): FractureSurface {
+): FractureSurfaceInto {
   const chains = extractCutChains(links, alive);
-  const normals = meshVertexNormals(vertexCount, faceIndices, positions);
-  const half = width / 2;
-  const outPositions: number[] = [];
-  const outIndices: number[] = [];
+  let positionCount = 0;
+  let indexCount = 0;
   for (const chain of chains) {
-    const base = outPositions.length / 3;
+    const n = chain.vertices.length;
+    positionCount += n * 2 * 3;
+    indexCount += (chain.closed ? n : Math.max(0, n - 1)) * 6;
+  }
+  if (scratch.positions.length < positionCount) {
+    scratch.positions = new Float32Array(grownCapacity(scratch.positions.length, positionCount));
+  }
+  if (scratch.indices.length < indexCount) {
+    scratch.indices = new Uint32Array(grownCapacity(scratch.indices.length, indexCount));
+  }
+  if (scratch.normals.length < vertexCount * 3) {
+    scratch.normals = new Float32Array(grownCapacity(scratch.normals.length, vertexCount * 3));
+  }
+  writeMeshVertexNormals(scratch.normals, vertexCount, faceIndices, positions);
+  const normals = scratch.normals;
+  const outPositions = scratch.positions;
+  const outIndices = scratch.indices;
+  const half = width / 2;
+  let p = 0;
+  let q = 0;
+  for (const chain of chains) {
+    const base = p / 3;
     const n = chain.vertices.length;
     const emitCount = chain.closed ? n : n;
     for (let i = 0; i < emitCount; i += 1) {
@@ -237,19 +310,45 @@ export function buildFractureSurface(
       const nx = normals[v * 3];
       const ny = normals[v * 3 + 1];
       const nz = normals[v * 3 + 2];
-      outPositions.push(px + nx * half, py + ny * half, pz + nz * half);
-      outPositions.push(px - nx * half, py - ny * half, pz - nz * half);
+      outPositions[p] = px + nx * half; outPositions[p + 1] = py + ny * half; outPositions[p + 2] = pz + nz * half; p += 3;
+      outPositions[p] = px - nx * half; outPositions[p + 1] = py - ny * half; outPositions[p + 2] = pz - nz * half; p += 3;
     }
     const quads = chain.closed ? n : n - 1;
     for (let i = 0; i < quads; i += 1) {
       const i0 = base + i * 2;
       const i1 = base + ((i + 1) % n) * 2;
-      outIndices.push(i0, i1, i0 + 1, i1, i1 + 1, i0 + 1);
+      outIndices[q] = i0; outIndices[q + 1] = i1; outIndices[q + 2] = i0 + 1;
+      outIndices[q + 3] = i1; outIndices[q + 4] = i1 + 1; outIndices[q + 5] = i0 + 1;
+      q += 6;
     }
   }
   return {
-    positions: new Float32Array(outPositions),
-    indices: new Uint32Array(outIndices),
+    positions: outPositions.subarray(0, positionCount),
+    indices: outIndices.subarray(0, indexCount),
+    positionCount,
+    indexCount,
     chains,
+  };
+}
+
+export function buildFractureSurface(
+  links: readonly VellumMeshLink[],
+  faceIndices: ArrayLike<number>,
+  positions: Float32Array,
+  alive: ArrayLike<number>,
+  vertexCount: number,
+  width: number = FRACTURE_SURFACE_DEFAULT_WIDTH,
+): FractureSurface {
+  // Owned-result form kept for existing callers/tests: the
+  // values come from the same Into core, then are copied
+  // into exact-length arrays (that copy is the ownership
+  // transfer, not per-cadence churn — the scene uses the
+  // Into form directly).
+  const scratch = createFractureSurfaceScratch();
+  const into = buildFractureSurfaceInto(scratch, links, faceIndices, positions, alive, vertexCount, width);
+  return {
+    positions: into.positions.slice(),
+    indices: into.indices.slice(),
+    chains: into.chains,
   };
 }

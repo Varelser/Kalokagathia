@@ -323,6 +323,17 @@ export interface PyroShadeMarchResult {
    * callers can inspect it; 0 when the strength is 0.
    */
   multiAcc: number;
+  /**
+   * Albedo accumulator (WC-KI9P2 SVGF2 separation): sum of
+   * transmittance * a * baseColour over the gated samples —
+   * the march's weights applied to the medium's base colour
+   * alone (no shading factor, no temperature emission). The
+   * weights telescope (their sum is alpha), so for a uniform
+   * base colour the separated albedo is that colour exactly.
+   */
+  albedoAcc: [number, number, number];
+  /** albedoAcc / max(alpha, 1e-4): the volume's albedo image. */
+  albedo: [number, number, number];
 }
 
 /**
@@ -333,6 +344,7 @@ export interface PyroShadeMarchResult {
  *   shade       = selfShadow ? mix(1, Ts, 0.65) : 1
  *   sampleColor = uColor * (0.35 + 0.65 * shade * hg)
  *               + uColor * min(temp, 3) * tempAmount
+ *   albedoAcc  += transmittance * a * uColor   (SVGF2 separation)
  *   multiAcc   += transmittance * dens * Ts * segLen   (ms > 0)
  *   gain[c]     = 1 + ms * coef * uColor[c]^2 * multiAcc
  *   colorAcc   *= gain        (after the loop, before the divide)
@@ -365,6 +377,7 @@ export function pyroVolumeShadeMarch(
   let transmittance = 1;
   let multiAcc = 0;
   const colorAcc: [number, number, number] = [0, 0, 0];
+  const albedoAcc: [number, number, number] = [0, 0, 0];
   const n = Math.min(densities.length, temperatures.length);
   for (let i = 0; i < n; i += 1) {
     const dens = densities[i];
@@ -378,6 +391,9 @@ export function pyroVolumeShadeMarch(
       colorAcc[0] += w * (color[0] * base + color[0] * temp * tempAmount);
       colorAcc[1] += w * (color[1] * base + color[1] * temp * tempAmount);
       colorAcc[2] += w * (color[2] * base + color[2] * temp * tempAmount);
+      albedoAcc[0] += w * color[0];
+      albedoAcc[1] += w * color[1];
+      albedoAcc[2] += w * color[2];
       if (multiScatter > 0) {
         multiAcc += transmittance * dens * ts * segLen;
       }
@@ -401,5 +417,7 @@ export function pyroVolumeShadeMarch(
     alpha,
     transmittance,
     multiAcc,
+    albedoAcc,
+    albedo: [albedoAcc[0] / denom, albedoAcc[1] / denom, albedoAcc[2] / denom],
   };
 }

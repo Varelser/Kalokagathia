@@ -122,15 +122,15 @@ for (const m of src.matchAll(/(\w+): makePipeline\(DEM_(\w+)_WGSL, \[([^\]]+)\]\
 const storageCount = (pass) => (layouts[pass] ?? []).filter((t) => t !== 'UN').length;
 const required = Number((src.match(/const DEM_REQUIRED_STORAGE_BUFFERS = (\d+);/) ?? [])[1]);
 check('S11 all five DEM pipeline layouts are present', ['grid', 'force', 'integrate', 'lifecycle', 'finalize'].every((p) => layouts[p]));
-check('S12 per-pass storage counts: grid 5 / force 10 / integrate 6 / lifecycle 9 / finalize 5',
-  storageCount('grid') === 5 && storageCount('force') === 10 && storageCount('integrate') === 6
-  && storageCount('lifecycle') === 9 && storageCount('finalize') === 5,
+check('S12 per-pass storage counts: grid 6 / force 10 / integrate 7 / lifecycle 10 / finalize 6 (WC-KI1 wiring appended the read-only kind binding to grid / integrate / lifecycle / finalize; force untouched)',
+  storageCount('grid') === 6 && storageCount('force') === 10 && storageCount('integrate') === 7
+  && storageCount('lifecycle') === 10 && storageCount('finalize') === 6,
   JSON.stringify(Object.fromEntries(Object.keys(layouts).map((p) => [p, storageCount(p)]))));
 check('S13 no pass exceeds the DEM storage requirement, which itself stays 10',
   required === 10 && ['grid', 'force', 'integrate', 'lifecycle', 'finalize'].every((p) => storageCount(p) <= required));
-check('S14 the appended sleep bindings are read-only and land on the WGSL binding numbers',
-  layouts.integrate?.at(-1) === 'RO' && layouts.integrate.length - 1 === 6
-  && layouts.lifecycle?.at(-1) === 'RO' && layouts.lifecycle.length - 1 === 9);
+check('S14 the sleep bindings are read-only and land on the WGSL binding numbers (integrate 6 / lifecycle 9); the WC-KI1 kind bindings append after them, also read-only (integrate 7 / lifecycle 10)',
+  layouts.integrate?.[6] === 'RO' && layouts.integrate?.[7] === 'RO'
+  && layouts.lifecycle?.[9] === 'RO' && layouts.lifecycle?.[10] === 'RO');
 
 // ── S. host wiring pins ─────────────────────────────────
 check('S15 the mask gate is the consumption block condition, verbatim',
@@ -140,9 +140,9 @@ check('S16 the flag lands in the DEM uniform flags word alongside clear-history'
   src.includes('u32[7] = (clearHistory ? 1 : 0) | (demSleepMask ? 2 : 0);'));
 check('S17 the bound buffer is the Sleeping state when one exists, the DEM dummy otherwise',
   src.includes('const sleepBuf = state.sleeping ? state.sleeping.sleepStateBuf : ds.sleepDummyBuf;'));
-check('S18 lifecycle and integrate dispatches append the sleep buffer last',
-  src.includes('ds.prevPosBuf, ds.quatBuf, sleepBuf], particleGroups256);')
-  && src.includes('ds.contribBuf, ds.quatBuf, sleepBuf], particleGroups256);'));
+check('S18 lifecycle and integrate dispatches append the sleep buffer, then the WC-KI1 kind buffer',
+  src.includes('ds.prevPosBuf, ds.quatBuf, sleepBuf, state.demKindBuf]), particleGroups256);')
+  && src.includes('ds.contribBuf, ds.quatBuf, sleepBuf, state.demKindBuf]);'));
 check('S19 the dummy is a 12-byte storage buffer, created / typed / destroyed with the DEM state',
   src.includes('sleepDummyBuf: device.createBuffer({ size: 12, usage: GPUBufferUsage.STORAGE }),')
   && src.includes('sleepDummyBuf: GPUBuffer;')
@@ -363,15 +363,19 @@ await flush();
 const dummy = device.buffers.find((b) => b.size === 12 && b.usage === GPUBufferUsage.STORAGE);
 check('B2 the DEM state created its 12-byte zero dummy buffer', dummy !== undefined);
 const dummyBgs = device.bindGroupLog.filter((bufs) => bufs.includes(dummy));
-const lifeBgOff = dummyBgs.find((bufs) => bufs.length === 10);
-const integBgsOff = dummyBgs.filter((bufs) => bufs.length === 7);
-check('B3 gate off: the lifecycle bind group carries the dummy last (10 entries)',
-  lifeBgOff !== undefined && lifeBgOff.at(-1) === dummy);
-check('B4 gate off: every integrate bind group carries the dummy last (7 entries)',
-  integBgsOff.length >= 1 && integBgsOff.every((bufs) => bufs.at(-1) === dummy),
+// WC-KI1 wiring appended the kind buffer after the sleep buffer:
+// lifecycle = 11 entries (sleep at 9, kind last), integrate = 8
+// entries (sleep at 6, kind last). Force stays 11 entries and is
+// told apart from lifecycle by the sleep buffer's absence.
+const lifeBgOff = dummyBgs.find((bufs) => bufs.length === 11);
+const integBgsOff = dummyBgs.filter((bufs) => bufs.length === 8);
+check('B3 gate off: the lifecycle bind group carries the dummy at 9, the kind buffer last (11 entries)',
+  lifeBgOff !== undefined && lifeBgOff[9] === dummy && lifeBgOff.at(-1) === state.demKindBuf);
+check('B4 gate off: every integrate bind group carries the dummy at 6, the kind buffer last (8 entries)',
+  integBgsOff.length >= 1 && integBgsOff.every((bufs) => bufs[6] === dummy && bufs.at(-1) === state.demKindBuf),
   `integrateBgs=${integBgsOff.length}`);
-check('B5 gate off: the force bind groups (11 entries) never carry the dummy',
-  device.bindGroupLog.filter((bufs) => bufs.length === 11).every((bufs) => !bufs.includes(dummy)));
+check('B5 gate off: the force bind groups (11 entries, no sleep buffer at 9) never carry the dummy',
+  device.bindGroupLog.filter((bufs) => bufs.length === 11 && bufs[9] !== dummy).every((bufs) => !bufs.includes(dummy)));
 check('B6 gate off: the DEM uniform flags word has the sleep-mask bit clear (clear-history set on the first frame)',
   lifeBgOff !== undefined && demFlags(lifeBgOff) === 1,
   lifeBgOff ? `flags=${demFlags(lifeBgOff)}` : 'no lifecycle bg');
@@ -384,18 +388,18 @@ device.bindGroupLog.length = 0;
 step();
 await flush();
 const sleepBgs = device.bindGroupLog.filter((bufs) => bufs.includes(sleepStateBuf));
-const lifeBgOn = sleepBgs.find((bufs) => bufs.length === 10);
-const integBgsOn = sleepBgs.filter((bufs) => bufs.length === 7);
-check('B8 gate on: the lifecycle bind group carries the sleep state last',
-  lifeBgOn !== undefined && lifeBgOn.at(-1) === sleepStateBuf);
-check('B9 gate on: every integrate bind group carries the sleep state last',
-  integBgsOn.length >= 1 && integBgsOn.every((bufs) => bufs.at(-1) === sleepStateBuf),
+const lifeBgOn = sleepBgs.find((bufs) => bufs.length === 11);
+const integBgsOn = sleepBgs.filter((bufs) => bufs.length === 8);
+check('B8 gate on: the lifecycle bind group carries the sleep state at 9, the kind buffer last',
+  lifeBgOn !== undefined && lifeBgOn[9] === sleepStateBuf && lifeBgOn.at(-1) === state.demKindBuf);
+check('B9 gate on: every integrate bind group carries the sleep state at 6, the kind buffer last',
+  integBgsOn.length >= 1 && integBgsOn.every((bufs) => bufs[6] === sleepStateBuf && bufs.at(-1) === state.demKindBuf),
   `integrateBgs=${integBgsOn.length}`);
 check('B10 gate on: the DEM uniform flags word has the sleep-mask bit set',
   lifeBgOn !== undefined && (demFlags(lifeBgOn) & 2) === 2,
   lifeBgOn ? `flags=${demFlags(lifeBgOn)}` : 'no lifecycle bg');
 check('B11 gate on: the force bind groups never carry the sleep state',
-  device.bindGroupLog.filter((bufs) => bufs.length === 11).every((bufs) => !bufs.includes(sleepStateBuf)));
+  device.bindGroupLog.filter((bufs) => bufs.length === 11 && bufs[9] !== sleepStateBuf).every((bufs) => !bufs.includes(sleepStateBuf)));
 
 // Step 3: gate OFF again — buffer still bound (state exists), flag clear.
 disableWebGPUSleepingConsumption(state);
@@ -403,9 +407,9 @@ device.bindGroupLog.length = 0;
 step();
 await flush();
 const sleepBgsOff = device.bindGroupLog.filter((bufs) => bufs.includes(sleepStateBuf));
-const lifeBgOff2 = sleepBgsOff.find((bufs) => bufs.length === 10);
+const lifeBgOff2 = sleepBgsOff.find((bufs) => bufs.length === 11);
 check('B12 gate off again: the sleep state stays bound but the mask bit is clear (never read)',
-  lifeBgOff2 !== undefined && lifeBgOff2.at(-1) === sleepStateBuf && demFlags(lifeBgOff2) === 0,
+  lifeBgOff2 !== undefined && lifeBgOff2[9] === sleepStateBuf && demFlags(lifeBgOff2) === 0,
   lifeBgOff2 ? `flags=${demFlags(lifeBgOff2)}` : 'no lifecycle bg');
 
 destroyWebGPUCompute(state);

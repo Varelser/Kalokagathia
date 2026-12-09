@@ -527,7 +527,14 @@ const AppBody: React.FC = () => {
     videoFps: ui.videoFps,
   });
 
-  const { handleExportLibrary, handleImportLibrary } = useLibraryTransfer({
+  const {
+    handleExportLibrary,
+    handleForgetSavedLibraryFile,
+    handleImportLibrary,
+    handlePickLibraryFile,
+    handleReloadSavedLibraryFile,
+    savedLibraryFileName,
+  } = useLibraryTransfer({
     activePresetId,
     config,
     isPublicLibraryMode,
@@ -551,9 +558,13 @@ const AppBody: React.FC = () => {
   const {
     dismissProjectNotice,
     handleExportProject,
+    handleForgetSavedProjectFile,
     handleImportProject,
+    handlePickProjectFile,
+    handleReloadSavedProjectFile,
     projectManifest,
     projectNotice,
+    savedProjectFileName,
   } = useProjectTransfer({
     activePresetId,
     config,
@@ -703,6 +714,14 @@ const AppBody: React.FC = () => {
     onDismissFrameNotice: dismissFrameNotice,
     onDismissLibraryNotice: handleDismissLibraryNotice,
     onDismissProjectNotice: dismissProjectNotice,
+    onPickProjectFile: handlePickProjectFile,
+    savedProjectFileName,
+    onReloadSavedProjectFile: handleReloadSavedProjectFile,
+    onForgetSavedProjectFile: handleForgetSavedProjectFile,
+    onPickLibraryFile: handlePickLibraryFile,
+    savedLibraryFileName,
+    onReloadSavedLibraryFile: handleReloadSavedLibraryFile,
+    onForgetSavedLibraryFile: handleForgetSavedLibraryFile,
     onDismissVideoNotice: dismissVideoNotice,
     onDuplicatePreset: handleDuplicatePreset,
     onDuplicateSequenceItem: handleDuplicateSequenceItem,

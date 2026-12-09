@@ -468,6 +468,23 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
     // same discipline as the grammar's parse-but-unconsumed
     // actions. No ports: nothing may wire through it.
     { kind: 'opaque', category: 'container', label: 'Opaque', inputs: [], outputs: [] },
+    // -- panel (unit GRAPH-SURFACE: authoring surface) ----------------------------
+    // A text panel (the Grasshopper Panel shape): authored
+    // text rides in params.text and any wired input is shown
+    // as statically folded text. It is a display sink — no
+    // outputs, so nothing compiled can consume it and a
+    // panel never changes a graph's compiled meaning. The
+    // ports are all optional; an unwired panel shows its
+    // authored text alone.
+    {
+      kind: 'panel', category: 'container', label: 'Panel',
+      inputs: [
+        port('value', 'Scalar', { required: false }),
+        port('items', 'List', { required: false }),
+        port('tree', 'Tree', { required: false }),
+      ],
+      outputs: [],
+    },
     // -- cluster (layer 1 WP10 phase D2: cluster grammar) -------------------------
     // An encapsulation node (the GH cluster / node-group
     // shape): the subgraph rides verbatim in params.graph
@@ -506,6 +523,10 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
     },
     {
       kind: 'shape-sweep', category: 'shape', label: 'Shape Sweep',
+      inputs: [], outputs: [port('shape', 'Shape')],
+    },
+    {
+      kind: 'shape-trail', category: 'shape', label: 'Shape Trail',
       inputs: [], outputs: [port('shape', 'Shape')],
     },
     {
@@ -771,6 +792,15 @@ function validateNode(raw: unknown): PipelineGraphNode | null {
   }
   if (raw.kind === 'cluster') {
     if (!isRecord(raw.params) || !isRecord(raw.params.graph)) return null;
+  }
+  // Panel (unit GRAPH-SURFACE): the authored text is the
+  // only param; it must be a string within the cap when
+  // present (absent text is an empty panel).
+  if (raw.kind === 'panel') {
+    const text = (raw.params as Record<string, unknown> | undefined)?.text;
+    if (text !== undefined && (typeof text !== 'string' || text.length > PIPELINE_PANEL_TEXT_MAX)) {
+      return null;
+    }
   }
   const node: PipelineGraphNode = {
     id: raw.id,
@@ -1235,7 +1265,23 @@ export function collapseRuleBox(
 /** Maximum cluster nesting depth a stored document may use. */
 export const PIPELINE_CLUSTER_MAX_DEPTH = 8;
 
-const CLUSTER_PORT_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+/** Cap on a panel node's authored text (unit GRAPH-SURFACE). */
+export const PIPELINE_PANEL_TEXT_MAX = 4096;
+
+/**
+ * A panel node's authored text (unit GRAPH-SURFACE), or ''
+ * when the node is not a panel or carries no valid text.
+ */
+export function pipelinePanelText(node: PipelineGraphNode): string {
+  if (node.kind !== 'panel') return '';
+  const text = node.params?.text;
+  return typeof text === 'string' ? text : '';
+}
+
+/** The cluster boundary port name rule (also the published
+ *  input name rule). Exported so the canvas operations that
+ *  derive boundary names use the one rule. */
+export const CLUSTER_PORT_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 export interface PipelineClusterBoundary {
   name: string;

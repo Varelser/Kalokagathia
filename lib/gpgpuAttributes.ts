@@ -340,6 +340,32 @@ export function normalizeAttrExprs(input: unknown): string[] {
   return exprs;
 }
 
+/** HOTSPOT-04 memoization: the signature key for an expression
+ *  list — exactly `JSON.stringify(normalizeAttrExprs(input))`,
+ *  which the render paths recomputed on every render. Config
+ *  expression arrays are treated as immutable by the app, so the
+ *  key is cached per array identity in a WeakMap (entries die
+ *  with the array; nothing accumulates). Non-array inputs are
+ *  computed directly. The returned string is byte-identical to
+ *  the uncached expression. */
+const attrExprsKeyCache = new WeakMap<object, string>();
+export const attrExprsKeyCacheStats = { hits: 0, misses: 0 };
+
+export function attrExprsKey(input: unknown): string {
+  if (Array.isArray(input)) {
+    const hit = attrExprsKeyCache.get(input);
+    if (hit !== undefined) {
+      attrExprsKeyCacheStats.hits += 1;
+      return hit;
+    }
+    attrExprsKeyCacheStats.misses += 1;
+    const key = JSON.stringify(normalizeAttrExprs(input));
+    attrExprsKeyCache.set(input, key);
+    return key;
+  }
+  return JSON.stringify(normalizeAttrExprs(input));
+}
+
 /** Coerce arbitrary input into exactly 4 valid sources. */
 export function normalizeAttrSources(input: unknown): AttrSource[] {
   const raw = Array.isArray(input) ? input : [];
@@ -763,12 +789,110 @@ export function buildAttributeDataExt(args: BuildAttributeDataExtArgs): Float32A
 }
 
 /**
+ * Do the channel mappings read an ext slot? The mappings
+ * module (lib/gpgpuAttrMappings.ts) is the semantic source:
+ * an entry consumes the ext texture exactly when it resolves
+ * (source → target → writability → duplication, in that
+ * order) and its source is an ext slot — the condition under
+ * which buildAttrMappingFragment emits the uSrc2 reads. The
+ * scan is mirrored here (rather than imported) because the
+ * mappings module itself builds on this one; the parse
+ * mirrors parseAttrMappings (malformed items dropped, the
+ * 64-entry cap) and the resolution mirrors
+ * resolveAttrMappings step for step.
+ */
+export function attrMappingsReferenceExtSlot(
+  mappingsInput: unknown,
+  names: readonly string[],
+  names2: readonly string[],
+): boolean {
+  if (typeof mappingsInput !== 'string' || !mappingsInput) return false;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(mappingsInput);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(raw)) return false;
+  const claimedTargets = new Set<number>();
+  let parsed = 0;
+  for (const item of raw) {
+    if (parsed >= 64) break; // ATTR_MAPPINGS_MAX_ENTRIES
+    if (!item || typeof item !== 'object') continue;
+    const e = item as Record<string, unknown>;
+    if (typeof e.from !== 'string' || typeof e.to !== 'string') continue;
+    const from = e.from.trim();
+    const to = e.to.trim();
+    if (!from || !to) continue;
+    if (e.expr !== undefined && typeof e.expr !== 'string') continue;
+    parsed += 1;
+    const fromSlot = resolveAttrNameSlot(from, names, names2);
+    if (fromSlot < 0) continue;
+    const toSlot = resolveAttrNameSlot(to, names, names2);
+    if (toSlot < 0) continue;
+    if (toSlot >= ATTR_EXT_SLOT_OFFSET) continue;
+    if (claimedTargets.has(toSlot)) continue;
+    claimedTargets.add(toSlot);
+    if (fromSlot >= ATTR_EXT_SLOT_OFFSET) return true;
+  }
+  return false;
+}
+
+/**
+ * Does the definition list read an ext slot? Definitions map
+ * to slots by order (lib/gpgpuAttrDefs.ts), so a definition
+ * whose expression references the name of a definition at
+ * index 4..7 reads an extended slot. The extraction mirrors
+ * orderAttrDefinitions: compile with every definition name,
+ * references are the names the AST actually uses, and a
+ * self-reference is not a dependency. The parse mirrors
+ * parseAttrDefinitions / sanitizeAttrDefinition (name
+ * trimmed to 64 chars, first duplicate wins, 32-entry cap);
+ * the legacy-names fallback needs no scan because name-only
+ * definitions have no expressions and reference nothing.
+ */
+export function attrDefinitionsReferenceExtSlot(definitionsInput: unknown): boolean {
+  if (typeof definitionsInput !== 'string' || !definitionsInput) return false;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(definitionsInput);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(raw)) return false;
+  const defs: { name: string; expression: string }[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (defs.length >= 32) break; // ATTR_DEFINITIONS_MAX
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const name = typeof r.name === 'string' ? r.name.trim().slice(0, 64) : '';
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    defs.push({ name, expression: typeof r.expression === 'string' ? r.expression : '' });
+  }
+  const names = defs.map((d) => d.name);
+  for (const def of defs) {
+    if (!def.expression.trim()) continue;
+    const compiled = compileExpression(def.expression, names);
+    if (!compiled.ok) continue;
+    for (let idx = ATTR_EXT_SLOT_OFFSET; idx < ATTR_SLOT_COUNT_TOTAL && idx < names.length; idx++) {
+      if (names[idx] !== def.name && astReferencesVariable(compiled.ast, names[idx])) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Whether the ext attribute texture (slots 4..7) has any
  * reader at all: an enabled GPU pass (dynamic / feedback /
- * chain) whose expressions reference an ext slot name. While
- * this is false the runtime never builds the second texture,
- * so an untouched config pays nothing (the build-only-while-
- * consumed discipline of the first texture, extended).
+ * chain) whose expressions reference an ext slot name, a
+ * channel mapping that reads an ext slot as its source, or
+ * a definition whose expression references a definition
+ * sitting in an ext slot. While this is false the runtime
+ * never builds the second texture, so an untouched config
+ * pays nothing (the build-only-while-consumed discipline of
+ * the first texture, extended).
  */
 export function resolveAttrExtConsumers(
   config: Pick<
@@ -780,6 +904,8 @@ export function resolveAttrExtConsumers(
     | 'gpgpuAttrChainExprs'
     | 'gpgpuAttrNames'
     | 'gpgpuAttrNames2'
+    | 'gpgpuAttrMappings'
+    | 'gpgpuAttrDefinitions'
   >,
 ): boolean {
   const names = normalizeAttrNames(config.gpgpuAttrNames);
@@ -794,6 +920,12 @@ export function resolveAttrExtConsumers(
     config.gpgpuAttrChainEnabled
     && attrExprsReferenceExtSlot(config.gpgpuAttrChainExprs, names, names2)
   ) {
+    return true;
+  }
+  if (attrMappingsReferenceExtSlot(config.gpgpuAttrMappings, names, names2)) {
+    return true;
+  }
+  if (attrDefinitionsReferenceExtSlot(config.gpgpuAttrDefinitions)) {
     return true;
   }
   return false;

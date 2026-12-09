@@ -2,6 +2,7 @@ import React from 'react';
 
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
 import { GlobalDisplayGpgpuAdvancedRenderSection } from './controlPanelGlobalDisplayGpgpuAdvancedRender';
+import { PbrLightsRow } from './controlPanelPbrLightsRow';
 import { GlobalDisplayGpgpuForcesSection } from './controlPanelGlobalDisplayGpgpuForces';
 import { GlobalDisplayGpgpuParticleRulesSection } from './controlPanelGlobalDisplayGpgpuParticleRules';
 import { GlobalDisplayGpgpuTrailsSection } from './controlPanelGlobalDisplayGpgpuTrails';
@@ -879,6 +880,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
                 options={[{ label: 'Single', val: 'single' as const }, { label: 'Studio', val: 'studio' as const }]}
                 onChange={(v) => updateConfig('gpgpuPbrLightPreset', v)}
               />
+              <PbrLightsRow config={config} updateConfig={updateConfig} />
               <Toggle
                 label={t('global.gpgpu.fogEnabled')}
                 value={config.gpgpuPbrFogEnabled}

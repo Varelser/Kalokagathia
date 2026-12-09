@@ -44,6 +44,7 @@ export const POST_FX_STAGE_META: readonly PostFxStageMeta[] = [
   { id: 'edge-detect', label: 'Edge Detect' },
   { id: 'composite', label: 'Composite' },
   { id: 'custom-glsl-post', label: 'Custom GLSL Post' },
+  { id: 'taa', label: 'TAA Temporal Anti-Aliasing', orderNote: '場面描画へのサブピクセル・ジッタとフレーム履歴の時間蓄積（再投影＋近傍クランプ）で幾何エイリアシングを消す段です。output-grade の直前に置きます（後ろに置くと、グレーディング後の色を蓄積することになります）。ライブ表示のみで、決定論書き出しには現れません' },
   { id: 'output-grade', label: 'Output Grade', orderNote: '露出とトーンの仕上げ段です。通常は最後に置きます（前に置くと、後段の効果はグレーディング前の色で処理されます）' },
   { id: 'edge-capture', label: 'Edge Capture', orderNote: 'フレームを変えず、エッジ場を他系統へ供給する段です。通常は output-grade の後ろに置きます' },
   { id: 'chroma-key', label: 'Chroma Key', orderNote: '通常は edge-capture の後ろに置きます' },

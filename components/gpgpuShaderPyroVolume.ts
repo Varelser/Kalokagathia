@@ -261,12 +261,47 @@ const PYRO_VOLUME_SAMPLE_COLOR_GRAD = /* glsl */ `      vec3 pyroBase = texture2
  * colour; the temperature-brightness term keeps the flat
  * colour's form. Off (the default) returns the stock
  * string byte-identically.
+ *
+ * Albedo variant (WC-KI9P2 SVGF2 — the SVGF second stage's
+ * separation, premise #14): a second accumulator integrates
+ * the march's base colour (uColor stock, the LUT colour in
+ * the grad form) with the march's own weights
+ * (transmittance × segment alpha — the shading factor and
+ * the temperature emission are NOT part of the albedo), and
+ * the output tail reads it in place of the colour, so the
+ * fragment renders the volume's own albedo image
+ * (albedoAcc / alpha, alpha · uOpacity). The march's
+ * sampling is untouched, so the albedo image is the colour
+ * march's exact per-pixel companion. Only the SVGF albedo
+ * capture's private material ever builds this variant; off
+ * (the default) returns the selected non-albedo string
+ * byte-identically.
  */
-export function buildPyroVolumeFrag(options?: { gradTemp?: boolean }): string {
-  if (!options?.gradTemp) return PYRO_VOLUME_FRAG_STOCK;
-  return PYRO_VOLUME_FRAG_STOCK
-    .replace('uniform vec3 uColor;\n', 'uniform vec3 uColor;\n' + PYRO_VOLUME_GRAD_UNIFORM)
-    .replace(PYRO_VOLUME_SAMPLE_COLOR_STOCK, PYRO_VOLUME_SAMPLE_COLOR_GRAD);
+export function buildPyroVolumeFrag(options?: { gradTemp?: boolean; albedo?: boolean }): string {
+  let frag = PYRO_VOLUME_FRAG_STOCK;
+  if (options?.gradTemp) {
+    frag = frag
+      .replace('uniform vec3 uColor;\n', 'uniform vec3 uColor;\n' + PYRO_VOLUME_GRAD_UNIFORM)
+      .replace(PYRO_VOLUME_SAMPLE_COLOR_STOCK, PYRO_VOLUME_SAMPLE_COLOR_GRAD);
+  }
+  if (options?.albedo) {
+    const baseExpr = options?.gradTemp ? 'pyroBase' : 'uColor';
+    frag = frag
+      .replace(
+        '  vec3 colorAcc = vec3(0.0);\n',
+        '  vec3 colorAcc = vec3(0.0);\n  vec3 albedoAcc = vec3(0.0);\n',
+      )
+      .replace(
+        '      colorAcc += transmittance * a * sampleColor;\n',
+        '      colorAcc += transmittance * a * sampleColor;\n'
+        + `      albedoAcc += transmittance * a * ${baseExpr};\n`,
+      )
+      .replace(
+        '  vec3 color = colorAcc / max(alpha, 1e-4);\n',
+        '  vec3 color = albedoAcc / max(alpha, 1e-4);\n',
+      );
+  }
+  return frag;
 }
 
 export const PYRO_VOLUME_FRAG = buildPyroVolumeFrag();

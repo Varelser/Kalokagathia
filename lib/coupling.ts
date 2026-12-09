@@ -23,10 +23,13 @@
  * 第2対（DEM⇄FLIP、基-1 の残作業・別段、2026-12-07）では、本モジュール
  * 末尾の節 (4) に格子経由の two-way 登録 `dem-flip-grid` と格子形の交換
  * レコード、その CPU twin を追加した。設計の正本は
- * `WC_KI1_DEM_FLIP_DESIGN_20261207.md`。本対には製品配線がまだ無いため、
- * 登録は既存配線の正直な記録である productPairsAsRegistered() へは混ぜず、
- * 専用ファクトリ demFlipGridPair() で定義する（配線単位で製品配線が
- * 成立した時点で製品登録簿へ移す）。
+ * `WC_KI1_DEM_FLIP_DESIGN_20261207.md`。先行単位では登録を専用ファクトリ
+ * demFlipGridPair() で定義し、既存配線の正直な記録である
+ * productPairsAsRegistered() へは混ぜなかった。配線単位（WC-KI1 配線、
+ * 2026-12-07）で webgpuCompute.ts 側の製品配線（DEM 専用 deposit
+ * チャネル＋質量加重 composite＋DEM 境界適用＋反応 deposit、粒子分割は
+ * 既存の属性／スコープ枠組み上のグループ指定）が成立したため、登録は
+ * 製品登録簿側へ移してある（productPairsAsRegistered() の末尾）。
  */
 
 export type Vec3 = [number, number, number];
@@ -148,6 +151,9 @@ export class CouplingRegistry {
  * field-rigid-curl の calibration.scale は rigidBodies.ts の
  * fillRigidCurlAccel／fillRigidCurlAngAccel が実行時に参照する正本
  * （基-1 の残り、2026-12-01）。
+ * 末尾の dem-flip-grid は第2対の配線単位（2026-12-07）で製品配線が
+ * 成立したため、専用ファクトリから移して収載した。既存4件の内容は
+ * 先行単位時点から不変である。
  */
 export function productPairsAsRegistered(): CouplingPairRegistration[] {
   return [
@@ -213,6 +219,9 @@ export function productPairsAsRegistered(): CouplingPairRegistration[] {
         note: '本 twin の形: stage 2 の接触量から剛体へ逆符号インパルス＋接触点トルクを返す',
       },
     },
+    // 第2対（DEM⇄FLIP）: 配線単位で製品配線が成立したため収載。
+    // 定義の正本は demFlipGridPair()（節 (4)）。
+    demFlipGridPair(),
   ];
 }
 
@@ -418,15 +427,14 @@ export function totalKineticEnergy(world: TwinWorld): number {
 /**
  * 第2対 `dem-flip-grid` の登録定義（設計 §3.5、関所の確認点2で承認）。
  *
- * 置き場の判断（本単位の型設計）: productPairsAsRegistered() は「製品の
- * 既存配線を正直に写す」記録であり、第1対のテストがその内容を厳密に
- * assert している。本対には製品配線がまだ無い（WGSL 配線は後続単位で、
- * 粒子分割の機構の確定が前提）ため、既存配線の記録へは混ぜず、専用
- * ファクトリで定義する。検証では製品分と合わせて CouplingRegistry へ
- * 登録し、two-way の最低条件（反作用つきインパルス対＋independent でない
- * 時間刻み）を通ることと、既存登録の内容が不変であることを示す。
- * 同じ理由で productCouplingRegistry()（既存配線の実行時参照口）にも
- * まだ含めない。製品配線が成立した時点で製品登録簿側へ移す。
+ * 置き場の判断（先行単位の型設計）: 先行単位の時点では本対に製品配線が
+ * 無かったため、productPairsAsRegistered()（「製品の既存配線を正直に
+ * 写す」記録であり、第1対のテストがその内容を厳密に assert している）
+ * へは混ぜず、専用ファクトリで定義した。配線単位（2026-12-07）で
+ * webgpuCompute.ts 側の製品配線が成立したため、登録は
+ * productPairsAsRegistered() の末尾へ移してあり、
+ * productCouplingRegistry()（実行時参照口）からも引ける。本ファクトリは
+ * 定義の正本として残す。
  */
 export function demFlipGridPair(): CouplingPairRegistration {
   return {

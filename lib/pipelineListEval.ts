@@ -164,7 +164,17 @@ export function evaluatePipelineLists(
     }
     state.set(node.id, 'visiting');
     let out: PipelineStaticValue | undefined;
-    if (node.kind === 'constant') {
+    if (node.kind === 'panel') {
+      // Panel (unit GRAPH-SURFACE): a display sink. Its
+      // wired sources fold so their values are readable
+      // from the values map (the panel display reads
+      // them); the panel itself yields no value. Folding
+      // for a panel runs in the driver's second phase and
+      // never reports (see below).
+      for (const panelPort of ['value', 'items', 'tree'] as const) {
+        inputValue(node, panelPort);
+      }
+    } else if (node.kind === 'constant') {
       out = { type: 'scalar', value: numParam(node, 'value', 0) };
     } else if (node.kind === 'script') {
       // Script operator (unit SCRIPT-OPERATOR): the source
@@ -333,6 +343,19 @@ export function evaluatePipelineLists(
     if (LIST_KINDS.has(node.kind) || TREE_KINDS.has(node.kind)
       || node.kind === 'input-number' || node.kind === 'input-toggle'
       || node.kind === 'input-list' || node.kind === 'graph-mapper') fold(node);
+  }
+  // Panels fold last and quietly (unit GRAPH-SURFACE): by
+  // now every real consumer has folded, so a source shared
+  // with a real consumer has already reported its problems
+  // above; folding here can only touch panel-exclusive
+  // sources, and a display sink never turns a source's
+  // unfoldability into a problem — it shows nothing for
+  // that input instead.
+  for (const node of graph.nodes) {
+    if (node.kind !== 'panel') continue;
+    const problemCount = problems.length;
+    fold(node);
+    problems.length = problemCount;
   }
   return { values, problems };
 }

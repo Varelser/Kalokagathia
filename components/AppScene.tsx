@@ -8,6 +8,7 @@ import { DeterministicRenderManager } from './DeterministicRenderManager';
 import { noteSceneGenerationMounted, useSceneGeneration } from '../lib/sceneGeneration';
 import { useSafeMode } from '../lib/safeMode';
 import { installBenchSurface, pushBenchFrame, uninstallBenchSurface } from '../lib/benchPack';
+import { armGpuTimestampDiag, disarmGpuTimestampDiag } from '../lib/gpuTimestampDiag';
 import { orthoZoomForDistance } from '../lib/hudState';
 
 /**
@@ -26,9 +27,50 @@ const BenchProbe: React.FC = () => {
   React.useEffect(() => {
     if (!active) return undefined;
     installBenchSurface();
+    // Stage-2 audit C2: arm WebGPU timestamp-query step timing
+    // for exactly the lifetime of this diag surface. Inert on
+    // devices without the feature (the timer is null there).
+    armGpuTimestampDiag();
     // REVIEW2-S5-CLEANUP (E-6): remove the surface again when
     // the probe unmounts — it must not outlive the scene.
-    return () => uninstallBenchSurface();
+    return () => {
+      disarmGpuTimestampDiag();
+      uninstallBenchSurface();
+    };
+  }, [active]);
+
+  // PERFKIT-01: extended perf kit (gate protocol, LoAF / longtask
+  // observation, GPU timer helpers) for diag sessions only. Loaded
+  // via dynamic import so it never enters the initial chunk, and
+  // non-diag sessions never fetch or run it. The kit reads the bench
+  // through its __kaloBench adapter and installs its own surface as
+  // window.__kaloPerfKit — separate from __kaloBench, which STAGE2-C2
+  // (gpuTiming) and STAGE2-C3 (loafReport) extend; see the PERFKIT-01
+  // manifest's merge notes.
+  React.useEffect(() => {
+    if (!active) return undefined;
+    let cleanup: (() => void) | null = null;
+    let disposed = false;
+    void import('../lib/perfKit/perf-kit')
+      .then((kit) => {
+        if (disposed) return;
+        const longFrames = kit.observeLongFrames();
+        const w = window as unknown as { __kaloPerfKit?: unknown };
+        w.__kaloPerfKit = {
+          bench: kit.attachKaloBench(),
+          longFrames,
+          gateMeasure: kit.gateMeasure,
+        };
+        cleanup = () => {
+          longFrames.disconnect();
+          delete w.__kaloPerfKit;
+        };
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      if (cleanup) cleanup();
+    };
   }, [active]);
   useFrame((_, delta) => {
     if (active) pushBenchFrame(delta * 1000);
@@ -45,12 +87,15 @@ import { EMPTY_PYRO_GRID_FOG_FEED, type PyroGridFogFeed } from '../lib/pyroGrid'
 import { AppScenePostFx } from './AppScenePostFx';
 import { SceneDepthCapture } from './SceneDepthCapture';
 import { PrevCameraMatrixCapture } from './PrevCameraMatrixCapture';
+import { TaaJitterCapture } from './TaaJitterCapture';
 import { OitAccumulationCapture } from './OitAccumulationCapture';
 import { LightShadowCapture } from './LightShadowCapture';
 import { ParticleVelocityCapture } from './ParticleVelocityCapture';
+import { SplatNormalCapture } from './SplatNormalCapture';
 import { DofTrackCapture } from './DofTrackCapture';
 import { motionBlurOn } from '../lib/motionBlur';
 import { svgfOn } from '../lib/svgf';
+import { taaOn } from '../lib/taa';
 import { dofTrackOn } from '../lib/dofTracking';
 import { DynResController } from './DynResController';
 import { HudCameraProbe } from './AppSceneHudProbe';
@@ -201,8 +246,12 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
           Wave C item 9 body (WC-KI9P2 remainder): the SVGF
           temporal denoise key mounts it too — the stage reads
           the depth for reprojection and its à-trous guide; at
-          the default off the mount set is unchanged. */}
-      {(effectiveConfig.gpgpuDepthOcclusion > 0 || effectiveConfig.gpgpuLightVolumeDepthIntersect > 0 || effectiveConfig.gpgpuOitEnabled || svgfOn(effectiveConfig)) && <SceneDepthCapture />}
+          the default off the mount set is unchanged.
+          Next-term plan 2 (TAA track): the TAA key mounts it
+          too — the stage reads the depth for reprojection and
+          its disocclusion rejection; at the default off the
+          mount set is unchanged. */}
+      {(effectiveConfig.gpgpuDepthOcclusion > 0 || effectiveConfig.gpgpuLightVolumeDepthIntersect > 0 || effectiveConfig.gpgpuOitEnabled || svgfOn(effectiveConfig) || taaOn(effectiveConfig)) && <SceneDepthCapture />}
       {/* Weighted Blended OIT accumulation base (Wave C, item 6
           stage 1): mounted only while the OIT key stands; at the
           default off nothing is allocated, the composite store
@@ -221,8 +270,16 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
           body: the SVGF stage mounts it too — its temporal
           accumulation adds the particle velocity to the
           camera reprojection where the field has coverage;
-          at the defaults the mount set is unchanged. */}
-      {(motionBlurOn(effectiveConfig) || svgfOn(effectiveConfig)) && <ParticleVelocityCapture config={effectiveConfig} />}
+          at the defaults the mount set is unchanged.
+          Next-term plan 2 (TAA track): the TAA stage mounts it
+          too, for the same velocity-added reprojection; at
+          the defaults the mount set is unchanged. */}
+      {(motionBlurOn(effectiveConfig) || svgfOn(effectiveConfig) || taaOn(effectiveConfig)) && <ParticleVelocityCapture config={effectiveConfig} />}
+      {/* Splat normal source (WC-KI9P2 SVGF2): the SVGF
+          second stage's normal guide — mounted only while
+          the SVGF key stands; at the default off nothing is
+          captured and the stage runs without the guide. */}
+      {svgfOn(effectiveConfig) && <SplatNormalCapture />}
       {/* DOF particle tracking supply (stage 4, S5): mounted
           only while DOF + tracking are both on; at the
           defaults the DOF stage keeps the config focus. */}
@@ -290,6 +347,15 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
         isInteractingRef={isInteractingRef}
         isPlaying={isPlaying}
       />
+      {/* TAA sub-pixel jitter (next-term plan 2, TAA track):
+          mounted only while the TAA key stands, immediately
+          after the rig and immediately BEFORE the previous-
+          camera retention below, so the retained snapshot
+          carries the jittered view-projection the frame is
+          actually drawn with (see components/
+          TaaJitterCapture.tsx). At the default off nothing is
+          mounted and the render is unchanged. */}
+      {taaOn(effectiveConfig) && <TaaJitterCapture />}
       {/* Previous-frame camera matrix retention (Wave C,
           foundation item 9 premise 2): mounted unconditionally
           and immediately after the rig, whose output it records

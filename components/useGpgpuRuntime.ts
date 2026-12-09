@@ -35,9 +35,6 @@ import { buildVellumTetGpuSupply } from '../lib/vellumTetGpuSupply';
 import { resolveProfileFamilies } from '../lib/solverFamilyRegistry';
 import { buildGpgpuMorphTargetDataWithNormals } from '../lib/gpgpuMorphTargets';
 import { setBakedSpeciesData } from '../lib/speciesAllocation';
-import { planVerticalTextOnPath, splitTextOnPathGlyphs, type TextGlyphRaster } from '../lib/gpgpuTextOnPath';
-import type { TextColumnAdjustments } from '../lib/textColumnLayout';
-import { traceContourGeometry } from '../lib/contourTrace';
 import { buildFreestylePointsOption } from '../lib/freestyleEdges';
 import { fractureOptionFromConfig } from '../lib/voronoiFracture';
 import {
@@ -63,7 +60,7 @@ import { extractTextLumaMap } from './controlPanelPartsSourceMediaUtils';
 import { getNoiseFieldLuma, noiseFieldCacheKey, noiseFieldSettingsFromConfig } from '../lib/mapSourceSupply';
 import { textLayoutOptionsFromTextMap } from '../lib/textColumnLayout';
 import { sampleSvgPointCloud } from '../lib/svgMorph';
-import { parseSvgPathGeometry, type PathGeometry } from '../lib/pathGeometry';
+import { parseSvgPathGeometry } from '../lib/pathGeometry';
 import { sampleObjPointCloudWithNormals } from '../lib/objMorph';
 import { sampleSdfExpressionFill } from '../lib/gpgpuSdfExpression';
 import { getSceneGeneration, noteGpgpuBackendSettled } from '../lib/sceneGeneration';
@@ -79,6 +76,7 @@ import {
   destroyWebGPUCompute,
   updateWebGPUMorphData,
   updateWebGPUAttrData,
+  updateWebGPUDemKindData,
   updateWebGPUMorphNormalData,
   seedWebGPUComputeState,
 } from '../lib/webgpuCompute';
@@ -89,7 +87,6 @@ import { WW_TEX_SIZE } from './gpgpuShaderWhitewater';
 import { clampAuxDepth } from '../lib/auxChain';
 import { auxInheritAttrBakeStands, auxInheritSlotsEnabled, auxLineageEnabled } from '../lib/auxInherit';
 import { resolveAuxRulesLineage } from '../lib/appStateConfigNormalization';
-import { getMaxGpgpuTexSize } from '../lib/gpuTier';
 import {
   replicaBlockRange,
   replicaStackSide,
@@ -123,7 +120,7 @@ import { createFlip3dReseedState } from './gpgpuFlip3dReseedPasses';
 import {
   buildAttributeData,
   buildAttributeDataExt,
-  normalizeAttrExprs,
+  attrExprsKey as attrExprsKeyOf,
   normalizeAttrNames,
   normalizeAttrNames2,
   normalizeAttrSources,
@@ -132,7 +129,8 @@ import {
   resolveAttrExtConsumers,
   attrExprsReferenceDensity,
 } from '../lib/gpgpuAttributes';
-import { evaluateGpgpuGroup, parseGpgpuGroups, resolveGroupGate } from '../lib/gpgpuGroups';
+import { DEM_KIND_MATERIAL_ID, evaluateGpgpuGroup, parseGpgpuGroups, resolveDemKindMembership, resolveGroupGate } from '../lib/gpgpuGroups';
+import { stringifyConfigSignature } from '../lib/gpgpuConfigSignature';
 import {
   applyParticleRulesToBake,
   particleRulesHaveAction,
@@ -159,17 +157,18 @@ import { grainsPileActive } from '../lib/gpgpuGrains';
 import { getMaxTextureImageUnits } from '../lib/gpuDiagnostics';
 import { clearLastAttrBakeExt, getLastAttrBake, getLastAttrBakeExt, setLastAttrBake, setLastAttrBakeExt } from '../lib/gpgpuGroupBridge';
 
+import { buildContourGeometryOption, buildTextOnPathOption } from '../lib/gpgpuMorphOptions';
+
 // The GPGPU tex-size caps (MAX_GPGPU_TEX_SIZE / GPGPU_TEX_SIZE_CAPS /
 // getMaxGpgpuTexSize) live in lib/gpuTier.ts since the 2026-11-14 perf
 // stage-2 split; re-exported here for existing importers.
-export { MAX_GPGPU_TEX_SIZE, GPGPU_TEX_SIZE_CAPS, getMaxGpgpuTexSize } from '../lib/gpuTier';
+export { MAX_GPGPU_TEX_SIZE, GPGPU_TEX_SIZE_CAPS, getMaxGpgpuTexSize, getTexSize } from '../lib/gpuTier';
 
-export function getTexSize(count: number): number {
-  const side = Math.ceil(Math.sqrt(count));
-  let s = 1;
-  while (s < side) s <<= 1;
-  return Math.min(Math.max(s, 2), getMaxGpgpuTexSize());
-}
+// The morph option builders (buildTextOnPathOption /
+// buildContourGeometryOption) live in lib/gpgpuMorphOptions.ts since
+// the BUNDLE-03 scene-gpgpu cut; re-exported here for existing
+// importers.
+export { buildContourGeometryOption, buildTextOnPathOption } from '../lib/gpgpuMorphOptions';
 
 function makeRT(size: number): THREE.WebGLRenderTarget {
   return new THREE.WebGLRenderTarget(size, size, {
@@ -766,116 +765,6 @@ export function morphMaskOption(config: ParticleConfig) {
   };
 }
 
-/**
- * Text on path (Phase AF2): build the bake's textOnPath option
- * from primitive inputs — per-glyph luma rasters of the TextMap
- * string, extracted with the same settings the 'text' target
- * bakes with (each character centred in its own 64×64 cell).
- * Shared by buildMorphBakeData (WebGPU path) and the morph
- * texture effect (WebGL path) so the two routings can never
- * drift apart; returns null unless the feature is on and a path
- * mode can consume it, so the default bake pays nothing for it.
- */
-export function buildTextOnPathOption(args: {
-  target: string;
-  enabled: boolean;
-  pathMode: string;
-  text: string;
-  fontFamily: string;
-  weight: number;
-  size: number;
-  padding: number;
-  invert: boolean;
-  delay: number;
-  glyphSize: number;
-  // Per-glyph deformation amounts (Phase AM); all zero resolves
-  // to deform: null (the AF2 bake verbatim).
-  glyphScale: number;
-  glyphRotate: number;
-  glyphFade: number;
-  // Vertical text on path (Phase 17): while on, the string is
-  // planned as vertical columns by the shared TextMap layout
-  // (columnLength + adjustments are its settings) and the cells
-  // — glyphs and tate-chu-yoko runs — are rasterised in plan
-  // order. Omitted / false resolves to the AF2 single-line
-  // glyph set verbatim.
-  vertical?: boolean;
-  columnLength?: number;
-  adjustments?: TextColumnAdjustments;
-}): { glyphs: TextGlyphRaster[]; delay: number; size: number; deform: { scaleVar: number; rotateDeg: number; fadeVar: number } | null; vertical: boolean } | null {
-  if (args.target !== 'svg' || !args.enabled) return null;
-  if (args.pathMode !== 'along' && args.pathMode !== 'writeOn') return null;
-  const vertical = args.vertical === true;
-  const chars = vertical
-    ? planVerticalTextOnPath(args.text || 'TEXT', args.columnLength ?? 0, args.adjustments).units.map((unit) => unit.text)
-    : splitTextOnPathGlyphs(args.text || 'TEXT');
-  if (chars.length === 0) return null;
-  const glyphs = chars.map((ch) => ({
-    map: extractTextLumaMap(
-      ch,
-      64,
-      64,
-      args.fontFamily,
-      args.weight,
-      args.size,
-      args.padding,
-      args.invert,
-    ),
-    size: 64,
-  }));
-  const deform = args.glyphScale > 0 || args.glyphRotate > 0 || args.glyphFade > 0
-    ? { scaleVar: args.glyphScale, rotateDeg: args.glyphRotate, fadeVar: args.glyphFade }
-    : null;
-  return { glyphs, delay: args.delay, size: args.glyphSize, deform, vertical };
-}
-
-/**
- * Contour geometry builder (Phase AM, lib/contourTrace.ts):
- * shared by the WebGPU bake builder and the WebGL morph effect
- * so the two routings can never drift. Traces the selected luma
- * source — the layer-2 TextMap raster ('text') or the layer-2
- * media luma map ('image') — at the configured threshold and
- * returns the outline as a PathGeometry; null when the target
- * is not 'contour' or no outline exists (the bake then falls
- * back to a shell).
- */
-export function buildContourGeometryOption(config: ParticleConfig): PathGeometry | null {
-  if (config.gpgpuMorphTarget !== 'contour') return null;
-  let mediaMap: MorphMediaMap | null = null;
-  if (config.gpgpuMorphContourSource === 'image') {
-    if (
-      config.layer2MediaLumaMap && config.layer2MediaLumaMap.length > 0
-      && config.layer2MediaMapWidth > 0 && config.layer2MediaMapHeight > 0
-    ) {
-      mediaMap = {
-        map: config.layer2MediaLumaMap,
-        width: config.layer2MediaMapWidth,
-        height: config.layer2MediaMapHeight,
-      };
-    }
-  } else {
-    const map = extractTextLumaMap(
-      config.layer2TextMapText,
-      128,
-      128,
-      resolveMorphTextFont(config),
-      config.layer2TextMapWeight,
-      config.layer2TextMapSize,
-      config.layer2TextMapPadding,
-      config.layer2TextMapInvert,
-      textLayoutOptionsFromTextMap(config),
-    );
-    mediaMap = { map, width: 128, height: 128 };
-  }
-  if (!mediaMap) return null;
-  return traceContourGeometry(
-    mediaMap.map,
-    mediaMap.width,
-    mediaMap.height,
-    config.gpgpuMorphContourThreshold,
-  );
-}
-
 export function buildMorphBakeData(
   config: ParticleConfig,
   texSize: number,
@@ -923,7 +812,7 @@ export function buildMorphBakeData(
     ? parseSvgPathGeometry(config.gpgpuMorphSvgSource)
     : null;
   // Text on path (Phase AF2): shared builder — see
-  // buildTextOnPathOption above.
+  // buildTextOnPathOption in lib/gpgpuMorphOptions.
   const textOnPath = buildTextOnPathOption({
     target: config.gpgpuMorphTarget,
     enabled: config.gpgpuMorphTextOnPathEnabled,
@@ -950,7 +839,7 @@ export function buildMorphBakeData(
     },
   });
   // Contour target (Phase AM): shared builder — see
-  // buildContourGeometryOption above.
+  // buildContourGeometryOption in lib/gpgpuMorphOptions.
   const contourGeometry = buildContourGeometryOption(config);
   // Freestyle target (render family): shared builder in
   // lib/freestyleEdges.ts — non-null only for that target.
@@ -1146,6 +1035,11 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // the WebGPU init completion uploads from it, which covers
   // the state landing after the bake ran.
   const wgAttrDataRef = useRef<Float32Array | null>(null);
+  // WC-KI1 wiring: the resolved DEM-kind mask (1 = DEM-owned)
+  // awaiting / mirroring the WebGPU kind carriers, with the
+  // same store-and-upload-on-init discipline as the attribute
+  // bake above. Null while no group carries the designation.
+  const wgDemKindRef = useRef<Uint32Array | null>(null);
   // Ext attribute texture (Phase 18 stage 1): slots 4..7, built
   // only while an enabled pass reads an ext slot name.
   const attrTex2Ref = useRef<THREE.DataTexture | null>(null);
@@ -1252,7 +1146,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // signature is '' and the field dep list alone rules, so
   // the legacy reseed behaviour is untouched.
   const emitSignature = (resolveEmissionSourceKind(config) !== 'shape' || config.gpgpuEmitMaskEnabled)
-    ? JSON.stringify(config)
+    ? stringifyConfigSignature(config)
     : '';
 
   useEffect(() => {
@@ -1725,6 +1619,12 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       // this init was in flight.
       if (state && wgAttrDataRef.current) {
         updateWebGPUAttrData(state, wgAttrDataRef.current);
+      }
+      // WC-KI1 wiring: hand the new state the resolved
+      // DEM-kind mask, if one stands (the bake effect may
+      // have run while this init was in flight).
+      if (state && wgDemKindRef.current) {
+        updateWebGPUDemKindData(state, wgDemKindRef.current);
       }
       webgpuPingIsARef.current = true;
       if (state) {
@@ -3431,7 +3331,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // inputs exactly like the names / sources, so they join the
   // rebake signature (JSON-encoded — expressions may contain
   // any separator character).
-  const attrExprsKey = JSON.stringify(normalizeAttrExprs(config.gpgpuAttrExprs));
+  const attrExprsKey = attrExprsKeyOf(config.gpgpuAttrExprs);
   // Density (Phase 22 stage 1): the SPH scale keys are bake
   // inputs only while an expression reads den, so legacy
   // signatures stay untouched otherwise.
@@ -3602,7 +3502,13 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // membership reads it), so the bake stands while any
   // group carries an effective display rule.
   const groupDisplayAttrStands = groupDisplaySupplyStands(config);
-  const attrSignature = (attrConsumers.anyActive || particleRules.length > 0 || liveRepStands || inheritAttrStands || fieldLayerAttrStands || b3AttrStands || ruleVelFxAttrStands || pathFollowAttachAttrStands || orientAttrStands || spriteFrameAttrStands || fieldGroupGateAttrStands || localTimeAttrStands || crowdBehaviorAttrStands || groupDisplayAttrStands)
+  // WC-KI1 wiring: the DEM-kind designation (a group whose
+  // materialId is the DEM kind name) is resolved over the
+  // attribute bake like the crowd / display supplies, so the
+  // bake stands while the designation stands.
+  const demKindAttrStands = parseGpgpuGroups(config.gpgpuGroupsData ?? '')
+    .some((d) => d.materialId === DEM_KIND_MATERIAL_ID);
+  const attrSignature = (attrConsumers.anyActive || particleRules.length > 0 || liveRepStands || inheritAttrStands || fieldLayerAttrStands || b3AttrStands || ruleVelFxAttrStands || pathFollowAttachAttrStands || orientAttrStands || spriteFrameAttrStands || fieldGroupGateAttrStands || localTimeAttrStands || crowdBehaviorAttrStands || groupDisplayAttrStands || demKindAttrStands)
     ? [
       texSize,
       config.gpgpuSeed,
@@ -3626,7 +3532,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       config.gpgpuEmitShape === 'light' ? emitLightPos.z : 0,
       // 'target' source inputs: the morph bake's own signature
       // (the shared builder is a pure function of the config).
-      attrSourcesKey.includes('target') ? JSON.stringify(config) : '',
+      attrSourcesKey.includes('target') ? stringifyConfigSignature(config) : '',
       // Named groups (Phase CV): a baked group's membership is
       // written into this bake, so the referenced definition is
       // a bake input — but only while a ref is set, so legacy
@@ -3651,6 +3557,11 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       // input of the display bake — only while the supply
       // stands, so legacy signatures stay untouched.
       groupDisplayAttrStands ? JSON.stringify([config.gpgpuGroupsData ?? '']) : '',
+      // WC-KI1 wiring: the group definitions are an input of
+      // the DEM-kind resolution over this bake — only while
+      // the designation stands, so legacy signatures stay
+      // untouched otherwise.
+      demKindAttrStands ? JSON.stringify([config.gpgpuGroupsData ?? '']) : '',
     ].join('|')
     : '';
   useEffect(() => {
@@ -3666,11 +3577,15 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       // attrData = 0). Zero the live texture and drop the
       // stored copy so a later init does not resurrect it.
       wgAttrDataRef.current = null;
+      // WC-KI1 wiring: no bake — the kind resolution has no
+      // input either, so the designation drops with it.
+      wgDemKindRef.current = null;
       if (webgpuStateRef.current) {
         updateWebGPUAttrData(
           webgpuStateRef.current,
           new Float32Array(webgpuStateRef.current.texSize * webgpuStateRef.current.texSize * 4),
         );
+        updateWebGPUDemKindData(webgpuStateRef.current, null);
       }
       return;
     }
@@ -3809,6 +3724,22 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     if (webgpuStateRef.current) {
       updateWebGPUAttrData(webgpuStateRef.current, texData);
     }
+    // WC-KI1 wiring: resolve the DEM-kind mask over the raw
+    // bake (the same input the crowd / display resolutions
+    // read) and mirror it into the WebGPU kind carriers. No
+    // designation — or a designated group that cannot be
+    // evaluated — publishes null, and the DEM<->FLIP coupling
+    // then never engages. If the state has not landed yet,
+    // the init completion uploads from wgDemKindRef instead.
+    const demKind = resolveDemKindMembership(
+      parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
+      data,
+      texSize * texSize,
+    );
+    wgDemKindRef.current = demKind ? Uint32Array.from(demKind) : null;
+    if (webgpuStateRef.current) {
+      updateWebGPUDemKindData(webgpuStateRef.current, wgDemKindRef.current);
+    }
     return () => {
       tex.dispose();
       if (attrTexRef.current === tex) attrTexRef.current = null;
@@ -3834,7 +3765,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   const attrExtActive = resolveAttrExtConsumers(config);
   const attrNames2Key = normalizeAttrNames2(config.gpgpuAttrNames2).join(',');
   const attrSources2Key = normalizeAttrSources(config.gpgpuAttrSources2).join(',');
-  const attrExprs2Key = JSON.stringify(normalizeAttrExprs(config.gpgpuAttrExprs2));
+  const attrExprs2Key = attrExprsKeyOf(config.gpgpuAttrExprs2);
   const attrExtDenKey = (attrDenKey || attrExprsReferenceDensity(
     config.gpgpuAttrExprs2, config.gpgpuAttrNames, config.gpgpuAttrNames2,
   )) ? `${config.gpgpuSphRadius}/${config.gpgpuSphRestDensity}` : '';
@@ -3858,7 +3789,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       config.gpgpuEmitShape === 'light' ? emitLightPos.x : 0,
       config.gpgpuEmitShape === 'light' ? emitLightPos.y : 0,
       config.gpgpuEmitShape === 'light' ? emitLightPos.z : 0,
-      (attrSourcesKey.includes('target') || attrSources2Key.includes('target')) ? JSON.stringify(config) : '',
+      (attrSourcesKey.includes('target') || attrSources2Key.includes('target')) ? stringifyConfigSignature(config) : '',
     ].join('|')
     : '';
   useEffect(() => {

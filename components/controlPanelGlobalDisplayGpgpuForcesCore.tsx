@@ -8,7 +8,7 @@ import { CurveAssetsRow } from './controlPanelCurveAssetsRow';
 import { StrokePresetRow } from './controlPanelStrokePresetRow';
 
 import { Slider, Toggle } from './controlPanelParts';
-import { getTexSize } from './useGpgpuRuntime';
+import { getTexSize } from '../lib/gpuTier';
 import { NBODY_PHYSICS_MAX_PARTICLES, nbodyPhysicsOverCap } from '../lib/gpgpuNBodyPhysics';
 import {
   FREE_CURVE_MAX_POINTS,

@@ -131,6 +131,43 @@ export function compileCheckShader(
 }
 
 // ---------------------------------------------------------------------------
+// Debounced compile check (HOTSPOT-23)
+//
+// The injection points' effects depend on the code string itself,
+// so every keystroke used to run a full validate + real compile.
+// The compile check is the expensive part of that path, and its
+// result is only ever consumed through the point's status store
+// and the swap it gates — both of which are about the *latest*
+// code, never about an intermediate keystroke. The check (and
+// the swap that follows a successful check, which must not run
+// before it: the fallback rule above keeps the previously
+// working shader until a check passes) is therefore scheduled
+// through this debounce: while edits keep arriving, nothing
+// compiles; once editing pauses for the delay below, exactly one
+// check runs, against the final code. Callers return the cancel
+// function as their effect cleanup, so a newer edit (or an
+// unmount) cancels the pending check and a stale result can
+// never be applied or displayed. What the check decides — the
+// validation core, the harness, the OK/NG meaning — is
+// unchanged; only when it runs moves.
+
+export const GLSL_COMPILE_CHECK_DEBOUNCE_MS = 250;
+
+/** Schedule one compile check (plus the swap/status update that
+ *  follows it) to run after `delayMs` of quiet. Returns the
+ *  cancel function: calling it before the delay elapses drops
+ *  the pending run entirely. */
+export function scheduleGlslCompileCheck(
+  run: () => void,
+  delayMs: number = GLSL_COMPILE_CHECK_DEBOUNCE_MS,
+): () => void {
+  const timer = setTimeout(run, delayMs);
+  return () => {
+    clearTimeout(timer);
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Status store (shared)
 //
 // The compile status of one injection point, shared between the

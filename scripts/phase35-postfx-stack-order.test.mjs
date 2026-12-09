@@ -9,6 +9,10 @@
 // lane): 29 -> 30 stages with the SVGF temporal denoise
 // stage (the increment is the unit's own legitimate
 // addition, recorded in the unit's implementation record).
+// PIN RE-RECORDED 2026-12-08 (NP2-TAA-T2): 30 -> 31 stages
+// with the TAA temporal anti-aliasing stage (the increment
+// is the unit's own legitimate addition, recorded in
+// NP2_TAA_T2_IMPLEMENTATION_RECORD.md).
 // profile order is a permutation of the same set, an unset
 // key resolves to the profile order and the ordered active
 // list matches the legacy profile filtering, a custom
@@ -49,14 +53,14 @@ const PROFILES = ['manual', 'touch-feedback', 'particular-glow', 'retro-feedback
 const MANUAL = getPostFxProfileOrder('manual');
 
 // --- set coverage -------------------------------------------------------
-check('profile orders are 30-stage permutations of one set',
+check('profile orders are 31-stage permutations of one set',
   PROFILES.every((p) => {
     const order = getPostFxProfileOrder(p);
-    return order.length === 30 && new Set(order).size === 30
+    return order.length === 31 && new Set(order).size === 31
       && [...order].sort().join(',') === [...MANUAL].sort().join(',');
   }));
-check('meta covers exactly the 30 stages',
-  POST_FX_STAGE_META.length === 30
+check('meta covers exactly the 31 stages',
+  POST_FX_STAGE_META.length === 31
   && POST_FX_STAGE_META.map((m) => m.id).sort().join(',') === [...MANUAL].sort().join(','));
 
 // --- identity with the key unset ----------------------------------------

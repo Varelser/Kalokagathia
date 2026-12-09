@@ -8,7 +8,8 @@ import { parseDataTable, setDataTable, useDataTable } from '../lib/dataTable';
 import { parseAttrPointCloud, setAttrPointCloud, useAttrPointCloud } from '../lib/attrPointCloud';
 import { parseAttrPointCloudBin } from '../lib/attrPointCloudBin';
 import { buildSplatColumns, setSplatColumns, useSplatColumns } from '../lib/gpgpuSplatColumns';
-import { parseGaussianSplatFile, SPLAT_INGEST_MAX_SPLATS } from '../lib/gaussianSplatIngest';
+import { parseGaussianSplatFileAsync, SPLAT_INGEST_MAX_SPLATS } from '../lib/gaussianSplatIngest';
+import { destroyStreamedSplatSession, startStreamedSplatSession } from '../lib/gaussianSplatStream';
 import {
   loadPointCacheFromFiles,
   setPointCache,
@@ -43,10 +44,12 @@ import {
   startBakeV21Playback,
 } from '../lib/gpgpuStateCacheV21Playback';
 import {
+  attemptOpfsSave,
   checkBakeV21Quota,
   commitBakeV21Generation,
   openBakeV21OpfsStore,
   opfsChunkSource,
+  probeOpfsWriteSupport,
   recoverBakeV21,
 } from '../lib/bakeV21Opfs';
 import { memoryChunkSource, type BakeV21ChunkSource } from '../lib/bakeV21Chunks';
@@ -77,7 +80,7 @@ import {
   saveLiveCheckpoint,
   type CheckpointSummary,
 } from '../lib/gpgpuCheckpointBridge';
-import { getTexSize } from './useGpgpuRuntime';
+import { getTexSize } from '../lib/gpuTier';
 import { buildPrtFileForFrame, decodePrtFiles } from '../lib/stateCachePrt';
 import { buildAlembicFile } from '../lib/stateCacheAlembic';
 import { buildStateCacheMeshSeriesZip, type MeshSeriesFormat } from '../lib/stateCacheMeshSeries';
@@ -315,6 +318,7 @@ export const DataSourceSection: React.FC<{
   const [layer, setLayer] = React.useState<2 | 3>(2);
   const [parsed, setParsed] = React.useState<ParsedData | null>(null);
   const [status, setStatus] = React.useState('');
+  const [streamUrl, setStreamUrl] = React.useState('');
   const fileRef = React.useRef<HTMLInputElement | null>(null);
   const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
 
@@ -405,7 +409,7 @@ export const DataSourceSection: React.FC<{
   };
 
   // Gaussian splat files (GS-15 premise work): a .ply / .glb
-  // file picked in the same file input is dispatched by
+  // / .spz / .sog file picked in the same file input is dispatched by
   // extension to the dedicated ingest (lib/gaussianSplat
   // Ingest.ts), which applies the 3DGS conversion rules (PLY)
   // or reuses the KHR reader (GLB) and lands in the same
@@ -413,20 +417,51 @@ export const DataSourceSection: React.FC<{
   // monochrome SH path consumes. Binary content cannot ride
   // the text state, so registration happens here, at
   // file-pick time (the BIN dispatch's shape).
-  const registerSplatGaussian = (buffer: ArrayBuffer, fileName: string) => {
+  const registerSplatGaussian = async (buffer: ArrayBuffer, fileName: string) => {
     if (isPublicLibrary) {
       setStatus(t('play.tools.publicBuildUnavailable'));
       return;
     }
-    const columns = parseGaussianSplatFile(buffer, fileName);
+    const columns = await parseGaussianSplatFileAsync(buffer, fileName);
     if (!columns) {
       setStatus(t('play.tools.dataSplatReadFailed', { max: SPLAT_INGEST_MAX_SPLATS.toLocaleString() }));
       return;
     }
+    // A file load ends any streamed session (the session
+    // would otherwise republish over this set).
+    destroyStreamedSplatSession();
     setSplatColumns(columns);
     setStatus(
-      t('play.tools.dataSplatGaussianRegistered', { format: /\.glb$/i.test(fileName) ? 'GLB' : 'PLY', count: columns.count.toLocaleString() }),
+      t('play.tools.dataSplatGaussianRegistered', { format: /\.glb$/i.test(fileName) ? 'GLB' : /\.spz$/i.test(fileName) ? 'SPZ' : /\.sog$/i.test(fileName) ? 'SOG' : 'PLY', count: columns.count.toLocaleString() }),
     );
+  };
+
+  // Streamed SOG (plan (3) unit S5): the URL entry beside
+  // the file input, shown only while the stream key is on.
+  // The session owns the splat store while it runs and
+  // fills the display progressively (coarse levels and
+  // near chunks first); a later file load or the clear
+  // button ends it.
+  const registerSplatStream = () => {
+    if (isPublicLibrary) {
+      setStatus(t('play.tools.publicBuildUnavailable'));
+      return;
+    }
+    const url = streamUrl.trim();
+    if (!url) return;
+    const session = startStreamedSplatSession({
+      url,
+      budget: config.gpgpuSplatStreamBudget,
+      onPublish: (count) => setStatus(
+        t('play.tools.dataSplatStreamRegistered', { count: count.toLocaleString() }),
+      ),
+      onError: (reason) => setStatus(
+        reason === 'retained-cap'
+          ? t('play.tools.dataSplatStreamCapExceeded')
+          : t('play.tools.dataSplatStreamFailed'),
+      ),
+    });
+    void session.load();
   };
 
   // Splat columns (Layer 1 WP7 phase C): the same text, parsed
@@ -447,6 +482,33 @@ export const DataSourceSection: React.FC<{
     setStatus(
       t('play.tools.dataSplatColumnsRegistered', { count: columns.count.toLocaleString(), colorNote: columns.hasColor ? t('play.tools.dataColorPresent') : '' }),
     );
+  };
+
+  // Gaussian splat GLB export (WC-KI16C): the write side of the
+  // splat supply, connected to the (a) export framework
+  // (lib/csgExport.ts, loaded lazily like the CSG panel does).
+  // The supply form follows the product rule — the registered
+  // columns when splats are on, otherwise the pool form — and
+  // pad texels (opacity 0) are excluded by the supply.
+  const exportSplatsGlb = async () => {
+    if (isPublicLibrary) {
+      setStatus(t('play.tools.publicBuildUnavailable'));
+      return;
+    }
+    try {
+      const { exportGaussianSplattingGlb } = await import('../lib/csgExport');
+      const out = exportGaussianSplattingGlb(config, registeredSplatColumns);
+      const blob = new Blob([out.bytes], { type: out.mime });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = out.filename;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      setStatus(t('play.tools.dataSplatExportDone', { count: out.splatCount.toLocaleString(), bytes: out.bytes.byteLength.toLocaleString() }));
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : String(e));
+    }
   };
 
   return (
@@ -490,7 +552,7 @@ export const DataSourceSection: React.FC<{
         <input
           ref={fileRef}
           type="file"
-          accept=".csv,.tsv,.txt,.json,.bin,.ply,.glb"
+          accept=".csv,.tsv,.txt,.json,.bin,.ply,.glb,.spz,.sog"
           className="hidden"
           onChange={(event) => {
             const file = event.target.files?.[0];
@@ -501,7 +563,7 @@ export const DataSourceSection: React.FC<{
               return;
             }
             if (/\.(ply|glb)$/i.test(file.name)) {
-              void file.arrayBuffer().then((buffer) => registerSplatGaussian(buffer, file.name));
+              void file.arrayBuffer().then((buffer) => void registerSplatGaussian(buffer, file.name));
               event.target.value = '';
               return;
             }
@@ -512,6 +574,23 @@ export const DataSourceSection: React.FC<{
             event.target.value = '';
           }}
         />
+        {config.gpgpuSplatStreamEnabled && (
+          <>
+            <input
+              value={streamUrl}
+              onChange={(event) => setStreamUrl(event.target.value)}
+              placeholder="https://…/lod-meta.json"
+              className="bg-white/5 border border-white/10 rounded px-2 py-2 text-xs outline-none focus:border-white/40 min-w-56"
+            />
+            <button
+              onClick={registerSplatStream}
+              disabled={!streamUrl.trim() || isPublicLibrary}
+              className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
+            >
+              {t('play.tools.dataSplatStreamLoad')}
+            </button>
+          </>
+        )}
         <button
           onClick={applySample}
           disabled={isPublicLibrary}
@@ -567,6 +646,7 @@ export const DataSourceSection: React.FC<{
         {registeredSplatColumns && (
           <button
             onClick={() => {
+              destroyStreamedSplatSession();
               setSplatColumns(null);
               setStatus(t('play.tools.dataSplatColumnsCleared'));
             }}
@@ -576,6 +656,13 @@ export const DataSourceSection: React.FC<{
             {t('play.tools.dataClearSplatColumns', { count: registeredSplatColumns.count.toLocaleString() })}
           </button>
         )}
+        <button
+          onClick={() => void exportSplatsGlb()}
+          disabled={isPublicLibrary}
+          className="px-3 py-2 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
+        >
+          {t('play.tools.dataSplatExportGlb')}
+        </button>
       </div>
       {status && <p className="text-[11px] text-white/55">{status}</p>}
       {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.publicBuildUnavailable')}</p>}
@@ -897,6 +984,16 @@ export const StateCacheSection: React.FC<{
   // operation state only — no config keys.
   const [bakeFormat, setBakeFormat] = React.useState<'v2' | 'v21'>('v2');
   const [bakeDest, setBakeDest] = React.useState<'file' | 'opfs'>('file');
+  // OPFS-FIX (plan A): OPFS *writing* needs main-thread
+  // createWritable, which Safari has never shipped (its OPFS
+  // is reads + worker sync handles only), so on such browsers
+  // every OPFS save used to fail with a raw TypeError while
+  // the destination select kept offering OPFS. Probe once:
+  // when writing is unsupported the effective destination
+  // routes to files and the select stops offering OPFS
+  // (reads from OPFS are unaffected and stay available).
+  const [opfsWriteSupport] = React.useState(() => probeOpfsWriteSupport());
+  const bakeDestEffective: 'file' | 'opfs' = bakeDest === 'opfs' && !opfsWriteSupport.supported ? 'file' : bakeDest;
   const [heldV21, setHeldV21] = React.useState<{ manifest: BakeV21Manifest; sourceName: string } | null>(null);
   // PRT (stage 3, slice S3): one PRT file holds one frame,
   // so export names a single frame of the held cache.
@@ -1235,22 +1332,42 @@ export const StateCacheSection: React.FC<{
       return;
     }
     setCkptHeld({ bytes: saved.bytes, summary: saved.summary });
-    if (bakeDest === 'opfs') {
-      try {
+    if (bakeDestEffective === 'opfs') {
+      const outcome = await attemptOpfsSave(opfsWriteSupport, async () => {
         const store = await openBakeV21OpfsStore(BAKE_V21_OPFS_BAKE_ID);
         await store.writeCheckpoint(saved.summary.frameIndex, saved.bytes);
-        setCkptOpfsFrames(await store.listCheckpoints());
+        return store;
+      });
+      if (outcome.route === 'opfs') {
+        setCkptOpfsFrames(await outcome.value.listCheckpoints());
         setCkptStatus(t('play.tools.ckptSavedOpfs', { summary: describeCkptSummary(saved.summary) }));
-      } catch (err) {
-        setCkptStatus(t('play.tools.ckptOpfsPlaceFailed', { error: err instanceof Error ? err.message : String(err) }));
+        return;
       }
+      // OPFS-FIX (plan B): a failed OPFS write falls back to
+      // the file save instead of stranding the checkpoint on
+      // a status line — the bytes download as a file, and the
+      // held copy above stays either way. The status keeps
+      // the failure (and its reason) visible.
+      download(
+        `checkpoint_frame${saved.summary.frameIndex}.bin`,
+        new Blob([saved.bytes as BlobPart], { type: 'application/octet-stream' }),
+      );
+      setCkptStatus(outcome.reason === 'write-failed'
+        ? t('play.tools.ckptOpfsFallbackSaved', { error: outcome.error instanceof Error ? outcome.error.message : String(outcome.error) })
+        : t('play.tools.ckptOpfsUnsupportedSaved'));
       return;
     }
     download(
       `checkpoint_frame${saved.summary.frameIndex}.bin`,
       new Blob([saved.bytes as BlobPart], { type: 'application/octet-stream' }),
     );
-    setCkptStatus(t('play.tools.ckptSaved', { summary: describeCkptSummary(saved.summary) }));
+    // OPFS-FIX (plan A): OPFS was the chosen destination but
+    // this environment cannot write to it, so the save was
+    // rerouted to a file above — the status says so instead
+    // of reading as an ordinary file save.
+    setCkptStatus(bakeDest === 'opfs' && !opfsWriteSupport.supported
+      ? t('play.tools.ckptOpfsUnsupportedSaved')
+      : t('play.tools.ckptSaved', { summary: describeCkptSummary(saved.summary) }));
   };
 
   const handleCheckpointRestore = () => {
@@ -1346,7 +1463,19 @@ export const StateCacheSection: React.FC<{
           }
           const filesV21 = buildStateCacheFilesV21(resultV21.manifest, resultV21.binary);
           const chunkBytes = filesV21.chunkFiles.map((c) => c.bytes);
-          if (bakeDest === 'opfs') {
+          // OPFS-FIX (plan B): the file landing is shared by
+          // the plain file destination and every OPFS fallback
+          // below — the take downloads AND is held, so a
+          // failed or refused OPFS save never costs a
+          // re-capture.
+          const saveV21ToFiles = () => {
+            download(filesV21.manifestFileName, new Blob([filesV21.manifestText], { type: 'application/json' }));
+            for (const chunk of filesV21.chunkFiles) {
+              download(chunk.fileName, new Blob([chunk.bytes as BlobPart], { type: 'application/octet-stream' }));
+            }
+            holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), t('play.tools.sourceCapturedBakeV21'));
+          };
+          if (bakeDestEffective === 'opfs') {
             try {
               const estimate = await navigator.storage.estimate();
               const totalBytes = chunkBytes.reduce((a, c) => a + c.byteLength, 0);
@@ -1355,33 +1484,47 @@ export const StateCacheSection: React.FC<{
                 totalBytes,
               );
               if (verdict.pausedQuotaLow) {
-                setStatus(t('play.tools.captureOpfsQuota', { remainingMb: Math.floor(verdict.remainingBytes / 1024 / 1024).toLocaleString(), requiredMb: Math.floor(totalBytes / 1024 / 1024).toLocaleString() }));
+                saveV21ToFiles();
+                setStatus(t('play.tools.captureV21OpfsQuotaFallbackSaved', { count: resultV21.manifest.count.toLocaleString(), frameCount: resultV21.manifest.frameCount, chunkCount: chunkBytes.length, remainingMb: Math.floor(verdict.remainingBytes / 1024 / 1024).toLocaleString(), requiredMb: Math.floor(totalBytes / 1024 / 1024).toLocaleString() }));
                 return;
               }
-              const store = await openBakeV21OpfsStore(BAKE_V21_OPFS_BAKE_ID);
-              const sealed = await commitBakeV21Generation(store, {
-                chunks: new Map(chunkBytes.map((bytes, i) => [i, bytes] as [number, Uint8Array])),
-                committedFrames: resultV21.manifest.frameCount,
-                chunkCount: chunkBytes.length,
-                framesPerChunk: BAKE_V21_FILES_FRAMES_PER_CHUNK,
-                v21Manifest: resultV21.manifest,
+              const outcome = await attemptOpfsSave(opfsWriteSupport, async () => {
+                const store = await openBakeV21OpfsStore(BAKE_V21_OPFS_BAKE_ID);
+                return commitBakeV21Generation(store, {
+                  chunks: new Map(chunkBytes.map((bytes, i) => [i, bytes] as [number, Uint8Array])),
+                  committedFrames: resultV21.manifest.frameCount,
+                  chunkCount: chunkBytes.length,
+                  framesPerChunk: BAKE_V21_FILES_FRAMES_PER_CHUNK,
+                  v21Manifest: resultV21.manifest,
+                });
               });
-              holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), t('play.tools.sourceCapturedBakeV21Opfs'));
-              setStatus(
-                t('play.tools.captureV21OpfsSaved', { count: resultV21.manifest.count.toLocaleString(), frameCount: resultV21.manifest.frameCount, generation: sealed.generation, chunkCount: chunkBytes.length }),
-              );
+              if (outcome.route === 'opfs') {
+                holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), t('play.tools.sourceCapturedBakeV21Opfs'));
+                setStatus(
+                  t('play.tools.captureV21OpfsSaved', { count: resultV21.manifest.count.toLocaleString(), frameCount: resultV21.manifest.frameCount, generation: outcome.value.generation, chunkCount: chunkBytes.length }),
+                );
+                return;
+              }
+              saveV21ToFiles();
+              setStatus(outcome.reason === 'write-failed'
+                ? t('play.tools.captureV21OpfsFallbackSaved', { count: resultV21.manifest.count.toLocaleString(), frameCount: resultV21.manifest.frameCount, chunkCount: chunkBytes.length, error: outcome.error instanceof Error ? outcome.error.message : String(outcome.error) })
+                : t('play.tools.captureV21OpfsUnsupportedSaved', { count: resultV21.manifest.count.toLocaleString(), frameCount: resultV21.manifest.frameCount, chunkCount: chunkBytes.length }));
             } catch (error) {
-              setStatus(t('play.tools.opfsSaveFailed', { error: error instanceof Error ? error.message : String(error) }));
+              // The pre-write steps themselves failed (storage
+              // estimate above all): same landing as a failed
+              // write — files + the held take, reason shown.
+              saveV21ToFiles();
+              setStatus(t('play.tools.captureV21OpfsFallbackSaved', { count: resultV21.manifest.count.toLocaleString(), frameCount: resultV21.manifest.frameCount, chunkCount: chunkBytes.length, error: error instanceof Error ? error.message : String(error) }));
             }
             return;
           }
-          download(filesV21.manifestFileName, new Blob([filesV21.manifestText], { type: 'application/json' }));
-          for (const chunk of filesV21.chunkFiles) {
-            download(chunk.fileName, new Blob([chunk.bytes as BlobPart], { type: 'application/octet-stream' }));
-          }
-          holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), t('play.tools.sourceCapturedBakeV21'));
-          setStatus(
-            t('play.tools.captureV21Saved', { count: resultV21.manifest.count.toLocaleString(), frameCount: resultV21.manifest.frameCount, chunkCount: filesV21.chunkFiles.length }),
+          saveV21ToFiles();
+          // OPFS-FIX (plan A): same reroute note as the
+          // checkpoint side — OPFS chosen but not writable
+          // here, so the take landed in files (and is held).
+          setStatus(bakeDest === 'opfs' && !opfsWriteSupport.supported
+            ? t('play.tools.captureV21OpfsUnsupportedSaved', { count: resultV21.manifest.count.toLocaleString(), frameCount: resultV21.manifest.frameCount, chunkCount: chunkBytes.length })
+            : t('play.tools.captureV21Saved', { count: resultV21.manifest.count.toLocaleString(), frameCount: resultV21.manifest.frameCount, chunkCount: filesV21.chunkFiles.length }),
           );
           return;
         }
@@ -1562,7 +1705,7 @@ export const StateCacheSection: React.FC<{
           {t('play.tools.bakeDestLabel')}
           <select value={bakeDest} disabled={busy} onChange={(event) => setBakeDest(event.target.value as 'file' | 'opfs')} className={selectClass}>
             <option value="file">{t('play.tools.bakeDestFile')}</option>
-            <option value="opfs">OPFS</option>
+            <option value="opfs" disabled={!opfsWriteSupport.supported}>{t('play.tools.bakeDestOpfs')}</option>
           </select>
         </label>
         <button
@@ -1599,6 +1742,7 @@ export const StateCacheSection: React.FC<{
         />
       </div>
       {status && <p className="text-[11px] text-white/55">{status}</p>}
+      {!opfsWriteSupport.supported && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.bakeDestOpfsUnsupported')}</p>}
       {!exportAllowed && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.stateCachePublicEditionNote')}</p>}
       {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.publicBuildUnavailable')}</p>}
       <div className="mt-5 border-t border-white/10 pt-4">

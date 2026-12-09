@@ -53,9 +53,19 @@ export interface ControlPanelContentProps {
   libraryInputRef: React.RefObject<HTMLInputElement | null>;
   handleLibraryFileChange: (event: React.ChangeEvent<HTMLInputElement>) => Promise<void>;
   onExportLibrary: () => void;
+  /** FSA-OPEN-HANDLES (optional): File System Access open-side wiring. */
+  onPickLibraryFile?: (mode: 'append' | 'replace', fallbackOpen: () => void) => void;
+  savedLibraryFileName?: string | null;
+  onReloadSavedLibraryFile?: (mode: 'append' | 'replace') => void;
+  onForgetSavedLibraryFile?: () => void;
   handleProjectFileChange: (event: React.ChangeEvent<HTMLInputElement>) => Promise<void>;
   onDismissProjectNotice: () => void;
   onExportProject: () => void;
+  /** FSA-OPEN-HANDLES (optional): File System Access open-side wiring. */
+  onPickProjectFile?: (fallbackOpen: () => void) => void;
+  savedProjectFileName?: string | null;
+  onReloadSavedProjectFile?: () => void;
+  onForgetSavedProjectFile?: () => void;
   projectInputRef: React.RefObject<HTMLInputElement | null>;
   projectManifest: ProjectManifest | null;
   projectNotice: Notice;

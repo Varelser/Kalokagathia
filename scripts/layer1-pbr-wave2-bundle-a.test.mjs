@@ -180,7 +180,8 @@ check('panel carries the seven sliders', ['gpgpuPbrSheen', 'gpgpuPbrSheenRoughne
 ].every((s) => panelSrc.includes(`updateConfig('${s}'`)));
 const registry = JSON.parse(read('lib/keyRegistry/key_registry.json'));
 const regByKey = new Map(registry.keys.map((k) => [k.key, k]));
-check('registry holds 1975 keys', registry.keyCount === 1975 && registry.keys.length === 1975);
+// re-pinned by PBR-NEXT1-STAGE1 (landing integration, 2026-12-09): 1,982 -> 1,984 keys, fingerprint 5cc4d257 -> 025cac26.
+check('registry holds 1984 keys', registry.keyCount === 1984 && registry.keys.length === 1984);
 check('registry defaults for the seven keys', regByKey.get('gpgpuPbrSheen')?.default === 0
   && regByKey.get('gpgpuPbrSheenRoughness')?.default === 0.5
   && regByKey.get('gpgpuPbrAnisotropy')?.default === 0

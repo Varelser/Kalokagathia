@@ -33,6 +33,10 @@ import * as gltfIo from 'manifold-3d/lib/gltf-io.js';
 import * as exp3mf from 'manifold-3d/lib/export-3mf.js';
 import { checkWatertightGate } from './csgGate';
 import type { CsgResultData } from './csgCore';
+import type { ParticleConfig } from '../types';
+import { buildGaussianSplattingGlb } from './gaussianSplattingExport';
+import { buildSplatExportSupply } from './gaussianSplattingSupply';
+import type { SplatColumns, SplatInputForm } from './gpgpuSplatColumns';
 
 export type CsgExportFormat = 'glb' | '3mf' | 'stl';
 
@@ -204,5 +208,41 @@ export async function exportCsgResult(
     bytes: exportCsgResultStl(result),
     filename: 'monosphere-csg-result.stl',
     mime: 'application/octet-stream',
+  };
+}
+
+/** WC-KI16C: the gaussian-splatting side of this export
+ * framework. The (c) writer (lib/gaussianSplattingExport.ts)
+ * emits a KHR_gaussian_splatting GLB; this entry supplies the
+ * splats from the product's own supply forms (pool / columns,
+ * pad texels excluded — see lib/gaussianSplattingSupply.ts)
+ * and hands the bytes back untouched: they must NOT be routed
+ * through the @gltf-transform pipelines used above, which drop
+ * the extension object on read/write (measured in the isolated
+ * prototype). The declared colour space is fixed to
+ * srgb_rec709_display by the writer (determined, WC-KI16C). */
+export interface GaussianSplattingExportOutput extends CsgExportOutput {
+  /** Splats written, after pad exclusion. */
+  splatCount: number;
+  /** Which supply form the splats came from. */
+  form: SplatInputForm;
+}
+
+export function exportGaussianSplattingGlb(
+  config: ParticleConfig,
+  columns: SplatColumns | null,
+): GaussianSplattingExportOutput {
+  const supply = buildSplatExportSupply(config, columns);
+  if (supply.count === 0) {
+    throw new Error('書き出せるスプラットがありません: 不透明度 0 の texel を除くと 0 件です');
+  }
+  const glb = buildGaussianSplattingGlb(supply.splats);
+  const bytes = glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength) as ArrayBuffer;
+  return {
+    bytes,
+    filename: 'monosphere-splats.glb',
+    mime: 'model/gltf-binary',
+    splatCount: supply.count,
+    form: supply.form,
   };
 }

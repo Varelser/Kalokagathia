@@ -1,5 +1,5 @@
 import type { ParticleConfig } from '../types';
-import { ParticleData, getSpatialCellKey } from './particleData';
+import { ParticleData } from './particleData';
 import { estimateLayerPositionApprox } from './sceneMotionEstimator';
 import type { LineData, LineProfile } from './sceneLineSystemShared';
 import { getLineBudget, getLineNeighborLimit, getLineSampleLimit, getResolvedLineProfile } from './sceneLineSystemProfile';
@@ -7,6 +7,73 @@ import { dmHash11 } from '../lib/gpgpuRandom';
 
 function getPairHash(a: number, b: number, seed: number) {
   return dmHash11(a * 12.9898 + b * 78.233 + seed * 37.719);
+}
+
+// HOTSPOT-12: reusable rebuild scratch. While the caller keeps passing
+// the same scratch, buildLineData reuses (a) the spatial-hash Map and
+// its bucket arrays, (b) the seen-pair Set, and (c) the 22 output
+// Float32Arrays, which are held at a grown-on-demand capacity (in
+// lines). Only the first lineCount lines of each array are rewritten
+// and read: LineData.count tells the renderer the valid region, and
+// the sole consumer (sceneLineSystemRender) always passes that count
+// to three.js explicitly, so the tail beyond lineCount is never drawn
+// or uploaded as geometry. The computed pairs and the filled values in
+// the valid region are identical to the allocating path, because the
+// numeric cell key below is a bijection over its range (cells outside
+// the range fall back to the legacy string key, which the same Map
+// holds under a different key type) and the numeric pair key
+// source * count + target is unique for indices < count.
+const CELL_KEY_OFFSET = 32768;
+const CELL_KEY_STRIDE = 65536;
+function packCellKey(cellX: number, cellY: number, cellZ: number): number | null {
+  if (cellX < -CELL_KEY_OFFSET || cellX >= CELL_KEY_OFFSET || cellY < -CELL_KEY_OFFSET || cellY >= CELL_KEY_OFFSET || cellZ < -CELL_KEY_OFFSET || cellZ >= CELL_KEY_OFFSET) return null;
+  return (cellX + CELL_KEY_OFFSET) + (cellY + CELL_KEY_OFFSET) * CELL_KEY_STRIDE + (cellZ + CELL_KEY_OFFSET) * CELL_KEY_STRIDE * CELL_KEY_STRIDE;
+}
+
+export type LineDataScratch = {
+  cells: Map<number | string, number[]>;
+  usedCellKeys: Array<number | string>;
+  seen: Set<number>;
+  classic: Omit<LineData['classic'], 'count'> | null;
+  brush: Omit<LineData['brush'], 'count'> | null;
+  capacity: number;
+};
+
+export function createLineDataScratch(): LineDataScratch {
+  return { cells: new Map(), usedCellKeys: [], seen: new Set(), classic: null, brush: null, capacity: 0 };
+}
+
+function allocateLineArrays(capacityLines: number) {
+  const lineCount = capacityLines;
+  const brushVertexCount = lineCount * 6;
+  return {
+    classic: {
+      aPosA: new Float32Array(lineCount * 2 * 3),
+      aOffA: new Float32Array(lineCount * 2 * 3),
+      aData1A: new Float32Array(lineCount * 2 * 4),
+      aData2A: new Float32Array(lineCount * 2 * 4),
+      aData3A: new Float32Array(lineCount * 2 * 4),
+      aPosB: new Float32Array(lineCount * 2 * 3),
+      aOffB: new Float32Array(lineCount * 2 * 3),
+      aData1B: new Float32Array(lineCount * 2 * 4),
+      aData2B: new Float32Array(lineCount * 2 * 4),
+      aData3B: new Float32Array(lineCount * 2 * 4),
+      aMix: new Float32Array(lineCount * 2),
+    },
+    brush: {
+      aPosA: new Float32Array(brushVertexCount * 3),
+      aOffA: new Float32Array(brushVertexCount * 3),
+      aData1A: new Float32Array(brushVertexCount * 4),
+      aData2A: new Float32Array(brushVertexCount * 4),
+      aData3A: new Float32Array(brushVertexCount * 4),
+      aPosB: new Float32Array(brushVertexCount * 3),
+      aOffB: new Float32Array(brushVertexCount * 3),
+      aData1B: new Float32Array(brushVertexCount * 4),
+      aData2B: new Float32Array(brushVertexCount * 4),
+      aData3B: new Float32Array(brushVertexCount * 4),
+      aLineCoord: new Float32Array(brushVertexCount * 2),
+    },
+  };
 }
 
 function getCandidateScore(profile: LineProfile, point: { x: number; y: number; z: number }, candidate: { x: number; y: number; z: number }, distSq: number, searchDistance: number, globalRadius: number) {
@@ -22,30 +89,47 @@ function getCandidateScore(profile: LineProfile, point: { x: number; y: number; 
   return { gate, score: dist * (1 + planeDelta * profile.planarBias + radialDelta * profile.radialBias) + (1 - gate) * searchDistance * (0.12 + profile.gateFreq * 0.36) };
 }
 
-export function buildLineData(config: ParticleConfig, layerIndex: 2 | 3, particleData: ParticleData, globalRadius: number, connectionDistance: number, sampleTime: number): LineData | null {
+export function buildLineData(config: ParticleConfig, layerIndex: 2 | 3, particleData: ParticleData, globalRadius: number, connectionDistance: number, sampleTime: number, scratch?: LineDataScratch): LineData | null {
   if (!particleData || particleData.count === 0) return null;
   const lineProfile = getResolvedLineProfile(config, layerIndex);
   const getEstimatedLinePosition = (index: number) => estimateLayerPositionApprox({ config, layerIndex, particleData, index, globalRadius, time: sampleTime });
   const maxLines = Math.max(40, Math.floor(getLineBudget(config.renderQuality, particleData.count) * lineProfile.budgetMul));
   const searchDistance = Math.max(1, connectionDistance * lineProfile.searchMul);
   const cellSize = Math.max(searchDistance, 1);
-  const cells = new Map<string, number[]>();
+  const cells: Map<number | string, number[]> = scratch ? scratch.cells : new Map();
+  const usedCellKeys: Array<number | string> = scratch ? scratch.usedCellKeys : [];
+  if (scratch) {
+    for (const key of usedCellKeys) {
+      const bucket = cells.get(key);
+      if (bucket) bucket.length = 0;
+    }
+    usedCellKeys.length = 0;
+  }
+  const cellKeyOf = (cellX: number, cellY: number, cellZ: number): number | string => packCellKey(cellX, cellY, cellZ) ?? `${cellX}:${cellY}:${cellZ}`;
   const sampleLimit = Math.max(180, Math.floor(getLineSampleLimit(config.renderQuality) * lineProfile.sampleMul));
   const sampleStep = Math.max(1, Math.ceil(particleData.count / sampleLimit));
   const maxNeighborsPerParticle = Math.max(1, getLineNeighborLimit(config.renderQuality) + lineProfile.neighborBonus);
   const sampledPoints: Array<{ particleIndex: number; point: ReturnType<typeof getEstimatedLinePosition> }> = [];
   for (let particleIndex = 0; particleIndex < particleData.count; particleIndex += sampleStep) {
     const point = getEstimatedLinePosition(particleIndex);
-    const key = getSpatialCellKey(point.x, point.y, point.z, cellSize);
-    const bucket = cells.get(key) || [];
-    bucket.push(sampledPoints.length);
-    cells.set(key, bucket);
     sampledPoints.push({ particleIndex, point });
+  }
+  for (let sampledIndex = 0; sampledIndex < sampledPoints.length; sampledIndex += 1) {
+    const point = sampledPoints[sampledIndex]!.point;
+    const key = cellKeyOf(Math.floor(point.x / cellSize), Math.floor(point.y / cellSize), Math.floor(point.z / cellSize));
+    let bucket = cells.get(key);
+    if (!bucket) {
+      bucket = [];
+      cells.set(key, bucket);
+    }
+    if (bucket.length === 0) usedCellKeys.push(key);
+    bucket.push(sampledIndex);
   }
   if (sampledPoints.length < 2) return null;
   const points = sampledPoints.map(({ point }) => point);
   const pairs: Array<[number, number]> = [];
-  const seen = new Set<string>();
+  const seen: Set<number> = scratch ? scratch.seen : new Set();
+  if (scratch) seen.clear();
   for (let index = 0; index < sampledPoints.length && pairs.length < maxLines; index += 1) {
     const point = points[index];
     if (!point) continue;
@@ -56,7 +140,7 @@ export function buildLineData(config: ParticleConfig, layerIndex: 2 | 3, particl
     const baseCellZ = Math.floor(point.z / cellSize);
     const candidates: Array<{ index: number; distSq: number; score: number }> = [];
     for (let dx = -1; dx <= 1; dx += 1) for (let dy = -1; dy <= 1; dy += 1) for (let dz = -1; dz <= 1; dz += 1) {
-      const bucket = cells.get(`${baseCellX + dx}:${baseCellY + dy}:${baseCellZ + dz}`);
+      const bucket = cells.get(cellKeyOf(baseCellX + dx, baseCellY + dy, baseCellZ + dz));
       if (!bucket) continue;
       for (const candidateIndex of bucket) {
         if (candidateIndex <= index) continue;
@@ -77,7 +161,7 @@ export function buildLineData(config: ParticleConfig, layerIndex: 2 | 3, particl
       if (pairs.length >= maxLines) return;
       const targetParticleIndex = sampledPoints[candidate.index]?.particleIndex;
       if (targetParticleIndex === undefined) return;
-      const pairKey = `${sourceParticleIndex}:${targetParticleIndex}`;
+      const pairKey = sourceParticleIndex * particleData.count + targetParticleIndex;
       if (seen.has(pairKey)) return;
       seen.add(pairKey);
       pairs.push([sourceParticleIndex, targetParticleIndex]);
@@ -85,29 +169,29 @@ export function buildLineData(config: ParticleConfig, layerIndex: 2 | 3, particl
   }
   const lineCount = pairs.length;
   if (lineCount === 0) return null;
-  const aPosA = new Float32Array(lineCount * 2 * 3);
-  const aOffA = new Float32Array(lineCount * 2 * 3);
-  const aData1A = new Float32Array(lineCount * 2 * 4);
-  const aData2A = new Float32Array(lineCount * 2 * 4);
-  const aData3A = new Float32Array(lineCount * 2 * 4);
-  const aPosB = new Float32Array(lineCount * 2 * 3);
-  const aOffB = new Float32Array(lineCount * 2 * 3);
-  const aData1B = new Float32Array(lineCount * 2 * 4);
-  const aData2B = new Float32Array(lineCount * 2 * 4);
-  const aData3B = new Float32Array(lineCount * 2 * 4);
-  const aMix = new Float32Array(lineCount * 2);
+  let classicArrays: Omit<LineData['classic'], 'count'>;
+  let brushArrays: Omit<LineData['brush'], 'count'>;
+  if (scratch) {
+    if (!scratch.classic || !scratch.brush || scratch.capacity < lineCount) {
+      // Grow-only capacity: first build sizes exactly, later growth
+      // adds 25% headroom so ordinary lineCount fluctuation around a
+      // scene's natural level stops reallocating after warm-up.
+      const capacity = scratch.classic ? Math.max(lineCount, Math.ceil(scratch.capacity * 1.25)) : lineCount;
+      const allocated = allocateLineArrays(capacity);
+      scratch.classic = allocated.classic;
+      scratch.brush = allocated.brush;
+      scratch.capacity = capacity;
+    }
+    classicArrays = scratch.classic;
+    brushArrays = scratch.brush;
+  } else {
+    const allocated = allocateLineArrays(lineCount);
+    classicArrays = allocated.classic;
+    brushArrays = allocated.brush;
+  }
+  const { aPosA, aOffA, aData1A, aData2A, aData3A, aPosB, aOffB, aData1B, aData2B, aData3B, aMix } = classicArrays;
   const brushVertexCount = lineCount * 6;
-  const bPosA = new Float32Array(brushVertexCount * 3);
-  const bOffA = new Float32Array(brushVertexCount * 3);
-  const bData1A = new Float32Array(brushVertexCount * 4);
-  const bData2A = new Float32Array(brushVertexCount * 4);
-  const bData3A = new Float32Array(brushVertexCount * 4);
-  const bPosB = new Float32Array(brushVertexCount * 3);
-  const bOffB = new Float32Array(brushVertexCount * 3);
-  const bData1B = new Float32Array(brushVertexCount * 4);
-  const bData2B = new Float32Array(brushVertexCount * 4);
-  const bData3B = new Float32Array(brushVertexCount * 4);
-  const bLineCoord = new Float32Array(brushVertexCount * 2);
+  const { aPosA: bPosA, aOffA: bOffA, aData1A: bData1A, aData2A: bData2A, aData3A: bData3A, aPosB: bPosB, aOffB: bOffB, aData1B: bData1B, aData2B: bData2B, aData3B: bData3B, aLineCoord: bLineCoord } = brushArrays;
   const brushTemplate: Array<[number, number]> = [[0, -1], [0, 1], [1, 1], [0, -1], [1, 1], [1, -1]];
   for (let index = 0; index < lineCount; index += 1) {
     const pair = pairs[index];
@@ -146,7 +230,7 @@ export function buildLineData(config: ParticleConfig, layerIndex: 2 | 3, particl
     }
   }
   return {
-    classic: { aPosA, aOffA, aData1A, aData2A, aData3A, aPosB, aOffB, aData1B, aData2B, aData3B, aMix, count: lineCount },
-    brush: { aPosA: bPosA, aOffA: bOffA, aData1A: bData1A, aData2A: bData2A, aData3A: bData3A, aPosB: bPosB, aOffB: bOffB, aData1B: bData1B, aData2B: bData2B, aData3B: bData3B, aLineCoord: bLineCoord, count: brushVertexCount },
+    classic: { ...classicArrays, count: lineCount },
+    brush: { ...brushArrays, count: brushVertexCount },
   };
 }

@@ -70,7 +70,7 @@ check('registry holds the 4 hair keys with the sheet defaults',
   byKey.get('gpgpuHairMelanin')?.default === 0.6 &&
   byKey.get('gpgpuHairPheomelanin')?.default === 0 &&
   byKey.get('gpgpuHairTilt')?.default === -2 &&
-  reg.keyCount === 1975, `keyCount=${reg.keyCount}`);
+  reg.keyCount === 1984, `keyCount=${reg.keyCount}`); // re-pinned by PBR-NEXT1-STAGE1 (landing integration, 2026-12-09): 1,982 -> 1,984 keys
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

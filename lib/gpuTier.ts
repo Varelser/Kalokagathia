@@ -335,6 +335,20 @@ export function getMaxGpgpuTexSize(tier?: GpuTier): number {
   return GPGPU_TEX_SIZE_CAPS[tier ?? resolveEffectiveTierSync()];
 }
 
+/**
+ * Smallest power-of-two square side that holds `count` texels, clamped
+ * to [2, getMaxGpgpuTexSize()]. Moved here from
+ * components/useGpgpuRuntime.ts in the BUNDLE-03 scene-gpgpu cut (the
+ * tex-size caps above arrived in the 2026-11-14 perf stage-2 split);
+ * useGpgpuRuntime re-exports it for existing importers.
+ */
+export function getTexSize(count: number): number {
+  const side = Math.ceil(Math.sqrt(count));
+  let s = 1;
+  while (s < side) s <<= 1;
+  return Math.min(Math.max(s, 2), getMaxGpgpuTexSize());
+}
+
 let detectionStarted = false;
 
 /** Run detection once (subsequent calls are no-ops). Safe anywhere. */

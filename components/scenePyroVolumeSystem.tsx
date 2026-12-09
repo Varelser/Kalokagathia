@@ -132,6 +132,10 @@ export const PyroVolumeSystem: React.FC<Props> = React.memo(({ config, pyroFeedR
   React.useEffect(() => { if (active) resetSharedFrameIndex(); }, [active]);
 
   const geometry = React.useMemo(() => (active ? new THREE.BoxGeometry(2, 2, 2) : null), [active]);
+  // HOTSPOT-25: held scratch for getDrawingBufferSize (was a new
+  // THREE.Vector2 per frame while a depth source is live). Both
+  // components are written unconditionally by the call.
+  const dbSizeScratchRef = React.useRef(new THREE.Vector2());
   React.useEffect(() => () => { geometry?.dispose(); }, [geometry]);
 
   const depthSource = useSceneDepthSource();
@@ -187,7 +191,7 @@ export const PyroVolumeSystem: React.FC<Props> = React.memo(({ config, pyroFeedR
       const fwd = new THREE.Vector3();
       camera.getWorldDirection(fwd);
       (u.uCamForward.value as THREE.Vector3).copy(fwd);
-      const dbSize = gl.getDrawingBufferSize(new THREE.Vector2());
+      const dbSize = gl.getDrawingBufferSize(dbSizeScratchRef.current);
       (u.uResolution.value as THREE.Vector2).set(Math.max(1, dbSize.x), Math.max(1, dbSize.y));
     } else {
       u.uSceneDepth.value = null;

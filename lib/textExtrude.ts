@@ -29,7 +29,7 @@
 // Nothing here imports the CSG client or three, so the module
 // runs under the plain-node test loader unchanged.
 
-import opentype, { type Font, type Glyph, type PathCommand } from 'opentype.js';
+import type { Font, Glyph, PathCommand } from 'opentype.js';
 import { PATH_ARC_EPSILON } from './pathGeometry';
 import {
   classifyContours,
@@ -77,13 +77,51 @@ function nameOf(font: Font, key: string): string {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Lazy opentype.js loading (BUNDLE-02-OPENTYPE): the library is
+// only needed at the moment the user picks a font file, so it is
+// imported on demand instead of sitting in the initial module
+// graph. The in-flight promise is cached for the session — the
+// first parse pays the chunk fetch, later parses reuse the
+// loaded module and concurrent parses share one fetch — but a
+// FAILED load is not cached: the cache entry is dropped so the
+// next call retries (a transient fetch failure stays
+// recoverable). The pattern matches the product's existing
+// dynamic imports (e.g. `await import('jszip')`).
+// ---------------------------------------------------------------------------
+
+let opentypeModulePromise: Promise<typeof import('opentype.js')> | null = null;
+
+function loadOpentype(): Promise<typeof import('opentype.js')> {
+  if (!opentypeModulePromise) {
+    opentypeModulePromise = import('opentype.js').catch((err) => {
+      opentypeModulePromise = null; // do not cache a failure — allow retry
+      throw err;
+    });
+  }
+  return opentypeModulePromise;
+}
+
 /** Parse font bytes (TTF / OTF) with opentype.js. Any failure —
  *  not a font, a font collection, a format opentype.js does not
  *  support (e.g. WOFF2) — is refused with a reason; nothing is
- *  repaired or substituted. */
-export function parseTextExtrudeFont(buffer: ArrayBuffer): ParseTextExtrudeFontResult {
+ *  repaired or substituted. The library itself is loaded lazily
+ *  (see loadOpentype above); a load failure is refused with a
+ *  reason too — this function never throws. The empty-buffer
+ *  check runs BEFORE the load, so an empty file never pays the
+ *  chunk fetch. */
+export async function parseTextExtrudeFont(buffer: ArrayBuffer): Promise<ParseTextExtrudeFontResult> {
   if (!buffer || buffer.byteLength === 0) {
     return { ok: false, reason: 'フォントファイルが空です。' };
+  }
+  let opentype: (typeof import('opentype.js'))['default'];
+  try {
+    ({ default: opentype } = await loadOpentype());
+  } catch {
+    return {
+      ok: false,
+      reason: 'フォント解析ライブラリの読み込みに失敗しました。通信環境を確認して、もう一度ファイルを選んでください。',
+    };
   }
   let font: Font;
   try {

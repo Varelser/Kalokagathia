@@ -105,6 +105,13 @@ const spinQuat = new THREE.Quaternion();
 const scaleVec = new THREE.Vector3();
 const matrix = new THREE.Matrix4();
 const color = new THREE.Color();
+// HOTSPOT-10: InstancedMesh.setColorAt copies the colour values into the
+// instanceColor array (it does not retain the Color object), and the
+// shell-bias target vector is only read by lerp(), so module scratch
+// objects reused per instance yield identical stored values without a
+// clone() allocation per instance per frame.
+const instanceColorScratch = new THREE.Color();
+const shellScratch = new THREE.Vector3();
 
 function hash(v: number) { return dmHash11(v * 127.13 + 19.37); }
 function signedHash(v: number) { return hash(v) * 2 - 1; }
@@ -263,7 +270,7 @@ export const VoxelLatticeSystem: React.FC<{ config: ParticleConfig; layerIndex: 
       if (outward.lengthSq() < 1e-5) outward.copy(upAxis);
       outward.normalize();
       if (profile.shellBias !== 0) {
-        snapped.lerp(outward.clone().multiplyScalar(tempPos.length() + globalRadius * 0.04), profile.shellBias * 0.22);
+        snapped.lerp(shellScratch.copy(outward).multiplyScalar(tempPos.length() + globalRadius * 0.04), profile.shellBias * 0.22);
       }
       if (profile.planarBias !== 0) {
         snapped.y *= 1 - profile.planarBias * 0.45;
@@ -326,7 +333,7 @@ export const VoxelLatticeSystem: React.FC<{ config: ParticleConfig; layerIndex: 
       );
       matrix.compose(snapped, quat, scaleVec);
       mesh.setMatrixAt(i, matrix);
-      mesh.setColorAt(i, style.color.clone().offsetHSL(profile.hueShift, 0, profile.lightnessShift + signedHash(i + 13.7) * 0.06));
+      mesh.setColorAt(i, instanceColorScratch.copy(style.color).offsetHSL(profile.hueShift, 0, profile.lightnessShift + signedHash(i + 13.7) * 0.06));
     }
 
     mesh.instanceMatrix.needsUpdate = true;

@@ -79,7 +79,9 @@ function applyMotionEstimate(
       input.y + helixY,
       Math.sin(angle) * radial,
     );
-    tempMotion.addScaledVector(input.clone().normalize(), amp * 0.08 * Math.sin(timePhase * 1.3 + variant * 4));
+    // HOTSPOT-10: tempDir is not live in this branch; copy+normalize yields
+    // exactly the same values as the previous input.clone().normalize().
+    tempMotion.addScaledVector(tempDir.copy(input).normalize(), amp * 0.08 * Math.sin(timePhase * 1.3 + variant * 4));
   } else if (group === 3) {
     const sx = Math.sin(timePhase * (1.0 + rnd) + input.y * 0.01 * freq);
     const sy = Math.sin(timePhase * (1.3 + variant) + input.z * 0.01 * ctx.octaveMult);
@@ -142,6 +144,34 @@ function getEstimatorResolutions(config: ParticleConfig, layerIndex: 2 | 3): Est
   return resolved;
 }
 
+// HOTSPOT-10: per-call scratch for estimateLayerPositionApprox. The
+// estimator is synchronous and never re-enters itself, and every value
+// below is fully rewritten on each call before it is read, so reusing
+// module-level scratch changes no arithmetic: the sequence of floating
+// point operations is identical to the previous per-call allocations.
+// The returned position remains a fresh Vector3 per call because callers
+// retain and mutate it (e.g. the membrane runtime adds into it).
+const estBase = new THREE.Vector3();
+const estOffset = new THREE.Vector3();
+const estWind = new THREE.Vector3();
+const estRouteWind = new THREE.Vector3();
+const estAnimatedOffset = new THREE.Vector3();
+const estOrbit = new THREE.Vector3();
+const estWarpSeed = new THREE.Vector3();
+const estWarpSeed2 = new THREE.Vector3();
+const estWarp1 = new THREE.Vector3();
+const estWarp2 = new THREE.Vector3();
+const estGraphSrc = new THREE.Vector3();
+const estDragTarget = new THREE.Vector3();
+const estCtx: MotionEstimateContext = {
+  timePhase: 0, amp: 0, freq: 0, speed: 0, phase: 0, rnd: 0, variant: 0, lifeJitter: 0,
+  noiseScale: 0, evolution: 0, complexity: 0, fluidForce: 0, fidelity: 0, octaveMult: 0, wind: estWind,
+};
+const estRouteCtx: MotionEstimateContext = {
+  timePhase: 0, amp: 0, freq: 0, speed: 0, phase: 0, rnd: 0, variant: 0, lifeJitter: 0,
+  noiseScale: 0, evolution: 0, complexity: 0, fluidForce: 0, fidelity: 0, octaveMult: 0, wind: estRouteWind,
+};
+
 export function estimateLayerPositionApprox({
   config,
   layerIndex,
@@ -161,12 +191,12 @@ export function estimateLayerPositionApprox({
   const variant = particleData.d3[index * 4 + 2] ?? 0;
   const spawnOffset = particleData.d3[index * 4 + 0] ?? 0;
 
-  const base = new THREE.Vector3(
+  const base = estBase.set(
     particleData.pos[index * 3 + 0] * radiusScale * globalRadius,
     particleData.pos[index * 3 + 1] * radiusScale * globalRadius,
     particleData.pos[index * 3 + 2] * radiusScale * globalRadius,
   );
-  const offset = new THREE.Vector3(
+  const offset = estOffset.set(
     particleData.off[index * 3 + 0],
     particleData.off[index * 3 + 1],
     particleData.off[index * 3 + 2],
@@ -206,7 +236,7 @@ export function estimateLayerPositionApprox({
   const spinX = isLayer2 ? config.layer2SpinX : config.layer3SpinX;
   const spinY = isLayer2 ? config.layer2SpinY : config.layer3SpinY;
   const spinZ = isLayer2 ? config.layer2SpinZ : config.layer3SpinZ;
-  const wind = new THREE.Vector3(
+  const wind = estWind.set(
     isLayer2 ? config.layer2WindX : config.layer3WindX,
     isLayer2 ? config.layer2WindY : config.layer3WindY,
     isLayer2 ? config.layer2WindZ : config.layer3WindZ,
@@ -214,33 +244,33 @@ export function estimateLayerPositionApprox({
 
   const orbitPhase = time * Math.max(0, orbitSpeed);
   const emitterPulse = 1 + Math.sin(time * Math.max(0.05, orbitSpeed || 0.5) * 1.6 + phase) * emitterPulseAmount;
-  const animatedOffset = offset.clone().multiplyScalar(emitterPulse).applyAxisAngle(upAxis, orbitPhase);
+  const animatedOffset = estAnimatedOffset.copy(offset).multiplyScalar(emitterPulse).applyAxisAngle(upAxis, orbitPhase);
   // Emitter orbit path (B3): mirrors the vertex shader — 'orbit' is
   // the legacy circle, lissajous/figure8 use Kinetix's trajectories.
   const orbitPath = isLayer2 ? config.layer2EmitterOrbitPath : config.layer3EmitterOrbitPath;
   if (orbitPath === 'figure8') {
     const w = orbitPhase * 1.8;
-    animatedOffset.add(new THREE.Vector3(
+    animatedOffset.add(estOrbit.set(
       Math.sin(w) * orbitRadius,
       Math.sin(w * 2) * orbitRadius * 0.45,
       Math.cos(w) * orbitRadius * 0.5,
     ));
   } else if (orbitPath === 'lissajous') {
     const w = orbitPhase * 1.8;
-    animatedOffset.add(new THREE.Vector3(
+    animatedOffset.add(estOrbit.set(
       Math.sin(w * 1.5) * orbitRadius,
       Math.cos(w) * orbitRadius * 0.65,
       Math.sin(w * 2) * orbitRadius * 0.7,
     ));
   } else {
-    animatedOffset.add(new THREE.Vector3(
+    animatedOffset.add(estOrbit.set(
       Math.cos(orbitPhase) * orbitRadius,
       Math.sin(orbitPhase * 0.5) * orbitRadius * 0.25,
       Math.sin(orbitPhase) * orbitRadius,
     ));
   }
 
-  const position = base.clone().add(animatedOffset);
+  const position = new THREE.Vector3().copy(base).add(animatedOffset);
   // Domain warp mirror: same two-octave noise displacement at the stack
   // input as the vertex shader (time drift approximated).
   if (layerIndex === 2 || layerIndex === 3) {
@@ -248,15 +278,15 @@ export function estimateLayerPositionApprox({
     if (warpOn) {
       const warpAmount = isLayer2 ? config.layer2WarpAmount : config.layer3WarpAmount;
       const warpScale = isLayer2 ? config.layer2WarpScale : config.layer3WarpScale;
-      const wp = new THREE.Vector3(
+      const wp = estWarpSeed.set(
         position.x * warpScale + rnd * 7.31,
         position.y * warpScale + rnd * 3.77,
         position.z * warpScale + rnd * 9.13 + time * 0.05,
       );
-      const w1 = new THREE.Vector3();
+      const w1 = estWarp1;
       noiseVec3(w1, wp);
-      const w2 = new THREE.Vector3();
-      noiseVec3(w2, new THREE.Vector3(wp.x * 2.3 + 5.2 + time * 0.03, wp.y * 2.3 + 1.3, wp.z * 2.3 + 2.8));
+      const w2 = estWarp2;
+      noiseVec3(w2, estWarpSeed2.set(wp.x * 2.3 + 5.2 + time * 0.03, wp.y * 2.3 + 1.3, wp.z * 2.3 + 2.8));
       position.addScaledVector(w1, warpAmount * 0.6667);
       position.addScaledVector(w2, warpAmount * 0.3333);
     }
@@ -269,10 +299,22 @@ export function estimateLayerPositionApprox({
     position.z * 0.012 * noiseScale + rnd * 9 + timePhase * 0.23,
   );
 
-  const estimateCtx: MotionEstimateContext = {
-    timePhase, amp, freq, speed, phase, rnd, variant, lifeJitter,
-    noiseScale, evolution, complexity, fluidForce, fidelity, octaveMult, wind,
-  };
+  const estimateCtx: MotionEstimateContext = estCtx;
+  estimateCtx.timePhase = timePhase;
+  estimateCtx.amp = amp;
+  estimateCtx.freq = freq;
+  estimateCtx.speed = speed;
+  estimateCtx.phase = phase;
+  estimateCtx.rnd = rnd;
+  estimateCtx.variant = variant;
+  estimateCtx.lifeJitter = lifeJitter;
+  estimateCtx.noiseScale = noiseScale;
+  estimateCtx.evolution = evolution;
+  estimateCtx.complexity = complexity;
+  estimateCtx.fluidForce = fluidForce;
+  estimateCtx.fidelity = fidelity;
+  estimateCtx.octaveMult = octaveMult;
+  estimateCtx.wind = wind;
   // Cross-layer motion routing (stage 2, method A): the source layer's
   // stack runs on the position before this layer's own motion, mirroring
   // the routed pre-stage in the vertex shader.
@@ -281,24 +323,26 @@ export function estimateLayerPositionApprox({
     if (route) {
       const srcIs2 = route.sourceLayer === 2;
       const routeSpeed = (srcIs2 ? config.layer2FlowSpeed : config.layer3FlowSpeed) * speedMult;
-      const routeCtx: MotionEstimateContext = {
-        timePhase: time * (0.4 + routeSpeed * 18) + phase * 0.5 + spawnOffset * Math.PI * 2,
-        amp: (srcIs2 ? config.layer2FlowAmplitude : config.layer3FlowAmplitude) * ampMult,
-        freq: (srcIs2 ? config.layer2FlowFrequency : config.layer3FlowFrequency) * freqMult,
-        speed: routeSpeed,
-        phase, rnd, variant, lifeJitter,
-        noiseScale: srcIs2 ? config.layer2NoiseScale : config.layer3NoiseScale,
-        evolution: srcIs2 ? config.layer2Evolution : config.layer3Evolution,
-        complexity: srcIs2 ? config.layer2Complexity : config.layer3Complexity,
-        fluidForce: srcIs2 ? config.layer2FluidForce : config.layer3FluidForce,
-        fidelity: srcIs2 ? config.layer2Fidelity : config.layer3Fidelity,
-        octaveMult: srcIs2 ? config.layer2OctaveMult : config.layer3OctaveMult,
-        wind: new THREE.Vector3(
-          srcIs2 ? config.layer2WindX : config.layer3WindX,
-          srcIs2 ? config.layer2WindY : config.layer3WindY,
-          srcIs2 ? config.layer2WindZ : config.layer3WindZ,
-        ),
-      };
+      const routeCtx: MotionEstimateContext = estRouteCtx;
+      routeCtx.timePhase = time * (0.4 + routeSpeed * 18) + phase * 0.5 + spawnOffset * Math.PI * 2;
+      routeCtx.amp = (srcIs2 ? config.layer2FlowAmplitude : config.layer3FlowAmplitude) * ampMult;
+      routeCtx.freq = (srcIs2 ? config.layer2FlowFrequency : config.layer3FlowFrequency) * freqMult;
+      routeCtx.speed = routeSpeed;
+      routeCtx.phase = phase;
+      routeCtx.rnd = rnd;
+      routeCtx.variant = variant;
+      routeCtx.lifeJitter = lifeJitter;
+      routeCtx.noiseScale = srcIs2 ? config.layer2NoiseScale : config.layer3NoiseScale;
+      routeCtx.evolution = srcIs2 ? config.layer2Evolution : config.layer3Evolution;
+      routeCtx.complexity = srcIs2 ? config.layer2Complexity : config.layer3Complexity;
+      routeCtx.fluidForce = srcIs2 ? config.layer2FluidForce : config.layer3FluidForce;
+      routeCtx.fidelity = srcIs2 ? config.layer2Fidelity : config.layer3Fidelity;
+      routeCtx.octaveMult = srcIs2 ? config.layer2OctaveMult : config.layer3OctaveMult;
+      routeCtx.wind = estRouteWind.set(
+        srcIs2 ? config.layer2WindX : config.layer3WindX,
+        srcIs2 ? config.layer2WindY : config.layer3WindY,
+        srcIs2 ? config.layer2WindZ : config.layer3WindZ,
+      );
       applyMotionEstimate(position, route.codes[0], routeCtx, tempChainB);
       position.copy(tempChainB);
       if (route.codes[1] >= 0) {
@@ -311,7 +355,7 @@ export function estimateLayerPositionApprox({
       }
     }
   }
-  const graphSrc = position.clone();
+  const graphSrc = estGraphSrc.copy(position);
   applyMotionEstimate(position, motionType, estimateCtx, tempChainA);
   let motionResult = tempChainA;
   const [chainType2, chainType3] = getEstimatorResolutions(config, layerIndex).chain;
@@ -400,7 +444,7 @@ export function estimateLayerPositionApprox({
     tempWindDir.normalize();
     position.addScaledVector(tempWindDir, trailDrift * 18 * burstEnvelope);
   }
-  position.lerp(base.clone().add(animatedOffset), THREE.MathUtils.clamp(trailDrag * 0.16, 0, 0.65));
+  position.lerp(estDragTarget.copy(base).add(animatedOffset), THREE.MathUtils.clamp(trailDrag * 0.16, 0, 0.65));
 
   if (spinX !== 0) position.applyAxisAngle(xAxis, spinX * time);
   if (spinY !== 0) position.applyAxisAngle(yAxis, spinY * time);

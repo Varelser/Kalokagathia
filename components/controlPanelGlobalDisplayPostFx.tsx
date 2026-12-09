@@ -580,6 +580,17 @@ export const GlobalDisplayPostFxSection: React.FC<GlobalDisplayEffectsSharedProp
             {t('global.postFx.svgfNote')}
           </div>
         )}
+        <Toggle
+          label="TAA Temporal Anti-Aliasing"
+          value={config.postTaaEnabled}
+          options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+          onChange={(v) => updateConfig('postTaaEnabled', v)}
+        />
+        {config.postTaaEnabled && (
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+            {t('global.postFx.taaNote')}
+          </div>
+        )}
         {config.postMicroContrastEnabled && (
           <Slider label="Micro Contrast Strength" value={config.postMicroContrastStrength} min={0} max={2} step={0.05} onChange={(v) => updateConfig('postMicroContrastStrength', v)} />
         )}

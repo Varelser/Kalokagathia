@@ -35,6 +35,12 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   // Phase 3B): default off — the stock fragment renders
   // byte-identically until the user opts in.
   gpgpuSplatAaEnabled: false,
+  // Distance LOD (plan (3) unit S4): default off — the
+  // splat supply stays byte-identical until opted in.
+  gpgpuSplatLodEnabled: false,
+  gpgpuSplatLodDistance: 1,
+  gpgpuSplatStreamEnabled: false,
+  gpgpuSplatStreamBudget: 1048576,
   gpgpuSplatSh1Enabled: false,
   gpgpuSplatScale: 1,
   gpgpuSplatOpacity: 1,
@@ -227,6 +233,7 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   // before this key existed.
   gpgpuPipelineGraph: '',
   gpgpuPipelineGroupAssets: '',
+  gpgpuPipelineGraphDefinitions: '',
   gpgpuRuleEvalInterval: 1,
   gpgpuGroupRef: '',
   gpgpuGroupKillEnabled: false,
@@ -1476,6 +1483,8 @@ f 8 1 105`,
   gpgpuPbrRenderAdaptiveTau: 0.03,
   gpgpuPbrRenderDenoise: false,
   gpgpuPbrRenderBvh: false,
+  gpgpuSubgroupsFastPath: false,
+  gpgpuF16Storage: false,
   gpgpuPbrRenderStrandCurves: false,
   gpgpuHairRoughness: 0.3,
   gpgpuHairMelanin: 0.6,
@@ -1488,6 +1497,7 @@ f 8 1 105`,
   gpgpuPbrRenderCausticMode: 'approx' as const,
   gpgpuPbrRenderCausticScale: 1450,
   gpgpuPbrLightPreset: 'single' as const,
+  gpgpuPbrLights: '',
   gpgpuPbrFogEnabled: false,
   gpgpuPbrFogColor: '#f4f6f9',
   gpgpuPbrFogDensity: 0.03,

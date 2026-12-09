@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "05d46c334eb0df56cecd732f94dc1a929fa878e2e6d8441dcdc97728e8d539a6",
-  "keyCount": 1975,
+  "fingerprint": "025cac266a0fecb6d5be286d17a770f0fab89714440b6c7cb5b8273fb5710f4b",
+  "keyCount": 1984,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -304,6 +304,7 @@
     "gpgpuEnabled",
     "gpgpuExecutionPreference",
     "gpgpuExtensionsEnabled",
+    "gpgpuF16Storage",
     "gpgpuFieldGen",
     "gpgpuFieldGlyphEnabled",
     "gpgpuFieldGlyphGrid",
@@ -774,6 +775,7 @@
     "gpgpuPbrIridescenceIor",
     "gpgpuPbrIridescenceThickness",
     "gpgpuPbrLightPreset",
+    "gpgpuPbrLights",
     "gpgpuPbrMetallic",
     "gpgpuPbrRenderAdaptive",
     "gpgpuPbrRenderAdaptiveTau",
@@ -803,6 +805,7 @@
     "gpgpuPcgGraphData",
     "gpgpuPcgGraphEnabled",
     "gpgpuPipelineGraph",
+    "gpgpuPipelineGraphDefinitions",
     "gpgpuPipelineGroupAssets",
     "gpgpuPlacement",
     "gpgpuPointShape",
@@ -976,11 +979,15 @@
     "gpgpuSplatAaEnabled",
     "gpgpuSplatColor",
     "gpgpuSplatEnabled",
+    "gpgpuSplatLodDistance",
+    "gpgpuSplatLodEnabled",
     "gpgpuSplatOpacity",
     "gpgpuSplatOpacityAttr",
     "gpgpuSplatScale",
     "gpgpuSplatScaleAttr",
     "gpgpuSplatSh1Enabled",
+    "gpgpuSplatStreamBudget",
+    "gpgpuSplatStreamEnabled",
     "gpgpuSpringEnabled",
     "gpgpuSpringStrength",
     "gpgpuSpriteFrameChannel",
@@ -1038,6 +1045,7 @@
     "gpgpuStreakEnabled",
     "gpgpuStreakLength",
     "gpgpuStreakOpacity",
+    "gpgpuSubgroupsFastPath",
     "gpgpuTargetSpeed",
     "gpgpuTargetSpeedBlend",
     "gpgpuTargetSpeedSlot",
@@ -1915,6 +1923,7 @@
     "postStarglowShimmerSpeed",
     "postStarglowThreshold",
     "postSvgfEnabled",
+    "postTaaEnabled",
     "postToneMapping",
     "postVignetteDarkness",
     "postVignetteEnabled",
@@ -1980,5 +1989,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-12-07T16:35:09.224Z"
+  "recordedAt": "2026-12-09T03:09:51.668Z"
 }

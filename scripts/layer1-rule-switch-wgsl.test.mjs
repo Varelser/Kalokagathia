@@ -123,5 +123,32 @@ check('the pass layer derives the pin flag from a live switch action',
   passesSrc.includes("liveRulePinnedEnabled: liveWgsl !== null")
   && passesSrc.includes("&& liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'switch') && !args.suppressGroupKill,"));
 
+// --- The REP / fx pipeline layouts (FIX-RULESWITCH-PIN-RELEASE) ------------------
+// The column-79 defect: both generated programs declare the
+// sim buffers (bindings 1/2) unconditionally but only read
+// them while a live rule condition references a sim
+// variable. With an 'auto' pipeline layout the unread
+// bindings drop out of the reflected layout, the step's
+// bind groups (which always supply all six entries) fail
+// validation, and the invalid command buffer silently
+// discards the whole frame's compute — the WebGPU route
+// froze at its initial state under a pin rule, and a
+// release in the same list could not unfreeze it. Both
+// pipelines must therefore be created against the explicit
+// shared layout that declares all six bindings.
+
+check('the live REP / fx pipelines are not created with an auto layout',
+  !computeSrc.includes("createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } })"));
+check('both live pipelines are created against the explicit shared layout',
+  (computeSrc.match(/bindGroupLayouts: \[liveRepBindGroupLayout\(device\)\]/g) || []).length === 2);
+check('the explicit live layout declares all six bindings the step binds',
+  (() => { const seg = computeSrc.slice(computeSrc.indexOf('function liveRepBindGroupLayout'), computeSrc.indexOf('function ensureLiveRepState'));
+    return seg.includes("{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } }")
+      && seg.includes("{ binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } }")
+      && seg.includes("{ binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } }")
+      && seg.includes("{ binding: 3, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } }")
+      && seg.includes("{ binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } }")
+      && seg.includes("{ binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }"); })());
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

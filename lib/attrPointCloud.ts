@@ -74,12 +74,15 @@ function buildCloud(table: DataTable, version: number): AttrPointCloud | null {
     zCol = cols > 2 ? 2 : -1;
   }
   // At least one row must carry a real (x, y) pair, otherwise the
-  // text is a table but not a point cloud.
+  // text is a table but not a point cloud. "Real" means finite:
+  // fillColumn applies the same Number.isFinite discipline to
+  // this table, and a NaN / infinite coordinate is the absence
+  // of a point, not a point at a strange place.
   let hasPoint = false;
   for (let i = 0; i < rows; i++) {
     const x = table.rows[i][xCol];
     const y = table.rows[i][yCol];
-    if (typeof x === 'number' && typeof y === 'number') {
+    if (typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
       hasPoint = true;
       break;
     }

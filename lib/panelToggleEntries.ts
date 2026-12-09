@@ -332,6 +332,7 @@ export const PANEL_TOGGLES: PanelToggleEntry[] = [
   { key: 'postStarglowDiagonal', label: 'Aster Diagonal (8方向)', words: ['Aster を8方向の星形にする'] },
   { key: 'postStarglowEnabled', label: 'Aster (十字グリント)', words: ['Aster（ハイライトの十字グリント）'] },
   { key: 'postSvgfEnabled', label: 'SVGF Temporal Denoise', words: ['SVGF時間デノイズ（時間蓄積＋分散ガイドのà-trous。ライブ表示のみ、既定OFFで従来同一）'] },
+  { key: 'postTaaEnabled', label: 'TAA Temporal Anti-Aliasing', words: ['TAA時間アンチエイリアシング（Haltonジッタ＋再投影＋近傍クランプ。ライブ表示のみ、既定OFFで従来同一）'] },
   { key: 'postToneMapping', label: 'Tone Mapping', words: ['出力段のトーンマッピング'] },
   { key: 'postVignetteEnabled', label: 'Vignette', words: ['周辺減光（ビネット）'] },
   { key: 'renderQuality', label: 'Quality Profile', words: ['Viewport Quality'] },

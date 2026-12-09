@@ -98,15 +98,33 @@ export function trailWidthFactorAt(u: number): number {
   return 0.05 + 0.95 * taperWidthAt(1 - uu, 1, 'linear');
 }
 
+/** Pre-allocated output buffers for buildLightTrailRibbonInto. */
+export interface LightTrailRibbonBuffers {
+  positions: Float32Array;
+  brightness: Float32Array;
+  indices: Uint32Array;
+}
+
+/** Number of ribbon stations for a segment count (after clamping). */
+export function lightTrailStationCount(segments?: number): number {
+  return Math.max(2, Math.min(128, Math.round(segments ?? 48))) + 1;
+}
+
 /**
- * Build the ribbon for a history of >= 2 points. Returns null when
- * there is nothing to draw (fewer than 2 points, zero XY arc
- * length, or a non-positive width).
+ * Build the ribbon for a history of >= 2 points, writing the
+ * vertex data into pre-allocated buffers instead of allocating
+ * fresh ones. The arithmetic, emission order and values are
+ * exactly those of buildLightTrailRibbon (which delegates here);
+ * only the storage differs. Returns null — without writing —
+ * when there is nothing to draw (fewer than 2 points, zero XY
+ * arc length, or a non-positive width) or when a buffer is too
+ * small for the station count.
  */
-export function buildLightTrailRibbon(
+export function buildLightTrailRibbonInto(
   history: readonly TrailVec3[],
   params: LightTrailParams,
-): LightTrailRibbon | null {
+  out: LightTrailRibbonBuffers,
+): { totalLength: number; stations: number } | null {
   if (history.length < 2 || !(params.width > 0)) return null;
   const segments = Math.max(2, Math.min(128, Math.round(params.segments ?? 48)));
   // Arc-length basis from the Phase S chord table (XY projection —
@@ -122,9 +140,14 @@ export function buildLightTrailRibbon(
   if (!(table.length > 0)) return null;
 
   const stations = segments + 1;
-  const positions = new Float32Array(stations * 2 * 3);
-  const brightness = new Float32Array(stations * 2);
-  const indices = new Uint32Array(segments * 6);
+  if (
+    out.positions.length < stations * 2 * 3
+    || out.brightness.length < stations * 2
+    || out.indices.length < segments * 6
+  ) return null;
+  const positions = out.positions;
+  const brightness = out.brightness;
+  const indices = out.indices;
 
   // Walk the table once, emitting equidistant stations.
   let seg = 0;
@@ -175,5 +198,26 @@ export function buildLightTrailRibbon(
       indices[io + 5] = v + 2;
     }
   }
-  return { positions, brightness, indices, totalLength: table.length, stations };
+  return { totalLength: table.length, stations };
+}
+
+/**
+ * Build the ribbon for a history of >= 2 points. Returns null when
+ * there is nothing to draw (fewer than 2 points, zero XY arc
+ * length, or a non-positive width).
+ */
+export function buildLightTrailRibbon(
+  history: readonly TrailVec3[],
+  params: LightTrailParams,
+): LightTrailRibbon | null {
+  const segments = Math.max(2, Math.min(128, Math.round(params.segments ?? 48)));
+  const stations = segments + 1;
+  const buffers: LightTrailRibbonBuffers = {
+    positions: new Float32Array(stations * 2 * 3),
+    brightness: new Float32Array(stations * 2),
+    indices: new Uint32Array(segments * 6),
+  };
+  const built = buildLightTrailRibbonInto(history, params, buffers);
+  if (!built) return null;
+  return { ...buffers, totalLength: built.totalLength, stations: built.stations };
 }

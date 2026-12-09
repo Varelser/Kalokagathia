@@ -154,7 +154,7 @@ const passes = readFileSync(join(process.cwd(), 'components/gpgpuSimulationPasse
 ok(passes.includes('Mesh link state update (cloth stage 2)'), 'passes run the state update');
 ok(passes.includes('meshStateTex'), 'passes publish the current state texture');
 const scene = readFileSync(join(process.cwd(), 'components/sceneGpgpuSystem.tsx'), 'utf8');
-ok(scene.includes('buildFractureSurface('), 'scene builds the fracture surface');
+ok(scene.includes('buildFractureSurfaceInto('), 'scene builds the fracture surface');
 ok(scene.includes('gpgpuVellumFractureSurface'), 'scene gates on the fracture key');
 ok(M.APP_STATE_DEFAULT_GPGPU.gpgpuVellumFractureSurface === false, 'fracture key defaults off');
 

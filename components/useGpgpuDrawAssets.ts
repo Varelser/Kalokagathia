@@ -14,6 +14,7 @@ import {
   splatSh1Active,
   useSplatColumns,
 } from "../lib/gpgpuSplatColumns";
+import { resolveSplatDisplayColumns, useSplatLodDisplay } from "../lib/gpgpuSplatLod";
 import { buildSplatParamData } from "../lib/gpgpuSplat";
 import { buildSplatParamSupply } from "../lib/gpgpuSplatSupply";
 import { liveRulesHaveAction } from "../lib/gpgpuParticleRulesLive";
@@ -31,6 +32,8 @@ import { splatColorRampVariantOn } from "../lib/gpgpuColorRamp";
 import { nodeColorInjection } from "../lib/gpgpuNodeColorCompile";
 import { fieldGenInjection } from "../lib/gpgpuFieldGen";
 import { setOitDrawSupply } from "../lib/oitComposite";
+import { setSplatNormalDrawSupply } from "../lib/splatNormals";
+import { svgfOn } from "../lib/svgf";
 import { getGpgpuRenderOutputPlan } from "../lib/sceneRenderRouting";
 
 // Phase 19 gate fix: the points draw's string variant follows
@@ -312,7 +315,15 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
   // of the splat material, because the SH monochrome variant
   // axis (GS-15) follows the stored set's shY presence; the
   // columns assets further below read the same value.
-  const splatColumns = useSplatColumns();
+  const splatColumnsSource = useSplatColumns();
+  const splatLodDisplay = useSplatLodDisplay();
+  // Distance LOD (plan (3) unit S4): while its key is on
+  // and a display set built from this source set is
+  // published, the assets below consume the display set
+  // instead — the source set itself is never replaced,
+  // and with the key off this resolves to the source set
+  // exactly as before.
+  const splatColumns = resolveSplatDisplayColumns(drawConfig, splatColumnsSource, splatLodDisplay);
   const drawMat = useMemo(() => new THREE.ShaderMaterial({
     uniforms: {
       uPosTex:            { value: null },
@@ -1059,6 +1070,31 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [splatMat]);
 
+  // Splat normal variant (WC-KI9P2 SVGF2 — the SVGF second
+  // stage): the normalCapture strings over splatMat's SHARED
+  // uniform dictionary, drawn only by the normal capture's
+  // private scene. Of the variant axes only the spin axis
+  // composes (it rotates the splats themselves — the normal
+  // must follow the drawn orientation); the colour axes
+  // change no geometry, so the variant is built from the
+  // stock geometry body regardless of them. Blending is
+  // ONE / ONE custom (the OIT accumulation's discipline:
+  // the weighted sum (normal * w, w) must not be multiplied
+  // by its own alpha on the way in).
+  const normalSplatMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: splatMat.uniforms,
+    vertexShader: buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), normalCapture: true }),
+    fragmentShader: buildSplatFrag({ normalCapture: true }),
+    transparent: true, depthWrite: false,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneFactor,
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [splatMat]);
+
   // Splat spin variant (Layer 1 WP8, phase D): the splat
   // vertex's string variant follows the Spin channel's
   // activity — the same condition the points and geometry
@@ -1107,7 +1143,11 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
     oitSplatMat.vertexShader = buildSplatVert({ spinChannel, monochromeFastPath: fastPath, shYPath, colorRamp, sh1Path, oitAccum: true });
     oitSplatMat.fragmentShader = buildSplatFrag({ analyticAa: aa, oitAccum: true });
     oitSplatMat.needsUpdate = true;
-  }, [config.gpgpuSpinEnabled, config.gpgpuColorMasterEnabled, config.gpgpuSplatEnabled, config.gpgpuSplatAaEnabled, config.gpgpuSplatSh1Enabled, config.gpgpuGradEnabled, config.gpgpuAgeColorEnabled, splatColumns, splatMat, oitSplatMat]);
+    // Splat normal variant (WC-KI9P2 SVGF2): follows the
+    // spin axis only, rebuilt in the same pass.
+    normalSplatMat.vertexShader = buildSplatVert({ spinChannel, normalCapture: true });
+    normalSplatMat.needsUpdate = true;
+  }, [config.gpgpuSpinEnabled, config.gpgpuColorMasterEnabled, config.gpgpuSplatEnabled, config.gpgpuSplatAaEnabled, config.gpgpuSplatSh1Enabled, config.gpgpuGradEnabled, config.gpgpuAgeColorEnabled, splatColumns, splatMat, oitSplatMat, normalSplatMat]);
 
   // Splat parameter supply (Layer 1 WP7 Phase C2): while the
   // splat draw is enabled, rebake the two parameter textures
@@ -1254,12 +1294,37 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
     return () => setOitDrawSupply(null);
   }, [config, drawGeo, splatGeo, drawMat, splatMat, oitPointsMat, oitSplatMat, splatColumnsForm]);
 
+  // Splat normal draw supply (WC-KI9P2 SVGF2): while the
+  // SVGF key stands, publish the normal variant + geometry
+  // + plan activity for the normal capture
+  // (lib/splatNormals.ts) — the OIT supply's discipline,
+  // resolved from the same render plan so the capture's
+  // mirror decision and the outputs' mount set cannot
+  // drift apart. Unpublishes on key-off and unmount.
+  useEffect(() => {
+    if (!svgfOn(config)) {
+      setSplatNormalDrawSupply(null);
+      return;
+    }
+    const plan = getGpgpuRenderOutputPlan(config);
+    setSplatNormalDrawSupply({
+      splatGeometry: splatGeo,
+      splatMaterial: normalSplatMat,
+      splatForm: splatColumnsForm,
+      splatActive: plan.splats,
+    });
+    return () => setSplatNormalDrawSupply(null);
+  }, [config, splatGeo, normalSplatMat, splatColumnsForm]);
+
   useEffect(() => () => {
     oitPointsMat.dispose();
   }, [oitPointsMat]);
   useEffect(() => () => {
     oitSplatMat.dispose();
   }, [oitSplatMat]);
+  useEffect(() => () => {
+    normalSplatMat.dispose();
+  }, [normalSplatMat]);
 
   // Same disposal contract as useGpgpuTrailAssets: texSize-sized
   // geometries must not outlive the generation that created them.

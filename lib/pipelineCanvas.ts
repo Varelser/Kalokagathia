@@ -31,9 +31,13 @@ import {
   checkPipelineGraphTypes,
   collapseRuleBox,
   expandRuleBoxNode,
+  pipelineClusterBoundaryPort,
+  pipelineClusterEmbeddedGraph,
   pipelineNodeDefinition,
+  pipelineNodePorts,
   pipelinePortType,
   validatePipelineGraph,
+  CLUSTER_PORT_NAME_RE,
   PIPELINE_GRAPH_FORMAT,
   PIPELINE_NODE_DEFINITIONS,
   type PipelineConversionProposal,
@@ -616,4 +620,402 @@ export function pipelineCanvasPortType(
   portName: string,
 ): PipelineValueType | null {
   return pipelinePortType(kind, direction, portName);
+}
+
+// ---------------------------------------------------------------------------
+// Componentisation: encapsulate a selection / explode a cluster
+// (unit GRAPH-SURFACE)
+// ---------------------------------------------------------------------------
+//
+// The cluster grammar (lib/pipelineGraph.ts) has stood
+// since WP10 D2, but the canvas could not CREATE a cluster:
+// the palette insert fails validation (a cluster must carry
+// an embedded graph) and assets could only be saved from a
+// cluster that already existed. These two operations close
+// that side of the authoring surface. Both are meaning-
+// preserving by construction: encapsulate builds exactly
+// the embedded document the compiler's expansion would
+// inline back to the original wires, and explode performs
+// one scoped flatten + boundary splice with the compiler's
+// own composition rules.
+
+export type PipelineEncapsulateResult =
+  | { ok: true; graph: PipelineGraph; node: PipelineGraphNode }
+  | { ok: false; reason: string };
+
+/** Resolve the type of one of a node's ports: by name when
+ *  the edge names it, else the node's sole port of that
+ *  direction. Null when it cannot be resolved honestly. */
+function resolveCanvasPortType(
+  node: PipelineGraphNode,
+  direction: 'input' | 'output',
+  portName: string | undefined,
+): PipelineValueType | null {
+  const ports = pipelineNodePorts(node, direction);
+  if (portName !== undefined) {
+    return ports.find((p) => p.name === portName)?.type ?? null;
+  }
+  return ports.length === 1 ? ports[0].type : null;
+}
+
+/** Derive a boundary port name from a target node + port,
+ *  fitted to the cluster port name rule and made unique
+ *  against the names already taken in this encapsulation. */
+function deriveBoundaryPortName(
+  base: string,
+  taken: Set<string>,
+): string {
+  let name = base.replace(/[^A-Za-z0-9_]/g, '_');
+  if (!/^[A-Za-z_]/.test(name)) name = `p_${name}`;
+  name = name.slice(0, 56);
+  if (!CLUSTER_PORT_NAME_RE.test(name)) name = 'port';
+  if (!taken.has(name)) {
+    taken.add(name);
+    return name;
+  }
+  let n = 2;
+  while (taken.has(`${name}_${n}`)) n += 1;
+  const unique = `${name}_${n}`;
+  taken.add(unique);
+  return unique;
+}
+
+/**
+ * Replace a selection of nodes by one cluster node whose
+ * embedded graph is the selection (unit GRAPH-SURFACE).
+ * Data wires crossing the boundary become boundary ports —
+ * one boundary node per crossing wire, its name derived
+ * from the wire's inside endpoint and its type the wire's
+ * own type — so the cluster's expansion compiles to
+ * exactly the graph it replaced.
+ *
+ * Refusals (the graph is returned unchanged):
+ *   - 'empty-selection' / 'unknown-node'
+ *   - 'rule-box-split': a rule-box and one of its children
+ *     would end up on opposite sides of the boundary (the
+ *     box hierarchy is document structure, not wiring, and
+ *     cannot cross)
+ *   - 'edge-kind-crossing': a non-data wire (sequence /
+ *     flow / reference / composite) crosses the boundary;
+ *     boundary ports carry data only
+ *   - 'ambiguous-port': a crossing wire's port type cannot
+ *     be resolved from the graph alone
+ */
+export function encapsulatePipelineNodes(
+  graph: PipelineGraph,
+  nodeIds: readonly string[],
+  options?: { label?: string },
+): PipelineEncapsulateResult {
+  const selected = new Set(nodeIds);
+  if (selected.size === 0) return { ok: false, reason: 'empty-selection' };
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  for (const id of selected) {
+    if (!byId.has(id)) return { ok: false, reason: 'unknown-node' };
+  }
+  // Rule-box integrity: a box and its children stay together.
+  for (const node of graph.nodes) {
+    if (!node.children) continue;
+    const boxIn = selected.has(node.id);
+    for (const childId of node.children) {
+      if (selected.has(childId) !== boxIn) {
+        return { ok: false, reason: 'rule-box-split' };
+      }
+    }
+  }
+  const inside = (id: string) => selected.has(id);
+  const takenNames = new Set<string>();
+  const innerNodes: PipelineGraphNode[] = [];
+  const innerEdges: PipelineGraphEdge[] = [];
+  const outerEdges: PipelineGraphEdge[] = [];
+  const boundaryIdByEdgeId = new Map<string, { boundaryId: string; portName: string }>();
+  const takenInnerIds = new Set<string>(selected);
+
+  // Crossing data wires become boundary nodes (one per wire).
+  for (const edge of graph.edges) {
+    const fromIn = inside(edge.from);
+    const toIn = inside(edge.to);
+    if (fromIn === toIn) continue;
+    if (edge.kind !== 'data') return { ok: false, reason: 'edge-kind-crossing' };
+    const sourceNode = byId.get(edge.from) as PipelineGraphNode;
+    const type = resolveCanvasPortType(sourceNode, 'output', edge.fromPort);
+    if (!type) return { ok: false, reason: 'ambiguous-port' };
+    if (!toIn) {
+      // inside -> outside: a cluster-output boundary node.
+      const portName = deriveBoundaryPortName(
+        `${edge.from}_${edge.fromPort ?? 'value'}_out`, takenNames,
+      );
+      const boundaryId = uniqueId(`out:${portName}`, takenInnerIds);
+      takenInnerIds.add(boundaryId);
+      innerNodes.push({
+        id: boundaryId, kind: 'cluster-output', label: portName, enabled: true,
+        params: { name: portName, type },
+      });
+      boundaryIdByEdgeId.set(edge.id, { boundaryId, portName });
+    } else {
+      // outside -> inside: a cluster-input boundary node.
+      const portName = deriveBoundaryPortName(
+        `${edge.to}_${edge.toPort ?? 'value'}_in`, takenNames,
+      );
+      const boundaryId = uniqueId(`in:${portName}`, takenInnerIds);
+      takenInnerIds.add(boundaryId);
+      innerNodes.push({
+        id: boundaryId, kind: 'cluster-input', label: portName, enabled: true,
+        params: { name: portName, type },
+      });
+      boundaryIdByEdgeId.set(edge.id, { boundaryId, portName });
+    }
+  }
+
+  // The embedded document: the selected nodes in document
+  // order (verbatim — children claims stay inside by the
+  // integrity check above), the boundary nodes, the
+  // internal wires verbatim and one wire per crossing.
+  const embeddedNodes = [
+    ...graph.nodes.filter((n) => inside(n.id)),
+    ...innerNodes,
+  ];
+  for (const edge of graph.edges) {
+    const fromIn = inside(edge.from);
+    const toIn = inside(edge.to);
+    if (fromIn && toIn) {
+      innerEdges.push(edge);
+      continue;
+    }
+    if (fromIn === toIn) {
+      outerEdges.push(edge);
+      continue;
+    }
+    const boundary = boundaryIdByEdgeId.get(edge.id) as { boundaryId: string; portName: string };
+    if (toIn) {
+      innerEdges.push({
+        id: `${edge.id}:in`, from: boundary.boundaryId, fromPort: 'value',
+        to: edge.to, ...(edge.toPort !== undefined ? { toPort: edge.toPort } : {}),
+        kind: 'data',
+      });
+      outerEdges.push({
+        id: edge.id, from: edge.from,
+        ...(edge.fromPort !== undefined ? { fromPort: edge.fromPort } : {}),
+        to: '', toPort: boundary.portName, kind: 'data',
+      });
+    } else {
+      innerEdges.push({
+        id: `${edge.id}:out`, from: edge.from,
+        ...(edge.fromPort !== undefined ? { fromPort: edge.fromPort } : {}),
+        to: boundary.boundaryId, toPort: 'value', kind: 'data',
+      });
+      outerEdges.push({
+        id: edge.id, from: '', fromPort: boundary.portName,
+        to: edge.to, ...(edge.toPort !== undefined ? { toPort: edge.toPort } : {}),
+        kind: 'data',
+      });
+    }
+  }
+  const embedded: PipelineGraph = {
+    format: PIPELINE_GRAPH_FORMAT, nodes: embeddedNodes, edges: innerEdges,
+  };
+  const validatedEmbedded = validatePipelineGraph(embedded);
+  if (!validatedEmbedded.ok) return { ok: false, reason: validatedEmbedded.reason };
+
+  // The outer document: the cluster node takes the first
+  // selected node's document position; crossing wires are
+  // re-pointed at it (filled in below, once its id exists).
+  const clusterId = uniqueId('cluster', nodeIdsOf(graph));
+  const clusterNode: PipelineGraphNode = {
+    id: clusterId,
+    kind: 'cluster',
+    label: options?.label ?? 'Cluster',
+    enabled: true,
+    params: { graph: validatedEmbedded.graph },
+  };
+  const outerNodes: PipelineGraphNode[] = [];
+  let inserted = false;
+  for (const node of graph.nodes) {
+    if (inside(node.id)) {
+      if (!inserted) {
+        outerNodes.push(clusterNode);
+        inserted = true;
+      }
+      continue;
+    }
+    outerNodes.push(node);
+  }
+  const finalOuterEdges = outerEdges.map((edge) => {
+    if (edge.to === '') return { ...edge, to: clusterId };
+    if (edge.from === '') return { ...edge, from: clusterId };
+    return edge;
+  });
+  const next = finish({
+    format: PIPELINE_GRAPH_FORMAT, nodes: outerNodes, edges: finalOuterEdges,
+  });
+  if (!next) return { ok: false, reason: 'invalid-result' };
+  const placed = next.nodes.find((n) => n.id === clusterId) as PipelineGraphNode;
+  return { ok: true, graph: next, node: placed };
+}
+
+/**
+ * Explode a cluster node back into its embedded nodes
+ * (unit GRAPH-SURFACE): the inverse editing form of the
+ * compiler's expansion, scoped to one cluster. Inner ids
+ * take the compiler's own prefix (`<clusterId>:`), inner
+ * enabled flags are multiplied by the cluster's (the
+ * flatten rule), and boundary nodes are spliced out with
+ * the compiler's composition rule, so the exploded graph
+ * compiles to exactly what the cluster compiled to —
+ * including pass-through wires. When the cluster was a
+ * rule-box child, the box instead claims the embedded
+ * graph's unclaimed nodes.
+ *
+ * Returns null when the node is absent or not a cluster,
+ * its embedded graph does not validate, it carries its
+ * own children claims, an external wire names a port no
+ * boundary node declares, or a prefixed id would collide
+ * with an existing node or edge id.
+ */
+export function explodePipelineCluster(
+  graph: PipelineGraph,
+  clusterId: string,
+): PipelineGraph | null {
+  const cluster = graph.nodes.find((n) => n.id === clusterId);
+  if (!cluster || cluster.kind !== 'cluster') return null;
+  if (cluster.children && cluster.children.length > 0) return null;
+  const embedded = pipelineClusterEmbeddedGraph(cluster);
+  if (!embedded) return null;
+
+  const prefix = `${clusterId}:`;
+  const outerNodeIds = new Set(
+    graph.nodes.filter((n) => n.id !== clusterId).map((n) => n.id),
+  );
+  const outerEdgeIds = new Set(graph.edges.map((e) => e.id));
+  for (const inner of embedded.nodes) {
+    if (outerNodeIds.has(`${prefix}${inner.id}`)) return null;
+  }
+  for (const inner of embedded.edges) {
+    if (outerEdgeIds.has(`${prefix}${inner.id}`)) return null;
+  }
+
+  // Boundary lookup by declared port name.
+  const inBoundaryByPort = new Map<string, string>();
+  const outBoundaryByPort = new Map<string, string>();
+  for (const inner of embedded.nodes) {
+    const bp = pipelineClusterBoundaryPort(inner);
+    if (!bp) continue;
+    if (inner.kind === 'cluster-input' && !inBoundaryByPort.has(bp.name)) {
+      inBoundaryByPort.set(bp.name, `${prefix}${inner.id}`);
+    }
+    if (inner.kind === 'cluster-output' && !outBoundaryByPort.has(bp.name)) {
+      outBoundaryByPort.set(bp.name, `${prefix}${inner.id}`);
+    }
+  }
+
+  const claimedInside = new Set<string>();
+  for (const inner of embedded.nodes) {
+    for (const childId of inner.children ?? []) claimedInside.add(childId);
+  }
+
+  const nodes: PipelineGraphNode[] = [];
+  for (const node of graph.nodes) {
+    if (node.id === clusterId) {
+      for (const inner of embedded.nodes) {
+        const copy: PipelineGraphNode = {
+          ...inner,
+          id: `${prefix}${inner.id}`,
+          enabled: inner.enabled && cluster.enabled,
+        };
+        if (inner.children) {
+          copy.children = inner.children.map((c) => `${prefix}${c}`);
+        }
+        nodes.push(copy);
+      }
+      continue;
+    }
+    if (node.children?.includes(clusterId)) {
+      // The box now claims the embedded graph's unclaimed
+      // nodes in the cluster's place.
+      const replacement = embedded.nodes
+        .filter((inner) => !claimedInside.has(inner.id)
+          && inner.kind !== 'cluster-input' && inner.kind !== 'cluster-output')
+        .map((inner) => `${prefix}${inner.id}`);
+      nodes.push({
+        ...node,
+        children: node.children.flatMap((c) => (c === clusterId ? replacement : [c])),
+      });
+      continue;
+    }
+    nodes.push(node);
+  }
+
+  const edges: PipelineGraphEdge[] = [];
+  for (const inner of embedded.edges) {
+    edges.push({
+      ...inner,
+      id: `${prefix}${inner.id}`,
+      from: `${prefix}${inner.from}`,
+      to: `${prefix}${inner.to}`,
+    });
+  }
+  for (const edge of graph.edges) {
+    if (edge.to === clusterId) {
+      const boundaryId = edge.toPort !== undefined
+        ? inBoundaryByPort.get(edge.toPort)
+        : undefined;
+      if (!boundaryId) return null;
+      edges.push({ ...edge, to: boundaryId, toPort: 'value' });
+      continue;
+    }
+    if (edge.from === clusterId) {
+      const boundaryId = edge.fromPort !== undefined
+        ? outBoundaryByPort.get(edge.fromPort)
+        : undefined;
+      if (!boundaryId) return null;
+      edges.push({ ...edge, from: boundaryId, fromPort: 'value' });
+      continue;
+    }
+    edges.push(edge);
+  }
+
+  // Splice the boundary nodes out, composing wires with
+  // the compiler's own rule (expandPipelineGraphClusters'
+  // boundary splice, scoped to this cluster's boundaries).
+  let splicedNodes = nodes;
+  let splicedEdges = edges;
+  const boundaryIds = new Set([
+    ...inBoundaryByPort.values(),
+    ...outBoundaryByPort.values(),
+  ]);
+  for (const boundaryId of boundaryIds) {
+    const incoming = splicedEdges.filter((e) => e.to === boundaryId);
+    const outgoing = splicedEdges.filter((e) => e.from === boundaryId);
+    const composed: PipelineGraphEdge[] = [];
+    for (const inw of incoming) {
+      for (const outw of outgoing) {
+        const edge: PipelineGraphEdge = {
+          id: `${inw.id}~${outw.id}`,
+          from: inw.from,
+          to: outw.to,
+          kind: outw.kind,
+        };
+        if (inw.fromPort !== undefined) edge.fromPort = inw.fromPort;
+        if (outw.toPort !== undefined) edge.toPort = outw.toPort;
+        composed.push(edge);
+      }
+    }
+    const next: PipelineGraphEdge[] = [];
+    let inserted = false;
+    for (const edge of splicedEdges) {
+      if (edge.to === boundaryId || edge.from === boundaryId) {
+        if (!inserted) {
+          next.push(...composed);
+          inserted = true;
+        }
+        continue;
+      }
+      next.push(edge);
+    }
+    splicedEdges = next;
+    splicedNodes = splicedNodes.filter((n) => n.id !== boundaryId);
+  }
+
+  return finish({
+    format: PIPELINE_GRAPH_FORMAT, nodes: splicedNodes, edges: splicedEdges,
+  });
 }

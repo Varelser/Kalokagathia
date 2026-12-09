@@ -21,6 +21,11 @@ const spinQuat = new THREE.Quaternion();
 const matrix = new THREE.Matrix4();
 const scaleVec = new THREE.Vector3();
 const color = new THREE.Color();
+// HOTSPOT-10: InstancedMesh.setColorAt copies the colour values into the
+// instanceColor array (it does not retain the Color object), so one
+// scratch colour reused for every instance yields identical stored values
+// without a clone() allocation per instance per frame.
+const instanceColorScratch = new THREE.Color();
 
 function hash(value: number) { return dmHash11(value * 127.13 + 19.37); }
 function signedHash(value: number) { return hash(value) * 2 - 1; }
@@ -92,7 +97,7 @@ export function updateCrystalAggregateFrame({ audioRef, config, isPlaying, layer
       matrix.compose(position, quat, scaleVec);
       mesh.setMatrixAt(instance, matrix);
       const lightness = profile.lightnessShift + signedHash(seed + 6.7) * ((mode === 'bloom_spores' || mode === 'pollen_storm') ? 0.12 : 0.08);
-      mesh.setColorAt(instance, style.color.clone().offsetHSL(profile.hueShift, 0, lightness));
+      mesh.setColorAt(instance, instanceColorScratch.copy(style.color).offsetHSL(profile.hueShift, 0, lightness));
       instance += 1;
     }
   }

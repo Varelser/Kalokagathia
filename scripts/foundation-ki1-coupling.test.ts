@@ -18,16 +18,17 @@ const err = (a: Vec3, b: Vec3) => norm(sub(a, b));
 
 // --- 登録簿 ---------------------------------------------------------------
 
-test('登録簿: 製品3配線＋2-way形が stageOrder 順に並び、検証が効く', () => {
+test('登録簿: 製品配線＋2-way形が stageOrder 順に並び、検証が効く', () => {
   const reg = new CouplingRegistry();
   for (const p of productPairsAsRegistered()) reg.register(p);
   const list = reg.listEnabled();
-  // stage 1 (field-rigid) → stage 2 (2件, id順) → stage 3 (grid-particle)
+  // stage 1 (field-rigid) → stage 2 (2件, id順) → stage 3 (2件, id順)
   assert.deepEqual(
     list.map((p) => p.id),
-    ['field-rigid-curl', 'rigid-particle-contact', 'rigid-particle-contact-legacy', 'grid-particle-flip-pyro'],
+    ['field-rigid-curl', 'rigid-particle-contact', 'rigid-particle-contact-legacy', 'dem-flip-grid', 'grid-particle-flip-pyro'],
   );
-  // 現行3配線は全て one-way、2-way は twin の形だけ
+  // 現行3配線は全て one-way、2-way は rigid-particle-contact（twin の形）と
+  // dem-flip-grid（第2対、配線単位で収載）
   assert.equal(list.filter((p) => p.direction === 'one-way').length, 3);
   assert.equal(reg.get('rigid-particle-contact')?.direction, 'two-way');
   // 重複 ID は例外

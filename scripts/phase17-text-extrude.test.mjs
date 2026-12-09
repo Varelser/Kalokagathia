@@ -92,13 +92,13 @@ try {
   const fontBuffer = fontBytes.buffer.slice(fontBytes.byteOffset, fontBytes.byteOffset + fontBytes.byteLength);
 
   // --- (a) parse -------------------------------------------------
-  const parsed = m.parseTextExtrudeFont(fontBuffer);
+  const parsed = await m.parseTextExtrudeFont(fontBuffer);
   check('(a) real TTF parses', parsed.ok === true, parsed.ok ? '' : parsed.reason);
   check('(a) unitsPerEm is DejaVu 2048', parsed.ok && parsed.info.unitsPerEm === 2048,
     parsed.ok ? String(parsed.info.unitsPerEm) : '');
   check('(a) family name present', parsed.ok && parsed.info.familyName.length > 0,
     parsed.ok ? parsed.info.familyName : '');
-  const garbage = m.parseTextExtrudeFont(new TextEncoder().encode('this is not a font').buffer);
+  const garbage = await m.parseTextExtrudeFont(new TextEncoder().encode('this is not a font').buffer);
   check('(a) garbage bytes refused', garbage.ok === false && garbage.reason.length > 0);
   const font = parsed.font;
 

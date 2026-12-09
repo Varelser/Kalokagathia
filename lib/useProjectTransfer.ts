@@ -10,7 +10,19 @@ import {
   serializeProjectData,
 } from './projectTransferShared';
 import type { Notice } from './audioControllerTypes';
-import { saveBlobFile } from './platformFeatures';
+import {
+  isOpenFilePickerSupported,
+  pickOpenFile,
+  queryFileHandlePermission,
+  requestFileHandlePermission,
+  saveBlobFile,
+} from './platformFeatures';
+import {
+  deleteFileHandleRecord,
+  loadFileHandleRecord,
+  saveFileHandleRecord,
+  PROJECT_FILE_HANDLE_KEY,
+} from './fileHandleStore';
 import { mergeWorkspaceBundle } from './workspaces';
 import { DEFAULT_CONFIG } from './appStateConfigDefaults';
 import { applyExtensionProjectBlock } from './gpgpuExtensionProject';
@@ -84,6 +96,24 @@ export function useProjectTransfer({
   videoFps,
 }: UseProjectTransferArgs) {
   const [projectNotice, setProjectNotice] = useState<Notice | null>(null);
+
+  // FSA-OPEN-HANDLES: the persisted handle of the last project file
+  // opened through the picker, surfaced as a reconnect row. Only the
+  // name/timestamp live in state; the handle itself is re-loaded from
+  // lib/fileHandleStore.ts at reload time so it can never go stale.
+  const [savedProjectFile, setSavedProjectFile] = useState<{ name: string; savedAt: number } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadFileHandleRecord(PROJECT_FILE_HANDLE_KEY).then((record) => {
+      if (!cancelled && record) {
+        setSavedProjectFile({ name: record.name, savedAt: record.savedAt });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const buildSnapshot = useCallback((name?: string): ProjectData => buildProjectData({
     name,
@@ -395,13 +425,85 @@ export function useProjectTransfer({
     stopSequencePlayback,
   ]);
 
+  // FSA-OPEN-HANDLES: Load-button entry point. In the public build the
+  // picker is never opened (same guard as handleImportProject, checked
+  // first); without the picker API the caller-provided fallback runs
+  // (the classic hidden <input type="file"> click), so behaviour on
+  // unsupported browsers is identical to before. On a successful pick
+  // the handle is persisted for the reconnect row and the file flows
+  // through the unchanged handleImportProject.
+  const handlePickProjectFile = useCallback(async (fallbackOpen: () => void) => {
+    if (isPublicLibraryMode) {
+      setProjectNotice({ tone: 'error', message: 'Project import is disabled in the public build.' });
+      return;
+    }
+    if (!isOpenFilePickerSupported()) {
+      fallbackOpen();
+      return;
+    }
+    const picked = await pickOpenFile({
+      description: 'JSON project',
+      accept: { 'application/json': ['.json'] },
+    });
+    if (picked === 'cancelled') return;
+    if (picked === null) {
+      fallbackOpen();
+      return;
+    }
+    const savedAt = Date.now();
+    void saveFileHandleRecord(PROJECT_FILE_HANDLE_KEY, picked.handle).then((saved) => {
+      if (saved) setSavedProjectFile({ name: picked.handle.name, savedAt });
+    });
+    await handleImportProject(picked.file);
+  }, [handleImportProject, isPublicLibraryMode]);
+
+  // FSA-OPEN-HANDLES: re-open the persisted project file. Permission is
+  // always re-checked; a 'prompt' state is escalated through
+  // requestPermission (this runs from the row's click, i.e. a user
+  // gesture). 'unsupported' (no permission API on the handle) proceeds
+  // to getFile directly — getFile itself enforces access and its
+  // failure lands in the catch below.
+  const handleReloadSavedProjectFile = useCallback(async () => {
+    const record = await loadFileHandleRecord(PROJECT_FILE_HANDLE_KEY);
+    if (!record) {
+      setSavedProjectFile(null);
+      return;
+    }
+    let permission = await queryFileHandlePermission(record.handle, 'read');
+    if (permission === 'prompt') {
+      permission = await requestFileHandlePermission(record.handle, 'read');
+    }
+    if (permission === 'denied') {
+      setProjectNotice({ tone: 'error', message: 'Access to the saved project file was not granted.' });
+      return;
+    }
+    try {
+      const file = await record.handle.getFile();
+      await handleImportProject(file);
+    } catch (error) {
+      console.error('Saved project file reload failed:', error);
+      await deleteFileHandleRecord(PROJECT_FILE_HANDLE_KEY);
+      setSavedProjectFile(null);
+      setProjectNotice({ tone: 'error', message: 'The saved project file is no longer available.' });
+    }
+  }, [handleImportProject]);
+
+  const handleForgetSavedProjectFile = useCallback(async () => {
+    await deleteFileHandleRecord(PROJECT_FILE_HANDLE_KEY);
+    setSavedProjectFile(null);
+  }, []);
+
   const dismissProjectNotice = useCallback(() => setProjectNotice(null), []);
 
   return {
     dismissProjectNotice,
     handleExportProject,
+    handleForgetSavedProjectFile,
     handleImportProject,
+    handlePickProjectFile,
+    handleReloadSavedProjectFile,
     projectManifest,
     projectNotice,
+    savedProjectFileName: savedProjectFile?.name ?? null,
   };
 }

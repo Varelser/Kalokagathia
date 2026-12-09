@@ -15,7 +15,7 @@ import { updateParticleSystemFrame, type ParticleSystemCollider, type ParticleSy
 import { runLayerPositionFeedback, type LayerFeedbackState } from '../lib/positionFeedback';
 import { buildParticleVertexShader, PARTICLE_VERTEX_SHADER } from './sceneShaderParticlePointVertex';
 import { buildParticleFragmentShader, FRAGMENT_SHADER } from './sceneShaderParticlePointFragment';
-import { compileCheckShader } from '../lib/glslInjection';
+import { compileCheckShader, scheduleGlslCompileCheck } from '../lib/glslInjection';
 import {
   buildParticlePointsVertexHarness,
   PARTICLE_POINTS_VERTEX_CHECK_FRAGMENT,
@@ -153,18 +153,21 @@ export const ParticleSystem: React.FC<{
       setParticlePointsVertexGlslStatus({ state: 'error', message: validation.error ?? 'invalid code' });
       return;
     }
-    const check = compileCheckShader(
-      gl.getContext() as WebGL2RenderingContext,
-      buildParticlePointsVertexHarness(code),
-      PARTICLE_POINTS_VERTEX_CHECK_FRAGMENT,
-    );
-    if (!check.ok) {
-      setParticlePointsVertexGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
-      return;
-    }
-    setVertexShader(buildParticleVertexShader(code, iblActive, shadowActive));
-    appliedVertexCodeRef.current = applyKey;
-    setParticlePointsVertexGlslStatus({ state: 'active' });
+    // HOTSPOT-23: debounced compile check (see lib/glslInjection).
+    return scheduleGlslCompileCheck(() => {
+      const check = compileCheckShader(
+        gl.getContext() as WebGL2RenderingContext,
+        buildParticlePointsVertexHarness(code),
+        PARTICLE_POINTS_VERTEX_CHECK_FRAGMENT,
+      );
+      if (!check.ok) {
+        setParticlePointsVertexGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
+        return;
+      }
+      setVertexShader(buildParticleVertexShader(code, iblActive, shadowActive));
+      appliedVertexCodeRef.current = applyKey;
+      setParticlePointsVertexGlslStatus({ state: 'active' });
+    });
   }, [config.particlePointsVertexGlslEnabled, config.particlePointsVertexGlslCode, config.glslSharedSnippets, gl, iblActive, shadowActive]);
 
   // Particle points fragment GLSL (Phase CE): the same
@@ -190,27 +193,31 @@ export const ParticleSystem: React.FC<{
       : '';
     if (replaceCode.trim()) {
       const replaceKey = `replace|${replaceCode}`;
+      let cancelPendingCheck: (() => void) | undefined;
       if (appliedFragmentCodeRef.current !== replaceKey) {
         const validation = validateParticlePointsFragmentReplacementCode(replaceCode);
         if (!validation.ok) {
           setParticlePointsFragmentReplacementStatus({ state: 'error', message: validation.error ?? 'invalid code' });
           return;
         }
-        const check = compileCheckShader(
-          gl.getContext() as WebGL2RenderingContext,
-          PARTICLE_POINTS_FRAGMENT_CHECK_VERTEX,
-          PARTICLE_POINTS_FRAGMENT_REPLACEMENT_CONTRACT.buildHarness(replaceCode),
-        );
-        if (!check.ok) {
-          setParticlePointsFragmentReplacementStatus({ state: 'error', message: check.error ?? 'compile failed' });
-          return;
-        }
-        setFragmentShader(PARTICLE_POINTS_FRAGMENT_REPLACEMENT_CONTRACT.buildFragment(replaceCode));
-        appliedFragmentCodeRef.current = replaceKey;
-        setParticlePointsFragmentReplacementStatus({ state: 'active' });
+        // HOTSPOT-23: debounced compile check (see lib/glslInjection).
+        cancelPendingCheck = scheduleGlslCompileCheck(() => {
+          const check = compileCheckShader(
+            gl.getContext() as WebGL2RenderingContext,
+            PARTICLE_POINTS_FRAGMENT_CHECK_VERTEX,
+            PARTICLE_POINTS_FRAGMENT_REPLACEMENT_CONTRACT.buildHarness(replaceCode),
+          );
+          if (!check.ok) {
+            setParticlePointsFragmentReplacementStatus({ state: 'error', message: check.error ?? 'compile failed' });
+            return;
+          }
+          setFragmentShader(PARTICLE_POINTS_FRAGMENT_REPLACEMENT_CONTRACT.buildFragment(replaceCode));
+          appliedFragmentCodeRef.current = replaceKey;
+          setParticlePointsFragmentReplacementStatus({ state: 'active' });
+        });
       }
       setParticlePointsFragmentGlslStatus({ state: 'inactive' });
-      return;
+      return cancelPendingCheck;
     }
     setParticlePointsFragmentReplacementStatus({ state: 'inactive' });
     const rawCode = config.particlePointsFragmentGlslEnabled ? config.particlePointsFragmentGlslCode : '';
@@ -245,18 +252,21 @@ export const ParticleSystem: React.FC<{
       setParticlePointsFragmentGlslStatus({ state: 'error', message: validation.error ?? 'invalid code' });
       return;
     }
-    const check = compileCheckShader(
-      gl.getContext() as WebGL2RenderingContext,
-      PARTICLE_POINTS_FRAGMENT_CHECK_VERTEX,
-      buildParticlePointsFragmentHarness(code),
-    );
-    if (!check.ok) {
-      setParticlePointsFragmentGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
-      return;
-    }
-    setFragmentShader(buildParticleFragmentShader(code, iblActive, shadowActive));
-    appliedFragmentCodeRef.current = applyKey;
-    setParticlePointsFragmentGlslStatus({ state: 'active' });
+    // HOTSPOT-23: debounced compile check (see lib/glslInjection).
+    return scheduleGlslCompileCheck(() => {
+      const check = compileCheckShader(
+        gl.getContext() as WebGL2RenderingContext,
+        PARTICLE_POINTS_FRAGMENT_CHECK_VERTEX,
+        buildParticlePointsFragmentHarness(code),
+      );
+      if (!check.ok) {
+        setParticlePointsFragmentGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
+        return;
+      }
+      setFragmentShader(buildParticleFragmentShader(code, iblActive, shadowActive));
+      appliedFragmentCodeRef.current = applyKey;
+      setParticlePointsFragmentGlslStatus({ state: 'active' });
+    });
   }, [config.particlePointsFragmentGlslEnabled, config.particlePointsFragmentGlslCode, config.particlePointsFragmentGlslReplacementEnabled, config.particlePointsFragmentGlslReplacementCode, config.glslSharedSnippets, gl, iblActive, shadowActive]);
 
   const maxGhost = 8;

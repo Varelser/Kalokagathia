@@ -61,6 +61,64 @@ export async function opfsRoot(): Promise<OpfsDirHandleLike> {
   return nav.storage.getDirectory();
 }
 
+/* ---------------- write support + save routing ---------------- */
+
+/**
+ * OPFS write support, probed WITHOUT touching storage.
+ * Reading needs only getDirectory + getFile (present in
+ * Safari 15.2+), but a main-thread write needs
+ * FileSystemFileHandle.createWritable, which Safari has
+ * never shipped on the main thread (its only write API is
+ * the worker-only createSyncAccessHandle). The root-only
+ * guard in opfsRoot() therefore waves Safari through to a
+ * write that is guaranteed to throw a TypeError on the
+ * first file — the failure the 2026-12-09 save-path
+ * inspection recorded. Callers that offer OPFS as a save
+ * destination probe this first (OPFS-FIX plan A).
+ */
+export type OpfsWriteSupport =
+  | { supported: true }
+  | { supported: false; reason: 'no-opfs' | 'no-create-writable' };
+
+export function probeOpfsWriteSupport(): OpfsWriteSupport {
+  const nav = (globalThis as unknown as { navigator?: { storage?: { getDirectory?: unknown } } }).navigator;
+  if (typeof nav?.storage?.getDirectory !== 'function') {
+    return { supported: false, reason: 'no-opfs' };
+  }
+  const handleCtor = (globalThis as unknown as {
+    FileSystemFileHandle?: { prototype?: { createWritable?: unknown } };
+  }).FileSystemFileHandle;
+  if (typeof handleCtor?.prototype?.createWritable !== 'function') {
+    return { supported: false, reason: 'no-create-writable' };
+  }
+  return { supported: true };
+}
+
+export type OpfsSaveOutcome<T> =
+  | { route: 'opfs'; value: T }
+  | { route: 'file'; reason: 'unsupported' | 'write-failed'; error?: unknown };
+
+/**
+ * Run an OPFS write, or route the caller to its file path:
+ * an unsupported environment never attempts the write, and
+ * a write that still fails at runtime reports
+ * 'write-failed' with the error attached, so the caller
+ * can fall back to files WITHOUT losing the artefact it
+ * just produced (OPFS-FIX plan B). What "save to file"
+ * means stays with the caller — it differs per call site.
+ */
+export async function attemptOpfsSave<T>(
+  support: OpfsWriteSupport,
+  write: () => Promise<T>,
+): Promise<OpfsSaveOutcome<T>> {
+  if (!support.supported) return { route: 'file', reason: 'unsupported' };
+  try {
+    return { route: 'opfs', value: await write() };
+  } catch (error) {
+    return { route: 'file', reason: 'write-failed', error };
+  }
+}
+
 /* ---------------- store ---------------- */
 
 const pad4 = (n: number): string => String(n).padStart(4, '0');

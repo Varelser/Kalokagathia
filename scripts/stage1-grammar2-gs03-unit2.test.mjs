@@ -355,7 +355,7 @@ check('7c the chain seed propagates the parent lineage .g',
     && scene.includes('auxRepFrameRef.current % ruleLiveInterval !== 0')
     && scene.includes('auxRepFrameRef.current += 1;'));
   check('10j the level-1 age normaliser follows the velocity pass life resolution',
-    scene.includes('trailAuxActive(config) ? resolveTrailAuxLifeSeconds(config) : config.gpgpuAuxLife'));
+    scene.includes('trailAuxActive(simConfig) ? resolveTrailAuxLifeSeconds(simConfig) : simConfig.gpgpuAuxLife'));
 }
 
 // ── 11. default invariance ─────────────────────────────────

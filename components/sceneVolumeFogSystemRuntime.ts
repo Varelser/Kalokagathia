@@ -6,7 +6,7 @@ import { getFogProfile } from './sceneVolumeFogSystemProfiles';
 import { getFogSliceTransform } from './sceneVolumeFogSystemTransforms';
 import { applyVolumeFogMaterialUniforms, getVolumeFogPlaneScale } from './sceneVolumeFogSystemMaterial';
 import { buildVolumeFogShader, FRAGMENT_SHADER } from './sceneVolumeFogSystemShaders';
-import { compileCheckShader } from '../lib/glslInjection';
+import { compileCheckShader, scheduleGlslCompileCheck } from '../lib/glslInjection';
 import {
   buildVolumeFogHarness,
   VOLUME_FOG_CHECK_VERTEX,
@@ -116,28 +116,32 @@ export function useVolumeFogRuntime({ config, layerIndex, audioRef, isPlaying, p
     const replaceCode = config.volumeFogGlslReplacementEnabled ? config.volumeFogGlslReplacementCode : '';
     if (replaceCode.trim()) {
       const replaceKey = `replace|${replaceCode}`;
+      let cancelPendingCheck: (() => void) | undefined;
       if (appliedFogCodeRef.current !== replaceKey) {
         const validation = validateVolumeFogReplacementCode(replaceCode);
         if (!validation.ok) {
           setVolumeFogReplacementStatus({ state: 'error', message: validation.error ?? 'invalid code' });
           return;
         }
-        const check = compileCheckShader(
-          gl.getContext() as WebGL2RenderingContext,
-          VOLUME_FOG_CHECK_VERTEX,
-          VOLUME_FOG_REPLACEMENT_CONTRACT.buildHarness(replaceCode),
-        );
-        if (!check.ok) {
-          setVolumeFogReplacementStatus({ state: 'error', message: check.error ?? 'compile failed' });
-          return;
-        }
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- 検証・コンパイル済みのシェーダ差し替えは描画側がこの state 経由で受け取る設計のため、effect 内で同期する
-        setFogFragmentShader(VOLUME_FOG_REPLACEMENT_CONTRACT.buildFragment(replaceCode));
-        appliedFogCodeRef.current = replaceKey;
-        setVolumeFogReplacementStatus({ state: 'active' });
+        // HOTSPOT-23: debounced compile check (see lib/glslInjection).
+        cancelPendingCheck = scheduleGlslCompileCheck(() => {
+          const check = compileCheckShader(
+            gl.getContext() as WebGL2RenderingContext,
+            VOLUME_FOG_CHECK_VERTEX,
+            VOLUME_FOG_REPLACEMENT_CONTRACT.buildHarness(replaceCode),
+          );
+          if (!check.ok) {
+            setVolumeFogReplacementStatus({ state: 'error', message: check.error ?? 'compile failed' });
+            return;
+          }
+          // eslint-disable-next-line react-hooks/set-state-in-effect -- 検証・コンパイル済みのシェーダ差し替えは描画側がこの state 経由で受け取る設計のため、effect 内で同期する
+          setFogFragmentShader(VOLUME_FOG_REPLACEMENT_CONTRACT.buildFragment(replaceCode));
+          appliedFogCodeRef.current = replaceKey;
+          setVolumeFogReplacementStatus({ state: 'active' });
+        });
       }
       setVolumeFogGlslStatus({ state: 'inactive' });
-      return;
+      return cancelPendingCheck;
     }
     setVolumeFogReplacementStatus({ state: 'inactive' });
     const rawCode = config.volumeFogGlslEnabled ? config.volumeFogGlslCode : '';
@@ -165,19 +169,22 @@ export function useVolumeFogRuntime({ config, layerIndex, audioRef, isPlaying, p
       setVolumeFogGlslStatus({ state: 'error', message: validation.error ?? 'invalid code' });
       return;
     }
-    const check = compileCheckShader(
-      gl.getContext() as WebGL2RenderingContext,
-      VOLUME_FOG_CHECK_VERTEX,
-      buildVolumeFogHarness(code),
-    );
-    if (!check.ok) {
-      setVolumeFogGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
-      return;
-    }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 検証・コンパイル済みのシェーダ差し替えは描画側がこの state 経由で受け取る設計のため、effect 内で同期する
-    setFogFragmentShader(buildVolumeFogShader(code));
-    appliedFogCodeRef.current = code;
-    setVolumeFogGlslStatus({ state: 'active' });
+    // HOTSPOT-23: debounced compile check (see lib/glslInjection).
+    return scheduleGlslCompileCheck(() => {
+      const check = compileCheckShader(
+        gl.getContext() as WebGL2RenderingContext,
+        VOLUME_FOG_CHECK_VERTEX,
+        buildVolumeFogHarness(code),
+      );
+      if (!check.ok) {
+        setVolumeFogGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
+        return;
+      }
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- 検証・コンパイル済みのシェーダ差し替えは描画側がこの state 経由で受け取る設計のため、effect 内で同期する
+      setFogFragmentShader(buildVolumeFogShader(code));
+      appliedFogCodeRef.current = code;
+      setVolumeFogGlslStatus({ state: 'active' });
+    });
   }, [config.volumeFogGlslEnabled, config.volumeFogGlslCode, config.volumeFogGlslReplacementEnabled, config.volumeFogGlslReplacementCode, config.glslSharedSnippets, gl]);
 
   // Note: the slice materials are NOT disposed from an effect

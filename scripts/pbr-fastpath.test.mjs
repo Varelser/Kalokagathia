@@ -1,0 +1,151 @@
+/**
+ * Next-plan (1) stage 1 — fast-path wiring and receptacles.
+ * Pins: the two opt-in keys and their defaults; the mode
+ * resolution matrix (option x device feature, with 'fallback'
+ * reported rather than silent); the prelude builder (empty when
+ * off = byte-identical shader sources; enables + alias + helper
+ * forms when on); the device request (features requested only
+ * when the adapter reports them, descriptor unchanged otherwise);
+ * and the precision discipline the prelude must never break
+ * (strict usages resolve f32 through the registry).
+ */
+import { build } from 'esbuild';
+import { writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = process.cwd();
+const ENTRY = join(ROOT, 'scripts/.pbr-fastpath-entry.ts');
+const BUNDLE = join(ROOT, 'scripts/.pbr-fastpath-bundle.mjs');
+
+let failures = 0;
+function check(name, cond, detail = '') {
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);
+  if (!cond) failures += 1;
+}
+
+writeFileSync(ENTRY, `
+export {
+  buildPbrFastPathPrelude, resolvePbrFastPathModes,
+  pbrFastPathOptionsFromConfig,
+} from ${JSON.stringify(join(ROOT, 'lib/gpgpuFastPath.ts'))};
+export {
+  PBR_RENDER_COMPUTE_WGSL, PBR_RENDER_PHOTON_WGSL,
+  requestPbrRenderDevice,
+} from ${JSON.stringify(join(ROOT, 'lib/gpgpuPbrRender.ts'))};
+export { createCapabilityRegistry } from ${JSON.stringify(join(ROOT, 'lib/capabilityRegistry.ts'))};
+export { KEY_REGISTRY } from ${JSON.stringify(join(ROOT, 'lib/keyRegistry/index.ts'))};
+export { AI_PARAM_SPECS } from ${JSON.stringify(join(ROOT, 'lib/aiControlCatalog.ts'))};
+import { APP_STATE_DEFAULT_GPGPU } from ${JSON.stringify(join(ROOT, 'lib/appStateDefaultGpgpu.ts'))};
+export const defaults = APP_STATE_DEFAULT_GPGPU;
+`);
+await build({ entryPoints: [ENTRY], bundle: true, platform: 'node', format: 'esm', outfile: BUNDLE, logLevel: 'silent' });
+const M = await import(BUNDLE);
+try { rmSync(ENTRY); rmSync(BUNDLE); } catch {}
+
+// --- keys ---
+const keys = new Set(M.KEY_REGISTRY.map((e) => e.key));
+check('registry carries gpgpuSubgroupsFastPath', keys.has('gpgpuSubgroupsFastPath'));
+check('registry carries gpgpuF16Storage', keys.has('gpgpuF16Storage'));
+// PIN RE-RECORDED at landing by PBR-NEXT1-STAGE1 integration (2026-12-09): the submitted
+// form pinned the 1,978-key set of its own base; the landed tree's combined set is 1,984 keys
+// (recorded in PBR_NEXT1_STAGE1_INTEGRATION_RECORD.md).
+check('registry total is 1984 keys', M.KEY_REGISTRY.length === 1984, `got ${M.KEY_REGISTRY.length}`);
+for (const k of ['gpgpuSubgroupsFastPath', 'gpgpuF16Storage']) {
+  const e = M.KEY_REGISTRY.find((x) => x.key === k);
+  check(`${k} is a boolean key defaulting to false`, e?.type === 'boolean' && e?.default === false);
+  check(`${k} default in app state is false`, M.defaults[k] === false);
+  const spec = M.AI_PARAM_SPECS.find((s) => s.key === k);
+  check(`${k} AI spec kind is boolean`, spec?.kind === 'boolean', `got ${spec?.kind}`);
+}
+
+// --- config -> options ---
+check('options from empty config are both off',
+  JSON.stringify(M.pbrFastPathOptionsFromConfig({})) === JSON.stringify({ subgroupsFastPath: false, f16Storage: false }));
+check('options read the two keys',
+  JSON.stringify(M.pbrFastPathOptionsFromConfig({ gpgpuSubgroupsFastPath: true, gpgpuF16Storage: true }))
+    === JSON.stringify({ subgroupsFastPath: true, f16Storage: true }));
+
+// --- mode resolution ---
+const both = { has: () => true };
+const none = { has: () => false };
+check('off x any features = off/off',
+  JSON.stringify(M.resolvePbrFastPathModes(both, {})) === JSON.stringify({ subgroups: 'off', f16: 'off' }));
+check('on x features present = active/active',
+  JSON.stringify(M.resolvePbrFastPathModes(both, { subgroupsFastPath: true, f16Storage: true }))
+    === JSON.stringify({ subgroups: 'active', f16: 'active' }));
+check('on x features absent = fallback/fallback (reported, not silent)',
+  JSON.stringify(M.resolvePbrFastPathModes(none, { subgroupsFastPath: true, f16Storage: true }))
+    === JSON.stringify({ subgroups: 'fallback', f16: 'fallback' }));
+check('on x missing probe = fallback',
+  M.resolvePbrFastPathModes(undefined, { subgroupsFastPath: true }).subgroups === 'fallback');
+check('modes resolve independently',
+  JSON.stringify(M.resolvePbrFastPathModes({ has: (n) => n === 'subgroups' }, { subgroupsFastPath: true, f16Storage: true }))
+    === JSON.stringify({ subgroups: 'active', f16: 'fallback' }));
+
+// --- prelude ---
+check('prelude is empty when both modes are off',
+  M.buildPbrFastPathPrelude({ subgroups: 'off', f16: 'off' }) === '');
+const pActive = M.buildPbrFastPathPrelude({ subgroups: 'active', f16: 'active' });
+check('active prelude enables subgroups and f16',
+  pActive.includes('enable subgroups;') && pActive.includes('enable f16;'));
+check('active prelude aliases KaloHalf to f16', pActive.includes('alias KaloHalf = f16;'));
+check('active prelude carries the subgroup-aggregated atomics',
+  pActive.includes('subgroupAdd') && pActive.includes('subgroupElect') && pActive.includes('kaloFastAtomicAddU32') && !pActive.includes('atomic<f32>'));
+const pFallback = M.buildPbrFastPathPrelude({ subgroups: 'fallback', f16: 'fallback' });
+check('fallback prelude has no enable directives',
+  !pFallback.includes('enable subgroups;') && !pFallback.includes('enable f16;'));
+check('fallback prelude aliases KaloHalf to f32', pFallback.includes('alias KaloHalf = f32;'));
+check('fallback prelude carries the direct atomics',
+  pFallback.includes('kaloFastAtomicAddU32') && !pFallback.includes('subgroupAdd'));
+check('shipped WGSL constants carry no prelude (sources unchanged)',
+  !M.PBR_RENDER_COMPUTE_WGSL.includes('enable f16;') && !M.PBR_RENDER_COMPUTE_WGSL.includes('KaloHalf')
+  && !M.PBR_RENDER_PHOTON_WGSL.includes('enable f16;') && !M.PBR_RENDER_PHOTON_WGSL.includes('KaloHalf'));
+
+// --- precision discipline (through the registry) ---
+const reg = M.createCapabilityRegistry({ features: ['shader-f16', 'subgroups'], wgslLanguageFeatures: [], limits: {} });
+check('eligible usages resolve f16 when the feature exists',
+  reg.precisionFor('sh') === 'f16' && reg.precisionFor('color') === 'f16' && reg.precisionFor('density') === 'f16');
+check('strict usages stay f32 even with the feature',
+  reg.precisionFor('position') === 'f32' && reg.precisionFor('integration') === 'f32' && reg.precisionFor('pcg-dot') === 'f32');
+check('unknown usages resolve f32 (safe side)', reg.precisionFor('something-new') === 'f32');
+
+// --- device request ---
+async function deviceRequestWith(adapterFeatures) {
+  let descriptor = null;
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      gpu: {
+      requestAdapter: async () => ({
+        limits: { maxStorageBuffersPerShaderStage: 8 },
+        features: adapterFeatures,
+        requestDevice: async (d) => { descriptor = d; return { fakeDevice: true }; },
+      }),
+      },
+    },
+  });
+  const dev = await M.requestPbrRenderDevice();
+  return { dev, descriptor };
+}
+{
+  const { dev, descriptor } = await deviceRequestWith(new Set(['subgroups', 'shader-f16', 'timestamp-query']));
+  check('device request returns the device', dev?.fakeDevice === true);
+  check('device request asks for both fast-path features when reported',
+    JSON.stringify([...(descriptor.requiredFeatures ?? [])].sort()) === JSON.stringify(['shader-f16', 'subgroups']),
+    JSON.stringify(descriptor));
+  check('device request keeps the storage limit ask', descriptor.requiredLimits?.maxStorageBuffersPerShaderStage >= 8);
+}
+{
+  const { descriptor } = await deviceRequestWith(new Set());
+  check('device request on a featureless adapter has no requiredFeatures (pre-fast-path form)',
+    descriptor.requiredFeatures === undefined, JSON.stringify(descriptor));
+}
+{
+  const { descriptor } = await deviceRequestWith(undefined);
+  check('device request tolerates an adapter without a features set',
+    descriptor.requiredFeatures === undefined, JSON.stringify(descriptor));
+}
+delete globalThis.navigator; // restores Node's own getter
+
+console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);
+process.exit(failures === 0 ? 0 : 1);

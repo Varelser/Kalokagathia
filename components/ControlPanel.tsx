@@ -1139,6 +1139,14 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                 onDismissProjectNotice={props.onDismissProjectNotice}
                 onExportLibrary={props.onExportLibrary}
                 onExportProject={props.onExportProject}
+                onPickProjectFile={props.onPickProjectFile}
+                savedProjectFileName={props.savedProjectFileName}
+                onReloadSavedProjectFile={props.onReloadSavedProjectFile}
+                onForgetSavedProjectFile={props.onForgetSavedProjectFile}
+                onPickLibraryFile={props.onPickLibraryFile}
+                savedLibraryFileName={props.savedLibraryFileName}
+                onReloadSavedLibraryFile={props.onReloadSavedLibraryFile}
+                onForgetSavedLibraryFile={props.onForgetSavedLibraryFile}
                 libraryImportMode={libraryImportMode}
                 setLibraryImportMode={setLibraryImportMode}
                 libraryNotice={props.libraryNotice}

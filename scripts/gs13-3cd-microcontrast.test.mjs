@@ -14,8 +14,11 @@
 //    near-white patch barely moves.
 //  - The shader text carries the same constants/formula.
 //  - Stack wiring: 'micro-contrast' is in the stage meta,
-//    sits immediately before 'output-grade' in every
-//    profile order, 'depth-of-field' and 'motion-blur' also
+//    sits immediately before 'output-grade' in every profile
+//    order — PIN RE-RECORDED 2026-12-08 (NP2-TAA-T2): the
+//    'taa' stage now sits between them, so the adjacency
+//    asserted below is micro-contrast -> taa -> output-grade;
+//    'depth-of-field' and 'motion-blur' also
 //    precede 'output-grade' in every profile (the 3C
 //    linear-domain integration), and the active set includes
 //    the stage exactly when enabled with strength > 0.001.
@@ -132,7 +135,8 @@ unlinkSync(BUNDLE);
   for (const [i, order] of orders.entries()) {
     const mc = order.indexOf('micro-contrast');
     const og = order.indexOf('output-grade');
-    check(`profile ${i}: micro-contrast immediately before output-grade`, mc >= 0 && og === mc + 1, `mc=${mc} og=${og}`);
+    const taa = order.indexOf('taa');
+    check(`profile ${i}: micro-contrast immediately before taa, taa immediately before output-grade`, mc >= 0 && taa === mc + 1 && og === taa + 1, `mc=${mc} taa=${taa} og=${og}`);
     check(`profile ${i}: dof and mb precede output-grade`, order.indexOf('depth-of-field') < og && order.indexOf('motion-blur') < og);
   }
   const off = M.getActivePostFxStageIds({ ...M.DEFAULT_CONFIG });

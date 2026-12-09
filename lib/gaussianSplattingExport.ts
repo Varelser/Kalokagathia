@@ -4,7 +4,10 @@
 // KHR_gaussian_splatting base extension (Status: "Complete, Ratified
 // by the Khronos Group"; see ../ki16a-instancing/EXTERNAL_CHECK.md).
 // Compression child extensions (KHR_gaussian_splatting_compression_
-// spz_2 etc.) are NOT ratified and are out of scope.
+// spz_2 etc.) are NOT ratified; the reader locates the spz_2
+// child's blobs leniently (see findSpzCompressionBlobs) so the
+// ingest path can decode them with the SPZ reader, and ignores
+// any other child.
 //
 // This TypeScript file is the form intended for product integration;
 // gaussianSplattingExport.mjs is its runnable JavaScript twin (same
@@ -99,9 +102,16 @@ export interface ReadSplats {
   shDegree0: Float32Array;
   /** Reconstructed diffuse colours: shDegree0 * SH_DEGREE_0_BASIS + 0.5 (unclamped). */
   colors: Float32Array;
+  /** SH degree-1 coefficients in PLY f_rest order (channel-major,
+   *  9 per splat) when every splat primitive defines degree 1,
+   *  else null. Degrees 2/3 are validated for completeness by
+   *  the reader and dropped (the product keeps degree 1). */
+  sh1: Float32Array | null;
   kernel: string;
   colorSpace: string;
   primitiveIndex: number;
+  /** How many splat primitives were concatenated. */
+  primitiveCount: number;
 }
 
 const COMPONENT_FLOAT = 5126;
@@ -235,6 +245,9 @@ interface AccessorDef {
   componentType: number;
   count: number;
   type: AccessorType;
+  byteOffset?: number;
+  normalized?: boolean;
+  sparse?: unknown;
   min?: number[];
   max?: number[];
 }
@@ -268,18 +281,24 @@ function vecMinMax(arr: Float32Array, stride: number): { min: number[]; max: num
 }
 
 export interface GaussianSplattingOptions {
-  colorSpace?: GaussianSplattingColorSpace;
   meshName?: string;
   nodeName?: string;
 }
 
-function resolveColorSpace(options: GaussianSplattingOptions): GaussianSplattingColorSpace {
-  const cs = options.colorSpace ?? 'srgb_rec709_display';
-  if (cs !== 'srgb_rec709_display' && cs !== 'lin_rec709_display') {
-    throw new Error(`unsupported colorSpace: ${String(cs)} (spec defines srgb_rec709_display / lin_rec709_display)`);
-  }
-  return cs;
-}
+/**
+ * The colour space every document this writer emits declares.
+ * Determined, not an option (WC-KI16C integration, 2026-12-07;
+ * tower decision, candidate A): the product holds splat DC colours
+ * as RAW authored values and displays them without conversion, so
+ * the declaration that keeps external viewers showing the same
+ * colours is srgb_rec709_display. Declaring lin would make external
+ * tools apply a conversion the product never applied (derivation:
+ * kalokagathia-pro/expanded-ruler/wc-ki16c-colorspace-derivation-20261202.md).
+ * Exported bytes are identical to the previous default. The reader
+ * side is unaffected: readSplats still reports whatever an
+ * external file declares.
+ */
+const WRITER_COLOR_SPACE: GaussianSplattingColorSpace = 'srgb_rec709_display';
 
 /** Build a glTF JSON document + binary buffer for a splat set. */
 export function buildGaussianSplattingGltf(
@@ -287,7 +306,7 @@ export function buildGaussianSplattingGltf(
   options: GaussianSplattingOptions = {},
 ): BuiltGltf {
   const v = validateSplats(splats);
-  const colorSpace = resolveColorSpace(options);
+  const colorSpace = WRITER_COLOR_SPACE;
 
   const chunks: Uint8Array[] = [];
   const bufferViews: BufferViewDef[] = [];
@@ -414,14 +433,75 @@ export function parseGlb(bytes: Uint8Array): BuiltGltf {
   return { json, bin };
 }
 
-/** Read an accessor's payload out of (json, bin). Float32 accessors only. */
+/** The SPZ compression child extension (draft, not ratified):
+ *  nested inside the base extension object on the primitive,
+ *  carrying only the bufferView of the SPZ v2 blob. */
+export const SPZ_COMPRESSION_EXTENSION_NAME = 'KHR_gaussian_splatting_compression_spz_2';
+
+const COMPONENT_BYTE = 5120;
+const COMPONENT_UNSIGNED_BYTE = 5121;
+const COMPONENT_SHORT = 5122;
+const COMPONENT_UNSIGNED_SHORT = 5123;
+
+const COMPONENT_SIZE: Record<number, number> = {
+  [COMPONENT_BYTE]: 1,
+  [COMPONENT_UNSIGNED_BYTE]: 1,
+  [COMPONENT_SHORT]: 2,
+  [COMPONENT_UNSIGNED_SHORT]: 2,
+  [COMPONENT_FLOAT]: 4,
+};
+
+/** One component read with glTF core dequantisation: a
+ *  normalized integer maps into [0, 1] (unsigned) or
+ *  [-1, 1] (signed, clamped at -1); a non-normalized integer
+ *  is its raw value; float32 passes through. */
+function readAccessorComponent(src: DataView, offset: number, componentType: number, normalized: boolean): number {
+  switch (componentType) {
+    case COMPONENT_FLOAT:
+      return src.getFloat32(offset, true);
+    case COMPONENT_BYTE: {
+      const v = src.getInt8(offset);
+      return normalized ? Math.max(v / 127, -1) : v;
+    }
+    case COMPONENT_UNSIGNED_BYTE: {
+      const v = src.getUint8(offset);
+      return normalized ? v / 255 : v;
+    }
+    case COMPONENT_SHORT: {
+      const v = src.getInt16(offset, true);
+      return normalized ? Math.max(v / 32767, -1) : v;
+    }
+    case COMPONENT_UNSIGNED_SHORT: {
+      const v = src.getUint16(offset, true);
+      return normalized ? v / 65535 : v;
+    }
+    default:
+      throw new Error(`unsupported componentType ${componentType}`);
+  }
+}
+
+/**
+ * Read an accessor's payload out of (json, bin) as floats.
+ * Supports the component types the ratified
+ * KHR_gaussian_splatting attribute table allows (float32,
+ * snorm8/16 for rotation, uint8/unorm8/uint16/unorm16 for
+ * scale, unorm8/16 for opacity) plus plain float accessors
+ * elsewhere; dequantisation follows the glTF core rules for
+ * the accessor's `normalized` flag. Interleaved bufferViews
+ * (byteStride) are de-interleaved element by element.
+ * Sparse accessors are rejected rather than misread.
+ */
 export function readAccessor(json: GltfDocumentJson, bin: Uint8Array, accessorIndex: number): Float32Array {
   const accessors = json.accessors as AccessorDef[];
   const bufferViews = json.bufferViews as BufferViewDef[];
   const accessor = accessors[accessorIndex];
   if (!accessor) throw new Error(`accessor ${accessorIndex} does not exist`);
-  if (accessor.componentType !== COMPONENT_FLOAT) {
-    throw new Error(`unsupported componentType ${accessor.componentType} (this reader handles float32 only)`);
+  if (accessor.sparse !== undefined) {
+    throw new Error(`accessor ${accessorIndex} is sparse (this reader does not expand sparse accessors)`);
+  }
+  const compSize = COMPONENT_SIZE[accessor.componentType];
+  if (!compSize) {
+    throw new Error(`unsupported componentType ${accessor.componentType} (this reader handles byte / short / float accessors)`);
   }
   const components = TYPE_SIZE[accessor.type];
   if (!components) {
@@ -429,26 +509,59 @@ export function readAccessor(json: GltfDocumentJson, bin: Uint8Array, accessorIn
   }
   const viewDef = bufferViews[accessor.bufferView];
   if (!viewDef) throw new Error(`bufferView ${accessor.bufferView} does not exist`);
-  const start = (viewDef.byteOffset ?? 0) + ((accessor as { byteOffset?: number }).byteOffset ?? 0);
-  const stride = viewDef.byteStride;
-  if (stride === undefined || stride === components * 4) {
-    return new Float32Array(bin.buffer, bin.byteOffset + start, accessor.count * components);
+  const elemSize = components * compSize;
+  const stride = viewDef.byteStride ?? elemSize;
+  if (stride < elemSize) {
+    throw new Error(`bufferView byteStride ${stride} is smaller than one element (${elemSize} bytes)`);
   }
-  // Interleaved bufferView: the elements sit byteStride
-  // apart, so a flat view would read the padding as data
-  // (glTF 2.0 byteStride; verified review S3 #11).
-  // De-interleave element by element instead.
-  if (stride < components * 4) {
-    throw new Error(`bufferView byteStride ${stride} is smaller than one element (${components * 4} bytes)`);
-  }
+  const start = (viewDef.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
+  const normalized = accessor.normalized === true && accessor.componentType !== COMPONENT_FLOAT;
   const out = new Float32Array(accessor.count * components);
   const src = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
   for (let i = 0; i < accessor.count; i++) {
     for (let c = 0; c < components; c++) {
-      out[i * components + c] = src.getFloat32(start + i * stride + c * 4, true);
+      out[i * components + c] = readAccessorComponent(src, start + i * stride + c * compSize, accessor.componentType, normalized);
     }
   }
   return out;
+}
+
+/**
+ * Locate the SPZ-compression child extension's blobs, one
+ * per splat primitive, or null when no splat primitive
+ * carries the child. The child is looked for nested inside
+ * the base extension object (the draft's shape) and, leniently,
+ * directly on the primitive's extensions. A file where only
+ * some splat primitives carry the child is rejected, as is a
+ * child whose bufferView does not exist.
+ */
+export function findSpzCompressionBlobs(json: GltfDocumentJson, bin: Uint8Array): Uint8Array[] | null {
+  const bufferViews = json.bufferViews as BufferViewDef[];
+  const blobs: Uint8Array[] = [];
+  let splatPrimitives = 0;
+  for (const mesh of (json.meshes as Array<{ primitives: PrimitiveJson[] }>) ?? []) {
+    for (const primitive of mesh.primitives ?? []) {
+      const exts = primitive.extensions as Record<string, unknown> | undefined;
+      const base = exts?.[EXTENSION_NAME] as { extensions?: Record<string, unknown> } | undefined;
+      if (!base) continue;
+      splatPrimitives++;
+      const child = (base.extensions?.[SPZ_COMPRESSION_EXTENSION_NAME]
+        ?? exts?.[SPZ_COMPRESSION_EXTENSION_NAME]) as { bufferView?: number } | undefined;
+      if (!child) continue;
+      if (typeof child.bufferView !== 'number') {
+        throw new Error(`${SPZ_COMPRESSION_EXTENSION_NAME} carries no bufferView index`);
+      }
+      const viewDef = bufferViews[child.bufferView];
+      if (!viewDef) throw new Error(`bufferView ${child.bufferView} does not exist`);
+      const start = viewDef.byteOffset ?? 0;
+      blobs.push(bin.subarray(start, start + viewDef.byteLength));
+    }
+  }
+  if (blobs.length === 0) return null;
+  if (blobs.length !== splatPrimitives) {
+    throw new Error(`${SPZ_COMPRESSION_EXTENSION_NAME} is declared on only some splat primitives`);
+  }
+  return blobs;
 }
 
 interface PrimitiveJson {
@@ -458,34 +571,53 @@ interface PrimitiveJson {
 }
 
 /**
- * Extract the splat set from a parsed glTF. Finds the first primitive
- * carrying KHR_gaussian_splatting, requires mode POINTS and all five
- * required attributes, and reconstructs diffuse colours from the
- * SH degree-0 coefficients.
+ * Read one SH degree's coefficient accessors for a
+ * primitive, or null when the degree is absent. The spec
+ * forbids partial degrees: some-but-not-all coefficient
+ * sets of a degree is an error, not a shorter read.
  */
-export function readSplats(json: GltfDocumentJson, bin: Uint8Array): ReadSplats {
-  const meshes = json.meshes as Array<{ primitives: PrimitiveJson[] }>;
-  let found: { primitive: PrimitiveJson; index: number } | null = null;
-  let flatIndex = 0;
-  for (const mesh of meshes ?? []) {
-    for (const primitive of mesh.primitives ?? []) {
-      if (primitive.extensions && primitive.extensions[EXTENSION_NAME]) {
-        found = { primitive, index: flatIndex };
-        break;
-      }
-      flatIndex++;
-    }
-    if (found) break;
+function readShDegreeCoefs(
+  json: GltfDocumentJson,
+  bin: Uint8Array,
+  attrs: Record<string, number>,
+  degree: number,
+  count: number,
+): Float32Array[] | null {
+  const sets = degree * 2 + 1;
+  const names: string[] = [];
+  for (let k = 0; k < sets; k++) names.push(`${EXTENSION_NAME}:SH_DEGREE_${degree}_COEF_${k}`);
+  const present = names.filter((n) => attrs[n] != null);
+  if (present.length === 0) return null;
+  if (present.length !== sets) {
+    throw new Error(`SH degree ${degree} is partially defined (${present.length} of ${sets} coefficients)`);
   }
-  if (!found) throw new Error(`no primitive carries ${EXTENSION_NAME}`);
-  const { primitive, index } = found;
+  return names.map((n) => {
+    const arr = readAccessor(json, bin, attrs[n]);
+    if (arr.length !== count * 3) {
+      throw new Error(`splat attribute ${n} has ${arr.length} elements for ${count} splats (expected ${count * 3})`);
+    }
+    return arr;
+  });
+}
+
+interface SplatPrimitiveRead {
+  count: number;
+  positions: Float32Array;
+  rotations: Float32Array;
+  scales: Float32Array;
+  opacities: Float32Array;
+  shDegree0: Float32Array;
+  sh1: Float32Array | null;
+}
+
+/** Read and validate one splat primitive's attributes. */
+function readSplatPrimitive(json: GltfDocumentJson, bin: Uint8Array, primitive: PrimitiveJson): SplatPrimitiveRead {
   // glTF 2.0 defaults an omitted mode to TRIANGLES (4), not
   // POINTS: a splat primitive must declare POINTS explicitly
   // (verified review S3 #11).
   if ((primitive.mode ?? 4) !== MODE_POINTS) {
     throw new Error(`splat primitive mode must be POINTS (0), got ${primitive.mode ?? 4}`);
   }
-  const ext = primitive.extensions![EXTENSION_NAME];
   const attrs = primitive.attributes;
   const required = [
     'POSITION',
@@ -521,16 +653,97 @@ export function readSplats(json: GltfDocumentJson, bin: Uint8Array): ReadSplats 
       throw new Error(`splat attribute ${name} has ${arr.length} elements for ${count} splats (expected ${count * per})`);
     }
   }
+  // Higher SH degrees: degree 1 is kept (repacked into the
+  // PLY f_rest order the product uses: channel-major, the
+  // coefficient order m = -1, 0, 1 matching COEF_0..2);
+  // degrees 2/3 are validated for completeness and dropped.
+  const d1 = readShDegreeCoefs(json, bin, attrs, 1, count);
+  const d2 = readShDegreeCoefs(json, bin, attrs, 2, count);
+  const d3 = readShDegreeCoefs(json, bin, attrs, 3, count);
+  if ((d2 && !d1) || (d3 && !d2)) {
+    throw new Error('higher SH degrees require all lower degrees to be defined');
+  }
+  let sh1: Float32Array | null = null;
+  if (d1) {
+    sh1 = new Float32Array(count * 9);
+    for (let i = 0; i < count; i++) {
+      for (let c = 0; c < 3; c++) {
+        for (let k = 0; k < 3; k++) {
+          sh1[i * 9 + c * 3 + k] = d1[k][i * 3 + c];
+        }
+      }
+    }
+  }
+  return { count, positions, rotations, scales, opacities, shDegree0, sh1 };
+}
+
+function concatFloat(parts: Float32Array[]): Float32Array {
+  const total = parts.reduce((n, p) => n + p.length, 0);
+  const out = new Float32Array(total);
+  let offset = 0;
+  for (const p of parts) {
+    out.set(p, offset);
+    offset += p.length;
+  }
+  return out;
+}
+
+/**
+ * Extract the splat set from a parsed glTF. Every primitive
+ * carrying KHR_gaussian_splatting is read and the sets are
+ * concatenated in file order (the spec puts no single-
+ * primitive limit on a file); all of them must agree on
+ * kernel and colorSpace, and either all define SH degree 1
+ * or none does. Each primitive requires mode POINTS and
+ * all five required attributes, and reconstructs diffuse
+ * colours from the SH degree-0 coefficients. The COLOR_0
+ * attribute, when present, is a fallback for renderers
+ * without this extension and is not used here (the spec's
+ * Fallback Behavior section); colour comes from the SH
+ * coefficients alone.
+ */
+export function readSplats(json: GltfDocumentJson, bin: Uint8Array): ReadSplats {
+  const meshes = json.meshes as Array<{ primitives: PrimitiveJson[] }>;
+  const found: Array<{ primitive: PrimitiveJson; index: number }> = [];
+  let flatIndex = 0;
+  for (const mesh of meshes ?? []) {
+    for (const primitive of mesh.primitives ?? []) {
+      if (primitive.extensions && primitive.extensions[EXTENSION_NAME]) {
+        found.push({ primitive, index: flatIndex });
+      }
+      flatIndex++;
+    }
+  }
+  if (found.length === 0) throw new Error(`no primitive carries ${EXTENSION_NAME}`);
+  const kernel = found[0].primitive.extensions![EXTENSION_NAME].kernel ?? '';
+  const colorSpace = found[0].primitive.extensions![EXTENSION_NAME].colorSpace ?? '';
+  for (const { primitive } of found) {
+    const ext = primitive.extensions![EXTENSION_NAME];
+    if ((ext.kernel ?? '') !== kernel || (ext.colorSpace ?? '') !== colorSpace) {
+      throw new Error('splat primitives disagree on kernel or colorSpace');
+    }
+  }
+  const parts = found.map(({ primitive }) => readSplatPrimitive(json, bin, primitive));
+  const sh1Parts = parts.map((p) => p.sh1);
+  let sh1: Float32Array | null = null;
+  if (sh1Parts.every((p) => p !== null)) {
+    sh1 = concatFloat(sh1Parts as Float32Array[]);
+  } else if (sh1Parts.some((p) => p !== null)) {
+    throw new Error('only some splat primitives define SH degree 1');
+  }
+  const shDegree0 = concatFloat(parts.map((p) => p.shDegree0));
   return {
-    count,
-    positions,
-    rotations,
-    scales,
-    opacities,
+    count: parts.reduce((n, p) => n + p.count, 0),
+    positions: concatFloat(parts.map((p) => p.positions)),
+    rotations: concatFloat(parts.map((p) => p.rotations)),
+    scales: concatFloat(parts.map((p) => p.scales)),
+    opacities: concatFloat(parts.map((p) => p.opacities)),
     shDegree0,
     colors: colorsFromShDegree0(shDegree0),
-    kernel: ext.kernel ?? '',
-    colorSpace: ext.colorSpace ?? '',
-    primitiveIndex: index,
+    sh1,
+    kernel,
+    colorSpace,
+    primitiveIndex: found[0].index,
+    primitiveCount: found.length,
   };
 }

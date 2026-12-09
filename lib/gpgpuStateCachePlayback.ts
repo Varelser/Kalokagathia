@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { buildGpgpuInitialDataFromStateFrame } from './gpgpuInitialData';
 import { stateCacheAgeColumnIndexV2 } from './gpgpuInitialState';
 import type { StateCacheDataV2 } from './gpgpuStateCacheV2';
@@ -304,4 +305,91 @@ export function resolveActiveStateCachePlaybackFrame(): StateCachePlaybackFrameD
   resolvedFrameIndex = store.frameIndex;
   resolvedFrame = built.frame;
   return resolvedFrame;
+}
+
+/* ---------------- scene-side texture sync ---------------- */
+
+/**
+ * The two DataTextures the scene hands to the draw for one
+ * presented frame, plus the texSize they were built for.
+ * HOTSPOT-08: the set is HELD while the texSize holds —
+ * a new presented frame only replaces the texel contents
+ * (the ocean supply's reuse shape, lib/gpgpuOceanSupply.ts)
+ * instead of disposing and recreating both textures on
+ * every frame advance. The textures own detached copies of
+ * the frame data, so scribbling on (or rebuilding) a frame
+ * data object never reaches into a live texture, and a
+ * texture's data buffer identity is stable across reuses.
+ */
+export interface StateCachePlaybackTextureSet {
+  posTexture: THREE.DataTexture;
+  orientTexture: THREE.DataTexture;
+  texSize: number;
+}
+
+export interface StateCachePlaybackTextureSync {
+  set: StateCachePlaybackTextureSet;
+  /** DataTextures created by this call (0 on reuse, 2 on build). */
+  created: number;
+  /** DataTextures disposed by this call (0 on reuse / first build). */
+  disposed: number;
+  /** True when the held textures were kept and only their
+   *  contents were replaced. */
+  reused: boolean;
+}
+
+function makeStateCachePlaybackTexture(data: Float32Array, texSize: number): THREE.DataTexture {
+  const tex = new THREE.DataTexture(data.slice(), texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Dispose a held texture set (if any); returns how many
+ *  textures were disposed. */
+export function disposeStateCachePlaybackTextures(set: StateCachePlaybackTextureSet | null): number {
+  if (!set) return 0;
+  set.posTexture.dispose();
+  set.orientTexture.dispose();
+  return 2;
+}
+
+/**
+ * Present `frame` through the held texture set. While the
+ * texSize matches the held set's (and the held buffers are
+ * the frame's shape), the textures are kept: their data is
+ * replaced in place and flagged for upload — the uploaded
+ * texels are exactly the frame's, bit for bit, because the
+ * copy is a verbatim Float32Array.set of the same values
+ * the legacy path uploaded by construction. A texSize
+ * change (or a shape mismatch) falls back to the legacy
+ * behaviour: dispose the old pair and build a fresh pair.
+ */
+export function syncStateCachePlaybackTextures(
+  current: StateCachePlaybackTextureSet | null,
+  frame: StateCachePlaybackFrameData,
+): StateCachePlaybackTextureSync {
+  const expected = frame.texSize * frame.texSize * 4;
+  if (
+    current
+    && current.texSize === frame.texSize
+    && (current.posTexture.image.data as Float32Array).length === expected
+    && (current.orientTexture.image.data as Float32Array).length === expected
+    && frame.positionData.length === expected
+    && frame.orientationData.length === expected
+  ) {
+    (current.posTexture.image.data as Float32Array).set(frame.positionData);
+    (current.orientTexture.image.data as Float32Array).set(frame.orientationData);
+    current.posTexture.needsUpdate = true;
+    current.orientTexture.needsUpdate = true;
+    return { set: current, created: 0, disposed: 0, reused: true };
+  }
+  const disposed = disposeStateCachePlaybackTextures(current);
+  const set: StateCachePlaybackTextureSet = {
+    posTexture: makeStateCachePlaybackTexture(frame.positionData, frame.texSize),
+    orientTexture: makeStateCachePlaybackTexture(frame.orientationData, frame.texSize),
+    texSize: frame.texSize,
+  };
+  return { set, created: 2, disposed, reused: false };
 }

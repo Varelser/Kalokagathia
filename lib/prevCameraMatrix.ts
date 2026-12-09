@@ -32,12 +32,20 @@
 //    the context is unchanged: same camera object (a viewMode
 //    switch replaces the camera), same scene generation (a
 //    deterministic job remounts the scene), and the same
-//    projection elements. Every projection-affecting change —
-//    resize / aspect, fov, perspective <-> orthographic —
-//    rewrites the projection matrix, so the element comparison
-//    covers them all; a DPR-only change leaves the projection
-//    (and therefore the VP) untouched, so the previous frame
-//    correctly stays valid across it.
+//    projection elements — with one exception: elements [8]
+//    and [9] are the TAA jitter slots (see
+//    JITTER_PROJECTION_ELEMENTS below) and are excluded from
+//    the comparison, because the jitter hook rewrites them on
+//    every frame while the TAA stage is on. The snapshot
+//    itself keeps the jittered elements verbatim: the
+//    previous VP a consumer reprojects with is the frame as
+//    it was actually drawn. Every projection-affecting change
+//    outside those two slots — resize / aspect, fov,
+//    perspective <-> orthographic — rewrites at least one
+//    compared element, so the comparison still covers them;
+//    a DPR-only change leaves the projection (and therefore
+//    the VP) untouched, so the previous frame correctly stays
+//    valid across it.
 //  - While a deterministic capture job is active the store is
 //    held at null and nothing is retained: exports never see
 //    history (the product's standing rule for temporal state),
@@ -124,9 +132,24 @@ function copySample(sample: PrevCameraSample): PrevCameraSnapshot | null {
   };
 }
 
+/** Projection elements the TAA jitter hook owns: components/
+ *  TaaJitterCapture.tsx adds the frame's Halton(2, 3) offset
+ *  into elements [8] / [9] of the camera's projection before
+ *  components/PrevCameraMatrixCapture.tsx samples it, so the
+ *  retained snapshot carries the jittered projection (the
+ *  reprojection target is the previous frame as drawn) — and
+ *  nothing else in the product writes those two slots. The
+ *  chain comparison therefore skips exactly these elements:
+ *  they change on every consecutive frame while the TAA stage
+ *  is on, and requiring their equality made promotion
+ *  unreachable (every frame reset; the NP2-TAA-T4 defect).
+ *  All other elements are still compared exactly. */
+const JITTER_PROJECTION_ELEMENTS: ReadonlySet<number> = new Set([8, 9]);
+
 function sameProjection(a: Float64Array, b: ArrayLike<number>): boolean {
   if (b.length < 16) return false;
   for (let i = 0; i < 16; i += 1) {
+    if (JITTER_PROJECTION_ELEMENTS.has(i)) continue;
     if (a[i] !== b[i]) return false;
   }
   return true;

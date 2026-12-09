@@ -16,6 +16,12 @@
 //   shape-sweep {asset, radius?, sides?} — the sweep generator
 //     (lib/pathSweep.ts) over the curve asset's path; the point
 //     set is the welded mesh's vertices.
+//   shape-trail {radius?, sides?, maxParticles?, maxFrames?} —
+//     trail tubes swept along the supplied state cache's
+//     per-particle trajectories (lib/stateCacheTrailGeometry.ts);
+//     the point set is the tubes' vertices. The cache is runtime
+//     data supplied by the caller: with no cache (or a cache
+//     over the node's particle cap) the node has no value.
 //   shape-transform {translate?, scale?, rotateDeg?} — scale,
 //     then rotate (XYZ euler, degrees), then translate.
 //   shape-displace {amount?} — displace along the stored
@@ -40,6 +46,14 @@ import {
 } from './pipelineGraph';
 import { curveAssetPaths } from './gpgpuCurveAssets';
 import { buildSweepMesh } from './pathSweep';
+import type { StateCacheData } from './gpgpuStateCache';
+import {
+  buildTubeFromTrajectory,
+  extractTrajectory,
+  TRAIL_MAX_RADIAL_SEGMENTS,
+  TRAIL_MAX_RING_VERTICES,
+  TRAIL_MIN_RADIAL_SEGMENTS,
+} from './stateCacheTrailGeometry';
 
 export interface ShapePointSet {
   positions: Float32Array;
@@ -223,6 +237,7 @@ export interface ShapeGraphEvaluation {
 export function evaluateShapeGraph(
   graph: PipelineGraph,
   curveAssetsData: string | null | undefined,
+  trailCache?: StateCacheData | null,
 ): ShapeGraphEvaluation {
   const outputs = new Map<string, ShapePointSet>();
   const nodeValues = new Map<string, ShapePointSet>();
@@ -278,6 +293,41 @@ export function evaluateShapeGraph(
             },
           );
           if (mesh) result = { positions: new Float32Array(mesh.positions), normals: null };
+        }
+        break;
+      }
+      case 'shape-trail': {
+        if (trailCache) {
+          const radius = num(params.radius, 2);
+          const sides = Math.min(
+            TRAIL_MAX_RADIAL_SEGMENTS,
+            Math.max(TRAIL_MIN_RADIAL_SEGMENTS, Math.floor(num(params.sides, 8))),
+          );
+          const maxParticles = Math.max(1, Math.floor(num(params.maxParticles, 256)));
+          const maxFrames = Math.max(1, Math.floor(num(params.maxFrames, 240)));
+          const count = trailCache.manifest.count;
+          const frameCount = Math.min(trailCache.manifest.frameCount, maxFrames);
+          // The trail module's rule for export applies here
+          // too: never silently build from a subset of the
+          // particles — over the cap the node has no value.
+          if (count <= maxParticles && frameCount >= 2) {
+            const chunks: Float32Array[] = [];
+            let total = 0;
+            let overCap = false;
+            for (let i = 0; i < count; i++) {
+              const trajectory = extractTrajectory(trailCache, i, 0, frameCount);
+              const { mesh } = buildTubeFromTrajectory(trajectory, frameCount, radius, sides);
+              total += mesh.vertices.length;
+              if (total / 3 > TRAIL_MAX_RING_VERTICES) { overCap = true; break; }
+              if (mesh.vertices.length > 0) chunks.push(mesh.vertices);
+            }
+            if (!overCap && chunks.length > 0) {
+              const positions = new Float32Array(total);
+              let offset = 0;
+              for (const c of chunks) { positions.set(c, offset); offset += c.length; }
+              result = { positions, normals: null };
+            }
+          }
         }
         break;
       }
@@ -352,6 +402,7 @@ export function resolveGraphShapePoints(
   name: string,
   assetsData: string | null | undefined,
   curveAssetsData: string | null | undefined,
+  trailCache?: StateCacheData | null,
 ): ShapePointSet | null {
   const def = parseShapeGraphAssets(assetsData).find((a) => a.name === name);
   if (!def) return null;
@@ -359,6 +410,6 @@ export function resolveGraphShapePoints(
   try { rawGraph = JSON.parse(def.graph); } catch { return null; }
   const validation = validatePipelineGraph(rawGraph);
   if (!validation.ok) return null;
-  const evaluation = evaluateShapeGraph(validation.graph, curveAssetsData);
+  const evaluation = evaluateShapeGraph(validation.graph, curveAssetsData, trailCache);
   return evaluation.nodeValues.get(def.outputNodeId) ?? null;
 }

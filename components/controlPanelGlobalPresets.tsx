@@ -58,6 +58,10 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
   formatPresetDate,
   handleCreatePreset,
   handleLibraryFileChange,
+  onPickLibraryFile,
+  savedLibraryFileName,
+  onReloadSavedLibraryFile,
+  onForgetSavedLibraryFile,
   handleStartRename,
   handleSubmitRename,
   isPresetDirty,
@@ -259,6 +263,14 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
         onDismissLibraryNotice={onDismissLibraryNotice}
         onExportLibrary={onExportLibrary}
         setLibraryImportMode={setLibraryImportMode}
+        onLoadLibraryFile={onPickLibraryFile
+          ? (fallbackOpen) => onPickLibraryFile(libraryImportMode, fallbackOpen)
+          : undefined}
+        savedLibraryFileName={savedLibraryFileName}
+        onReloadSavedLibraryFile={onReloadSavedLibraryFile
+          ? () => onReloadSavedLibraryFile(libraryImportMode)
+          : undefined}
+        onForgetSavedLibraryFile={onForgetSavedLibraryFile}
         presets={presets}
         onSyncApplyPresets={onSyncApplyPresets}
         onSyncNotice={onSyncNotice}

@@ -209,14 +209,26 @@ export interface AttrDefinitionOrder {
  */
 export function orderAttrDefinitions(defs: readonly AttrDefinition[]): AttrDefinitionOrder {
   const problems: AttrDefinitionProblem[] = [];
-  const byName = new Map(defs.map((d) => [d.name, d]));
+  // Duplicate names resolve first-wins, exactly as
+  // parseAttrDefinitions keeps them. Without this the maps
+  // below would be last-wins while the visit keeps the first
+  // entry, and the first definition would end up ordered by
+  // the second definition's dependencies.
+  const unique: AttrDefinition[] = [];
+  const seenNames = new Set<string>();
+  for (const d of defs) {
+    if (seenNames.has(d.name)) continue;
+    seenNames.add(d.name);
+    unique.push(d);
+  }
+  const byName = new Map(unique.map((d) => [d.name, d]));
   // Reserved names never join the referenceable set:
   // a reference to one reads the environment's own
   // variable, not the excluded definition.
-  const names = defs.filter((d) => !isAttrDefinitionReservedName(d.name)).map((d) => d.name);
+  const names = unique.filter((d) => !isAttrDefinitionReservedName(d.name)).map((d) => d.name);
   const deps = new Map<string, string[]>();
   const broken = new Set<string>();
-  for (const def of defs) {
+  for (const def of unique) {
     // FIX-S4-ATTRDEF: definitions that arrive without
     // the sanitiser (direct construction) get the same
     // gate here — a reserved name is reported and the
@@ -234,11 +246,25 @@ export function orderAttrDefinitions(defs: readonly AttrDefinition[]): AttrDefin
     }
     const compiled = compileExpression(def.expression, names);
     if (!compiled.ok) {
-      problems.push({ name: def.name, reason: 'expression-invalid', detail: compiled.error ?? 'compile failed' });
+      // The engine reports an unresolvable identifier — a
+      // name or a function outside the known set — through
+      // its '未知の…' error family; that is the
+      // unknown-reference this module's reason union names.
+      // Every other compile failure is an expression-invalid.
+      const unknownReference = (compiled.error ?? '').startsWith('未知の');
+      problems.push({
+        name: def.name,
+        reason: unknownReference ? 'unknown-reference' : 'expression-invalid',
+        detail: compiled.error ?? 'compile failed',
+      });
       broken.add(def.name);
       continue;
     }
-    const refs = names.filter((n) => n !== def.name && astReferencesVariable(compiled.ast, n));
+    // A self-reference stays in the dependency list: it is a
+    // cycle of length one, and the visit below reports it as
+    // one instead of letting the evaluation read a value that
+    // was never computed.
+    const refs = names.filter((n) => astReferencesVariable(compiled.ast, n));
     for (const ref of refs) {
       const target = byName.get(ref);
       if (target && target.stage > def.stage) {
@@ -281,7 +307,7 @@ export function orderAttrDefinitions(defs: readonly AttrDefinition[]): AttrDefin
     ordered.push(def);
     return true;
   };
-  const byStage = [...defs].sort((a, b) => a.stage - b.stage);
+  const byStage = [...unique].sort((a, b) => a.stage - b.stage);
   for (const def of byStage) visit(def);
   return { ordered, problems };
 }
@@ -306,6 +332,12 @@ export function evaluateAttrDefinitions(
   const names = defs.filter((d) => !isAttrDefinitionReservedName(d.name)).map((d) => d.name);
   for (const def of defs) {
     if (!(def.name in values)) values[def.name] = baseVars[def.name] ?? 0;
+    // Seed the evaluation variables with the same default
+    // the values map gets: the two were asymmetric, and an
+    // expression reading a name the base vars do not carry
+    // (and whose definition has not run yet) read an
+    // uninitialised variable instead of that default.
+    if (!(def.name in vars)) vars[def.name] = values[def.name];
   }
   for (const def of ordered) {
     if (!def.expression.trim()) {

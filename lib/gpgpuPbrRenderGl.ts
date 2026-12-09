@@ -117,6 +117,7 @@ import {
   pbrRenderClampResolution,
   requestPbrRenderDevice,
 } from './gpgpuPbrRender.ts';
+import { PBR_FAST_PATH_OFF } from './gpgpuFastPath.ts';
 import type {
   PbrParticleGrid,
   PbrRenderParams,
@@ -1521,6 +1522,11 @@ export function createPbrRendererGl(
   };
 
   const renderer: PbrRenderer = {
+    // Next-plan (1): the fast paths are WebGPU-only; the GL
+    // fallback renderer always reports them off.
+    fastPathModes() {
+      return PBR_FAST_PATH_OFF;
+    },
     // (24): the BVH geometry path is WebGPU-PT only; the GL
     // fallback renderer accepts and ignores installs.
     setBvhData(_data) {},

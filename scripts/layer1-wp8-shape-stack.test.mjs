@@ -195,7 +195,7 @@ const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
   // stack's contour generator.
   const fontBytes = readFileSync(join(ROOT, 'scripts', 'fixtures', 'DejaVuSans.ttf'));
   const fontBuffer = fontBytes.buffer.slice(fontBytes.byteOffset, fontBytes.byteOffset + fontBytes.byteLength);
-  const parsed = T.parseTextExtrudeFont(fontBuffer);
+  const parsed = await T.parseTextExtrudeFont(fontBuffer);
   check('text: test font parses', parsed.ok === true);
   if (parsed.ok) {
     const laid = T.layoutTextExtrudeContours(parsed.font, 'O', 0.001);

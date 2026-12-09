@@ -1,5 +1,5 @@
 import type { ParticleConfig } from '../types';
-import { fft2dInverse, isFftSize } from './gpgpuFft';
+import { createFft2dScratch, fft2dInverse, isFftSize, type Fft2dScratch } from './gpgpuFft';
 
 /**
  * Ocean generator (ocean unit, stage 1): a sea-surface
@@ -146,13 +146,51 @@ export function buildOceanSpectrum(params: OceanParams): OceanSpectrum {
   return spectrum;
 }
 
+/** Reusable work arrays for one ocean supply (HOTSPOT-01):
+ *  the evolved spectrum, the FFT planes and the height
+ *  field / packed texture data the supply produces. Held
+ *  by the caller alongside the spectrum and passed back in
+ *  on every supply, so a steady supply allocates nothing.
+ *  The arithmetic is identical to the allocating path —
+ *  only the arrays' storage location changes. When a
+ *  scratch is passed, the returned field and packed data
+ *  alias the scratch arrays: consume (or copy) them before
+ *  the next supply that shares the scratch. A size
+ *  mismatch falls back to fresh allocation. */
+export interface OceanSupplyScratch {
+  size: number;
+  spec: Float32Array;
+  fft: Fft2dScratch;
+  heights: Float32Array;
+  packed: Float32Array;
+}
+
+export function createOceanSupplyScratch(size: number): OceanSupplyScratch {
+  return {
+    size,
+    spec: new Float32Array(size * size * 2),
+    fft: createFft2dScratch(size),
+    heights: new Float32Array(size * size),
+    packed: new Float32Array(size * size * 4),
+  };
+}
+
+const scratchFor = (spectrum: OceanSpectrum, scratch?: OceanSupplyScratch): OceanSupplyScratch | undefined => {
+  const { size } = spectrum.params;
+  if (!scratch || scratch.size !== size) return undefined;
+  if (scratch.spec.length !== size * size * 2 || scratch.heights.length !== size * size
+    || scratch.packed.length !== size * size * 4) return undefined;
+  return scratch;
+};
+
 /** The height field at a time: evolve the spectrum by
  *  the dispersion relation and invert through the FFT
  *  component. Returns size*size heights, row-major over
  *  (x, z). */
-export function oceanHeightFieldAt(spectrum: OceanSpectrum, timeSeconds: number): Float32Array {
+export function oceanHeightFieldAt(spectrum: OceanSpectrum, timeSeconds: number, scratch?: OceanSupplyScratch): Float32Array {
   const { size } = spectrum.params;
-  const spec = new Float32Array(size * size * 2);
+  const reuse = scratchFor(spectrum, scratch);
+  const spec = reuse ? reuse.spec : new Float32Array(size * size * 2);
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
       const cell = j * size + i;
@@ -171,8 +209,8 @@ export function oceanHeightFieldAt(spectrum: OceanSpectrum, timeSeconds: number)
       spec[cell * 2 + 1] = ar * sin + ai * cos - br * sin + bi * cos;
     }
   }
-  const spatial = fft2dInverse(spec, size);
-  const heights = new Float32Array(size * size);
+  const spatial = fft2dInverse(spec, size, reuse?.fft);
+  const heights = reuse ? reuse.heights : new Float32Array(size * size);
   for (let i = 0; i < size * size; i++) heights[i] = spatial[i * 2];
   return heights;
 }
@@ -302,8 +340,9 @@ export function oceanSupplySignature(params: OceanParams): string {
 export function buildOceanTextureData(
   spectrum: OceanSpectrum,
   timeSeconds: number,
+  scratch?: OceanSupplyScratch,
 ): { data: Float32Array; size: number } {
-  return packOceanTextureData(spectrum, oceanHeightFieldAt(spectrum, timeSeconds));
+  return packOceanTextureData(spectrum, oceanHeightFieldAt(spectrum, timeSeconds, scratch), scratch);
 }
 
 /** Pack an already-generated height field into the
@@ -313,9 +352,11 @@ export function buildOceanTextureData(
 export function packOceanTextureData(
   spectrum: OceanSpectrum,
   field: Float32Array,
+  scratch?: OceanSupplyScratch,
 ): { data: Float32Array; size: number } {
   const { size, extent } = spectrum.params;
-  const data = new Float32Array(size * size * 4);
+  const reuse = scratchFor(spectrum, scratch);
+  const data = reuse ? reuse.packed : new Float32Array(size * size * 4);
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
       const cell = j * size + i;

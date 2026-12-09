@@ -137,12 +137,41 @@ function parseSource(raw: unknown): GpgpuGroupSource | null {
   return null;
 }
 
+/** HOTSPOT-04 memoization: parseGpgpuGroups is a pure function of
+ *  its input string, and render-path callers re-parse the same
+ *  gpgpuGroupsData string many times per render. Results are
+ *  cached by the exact input string (LRU, bounded — see
+ *  GPGPU_GROUPS_PARSE_CACHE_MAX). Callers must treat the returned
+ *  definitions as read-only, as they already do. */
+export const GPGPU_GROUPS_PARSE_CACHE_MAX = 32;
+const parseCache = new Map<string, GpgpuGroupDef[]>();
+export const parseGpgpuGroupsCacheStats = { hits: 0, misses: 0 };
+
 /**
  * Parse the serialised key into validated definitions. Anything
  * malformed is dropped quietly (the config must never crash the
  * app); duplicate ids keep the first definition.
  */
 export function parseGpgpuGroups(data: string): GpgpuGroupDef[] {
+  if (!data) return [];
+  const hit = parseCache.get(data);
+  if (hit) {
+    parseCache.delete(data);
+    parseCache.set(data, hit);
+    parseGpgpuGroupsCacheStats.hits += 1;
+    return hit;
+  }
+  parseGpgpuGroupsCacheStats.misses += 1;
+  const out = parseGpgpuGroupsUncached(data);
+  if (parseCache.size >= GPGPU_GROUPS_PARSE_CACHE_MAX) {
+    const oldest = parseCache.keys().next().value;
+    if (oldest !== undefined) parseCache.delete(oldest);
+  }
+  parseCache.set(data, out);
+  return out;
+}
+
+function parseGpgpuGroupsUncached(data: string): GpgpuGroupDef[] {
   if (!data) return [];
   let raw: unknown;
   try {
@@ -421,6 +450,41 @@ export function evaluateGpgpuGroup(
   };
   const def = byId.get(id);
   return def ? evalDef(def) : null;
+}
+
+/**
+ * WC-KI1 wiring (DEM<->FLIP pair, design section 3.7 first
+ * proposal): the DEM-kind designation for the particle-set
+ * separation. A group whose materialId is exactly this value
+ * designates its members as the DEM-owned particle set; every
+ * other particle stays liquid. The designation rides the
+ * existing group framework (the material-assignment channel
+ * of gpgpuGroupsData) — no new config key. 'dem' is the
+ * coupling registry's kind name for the DEM solver
+ * (lib/coupling.ts SolverKind); no particle material carries
+ * that id, so the PM-2 material assignment reads it as inert.
+ */
+export const DEM_KIND_MATERIAL_ID = 'dem';
+
+/**
+ * Resolve the DEM-owned particle set from the group
+ * definitions over the attribute bake: the membership of the
+ * FIRST group (in definition order) whose materialId is the
+ * DEM-kind designation, evaluated with the framework's own
+ * evaluator (predicate / snapshot / composite sources all
+ * work). Returns null when no group carries the designation
+ * or the designated group cannot be evaluated — the caller
+ * then publishes no kind data and the DEM<->FLIP coupling
+ * simply never engages (the pre-wiring behaviour everywhere).
+ */
+export function resolveDemKindMembership(
+  defs: ReadonlyArray<GpgpuGroupDef>,
+  attrData: Float32Array,
+  count: number,
+): Uint8Array | null {
+  const def = defs.find((d) => d.materialId === DEM_KIND_MATERIAL_ID);
+  if (!def) return null;
+  return evaluateGpgpuGroup(defs, def.id, attrData, count);
 }
 
 /**

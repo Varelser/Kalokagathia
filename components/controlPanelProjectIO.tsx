@@ -1,5 +1,5 @@
 import React from 'react';
-import { Briefcase, Download, FolderOpen } from 'lucide-react';
+import { Briefcase, Download, FolderOpen, RefreshCw, X } from 'lucide-react';
 import type { ParticleConfig, ProjectManifest } from '../types';
 import type { Notice } from '../lib/audioControllerTypes';
 import type { ComparePreviewOrientation, LayerFocusMode, LayerToggleState, SnapshotSlot } from './controlPanelTypes';
@@ -12,6 +12,15 @@ export type ControlPanelProjectIOProps = {
   handleProjectFileChange: (event: React.ChangeEvent<HTMLInputElement>) => Promise<void>;
   onDismissProjectNotice: () => void;
   onExportProject: () => void;
+  /** FSA-OPEN-HANDLES (optional): when provided, the Load button goes
+   * through the File System Access picker first and only uses the
+   * fallback (the hidden file input) where the picker is unavailable. */
+  onLoadProjectFile?: (fallbackOpen: () => void) => void;
+  /** FSA-OPEN-HANDLES (optional): name of the persisted project file;
+   * the reconnect row renders only when this and both handlers exist. */
+  savedProjectFileName?: string | null;
+  onReloadSavedProjectFile?: () => void;
+  onForgetSavedProjectFile?: () => void;
   projectInputRef: React.RefObject<HTMLInputElement | null>;
   projectManifest: ProjectManifest | null;
   projectNotice: Notice | null;
@@ -42,6 +51,10 @@ export const ControlPanelProjectIO: React.FC<ControlPanelProjectIOProps> = ({
   handleProjectFileChange,
   onDismissProjectNotice,
   onExportProject,
+  onLoadProjectFile,
+  savedProjectFileName,
+  onReloadSavedProjectFile,
+  onForgetSavedProjectFile,
   projectInputRef,
   projectManifest,
   projectNotice,
@@ -89,12 +102,38 @@ export const ControlPanelProjectIO: React.FC<ControlPanelProjectIOProps> = ({
           <Download size={12} /> Export Project
         </button>
         <button
-          onClick={() => projectInputRef.current?.click()}
+          onClick={() => {
+            if (onLoadProjectFile) {
+              onLoadProjectFile(() => projectInputRef.current?.click());
+            } else {
+              projectInputRef.current?.click();
+            }
+          }}
           className="flex items-center justify-center gap-2 rounded border border-white/20 bg-white/5 py-2 text-[10px] font-bold uppercase transition-colors hover:bg-white/10"
         >
           <FolderOpen size={12} /> Load Project
         </button>
       </div>
+
+      {savedProjectFileName && onReloadSavedProjectFile && onForgetSavedProjectFile ? (
+        <div className="mb-2 flex items-center gap-2 rounded border border-white/10 bg-black/20 px-2 py-1.5">
+          <span className="min-w-0 flex-1 truncate text-[10px] text-white/70" title={savedProjectFileName}>
+            {savedProjectFileName}
+          </span>
+          <button
+            onClick={onReloadSavedProjectFile}
+            className="flex shrink-0 items-center gap-1 rounded border border-white/20 bg-white/5 px-1.5 py-0.5 text-[9px] font-bold uppercase transition-colors hover:bg-white/10"
+          >
+            <RefreshCw size={10} /> Reload
+          </button>
+          <button
+            onClick={onForgetSavedProjectFile}
+            className="flex shrink-0 items-center gap-1 rounded border border-white/20 bg-white/5 px-1.5 py-0.5 text-[9px] font-bold uppercase transition-colors hover:bg-white/10"
+          >
+            <X size={10} /> Forget
+          </button>
+        </div>
+      ) : null}
 
       {activeHybridRecipes.length > 0 ? (
         <div className="mb-3 rounded border border-fuchsia-300/20 bg-fuchsia-500/5 p-2">

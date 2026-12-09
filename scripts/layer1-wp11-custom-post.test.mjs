@@ -257,11 +257,15 @@ const MULTI = [
   const legacyOrdered = S.getOrderedActivePostFxStageIds(withCode({ postCustomGlslCode: LEGACY }));
   check('h a legacy document inserts the stage as before',
     legacyOrdered.filter((id) => id === 'custom-glsl-post').length === 1);
+  // PIN RE-RECORDED 2026-12-08 (NP2-TAA-T2): the profile tails gain
+  // the 'taa' stage between 'micro-contrast' and 'output-grade' (the
+  // increment is the unit's own legitimate addition, recorded in
+  // NP2_TAA_T2_IMPLEMENTATION_RECORD.md).
   for (const profile of ['manual', 'touch-feedback', 'particular-glow', 'retro-feedback', 'dream-smear']) {
     const order = S.getPostFxProfileOrder(profile);
     const tail = order.slice(order.indexOf('custom-glsl-post'));
     check(`h the ${profile} profile tail is untouched`,
-      tail.join(',') === 'custom-glsl-post,micro-contrast,output-grade,edge-capture,chroma-key');
+      tail.join(',') === 'custom-glsl-post,micro-contrast,taa,output-grade,edge-capture,chroma-key');
   }
 }
 
