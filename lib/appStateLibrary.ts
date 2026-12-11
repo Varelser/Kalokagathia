@@ -1,5 +1,6 @@
 import publicLibrarySeed from '../public-library.json';
 import type { ParticleConfig, PresetLibraryData, PresetRecord, PresetSequenceItem } from '../types';
+import { parsePresetReuseUnitsBundle } from './presetReuseUnits';
 import {
   normalizeConfig,
   normalizeSequenceDriveMode,
@@ -337,6 +338,8 @@ export function parsePresetLibraryData(payload: unknown): PresetLibraryData | nu
       .map(normalizePersistedSequenceItem),
   );
 
+  const reuseUnits = parsePresetReuseUnitsBundle(payload.reuseUnits);
+
   return {
     version: typeof payload.version === 'number' && Number.isFinite(payload.version) ? payload.version : PRESET_LIBRARY_VERSION,
     exportedAt: typeof payload.exportedAt === 'string' ? payload.exportedAt : new Date().toISOString(),
@@ -346,6 +349,7 @@ export function parsePresetLibraryData(payload: unknown): PresetLibraryData | nu
     sequenceLoopEnabled: typeof payload.sequenceLoopEnabled === 'boolean' ? payload.sequenceLoopEnabled : true,
     presets,
     presetSequence,
+    ...(reuseUnits ? { reuseUnits } : {}),
   };
 }
 

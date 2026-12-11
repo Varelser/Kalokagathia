@@ -101,3 +101,15 @@ export function buildProjectImportNotice(
     : '';
   return `Project loaded: ${importedPresetCount} presets restored (schema v${project.schema.projectDataVersion} / manifest v${project.schema.manifestSchemaVersion})${migrationSuffix}${buildProjectImportDiagnosticsSuffix(diagnostics)}.`;
 }
+
+export function buildProjectMergeNotice(
+  project: ProjectData,
+  mergedPresetCount: number,
+  mergedSequenceCount: number,
+  diagnostics?: ProjectImportPreparationDiagnostics,
+) {
+  const migrationSuffix = project.schema.migrationState === 'migrated' && project.schema.migratedFromProjectDataVersion !== null
+    ? ` · migrated from v${project.schema.migratedFromProjectDataVersion}`
+    : '';
+  return `Project merged: ${mergedPresetCount} presets and ${mergedSequenceCount} sequence steps added (schema v${project.schema.projectDataVersion})${migrationSuffix}${buildProjectImportDiagnosticsSuffix(diagnostics)}.`;
+}

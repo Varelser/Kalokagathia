@@ -1171,6 +1171,11 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                 projectInputRef={props.projectInputRef}
                 projectManifest={props.projectManifest}
                 projectNotice={props.projectNotice}
+                projectImportMode={props.projectImportMode}
+                setProjectImportMode={props.setProjectImportMode}
+                pendingProjectMerge={props.pendingProjectMerge}
+                onConfirmProjectMerge={props.onConfirmProjectMerge}
+                onCancelProjectMerge={props.onCancelProjectMerge}
                 layerFocusMode={props.layerFocusMode}
                 comparePreviewEnabled={props.comparePreviewEnabled}
                 onSetComparePreviewEnabled={props.onSetComparePreviewEnabled}

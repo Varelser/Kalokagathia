@@ -16,6 +16,7 @@
  */
 
 import { getGpuTimestampDiagState, type GpuTimestampDiagState } from './gpuTimestampDiag';
+import { buildPassTimingSnapshot, type PassTimingSnapshot } from './perfKit/perf-kit';
 import {
   getLoafDiagReport,
   resetLoafDiag,
@@ -131,6 +132,8 @@ export interface KaloBenchSurface {
   samples: () => number;
   /** Stage-2 audit C2: WebGPU timestamp-query step timing state (lib/gpuTimestampDiag.ts). */
   gpuTiming: () => GpuTimestampDiagState;
+  /** GPUTIMER-01: per-pass GPU timing snapshot (lib/perfKit/perf-kit.ts), shaped from C2's per-section state. */
+  passTiming: () => PassTimingSnapshot;
   /** Stage-2 audit C3: Long Animation Frames observation (lib/loafDiag.ts). */
   loafReport: () => LoafDiagReport;
 }
@@ -159,6 +162,7 @@ export function installBenchSurface(): void {
     },
     samples: () => sharedBench.report().frame?.n ?? 0,
     gpuTiming: () => getGpuTimestampDiagState(),
+    passTiming: () => buildPassTimingSnapshot(),
     loafReport: () => getLoafDiagReport(),
   };
   // Stage-2 audit C3: LoAF observation lives and dies with

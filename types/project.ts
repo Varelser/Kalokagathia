@@ -207,6 +207,7 @@ export interface ProjectSerializationSnapshot {
 }
 
 import type { ExtensionProjectBlock } from '../lib/gpgpuExtensionProject';
+import type { PresetReuseUnitsBundle } from '../lib/presetReuseUnits';
 
 export interface ProjectData {
   version: number;
@@ -236,4 +237,8 @@ export interface ProjectData {
    *  same way as workspaces: files without it load unchanged,
    *  and reconciliation on open is explicit (never silent). */
   extensions?: ExtensionProjectBlock;
+  /** Named reuse units bundled with the project file. Optional and
+   *  additive in the same way as workspaces: files without it load
+   *  unchanged, and bundled units merge into local storage on open. */
+  reuseUnits?: PresetReuseUnitsBundle;
 }

@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "025cac266a0fecb6d5be286d17a770f0fab89714440b6c7cb5b8273fb5710f4b",
-  "keyCount": 1984,
+  "fingerprint": "8d7f17dfd62b11092f1f19c7645d0ee99e07cec1d7b8de1d587a752c03a82aa5",
+  "keyCount": 1999,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -116,6 +116,7 @@
     "gpgpuAttrBrightSlot",
     "gpgpuAttrChainEnabled",
     "gpgpuAttrChainExprs",
+    "gpgpuAttrCloudAtlasEnabled",
     "gpgpuAttrColorEnabled",
     "gpgpuAttrDebuggerEnabled",
     "gpgpuAttrDefinitions",
@@ -222,6 +223,9 @@
     "gpgpuCrowdLaneOffset",
     "gpgpuCrowdLaneWidth",
     "gpgpuCrowdMultiObstacleEnabled",
+    "gpgpuCrowdOrcaEnabled",
+    "gpgpuCrowdOrcaRadius",
+    "gpgpuCrowdOrcaTimeHorizon",
     "gpgpuCrowdPopulate",
     "gpgpuCrowdStates",
     "gpgpuCrowdVariation",
@@ -689,6 +693,8 @@
     "gpgpuNBodySoftening",
     "gpgpuNBodyStrength",
     "gpgpuNamedLists",
+    "gpgpuNeuralMaterialEnabled",
+    "gpgpuNeuralMaterials",
     "gpgpuNodeColorEnabled",
     "gpgpuNodeColorGraph",
     "gpgpuNoiseFieldSupplyTime",
@@ -749,6 +755,7 @@
     "gpgpuParticleMaterials",
     "gpgpuParticleRules",
     "gpgpuParticleRulesLive",
+    "gpgpuParticleSleepSpeed",
     "gpgpuPathFollowAttachEnabled",
     "gpgpuPathFollowAttachRadius",
     "gpgpuPathFollowAttachRelease",
@@ -1059,6 +1066,14 @@
     "gpgpuTerrainMeshScale",
     "gpgpuTerrainMeshTexture",
     "gpgpuTerrainMeshTunnel",
+    "gpgpuTerrainPaintCanvasGrid",
+    "gpgpuTerrainPaintColor",
+    "gpgpuTerrainPaintColorDry",
+    "gpgpuTerrainPaintDry",
+    "gpgpuTerrainPaintEnabled",
+    "gpgpuTerrainPaintInput",
+    "gpgpuTerrainPaintSpread",
+    "gpgpuTerrainPaintSteps",
     "gpgpuTerrainTextureImage",
     "gpgpuTerrainTextureOffsetX",
     "gpgpuTerrainTextureOffsetY",
@@ -1989,5 +2004,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-12-09T03:09:51.668Z"
+  "recordedAt": "2026-12-11T03:48:58.777Z"
 }

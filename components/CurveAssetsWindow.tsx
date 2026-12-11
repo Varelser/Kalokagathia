@@ -16,10 +16,76 @@ import {
 import { PARAMETER_CATALOG } from '../lib/parameterCatalog';
 import {
   PARAM_CURVES_MAX_TRACKS,
+  PARAM_LAYERS_MAX,
+  PARAM_LAYER_CLIPS_MAX,
+  parseParamCurveDocument,
   parseParamCurves,
-  serializeParamCurves,
+  type ParamCurveProblem,
   type ParamCurveTrack,
 } from '../lib/gpgpuParamCurves';
+import { useT, type UiStringId } from '../lib/i18n';
+
+/* ------------------------------------------------------------------ */
+/* TIME-LAYERING authoring: the layers half of the param-curves        */
+/* document. The window keeps layers as RAW parsed records (not the    */
+/* grammar's effective form) so that entries the grammar drops stay    */
+/* visible here — greyed, with their reason — and unrelated edits      */
+/* never silently rewrite or erase them. The grammar                   */
+/* (lib/gpgpuParamCurves.ts) stays the single source of truth for      */
+/* what is effective and why the rest is not.                          */
+/* ------------------------------------------------------------------ */
+
+type RawRecord = Record<string, unknown>;
+
+const isRawRecord = (v: unknown): v is RawRecord => typeof v === 'object' && v !== null;
+const rawLayerClips = (layer: unknown): RawRecord[] =>
+  isRawRecord(layer) && Array.isArray(layer.clips) ? (layer.clips as RawRecord[]) : [];
+const rawLayerName = (layer: unknown): string =>
+  isRawRecord(layer) && typeof layer.name === 'string' ? layer.name : '';
+const rawLayerMode = (layer: unknown): string =>
+  isRawRecord(layer) && typeof layer.mode === 'string' ? layer.mode : '';
+const rawLayerWeight = (layer: unknown): number => {
+  const w = isRawRecord(layer) ? Number(layer.weight) : NaN;
+  return Number.isFinite(w) ? w : 1;
+};
+const rawLayerMuted = (layer: unknown): boolean => isRawRecord(layer) && layer.muted === true;
+const rawClipParam = (clip: RawRecord): string => (typeof clip.param === 'string' ? clip.param : '');
+const rawClipStart = (clip: RawRecord): number => Number(clip.start);
+const rawClipEnd = (clip: RawRecord): number => Number(clip.end);
+
+/** The raw layers array of a param-curves document, exactly
+ *  as authored (entries the grammar would drop included, in
+ *  document order — problem indices refer to this order). */
+function parseRawLayers(data: string | null | undefined): unknown[] {
+  if (!data) return [];
+  try {
+    const parsed = JSON.parse(data) as { layers?: unknown } | null;
+    return parsed && Array.isArray(parsed.layers) ? [...parsed.layers] : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Serialize tracks + raw layers back into one document,
+ *  under the same law as the grammar's serializer: '' when
+ *  both are empty, the layers key omitted when there are
+ *  no layers. */
+function serializeLayeredDocument(tracks: readonly ParamCurveTrack[], layers: readonly unknown[]): string {
+  if (tracks.length === 0 && layers.length === 0) return '';
+  const doc: { tracks: ParamCurveTrack[]; layers?: unknown[] } = { tracks: [...tracks] };
+  if (layers.length > 0) doc.layers = [...layers];
+  return JSON.stringify(doc);
+}
+
+const LAYER_REASON_IDS: Record<string, UiStringId> = {
+  'clip-track-not-found': 'track.layers.reason.clip-track-not-found',
+  'clip-window-invalid': 'track.layers.reason.clip-window-invalid',
+  'clip-overlap-in-layer': 'track.layers.reason.clip-overlap-in-layer',
+  'layer-mode-invalid': 'track.layers.reason.layer-mode-invalid',
+  'multiply-base-zero': 'track.layers.reason.multiply-base-zero',
+  'layer-cap-exceeded': 'track.layers.reason.layer-cap-exceeded',
+  'clip-cap-exceeded': 'track.layers.reason.clip-cap-exceeded',
+};
 
 /**
  * Curve asset editor window (path bundle, curve asset
@@ -47,7 +113,12 @@ export const CurveAssetsWindow: React.FC = () => {
   const [selectedAnchor, setSelectedAnchor] = React.useState(0);
   const lastSentRef = React.useRef<string | null>(null);
   const [tracks, setTracks] = React.useState<ParamCurveTrack[]>([]);
-  const lastSentTracksRef = React.useRef<string | null>(null);
+  const [layers, setLayers] = React.useState<unknown[]>([]);
+  const [selectedLayer, setSelectedLayer] = React.useState(0);
+  const tracksRef = React.useRef<ParamCurveTrack[]>([]);
+  const layersRef = React.useRef<unknown[]>([]);
+  const lastSentDocRef = React.useRef<string | null>(null);
+  const tt = useT();
   const svgRef = React.useRef<SVGSVGElement | null>(null);
   const dragRef = React.useRef<{ anchor: number; part: 'p' | 'in' | 'out' } | null>(null);
 
@@ -68,10 +139,15 @@ export const CurveAssetsWindow: React.FC = () => {
         lastSentRef.current = incoming;
         setCurves(parseCurveAsset(incoming).curves);
       }
-      const incomingTracks = event.data.slice.gpgpuParamCurves ?? '';
-      if (incomingTracks !== lastSentTracksRef.current) {
-        lastSentTracksRef.current = incomingTracks;
-        setTracks(parseParamCurves(incomingTracks));
+      const incomingDoc = event.data.slice.gpgpuParamCurves ?? '';
+      if (incomingDoc !== lastSentDocRef.current) {
+        lastSentDocRef.current = incomingDoc;
+        const nextTracks = parseParamCurves(incomingDoc);
+        tracksRef.current = nextTracks;
+        setTracks(nextTracks);
+        const nextLayers = parseRawLayers(incomingDoc);
+        layersRef.current = nextLayers;
+        setLayers(nextLayers);
       }
       setConnected(true);
     };
@@ -98,12 +174,26 @@ export const CurveAssetsWindow: React.FC = () => {
     postToHost({ type: 'curve-asset-window-patch', sessionId, patch: { gpgpuCurveAssets: serialized } });
   }, [postToHost, sessionId]);
 
-  const commitTracks = React.useCallback((next: ParamCurveTrack[]) => {
-    setTracks(next);
-    const serialized = serializeParamCurves(next);
-    lastSentTracksRef.current = serialized;
+  /* One commit path for the whole param-curves document:
+   * tracks and layers travel together, so editing one side
+   * can never erase the other. */
+  const commitDocument = React.useCallback((nextTracks: ParamCurveTrack[], nextLayers: unknown[]) => {
+    tracksRef.current = nextTracks;
+    setTracks(nextTracks);
+    layersRef.current = nextLayers;
+    setLayers(nextLayers);
+    const serialized = serializeLayeredDocument(nextTracks, nextLayers);
+    lastSentDocRef.current = serialized;
     postToHost({ type: 'curve-asset-window-patch', sessionId, patch: { gpgpuParamCurves: serialized } });
   }, [postToHost, sessionId]);
+
+  const commitTracks = React.useCallback((next: ParamCurveTrack[]) => {
+    commitDocument(next, layersRef.current);
+  }, [commitDocument]);
+
+  const commitLayers = React.useCallback((next: unknown[]) => {
+    commitDocument(tracksRef.current, next);
+  }, [commitDocument]);
 
   const closeWindow = React.useCallback(() => {
     postToHost({ type: 'curve-asset-window-closed', sessionId });
@@ -209,6 +299,118 @@ export const CurveAssetsWindow: React.FC = () => {
       />
     </label>
   );
+
+  /* ---- TIME-LAYERING authoring: diagnosis + layer editing ----
+   * The diagnosis is the grammar's own parse of the document
+   * this window would commit, so the reasons shown are the
+   * grammar's reasons, verbatim. Problem indices are raw
+   * document indices, which is why the window state keeps the
+   * raw layers (see the helpers at the top of this file). */
+  const layerDiagnosis = React.useMemo(
+    () => parseParamCurveDocument(serializeLayeredDocument(tracks, layers)),
+    [tracks, layers],
+  );
+  const clipProblemByKey = React.useMemo(() => {
+    const map = new Map<string, ParamCurveProblem['reason']>();
+    for (const p of layerDiagnosis.problems) {
+      if (p.layerIndex !== undefined && p.clipIndex !== undefined) {
+        map.set(`${p.layerIndex}:${p.clipIndex}`, p.reason);
+      }
+    }
+    return map;
+  }, [layerDiagnosis]);
+  const droppedLayerIndexes = React.useMemo(() => {
+    const set = new Set<number>();
+    for (const p of layerDiagnosis.problems) {
+      if (p.layerIndex === undefined || p.clipIndex !== undefined) continue;
+      if (p.reason === 'layer-mode-invalid' || p.reason === 'layer-cap-exceeded') set.add(p.layerIndex);
+    }
+    return set;
+  }, [layerDiagnosis]);
+  const layerProblems = layerDiagnosis.problems.filter((p) => p.layerIndex !== undefined);
+  const axisMax = React.useMemo(() => {
+    let max = 10;
+    for (const t of tracks) max = Math.max(max, t.timeEnd);
+    for (const l of layers) {
+      for (const c of rawLayerClips(l)) {
+        const e = rawClipEnd(c);
+        if (Number.isFinite(e)) max = Math.max(max, e);
+      }
+    }
+    return Math.ceil(max);
+  }, [tracks, layers]);
+  const selLayer = Math.min(selectedLayer, Math.max(0, layers.length - 1));
+
+  const updateLayer = (index: number, patch: RawRecord) => {
+    commitLayers(layers.map((l, i) => (i === index && isRawRecord(l) ? { ...l, ...patch } : l)));
+  };
+  const updateClip = (layerIndex: number, clipIndex: number, patch: RawRecord) => {
+    const layer = layers[layerIndex];
+    if (!isRawRecord(layer)) return;
+    updateLayer(layerIndex, {
+      clips: rawLayerClips(layer).map((c, i) => (i === clipIndex ? { ...c, ...patch } : c)),
+    });
+  };
+
+  const [dragPreview, setDragPreview] = React.useState<{
+    layer: number;
+    clip: number;
+    start: number;
+    end: number;
+  } | null>(null);
+  const laneDragRef = React.useRef<{
+    layer: number;
+    clip: number;
+    kind: 'move' | 'resize';
+    startX: number;
+    laneWidth: number;
+    origStart: number;
+    origEnd: number;
+  } | null>(null);
+  const onClipPointerDown = (
+    event: React.PointerEvent,
+    layerIndex: number,
+    clipIndex: number,
+    kind: 'move' | 'resize',
+  ) => {
+    const lane = (event.currentTarget as HTMLElement).closest('[data-lane]');
+    const width = lane?.getBoundingClientRect().width ?? 0;
+    const clip = rawLayerClips(layers[layerIndex])[clipIndex];
+    if (!clip || width <= 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    laneDragRef.current = {
+      layer: layerIndex,
+      clip: clipIndex,
+      kind,
+      startX: event.clientX,
+      laneWidth: width,
+      origStart: rawClipStart(clip),
+      origEnd: rawClipEnd(clip),
+    };
+  };
+  const onClipPointerMove = (event: React.PointerEvent) => {
+    const drag = laneDragRef.current;
+    if (!drag) return;
+    const dSec = ((event.clientX - drag.startX) / drag.laneWidth) * axisMax;
+    const q = (v: number) => Math.round(v / 0.05) * 0.05;
+    if (drag.kind === 'move') {
+      const start = Math.max(0, q(drag.origStart + dSec));
+      setDragPreview({ layer: drag.layer, clip: drag.clip, start, end: start + (drag.origEnd - drag.origStart) });
+    } else {
+      const end = Math.max(drag.origStart + 0.1, q(drag.origEnd + dSec));
+      setDragPreview({ layer: drag.layer, clip: drag.clip, start: drag.origStart, end });
+    }
+  };
+  const onClipPointerUp = () => {
+    const drag = laneDragRef.current;
+    laneDragRef.current = null;
+    if (drag && dragPreview && dragPreview.layer === drag.layer && dragPreview.clip === drag.clip) {
+      updateClip(drag.layer, drag.clip, { start: dragPreview.start, end: dragPreview.end });
+    }
+    setDragPreview(null);
+  };
 
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100 p-4">
@@ -418,6 +620,317 @@ export const CurveAssetsWindow: React.FC = () => {
         >
           トラックを追加
         </button>
+      </div>
+
+      <div className="mt-4 rounded border border-neutral-800 bg-neutral-900 p-3">
+        <div className="text-xs font-semibold mb-1">{tt('track.layers.heading')}</div>
+        <p className="text-[11px] text-neutral-400 mb-2">{tt('track.layers.intro')}</p>
+        {layers.length === 0 && (
+          <p className="text-xs text-neutral-400 mb-2">{tt('track.layers.empty')}</p>
+        )}
+        <div className="flex flex-col gap-1 mb-2">
+          {layers.map((layer, li) => {
+            const clips = rawLayerClips(layer);
+            const mode = rawLayerMode(layer);
+            const modeValid = mode === 'replace' || mode === 'add' || mode === 'multiply';
+            const muted = rawLayerMuted(layer);
+            return (
+              <div
+                key={li}
+                onClick={() => setSelectedLayer(li)}
+                className={`flex items-center gap-2 flex-wrap rounded px-2 py-1 ${li === selLayer ? 'bg-neutral-800' : ''} ${muted ? 'opacity-60' : ''}`}
+              >
+                {isRawRecord(layer) ? (
+                  <>
+                    <input
+                      type="text"
+                      value={rawLayerName(layer)}
+                      placeholder={tt('track.layers.namePlaceholder')}
+                      onChange={(e) => updateLayer(li, { name: e.target.value })}
+                      className="w-32 px-1.5 py-1 text-xs rounded bg-neutral-800 border border-neutral-700"
+                    />
+                    <label className="flex items-center gap-1 text-[11px] text-neutral-300">
+                      {tt('track.layers.modeLabel')}
+                      <select
+                        value={mode}
+                        onChange={(e) => updateLayer(li, { mode: e.target.value })}
+                        className="px-1.5 py-1 text-xs rounded bg-neutral-800 border border-neutral-700"
+                      >
+                        {!modeValid && <option value={mode}>{mode}</option>}
+                        <option value="replace">{tt('track.layers.mode.replace')}</option>
+                        <option value="add">{tt('track.layers.mode.add')}</option>
+                        <option value="multiply">{tt('track.layers.mode.multiply')}</option>
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-1 text-[11px] text-neutral-300">
+                      {tt('track.layers.weightLabel')}
+                      <input
+                        type="number"
+                        step={0.05}
+                        min={0}
+                        max={1}
+                        value={rawLayerWeight(layer)}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (Number.isFinite(v)) updateLayer(li, { weight: Math.min(1, Math.max(0, v)) });
+                        }}
+                        className="w-16 px-1.5 py-1 text-xs rounded bg-neutral-800 border border-neutral-700"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1 text-[11px] text-neutral-300">
+                      <input
+                        type="checkbox"
+                        checked={muted}
+                        onChange={(e) => updateLayer(li, { muted: e.target.checked })}
+                      />
+                      {tt('track.layers.mutedLabel')}
+                    </label>
+                    <span className="text-[11px] text-neutral-400">
+                      {tt('track.layers.clipCount', { count: clips.length })}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={li === 0}
+                      onClick={() =>
+                        commitLayers(layers.map((l, j) => (j === li - 1 ? layers[li] : j === li ? layers[li - 1] : l)))
+                      }
+                      className="px-2 py-1 text-xs rounded bg-neutral-800 hover:bg-neutral-700 disabled:opacity-40"
+                    >
+                      {tt('track.layers.moveUp')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={li === layers.length - 1}
+                      onClick={() =>
+                        commitLayers(layers.map((l, j) => (j === li + 1 ? layers[li] : j === li ? layers[li + 1] : l)))
+                      }
+                      className="px-2 py-1 text-xs rounded bg-neutral-800 hover:bg-neutral-700 disabled:opacity-40"
+                    >
+                      {tt('track.layers.moveDown')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => commitLayers(layers.filter((_, j) => j !== li))}
+                      className="px-2 py-1 text-xs rounded bg-neutral-800 hover:bg-red-900"
+                    >
+                      {tt('track.layers.deleteLayer')}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-[11px] text-neutral-500">{tt('track.layers.brokenLayer')}</span>
+                    <button
+                      type="button"
+                      onClick={() => commitLayers(layers.filter((_, j) => j !== li))}
+                      className="px-2 py-1 text-xs rounded bg-neutral-800 hover:bg-red-900"
+                    >
+                      {tt('track.layers.deleteLayer')}
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          disabled={layers.length >= PARAM_LAYERS_MAX}
+          onClick={() => {
+            commitLayers([...layers, { name: '', mode: 'replace', weight: 1, muted: false, clips: [] }]);
+            setSelectedLayer(layers.length);
+          }}
+          className="px-2 py-1 text-xs rounded bg-neutral-800 hover:bg-neutral-700 disabled:opacity-40 mb-3"
+        >
+          {tt('track.layers.addLayer')}
+        </button>
+
+        {layers.length > 0 && (
+          <div className="rounded border border-neutral-800 bg-neutral-950 p-2 mb-3">
+            <div className="flex gap-2 mb-1">
+              <div className="w-[110px] shrink-0" />
+              <div className="relative flex-1 h-4">
+                {Array.from({ length: Math.floor(axisMax / 5) + 1 }, (_, k) => k * 5).map((sec) => (
+                  <span
+                    key={sec}
+                    className="absolute text-[9px] text-neutral-500"
+                    style={{ left: `${(sec / axisMax) * 100}%` }}
+                  >
+                    {sec}s
+                  </span>
+                ))}
+              </div>
+            </div>
+            {layers.map((layer, li) => {
+              const clips = rawLayerClips(layer);
+              const muted = rawLayerMuted(layer);
+              const layerDropped = droppedLayerIndexes.has(li);
+              return (
+                <div key={li} className="flex gap-2 items-center mb-1">
+                  <div
+                    className={`w-[110px] shrink-0 text-[10px] truncate ${muted || layerDropped ? 'text-neutral-500' : 'text-neutral-300'}`}
+                  >
+                    {rawLayerName(layer) || `#${li + 1}`} · {rawLayerMode(layer)}
+                    {muted ? ` · ${tt('track.layers.mutedLabel')}` : ''}
+                  </div>
+                  <div data-lane className="relative flex-1 h-7 rounded bg-neutral-900 border border-neutral-800">
+                    {clips.map((clip, ci) => {
+                      const rawStart = rawClipStart(clip);
+                      const rawEnd = rawClipEnd(clip);
+                      if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) return null;
+                      const preview =
+                        dragPreview && dragPreview.layer === li && dragPreview.clip === ci ? dragPreview : null;
+                      const start = preview ? preview.start : rawStart;
+                      const end = preview ? preview.end : rawEnd;
+                      const reason = clipProblemByKey.get(`${li}:${ci}`);
+                      const dropped = reason !== undefined || layerDropped;
+                      const mode = rawLayerMode(layer);
+                      const modeClass = dropped
+                        ? 'bg-neutral-800 text-neutral-500 border border-dashed border-neutral-600'
+                        : mode === 'add'
+                          ? 'bg-neutral-400 text-neutral-900'
+                          : mode === 'multiply'
+                            ? 'bg-neutral-600 text-white'
+                            : 'bg-neutral-500 text-white';
+                      return (
+                        <div
+                          key={ci}
+                          title={reason ? tt(LAYER_REASON_IDS[reason] ?? 'track.layers.droppedTag') : rawClipParam(clip)}
+                          className={`absolute top-[3px] h-[20px] rounded px-1 text-[9px] leading-[20px] truncate select-none ${modeClass} ${muted ? 'opacity-40' : ''}`}
+                          style={{
+                            left: `${(start / axisMax) * 100}%`,
+                            width: `${Math.max(((end - start) / axisMax) * 100, 1.2)}%`,
+                            cursor: 'grab',
+                            touchAction: 'none',
+                          }}
+                          onPointerDown={(e) => onClipPointerDown(e, li, ci, 'move')}
+                          onPointerMove={onClipPointerMove}
+                          onPointerUp={onClipPointerUp}
+                        >
+                          {rawClipParam(clip)}
+                          {dropped ? ` (${tt('track.layers.droppedTag')})` : ''}
+                          <span
+                            className="absolute right-0 top-0 h-full w-2"
+                            style={{ cursor: 'ew-resize' }}
+                            onPointerDown={(e) => onClipPointerDown(e, li, ci, 'resize')}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {layers.length > 0 && isRawRecord(layers[selLayer]) && (
+          <div className="mb-3">
+            {rawLayerClips(layers[selLayer]).map((clip, ci) => {
+              const param = rawClipParam(clip);
+              const trackParams = tracks.map((t) => t.param);
+              const options =
+                param === '' || trackParams.includes(param) ? trackParams : [param, ...trackParams];
+              const reason = clipProblemByKey.get(`${selLayer}:${ci}`);
+              const startValue = rawClipStart(clip);
+              const endValue = rawClipEnd(clip);
+              return (
+                <div key={ci} className="flex items-center gap-2 mb-1 flex-wrap">
+                  <select
+                    value={param}
+                    onChange={(e) => updateClip(selLayer, ci, { param: e.target.value })}
+                    className="px-1.5 py-1 text-xs rounded bg-neutral-800 border border-neutral-700 max-w-[220px]"
+                  >
+                    {options.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="flex items-center gap-1 text-[11px] text-neutral-300">
+                    {tt('track.layers.clipStart')}
+                    <input
+                      type="number"
+                      step={0.1}
+                      value={Number.isFinite(startValue) ? startValue : ''}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v)) updateClip(selLayer, ci, { start: v });
+                      }}
+                      className="w-20 px-1.5 py-1 text-xs rounded bg-neutral-800 border border-neutral-700"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1 text-[11px] text-neutral-300">
+                    {tt('track.layers.clipEnd')}
+                    <input
+                      type="number"
+                      step={0.1}
+                      value={Number.isFinite(endValue) ? endValue : ''}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v)) updateClip(selLayer, ci, { end: v });
+                      }}
+                      className="w-20 px-1.5 py-1 text-xs rounded bg-neutral-800 border border-neutral-700"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayer(selLayer, {
+                        clips: rawLayerClips(layers[selLayer]).filter((_, j) => j !== ci),
+                      })
+                    }
+                    className="px-2 py-1 text-xs rounded bg-neutral-800 hover:bg-red-900"
+                  >
+                    {tt('track.layers.deleteClip')}
+                  </button>
+                  {reason && (
+                    <span className="text-[11px] text-red-300">
+                      {tt(LAYER_REASON_IDS[reason] ?? 'track.layers.droppedTag')}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+            {tracks.length === 0 && (
+              <p className="text-[11px] text-neutral-400">{tt('track.layers.noTracks')}</p>
+            )}
+            <button
+              type="button"
+              disabled={tracks.length === 0 || rawLayerClips(layers[selLayer]).length >= PARAM_LAYER_CLIPS_MAX}
+              onClick={() =>
+                updateLayer(selLayer, {
+                  clips: [
+                    ...rawLayerClips(layers[selLayer]),
+                    { param: tracks[0]?.param ?? '', start: 0, end: 2 },
+                  ],
+                })
+              }
+              className="px-2 py-1 text-xs rounded bg-neutral-800 hover:bg-neutral-700 disabled:opacity-40"
+            >
+              {tt('track.layers.addClip')}
+            </button>
+          </div>
+        )}
+
+        {layerProblems.length > 0 && (
+          <div className="rounded border border-red-900/60 bg-red-950/30 p-2">
+            <div className="text-[11px] font-semibold text-red-200 mb-1">{tt('track.layers.problemsHeading')}</div>
+            {layerProblems.map((p, i) => (
+              <div key={i} className="text-[11px] text-red-200">
+                {p.clipIndex !== undefined
+                  ? tt('track.layers.problemItem', {
+                      layer: (p.layerIndex ?? 0) + 1,
+                      param: p.param || '—',
+                      reason: tt(LAYER_REASON_IDS[p.reason] ?? 'track.layers.droppedTag'),
+                    })
+                  : tt('track.layers.problemItemLayer', {
+                      layer: (p.layerIndex ?? 0) + 1,
+                      reason: tt(LAYER_REASON_IDS[p.reason] ?? 'track.layers.droppedTag'),
+                    })}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

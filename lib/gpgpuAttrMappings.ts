@@ -53,6 +53,7 @@ import {
   resolveAttrNameSlot,
 } from './gpgpuAttributes';
 import {
+  astReferencesVariable,
   compileExpression,
   evaluateCompiledExpression,
 } from './expression';
@@ -316,4 +317,37 @@ export function buildAttrMappingFragment(
     '}',
     '',
   ].join('\n');
+}
+
+/**
+ * Do any of the RESOLVED mapping entries read `t`?
+ * (CGROUP-C3-ATTRDYN-STATIC-HOLD.)
+ *
+ * A mapping expression binds exactly two things beyond the
+ * language's built-ins: `x` (the source channel's value) and
+ * `t` (the sim clock, resolved to uTime in the fragment
+ * above). `x` is a read of the stage's input texture — a
+ * static input — so `t` is the only read that can make the
+ * mapping stage's output time-varying, and it is the one
+ * classification the static hold needs from this module.
+ *
+ * The check mirrors the fragment builder's own discipline:
+ * only resolved entries count (a rejected entry never runs),
+ * the identity copy (no expression) reads nothing, and an
+ * expression that fails to compile is skipped by the
+ * builder, so it contributes no read here either.
+ */
+export function attrMappingsReadTime(
+  entries: ReadonlyArray<AttrMappingEntry>,
+  names: readonly string[],
+  names2: readonly string[],
+): boolean {
+  const { resolved } = resolveAttrMappings(entries, names, names2);
+  for (const m of resolved) {
+    if (m.expr === undefined) continue;
+    const compiled = compileExpression(m.expr);
+    if (!compiled.ok) continue;
+    if (astReferencesVariable(compiled.ast, 't')) return true;
+  }
+  return false;
 }

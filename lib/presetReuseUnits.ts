@@ -24,6 +24,8 @@ import { normalizeConfig } from './appStateConfig';
 import { PARTIAL_GROUPS } from './presetPartial';
 
 export const PRESET_REUSE_UNITS_FORMAT = 'preset-reuse-units-v1';
+export const PRESET_REUSE_UNITS_STORAGE_KEY = 'kalokagathia.presetReuseUnits.v1';
+export const PRESET_REUSE_UNITS_CHANGED_EVENT = 'kalokagathia:presetReuseUnitsChanged';
 export const PRESET_REUSE_UNIT_MAX_KEYS = 1024;
 export const PRESET_REUSE_UNITS_MAX_UNITS = 256;
 export const PRESET_REUSE_UNITS_MAX_CHARS = 4_000_000;
@@ -37,6 +39,11 @@ export interface PresetReuseUnit {
   keys: string[];
   /** The captured value for each key in `keys`. */
   values: Record<string, unknown>;
+}
+
+export interface PresetReuseUnitsBundle {
+  format: typeof PRESET_REUSE_UNITS_FORMAT;
+  units: PresetReuseUnit[];
 }
 
 const UNIT_KEY_RE = /^[A-Za-z][A-Za-z0-9]*$/;
@@ -205,4 +212,149 @@ export function applyPresetReuseUnits(
   let out = current;
   for (const unit of units) out = applyPresetReuseUnit(out, unit);
   return out;
+}
+
+/** Parse an untrusted reuse-units bundle object (the shape carried
+ *  inside project and library exports). Broken units drop individually;
+ *  returns undefined when invalid or empty so callers keep the saved
+ *  shape unchanged when no units are present. */
+export function parsePresetReuseUnitsBundle(raw: unknown): PresetReuseUnitsBundle | undefined {
+  if (!isRecord(raw) || raw.format !== PRESET_REUSE_UNITS_FORMAT) return undefined;
+  if (!Array.isArray(raw.units)) return undefined;
+  const units: PresetReuseUnit[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.units) {
+    if (units.length >= PRESET_REUSE_UNITS_MAX_UNITS) break;
+    const unit = validatePresetReuseUnit(item);
+    if (!unit || seen.has(unit.id)) continue;
+    seen.add(unit.id);
+    units.push(unit);
+  }
+  if (units.length === 0) return undefined;
+  return { format: PRESET_REUSE_UNITS_FORMAT, units };
+}
+
+/** Build a validated bundle for embedding in project / library exports,
+ *  or undefined when there are no units to carry. */
+export function buildPresetReuseUnitsBundle(units: readonly PresetReuseUnit[]): PresetReuseUnitsBundle | undefined {
+  const validated: PresetReuseUnit[] = [];
+  const seen = new Set<string>();
+  for (const item of units) {
+    if (validated.length >= PRESET_REUSE_UNITS_MAX_UNITS) break;
+    const checked = validatePresetReuseUnit(item);
+    if (!checked || seen.has(checked.id)) continue;
+    seen.add(checked.id);
+    validated.push(checked);
+  }
+  if (validated.length === 0) return undefined;
+  return { format: PRESET_REUSE_UNITS_FORMAT, units: validated };
+}
+
+/** Merge incoming units into an existing list. Units with matching IDs
+ *  are replaced in-place by the incoming copy; new IDs are appended.
+ *  Capped at PRESET_REUSE_UNITS_MAX_UNITS. */
+export function mergePresetReuseUnits(
+  existing: readonly PresetReuseUnit[],
+  incoming: readonly PresetReuseUnit[],
+): { units: PresetReuseUnit[]; addedCount: number; updatedCount: number } {
+  const byId = new Map<string, PresetReuseUnit>();
+  const order: string[] = [];
+  for (const item of existing) {
+    const checked = validatePresetReuseUnit(item);
+    if (!checked || byId.has(checked.id)) continue;
+    byId.set(checked.id, checked);
+    order.push(checked.id);
+  }
+  let addedCount = 0;
+  let updatedCount = 0;
+  for (const item of incoming) {
+    const checked = validatePresetReuseUnit(item);
+    if (!checked) continue;
+    if (byId.has(checked.id)) {
+      byId.set(checked.id, checked);
+      updatedCount += 1;
+    } else if (order.length < PRESET_REUSE_UNITS_MAX_UNITS) {
+      byId.set(checked.id, checked);
+      order.push(checked.id);
+      addedCount += 1;
+    }
+  }
+  return {
+    units: order.map((id) => byId.get(id)!),
+    addedCount,
+    updatedCount,
+  };
+}
+
+/** List sorted config keys from `source` that are valid reuse-unit keys,
+ *  optionally filtered by a case-insensitive substring query. */
+export function listReuseUnitCandidateKeys(source: Record<string, unknown>, query?: string): string[] {
+  const normalizedQuery = query?.trim().toLowerCase() ?? '';
+  return Object.keys(source)
+    .filter((key) => UNIT_KEY_RE.test(key))
+    .filter((key) => normalizedQuery.length === 0 || key.toLowerCase().includes(normalizedQuery))
+    .sort((a, b) => a.localeCompare(b));
+}
+
+function resolveReuseUnitStorage(storage?: Storage): Storage | undefined {
+  if (storage) return storage;
+  if (typeof window === 'undefined') return undefined;
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+export function loadStoredPresetReuseUnits(storage?: Storage): PresetReuseUnit[] {
+  try {
+    const store = resolveReuseUnitStorage(storage);
+    if (!store) return [];
+    return parsePresetReuseUnits(store.getItem(PRESET_REUSE_UNITS_STORAGE_KEY));
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredPresetReuseUnits(units: readonly PresetReuseUnit[], storage?: Storage): boolean {
+  try {
+    const store = resolveReuseUnitStorage(storage);
+    if (!store) return false;
+    store.setItem(PRESET_REUSE_UNITS_STORAGE_KEY, serializePresetReuseUnits(units));
+    if (!storage && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      try {
+        window.dispatchEvent(new Event(PRESET_REUSE_UNITS_CHANGED_EVENT));
+      } catch {
+        /* ignore event dispatch failures in restricted environments */
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getPresetReuseUnitsBundleForExport(storage?: Storage): PresetReuseUnitsBundle | undefined {
+  return buildPresetReuseUnitsBundle(loadStoredPresetReuseUnits(storage));
+}
+
+export function mergeStoredPresetReuseUnits(
+  bundle: unknown,
+  mode: 'merge' | 'replace' = 'merge',
+  storage?: Storage,
+): { addedCount: number; updatedCount: number; totalCount: number } {
+  const parsed = parsePresetReuseUnitsBundle(bundle);
+  if (!parsed) return { addedCount: 0, updatedCount: 0, totalCount: 0 };
+  if (mode === 'replace') {
+    saveStoredPresetReuseUnits(parsed.units, storage);
+    return { addedCount: parsed.units.length, updatedCount: 0, totalCount: parsed.units.length };
+  }
+  const existing = loadStoredPresetReuseUnits(storage);
+  const merged = mergePresetReuseUnits(existing, parsed.units);
+  saveStoredPresetReuseUnits(merged.units, storage);
+  return {
+    addedCount: merged.addedCount,
+    updatedCount: merged.updatedCount,
+    totalCount: parsed.units.length,
+  };
 }

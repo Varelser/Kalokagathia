@@ -6,6 +6,7 @@ import { IBL_GLSL_HELPERS } from "../lib/iblGlsl";
 import { LIGHT_SHADOW_GLSL } from "../lib/lightShadowMap";
 import { ageFreeEvalGlsl, ageFreeIntegralGlsl } from "../lib/gpgpuAgeFreeCurves";
 import { PBR_MATERIAL_GLSL, PBR_GEOM_APPLY_GLSL } from "../lib/gpgpuPbrMaterial";
+import { GM_ASSIGN_GEOM, GM_ASSIGN_PBR, GM_FRAG_GEOM_UNIFORMS, GM_FRAG_VARYING, GM_VERT_UNIFORMS, GM_VERT_VARYING, gmRewriteFragment, gmRewritePbrChunk, gmVertCompute } from '../lib/gpgpuGroupMaterialGlsl';
 
 // ── Volumetric sphere sprite vertex ──
 // ── Volumetric sphere sprite vertex (builder form, Phase 30
@@ -498,6 +499,10 @@ export interface GeomShaderVariantOptions {
    *  Stands only while pbrGeometryActive(config); off (the
    *  default) assembles the stock strings byte-identically. */
   pbr?: boolean;
+  /** Group materials (PM-G): see the draw shader's
+   *  option of the same name. Off (the default) assembles
+   *  the stock strings byte-identically. */
+  groupMaterials?: boolean;
 }
 
 const GEOM_AGE_CURVE5_INTEGRAL_WHOLE_CALL = /* glsl */ `kaloCurveIntegral5(1.0, uAgeCurveRotation[0], uAgeCurveRotation[1], uAgeCurveRotation[2], uAgeCurveRotation[3], uAgeCurveRotation[4])`;
@@ -515,6 +520,7 @@ export function buildGeomVertShader(options?: GeomShaderVariantOptions): string 
   const spinChannel = !!options?.spinChannel;
   const orientChannel = !!options?.orientChannel;
   const ageFreeRotation = !!options?.ageFreeRotation;
+  const gm = !!options?.groupMaterials;
   let midB = spinChannel
     ? GEOM_VERT_MID_B.replace(GEOM_VERT_SPIN_ANCHOR, GEOM_VERT_SPIN_OVERRIDE)
     : GEOM_VERT_MID_B;
@@ -529,16 +535,19 @@ export function buildGeomVertShader(options?: GeomShaderVariantOptions): string 
       .replace(GEOM_AGE_CURVE5_TAIL_CALL, GEOM_AGE_FREE_TAIL_CALL);
   }
   return GEOM_VERT_HEAD
+    + (gm ? GM_VERT_UNIFORMS : '')
     + (crack ? GEOM_VERT_CRACK_UNIFORMS : '')
     + (spinChannel ? GEOM_VERT_SPIN_UNIFORMS : '')
     + (orientChannel ? GEOM_VERT_ORIENT_UNIFORMS : '')
     + (ageFreeRotation ? ageFreeEvalGlsl('rotation') + ageFreeIntegralGlsl('rotation') : '')
     + GEOM_VERT_MID_A
+    + (gm ? GM_VERT_VARYING : '')
     + (crack ? GEOM_VERT_CRACK_VARYING : '')
     + (shadowMap ? GEOM_VERT_SHADOWMAP_VARYING : '')
     + (shadowMap ? LIGHT_SHADOW_GLSL : '')
     + midB
     + (crack ? GEOM_VERT_CRACK_COMPUTE : '')
+    + (gm ? gmVertCompute('aTexCoord') : '')
     + (shadowMap ? GEOM_VERT_SHADOWMAP_COMPUTE : '')
     + GEOM_VERT_TAIL;
 }
@@ -679,17 +688,33 @@ export function buildGeomFragShader(options?: GeomShaderVariantOptions): string 
   const shadowMap = !!options?.shadowMap;
   const opacityMap = !!options?.opacityMap;
   const pbr = !!options?.pbr;
-  return GEOM_FRAG_HEAD
+  const gm = !!options?.groupMaterials;
+  const mid = gm
+    ? GEOM_FRAG_MID.replace('  void main() {\n', '  void main() {\n/*__GM_ASSIGN__*/')
+    : GEOM_FRAG_MID;
+  const assembled = GEOM_FRAG_HEAD
+    + (gm ? GM_FRAG_VARYING + GM_FRAG_GEOM_UNIFORMS : '')
     + (crack ? GEOM_FRAG_CRACK_VARYING : '')
     + (shadowMap ? GEOM_FRAG_SHADOWMAP_VARYING : '')
     + (opacityMap ? GEOM_FRAG_OPACITY_MAP_UNIFORM : '')
-    + (pbr ? PBR_MATERIAL_GLSL : '')
-    + GEOM_FRAG_MID
+    + (pbr ? (gm ? gmRewritePbrChunk(PBR_MATERIAL_GLSL) : PBR_MATERIAL_GLSL) : '')
+    + mid
     + (pbr ? PBR_GEOM_APPLY_GLSL : '')
     + (crack ? GEOM_FRAG_CRACK_DARKEN : '')
     + (shadowMap ? GEOM_FRAG_SHADOWMAP_APPLY : '')
     + (opacityMap ? GEOM_FRAG_OPACITY_MAP_APPLY : '')
     + (opacityMap ? GEOM_FRAG_TAIL_OPACITY_MAP : GEOM_FRAG_TAIL);
+  if (!gm) return assembled;
+  // Group materials (PM-G): the scene uniforms the
+  // shading reads (opacity, legacy metalness / roughness)
+  // become resolved globals; the assign chunk at the top
+  // of main sets them from the varyings.
+  const rewritten = gmRewriteFragment(assembled, [
+    ['uOpacity', 'kaloGmOpacity'],
+    ['uMetalness', 'kaloGmGeomMetalness'],
+    ['uRoughness', 'kaloGmGeomRoughness'],
+  ]);
+  return rewritten.replace('/*__GM_ASSIGN__*/', GM_ASSIGN_GEOM + (pbr ? GM_ASSIGN_PBR : ''));
 }
 
 export const GEOM_FRAG = buildGeomFragShader();

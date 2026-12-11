@@ -11,16 +11,30 @@
 // CPU core stays the semantic reference and the twin the
 // calibration target.
 //
-// Thresholds are INTERNAL CONSTANTS (wave C decision,
+// Thresholds started as INTERNAL CONSTANTS (wave C decision,
 // INTEGRATION_WAVE_C_TRIAGE.md section 3, approved): the
 // values are the rigid-body constants the CPU core borrows
 // (SLEEP_LIN_SPEED 2.5 / SLEEP_DELAY 0.5 s / WAKE_DELTA_V
-// 2.5), NOT registry keys and NOT user-facing. They are
+// 2.5), NOT registry keys and NOT user-facing. They were
 // uncalibrated against real SPH scenes on purpose; the
 // calibration ladder runs over the CPU twin
 // (scripts/wavec-ki10-sleeping-calibration.test.mjs) and the
-// scene-level ladder on real GPU is a recorded remainder.
-// Key-ification is re-judged only after that calibration.
+// scene-level ladder on real GPU was a recorded remainder.
+// Key-ification was to be re-judged only after that
+// calibration.
+//
+// C-group C7 re-judgment (after the scene ladder ran): the
+// calm threshold sleepSpeed — the one threshold the ladder
+// swept with a discriminating range (0.25-0.5) — is now a
+// registry key, gpgpuParticleSleepSpeed (default 2.5, the
+// value the internal constant carried, so default behaviour
+// is unchanged). The wiring applies the resolved key value
+// to the state's config at the step's encode site
+// (lib/webgpuCompute.ts). The remaining thresholds stay
+// internal constants: the ladder did not sweep them, so no
+// calibrated default or range exists for them. The
+// rigid-body constants in lib/rigidBodies.ts are a separate
+// lineage and are NOT driven by this key.
 //
 // Bind configuration follows Ki-2's candidate B (see
 // lib/webgpuFreeList.ts): the WGSL declares all nine
@@ -83,7 +97,9 @@ import {
  * CPU core's ParticleSleepConfig (lib/particleSleeping.ts);
  * the product test pins the defaults to the twin's. */
 export interface WebgpuSleepingConfig {
-  /** Calm threshold: speed strictly below this accumulates sleep time. */
+  /** Calm threshold: speed strictly below this accumulates
+   * sleep time. Key-driven on the product wiring
+   * (gpgpuParticleSleepSpeed, default 2.5). */
   sleepSpeed: number;
   /** Seconds of sustained calm before sleeping. */
   sleepDelay: number;
@@ -97,10 +113,13 @@ export interface WebgpuSleepingConfig {
   zeroVelocityOnSleep: boolean;
 }
 
-/** Internal constants for wave C: the CPU core's defaults,
- * i.e. the rigid-body constants (lib/rigidBodies.ts
- * SLEEP_LIN_SPEED / SLEEP_DELAY / WAKE_DELTA_V). Internal
- * on purpose — see the header. */
+/** Module defaults: the CPU core's defaults, i.e. the
+ * rigid-body constants (lib/rigidBodies.ts SLEEP_LIN_SPEED /
+ * SLEEP_DELAY / WAKE_DELTA_V). These remain the fallback the
+ * state is created with; for sleepSpeed the registry key
+ * gpgpuParticleSleepSpeed (default 2.5, this same value)
+ * drives the running config through the wiring — see the
+ * header. The other fields stay internal constants. */
 export const SLEEPING_INTERNAL_DEFAULTS: WebgpuSleepingConfig = {
   sleepSpeed: 2.5,
   sleepDelay: 0.5,
@@ -409,7 +428,9 @@ fn sleep_apply_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 export type WebgpuSleepingState = {
   /** Pool capacity (slots). */
   capacity: number;
-  /** Internal-constant configuration this state runs with. */
+  /** Configuration this state runs with. Starts from the
+   * module defaults; sleepSpeed is overwritten by the
+   * key-driven wiring at the step's encode site. */
   config: WebgpuSleepingConfig;
   pipelines: Record<SleepingEntryPoint, GPUComputePipeline>;
   /** Bind groups for the passes that bind only module-owned

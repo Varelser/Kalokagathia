@@ -118,7 +118,8 @@ const moduleSrc = readFileSync(join(ROOT, 'lib', 'gpgpuPbrRenderGl.ts'), 'utf8')
     && M.PBR_RENDER_GL_PHOTON_FRAGMENT_GLSL.includes('discard'));
   check('denoise GLSL: a-trous vocabulary stands',
     M.PBR_RENDER_GL_DENOISE_GLSL.includes('uDenParams')
-    && M.PBR_RENDER_GL_DENOISE_GLSL.includes('pow(max(dot(n0, nk), 0.0), 32.0)'));
+    // re-pinned by PBR-SVGF-H2-STAGE2: wn normalizes the guide normals
+    && M.PBR_RENDER_GL_DENOISE_GLSL.includes('pow(clamp(dot(n0, nk) / max(length(n0) * length(nk), 1e-9), 0.0, 1.0), 32.0)'));
   const P = M.PBR_RENDER_GL_PRESENT_GLSL;
   check('present GLSL: tone map once at present, divided by the total',
     P.includes('kaloPtAces') && P.includes('/ total') && P.includes('0.4545'));
@@ -152,8 +153,8 @@ const moduleSrc = readFileSync(join(ROOT, 'lib', 'gpgpuPbrRenderGl.ts'), 'utf8')
   // grew 480 → 512 bytes (the wave-2 material block appends at
   // byte 480; the photonTotal offset is unchanged).
   check('uniform: block is 528 bytes, photonTotal offset 444',
-    M.PBR_RENDER_UNIFORM_SIZE === 544 && M.PBR_RENDER_PHOTON_TOTAL_OFFSET === 444
-    && buf.byteLength === 544);
+    M.PBR_RENDER_UNIFORM_SIZE === 560 && M.PBR_RENDER_PHOTON_TOTAL_OFFSET === 444
+    && buf.byteLength === 560); // re-pinned by MASK-EVAL-1: 544 -> 560
   check('uniform: sampleStart lands at byte 160 (u[40]) with resX / resY after it',
     u[40] === 7 && u[41] === 64 && u[42] === 32, `${u[40]} ${u[41]} ${u[42]}`);
 }
@@ -254,7 +255,7 @@ class MockGl {
   r.setScene(scene, params, 0);
   const full = gl.calls.bufferSubData.find((c) => c.offset === 0);
   check('mock renderer: setScene writes the full 528-byte uniform',
-    !!full && full.byteLength === 544);
+    !!full && full.byteLength === 560); // re-pinned by MASK-EVAL-1: 544 -> 560
   check('mock renderer: photon total patched at byte 444 on setScene',
     gl.calls.bufferSubData.some((c) => c.offset === 444 && c.first === 0));
   check('mock renderer: total starts at 0', r.totalSamples() === 0);

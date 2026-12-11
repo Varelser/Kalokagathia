@@ -47,7 +47,7 @@
  * and takes no position on the TD §7 component question.
  */
 
-import { GPGPU_FORCE_CHUNK_NAMES } from './gpgpuForceOrder';
+import { isKnownGpgpuForceChunkName } from './gpgpuForceOrder';
 import {
   validateDesignerBlockModel,
   type DesignerBlockModel,
@@ -512,6 +512,22 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
       kind: 'cluster-output', category: 'pipeline', label: 'Cluster Output',
       inputs: [port('value', 'Scalar')], outputs: [],
     },
+    // -- simulation zone (batch3 u8: blender-sim-zone) -------------------------
+    // Explicit stateful zone grammar: carries an embedded
+    // pipeline-graph-v1 document in params.graph whose paired
+    // `sim-zone-input` / `sim-zone-output` boundary nodes
+    // declare per-particle Scalar state channels stored in
+    // the existing attribute dyn/feedback slots (Phase BV).
+    // Lives inside the graph document alone — no config key.
+    { kind: 'sim-zone', category: 'container', label: 'Simulation Zone', inputs: [], outputs: [] },
+    {
+      kind: 'sim-zone-input', category: 'source', label: 'Sim Zone Input',
+      inputs: [], outputs: [port('value', 'Scalar')],
+    },
+    {
+      kind: 'sim-zone-output', category: 'pipeline', label: 'Sim Zone Output',
+      inputs: [port('value', 'Scalar', { required: false })], outputs: [],
+    },
     // Geometry region (shapes as values). A Shape value is a
     // reference by construction: the graph carries the producing
     // node, and the shape-graph evaluator (lib/gpgpuShapeGraph.ts)
@@ -793,6 +809,25 @@ function validateNode(raw: unknown): PipelineGraphNode | null {
   if (raw.kind === 'cluster') {
     if (!isRecord(raw.params) || !isRecord(raw.params.graph)) return null;
   }
+  // Simulation Zone family shapes (batch3 u8): boundary nodes
+  // declare Scalar state channels (backed by per-particle dyn
+  // attribute slots), and `sim-zone` carries an embedded graph
+  // document validated recursively below.
+  if (raw.kind === 'sim-zone-input' || raw.kind === 'sim-zone-output') {
+    if (!isRecord(raw.params)) return null;
+    if (typeof raw.params.name !== 'string' || !CLUSTER_PORT_NAME_RE.test(raw.params.name)) {
+      return null;
+    }
+    if (raw.params.type !== undefined && raw.params.type !== 'Scalar') {
+      return null;
+    }
+    if (raw.kind === 'sim-zone-output' && raw.params.expr !== undefined && typeof raw.params.expr !== 'string') {
+      return null;
+    }
+  }
+  if (raw.kind === 'sim-zone') {
+    if (!isRecord(raw.params) || !isRecord(raw.params.graph)) return null;
+  }
   // Panel (unit GRAPH-SURFACE): the authored text is the
   // only param; it must be a string within the cap when
   // present (absent text is an empty panel).
@@ -815,10 +850,14 @@ function validateNode(raw: unknown): PipelineGraphNode | null {
 }
 
 export function validatePipelineGraph(raw: unknown): PipelineGraphValidation {
-  return validateGraphAtDepth(raw, 0);
+  return validateGraphAtDepth(raw, 0, false);
 }
 
-function validateGraphAtDepth(raw: unknown, depth: number): PipelineGraphValidation {
+function validateGraphAtDepth(
+  raw: unknown,
+  depth: number,
+  insideSimZone: boolean,
+): PipelineGraphValidation {
   if (!isRecord(raw)) return { ok: false, reason: 'not-an-object' };
   if (raw.format !== PIPELINE_GRAPH_FORMAT) return { ok: false, reason: 'format-mismatch' };
   if (!Array.isArray(raw.nodes)) return { ok: false, reason: 'nodes-not-array' };
@@ -896,6 +935,7 @@ function validateGraphAtDepth(raw: unknown, depth: number): PipelineGraphValidat
     const embedded = validateGraphAtDepth(
       (node.params as Record<string, unknown>).graph,
       depth + 1,
+      insideSimZone,
     );
     if (!embedded.ok) {
       return { ok: false, reason: `invalid-cluster-graph:${embedded.reason}` };
@@ -916,6 +956,52 @@ function validateGraphAtDepth(raw: unknown, depth: number): PipelineGraphValidat
     for (const innerEdge of embedded.graph.edges) {
       if (edgeIds.has(`${node.id}:${innerEdge.id}`)) {
         return { ok: false, reason: 'cluster-id-collision' };
+      }
+    }
+  }
+
+  // Simulation Zone discipline (batch3 u8): embedded graph
+  // must validate (no nested sim-zone), boundary names must
+  // be unique per direction and form paired input/output
+  // state channels, and minted ids must not collide.
+  for (const node of nodes) {
+    if (node.kind !== 'sim-zone') continue;
+    if (insideSimZone) {
+      return { ok: false, reason: 'sim-zone-nested' };
+    }
+    if (depth >= PIPELINE_CLUSTER_MAX_DEPTH) {
+      return { ok: false, reason: 'cluster-too-deep' };
+    }
+    const embedded = validateGraphAtDepth(
+      (node.params as Record<string, unknown>).graph,
+      depth + 1,
+      true,
+    );
+    if (!embedded.ok) {
+      return { ok: false, reason: `invalid-sim-zone-graph:${embedded.reason}` };
+    }
+    const seenIn = new Set<string>();
+    const seenOut = new Set<string>();
+    for (const inner of embedded.graph.nodes) {
+      const bp = pipelineSimZoneBoundaryPort(inner);
+      if (bp) {
+        const seen = inner.kind === 'sim-zone-input' ? seenIn : seenOut;
+        if (seen.has(bp.name)) return { ok: false, reason: 'sim-zone-port-duplicate' };
+        seen.add(bp.name);
+      }
+      if (nodeIds.has(`${node.id}:${inner.id}`)) {
+        return { ok: false, reason: 'sim-zone-id-collision' };
+      }
+    }
+    for (const name of seenOut) {
+      if (!seenIn.has(name)) return { ok: false, reason: 'sim-zone-unpaired-output' };
+    }
+    for (const name of seenIn) {
+      if (!seenOut.has(name)) return { ok: false, reason: 'sim-zone-unpaired-input' };
+    }
+    for (const innerEdge of embedded.graph.edges) {
+      if (edgeIds.has(`${node.id}:${innerEdge.id}`)) {
+        return { ok: false, reason: 'sim-zone-id-collision' };
       }
     }
   }
@@ -1369,6 +1455,18 @@ export function pipelineNodePorts(
     const bp = pipelineClusterBoundaryPort(node);
     return [{ name: 'value', type: bp ? bp.type : 'Scalar' }];
   }
+  if (node.kind === 'sim-zone') {
+    const embedded = pipelineSimZoneEmbeddedGraph(node);
+    if (!embedded) return [];
+    const ports = pipelineSimZonePorts(embedded);
+    return direction === 'input' ? ports.inputs : ports.outputs;
+  }
+  if (node.kind === 'sim-zone-input' && direction === 'output') {
+    return [{ name: 'value', type: 'Scalar' }];
+  }
+  if (node.kind === 'sim-zone-output' && direction === 'input') {
+    return [{ name: 'value', type: 'Scalar', required: false }];
+  }
   const def = pipelineNodeDefinition(node.kind);
   if (!def) return [];
   return direction === 'input' ? def.inputs : def.outputs;
@@ -1381,6 +1479,82 @@ export function pipelineNodePortType(
   portName: string,
 ): PipelineValueType | null {
   return pipelineNodePorts(node, direction).find((p) => p.name === portName)?.type ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Simulation Zone grammar helpers (batch3 u8: blender-sim-zone)
+// ---------------------------------------------------------------------------
+
+/**
+ * The boundary declaration a sim-zone-input / sim-zone-output
+ * node carries in params ({name, type?: 'Scalar'}), or null
+ * when not a valid sim-zone boundary node.
+ */
+export function pipelineSimZoneBoundaryPort(
+  node: PipelineGraphNode,
+): PipelineClusterBoundary | null {
+  if (node.kind !== 'sim-zone-input' && node.kind !== 'sim-zone-output') return null;
+  const params = node.params ?? {};
+  if (typeof params.name !== 'string' || !CLUSTER_PORT_NAME_RE.test(params.name)) {
+    return null;
+  }
+  if (params.type !== undefined && params.type !== 'Scalar') return null;
+  return { name: params.name, type: 'Scalar' };
+}
+
+/**
+ * The validated embedded subgraph of a `sim-zone` node, or
+ * null when the node is not a sim-zone or its embedded
+ * document does not validate.
+ */
+export function pipelineSimZoneEmbeddedGraph(
+  node: PipelineGraphNode,
+): PipelineGraph | null {
+  if (node.kind !== 'sim-zone') return null;
+  const raw = node.params?.graph;
+  if (!isRecord(raw)) return null;
+  const result = validateGraphAtDepth(raw, 1, true);
+  return result.ok ? result.graph : null;
+}
+
+/**
+ * The ports a sim-zone subgraph exposes on its container
+ * node: optional Scalar inputs for each `sim-zone-input` and
+ * Scalar outputs for each `sim-zone-output`, in document order.
+ */
+export function pipelineSimZonePorts(graph: PipelineGraph): {
+  inputs: PipelinePortDef[];
+  outputs: PipelinePortDef[];
+} {
+  const inputs: PipelinePortDef[] = [];
+  const outputs: PipelinePortDef[] = [];
+  for (const node of graph.nodes) {
+    const bp = pipelineSimZoneBoundaryPort(node);
+    if (!bp) continue;
+    if (node.kind === 'sim-zone-input') {
+      inputs.push({ name: bp.name, type: bp.type, required: false });
+    } else {
+      outputs.push({ name: bp.name, type: bp.type });
+    }
+  }
+  return { inputs, outputs };
+}
+
+/**
+ * True when the graph (including any enabled clusters)
+ * contains at least one enabled `sim-zone` node.
+ */
+export function graphHasSimZone(graph: PipelineGraph | null | undefined): boolean {
+  if (!graph) return false;
+  for (const node of graph.nodes) {
+    if (!node.enabled) continue;
+    if (node.kind === 'sim-zone') return true;
+    if (node.kind === 'cluster') {
+      const embedded = pipelineClusterEmbeddedGraph(node);
+      if (embedded && graphHasSimZone(embedded)) return true;
+    }
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -1603,7 +1777,7 @@ export function pipelineForceChunkName(node: PipelineGraphNode): string | null {
   if (node.kind !== 'force-chunk') return null;
   const chunk = node.params?.chunk;
   if (typeof chunk !== 'string') return null;
-  return (GPGPU_FORCE_CHUNK_NAMES as readonly string[]).includes(chunk) ? chunk : null;
+  return isKnownGpgpuForceChunkName(chunk) ? chunk : null;
 }
 
 // ---------------------------------------------------------------------------

@@ -4,7 +4,8 @@ import {
   type SplatColumns,
 } from './gpgpuSplatColumns';
 import type { DataTable } from './dataTable';
-import { decodeSpzPacked } from './gaussianSplatSpz';
+import { decodeSpzPacked, decodeSpzStreams, type SpzDecodedChannels } from './gaussianSplatSpz';
+import { decompressSpzV4Container, readSpzV4Container, spzV4Capability } from './gaussianSplatSpzV4';
 import {
   decodeSogPixels,
   parseSogMeta,
@@ -824,18 +825,38 @@ async function gunzipCapped(bytes: Uint8Array, cap: number): Promise<Uint8Array 
 }
 
 /**
- * Parse an SPZ file (gzip form, versions 1–3) into a splat
- * column set, or null when the file is not an acceptable
- * SPZ or the set is unacceptable (over cap / non-finite —
- * the shared buildFromChannels validation decides). The
- * version 4 form (plaintext header, per-attribute Zstd
- * streams) is NOT read here: it does not start with the
- * gzip magic, so it is rejected whole like any non-gzip
- * input.
+ * Parse an SPZ file into a splat column set, or null when
+ * the file is not an acceptable SPZ or the set is
+ * unacceptable (over cap / non-finite — the shared
+ * buildFromChannels validation decides). Two forms:
+ *
+ *   - the version 4 container (plaintext NGSP header,
+ *     per-attribute Zstd streams), recognised by the NGSP
+ *     magic and read through lib/gaussianSplatSpzV4.ts
+ *     (container + codec) and decodeSpzStreams. Anything
+ *     else declaring NGSP — a later version, an
+ *     extension-bearing or malformed container, a stream
+ *     the codec cannot expand in this browser — reads
+ *     null here; classifySplatSpzFailure names the
+ *     failure for the panel where it can;
+ *   - the gzip form (versions 1–3), recognised by the
+ *     gzip magic, expanded under the byte cap and read
+ *     through decodeSpzPacked.
  */
 export async function parseGaussianSplatSpz(buffer: ArrayBuffer, version = 0): Promise<SplatColumns | null> {
   if (!buffer || buffer.byteLength < 2) return null;
   const bytes = new Uint8Array(buffer);
+  if (bytes[0] === 0x4e && bytes[1] === 0x47 && bytes[2] === 0x53 && bytes[3] === 0x50) {
+    const container = readSpzV4Container(bytes, SPLAT_INGEST_MAX_SPLATS);
+    if (!container) return null;
+    const streams = await decompressSpzV4Container(container);
+    if (!streams) return null;
+    const decoded = decodeSpzStreams(streams, container.numPoints, container.shDegree, container.fractionalBits);
+    if (!decoded) return null;
+    const channels = spzChannelsFromDecoded(decoded);
+    if (!channels) return null;
+    return buildFromChannels(channels, version);
+  }
   if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return null;
   let raw: Uint8Array | null;
   try {
@@ -850,16 +871,97 @@ export async function parseGaussianSplatSpz(buffer: ArrayBuffer, version = 0): P
 }
 
 /**
+ * Why an .spz file failed to read, in the cases that can
+ * be identified positively from the header bytes alone: the
+ * SPZ version the file declares, when it lies above the
+ * supported 1–3, and — for a version 4 file — whether this
+ * browser can run the version 4 reader at all. A version-4
+ * file is a well-formed SPZ of a newer form, not a corrupt
+ * file, so it must not wear the generic read-failed message
+ * (the Streamed SOG reason-code shape in
+ * lib/gaussianSplatStream.ts: a positively identified
+ * failure is surfaced distinctly, everything else keeps the
+ * generic message). Returns
+ * { reason: 'unsupported-version', version } for:
+ *
+ *   - the plaintext header form declaring a version above
+ *     4: the file opens with the 'NGSP' magic instead of
+ *     the gzip magic, and the version field sits at offset
+ *     4, the position both header forms share;
+ *   - the gzip form whose decompressed header declares a
+ *     version above 3 (expanded with the reader's own
+ *     capped gunzip step) — a version 4 header inside the
+ *     gzip form is not the version 4 container (which is
+ *     the plaintext layout), so it stays unsupported
+ *     whatever the browser can run.
+ *
+ * Returns { reason: 'browser-unsupported', version: 4 }
+ * for the plaintext version 4 form when the browser cannot
+ * run the version 4 codec (spzV4Capability in
+ * lib/gaussianSplatSpzV4.ts) — the file is readable in
+ * principle, just not here. Where the codec does run, a
+ * version 4 failure lies elsewhere and classifies null.
+ *
+ * Null for every other input — a truncated header (the
+ * version field unreadable), a broken gzip, a non-SPZ file,
+ * and a plaintext header declaring a supported version
+ * (whose failure lies elsewhere) — so an unidentifiable
+ * failure never wears a wrong reason.
+ */
+export async function classifySplatSpzFailure(
+  buffer: ArrayBuffer,
+): Promise<{ reason: 'unsupported-version' | 'browser-unsupported'; version: number } | null> {
+  if (!buffer || buffer.byteLength < 2) return null;
+  const bytes = new Uint8Array(buffer);
+  const declaredVersion = (head: Uint8Array): number | null => {
+    if (head.length < 8) return null;
+    if (head[0] !== 0x4e || head[1] !== 0x47 || head[2] !== 0x53 || head[3] !== 0x50) return null;
+    return new DataView(head.buffer, head.byteOffset, head.byteLength).getUint32(4, true);
+  };
+  const plaintext = declaredVersion(bytes);
+  if (plaintext !== null) {
+    if (plaintext > 4) return { reason: 'unsupported-version', version: plaintext };
+    if (plaintext === 4) {
+      return (await spzV4Capability()) ? null : { reason: 'browser-unsupported', version: 4 };
+    }
+    return null;
+  }
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    let raw: Uint8Array | null;
+    try {
+      raw = await gunzipCapped(bytes, SPZ_GUNZIP_CAP);
+    } catch {
+      return null;
+    }
+    if (!raw) return null;
+    const version = declaredVersion(raw);
+    return version !== null && version > 3 ? { reason: 'unsupported-version', version } : null;
+  }
+  return null;
+}
+
+/**
  * Decode one raw SPZ stream (already gunzipped) into
- * ingest channels with the PLY-path conversions applied
- * (exp on the log scales, colour from the degree-0
- * coefficients, opacity = byte / 255), or null when the
- * stream is unacceptable. Shared by the .spz file path
- * and the GLB SPZ-compression child path.
+ * ingest channels, or null when the stream is
+ * unacceptable. Shared by the .spz file path and the GLB
+ * SPZ-compression child path.
  */
 function spzChannelsFromPacked(raw: Uint8Array): IngestChannels | null {
   const decoded = decodeSpzPacked(raw);
   if (!decoded) return null;
+  return spzChannelsFromDecoded(decoded);
+}
+
+/**
+ * Convert decoded SPZ channels into ingest channels with
+ * the PLY-path conversions applied (exp on the log
+ * scales, colour from the degree-0 coefficients,
+ * opacity = byte / 255), or null when the set is over
+ * the point cap. Shared by the packed (versions 1–3) and
+ * stream (version 4) decoders, which produce the same
+ * channel shape.
+ */
+function spzChannelsFromDecoded(decoded: SpzDecodedChannels): IngestChannels | null {
   const count = decoded.count;
   if (count > SPLAT_INGEST_MAX_SPLATS) return null;
   const scales = new Float32Array(count * 3);
@@ -929,11 +1031,21 @@ function concatSplatChannels(parts: IngestChannels[]): IngestChannels | null {
 
 /* ---------------- SOG (PlayCanvas) ---------------- */
 
+/** The role of a SOG image in the decode: 'index' images
+ *  carry codebook / palette indices in their RGB channels
+ *  (the sh0 image, the shN centroids and labels images),
+ *  so their bytes must survive the decode exactly;
+ *  'value' images carry continuous encodings whose real
+ *  pixels are opaque. */
+export type SogImageRole = 'index' | 'value';
+
 /** A WebP image decoder for the SOG reader: bytes in,
  *  straight (unpremultiplied) RGBA pixels out, or null.
  *  Injectable so tests can supply decoded pixels; the
- *  default is the platform decoder below. */
-export type SogImageDecoder = (bytes: Uint8Array) => Promise<SogImagePixels | null>;
+ *  default is the platform decoder below. The optional
+ *  role says whether the image is an index image;
+ *  decoders that ignore it keep the pre-role behavior. */
+export type SogImageDecoder = (bytes: Uint8Array, role?: SogImageRole) => Promise<SogImagePixels | null>;
 
 interface WebCodecsFrame {
   displayWidth: number;
@@ -947,10 +1059,13 @@ interface WebCodecsDecoder {
 }
 
 /**
- * WebCodecs image decode (the lossless route: frames are
- * straight-alpha, so the sh0 image's RGB — codebook
- * indices — survive under any opacity byte, which a
- * premultiplying canvas readback would distort).
+ * WebCodecs image decode. Measured behavior (Chrome's
+ * ImageDecoder): copyTo with format 'RGBA' returns
+ * premultiplied round-trip values for pixels whose alpha
+ * is below 255, so indices carried in RGB do not survive
+ * this route; the default decoder below sends index
+ * images to the WebGL readback instead. For value images
+ * (real pixels opaque) the round trip is the identity.
  */
 async function decodeSogImageWebCodecs(bytes: Uint8Array): Promise<SogImagePixels | null> {
   const Ctor = (globalThis as { ImageDecoder?: unknown }).ImageDecoder;
@@ -1018,15 +1133,14 @@ async function decodeSogImageWebGl(bytes: Uint8Array): Promise<SogImagePixels | 
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
     const out = new Uint8Array(width * height * 4);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, out);
-    // readPixels rows start at the framebuffer's bottom;
-    // the texture's first row is the image's top row and
-    // the framebuffer maps it to the bottom, so flip.
-    const data = new Uint8ClampedArray(width * height * 4);
-    const rowBytes = width * 4;
-    for (let y = 0; y < height; y++) {
-      data.set(out.subarray((height - 1 - y) * rowBytes, (height - y) * rowBytes), y * rowBytes);
-    }
-    return { width, height, data };
+    // No row flip: the upload above runs with
+    // UNPACK_FLIP_Y_WEBGL off, so texture row 0 holds the
+    // image's top row, and readPixels on a framebuffer
+    // backed by that texture returns rows starting from
+    // texture row 0 (verified against the reference WebP
+    // decode: the readback matches the source image row
+    // for row). The buffer is already in image row order.
+    return { width, height, data: new Uint8ClampedArray(out.buffer, 0, out.byteLength) };
   } catch {
     return null;
   } finally {
@@ -1035,11 +1149,18 @@ async function decodeSogImageWebGl(bytes: Uint8Array): Promise<SogImagePixels | 
 }
 
 /**
- * The platform WebP decoder for SOG images: WebCodecs
- * first, WebGL readback as the fallback, null when the
- * platform offers neither.
+ * The platform WebP decoder for SOG images. Index images
+ * go to the WebGL readback first (its pixel values are
+ * exact; see decodeSogImageWebCodecs for why WebCodecs
+ * cannot carry indices); value images and role-less
+ * calls go to WebCodecs first. Each route falls back to
+ * the other, and the result is null when the platform
+ * offers neither.
  */
-export async function decodeSogImageDefault(bytes: Uint8Array): Promise<SogImagePixels | null> {
+export async function decodeSogImageDefault(bytes: Uint8Array, role?: SogImageRole): Promise<SogImagePixels | null> {
+  if (role === 'index') {
+    return (await decodeSogImageWebGl(bytes)) ?? (await decodeSogImageWebCodecs(bytes));
+  }
   return (await decodeSogImageWebCodecs(bytes)) ?? (await decodeSogImageWebGl(bytes));
 }
 
@@ -1065,11 +1186,24 @@ export async function parseGaussianSplatSogSet(
     meta.quatsFile, meta.sh0File,
     ...(meta.shN ? [meta.shN.centroidsFile, meta.shN.labelsFile] : []),
   ];
+  // Decoder roles: the sh0 image and the shN codebook /
+  // palette images carry indices in their RGB channels;
+  // the rest carry continuous values. Index wins on a
+  // name collision.
+  const roles = new Map<string, SogImageRole>();
+  for (const name of [meta.meansFiles[0], meta.meansFiles[1], meta.scalesFile, meta.quatsFile]) {
+    roles.set(name, 'value');
+  }
+  roles.set(meta.sh0File, 'index');
+  if (meta.shN) {
+    roles.set(meta.shN.centroidsFile, 'index');
+    roles.set(meta.shN.labelsFile, 'index');
+  }
   const images = new Map<string, SogImagePixels>();
   for (const name of new Set(names)) {
     const bytes = await readFile(name);
     if (!bytes) return null;
-    const pixels = await decodeImage(bytes);
+    const pixels = await decodeImage(bytes, roles.get(name));
     if (!pixels) return null;
     images.set(name, pixels);
   }

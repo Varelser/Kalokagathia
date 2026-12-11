@@ -90,6 +90,136 @@ export const GRAINS_CELL_KEY_FRAG = /* glsl */ `
   }
 `;
 
+// ── Sort repair: rekey (PERF31) ──
+// The progressive repair's replacement for the depth stage:
+// instead of rebuilding the entry list in identity order, it
+// walks the PREVIOUS frame's sorted texture and recomputes
+// each entry's viewZ from the current position texture and
+// view matrix, keeping the previous order. The entry multiset
+// afterwards is exactly the one SORT_DEPTH_FRAG would have
+// produced this frame (same formula, same positions) — only
+// the order differs, and the repair stages + exact inversion
+// check in runDepthSortPassProgressive are responsible for
+// restoring (or proving) the sorted order.
+export const SORT_REKEY_FRAG = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uPrevSortTex;
+  uniform sampler2D uPosTex;
+  uniform mat4 uViewMatrix;
+  varying vec2 vUv;
+  void main() {
+    vec4 prev = texture2D(uPrevSortTex, vUv);
+    vec3 pos = texture2D(uPosTex, prev.xy).xyz;
+    float viewZ = -(uViewMatrix * vec4(pos, 1.0)).z;
+    gl_FragColor = vec4(prev.x, prev.y, viewZ, 1.0);
+  }
+`;
+
+// ── Sort repair: odd-even transposition step (PERF31) ──
+// One distance-1 compare-exchange pass in a uniform
+// descending direction (the larger key belongs at the
+// smaller index). uShift selects the pair alignment: 0 pairs
+// (0,1),(2,3),... and 1 pairs (1,2),(3,4),... with the edge
+// elements keeping their values. A round is one pass of
+// each alignment; a round provably reduces every element's
+// rank displacement by at least one, and a swap happens
+// only for an inverted pair, so every swap strictly
+// reduces the total inversion count. This — not the bitonic tail stages,
+// whose alternating block directions assume bitonic inputs
+// and leave local disorder unrepaired — is the repair the
+// progressive driver runs (lib/gpgpuSortRepair.ts).
+export const SORT_REPAIR_STEP_FRAG = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uSortIn;
+  uniform float uTexSizeF;
+  uniform float uShift;
+  varying vec2 vUv;
+  void main() {
+    float fw = uTexSizeF;
+    float ix = floor(vUv.x * fw);
+    float iy = floor(vUv.y * fw);
+    float i = iy * fw + ix;
+    float odd = mod(i, 2.0);
+    float l;
+    if (uShift < 0.5) {
+      l = i + (odd < 0.5 ? 1.0 : -1.0);
+    } else {
+      l = i + (odd > 0.5 ? 1.0 : -1.0);
+    }
+    if (l < 0.0 || l >= fw * fw) { gl_FragColor = texture2D(uSortIn, vUv); return; }
+    vec2 partnerUv = (vec2(mod(l, fw), floor(l / fw)) + 0.5) / fw;
+    vec4 myData = texture2D(uSortIn, vUv);
+    vec4 partnerData = texture2D(uSortIn, partnerUv);
+    bool shouldSwap = i < l ? (myData.z < partnerData.z) : (myData.z > partnerData.z);
+    gl_FragColor = shouldSwap ? partnerData : myData;
+  }
+`;
+
+// ── Sort repair: adjacent-inversion flag (PERF31) ──
+// One flag per element: 1.0 when this element's key is
+// smaller than its linear successor's — a violation of the
+// descending (far-first) order the bitonic network produces.
+// A sequence is sorted descending iff every flag is 0, so
+// the summed flags (SORT_REDUCE_FRAG) are an exact inversion
+// count, not a sample.
+export const SORT_CHECK_FRAG = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uSortTex;
+  uniform float uTexSizeF;
+  varying vec2 vUv;
+  void main() {
+    float fw = uTexSizeF;
+    float ix = floor(vUv.x * fw);
+    float iy = floor(vUv.y * fw);
+    float i = iy * fw + ix;
+    float flag = 0.0;
+    if (i + 1.0 < fw * fw) {
+      float ni = i + 1.0;
+      vec2 nextUv = (vec2(mod(ni, fw), floor(ni / fw)) + 0.5) / fw;
+      float myDepth = texture2D(uSortTex, vUv).z;
+      float nextDepth = texture2D(uSortTex, nextUv).z;
+      flag = myDepth < nextDepth ? 1.0 : 0.0;
+    }
+    gl_FragColor = vec4(flag, 0.0, 0.0, 1.0);
+  }
+`;
+
+// ── Sort repair: 2x2 sum reduction (PERF31) ──
+// One pass halves the side; the driver chains it from the
+// flag texture down to 1x1 (planInversionCheckSizes in
+// lib/gpgpuSortRepair.ts). Counts stay far below 2^24, so
+// every partial sum is exact in float32.
+export const SORT_REDUCE_FRAG = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uInTex;
+  uniform float uInSizeF;
+  varying vec2 vUv;
+  void main() {
+    vec2 base = floor(vUv * (uInSizeF * 0.5)) * 2.0;
+    float s = 0.0;
+    s += texture2D(uInTex, (base + vec2(0.5, 0.5)) / uInSizeF).r;
+    s += texture2D(uInTex, (base + vec2(1.5, 0.5)) / uInSizeF).r;
+    s += texture2D(uInTex, (base + vec2(0.5, 1.5)) / uInSizeF).r;
+    s += texture2D(uInTex, (base + vec2(1.5, 1.5)) / uInSizeF).r;
+    gl_FragColor = vec4(s, 0.0, 0.0, 1.0);
+  }
+`;
+
+// ── Sort repair: verdict (PERF31) ──
+// Collapses the reduced 1x1 inversion count into a byte the
+// driver can read back portably: white when any inversion
+// remains (the repair was insufficient and the full network
+// must run), black when the order is proven sorted.
+export const SORT_VERDICT_FRAG = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uInTex;
+  varying vec2 vUv;
+  void main() {
+    float count = texture2D(uInTex, vUv).r;
+    gl_FragColor = vec4(count > 0.5 ? 1.0 : 0.0, 0.0, 0.0, 1.0);
+  }
+`;
+
 // ── Sort: bitonic sort pass (one compare-swap step) ──
 export const SORT_BITONIC_FRAG = /* glsl */ `
   precision highp float;

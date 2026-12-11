@@ -8,7 +8,7 @@ import { parseDataTable, setDataTable, useDataTable } from '../lib/dataTable';
 import { parseAttrPointCloud, setAttrPointCloud, useAttrPointCloud } from '../lib/attrPointCloud';
 import { parseAttrPointCloudBin } from '../lib/attrPointCloudBin';
 import { buildSplatColumns, setSplatColumns, useSplatColumns } from '../lib/gpgpuSplatColumns';
-import { parseGaussianSplatFileAsync, SPLAT_INGEST_MAX_SPLATS } from '../lib/gaussianSplatIngest';
+import { classifySplatSpzFailure, parseGaussianSplatFileAsync, SPLAT_INGEST_MAX_SPLATS } from '../lib/gaussianSplatIngest';
 import { destroyStreamedSplatSession, startStreamedSplatSession } from '../lib/gaussianSplatStream';
 import {
   loadPointCacheFromFiles,
@@ -424,6 +424,19 @@ export const DataSourceSection: React.FC<{
     }
     const columns = await parseGaussianSplatFileAsync(buffer, fileName);
     if (!columns) {
+      // The positively identifiable failures get their own
+      // messages (the Streamed SOG reason-code shape): an SPZ
+      // file declaring an unsupported version is a well-formed
+      // file of a newer form, not a corrupt file, and a
+      // version 4 file in a browser that cannot run its codec
+      // is a browser limitation, not a bad file either.
+      const spzFailure = /\.spz$/i.test(fileName) ? await classifySplatSpzFailure(buffer) : null;
+      if (spzFailure) {
+        setStatus(spzFailure.reason === 'browser-unsupported'
+          ? t('play.tools.dataSplatSpzV4BrowserUnsupported')
+          : t('play.tools.dataSplatSpzUnsupportedVersion', { version: String(spzFailure.version) }));
+        return;
+      }
       setStatus(t('play.tools.dataSplatReadFailed', { max: SPLAT_INGEST_MAX_SPLATS.toLocaleString() }));
       return;
     }
@@ -562,7 +575,7 @@ export const DataSourceSection: React.FC<{
               event.target.value = '';
               return;
             }
-            if (/\.(ply|glb)$/i.test(file.name)) {
+            if (/\.(ply|glb|spz|sog)$/i.test(file.name)) {
               void file.arrayBuffer().then((buffer) => void registerSplatGaussian(buffer, file.name));
               event.target.value = '';
               return;

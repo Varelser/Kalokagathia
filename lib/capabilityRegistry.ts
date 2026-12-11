@@ -135,10 +135,10 @@ export function capabilityDef(id: string): CapabilityDef | null {
   return CATALOG_BY_ID.get(id) ?? null;
 }
 
-/** f16 を使ってよい用途 (台帳の規律)。 */
-export const F16_ELIGIBLE_USAGES = ['sh', 'color', 'density'] as const;
-/** f32 厳守の用途 (台帳の規律)。ここには絶対に f16 を割り当てない。 */
-export const F32_STRICT_USAGES = ['position', 'integration', 'pcg-dot'] as const;
+/** f16 を使ってよい用途 (台帳の規律 + 候補5 ニューラル・マテリアル粒子の latent / MLP 重み)。 */
+export const F16_ELIGIBLE_USAGES = ['sh', 'color', 'density', 'neural-latent', 'neural-weight'] as const;
+/** f32 厳守の用途 (台帳の規律 + 候補5 MLP 内積累積・HDR 出力スケール)。ここには絶対に f16 を割り当てない。 */
+export const F32_STRICT_USAGES = ['position', 'integration', 'pcg-dot', 'neural-accum'] as const;
 
 export type PrecisionUsage =
   | (typeof F16_ELIGIBLE_USAGES)[number]
@@ -210,6 +210,17 @@ export interface DeviceRequestPlan {
   resolutions: CapabilityResolution[];
 }
 
+export interface PrecisionPolicy {
+  /** プリセット・バッファでの保存精度 (ホワイトリスト該当用途は常に f16、厳守・未知用途は f32)。 */
+  storage: 'f16' | 'f32';
+  /** シェーダ内の演算・レジスタ精度 (ホワイトリスト該当かつ shader-f16 対応時のみ f16)。 */
+  compute: 'f16' | 'f32';
+  /** 内積累積・正規化・HDR スケールの精度 (規律上常に f32 厳守)。 */
+  accumulate: 'f32';
+  /** 保存が f16 で演算が f32 の場合、シェーダ内で u16 -> f32 展開が必要。 */
+  unpackInShader: boolean;
+}
+
 export interface CapabilityRegistry {
   /** navigator.gpu / adapter が存在し、WebGPU 路を試せるか。 */
   webgpuAvailable: boolean;
@@ -220,6 +231,8 @@ export interface CapabilityRegistry {
   resolveAll(reqs: readonly CapabilityRequirement[]): CapabilityResolution[];
   /** 用途に対する採用精度。厳守用途は shader-f16 の有無によらず常に 'f32'。 */
   precisionFor(usage: string): 'f16' | 'f32';
+  /** 保存精度と演算精度の二軸ポリシーを返す (厳守・未知用途は常に f32 fail-safe)。 */
+  precisionPolicyFor(usage: string): PrecisionPolicy;
   planDeviceRequest(reqs: readonly CapabilityRequirement[]): DeviceRequestPlan;
 }
 
@@ -256,6 +269,19 @@ export function createCapabilityRegistry(
     // 厳守用途と未知用途は、f16 の有無によらず常に f32。
     if (!isF16EligibleUsage(usage)) return 'f32';
     return has('shader-f16') ? 'f16' : 'f32';
+  }
+
+  function precisionPolicyFor(usage: string): PrecisionPolicy {
+    if (!isF16EligibleUsage(usage)) {
+      return { storage: 'f32', compute: 'f32', accumulate: 'f32', unpackInShader: false };
+    }
+    const nativeF16 = has('shader-f16');
+    return {
+      storage: 'f16',
+      compute: nativeF16 ? 'f16' : 'f32',
+      accumulate: 'f32',
+      unpackInShader: !nativeF16,
+    };
   }
 
   function resolve(req: CapabilityRequirement): CapabilityResolution {
@@ -347,6 +373,7 @@ export function createCapabilityRegistry(
     resolve,
     resolveAll: (reqs) => reqs.map(resolve),
     precisionFor,
+    precisionPolicyFor,
     planDeviceRequest,
   };
 }

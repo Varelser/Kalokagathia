@@ -13,6 +13,11 @@ export const GlobalProjectSection: React.FC<ControlPanelContentProps> = ({
   projectInputRef,
   projectManifest,
   projectNotice,
+  projectImportMode,
+  setProjectImportMode,
+  pendingProjectMerge,
+  onConfirmProjectMerge,
+  onCancelProjectMerge,
   config,
   layerFocusMode,
   comparePreviewEnabled,
@@ -46,6 +51,11 @@ export const GlobalProjectSection: React.FC<ControlPanelContentProps> = ({
     projectInputRef={projectInputRef}
     projectManifest={projectManifest}
     projectNotice={projectNotice}
+    projectImportMode={projectImportMode}
+    setProjectImportMode={setProjectImportMode}
+    pendingProjectMerge={pendingProjectMerge}
+    onConfirmProjectMerge={onConfirmProjectMerge}
+    onCancelProjectMerge={onCancelProjectMerge}
     layerFocusMode={layerFocusMode}
     comparePreviewEnabled={comparePreviewEnabled}
     onSetComparePreviewEnabled={onSetComparePreviewEnabled}

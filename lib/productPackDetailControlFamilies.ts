@@ -7,7 +7,7 @@ const COMMON_DETAIL_GROUP: ProductPackDetailGroup = {
   summary: '既存の pack / bundle を消さず、その上から密度・エネルギー・発光を細かく追い込むための共通コントロールです。',
   controls: [
     { kind: 'toggle', key: 'gpgpuEnabled', label: 'GPGPU Layer', options: [{ label: 'On', val: true }, { label: 'Off', val: false }] },
-    { kind: 'slider', key: 'gpgpuCount', label: 'Particle Density', min: 1024, max: 1048576, step: 1024 },
+    { kind: 'slider', key: 'gpgpuCount', label: 'Particle Density', min: 1024, max: 10000000, step: 1024 },
     { kind: 'slider', key: 'gpgpuSpeed', label: 'Particle Speed', min: 0.1, max: 5, step: 0.1 },
     { kind: 'slider', key: 'gpgpuOpacity', label: 'Particle Opacity', min: 0, max: 1, step: 0.01 },
     { kind: 'slider', key: 'particleGlow', label: 'Global Glow', min: 0, max: 1.5, step: 0.01 },

@@ -146,25 +146,111 @@ export const GPGPU_FORCE_CHUNK_NAMES = [
 
 export type GpgpuForceChunkName = (typeof GPGPU_FORCE_CHUNK_NAMES)[number];
 
-const KNOWN = new Set<string>(GPGPU_FORCE_CHUNK_NAMES);
+/** XP §4-17 (plan B): per-kind split chunk names for placed field
+ *  instances (lib/gpgpuFieldInstances.ts). Opt-in: absent from the
+ *  32-entry default list so default orders keep the single
+ *  'field-instances' chunk byte-identical. Naming any of these in
+ *  gpgpuForceOrder enters split-field mode, letting each kind
+ *  interleave with built-in chunks while expanding 'field-instances'
+ *  to any remaining unnamed kinds so no instance is dropped or
+ *  double-applied. */
+export const GPGPU_FIELD_KIND_CHUNK_NAMES = [
+  'field-vortex',
+  'field-well',
+  'field-wind',
+  'field-drag',
+  'field-crown',
+] as const;
 
-/** Normalise any order input into a full permutation of the chunk names. */
+export type GpgpuFieldKindChunkName = (typeof GPGPU_FIELD_KIND_CHUNK_NAMES)[number];
+
+/** XP §4-17 (plan A): opt-in chunk name for the user's custom GLSL
+ *  force snippet. When absent from gpgpuForceOrder (the default),
+ *  the snippet stays at the historical tail placeholder (100%
+ *  tail-compatible). When explicitly named, the snippet is injected
+ *  at that position in the main-forces chain instead. */
+export const GPGPU_CUSTOM_FORCE_CHUNK_NAME = 'custom-force' as const;
+
+export const GPGPU_EXTENDED_FORCE_CHUNK_NAMES = [
+  ...GPGPU_FORCE_CHUNK_NAMES,
+  ...GPGPU_FIELD_KIND_CHUNK_NAMES,
+  GPGPU_CUSTOM_FORCE_CHUNK_NAME,
+] as const;
+
+export type GpgpuExtendedForceChunkName = (typeof GPGPU_EXTENDED_FORCE_CHUNK_NAMES)[number];
+
+const KNOWN_DEFAULT = new Set<string>(GPGPU_FORCE_CHUNK_NAMES);
+const KNOWN_FIELD_KINDS = new Set<string>(GPGPU_FIELD_KIND_CHUNK_NAMES);
+const KNOWN_EXTENDED = new Set<string>(GPGPU_EXTENDED_FORCE_CHUNK_NAMES);
+
+export function isFieldKindChunkName(name: string): name is GpgpuFieldKindChunkName {
+  return KNOWN_FIELD_KINDS.has(name);
+}
+
+export function isKnownGpgpuForceChunkName(name: string): name is GpgpuExtendedForceChunkName {
+  return KNOWN_EXTENDED.has(name);
+}
+
+function splitRawOrder(order?: string | readonly string[] | null): string[] {
+  if (typeof order === 'string') return order.split(',').map((e) => e.trim()).filter(Boolean);
+  if (Array.isArray(order)) return order.map((e) => String(e).trim()).filter(Boolean);
+  return [];
+}
+
+/** True when the order explicitly names at least one per-kind field chunk. */
+export function orderUsesFieldKindChunks(order?: string | readonly string[] | null): boolean {
+  return splitRawOrder(order).some((name) => KNOWN_FIELD_KINDS.has(name));
+}
+
+/** True when the order explicitly names the 'custom-force' chunk. */
+export function orderUsesCustomForceChunk(order?: string | readonly string[] | null): boolean {
+  return splitRawOrder(order).includes(GPGPU_CUSTOM_FORCE_CHUNK_NAME);
+}
+
+/** Normalise any order input into a full permutation of the chunk names.
+ *  When no per-kind field chunk is named, returns a 32-entry permutation
+ *  of GPGPU_FORCE_CHUNK_NAMES (keeping 'field-instances' as the combined
+ *  compatibility chunk). When any per-kind field chunk is named, enters
+ *  split-field mode: every kind in GPGPU_FIELD_KIND_CHUNK_NAMES appears
+ *  exactly once and 'field-instances' expands to any remaining unnamed
+ *  kinds. 'custom-force' is kept only when explicitly named (opt-in,
+ *  preserving tail placement by default). */
 export function normalizeGpgpuForceOrder(order?: string | readonly string[] | null): string[] {
-  const raw = typeof order === 'string'
-    ? order.split(',')
-    : Array.isArray(order)
-      ? order
-      : [];
+  const raw = splitRawOrder(order);
+  const explicitFieldKinds = new Set<string>();
+  for (const name of raw) {
+    if (KNOWN_FIELD_KINDS.has(name)) explicitFieldKinds.add(name);
+  }
+  const splitFields = explicitFieldKinds.size > 0;
   const seen = new Set<string>();
   const result: string[] = [];
-  for (const entry of raw) {
-    const name = String(entry).trim();
-    if (!name || !KNOWN.has(name) || seen.has(name)) continue;
+  const pushRemainingFieldKinds = (skipExplicit: boolean) => {
+    for (const kind of GPGPU_FIELD_KIND_CHUNK_NAMES) {
+      if (seen.has(kind)) continue;
+      if (skipExplicit && explicitFieldKinds.has(kind)) continue;
+      seen.add(kind);
+      result.push(kind);
+    }
+  };
+  for (const name of raw) {
+    if (!KNOWN_EXTENDED.has(name)) continue;
+    if (splitFields && name === 'field-instances') {
+      pushRemainingFieldKinds(true);
+      continue;
+    }
+    if (seen.has(name)) continue;
     seen.add(name);
     result.push(name);
   }
   for (const name of GPGPU_FORCE_CHUNK_NAMES) {
-    if (!seen.has(name)) result.push(name);
+    if (splitFields && name === 'field-instances') {
+      pushRemainingFieldKinds(false);
+      continue;
+    }
+    if (!seen.has(name) && KNOWN_DEFAULT.has(name)) {
+      seen.add(name);
+      result.push(name);
+    }
   }
   return result;
 }
@@ -174,7 +260,8 @@ export function isDefaultGpgpuForceOrder(order?: string | readonly string[] | nu
   if (order == null) return true;
   if (typeof order === 'string' && order.trim() === '') return true;
   const names = normalizeGpgpuForceOrder(order);
-  return names.every((name, index) => name === GPGPU_FORCE_CHUNK_NAMES[index]);
+  return names.length === GPGPU_FORCE_CHUNK_NAMES.length
+    && names.every((name, index) => name === GPGPU_FORCE_CHUNK_NAMES[index]);
 }
 
 /** Serialise a (possibly partial) order back to the canonical key form. */

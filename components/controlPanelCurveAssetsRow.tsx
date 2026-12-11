@@ -2,6 +2,8 @@ import React from 'react';
 import type { ParticleConfig } from '../types';
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
 import { parseCurveAsset } from '../lib/gpgpuCurveAssets';
+import { parseParamCurveDocument } from '../lib/gpgpuParamCurves';
+import { useT } from '../lib/i18n';
 import { buildSweepObjFromCurveAssets } from '../lib/pathSweep';
 import { Slider, Toggle } from './controlPanelPartsInputs';
 import {
@@ -35,6 +37,11 @@ export const CurveAssetsRow: React.FC<CurveAssetsRowProps> = ({ config, updateCo
     () => parseCurveAsset(config.gpgpuCurveAssets).curves.length,
     [config.gpgpuCurveAssets],
   );
+  const tt = useT();
+  const layerCount = React.useMemo(
+    () => parseParamCurveDocument(config.gpgpuParamCurves).layers.length,
+    [config.gpgpuParamCurves],
+  );
   const [windowOpen, setWindowOpen] = React.useState(false);
   const [status, setStatus] = React.useState('');
   const windowRef = React.useRef<Window | null>(null);
@@ -43,6 +50,7 @@ export const CurveAssetsRow: React.FC<CurveAssetsRowProps> = ({ config, updateCo
   const configRef = React.useRef(config);
   configRef.current = config;
   const lastEchoedRef = React.useRef<string | null>(null);
+  const lastEchoedCurvesRef = React.useRef<string | null>(null);
 
   const postToWindow = React.useCallback((message: CurveAssetWindowHostMessage) => {
     const target = windowRef.current;
@@ -58,6 +66,7 @@ export const CurveAssetsRow: React.FC<CurveAssetsRowProps> = ({ config, updateCo
       if (event.data.sessionId !== sessionRef.current) return;
       if (event.data.type === 'curve-asset-window-ready') {
         lastEchoedRef.current = configRef.current.gpgpuCurveAssets;
+        lastEchoedCurvesRef.current = configRef.current.gpgpuParamCurves;
         postToWindow({
           type: 'curve-asset-window-connect',
           sessionId: event.data.sessionId,
@@ -68,6 +77,10 @@ export const CurveAssetsRow: React.FC<CurveAssetsRowProps> = ({ config, updateCo
         if (typeof patch.gpgpuCurveAssets === 'string') {
           lastEchoedRef.current = patch.gpgpuCurveAssets;
           updateConfig('gpgpuCurveAssets', patch.gpgpuCurveAssets);
+        }
+        if (typeof patch.gpgpuParamCurves === 'string') {
+          lastEchoedCurvesRef.current = patch.gpgpuParamCurves;
+          updateConfig('gpgpuParamCurves', patch.gpgpuParamCurves);
         }
       } else if (event.data.type === 'curve-asset-window-closed') {
         openRef.current = false;
@@ -80,8 +93,14 @@ export const CurveAssetsRow: React.FC<CurveAssetsRowProps> = ({ config, updateCo
 
   React.useEffect(() => {
     if (!windowOpen) return;
-    if (lastEchoedRef.current === config.gpgpuCurveAssets) return;
+    if (
+      lastEchoedRef.current === config.gpgpuCurveAssets &&
+      lastEchoedCurvesRef.current === config.gpgpuParamCurves
+    ) {
+      return;
+    }
     lastEchoedRef.current = config.gpgpuCurveAssets;
+    lastEchoedCurvesRef.current = config.gpgpuParamCurves;
     if (!sessionRef.current) return;
     postToWindow({
       type: 'curve-asset-window-slice',
@@ -167,6 +186,9 @@ export const CurveAssetsRow: React.FC<CurveAssetsRowProps> = ({ config, updateCo
           </button>
         )}
       </div>
+      <span className="text-[11px] text-white/70">
+        {layerCount > 0 ? tt('track.layers.summaryCount', { count: layerCount }) : tt('track.layers.summaryNone')}
+      </span>
       {status && <span className="text-[11px] text-amber-300">{status}</span>}
       <div className="mt-2 border-t border-white/10 pt-2">
         <Toggle label="Sweep （掃引生成）" value={config.gpgpuCurveSweepEnabled} options={[{ label: 'Off', val: false }, { label: 'On', val: true }]} onChange={(v) => updateConfig('gpgpuCurveSweepEnabled', v)} />

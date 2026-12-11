@@ -52,6 +52,7 @@ import {
   SPLAT_INGEST_MAX_SPLATS,
   type IngestChannels,
   type SogImageDecoder,
+  type SogImageRole,
 } from './gaussianSplatIngest';
 import { SH_DEGREE_0_BASIS } from './gaussianSplattingExport';
 import { setSplatColumns } from './gpgpuSplatColumns';
@@ -348,11 +349,24 @@ export async function decodeStreamedChunk(
     meta.quatsFile, meta.sh0File,
     ...(meta.shN ? [meta.shN.centroidsFile, meta.shN.labelsFile] : []),
   ];
+  // Decoder roles: the sh0 image and the shN codebook /
+  // palette images carry indices in their RGB channels;
+  // the rest carry continuous values. Index wins on a
+  // name collision.
+  const roles = new Map<string, SogImageRole>();
+  for (const name of [meta.meansFiles[0], meta.meansFiles[1], meta.scalesFile, meta.quatsFile]) {
+    roles.set(name, 'value');
+  }
+  roles.set(meta.sh0File, 'index');
+  if (meta.shN) {
+    roles.set(meta.shN.centroidsFile, 'index');
+    roles.set(meta.shN.labelsFile, 'index');
+  }
   const images = new Map<string, SogImagePixels>();
   for (const name of new Set(names)) {
     const bytes = await readFile(name);
     if (!bytes) return null;
-    const pixels = await decodeImage(bytes);
+    const pixels = await decodeImage(bytes, roles.get(name));
     if (!pixels) return null;
     images.set(name, pixels);
   }

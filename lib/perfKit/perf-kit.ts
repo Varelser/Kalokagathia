@@ -35,6 +35,17 @@
  */
 
 import type { BenchStats, KaloBenchSurface } from '../benchPack';
+import {
+  GPU_TIMESTAMP_SECTIONS,
+  getGpuTimestampDiagState,
+  getGpuTimestampLandings,
+} from '../gpuTimestampDiag.ts';
+import {
+  SORT_REUSE_STATS_WINDOW,
+  getSortReuseStats,
+  sortReuseRate,
+  sortReuseWindowRate,
+} from '../gpgpuSortReuse.ts';
 
 // ---------------------------------------------------------------------------
 // Statistics (pure, unit-tested)
@@ -837,4 +848,198 @@ export function attachKaloBench(
     },
     samples: () => rec.count,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Pass timing snapshot (unit GPUTIMER-01-WGPU)
+//
+// The shape the control layer (candidates 41 / 42 / 44) and the
+// diag HUD read per-pass GPU times through. The WebGPU sections
+// are owned by C2 (lib/gpuTimestampDiag.ts) — a compute pass can
+// carry only one timestampWrites pair, so this kit does NOT run
+// a second WebGPU timer on product passes; it only shapes C2's
+// per-section state into the snapshot below. The WebGL2 labels
+// are the GPUTIMER-02 plan's set: in this unit they appear as
+// supported-but-unwired entries (n = 0) so consumers can code
+// against the full label set from the start. The two paths are
+// never summed together: WebGPU section times are a separate
+// accounting from WebGL2 frame times (the WebGPU result reaches
+// the screen through the one-step-behind WebGL2 mirror).
+//
+// Values are statistics over the samples landed SO FAR, never a
+// single frame's raw value: platform timestamp quantisation
+// (~0.1 ms floor) and the 1..few-frame readback delay make raw
+// per-frame values unusable for judgement. Freshness is the
+// consumer's call — `updatedFrame` vs the snapshot's `frame`
+// says how old an entry is, `n` says how much it rests on.
+//
+// The snapshot also carries one non-timing entry: the
+// cell-sort reuse rate (PERF30-C3-REUSE-RATE, see
+// SortReuseSnapshotEntry). It is a count, not a GPU time,
+// and is never summed with the timing entries; it rides
+// here because this snapshot is the diag readout surface.
+// ---------------------------------------------------------------------------
+
+export interface PassTimingEntry {
+  label: string;
+  path: 'webgpu' | 'webgl2';
+  emaMs: number;
+  avgMs: number;
+  p95Ms: number;
+  n: number;
+  dropped: number;
+  /** Resolved-step counter of the last landed sample (0 = never). */
+  updatedFrame: number;
+  /** Platform timestamp quantisation floor, as a spec value. */
+  quantFloorMs: number;
+}
+
+/** Reuse-rate entry for the WebGL2 cell-sort reuse
+ *  (unit PERF30-C3-REUSE-RATE), shaped from the stats the
+ *  wiring publishes (lib/gpgpuSortReuse.ts). Not a GPU
+ *  time: it is the operational record of how often the
+ *  cross-frame sort reuse actually stood — the quantity
+ *  the reuse key's default-on ruling rests on — carried
+ *  on this snapshot because this is the diag readout the
+ *  control layer and the HUD already consume. Present
+ *  only while the diag surface is armed and a sort pool
+ *  has published stats; the aggregation itself is always
+ *  on, arming gates only the exposure. */
+export interface SortReuseSnapshotEntry {
+  label: 'webgl2.sort-reuse';
+  path: 'webgl2';
+  /** Live decisions that built a new sort. */
+  builds: number;
+  /** Live decisions that reused the standing sort. */
+  reuses: number;
+  /** Standing sorts discarded outside a decision; never
+   *  part of the rate's denominator. */
+  invalidations: number;
+  /** Live decisions recorded (builds + reuses). */
+  decisions: number;
+  /** reuses / decisions over every recorded decision;
+   *  null while no live decision has been recorded. */
+  reuseRate: number | null;
+  /** Reuse rate over the most recent window of
+   *  decisions; null while the window is empty. */
+  windowRate: number | null;
+  /** Decisions the window rate covers at most. */
+  windowSize: number;
+  /** The stats' own decision clock at the last recorded
+   *  event — the freshness stamp, in the same role as
+   *  PassTimingEntry.updatedFrame but on the reuse
+   *  accounting's clock (the two clocks are not shared,
+   *  so compare it against a previous snapshot's value,
+   *  not against `frame`). */
+  updatedFrame: number;
+}
+
+export interface PassTimingSnapshot {
+  /** Resolved-step counter at build time. */
+  frame: number;
+  armed: boolean;
+  supported: boolean;
+  entries: ReadonlyMap<string, PassTimingEntry>;
+  /** Sort-reuse rate entry (PERF30-C3-REUSE-RATE); null
+   *  while unarmed or before any pool has published. */
+  sortReuse: SortReuseSnapshotEntry | null;
+}
+
+/** Quantisation floor of platform GPU timestamps, stated as a
+ *  spec value (lib/verificationSuite.ts C12 note: ~100 µs). */
+export const PASS_TIMING_QUANT_FLOOR_MS = 0.1;
+
+/** WebGL2 labels planned for unit GPUTIMER-02-WEBGL2. Present
+ *  in the snapshot from GPUTIMER-01 on, with n = 0 until that
+ *  unit wires them. */
+export const PASS_TIMING_WEBGL2_LABELS: readonly string[] = [
+  'webgl2.sim-core',
+  'webgl2.cellbuild',
+  'webgl2.fluid-flip',
+  'webgl2.pyro',
+  'webgl2.aux',
+  'webgl2.sort',
+  'webgl2.postfx',
+];
+
+/** One landed raw sample, in the shape the control layer's
+ *  ingest consumes (design connection point 1). The adapter on
+ *  the control-layer side adds what the instrumentation cannot
+ *  know (e.g. which refinement tier was executed); the
+ *  instrumentation guarantees only when / which section / how
+ *  many ms. */
+export interface PassTimingLandingSample {
+  frameIndex: number;
+  label: string;
+  actualGpuMs: number;
+}
+
+/** Landed per-section samples, oldest first. */
+export function readPassTimingLandings(): PassTimingLandingSample[] {
+  return getGpuTimestampLandings().map((l) => ({
+    frameIndex: l.frame,
+    label: l.label,
+    actualGpuMs: l.ms,
+  }));
+}
+
+function emptyEntry(label: string, path: 'webgpu' | 'webgl2'): PassTimingEntry {
+  return {
+    label,
+    path,
+    emaMs: 0,
+    avgMs: 0,
+    p95Ms: 0,
+    n: 0,
+    dropped: 0,
+    updatedFrame: 0,
+    quantFloorMs: PASS_TIMING_QUANT_FLOOR_MS,
+  };
+}
+
+/** Build the pass timing snapshot from C2's current state.
+ *  Synchronous and cheap: it reads collector statistics, it
+ *  never touches the GPU. */
+export function buildPassTimingSnapshot(): PassTimingSnapshot {
+  const state = getGpuTimestampDiagState();
+  const entries = new Map<string, PassTimingEntry>();
+  for (const def of GPU_TIMESTAMP_SECTIONS) {
+    const s = state.sections[def.id];
+    entries.set(def.label, s
+      ? {
+          label: def.label,
+          path: 'webgpu',
+          emaMs: s.emaMs,
+          avgMs: s.avgMs,
+          p95Ms: s.p95Ms,
+          n: s.n,
+          dropped: s.dropped,
+          updatedFrame: s.updatedFrame,
+          quantFloorMs: PASS_TIMING_QUANT_FLOOR_MS,
+        }
+      : emptyEntry(def.label, 'webgpu'));
+  }
+  for (const label of PASS_TIMING_WEBGL2_LABELS) {
+    entries.set(label, emptyEntry(label, 'webgl2'));
+  }
+  // The sort-reuse entry rides the same arm as the rest
+  // of the snapshot: the wiring aggregates always, but
+  // the counts are exposed only while the diag surface
+  // is armed (and only once a pool has published).
+  const sortStats = state.armed ? getSortReuseStats() : null;
+  const sortReuse: SortReuseSnapshotEntry | null = sortStats
+    ? {
+        label: 'webgl2.sort-reuse',
+        path: 'webgl2',
+        builds: sortStats.builds,
+        reuses: sortStats.reuses,
+        invalidations: sortStats.invalidations,
+        decisions: sortStats.decisions,
+        reuseRate: sortReuseRate(sortStats),
+        windowRate: sortReuseWindowRate(sortStats),
+        windowSize: SORT_REUSE_STATS_WINDOW,
+        updatedFrame: sortStats.updatedDecision,
+      }
+    : null;
+  return { frame: state.frame, armed: state.armed, supported: state.supported, entries, sortReuse };
 }

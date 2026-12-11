@@ -16,6 +16,12 @@ import {
 } from '../lib/lightShadowMap';
 import { STANDARD_FIXED_PBR } from '../lib/materialGrammar';
 import { useDebouncedValue, TERRAIN_EROSION_DEBOUNCE_MS } from '../lib/useDebouncedValue';
+import {
+  buildTerrainDynamicPaintRoughnessBytes,
+  getTerrainDynamicPaintField,
+  sampleTerrainDynamicPaintVisual,
+  terrainDynamicPaintOptionsFromConfig,
+} from '../lib/terrainDynamicPaint';
 
 // Terrain Mesh (Phase P, Mir-style): a polygon counterpart to the
 // Phase L point terrain. A 128x128 grid is displaced by the shared
@@ -120,6 +126,46 @@ export const TerrainMesh: React.FC<{ config: ParticleConfig; isPlaying?: boolean
   // render exactly as before.
   const shadowActive = config.gpgpuShadowEnabled && config.gpgpuShadowStrength > 0;
 
+  // Terrain Dynamic Paint (Batch 3 Unit 1): bake-time CPU deterministic
+  // 2-field (Color + Wetness) surface canvas over the 129x129 terrain UV grid.
+  // Visual-only on TerrainMesh; disabled (default) resolves to null so the
+  // mesh geometry, vertex attributes and materials stay bit-identical.
+  const paintField = React.useMemo(() => {
+    if (!enabled || !config.gpgpuTerrainPaintEnabled) return null;
+    return getTerrainDynamicPaintField(terrainDynamicPaintOptionsFromConfig(config, tunnel));
+  }, [
+    enabled,
+    tunnel,
+    config.gpgpuTerrainPaintEnabled,
+    config.gpgpuTerrainPaintInput,
+    config.gpgpuTerrainPaintCanvasGrid,
+    config.gpgpuMorphTerrainErosionMaskDrawnGrid,
+    config.gpgpuTerrainPaintColor,
+    config.gpgpuTerrainPaintSteps,
+    config.gpgpuTerrainPaintSpread,
+    config.gpgpuTerrainPaintDry,
+    config.gpgpuTerrainPaintColorDry,
+  ]);
+  const paintActive = paintField !== null;
+
+  const paintRoughnessTexture = React.useMemo(() => {
+    if (!paintField) return null;
+    const bytes = buildTerrainDynamicPaintRoughnessBytes(paintField);
+    const tex = new THREE.DataTexture(bytes, paintField.size, paintField.size, THREE.RGBAFormat);
+    tex.flipY = false;
+    tex.wrapS = tunnel ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    return tex;
+  }, [paintField, tunnel]);
+  React.useEffect(() => {
+    return () => {
+      paintRoughnessTexture?.dispose();
+    };
+  }, [paintRoughnessTexture]);
+
   // True shadow map (Phase 22 stage 4, wiring stage 1): this
   // mesh is the stage-1 receiver. While gpgpuShadowMapStrength
   // is positive the shaded material carries the injected
@@ -173,24 +219,38 @@ export const TerrainMesh: React.FC<{ config: ParticleConfig; isPlaying?: boolean
     geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(data.uvs, 2));
     geo.setIndex(new THREE.BufferAttribute(data.indices, 1));
-    if (shadowActive) {
-      const scene = buildShadowScene(config);
+    if (shadowActive || paintActive) {
+      const scene = shadowActive ? buildShadowScene(config) : null;
       const colors = new Float32Array(data.vertexCount * 3);
       for (let i = 0; i < data.vertexCount; i++) {
-        const occ = occlusionAtPoint(
-          data.positions[i * 3], data.positions[i * 3 + 1], data.positions[i * 3 + 2], scene,
-        );
-        const f = 1 - config.gpgpuShadowStrength * occ;
-        colors[i * 3] = f;
-        colors[i * 3 + 1] = f;
-        colors[i * 3 + 2] = f;
+        let f = 1;
+        if (scene) {
+          const occ = occlusionAtPoint(
+            data.positions[i * 3], data.positions[i * 3 + 1], data.positions[i * 3 + 2], scene,
+          );
+          f = 1 - config.gpgpuShadowStrength * occ;
+        }
+        if (paintField) {
+          const sample = sampleTerrainDynamicPaintVisual(
+            paintField,
+            data.uvs[i * 2],
+            data.uvs[i * 2 + 1],
+          );
+          colors[i * 3] = f * sample.r;
+          colors[i * 3 + 1] = f * sample.g;
+          colors[i * 3 + 2] = f * sample.b;
+        } else {
+          colors[i * 3] = f;
+          colors[i * 3 + 1] = f;
+          colors[i * 3 + 2] = f;
+        }
       }
       geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     }
     geo.computeVertexNormals();
     return geo;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, amp, freq, octaves, terrainSeed, terrainKind, terrainTerraceSteps, erosionSettled, seed, morphScale, bounceRadius, meshScale, tunnel, shadowActive, config.gpgpuShadowStrength, config.gpgpuShadowSoftness, config.gpgpuShadowSourceTerrain, config.gpgpuShadowSourceObj, config.gpgpuLightPosX, config.gpgpuLightPosY, config.gpgpuLightPosZ, config.gpgpuLight2Enabled, config.gpgpuLight2PosX, config.gpgpuLight2PosY, config.gpgpuLight2PosZ, config.gpgpuLight3Enabled, config.gpgpuLight3PosX, config.gpgpuLight3PosY, config.gpgpuLight3PosZ, config.gpgpuLight4Enabled, config.gpgpuLight4PosX, config.gpgpuLight4PosY, config.gpgpuLight4PosZ, config.gpgpuObjMeshEnabled, config.gpgpuObjMeshScale, config.gpgpuObjMeshRepeat, config.gpgpuObjMeshPosX, config.gpgpuObjMeshPosY, config.gpgpuObjMeshPosZ, config.gpgpuMorphObjSource]);
+  }, [enabled, amp, freq, octaves, terrainSeed, terrainKind, terrainTerraceSteps, erosionSettled, seed, morphScale, bounceRadius, meshScale, tunnel, shadowActive, paintActive, paintField, config.gpgpuShadowStrength, config.gpgpuShadowSoftness, config.gpgpuShadowSourceTerrain, config.gpgpuShadowSourceObj, config.gpgpuLightPosX, config.gpgpuLightPosY, config.gpgpuLightPosZ, config.gpgpuLight2Enabled, config.gpgpuLight2PosX, config.gpgpuLight2PosY, config.gpgpuLight2PosZ, config.gpgpuLight3Enabled, config.gpgpuLight3PosX, config.gpgpuLight3PosY, config.gpgpuLight3PosZ, config.gpgpuLight4Enabled, config.gpgpuLight4PosX, config.gpgpuLight4PosY, config.gpgpuLight4PosZ, config.gpgpuObjMeshEnabled, config.gpgpuObjMeshScale, config.gpgpuObjMeshRepeat, config.gpgpuObjMeshPosX, config.gpgpuObjMeshPosY, config.gpgpuObjMeshPosZ, config.gpgpuMorphObjSource]);
 
   React.useEffect(() => {
     return () => {
@@ -282,6 +342,8 @@ export const TerrainMesh: React.FC<{ config: ParticleConfig; isPlaying?: boolean
   const color = new THREE.Color(grey, grey, grey * 1.03);
   const transparent = opacity < 0.999;
 
+  const vertexColorsActive = shadowActive || paintActive;
+
   const formElement = (key: string, zOffset: number) => {
     if (display === 'shaded') {
       return (
@@ -296,7 +358,7 @@ export const TerrainMesh: React.FC<{ config: ParticleConfig; isPlaying?: boolean
             // The '-smap' suffix likewise remounts the material
             // when the shadow map toggles, so the injected
             // program never lingers after the key returns to 0.
-            key={`${map ? 'with-map' : 'no-map'}-${shadowActive ? 'shadow' : 'plain'}${shadowMapActive ? '-smap' : ''}`}
+            key={`${map ? 'with-map' : 'no-map'}-${vertexColorsActive ? 'shadow' : 'plain'}${shadowMapActive ? '-smap' : ''}${paintActive ? '-dpaint' : ''}`}
             ref={(mat: THREE.MeshStandardMaterial | null) => {
               if (!mat || !shadowMapActive) return;
               mat.onBeforeCompile = (shader) => {
@@ -307,8 +369,9 @@ export const TerrainMesh: React.FC<{ config: ParticleConfig; isPlaying?: boolean
               mat.customProgramCacheKey = () => 'terrain-smap-v1';
             }}
             color={color}
-            vertexColors={shadowActive}
+            vertexColors={vertexColorsActive}
             roughness={STANDARD_FIXED_PBR.terrain.roughness}
+            roughnessMap={paintRoughnessTexture ?? undefined}
             metalness={STANDARD_FIXED_PBR.terrain.metalness}
             envMapIntensity={STANDARD_FIXED_PBR.terrain.envMapIntensity}
             map={map ?? undefined}
@@ -323,9 +386,9 @@ export const TerrainMesh: React.FC<{ config: ParticleConfig; isPlaying?: boolean
       return (
         <mesh key={key} geometry={geometry} position={[0, 0, zOffset]}>
           <meshBasicMaterial
-            key={shadowActive ? 'shadow' : 'plain'}
+            key={vertexColorsActive ? 'shadow' : 'plain'}
             color={color}
-            vertexColors={shadowActive}
+            vertexColors={vertexColorsActive}
             wireframe
             transparent={transparent}
             opacity={opacity}
@@ -337,9 +400,9 @@ export const TerrainMesh: React.FC<{ config: ParticleConfig; isPlaying?: boolean
     return (
       <points key={key} geometry={geometry} position={[0, 0, zOffset]}>
         <pointsMaterial
-          key={shadowActive ? 'shadow' : 'plain'}
+          key={vertexColorsActive ? 'shadow' : 'plain'}
           color={color}
-          vertexColors={shadowActive}
+          vertexColors={vertexColorsActive}
           size={2.4}
           sizeAttenuation
           transparent={transparent}

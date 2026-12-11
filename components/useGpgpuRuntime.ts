@@ -9,7 +9,11 @@ import { getCheckpointLiveHooks } from '../lib/gpgpuCheckpointBridge';
 import { orientChannelActive, resolveOrient } from '../lib/gpgpuOrient';
 import { resolveSpriteFrameDrive, spriteFrameChannelActive } from '../lib/spriteSheet';
 import { requestPendingOrientSeed, type GpgpuOrientPass } from './gpgpuOrientPass';
-import { resolveGpgpuExecutionFoundation } from '../lib/gpgpuExecutionFoundation';
+import {
+  detectWebgpuEnvironmentSupported,
+  resolveGpgpuExecutionFoundation,
+  resolveWebgpuInitGate,
+} from '../lib/gpgpuExecutionFoundation';
 import { resolvePingPongTargets } from './gpgpuExecutionRouting';
 import { clampEmitterVelSpeed, clampEmitterVelSpread, emitterTransformActive, emitterVelocityDirectedActive, resolveEmitterBaseDirection, resolveEmitterTransform } from '../lib/gpgpuEmitter';
 import { emitterAssignmentValues, emitterListActive, resolveEmitterList } from '../lib/gpgpuEmitterList';
@@ -1116,6 +1120,13 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // (or after cleanup) is stale: its state is destroyed and
   // it must not overwrite the current state (audit 2-1).
   const webgpuInitGenRef = useRef(0);
+  // WEBGPU-LAZY-INIT: an init of the current generation is in
+  // flight. The seed effect and the intent effect below share
+  // startWebgpuInit; this flag (set synchronously at start,
+  // cleared when the current generation's init lands or fails)
+  // keeps the two from starting a second init for the same
+  // seed.
+  const webgpuInitInFlightRef = useRef(false);
   const webgpuPosTexRef = useRef<THREE.DataTexture | null>(null);
   // GPU device-loss recovery (audit fix 2): bumping this
   // nonce re-runs the seed effect, which destroys the dead
@@ -1148,6 +1159,70 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   const emitSignature = (resolveEmissionSourceKind(config) !== 'shape' || config.gpgpuEmitMaskEnabled)
     ? stringifyConfigSignature(config)
     : '';
+
+  // WEBGPU-LAZY-INIT: the one WebGPU init starter, shared by
+  // the seed effect (fresh bake) and the intent effect below
+  // (mid-session backend switch). The completion discipline
+  // is the audit 2-1 one, unchanged: a stale completion
+  // destroys its own state; the current one settles the
+  // backend wait, installs the state, and hands it the
+  // attribute / DEM-kind bakes that may have run while the
+  // init was in flight.
+  const startWebgpuInit = (
+    wgPos: Float32Array,
+    wgVel: Float32Array,
+    morphData: Float32Array | null,
+    morphNormalData: Float32Array | null,
+  ): void => {
+    const initGen = ++webgpuInitGenRef.current;
+    webgpuInitInFlightRef.current = true;
+    initWebGPUCompute(texSize, wgPos, wgVel, morphData, morphNormalData).then((state) => {
+      if (initGen === webgpuInitGenRef.current) webgpuInitInFlightRef.current = false;
+      if (initGen !== webgpuInitGenRef.current) {
+        // A newer seed superseded this init while it was in
+        // flight: drop the late state instead of overwriting
+        // the current one (and leaking the newer one).
+        if (state) destroyWebGPUCompute(state);
+        return;
+      }
+      noteGpgpuBackendSettled(getSceneGeneration());
+      webgpuStateRef.current = state;
+      // Phase 28 (9-5): hand the new state the current attribute
+      // bake, if one exists — the bake effect may have run while
+      // this init was in flight.
+      if (state && wgAttrDataRef.current) {
+        updateWebGPUAttrData(state, wgAttrDataRef.current);
+      }
+      // WC-KI1 wiring: hand the new state the resolved
+      // DEM-kind mask, if one stands (the bake effect may
+      // have run while this init was in flight).
+      if (state && wgDemKindRef.current) {
+        updateWebGPUDemKindData(state, wgDemKindRef.current);
+      }
+      webgpuPingIsARef.current = true;
+      if (state) {
+        const dt = new THREE.DataTexture(
+          new Float32Array(texSize * texSize * 4),
+          texSize,
+          texSize,
+          THREE.RGBAFormat,
+          THREE.FloatType,
+        );
+        dt.needsUpdate = true;
+        webgpuPosTexRef.current = dt;
+      }
+    }).catch((err: unknown) => {
+      if (initGen !== webgpuInitGenRef.current) return;
+      webgpuInitInFlightRef.current = false;
+      // Init failed after the device was created: settle the
+      // backend wait and stay on the WebGL path (the state
+      // ref is already null) instead of an unhandled
+      // rejection leaving the WebGPU path silently dead
+      // until the next reseed (audit 2-1).
+      console.error('[gpgpu] WebGPU compute init failed; continuing on the WebGL path.', err);
+      noteGpgpuBackendSettled(getSceneGeneration());
+    });
+  };
 
   useEffect(() => {
     if (rtRef.current) {
@@ -1596,63 +1671,40 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     webgpuPosTexRef.current?.dispose();
     webgpuPosTexRef.current = null;
 
-    const wgPos = posData.slice() as Float32Array;
-    const wgVel = velData.slice() as Float32Array;
-    // Phase R: the WebGPU velocity pass gets the same baked morph
-    // cloud as the WebGL texture path (null when morph is disabled).
-    const wgMorph = buildMorphBakeData(config, texSize);
-    // Phase X3: the companion normal cloud travels with the target
-    // cloud so the WGSL velocity pass can run the OBJ normal kick.
-    const initGen = ++webgpuInitGenRef.current;
-    initWebGPUCompute(texSize, wgPos, wgVel, wgMorph ? wgMorph.data : null, wgMorph ? wgMorph.normalData : null).then((state) => {
-      if (initGen !== webgpuInitGenRef.current) {
-        // A newer seed superseded this init while it was in
-        // flight: drop the late state instead of overwriting
-        // the current one (and leaking the newer one).
-        if (state) destroyWebGPUCompute(state);
-        return;
-      }
+    // WEBGPU-LAZY-INIT: initialization is gated on stage 1
+    // alone (the config's selection intent + API presence;
+    // see resolveWebgpuInitGate in lib/gpgpuExecutionFoundation.ts).
+    // A seed that does not select the WebGPU path creates no
+    // device, compiles no pipelines and uploads no pool
+    // buffers — but it must still settle the backend wait, or
+    // the deterministic renderer waits forever. A seed that
+    // does select it initializes exactly as before.
+    if (resolveWebgpuInitGate(config, detectWebgpuEnvironmentSupported()).shouldInitialize) {
+      const wgPos = posData.slice() as Float32Array;
+      const wgVel = velData.slice() as Float32Array;
+      // Phase R: the WebGPU velocity pass gets the same baked morph
+      // cloud as the WebGL texture path (null when morph is disabled).
+      const wgMorph = buildMorphBakeData(config, texSize);
+      // Phase X3: the companion normal cloud travels with the target
+      // cloud so the WGSL velocity pass can run the OBJ normal kick.
+      startWebgpuInit(wgPos, wgVel, wgMorph ? wgMorph.data : null, wgMorph ? wgMorph.normalData : null);
+    } else {
       noteGpgpuBackendSettled(getSceneGeneration());
-      webgpuStateRef.current = state;
-      // Phase 28 (9-5): hand the new state the current attribute
-      // bake, if one exists — the bake effect may have run while
-      // this init was in flight.
-      if (state && wgAttrDataRef.current) {
-        updateWebGPUAttrData(state, wgAttrDataRef.current);
-      }
-      // WC-KI1 wiring: hand the new state the resolved
-      // DEM-kind mask, if one stands (the bake effect may
-      // have run while this init was in flight).
-      if (state && wgDemKindRef.current) {
-        updateWebGPUDemKindData(state, wgDemKindRef.current);
-      }
-      webgpuPingIsARef.current = true;
-      if (state) {
-        const dt = new THREE.DataTexture(
-          new Float32Array(texSize * texSize * 4),
-          texSize,
-          texSize,
-          THREE.RGBAFormat,
-          THREE.FloatType,
-        );
-        dt.needsUpdate = true;
-        webgpuPosTexRef.current = dt;
-      }
-    }).catch((err: unknown) => {
-      if (initGen !== webgpuInitGenRef.current) return;
-      // Init failed after the device was created: settle the
-      // backend wait and stay on the WebGL path (the state
-      // ref is already null) instead of an unhandled
-      // rejection leaving the WebGPU path silently dead
-      // until the next reseed (audit 2-1).
-      console.error('[gpgpu] WebGPU compute init failed; continuing on the WebGL path.', err);
-      noteGpgpuBackendSettled(getSceneGeneration());
-    });
+    }
 
     return () => {
       // Any init still in flight is now stale; its late
-      // completion destroys its own state (audit 2-1).
+      // completion destroys its own state (audit 2-1). The
+      // in-flight flag comes down here too: the stale
+      // completion lowers it only on a generation match, so
+      // when the next seed run is gate-closed (WebGL) and
+      // starts no new init, nobody else would lower it —
+      // and the intent effect would stay blocked after a
+      // later live switch to WebGPU (WEBGPU-LAZY-INIT
+      // pre-landing fix). A newer init started after this
+      // cleanup raises the flag again for its own flight.
       webgpuInitGenRef.current++;
+      webgpuInitInFlightRef.current = false;
       rtRef.current?.posA.dispose();
       rtRef.current?.posB.dispose();
       rtRef.current?.velA.dispose();
@@ -1726,6 +1778,41 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     lightPosDepX, lightPosDepY, lightPosDepZ,
     // GPU device-loss recovery (audit fix 2).
     gpuRecoveryNonce]);
+
+  // WEBGPU-LAZY-INIT: the mid-session intent trigger. The
+  // seed effect's dependency list deliberately excludes the
+  // backend-selection keys (depending on them would reseed
+  // the whole pool), so a live switch of the execution
+  // preference / WebGPU toggle from WebGL to WebGPU would
+  // otherwise never initialize — before the lazy gate it did
+  // not need to, because the state already stood from the
+  // mount-time unconditional init. When the gate opens while
+  // no state stands and no init is in flight, initialize from
+  // the pool's current initial arrays (the latest seed's,
+  // held in initDataRef) plus a fresh morph bake of the
+  // current config — the same inputs the mount-time init
+  // consumed, with the attribute / DEM-kind bakes handed over
+  // on completion exactly as in the seed path. Switching back
+  // to WebGL deliberately does nothing: the state keeps
+  // standing (routing resolves WebGL), as it did before.
+  const webgpuIntentShouldInit = resolveWebgpuInitGate(
+    config,
+    detectWebgpuEnvironmentSupported(),
+  ).shouldInitialize;
+  useEffect(() => {
+    if (!webgpuIntentShouldInit) return;
+    if (webgpuStateRef.current || webgpuInitInFlightRef.current) return;
+    const initData = initDataRef.current;
+    if (!initData) return;
+    const wgMorph = buildMorphBakeData(config, texSize);
+    startWebgpuInit(
+      initData.posData.slice() as Float32Array,
+      initData.velData.slice() as Float32Array,
+      wgMorph ? wgMorph.data : null,
+      wgMorph ? wgMorph.normalData : null,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Intent-level dep is intentional: the trigger is the gate opening, not the individual config fields (the body reads the current config / texSize at fire time).
+  }, [webgpuIntentShouldInit]);
 
   // GPU device-loss recovery (audit fix 2): when the health
   // store reports that the current WebGPU device was lost,

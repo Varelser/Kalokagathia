@@ -290,8 +290,14 @@ const fragLs = (s) => s.replace(LIGHT_MUL, '').replace(SHADOW_MUL, '').replace(L
     hookSource.includes('.noSeedVarying === noSeedVarying')
       && hookSource.includes('.noLightShadowVaryings === noLightShadowVaryings')
       && hookSource.includes('.noAgeVaryings === noAgeVaryings'));
+  // PIN RE-RECORDED 2026-12-10 (PM-G): the swap rebuild's
+  // argument list gained the group-materials flag
+  // (groupMaterials: gm) between ageFreeSize and noSpeedFetch,
+  // because the rebuild now also passes the group-material
+  // variant to both materials. The three varying flags are
+  // still passed in lockstep, unchanged.
   check('the swap rebuild passes the flags to both materials in lockstep',
-    hookSource.includes('ageFreeSize, noSpeedFetch, noSeedVarying, noLightShadowVaryings, noAgeVaryings, fieldGenGlsl')
+    hookSource.includes('ageFreeSize, groupMaterials: gm, noSpeedFetch, noSeedVarying, noLightShadowVaryings, noAgeVaryings, fieldGenGlsl')
       && hookSource.includes('noSeedVarying, noLightShadowVaryings, noAgeVaryings, fieldGenGlsl'));
   check('the builder-side guards are in place (frame channel / shadow tunnel)',
     pointsSource.includes('!!options?.noSpeedFetch && !spriteFrameChannel')

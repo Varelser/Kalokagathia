@@ -82,7 +82,7 @@ ok('stands: a color-only rule does not stand the REP', M.liveRepFragmentStands({
   ok('resolution: live present AND REP not standing', assets.includes('liveSamplerReturned: liveRulesPresent(config) && !liveRepFragmentStands(config)'));
   ok('variant key carries the live bit', assets.includes('${opts.liveSamplerReturned ? 1 : 0}'));
   const vel = readFileSync(join(root, 'components', 'gpgpuShaderSimulationVelocity.ts'), 'utf8');
-  ok('hasVariant carries the live bit', vel.includes('|| !!options?.liveSamplerReturned'));
+  ok('hasVariant carries the live bit', vel.includes('|| !!effectiveOptions?.liveSamplerReturned'));
 }
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

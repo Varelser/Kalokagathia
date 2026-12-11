@@ -49,7 +49,17 @@ check('registry carries gpgpuF16Storage', keys.has('gpgpuF16Storage'));
 // PIN RE-RECORDED at landing by PBR-NEXT1-STAGE1 integration (2026-12-09): the submitted
 // form pinned the 1,978-key set of its own base; the landed tree's combined set is 1,984 keys
 // (recorded in PBR_NEXT1_STAGE1_INTEGRATION_RECORD.md).
-check('registry total is 1984 keys', M.KEY_REGISTRY.length === 1984, `got ${M.KEY_REGISTRY.length}`);
+// PIN RE-RECORDED by GS14-10M-RA (landing integration, 2026-12-09): the combined set is
+// now 1,985 keys (recorded in GS14_10M_RA_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by BATCH3-U1-BLENDER-DYNAMIC-PAINT (landing integration, 2026-12-10): the combined set is
+// now 1,993 keys (recorded in BLENDER_DYNAMIC_PAINT_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by BATCH3-U6-NEURAL-MATERIAL (landing integration, 2026-12-10): the combined set is
+// now 1,995 keys (recorded in NEURAL_MATERIAL_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by E04-S1B (landing integration, 2026-12-11): the combined set is
+// now 1,998 keys (recorded in E04_S1B_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): the combined set is
+// now 1,999 keys (recorded in CGROUP_C7_SLEEPSPEED_KEY_INTEGRATION_RECORD.md).
+check('registry total is 1999 keys', M.KEY_REGISTRY.length === 1999, `got ${M.KEY_REGISTRY.length}`);
 for (const k of ['gpgpuSubgroupsFastPath', 'gpgpuF16Storage']) {
   const e = M.KEY_REGISTRY.find((x) => x.key === k);
   check(`${k} is a boolean key defaulting to false`, e?.type === 'boolean' && e?.default === false);

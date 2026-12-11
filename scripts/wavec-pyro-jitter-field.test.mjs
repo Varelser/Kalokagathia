@@ -192,8 +192,11 @@ const N = S * S;
   check('march still offsets by the jitter', frag.includes('pyroVolumeJitter(gl_FragCoord.xy)'));
   const sys = readFileSync(join(ROOT, 'components', 'scenePyroVolumeSystem.tsx'), 'utf8');
   check('system binds the shared field texture', sys.includes('uBlueNoise: { value: blueNoiseTexture() }'));
+  // PIN RE-RECORDED by FIX-RESTIR-FRAME-INDEX (2026-12-10): the
+  // pyro system no longer advances the shared index as a feeding
+  // side effect; it reads the value the single driver resolves.
   check('system supplies the frame from the shared store',
-    sys.includes('resolveSharedFrameIndex(getDeterministicRotationFrame())'));
+    sys.includes('u.uPyroFrame.value = getSharedFrameIndex();'));
   check('system resets the count on mount', sys.includes('resetSharedFrameIndex()'));
 }
 

@@ -21,6 +21,30 @@
  *   LOSSY by design; the accuracy budget is gate 2 of the
  *   design (see BAKE_V21_GATE2 below), never bit-exactness.
  *
+ * codecVersion 2 (candidate 34 formal integration, plan A
+ * as amended; commander decision 2026-12-09): within the
+ * SAME formatVersion "2.1" envelope, encoding.codecVersion
+ * 2 stores the position and velocity channel blocks of
+ * each frame as frame-to-frame delta SEGMENTS
+ * (lib/gpgpuStateCacheV21Delta.ts) instead of absolute u16
+ * words. The delta is taken over the quantized integers
+ * themselves, so it adds ZERO error on top of the codec
+ * version 1 quantization: a version 2 frame decodes to
+ * exactly the floats its version 1 twin decodes to. The
+ * specification lives in the codecVersion VALUE on purpose:
+ * a version 1 reader refuses version 2 manifests by name
+ * ("unknown codecVersion"), never silently misreads them.
+ * Version 2 frames are variable-length and self-delimiting
+ * per segment; `bytesPerParticle` keeps its version 1
+ * meaning (the absolute-layout bytes per particle of the
+ * channel composition) and is NOT the stored frame size.
+ * Delta coding requires cross-frame index correspondence,
+ * so version 2 is restricted to ordering 'id_preserved'
+ * and position 'aabb-u16x3'. KEY discipline: frame 0 and
+ * every BAKE_V21_DELTA_KEY_INTERVAL_FRAMES-th frame carry
+ * a KEY position segment, so a cold random access decodes
+ * at most one interval of integer chain.
+ *
  * validCount thinning (v2 A-5) composes unchanged: every
  * channel stores only the leading `validCount ?? count`
  * particles, and decode restores count-wide arrays with the
@@ -93,8 +117,25 @@
  * the gate-compliant default.
  */
 
+import {
+  bakeV21DeltaSegmentByteLength,
+  bakeV21DeltaSegmentIsKey,
+  decodeBakeV21DeltaSegment,
+  encodeBakeV21DeltaSegment,
+} from './gpgpuStateCacheV21Delta';
+
 export const BAKE_FORMAT_VERSION_V21 = '2.1' as const;
 export const BAKE_V21_CODEC_VERSION = 1 as const;
+/** codecVersion 2: position / velocity blocks stored as
+ *  frame-to-frame delta segments (see the header note).
+ *  Written only when assembleBakeV21 is asked for
+ *  frameCoding 'delta'; readers of this module handle both
+ *  versions, version 1 readers refuse version 2 by name. */
+export const BAKE_V21_CODEC_VERSION_DELTA = 2 as const;
+/** KEY interval (frames) for codecVersion 2 delta chains:
+ *  frame 0 and every interval-th frame are KEY, aligned
+ *  with the chunk length of the file form (60). */
+export const BAKE_V21_DELTA_KEY_INTERVAL_FRAMES = 60 as const;
 /** Measured max rotation-angle error, 100k uniform random
  *  quaternions, Phase 2B (scripts/gate2-result.json). */
 export const BAKE_V21_QUAT_U32_MEASURED_MAX_ANGLE_ERROR_RAD = 0.0025385890984914285;
@@ -132,7 +173,7 @@ export interface BakeV21FrameTableEntry {
 }
 
 export interface BakeV21Encoding {
-  codecVersion: typeof BAKE_V21_CODEC_VERSION;
+  codecVersion: typeof BAKE_V21_CODEC_VERSION | typeof BAKE_V21_CODEC_VERSION_DELTA;
   endian: 'little';
   ordering: BakeV21Ordering;
   position:
@@ -600,6 +641,17 @@ export function assembleBakeV21(args: {
   startFrame?: number;
   loop?: boolean;
   interpolation?: 'linear' | 'nearest' | 'hermite';
+  /** Frame storage coding. 'absolute' (default) writes
+   *  codecVersion 1, exactly as before. 'delta' writes
+   *  codecVersion 2: the assembled absolute frames are
+   *  transformed, channel block by channel block, into
+   *  delta segments over the quantized integers (zero
+   *  added error; see the header note). Requires ordering
+   *  'id_preserved' and position 'aabb-u16x3'. */
+  frameCoding?: 'absolute' | 'delta';
+  /** KEY interval for frameCoding 'delta' (default
+   *  BAKE_V21_DELTA_KEY_INTERVAL_FRAMES). */
+  deltaKeyInterval?: number;
 }): BakeV21Result {
   const attributeDecls = args.attributeDecls ?? [];
   const ordering = args.ordering ?? 'id_preserved';
@@ -610,6 +662,19 @@ export function assembleBakeV21(args: {
   }
   if (interpolation === 'hermite' && includeVelocity === false) {
     return fail('interpolation "hermite" は速度チャンネルを接線に使うため、速度なし（includeVelocity: false）では受理しません。');
+  }
+  const frameCoding = args.frameCoding ?? 'absolute';
+  const deltaKeyInterval = args.deltaKeyInterval ?? BAKE_V21_DELTA_KEY_INTERVAL_FRAMES;
+  if (frameCoding === 'delta') {
+    if (ordering !== 'id_preserved') {
+      return fail('frameCoding "delta" はフレーム間の粒子対応が前提のため、ordering "id_preserved" でのみ受理します。"morton_sorted" では対応が壊れるため差分符号化はしません。');
+    }
+    if ((args.positionProfile ?? 'aabb-u16x3') !== 'aabb-u16x3') {
+      return fail('frameCoding "delta" は位置プロファイル "aabb-u16x3" でのみ受理します（u21 パック形式は差分対象外です）。');
+    }
+    if (!Number.isInteger(deltaKeyInterval) || deltaKeyInterval < 1) {
+      return fail(`deltaKeyInterval は 1 以上の整数が必要です（${String(args.deltaKeyInterval)}）。`);
+    }
   }
   if (!Number.isFinite(args.fps) || args.fps <= 0) return fail('fps は 0 より大きい数値が必要です。');
   if (!Number.isInteger(args.texSize) || args.texSize <= 0) return fail('texSize は 1 以上の整数が必要です。');
@@ -787,7 +852,61 @@ export function assembleBakeV21(args: {
     },
     frameHashes,
   };
-  return { ok: true, manifest, binary: bytes.buffer as ArrayBuffer };
+  if (frameCoding !== 'delta') {
+    return { ok: true, manifest, binary: bytes.buffer as ArrayBuffer };
+  }
+  // codecVersion 2 transform: the frames above are the
+  // absolute (version 1) stored form. Replace each frame's
+  // position block and velocity block with delta segments
+  // over the quantized integers; orientation and scalar
+  // blocks are copied byte-for-byte. Frame hashes are
+  // recomputed over the version 2 stored bytes (the hash
+  // domain is the stored frame, as in version 1).
+  const frameBytesAbs = bytesPerParticle * stored;
+  const wordsPerChannel = stored * 3;
+  const oriBlockBytes = orientationBytes * stored;
+  const velBlockOffset = stored * 6 + oriBlockBytes;
+  const tailStart = velBlockOffset + (includeVelocity ? stored * 6 : 0);
+  const framesV2: Uint8Array[] = [];
+  let prevPosWords: Uint16Array | null = null;
+  let prevVelWords: Uint16Array | null = null;
+  for (let f = 0; f < args.frames.length; f++) {
+    const frameAbs = bytes.subarray(f * frameBytesAbs, (f + 1) * frameBytesAbs);
+    const absView = new DataView(frameAbs.buffer, frameAbs.byteOffset, frameAbs.byteLength);
+    const posWords = new Uint16Array(wordsPerChannel);
+    for (let i = 0; i < wordsPerChannel; i++) posWords[i] = absView.getUint16(i * 2, true);
+    const forceKey = f % deltaKeyInterval === 0;
+    const posSeg = encodeBakeV21DeltaSegment(prevPosWords, posWords, forceKey);
+    prevPosWords = posWords;
+    const frameParts: Uint8Array[] = [posSeg];
+    if (oriBlockBytes > 0) {
+      frameParts.push(frameAbs.subarray(stored * 6, stored * 6 + oriBlockBytes));
+    }
+    if (includeVelocity) {
+      const velWords = new Uint16Array(wordsPerChannel);
+      for (let i = 0; i < wordsPerChannel; i++) {
+        velWords[i] = absView.getUint16(velBlockOffset + i * 2, true);
+      }
+      const velSeg = encodeBakeV21DeltaSegment(prevVelWords, velWords, forceKey);
+      prevVelWords = velWords;
+      frameParts.push(velSeg);
+    }
+    if (tailStart < frameBytesAbs) frameParts.push(frameAbs.subarray(tailStart));
+    let frameLength = 0;
+    for (const p of frameParts) frameLength += p.byteLength;
+    const frameV2 = new Uint8Array(frameLength);
+    let fo = 0;
+    for (const p of frameParts) { frameV2.set(p, fo); fo += p.byteLength; }
+    framesV2.push(frameV2);
+    manifest.frameHashes[f] = fnv1aBytes(frameV2);
+  }
+  let totalV2 = 0;
+  for (const fv of framesV2) totalV2 += fv.byteLength;
+  const bytesV2 = new Uint8Array(totalV2);
+  let writeOff = 0;
+  for (const fv of framesV2) { bytesV2.set(fv, writeOff); writeOff += fv.byteLength; }
+  manifest.encoding.codecVersion = BAKE_V21_CODEC_VERSION_DELTA;
+  return { ok: true, manifest, binary: bytesV2.buffer as ArrayBuffer };
 }
 
 /**
@@ -820,8 +939,22 @@ export function parseBakeV21Manifest(text: string):
     return { kind: 'error', error: `encoding がある場合 formatVersion は "${BAKE_FORMAT_VERSION_V21}" が必要です（"${String(m.formatVersion)}"）。` };
   }
   const enc = m.encoding as Record<string, unknown>;
-  if (enc.codecVersion !== BAKE_V21_CODEC_VERSION) {
+  if (enc.codecVersion !== BAKE_V21_CODEC_VERSION
+    && enc.codecVersion !== BAKE_V21_CODEC_VERSION_DELTA) {
     return { kind: 'error', error: `未知の codecVersion です（${String(enc.codecVersion)}）。補完せず拒否します。` };
+  }
+  if (enc.codecVersion === BAKE_V21_CODEC_VERSION_DELTA) {
+    // codecVersion 2 (delta segments) is defined only over
+    // the correspondence-preserving, u16 position form.
+    // Anything else naming version 2 is refused by name,
+    // never reinterpreted as version 1.
+    if (enc.ordering !== 'id_preserved') {
+      return { kind: 'error', error: 'codecVersion 2（差分セグメント）は ordering "id_preserved" でのみ定義されます。フレーム間対応の無い ordering との組み合わせは受理しません。' };
+    }
+    const posKind = (enc.position as Record<string, unknown> | undefined)?.kind;
+    if (posKind !== 'aabb-u16x3') {
+      return { kind: 'error', error: `codecVersion 2（差分セグメント）は position.kind "aabb-u16x3" でのみ定義されます（"${String(posKind)}"）。読み替えず拒否します。` };
+    }
   }
   if (enc.endian !== 'little') {
     return { kind: 'error', error: 'encoding.endian は "little" のみ対応します。' };
@@ -919,9 +1052,11 @@ export type BakeV21FrameDecodeResult =
 export function decodeBakeV21Frame(
   manifest: BakeV21Manifest, frameIndex: number, frameBytesRaw: Uint8Array,
 ): BakeV21FrameDecodeResult {
+  if (manifest.encoding.codecVersion === BAKE_V21_CODEC_VERSION_DELTA) {
+    return { ok: false, error: 'codecVersion 2 のフレームは固定長ではないため、この経路では復号できません。連鎖復号（decodeBakeV21FrameDelta／decodeBakeV21／ストリーミング再生）を使ってください。' };
+  }
   const enc = manifest.encoding;
   const stored = manifest.validCount ?? manifest.count;
-  const { count } = manifest;
   const frameBytes = enc.bytesPerParticle * stored;
   if (frameBytesRaw.byteLength !== frameBytes) {
     return { ok: false, error: `フレーム ${frameIndex} のバイト長が一致しません（${frameBytesRaw.byteLength}、期待 ${frameBytes}）。` };
@@ -1000,34 +1135,280 @@ export function decodeBakeV21Frame(
       }
       colsStored.push(col);
     }
-    // Restore count-wide with the v2 parked-tail convention.
-    const expand = (
-      src: Float32Array, per: number,
-      fill?: (out: Float32Array, i: number) => void,
-    ): Float32Array => {
-      if (stored === count) return src;
-      const out = new Float32Array(count * per);
-      out.set(src);
-      if (fill) for (let i = stored; i < count; i++) fill(out, i);
-      return out;
-    };
-    const frame: BakeV21DecodedFrame = {
-      positions: expand(posStored, 3, (out, i) => {
-        out[i * 3] = PARKED[0]; out[i * 3 + 1] = PARKED[1]; out[i * 3 + 2] = PARKED[2];
-      }),
-      velocities: expand(velStored, 3),
-      attrFrames: colsStored.map((col) => expand(col, 1)),
-      orientations: oriStored
-        ? expand(oriStored, 4, (out, i) => { out[i * 4 + 3] = 1; })
-        : null,
-    };
-    return { ok: true, frame };
+    return { ok: true, frame: buildDecodedFrame(manifest, posStored, oriStored, velStored, colsStored) };
+}
+
+/** Restore stored-wide channel arrays to count-wide with
+ *  the v2 parked-tail convention (shared by the version 1
+ *  frame decoder and the version 2 delta decoder; the
+ *  convention itself is v2's, unchanged). */
+function buildDecodedFrame(
+  manifest: BakeV21Manifest,
+  posStored: Float32Array,
+  oriStored: Float32Array | null,
+  velStored: Float32Array,
+  colsStored: Float32Array[],
+): BakeV21DecodedFrame {
+  const stored = manifest.validCount ?? manifest.count;
+  const { count } = manifest;
+  const expand = (
+    src: Float32Array, per: number,
+    fill?: (out: Float32Array, i: number) => void,
+  ): Float32Array => {
+    if (stored === count) return src;
+    const out = new Float32Array(count * per);
+    out.set(src);
+    if (fill) for (let i = stored; i < count; i++) fill(out, i);
+    return out;
+  };
+  return {
+    positions: expand(posStored, 3, (out, i) => {
+      out[i * 3] = PARKED[0]; out[i * 3 + 1] = PARKED[1]; out[i * 3 + 2] = PARKED[2];
+    }),
+    velocities: expand(velStored, 3),
+    attrFrames: colsStored.map((col) => expand(col, 1)),
+    orientations: oriStored
+      ? expand(oriStored, 4, (out, i) => { out[i * 4 + 3] = 1; })
+      : null,
+  };
+}
+
+/* ---------------- codecVersion 2 (delta) decode ---------
+ *
+ * A version 2 frame is decoded against a CHAIN: the
+ * integer state (position / velocity words) of the
+ * previous frame. Frames must be fed in order from a KEY
+ * frame; the chain refuses a DELTA segment with no
+ * previous state rather than guessing. The float
+ * conversion after the integer step is the version 1
+ * conversion itself (the delta is over the quantized
+ * integers, so the decoded floats are bit-identical to
+ * the version 1 decode of the same bake).
+ */
+
+export interface BakeV21DeltaChain {
+  positions: Uint16Array | null;
+  velocities: Uint16Array | null;
+}
+
+export function createBakeV21DeltaChain(): BakeV21DeltaChain {
+  return { positions: null, velocities: null };
+}
+
+/** True when the stored bytes of a version 2 frame start
+ *  with a KEY position segment (a chain restart point). */
+export function isBakeV21DeltaKeyFrame(storedBytes: Uint8Array): boolean {
+  return bakeV21DeltaSegmentIsKey(storedBytes, 0);
+}
+
+/**
+ * Total stored byte length of the version 2 frame that
+ * starts at `offset` in a concatenated frame stream, or
+ * -1 when the bytes there are malformed. Lets whole-bake
+ * and container walks slice frames without decoding them.
+ */
+export function bakeV21StoredFrameByteLength(
+  manifest: BakeV21Manifest, bytes: Uint8Array, offset: number,
+): number {
+  const stored = manifest.validCount ?? manifest.count;
+  let o = offset;
+  const posLen = bakeV21DeltaSegmentByteLength(bytes, o);
+  if (posLen < 0) return -1;
+  o += posLen;
+  if (manifest.orientation) {
+    o += bakeV21OrientationBytes(manifest.orientation.encoding) * stored;
+  }
+  if (manifest.encoding.velocity) {
+    const velLen = bakeV21DeltaSegmentByteLength(bytes, o);
+    if (velLen < 0) return -1;
+    o += velLen;
+  }
+  o += manifest.encoding.scalars.length * stored * 2;
+  if (o > bytes.byteLength) return -1;
+  return o - offset;
+}
+
+export type BakeV21DeltaIntegersResult =
+  | {
+      ok: true;
+      keyframe: boolean;
+      posWords: Uint16Array;
+      velWords: Uint16Array | null;
+      oriBytes: Uint8Array;
+      scalarBytes: Uint8Array;
+    }
+  | { ok: false; error: string };
+
+/**
+ * The integer step of a version 2 frame decode: verify
+ * the frame hash, decode the position / velocity segments
+ * against `chain` (advanced in place on success only),
+ * and split out the absolute orientation / scalar blocks.
+ * Streaming walks use this to advance a chain over
+ * intermediate frames without paying the float decode.
+ */
+export function decodeBakeV21FrameDeltaIntegers(
+  manifest: BakeV21Manifest,
+  frameIndex: number,
+  storedBytes: Uint8Array,
+  chain: BakeV21DeltaChain,
+): BakeV21DeltaIntegersResult {
+  const enc = manifest.encoding;
+  if (enc.codecVersion !== BAKE_V21_CODEC_VERSION_DELTA) {
+    return { ok: false, error: 'codecVersion 2 でないマニフェストにデルタ復号は適用できません。' };
+  }
+  if (fnv1aBytes(storedBytes) !== manifest.frameHashes[frameIndex]) {
+    return { ok: false, error: `フレーム ${frameIndex} のハッシュが一致しません（格納バイト列が壊れているか、マニフェストと対応していません）。` };
+  }
+  const stored = manifest.validCount ?? manifest.count;
+  const words = stored * 3;
+  let o = 0;
+  const pos = decodeBakeV21DeltaSegment(storedBytes, o, words, chain.positions);
+  if (!pos.ok) return pos;
+  o += pos.byteLength;
+  const oriLength = (manifest.orientation
+    ? bakeV21OrientationBytes(manifest.orientation.encoding) : 0) * stored;
+  const oriBytes = storedBytes.subarray(o, o + oriLength);
+  if (oriBytes.byteLength !== oriLength) {
+    return { ok: false, error: `フレーム ${frameIndex} の姿勢ブロックが不足しています。` };
+  }
+  o += oriLength;
+  let velWords: Uint16Array | null = null;
+  if (enc.velocity) {
+    const vel = decodeBakeV21DeltaSegment(storedBytes, o, words, chain.velocities);
+    if (!vel.ok) return vel;
+    velWords = vel.words;
+    o += vel.byteLength;
+  }
+  const scalarLength = enc.scalars.length * stored * 2;
+  const scalarBytes = storedBytes.subarray(o, o + scalarLength);
+  if (scalarBytes.byteLength !== scalarLength) {
+    return { ok: false, error: `フレーム ${frameIndex} のスカラーブロックが不足しています。` };
+  }
+  o += scalarLength;
+  if (o !== storedBytes.byteLength) {
+    return { ok: false, error: `フレーム ${frameIndex} の格納バイト長がブロック構成と一致しません（${storedBytes.byteLength}、消費 ${o}）。` };
+  }
+  chain.positions = pos.words;
+  if (velWords !== null) chain.velocities = velWords;
+  return {
+    ok: true, keyframe: pos.keyframe, posWords: pos.words, velWords, oriBytes, scalarBytes,
+  };
+}
+
+export type BakeV21DeltaFrameDecodeResult =
+  | { ok: true; frame: BakeV21DecodedFrame; keyframe: boolean }
+  | { ok: false; error: string };
+
+/**
+ * Decode ONE version 2 frame from its stored bytes,
+ * advancing `chain`. The chain must be at the previous
+ * frame (or fresh at a KEY frame); anything else is
+ * refused by the segment decoder, never repaired.
+ */
+export function decodeBakeV21FrameDelta(
+  manifest: BakeV21Manifest,
+  frameIndex: number,
+  storedBytes: Uint8Array,
+  chain: BakeV21DeltaChain,
+): BakeV21DeltaFrameDecodeResult {
+  const enc = manifest.encoding;
+  const stored = manifest.validCount ?? manifest.count;
+  const ints = decodeBakeV21FrameDeltaIntegers(manifest, frameIndex, storedBytes, chain);
+  if (!ints.ok) return ints;
+  const table = enc.frameTable[frameIndex];
+  const posStored = decodePositionsAabbU16(
+    { aabbMin: table.aabbMin, aabbMax: table.aabbMax, data: ints.posWords }, stored,
+  );
+  let oriStored: Float32Array | null = null;
+  if (manifest.orientation) {
+    oriStored = new Float32Array(stored * 4);
+    const view = new DataView(ints.oriBytes.buffer, ints.oriBytes.byteOffset, ints.oriBytes.byteLength);
+    const is48 = manifest.orientation.encoding === 'smallest-three-u48';
+    let oo = 0;
+    for (let s = 0; s < stored; s++) {
+      let q: [number, number, number, number];
+      if (is48) {
+        const packed = view.getUint16(oo, true)
+          + view.getUint16(oo + 2, true) * 65536
+          + view.getUint16(oo + 4, true) * 2 ** 32;
+        q = decodeQuatSmallestThree48(packed); oo += 6;
+      } else {
+        q = decodeQuatSmallestThree(view.getUint32(oo, true)); oo += 4;
+      }
+      oriStored.set(q, s * 4);
+    }
+  }
+  const velStored = new Float32Array(stored * 3);
+  if (ints.velWords) {
+    for (let i = 0; i < stored * 3; i++) {
+      velStored[i] = float16BitsToFloat32(ints.velWords[i]);
+    }
+  }
+  const colsStored: Float32Array[] = [];
+  {
+    const view = new DataView(ints.scalarBytes.buffer, ints.scalarBytes.byteOffset, ints.scalarBytes.byteLength);
+    let so = 0;
+    for (let c = 0; c < enc.scalars.length; c++) {
+      const col = new Float32Array(stored);
+      const range = table.scalarRanges[c];
+      for (let s = 0; s < stored; s++) {
+        const rawBits = view.getUint16(so, true); so += 2;
+        col[s] = enc.scalars[c].kind === 'u16-normalized'
+          ? range[0] + (rawBits / 65535) * (range[1] - range[0])
+          : float16BitsToFloat32(rawBits);
+      }
+      colsStored.push(col);
+    }
+  }
+  return {
+    ok: true,
+    frame: buildDecodedFrame(manifest, posStored, oriStored, velStored, colsStored),
+    keyframe: ints.keyframe,
+  };
 }
 
 export function decodeBakeV21(manifest: BakeV21Manifest, buffer: ArrayBuffer): BakeV21DecodeResult {
   const enc = manifest.encoding;
   const stored = manifest.validCount ?? manifest.count;
   const { frameCount } = manifest;
+  if (enc.codecVersion === BAKE_V21_CODEC_VERSION_DELTA) {
+    // Version 2 frames are variable-length: walk the
+    // stream with one delta chain, slicing each frame by
+    // its self-describing segment lengths.
+    const allBytes = new Uint8Array(buffer);
+    const chain = createBakeV21DeltaChain();
+    const dPositions: Float32Array[] = [];
+    const dVelocities: Float32Array[] = [];
+    const dAttrFrames: Float32Array[][] = manifest.attributes.map(() => []);
+    const dOrientations: Float32Array[] | null = manifest.orientation ? [] : null;
+    let offset = 0;
+    for (let f = 0; f < frameCount; f++) {
+      const len = bakeV21StoredFrameByteLength(manifest, allBytes, offset);
+      if (len < 0) {
+        return fail(`フレーム ${f} の格納バイト長が決められません（デルタセグメントが壊れています）。`);
+      }
+      const one = decodeBakeV21FrameDelta(
+        manifest, f, allBytes.subarray(offset, offset + len), chain,
+      );
+      if (!one.ok) return fail(one.error);
+      dPositions.push(one.frame.positions);
+      dVelocities.push(one.frame.velocities);
+      for (let c = 0; c < dAttrFrames.length; c++) dAttrFrames[c].push(one.frame.attrFrames[c]);
+      if (dOrientations && one.frame.orientations) dOrientations.push(one.frame.orientations);
+      offset += len;
+    }
+    if (offset !== allBytes.byteLength) {
+      return fail(`バイナリのバイト長が一致しません（${allBytes.byteLength}、消費 ${offset}）。`);
+    }
+    return {
+      ok: true,
+      decoded: {
+        manifest, positions: dPositions, velocities: dVelocities,
+        attrFrames: dAttrFrames, orientations: dOrientations,
+      },
+    };
+  }
   const frameBytes = enc.bytesPerParticle * stored;
   if (buffer.byteLength !== frameBytes * frameCount) {
     return fail(`バイナリのバイト長が一致しません（${buffer.byteLength}、期待 ${frameBytes * frameCount}）。`);

@@ -62,7 +62,7 @@ const CONSUMERS = [
   ['flip3d couple uniforms', 'applyFlip3dCoupleUniforms({\n        config: simConfig,'],
   ['ocean supply resolution', 'const oceanParams = resolveOceanParams(simConfig);'],
   ['main simulation passes', 'runSimulationPasses({\n        useWebGPU: routing.useWebGPU,\n        config: simConfig,'],
-  ['pyro grid passes', 'runPyroGridPasses({\n        config: simConfig,'],
+  ['pyro grid passes', 'runPyroGridPasses({\n        config: pyroPassConfig,'],
   ['flip3d passes', 'runFlip3dPasses({\n        config: simConfig,'],
   ['flip3d reseed passes', 'runFlip3dReseedPasses({\n        config: simConfig,'],
   ['whitewater passes', 'runWhitewaterSimulationPasses({\n          config: simConfig,'],

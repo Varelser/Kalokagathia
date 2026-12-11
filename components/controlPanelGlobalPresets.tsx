@@ -1,15 +1,20 @@
 import React from 'react';
-import { Bookmark, Pause, Save } from 'lucide-react';
+import { Bookmark, Download, FolderOpen, Pause, Save } from 'lucide-react';
 import { PRESET_CATEGORY_OPTIONS, getPresetCategories, getPresetPerformanceTier, getPresetSearchText, presetCategoryLabel } from '../lib/presetCatalog';
 import { PRESET_HIERARCHY, filterPresetsByHierarchy, getPresetHierarchyPlacement } from '../lib/presetHierarchy';
 import { PARTIAL_GROUPS } from '../lib/presetPartial';
 import {
+  PRESET_REUSE_UNITS_CHANGED_EVENT,
   applyPresetReuseUnit,
+  createPresetReuseUnit,
   createPresetReuseUnitFromGroups,
+  listReuseUnitCandidateKeys,
+  mergePresetReuseUnits,
   parsePresetReuseUnits,
   serializePresetReuseUnits,
   type PresetReuseUnit,
 } from '../lib/presetReuseUnits';
+import { saveBlobFile } from '../lib/platformFeatures';
 import { useT } from '../lib/i18n';
 import { Slider } from './controlPanelParts';
 import { ControlPanelPresetCard } from './controlPanelPresetCard';
@@ -100,12 +105,32 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
   // exactly the pre-hierarchy behaviour.
   const [hierarchyLineageId, setHierarchyLineageId] = React.useState<string | null>(null);
   const [hierarchyFamilyId, setHierarchyFamilyId] = React.useState<string | null>(null);
-  // Reuse units (WP10 phase C): definitions held in their own
-  // storage key; the group selection mirrors Partial Apply's.
+  // Reuse units (WP10 phase C + batch3 max-scene-reuse): definitions held
+  // in their own storage key; defaults to fixed-group selection, with opt-in
+  // key-level authoring and standalone JSON export/import.
   const [reuseUnits, setReuseUnits] = React.useState<PresetReuseUnit[]>(() => loadStoredReuseUnits());
   const [reuseUnitName, setReuseUnitName] = React.useState('');
+  const [reuseAuthorMode, setReuseAuthorMode] = React.useState<'groups' | 'keys'>('groups');
   const [reuseGroups, setReuseGroups] = React.useState<ReadonlySet<string>>(new Set(['motion']));
+  const [reuseKeyQuery, setReuseKeyQuery] = React.useState('');
+  const [reuseSelectedKeys, setReuseSelectedKeys] = React.useState<ReadonlySet<string>>(new Set());
   const [reuseNote, setReuseNote] = React.useState('');
+  const reuseUnitsInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  React.useEffect(() => {
+    const handleExternalChange = () => {
+      setReuseUnits(loadStoredReuseUnits());
+    };
+    window.addEventListener(PRESET_REUSE_UNITS_CHANGED_EVENT, handleExternalChange);
+    return () => {
+      window.removeEventListener(PRESET_REUSE_UNITS_CHANGED_EVENT, handleExternalChange);
+    };
+  }, []);
+
+  const candidateReuseKeys = React.useMemo(
+    () => listReuseUnitCandidateKeys(config as unknown as Record<string, unknown>, reuseKeyQuery),
+    [config, reuseKeyQuery],
+  );
 
   const toggleReuseGroup = (id: string) => {
     setReuseGroups((prev) => {
@@ -116,12 +141,28 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
     });
   };
 
-  const handleCreateReuseUnit = () => {
-    const unit = createPresetReuseUnitFromGroups({
-      name: reuseUnitName.trim() || 'Reuse Unit',
-      source: config as unknown as Record<string, unknown>,
-      groupIds: reuseGroups,
+  const toggleReuseKey = (key: string) => {
+    setReuseSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
     });
+  };
+
+  const handleCreateReuseUnit = () => {
+    const source = config as unknown as Record<string, unknown>;
+    const unit = reuseAuthorMode === 'keys'
+      ? createPresetReuseUnit({
+          name: reuseUnitName.trim() || 'Reuse Unit',
+          source,
+          keys: Array.from(reuseSelectedKeys),
+        })
+      : createPresetReuseUnitFromGroups({
+          name: reuseUnitName.trim() || 'Reuse Unit',
+          source,
+          groupIds: reuseGroups,
+        });
     if (!unit) {
       setReuseNote(t('preset.groups.reuseNoItems'));
       return;
@@ -130,9 +171,51 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
     if (storeReuseUnits(next)) {
       setReuseUnits(next);
       setReuseUnitName('');
+      if (reuseAuthorMode === 'keys') setReuseSelectedKeys(new Set());
       setReuseNote(t('preset.groups.reuseCreated', { name: unit.name, count: unit.keys.length }));
     } else {
       setReuseNote(t('preset.groups.reuseSaveFailed'));
+    }
+  };
+
+  const handleExportReuseUnits = async () => {
+    if (reuseUnits.length === 0) return;
+    try {
+      const serialized = serializePresetReuseUnits(reuseUnits);
+      const blob = new Blob([serialized], { type: 'application/json' });
+      const result = await saveBlobFile(
+        blob,
+        `kalokagathia-reuse-units-${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
+        { description: 'JSON reuse units', accept: { 'application/json': ['.json'] } },
+      );
+      if (result !== 'cancelled') {
+        setReuseNote(t('preset.groups.reuseExported', { count: reuseUnits.length }));
+      }
+    } catch {
+      setReuseNote(t('preset.groups.reuseExportFailed'));
+    }
+  };
+
+  const handleImportReuseUnitsFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = parsePresetReuseUnits(text);
+      if (imported.length === 0) {
+        setReuseNote(t('preset.groups.reuseImportInvalid'));
+        return;
+      }
+      const merged = mergePresetReuseUnits(reuseUnits, imported);
+      if (storeReuseUnits(merged.units)) {
+        setReuseUnits(merged.units);
+        setReuseNote(t('preset.groups.reuseImported', { added: merged.addedCount, updated: merged.updatedCount }));
+      } else {
+        setReuseNote(t('preset.groups.reuseSaveFailed'));
+      }
+    } catch {
+      setReuseNote(t('preset.groups.reuseImportFailed'));
     }
   };
 
@@ -279,12 +362,62 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
     {isPublicLibrary && <NoticeBanner notice={libraryNotice} onDismiss={onDismissLibraryNotice} className="mt-4" />}
     {!isPublicLibrary && onApplyConfig && (
       <div className="mt-4 rounded border border-white/10 bg-white/5 p-3">
-        <div className="mb-2 text-[10px] uppercase tracking-widest font-bold text-white/70">
-          {t('preset.groups.reuseHeading')}
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="text-[10px] uppercase tracking-widest font-bold text-white/70">
+            {t('preset.groups.reuseHeading')}
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setReuseAuthorMode('groups')}
+              className={`px-2 py-0.5 text-[9px] uppercase tracking-widest rounded border transition-colors ${
+                reuseAuthorMode === 'groups'
+                  ? 'border-transparent bg-white text-black'
+                  : 'border-white/15 bg-transparent text-white/55 hover:border-white/35'
+              }`}
+            >
+              {t('preset.groups.reuseModeGroups')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setReuseAuthorMode('keys')}
+              className={`px-2 py-0.5 text-[9px] uppercase tracking-widest rounded border transition-colors ${
+                reuseAuthorMode === 'keys'
+                  ? 'border-transparent bg-white text-black'
+                  : 'border-white/15 bg-transparent text-white/55 hover:border-white/35'
+              }`}
+            >
+              {t('preset.groups.reuseModeKeys')}
+            </button>
+          </div>
         </div>
         <p className="mb-3 text-[10px] leading-relaxed text-white/40">
           {t('preset.groups.reuseDescription')}
         </p>
+        <input
+          ref={reuseUnitsInputRef}
+          type="file"
+          accept="application/json"
+          onChange={handleImportReuseUnitsFile}
+          className="hidden"
+        />
+        <div className="grid grid-cols-2 gap-2 mb-3">
+          <button
+            type="button"
+            onClick={handleExportReuseUnits}
+            disabled={reuseUnits.length === 0}
+            className="flex items-center justify-center gap-1.5 py-1.5 text-[10px] font-bold uppercase rounded border border-white/20 bg-white/5 hover:bg-white/10 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+          >
+            <Download size={12} /> {t('preset.groups.reuseExport')}
+          </button>
+          <button
+            type="button"
+            onClick={() => reuseUnitsInputRef.current?.click()}
+            className="flex items-center justify-center gap-1.5 py-1.5 text-[10px] font-bold uppercase rounded border border-white/20 bg-white/5 hover:bg-white/10 transition-colors"
+          >
+            <FolderOpen size={12} /> {t('preset.groups.reuseImport')}
+          </button>
+        </div>
         <div className="grid grid-cols-[1fr_auto] gap-2 mb-2">
           <input
             type="text"
@@ -295,29 +428,75 @@ export const GlobalPresetsSection: React.FC<ControlPanelContentProps> = ({
           />
           <button
             onClick={handleCreateReuseUnit}
-            disabled={reuseGroups.size === 0}
+            disabled={reuseAuthorMode === 'groups' ? reuseGroups.size === 0 : reuseSelectedKeys.size === 0}
             className="px-3 py-2 text-[10px] font-bold uppercase rounded border border-white/20 bg-white text-black disabled:opacity-30 disabled:cursor-not-allowed"
           >
             {t('preset.groups.reuseCreate')}
           </button>
         </div>
-        <div className="flex flex-wrap gap-2 mb-3">
-          {PARTIAL_GROUPS.map((group) => (
-            <button
-              key={group.id}
-              type="button"
-              onClick={() => toggleReuseGroup(group.id)}
-              title={group.description}
-              className={`px-2 py-1 text-[9px] uppercase tracking-widest rounded border transition-colors ${
-                reuseGroups.has(group.id)
-                  ? 'border-transparent bg-white text-black'
-                  : 'border-white/15 bg-transparent text-white/55 hover:border-white/35 hover:text-white/80'
-              }`}
-            >
-              {group.label}
-            </button>
-          ))}
-        </div>
+        {reuseAuthorMode === 'groups' ? (
+          <div className="flex flex-wrap gap-2 mb-3">
+            {PARTIAL_GROUPS.map((group) => (
+              <button
+                key={group.id}
+                type="button"
+                onClick={() => toggleReuseGroup(group.id)}
+                title={group.description}
+                className={`px-2 py-1 text-[9px] uppercase tracking-widest rounded border transition-colors ${
+                  reuseGroups.has(group.id)
+                    ? 'border-transparent bg-white text-black'
+                    : 'border-white/15 bg-transparent text-white/55 hover:border-white/35 hover:text-white/80'
+                }`}
+              >
+                {group.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="mb-3">
+            <div className="mb-2 flex items-center gap-2">
+              <input
+                type="text"
+                value={reuseKeyQuery}
+                onChange={(event) => setReuseKeyQuery(event.target.value)}
+                placeholder={t('preset.groups.reuseKeySearchPlaceholder')}
+                className="flex-1 rounded border border-white/10 bg-black/20 px-2.5 py-1.5 text-[11px] outline-none focus:border-white/35"
+              />
+              <span className="text-[10px] text-white/50 whitespace-nowrap">
+                {t('preset.groups.reuseKeySelectedCount', { count: reuseSelectedKeys.size })}
+              </span>
+              {reuseSelectedKeys.size > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setReuseSelectedKeys(new Set())}
+                  className="px-2 py-1 text-[9px] uppercase tracking-widest rounded border border-white/15 text-white/60 hover:border-white/35"
+                >
+                  {t('preset.groups.reuseKeyClear')}
+                </button>
+              )}
+            </div>
+            <div className="max-h-36 overflow-y-auto rounded border border-white/10 bg-black/20 p-1.5 flex flex-wrap gap-1.5">
+              {candidateReuseKeys.length === 0 ? (
+                <span className="text-[10px] text-white/35 px-1 py-0.5">{t('preset.groups.reuseKeyNoMatch')}</span>
+              ) : (
+                candidateReuseKeys.slice(0, 120).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => toggleReuseKey(key)}
+                    className={`px-2 py-0.5 text-[10px] font-mono rounded border transition-colors ${
+                      reuseSelectedKeys.has(key)
+                        ? 'border-transparent bg-white text-black'
+                        : 'border-white/15 bg-transparent text-white/65 hover:border-white/35 hover:text-white/90'
+                    }`}
+                  >
+                    {key}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        )}
         {reuseUnits.length > 0 ? (
           <div className="flex flex-col gap-1">
             {reuseUnits.map((unit) => (

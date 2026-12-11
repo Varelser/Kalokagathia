@@ -52,6 +52,7 @@ export const GpgpuRenderOutputs: FC<GpgpuRenderOutputsProps> = React.memo(({ con
     splatMat,
     splatColumnsGeo,
     splatColumnsForm,
+    pointCloudAtlasAssets,
   } = assets;
   const plan = getGpgpuRenderOutputPlan(config);
   const chainLevels = resolveAuxChainLevels(config);
@@ -99,9 +100,16 @@ export const GpgpuRenderOutputs: FC<GpgpuRenderOutputsProps> = React.memo(({ con
       {(oitPoints || oitSplat) && (
         <mesh geometry={oitQuadGeo} material={oitQuadMat} frustumCulled={false} />
       )}
+      {/* Point-cloud atlas supply (GS-14 stage 2, unit 3
+          = R-A): while the atlas assets stand, the main
+          points draw mounts the atlas geometry (one vertex
+          per cloud point) instead of the grid geometry —
+          the replacement form: the simulation keeps
+          running, only the draw's supply switches. The
+          trail draws below keep the grid geometry. */}
       {plan.pointSprites && !oitPoints && (
         <points
-          geometry={drawGeo}
+          geometry={pointCloudAtlasAssets ? pointCloudAtlasAssets.geo : drawGeo}
           material={drawMat}
           // Particle self-shadow (limit plan stage 4, S4): mark
           // the main pool's points as a shadow caster candidate.

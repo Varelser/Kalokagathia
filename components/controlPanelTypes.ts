@@ -3,6 +3,7 @@ import type { AudioLevels } from '../lib/audioControllerTypes';
 import type { ConfigHistoryEntry } from '../lib/useConfigHistory';
 import type { UseUserPresetsResult } from '../lib/useUserPresets';
 import type { PointCloudCaptureState } from '../lib/pointCloudExport';
+import type { PendingProjectMerge, ProjectImportMode } from '../lib/projectTransferSharedTypes';
 import {
   AudioSourceMode,
   ParticleConfig,
@@ -154,6 +155,11 @@ export interface ControlPanelProjectProps {
   savedProjectFileName?: string | null;
   onReloadSavedProjectFile?: () => void;
   onForgetSavedProjectFile?: () => void;
+  projectImportMode?: ProjectImportMode;
+  setProjectImportMode?: React.Dispatch<React.SetStateAction<ProjectImportMode>>;
+  pendingProjectMerge?: PendingProjectMerge | null;
+  onConfirmProjectMerge?: () => void;
+  onCancelProjectMerge?: () => void;
 }
 
 export interface ControlPanelWorkspaceProps {

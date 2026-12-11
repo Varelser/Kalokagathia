@@ -132,7 +132,7 @@ check('anisotropy 0.9 changes the direct shading', shadeAniso.some((x, i) => !ne
   `${shadeAniso} vs ${shadeBase}`);
 
 // ── (4) PT uniform block ─────────────────────────────────────
-check('PBR_RENDER_UNIFORM_SIZE is 528', M.PBR_RENDER_UNIFORM_SIZE === 544); // 512 at bundle A; (24) appended the BVH flags block
+check('PBR_RENDER_UNIFORM_SIZE is 560', M.PBR_RENDER_UNIFORM_SIZE === 560); // 512 at bundle A; (24) appended the BVH flags block; re-pinned by MASK-EVAL-1: 544 -> 560
 check('photon total offset unchanged at 444', M.PBR_RENDER_PHOTON_TOTAL_OFFSET === 444);
 const cfg = {
   gpgpuPbrSheen: 0.11, gpgpuPbrSheenRoughness: 0.22, gpgpuPbrAnisotropy: 0.33,
@@ -144,7 +144,7 @@ const scene = M.pbrRenderSceneFromConfig(cfg, {
 });
 const buf = M.buildPbrRenderUniformData(scene, M.resolvePbrRenderParams(cfg), 0, 64, 64);
 const f32 = new Float32Array(buf);
-check('uniform buffer is 544 bytes', buf.byteLength === 544);
+check('uniform buffer is 560 bytes', buf.byteLength === 560); // re-pinned by MASK-EVAL-1: 544 -> 560
 check('W2 block at floats 120..126', near(f32[120], 0.11, 1e-6) && near(f32[121], 0.22, 1e-6)
   && near(f32[122], 0.33, 1e-6) && near(f32[123], 0.44, 1e-6) && near(f32[124], 0.55, 1e-6)
   && near(f32[125], 1.66, 1e-6) && near(f32[126], 777, 1e-6),
@@ -181,7 +181,12 @@ check('panel carries the seven sliders', ['gpgpuPbrSheen', 'gpgpuPbrSheenRoughne
 const registry = JSON.parse(read('lib/keyRegistry/key_registry.json'));
 const regByKey = new Map(registry.keys.map((k) => [k.key, k]));
 // re-pinned by PBR-NEXT1-STAGE1 (landing integration, 2026-12-09): 1,982 -> 1,984 keys, fingerprint 5cc4d257 -> 025cac26.
-check('registry holds 1984 keys', registry.keyCount === 1984 && registry.keys.length === 1984);
+// re-pinned by GS14-10M-RA (landing integration, 2026-12-09): 1,984 -> 1,985 keys, fingerprint 025cac26 -> 8b4550fd.
+// re-pinned by BATCH3-U1-BLENDER-DYNAMIC-PAINT (landing integration, 2026-12-10): 1,985 -> 1,993 keys, fingerprint 8b4550fd -> 4d1e743b.
+// re-pinned by BATCH3-U6-NEURAL-MATERIAL (landing integration, 2026-12-10): 1,993 -> 1,995 keys, fingerprint 4d1e743b -> 81625a54.
+// re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys, fingerprint 81625a54 -> 9fda9214.
+// re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys, fingerprint 9fda9214 -> 8d7f17df.
+check('registry holds 1999 keys', registry.keyCount === 1999 && registry.keys.length === 1999);
 check('registry defaults for the seven keys', regByKey.get('gpgpuPbrSheen')?.default === 0
   && regByKey.get('gpgpuPbrSheenRoughness')?.default === 0.5
   && regByKey.get('gpgpuPbrAnisotropy')?.default === 0

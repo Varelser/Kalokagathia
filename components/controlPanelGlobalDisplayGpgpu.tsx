@@ -25,6 +25,13 @@ import {
   serializeMaterialLayers,
   type MaterialLayerDef,
 } from '../lib/gpgpuMaterialLayers';
+import {
+  NEURAL_MATERIAL_PRESETS,
+  getNeuralMaterialPreset,
+  parseNeuralMaterials,
+  serializeNeuralMaterials,
+  unpackNeuralMaterialDef,
+} from '../lib/gpgpuNeuralMaterial';
 import { useT } from '../lib/i18n';
 
 /** Distribution operators + shader seed (Grammar 2.0 stage 2,
@@ -362,6 +369,87 @@ const MaterialLayersSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ conf
   );
 };
 
+/** Neural material particles (Batch 3 Unit 6 — candidate 5): opt-in
+ *  cluster-level f16 latent + small MLP appearance definitions.
+ *  Inert at default (false / ''), preserving legacy rendering. */
+const NeuralMaterialSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+  const [open, setOpen] = React.useState(false);
+  const enabled = config.gpgpuNeuralMaterialEnabled === true;
+  const parsed = React.useMemo(
+    () => parseNeuralMaterials(config.gpgpuNeuralMaterials ?? ''),
+    [config.gpgpuNeuralMaterials],
+  );
+  const save = (next: typeof parsed.defs) => updateConfig('gpgpuNeuralMaterials', serializeNeuralMaterials(next));
+  const addPreset = (presetId: string) => {
+    const preset = getNeuralMaterialPreset(presetId);
+    if (!preset) return;
+    if (parsed.defs.some((d) => d.id === preset.id)) return;
+    save([...parsed.defs, preset]);
+  };
+  return (
+    <div className="mt-3 border-t border-white/10 pt-3">
+      <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-center justify-between text-left">
+        <span className="text-[10px] uppercase tracking-widest font-medium opacity-70">Neural Material （ニューラル質感）</span>
+        <span className="text-[9px] text-white/50">
+          {enabled ? `ON (${parsed.defs.length} 件)` : 'OFF（従来経路）'} {open ? '▲' : '▼'}
+        </span>
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2">
+          <Toggle
+            label="Neural Material Enabled"
+            value={enabled}
+            options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+            onChange={(v) => updateConfig('gpgpuNeuralMaterialEnabled', v)}
+          />
+          <div className="flex flex-wrap gap-1.5">
+            {NEURAL_MATERIAL_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                disabled={parsed.defs.some((d) => d.id === p.id)}
+                onClick={() => addPreset(p.id)}
+                className="rounded border border-white/25 px-2 py-1 text-[9px] uppercase tracking-widest text-white/80 hover:bg-white/10 disabled:opacity-40"
+              >
+                + {p.name}
+              </button>
+            ))}
+          </div>
+          {parsed.defs.map((d) => {
+            const { unpacked } = unpackNeuralMaterialDef(d);
+            const kb = unpacked ? (unpacked.payloadBytes / 1024).toFixed(2) : '?';
+            return (
+              <div key={d.id} className="flex items-center justify-between rounded border border-white/10 px-2 py-1.5 text-[10px]">
+                <div className="min-w-0">
+                  <div className="font-medium text-white/90">{d.name}</div>
+                  <div className="text-[9px] text-white/50">
+                    {d.kind} / latent {d.latentDim}D × {d.clusters.length} クラスタ / f16 {kb} KB
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => save(parsed.defs.filter((x) => x.id !== d.id))}
+                  className="rounded border border-white/25 px-2 py-0.5 text-[9px] text-white/70 hover:bg-white/10"
+                >
+                  削除
+                </button>
+              </div>
+            );
+          })}
+          {parsed.issues.length > 0 && (
+            <div className="text-[9px] text-amber-300/80">
+              {parsed.issues[0]}
+            </div>
+          )}
+          <p className="text-[9px] leading-relaxed text-white/40">
+            粒子クラスタ単位の f16 latent＋小型 MLP で層状質感を評価します（基-17 精度規律準拠: 重み・latent は f16 保存、累積は f32 厳守。既定 OFF で既存挙動不変）。
+          </p>
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps> = ({
   config,
   updateConfig,
@@ -436,7 +524,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
               onChange={(v) => updateConfig('hybridMembraneEnabled', v)}
             />
           </div>
-          <Slider label="Particle Count" value={config.gpgpuCount} min={1024} max={1048576} step={1024} onChange={(v) => updateConfig('gpgpuCount', v)} />
+          <Slider label="Particle Count" value={config.gpgpuCount} min={1024} max={10000000} step={1024} onChange={(v) => updateConfig('gpgpuCount', v)} />
           <Toggle
             label="Emit Shape"
             value={config.gpgpuEmitShape}
@@ -782,6 +870,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
               )}
             </div>
             <MaterialLayersSection config={config} updateConfig={updateConfig} />
+            <NeuralMaterialSection config={config} updateConfig={updateConfig} />
             <div className="mt-3 border-t border-white/10 pt-3">
               <div className="mb-2 text-[10px] uppercase tracking-widest font-medium opacity-70">PBR Render (PBR-2)</div>
               <Toggle

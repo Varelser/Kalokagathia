@@ -239,8 +239,24 @@ const registry = JSON.parse(read('lib/keyRegistry/key_registry.json'));
 // 1,982 → 1,984 (the 2 fast-path keys gpgpuSubgroupsFastPath /
 // gpgpuF16Storage, recorded in PBR_NEXT1_STAGE1_INTEGRATION_RECORD.md),
 // so the count follows to 1984.
-check('the key count is 1,984 in both records',
-  fingerprintRecord.keyCount === 1984 && registry.keyCount === 1984,
+// PIN RE-RECORDED by GS14-10M-RA (landing integration, 2026-12-09):
+// 1,984 → 1,985 (the 1 attribute point-cloud atlas key
+// gpgpuAttrCloudAtlasEnabled, recorded in
+// GS14_10M_RA_INTEGRATION_RECORD.md), so the count follows to 1985.
+// PIN RE-RECORDED by BATCH3-U1-BLENDER-DYNAMIC-PAINT (landing integration, 2026-12-10):
+// 1,985 → 1,993 (the 8 terrain dynamic paint keys, recorded in
+// BLENDER_DYNAMIC_PAINT_INTEGRATION_RECORD.md), so the count follows to 1993.
+// PIN RE-RECORDED by BATCH3-U6-NEURAL-MATERIAL (landing integration, 2026-12-10):
+// 1,993 → 1,995 (the 2 neural material keys, recorded in
+// NEURAL_MATERIAL_INTEGRATION_RECORD.md), so the count follows to 1995.
+// PIN RE-RECORDED by E04-S1B (landing integration, 2026-12-11):
+// 1,995 → 1,998 (the 3 crowd ORCA keys, recorded in
+// E04_S1B_INTEGRATION_RECORD.md), so the count follows to 1998.
+// PIN RE-RECORDED by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11):
+// 1,998 → 1,999 (the 1 particle sleep speed key, recorded in
+// CGROUP_C7_SLEEPSPEED_KEY_INTEGRATION_RECORD.md), so the count follows to 1999.
+check('the key count is 1,999 in both records',
+  fingerprintRecord.keyCount === 1999 && registry.keyCount === 1999,
   `${fingerprintRecord.keyCount} / ${registry.keyCount}`);
 check('the fingerprint record and the registry agree',
   fingerprintRecord.fingerprint === registry.legacyFingerprint.value,

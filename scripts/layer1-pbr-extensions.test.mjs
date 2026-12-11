@@ -142,8 +142,8 @@ try { unlinkSync(BUNDLE); } catch {}
   // PIN RE-RECORDED by PBR-W2-BUNDLE-A (2026-12-07): the block
   // grew 480 → 512 bytes (the wave-2 material block appends at
   // byte 480; the photonTotal offset is unchanged).
-  check('uniform size / photon offset constants', M.PBR_RENDER_UNIFORM_SIZE === 544
-    && M.PBR_RENDER_PHOTON_TOTAL_OFFSET === 444 && buf.byteLength === 544);
+  check('uniform size / photon offset constants', M.PBR_RENDER_UNIFORM_SIZE === 560
+    && M.PBR_RENDER_PHOTON_TOTAL_OFFSET === 444 && buf.byteLength === 560); // re-pinned by MASK-EVAL-1: 544 -> 560
   check('lights array packs at float 64 with stride 8', f[64] === 3 && f[65] === 14 && near(f[67], 2.2)
     && f[72] === -13 && near(f[73], 9.35) && near(f[75], 0.85) && near(f[76], 0.62) && near(f[79], 2.6)
     && f[80] === 2 && near(f[83], 1.25), `${f[64]},${f[72]},${f[75]},${f[80]}`);

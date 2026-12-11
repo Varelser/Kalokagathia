@@ -53,6 +53,16 @@ export interface MaterialLayerMask {
   kind: Exclude<MaterialLayerMaskKind, 'none'>;
   threshold: number;
   invert: boolean;
+  /**
+   * Optional reference value for the data-driven kinds
+   * (mask unit 2): for 'speed' a world-units-per-second
+   * value, for 'age' a seconds value. The field is the raw
+   * value divided by ref (clamped to 0..1). Absent means
+   * the field normalizes by the cloud's own maximum. This
+   * rides inside the layer document on purpose — it is NOT
+   * a config key.
+   */
+  ref?: number;
 }
 
 export interface MaterialLayerDef {
@@ -119,6 +129,9 @@ function parseLayer(raw: unknown): MaterialLayerDef | null {
       threshold: clamp(typeof raw.mask.threshold === 'number' ? raw.mask.threshold : 0.5, 0, 1),
       invert: raw.mask.invert === true,
     };
+    if (typeof raw.mask.ref === 'number' && Number.isFinite(raw.mask.ref) && raw.mask.ref > 0) {
+      layer.mask.ref = raw.mask.ref;
+    }
   }
   if (typeof raw.anchor === 'string' && raw.anchor.trim().length > 0) {
     layer.anchor = raw.anchor.trim().slice(0, 80);
@@ -194,6 +207,7 @@ export function materialLayerSpecifiedFields(layer: MaterialLayerDef): string[] 
 export function composeMaterialLayers(
   base: PbrMaterialParams,
   layers: readonly MaterialLayerDef[],
+  weightScale?: (layer: MaterialLayerDef, index: number) => number,
 ): MaterialComposition {
   let current: PbrMaterialParams = { ...base, baseColor: [...base.baseColor] as [number, number, number] };
   const snapshots = new Map<string, PbrMaterialParams>();
@@ -220,7 +234,7 @@ export function composeMaterialLayers(
     for (const key of NUMERIC_FIELDS) {
       if (layer[key] !== undefined) specified.set(key, layer[key] as number);
     }
-    const w = layer.opacity;
+    const w = layer.opacity * (weightScale ? weightScale(layer, index) : 1);
     for (const [key, value] of specified) {
       const k = key as typeof NUMERIC_FIELDS[number];
       current[k] = current[k] + (clamp(value, 0, k === 'envIntensity' ? 2 : 1) - current[k]) * w;
@@ -255,6 +269,20 @@ export interface LayeredPbrConfigLike extends PbrConfigLike {
  * the composition reaches every draw the flat resolution
  * reaches.
  */
+/**
+ * The composition's two inputs, for consumers that need
+ * them separately (the mask evaluation replays the fold
+ * per particle with mask-scaled weights).
+ */
+export function resolveLayeredPbrMaterialParts(
+  config: LayeredPbrConfigLike,
+): { base: PbrMaterialParams; layers: MaterialLayerDef[] } {
+  return {
+    base: resolvePbrMaterial(config),
+    layers: parseMaterialLayers(config.gpgpuMaterialLayers ?? ''),
+  };
+}
+
 export function resolveLayeredPbrMaterial(config: LayeredPbrConfigLike): PbrMaterialParams {
   const base = resolvePbrMaterial(config);
   const layers = parseMaterialLayers(config.gpgpuMaterialLayers ?? '');

@@ -71,8 +71,12 @@ import {
   compilePipelineGraphToLiveRules,
   pipelineNodeCrossImmediate,
 } from './pipelineCompiler';
-import { parsePipelineGraph } from './pipelineGraph';
+import {
+  expandPipelineGraphClusters,
+  parsePipelineGraph,
+} from './pipelineGraph';
 import type { PipelineGraph, PipelineValueType } from './pipelineGraph';
+import { SIM_ZONE_WGSL_UNSUPPORTED_CODE } from './pipelineSimZone';
 import {
   classifyLiveRules,
   evaluateLiveRuleStep,
@@ -542,7 +546,30 @@ export function analyzePipelineWebGpuCoverage(
   // here. (Before stage 3 this loop surfaced the compiler's
   // 'group-aggregate-twin-only' issue as a disable.)
 
-  const coverable = liveRulesWgslCoverable(compiled.rules, {
+  // Simulation Zone (batch3 u8): WGSL does not implement
+  // sim-zone state semantics. Flag every enabled sim-zone
+  // node explicitly with the backend name so the existing
+  // WebGPU notice surface shows it; the graph stays saveable
+  // and non-zone rules keep running normally.
+  const expandedForZones = expandPipelineGraphClusters(graph);
+  let hasSimZone = false;
+  for (const zNode of expandedForZones.nodes) {
+    if (!zNode.enabled || zNode.kind !== 'sim-zone') continue;
+    hasSimZone = true;
+    nodes.push({
+      nodeId: zNode.id,
+      kind: zNode.kind,
+      ruleId: null,
+      disabled: true,
+      reasons: [{
+        code: SIM_ZONE_WGSL_UNSUPPORTED_CODE,
+        severity: 'disable',
+        message: 'Simulation Zone (sim-zone) is not supported on WebGPU (webgpu-compute / WGSL); its state contribution is skipped while the rest of the graph runs normally.',
+      }],
+    });
+  }
+
+  const coverable = !hasSimZone && liveRulesWgslCoverable(compiled.rules, {
     names, names2, groupDefs, densityAvailable: true,
     attrDynamicActive: options.attrDynamicActive,
   });

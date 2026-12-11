@@ -3,7 +3,20 @@ import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import type { LodSystem } from '../lib/lodSystem';
 import type { GpgpuAssetBundle } from './useGpgpuAssets';
-import { MAX_TRAIL, TUBE_SIDES } from './gpgpuShaders';
+import { MAX_TRAIL, SIM_VERT, TUBE_SIDES } from './gpgpuShaders';
+import { SORT_CHECK_FRAG, SORT_REDUCE_FRAG, SORT_REKEY_FRAG, SORT_REPAIR_STEP_FRAG, SORT_VERDICT_FRAG } from './gpgpuShaderSimulationSort';
+import {
+  bitonicLogN,
+  createSortRepairState,
+  decideSortRepairMode,
+  invalidateSortRepairState,
+  noteSortRepairOutcome,
+  planFullBitonicSteps,
+  planInversionCheckSizes,
+  planRepairPasses,
+  snapshotCamera,
+  type SortRepairState,
+} from '../lib/gpgpuSortRepair';
 import { ATTRACTOR_RING_Z_SHIFT } from '../lib/attractorSpace';
 import { tubeLayerAlphaB1 as tubeLayerAlpha, trailDrawCount } from '../lib/trailAlpha';
 import { fillGradientLutDataResolved, gradientStopsLutKey } from '../lib/kinetixGradients';
@@ -23,6 +36,7 @@ import { normalizeAttrNames, normalizeAttrSlot, resolveAttrColorSlots, resolveAt
 import { liveRulesHaveAction } from '../lib/gpgpuParticleRulesLive';
 import { resolveMergedSupplyPlan } from '../lib/gpgpuMergedSupply';
 import { parseGpgpuGroups, resolveGroupGate } from '../lib/gpgpuGroups';
+import { buildGroupMaterialData, groupMaterialSignature, groupMaterialVariantOn } from '../lib/gpgpuGroupMaterialResolve';
 import { resolveIblEnvironment } from '../lib/iblEnvironment';
 import { getOpacityMapTexture, opacityMapActive, resolveGeomOpacityScalar } from '../lib/opacityMap';
 import { allocateSpeciesCounts } from '../lib/speciesAllocation';
@@ -37,6 +51,7 @@ import {
 } from '../lib/gaussianSplatStream';
 import { createSplatLodDriverState, stepSplatLodDriver, type SplatLodDriverState } from '../lib/gpgpuSplatLod';
 import { getOitCompositeSource } from '../lib/oitComposite';
+import { attrAtlasBandCount, queueAttrAtlasBandUpload } from '../lib/attrPointCloudAtlas';
 
 // Occlusion-map shadow (Phase Z): the bake is a pure function of
 // the shadow-relevant config, so it is cached by that config's
@@ -209,6 +224,224 @@ export function runDepthSortPass(args: {
   return (spingA ? sortRTB : sortRTA).texture;
 }
 
+// ── Progressive depth-sort repair (PERF31) ──
+// A drop-in replacement for the pool form's runDepthSortPass
+// call: same arguments, same guards, same return contract.
+// The decision logic (stage plans, camera gate, latch) is
+// the pure module lib/gpgpuSortRepair.ts; this driver owns
+// the GPU machinery (rekey / check / reduction materials and
+// targets) and the frame state. Whenever the repair path is
+// not taken — first frame, camera gate, latch cooldown, or
+// a failed exact check — the frame's output comes from the
+// stock full network, so the produced order is always the
+// full sort's order (see the lib module's header for the
+// guarantee argument). The splat columns call keeps using
+// runDepthSortPass directly: its input is an independent
+// DataTexture with no frame-to-frame order to reuse.
+
+export interface SortRepairDriver {
+  state: SortRepairState;
+  rekeyMat: THREE.ShaderMaterial;
+  repairMat: THREE.ShaderMaterial;
+  checkMat: THREE.ShaderMaterial;
+  reduceMat: THREE.ShaderMaterial;
+  verdictMat: THREE.ShaderMaterial;
+  /** Flag + reduction targets for the current texSize,
+   *  keyed by side length; rebuilt when texSize changes. */
+  checkRTs: Map<number, THREE.WebGLRenderTarget>;
+  checkTexSize: number;
+  verdictRT: THREE.WebGLRenderTarget;
+  verdictBuf: Uint8Array;
+}
+
+function makeSortRepairRT(size: number): THREE.WebGLRenderTarget {
+  return new THREE.WebGLRenderTarget(size, size, {
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    format: THREE.RGBAFormat,
+    type: THREE.FloatType,
+    depthBuffer: false,
+    stencilBuffer: false,
+  });
+}
+
+export function createSortRepairDriver(): SortRepairDriver {
+  return {
+    state: createSortRepairState(),
+    rekeyMat: new THREE.ShaderMaterial({
+      uniforms: {
+        uPrevSortTex: { value: null },
+        uPosTex: { value: null },
+        uViewMatrix: { value: new THREE.Matrix4() },
+      },
+      vertexShader: SIM_VERT, fragmentShader: SORT_REKEY_FRAG,
+    }),
+    repairMat: new THREE.ShaderMaterial({
+      uniforms: {
+        uSortIn: { value: null },
+        uTexSizeF: { value: 64.0 },
+        uShift: { value: 0.0 },
+      },
+      vertexShader: SIM_VERT, fragmentShader: SORT_REPAIR_STEP_FRAG,
+    }),
+    checkMat: new THREE.ShaderMaterial({
+      uniforms: {
+        uSortTex: { value: null },
+        uTexSizeF: { value: 64.0 },
+      },
+      vertexShader: SIM_VERT, fragmentShader: SORT_CHECK_FRAG,
+    }),
+    reduceMat: new THREE.ShaderMaterial({
+      uniforms: {
+        uInTex: { value: null },
+        uInSizeF: { value: 64.0 },
+      },
+      vertexShader: SIM_VERT, fragmentShader: SORT_REDUCE_FRAG,
+    }),
+    verdictMat: new THREE.ShaderMaterial({
+      uniforms: { uInTex: { value: null } },
+      vertexShader: SIM_VERT, fragmentShader: SORT_VERDICT_FRAG,
+    }),
+    checkRTs: new Map(),
+    checkTexSize: 0,
+    verdictRT: new THREE.WebGLRenderTarget(1, 1, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      depthBuffer: false,
+      stencilBuffer: false,
+    }),
+    verdictBuf: new Uint8Array(4),
+  };
+}
+
+function ensureSortRepairCheckRTs(driver: SortRepairDriver, texSize: number): void {
+  if (driver.checkTexSize === texSize) return;
+  for (const rt of driver.checkRTs.values()) rt.dispose();
+  driver.checkRTs.clear();
+  driver.checkRTs.set(texSize, makeSortRepairRT(texSize));
+  for (const size of planInversionCheckSizes(texSize)) {
+    driver.checkRTs.set(size, makeSortRepairRT(size));
+  }
+  driver.checkTexSize = texSize;
+}
+
+export function runDepthSortPassProgressive(
+  args: Parameters<typeof runDepthSortPass>[0],
+  driver: SortRepairDriver,
+): THREE.Texture | null {
+  const {
+    config, gl, camera, simScene, simCamera, simMesh,
+    posTexture, texSize, sortRTA, sortRTB, bitonicMat, forceSort,
+  } = args;
+  const { state } = driver;
+
+  // The stock guards, unchanged: while either fires, the
+  // stock function returns null and any stored order is
+  // meaningless for the next frame.
+  if ((!config.gpgpuSortEnabled && !forceSort) || !sortRTA || !sortRTB) {
+    invalidateSortRepairState(state);
+    return null;
+  }
+  if (config.gpgpuOitEnabled && getOitCompositeSource() !== null && !(posTexture as THREE.DataTexture).isDataTexture) {
+    invalidateSortRepairState(state);
+    return null;
+  }
+
+  const camSnap = snapshotCamera(camera.position, camera.quaternion);
+  const mode = decideSortRepairMode(state, texSize, camSnap);
+
+  if (mode === 'full') {
+    const tex = runDepthSortPass(args);
+    if (tex) {
+      noteSortRepairOutcome(state, 'full', tex === sortRTB.texture, texSize, camSnap);
+    } else {
+      invalidateSortRepairState(state);
+    }
+    return tex;
+  }
+
+  // Repair path: rekey the previous order against the
+  // current positions / camera, run the tail stages, then
+  // prove the order with the exact inversion check.
+  const logN = bitonicLogN(texSize);
+  const prevRT = state.resultInB ? sortRTB : sortRTA;
+  let holder = state.resultInB ? sortRTA : sortRTB;
+  const other = () => (holder === sortRTA ? sortRTB : sortRTA);
+
+  driver.rekeyMat.uniforms.uPrevSortTex.value = prevRT.texture;
+  driver.rekeyMat.uniforms.uPosTex.value = posTexture;
+  driver.rekeyMat.uniforms.uViewMatrix.value.copy(camera.matrixWorldInverse);
+  simMesh.material = driver.rekeyMat;
+  gl.setRenderTarget(holder);
+  gl.render(simScene, simCamera);
+
+  bitonicMat.uniforms.uTexSizeF.value = texSize;
+  const runSteps = (steps: { stage: number; step: number }[]) => {
+    for (const { stage, step } of steps) {
+      const sOut = other();
+      bitonicMat.uniforms.uSortIn.value = holder.texture;
+      bitonicMat.uniforms.uStep.value = step;
+      bitonicMat.uniforms.uStage.value = stage;
+      simMesh.material = bitonicMat;
+      gl.setRenderTarget(sOut);
+      gl.render(simScene, simCamera);
+      holder = sOut;
+    }
+  };
+  // Repair: odd-even transposition rounds (uniform
+  // direction; see SORT_REPAIR_STEP_FRAG). The bitonic
+  // material is used only for the fallback below.
+  driver.repairMat.uniforms.uTexSizeF.value = texSize;
+  for (const pass of planRepairPasses(texSize)) {
+    const sOut = other();
+    driver.repairMat.uniforms.uSortIn.value = holder.texture;
+    driver.repairMat.uniforms.uShift.value = pass.shifted ? 1 : 0;
+    simMesh.material = driver.repairMat;
+    gl.setRenderTarget(sOut);
+    gl.render(simScene, simCamera);
+    holder = sOut;
+  }
+
+  // Exact check: flag texture at full size, 2x2 sum
+  // reduction down to 1x1, byte verdict readback.
+  ensureSortRepairCheckRTs(driver, texSize);
+  const flagRT = driver.checkRTs.get(texSize)!;
+  driver.checkMat.uniforms.uSortTex.value = holder.texture;
+  driver.checkMat.uniforms.uTexSizeF.value = texSize;
+  simMesh.material = driver.checkMat;
+  gl.setRenderTarget(flagRT);
+  gl.render(simScene, simCamera);
+  let reduced = flagRT;
+  for (const size of planInversionCheckSizes(texSize)) {
+    const outRT = driver.checkRTs.get(size)!;
+    driver.reduceMat.uniforms.uInTex.value = reduced.texture;
+    driver.reduceMat.uniforms.uInSizeF.value = reduced.width;
+    simMesh.material = driver.reduceMat;
+    gl.setRenderTarget(outRT);
+    gl.render(simScene, simCamera);
+    reduced = outRT;
+  }
+  driver.verdictMat.uniforms.uInTex.value = reduced.texture;
+  simMesh.material = driver.verdictMat;
+  gl.setRenderTarget(driver.verdictRT);
+  gl.render(simScene, simCamera);
+  gl.readRenderTargetPixels(driver.verdictRT, 0, 0, 1, 1, driver.verdictBuf);
+  const inversionsRemain = driver.verdictBuf[0] > 127;
+
+  if (inversionsRemain) {
+    // Fallback: the full network sorts any input, so
+    // running it on the repaired state still produces
+    // exactly the full sort's output for this frame.
+    runSteps(planFullBitonicSteps(logN));
+    noteSortRepairOutcome(state, 'fallback', holder === sortRTB, texSize, camSnap);
+  } else {
+    noteSortRepairOutcome(state, 'repaired', holder === sortRTB, texSize, camSnap);
+  }
+  return holder.texture;
+}
+
 export function pushTrailFrame(args: {
   config: ParticleConfig;
   gl: THREE.WebGLRenderer;
@@ -294,6 +527,54 @@ export function applyStreamedSplatPolicy(args: {
   }
   const p = args.camera.position;
   updateStreamedSplatSessionCamera([p.x, p.y, p.z]);
+}
+
+// Group materials (PM-G): the per-particle resolved
+// channel textures, rebuilt only when the payloads, the
+// pool size or the attribute texture change. The cache
+// is per material; a rebuild disposes the old textures.
+const gmSupplyCache = new WeakMap<THREE.ShaderMaterial, {
+  sig: string;
+  texSize: number;
+  attr: THREE.Texture;
+  textures: THREE.DataTexture[];
+}>();
+
+function syncGroupMaterialUniforms(
+  mat: THREE.ShaderMaterial,
+  config: ParticleConfig,
+  attrTexture: THREE.Texture | null,
+  texSize: number | undefined,
+): void {
+  if (!mat.uniforms.uGmEnabled) return;
+  if (!groupMaterialVariantOn(config) || !attrTexture || !texSize) {
+    mat.uniforms.uGmEnabled.value = false;
+    return;
+  }
+  const data = (attrTexture as THREE.DataTexture).image?.data as Float32Array | undefined;
+  if (!data) {
+    mat.uniforms.uGmEnabled.value = false;
+    return;
+  }
+  const sig = groupMaterialSignature(config);
+  const cached = gmSupplyCache.get(mat);
+  if (cached && cached.sig === sig && cached.texSize === texSize && cached.attr === attrTexture) return;
+  if (cached) for (const t of cached.textures) t.dispose();
+  const built = buildGroupMaterialData(config, data, texSize * texSize, texSize);
+  const mk = (arr: Float32Array): THREE.DataTexture => {
+    const t = new THREE.DataTexture(arr, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+    t.minFilter = THREE.NearestFilter;
+    t.magFilter = THREE.NearestFilter;
+    t.needsUpdate = true;
+    return t;
+  };
+  const textures = [mk(built.values0), mk(built.values1), mk(built.values2), mk(built.mask)];
+  gmSupplyCache.set(mat, { sig, texSize, attr: attrTexture, textures });
+  if (mat.uniforms.uGmTex0) mat.uniforms.uGmTex0.value = textures[0];
+  if (mat.uniforms.uGmTex1) mat.uniforms.uGmTex1.value = textures[1];
+  if (mat.uniforms.uGmTex2) mat.uniforms.uGmTex2.value = textures[2];
+  if (mat.uniforms.uGmMaskTex) mat.uniforms.uGmMaskTex.value = textures[3];
+  mat.uniforms.uGmEnabled.value = built.any;
 }
 
 export function syncVisualUniforms(args: {
@@ -443,6 +724,7 @@ export function syncVisualUniforms(args: {
         ? { slot: groupGate.slot, mode: 'above' as const, low: 0.5, high: 1, invert: false }
         : null;
     if (drawMat.uniforms.uGroupColorEnabled) drawMat.uniforms.uGroupColorEnabled.value = !!attrTexture && attrConsumers.groupColorActive && gatePredicate !== null;
+    syncGroupMaterialUniforms(drawMat, config, attrTexture, texSize);
     if (gatePredicate) {
       if (drawMat.uniforms.uGroupSlot) drawMat.uniforms.uGroupSlot.value = gatePredicate.slot;
       if (drawMat.uniforms.uGroupMode) drawMat.uniforms.uGroupMode.value = { below: 0, above: 1, band: 2 }[gatePredicate.mode] ?? 1;
@@ -456,6 +738,35 @@ export function syncVisualUniforms(args: {
     // this is on.
     if (drawMat.uniforms.uGroupDisplayEnabled) drawMat.uniforms.uGroupDisplayEnabled.value = !!args.groupDisplayTexture;
     if (drawMat.uniforms.uGroupDisplayTex) drawMat.uniforms.uGroupDisplayTex.value = args.groupDisplayTexture ?? null;
+  }
+  // Point-cloud atlas supply (GS-14 stage 2, unit 3 =
+  // R-A): while the atlas assets stand, the draw's atlas
+  // uniforms point at the cloud's textures and the ready
+  // drive goes up (the scene mounts the atlas geometry
+  // on the same condition); the staged upload advances
+  // one band per frame here — band 0 is queued on the
+  // first frame the supply stands, ahead of the
+  // textures' first bind in that frame's render. While
+  // no supply stands the drive stays down and the
+  // variant's fetches keep the stock grid reads.
+  {
+    const pca = assets.pointCloudAtlasAssets ?? null;
+    if (drawMat.uniforms.uAtlasPosTex) drawMat.uniforms.uAtlasPosTex.value = pca ? pca.textures.positionTex : null;
+    if (drawMat.uniforms.uAtlasAttrTex) drawMat.uniforms.uAtlasAttrTex.value = pca ? pca.textures.attributeTex : null;
+    if (drawMat.uniforms.uAtlasReady) drawMat.uniforms.uAtlasReady.value = !!pca;
+    if (drawMat.uniforms.uAtlasDims && pca) {
+      (drawMat.uniforms.uAtlasDims.value as THREE.Vector2).set(pca.atlas.width, pca.atlas.height);
+    }
+    // World placement of the unit-space atlas payload:
+    // the same worldScale definition the morph bake
+    // uses (the useGpgpuRuntime formula), driven every
+    // frame so config changes track without a rebuild.
+    if (drawMat.uniforms.uAtlasWorldScale) drawMat.uniforms.uAtlasWorldScale.value = config.gpgpuMorphScale * config.gpgpuBounceRadius * 0.48;
+    if (pca && pca.nextBand < attrAtlasBandCount(pca.atlas)) {
+      queueAttrAtlasBandUpload(pca.textures.positionTex, pca.atlas, pca.nextBand);
+      queueAttrAtlasBandUpload(pca.textures.attributeTex, pca.atlas, pca.nextBand);
+      pca.nextBand += 1;
+    }
   }
   drawMat.uniforms.uColor.value.setStyle(config.gpgpuColor);
   drawMat.uniforms.uSize.value = config.gpgpuSize;
@@ -1085,6 +1396,9 @@ export function syncVisualUniforms(args: {
     // Opacity channel (WP27): the geometry system's own
     // scalar multiplies the shared particle opacity.
     geomMat.uniforms.uOpacity.value = resolveGeomOpacityScalar(config);
+    syncGroupMaterialUniforms(geomMat, config, args.attrTexture ?? null, args.texSize);
+    if (geomMat.uniforms.uGmSceneOpacity) geomMat.uniforms.uGmSceneOpacity.value = config.gpgpuOpacity ?? 1;
+    if (geomMat.uniforms.uGmSceneGeomOpacity) geomMat.uniforms.uGmSceneGeomOpacity.value = config.gpgpuGeomOpacity ?? 1;
     // Density compensation (Phase DN): solids draw, same
     // uniforms and formula as the points draw.
     if (geomMat.uniforms.uDensityCompEnabled) geomMat.uniforms.uDensityCompEnabled.value = config.gpgpuDensityCompEnabled;

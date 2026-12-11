@@ -92,7 +92,7 @@ ok('predicate body: set is true', M.velocityRigidBodySamplerReturned({ rigidBody
   ok('resolution: body additionally requires the free key off', assets.includes('rigidBodySamplerReturned: !config.gpgpuRigidEnabled && !config.gpgpuRigidFreeEnabled'));
   ok('variant key carries both rigid bits', assets.includes('${opts.rigidCellSamplerReturned ? 1 : 0}${opts.rigidBodySamplerReturned ? 1 : 0}'));
   const vel = readFileSync(join(root, 'components', 'gpgpuShaderSimulationVelocity.ts'), 'utf8');
-  ok('hasVariant carries both rigid bits', vel.includes('|| !!options?.rigidCellSamplerReturned || !!options?.rigidBodySamplerReturned'));
+  ok('hasVariant carries both rigid bits', vel.includes('|| !!effectiveOptions?.rigidCellSamplerReturned || !!effectiveOptions?.rigidBodySamplerReturned'));
 }
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

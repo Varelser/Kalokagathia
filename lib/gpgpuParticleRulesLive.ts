@@ -1888,6 +1888,94 @@ export function liveRulesHaveVelEffectsAction(data: string | null | undefined): 
   );
 }
 
+/** True when a rule provably matches EVERY particle the
+ *  velocity-effects pass processes — the only form in
+ *  which a vel-cap rule may be credited scene-wide (see
+ *  liveRuleVelFxSpeedBound). The proof rests on the
+ *  pass's own derivations, in both shader routes:
+ *  - the target: targetGlsl / targetWgsl return the
+ *    literal '1.0' for { type: 'all' }, so the target
+ *    term is 1 for every particle. A group target
+ *    resolves through group membership and a predicate
+ *    target through attribute values — neither is
+ *    provably all-particles.
+ *  - the condition: the grammar's always-true form is
+ *    '' (LiveParticleRule.condition). classifyLiveRules
+ *    compiles a condition only when its trimmed length
+ *    is positive, so the classification's conditionAst
+ *    stays null and the fragment's / program's matched
+ *    term carries no condition factor.
+ *  - the route: with a null conditionAst and a
+ *    non-group target, no classification fallback is
+ *    reachable (every fallback branch requires a
+ *    condition AST, a group target, or the set-attr
+ *    action), so such a rule classifies 'live' under
+ *    every option set and the pass applies it to every
+ *    particle whenever the pass stands.
+ *  A condition that merely happens to be always true
+ *  (a tautology in the expression language) is NOT
+ *  credited: the proof is limited to the declared
+ *  always-true form above. */
+function liveRuleMatchesEveryParticle(rule: LiveParticleRule): boolean {
+  return rule.target.type === 'all' && rule.condition.trim() === '';
+}
+
+/** The static bound of the velocity-effects aggregate
+ *  over a rule list, for consumers that must reason about
+ *  the aggregate without evaluating matches (the sort
+ *  reuse bound, lib/gpgpuSortReuse.ts). The aggregate a
+ *  particle actually receives multiplies only the
+ *  vel-scale rules that MATCH it and takes the minimum
+ *  over only the vel-cap rules that match it, so over the
+ *  whole list: the product of every amplifying factor
+ *  (factor > 1; a factor <= 1 can only shrink a matched
+ *  aggregate, never raise it past this product) bounds
+ *  the aggregate scale S from above.
+ *
+ *  The cap side is read STRICTLY (PERF30-C1C-FXSTRICT,
+ *  the commander's ruling on the C1B note): capFloor is
+ *  the smallest max over only the vel-cap rules that
+ *  provably bind EVERY particle
+ *  (liveRuleMatchesEveryParticle). Every particle's
+ *  aggregate cap is then at most capFloor, so
+ *  min(C x scaleBound, capFloor) is a proven upper
+ *  bound for every particle's post-effects speed. A
+ *  vel-cap rule that matches only some particles is
+ *  never credited: a particle it misses keeps the
+ *  un-capped aggregate, and reading such a rule's max
+ *  as a scene-wide floor would understate that
+ *  particle's true cap — the earlier form (smallest
+ *  max over ALL vel-cap rules) was an upper bound only
+ *  where the smallest cap happened to bind every
+ *  particle. Conditional caps can still only lower the
+ *  caps of the particles they match, so ignoring them
+ *  here errs on the safe side (a shorter reuse window
+ *  in mixed scenes, never a longer one).
+ *  The identity bound (no amplifying vel-scale rule
+ *  and no provably-uniform vel-cap rule) is
+ *  { scaleBound: 1, capFloor: +Infinity }. */
+export interface LiveRuleVelFxSpeedBound {
+  scaleBound: number;
+  capFloor: number;
+}
+
+export function liveRuleVelFxSpeedBound(
+  rules: readonly LiveParticleRule[],
+): LiveRuleVelFxSpeedBound {
+  let scaleBound = 1;
+  let capFloor = Number.POSITIVE_INFINITY;
+  for (const rule of rules) {
+    if (rule.action.type === 'vel-scale') {
+      if (rule.action.factor > 1) scaleBound *= rule.action.factor;
+    } else if (rule.action.type === 'vel-cap') {
+      if (liveRuleMatchesEveryParticle(rule) && rule.action.max < capFloor) {
+        capFloor = rule.action.max;
+      }
+    }
+  }
+  return { scaleBound, capFloor };
+}
+
 /**
  * Build the velocity-effects pass's fragment shader for one
  * output part, or null when the pass must not exist for that

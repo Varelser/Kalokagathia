@@ -141,7 +141,7 @@ check('S16 the flag lands in the DEM uniform flags word alongside clear-history'
 check('S17 the bound buffer is the Sleeping state when one exists, the DEM dummy otherwise',
   src.includes('const sleepBuf = state.sleeping ? state.sleeping.sleepStateBuf : ds.sleepDummyBuf;'));
 check('S18 lifecycle and integrate dispatches append the sleep buffer, then the WC-KI1 kind buffer',
-  src.includes('ds.prevPosBuf, ds.quatBuf, sleepBuf, state.demKindBuf]), particleGroups256);')
+  src.includes('ds.prevPosBuf, ds.quatBuf, sleepBuf, state.demKindBuf]), particleGroups256, tsBeginDesc(\'dem\'));')
   && src.includes('ds.contribBuf, ds.quatBuf, sleepBuf, state.demKindBuf]);'));
 check('S19 the dummy is a 12-byte storage buffer, created / typed / destroyed with the DEM state',
   src.includes('sleepDummyBuf: device.createBuffer({ size: 12, usage: GPUBufferUsage.STORAGE }),')
@@ -268,6 +268,10 @@ const makeFakeDevice = () => {
       device.bindGroupLog.push(desc.entries.map((e) => e.resource.buffer));
       return { desc };
     },
+    // WEBGPU-LAZY-INIT follow-up: destroyWebGPUCompute now
+    // destroys the device itself; the fake device carries
+    // the spec-guaranteed method (no assertion changes).
+    destroy() {},
     createCommandEncoder() {
       return {
         beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }),

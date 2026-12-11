@@ -13,6 +13,7 @@ import {
 } from '../types';
 import type { AudioLevels } from '../lib/audioControllerTypes';
 import type { ConfigHistoryEntry } from '../lib/useConfigHistory';
+import type { PendingProjectMerge, ProjectImportMode } from '../lib/projectTransferSharedTypes';
 import type { UseUserPresetsResult } from '../lib/useUserPresets';
 import type { PointCloudCaptureState } from '../lib/pointCloudExport';
 import { ControlPanelTab, type ScreenFxPreset } from './controlPanelParts';
@@ -69,6 +70,11 @@ export interface ControlPanelContentProps {
   projectInputRef: React.RefObject<HTMLInputElement | null>;
   projectManifest: ProjectManifest | null;
   projectNotice: Notice;
+  projectImportMode?: ProjectImportMode;
+  setProjectImportMode?: React.Dispatch<React.SetStateAction<ProjectImportMode>>;
+  pendingProjectMerge?: PendingProjectMerge | null;
+  onConfirmProjectMerge?: () => void;
+  onCancelProjectMerge?: () => void;
   layerFocusMode: LayerFocusMode;
   comparePreviewEnabled: boolean;
   onSetComparePreviewEnabled: (enabled: boolean) => void;

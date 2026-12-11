@@ -958,6 +958,7 @@ export interface VelocityPreambleVariantOptions {
   // texture set. Same discipline — the default preamble
   // stays byte-identical.
   ocean?: boolean;
+  orcaSupply?: boolean;
   // GS-19 physics mode (N-Body): the acceleration carrier
   // uniform set. Spliced in only behind this option, in
   // the Phase 19 manner — the default preamble stays
@@ -1375,6 +1376,7 @@ export function velocitySlopeSamplerReturned(options?: {
   spawnKin?: boolean;
   crowdBehavior?: boolean;
   ocean?: boolean;
+  orcaSupply?: boolean;
   nbodyPhysics?: boolean;
 }): boolean {
   if (options?.ruleVelEffects) return true;
@@ -1398,6 +1400,7 @@ export function velocitySlopeSamplerReturned(options?: {
   // Three additions still exceed the floor even with both
   // give-backs — the known-remainder class above.
   if (options?.spawnKin) additions += 1;
+  if (options?.orcaSupply) additions += 1;
   if (options?.crowdBehavior) additions += 1;
   if (options?.ocean) additions += 1;
   // GS-19 physics mode: the acceleration carrier is one
@@ -1442,6 +1445,7 @@ export function velocitySpawnOrderSamplerReturned(options?: {
   spawnKin?: boolean;
   crowdBehavior?: boolean;
   ocean?: boolean;
+  orcaSupply?: boolean;
   nbodyPhysics?: boolean;
 }): boolean {
   return !!(
@@ -1455,6 +1459,7 @@ export function velocitySpawnOrderSamplerReturned(options?: {
     options?.spawnKin ||
     options?.crowdBehavior ||
     options?.ocean ||
+    options?.orcaSupply ||
     options?.nbodyPhysics
   );
 }
@@ -1487,6 +1492,7 @@ export function velocitySamplerCensus(options?: VelocityPreambleVariantOptions):
   if (options?.spawnKin) n += 1;
   if (options?.crowdBehavior) n += 1;
   if (options?.ocean) n += 1;
+  if (options?.orcaSupply) n += 1;
   if (options?.nbodyPhysics) n += 1;
   if (options?.ruleVelEffects) n += 1;
   if (options?.mergedSupply) {
@@ -1595,6 +1601,17 @@ export function resolveVelocityUnitDowngrade(
   return { options: current, dropped };
 }
 
+const VEL_FRAG_PREAMBLE_ORCA = /* glsl */ `
+  // Crowd ORCA supply (E04-S1b): the CPU drive's corrected
+  // velocity (XZ + mask), consumed by the tail block. The
+  // sampler is paid for by the spawn-order give-back (this
+  // variant stands in velocitySpawnOrderSamplerReturned)
+  // and counted in the slope give-back arithmetic, like
+  // the other supply variants.
+  uniform sampler2D uOrcaSupplyTex;
+  uniform bool uOrcaSupplyEnabled;
+`;
+
 export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions): string {
   const assembled = VEL_FRAG_PREAMBLE_HEAD
     + (options?.grainsFullScan ? VEL_FRAG_PREAMBLE_GRAINS_SCAN + VEL_FRAG_PREAMBLE_GRAINS_CELL : '')
@@ -1616,6 +1633,7 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
     + (options?.spawnKin ? VEL_FRAG_PREAMBLE_SPAWN_KIN : '')
     + (options?.crowdBehavior ? VEL_FRAG_PREAMBLE_CROWD_BEHAVIOR : '')
     + (options?.ocean ? VEL_FRAG_PREAMBLE_OCEAN : '')
+    + (options?.orcaSupply ? VEL_FRAG_PREAMBLE_ORCA : '')
     + (options?.nbodyPhysics ? VEL_FRAG_PREAMBLE_NBODY_PHYSICS : '')
     + (options?.mergedSupply ? VEL_FRAG_PREAMBLE_MERGED : '')
     + (options?.particleRulesLive && !options?.mergedSupply ? (velocityLiveSamplerReturned(options) ? VEL_FRAG_PREAMBLE_RULE_LIVE_RETURNED : VEL_FRAG_PREAMBLE_RULE_LIVE) : '')

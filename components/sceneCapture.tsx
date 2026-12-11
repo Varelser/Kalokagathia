@@ -13,6 +13,19 @@ import {
   DEFAULT_CAPTURE_EXPORT_OPTIONS,
   type CaptureExportOptions,
 } from '../lib/captureExport';
+import { pbrParticlesFromDiagPositions, pbrRenderFullActive } from '../lib/gpgpuPbrRender';
+import {
+  pbrExportParticleRadius,
+  renderPbrExportSet,
+  type PbrExportSet,
+  pbrExportAgesFromPositions,
+  pbrExportSpeedsFromVelocities,
+  requestPbrExportParticleData,
+} from '../lib/gpgpuPbrExport';
+import {
+  PBR_EXPORT_CANCEL_EVENT,
+  PBR_EXPORT_PROGRESS_EVENT,
+} from '../lib/gpgpuPbrExportEvents';
 
 export type { CaptureExportOptions };
 
@@ -62,8 +75,13 @@ function applyCaptureCrop(
 
 export const ScreenshotManager: React.FC<{ config: ParticleConfig; saveTrigger: number }> = ({ config, saveTrigger }) => {
   const { gl, scene, camera } = useThree();
+  const controls = useThree((st) => st.controls) as unknown as { target?: THREE.Vector3 } | null;
   const prevTrigger = useRef(0);
   const configRef = useRef(config);
+  // Export wiring unit 2: set by tryPbrExport when the user
+  // cancelled the PT export, so the save effect can tell a
+  // cancel (save nothing) from a failure (raster fallback).
+  const pbrExportCancelledRef = useRef(false);
   configRef.current = config;
 
   // Render the scene once at export resolution and snapshot it into a 2D
@@ -128,6 +146,82 @@ export const ScreenshotManager: React.FC<{ config: ParticleConfig; saveTrigger: 
     return snapshot;
   }, [gl, scene, camera]);
 
+  // PBR export wiring (unit 1): when the export renderer is
+  // enabled, a save renders the current particle cloud with
+  // the path tracer instead of the raster snapshot. Any
+  // failure along the way resolves null and the caller keeps
+  // the raster capture. The positions come from the GPGPU
+  // system's diag snapshot over the window-event bridge
+  // (lib/gpgpuPbrExportEvents.ts); the WebGL route and the
+  // orthographic camera are not served by this path.
+  const tryPbrExport = async (): Promise<PbrExportSet | null> => {
+    const cfg = configRef.current;
+    const cam = camera as THREE.PerspectiveCamera;
+    if (!cam.isPerspectiveCamera) return null;
+    const data = await requestPbrExportParticleData();
+    const positions = data?.positions ?? null;
+    if (!positions || positions.length < 4) return null;
+    const centers = pbrParticlesFromDiagPositions(positions);
+    // Mask unit 2: ages ride in the positions' w component;
+    // speeds come from the snapshot velocities when the
+    // answer carried them.
+    const ages = pbrExportAgesFromPositions(positions);
+    const speeds = data?.velocities ? pbrExportSpeedsFromVelocities(data.velocities) : undefined;
+    if (centers.length < 3) return null;
+    const size = new THREE.Vector2();
+    gl.getSize(size);
+    const scale = typeof cfg.exportScale === 'number' && cfg.exportScale > 0 ? cfg.exportScale : 1;
+    const dpr = gl.getPixelRatio();
+    const resX = Math.max(2, Math.round(size.x * scale * dpr));
+    const resY = Math.max(2, Math.round(size.y * scale * dpr));
+    const pos: [number, number, number] = [camera.position.x, camera.position.y, camera.position.z];
+    let target: [number, number, number];
+    if (controls?.target) {
+      target = [controls.target.x, controls.target.y, controls.target.z];
+    } else {
+      const dir = new THREE.Vector3();
+      camera.getWorldDirection(dir);
+      target = [pos[0] + dir.x * 10, pos[1] + dir.y * 10, pos[2] + dir.z * 10];
+    }
+    // Export wiring unit 2: bridge the module hooks to the
+    // window events the deck footer speaks. Progress goes
+    // out per batch; a cancel request flips the flag the
+    // module polls between batches; the final inactive
+    // event closes the progress UI however the run ends.
+    pbrExportCancelledRef.current = false;
+    let cancelRequested = false;
+    const onCancelEvent = () => { cancelRequested = true; };
+    window.addEventListener(PBR_EXPORT_CANCEL_EVENT, onCancelEvent);
+    const reportProgress = (done: number, total: number) => {
+      window.dispatchEvent(new CustomEvent(PBR_EXPORT_PROGRESS_EVENT, {
+        detail: { active: true, done, total },
+      }));
+    };
+    try {
+      return await renderPbrExportSet({
+        config: cfg,
+        centers,
+        speeds,
+        ages,
+        aovChannels: getCaptureExportOptions().aovChannels ?? [],
+        radius: pbrExportParticleRadius(cfg),
+        camera: { pos, target, fovDeg: cam.fov },
+        resX,
+        resY,
+        onProgress: reportProgress,
+        shouldCancel: () => cancelRequested,
+        onCancel: () => { pbrExportCancelledRef.current = true; },
+      });
+    } catch {
+      return null;
+    } finally {
+      window.removeEventListener(PBR_EXPORT_CANCEL_EVENT, onCancelEvent);
+      window.dispatchEvent(new CustomEvent(PBR_EXPORT_PROGRESS_EVENT, {
+        detail: { active: false, done: 0, total: 0 },
+      }));
+    }
+  };
+
   useEffect(() => {
     if (saveTrigger === 0 || saveTrigger === prevTrigger.current) return;
     prevTrigger.current = saveTrigger;
@@ -135,26 +229,53 @@ export const ScreenshotManager: React.FC<{ config: ParticleConfig; saveTrigger: 
     const options = getCaptureExportOptions();
     const spec = captureFormatSpec(options.format);
     const quality = captureQualityArg(options);
-    const snapshot = captureFrame();
     const filename = buildCaptureFilename(Date.now(), options.format);
-    if (snapshot) {
-      const out = applyCaptureCrop(snapshot, options) ?? snapshot;
+    const saveCanvasAs = (canvas: HTMLCanvasElement, name: string) => {
+      const out = applyCaptureCrop(canvas, options) ?? canvas;
       out.toBlob((blob) => {
         if (!blob) return;
         // File System Access picker where available; anchor download else.
-        void saveBlobFile(blob, filename, {
+        void saveBlobFile(blob, name, {
           description: spec.description,
           accept: captureAcceptMap(options.format),
         });
       }, spec.mimeType, quality);
+    };
+    const saveCanvas = (canvas: HTMLCanvasElement) => saveCanvasAs(canvas, filename);
+    const saveRaster = () => {
+      const snapshot = captureFrame();
+      if (snapshot) {
+        saveCanvas(snapshot);
+        return;
+      }
+      // 2D snapshot unavailable (exotic browser): keep the original path.
+      const dataURL = gl.domElement.toDataURL(spec.mimeType, quality);
+      const link = document.createElement('a');
+      link.download = filename;
+      link.href = dataURL;
+      link.click();
+    };
+    // Export renderer enabled: try the PT render first; the
+    // raster capture remains the fallback for every failure.
+    if (pbrRenderFullActive(configRef.current)) {
+      void (async () => {
+        const set = await tryPbrExport();
+        if (set) {
+          saveCanvas(set.beauty);
+          // Unit 3: each AOV saves as its own file, the
+          // beauty's name plus the channel suffix.
+          for (const aov of set.aovs) {
+            const name = filename.replace(/(\.[^.]+)$/, `${aov.suffix}$1`);
+            saveCanvasAs(aov.canvas, name === filename ? `${filename}${aov.suffix}` : name);
+          }
+        } else if (pbrExportCancelledRef.current) {
+          // User cancelled the PT export: save nothing (the
+          // raster fallback is for failures, not cancels).
+        } else saveRaster();
+      })();
       return;
     }
-    // 2D snapshot unavailable (exotic browser): keep the original path.
-    const dataURL = gl.domElement.toDataURL(spec.mimeType, quality);
-    const link = document.createElement('a');
-    link.download = filename;
-    link.href = dataURL;
-    link.click();
+    saveRaster();
   }, [saveTrigger, captureFrame, gl]);
 
   // Copy PNG (tech batch): the deck footer dispatches this event; the

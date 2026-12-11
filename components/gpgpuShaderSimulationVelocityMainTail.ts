@@ -538,6 +538,8 @@ export interface VelocityTailVariantOptions {
   // Ocean live supply (OCEAN stage 2): the buoyancy /
   // surface-flow block, spliced before the final write.
   ocean?: boolean;
+  // E04-S1b: crowd ORCA supply (the tail block below).
+  orcaSupply?: boolean;
   // Coupling stage 2: the free-particle reflection segment,
   // gated identically (only while the free-particles key is
   // on). Assumes the main-forces rigidFree splice declared
@@ -729,6 +731,18 @@ const VEL_FRAG_TAIL_DRAG_BLOCK_LIVE = /* glsl */ `    if (uDragRate == 1.1) {
       vel *= (1.0 - uDragRate * grpDrag * uDelta);
     }`;
 
+const VEL_FRAG_TAIL_ORCA_BLOCK = /* glsl */ `    // Crowd ORCA supply (E04-S1b): the CPU drive's
+    // corrected velocity for this particle — the XZ
+    // replacement and the mask ride one supply texture
+    // (lib/gpgpuCrowdOrcaDrive.ts). Spliced last so the
+    // correction has the final word on XZ.
+    if (uOrcaSupplyEnabled) {
+      vec4 orcaSample = texture2D(uOrcaSupplyTex, globalUv);
+      if (orcaSample.w > 0.5) vel.xz = orcaSample.xz;
+    }
+
+`;
+
 export function buildVelocityTail(options?: VelocityTailVariantOptions): string {
   let rest = options?.particleRulesLive
     ? VEL_FRAG_TAIL_REST.replace(VEL_FRAG_TAIL_DRAG_BLOCK, VEL_FRAG_TAIL_DRAG_BLOCK_LIVE)
@@ -748,6 +762,12 @@ export function buildVelocityTail(options?: VelocityTailVariantOptions): string 
     rest = rest.replace(
       VEL_FRAG_TAIL_OUTPUT_LINE,
       VEL_FRAG_TAIL_OCEAN_BLOCK + VEL_FRAG_TAIL_OUTPUT_LINE,
+    );
+  }
+  if (options?.orcaSupply) {
+    rest = rest.replace(
+      VEL_FRAG_TAIL_OUTPUT_LINE,
+      VEL_FRAG_TAIL_ORCA_BLOCK + VEL_FRAG_TAIL_OUTPUT_LINE,
     );
   }
   if (options?.ageFreeForce) {

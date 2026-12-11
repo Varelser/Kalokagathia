@@ -17,7 +17,12 @@
 // chunks is byte-identical to the pre-split VEL_FRAG_MAIN_FORCES
 // (pinned by scripts/phase18-shader-hash.mjs and
 // scripts/phase18-emitter-force-order.test.mjs).
-import { normalizeGpgpuForceOrder } from '../lib/gpgpuForceOrder';
+import {
+  GPGPU_CUSTOM_FORCE_CHUNK_NAME,
+  isFieldKindChunkName,
+  normalizeGpgpuForceOrder,
+  type GpgpuFieldKindChunkName,
+} from '../lib/gpgpuForceOrder';
 import { NEIGHBOR_SELF_SKIP_GLSL, NEIGHBOR_STRIDE_OPEN_GLSL, NEIGHBOR_SUV_GLSL } from '../lib/gpgpuNeighborLoop';
 import { velocitySlopeSamplerReturned } from './gpgpuShaderSimulationVelocityPreamble';
 export const VEL_FRAG_MAIN_FORCES_HEAD = /* glsl */ `  void main() {
@@ -1438,6 +1443,47 @@ export const VEL_FRAG_FORCE_FIELD_INSTANCES_EXT = /* glsl */ `
     // fieldExt variant stands.
     vel += kaloFieldForceExt(pos, vel, attrData, replicaSeed, replicaTime, grpWind, 1.0, 1.0);
 `;
+// XP §4-17 (plan B): per-kind split chunks for placed field
+// instances. Each chunk filters the shared column-data field
+// loop to a single FieldInstanceKind (vortex 0 / well 1 /
+// wind 2 / drag 3 / crown 4), allowing placed fields to
+// interleave freely with built-in force chunks in
+// gpgpuForceOrder. Legacy 'field-instances' remains intact
+// as the combined compatibility alias.
+function makeFieldKindChunk(kindName: string, kindId: number): string {
+  return /* glsl */ `
+    // Field instances — ${kindName} (XP §4-17, plan B): per-kind
+    // slice of the column-data field loop (kind == ${kindId}).
+    vel += kaloFieldForceKind(${kindId}, pos, attrData, replicaSeed, replicaTime, grpWind, 1.0, 1.0);
+`;
+}
+function makeFieldKindChunkExt(kindName: string, kindId: number): string {
+  return /* glsl */ `
+    // Field instances — ${kindName}, extended (XP §4-17, plan B):
+    // per-kind slice of the extended column-data field loop (kind == ${kindId}).
+    vel += kaloFieldForceExtKind(${kindId}, pos, vel, attrData, replicaSeed, replicaTime, grpWind, 1.0, 1.0);
+`;
+}
+export const VEL_FRAG_FORCE_FIELD_KIND_CHUNKS: Record<GpgpuFieldKindChunkName, string> = {
+  'field-vortex': makeFieldKindChunk('vortex', 0),
+  'field-well': makeFieldKindChunk('well', 1),
+  'field-wind': makeFieldKindChunk('wind', 2),
+  'field-drag': makeFieldKindChunk('drag', 3),
+  'field-crown': makeFieldKindChunk('crown', 4),
+};
+export const VEL_FRAG_FORCE_FIELD_KIND_CHUNKS_EXT: Record<GpgpuFieldKindChunkName, string> = {
+  'field-vortex': makeFieldKindChunkExt('vortex', 0),
+  'field-well': makeFieldKindChunkExt('well', 1),
+  'field-wind': makeFieldKindChunkExt('wind', 2),
+  'field-drag': makeFieldKindChunkExt('drag', 3),
+  'field-crown': makeFieldKindChunkExt('crown', 4),
+};
+// XP §4-17 (plan A): opt-in placeholder for custom-force
+// placement inside the main-forces chain. Spliced only when
+// 'custom-force' is explicitly named in gpgpuForceOrder AND
+// a custom snippet is active; default orders keep the
+// historical tail placeholder.
+export const VEL_FRAG_FORCE_CUSTOM_PLACEHOLDER = '    // __CUSTOM_FORCE_CHUNK__\n';
 export const VEL_FRAG_FORCE_SURFACE_TENSION = /* glsl */ `
     // Surface tension, generic form (Layer 1 WP5 phase D):
     // the Akinci two-term law on its OWN neighbour scan —
@@ -1790,6 +1836,20 @@ export const VEL_FRAG_FORCE_FIELD_INSTANCES_EXT_LIVE = VEL_FRAG_FORCE_FIELD_INST
   'grpWind, 1.0, 1.0);',
   'grpWind, grpVortex, grpWell);',
 );
+export const VEL_FRAG_FORCE_FIELD_KIND_CHUNKS_LIVE: Record<GpgpuFieldKindChunkName, string> = {
+  'field-vortex': VEL_FRAG_FORCE_FIELD_KIND_CHUNKS['field-vortex'].replace('grpWind, 1.0, 1.0);', 'grpWind, grpVortex, grpWell);'),
+  'field-well': VEL_FRAG_FORCE_FIELD_KIND_CHUNKS['field-well'].replace('grpWind, 1.0, 1.0);', 'grpWind, grpVortex, grpWell);'),
+  'field-wind': VEL_FRAG_FORCE_FIELD_KIND_CHUNKS['field-wind'].replace('grpWind, 1.0, 1.0);', 'grpWind, grpVortex, grpWell);'),
+  'field-drag': VEL_FRAG_FORCE_FIELD_KIND_CHUNKS['field-drag'].replace('grpWind, 1.0, 1.0);', 'grpWind, grpVortex, grpWell);'),
+  'field-crown': VEL_FRAG_FORCE_FIELD_KIND_CHUNKS['field-crown'].replace('grpWind, 1.0, 1.0);', 'grpWind, grpVortex, grpWell);'),
+};
+export const VEL_FRAG_FORCE_FIELD_KIND_CHUNKS_EXT_LIVE: Record<GpgpuFieldKindChunkName, string> = {
+  'field-vortex': VEL_FRAG_FORCE_FIELD_KIND_CHUNKS_EXT['field-vortex'].replace('grpWind, 1.0, 1.0);', 'grpWind, grpVortex, grpWell);'),
+  'field-well': VEL_FRAG_FORCE_FIELD_KIND_CHUNKS_EXT['field-well'].replace('grpWind, 1.0, 1.0);', 'grpWind, grpVortex, grpWell);'),
+  'field-wind': VEL_FRAG_FORCE_FIELD_KIND_CHUNKS_EXT['field-wind'].replace('grpWind, 1.0, 1.0);', 'grpWind, grpVortex, grpWell);'),
+  'field-drag': VEL_FRAG_FORCE_FIELD_KIND_CHUNKS_EXT['field-drag'].replace('grpWind, 1.0, 1.0);', 'grpWind, grpVortex, grpWell);'),
+  'field-crown': VEL_FRAG_FORCE_FIELD_KIND_CHUNKS_EXT['field-crown'].replace('grpWind, 1.0, 1.0);', 'grpWind, grpVortex, grpWell);'),
+};
 /** The gated unit-N attractor chunk: the unit derivation
  *  (header + uniform rename) applied to the gated unit-1
  *  chunk, so gated units share the gated force law. */
@@ -1964,6 +2024,11 @@ export interface MainForcesVariantOptions {
   // mode resolves on (lib/gpgpuNBodyPhysics:
   // nbodyPhysicsActive).
   nbodyPhysics?: boolean;
+  // XP §4-17 (plan A): spliced only when 'custom-force' is
+  // explicitly named in gpgpuForceOrder and a non-empty
+  // custom snippet is active; default orders keep the
+  // snippet at the tail placeholder.
+  customForce?: boolean;
 }
 
 // B-REM-7 rigid pair (2026-12-04): the head's rigid
@@ -2204,6 +2269,22 @@ export function buildMainForcesFragment(
     if (name === 'attractor-3' && !options?.attractor3) continue;
     if (name === 'attractor-4' && !options?.attractor4) continue;
     if (name === 'field-instances' && !options?.fieldInstances) continue;
+    if (isFieldKindChunkName(name)) {
+      if (!options?.fieldInstances) continue;
+      out += options?.fieldExt
+        ? options?.particleRulesLive
+          ? VEL_FRAG_FORCE_FIELD_KIND_CHUNKS_EXT_LIVE[name]
+          : VEL_FRAG_FORCE_FIELD_KIND_CHUNKS_EXT[name]
+        : options?.particleRulesLive
+          ? VEL_FRAG_FORCE_FIELD_KIND_CHUNKS_LIVE[name]
+          : VEL_FRAG_FORCE_FIELD_KIND_CHUNKS[name];
+      continue;
+    }
+    if (name === GPGPU_CUSTOM_FORCE_CHUNK_NAME) {
+      if (!options?.customForce) continue;
+      out += VEL_FRAG_FORCE_CUSTOM_PLACEHOLDER;
+      continue;
+    }
     if (name === 'rel-drag' && !options?.relDrag) continue;
     if (name === 'meander' && !options?.meanderStandalone) continue;
     if (name === 'surface-tension' && !options?.surfaceTension) continue;

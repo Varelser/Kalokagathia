@@ -4,6 +4,7 @@ import { useThree } from "@react-three/fiber";
 import type { ParticleConfig } from "../types";
 import { buildGeomFrag, buildGeomVert, buildVolumetricFrag, buildVolumetricVert } from "./gpgpuShaders";
 import { ageFreeRotationVariantOn, opacityMapVariantOn, orientChannelVariantOn, pbrGeometryVariantOn, shadowMapVariantOn, spinChannelVariantOn, vellumCrackVariantOn } from "./useGpgpuDrawAssets";
+import { groupMaterialVariantOn } from '../lib/gpgpuGroupMaterialResolve';
 import { PBR_MATERIAL_DEFAULTS } from "../lib/gpgpuPbrMaterial";
 import { buildObjGeomBaseData } from "../lib/objMesh";
 import { SHADOW_CASTER_GEOM_USERDATA } from "../lib/lightShadowMap";
@@ -109,8 +110,8 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
   // variants, the initial state already carries the initial
   // config's variants, and an empty snippet resolves to the
   // variant base string (default = v2.00 GEOM_VERT).
-  const [geomVertShader, setGeomVertShader] = useState(() => buildGeomVert('', { vellumCrack: vellumCrackVariantOn(config), shadowMap: shadowMapVariantOn(config), spinChannel: spinChannelVariantOn(config), orientChannel: orientChannelVariantOn(config), ageFreeRotation: ageFreeRotationVariantOn(config) }));
-  const [geomFragShader, setGeomFragShader] = useState(() => buildGeomFrag('', { vellumCrack: vellumCrackVariantOn(config), shadowMap: shadowMapVariantOn(config), opacityMap: opacityMapVariantOn(config), pbr: pbrGeometryVariantOn(config) }));
+  const [geomVertShader, setGeomVertShader] = useState(() => buildGeomVert('', { vellumCrack: vellumCrackVariantOn(config), shadowMap: shadowMapVariantOn(config), spinChannel: spinChannelVariantOn(config), orientChannel: orientChannelVariantOn(config), ageFreeRotation: ageFreeRotationVariantOn(config), groupMaterials: groupMaterialVariantOn(config) }));
+  const [geomFragShader, setGeomFragShader] = useState(() => buildGeomFrag('', { vellumCrack: vellumCrackVariantOn(config), shadowMap: shadowMapVariantOn(config), opacityMap: opacityMapVariantOn(config), pbr: pbrGeometryVariantOn(config), groupMaterials: groupMaterialVariantOn(config) }));
   const appliedGeomVertCodeRef = useRef<string | null>(null);
   const appliedGeomFragCodeRef = useRef<string | null>(null);
   useEffect(() => {
@@ -130,10 +131,11 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
     const spin = spinChannelVariantOn(config);
     const orient = orientChannelVariantOn(config);
     const ageFreeRotation = ageFreeRotationVariantOn(config);
-    const appliedKey = `${code}\n${crack ? 1 : 0}\n${smap ? 1 : 0}\n${spin ? 1 : 0}\n${orient ? 1 : 0}\n${ageFreeRotation ? 1 : 0}`;
+    const gm = groupMaterialVariantOn(config);
+    const appliedKey = `${code}\n${crack ? 1 : 0}\n${smap ? 1 : 0}\n${spin ? 1 : 0}\n${orient ? 1 : 0}\n${ageFreeRotation ? 1 : 0}\n${gm ? 1 : 0}`;
     if (!code.trim()) {
       if (appliedGeomVertCodeRef.current !== appliedKey) {
-        setGeomVertShader(buildGeomVert('', { vellumCrack: crack, shadowMap: smap, spinChannel: spin, orientChannel: orient, ageFreeRotation }));
+        setGeomVertShader(buildGeomVert('', { vellumCrack: crack, shadowMap: smap, spinChannel: spin, orientChannel: orient, ageFreeRotation, groupMaterials: groupMaterialVariantOn(config) }));
         appliedGeomVertCodeRef.current = appliedKey;
       }
       setGeomCustomVertexGlslStatus({ state: 'inactive' });
@@ -156,11 +158,11 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
         setGeomCustomVertexGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
         return;
       }
-      setGeomVertShader(buildGeomVert(code, { vellumCrack: crack, shadowMap: smap, spinChannel: spin, orientChannel: orient, ageFreeRotation }));
+      setGeomVertShader(buildGeomVert(code, { vellumCrack: crack, shadowMap: smap, spinChannel: spin, orientChannel: orient, ageFreeRotation, groupMaterials: groupMaterialVariantOn(config) }));
       appliedGeomVertCodeRef.current = appliedKey;
       setGeomCustomVertexGlslStatus({ state: 'active' });
     });
-  }, [config.gpgpuGeomCustomVertexEnabled, config.gpgpuGeomCustomVertexCode, config.glslSharedSnippets, config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuShadowMapStrength, config.gpgpuSpinEnabled, config.gpgpuOrientEnabled, config.gpgpuAgeCurveRotationEnabled, config.gpgpuAgeCurveRotationFreeEnabled, gl]);
+  }, [config.gpgpuGeomCustomVertexEnabled, config.gpgpuGeomCustomVertexCode, config.glslSharedSnippets, config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuShadowMapStrength, config.gpgpuSpinEnabled, config.gpgpuOrientEnabled, config.gpgpuAgeCurveRotationEnabled, config.gpgpuAgeCurveRotationFreeEnabled, config.gpgpuGroupsData, config.gpgpuParticleMaterials, gl]);
   useEffect(() => {
     const rawCode = config.gpgpuGeomCustomFragmentEnabled ? config.gpgpuGeomCustomFragmentCode : '';
     // Layer 1 WP11 phase C: shared snippet definitions resolve
@@ -177,10 +179,11 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
     const smap = shadowMapVariantOn(config);
     const omap = opacityMapVariantOn(config);
     const pbr = pbrGeometryVariantOn(config);
-    const appliedKey = `${code}\n${crack ? 1 : 0}\n${smap ? 1 : 0}\n${omap ? 1 : 0}\n${pbr ? 1 : 0}`;
+    const gm = groupMaterialVariantOn(config);
+    const appliedKey = `${code}\n${crack ? 1 : 0}\n${smap ? 1 : 0}\n${omap ? 1 : 0}\n${pbr ? 1 : 0}\n${gm ? 1 : 0}`;
     if (!code.trim()) {
       if (appliedGeomFragCodeRef.current !== appliedKey) {
-        setGeomFragShader(buildGeomFrag('', { vellumCrack: crack, shadowMap: smap, opacityMap: omap, pbr }));
+        setGeomFragShader(buildGeomFrag('', { vellumCrack: crack, shadowMap: smap, opacityMap: omap, pbr, groupMaterials: groupMaterialVariantOn(config) }));
         appliedGeomFragCodeRef.current = appliedKey;
       }
       setGeomCustomFragmentGlslStatus({ state: 'inactive' });
@@ -203,11 +206,11 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
         setGeomCustomFragmentGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
         return;
       }
-      setGeomFragShader(buildGeomFrag(code, { vellumCrack: crack, shadowMap: smap, opacityMap: omap, pbr }));
+      setGeomFragShader(buildGeomFrag(code, { vellumCrack: crack, shadowMap: smap, opacityMap: omap, pbr, groupMaterials: groupMaterialVariantOn(config) }));
       appliedGeomFragCodeRef.current = appliedKey;
       setGeomCustomFragmentGlslStatus({ state: 'active' });
     });
-  }, [config.gpgpuGeomCustomFragmentEnabled, config.gpgpuGeomCustomFragmentCode, config.glslSharedSnippets, config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuShadowMapStrength, config.gpgpuOpacityMapSource, config.gpgpuPbrEnabled, config.gpgpuPbrTarget, gl]);
+  }, [config.gpgpuGeomCustomFragmentEnabled, config.gpgpuGeomCustomFragmentCode, config.glslSharedSnippets, config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuShadowMapStrength, config.gpgpuOpacityMapSource, config.gpgpuPbrEnabled, config.gpgpuPbrTarget, config.gpgpuGroupsData, config.gpgpuParticleMaterials, gl]);
 
   const instGeo = useMemo(() => {
     if (config.gpgpuGeomMode === 'point') return null;
@@ -230,6 +233,13 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
       uVelTex:       { value: null },
       uColor:        { value: new THREE.Color(config.gpgpuColor) },
       uOpacity:      { value: config.gpgpuOpacity },
+      uGmTex0: { value: null },
+      uGmTex1: { value: null },
+      uGmTex2: { value: null },
+      uGmMaskTex: { value: null },
+      uGmEnabled: { value: false },
+      uGmSceneOpacity: { value: 1 },
+      uGmSceneGeomOpacity: { value: 1 },
       uGeomScale:    { value: config.gpgpuBounceRadius * 0.02 },
       uVelocityAlign:{ value: 0 },
       uTime:         { value: 0 },

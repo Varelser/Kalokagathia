@@ -24,7 +24,8 @@ check('footer found', footerStart >= 0);
 check('footer initialises format from the shared store', footer.includes("React.useState<CaptureImageFormat>(() => getCaptureExportOptions().format)"));
 check('footer initialises aspect from the shared store', footer.includes("React.useState<CaptureAspectPreset>(() => getCaptureExportOptions().aspect)"));
 check('footer initialises quality from the shared store', footer.includes("React.useState(() => getCaptureExportOptions().quality)"));
-check('footer still pushes changes to the store', footer.includes('setCaptureExportOptions({ format: captureFormat, aspect: captureAspect, quality: captureQuality })'));
+// Re-pinned by PBR-EXPORT3: the footer effect also pushes aovChannels (unit 3).
+check('footer still pushes changes to the store', footer.includes('setCaptureExportOptions({ format: captureFormat, aspect: captureAspect, quality: captureQuality, aovChannels: captureAov })'));
 check('no unmount reset of the store remains', !footer.includes('setCaptureExportOptions({ ...DEFAULT_CAPTURE_EXPORT_OPTIONS })'));
 check('chrome file no longer references the defaults constant', !chrome.includes('DEFAULT_CAPTURE_EXPORT_OPTIONS'));
 check('chrome imports getCaptureExportOptions', chrome.includes("import { getCaptureExportOptions, setCaptureExportOptions } from './sceneCapture';"));

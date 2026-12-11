@@ -21,6 +21,11 @@ export interface OrcaAgentState {
   preferredVelocity: OrcaVec2;
   radius: number;
   maxSpeed: number;
+  /** E04-S1b: whether this agent performs its own ORCA
+   *  correction. While false, the OTHER side takes the full
+   *  share (1.0) against this agent instead of half. Absent
+   *  reads as true (the S1a registered form). */
+  reciprocates?: boolean;
 }
 
 export interface OrcaParams {
@@ -62,6 +67,7 @@ export function orcaLineForPair(
   other: OrcaAgentState,
   timeHorizon: number,
   timeStep: number,
+  share = 0.5,
 ): OrcaLine {
   const relPos = sub(other.position, self.position);
   const relVel = sub(self.velocity, other.velocity);
@@ -120,7 +126,7 @@ export function orcaLineForPair(
   }
 
   return {
-    point: [self.velocity[0] + 0.5 * u[0], self.velocity[1] + 0.5 * u[1]],
+    point: [self.velocity[0] + share * u[0], self.velocity[1] + share * u[1]],
     direction,
   };
 }
@@ -289,7 +295,7 @@ export function orcaComputeVelocity(
   const lines: OrcaLine[] = [];
   for (let j = 0; j < agents.length; j++) {
     if (j === selfIndex) continue;
-    lines.push(orcaLineForPair(self, agents[j], params.timeHorizon, timeStep));
+    lines.push(orcaLineForPair(self, agents[j], params.timeHorizon, timeStep, agents[j].reciprocates === false ? 1 : 0.5));
   }
   const result: OrcaVec2 = [0, 0];
   const failLine = linearProgram2(lines, self.maxSpeed, self.preferredVelocity, false, result);

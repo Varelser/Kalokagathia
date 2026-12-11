@@ -17,7 +17,8 @@
     "react-use-measure": "2.1.1",
     "three": "^0.187.0",
     "three-stdlib": "^2.36.1",
-    "webm-muxer": "^5.1.4"
+    "webm-muxer": "^5.1.4",
+    "zstddec": "^0.3.4"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -101,5 +102,5 @@
     "verify:sweep-cases": "node scripts/headless-sweep-cases-generate.mjs"
   },
   "type": "module",
-  "version": "2.48.0"
+  "version": "2.49.0"
 }

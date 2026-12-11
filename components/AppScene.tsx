@@ -87,6 +87,7 @@ import { EMPTY_PYRO_GRID_FOG_FEED, type PyroGridFogFeed } from '../lib/pyroGrid'
 import { AppScenePostFx } from './AppScenePostFx';
 import { SceneDepthCapture } from './SceneDepthCapture';
 import { PrevCameraMatrixCapture } from './PrevCameraMatrixCapture';
+import { SharedFrameIndexDriver } from './SharedFrameIndexDriver';
 import { TaaJitterCapture } from './TaaJitterCapture';
 import { OitAccumulationCapture } from './OitAccumulationCapture';
 import { LightShadowCapture } from './LightShadowCapture';
@@ -347,6 +348,15 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
         isInteractingRef={isInteractingRef}
         isPlaying={isPlaying}
       />
+      {/* Shared frame index driver (FIX-RESTIR-FRAME-INDEX):
+          mounted ahead of every consumer of the shared frame
+          index (the TAA jitter capture, the previous-camera
+          retention, the pyro volume systems and the SVGF / TAA
+          passes), so the index advances exactly once per frame
+          before anyone reads it. Only the main scene drives it;
+          preview scenes (deterministicRenderEnabled={false})
+          never advance the shared index. */}
+      {deterministicRenderEnabled && <SharedFrameIndexDriver />}
       {/* TAA sub-pixel jitter (next-term plan 2, TAA track):
           mounted only while the TAA key stands, immediately
           after the rig and immediately BEFORE the previous-

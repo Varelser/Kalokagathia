@@ -31,6 +31,7 @@ import {
   gpuTimestampDiagArmed,
   noteGpuStepTimerCreated,
   type GpuStepTimer,
+  type GpuTimestampSectionId,
 } from './gpuTimestampDiag';
 import {
   FLIP3D_VISCOSITY_ITERATIONS,
@@ -67,6 +68,14 @@ import {
   sphGridPlanKey,
   type WebgpuSphGridState,
 } from './webgpuSphGrid';
+import {
+  createSphGridReuseState,
+  decideSphGridReuse,
+  invalidateSphGridReuse,
+  noteSphGridBuilt,
+  noteSphGridReused,
+  type SphGridReuseState,
+} from './webgpuSphGridReuse';
 import {
   consumeSphJudgeCountersReadback,
   createWebgpuSphState,
@@ -4610,6 +4619,22 @@ const POS_UNIFORM_BYTES = 128;
 // reports device-health events (audit fix 2).
 let latestWebgpuDevice: GPUDevice | null = null;
 
+/** The latest initialised device (null after it is destroyed).
+ * Exposed for diagnostics and for the lazy-init unit's tests. */
+export function getLatestWebgpuDevice(): GPUDevice | null {
+  return latestWebgpuDevice;
+}
+
+// WEBGPU-LAZY-INIT: how many times initWebGPUCompute has been
+// entered this session. The lazy gate's acceptance check reads
+// this from the browser (a WebGL scene must leave it at 0);
+// nothing in the product consumes it.
+let webgpuInitCallCount = 0;
+
+export function getWebGPUInitCallCount(): number {
+  return webgpuInitCallCount;
+}
+
 export async function initWebGPUCompute(
   texSize: number,
   initialPos: Float32Array,
@@ -4617,6 +4642,7 @@ export async function initWebGPUCompute(
   morphData?: Float32Array | null,
   morphNormalData?: Float32Array | null,
 ): Promise<WebGPUComputeState | null> {
+  webgpuInitCallCount++;
   if (!navigator.gpu) return null;
   let adapter: GPUAdapter | null;
   try {
@@ -5559,6 +5585,14 @@ export interface WebGPUForceParams {
   // (lib/webgpuSphGrid.ts). Absent / false = the stock
   // sampled supply, bit-identical. WebGPU route only.
   sphAdaptiveEnabled?: boolean;
+  // C-group C7 key-ification (plan A): the particle Sleeping
+  // calm threshold (lib/webgpuSleeping.ts sleepSpeed), driven
+  // by the registry key gpgpuParticleSleepSpeed (default 2.5,
+  // resolved by the scene passes). Absent = the sleeping
+  // state's stored config stands (the module default, whose
+  // sleepSpeed is the same 2.5), so default behaviour is
+  // unchanged.
+  particleSleepSpeed?: number;
   vFieldEnabled: boolean; vFieldType: number; vFieldStrength: number; vFieldScale: number;
   springEnabled: boolean; springStrength: number;
   sdfEnabled: boolean; sdfShape: number; sdfX: number; sdfY: number; sdfZ: number; sdfSize: number; sdfBounce: number;
@@ -6369,6 +6403,19 @@ export function stepWebGPUCompute(
   const stepTimer = state.gpuStepTimer ?? null;
   const stepTiming = Boolean(stepTimer && gpuTimestampDiagArmed());
 
+  // GPUTIMER-01: per-section descriptors (G1..G8). Each helper
+  // returns `undefined` while unarmed, so every pass below keeps
+  // its pre-GPUTIMER-01 descriptor shape; while armed it hands
+  // the timer's writes for that section — both edges for a
+  // single-pass section, the begin edge for the first pass of a
+  // multi-pass section, the end edge for its last pass.
+  const tsSectionDesc = (section: GpuTimestampSectionId): GPUComputePassDescriptor | undefined =>
+    stepTiming ? { timestampWrites: stepTimer!.sectionWrites(section) } : undefined;
+  const tsBeginDesc = (section: GpuTimestampSectionId): GPUComputePassDescriptor | undefined =>
+    stepTiming ? { timestampWrites: stepTimer!.sectionBeginWrites(section) } : undefined;
+  const tsEndDesc = (section: GpuTimestampSectionId): GPUComputePassDescriptor | undefined =>
+    stepTiming ? { timestampWrites: stepTimer!.sectionEndWrites(section) } : undefined;
+
   let fluidReadBuf: GPUBuffer = state.fluidDummyBuf;
   if (fluidOn) {
     ensureFluidGrid(state);
@@ -6382,7 +6429,7 @@ export function stepWebGPUCompute(
         { binding: 2, resource: { buffer: fOut } },
       ],
     });
-    const fluidPass = enc.beginComputePass();
+    const fluidPass = enc.beginComputePass(tsSectionDesc('fluid'));
     fluidPass.setPipeline(state.fluidPipeline);
     fluidPass.setBindGroup(0, fluidBG);
     fluidPass.dispatchWorkgroups(WEBGPU_FLUID_SIZE / 8, WEBGPU_FLUID_SIZE / 8);
@@ -6504,7 +6551,7 @@ export function stepWebGPUCompute(
       return id;
     };
     const flipBgCache = new Map<string, GPUBindGroup>();
-    const gridPass = (pipeline: GPUComputePipeline, slot: number, bufs: GPUBuffer[], workgroups: number) => {
+    const gridPass = (pipeline: GPUComputePipeline, slot: number, bufs: GPUBuffer[], workgroups: number, tsDesc?: GPUComputePassDescriptor) => {
       const cacheKey = `${flipBgId(pipeline)}|${slot}|${bufs.map((b) => flipBgId(b)).join(',')}`;
       let bg = flipBgCache.get(cacheKey);
       if (!bg) {
@@ -6517,7 +6564,7 @@ export function stepWebGPUCompute(
         });
         flipBgCache.set(cacheKey, bg);
       }
-      const pass = enc.beginComputePass();
+      const pass = enc.beginComputePass(tsDesc);
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, bg);
       pass.dispatchWorkgroups(workgroups);
@@ -6537,7 +6584,11 @@ export function stepWebGPUCompute(
     enc.clearBuffer(grid.demTransferI);
 
     // 1. P2G splat (fixed-point scatter, see FLIP3D_SPLAT_WGSL).
-    gridPass(P.splat, 0, [posIn, velIn, grid.transferI, state.demKindBuf], Math.ceil(N / 64));
+    // GPUTIMER-01: the FLIP section's begin write rides this
+    // first pass of the block; its end write rides the last one
+    // (the gradient subtraction below). Middle passes carry no
+    // timestamp writes.
+    gridPass(P.splat, 0, [posIn, velIn, grid.transferI, state.demKindBuf], Math.ceil(N / 64), tsBeginDesc('flip'));
 
     // 1b. WC-KI1 wiring: the DEM deposit (FLIP-block-owned, see
     // FLIP3D_DEPOSIT_WGSL) — DEM-owned particles' momentum
@@ -6622,7 +6673,7 @@ export function stepWebGPUCompute(
     // 8. Gradient subtraction into a velocity buffer that is
     // not the live one.
     const projected: GPUBuffer = velLive === grid.velA ? grid.velB : grid.velA;
-    gridPass(P.subtract, 6, [velLive, presIn, phiBuf, projected], texelGroups);
+    gridPass(P.subtract, 6, [velLive, presIn, phiBuf, projected], texelGroups, tsEndDesc('flip'));
     grid.velPingIsA = projected === grid.velA;
     grid.framesStepped += 1;
     setFlip3dRuntimeStatus({
@@ -6685,7 +6736,7 @@ export function stepWebGPUCompute(
           { binding: 5, resource: { buffer: next } },
         ],
       });
-      const repPass = enc.beginComputePass();
+      const repPass = enc.beginComputePass(tsSectionDesc('replica'));
       repPass.setPipeline(rep.pipeline);
       repPass.setBindGroup(0, repBind);
       repPass.dispatchWorkgroups(Math.ceil(N / 64));
@@ -6734,7 +6785,7 @@ export function stepWebGPUCompute(
             { binding: 5, resource: { buffer: fx.outBuf } },
           ],
         });
-        const fxPass = enc.beginComputePass();
+        const fxPass = enc.beginComputePass(tsSectionDesc('fx'));
         fxPass.setPipeline(fx.pipeline);
         fxPass.setBindGroup(0, fxBind);
         fxPass.dispatchWorkgroups(Math.ceil(N / 64));
@@ -6777,28 +6828,72 @@ export function stepWebGPUCompute(
   if (f && f.sphEnabled && f.sphAdaptiveEnabled) {
     sphGrid = ensureWebGPUSphGrid(state, f.sphRadius, bounceRadius);
     if (sphGrid) {
-      sphStatsCopyQueued = !sphGrid.statsPending;
-      encodeSphGridBuild(sphGrid, enc, posIn, sphStatsCopyQueued);
-      // Adaptive SPH stage 2 (lib/webgpuSphState.ts):
-      // the split / merge judge runs over the grid just
-      // built and the positions it was built from, so
-      // its classification reads the same neighbour
-      // supply as the velocity pass below. The judge is
-      // classification only — nothing consumes its
-      // candidates until stage 3, and its counters are
-      // published through the diag surface
-      // (getWebGPUSphJudgeStats). The state init is
-      // encoded once, on the first adaptive frame,
-      // before the first judge. If the state cannot be
-      // created the step simply runs without the judge;
-      // the force path is unaffected either way.
-      const sphState = ensureWebGPUSphState(state, f.sphRadius);
-      if (sphState) {
-        if (!sphState.initialized) encodeSphStateInit(sphState, enc);
-        sphJudgeCountersCopyQueued = !sphState.countersPending;
-        encodeSphJudge(sphState, enc, sphGrid, posIn, sphJudgeCountersCopyQueued);
+      // Candidate 30 part 2 (cross-step grid reuse, the
+      // design-A twin in lib/webgpuSphGridReuse): while
+      // the theoretical displacement bound stays under
+      // half the plan's skin and no position writer
+      // outside the bound stands, the previous step's
+      // grid may stand, and the build — and the judge,
+      // which by design reads the grid built this step —
+      // is skipped. Every other step, and every step
+      // while the bound cannot be proven (on this route
+      // the common case; see the module header), builds
+      // exactly as stock.
+      const sphReuseState = getSphGridReuseState(state);
+      const sphDecision = decideSphGridReuse(sphReuseState, {
+        planKey: sphGrid.planKey,
+        gridToken: sphGrid,
+        dt: delta,
+        maxSpeed: 0,
+        posSpeed: speed,
+        cellSize: sphGrid.plan.cellSize,
+        sphRadius: f.sphRadius,
+        blocked: Boolean(
+          f.ageEnabled || f.particleRuleKillEnabled || f.liveRuleKillEnabled || f.liveRuleTrueKillEnabled
+          || f.sdfEnabled || f.verletEnabled || f.ruleVelFxEnabled
+          || (f.mouseEnabled && f.mouseMode === 3)
+          // A build that dropped registrations (cell
+          // overflow) already serves an incomplete pair
+          // set; reuse would extend that window, so an
+          // overflowed last build blocks reuse until a
+          // clean build stands (the premise check's
+          // stats-counter monitoring condition).
+          || sphGrid.statsCache.overflowDrops > 0,
+        ),
+      });
+      if (sphDecision === 'reuse') {
+        noteSphGridReused(sphReuseState, delta);
+      } else {
+        sphStatsCopyQueued = !sphGrid.statsPending;
+        encodeSphGridBuild(sphGrid, enc, posIn, sphStatsCopyQueued);
+        noteSphGridBuilt(sphReuseState, sphGrid.planKey, sphGrid);
+        // Adaptive SPH stage 2 (lib/webgpuSphState.ts):
+        // the split / merge judge runs over the grid just
+        // built and the positions it was built from, so
+        // its classification reads the same neighbour
+        // supply as the velocity pass below. The judge is
+        // classification only — nothing consumes its
+        // candidates until stage 3, and its counters are
+        // published through the diag surface
+        // (getWebGPUSphJudgeStats). The state init is
+        // encoded once, on the first adaptive frame,
+        // before the first judge. If the state cannot be
+        // created the step simply runs without the judge;
+        // the force path is unaffected either way.
+        const sphState = ensureWebGPUSphState(state, f.sphRadius);
+        if (sphState) {
+          if (!sphState.initialized) encodeSphStateInit(sphState, enc);
+          sphJudgeCountersCopyQueued = !sphState.countersPending;
+          encodeSphJudge(sphState, enc, sphGrid, posIn, sphJudgeCountersCopyQueued);
+        }
       }
     }
+  } else {
+    // The adaptive path stood down this step: positions
+    // keep moving without the grid being consumed, so a
+    // standing grid must not survive into a later step
+    // (the design-A wiring's !sortWanted discipline).
+    invalidateSphGridReuseFor(state);
   }
 
   // Velocity pass
@@ -6837,7 +6932,7 @@ export function stepWebGPUCompute(
     layout: activeVelPipeline.getBindGroupLayout(0),
     entries: velEntries,
   });
-  const velPass = enc.beginComputePass(stepTiming ? { timestampWrites: stepTimer!.beginWrites() } : undefined);
+  const velPass = enc.beginComputePass(tsSectionDesc('velocity'));
   velPass.setPipeline(activeVelPipeline);
   velPass.setBindGroup(0, velBG);
   velPass.dispatchWorkgroups(Math.ceil(N / 64));
@@ -6872,6 +6967,18 @@ export function stepWebGPUCompute(
   // While the gate is off nothing here dispatches and
   // default behaviour is unchanged.
   if (state.sleepingConsumption && state.sleeping && state.sleepingConsumer && delta > 0) {
+    // C-group C7 key-ification (plan A): the calm threshold is
+    // key-driven. The resolved key value is applied to the
+    // state's stored config at this single encode site, so
+    // the params write in encodeSleepingStep carries it.
+    // Absent (or not a finite non-negative number) the stored
+    // config stands — its sleepSpeed is the module default
+    // 2.5, the key's default — so default behaviour is
+    // bit-identical.
+    if (f && typeof f.particleSleepSpeed === 'number'
+      && Number.isFinite(f.particleSleepSpeed) && f.particleSleepSpeed >= 0) {
+      state.sleeping.config.sleepSpeed = f.particleSleepSpeed;
+    }
     encodeSleepingStep(device, state.sleeping, enc, {
       dt: delta, velocities: velOut, velOut,
     });
@@ -6904,7 +7011,7 @@ export function stepWebGPUCompute(
         { binding: 6, resource: (state.liveRep?.tex ?? state.liveDummyTex).createView() },
       ],
     });
-    const posPass = enc.beginComputePass(stepTiming ? { timestampWrites: stepTimer!.endWrites() } : undefined);
+    const posPass = enc.beginComputePass(tsSectionDesc('position'));
     posPass.setPipeline(posPipeline);
     posPass.setBindGroup(0, posBG);
     posPass.dispatchWorkgroups(Math.ceil(N / 64));
@@ -7009,8 +7116,8 @@ export function stepWebGPUCompute(
             ...bufs.map((buffer, i) => ({ binding: i + 1, resource: { buffer } })),
           ],
         });
-        const dispatchDem = (pipeline: GPUComputePipeline, bg: GPUBindGroup, groups: number) => {
-          const pass = enc.beginComputePass();
+        const dispatchDem = (pipeline: GPUComputePipeline, bg: GPUBindGroup, groups: number, tsDesc?: GPUComputePassDescriptor) => {
+          const pass = enc.beginComputePass(tsDesc);
           pass.setPipeline(pipeline);
           pass.setBindGroup(0, bg);
           pass.dispatchWorkgroups(groups);
@@ -7027,7 +7134,10 @@ export function stepWebGPUCompute(
           enc.copyBufferToBuffer(posIn, 0, ds.prevPosBuf, 0, N * 16);
           ds.prevSeeded = true;
         }
-        dispatchDem(P.lifecycle, makeDemBindGroup(P.lifecycle, [posIn, velOut, posOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.prevPosBuf, ds.quatBuf, sleepBuf, state.demKindBuf]), particleGroups256);
+        // GPUTIMER-01: the DEM section's begin write rides the
+        // lifecycle pass (the group's first pass); its end write
+        // rides the finalize pass below (the group's last).
+        dispatchDem(P.lifecycle, makeDemBindGroup(P.lifecycle, [posIn, velOut, posOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.prevPosBuf, ds.quatBuf, sleepBuf, state.demKindBuf]), particleGroups256, tsBeginDesc('dem'));
         // WC-KI1 wiring: the boundary application — once per
         // frame step, after the lifecycle (the velocities it
         // leaves are in the physical form) and before the
@@ -7078,7 +7188,7 @@ export function stepWebGPUCompute(
           dispatchDem(P.force, forceBG, Math.ceil(subTotal / 128));
           dispatchDem(P.integrate, integrateBG, particleGroups256);
         }
-        dispatchDem(P.finalize, makeDemBindGroup(P.finalize, [posOut, velOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, state.demKindBuf]), particleGroups256);
+        dispatchDem(P.finalize, makeDemBindGroup(P.finalize, [posOut, velOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, state.demKindBuf]), particleGroups256, tsEndDesc('dem'));
         enc.copyBufferToBuffer(posOut, 0, ds.prevPosBuf, 0, N * 16);
         demRan = true;
         ds.framesStepped += 1;
@@ -7142,8 +7252,8 @@ export function stepWebGPUCompute(
           ...bufs.map((buffer, i) => ({ binding: i + 1, resource: { buffer } })),
         ],
       });
-      const dispatchMpm = (pipeline: GPUComputePipeline, bg: GPUBindGroup, groups: number) => {
-        const pass = enc.beginComputePass();
+      const dispatchMpm = (pipeline: GPUComputePipeline, bg: GPUBindGroup, groups: number, tsDesc?: GPUComputePassDescriptor) => {
+        const pass = enc.beginComputePass(tsDesc);
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, bg);
         pass.dispatchWorkgroups(groups);
@@ -7154,8 +7264,13 @@ export function stepWebGPUCompute(
       // (the DEM lifecycle's seeding role).
       enc.copyBufferToBuffer(posIn, 0, posOut, 0, N * 16);
       enc.copyBufferToBuffer(velIn, 0, velOut, 0, N * 16);
-      if (ms.needsInit || !ms.wasActive) {
-        dispatchMpm(P.init, makeMpmBindGroup(P.init, [ms.stateFBuf, ms.stateCBuf]), particleGroups64);
+      // GPUTIMER-01: the MPM section's begin write rides the
+      // group's first pass — the init pass when it runs, the
+      // first substep's p2g otherwise; its end write rides the
+      // last substep's g2p.
+      const mpmInitRuns = ms.needsInit || !ms.wasActive;
+      if (mpmInitRuns) {
+        dispatchMpm(P.init, makeMpmBindGroup(P.init, [ms.stateFBuf, ms.stateCBuf]), particleGroups64, tsBeginDesc('mpm'));
         ms.needsInit = false;
       }
       const nodeCount = mpm!.gridDimX * mpm!.gridDimY * mpm!.gridDimZ;
@@ -7177,8 +7292,8 @@ export function stepWebGPUCompute(
           { binding: 1, resource: { buffer: ms.sparseIndirectBuf } },
         ],
       });
-      const dispatchMpmIndirect = (pipeline: GPUComputePipeline, bg: GPUBindGroup, indirectBuf: GPUBuffer) => {
-        const pass = enc.beginComputePass();
+      const dispatchMpmIndirect = (pipeline: GPUComputePipeline, bg: GPUBindGroup, indirectBuf: GPUBuffer, tsDesc?: GPUComputePassDescriptor) => {
+        const pass = enc.beginComputePass(tsDesc);
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, bg);
         pass.dispatchWorkgroupsIndirect(indirectBuf, 0);
@@ -7199,10 +7314,10 @@ export function stepWebGPUCompute(
         // No full-buffer clear: the grid pass clears each
         // touched node's accumulation itself (HOTSPOT-03), and
         // untouched nodes are already zero.
-        dispatchMpm(P.p2g, p2gBG, particleGroups64);
+        dispatchMpm(P.p2g, p2gBG, particleGroups64, !mpmInitRuns && s === 0 ? tsBeginDesc('mpm') : undefined);
         dispatchMpm(P.prepGrid, prepBG, 1);
         dispatchMpmIndirect(P.grid, gridBG, ms.sparseIndirectBuf);
-        dispatchMpm(P.g2p, g2pBG, particleGroups64);
+        dispatchMpm(P.g2p, g2pBG, particleGroups64, s === mpm!.substeps - 1 ? tsEndDesc('mpm') : undefined);
       }
       ms.sparseEpochSubsteps += mpm!.substeps;
       mpmRan = true;
@@ -7221,6 +7336,13 @@ export function stepWebGPUCompute(
   if (!demRan && !mpmRan && !posPassRan) {
     runPositionPass();
   }
+
+  // Candidate 30 part 2: the DEM / MPM groups write
+  // positions outside the velocity bound the SPH grid
+  // reuse decision relies on, so a step in which either
+  // group ran voids any standing SPH grid reuse before
+  // the next step's decision.
+  if (demRan || mpmRan) invalidateSphGridReuseFor(state);
 
   // FLIP 3D (Phase 26): publish this step's projected / base
   // pair into the coupling textures — after the velocity pass
@@ -7974,8 +8096,9 @@ export function getWebGPUFreeList(state: WebGPUComputeState): WebgpuFreeListStat
 
 /** Foundation Ki-10 (wave C): lazily create the particle
  * Sleeping state machine state (capacity = the particle
- * pool size, texSize^2; thresholds are the module's
- * internal constants). No existing pass consumes it yet
+ * pool size, texSize^2; thresholds start from the module's
+ * defaults — sleepSpeed is key-driven (C-group C7)). No
+ * existing pass consumes it yet
  * and the frame loop never ensures it, so a state whose
  * consumers never call this allocates nothing and
  * dispatches nothing. */
@@ -8057,6 +8180,23 @@ function ensureWebGPUSphVelPipeline(state: WebGPUComputeState): GPUComputePipeli
     state.sphVelPipeline = null;
   }
   return state.sphVelPipeline;
+}
+
+// Candidate 30 part 2 (cross-step SPH grid reuse): one
+// decision state per compute state, keyed by the state
+// object (a new compute state starts cold and builds).
+// The state only ever SKIPS a grid build while the
+// displacement bound in lib/webgpuSphGridReuse holds;
+// every in-doubt step builds exactly as stock.
+const sphGridReuseStates = new WeakMap<WebGPUComputeState, SphGridReuseState>();
+function getSphGridReuseState(state: WebGPUComputeState): SphGridReuseState {
+  let st = sphGridReuseStates.get(state);
+  if (!st) { st = createSphGridReuseState(); sphGridReuseStates.set(state, st); }
+  return st;
+}
+function invalidateSphGridReuseFor(state: WebGPUComputeState): void {
+  const st = sphGridReuseStates.get(state);
+  if (st) invalidateSphGridReuse(st);
 }
 
 /** Adaptive SPH stage 1: ensure the SPH grid state for
@@ -8376,4 +8516,15 @@ export function destroyWebGPUCompute(state: WebGPUComputeState): void {
   if (state.sleeping) destroyWebgpuSleeping(state.sleeping);
   if (state.sphGrid) destroyWebgpuSphGrid(state.sphGrid);
   if (state.sphState) destroyWebgpuSphState(state.sphState);
+  // WEBGPU-LAZY-INIT (lifecycle): the device itself is part of
+  // the state's lifecycle. Until now the buffers and textures
+  // were destroyed but the GPUDevice was left for the GC, and
+  // latestWebgpuDevice kept a strong reference to it past the
+  // last destroy. Release the reference first (the lost
+  // handler ignores non-latest devices and 'destroyed'
+  // losses, so this cannot trigger a spurious recovery), then
+  // destroy the device; the step timer's query set and buffers
+  // are device-owned and are invalidated with it.
+  if (latestWebgpuDevice === state.device) latestWebgpuDevice = null;
+  state.device.destroy();
 }

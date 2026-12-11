@@ -1,7 +1,7 @@
 import React from 'react';
 import type { ParticleConfig } from '../types';
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
-import { parsePyroSources } from '../lib/pyroSources';
+import { parsePyroSources, pyroSourceColliderRef } from '../lib/pyroSources';
 import {
   PYRO_SOURCE_WINDOW_NAME,
   buildPyroSourceWindowSlice,
@@ -28,10 +28,11 @@ interface PyroSourcesRowProps {
  * it owns the config and answers the window's patches.
  */
 export const PyroSourcesRow: React.FC<PyroSourcesRowProps> = ({ config, updateConfig }) => {
-  const count = React.useMemo(
-    () => parsePyroSources(config.gpgpuPyroSources).length,
-    [config.gpgpuPyroSources],
-  );
+  const { count, colliderRefCount } = React.useMemo(() => {
+    const parsed = parsePyroSources(config.gpgpuPyroSources);
+    const refs = parsed.filter((s) => pyroSourceColliderRef(s) !== 'none').length;
+    return { count: parsed.length, colliderRefCount: refs };
+  }, [config.gpgpuPyroSources]);
   const [windowOpen, setWindowOpen] = React.useState(false);
   const [status, setStatus] = React.useState('');
   const windowRef = React.useRef<Window | null>(null);
@@ -138,7 +139,11 @@ export const PyroSourcesRow: React.FC<PyroSourcesRowProps> = ({ config, updateCo
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between">
         <span className="text-xs text-neutral-300">
-          放出源リスト: {count > 0 ? `${count} 件（リストが有効）` : '未使用（従来の単一源）'}
+          放出源リスト: {count > 0
+            ? (colliderRefCount > 0
+              ? `${count} 件（うちコライダ共有 ${colliderRefCount} 件）`
+              : `${count} 件（リストが有効）`)
+            : '未使用（従来の単一源）'}
         </span>
         {windowOpen ? (
           <span className="flex gap-1">

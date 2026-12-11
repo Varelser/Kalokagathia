@@ -44,9 +44,10 @@ import type { DataTable } from './dataTable';
  */
 
 export const ATTR_BIN_BYTES_PER_POINT = 16;
-/** Flagship texture capacity (1024 × 1024): the largest cloud
- *  the renderer can address, and this path's point cap. */
-export const ATTR_BIN_MAX_POINTS = 1_048_576;
+/** GS-14 stage-2 registration cap (10,000,000 points): the
+ *  largest cloud this dedicated path accepts. The renderer's
+ *  grid capacity is a separate limit and is unchanged. */
+export const ATTR_BIN_MAX_POINTS = 10_000_000;
 export const ATTR_BIN_COLUMNS: readonly string[] = ['x', 'y', 'z', 'intensity'];
 
 const FLOATS_PER_POINT = 4;

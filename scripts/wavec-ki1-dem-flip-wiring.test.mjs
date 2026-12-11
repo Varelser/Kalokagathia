@@ -300,6 +300,10 @@ const makeFakeDevice = () => {
       device.bindGroupLog.push(desc.entries.map((e) => e.resource.buffer));
       return { desc };
     },
+    // WEBGPU-LAZY-INIT follow-up: destroyWebGPUCompute now
+    // destroys the device itself; the fake device carries
+    // the spec-guaranteed method (no assertion changes).
+    destroy() {},
     createCommandEncoder() {
       return {
         beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }),

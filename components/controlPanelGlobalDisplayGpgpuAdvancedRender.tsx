@@ -357,6 +357,13 @@ const SpriteImageBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, u
           {t('global.gpgpuAdvancedRender.oitNote')}
         </div>
       </div>
+      <div className="mt-2 border-t border-white/10 pt-2">
+        <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuAdvancedRender.atlasHeading')}</div>
+        <Toggle label="Point Cloud Atlas" value={config.gpgpuAttrCloudAtlasEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuAttrCloudAtlasEnabled', v)} />
+        <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+          {t('global.gpgpuAdvancedRender.atlasNote')}
+        </div>
+      </div>
     </div>
   );
 };

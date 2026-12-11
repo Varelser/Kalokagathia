@@ -20,12 +20,18 @@ export interface CaptureExportOptions {
   aspect: CaptureAspectPreset;
   /** 0..1, used only by the lossy formats (jpeg / webp). */
   quality: number;
+  /** Export wiring unit 3: AOV channel keys to save
+   *  alongside the beauty on the PT export path (subset of
+   *  PBR_EXPORT_AOV_CHANNELS keys). Transient UI state, not
+   *  a config key; the raster path ignores it. */
+  aovChannels: string[];
 }
 
 export const DEFAULT_CAPTURE_EXPORT_OPTIONS: CaptureExportOptions = {
   format: 'png',
   aspect: 'original',
   quality: 0.92,
+  aovChannels: [],
 };
 
 export interface CaptureFormatSpec {

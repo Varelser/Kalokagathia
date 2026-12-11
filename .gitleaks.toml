@@ -251,3 +251,30 @@ fingerprints = [
 paths = [
   "lib/gpuTier\\.ts",
 ]
+
+# Exception 8 (added 2026-12-11, v2.49.0 shipment; synced from the
+# product tree's Exception 2, added 2026-12-10 in the WC-KI11
+# integration):
+#   lib/ki11Bridge.ts:generic-api-key:70
+#   The flagged line is
+#     const ASSIGNMENTS_STORAGE_KEY = 'kalokagathia.ki11Assignments.v1';
+#   which is the localStorage key NAME used to persist the live-bridge
+#   (Ki-11) channel assignment table in the browser. It is not a
+#   credential, token or API key; the generic-api-key rule matched the
+#   identifier/value shape only. False positive, verified by reading
+#   the source and by the WC-KI11 submission record (2026-12-09).
+#   Same class as Exception 1 (AppRootLayout.tsx localStorage key
+#   name). The file is new in this shipment (WC-KI11), and the
+#   product tree's .gitleaks.toml carries the same entry as its
+#   Exception 2; this sync keeps the clone's config equivalent for
+#   the shipment commit.
+
+[[allowlists]]
+description = "Audited false positive: localStorage key name in ki11Bridge.ts (not a credential)."
+condition = "AND"
+fingerprints = [
+  "lib/ki11Bridge.ts:generic-api-key:70",
+]
+paths = [
+  "lib/ki11Bridge\\.ts",
+]

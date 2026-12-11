@@ -1,6 +1,7 @@
 import type { ParticleConfig } from './config';
 import type { PresetSequenceItem } from './sequence';
 import type { UserParameterDeclaration } from '../lib/userParameters';
+import type { PresetReuseUnitsBundle } from '../lib/presetReuseUnits';
 
 export interface PresetRecord {
   id: string;
@@ -28,4 +29,7 @@ export interface PresetLibraryData {
   sequenceLoopEnabled: boolean;
   presets: PresetRecord[];
   presetSequence: PresetSequenceItem[];
+  /** Named reuse units bundled with the library export. Optional and
+   *  additive: files without it load unchanged. */
+  reuseUnits?: PresetReuseUnitsBundle;
 }

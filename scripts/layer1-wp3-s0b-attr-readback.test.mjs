@@ -98,7 +98,10 @@ check('info reports finalStage', scene.includes('finalStage: ctx.attrFinalStage,
 check('attr readback buffer is a dedicated diag ref', scene.includes('const diagAttrBufRef = useRef<Float32Array | null>(null);'));
 
 // (e) invariance
-check('consumer draw hand-off unchanged', scene.includes('const drawAttrTex = ruleAttrWriteTextureRef.current ?? attrFinalTexture ?? attrTexRef.current;'));
+check('consumer draw hand-off unchanged', scene.includes('const drawAttrBase = simZoneOnlyFeedback ? attrTexRef.current : (attrFinalTexture ?? attrTexRef.current);') && scene.includes('const drawAttrTex = ruleAttrWriteTextureRef.current ?? drawAttrBase;'));
+// Pin follow-up (BATCH3-U8 blender-sim-zone landing, 2026-12-10):
+// drawAttrTex now goes through drawAttrBase (sim-zone-only feedback
+// keeps the initial bake texture); the hand-off value is unchanged.
 check('consumer sim hand-off unchanged', scene.includes('const consumerAttrTex = ruleAttrWriteTextureRef.current ?? simAttrTex;'));
 check('hook still gated on ?diag=1', scene.includes("new URLSearchParams(window.location.search).get('diag') !== '1') return;"));
 check('readback lives only in scene + diagnostic + pass files',

@@ -38,6 +38,11 @@
  *     thresholds are configuration, and calibration against real
  *     SPH scenes is listed as remaining work in the README. No
  *     claim is made that 2.5 is the right particle value.
+ *     (After the scene ladder ran, the C-group C7 key-ification
+ *     made sleepSpeed a registry key on the product side —
+ *     gpgpuParticleSleepSpeed, default 2.5. This core's default
+ *     mirrors the key default and stays the semantic reference;
+ *     the other thresholds remain internal defaults here.)
  *   - Wake conditions, per the lane-2 design
  *     (foundation-closing/lane2-coupling-pipeline.md, Ki-10):
  *       (1) external force field: |externalAccel| >= wakeAccel
@@ -76,7 +81,7 @@
  */
 
 export interface ParticleSleepConfig {
-  /** Calm threshold: speed strictly below this accumulates sleep time. Default 2.5 (rigid SLEEP_LIN_SPEED). */
+  /** Calm threshold: speed strictly below this accumulates sleep time. Default 2.5 (rigid SLEEP_LIN_SPEED). On the product (WGSL) side this threshold is key-driven (registry key gpgpuParticleSleepSpeed, default 2.5 = this default) since the C-group C7 key-ification; this core stays the semantic reference and its default mirrors the key default. */
   sleepSpeed: number;
   /** Seconds of sustained calm before sleeping. Default 0.5 (rigid SLEEP_DELAY). */
   sleepDelay: number;

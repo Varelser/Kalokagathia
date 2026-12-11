@@ -26,6 +26,7 @@ import {
   saveFileHandleRecord,
   LIBRARY_FILE_HANDLE_KEY,
 } from './fileHandleStore';
+import { getPresetReuseUnitsBundleForExport, mergeStoredPresetReuseUnits } from './presetReuseUnits';
 
 type UseLibraryTransferArgs = {
   activePresetId: string | null;
@@ -92,6 +93,7 @@ export function useLibraryTransfer({
       return;
     }
 
+    const reuseUnits = getPresetReuseUnitsBundleForExport();
     const payload: PresetLibraryData = {
       version: PRESET_LIBRARY_VERSION,
       exportedAt: new Date().toISOString(),
@@ -101,6 +103,7 @@ export function useLibraryTransfer({
       sequenceLoopEnabled,
       presets,
       presetSequence,
+      ...(reuseUnits ? { reuseUnits } : {}),
     };
 
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -156,6 +159,13 @@ export function useLibraryTransfer({
         }))
         .filter((item) => importedPresets.some((preset) => preset.id === item.presetId));
 
+      const reuseUnitsResult = parsed.reuseUnits
+        ? mergeStoredPresetReuseUnits(parsed.reuseUnits, mode === 'replace' ? 'replace' : 'merge')
+        : null;
+      const reuseSuffix = reuseUnitsResult && reuseUnitsResult.totalCount > 0
+        ? ` (+${reuseUnitsResult.totalCount} reuse units)`
+        : '';
+
       if (mode === 'replace') {
         setPresets(importedPresets);
         setPresetSequence(importedSequence);
@@ -164,13 +174,13 @@ export function useLibraryTransfer({
         setActivePresetId(parsed.activePresetId ? (presetIdMap.get(parsed.activePresetId) ?? null) : importedPresets[0]?.id ?? null);
         setActiveSequenceItemId(importedSequence[0]?.id ?? null);
         setConfig(normalizeConfig(parsed.currentConfig));
-        setLibraryNotice({ tone: 'success', message: `Library imported: ${importedPresets.length} presets replaced.` });
+        setLibraryNotice({ tone: 'success', message: `Library imported: ${importedPresets.length} presets replaced${reuseSuffix}.` });
         return;
       }
 
       setPresets((prev) => [...prev, ...importedPresets]);
       setPresetSequence((prev) => [...prev, ...importedSequence]);
-      setLibraryNotice({ tone: 'success', message: `Library imported: ${importedPresets.length} presets appended.` });
+      setLibraryNotice({ tone: 'success', message: `Library imported: ${importedPresets.length} presets appended${reuseSuffix}.` });
     } catch (error) {
       console.error('Library import failed:', error);
       setLibraryNotice({ tone: 'error', message: 'Library import failed.' });

@@ -5,9 +5,12 @@ import { AutosaveScheduler, stringifyJsonChunked } from './projectAutosaveAsync'
 import {
   buildProjectExportFileName,
   buildProjectImportNotice,
+  buildProjectMergeNotice,
   inspectProjectDataText,
   prepareImportedProjectData,
   serializeProjectData,
+  type PendingProjectMerge,
+  type ProjectImportMode,
 } from './projectTransferShared';
 import type { Notice } from './audioControllerTypes';
 import {
@@ -26,6 +29,7 @@ import {
 import { mergeWorkspaceBundle } from './workspaces';
 import { DEFAULT_CONFIG } from './appStateConfigDefaults';
 import { applyExtensionProjectBlock } from './gpgpuExtensionProject';
+import { mergeStoredPresetReuseUnits } from './presetReuseUnits';
 
 const EXTENSION_KNOWN_KEYS: ReadonlySet<string> = new Set(
   Object.keys(DEFAULT_CONFIG as unknown as Record<string, unknown>),
@@ -91,11 +95,14 @@ export function useProjectTransfer({
   setVideoFps,
   stopPresetTransition,
   stopSequencePlayback,
+  validPresetIds,
   videoDurationSeconds,
   videoExportMode,
   videoFps,
 }: UseProjectTransferArgs) {
   const [projectNotice, setProjectNotice] = useState<Notice | null>(null);
+  const [projectImportMode, setProjectImportMode] = useState<ProjectImportMode>('replace');
+  const [pendingProjectMerge, setPendingProjectMerge] = useState<PendingProjectMerge | null>(null);
 
   // FSA-OPEN-HANDLES: the persisted handle of the last project file
   // opened through the picker, surfaced as a reconnect row. Only the
@@ -348,7 +355,7 @@ export function useProjectTransfer({
     }
   }, [buildSnapshot, isPublicLibraryMode]);
 
-  const handleImportProject = useCallback(async (file: File) => {
+  const handleImportProject = useCallback(async (file: File, modeOverride?: ProjectImportMode) => {
     if (isPublicLibraryMode) {
       setProjectNotice({ tone: 'error', message: 'Project import is disabled in the public build.' });
       return;
@@ -362,7 +369,23 @@ export function useProjectTransfer({
         return;
       }
       const parsed = inspection.parsed;
+      const mode = modeOverride ?? projectImportMode;
 
+      if (mode === 'merge') {
+        const prepared = prepareImportedProjectData(parsed, {
+          importMode: 'merge',
+          existingPresetIds: validPresetIds,
+          existingSequenceIds: new Set(presetSequence.map((item) => item.id)),
+        });
+        setPendingProjectMerge({
+          fileName: file.name,
+          parsed,
+          prepared,
+        });
+        return;
+      }
+
+      setPendingProjectMerge(null);
       stopSequencePlayback();
       stopPresetTransition();
 
@@ -389,6 +412,12 @@ export function useProjectTransfer({
         parsed.currentConfig.gpgpuExtensionsEnabled === true,
       );
 
+      // Bundled reuse units merge into local storage (same-ID units
+      // updated, others preserved), mirroring workspaces.
+      if (parsed.reuseUnits) {
+        mergeStoredPresetReuseUnits(parsed.reuseUnits, 'merge');
+      }
+
       setPresets(prepared.importedPresets);
       setPresetSequence(prepared.importedSequence);
       setConfig(prepared.project.currentConfig);
@@ -410,6 +439,8 @@ export function useProjectTransfer({
     }
   }, [
     isPublicLibraryMode,
+    presetSequence,
+    projectImportMode,
     setActivePresetId,
     setConfig,
     setIsPanelOpen,
@@ -421,6 +452,51 @@ export function useProjectTransfer({
     setVideoDurationSeconds,
     setVideoExportMode,
     setVideoFps,
+    stopPresetTransition,
+    stopSequencePlayback,
+    validPresetIds,
+  ]);
+
+  const confirmPendingProjectMerge = useCallback(() => {
+    if (!pendingProjectMerge) return;
+    const { parsed, prepared } = pendingProjectMerge;
+
+    stopSequencePlayback();
+    stopPresetTransition();
+
+    if (parsed.workspaces) {
+      mergeWorkspaceBundle(parsed.workspaces);
+    }
+
+    if (parsed.extensions) {
+      applyExtensionProjectBlock(
+        parsed.extensions,
+        EXTENSION_KNOWN_KEYS,
+        config.gpgpuExtensionsEnabled === true,
+      );
+    }
+
+    if (parsed.reuseUnits) {
+      mergeStoredPresetReuseUnits(parsed.reuseUnits, 'merge');
+    }
+
+    setPresets((prev) => [...prev, ...prepared.importedPresets]);
+    setPresetSequence((prev) => [...prev, ...prepared.importedSequence]);
+    setPendingProjectMerge(null);
+    setProjectNotice({
+      tone: 'success',
+      message: buildProjectMergeNotice(
+        prepared.project,
+        prepared.importedPresets.length,
+        prepared.importedSequence.length,
+        prepared.diagnostics,
+      ),
+    });
+  }, [
+    config.gpgpuExtensionsEnabled,
+    pendingProjectMerge,
+    setPresetSequence,
+    setPresets,
     stopPresetTransition,
     stopSequencePlayback,
   ]);
@@ -492,18 +568,26 @@ export function useProjectTransfer({
     await deleteFileHandleRecord(PROJECT_FILE_HANDLE_KEY);
     setSavedProjectFile(null);
   }, []);
+  const cancelPendingProjectMerge = useCallback(() => {
+    setPendingProjectMerge(null);
+  }, []);
 
   const dismissProjectNotice = useCallback(() => setProjectNotice(null), []);
 
   return {
+    cancelPendingProjectMerge,
+    confirmPendingProjectMerge,
     dismissProjectNotice,
     handleExportProject,
     handleForgetSavedProjectFile,
     handleImportProject,
     handlePickProjectFile,
     handleReloadSavedProjectFile,
+    pendingProjectMerge,
+    projectImportMode,
     projectManifest,
     projectNotice,
     savedProjectFileName: savedProjectFile?.name ?? null,
+    setProjectImportMode,
   };
 }

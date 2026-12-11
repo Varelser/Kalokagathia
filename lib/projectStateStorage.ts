@@ -26,6 +26,7 @@ import { getHydratedPayload, isIndexedDbAvailable, isStorageHydrationSettled, pu
 import { getWorkspaceBundleForExport } from './workspaces';
 import { getExtensionRecords } from './gpgpuExtensionStore';
 import { buildExtensionProjectBlock, parseExtensionProjectBlock } from './gpgpuExtensionProject';
+import { getPresetReuseUnitsBundleForExport, parsePresetReuseUnitsBundle } from './presetReuseUnits';
 
 
 const PRESET_STORAGE_KEY = 'monosphere-presets-v1';
@@ -284,6 +285,7 @@ export function parseProjectData(payload: unknown): ProjectData | null {
     manifest,
     workspaces,
     extensions: parseExtensionProjectBlock(projectPayload.extensions),
+    reuseUnits: parsePresetReuseUnitsBundle(projectPayload.reuseUnits),
   };
 }
 
@@ -339,6 +341,9 @@ export function buildProjectData(input: {
     // EXT-3: the extensions this project references (undefined
     // when none are referenced — the saved shape is unchanged).
     extensions: buildExtensionProjectBlock(getExtensionRecords(), normalizedConfig.gpgpuExtensionsEnabled === true),
+    // Named reuse units bundled when present (undefined when none —
+    // the saved shape is unchanged).
+    reuseUnits: getPresetReuseUnitsBundleForExport(),
   };
 }
 
@@ -402,6 +407,7 @@ export async function buildProjectDataAsync(input: {
     manifest,
     workspaces: getWorkspaceBundleForExport() ?? undefined,
     extensions: buildExtensionProjectBlock(getExtensionRecords(), normalizedConfig.gpgpuExtensionsEnabled === true),
+    reuseUnits: getPresetReuseUnitsBundleForExport(),
   };
 }
 

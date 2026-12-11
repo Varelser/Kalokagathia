@@ -88,8 +88,13 @@ check('b rule-write joins the density-supply detection (a set-attr expression ma
 // ── (c) consumers ────────────────────────────────────────
 check('c consumerAttrTex falls back to simAttrTex',
   src.includes('const consumerAttrTex = ruleAttrWriteTextureRef.current ?? simAttrTex;'));
-check('c drawAttrTex falls back to the pre-B3 draw value',
-  src.includes('const drawAttrTex = ruleAttrWriteTextureRef.current ?? attrFinalTexture ?? attrTexRef.current;'));
+check('c drawAttrTex falls back to the pre-B3 draw value (via drawAttrBase)',
+  src.includes('const drawAttrBase = simZoneOnlyFeedback ? attrTexRef.current : (attrFinalTexture ?? attrTexRef.current);')
+  && src.includes('const drawAttrTex = ruleAttrWriteTextureRef.current ?? drawAttrBase;'));
+// Pin follow-up (BATCH3-U8 blender-sim-zone landing, 2026-12-10):
+// drawAttrTex now goes through drawAttrBase so that a sim-zone-only
+// feedback drive keeps the initial bake texture instead of widening
+// to the draw side. The fallback chain itself is unchanged.
 // Pin follow-up (FIX-R2-LOW-MISC / G3-11, 2026-12-05): the
 // spin and orient stages moved after the rule-write stage
 // and now also receive consumerAttrTex, so the first

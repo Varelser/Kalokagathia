@@ -124,7 +124,8 @@ import {
   type PbrConfigLike,
   type PbrMaterialParams,
 } from './gpgpuPbrMaterial';
-import { resolveLayeredPbrMaterial } from './gpgpuMaterialLayers';
+import { resolveLayeredPbrMaterial, resolveLayeredPbrMaterialParts } from './gpgpuMaterialLayers';
+import { computeParticleLayerMaterials } from './gpgpuMaterialLayerMasks';
 import { parsePbrLightsDocument } from './gpgpuPbrLights';
 import {
   getOrCreateComputePipeline,
@@ -571,6 +572,13 @@ export interface PbrParticleGrid {
   entries: Uint32Array;
   /** Particle data for the GPU: (x, y, z, radius) per particle. */
   particleData: Float32Array;
+  /** Per-particle speed magnitudes (mask unit 2), aligned
+   *  with particleData; absent when the scene's source has
+   *  no simulation data. */
+  speeds?: Float32Array;
+  /** Per-particle ages in seconds (mask unit 2), aligned
+   *  with particleData; absent likewise. */
+  ages?: Float32Array;
   gridMin: V3;
   gridCell: number;
   gridDim: number;
@@ -604,6 +612,13 @@ export interface PbrRenderScene {
   mesh: { center: V3; radius: number } | null;
   /** The particle cloud ("particles" mode); null in mesh mode. */
   particles: PbrParticleGrid | null;
+  /** Mask evaluation (unit 1): per-particle materials,
+   *  6 floats per particle (see
+   *  lib/gpgpuMaterialLayerMasks.ts). Present only when
+   *  the layer document carries an evaluated mask and
+   *  the scene has particles; absent = the flat
+   *  composition in `material` serves every hit. */
+  layerMats?: Float32Array;
   /** AOV selector 0..7 (0..5: Beauty / Diffuse / Specular /
    * Normal / Depth / ID; 6 / 7: cryptomatte first / second key,
    * presented from the crypto accumulation). */
@@ -692,6 +707,15 @@ export function pbrRenderSceneFromConfig(
   if (overrides.lights && overrides.lights.length > 0 && !overrides.light) {
     scene.light = overrides.lights[0];
   }
+  // Mask evaluation (unit 1): per-particle materials for a
+  // masked layer document over a particle scene. A caller
+  // that replaces the material wholesale opts out of the
+  // document's masks as well.
+  if (scene.particles && !overrides.material) {
+    const parts = resolveLayeredPbrMaterialParts(config);
+    const layerMats = computeParticleLayerMaterials(parts.base, parts.layers, scene.particles);
+    if (layerMats) scene.layerMats = layerMats;
+  }
   return scene;
 }
 
@@ -717,7 +741,13 @@ export function pbrRenderSceneFromConfig(
 export function buildPbrParticleGrid(
   centers: Float32Array,
   radius: number,
-  opts?: { gridMin?: V3; gridCell?: number; gridDim?: number },
+  opts?: {
+    gridMin?: V3; gridCell?: number; gridDim?: number;
+    /** Mask unit 2: per-particle speed magnitudes / ages,
+     *  aligned with centers. Arrays shorter than the
+     *  particle count are ignored. */
+    speeds?: Float32Array; ages?: Float32Array;
+  },
 ): PbrParticleGrid {
   const count = Math.floor(centers.length / 3);
   const r = Math.max(radius, 1e-6);
@@ -791,7 +821,10 @@ export function buildPbrParticleGrid(
     particleData[i * 4 + 2] = centers[i * 3 + 2];
     particleData[i * 4 + 3] = r;
   }
-  return { cells, entries, particleData, gridMin, gridCell, gridDim, count };
+  const grid: PbrParticleGrid = { cells, entries, particleData, gridMin, gridCell, gridDim, count };
+  if (opts?.speeds && opts.speeds.length >= count) grid.speeds = opts.speeds;
+  if (opts?.ages && opts.ages.length >= count) grid.ages = opts.ages;
+  return grid;
 }
 
 /** Extract particle centres (xyz) from a diagnostic position
@@ -834,7 +867,7 @@ export function pbrPrototypeCloudCenters(count = 6000): Float32Array {
  * stays at byte 160); the Phase B block appends at byte 256 and
  * the PBR-W2 bundle A block (sheen / anisotropy / iridescence)
  * appends at byte 480. */
-export const PBR_RENDER_UNIFORM_SIZE = 544;
+export const PBR_RENDER_UNIFORM_SIZE = 560;
 
 /** Byte offset of the photonTotal field inside the uniform
  * block (the renderer patches it per photon batch). */
@@ -989,6 +1022,10 @@ export function buildPbrRenderUniformData(
   const hair = scene.hair ?? PBR_HAIR_DEFAULTS;
   f[132] = hair.roughness; f[133] = hair.melanin;
   f[134] = hair.pheomelanin; f[135] = hair.tilt;
+  // Mask evaluation block (bytes 544..559): the switch the
+  // kernel reads before touching the per-particle material
+  // texture (binding 17).
+  u[136] = scene.layerMats ? 1 : 0;
   return buf;
 }
 
@@ -1084,6 +1121,8 @@ struct KaloPtU {
   // renderer per scene (extension on AND data installed).
   bvhMode: u32, strandCurves: u32, padBvh1: f32, padBvh2: f32,
   hairRough: f32, hairMelanin: f32, hairPheo: f32, hairTilt: f32,
+  // Mask evaluation (unit 1) block (bytes 544..559).
+  layerMask: u32, padL1: f32, padL2: f32, padL3: f32,
 };
 @group(0) @binding(0) var<uniform> u: KaloPtU;
 @group(0) @binding(1) var<storage, read_write> accum: array<f32>;
@@ -1106,6 +1145,16 @@ struct KaloPtU {
 @group(0) @binding(14) var bvhInst: texture_2d<f32>;
 @group(0) @binding(15) var bvhCurves: texture_2d<f32>;
 @group(0) @binding(16) var bvhCurveNodes: texture_2d<f32>;
+// Mask evaluation (unit 1): per-particle materials, two
+// texels per particle (1024 texels per row): texel 0 =
+// (baseColor rgb, metallic), texel 1 = (roughness,
+// envIntensity, 0, 0). Bound always; read only when
+// u.layerMask == 1.
+@group(0) @binding(17) var layerMats: texture_2d<f32>;
+fn kaloPtLayerMat(pi: u32, k: u32) -> vec4f {
+  let idx = pi * 2u + k;
+  return textureLoad(layerMats, vec2u(idx % 1024u, idx / 1024u), 0);
+}
 fn kaloBvhTexel(t: texture_2d<f32>, i: i32) -> vec4f {
   return textureLoad(t, vec2i(i % 4096, i / 4096), 0);
 }
@@ -1859,10 +1908,14 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
   var out: KaloPtTraceOut;
   out.col = vec3f(0.0); out.aov = vec3f(0.0); out.depth = 0.0; out.idv = 0.0;
   out.gn = vec3f(0.0); out.gd = 80.0; out.ckey = 0.0;
-  let alb = u.baseColor;
-  let metal = u.metallic;
-  let rough = max(u.roughness, 0.03);
-  let f0 = mix(vec3f(0.04), alb, metal);
+  var alb = u.baseColor;
+  var metal = u.metallic;
+  var rough = max(u.roughness, 0.03);
+  var f0 = mix(vec3f(0.04), alb, metal);
+  // Mask evaluation (unit 1): the env intensity follows the
+  // current hit's material when per-particle materials are
+  // active; starts at the flat value either way.
+  var envInt = u.envIntensity;
   let trans = clamp(u.transmission, 0.0, 1.0);
   // B6: hero wavelength for this path (one wavelength tints
   // every light / environment / fog contribution; the
@@ -1970,7 +2023,7 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
       // bounce kind so diffuse + specular = beauty holds.
       // FIX-F2-ENV: the prototype samples a miss at a fixed
       // roughness of 0.3 (no lastSpec split).
-      let env = kaloPtEnvMap(rd, 0.3) * u.envIntensity * specTintV;
+      let env = kaloPtEnvMap(rd, 0.3) * envInt * specTintV;
       out.col += thr * env;
       if (u.aov == 1u && !lastSpec) { out.aov += thr * env; }
       if (u.aov == 2u && lastSpec) { out.aov += thr * env; }
@@ -1978,6 +2031,18 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
     }
     let front = dot(rd, hitN) < 0.0;
     let n = select(-hitN, hitN, front);
+    // Mask evaluation (unit 1): a particle hit takes its own
+    // folded material when the scene carries per-particle
+    // materials. Ground / mesh / BVH / curve hits cleared
+    // hitIdx, so this fires exactly for particle hits.
+    if (u.layerMask == 1u && hitIdx >= 0.0) {
+      let lpi = u32(hitIdx + 0.5);
+      let lm0 = kaloPtLayerMat(lpi, 0u);
+      let lm1 = kaloPtLayerMat(lpi, 1u);
+      alb = lm0.rgb; metal = lm0.a; rough = max(lm1.r, 0.03);
+      envInt = lm1.g;
+      f0 = mix(vec3f(0.04), alb, metal);
+    }
     // B7: the surface albedo carries the procedural texture.
     var texP = hitP;
     if (u.mode > 0.5 && u.rot != 0.0) { texP = kaloPtRotY(hitP - u.rotCenter, -u.rot) + u.rotCenter; }
@@ -2463,6 +2528,8 @@ struct KaloPtU {
   // renderer per scene (extension on AND data installed).
   bvhMode: u32, strandCurves: u32, padBvh1: f32, padBvh2: f32,
   hairRough: f32, hairMelanin: f32, hairPheo: f32, hairTilt: f32,
+  // Mask evaluation (unit 1) block (bytes 544..559).
+  layerMask: u32, padL1: f32, padL2: f32, padL3: f32,
 };
 @group(0) @binding(0) var<uniform> u: KaloPtU;
 @group(0) @binding(1) var<storage, read_write> causticGridW: array<atomic<u32>>;
@@ -2593,7 +2660,7 @@ fn kaloDnMain(@builtin(global_invocation_id) gid: vec3u) {
       } else {
         wl = 1.0 / (1.0 + abs(dot(ck, vec3f(0.2126, 0.7152, 0.0722)) - lum0) * 12.0);
       }
-      let wn = pow(max(dot(n0, nk), 0.0), 32.0);
+      let wn = select(pow(clamp(dot(n0, nk) / max(length(n0) * length(nk), 1e-9), 0.0, 1.0), 32.0), 1.0, dot(n0, n0) < 0.01);
       let wd = exp(-abs(dk - d0) * 0.08);
       let w = kw * wl * wn * wd;
       sum += ck * w;
@@ -2835,6 +2902,12 @@ export function createPbrRenderer(
   let bvhViews = { nodes: dummyView, tris: dummyView, top: dummyView, inst: dummyView, curves: dummyView, curveNodes: dummyView };
   let bvhInstalled = false;
   let curveInstalled = false;
+  // Mask evaluation (unit 1): the per-particle material
+  // texture (binding 17). The dummy view stands in until a
+  // scene with layerMats is set, mirroring the BVH textures.
+  let layerMatsTex: PbrGpuTexture | null = null;
+  let layerMatsView: PbrGpuTextureView = dummyView;
+  let uploadedLayerMats: Float32Array | null = null;
   const writeBvhTex = (tex: PbrGpuTexture, data: Float32Array, h: number): void => {
     dev.queue.writeTexture({ texture: tex }, data.buffer as ArrayBuffer, { bytesPerRow: 4096 * 16, rowsPerImage: h }, [4096, h]);
   };
@@ -2905,6 +2978,7 @@ export function createPbrRenderer(
         { binding: 14, resource: bvhViews.inst },
         { binding: 15, resource: bvhViews.curves },
         { binding: 16, resource: bvhViews.curveNodes },
+        { binding: 17, resource: layerMatsView },
       ],
     });
   };
@@ -3006,6 +3080,36 @@ export function createPbrRenderer(
         gridBufs.cells = swap(gridBufs.cells, g.cells.buffer as ArrayBuffer, gridMinBytes.cells);
         gridBufs.entries = swap(gridBufs.entries, g.entries.buffer as ArrayBuffer, gridMinBytes.entries);
         uploadedGrid = g;
+        rebuildBindGroup();
+      }
+      // Mask evaluation (unit 1): upload the per-particle
+      // materials as a 1024-wide rgba32float texture, two
+      // texels per particle.
+      if (scene.layerMats !== uploadedLayerMats) {
+        uploadedLayerMats = scene.layerMats ?? null;
+        layerMatsTex?.destroy?.();
+        layerMatsTex = null;
+        layerMatsView = dummyView;
+        if (scene.layerMats && typeof dev.createTexture === 'function') {
+          const count = scene.particles ? scene.particles.count : Math.floor(scene.layerMats.length / 6);
+          const texels = count * 2;
+          const height = Math.max(1, Math.ceil(texels / 1024));
+          const packed = new Float32Array(1024 * height * 4);
+          for (let i = 0; i < count; i++) {
+            const src = i * 6;
+            const t0 = i * 2 * 4;
+            const t1 = t0 + 4;
+            packed[t0] = scene.layerMats[src];
+            packed[t0 + 1] = scene.layerMats[src + 1];
+            packed[t0 + 2] = scene.layerMats[src + 2];
+            packed[t0 + 3] = scene.layerMats[src + 3];
+            packed[t1] = scene.layerMats[src + 4];
+            packed[t1 + 1] = scene.layerMats[src + 5];
+          }
+          layerMatsTex = mkBvhTex(1024, height);
+          dev.queue.writeTexture({ texture: layerMatsTex }, packed.buffer as ArrayBuffer, { bytesPerRow: 1024 * 16, rowsPerImage: height }, [1024, height]);
+          layerMatsView = layerMatsTex.createView();
+        }
         rebuildBindGroup();
       }
     },
@@ -3121,6 +3225,7 @@ export function createPbrRenderer(
     totalPhotons: () => photonTotal,
     dispose() {
       for (const b of [uniformBuf, accumBuf, aovBuf, sqBuf, targetsBuf, guideBuf, cryptoBuf, causticBuf, denA, denB, denUni, gridBufs.parts, gridBufs.cells, gridBufs.entries]) b.destroy?.();
+      layerMatsTex?.destroy?.();
     },
   };
 }

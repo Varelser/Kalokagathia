@@ -59,6 +59,7 @@ import { recordRecentItem } from '../lib/recentItems';
 import { hudZoomPercent, publishHud } from '../lib/hudState';
 import { CAMERA_DISTANCE_MAX, CAMERA_DISTANCE_MIN } from '../lib/appStateConfigNormalization';
 import { getCaptureExportOptions, setCaptureExportOptions } from './sceneCapture';
+import { PBR_EXPORT_CANCEL_EVENT, PBR_EXPORT_PROGRESS_EVENT } from '../lib/gpgpuPbrExportEvents';
 import { useT } from '../lib/i18n';
 import type { UiStringId } from '../lib/uiStrings';
 import {
@@ -1148,6 +1149,18 @@ export const ControlPanelFooter: React.FC<{
   // listens for the event and reports the outcome back.
   const copySupported = isPngClipboardSupported();
   const [copyNote, setCopyNote] = React.useState('');
+  // Export wiring unit 2: PT export progress, driven by the
+  // capture path's window events; the cancel button below
+  // dispatches the cancel event back.
+  const [pbrProgress, setPbrProgress] = React.useState<{ active: boolean; done: number; total: number }>({ active: false, done: 0, total: 0 });
+  React.useEffect(() => {
+    const onProgress = (event: Event) => {
+      const d = (event as CustomEvent<{ active?: boolean; done?: number; total?: number }>).detail;
+      setPbrProgress({ active: d?.active === true, done: d?.done ?? 0, total: d?.total ?? 0 });
+    };
+    window.addEventListener(PBR_EXPORT_PROGRESS_EVENT, onProgress);
+    return () => window.removeEventListener(PBR_EXPORT_PROGRESS_EVENT, onProgress);
+  }, []);
   // REVIEW2-S5-CLEANUP (E-6): the note's auto-clear timer is
   // owned here — a second result cancels the previous timer
   // instead of letting it erase the newer note early, and
@@ -1180,9 +1193,12 @@ export const ControlPanelFooter: React.FC<{
   const [captureFormat, setCaptureFormat] = React.useState<CaptureImageFormat>(() => getCaptureExportOptions().format);
   const [captureAspect, setCaptureAspect] = React.useState<CaptureAspectPreset>(() => getCaptureExportOptions().aspect);
   const [captureQuality, setCaptureQuality] = React.useState(() => getCaptureExportOptions().quality);
+  // Export wiring unit 3: AOV channels saved alongside the
+  // beauty on the PT export path (transient options).
+  const [captureAov, setCaptureAov] = React.useState<string[]>(() => getCaptureExportOptions().aovChannels ?? []);
   React.useEffect(() => {
-    setCaptureExportOptions({ format: captureFormat, aspect: captureAspect, quality: captureQuality });
-  }, [captureFormat, captureAspect, captureQuality]);
+    setCaptureExportOptions({ format: captureFormat, aspect: captureAspect, quality: captureQuality, aovChannels: captureAov });
+  }, [captureFormat, captureAspect, captureQuality, captureAov]);
   React.useEffect(() => {
     if (!copySupported) return undefined;
     const onResult = (event: Event) => {
@@ -1197,10 +1213,47 @@ export const ControlPanelFooter: React.FC<{
     <button
       onClick={onSave}
       data-testid="deck-save"
-      className="mg-save-btn flex w-full items-center justify-center gap-2 rounded-lg bg-[#f5f5f5] py-3 text-black transition-colors hover:bg-[#262626] hover:text-white"
+      disabled={pbrProgress.active}
+      className="mg-save-btn flex w-full items-center justify-center gap-2 rounded-lg bg-[#f5f5f5] py-3 text-black transition-colors hover:bg-[#262626] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
     >
       <Download size={16} /> Save Image (High-Res)
     </button>
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] uppercase tracking-[0.18em] text-white/45" data-testid="deck-pbr-aov">
+      <span>AOV</span>
+      {[['diffuse', 'Diffuse'], ['specular', 'Specular'], ['normal', 'Normal'], ['depth', 'Depth'], ['id', 'ID']].map(([key, label]) => (
+        <label key={key} className="flex cursor-pointer items-center gap-1 normal-case tracking-normal text-white/70">
+          <input
+            type="checkbox"
+            data-testid={`deck-pbr-aov-${key}`}
+            checked={captureAov.includes(key)}
+            onChange={(e) => setCaptureAov((prev) => (e.target.checked ? [...prev, key] : prev.filter((k) => k !== key)))}
+          />
+          {label}
+        </label>
+      ))}
+    </div>
+    {pbrProgress.active && (
+      <div className="mt-3 rounded-lg bg-[#171717] px-3 py-2" data-testid="deck-pbr-progress">
+        <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.24em] text-white/45">
+          <span>{t('chrome.pbrRendering')}</span>
+          <span className="font-mono normal-case tracking-normal text-white/70">{pbrProgress.done} / {pbrProgress.total}</span>
+        </div>
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10">
+          <div
+            className="h-full rounded-full bg-white/80 transition-all"
+            style={{ width: `${pbrProgress.total > 0 ? Math.min(100, (pbrProgress.done / pbrProgress.total) * 100) : 0}%` }}
+          />
+        </div>
+        <button
+          type="button"
+          data-testid="deck-pbr-cancel"
+          onClick={() => window.dispatchEvent(new CustomEvent(PBR_EXPORT_CANCEL_EVENT))}
+          className="mt-2 flex items-center justify-center gap-2 rounded-lg border border-white/25 px-4 py-1.5 text-[11px] tracking-wider text-white/80 transition-colors hover:bg-white/10 hover:text-white"
+        >
+          {t('chrome.pbrCancel')}
+        </button>
+      </div>
+    )}
     {copySupported && (
       <div className="mt-3 flex items-center gap-3">
         <button

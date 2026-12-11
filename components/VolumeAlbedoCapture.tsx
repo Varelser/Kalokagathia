@@ -13,9 +13,8 @@ import {
 import { resolveEffectiveTierSync } from '../lib/gpuTier';
 import { normalizeLightDir } from '../lib/gpgpuLight';
 import { getSceneDepthSource, useSceneDepthSource } from '../lib/sceneDepth';
-import { getDeterministicRotationFrame } from '../lib/sceneRotationDeterminism';
 import { blueNoiseTexture } from '../lib/blueNoise';
-import { resolveSharedFrameIndex } from '../lib/frameIndex';
+import { getSharedFrameIndex } from '../lib/frameIndex';
 import { buildPyroVolumeFrag, PYRO_VOLUME_VERT } from './gpgpuShaderPyroVolume';
 import { resolveColorMaster } from '../lib/appStateConfigNormalization';
 import { pyroVolumeGradReaches } from '../lib/gpgpuColorRamp';
@@ -173,7 +172,7 @@ export const VolumeAlbedoCapture: React.FC<Props> = React.memo(({ config, pyroFe
     // The feeding mirrors PyroVolumeSystem's useFrame, term
     // for term, so the albedo march samples exactly what
     // the colour march samples this frame.
-    u.uPyroFrame.value = resolveSharedFrameIndex(getDeterministicRotationFrame());
+    u.uPyroFrame.value = getSharedFrameIndex();
     u.uPyroVolumePhaseG.value = config.gpgpuPyroVolumePhaseG;
     u.uPyroVolumeMultiScatter.value = config.gpgpuPyroVolumeMultiScatter;
     u.uPyroVolumeMultiScatterCoef.value = PYRO_VOLUME_MULTI_SCATTER_COEF;

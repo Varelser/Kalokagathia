@@ -17,7 +17,7 @@ const PACK_DETAIL_GROUPS: Record<string, ProductPackDetailGroup> = {
     label: 'Praxis STI Force Cloud Controls',
     summary: 'POP force cloud pack の密度・curl・vector field・instance を個別制御します。',
     controls: [
-      { kind: 'slider', key: 'gpgpuCount', label: 'Particle Density', min: 1024, max: 1048576, step: 1024 },
+      { kind: 'slider', key: 'gpgpuCount', label: 'Particle Density', min: 1024, max: 10000000, step: 1024 },
       { kind: 'slider', key: 'gpgpuCurlStrength', label: 'Curl Strength', min: 0, max: 4, step: 0.05 },
       { kind: 'slider', key: 'gpgpuVFieldStrength', label: 'Vector Field Strength', min: 0, max: 4, step: 0.05 },
       { kind: 'slider', key: 'gpgpuGeomScale', label: 'Instance Scale', min: 0.1, max: 5, step: 0.05 },

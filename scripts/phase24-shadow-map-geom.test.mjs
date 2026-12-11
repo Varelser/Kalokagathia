@@ -172,10 +172,15 @@ check('geom material carries the six shadow-map uniform entries',
 // keys (config.gpgpuPbrEnabled / config.gpgpuPbrTarget) ahead
 // of gl, because the same effect now also evaluates the PBR
 // variant predicate. The shadow-map terms are unchanged.
+// PIN RE-RECORDED 2026-12-10 (PM-G): the same dependency list
+// gained the group-material keys (config.gpgpuGroupsData /
+// config.gpgpuParticleMaterials) ahead of gl, because the
+// effect now also evaluates the group-material variant
+// predicate. The shadow-map terms are unchanged.
 check('mesh-assets swap path evaluates the shadow-map predicate',
   meshAssetsSrc.includes('shadowMapVariantOn(config)')
   && meshAssetsSrc.includes('shadowMap: smap')
-  && meshAssetsSrc.includes('config.gpgpuShadowMapStrength, config.gpgpuOpacityMapSource, config.gpgpuPbrEnabled, config.gpgpuPbrTarget, gl]'));
+  && meshAssetsSrc.includes('config.gpgpuShadowMapStrength, config.gpgpuOpacityMapSource, config.gpgpuPbrEnabled, config.gpgpuPbrTarget, config.gpgpuGroupsData, config.gpgpuParticleMaterials, gl]'));
 const visualUpdatesSrc = readFileSync(join(ROOT, 'components', 'gpgpuVisualUpdates.ts'), 'utf8');
 check('per-frame sync writes the geom shadow uniforms under the guard',
   visualUpdatesSrc.includes('if (geomMat.uniforms.uShadowMapTex) {')

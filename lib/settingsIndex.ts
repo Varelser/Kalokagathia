@@ -276,6 +276,7 @@ export const searchSettingsIndex = (
   }
 
   const sectionEntries: { title: string; label: string; tab: ControlPanelTab; words: string[] }[] = [
+    { title: i18nT('settings.paramLayersSectionTitle'), label: 'Curves', tab: 'global', words: ['レイヤー', '重ね合わせ', 'ドープシート', 'layer', 'layering', 'dopesheet', 'キーフレーム', 'keyframe', 'トラック', 'track'] },
     { title: i18nT('settings.midiSectionTitle'), label: 'MIDI Control', tab: 'play', words: ['midi', 'ミディ'] },
     { title: i18nT('settings.oscSectionTitle'), label: 'OSC Control', tab: 'play', words: ['osc'] },
     { title: i18nT('settings.groupDisplaySectionTitle'), label: 'Named Groups', tab: 'global', words: ['表示ルール', 'グループ表示', 'group display', 'display rule'] },

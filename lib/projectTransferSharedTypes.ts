@@ -1,11 +1,19 @@
 import type { PresetRecord, PresetSequenceItem, ProjectData } from '../types';
 import { parseProjectData } from './projectState';
 
+export type ProjectImportMode = 'replace' | 'merge';
+
 export interface PrepareImportedProjectDataOptions {
   existingPresetIds?: Iterable<string>;
   existingSequenceIds?: Iterable<string>;
   createIdSuffix?: () => string;
-  importMode?: 'replace' | 'merge';
+  importMode?: ProjectImportMode;
+}
+
+export interface PendingProjectMerge {
+  fileName: string;
+  parsed: ProjectData;
+  prepared: PreparedImportedProjectData;
 }
 
 export interface ProjectImportPreparationDiagnostics {

@@ -16,7 +16,11 @@ import {
 import { VEL_FRAG_PREAMBLE, buildVelocityPreamble } from './gpgpuShaderSimulationVelocityPreamble';
 import { VEL_FRAG_HELPERS, buildVelocityHelpers } from './gpgpuShaderSimulationVelocityHelpers';
 import { VEL_FRAG_MAIN_FORCES, buildMainForcesFragment } from './gpgpuShaderSimulationVelocityMainForces';
-import { isDefaultGpgpuForceOrder } from '../lib/gpgpuForceOrder';
+import {
+  isDefaultGpgpuForceOrder,
+  orderUsesCustomForceChunk,
+  orderUsesFieldKindChunks,
+} from '../lib/gpgpuForceOrder';
 import { VEL_FRAG_MAIN_SPH_GRAINS, buildVelocitySphGrains } from './gpgpuShaderSimulationVelocityMainSphGrains';
 import { VEL_FRAG_MAIN_TAIL, buildVelocityTail } from './gpgpuShaderSimulationVelocityMainTail';
 
@@ -68,6 +72,11 @@ export interface VelocityFragmentVariantOptions {
   crowdBehavior?: boolean;
   // Ocean live supply (OCEAN stage 2).
   ocean?: boolean;
+  // E04-S1b: crowd ORCA supply (preamble uniform set + the
+  // tail's correction block), spliced in in the same
+  // manner — only while the connection resolves active
+  // (lib/gpgpuCrowdOrcaDrive.ts: resolveCrowdOrca).
+  orcaSupply?: boolean;
   // Phase 20 stage 2: crowd steering ('steer-seek' chunk +
   // its preamble uniform set), spliced in in the Phase 19
   // manner — only while the steer-seek keys are on.
@@ -348,24 +357,35 @@ export const SIM_VEL_FRAG_STAGE6 =
 // output stays byte-identical to the pre-KCB1 builder.
 export function buildVelocityFragment(customCode: string, forceOrder?: string, options?: VelocityFragmentVariantOptions): string {
   const snippet = customCode.trim();
+  const fieldKindSplit = !!options?.fieldInstances && orderUsesFieldKindChunks(forceOrder);
+  const customForceChunk = snippet.length > 0 && orderUsesCustomForceChunk(forceOrder);
+  const effectiveOptions = (fieldKindSplit || customForceChunk)
+    ? {
+      ...options,
+      ...(fieldKindSplit ? { fieldKindSplit: true } : {}),
+      ...(customForceChunk ? { customForce: true } : {}),
+    }
+    : options;
   // Phase 18 stage 2: a non-default force order rebuilds the
   // main-forces chunk in that order. The default order ('' /
   // unset) takes the historical path only, so the output stays
   // byte-identical to SIM_VEL_FRAG. The custom-force placeholder
   // lives in the main tail chunk, so ordering never competes
-  // with the snippet injection below.
+  // with the snippet injection below (unless the caller opts
+  // into 'custom-force' in forceOrder, XP §4-17 plan A).
   // Phase 19 gate fix: a Phase 19 variant option rebuilds the
   // affected chunks in their variant form. With no variant on,
   // the historical paths above are untouched.
-  const hasVariant = !!options?.grainsFullScan || !!options?.flip3dCouple || !!options?.audioSwirl || !!options?.steeringSeek || !!options?.sphAkinci || !!options?.attractor2 || !!options?.attractor3 || !!options?.attractor4 || !!options?.grainsPileXsph || !!options?.crowd || !!options?.particleRules || !!options?.particleRulesLive || !!options?.spawnAlloc || !!options?.spawnEventDemand || !!options?.emitterVelocity || !!options?.emitterList || !!options?.fieldInstances || !!options?.fieldExt || !!options?.surfaceTension || !!options?.sheeter || !!options?.densityRepel || !!options?.pathAssets || !!options?.crowdPathAssets || !!options?.relDrag || !!options?.targetSpeed || !!options?.ageFreeVelocity || !!options?.ageFreeForce || !!options?.meanderStandalone || !!options?.liquidSolver || !!options?.localTime || !!options?.rigidFree || !!options?.parkedHold || !!options?.flowForce || !!options?.ruleVelEffects || !!options?.pathFollow || !!options?.spawnKin || !!options?.crowdBehavior || !!options?.ocean || !!options?.meshSdfSamplerReturned || !!options?.fluidSamplerReturned || !!options?.flipBaseSamplerReturned || !!options?.pyroGridSamplerReturned || !!options?.liveSamplerReturned || !!options?.mergedSupply || !!options?.nbodyPhysics || !!options?.rigidCellSamplerReturned || !!options?.rigidBodySamplerReturned;
+  const hasVariant = !!effectiveOptions?.grainsFullScan || !!effectiveOptions?.flip3dCouple || !!effectiveOptions?.audioSwirl || !!effectiveOptions?.steeringSeek || !!effectiveOptions?.sphAkinci || !!effectiveOptions?.attractor2 || !!effectiveOptions?.attractor3 || !!effectiveOptions?.attractor4 || !!effectiveOptions?.grainsPileXsph || !!effectiveOptions?.crowd || !!effectiveOptions?.particleRules || !!effectiveOptions?.particleRulesLive || !!effectiveOptions?.spawnAlloc || !!effectiveOptions?.spawnEventDemand || !!effectiveOptions?.emitterVelocity || !!effectiveOptions?.emitterList || !!effectiveOptions?.fieldInstances || !!effectiveOptions?.fieldExt || !!effectiveOptions?.surfaceTension || !!effectiveOptions?.sheeter || !!effectiveOptions?.densityRepel || !!effectiveOptions?.pathAssets || !!effectiveOptions?.crowdPathAssets || !!effectiveOptions?.relDrag || !!effectiveOptions?.targetSpeed || !!effectiveOptions?.ageFreeVelocity || !!effectiveOptions?.ageFreeForce || !!effectiveOptions?.meanderStandalone || !!effectiveOptions?.liquidSolver || !!effectiveOptions?.localTime || !!effectiveOptions?.rigidFree || !!effectiveOptions?.parkedHold || !!effectiveOptions?.flowForce || !!effectiveOptions?.ruleVelEffects || !!effectiveOptions?.pathFollow || !!effectiveOptions?.spawnKin || !!effectiveOptions?.crowdBehavior || !!effectiveOptions?.ocean || !!effectiveOptions?.orcaSupply || !!effectiveOptions?.meshSdfSamplerReturned || !!effectiveOptions?.fluidSamplerReturned || !!effectiveOptions?.flipBaseSamplerReturned || !!effectiveOptions?.pyroGridSamplerReturned || !!effectiveOptions?.liveSamplerReturned || !!effectiveOptions?.mergedSupply || !!effectiveOptions?.nbodyPhysics || !!effectiveOptions?.rigidCellSamplerReturned || !!effectiveOptions?.rigidBodySamplerReturned || fieldKindSplit || customForceChunk;
   const base = !hasVariant && (!forceOrder || isDefaultGpgpuForceOrder(forceOrder))
     ? SIM_VEL_FRAG
-    : buildVelocityPreamble(options) + buildVelocityHelpers(options) + buildMainForcesFragment(forceOrder, options)
-      + buildVelocitySphGrains(options) + buildVelocityTail(options);
+    : buildVelocityPreamble(effectiveOptions) + buildVelocityHelpers(effectiveOptions) + buildMainForcesFragment(forceOrder, effectiveOptions)
+      + buildVelocitySphGrains(effectiveOptions) + buildVelocityTail(effectiveOptions);
   if (!snippet) return base;
   const extraction = extractCustomForceControls(snippet);
   const decls = extraction.ok ? extraction.decls : [];
   const body = applyCtrlDeclarations(snippet, decls);
+  const placeholder = customForceChunk ? '    // __CUSTOM_FORCE_CHUNK__' : '    // __CUSTOM_FORCE__';
   // External-force general form (Grammar 2.0 stage 1): in
   // the live-rules variant the snippet is a force-gate
   // target (REP mask bit 12, gate local grpCustom declared
@@ -379,11 +399,11 @@ export function buildVelocityFragment(customCode: string, forceOrder?: string, o
   // live variant the historical injection is byte-identical.
   const injected = options?.particleRulesLive
     ? base.replace(
-      '    // __CUSTOM_FORCE__',
+      placeholder,
       `    { // custom force (user GLSL), live-gated by grpCustom (REP bit 12)\n      vec3 velPreCustomForce = vel;\n${body}\n      vel = mix(velPreCustomForce, vel, grpCustom);\n    }`,
     )
     : base.replace(
-      '    // __CUSTOM_FORCE__',
+      placeholder,
       `    { // custom force (user GLSL)\n${body}\n    }`,
     );
   if (decls.length === 0) return injected;

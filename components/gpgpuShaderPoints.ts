@@ -6,6 +6,7 @@ import { EXTRA_LIGHT_UNITS, lightUnitComputeGlsl, lightUnitUniformsGlsl } from '
 import { OIT_ACCUM_UNIFORMS_GLSL, OIT_WEIGHT_GLSL } from '../lib/oitComposite';
 import { SCENE_DEPTH_GLSL } from '../lib/sceneDepth';
 import { PBR_MATERIAL_GLSL, PBR_POINTS_APPLY_GLSL } from '../lib/gpgpuPbrMaterial';
+import { GM_ASSIGN_OPACITY, GM_ASSIGN_PBR, GM_FRAG_VARYING, GM_VERT_UNIFORMS, GM_VERT_VARYING, gmRewritePbrChunk, gmVertCompute } from '../lib/gpgpuGroupMaterialGlsl';
 
 // Sprite sheet (Phase AD): GLSL twins of lib/spriteSheet.ts
 // (spriteFrameIndex / spriteSheetUv — same formulas, so the
@@ -788,6 +789,11 @@ export interface DrawShaderVariantOptions {
    *  cell-texture → LUT lookup into the vertex and the base-
    *  colour replacement into the fragment. Off (the default)
    *  assembles the Phase 19 strings byte-identically. */
+  /** Group materials (PM-G): splices the resolved
+   *  per-particle channel textures into the vertex and the
+   *  channel resolution into the fragment. Off (the
+   *  default) assembles the stock strings byte-identically. */
+  groupMaterials?: boolean;
   clusterColor?: boolean;
   /** True shadow map (Phase 23, wiring stage 2): splices the
    *  LIGHT_SHADOW_GLSL chunk (lib/lightShadowMap.ts) into the
@@ -961,6 +967,22 @@ export interface DrawShaderVariantOptions {
    *  (the default) assembles the stock strings
    *  byte-identically. */
   noSpeedFetch?: boolean;
+  /** Point-cloud atlas supply (GS-14 stage 2, 10M
+   *  foundation unit 3 = R-A): splices the atlas uniforms
+   *  into the vertex and reroutes the position fetch (and
+   *  the Phase AK attribute fetch) to texelFetch on the
+   *  registered cloud's rectangular atlas
+   *  (lib/attrPointCloudAtlas.ts) while the uAtlasReady
+   *  drive is up; velocity resolves to zero and the age
+   *  reads to their neutral values (the atlas carries no
+   *  simulation state — its position w is the cloud's
+   *  normalised intensity, never an age). The fragment
+   *  accepts the option for pairing only: every value it
+   *  consumes arrives through the varyings, so its string
+   *  never changes. Off (the default) assembles the stock
+   *  strings byte-identically — no uAtlas uniform
+   *  appears. */
+  pointCloudAtlas?: boolean;
 }
 
 const DRAW_AGE_CURVE5_SIZE_CALL = /* glsl */ `kaloEvalCurve5(vNormAge, uAgeCurveSize[0], uAgeCurveSize[1], uAgeCurveSize[2], uAgeCurveSize[3], uAgeCurveSize[4])`;
@@ -1029,6 +1051,97 @@ const DRAW_VERT_SPEED_FETCH = /* glsl */ `    vec3 vel      = texture2D(uVelTex,
     vSpeed   = clamp(length(vel) / 80.0, 0.0, 1.0);`;
 const DRAW_VERT_SPEED_OFF = /* glsl */ `    vSpeed   = 0.0;`;
 
+// Point-cloud atlas supply (GS-14 stage 2, unit 3 = R-A):
+// the atlas uniform block (spliced into the vertex while
+// the variant stands), the stock fetch lines the variant
+// reroutes — verbatim, each occurring exactly once in the
+// assembled vertex — and their atlas forms. The reroutes
+// keep the stock reads in place and override their
+// results while uAtlasReady is up, so the stock lines
+// stay intact for the other variants' replaces
+// (no-speed-fetch, no-age-varyings) to compose with.
+const DRAW_VERT_ATLAS_UNIFORMS = /* glsl */ `
+  // Point-cloud atlas supply (GS-14 stage 2, unit 3 =
+  // R-A): the registered cloud's rectangular atlas
+  // (lib/attrPointCloudAtlas.ts) — position texture
+  // (unitPositions xyz, normalised intensity w) and the
+  // attribute texture (the cloud's normalised columns
+  // verbatim). Read by texelFetch at integer coordinates;
+  // uAtlasReady is the per-frame supply drive, and while
+  // it is down every fetch below keeps the stock grid
+  // read exactly.
+  uniform sampler2D uAtlasPosTex;
+  uniform sampler2D uAtlasAttrTex;
+  uniform bool      uAtlasReady;
+  uniform vec2      uAtlasDims;
+  // The atlas position payload is unit space (bounding
+  // radius 1); uAtlasWorldScale carries the same
+  // worldScale the morph bake applies when it places
+  // unit-space targets into the world
+  // (gpgpuMorphScale * gpgpuBounceRadius * 0.48), so
+  // the fetched position is scaled into world space at
+  // the fetch (FIX-ATLAS-WORLDSCALE). The supply side
+  // keeps the cloud itself in unit space.
+  uniform float     uAtlasWorldScale;
+`;
+const DRAW_VERT_POS_FETCH = /* glsl */ `    vec2 particleUv = uSortEnabled ? texture2D(uSortTex, aTexCoord).xy : aTexCoord;
+    vec4 posData  = texture2D(uPosTex, particleUv);`;
+const DRAW_VERT_POS_FETCH_ATLAS = /* glsl */ `    vec2 particleUv = uSortEnabled ? texture2D(uSortTex, aTexCoord).xy : aTexCoord;
+    vec4 posData  = texture2D(uPosTex, particleUv);
+    // Atlas supply: while it stands, the position comes
+    // from the cloud's own atlas texel — the draw
+    // geometry enumerates the atlas texel centres, so
+    // the floored coordinate is the point's exact texel.
+    ivec2 atlasTexel = ivec2(0);
+    if (uAtlasReady) {
+      atlasTexel = ivec2(floor(aTexCoord * uAtlasDims));
+      posData = texelFetch(uAtlasPosTex, atlasTexel, 0);
+      // Unit space -> world space, the placement step
+      // every other unit-space consumer performs (the
+      // morph bake multiplies by worldScale as it
+      // writes); .w is the normalised intensity and is
+      // not a position, so only xyz is scaled.
+      posData.xyz *= uAtlasWorldScale;
+    }`;
+const DRAW_VERT_VEL_AGE = /* glsl */ `    vec3 vel      = texture2D(uVelTex, particleUv).xyz;
+    vSpeed   = clamp(length(vel) / 80.0, 0.0, 1.0);
+    vNormAge = uAgeEnabled ? clamp(posData.w / max(uAgeMax, 0.001), 0.0, 1.0) : 0.5;
+    vAge = posData.w;`;
+const DRAW_VERT_VEL_AGE_ATLAS = /* glsl */ `    vec3 vel      = texture2D(uVelTex, particleUv).xyz;
+    vSpeed   = clamp(length(vel) / 80.0, 0.0, 1.0);
+    vNormAge = uAgeEnabled ? clamp(posData.w / max(uAgeMax, 0.001), 0.0, 1.0) : 0.5;
+    vAge = posData.w;
+    // Atlas supply: the atlas carries no simulation
+    // state — speed resolves to zero and the age reads
+    // to their neutral values (posData.w here is the
+    // cloud's normalised intensity, never an age).
+    if (uAtlasReady) {
+      vSpeed = 0.0;
+      vNormAge = 0.5;
+      vAge = 0.0;
+    }`;
+// The no-age-varyings composition: that variant drops
+// the vAge declaration and write, so the atlas override
+// must not write vAge either while both stand.
+const DRAW_VERT_VEL_AGE_ATLAS_NOAGE = /* glsl */ `    vec3 vel      = texture2D(uVelTex, particleUv).xyz;
+    vSpeed   = clamp(length(vel) / 80.0, 0.0, 1.0);
+    vNormAge = uAgeEnabled ? clamp(posData.w / max(uAgeMax, 0.001), 0.0, 1.0) : 0.5;
+    vAge = posData.w;
+    // Atlas supply: as DRAW_VERT_VEL_AGE_ATLAS, minus
+    // the vAge write — the no-age-varyings variant drops
+    // the varying itself.
+    if (uAtlasReady) {
+      vSpeed = 0.0;
+      vNormAge = 0.5;
+    }`;
+const DRAW_VERT_ATTR_FETCH = /* glsl */ `      vec4 attrData = texture2D(uAttrTex, particleUv);`;
+const DRAW_VERT_ATTR_FETCH_ATLAS = /* glsl */ `      vec4 attrData = texture2D(uAttrTex, particleUv);
+      // Atlas supply: the attribute drives read the
+      // cloud's own columns from the atlas attribute
+      // texture (slot index = cloud column index:
+      // x / y / z / intensity).
+      if (uAtlasReady) attrData = texelFetch(uAtlasAttrTex, atlasTexel, 0);`;
+
 // No-seed / no-light-shadow / no-age varyings (GS-14
 // stage 3, S5): the stock lines the variant transforms
 // remove or rewrite, verbatim. Each occurs exactly once
@@ -1087,6 +1200,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   const spinChannel = !!options?.spinChannel;
   const spriteFrameChannel = !!options?.spriteFrameChannel;
   const ageFreeSize = !!options?.ageFreeSize;
+  const gm = !!options?.groupMaterials;
   const noSeedVarying = !!options?.noSeedVarying;
   // The tunnel compute writes vShadowMul, so the
   // light/shadow variant never stands alongside it (the
@@ -1097,12 +1211,14 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   // The sprite frame channel compute reads `vel` itself,
   // so the no-speed-fetch variant never stands alongside it.
   const noSpeedFetch = !!options?.noSpeedFetch && !spriteFrameChannel;
+  const pointCloudAtlas = !!options?.pointCloudAtlas;
   // The accumulation variant (stage 2) consumes the view
   // depth, so it stands the oitDepth splices up itself.
   const oitDepth = !!options?.oitDepth || !!options?.oitAccum;
   const vert = DRAW_VERT_HEAD
     + (crack ? DRAW_VERT_CRACK_UNIFORMS : '')
     + (cluster ? DRAW_VERT_CLUSTER_UNIFORMS : '')
+    + (gm ? GM_VERT_UNIFORMS : '')
     + (shadowTunnel ? DRAW_VERT_SHADOWTUNNEL_UNIFORMS : '')
     + (ruleDisplay ? (ruleDisplayMerged ? DRAW_VERT_RULE_DISPLAY_UNIFORMS_MERGED : DRAW_VERT_RULE_DISPLAY_UNIFORMS) : '')
     + (groupDisplay ? DRAW_VERT_GROUP_DISPLAY_UNIFORMS : '')
@@ -1112,9 +1228,11 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
     + (spriteFrameChannel ? DRAW_VERT_SPRITE_FRAME_UNIFORMS : '')
     + (spriteFrameChannel && !ruleDisplay ? DRAW_VERT_SPRITE_FRAME_REP_UNIFORMS : '')
     + (ageFreeSize ? ageFreeEvalGlsl('size') : '')
+    + (pointCloudAtlas ? DRAW_VERT_ATLAS_UNIFORMS : '')
     + DRAW_VERT_MID_A
     + (crack ? DRAW_VERT_CRACK_VARYING : '')
     + (cluster ? DRAW_VERT_CLUSTER_VARYING : '')
+    + (gm ? GM_VERT_VARYING : '')
     + (shadowMap ? DRAW_VERT_SHADOWMAP_VARYING : '')
     + (shadowMap ? LIGHT_SHADOW_GLSL : '')
     + (shadowTunnel ? DRAW_VERT_SHADOWTUNNEL_FN : '')
@@ -1125,6 +1243,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
     + DRAW_VERT_MID_B
     + (crack ? DRAW_VERT_CRACK_COMPUTE : '')
     + (cluster ? DRAW_VERT_CLUSTER_COMPUTE : '')
+    + (gm ? gmVertCompute('particleUv') : '')
     + (shadowMap ? DRAW_VERT_SHADOWMAP_COMPUTE : '')
     + (shadowTunnel ? DRAW_VERT_SHADOWTUNNEL_COMPUTE : '')
     + (ruleDisplay ? (ruleDisplayMerged ? DRAW_VERT_RULE_DISPLAY_COMPUTE_MERGED : DRAW_VERT_RULE_DISPLAY_COMPUTE) : '')
@@ -1138,7 +1257,18 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   // to the free curve while the variant stands. The replace
   // target is the stock call, verbatim, occurring exactly
   // once in the assembled vertex.
-  let out = ageFreeSize ? vert.replace(DRAW_AGE_CURVE5_SIZE_CALL, DRAW_AGE_FREE_SIZE_CALL) : vert;
+  // Point-cloud atlas supply (unit 3 = R-A): the fetch
+  // reroutes go first — their replacement texts keep the
+  // stock lines at their heads, so the later variants'
+  // replaces (no-speed-fetch, no-age-varyings) still find
+  // their verbatim targets inside them and compose.
+  let out = vert;
+  if (pointCloudAtlas) {
+    out = out.replace(DRAW_VERT_POS_FETCH, DRAW_VERT_POS_FETCH_ATLAS);
+    out = out.replace(DRAW_VERT_VEL_AGE, noAgeVaryings ? DRAW_VERT_VEL_AGE_ATLAS_NOAGE : DRAW_VERT_VEL_AGE_ATLAS);
+    out = out.replace(DRAW_VERT_ATTR_FETCH, DRAW_VERT_ATTR_FETCH_ATLAS);
+  }
+  if (ageFreeSize) out = out.replace(DRAW_AGE_CURVE5_SIZE_CALL, DRAW_AGE_FREE_SIZE_CALL);
   // OIT view depth (K6-6): the write goes immediately in
   // front of the TAIL's gl_Position, where `dist` is in
   // scope. The replace target is the stock line, verbatim,
@@ -1613,6 +1743,7 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   const oitAccum = !!options?.oitAccum;
   const oitDepth = !!options?.oitDepth || oitAccum;
   const pbr = !!options?.pbr;
+  const gm = !!options?.groupMaterials;
   const nodeColorGlsl = typeof options?.nodeColorGlsl === 'string' && options.nodeColorGlsl.length > 0
     ? options.nodeColorGlsl
     : null;
@@ -1625,6 +1756,7 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   const frag = DRAW_FRAG_HEAD
     + (crack ? DRAW_FRAG_CRACK_VARYING : '')
     + (cluster ? DRAW_FRAG_CLUSTER_VARYING : '')
+    + (gm ? GM_FRAG_VARYING : '')
     + (shadowMap ? DRAW_FRAG_SHADOWMAP_VARYING : '')
     + (spinChannel ? DRAW_FRAG_SPIN_VARYING : '')
     + (rulePose ? DRAW_FRAG_POSE_VARYING : '')
@@ -1632,9 +1764,10 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
     + (oitAccum ? DRAW_FRAG_OIT_ACCUM_CHUNK : (oitDepth ? DRAW_FRAG_OIT_DEPTH_VARYING : ''))
     + (ageFreeOpacity ? ageFreeEvalGlsl('opacity') : '')
     + (nodeColorGlsl ? `\n${nodeColorGlsl}\n` : '')
-    + (pbr ? PBR_MATERIAL_GLSL : '')
+    + (pbr ? (gm ? gmRewritePbrChunk(PBR_MATERIAL_GLSL) : PBR_MATERIAL_GLSL) : '')
     + midA
     + (cluster ? DRAW_FRAG_CLUSTER_ASSIGN : '')
+    + (gm ? '/*__GM_ASSIGN__*/' : '')
     + DRAW_FRAG_MID_B
     + (nodeColorGlsl ? DRAW_FRAG_NODE_COLOR_ASSIGN : '')
     + (crack ? DRAW_FRAG_CRACK_DARKEN : '')
@@ -1699,6 +1832,14 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
     out = out.replace(DRAW_FRAG_SHADOW_MUL, '');
     out = out.replace(DRAW_FRAG_LIGHT_DECL, '');
     out = out.replace(DRAW_FRAG_SHADOW_DECL, '');
+  }
+  // Group materials (PM-G): fill the assign marker and
+  // swap the output lines' scene opacity for the resolved
+  // global (the pattern occurs exactly once, in the
+  // stock or OIT output line).
+  if (gm) {
+    out = out.replace('/*__GM_ASSIGN__*/', GM_ASSIGN_OPACITY + (pbr ? GM_ASSIGN_PBR : ''));
+    out = out.split('shapeAlpha * uOpacity * opacityMul').join('shapeAlpha * kaloGmOpacity * opacityMul');
   }
   return out;
 }

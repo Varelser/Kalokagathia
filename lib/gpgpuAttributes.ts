@@ -1014,3 +1014,146 @@ export function resolveAttrConsumers(
     anyActive: sizeActive || brightActive || forceActive || groupActive || colorActive || steerStateActive,
   };
 }
+
+/**
+ * Integrated dependency classification for one attribute
+ * expression SET (CGROUP-C3-ATTRDYN-STATIC-HOLD).
+ *
+ * The dyn / chain stages evaluate a set of four slot
+ * expressions as one pass over one texture, so the operative
+ * granularity for "may this output be held instead of
+ * re-evaluated" is the set: if ANY compilable expression in
+ * the set reads a dynamic input, the set is dynamic (the
+ * safe-side fold — the pass redraws the whole texture, so a
+ * single dynamic slot makes the whole output time-varying).
+ *
+ * The per-input predicates already exist in isolation
+ * (attrExprsReferenceSimVar / attrExprsReferenceDensity above,
+ * the builders' astUsesSimVar / astUsesDensityVar); this is
+ * the bundle they were missing, plus the one classification
+ * that existed nowhere: reads of `t`. In the dyn / chain /
+ * feedback generators `t` resolves to uTime (the sim clock),
+ * so an expression reading only `t` changes every frame even
+ * though it reads no sim variable and no density — a static
+ * determination that forgets `t` would hold a moving value.
+ *
+ * The scan compiles with compileAttrExprForScan, whose
+ * extraVars are the union of every generator's bindings
+ * (both name sets, the sim names, den, p). The dynamic names
+ * are all reserved (a slot can never carry one — see
+ * ATTR_EXPR_RESERVED_NAMES), so no dynamic read can hide
+ * behind a slot name, and a read the scan sees but a given
+ * generator would not bind (e.g. `p` outside the feedback
+ * stage, where the expression fails to compile and the slot
+ * keeps its bake value) only ever classifies the set MORE
+ * dynamic — the safe direction.
+ *
+ * A slot whose expression fails to compile contributes no
+ * reads: every generator skips it the same way (the slot
+ * keeps its bake value, which is part of the static input).
+ * `x` and slot / ext-slot reads are reads of the input
+ * textures themselves — static inputs, tracked by the
+ * wiring through texture identity, not by this class.
+ */
+export interface AttrExprDependencyClass {
+  /** Any compilable expression reads `t` (the sim clock). */
+  readsTime: boolean;
+  /** Any compilable expression reads vel / age / rad. */
+  readsSim: boolean;
+  /** Any compilable expression reads `den`. */
+  readsDensity: boolean;
+  /** Any compilable expression reads the feedback variable `p`. */
+  readsFeedback: boolean;
+  /** At least one non-empty expression compiled. */
+  anyCompilable: boolean;
+  /**
+   * The set's output is a pure function of the bake
+   * textures: at least one expression compiles and no
+   * compilable expression reads t, a sim variable, den
+   * or p. Only then may the wiring hold the output across
+   * frames (see attrPassShouldRun).
+   */
+  isStatic: boolean;
+}
+
+export function classifyAttrExprDeps(
+  exprsInput: readonly string[] | unknown,
+  names: readonly string[],
+  names2: readonly string[] = [],
+): AttrExprDependencyClass {
+  const exprs = normalizeAttrExprs(exprsInput);
+  const lowerNames8 = [
+    ...normalizeAttrNames(names).map((n) => n.toLowerCase()),
+    ...normalizeAttrNames2(names2).map((n) => n.toLowerCase()),
+  ];
+  let readsTime = false;
+  let readsSim = false;
+  let readsDensity = false;
+  let readsFeedback = false;
+  let anyCompilable = false;
+  for (const expr of exprs) {
+    if (expr.trim().length === 0) continue;
+    const compiled = compileAttrExprForScan(expr, lowerNames8);
+    if (!compiled.ok) continue;
+    anyCompilable = true;
+    if (astReferencesVariable(compiled.ast, 't')) readsTime = true;
+    for (const simName of ATTR_SIM_VAR_NAMES) {
+      if (astReferencesVariable(compiled.ast, simName)) {
+        readsSim = true;
+        break;
+      }
+    }
+    if (astReferencesVariable(compiled.ast, DENSITY_VAR_NAME)) readsDensity = true;
+    if (astReferencesVariable(compiled.ast, 'p')) readsFeedback = true;
+  }
+  return {
+    readsTime,
+    readsSim,
+    readsDensity,
+    readsFeedback,
+    anyCompilable,
+    isStatic: anyCompilable && !readsTime && !readsSim && !readsDensity && !readsFeedback,
+  };
+}
+
+/**
+ * The execution gate for one attribute subpass under the
+ * static hold (CGROUP-C3-ATTRDYN-STATIC-HOLD).
+ *
+ * A non-static set keeps the legacy cadence EXACTLY: run on
+ * frame-counter multiples of the user interval, hold the
+ * output between runs. The user interval
+ * (gpgpuAttrDynInterval) remains a floor for every set —
+ * nothing ever evaluates more often than it allows.
+ *
+ * A static set's output is a pure function of its input
+ * textures (classifyAttrExprDeps), so re-evaluating it while
+ * the inputs are unchanged reproduces the identical texture
+ * and the run is pure waste: it runs only when it has not
+ * run since the pass was (re)built, or when an input changed
+ * — an input texture's identity changed (a rebake mints a
+ * fresh DataTexture, so identity IS the bake generation), or
+ * an upstream stage re-evaluated since this pass last ran
+ * (the wiring folds that into `inputChanged` through a run
+ * sequence, because an upstream pass's output texture keeps
+ * its identity across re-evaluations).
+ */
+export interface AttrPassHoldGateInput {
+  /** The pass's own frame counter (increments once per frame while the pass stands). */
+  frame: number;
+  /** The resolved user interval (>= 1). */
+  interval: number;
+  /** The set classified static, composed with upstream staticness for the chain / mapping stages. */
+  staticHold: boolean;
+  /** The pass has produced an output since it was (re)built. */
+  hasOutput: boolean;
+  /** An input texture identity changed, or an upstream stage re-evaluated, since this pass last ran. */
+  inputChanged: boolean;
+}
+
+export function attrPassShouldRun(gate: AttrPassHoldGateInput): boolean {
+  if (!gate.staticHold) {
+    return gate.frame % gate.interval === 0;
+  }
+  return !gate.hasOutput || gate.inputChanged;
+}

@@ -1,0 +1,423 @@
+/**
+ * PBR export wiring — unit 1 (core).
+ *
+ * The export renderer (lib/gpgpuPbrRender.ts +
+ * lib/gpgpuPbrRenderGl.ts) was complete but had no caller:
+ * `createPbrExportRenderer` was referenced nowhere in the
+ * product. This module is the orchestration the capture path
+ * calls when the export renderer is enabled
+ * (gpgpuPbrRenderFull, via pbrRenderFullActive):
+ *
+ *   positions (CPU copy from the main engine's diag
+ *   snapshot, requested over the window-event bridge in
+ *   lib/gpgpuPbrExportEvents.ts and repacked by
+ *   pbrParticlesFromDiagPositions) -> particle grid
+ *   (buildPbrParticleGrid) -> scene (pbrRenderSceneFromConfig
+ *   with the live view camera) -> accumulate in batches ->
+ *   readLinear (raw sums) -> divide by total samples ->
+ *   ACES (the renderer's own fit) -> sRGB -> canvas.
+ *
+ * The canvas then flows through the capture path's existing
+ * crop / encode / save plumbing, so formats and filenames
+ * behave exactly like a raster capture. When the export
+ * renderer is off — or creation fails (no WebGPU and no
+ * WebGL2) — the caller keeps the raster path untouched.
+ * New config keys: none.
+ *
+ * Known unit-1 limitations (recorded, not hidden):
+ * - The positions bridge serves the WebGPU route only; on
+ *   the WebGL route the answer is null and the capture falls
+ *   back to raster.
+ * - The snapshot is the latest completed diag frame, which
+ *   can lag the live view by a frame or two while the
+ *   simulation runs.
+ * - Camera: focal = 1 / tan(fov/2) from the live camera's
+ *   vertical fov, in the renderer's normalised frame; the
+ *   renderer's horizontal axis spans the same -1..1 range
+ *   as the vertical, so a wide export's horizontal fov is
+ *   an approximation of the preview's.
+ * - Particle radius: the product's representative world
+ *   diameter (lib/motionBlur.ts's
+ *   motionBlurPointDiameterWorld — the definition the S4
+ *   shadow caster recorded), halved.
+ */
+
+import {
+  buildPbrParticleGrid,
+  pbrRenderSceneFromConfig,
+  resolvePbrRenderParams,
+  type PbrRenderCamera,
+  type PbrRenderConfigLike,
+} from './gpgpuPbrRender';
+
+/** Local twin of the renderer's (unexported) V3 tuple. */
+type V3 = [number, number, number];
+import { createPbrExportRenderer } from './gpgpuPbrRenderGl';
+import { motionBlurPointDiameterWorld } from './motionBlur';
+import {
+  PBR_EXPORT_POSITIONS_EVENT,
+  PBR_EXPORT_POSITIONS_REQUEST_EVENT,
+} from './gpgpuPbrExportEvents';
+
+/** The config fields this module reads beyond the renderer's own. */
+export interface PbrExportConfig extends PbrRenderConfigLike {
+  gpgpuSize?: number;
+  gpgpuBounceRadius?: number;
+  gpgpuPbrRenderAdaptive?: boolean;
+}
+
+export interface PbrExportViewCamera {
+  pos: V3;
+  target: V3;
+  /** Vertical field of view, degrees (the live camera's). */
+  fovDeg: number;
+}
+
+export interface PbrExportRequest {
+  config: PbrExportConfig;
+  /** xyz-packed particle centres (Float32Array, length 3N). */
+  centers: Float32Array;
+  /** Mask unit 2: per-particle speed magnitudes / ages for
+   *  the layer-mask evaluation, aligned with centers. */
+  speeds?: Float32Array;
+  ages?: Float32Array;
+  /** Particle world radius used for the grid and spheres. */
+  radius: number;
+  camera: PbrExportViewCamera;
+  resX: number;
+  resY: number;
+  /** Progress callback: samples done / samples requested. */
+  onProgress?: (done: number, total: number) => void;
+  /** Cooperative cancel check, polled between batches. */
+  shouldCancel?: () => boolean;
+  /** Called once when the export stops via shouldCancel,
+   *  so the caller can tell a cancel from a failure (both
+   *  return null). */
+  onCancel?: () => void;
+}
+
+/** The product's representative particle world radius. */
+export function pbrExportParticleRadius(config: PbrExportConfig): number {
+  const diameter = motionBlurPointDiameterWorld(
+    typeof config.gpgpuSize === 'number' ? config.gpgpuSize : 0,
+    typeof config.gpgpuBounceRadius === 'number' ? config.gpgpuBounceRadius : 0,
+  );
+  return Math.max(diameter / 2, 1e-4);
+}
+
+/**
+ * Ask the GPGPU system for the current particle positions
+ * over the window-event bridge. Resolves null on timeout or
+ * when the answerer reports no snapshot.
+ */
+export function requestPbrExportPositions(timeoutMs = 8000): Promise<Float32Array | null> {
+  return requestPbrExportParticleData(timeoutMs).then((d) => d?.positions ?? null);
+}
+
+/** The full particle data an answer carries (mask unit 2). */
+export interface PbrExportParticleData {
+  positions: Float32Array;
+  velocities: Float32Array | null;
+}
+
+/**
+ * Ask the GPGPU system for the current particle data over
+ * the window-event bridge. Resolves null on timeout or when
+ * the answerer reports no snapshot; velocities is null when
+ * the answerer does not carry them.
+ */
+export function requestPbrExportParticleData(timeoutMs = 8000): Promise<PbrExportParticleData | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: PbrExportParticleData | null) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener(PBR_EXPORT_POSITIONS_EVENT, onAnswer);
+      resolve(value);
+    };
+    const onAnswer = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ positions?: Float32Array | null; velocities?: Float32Array | null }>).detail;
+      const positions = detail?.positions ?? null;
+      finish(positions ? { positions, velocities: detail?.velocities ?? null } : null);
+    };
+    window.addEventListener(PBR_EXPORT_POSITIONS_EVENT, onAnswer);
+    window.setTimeout(() => finish(null), timeoutMs);
+    window.dispatchEvent(new CustomEvent(PBR_EXPORT_POSITIONS_REQUEST_EVENT));
+  });
+}
+
+/** Ages (seconds) from a diag position array (w per particle). */
+export function pbrExportAgesFromPositions(positions: Float32Array): Float32Array {
+  const count = Math.floor(positions.length / 4);
+  const out = new Float32Array(count);
+  for (let i = 0; i < count; i++) out[i] = positions[i * 4 + 3];
+  return out;
+}
+
+/** Speed magnitudes from a velocity array (xyz per particle). */
+export function pbrExportSpeedsFromVelocities(velocities: Float32Array): Float32Array {
+  const count = Math.floor(velocities.length / 3);
+  const out = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const x = velocities[i * 3];
+    const y = velocities[i * 3 + 1];
+    const z = velocities[i * 3 + 2];
+    out[i] = Math.sqrt(x * x + y * y + z * z);
+  }
+  return out;
+}
+
+/** The renderer's camera from a live view camera. */
+export function pbrExportCamera(view: PbrExportViewCamera): PbrRenderCamera {
+  const fov = Math.max(5, Math.min(170, view.fovDeg)) * Math.PI / 180;
+  const focal = 1 / Math.tan(fov / 2);
+  const dx = view.pos[0] - view.target[0];
+  const dy = view.pos[1] - view.target[1];
+  const dz = view.pos[2] - view.target[2];
+  const focusDist = Math.max(1e-3, Math.sqrt(dx * dx + dy * dy + dz * dz));
+  return { pos: [...view.pos] as V3, target: [...view.target] as V3, focal, focusDist };
+}
+
+/** ACES fit identical to the renderer's kaloPtAces. */
+export function pbrExportAces(x: number): number {
+  const v = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+  return Math.max(0, Math.min(1, v));
+}
+
+export function pbrExportSrgb(x: number): number {
+  return x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
+}
+
+/**
+ * Linear means (RGBA Float32Array, length resX*resY*4) to a
+ * display canvas. The canvas factory is injectable so the
+ * tone mapping is unit-testable without a DOM.
+ */
+/**
+ * AOV channels the export can save (unit 3). The scene's
+ * aov selector picks one channel per accumulation run, so
+ * each selected channel costs a full re-accumulation.
+ * 'radiance' channels present like the beauty (ACES +
+ * sRGB); 'data' channels present raw, exactly as the
+ * renderer's own present does (normal is stored as
+ * n*0.5+0.5, depth as 1 - hitT/34, ID as flat levels).
+ * Cryptomatte (aov 6 / 7) is out of scope for this unit:
+ * it presents from a separate accumulation with its own
+ * semantics.
+ */
+export interface PbrExportAovChannel {
+  key: string;
+  aov: number;
+  suffix: string;
+  kind: 'radiance' | 'data';
+}
+
+export const PBR_EXPORT_AOV_CHANNELS: readonly PbrExportAovChannel[] = [
+  { key: 'diffuse', aov: 1, suffix: '-diffuse', kind: 'radiance' },
+  { key: 'specular', aov: 2, suffix: '-specular', kind: 'radiance' },
+  { key: 'normal', aov: 3, suffix: '-normal', kind: 'data' },
+  { key: 'depth', aov: 4, suffix: '-depth', kind: 'data' },
+  { key: 'id', aov: 5, suffix: '-id', kind: 'data' },
+];
+
+/**
+ * Present a data AOV (per-pixel RGBA averages, already
+ * divided by the sample count) as a canvas: clamp to
+ * 0..1 and write the bytes directly — no tone map, no
+ * gamma — mirroring the renderer's own data-AOV present.
+ */
+export function pbrExportDataToCanvas(
+  values: Float32Array,
+  resX: number,
+  resY: number,
+  makeCanvas: (w: number, h: number) => HTMLCanvasElement =
+    (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; },
+): HTMLCanvasElement | null {
+  const canvas = makeCanvas(resX, resY);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const img = ctx.createImageData(resX, resY);
+  const d = img.data;
+  const n = resX * resY;
+  for (let i = 0; i < n; i++) {
+    for (let c = 0; c < 3; c++) {
+      const v = values[i * 4 + c];
+      d[i * 4 + c] = Math.round(Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0)) * 255);
+    }
+    d[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+export function pbrExportLinearToCanvas(
+  linear: Float32Array,
+  resX: number,
+  resY: number,
+  makeCanvas: (w: number, h: number) => HTMLCanvasElement =
+    (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; },
+): HTMLCanvasElement | null {
+  const canvas = makeCanvas(resX, resY);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const img = ctx.createImageData(resX, resY);
+  const d = img.data;
+  const n = resX * resY;
+  for (let i = 0; i < n; i++) {
+    for (let c = 0; c < 3; c++) {
+      const v = linear[i * 4 + c];
+      const tone = pbrExportAces(Number.isFinite(v) && v > 0 ? v : 0);
+      d[i * 4 + c] = Math.round(pbrExportSrgb(tone) * 255);
+    }
+    d[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+/**
+ * Run the export render and return the tone-mapped canvas,
+ * or null when no export renderer is available (the caller
+ * then keeps the raster capture). Batches of 32 samples
+ * keep the page responsive and feed the progress callback.
+ */
+export async function renderPbrExportCanvas(req: PbrExportRequest): Promise<HTMLCanvasElement | null> {
+  const params = resolvePbrRenderParams(req.config);
+  const made = await createPbrExportRenderer(req.resX, req.resY);
+  if (!made) return null;
+  const renderer = made.renderer;
+  try {
+    const grid = buildPbrParticleGrid(req.centers, req.radius, { speeds: req.speeds, ages: req.ages });
+    const scene = pbrRenderSceneFromConfig(req.config, {
+      camera: pbrExportCamera(req.camera),
+      particles: grid,
+      mesh: null,
+    });
+    renderer.setScene(scene, params, 0);
+    const total = Math.max(4, Math.round(params.samples / 4) * 4);
+    if (req.config.gpgpuPbrRenderAdaptive === true) {
+      await renderer.renderAdaptive();
+      req.onProgress?.(renderer.totalSamples(), total);
+    } else {
+      let done = 0;
+      while (done < total) {
+        if (req.shouldCancel?.()) { req.onCancel?.(); return null; }
+        const batch = Math.min(32, total - done);
+        renderer.accumulate(batch);
+        done += batch;
+        req.onProgress?.(done, total);
+        // Yield so progress UI and input stay alive.
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    const sums = await renderer.readLinear();
+    const spp = Math.max(1, renderer.totalSamples());
+    const linear = new Float32Array(sums.length);
+    for (let i = 0; i < sums.length; i++) linear[i] = sums[i] / spp;
+    return pbrExportLinearToCanvas(linear, req.resX, req.resY);
+  } finally {
+    renderer.dispose();
+  }
+}
+
+/** One saved AOV image from a set export. */
+export interface PbrExportAovImage {
+  key: string;
+  suffix: string;
+  canvas: HTMLCanvasElement;
+}
+
+/** The result of a set export: the beauty plus the AOVs. */
+export interface PbrExportSet {
+  beauty: HTMLCanvasElement;
+  aovs: PbrExportAovImage[];
+}
+
+export interface PbrExportSetRequest extends PbrExportRequest {
+  /** AOV channel keys (PBR_EXPORT_AOV_CHANNELS) to render
+   *  and save alongside the beauty. Unknown keys are
+   *  ignored; the table order fixes the render order. */
+  aovChannels?: readonly string[];
+}
+
+/**
+ * Render the beauty plus the selected AOV channels
+ * (unit 3). Each AOV is its own accumulation run with the
+ * scene's aov selector set (the renderer accumulates one
+ * channel at a time). Progress is reported across the
+ * whole set (samples x (1 + channels)); a cancel in any
+ * pass aborts the set and returns null, so nothing is
+ * saved. With no channels selected this is exactly
+ * renderPbrExportCanvas plus an empty aovs list.
+ */
+export async function renderPbrExportSet(req: PbrExportSetRequest): Promise<PbrExportSet | null> {
+  const wanted = (req.aovChannels ?? []).filter((k) => typeof k === 'string');
+  const channels = PBR_EXPORT_AOV_CHANNELS.filter((c) => wanted.includes(c.key));
+  const params = resolvePbrRenderParams(req.config);
+  const made = await createPbrExportRenderer(req.resX, req.resY);
+  if (!made) return null;
+  const renderer = made.renderer;
+  try {
+    const grid = buildPbrParticleGrid(req.centers, req.radius, { speeds: req.speeds, ages: req.ages });
+    const scene = pbrRenderSceneFromConfig(req.config, {
+      camera: pbrExportCamera(req.camera),
+      particles: grid,
+      mesh: null,
+    });
+    const total = Math.max(4, Math.round(params.samples / 4) * 4);
+    const grandTotal = total * (1 + channels.length);
+    let grandDone = 0;
+    const accumulatePass = async (): Promise<boolean> => {
+      if (req.config.gpgpuPbrRenderAdaptive === true) {
+        if (req.shouldCancel?.()) { req.onCancel?.(); return false; }
+        await renderer.renderAdaptive();
+        grandDone += total;
+        req.onProgress?.(grandDone, grandTotal);
+        return true;
+      }
+      let done = 0;
+      while (done < total) {
+        if (req.shouldCancel?.()) { req.onCancel?.(); return false; }
+        const batch = Math.min(32, total - done);
+        renderer.accumulate(batch);
+        done += batch;
+        grandDone += batch;
+        req.onProgress?.(grandDone, grandTotal);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      return true;
+    };
+    const readMeans = async (): Promise<Float32Array> => {
+      const sums = await renderer.readLinear();
+      const spp = Math.max(1, renderer.totalSamples());
+      const out = new Float32Array(sums.length);
+      for (let i = 0; i < sums.length; i++) out[i] = sums[i] / spp;
+      return out;
+    };
+    scene.aov = 0;
+    renderer.setScene(scene, params, 0);
+    if (!(await accumulatePass())) return null;
+    const beauty = pbrExportLinearToCanvas(await readMeans(), req.resX, req.resY);
+    if (!beauty) return null;
+    const aovs: PbrExportAovImage[] = [];
+    for (const ch of channels) {
+      scene.aov = ch.aov;
+      renderer.setScene(scene, params, 0);
+      renderer.clearAccumulation();
+      if (!(await accumulatePass())) return null;
+      const sums = await renderer.readAovLinear();
+      const spp = Math.max(1, renderer.totalSamples());
+      const means = new Float32Array(sums.length);
+      for (let i = 0; i < sums.length; i++) means[i] = sums[i] / spp;
+      const canvas = ch.kind === 'radiance'
+        ? pbrExportLinearToCanvas(means, req.resX, req.resY)
+        : pbrExportDataToCanvas(means, req.resX, req.resY);
+      if (!canvas) return null;
+      aovs.push({ key: ch.key, suffix: ch.suffix, canvas });
+    }
+    return { beauty, aovs };
+  } finally {
+    renderer.dispose();
+  }
+}

@@ -131,7 +131,7 @@ check('refuse: ragged byte length (18 bytes)',
   const cloud = parseAttrPointCloudBin(atCap.buffer);
   check('accept: exactly at the cap', cloud !== null && cloud.table.rows.length === ATTR_BIN_MAX_POINTS,
     cloud ? `rows=${cloud.table.rows.length}` : 'null');
-  check('cap: value is the flagship texture capacity', ATTR_BIN_MAX_POINTS === 1_048_576);
+  check('cap: value is the GS-14 stage-2 registration cap', ATTR_BIN_MAX_POINTS === 10_000_000);
 }
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

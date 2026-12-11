@@ -31,9 +31,8 @@ import {
 import { resolveEffectiveTierSync } from '../lib/gpuTier';
 import { normalizeLightDir } from '../lib/gpgpuLight';
 import { getSceneDepthSource, useSceneDepthSource } from '../lib/sceneDepth';
-import { getDeterministicRotationFrame } from '../lib/sceneRotationDeterminism';
 import { blueNoiseTexture } from '../lib/blueNoise';
-import { resetSharedFrameIndex, resolveSharedFrameIndex } from '../lib/frameIndex';
+import { getSharedFrameIndex, resetSharedFrameIndex } from '../lib/frameIndex';
 import { buildPyroVolumeFrag, PYRO_VOLUME_VERT } from './gpgpuShaderPyroVolume';
 import { resolveColorMaster } from '../lib/appStateConfigNormalization';
 import { pyroVolumeGradReaches } from '../lib/gpgpuColorRamp';
@@ -145,7 +144,7 @@ export const PyroVolumeSystem: React.FC<Props> = React.memo(({ config, pyroFeedR
   useFrame(() => {
     if (!material) return;
     const u = material.uniforms;
-    u.uPyroFrame.value = resolveSharedFrameIndex(getDeterministicRotationFrame());
+    u.uPyroFrame.value = getSharedFrameIndex();
     // Foundation item 7 (Wave C stage 2): the phase and
     // multi-scatter values flow every frame like the frame
     // index. At the keys' defaults (0) both shader terms are

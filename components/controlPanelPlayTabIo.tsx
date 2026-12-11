@@ -1,5 +1,5 @@
 import React from 'react';
-import { Piano, Radio } from 'lucide-react';
+import { Cable, Piano, Radio } from 'lucide-react';
 import type { ParticleConfig } from '../types';
 import { MACRO_DEFINITIONS, getMacroUpdates, getMacroValue } from '../lib/macroControls';
 import { PARAMETER_CATALOG } from '../lib/parameterCatalog';
@@ -8,6 +8,10 @@ import { MIDI_CLOCK_DIVISIONS, MidiClockTracker, SEQUENCE_SYNC_SOURCES, loadMidi
 import { INITIAL_LINK_STATE, LinkSyncClient, type LinkBridgeState } from '../lib/linkSync';
 import { MidiOutputEngine, loadMidiOutputSettings, saveMidiOutputSettings, type MidiOutputPortLike, type MidiOutputSettings } from '../lib/midiOutput';
 import { DEFAULT_OSC_BRIDGE_URL, describeOscTarget, isValidOscAddress, loadOscAssignments, oscValueToRatio, resolveOscAssignment, saveOscAssignments, scaleOscValue, type OscAssignment, type OscTarget } from '../lib/oscControl';
+import { isValidBridgeChannel, type BridgeAssignment, type BridgeSinkKind } from '../lib/bridgeProtocol';
+import { DEFAULT_KI11_BRIDGE_URL, Ki11BridgeClient, loadKi11Assignments, meshConfigKeyForTarget, saveKi11Assignments, validateKi11Assignments, type Ki11BridgeState } from '../lib/ki11Bridge';
+import { MESH_OBJ_TEXT_MAX_CHARS } from '../lib/csgMeshImport';
+import type { PyroSeedOptions } from '../lib/stateCacheGridPackage';
 import { noteModulationMidiTrigger } from '../lib/modulation';
 import { fireEventRulesLive } from '../lib/eventRules';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
@@ -917,6 +921,293 @@ export const MidiSection: React.FC<{
           {isPublicLibrary && <p className="text-[11px] text-white/35">{t('play.io.publicBuildNoAssignments')}</p>}
         </div>
       )}
+    </section>
+  );
+};
+
+/**
+ * Pyro seed options for grid replacements addressed to the 'pyro'
+ * sink. There is no product consumer of a PyroSeed yet, so these
+ * are wiring-layer constants, taken from the product's own
+ * grid-package verification scenes (scripts/verify-b3-2-pyro.mjs).
+ * When a Pyro consumer lands, the options move to that consumer's
+ * configuration — recorded as a remainder of WC-KI11.
+ */
+const KI11_PYRO_SEED_OPTIONS: PyroSeedOptions = {
+  resolution: 32,
+  halfExtent: 1.2,
+  temperatureScale: 300,
+};
+
+const KI11_MESH_TARGETS = ['operand-a', 'operand-b'] as const;
+const KI11_GRID_TARGET_OPTIONS = ['density', 'pyro'] as const;
+
+export const Ki11BridgeSection: React.FC<{
+  config: ControlPanelContentProps['config'];
+  updateConfig: ControlPanelContentProps['updateConfig'];
+  isPublicLibrary: boolean;
+}> = ({ config, updateConfig, isPublicLibrary }) => {
+  const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
+  const t = useT();
+  const [bridgeUrl, setBridgeUrl] = React.useState(DEFAULT_KI11_BRIDGE_URL);
+  const [snapshot, setSnapshot] = React.useState<Ki11BridgeState | null>(null);
+  const [initialLoad] = React.useState(() =>
+    loadKi11Assignments(typeof window !== 'undefined' ? window.localStorage : undefined),
+  );
+  const [assignments, setAssignments] = React.useState<BridgeAssignment[]>(initialLoad.table);
+  const [channelInput, setChannelInput] = React.useState('/csg/operand-a');
+  const [sinkKind, setSinkKind] = React.useState<BridgeSinkKind>('csg-mesh');
+  const [sinkTarget, setSinkTarget] = React.useState<string>('operand-a');
+  const [error, setError] = React.useState('');
+
+  const writeRef = React.useRef(write);
+  writeRef.current = write;
+  const configRef = React.useRef(config);
+  configRef.current = config;
+
+  const clientRef = React.useRef<Ki11BridgeClient | null>(null);
+  if (clientRef.current === null) {
+    const client = new Ki11BridgeClient();
+    client.setPyroOptions(KI11_PYRO_SEED_OPTIONS);
+    client.callbacks = {
+      onState: (state) => setSnapshot(state),
+      onApplyMesh: (configKey, objText) => {
+        writeRef.current(configKey, objText.slice(0, MESH_OBJ_TEXT_MAX_CHARS));
+      },
+    };
+    client.setAssignments(initialLoad.table);
+    clientRef.current = client;
+  }
+
+  React.useEffect(
+    () => () => {
+      clientRef.current?.stop();
+    },
+    [],
+  );
+
+  const connected = snapshot?.connected ?? false;
+
+  const connect = () => {
+    setError('');
+    if (!/^wss?:\/\/.+/.test(bridgeUrl)) {
+      setError(t('play.io.ki11BridgeAddressInvalid'));
+      return;
+    }
+    const client = clientRef.current;
+    if (!client) return;
+    client.setUrl(bridgeUrl);
+    client.start();
+  };
+
+  const disconnect = () => {
+    clientRef.current?.stop();
+  };
+
+  const applyAssignments = (next: BridgeAssignment[]) => {
+    const validated = validateKi11Assignments(next);
+    setAssignments(validated.table);
+    saveKi11Assignments(window.localStorage, validated.table);
+    clientRef.current?.setAssignments(validated.table);
+  };
+
+  const addAssignment = () => {
+    if (!isValidBridgeChannel(channelInput)) {
+      setError(t('play.io.ki11InvalidChannel'));
+      return;
+    }
+    if (assignments.some((a) => a.channel === channelInput)) {
+      setError(t('play.io.ki11DuplicateChannel'));
+      return;
+    }
+    setError('');
+    applyAssignments([...assignments, { channel: channelInput, sink: { kind: sinkKind, target: sinkTarget } }]);
+  };
+
+  const removeAssignment = (index: number) => {
+    applyAssignments(assignments.filter((_, i) => i !== index));
+  };
+
+  const sendMesh = (row: BridgeAssignment) => {
+    const key = meshConfigKeyForTarget(row.sink.target);
+    const text = key ? String(configRef.current[key] ?? '') : '';
+    if (!text) {
+      setError(t('play.io.ki11NoMeshText'));
+      return;
+    }
+    const result = clientRef.current?.sendMesh(row.channel, text);
+    if (result && !result.ok) setError(result.error ?? '');
+  };
+
+  const selectClass =
+    'w-full bg-white/5 border border-white/10 rounded px-2 py-2 text-xs outline-none focus:border-white/40';
+  const targetOptions = sinkKind === 'csg-mesh' ? KI11_MESH_TARGETS : KI11_GRID_TARGET_OPTIONS;
+  const recentEvents = (snapshot?.events ?? []).slice(-8).reverse();
+
+  return (
+    <section>
+      <SectionTitle icon={<Cable size={12} />}>{t('play.io.ki11Title')}</SectionTitle>
+      <p className="text-[11px] leading-relaxed text-white/45 mb-4">
+        {t('play.io.ki11Intro')}
+      </p>
+      {!connected && (
+        <div className="space-y-2">
+          <div className="grid grid-cols-[1fr_auto] gap-2">
+            <input
+              value={bridgeUrl}
+              onChange={(event) => setBridgeUrl(event.target.value)}
+              className={selectClass}
+              aria-label={t('play.io.ki11BridgeUrlLabel')}
+            />
+            <button
+              onClick={connect}
+              className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors"
+            >
+              {t('play.io.connectToBridge')}
+            </button>
+          </div>
+          {error && <p className="text-[11px] text-red-300/80">{error}</p>}
+        </div>
+      )}
+      {connected && (
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <p className="text-[11px] text-white/55">{t('play.io.ki11Connected', { url: bridgeUrl })}</p>
+          <button
+            onClick={disconnect}
+            className="text-white/35 hover:text-white/80 text-[10px] uppercase tracking-widest"
+          >
+            {t('play.io.disconnect')}
+          </button>
+        </div>
+      )}
+      {error && connected && <p className="text-[11px] text-red-300/80 mb-2">{error}</p>}
+
+      <div className="space-y-3">
+        <div className="grid grid-cols-[1fr_auto] gap-2">
+          <input
+            value={channelInput}
+            onChange={(event) => setChannelInput(event.target.value)}
+            className={selectClass}
+            aria-label={t('play.io.ki11ChannelLabel')}
+            placeholder="/csg/operand-a"
+          />
+          <button
+            onClick={addAssignment}
+            disabled={isPublicLibrary}
+            className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors disabled:opacity-40"
+          >
+            {t('play.io.ki11AddAssignment')}
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <select
+            value={sinkKind}
+            onChange={(event) => {
+              const kind = event.target.value as BridgeSinkKind;
+              setSinkKind(kind);
+              setSinkTarget(kind === 'csg-mesh' ? 'operand-a' : 'density');
+            }}
+            className={selectClass}
+          >
+            <option value="csg-mesh" className="bg-neutral-900">{t('play.io.ki11SinkKindMesh')}</option>
+            <option value="grid-package" className="bg-neutral-900">{t('play.io.ki11SinkKindGrid')}</option>
+          </select>
+          <select value={sinkTarget} onChange={(event) => setSinkTarget(event.target.value)} className={selectClass}>
+            {targetOptions.map((target) => (
+              <option key={target} value={target} className="bg-neutral-900">
+                {target}
+              </option>
+            ))}
+          </select>
+        </div>
+        {initialLoad.dropped.length > 0 && (
+          <p className="text-[11px] text-amber-200/70">
+            {t('play.io.ki11DroppedRows', {
+              rows: initialLoad.dropped.map((d) => d.reason).join(', '),
+            })}
+          </p>
+        )}
+        {assignments.length > 0 && (
+          <ul className="space-y-1.5">
+            {assignments.map((row, index) => {
+              const status = snapshot?.channels.find((c) => c.channel === row.channel);
+              return (
+                <li
+                  key={`${row.channel}:${index}`}
+                  className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-[11px]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span>
+                      <span className="font-mono text-white/60">{row.channel}</span> →{' '}
+                      {row.sink.kind === 'csg-mesh' ? t('play.io.ki11SinkKindMesh') : t('play.io.ki11SinkKindGrid')}
+                      {' · '}
+                      {row.sink.target}
+                    </span>
+                    <span className="flex items-center gap-3">
+                      {row.sink.kind === 'csg-mesh' && (
+                        <button
+                          onClick={() => sendMesh(row)}
+                          disabled={!connected || isPublicLibrary}
+                          className="text-white/50 hover:text-white/90 text-[10px] uppercase tracking-widest disabled:opacity-40"
+                        >
+                          {t('play.io.ki11SendMesh')}
+                        </button>
+                      )}
+                      <button
+                        onClick={() => removeAssignment(index)}
+                        disabled={isPublicLibrary}
+                        className="text-white/35 hover:text-white/80 text-[10px] uppercase tracking-widest disabled:opacity-40"
+                      >
+                        {t('settings.delete')}
+                      </button>
+                    </span>
+                  </div>
+                  {status && (
+                    <p className="font-mono text-[10px] text-white/35 mt-0.5">
+                      {t('play.io.ki11Generation', { generation: status.generation, count: status.appliedCount })}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {snapshot?.lastGrid && (
+          <p className={`text-[11px] ${snapshot.lastGrid.ok ? 'text-white/55' : 'text-red-300/80'}`}>
+            {snapshot.lastGrid.ok
+              ? t('play.io.ki11GridResult', {
+                  target: snapshot.lastGrid.target,
+                  frame: snapshot.lastGrid.frameIndex ?? '-',
+                  known: snapshot.lastGrid.knownGrids.join(', ') || '-',
+                  unmapped: snapshot.lastGrid.unmappedGrids.join(', ') || '-',
+                })
+              : t('play.io.ki11GridFailed', { error: snapshot.lastGrid.error ?? '' })}
+          </p>
+        )}
+        {recentEvents.length > 0 && (
+          <div>
+            <p className="text-[10px] uppercase tracking-widest text-white/35 mb-1">{t('play.io.ki11EventsTitle')}</p>
+            <ul className="space-y-0.5">
+              {recentEvents.map((event, i) => (
+                <li
+                  key={`${event.at}:${i}`}
+                  className={`font-mono text-[10px] ${
+                    event.kind === 'nack' || event.kind === 'apply-error' ? 'text-red-300/80' : 'text-white/40'
+                  }`}
+                >
+                  {event.kind}
+                  {event.channel ? ` ${event.channel}` : ''}
+                  {event.generation !== undefined ? ` gen ${event.generation}` : ''}
+                  {event.reason ? ` ${event.reason}` : ''}
+                  {event.duplicate ? ' duplicate' : ''}
+                  {event.detail ? ` — ${event.detail}` : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {isPublicLibrary && <p className="text-[11px] text-white/35">{t('play.io.publicBuildNoAssignments')}</p>}
+      </div>
     </section>
   );
 };

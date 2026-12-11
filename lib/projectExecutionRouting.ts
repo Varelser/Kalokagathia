@@ -12,6 +12,7 @@ import { getProceduralSystemId } from './proceduralModeRegistry';
 import { getGpgpuSceneBranches, getLayerSceneBranches } from './sceneRenderRouting';
 import type { GpgpuExecutionRoute, LayerExecutionRoute } from './sceneRenderRoutingTypes';
 import { buildLayerSimulationAdapterBridgePlanFromRouting } from './simulationAdapterBridge';
+import { evaluateSimZoneBackendSupport } from './pipelineSimZone';
 
 export interface ProjectExecutionRoutingBuildOptions {
   gpgpuWebgpuAvailable?: boolean;
@@ -240,6 +241,10 @@ function buildGpgpuExecutionRouting(
     foundation.backend,
     ...foundation.features.filter((feature) => feature !== 'particles'),
   ];
+  const simZoneSupport = evaluateSimZoneBackendSupport(
+    config.gpgpuPipelineGraph,
+    foundation.backend,
+  );
   const routing: ProjectExecutionRoutingSnapshot = {
     key: 'gpgpu',
     label: 'GPGPU',
@@ -258,6 +263,7 @@ function buildGpgpuExecutionRouting(
     notes: [
       foundation.supportedFeatures.length > 0 ? `supported:${foundation.supportedFeatures.join(', ')}` : null,
       foundation.unsupportedFeatures.length > 0 ? `unsupported:${foundation.unsupportedFeatures.join(', ')}` : null,
+      simZoneSupport.unsupported ? simZoneSupport.notice : null,
     ].filter((value): value is string => Boolean(value)),
     sceneBranches: [],
   };

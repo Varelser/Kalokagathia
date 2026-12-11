@@ -69,7 +69,7 @@ ok('decl stock constant is the two declaration lines', M.VEL_FRAG_PYRO_DECL_STOC
   ok('resolution: requested grain (enabled && blend > 0)', assets.includes('pyroGridSamplerReturned: !(config.gpgpuPyroGridEnabled && config.gpgpuPyroGridBlend > 0)'));
   ok('variant key carries the pyro bit', assets.includes('${opts.pyroGridSamplerReturned ? 1 : 0}'));
   const vel = readFileSync(join(root, 'components', 'gpgpuShaderSimulationVelocity.ts'), 'utf8');
-  ok('hasVariant carries the pyro bit', vel.includes('|| !!options?.pyroGridSamplerReturned'));
+  ok('hasVariant carries the pyro bit', vel.includes('|| !!effectiveOptions?.pyroGridSamplerReturned'));
 }
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

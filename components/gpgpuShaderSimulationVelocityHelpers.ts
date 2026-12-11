@@ -885,6 +885,34 @@ export const VEL_FRAG_FIELD_FN_EXT = /* glsl */ `
   }
 `;
 
+export const VEL_FRAG_FIELD_FN_KIND = VEL_FRAG_FIELD_FN
+  .replace(
+    'vec3 kaloFieldForce(vec3 pos, vec4 attrData, vec3 replicaSeed, float replicaTime, float grpWind, float grpVortex, float grpWell) {',
+    'vec3 kaloFieldForceKind(int filterKind, vec3 pos, vec4 attrData, vec3 replicaSeed, float replicaTime, float grpWind, float grpVortex, float grpWell) {',
+  )
+  .replace(
+    '      int kind = int(fC.x + 0.5);',
+    '      int kind = int(fC.x + 0.5);\n      if (filterKind >= 0 && kind != filterKind) continue;',
+  )
+  .replace(
+    '      } else {\n        // Wind instance:',
+    '      } else if (kind == 2) {\n        // Wind instance:',
+  );
+
+export const VEL_FRAG_FIELD_FN_EXT_KIND = VEL_FRAG_FIELD_FN_EXT
+  .replace(
+    'vec3 kaloFieldForceExt(vec3 pos, vec3 vel, vec4 attrData, vec3 replicaSeed, float replicaTime, float grpWind, float grpVortex, float grpWell) {',
+    'vec3 kaloFieldForceExtKind(int filterKind, vec3 pos, vec3 vel, vec4 attrData, vec3 replicaSeed, float replicaTime, float grpWind, float grpVortex, float grpWell) {',
+  )
+  .replace(
+    '      int kind = int(fC.x + 0.5);',
+    '      int kind = int(fC.x + 0.5);\n      if (filterKind >= 0 && kind != filterKind) continue;',
+  )
+  .replace(
+    '      } else {\n        // Wind instance:',
+    '      } else if (kind == 2) {\n        // Wind instance:',
+  );
+
 /** The helpers chunk for a variant build: the stock string,
  *  plus the emitter-velocity function while directed mode is
  *  on. With no option set this IS VEL_FRAG_HELPERS. */
@@ -961,7 +989,7 @@ const VEL_FRAG_PATH_FOLLOW_FN = /* glsl */ `
   }
 `;
 
-export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emitterList?: boolean; particleRulesLive?: boolean; fieldInstances?: boolean; fieldExt?: boolean; pathAssets?: boolean; crowdPathAssets?: boolean; mergedSupply?: boolean; localTime?: boolean; flowForce?: boolean; ruleVelEffects?: boolean; pathFollow?: boolean; spawnKin?: boolean; crowdBehavior?: boolean; ocean?: boolean; meshSdfSamplerReturned?: boolean }): string {
+export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emitterList?: boolean; particleRulesLive?: boolean; fieldInstances?: boolean; fieldExt?: boolean; fieldKindSplit?: boolean; pathAssets?: boolean; crowdPathAssets?: boolean; mergedSupply?: boolean; localTime?: boolean; flowForce?: boolean; ruleVelEffects?: boolean; pathFollow?: boolean; spawnKin?: boolean; crowdBehavior?: boolean; ocean?: boolean; meshSdfSamplerReturned?: boolean }): string {
   // B1: the field variant derives the gate value exactly
   // like the live variant (its preamble dropped the order
   // sampler for the column texture — see the preamble note).
@@ -1013,6 +1041,10 @@ export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emit
     + (options?.fieldInstances || options?.fieldExt || options?.pathAssets || options?.crowdPathAssets || options?.emitterList || options?.pathFollow ? (options?.mergedSupply ? VEL_FRAG_COLUMN_FN_MERGED : VEL_FRAG_COLUMN_FN) : '')
     + (options?.pathFollow ? VEL_FRAG_PATH_FOLLOW_FN : '')
     + (options?.emitterList ? (spawnOrderSamplerStands ? VEL_FRAG_EMITTER_LIST_FN_BAKED : VEL_FRAG_EMITTER_LIST_FN) : '')
-    + (options?.fieldExt ? VEL_FRAG_FIELD_FN_EXT : options?.fieldInstances ? VEL_FRAG_FIELD_FN : '')
+    + (options?.fieldExt
+      ? (options?.fieldKindSplit ? VEL_FRAG_FIELD_FN_EXT_KIND : VEL_FRAG_FIELD_FN_EXT)
+      : options?.fieldInstances
+        ? (options?.fieldKindSplit ? VEL_FRAG_FIELD_FN_KIND : VEL_FRAG_FIELD_FN)
+        : '')
     + (options?.localTime ? VEL_FRAG_LOCAL_TIME_FN : '');
 }

@@ -3,7 +3,7 @@ import { PartialApplySection } from './controlPanelPartialApply';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { BreedingSection, ExpressionMap } from './controlPanelPlayTabGeneration';
 import { CsgSection, ExportSection, GraphSection, KeyboardShortcutsSection, PromptDraftSection } from './controlPanelPlayTabGraph';
-import { MidiSection, OscSection } from './controlPanelPlayTabIo';
+import { Ki11BridgeSection, MidiSection, OscSection } from './controlPanelPlayTabIo';
 import { EventRulesSection } from './controlPanelEventRules';
 import { PerformanceSection, SimilaritySection, SourceEditorSection } from './controlPanelPlayTabRender';
 import { CleanOutputSection, GpuDiagnosticsSection, ModulationSection, StageSection } from './controlPanelPlayTabStage';
@@ -90,6 +90,7 @@ export const PlayTabContent: React.FC<ControlPanelContentProps> = (props) => (
       onStopSequencePlayback={props.onStopSequencePlayback}
     />
     <OscSection updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
+    <Ki11BridgeSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
     <EventRulesSection isPublicLibrary={props.isPublicLibrary} />
     <ModulationSection isPublicLibrary={props.isPublicLibrary} config={props.config} updateConfig={props.updateConfig} />
     <PerformanceSection config={props.config} onApplyConfig={props.onApplyConfig} />

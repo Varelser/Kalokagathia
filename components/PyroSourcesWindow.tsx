@@ -3,7 +3,9 @@ import {
   PYRO_SOURCE_LIST_MAX,
   PYRO_SOURCE_DEFAULT,
   parsePyroSources,
+  pyroSourceColliderRef,
   serializePyroSources,
+  type PyroSourceColliderRef,
   type PyroSourceDef,
 } from '../lib/pyroSources';
 import {
@@ -86,8 +88,18 @@ export const PyroSourcesWindow: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [closeWindow]);
 
-  const updateField = (index: number, field: keyof PyroSourceDef, value: number) => {
+  type NumericPyroSourceField = 'x' | 'y' | 'z' | 'radius' | 'densityRate' | 'emitTemp' | 'fuelFactor';
+  const updateField = (index: number, field: NumericPyroSourceField, value: number) => {
     commit(sources.map((s, i) => (i === index ? { ...s, [field]: value } : s)));
+  };
+  const updateColliderRef = (index: number, ref: PyroSourceColliderRef) => {
+    commit(sources.map((s, i) => {
+      if (i !== index) return s;
+      const next: PyroSourceDef = { ...s };
+      if (ref === 'none') delete next.colliderRef;
+      else next.colliderRef = ref;
+      return next;
+    }));
   };
   const addSource = () => {
     if (sources.length >= PYRO_SOURCE_LIST_MAX) return;
@@ -97,14 +109,20 @@ export const PyroSourcesWindow: React.FC = () => {
     commit(sources.filter((_, i) => i !== index));
   };
 
-  const fields: { key: keyof PyroSourceDef; label: string; step: number }[] = [
-    { key: 'x', label: 'X (0-1)', step: 0.01 },
-    { key: 'y', label: 'Y (0-1)', step: 0.01 },
-    { key: 'z', label: 'Z (0-1)', step: 0.01 },
-    { key: 'radius', label: '半径 (割合)', step: 0.01 },
+  const fields: { key: NumericPyroSourceField; label: string; step: number; geom?: boolean }[] = [
+    { key: 'x', label: 'X (0-1)', step: 0.01, geom: true },
+    { key: 'y', label: 'Y (0-1)', step: 0.01, geom: true },
+    { key: 'z', label: 'Z (0-1)', step: 0.01, geom: true },
+    { key: 'radius', label: '半径 (割合)', step: 0.01, geom: true },
     { key: 'densityRate', label: '密度レート', step: 1 },
     { key: 'emitTemp', label: '温度', step: 0.05 },
     { key: 'fuelFactor', label: '燃料係数', step: 0.05 },
+  ];
+  const colliderRefOptions: { value: PyroSourceColliderRef; label: string }[] = [
+    { value: 'none', label: '球体（手動配置）' },
+    { value: 'sdf-analytic', label: '解析 SDF コライダ共有' },
+    { value: 'sdf-mesh', label: 'メッシュ SDF（ベイク距離グリッド共有）' },
+    { value: 'sdf-expr', label: 'SDF 式（ベイク距離グリッド共有）' },
   ];
 
   return (
@@ -130,37 +148,64 @@ export const PyroSourcesWindow: React.FC = () => {
         <p className="text-xs text-neutral-400 mb-4">放出源は未登録です（従来の単一源が有効）。</p>
       )}
       <div className="flex flex-col gap-3">
-        {sources.map((source, index) => (
-          <div key={index} className="rounded border border-neutral-800 bg-neutral-900 p-3">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold">放出源 {index + 1}</span>
-              <button
-                type="button"
-                onClick={() => removeSource(index)}
-                className="px-2 py-0.5 text-xs rounded bg-neutral-800 hover:bg-red-900"
-              >
-                削除
-              </button>
-            </div>
-            <div className="grid grid-cols-4 gap-2">
-              {fields.map((field) => (
-                <label key={field.key} className="flex flex-col gap-1">
-                  <span className="text-[11px] text-neutral-400">{field.label}</span>
-                  <input
-                    type="number"
-                    step={field.step}
-                    value={source[field.key]}
-                    onChange={(event) => {
-                      const value = Number(event.target.value);
-                      if (Number.isFinite(value)) updateField(index, field.key, value);
-                    }}
+        {sources.map((source, index) => {
+          const ref = pyroSourceColliderRef(source);
+          const usesCollider = ref !== 'none';
+          return (
+            <div key={index} className="rounded border border-neutral-800 bg-neutral-900 p-3">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-semibold">放出源 {index + 1}</span>
+                <button
+                  type="button"
+                  onClick={() => removeSource(index)}
+                  className="px-2 py-0.5 text-xs rounded bg-neutral-800 hover:bg-red-900"
+                >
+                  削除
+                </button>
+              </div>
+              <div className="mb-2">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-400">形状ソース（既存コライダ参照）</span>
+                  <select
+                    value={ref}
+                    onChange={(event) => updateColliderRef(index, event.target.value as PyroSourceColliderRef)}
                     className="px-1.5 py-1 text-xs rounded bg-neutral-800 border border-neutral-700"
-                  />
+                  >
+                    {colliderRefOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
                 </label>
-              ))}
+                {usesCollider && (
+                  <p className="text-[11px] text-neutral-400 mt-1">
+                    位置・形状は参照先コライダから供給側で変換されます（密度・温度・燃料係数のみここで調整）。
+                  </p>
+                )}
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {fields.map((field) => {
+                  const disabled = Boolean(field.geom && usesCollider);
+                  return (
+                    <label key={field.key} className={`flex flex-col gap-1 ${disabled ? 'opacity-40' : ''}`}>
+                      <span className="text-[11px] text-neutral-400">{field.label}</span>
+                      <input
+                        type="number"
+                        step={field.step}
+                        disabled={disabled}
+                        value={source[field.key]}
+                        onChange={(event) => {
+                          const value = Number(event.target.value);
+                          if (Number.isFinite(value)) updateField(index, field.key, value);
+                        }}
+                        className="px-1.5 py-1 text-xs rounded bg-neutral-800 border border-neutral-700 disabled:cursor-not-allowed"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
       <div className="flex gap-2 mt-4">
         <button

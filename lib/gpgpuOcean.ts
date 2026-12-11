@@ -329,6 +329,27 @@ export function oceanSupplySignature(params: OceanParams): string {
   return [params.size, params.extent, params.windSpeed, params.windDirectionDeg, params.waveHeight, params.seed].join('|');
 }
 
+/** Whether a cadence-frame supply must regenerate the
+ *  field (PERF37: the time half of the supply signature).
+ *  The field is a pure function of (spectrum, time) —
+ *  oceanHeightFieldAt and packOceanTextureData hold no
+ *  state beyond the caller's scratch, whose contents they
+ *  fully rewrite — so while the spectrum stands (the
+ *  caller's signature check) and the time equals the last
+ *  supplied time, a regeneration would produce
+ *  byte-identical data: the supply is skipped and the
+ *  previously registered field stays in place. The exact
+ *  time is compared, not a quantised one: two distinct
+ *  times can land in the same quantum yet evolve to
+ *  different fields, so quantising would change results.
+ *  `lastSuppliedTime` is null before the first supply of
+ *  a spectrum; a NaN time never compares equal, so a
+ *  degenerate clock keeps the legacy always-regenerate
+ *  behaviour. */
+export function oceanSupplyDue(lastSuppliedTime: number | null, timeSeconds: number): boolean {
+  return lastSuppliedTime === null || lastSuppliedTime !== timeSeconds;
+}
+
 /**
  * The live supply's texture data at a time: RGBA per
  * texel = (height, surface flow x, surface flow z, 1).

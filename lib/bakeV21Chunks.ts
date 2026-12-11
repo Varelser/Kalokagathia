@@ -32,10 +32,25 @@
  * logical bytes are split into channel blocks purely by the
  * sizes the manifest encoding declares, padded for the
  * container, and reassembled byte-identically on read.
+ *
+ * codecVersion 2 (delta segments): frame lengths vary, so
+ * the position / velocity block sizes are read from the
+ * segments' own self-describing headers instead of the
+ * fixed channel sizes, and each directory entry records
+ * its own frame's padded length (the entry always carried
+ * a per-frame length field). Reassembly returns the frame's
+ * STORED bytes — for version 1 those are the logical bytes
+ * as before; for version 2 they are the delta-segment
+ * bytes the chain decoder consumes. The container still
+ * never looks inside a segment beyond its header.
  */
 
 import type { BakeV21Manifest } from './gpgpuStateCacheV21';
-import { bakeV21OrientationBytes } from './gpgpuStateCacheV21';
+import {
+  BAKE_V21_CODEC_VERSION_DELTA,
+  bakeV21OrientationBytes,
+} from './gpgpuStateCacheV21';
+import { bakeV21DeltaSegmentByteLength } from './gpgpuStateCacheV21Delta';
 
 /* ---------------- CRC32 (IEEE, table-driven) ---------------- */
 
@@ -101,6 +116,46 @@ export function bakeV21FrameBlockSizes(manifest: BakeV21Manifest): number[] {
   return sizes;
 }
 
+/**
+ * Channel block sizes (bytes) of one frame's STORED form,
+ * in write order, read from the frame's own bytes at
+ * `offset` in a packed (unpadded) stream. For codecVersion
+ * 1 the stored form is the logical form and this is
+ * bakeV21FrameBlockSizes; for codecVersion 2 the position
+ * and velocity block sizes come from the delta segments'
+ * headers. Returns null when a segment header is
+ * malformed.
+ */
+export function bakeV21FrameStoredBlockSizes(
+  manifest: BakeV21Manifest, bytes: Uint8Array, offset: number,
+): number[] | null {
+  const enc = manifest.encoding;
+  if (enc.codecVersion !== BAKE_V21_CODEC_VERSION_DELTA) {
+    return bakeV21FrameBlockSizes(manifest);
+  }
+  const stored = manifest.validCount ?? manifest.count;
+  const sizes: number[] = [];
+  let o = offset;
+  const posLen = bakeV21DeltaSegmentByteLength(bytes, o);
+  if (posLen < 0) return null;
+  sizes.push(posLen);
+  o += posLen;
+  const oriKind = bakeV21ChunkOrientationKind(manifest);
+  if (oriKind) {
+    const oriLen = stored * bakeV21OrientationBytes(oriKind);
+    sizes.push(oriLen);
+    o += oriLen;
+  }
+  if (enc.velocity) {
+    const velLen = bakeV21DeltaSegmentByteLength(bytes, o);
+    if (velLen < 0) return null;
+    sizes.push(velLen);
+    o += velLen;
+  }
+  for (let c = 0; c < enc.scalars.length; c++) sizes.push(stored * 2);
+  return sizes;
+}
+
 function channelMask(manifest: BakeV21Manifest): number {
   let mask = 0x1; // position
   if (bakeV21ChunkOrientationKind(manifest)) mask |= 0x2;
@@ -132,11 +187,38 @@ export function writeBakeV21Chunks(
   const stored = manifest.validCount ?? manifest.count;
   const frameBytes = enc.bytesPerParticle * stored;
   const src = new Uint8Array(binary);
-  if (src.byteLength !== frameBytes * manifest.frameCount) {
+  if (enc.codecVersion !== BAKE_V21_CODEC_VERSION_DELTA
+    && src.byteLength !== frameBytes * manifest.frameCount) {
     throw new Error('バイナリのバイト長がマニフェストと一致しません。');
   }
-  const blockSizes = bakeV21FrameBlockSizes(manifest);
-  const paddedFrameBytes = blockSizes.reduce((a, b) => a + align16(b), 0);
+  // Slice the packed stream into per-frame stored bytes
+  // with per-frame block sizes. Version 1 frames are
+  // fixed-length; version 2 frames are sliced by their
+  // segment headers, and the walk must consume the stream
+  // exactly.
+  const frameBlocks: { bytes: Uint8Array; blockSizes: number[]; paddedBytes: number }[] = [];
+  {
+    let walk = 0;
+    for (let f = 0; f < manifest.frameCount; f++) {
+      const sizes = bakeV21FrameStoredBlockSizes(manifest, src, walk);
+      if (sizes === null) {
+        throw new Error(`フレーム ${f} のブロック構成が決められません（デルタセグメントが壊れています）。`);
+      }
+      const frameLength = sizes.reduce((a, b) => a + b, 0);
+      if (walk + frameLength > src.byteLength) {
+        throw new Error('バイナリのバイト長がマニフェストと一致しません。');
+      }
+      frameBlocks.push({
+        bytes: src.subarray(walk, walk + frameLength),
+        blockSizes: sizes,
+        paddedBytes: sizes.reduce((a, b) => a + align16(b), 0),
+      });
+      walk += frameLength;
+    }
+    if (walk !== src.byteLength) {
+      throw new Error('バイナリのバイト長がマニフェストと一致しません。');
+    }
+  }
   const chunks: Uint8Array[] = [];
 
   for (let start = 0; start < manifest.frameCount; start += framesPerChunk) {
@@ -144,14 +226,18 @@ export function writeBakeV21Chunks(
     const chunkIndex = chunks.length;
     const dirBytes = BAKE_V21_CHUNK_DIR_ENTRY_BYTES * k;
     const payloadStart = BAKE_V21_CHUNK_HEADER_BYTES + dirBytes;
-    const out = new Uint8Array(payloadStart + paddedFrameBytes * k);
+    let chunkPayloadBytes = 0;
+    for (let j = 0; j < k; j++) chunkPayloadBytes += frameBlocks[start + j].paddedBytes;
+    const out = new Uint8Array(payloadStart + chunkPayloadBytes);
     const view = new DataView(out.buffer);
     let payloadOff = payloadStart;
 
     // Frame payloads + directory entries.
     for (let j = 0; j < k; j++) {
       const f = start + j;
-      const logical = src.subarray(f * frameBytes, (f + 1) * frameBytes);
+      const logical = frameBlocks[f].bytes;
+      const blockSizes = frameBlocks[f].blockSizes;
+      const paddedFrameBytes = frameBlocks[f].paddedBytes;
       const frameStart = payloadOff;
       let srcOff = 0;
       for (const size of blockSizes) {
@@ -310,7 +396,30 @@ export function readBakeV21Chunk(bytes: Uint8Array): BakeV21ChunkReadResult {
           `フレーム ${entry.frameIndex} の粒子数がマニフェストと一致しません (chunk=${entry.validCount} / manifest=${stored})。`,
         );
       }
-      const blockSizes = bakeV21FrameBlockSizes(manifest);
+      // Block sizes: version 1 takes them from the
+      // manifest; version 2 reads the position / velocity
+      // sizes from the delta segments' headers at their
+      // padded block starts inside this frame's region.
+      const isDelta = manifest.encoding.codecVersion === BAKE_V21_CODEC_VERSION_DELTA;
+      const fixedSizes = bakeV21FrameBlockSizes(manifest);
+      const blockSizes: number[] = [];
+      {
+        let probe = 0;
+        for (let b = 0; b < fixedSizes.length; b++) {
+          const isSegmentBlock = isDelta && (b === 0 || (manifest.encoding.velocity && b === fixedSizes.length - 1 - manifest.encoding.scalars.length));
+          if (isSegmentBlock) {
+            const segLen = bakeV21DeltaSegmentByteLength(region, probe);
+            if (segLen < 0) {
+              throw new Error(`フレーム ${entry.frameIndex} のデルタセグメントが壊れています。`);
+            }
+            blockSizes.push(segLen);
+            probe += align16(segLen);
+          } else {
+            blockSizes.push(fixedSizes[b]);
+            probe += align16(fixedSizes[b]);
+          }
+        }
+      }
       const paddedTotal = blockSizes.reduce((a, b) => a + align16(b), 0);
       if (paddedTotal !== entry.frameByteLength) {
         throw new Error(

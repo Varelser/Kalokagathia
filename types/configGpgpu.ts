@@ -62,6 +62,14 @@ export interface ParticleConfigGpgpu {
   gpgpuSplatLodDistance: number;
   gpgpuSplatStreamEnabled: boolean;
   gpgpuSplatStreamBudget: number;
+  // Point-cloud atlas supply (GS-14 stage 2, 10M foundation
+  // unit 3 = R-A): while on AND a BIN-form attribute cloud
+  // is registered AND its atlas supply stands, the main
+  // points draw reads positions and attributes from the
+  // cloud's rectangular atlas (lib/attrPointCloudAtlas.ts)
+  // instead of the simulation grid. Default off: every
+  // path stays byte-identical to the grid supply.
+  gpgpuAttrCloudAtlasEnabled: boolean;
   // Degree-1 spherical-harmonics colour for ingested
   // Gaussian splats (colour bundle S5, stage 1): the
   // view-dependent evaluation of the PLY f_rest degree-1
@@ -493,6 +501,13 @@ export interface ParticleConfigGpgpu {
   // JSON string (lib/gpgpuMaterialLayers.ts; '' = the
   // single-layer resolution).
   gpgpuMaterialLayers: string;
+  // Neural material particles (Batch 3 Unit 6 — candidate 5):
+  // opt-in cluster-level latent + small MLP appearance evaluation
+  // following the Ki-17 f16 capability registry discipline
+  // (lib/gpgpuNeuralMaterial.ts; default false / '' = legacy
+  // material path, byte-identical).
+  gpgpuNeuralMaterialEnabled: boolean;
+  gpgpuNeuralMaterials: string;
   gpgpuParamCurves: string;
   // Pipeline graph (limit plan stage 5, slice S3): the
   // pipeline-graph-v1 JSON for the same configuration the
@@ -634,6 +649,7 @@ export interface ParticleConfigGpgpu {
   // SPH Fluid
   gpgpuSphEnabled: boolean;
   gpgpuSphAdaptiveEnabled: boolean;
+  gpgpuParticleSleepSpeed: number;
   gpgpuSphPressure: number;
   gpgpuSphViscosity: number;
   gpgpuSphRadius: number;
@@ -1049,6 +1065,9 @@ export interface ParticleConfigGpgpu {
   gpgpuCrowdEnabled: boolean;
   // AVOID entry range; 0 = Phase 15 fallback (1.5 * SDF size).
   gpgpuCrowdAvoidRange: number;
+  gpgpuCrowdOrcaEnabled: boolean;
+  gpgpuCrowdOrcaTimeHorizon: number;
+  gpgpuCrowdOrcaRadius: number;
   // AVOID exit range = entry * (1 + hysteresis).
   gpgpuCrowdAvoidHysteresis: number;
   gpgpuCrowdIdleSpeed: number;
@@ -1654,6 +1673,19 @@ export interface ParticleConfigGpgpu {
   gpgpuTerrainTextureRepeat: number;
   gpgpuTerrainTextureOffsetX: number;
   gpgpuTerrainTextureOffsetY: number;
+  // Terrain Dynamic Paint (Batch 3 Unit 1 — blender-dynamic-paint):
+  // bake-time, CPU, deterministic 2-field surface canvas simulation
+  // (Color + Wetness with Spread & Dry) over the 129x129 terrain UV
+  // grid. Independent from erosion derived `moisture`, visual-only
+  // on TerrainMesh, opt-in (default false = bit-identical legacy).
+  gpgpuTerrainPaintEnabled: boolean;
+  gpgpuTerrainPaintInput: 'brush' | 'erosion-mask';
+  gpgpuTerrainPaintCanvasGrid: number[];
+  gpgpuTerrainPaintColor: string;
+  gpgpuTerrainPaintSteps: number;
+  gpgpuTerrainPaintSpread: number;
+  gpgpuTerrainPaintDry: number;
+  gpgpuTerrainPaintColorDry: number;
   // Tunnel cruise (Phase V): forward travel through the terrain
   // tunnel, in world units per second. The terrain phase scrolls
   // (the camera itself stays pinned — Phase G determinism); the

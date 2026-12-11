@@ -1147,7 +1147,7 @@ void main() {
       } else {
         wl = 1.0 / (1.0 + abs(dot(ck, vec3(0.2126, 0.7152, 0.0722)) - lum0) * 12.0);
       }
-      float wn = pow(max(dot(n0, nk), 0.0), 32.0);
+      float wn = dot(n0, n0) < 0.01 ? 1.0 : pow(clamp(dot(n0, nk) / max(length(n0) * length(nk), 1e-9), 0.0, 1.0), 32.0);
       float wd = exp(-abs(dk - d0) * 0.08);
       float w = kw * wl * wn * wd;
       sum += ck * w;

@@ -15,6 +15,9 @@ export const AppExecutionDiagnosticsOverlay: React.FC<{ config: ParticleConfig }
           {entry.capabilityFlags.length > 0 ? <div>flags: {entry.capabilityFlags.join(', ')}</div> : null}
           {entry.sceneBranches.length > 0 ? <div>scene: {entry.sceneBranches.join(', ')}</div> : null}
           {config.executionDiagnosticsVerbose ? <div>reason: {entry.reason}</div> : null}
+          {entry.notes.filter((n) => n.includes('Simulation Zone (sim-zone)')).map((notice, idx) => (
+            <div key={idx} className="text-amber-300">{notice}</div>
+          ))}
           {config.executionDiagnosticsVerbose && entry.notes.length ? <div>notes: {entry.notes.join(', ')}</div> : null}
           {config.executionDiagnosticsVerbose && entry.features?.length ? <div>features: {entry.features.join(', ')}</div> : null}
           {config.executionDiagnosticsVerbose && entry.supportedFeatures?.length ? <div>supported: {entry.supportedFeatures.join(', ')}</div> : null}

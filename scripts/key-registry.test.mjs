@@ -211,13 +211,34 @@ try { unlinkSync(BUNDLE); } catch {}
 // 1982 → 1984 (the 2 fast-path keys gpgpuSubgroupsFastPath /
 // gpgpuF16Storage; the increment is the unit's own legitimate
 // registration, recorded in PBR_NEXT1_STAGE1_INTEGRATION_RECORD.md).
-check('registry key count is 1984', M.KEY_REGISTRY_KEY_COUNT === 1984 && M.KEY_REGISTRY.length === 1984,
+// PIN RE-RECORDED by GS14-10M-RA (landing integration, 2026-12-09):
+// 1984 → 1985 (the 1 attribute point-cloud atlas key
+// gpgpuAttrCloudAtlasEnabled; the increment is the unit's own
+// legitimate registration, recorded in
+// GS14_10M_RA_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by BATCH3-U1-BLENDER-DYNAMIC-PAINT (landing integration, 2026-12-10):
+// 1985 → 1993 (the 8 terrain dynamic paint keys; the increment is the
+// unit's own legitimate registration, recorded in
+// BLENDER_DYNAMIC_PAINT_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by BATCH3-U6-NEURAL-MATERIAL (landing integration, 2026-12-10):
+// 1993 → 1995 (the 2 neural material keys; the increment is the
+// unit's own legitimate registration, recorded in
+// NEURAL_MATERIAL_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by E04-S1B (landing integration, 2026-12-11):
+// 1995 → 1998 (the 3 crowd ORCA keys; the increment is the
+// unit's own legitimate registration, recorded in
+// E04_S1B_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11):
+// 1998 → 1999 (the 1 particle sleep speed key; the increment is the
+// unit's own legitimate registration, recorded in
+// CGROUP_C7_SLEEPSPEED_KEY_INTEGRATION_RECORD.md).
+check('registry key count is 1999', M.KEY_REGISTRY_KEY_COUNT === 1999 && M.KEY_REGISTRY.length === 1999,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (025cac26…)', M.KEY_REGISTRY_FINGERPRINT === '025cac266a0fecb6d5be286d17a770f0fab89714440b6c7cb5b8273fb5710f4b');
+check('fingerprint matches the product record (8d7f17df…)', M.KEY_REGISTRY_FINGERPRINT === '8d7f17dfd62b11092f1f19c7645d0ee99e07cec1d7b8de1d587a752c03a82aa5');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 {
   const e = M.getKeyEntry('screenScanlineEnabled');

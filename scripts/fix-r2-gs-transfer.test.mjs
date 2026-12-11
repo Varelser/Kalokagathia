@@ -186,6 +186,7 @@ export const mergeWorkspaceBundle = () => {};
   projectTransferShared: `
 export const buildProjectExportFileName = () => 'project.json';
 export const buildProjectImportNotice = () => 'imported';
+export const buildProjectMergeNotice = () => 'merged';
 export const inspectProjectDataText = () => ({ parsed: null, message: 'n/a' });
 export const prepareImportedProjectData = () => { throw new Error('not used in this test'); };
 export const serializeProjectData = (d) => JSON.stringify(d);

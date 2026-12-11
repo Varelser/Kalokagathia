@@ -81,9 +81,11 @@
 
 import {
   expandPipelineGraphClusters,
+  graphHasSimZone,
   lowerLogicNodeToExpression,
   pipelineForceChunkName,
   pipelineGraphMapperForm,
+  pipelineSimZoneEmbeddedGraph,
   resolvePipelineInputListValue,
   resolvePipelineInputNumberValue,
   resolvePipelineInputToggleValue,
@@ -92,6 +94,10 @@ import {
   type PipelineGraph,
   type PipelineGraphNode,
 } from './pipelineGraph';
+import {
+  compilePipelineSimZones,
+  type PipelineSimZoneCompileResult,
+} from './pipelineSimZone';
 import {
   validateLiveParticleRule,
   type LiveParticleRule,
@@ -213,6 +219,7 @@ const CONDITION_SOURCE_KINDS: ReadonlySet<string> = new Set([
   'math-lerp', 'math-smoothstep', 'math-ternary',
   'map-range', 'quantize', 'saturate', 'channel-read', 'slot-read',
   'input-number', 'input-toggle', 'input-list', 'graph-mapper',
+  'sim-zone', 'sim-zone-input',
 ]);
 
 function incomingEdges(graph: PipelineGraph, nodeId: string): PipelineGraph['edges'] {
@@ -260,14 +267,23 @@ export function synthesizePipelineCondition(
   switch (node.kind) {
     case 'compare': {
       // A wired static scalar (a folded list / tree value,
-      // B2 LIST-EVAL-WIRE) fills an operand the params do
-      // not give; params keep priority in every form.
+      // B2 LIST-EVAL-WIRE) or a wired sim-zone state output
+      // fills an operand the params do not give; params keep
+      // priority in every form.
       const wired = (ports: readonly string[]): string | null => {
-        if (!staticValues) return null;
         for (const edge of incomingEdges(graph, nodeId)) {
           if (!ports.includes(edge.toPort ?? '')) continue;
-          const v = staticValues.get(edge.from);
-          if (v && v.type === 'scalar') return fmtNum(v.value);
+          const src = graph.nodes.find((n) => n.id === edge.from);
+          if (src?.kind === 'sim-zone' && src.enabled && typeof edge.fromPort === 'string' && edge.fromPort.length > 0) {
+            return edge.fromPort;
+          }
+          if (src?.kind === 'sim-zone-input' && src.enabled && typeof src.params?.name === 'string' && src.params.name.length > 0) {
+            return src.params.name;
+          }
+          if (staticValues) {
+            const v = staticValues.get(edge.from);
+            if (v && v.type === 'scalar') return fmtNum(v.value);
+          }
         }
         return null;
       };
@@ -285,12 +301,28 @@ export function synthesizePipelineCondition(
       return `${left} ${op} ${right}`;
     }
     case 'band': {
+      let wiredVar: string | null = null;
+      for (const edge of incomingEdges(graph, nodeId)) {
+        if ((edge.toPort ?? 'value') !== 'value') continue;
+        const src = graph.nodes.find((n) => n.id === edge.from);
+        if (src?.kind === 'sim-zone' && src.enabled && typeof edge.fromPort === 'string' && edge.fromPort.length > 0) {
+          wiredVar = edge.fromPort;
+          break;
+        }
+        if (src?.kind === 'sim-zone-input' && src.enabled && typeof src.params?.name === 'string' && src.params.name.length > 0) {
+          wiredVar = src.params.name;
+          break;
+        }
+      }
       const variable = typeof params.variable === 'string' ? params.variable
-        : typeof params.var === 'string' ? params.var : 'age';
+        : typeof params.var === 'string' ? params.var
+        : wiredVar ?? 'age';
       const low = typeof params.low === 'number' ? params.low : 0;
       const high = typeof params.high === 'number' ? params.high : 1;
       return `(${variable} >= ${fmtNum(low)}) * (${variable} <= ${fmtNum(high)})`;
     }
+    case 'sim-zone-input':
+      return typeof params.name === 'string' && params.name.length > 0 ? params.name : null;
     case 'state-is': {
       const state = typeof params.state === 'number' ? params.state : 0;
       return `state == ${fmtNum(state)}`;
@@ -543,6 +575,10 @@ export function compilePipelineGraphToLiveRules(
     attrNames?: readonly string[];
     namedLists?: readonly NamedListDef[];
     namedTrees?: readonly NamedTreeDef[];
+    /** When true (e.g. WebGPU/WGSL unsupported state), skip
+     *  sim-zone contributions while compiling the rest of the
+     *  graph normally. */
+    disableSimZones?: boolean;
   },
 ): PipelineRuleCompileResult {
   // Cluster grammar (WP10 D2): clusters are inlined
@@ -618,6 +654,44 @@ export function compilePipelineGraphToLiveRules(
         // expanded); fall through and compile it directly.
       }
       push(node, compileActionNode(graph, node, issues, listEval.values));
+    } else if (node.kind === 'sim-zone' && node.enabled && !options?.disableSimZones) {
+      // Simulation Zone (batch3 u8): compile any rule/action
+      // nodes inside the zone's embedded graph so zone-scoped
+      // rules run within the rule stage. Skipped completely
+      // when disableSimZones is true (WGSL unsupported mode).
+      const embedded = pipelineSimZoneEmbeddedGraph(node);
+      if (embedded) {
+        const inner = expandPipelineGraphClusters(embedded);
+        const innerListEval = evaluatePipelineLists(
+          inner,
+          options?.namedLists ?? [],
+          options?.namedTrees ?? [],
+        );
+        for (const innerNode of inner.nodes) {
+          if (!innerNode.enabled) continue;
+          const scopedNode: PipelineGraphNode = {
+            ...innerNode,
+            id: `${node.id}:${innerNode.id}`,
+          };
+          if (innerNode.kind === 'rule-box') {
+            push(scopedNode, compileRuleBox(scopedNode, issues));
+          } else if (PIPELINE_ACTION_NODE_KINDS.includes(innerNode.kind)) {
+            const claimed = inner.nodes.some(
+              (n) => n.kind === 'rule-box' && (n.children ?? []).includes(innerNode.id),
+            );
+            if (claimed) continue;
+            const compiled = compileActionNode(inner, innerNode, issues, innerListEval.values);
+            if (compiled) {
+              const ruleId = typeof innerNode.params?.ruleId === 'string'
+                ? compiled.id
+                : sanitizeRuleId(`${node.id}:${innerNode.id}`);
+              push(scopedNode, { ...compiled, id: ruleId });
+            } else {
+              push(scopedNode, null);
+            }
+          }
+        }
+      }
     }
   }
   // WP28 stage 3: group aggregates have a live supply now
@@ -851,6 +925,8 @@ export interface PipelineGraphCompileResult extends PipelineRuleCompileResult {
   /** The gpgpuForceOrder key form ('' = default / unset). */
   forceOrderKey: string;
   slots: PipelineSlotAssignmentResult;
+  /** Simulation Zone compilation result (batch3 u8). */
+  simZones: PipelineSimZoneCompileResult;
 }
 
 export function compilePipelineGraph(
@@ -858,8 +934,10 @@ export function compilePipelineGraph(
   options?: {
     attrNames?: readonly string[] | unknown;
     attrNames2?: readonly string[] | unknown;
+    attrExprs?: readonly string[] | unknown;
     namedLists?: readonly NamedListDef[];
     namedTrees?: readonly NamedTreeDef[];
+    disableSimZones?: boolean;
   },
 ): PipelineGraphCompileResult {
   const validated = validatePipelineGraph(graph);
@@ -868,11 +946,38 @@ export function compilePipelineGraph(
     attrNames: Array.isArray(options?.attrNames) ? options.attrNames as readonly string[] : [],
     namedLists: options?.namedLists,
     namedTrees: options?.namedTrees,
+    disableSimZones: options?.disableSimZones,
   });
+  const slots = assignPipelineExpressionSlots(valid, options?.attrNames, options?.attrNames2);
+  const reservedSlots = new Set<number>(slots.assignments.map((a) => a.slot));
+  const reservedNames = new Set<string>(slots.assignments.map((a) => a.name.toLowerCase()));
+  const simZones: PipelineSimZoneCompileResult = options?.disableSimZones
+    ? {
+      hasSimZone: graphHasSimZone(valid),
+      hasFeedback: false,
+      zones: [],
+      channels: [],
+      issues: [],
+      names: [...slots.names],
+      names2: [...slots.names2],
+      simZoneOnlyExprs: ['', '', '', ''],
+      mergedExprs: ['', '', '', ''],
+    }
+    : compilePipelineSimZones(valid, {
+      attrNames: slots.names,
+      attrNames2: slots.names2,
+      attrExprs: options?.attrExprs,
+      reservedSlots,
+      reservedNames,
+    });
+  for (const issue of simZones.issues) {
+    rulesResult.issues.push({ nodeId: issue.nodeId, reason: issue.reason });
+  }
   return {
     ...rulesResult,
     forceOrderKey: pipelineGraphToForceOrderKey(valid),
-    slots: assignPipelineExpressionSlots(valid, options?.attrNames, options?.attrNames2),
+    slots,
+    simZones,
   };
 }
 

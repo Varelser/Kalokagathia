@@ -2,7 +2,9 @@ import React from 'react';
 import { Briefcase, Download, FolderOpen, RefreshCw, X } from 'lucide-react';
 import type { ParticleConfig, ProjectManifest } from '../types';
 import type { Notice } from '../lib/audioControllerTypes';
+import type { PendingProjectMerge, ProjectImportMode } from '../lib/projectTransferSharedTypes';
 import type { ComparePreviewOrientation, LayerFocusMode, LayerToggleState, SnapshotSlot } from './controlPanelTypes';
+import { Toggle } from './controlPanelParts';
 import { NoticeBanner } from './controlPanelTabsShared';
 import { getActiveHybridRecipes } from '../lib/hybridExpressions';
 import { ControlPanelProjectIOManifestSection } from './controlPanelProjectIOManifestSection';
@@ -24,6 +26,11 @@ export type ControlPanelProjectIOProps = {
   projectInputRef: React.RefObject<HTMLInputElement | null>;
   projectManifest: ProjectManifest | null;
   projectNotice: Notice | null;
+  projectImportMode?: ProjectImportMode;
+  setProjectImportMode?: React.Dispatch<React.SetStateAction<ProjectImportMode>>;
+  pendingProjectMerge?: PendingProjectMerge | null;
+  onConfirmProjectMerge?: () => void;
+  onCancelProjectMerge?: () => void;
   layerFocusMode: LayerFocusMode;
   comparePreviewEnabled: boolean;
   onSetComparePreviewEnabled: (enabled: boolean) => void;
@@ -58,6 +65,11 @@ export const ControlPanelProjectIO: React.FC<ControlPanelProjectIOProps> = ({
   projectInputRef,
   projectManifest,
   projectNotice,
+  projectImportMode = 'replace',
+  setProjectImportMode,
+  pendingProjectMerge,
+  onConfirmProjectMerge,
+  onCancelProjectMerge,
   layerFocusMode,
   comparePreviewEnabled,
   onSetComparePreviewEnabled,
@@ -111,9 +123,57 @@ export const ControlPanelProjectIO: React.FC<ControlPanelProjectIOProps> = ({
           }}
           className="flex items-center justify-center gap-2 rounded border border-white/20 bg-white/5 py-2 text-[10px] font-bold uppercase transition-colors hover:bg-white/10"
         >
-          <FolderOpen size={12} /> Load Project
+          <FolderOpen size={12} /> {projectImportMode === 'merge' ? 'Merge Project' : 'Load Project'}
         </button>
       </div>
+      {setProjectImportMode && (
+        <div className="mb-3">
+          <Toggle
+            label="Import Mode"
+            value={projectImportMode}
+            options={[{ label: 'Replace', val: 'replace' }, { label: 'Merge', val: 'merge' }]}
+            onChange={(value) => setProjectImportMode(value)}
+          />
+        </div>
+      )}
+      {pendingProjectMerge && (
+        <div className="mb-3 rounded border border-amber-300/30 bg-amber-500/10 p-2.5 text-[10px] text-white/85">
+          <div className="mb-1.5 font-bold uppercase tracking-widest text-amber-200">
+            Merge Diagnostics Confirmation
+          </div>
+          <div className="mb-1 text-white/75">
+            Source: <span className="font-mono text-white/95">{pendingProjectMerge.parsed.name}</span> ({pendingProjectMerge.fileName})
+          </div>
+          <div className="mb-1.5 text-white/65">
+            Will add {pendingProjectMerge.prepared.importedPresets.length} presets and {pendingProjectMerge.prepared.importedSequence.length} sequence steps
+            {pendingProjectMerge.parsed.reuseUnits ? ` · ${pendingProjectMerge.parsed.reuseUnits.units.length} reuse units` : ''}
+            {pendingProjectMerge.parsed.workspaces ? ` · ${Object.keys(pendingProjectMerge.parsed.workspaces.items).length} workspaces` : ''}.
+            Current config and UI settings will be preserved.
+          </div>
+          <div className="mb-2 space-y-0.5 rounded border border-white/10 bg-black/25 px-2 py-1.5 text-[10px] text-white/70">
+            <div>Preset IDs remapped: {pendingProjectMerge.prepared.diagnostics.remappedPresetIdCount}</div>
+            <div>Sequence IDs regenerated: {pendingProjectMerge.prepared.diagnostics.regeneratedSequenceIdCount}</div>
+            <div>Orphan sequence steps dropped: {pendingProjectMerge.prepared.diagnostics.droppedOrphanSequenceCount}</div>
+            <div>Active preset fallback: {pendingProjectMerge.prepared.diagnostics.activePresetFallbackApplied ? 'Yes' : 'No'}</div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={onConfirmProjectMerge}
+              className="rounded border border-amber-200/40 bg-amber-200 px-2 py-1.5 text-[10px] font-bold uppercase text-black transition-colors hover:bg-amber-100"
+            >
+              Confirm Merge
+            </button>
+            <button
+              type="button"
+              onClick={onCancelProjectMerge}
+              className="rounded border border-white/20 bg-white/5 px-2 py-1.5 text-[10px] font-bold uppercase text-white/80 transition-colors hover:bg-white/10"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {savedProjectFileName && onReloadSavedProjectFile && onForgetSavedProjectFile ? (
         <div className="mb-2 flex items-center gap-2 rounded border border-white/10 bg-black/20 px-2 py-1.5">

@@ -12,6 +12,7 @@ import { EMIT_SHAPE_IDS } from '../lib/gpgpuEmitShapes';
 import { clampEmitterVelSpeed, clampEmitterVelSpread, emitterRotScaleElements, resolveEmitterBaseDirection, resolveEmitterTransform } from '../lib/gpgpuEmitter';
 import { resolveSpawnRateEff, spawnEventDemandFracAt } from '../lib/gpgpuSpawnAllocator';
 import { spawnKinActive } from '../lib/gpgpuSpawnKin';
+import { resolveCrowdOrca } from '../lib/gpgpuCrowdOrcaDrive';
 import { clampAgeMaxJitter, resolveAkinciStrength } from '../lib/gpgpuLifecycle';
 import { resolveSheeterPlan } from '../lib/gpgpuSheeter';
 import { densityRepelActive, resolveDensityRepelPlan } from '../lib/gpgpuDensityRepel';
@@ -32,7 +33,7 @@ import { resolveShaderSeedPhase } from '../lib/gpgpuRandom';
 import { resolveEmitLightPos } from '../lib/gpgpuLightUnits';
 import { meanderStandaloneActive } from '../lib/gpgpuMeander';
 import { COLUMN_TEX_WIDTH, FIELD_COLUMN_LAYOUT, fieldGroupGateActive, fieldInstancesExtended, fieldLayerSlotAttrActive } from '../lib/gpgpuFieldInstances';
-import { b3SlotAttrActive, resolveRelDrag, resolveTargetSpeed } from '../lib/gpgpuSpeedDragSpin';
+import { b3SlotAttrActive, resolveRelDrag, resolveTargetSpeed, targetSpeedActive } from '../lib/gpgpuSpeedDragSpin';
 import { getColumnSupply, resolvePathAsset } from '../lib/gpgpuPathAssets';
 import { resolvePathFollow } from '../lib/gpgpuPathFollow';
 import { getFlowFieldTexture, resolveNoiseFieldDomainRadius } from '../lib/mapSourceSupply';
@@ -75,7 +76,7 @@ import {
   terrainColliderGradientScale,
   TERRAIN_DERIVED_SIZE,
 } from '../lib/terrainDerivedMaps';
-import { buildRuleVelEffectsWgslSource, ruleVelEffectsActive } from '../lib/gpgpuRuleVelEffects';
+import { buildRuleVelEffectsWgslSource, resolveRuleVelEffectsSpeedBound, ruleVelEffectsActive } from '../lib/gpgpuRuleVelEffects';
 import {
   getMeshSdfCollider,
   getMeshSdfMultiCollider,
@@ -100,7 +101,12 @@ import { LIQUID_SPACING_PER_SUPPORT, liquidSolverActive, planLiquidSubsteps, pla
 import { LIQUID_STAGE_ORDER } from './gpgpuLiquidPass';
 import type { GpgpuLiquidPass, LiquidSortSupply, LiquidStageId } from './gpgpuLiquidPass';
 import type { GpgpuNBodyPhysicsPass } from './gpgpuNBodyPhysicsPass';
-import { createSortReuseState, decideSortReuse, noteSortBuilt, noteSortReused, invalidateSortReuse, type SortReuseState } from '../lib/gpgpuSortReuse';
+import { createSortReuseState, decideSortReuse, noteSortBuilt, noteSortReused, invalidateSortReuse, resolveSortReuseSpeedCap, type SortReuseState } from '../lib/gpgpuSortReuse';
+// C3 reuse-rate accounting (PERF30-C3-REUSE-RATE): the
+// stats side of the same module, imported separately so
+// the decision's import line above stays as the C1 block
+// left it.
+import { createSortReuseStats, recordSortReuseBuild, recordSortReuseReuse, recordSortReuseInvalidation, publishSortReuseStats, type SortReuseStats } from '../lib/gpgpuSortReuse';
 
 /**
  * Fill the multi-body mesh SDF uniforms of one sim material from
@@ -541,6 +547,24 @@ function getSortReuseState(poolKey: object): SortReuseState {
   return st;
 }
 
+// C3 reuse-rate accounting (PERF30-C3-REUSE-RATE): one
+// stats record per sort pool, alongside the decision
+// state above. The counters fold in at the decision's
+// note site in the liquid block below — the only place
+// build / reuse / invalidate outcomes are all known —
+// and the most recently active pool's stats are
+// published for the perfKit snapshot readout. The
+// aggregation is always on (a few integer adds per
+// decided frame; it never feeds the decision), the
+// exposure is diag-only, through the pass-timing
+// snapshot's sortReuse entry.
+const sortReuseStatsByPool = new WeakMap<object, SortReuseStats>();
+function getSortReuseStatsForPool(poolKey: object): SortReuseStats {
+  let st = sortReuseStatsByPool.get(poolKey);
+  if (!st) { st = createSortReuseStats(); sortReuseStatsByPool.set(poolKey, st); }
+  return st;
+}
+
 // DEM-6 (REVIEW2_A_VERIFIED): the display mirror's retained
 // positions per WebGPU state. readbackWebGPUPositions falls
 // back to `lastResult ?? all zeros` when its map loses the
@@ -651,6 +675,9 @@ export function runSimulationPasses(args: {
   // supply right after the step, so it applies once.
   spawnKinBirthPosTex?: THREE.Texture | null;
   spawnKinBirthVelTex?: THREE.Texture | null;
+  // E04-S1b: the ORCA drive's correction supply for THIS
+  // step, or null on steps without one.
+  orcaSupplyTex?: THREE.Texture | null;
   // CROWD-BEHAVIOR stage 2: the behaviour multiplier bake
   // for the velocity pass, or null while the supply is
   // down (the variant is off then, so nothing reads it).
@@ -1137,6 +1164,7 @@ export function runSimulationPasses(args: {
         sphRadius: config.gpgpuSphRadius,
         sphRestDensity: config.gpgpuSphRestDensity,
         sphAdaptiveEnabled: config.gpgpuSphAdaptiveEnabled,
+        particleSleepSpeed: config.gpgpuParticleSleepSpeed,
         vFieldEnabled: config.gpgpuVFieldEnabled,
         vFieldType: { dipole: 0, saddle: 1, spiral: 2, source: 3, abc: 4, gyre: 5, worley: 6 }[config.gpgpuVFieldType] ?? 3,
         vFieldStrength: config.gpgpuVFieldStrength,
@@ -1447,17 +1475,65 @@ export function runSimulationPasses(args: {
   // sort may stand while the bound in lib/gpgpuSortReuse
   // holds. Every other frame — and every frame while the key
   // is off — builds exactly as stock.
+  //
+  // C1 wiring (PERF30 recalibration): the bound's time axis
+  // follows the position advance the frame will actually
+  // integrate. While the DFSPH solve stands — the same
+  // resolution the uSpeed assignment below makes (there it
+  // resolves uSpeed to 1/60, so the advance totals vel * dt)
+  // — the advance gain is 1; while the solve does not stand,
+  // the position pass advances vel * dt * speed * 60 and the
+  // gain is 60 * speed. (sortWanted already implies the sort
+  // pool terms of the solve resolution, so the predicate
+  // here is that resolution restricted to this point.) Two
+  // premise-breakers close reuse outright instead of being
+  // calibrated around: the target-speed tail block, which
+  // re-sets |vel| after the clamps the cap premise rests
+  // on, and the Verlet position branch, whose carry-over
+  // term (pos - prevPos) * 0.98 advances outside any
+  // velocity bound. While either stands, every frame
+  // builds — the pre-C1 behaviour for those frames.
   const grainsGridSig = [grainsGrid.origin, grainsGrid.cellSize, grainsGrid.dimX, grainsGrid.dimY, grainsGrid.dimZ].join("|");
   const sortReuseState = args.grainsSortRTA ? getSortReuseState(args.grainsSortRTA) : null;
+  const sortReuseSolverStands = liquidSolverActive(config)
+    && !!args.liquidPass && !!(args.liquidSpareRT ?? args.vellumSpareRT) && !!args.blitMat
+    && dt > 0 && !config.gpgpuVerletEnabled;
+  const sortReuseAdvanceGain = sortReuseSolverStands ? 1 : 60 * config.gpgpuSpeed;
+  // C1B wiring (§13 correction, PERF30_C1_SECTION13_CHECK):
+  // while the rule velocity-effects pass stands, its block
+  // writes |vel| after the clamps the cap premise rests
+  // on, so the effective cap is C' = min(C x S, fxCap)
+  // for the matched rules' aggregate. The static bound of
+  // that aggregate over the live rule list restores the
+  // premise in the recalibration's shape; it enters as
+  // speedCap because effectiveSpeedCap would re-clamp it
+  // to the 350 ceiling the effects block sits behind.
+  // While the pass does not stand (the R4 downgrade
+  // included), no correction is passed and the decision
+  // is the C1 form verbatim; with an identity bound (no
+  // amplifying vel-scale and no vel-cap rule) the
+  // correction resolves to C itself.
+  const sortReuseSpeedCap = ruleVelEffectsActive(config)
+    ? resolveSortReuseSpeedCap(config.gpgpuMaxSpeed || 0, resolveRuleVelEffectsSpeedBound(config))
+    : undefined;
+  // The decision is "live" — the frame genuinely chooses
+  // between reuse and build — only while the full premise
+  // holds. The C3 accounting below counts live decisions
+  // only, so the premise is named once, here, and shared
+  // by the decision input and the note site.
+  const sortReuseEnabled = !!config.gpgpuLiquidSortReuseXFrame && !config.gpgpuParticleLifeEnabled && !(blast > 0)
+    && !config.gpgpuVerletEnabled && !targetSpeedActive(config);
   const sortDecision = sortWanted && sortReuseState
     ? decideSortReuse(sortReuseState, {
-      enabled: !!config.gpgpuLiquidSortReuseXFrame && !config.gpgpuParticleLifeEnabled && !(blast > 0),
+      enabled: sortReuseEnabled,
       gridSig: grainsGridSig,
       texSize,
       posToken: args.grainsSortRTA,
       dt,
       maxSpeed: config.gpgpuMaxSpeed || 0,
       cellSize: grainsGrid.cellSize,
+      advanceGain: sortReuseAdvanceGain,
+      speedCap: sortReuseSpeedCap,
     })
     : 'build';
   const grainsCellTex = !sortWanted
@@ -1478,10 +1554,32 @@ export function runSimulationPasses(args: {
         bitonicMat: args.grainsBitonicMat!,
       });
   if (sortReuseState) {
-    if (!sortWanted) invalidateSortReuse(sortReuseState);
-    else if (sortDecision === 'reuse') noteSortReused(sortReuseState, dt);
-    else if (grainsCellTex) noteSortBuilt(sortReuseState, grainsCellTex, grainsGridSig, texSize, args.grainsSortRTA);
-    else invalidateSortReuse(sortReuseState);
+    // C3 accounting, folded in beside the notes: a reuse
+    // is a live decision by construction (the verdict is
+    // unreachable under a closed premise); a build counts
+    // only while the decision was live (a stock build
+    // under the key-off / premise-closed form is not a
+    // decision outcome); an invalidation counts only when
+    // a sort was actually standing, and never enters the
+    // rate's denominator.
+    const sortStats = args.grainsSortRTA ? getSortReuseStatsForPool(args.grainsSortRTA) : null;
+    if (!sortWanted) {
+      if (sortStats && sortReuseState.valid) recordSortReuseInvalidation(sortStats);
+      invalidateSortReuse(sortReuseState);
+    }
+    else if (sortDecision === 'reuse') {
+      noteSortReused(sortReuseState, dt, sortReuseAdvanceGain);
+      if (sortStats) recordSortReuseReuse(sortStats);
+    }
+    else if (grainsCellTex) {
+      noteSortBuilt(sortReuseState, grainsCellTex, grainsGridSig, texSize, args.grainsSortRTA);
+      if (sortStats && sortReuseEnabled) recordSortReuseBuild(sortStats);
+    }
+    else {
+      if (sortStats && sortReuseState.valid) recordSortReuseInvalidation(sortStats);
+      invalidateSortReuse(sortReuseState);
+    }
+    if (sortStats) publishSortReuseStats(sortStats);
   }
 
   // Liquid integration connection (stage 6, L3): the single
@@ -1984,6 +2082,8 @@ export function runSimulationPasses(args: {
     // handed a supply over.
     if (velSimMat.uniforms.uSpawnKinBirthVelTex) velSimMat.uniforms.uSpawnKinBirthVelTex.value = args.spawnKinBirthVelTex ?? null;
     if (velSimMat.uniforms.uSpawnKinBirthEnabled) velSimMat.uniforms.uSpawnKinBirthEnabled.value = !!args.spawnKinBirthVelTex && spawnKinActive(config);
+    if (velSimMat.uniforms.uOrcaSupplyTex) velSimMat.uniforms.uOrcaSupplyTex.value = args.orcaSupplyTex ?? null;
+    if (velSimMat.uniforms.uOrcaSupplyEnabled) velSimMat.uniforms.uOrcaSupplyEnabled.value = !!args.orcaSupplyTex && resolveCrowdOrca(config).active;
     // CROWD-BEHAVIOR stage 2: the multiplier bake.
     if (velSimMat.uniforms.uCrowdBehaviorTex) velSimMat.uniforms.uCrowdBehaviorTex.value = args.crowdBehaviorTex ?? null;
     // Rule velocity effects (action vocabulary expansion,
@@ -2301,7 +2401,11 @@ export function runSimulationPasses(args: {
     }
     // The rebuild above restored a sort built from this
     // frame's frame-start positions into the pool, so the
-    // reuse state's age restarts here as well.
+    // reuse state's age restarts here as well. (The C3
+    // accounting deliberately does not record here: this
+    // re-note is a state repair after the solve's own
+    // build, not a decideSortReuse outcome — the frame's
+    // decision was recorded at the note site above.)
     if (sortReuseState && grainsCellTex && !liquidFrameSort) {
       noteSortBuilt(sortReuseState, grainsCellTex, grainsGridSig, texSize, args.grainsSortRTA);
     }

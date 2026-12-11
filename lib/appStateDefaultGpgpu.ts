@@ -41,6 +41,10 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuSplatLodDistance: 1,
   gpgpuSplatStreamEnabled: false,
   gpgpuSplatStreamBudget: 1048576,
+  // Point-cloud atlas supply (GS-14 stage 2, unit 3 =
+  // R-A): default off — the points draw stays on the grid
+  // supply until opted in.
+  gpgpuAttrCloudAtlasEnabled: false,
   gpgpuSplatSh1Enabled: false,
   gpgpuSplatScale: 1,
   gpgpuSplatOpacity: 1,
@@ -225,6 +229,9 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuGroupRelations: '',
   gpgpuModuleStack: '',
   gpgpuMaterialLayers: '',
+  // Neural material particles (Batch 3 Unit 6): opt-in, disabled by default.
+  gpgpuNeuralMaterialEnabled: false,
+  gpgpuNeuralMaterials: '',
   gpgpuParamCurves: '',
   // Pipeline graph (limit plan stage 5, slice S3): the
   // graph representation of the live rules + force order
@@ -335,6 +342,11 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   // SPH Fluid
   gpgpuSphEnabled: false,
   gpgpuSphAdaptiveEnabled: false,
+  // Particle Sleeping calm threshold (C-group C7 key-ification,
+  // plan A): drives the sleepSpeed of lib/webgpuSleeping.ts
+  // through the wiring. Default 2.5 = the value the internal
+  // constant carried, so default behaviour is unchanged.
+  gpgpuParticleSleepSpeed: 2.5,
   gpgpuSphPressure: 3.0,
   gpgpuSphViscosity: 0.5,
   gpgpuSphRadius: 40.0,
@@ -390,7 +402,7 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuGrainsDemClumpShape: 0,
   gpgpuGrainsDemLocalDamping: 0,
   gpgpuGrainsDemHistorySlots: 12,
-  gpgpuGrainsDemAutoQuality: true,
+  gpgpuGrainsDemAutoQuality: false,
   // MPM sand solver (GS-18 W2): off by default — no preset
   // enables it, and an off config is bit-identical to before.
   // Resolved in lib/gpgpuMpm.ts (resolveMpm).
@@ -862,6 +874,9 @@ f 8 1 105`,
   // off = byte-identical; defaults per spec R84-02 §1.4/§2.
   gpgpuCrowdEnabled: false,
   gpgpuCrowdAvoidRange: 0,
+  gpgpuCrowdOrcaEnabled: false,
+  gpgpuCrowdOrcaTimeHorizon: 2,
+  gpgpuCrowdOrcaRadius: 0,
   gpgpuCrowdAvoidHysteresis: 0.2,
   gpgpuCrowdIdleSpeed: 0.05,
   gpgpuCrowdIdleSpeedOut: 0.1,
@@ -941,7 +956,7 @@ f 8 1 105`,
   // The iteration / substep defaults only take effect while
   // gpgpuLiquidEnabled is on.
   gpgpuLiquidEnabled: false,
-  gpgpuLiquidSortReuseXFrame: false,
+  gpgpuLiquidSortReuseXFrame: true,
   gpgpuLiquidDensityIterations: 2,
   gpgpuLiquidDivergenceIterations: 2,
   gpgpuLiquidSubstepMaxDt: 0.002,
@@ -1132,6 +1147,15 @@ f 8 1 105`,
   gpgpuTerrainTextureRepeat: 1,
   gpgpuTerrainTextureOffsetX: 0,
   gpgpuTerrainTextureOffsetY: 0,
+  // Terrain Dynamic Paint (Batch 3 Unit 1): opt-in, disabled by default.
+  gpgpuTerrainPaintEnabled: false,
+  gpgpuTerrainPaintInput: 'brush' as const,
+  gpgpuTerrainPaintCanvasGrid: [],
+  gpgpuTerrainPaintColor: '#2b6cb0',
+  gpgpuTerrainPaintSteps: 16,
+  gpgpuTerrainPaintSpread: 0.35,
+  gpgpuTerrainPaintDry: 0.25,
+  gpgpuTerrainPaintColorDry: 0.2,
   // Tunnel cruise (Phase V): 0 = the legacy static tunnel.
   gpgpuTunnelSpeed: 0,
   // Terrain slope force (Phase AE): off by default; resolved

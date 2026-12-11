@@ -3,6 +3,7 @@ import type { ParticleConfig, SequenceTransitionEasing } from '../types';
 import { applyTransitionEasing, DEFAULT_SEQUENCE_EASING, interpolateConfig, normalizeConfig } from './appState';
 import { interpolateConfigShaped } from './appStateInterpolation';
 import { bumpGrainsDemConfigEpoch } from './gpgpuGrains';
+import { requestSceneAutoRotationReset } from './sceneAutoRotationReset';
 import { resolveTransitionShape } from './transitionShape';
 
 type UsePresetTransitionArgs = {
@@ -38,6 +39,11 @@ export function usePresetTransition({
     // Config load: the DEM engine re-initialises its contact
     // history on the next stepped frame (design section 7).
     bumpGrainsDemConfigEpoch();
+    // Recipe / link application: restart the scene's accumulated
+    // auto-rotation from zero (GS-14 product fix), so the new
+    // config does not inherit the previous config's rotation
+    // offset - a speed-0 recipe included.
+    requestSceneAutoRotationReset();
     setConfig(normalizeConfig(nextConfig));
     setActivePresetId(nextPresetId);
     return true;
@@ -53,6 +59,11 @@ export function usePresetTransition({
     // Config load: the DEM engine re-initialises its contact
     // history on the next stepped frame (design section 7).
     bumpGrainsDemConfigEpoch();
+    // Recipe / link application: restart the scene's accumulated
+    // auto-rotation from zero (GS-14 product fix) at the start of
+    // the morph; the morph's own interpolated speeds re-accumulate
+    // from there, as decided.
+    requestSceneAutoRotationReset();
 
     const fromConfig = normalizeConfig(latestConfigRef.current);
     const toConfig = normalizeConfig(targetConfig);

@@ -21,14 +21,30 @@
  * convention, so a thinned (validCount) bake streams with
  * its tail parked at every sampled time.
  *
+ * codecVersion 2 (delta segments): a frame decodes against
+ * the integer chain of its predecessors, so the player
+ * keeps one chain state. A cold request walks the chain
+ * forward from the nearest KEY frame at or before it (or
+ * from the live chain when that is closer), advancing
+ * intermediate frames through the integer step only; the
+ * requested frame itself gets the full float decode. The
+ * walk is bounded by the KEY interval (60 frames).
+ *
  * Time handling: sampleAt(t) maps t (seconds) to a
  * fractional frame position t * fps. wrap "clamp" (default)
  * pins to the first/last frame; wrap "loop" wraps around
  * the frame range (and interpolates across the seam).
  */
 
-import type { BakeV21Manifest, BakeV21DecodedFrame } from './gpgpuStateCacheV21';
-import { decodeBakeV21Frame } from './gpgpuStateCacheV21';
+import type { BakeV21Manifest, BakeV21DecodedFrame, BakeV21DeltaChain } from './gpgpuStateCacheV21';
+import {
+  BAKE_V21_CODEC_VERSION_DELTA,
+  createBakeV21DeltaChain,
+  decodeBakeV21Frame,
+  decodeBakeV21FrameDelta,
+  decodeBakeV21FrameDeltaIntegers,
+  isBakeV21DeltaKeyFrame,
+} from './gpgpuStateCacheV21';
 import type { BakeV21Chunk, BakeV21ChunkSource } from './bakeV21Chunks';
 import { readBakeV21Chunk } from './bakeV21Chunks';
 import { hermiteBasis, hermiteBasisDeriv } from './hermiteSampler';
@@ -104,6 +120,12 @@ export function createBakeV21StreamPlayer(
   const frameCache = new Map<number, BakeV21DecodedFrame>();
   const frameInflight = new Map<number, Promise<BakeV21DecodedFrame>>();
   let framesPerChunk: number | null = null;
+  const isDelta = manifest.encoding.codecVersion === BAKE_V21_CODEC_VERSION_DELTA;
+  // codecVersion 2 chain state: the integer words of frame
+  // `deltaChainFrame`, i.e. the state the NEXT frame's
+  // delta segments decode against. -1 = no live chain.
+  let deltaChain: BakeV21DeltaChain = createBakeV21DeltaChain();
+  let deltaChainFrame = -1;
 
   async function loadChunk(chunkIndex: number): Promise<BakeV21Chunk> {
     const cached = chunkCache.get(chunkIndex);
@@ -135,6 +157,62 @@ export function createBakeV21StreamPlayer(
     return 0;
   }
 
+  async function storedBytesOf(frameIndex: number): Promise<Uint8Array> {
+    if (framesPerChunk === null && frameIndex !== 0) await loadChunk(0);
+    const chunk = await loadChunk(chunkIndexFor(frameIndex));
+    const local = frameIndex - chunk.startFrame;
+    if (local < 0 || local >= chunk.frameCount) {
+      throw new Error(`フレーム ${frameIndex} がチャンク ${chunk.chunkIndex} の範囲外です。`);
+    }
+    return chunk.frameLogicalBytes(local, manifest);
+  }
+
+  async function decodeDeltaFrame(idx: number): Promise<BakeV21DecodedFrame> {
+    const stored = await storedBytesOf(idx);
+    if (isBakeV21DeltaKeyFrame(stored)) {
+      const chain = createBakeV21DeltaChain();
+      const decoded = decodeBakeV21FrameDelta(manifest, idx, stored, chain);
+      if (!decoded.ok) throw new Error(decoded.error);
+      deltaChain = chain;
+      deltaChainFrame = idx;
+      return decoded.frame;
+    }
+    let chain: BakeV21DeltaChain;
+    let startFrame: number;
+    if (deltaChainFrame >= 0 && deltaChainFrame < idx) {
+      chain = deltaChain;
+      startFrame = deltaChainFrame;
+    } else {
+      // Cold jump: find the nearest KEY frame before idx
+      // and seed the chain with its integer step.
+      let seeded = false;
+      chain = createBakeV21DeltaChain();
+      startFrame = -1;
+      for (let f = idx - 1; f >= 0; f--) {
+        const s = await storedBytesOf(f);
+        if (!isBakeV21DeltaKeyFrame(s)) continue;
+        const adv = decodeBakeV21FrameDeltaIntegers(manifest, f, s, chain);
+        if (!adv.ok) throw new Error(adv.error);
+        startFrame = f;
+        seeded = true;
+        break;
+      }
+      if (!seeded) {
+        throw new Error(`フレーム ${idx} までのデルタ連鎖の起点（KEY フレーム）が見つかりません。`);
+      }
+    }
+    for (let f = startFrame + 1; f < idx; f++) {
+      const s = await storedBytesOf(f);
+      const adv = decodeBakeV21FrameDeltaIntegers(manifest, f, s, chain);
+      if (!adv.ok) throw new Error(adv.error);
+    }
+    const decoded = decodeBakeV21FrameDelta(manifest, idx, stored, chain);
+    if (!decoded.ok) throw new Error(decoded.error);
+    deltaChain = chain;
+    deltaChainFrame = idx;
+    return decoded.frame;
+  }
+
   async function getFrame(frameIndex: number): Promise<BakeV21DecodedFrame> {
     const idx = Math.min(manifest.frameCount - 1, Math.max(0, Math.floor(frameIndex)));
     const hit = frameCache.get(idx);
@@ -148,6 +226,16 @@ export function createBakeV21StreamPlayer(
     const inflight = frameInflight.get(idx);
     if (inflight) return inflight;
     const promise = (async (): Promise<BakeV21DecodedFrame> => {
+      if (isDelta) {
+        const frame = await decodeDeltaFrame(idx);
+        stats.framesDecoded++;
+        frameCache.set(idx, frame);
+        while (frameCache.size > cacheSize) {
+          const oldest = frameCache.keys().next().value as number;
+          frameCache.delete(oldest);
+        }
+        return frame;
+      }
       if (framesPerChunk === null && idx !== 0) await loadChunk(0);
       const chunk = await loadChunk(chunkIndexFor(idx));
       const local = idx - chunk.startFrame;
@@ -254,6 +342,8 @@ export function createBakeV21StreamPlayer(
       chunkCache.clear();
       frameCache.clear();
       framesPerChunk = null;
+      deltaChain = createBakeV21DeltaChain();
+      deltaChainFrame = -1;
     },
   };
 }

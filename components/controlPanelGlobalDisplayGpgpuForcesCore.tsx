@@ -1357,7 +1357,14 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
               <Slider label={t('global.gpgpuForcesCore.crowdIdleSpeedOut')} value={config.gpgpuCrowdIdleSpeedOut} min={0} max={2} step={0.01} onChange={(v) => updateConfig('gpgpuCrowdIdleSpeedOut', v)} />
               <Slider label={t('global.gpgpuForcesCore.crowdIdleRadius')} value={config.gpgpuCrowdIdleRadius} min={0} max={200} step={1} onChange={(v) => updateConfig('gpgpuCrowdIdleRadius', v)} />
               <Slider label={t('global.gpgpuForcesCore.crowdIdleDamping')} value={config.gpgpuCrowdIdleDamping} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuCrowdIdleDamping', v)} />
-              <Toggle label={t('global.gpgpuForcesCore.crowdMultiObstacle')} value={config.gpgpuCrowdMultiObstacleEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuCrowdMultiObstacleEnabled', v)} />
+              <Toggle label="Crowd Multi Obstacle （複数障害物・メッシュSDFも回避）" value={config.gpgpuCrowdMultiObstacleEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuCrowdMultiObstacleEnabled', v)} />
+              <Toggle label="Crowd ORCA （相互回避）" value={config.gpgpuCrowdOrcaEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuCrowdOrcaEnabled', v)} />
+              {config.gpgpuCrowdOrcaEnabled && (
+                <>
+                  <Slider label="Crowd ORCA Horizon （時間ホライズン・秒）" value={config.gpgpuCrowdOrcaTimeHorizon} min={0.1} max={10} step={0.1} onChange={(v) => updateConfig('gpgpuCrowdOrcaTimeHorizon', v)} />
+                  <Slider label="Crowd ORCA Radius （半径・0で粒子サイズから）" value={config.gpgpuCrowdOrcaRadius} min={0} max={50} step={0.1} onChange={(v) => updateConfig('gpgpuCrowdOrcaRadius', v)} />
+                </>
+              )}
               {config.gpgpuSteerSeekMode === 'path' && (
                 <>
                   <Slider label={t('global.gpgpuForcesCore.crowdLaneCount')} value={config.gpgpuCrowdLaneCount} min={1} max={4} step={1} onChange={(v) => updateConfig('gpgpuCrowdLaneCount', Math.round(v))} />

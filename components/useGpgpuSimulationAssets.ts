@@ -42,6 +42,7 @@ import { nbodyPhysicsActive } from "../lib/gpgpuNBodyPhysics";
 import { grainsFullScanDowngradeApplies, resolveGrainsCellSortActive, setFlip3dGrainsDowngrade } from "../lib/flip3dAtlasDowngrade";
 import { getMaxTextureImageUnits } from "../lib/gpuDiagnostics";
 import { resolveCrowd, resolveSteeringSeek } from "../lib/steering";
+import { resolveCrowdOrca } from '../lib/gpgpuCrowdOrcaDrive';
 import { SIM_VELLUM_PROJ_FRAG, SIM_VELLUM_STATE_FRAG, SIM_VELLUM_VEL_FRAG, SIM_VELLUM_VOLUME_APPLY_FRAG, SIM_VELLUM_VOLUME_PROJ_FRAG, SIM_VELLUM_VOLUME_REDUCE_FRAG, SIM_VELLUM_XPBD_CLEAR_FRAG, SIM_VELLUM_XPBD_LAMBDA_FRAG, SIM_VELLUM_XPBD_PROJ_FRAG, SIM_VELLUM_XPBD_VEL_FRAG } from "./gpgpuShaderSimulationVellum";
 import { SIM_VELLUM_MESH_APPLY_FRAG, SIM_VELLUM_MESH_COLLIDE_FRAG, SIM_VELLUM_MESH_LAMBDA_FRAG, SIM_VELLUM_MESH_SPLAT_FRAG, SIM_VELLUM_MESH_SPLAT_VERT, SIM_VELLUM_MESH_STATE_FRAG, SIM_VELLUM_MESH_VEL_FRAG } from "./gpgpuShaderVellumMesh";
 import { SIM_VELLUM_TET_APPLY_FRAG, SIM_VELLUM_TET_LAMBDA_FRAG, SIM_VELLUM_TET_RELAX_FRAG } from "./gpgpuShaderVellumTet";
@@ -154,6 +155,9 @@ function velocityVariantOptionsBase(config: ParticleConfig, texSize?: number): V
     // Round 84 gap 2: the crowd chunk variant + uniforms exist
     // in the built string only while the crowd key is on.
     crowd: resolveCrowd(config).enabled,
+    // E04-S1b: the ORCA supply variant stands only while
+    // the connection resolves active.
+    orcaSupply: resolveCrowdOrca(config).active,
     // Phase 24: the Akinci surface-tension chunks exist in the
     // built string only while the Akinci strength key is above
     // zero (and SPH itself is on — the chunks live inside the
@@ -395,6 +399,11 @@ export function createVelSimMaterial(texSize: number, config: ParticleConfig): T
       // behaviour variant of the velocity fragment; the
       // passes fill it from the runtime's multiplier bake.
       uCrowdBehaviorTex: { value: null },
+      // E04-S1b: read only by the ORCA variant of the
+      // velocity fragment; the passes fill them per frame
+      // from the drive's supply.
+      uOrcaSupplyTex: { value: null },
+      uOrcaSupplyEnabled: { value: false },
       uDelta:          { value: 0.016 },
       uTime:           { value: 0 },
       uGravity:        { value: config.gpgpuGravity },

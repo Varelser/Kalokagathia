@@ -3,7 +3,13 @@
  * reader for the gzip form of .spz (versions 1–3), sibling
  * of lib/gaussianSplatIngest.ts (which owns the file-level
  * parse and the landing into splat columns; this module
- * reads no other format and lands nothing by itself).
+ * reads no other format and lands nothing by itself). The
+ * version 4 stream form has its entrance here too
+ * (decodeSpzStreams, at the end): its per-attribute
+ * payloads are the packed blocks below under version 3
+ * semantics, so both forms share this one quantisation
+ * implementation; the version 4 container and its codec
+ * live in lib/gaussianSplatSpzV4.ts.
  *
  * The encoding rules mirror the reference implementation
  * (nianticlabs/spz, src/cc/load-spz.cc and splat-types.h /
@@ -236,4 +242,57 @@ export function decodeSpzPacked(bytes: Uint8Array): SpzDecodedChannels | null {
   }
 
   return { count, positions, logScales, rotations, alphaBytes, colorCoefs, sh1 };
+}
+
+/**
+ * Decode the version 4 stream form: the per-attribute
+ * Zstd-decompressed streams of an NGSP container (sliced
+ * and expanded by lib/gaussianSplatSpzV4.ts, which owns
+ * the container and the codec) into the same channels.
+ * The stream payloads are byte-identical to the packed
+ * blocks of the legacy form at version 3 semantics —
+ * 24-bit fixed-point positions, smallest-three rotations,
+ * the same per-attribute quantisation — because the
+ * reference defines them so (its stream unpack fills the
+ * same packed attribute buffers). This entrance therefore
+ * validates the stream sizes and re-presents them to
+ * decodeSpzPacked under a synthesised version 3 header,
+ * keeping ONE quantisation implementation for both forms
+ * rather than a second copy that could drift. Stream
+ * order is the attribute order (positions, alphas,
+ * colors, scales, rotations, spherical harmonics), with
+ * the SH stream present only at degree 1 or more.
+ */
+export function decodeSpzStreams(
+  streams: Uint8Array[],
+  numPoints: number,
+  shDegree: number,
+  fractionalBits: number,
+): SpzDecodedChannels | null {
+  const shDim = dimForDegree(shDegree);
+  if (shDim < 0 || numPoints <= 0 || numPoints > 0x7fffffff) return null;
+  const blockSizes = [numPoints * 9, numPoints, numPoints * 3, numPoints * 3, numPoints * 4];
+  if (shDim > 0) blockSizes.push(numPoints * shDim * 3);
+  if (!streams || streams.length !== blockSizes.length) return null;
+  let total = 16;
+  for (let i = 0; i < blockSizes.length; i++) {
+    if (!streams[i] || streams[i].length !== blockSizes[i]) return null;
+    total += blockSizes[i];
+  }
+  const packed = new Uint8Array(total);
+  packed[0] = 0x4e;
+  packed[1] = 0x47;
+  packed[2] = 0x53;
+  packed[3] = 0x50;
+  const view = new DataView(packed.buffer);
+  view.setUint32(4, 3, true);
+  view.setUint32(8, numPoints, true);
+  packed[12] = shDegree;
+  packed[13] = fractionalBits;
+  let offset = 16;
+  for (const stream of streams) {
+    packed.set(stream, offset);
+    offset += stream.length;
+  }
+  return decodeSpzPacked(packed);
 }

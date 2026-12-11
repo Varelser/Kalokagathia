@@ -34,6 +34,7 @@ import { PcgGraphEditorBlock } from './controlPanelPcgGraphEditor';
 import { ErosionRebakeBlock } from './controlPanelErosionRebake';
 import { ErosionMaskImageBlock } from './controlPanelErosionMaskImage';
 import { ErosionMaskDrawBlock } from './controlPanelErosionMaskDraw';
+import { TerrainPaintDrawBlock } from './controlPanelTerrainPaintDraw';
 
 // Mesh SDF bake status (Phase BY): the bake runs async on the
 // CPU; this line polls while it is in flight so the user can see
@@ -903,6 +904,37 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
             </>
           )}
           <div className="mt-1 text-[9px] leading-relaxed text-white/40">{t('global.gpgpuForcesMorph.terrainMeshNote')}</div>
+          <div className="mb-1 mt-3 text-[9px] uppercase tracking-widest opacity-60">Dynamic Paint （表面キャンバス）</div>
+          <Toggle label="Dynamic Paint （表面キャンバス）" value={config.gpgpuTerrainPaintEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuTerrainPaintEnabled', v)} />
+          {config.gpgpuTerrainPaintEnabled && (
+            <>
+              <Toggle
+                label="Paint Input （入力源）"
+                value={config.gpgpuTerrainPaintInput}
+                options={[{ label: 'Brush', val: 'brush' as const }, { label: 'Erosion Mask', val: 'erosion-mask' as const }]}
+                onChange={(v) => updateConfig('gpgpuTerrainPaintInput', v)}
+              />
+              {config.gpgpuTerrainPaintInput === 'brush' && (
+                <TerrainPaintDrawBlock config={config} updateConfig={updateConfig} />
+              )}
+              <div className="mt-2 mb-1 flex items-center justify-between text-[10px]">
+                <span className="opacity-70">Paint Color （塗料色）</span>
+                <input
+                  type="color"
+                  value={config.gpgpuTerrainPaintColor}
+                  onChange={(e) => updateConfig('gpgpuTerrainPaintColor', e.target.value)}
+                  className="h-5 w-10 cursor-pointer rounded border border-white/20 bg-transparent"
+                />
+              </div>
+              <Slider label="Dynamic Paint Steps" value={config.gpgpuTerrainPaintSteps} min={0} max={64} step={1} onChange={(v) => updateConfig('gpgpuTerrainPaintSteps', Math.round(v))} />
+              <Slider label="Dynamic Paint Spread" value={config.gpgpuTerrainPaintSpread} min={0} max={1} step={0.02} onChange={(v) => updateConfig('gpgpuTerrainPaintSpread', v)} />
+              <Slider label="Dynamic Paint Dry" value={config.gpgpuTerrainPaintDry} min={0} max={1} step={0.02} onChange={(v) => updateConfig('gpgpuTerrainPaintDry', v)} />
+              <Slider label="Dynamic Paint Color Dry" value={config.gpgpuTerrainPaintColorDry} min={0} max={1} step={0.02} onChange={(v) => updateConfig('gpgpuTerrainPaintColorDry', v)} />
+              <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+                地形 UV 空間（129×129）上で色場と濡れ場（wetness）をベイク時 CPU 決定論で反復発展させ、地形メッシュの見た目（色・濡れ光沢）にのみ反映します。侵食の moisture とは独立しています。
+              </div>
+            </>
+          )}
           <TerrainDerivedMapsBlock config={config} updateConfig={updateConfig} />
         </>
       )}

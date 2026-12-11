@@ -12,9 +12,14 @@
 // publishes the job's step index and consumers adopt it
 // verbatim — the index is then a pure function of the job, so
 // captures are reproducible regardless of how many live frames
-// ran before. Outside a job the owning consumer advances the
-// index once per rendered frame. The count starts at 0 on
-// mount / explicit reset.
+// ran before. Outside a job the single advancing owner is the
+// SharedFrameIndexDriver component (components/
+// SharedFrameIndexDriver.tsx, FIX-RESTIR-FRAME-INDEX), which
+// resolves the index once per rendered frame ahead of every
+// consumer; consumers only read. (Before that unit the two pyro
+// components advanced the index as a feeding side effect: +2
+// per frame with both mounted, and frozen at 0 without pyro.)
+// The count starts at 0 on mount / explicit reset.
 
 let sharedFrameIndex = 0;
 

@@ -100,3 +100,78 @@ export function resolveGpgpuExecutionFoundation(
     reason,
   };
 }
+
+// ---------------------------------------------------------------------------
+// WEBGPU-LAZY-INIT: two-stage WebGPU availability.
+//
+// Stage 1 — selection intent + environment: whether the config
+// asks for the WebGPU backend (the requestedBackend above) and
+// whether the environment exposes the WebGPU API at all. This
+// stage is a pure function of the config and the environment;
+// it never touches a device.
+// Stage 2 — initialization-complete state: whether a
+// WebGPUComputeState actually stands. That is what the
+// `webgpuAvailable` option above (and the frame routing's
+// useWebGPU gate) keeps consuming, unchanged.
+//
+// The split exists because the initialization trigger must be
+// decided from stage 1 alone. Deriving it from stage 2 (the
+// pre-lazy-init shape, where "available" meant "state stands")
+// deadlocks: not initialized -> unavailable -> WebGL selected
+// -> never initialized. Routing keeps stage 2 so a requested-
+// but-failed init still resolves to the WebGL fallback with
+// the same reason text as before; only the decision to START
+// an initialization moved to stage 1.
+
+export interface WebgpuInitDecisionInput {
+  requestedBackend: GpgpuExecutionBackend;
+  /** Stage 1: the environment exposes the WebGPU API. */
+  environmentSupported: boolean;
+  /** Stage 2: a compute state already stands. */
+  initialized: boolean;
+}
+
+export interface WebgpuInitDecision {
+  /** Start initWebGPUCompute now. */
+  shouldInitialize: boolean;
+  /** Frames may run on the WebGPU path right now. */
+  webgpuReady: boolean;
+}
+
+export function resolveWebgpuInitDecision(input: WebgpuInitDecisionInput): WebgpuInitDecision {
+  const requested = input.requestedBackend === 'webgpu-compute';
+  return {
+    shouldInitialize: requested && input.environmentSupported && !input.initialized,
+    webgpuReady: requested && input.initialized,
+  };
+}
+
+/** Stage 1 environment probe: API presence only. Reading
+ * `navigator.gpu` creates no adapter and no device, so this
+ * stays free of the initialization cost the lazy gate avoids. */
+export function detectWebgpuEnvironmentSupported(): boolean {
+  return typeof navigator !== 'undefined'
+    && !!(navigator as { gpu?: unknown }).gpu;
+}
+
+export interface WebgpuInitGate {
+  requestedBackend: GpgpuExecutionBackend;
+  shouldInitialize: boolean;
+}
+
+/** The seed/intent gate: stage 1 only (nothing stands yet at
+ * the moment the gate is asked, so stage 2 enters as false). */
+export function resolveWebgpuInitGate(
+  config: ParticleConfig,
+  environmentSupported: boolean,
+): WebgpuInitGate {
+  const requestedBackend = getRequestedBackend(config);
+  return {
+    requestedBackend,
+    shouldInitialize: resolveWebgpuInitDecision({
+      requestedBackend,
+      environmentSupported,
+      initialized: false,
+    }).shouldInitialize,
+  };
+}

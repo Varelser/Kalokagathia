@@ -105,6 +105,10 @@ const makeFakeDevice = () => {
       device.bindGroupLog.push(desc.entries.map((e) => e.resource.buffer));
       return { desc };
     },
+    // WEBGPU-LAZY-INIT follow-up: destroyWebGPUCompute now
+    // destroys the device itself; the fake device carries
+    // the spec-guaranteed method (no assertion changes).
+    destroy() {},
     createCommandEncoder() {
       return {
         beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, dispatchWorkgroupsIndirect() {}, end() {} }),
@@ -175,7 +179,7 @@ check('S2 publication accumulates by u32 modular difference', src.includes('(vie
 check('S3 destroyMpmState defers the staging destroy while a readback is pending', src.includes('mpm.statsStagingDestroyDeferred = true'));
 check('S4 the readback settle performs the deferred destroy', src.includes('if (ms.statsStagingDestroyDeferred)'));
 check('S5 the three substep bind groups are created before the loop', src.includes('const p2gBG = makeMpmBindGroup(P.p2g,') && src.includes('const gridBG = makeMpmBindGroup(P.grid,') && src.includes('const g2pBG = makeMpmBindGroup(P.g2p,'));
-check('S6 the loop dispatches the pre-created bind groups (no per-substep creation)', src.includes('dispatchMpm(P.p2g, p2gBG, particleGroups64)') && !src.includes('dispatchMpm(P.p2g, ['));
+check('S6 the loop dispatches the pre-created bind groups (no per-substep creation)', src.includes('dispatchMpm(P.p2g, p2gBG, particleGroups64, !mpmInitRuns && s === 0 ? tsBeginDesc(\'mpm\') : undefined)') && !src.includes('dispatchMpm(P.p2g, ['));
 
 // ── B. behavioural checks (20) ──────────────────────────
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };

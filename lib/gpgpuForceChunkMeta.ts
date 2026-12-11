@@ -15,8 +15,8 @@
  * terrain texture's existence at runtime).
  */
 import type { ParticleConfig } from '../types';
-import type { GpgpuForceChunkName } from './gpgpuForceOrder';
-import { fieldInstancesActive } from './gpgpuFieldInstances';
+import type { GpgpuExtendedForceChunkName, GpgpuForceChunkName } from './gpgpuForceOrder';
+import { fieldInstancesActive, resolveFieldInstances, type FieldInstanceKind } from './gpgpuFieldInstances';
 import { relDragActive } from './gpgpuSpeedDragSpin';
 import { meanderStandaloneActive } from './gpgpuMeander';
 import { genericSurfaceTensionActive } from './gpgpuLifecycle';
@@ -26,8 +26,8 @@ import { densityRepelActive } from './gpgpuDensityRepel';
 
 export type ForceChunkActivity = 'active' | 'inactive' | 'derived';
 
-export interface GpgpuForceChunkMeta {
-  name: GpgpuForceChunkName;
+export interface GpgpuForceChunkMeta<N extends string = GpgpuForceChunkName> {
+  name: N;
   label: string;
   /** Spliced into the shader string only while its enable key is on. */
   variantGated: boolean;
@@ -91,10 +91,30 @@ export const GPGPU_FORCE_CHUNK_META: readonly GpgpuForceChunkMeta[] = [
   { name: 'density-repel', label: 'Density Repulsion', variantGated: true },
 ];
 
-const META_BY_NAME = new Map(GPGPU_FORCE_CHUNK_META.map((m) => [m.name, m]));
+/** Opt-in composable chunk metadata (XP §4-17: per-kind field splits
+ *  + custom-force). Kept separate from GPGPU_FORCE_CHUNK_META so the
+ *  default 32-entry table stays unchanged while Force Order Graph can
+ *  display and inspect orders that opt into these chunks. */
+export const GPGPU_EXTENDED_FORCE_CHUNK_META: readonly GpgpuForceChunkMeta<GpgpuExtendedForceChunkName>[] = [
+  { name: 'field-vortex', label: 'Field: Vortex', variantGated: true },
+  { name: 'field-well', label: 'Field: Well', variantGated: true },
+  { name: 'field-wind', label: 'Field: Wind', variantGated: true },
+  { name: 'field-drag', label: 'Field: Drag', variantGated: true, orderNote: READ_NOTE },
+  { name: 'field-crown', label: 'Field: Crown', variantGated: true },
+  { name: 'custom-force', label: 'Custom Force', variantGated: true, orderNote: READ_NOTE },
+];
 
-export function gpgpuForceChunkMeta(name: GpgpuForceChunkName): GpgpuForceChunkMeta {
+const META_BY_NAME = new Map<string, GpgpuForceChunkMeta<GpgpuExtendedForceChunkName>>([
+  ...GPGPU_FORCE_CHUNK_META.map((m) => [m.name, m] as const),
+  ...GPGPU_EXTENDED_FORCE_CHUNK_META.map((m) => [m.name, m] as const),
+]);
+
+export function gpgpuForceChunkMeta(name: GpgpuExtendedForceChunkName): GpgpuForceChunkMeta<GpgpuExtendedForceChunkName> {
   return META_BY_NAME.get(name)!;
+}
+
+function fieldKindActive(config: ParticleConfig, kind: FieldInstanceKind): boolean {
+  return resolveFieldInstances(config).instances.some((inst) => inst.kind === kind);
 }
 
 /**
@@ -103,7 +123,7 @@ export function gpgpuForceChunkMeta(name: GpgpuForceChunkName): GpgpuForceChunkM
  * TD7_STAGE2_SURVEY_FORCE.md §3). This is a display readout
  * only; the shader guards remain the source of truth.
  */
-export function resolveForceChunkActive(name: GpgpuForceChunkName, config: ParticleConfig): ForceChunkActivity {
+export function resolveForceChunkActive(name: GpgpuExtendedForceChunkName, config: ParticleConfig): ForceChunkActivity {
   const on = (v: boolean) => (v ? 'active' : 'inactive') as ForceChunkActivity;
   switch (name) {
     case 'pyro-buoyancy': return on(config.gpgpuPyroEnabled);
@@ -141,6 +161,12 @@ export function resolveForceChunkActive(name: GpgpuForceChunkName, config: Parti
     case 'path-follow': return on(pathFollowActive(config));
     case 'sheeter': return on(sheeterActive(config));
     case 'density-repel': return on(densityRepelActive(config));
+    case 'field-vortex': return on(fieldKindActive(config, 'vortex'));
+    case 'field-well': return on(fieldKindActive(config, 'well'));
+    case 'field-wind': return on(fieldKindActive(config, 'wind'));
+    case 'field-drag': return on(fieldKindActive(config, 'drag'));
+    case 'field-crown': return on(fieldKindActive(config, 'crown'));
+    case 'custom-force': return on(Boolean(config.gpgpuCustomForceEnabled && (config.gpgpuCustomForceCode ?? '').trim().length > 0));
     default: return 'inactive';
   }
 }

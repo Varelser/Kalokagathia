@@ -46,7 +46,13 @@
  * plus the flow key and the probed unit count for the
  * downgrade half.
  */
-import { buildRuleVelEffectsFragment, buildRuleVelEffectsWgsl } from './gpgpuParticleRulesLive';
+import {
+  buildRuleVelEffectsFragment,
+  buildRuleVelEffectsWgsl,
+  liveRuleVelFxSpeedBound,
+  resolveLiveParticleRules,
+  type LiveRuleVelFxSpeedBound,
+} from './gpgpuParticleRulesLive';
 import { parseGpgpuGroups } from './gpgpuGroups';
 import { resolveLiveRulesWithPredation, type PredationConfigSlice } from './gpgpuPredation';
 import { parsePipelineGraph } from './pipelineGraph';
@@ -152,6 +158,37 @@ export function ruleVelEffectsDowngradeApplies(config: RuleVelEffectsConfigSlice
 export function ruleVelEffectsActive(config: RuleVelEffectsConfigSlice): boolean {
   return buildRuleVelEffectsFragments(config) !== null
     && !ruleVelEffectsDowngradeApplies(config);
+}
+
+export type { LiveRuleVelFxSpeedBound };
+
+let speedBoundCache: { text: string; bound: LiveRuleVelFxSpeedBound } | null = null;
+
+/**
+ * The static speed bound of the live rule list's
+ * velocity-effects aggregate (liveRuleVelFxSpeedBound
+ * over the parsed, enabled rules), for the sort reuse
+ * decision's cap correction (lib/gpgpuSortReuse.ts,
+ * resolveSortReuseSpeedCap). The bound is the strict
+ * form (PERF30-C1C-FXSTRICT): its cap floor counts
+ * only vel-cap rules proven to bind every particle.
+ * The bound is a pure
+ * function of the rule text, so it is memoised on the
+ * text alone: a live-rule edit changes the text and the
+ * next call recomputes — the same signature discipline
+ * as the fragment cache above, and the same moment the
+ * rebuilt shaders start applying the new list. The
+ * generated predation rules carry no vel-scale /
+ * vel-cap actions, so the user list is the whole input.
+ */
+export function resolveRuleVelEffectsSpeedBound(
+  config: { gpgpuParticleRulesLive?: string },
+): LiveRuleVelFxSpeedBound {
+  const text = config.gpgpuParticleRulesLive ?? '';
+  if (speedBoundCache && speedBoundCache.text === text) return speedBoundCache.bound;
+  const bound = liveRuleVelFxSpeedBound(resolveLiveParticleRules(text));
+  speedBoundCache = { text, bound };
+  return bound;
 }
 
 export interface RuleVelEffectsWgslSource {
