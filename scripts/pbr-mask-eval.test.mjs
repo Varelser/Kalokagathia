@@ -35,7 +35,7 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 // ── registry untouched (no new keys in this unit) ──────
 {
   const reg = JSON.parse(readFileSync('lib/keyRegistry/key_registry.json', 'utf8'));
-  check('registry still 1,999 keys', reg.keyCount === 1999); // re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys (the 3 crowd ORCA keys); re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys (the 1 particle sleep speed key)
+  check('registry still 2,001 keys', reg.keyCount === 2001); // re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys (the 3 crowd ORCA keys); re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys (the 1 particle sleep speed key); re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys (the 1 PT export format key); re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys (the 1 SPH adaptive grid auto key)
 }
 
 // ── mask factor curve ──────────────────────────────────
@@ -48,9 +48,18 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
   check('factor smooth mid-band (smoothstep 0.25)', near(f(0.4375), 0.15625, 1e-9));
   check('invert flips', near(M.materialMaskFactor(
     { kind: 'height', threshold: 0.5, invert: true }, { height: 1, density: 0, smartHeight: 0 }), 0, 1e-9));
-  check('unevaluated kinds give 1 (speed / age / smart-cavity)',
+  check('unevaluated kinds give 1 (speed / age without data)',
     M.materialMaskFactor({ kind: 'speed', threshold: 0.5, invert: false }, { height: 0, density: 0, smartHeight: 0 }) === 1
-    && M.materialMaskFactor({ kind: 'smart-cavity', threshold: 0.5, invert: false }, { height: 0, density: 0, smartHeight: 0 }) === 1);
+    && M.materialMaskFactor({ kind: 'age', threshold: 0.5, invert: false }, { height: 0, density: 0, smartHeight: 0 }) === 1);
+  // Unit 4: smart-cavity is evaluated now; its factor
+  // reads the cavity field through the same band curve.
+  check('smart-cavity factor follows the band curve',
+    M.materialMaskFactor({ kind: 'smart-cavity', threshold: 0.5, invert: false },
+      { height: 0, density: 0, smartHeight: 0, cavity: 0.5 }) === 0.5
+    && M.materialMaskFactor({ kind: 'smart-cavity', threshold: 0.5, invert: false },
+      { height: 0, density: 0, smartHeight: 0, cavity: 1 }) === 1
+    && M.materialMaskFactor({ kind: 'smart-cavity', threshold: 0.5, invert: false },
+      { height: 0, density: 0, smartHeight: 0, cavity: 0 }) === 0);
   check('band constant is 0.125', M.MASK_BAND === 0.125);
 }
 
@@ -221,6 +230,164 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
   const noData = M.buildPbrParticleGrid(centers, 0.05);
   const scene2 = M.pbrRenderSceneFromConfig({ gpgpuMaterialLayers: doc }, { ...cam, particles: noData, mesh: null });
   check('scene has no layerMats when speed data is absent', !scene2.layerMats);
+}
+
+
+// ── unit 4: smart-cavity synthetic known-answer suite ──
+// Scenes are jittered lattices (a resting fluid is never
+// a perfect lattice; a perfect one aliases against the
+// cell grid). Particle radius is fixed at 0.5 across
+// density variants — in the product the radius comes
+// from the configuration, not from the sampling density.
+{
+  let seed = 424242;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const jit = (v, step, a = 0.3) => v + (rnd() * 2 - 1) * a * step;
+  const mean = (arr) => arr.reduce((t, v) => t + v, 0) / Math.max(1, arr.length);
+  const ball = (R, step) => {
+    const pts = [];
+    for (let x = -R - 1; x <= R + 1; x += step) for (let y = -R - 1; y <= R + 1; y += step) for (let z = -R - 1; z <= R + 1; z += step) {
+      const px = jit(x, step); const py = jit(y, step); const pz = jit(z, step);
+      if (px * px + py * py + pz * pz <= R * R) pts.push(px, py, pz);
+    }
+    return new Float32Array(pts);
+  };
+  const slab = (step, layers = 9) => {
+    const pts = [];
+    for (let x = -8; x <= 8; x += step) for (let y = 0; y < layers; y++) for (let z = -8; z <= 8; z += step) {
+      pts.push(jit(x, step), jit(y * step, step), jit(z, step));
+    }
+    return new Float32Array(pts);
+  };
+  const fieldsOf = (centers) => M.particleMaskFields(M.buildPbrParticleGrid(centers, 0.5));
+  const surfOf = (centers, fields, R, step) => {
+    const out = [];
+    for (let i = 0; i < fields.length; i++) {
+      const d = Math.sqrt(centers[i * 3] ** 2 + centers[i * 3 + 1] ** 2 + centers[i * 3 + 2] ** 2);
+      if (d > R - step) out.push(fields[i].cavity);
+    }
+    return out;
+  };
+
+  // (1) flat slab zero point (top layer, edge margin)
+  const slabC = slab(1);
+  const slabF = fieldsOf(slabC);
+  const top = [];
+  for (let i = 0; i < slabF.length; i++) {
+    if (slabC[i * 3 + 1] > 7.4 && Math.abs(slabC[i * 3]) < 6 && Math.abs(slabC[i * 3 + 2]) < 6) top.push(slabF[i].cavity);
+  }
+  const slabMean = mean(top);
+  check('cavity (1): flat slab reads 0.5 +- 0.05', Math.abs(slabMean - 0.5) <= 0.05);
+
+  // (2) sign ordering: ball < flat < dent
+  const ballC = ball(6, 1);
+  const ballMean = mean(surfOf(ballC, fieldsOf(ballC), 6, 1));
+  const dentPts = [];
+  for (let x = -9; x <= 9; x++) for (let y = -6; y <= 2; y++) for (let z = -9; z <= 9; z++) {
+    const px = jit(x, 1); const py = jit(y, 1); const pz = jit(z, 1);
+    const d2 = px * px + (py - 2) * (py - 2) + pz * pz;
+    if (py <= 2 && d2 < 36 && py > 2 - 6) continue;
+    dentPts.push(px, py, pz);
+  }
+  const dentC = new Float32Array(dentPts);
+  const dentF = fieldsOf(dentC);
+  const floor = [];
+  for (let i = 0; i < dentF.length; i++) {
+    const px = dentC[i * 3]; const py = dentC[i * 3 + 1]; const pz = dentC[i * 3 + 2];
+    const d = Math.sqrt(px * px + (py - 2) * (py - 2) + pz * pz);
+    if (py < 2 && d >= 5 && d <= 7.2 && Math.abs(px) <= 3 && Math.abs(pz) <= 3) floor.push(dentF[i].cavity);
+  }
+  const dentMean = mean(floor);
+  check('cavity (2): ball < flat < dent', ballMean < slabMean && slabMean < dentMean);
+
+  // (3) curvature monotonicity over sphere radii
+  const c12 = ball(12, 1);
+  const m12 = mean(surfOf(c12, fieldsOf(c12), 12, 1));
+  const m6 = ballMean;
+  const c4 = ball(4, 1);
+  const m4 = mean(surfOf(c4, fieldsOf(c4), 4, 1));
+  check('cavity (3): curvature monotonic (R12 > R6 > R4)', m12 > m6 + 0.02 && m6 > m4 + 0.02);
+
+  // (4) density invariance at fixed particle radius
+  const cd1 = ball(6, 1);
+  const d1 = mean(surfOf(cd1, fieldsOf(cd1), 6, 1));
+  const cd085 = ball(6, 0.85);
+  const d085 = mean(surfOf(cd085, fieldsOf(cd085), 6, 0.85));
+  const cd07 = ball(6, 0.7);
+  const d07 = mean(surfOf(cd07, fieldsOf(cd07), 6, 0.7));
+  check('cavity (4): density invariance (drift < 0.05)',
+    Math.max(Math.abs(d1 - d085), Math.abs(d1 - d07), Math.abs(d085 - d07)) < 0.05);
+
+  // (5) falsification: density gradient on a flat slab
+  const gPts = [];
+  for (let i = 0; i <= 32; i++) {
+    const step = 0.7 + 0.3 * (i / 32);
+    const x = -8 + i * 0.85;
+    for (let y = 0; y < 9; y++) for (let z = -8; z <= 8; z++) {
+      gPts.push(jit(x, step), jit(y, 1), jit(z, 1));
+    }
+  }
+  const gC = new Float32Array(gPts);
+  const gF = fieldsOf(gC);
+  const gTop = [];
+  for (let i = 0; i < gF.length; i++) {
+    if (gC[i * 3 + 1] > 7.4 && Math.abs(gC[i * 3 + 2]) < 6) gTop.push(gF[i].cavity);
+  }
+  check('cavity (5): density gradient on flat slab stays ~0.5', Math.abs(mean(gTop) - 0.5) <= 0.06);
+
+  // (6) falsification: not a density remap (Spearman)
+  const mixPts = [];
+  for (let x = -8; x <= 8; x++) for (let y = 0; y <= 8; y++) for (let z = -8; z <= 8; z++) mixPts.push(x, y, z);
+  const b6 = ball(6, 1);
+  for (let i = 0; i < b6.length; i += 3) mixPts.push(b6[i] + 24, b6[i + 1] + 2, b6[i + 2]);
+  const mixC = new Float32Array(mixPts);
+  const mixF = fieldsOf(mixC);
+  const rank = (a) => {
+    const order = a.map((v, i) => [v, i]).sort((p, q) => p[0] - q[0]);
+    const r = new Array(a.length);
+    order.forEach(([, i], k) => { r[i] = k; });
+    return r;
+  };
+  const rc = rank(mixF.map((f) => f.cavity));
+  const rd = rank(mixF.map((f) => f.density));
+  const mc = mean(rc); const md = mean(rd);
+  let num = 0; let dc = 0; let dd = 0;
+  for (let i = 0; i < rc.length; i++) { num += (rc[i] - mc) * (rd[i] - md); dc += (rc[i] - mc) ** 2; dd += (rd[i] - md) ** 2; }
+  const spear = num / Math.sqrt(dc * dd);
+  check('cavity (6): |spearman vs density| < 0.95', Math.abs(spear) < 0.95);
+
+  // (7) interior particles stay neutral
+  const intF = fieldsOf(ballC);
+  let intOk = true;
+  for (let i = 0; i < intF.length; i++) {
+    const d = Math.sqrt(ballC[i * 3] ** 2 + ballC[i * 3 + 1] ** 2 + ballC[i * 3 + 2] ** 2);
+    if (d < 3 && Math.abs(intF[i].cavity - 0.5) > 0.05) intOk = false;
+  }
+  check('cavity (7): interior is neutral', intOk);
+
+  // (8) thin slab stays sane
+  const thinC = slab(1, 2);
+  const thinF = fieldsOf(thinC);
+  check('cavity (8): thin slab values finite in [0,1]',
+    thinF.every((f) => Number.isFinite(f.cavity) && f.cavity >= 0 && f.cavity <= 1));
+
+  // material level: a cavity layer coats the dent more
+  // than the flat, and the scene builder wires it up
+  const base = M.resolvePbrMaterial({});
+  const layers = M.parseMaterialLayers(JSON.stringify({ layers: [
+    { name: 'cav', baseColor: '#ff0000', mask: { kind: 'smart-cavity', threshold: 0.5 } },
+  ] }));
+  check('cavity: layersHaveEvaluatedMask sees smart-cavity', M.layersHaveEvaluatedMask(layers));
+  const dentMats = M.computeParticleLayerMaterials(base, layers, M.buildPbrParticleGrid(dentC, 0.5));
+  const slabMats = M.computeParticleLayerMaterials(base, layers, M.buildPbrParticleGrid(slabC, 0.5));
+  check('cavity: materials are produced', !!dentMats && !!slabMats);
+  // ref scales the outer block and stays finite
+  const refLayers = M.parseMaterialLayers(JSON.stringify({ layers: [
+    { name: 'cav', baseColor: '#ff0000', mask: { kind: 'smart-cavity', threshold: 0.5, ref: 2 } },
+  ] }));
+  const refMats = M.computeParticleLayerMaterials(base, refLayers, M.buildPbrParticleGrid(ballC, 0.5));
+  check('cavity: ref variant produces finite materials',
+    !!refMats && Array.from(refMats).every((v) => Number.isFinite(v)));
 }
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

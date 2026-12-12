@@ -385,7 +385,8 @@ function glslApplyPacked(p0, packed, count, colData, ffdBase) {
     // (liquidPass.setMaxSpeed) — the GS-17 pin follow-up reached
     // stage6-liquid-fps (d) but missed this test; same value as
     // that pin.
-    sha256(liquidBlock) === '0c5e233d31f713b53111daf6bd7f72a0705b9e07037137dc2c9630fca595f7ac', sha256(liquidBlock));
+    // Pin updated 2026-12-11 (GPUTIMER-02-WEBGL2 landed: the liquid block's cell-sort call was renamed to the timed wrapper runGrainsCellSortPassTimed (instrumentation only, same arguments); new block sha pinned here).
+    sha256(liquidBlock) === '04437f3f717be57bfbf0c3a5e88ccb97eb6f6971713769d3fea0c9ecdadf0823', sha256(liquidBlock));
   check('h the MainSphGrains shader file keeps its sha256 pin (untouched)',
     sha256(read('components/gpgpuShaderSimulationVelocityMainSphGrains.ts'))
       === '15941507f7c288f0f615b98d18aec35e566b545d22d6a2c95c21a69fbf0fa0ef');

@@ -79,7 +79,10 @@ check('GLSL advection untouched (law strings)', glsl.includes('vec2 backPos = uv
 const passes = readFileSync(join(ROOT, 'components/gpgpuSimulationPasses.ts'), 'utf8');
 check('passes thread fluid params from config', passes.includes('enabled: config.gpgpuFluidEnabled,') && passes.includes('extForce: config.gpgpuFluidExtForce,'));
 const scene = readFileSync(join(ROOT, 'components/sceneGpgpuSystem.tsx'), 'utf8');
-check('scene skips WebGL fluid pass on WebGPU route', scene.includes('if (!fluidFrameUseWebGPU) runFluidAdvectionPass({'));
+// Pin tracking 2026-12-11 (GPUTIMER-02-WEBGL2 landed): the skip sentence took
+// the block form so the webgl2.fluid-flip span can wrap the pass; the
+// condition and the call are unchanged.
+check('scene skips WebGL fluid pass on WebGPU route', scene.includes('if (!fluidFrameUseWebGPU) {\n      beginWebGL2Span(\'webgl2.fluid-flip\');\n      runFluidAdvectionPass({'));
 
 // ── TS twin fixture of the advection law ────────────────────────
 const S = 64;

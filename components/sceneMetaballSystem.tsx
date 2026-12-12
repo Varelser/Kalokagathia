@@ -10,20 +10,34 @@ import { MarchingCubes } from 'three-stdlib';
 import type { ParticleConfig } from '../types';
 import { getMaxGpgpuTexSize } from '../lib/gpuTier';
 import { resolveMetaballPbr } from '../lib/materialGrammar';
+import {
+  createMetaballHoldState,
+  decideMetaballHold,
+  metaballHoldSignature,
+  noteMetaballRebuilt,
+  type MetaballHoldFeed,
+  type MetaballHoldState,
+} from '../lib/gpgpuMetaballSkip';
 
 type Props = {
   config: ParticleConfig;
   posReadbackRef: React.RefObject<Float32Array | null>;
   texSize: number;
   isPlaying: boolean;
+  // CGROUP-C5-METABALL-HOLD-CAP: optional supply feed from
+  // GpgpuSystem. Absent (or null) keeps the legacy behaviour
+  // exactly — the hold below is only ever consulted when a
+  // feed is published.
+  metaballHoldRef?: React.RefObject<MetaballHoldFeed | null>;
 };
 
 export const MetaballSystem: React.FC<Props> = React.memo(
-  ({ config, posReadbackRef, texSize, isPlaying }) => {
+  ({ config, posReadbackRef, texSize, isPlaying, metaballHoldRef }) => {
 
   const matRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const mcRef  = useRef<MarchingCubes | null>(null);
   const frameCountRef = useRef(0);
+  const holdStateRef = useRef<MetaballHoldState | null>(null);
 
   // Resolution — must be integer 16..64; recreate mesh when it changes
   const resolution = Math.round(
@@ -92,6 +106,37 @@ export const MetaballSystem: React.FC<Props> = React.memo(
       return;
     }
 
+    // CGROUP-C5-METABALL-HOLD-CAP: on a frame the cadence
+    // scheduled for rebuild, skip the rebuild when the supply
+    // proves the field content cannot have moved — the
+    // theoretical displacement bound since the last rebuild
+    // is exactly 0 (the sim clock did not advance) and every
+    // guard (epoch / signature / identities) is unchanged,
+    // so a rebuild would reproduce the current geometry
+    // bit-for-bit. Any doubt rebuilds. Consulted only at the
+    // scheduled point; the cadence key's meaning is unchanged.
+    const holdFeed = metaballHoldRef?.current ?? null;
+    let holdState: MetaballHoldState | null = null;
+    let holdSignature = '';
+    if (holdFeed) {
+      holdState = (holdStateRef.current ??= createMetaballHoldState());
+      holdSignature = metaballHoldSignature({
+        texSize,
+        particleLimit: config.gpgpuMetaballParticleLimit,
+        strength: config.gpgpuMetaballStrength,
+        subtract: config.gpgpuMetaballSubtract,
+        isoLevel: config.gpgpuMetaballIsoLevel,
+        bounceRadius: config.gpgpuBounceRadius,
+      });
+      if (decideMetaballHold(holdState, {
+        feed: holdFeed,
+        signature: holdSignature,
+        posToken: positions,
+        mcToken: obj,
+        maxSpeed: config.gpgpuMaxSpeed,
+      }) === 'hold') return;
+    }
+
     obj.reset();
 
     // Normalize positions into [0,1] for MarchingCubes
@@ -118,6 +163,18 @@ export const MetaballSystem: React.FC<Props> = React.memo(
     // geometry draw range stays 0 and no isosurface is ever rendered
     // (FIX-METABALL-UPDATE).
     obj.update();
+
+    // CGROUP-C5: record what this rebuild consumed so later
+    // scheduled frames can hold against it.
+    if (holdState && holdFeed) {
+      noteMetaballRebuilt(holdState, {
+        feed: holdFeed,
+        signature: holdSignature,
+        posToken: positions,
+        mcToken: obj,
+        maxSpeed: config.gpgpuMaxSpeed,
+      });
+    }
   });
 
   return <primitive object={mc} />;

@@ -85,13 +85,18 @@ try {
   const step = passes.slice(stepStart, passes.indexOf('export const SDF_SHAPE_IDS'));
   const loopStart = step.indexOf('for (let s = 0; s < plan.count && supply; s++) {');
 
+  // Pin tracking 2026-12-11 (GPUTIMER-02-WEBGL2 landed): the three sort build
+  // sites now call the timed wrapper runGrainsCellSortPassTimed (the wrapper
+  // delegates to runGrainsCellSortPass with identical arguments), so the (a)
+  // counts follow the timed call form. The loop guard below keeps the bare
+  // name, which also matches the timed form as a substring.
   // ── (a) no per-substep sort rebuild ─────────────────
   check('(a) the solve step stands and its substep loop is supply-gated',
     stepStart >= 0 && loopStart >= 0);
   check('(a) exactly one sort build remains inside the step, before the loop',
-    count(step, 'runGrainsCellSortPass({') === 1
-    && step.indexOf('runGrainsCellSortPass({') < loopStart,
-    `sites=${count(step, 'runGrainsCellSortPass({')}`);
+    count(step, 'runGrainsCellSortPassTimed({') === 1
+    && step.indexOf('runGrainsCellSortPassTimed({') < loopStart,
+    `sites=${count(step, 'runGrainsCellSortPassTimed({')}`);
   check('(a) no sort build is issued inside the substep loop',
     !step.slice(loopStart).includes('runGrainsCellSortPass'));
   check('(a) the supply resolves once, from the offered frame sort first',
@@ -114,8 +119,8 @@ try {
     && count(passes, 'function liquidSortGrid(config: ParticleConfig)') === 1,
     `uses=${count(passes, 'liquidSortGrid(config)')}`);
   check('(a) the file still holds exactly three sort build sites (frame / rebuild / step)',
-    count(passes, 'runGrainsCellSortPass({') === 3,
-    `sites=${count(passes, 'runGrainsCellSortPass({')}`);
+    count(passes, 'runGrainsCellSortPassTimed({') === 3,
+    `sites=${count(passes, 'runGrainsCellSortPassTimed({')}`);
 
   // The grid predicate's inputs: the frame grid (support
   // = the liquid h while the pile plan is off) and the
@@ -187,7 +192,8 @@ try {
   // under the Froude scale key; at λ=1 the value is the stock
   // constant, so the solve's arithmetic is unchanged.
   check('(d) the liquid block sha is the new pinned value (WP12 phase C adaptive wiring superseded by the GS-17 Froude clamp wiring)',
-    blockSha === '0c5e233d31f713b53111daf6bd7f72a0705b9e07037137dc2c9630fca595f7ac'
+    // Pin updated 2026-12-11 (GPUTIMER-02-WEBGL2 landed: the liquid block's cell-sort call was renamed to the timed wrapper runGrainsCellSortPassTimed (instrumentation only, same arguments); new block sha pinned here).
+    blockSha === '04437f3f717be57bfbf0c3a5e88ccb97eb6f6971713769d3fea0c9ecdadf0823'
     && blockSha !== '341a1f2570b9a1e3da629dfe8f0ff82138574fddc0107dbb10892bba1c1885b3',
     blockSha);
   console.log(`INFO  liquid block sha256 (layer-1 pin candidate): ${blockSha}`);

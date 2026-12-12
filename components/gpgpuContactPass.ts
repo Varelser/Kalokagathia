@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  registerGpuState,
+  renderTargetBytes,
+  unregisterGpuState,
+} from '../lib/gpuStateAccounting';
 
 /**
  * Contact pass (Grammar 2.0 stage 1, the slice-1B follow-up
@@ -419,6 +424,9 @@ export class GpgpuContactPass {
   constructor(texSize: number) {
     this.rtA = makeTarget(texSize);
     this.rtB = makeTarget(texSize);
+    // CAND43-PREMISE-ACCOUNTING (M1): the contact state ping-pong.
+    registerGpuState('contact:a', 'solver-state', renderTargetBytes(this.rtA));
+    registerGpuState('contact:b', 'solver-state', renderTargetBytes(this.rtB));
     this.current = this.rtA;
     this.zeroTex = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
     this.zeroTex.minFilter = THREE.NearestFilter;
@@ -586,6 +594,8 @@ export class GpgpuContactPass {
   dispose(): void {
     this.rtA.dispose();
     this.rtB.dispose();
+    unregisterGpuState('contact:a');
+    unregisterGpuState('contact:b');
     this.mat.dispose();
     this.initMat.dispose();
     this.geo.dispose();

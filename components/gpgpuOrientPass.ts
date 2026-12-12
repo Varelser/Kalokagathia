@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  registerGpuState,
+  renderTargetBytes,
+  unregisterGpuState,
+} from '../lib/gpuStateAccounting';
 import type { ResolvedOrient } from '../lib/gpgpuOrient';
 import { quatToMat3Columns } from '../lib/gpgpuOrient';
 
@@ -340,6 +345,9 @@ export class GpgpuOrientPass {
       stencilBuffer: false,
     });
     this.rts = [makeRt(), makeRt()];
+    // CAND43-PREMISE-ACCOUNTING (M1): the orientation state ping-pong.
+    registerGpuState('orient:a', 'solver-state', renderTargetBytes(this.rts[0]));
+    registerGpuState('orient:b', 'solver-state', renderTargetBytes(this.rts[1]));
     this.mat = new THREE.ShaderMaterial({
       uniforms: {
         uPrevTex: { value: null as THREE.Texture | null },
@@ -493,6 +501,8 @@ export class GpgpuOrientPass {
     if (activeOrientPass === this) activeOrientPass = null;
     this.rts[0].dispose();
     this.rts[1].dispose();
+    unregisterGpuState('orient:a');
+    unregisterGpuState('orient:b');
     this.mat.dispose();
     this.geo.dispose();
   }

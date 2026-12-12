@@ -17,6 +17,8 @@ import { pbrParticlesFromDiagPositions, pbrRenderFullActive } from '../lib/gpgpu
 import {
   pbrExportParticleRadius,
   renderPbrExportSet,
+  renderPbrExportSetExr,
+  type PbrExportExrSet,
   type PbrExportSet,
   pbrExportAgesFromPositions,
   pbrExportSpeedsFromVelocities,
@@ -154,7 +156,13 @@ export const ScreenshotManager: React.FC<{ config: ParticleConfig; saveTrigger: 
   // system's diag snapshot over the window-event bridge
   // (lib/gpgpuPbrExportEvents.ts); the WebGL route and the
   // orthographic camera are not served by this path.
-  const tryPbrExport = async (): Promise<PbrExportSet | null> => {
+  // Export wiring unit 4: the outcome is tagged by the
+  // config's export format key — canvases for the raster
+  // formats, EXR byte files for the EXR form.
+  type PbrExportOutcome =
+    | { kind: 'raster'; set: PbrExportSet }
+    | { kind: 'exr'; set: PbrExportExrSet };
+  const tryPbrExport = async (): Promise<PbrExportOutcome | null> => {
     const cfg = configRef.current;
     const cam = camera as THREE.PerspectiveCamera;
     if (!cam.isPerspectiveCamera) return null;
@@ -197,8 +205,9 @@ export const ScreenshotManager: React.FC<{ config: ParticleConfig; saveTrigger: 
         detail: { active: true, done, total },
       }));
     };
+    const exr = cfg.gpgpuPbrExportFormat === 'exr';
     try {
-      return await renderPbrExportSet({
+      const req = {
         config: cfg,
         centers,
         speeds,
@@ -211,7 +220,12 @@ export const ScreenshotManager: React.FC<{ config: ParticleConfig; saveTrigger: 
         onProgress: reportProgress,
         shouldCancel: () => cancelRequested,
         onCancel: () => { pbrExportCancelledRef.current = true; },
-      });
+      };
+      const set = exr ? await renderPbrExportSetExr(req) : await renderPbrExportSet(req);
+      if (!set) return null;
+      return exr
+        ? { kind: 'exr', set: set as PbrExportExrSet }
+        : { kind: 'raster', set: set as PbrExportSet };
     } catch {
       return null;
     } finally {
@@ -259,8 +273,25 @@ export const ScreenshotManager: React.FC<{ config: ParticleConfig; saveTrigger: 
     // raster capture remains the fallback for every failure.
     if (pbrRenderFullActive(configRef.current)) {
       void (async () => {
-        const set = await tryPbrExport();
-        if (set) {
+        const outcome = await tryPbrExport();
+        if (outcome?.kind === 'exr') {
+          // Unit 4: EXR files save as bytes; the aspect
+          // crop (a canvas operation) does not apply to
+          // the linear form — the file carries the full
+          // rendered frame.
+          const base = filename.replace(/\.[^.]+$/, '');
+          const saveExr = (bytes: Uint8Array, name: string) => {
+            void saveBlobFile(new Blob([bytes.buffer as ArrayBuffer], { type: 'image/x-exr' }), name, {
+              description: 'OpenEXR image',
+              accept: { 'image/x-exr': ['.exr'] },
+            });
+          };
+          saveExr(outcome.set.beauty, `${base}.exr`);
+          for (const aov of outcome.set.aovs) {
+            saveExr(aov.bytes, `${base}${aov.suffix}.exr`);
+          }
+        } else if (outcome) {
+          const set = outcome.set;
           saveCanvas(set.beauty);
           // Unit 3: each AOV saves as its own file, the
           // beauty's name plus the channel suffix.

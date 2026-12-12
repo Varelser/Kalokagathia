@@ -598,14 +598,19 @@ float kaloPbrLightFalloff(float dist, float radius) {
   float x = 1.0 - q;
   return x * x;
 }
-vec3 kaloPbrShade(vec3 N, vec3 worldPos) {
+// Mask evaluation unit 3: the shade body reads the four
+// layer-touchable fields from parameters so the points
+// variant can substitute per-particle values (the PT
+// kernel does the same at its shade site). Every other
+// uniform is read directly, exactly as before.
+vec3 kaloPbrShadeM(vec3 N, vec3 worldPos, vec3 lmBaseColor, float lmMetallic, float lmRoughness, float lmEnvIntensity) {
   vec3 V = normalize(cameraPosition - worldPos);
   vec3 toLight = uPbrLightPos - worldPos;
   float dist = length(toLight);
   vec3 L = dist > 0.0001 ? toLight / dist : vec3(0.0, 1.0, 0.0);
   float atten = uPbrLightIntensity * kaloPbrLightFalloff(dist, uPbrLightRadius);
-  float rough = clamp(uPbrRoughness, 0.03, 1.0);
-  vec3 f0 = mix(vec3(0.08 * uPbrSpecularLevel), uPbrBaseColor, uPbrMetallic);
+  float rough = clamp(lmRoughness, 0.03, 1.0);
+  vec3 f0 = mix(vec3(0.08 * uPbrSpecularLevel), lmBaseColor, lmMetallic);
   vec3 col = vec3(0.0);
   float ndl = dot(N, L);
   if (ndl > 0.0 && atten > 0.0) {
@@ -617,14 +622,14 @@ vec3 kaloPbrShade(vec3 N, vec3 worldPos) {
     float G = kaloPbrGSchlick(ndv, rough) * kaloPbrGSchlick(ndl, rough);
     vec3 F = kaloPbrFSchlick(vdh, f0);
     if (uPbrIridescence > 0.001) {
-      F = mix(F, kaloPbrFilmFresnel(vdh), uPbrIridescence * (1.0 - uPbrMetallic));
+      F = mix(F, kaloPbrFilmFresnel(vdh), uPbrIridescence * (1.0 - lmMetallic));
     }
     vec3 spec = (D * G) * F / max(4.0 * ndv * ndl, 0.001);
-    vec3 kd = (vec3(1.0) - F) * (1.0 - uPbrMetallic);
-    col += (kd * uPbrBaseColor / KALO_PBR_PI + spec) * ndl * atten;
+    vec3 kd = (vec3(1.0) - F) * (1.0 - lmMetallic);
+    col += (kd * lmBaseColor / KALO_PBR_PI + spec) * ndl * atten;
     if (uPbrSheen > 0.001) {
       float dvS = kaloPbrSheenCharlieD(ndh, uPbrSheenRoughness) * kaloPbrSheenVisibility(ndl, max(dot(N, V), 0.0));
-      col += uPbrBaseColor * dvS * ndl * atten * uPbrSheen;
+      col += lmBaseColor * dvS * ndl * atten * uPbrSheen;
     }
     if (uPbrClearcoat > 0.001) {
       float ccRough = clamp(uPbrClearcoatRoughness, 0.03, 1.0);
@@ -636,16 +641,19 @@ vec3 kaloPbrShade(vec3 N, vec3 worldPos) {
     }
     if (uPbrSubsurface > 0.001) {
       float wrap = pow(clamp((ndl + 0.6) / 1.6, 0.0, 1.0), 3.0);
-      col += uPbrBaseColor * wrap * atten * uPbrSubsurface * 0.55;
+      col += lmBaseColor * wrap * atten * uPbrSubsurface * 0.55;
     }
   }
   float ndvA = max(dot(N, V), 0.0);
   vec2 eab = kaloPbrEnvBRDF(ndvA, rough);
   vec3 R = reflect(-V, N);
   vec3 envSpec = kaloPbrEnvMap(R, rough) * (f0 * eab.x + eab.y);
-  vec3 envDiff = kaloPbrEnvMap(N, 1.0) * uPbrBaseColor * (1.0 - uPbrMetallic);
-  col += (envSpec + envDiff * 0.6) * uPbrEnvIntensity;
+  vec3 envDiff = kaloPbrEnvMap(N, 1.0) * lmBaseColor * (1.0 - lmMetallic);
+  col += (envSpec + envDiff * 0.6) * lmEnvIntensity;
   return col;
+}
+vec3 kaloPbrShade(vec3 N, vec3 worldPos) {
+  return kaloPbrShadeM(N, worldPos, uPbrBaseColor, uPbrMetallic, uPbrRoughness, uPbrEnvIntensity);
 }
 `;
 
@@ -664,6 +672,31 @@ export const PBR_POINTS_APPLY_GLSL = /* glsl */ `    { // PBR material (PBR-1): 
       pbrVm[0][2], pbrVm[1][2], pbrVm[2][2]);
     vec3 pbrN = normalize(pbrWorldFromView * pbrNView);
     col = kaloPbrShade(pbrN, vWorldPos);
+    }
+`;
+
+/** Points apply, layer-material form (mask unit 3): while
+ *  the per-particle material texture is enabled, the four
+ *  layer-touchable fields come from the vertex varyings;
+ *  otherwise the flat uniforms apply — the selection is
+ *  per-particle, so a texture that covers only part of the
+ *  cloud still leaves the rest flat. Spliced only while the
+ *  layerMat draw variant stands. */
+export const PBR_POINTS_APPLY_LAYERMAT_GLSL = /* glsl */ `    { // PBR material with per-particle layer materials.
+    vec2 pbrPc = pc * 2.0;
+    float pbrR2 = dot(pbrPc, pbrPc);
+    vec3 pbrNView = vec3(pbrPc.x, -pbrPc.y, sqrt(max(1.0 - pbrR2, 0.0)));
+    mat3 pbrVm = mat3(viewMatrix);
+    mat3 pbrWorldFromView = mat3(
+      pbrVm[0][0], pbrVm[1][0], pbrVm[2][0],
+      pbrVm[0][1], pbrVm[1][1], pbrVm[2][1],
+      pbrVm[0][2], pbrVm[1][2], pbrVm[2][2]);
+    vec3 pbrN = normalize(pbrWorldFromView * pbrNView);
+    vec3 lmBase = vLayerMatOn > 0.5 ? vLayerBaseColor : uPbrBaseColor;
+    float lmMetal = vLayerMatOn > 0.5 ? vLayerScalars.x : uPbrMetallic;
+    float lmRough = vLayerMatOn > 0.5 ? vLayerScalars.y : uPbrRoughness;
+    float lmEnv = vLayerMatOn > 0.5 ? vLayerScalars.z : uPbrEnvIntensity;
+    col = kaloPbrShadeM(pbrN, vWorldPos, lmBase, lmMetal, lmRough, lmEnv);
     }
 `;
 

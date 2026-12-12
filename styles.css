@@ -119,17 +119,17 @@
 .mg-h2 { cursor: pointer; }
 .mg-h2::after { content: '−'; float: right; color: #a3a3a3; opacity: 0.85; font-weight: 700; margin-left: 8px; }
 
-/* Phase 2: text inputs / selects / textareas adopt the Noise control
+/* Phase 2: text inputs / textareas adopt the Noise control
    surface — #171717, hover/focus #262626, radius 8px, frameless. Colour
-   inputs, checkboxes, radios and file inputs keep their native chrome. */
+   inputs, checkboxes, radios and file inputs keep their native chrome.
+   Selects split out below (RAIL-DROPDOWN-TEXTONLY). */
 .mg-deck input[type="text"],
 .mg-deck input[type="password"],
 .mg-deck input[type="search"],
 .mg-deck input[type="number"],
 .mg-deck input[type="url"],
 .mg-deck input[type="email"],
-.mg-deck textarea,
-.mg-deck select {
+.mg-deck textarea {
   background-color: #171717;
   border-color: transparent;
   border-radius: 8px;
@@ -141,16 +141,45 @@
 .mg-deck input[type="url"]:hover,
 .mg-deck input[type="email"]:hover,
 .mg-deck textarea:hover,
-.mg-deck select:hover,
 .mg-deck input[type="text"]:focus,
 .mg-deck input[type="password"]:focus,
 .mg-deck input[type="search"]:focus,
 .mg-deck input[type="number"]:focus,
 .mg-deck input[type="url"]:focus,
 .mg-deck input[type="email"]:focus,
-.mg-deck textarea:focus,
-.mg-deck select:focus {
+.mg-deck textarea:focus {
   background-color: #262626;
+}
+
+/* RAIL-DROPDOWN-TEXTONLY: deck selects drop the filled box for the
+   text-only form — the value text over a 1px underline (white 55%)
+   with a small chevron drawn as a background SVG. The native arrow is
+   hidden (appearance: none) because its colour is not guaranteed once
+   the background is transparent. Brightness steps follow the TextSeg
+   language: 55% at rest, 85% on hover, full white on focus, carried
+   by the underline and the text instead of a background change. The
+   opened option list stays the browser's native list. */
+.mg-deck select {
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: transparent;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='6' viewBox='0 0 8 6'%3E%3Cpath d='M1 1l3 3 3-3' fill='none' stroke='rgba(255,255,255,0.55)' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 2px center;
+  border-style: solid;
+  border-width: 0 0 1px;
+  border-color: transparent;
+  border-bottom-color: rgba(255, 255, 255, 0.55);
+  border-radius: 0;
+  padding-right: 12px;
+}
+.mg-deck select:hover {
+  color: #ffffff;
+  border-bottom-color: rgba(255, 255, 255, 0.85);
+}
+.mg-deck select:focus {
+  color: #ffffff;
+  border-bottom-color: #ffffff;
 }
 
 /* Phase 2: desktop sliders — the Noise/Lien anatomy everywhere in the deck

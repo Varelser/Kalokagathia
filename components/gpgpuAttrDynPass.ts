@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  registerGpuState,
+  renderTargetBytes,
+  unregisterGpuState,
+} from '../lib/gpuStateAccounting';
 
 /**
  * Dynamic attribute re-evaluation pass (Phase BO, stage 2).
@@ -59,6 +64,7 @@ export class GpgpuAttrDynPass {
   private scene = new THREE.Scene();
   private cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private geo: THREE.PlaneGeometry;
+  private accountId: string | null;
 
   constructor(texSize: number, fragmentShader: string) {
     this.rt = new THREE.WebGLRenderTarget(texSize, texSize, {
@@ -69,6 +75,7 @@ export class GpgpuAttrDynPass {
       depthBuffer: false,
       stencilBuffer: false,
     });
+    this.accountId = null;
     this.mat = new THREE.ShaderMaterial({
       uniforms: {
         uSrc: { value: null as THREE.Texture | null },
@@ -142,8 +149,18 @@ export class GpgpuAttrDynPass {
     return this.rt;
   }
 
+  // CAND43-PREMISE-ACCOUNTING (M1): the evaluated attribute
+  // texture is physics input state. The owning scene registers
+  // each instance under a role id (dyn / chain / mapping /
+  // ruleWrite) right after construction; dispose() unregisters.
+  registerAccounting(id: string): void {
+    this.accountId = id;
+    registerGpuState(`attr:${id}`, 'attribute', renderTargetBytes(this.rt));
+  }
+
   dispose(): void {
     this.rt.dispose();
+    if (this.accountId) unregisterGpuState(`attr:${this.accountId}`);
     this.mat.dispose();
     this.geo.dispose();
   }

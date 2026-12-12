@@ -650,6 +650,7 @@ export interface ParticleConfigGpgpu {
   gpgpuSphEnabled: boolean;
   gpgpuSphAdaptiveEnabled: boolean;
   gpgpuParticleSleepSpeed: number;
+  gpgpuSphAdaptiveAutoEnabled: boolean;
   gpgpuSphPressure: number;
   gpgpuSphViscosity: number;
   gpgpuSphRadius: number;
@@ -2350,6 +2351,8 @@ export interface ParticleConfigGpgpu {
   gpgpuPbrRenderAdaptiveTau: number;
   gpgpuPbrRenderDenoise: boolean;
   gpgpuPbrRenderBvh: boolean;
+  /** PT export file family (export wiring unit 4): 'png' keeps the raster save path exactly; 'exr' saves linear EXR files instead. */
+  gpgpuPbrExportFormat: 'png' | 'exr';
   /** Next-plan (1): subgroup fast path for the PT renderer. */
   gpgpuSubgroupsFastPath: boolean;
   /** Next-plan (1): f16 storage for eligible usages (SH/colour/density). */

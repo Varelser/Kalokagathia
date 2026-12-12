@@ -112,6 +112,11 @@ import {
 } from '../lib/pyroGridSupport';
 import { resolveEffectiveTierSync } from '../lib/gpuTier';
 import {
+  registerGpuState,
+  renderTargetBytes,
+  unregisterGpuState,
+} from '../lib/gpuStateAccounting';
+import {
   disposePyroGridTargets,
   type PyroGridTargets,
 } from './gpgpuPyroGridPasses';
@@ -291,6 +296,17 @@ function createPyroGridTargets(
   zeroTex.dispose();
   copyMat.dispose();
   copyGeo.dispose();
+  // CAND43-PREMISE-ACCOUNTING (M1): declare the set's state bytes.
+  // Keyed by role, so a recreated set replaces its own entries;
+  // the effect that disposes the set unregisters them again.
+  registerGpuState('pyro:velA', 'field', renderTargetBytes(targets.velA));
+  registerGpuState('pyro:velB', 'field', renderTargetBytes(targets.velB));
+  registerGpuState('pyro:scalarA', 'field', renderTargetBytes(targets.scalarA));
+  registerGpuState('pyro:scalarB', 'field', renderTargetBytes(targets.scalarB));
+  registerGpuState('pyro:presA', 'grid', renderTargetBytes(targets.presA));
+  registerGpuState('pyro:presB', 'grid', renderTargetBytes(targets.presB));
+  registerGpuState('pyro:div', 'grid', renderTargetBytes(targets.div));
+  registerGpuState('pyro:curl', 'field', renderTargetBytes(targets.curl));
   return targets;
 }
 
@@ -362,7 +378,49 @@ function createFlip3dTargets(
   zeroTex.dispose();
   copyMat.dispose();
   copyGeo.dispose();
+  // CAND43-PREMISE-ACCOUNTING (M1): declare the set's state bytes
+  // (same keyed discipline as the pyro set above).
+  registerGpuState('flip3d:velA', 'field', renderTargetBytes(targets.velA));
+  registerGpuState('flip3d:velB', 'field', renderTargetBytes(targets.velB));
+  registerGpuState('flip3d:presA', 'grid', renderTargetBytes(targets.presA));
+  registerGpuState('flip3d:presB', 'grid', renderTargetBytes(targets.presB));
+  registerGpuState('flip3d:transfer', 'grid', renderTargetBytes(targets.transfer));
+  registerGpuState('flip3d:phiA', 'field', renderTargetBytes(targets.phiA));
+  registerGpuState('flip3d:phiB', 'field', renderTargetBytes(targets.phiB));
+  registerGpuState('flip3d:scratch', 'field', renderTargetBytes(targets.scratch));
+  registerGpuState('flip3d:curv', 'field', renderTargetBytes(targets.curv));
+  registerGpuState('flip3d:atlasVelBase', 'field', renderTargetBytes(targets.atlasVelBase));
+  registerGpuState('flip3d:affineA', 'solver-state', renderTargetBytes(targets.affineA));
+  registerGpuState('flip3d:affineB', 'solver-state', renderTargetBytes(targets.affineB));
   return targets;
+}
+
+// CAND43-PREMISE-ACCOUNTING (M1): the pyro / flip3d effects
+// unregister their sets' entries where they dispose them.
+function unregisterPyroGridAccounting(): void {
+  unregisterGpuState('pyro:velA');
+  unregisterGpuState('pyro:velB');
+  unregisterGpuState('pyro:scalarA');
+  unregisterGpuState('pyro:scalarB');
+  unregisterGpuState('pyro:presA');
+  unregisterGpuState('pyro:presB');
+  unregisterGpuState('pyro:div');
+  unregisterGpuState('pyro:curl');
+}
+
+function unregisterFlip3dAccounting(): void {
+  unregisterGpuState('flip3d:velA');
+  unregisterGpuState('flip3d:velB');
+  unregisterGpuState('flip3d:presA');
+  unregisterGpuState('flip3d:presB');
+  unregisterGpuState('flip3d:transfer');
+  unregisterGpuState('flip3d:phiA');
+  unregisterGpuState('flip3d:phiB');
+  unregisterGpuState('flip3d:scratch');
+  unregisterGpuState('flip3d:curv');
+  unregisterGpuState('flip3d:atlasVelBase');
+  unregisterGpuState('flip3d:affineA');
+  unregisterGpuState('flip3d:affineB');
 }
 
 export type AuxPoolTargets = {
@@ -421,12 +479,22 @@ function createInitializedAuxPool(gl: THREE.WebGLRenderer): AuxPoolTargets {
   return { posA, posB, velA, velB };
 }
 
-function disposeAuxPool(pool: AuxPoolTargets | null): void {
+function disposeAuxPool(pool: AuxPoolTargets | null, accountPrefix?: string): void {
   if (!pool) return;
   pool.posA.dispose();
   pool.posB.dispose();
   pool.velA.dispose();
   pool.velB.dispose();
+  // CAND43-PREMISE-ACCOUNTING (M1): pools created through
+  // createInitializedAuxPool unregister under the same prefix.
+  // Replica-stack pools pass no prefix — their entries are
+  // unregistered by disposeReplicaStacks instead.
+  if (accountPrefix) {
+    unregisterGpuState(`${accountPrefix}:posA`);
+    unregisterGpuState(`${accountPrefix}:posB`);
+    unregisterGpuState(`${accountPrefix}:velA`);
+    unregisterGpuState(`${accountPrefix}:velB`);
+  }
 }
 
 /**
@@ -507,6 +575,14 @@ function createReplicaStacks(
       velB: makeRT(side),
     };
     const prevPos = makeRT(side);
+    // CAND43-PREMISE-ACCOUNTING (M1): declare the stack's state
+    // bytes under its replica index (disposeReplicaStacks
+    // unregisters them under the same ids).
+    registerGpuState(`replica${r}:posA`, 'position', renderTargetBytes(targets.posA));
+    registerGpuState(`replica${r}:posB`, 'position', renderTargetBytes(targets.posB));
+    registerGpuState(`replica${r}:velA`, 'velocity', renderTargetBytes(targets.velA));
+    registerGpuState(`replica${r}:velB`, 'velocity', renderTargetBytes(targets.velB));
+    registerGpuState(`replica${r}:prevPos`, 'position', renderTargetBytes(prevPos));
     // Seed from the shared initial arrays: stack-local texel j is
     // global texel start + j. Padding texels (j >= size) stay
     // zeroed — inert, never merged or drawn.
@@ -566,6 +642,12 @@ function disposeReplicaStacks(stacks: ReplicaStack[] | null): void {
     stack.prevPos.dispose();
     stack.velMat.dispose();
     stack.posMat.dispose();
+    // CAND43-PREMISE-ACCOUNTING (M1): drop the stack's entries.
+    unregisterGpuState(`replica${stack.index}:posA`);
+    unregisterGpuState(`replica${stack.index}:posB`);
+    unregisterGpuState(`replica${stack.index}:velA`);
+    unregisterGpuState(`replica${stack.index}:velB`);
+    unregisterGpuState(`replica${stack.index}:prevPos`);
   }
 }
 
@@ -1635,6 +1717,31 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     flipTransferRTRef.current = makeGridRT(FLUID_SIZE);
     flipPressureRTRef.current = makeGridRT(FLUID_SIZE);
 
+    // CAND43-PREMISE-ACCOUNTING (M1): declare this effect's state
+    // allocations. Keyed by role — this effect disposes and
+    // recreates the same roles on every texSize / config change,
+    // and re-registration replaces the previous entries, so no
+    // unregister is needed here.
+    registerGpuState('main:posA', 'position', renderTargetBytes(posA));
+    registerGpuState('main:posB', 'position', renderTargetBytes(posB));
+    registerGpuState('main:velA', 'velocity', renderTargetBytes(velA));
+    registerGpuState('main:velB', 'velocity', renderTargetBytes(velB));
+    registerGpuState('main:prevPos', 'position', renderTargetBytes(prevPos));
+    if (sortRTARef.current) registerGpuState('sort:a', 'sort', renderTargetBytes(sortRTARef.current));
+    if (sortRTBRef.current) registerGpuState('sort:b', 'sort', renderTargetBytes(sortRTBRef.current));
+    registerGpuState('aux:posA', 'position', renderTargetBytes(auxPosA));
+    registerGpuState('aux:posB', 'position', renderTargetBytes(auxPosB));
+    registerGpuState('aux:velA', 'velocity', renderTargetBytes(auxVelA));
+    registerGpuState('aux:velB', 'velocity', renderTargetBytes(auxVelB));
+    registerGpuState('ww:posA', 'position', renderTargetBytes(wwPosA));
+    registerGpuState('ww:posB', 'position', renderTargetBytes(wwPosB));
+    registerGpuState('ww:velA', 'velocity', renderTargetBytes(wwVelA));
+    registerGpuState('ww:velB', 'velocity', renderTargetBytes(wwVelB));
+    if (fluidRTARef.current) registerGpuState('fluid:a', 'field', renderTargetBytes(fluidRTARef.current));
+    if (fluidRTBRef.current) registerGpuState('fluid:b', 'field', renderTargetBytes(fluidRTBRef.current));
+    if (flipTransferRTRef.current) registerGpuState('flip:transfer', 'grid', renderTargetBytes(flipTransferRTRef.current));
+    if (flipPressureRTRef.current) registerGpuState('flip:pressure', 'grid', renderTargetBytes(flipPressureRTRef.current));
+
     const fluidInitData = new Float32Array(FLUID_SIZE * FLUID_SIZE * 4);
     for (let fi = 0; fi < FLUID_SIZE * FLUID_SIZE; fi++) {
       const fu = (fi % FLUID_SIZE) / FLUID_SIZE - 0.5;
@@ -2121,16 +2228,30 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // pool; a fresh chain pool simply starts fully inactive.
   const auxDepth = clampAuxDepth(config.gpgpuAuxDepth);
   useEffect(() => {
-    disposeAuxPool(aux2RtRef.current);
-    disposeAuxPool(aux3RtRef.current);
+    disposeAuxPool(aux2RtRef.current, 'aux2');
+    disposeAuxPool(aux3RtRef.current, 'aux3');
     aux2RtRef.current = auxDepth >= 2 ? createInitializedAuxPool(gl) : null;
     aux3RtRef.current = auxDepth >= 3 ? createInitializedAuxPool(gl) : null;
+    // CAND43-PREMISE-ACCOUNTING (M1): declare the chain pools'
+    // state bytes (disposeAuxPool unregisters under the prefix).
+    if (aux2RtRef.current) {
+      registerGpuState('aux2:posA', 'position', renderTargetBytes(aux2RtRef.current.posA));
+      registerGpuState('aux2:posB', 'position', renderTargetBytes(aux2RtRef.current.posB));
+      registerGpuState('aux2:velA', 'velocity', renderTargetBytes(aux2RtRef.current.velA));
+      registerGpuState('aux2:velB', 'velocity', renderTargetBytes(aux2RtRef.current.velB));
+    }
+    if (aux3RtRef.current) {
+      registerGpuState('aux3:posA', 'position', renderTargetBytes(aux3RtRef.current.posA));
+      registerGpuState('aux3:posB', 'position', renderTargetBytes(aux3RtRef.current.posB));
+      registerGpuState('aux3:velA', 'velocity', renderTargetBytes(aux3RtRef.current.velA));
+      registerGpuState('aux3:velB', 'velocity', renderTargetBytes(aux3RtRef.current.velB));
+    }
     aux2PingIsA.current = true;
     aux3PingIsA.current = true;
     return () => {
-      disposeAuxPool(aux2RtRef.current);
+      disposeAuxPool(aux2RtRef.current, 'aux2');
       aux2RtRef.current = null;
-      disposeAuxPool(aux3RtRef.current);
+      disposeAuxPool(aux3RtRef.current, 'aux3');
       aux3RtRef.current = null;
     };
   }, [gl, auxDepth]);
@@ -2146,21 +2267,30 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   const auxInheritOn = auxInheritSlotsEnabled(config);
   useEffect(() => {
     auxInheritRtRef.current?.dispose();
+    unregisterGpuState('inherit:1');
     auxInheritRtRef.current = auxInheritOn ? createAuxInheritTarget(gl) : null;
+    if (auxInheritRtRef.current) registerGpuState('inherit:1', 'solver-state', renderTargetBytes(auxInheritRtRef.current));
     return () => {
       auxInheritRtRef.current?.dispose();
+      unregisterGpuState('inherit:1');
       auxInheritRtRef.current = null;
     };
   }, [gl, auxInheritOn]);
   useEffect(() => {
     aux2InheritRtRef.current?.dispose();
+    unregisterGpuState('inherit:2');
     aux3InheritRtRef.current?.dispose();
+    unregisterGpuState('inherit:3');
     aux2InheritRtRef.current = auxInheritOn && auxDepth >= 2 ? createAuxInheritTarget(gl) : null;
+    if (aux2InheritRtRef.current) registerGpuState('inherit:2', 'solver-state', renderTargetBytes(aux2InheritRtRef.current));
     aux3InheritRtRef.current = auxInheritOn && auxDepth >= 3 ? createAuxInheritTarget(gl) : null;
+    if (aux3InheritRtRef.current) registerGpuState('inherit:3', 'solver-state', renderTargetBytes(aux3InheritRtRef.current));
     return () => {
       aux2InheritRtRef.current?.dispose();
+      unregisterGpuState('inherit:2');
       aux2InheritRtRef.current = null;
       aux3InheritRtRef.current?.dispose();
+      unregisterGpuState('inherit:3');
       aux3InheritRtRef.current = null;
     };
   }, [gl, auxDepth, auxInheritOn]);
@@ -2182,21 +2312,30 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   const auxLineageOn = auxLineageEnabled(resolveAuxRulesLineage(config));
   useEffect(() => {
     auxLineageRtRef.current?.dispose();
+    unregisterGpuState('lineage:1');
     auxLineageRtRef.current = auxLineageOn ? createAuxInheritTarget(gl) : null;
+    if (auxLineageRtRef.current) registerGpuState('lineage:1', 'solver-state', renderTargetBytes(auxLineageRtRef.current));
     return () => {
       auxLineageRtRef.current?.dispose();
+      unregisterGpuState('lineage:1');
       auxLineageRtRef.current = null;
     };
   }, [gl, auxLineageOn]);
   useEffect(() => {
     aux2LineageRtRef.current?.dispose();
+    unregisterGpuState('lineage:2');
     aux3LineageRtRef.current?.dispose();
+    unregisterGpuState('lineage:3');
     aux2LineageRtRef.current = auxLineageOn && auxDepth >= 2 ? createAuxInheritTarget(gl) : null;
+    if (aux2LineageRtRef.current) registerGpuState('lineage:2', 'solver-state', renderTargetBytes(aux2LineageRtRef.current));
     aux3LineageRtRef.current = auxLineageOn && auxDepth >= 3 ? createAuxInheritTarget(gl) : null;
+    if (aux3LineageRtRef.current) registerGpuState('lineage:3', 'solver-state', renderTargetBytes(aux3LineageRtRef.current));
     return () => {
       aux2LineageRtRef.current?.dispose();
+      unregisterGpuState('lineage:2');
       aux2LineageRtRef.current = null;
       aux3LineageRtRef.current?.dispose();
+      unregisterGpuState('lineage:3');
       aux3LineageRtRef.current = null;
     };
   }, [gl, auxDepth, auxLineageOn]);
@@ -2223,11 +2362,13 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     : 0;
   useEffect(() => {
     disposePyroGridTargets(pyroGridRef.current);
+    unregisterPyroGridAccounting();
     pyroGridRef.current = null;
     if (!pyroResolution) return;
     pyroGridRef.current = createPyroGridTargets(gl, pyroResolution, pyroSupport.floatLinearFiltering);
     return () => {
       disposePyroGridTargets(pyroGridRef.current);
+      unregisterPyroGridAccounting();
       pyroGridRef.current = null;
     };
   }, [gl, pyroResolution, pyroSupport.floatLinearFiltering]);
@@ -2254,11 +2395,13 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     : 0;
   useEffect(() => {
     disposeFlip3dTargets(flip3dRef.current);
+    unregisterFlip3dAccounting();
     flip3dRef.current = null;
     if (!flip3dResolution) return;
     flip3dRef.current = createFlip3dTargets(gl, flip3dResolution, pyroSupport.floatLinearFiltering, texSize);
     return () => {
       disposeFlip3dTargets(flip3dRef.current);
+      unregisterFlip3dAccounting();
       flip3dRef.current = null;
     };
   }, [gl, flip3dResolution, pyroSupport.floatLinearFiltering]);
@@ -2292,14 +2435,21 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     grainsSortRTARef.current = null;
     grainsSortRTBRef.current?.dispose();
     grainsSortRTBRef.current = null;
+    unregisterGpuState('grains:sortA');
+    unregisterGpuState('grains:sortB');
     if (!grainsCellOn) return;
     grainsSortRTARef.current = makeRT(texSize);
     grainsSortRTBRef.current = makeRT(texSize);
+    // CAND43-PREMISE-ACCOUNTING (M1): the cell-sort ping-pong pair.
+    registerGpuState('grains:sortA', 'sort', renderTargetBytes(grainsSortRTARef.current));
+    registerGpuState('grains:sortB', 'sort', renderTargetBytes(grainsSortRTBRef.current));
     return () => {
       grainsSortRTARef.current?.dispose();
       grainsSortRTARef.current = null;
       grainsSortRTBRef.current?.dispose();
       grainsSortRTBRef.current = null;
+      unregisterGpuState('grains:sortA');
+      unregisterGpuState('grains:sortB');
     };
   }, [gl, texSize, grainsCellOn]);
 
@@ -2313,14 +2463,22 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     grainsLambdaRTRef.current = null;
     grainsPileBaseRTRef.current?.dispose();
     grainsPileBaseRTRef.current = null;
+    unregisterGpuState('grains:lambda');
+    unregisterGpuState('grains:pileBase');
     if (!grainsPileOn) return;
     grainsLambdaRTRef.current = makeRT(texSize);
     grainsPileBaseRTRef.current = makeRT(texSize);
+    // CAND43-PREMISE-ACCOUNTING (M1): the pile solve's lambda
+    // target and pile-start snapshot.
+    registerGpuState('grains:lambda', 'solver-state', renderTargetBytes(grainsLambdaRTRef.current));
+    registerGpuState('grains:pileBase', 'solver-state', renderTargetBytes(grainsPileBaseRTRef.current));
     return () => {
       grainsLambdaRTRef.current?.dispose();
       grainsLambdaRTRef.current = null;
       grainsPileBaseRTRef.current?.dispose();
       grainsPileBaseRTRef.current = null;
+      unregisterGpuState('grains:lambda');
+      unregisterGpuState('grains:pileBase');
     };
   }, [gl, texSize, grainsPileOn]);
 
@@ -2341,10 +2499,15 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       vellumStateRtRef.current = null;
     }
     vellumStatePingIsA.current = true;
+    unregisterGpuState('vellum:stateA');
+    unregisterGpuState('vellum:stateB');
     if (!tearOn) return;
     const a = makeRT(texSize);
     const b = makeRT(texSize);
     vellumStateRtRef.current = { a, b };
+    // CAND43-PREMISE-ACCOUNTING (M1): the tear/glue survival pool.
+    registerGpuState('vellum:stateA', 'solver-state', renderTargetBytes(a));
+    registerGpuState('vellum:stateB', 'solver-state', renderTargetBytes(b));
     const alive = new Float32Array(texSize * texSize * 4).fill(1);
     const aliveTex = new THREE.DataTexture(alive, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
     aliveTex.needsUpdate = true;
@@ -2366,6 +2529,8 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       vellumStateRtRef.current?.a.dispose();
       vellumStateRtRef.current?.b.dispose();
       vellumStateRtRef.current = null;
+      unregisterGpuState('vellum:stateA');
+      unregisterGpuState('vellum:stateB');
     };
   }, [gl, texSize, tearOn, config.gpgpuVellumMode, config.gpgpuBounceRadius, config.gpgpuSeed, config.gpgpuCount]);
 
@@ -2389,6 +2554,11 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     vellumComponentTexRef.current?.dispose();
     vellumComponentTexRef.current = null;
     vellumComponentsRef.current = null;
+    unregisterGpuState('vellum:lambda0');
+    unregisterGpuState('vellum:lambda1');
+    unregisterGpuState('vellum:lambdaVol');
+    unregisterGpuState('vellum:volumeChain');
+    unregisterGpuState('vellum:componentTex');
     if (!xpbdOn) return;
     const chain: THREE.WebGLRenderTarget[] = [];
     for (let size = Math.max(1, texSize >> 1); ; size >>= 1) {
@@ -2401,10 +2571,22 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       volumeChain: chain,
       lambdaVol: makeRT(1),
     };
+    // CAND43-PREMISE-ACCOUNTING (M1): the XPBD lambda pair, the
+    // volume reduction chain (registered as one summed entry) and
+    // the 1x1 volume lambda.
+    registerGpuState('vellum:lambda0', 'solver-state', renderTargetBytes(vellumXpbdRtRef.current.lambda0));
+    registerGpuState('vellum:lambda1', 'solver-state', renderTargetBytes(vellumXpbdRtRef.current.lambda1));
+    registerGpuState('vellum:lambdaVol', 'solver-state', renderTargetBytes(vellumXpbdRtRef.current.lambdaVol));
+    registerGpuState(
+      'vellum:volumeChain',
+      'solver-state',
+      chain.reduce((sum, rt) => sum + renderTargetBytes(rt), 0),
+    );
     const compData = new Float32Array(texSize * texSize * 4);
     const compTex = new THREE.DataTexture(compData, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
     compTex.needsUpdate = true;
     vellumComponentTexRef.current = compTex;
+    registerGpuState('vellum:componentTex', 'solver-state', texSize * texSize * 16);
     return () => {
       if (vellumXpbdRtRef.current) {
         vellumXpbdRtRef.current.lambda0.dispose();
@@ -2416,6 +2598,11 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       vellumComponentTexRef.current?.dispose();
       vellumComponentTexRef.current = null;
       vellumComponentsRef.current = null;
+      unregisterGpuState('vellum:lambda0');
+      unregisterGpuState('vellum:lambda1');
+      unregisterGpuState('vellum:lambdaVol');
+      unregisterGpuState('vellum:volumeChain');
+      unregisterGpuState('vellum:componentTex');
     };
   }, [gl, texSize, xpbdOn]);
 

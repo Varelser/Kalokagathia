@@ -5,7 +5,7 @@ import { ageFreeEvalGlsl } from '../lib/gpgpuAgeFreeCurves';
 import { EXTRA_LIGHT_UNITS, lightUnitComputeGlsl, lightUnitUniformsGlsl } from '../lib/gpgpuLightUnits';
 import { OIT_ACCUM_UNIFORMS_GLSL, OIT_WEIGHT_GLSL } from '../lib/oitComposite';
 import { SCENE_DEPTH_GLSL } from '../lib/sceneDepth';
-import { PBR_MATERIAL_GLSL, PBR_POINTS_APPLY_GLSL } from '../lib/gpgpuPbrMaterial';
+import { PBR_MATERIAL_GLSL, PBR_POINTS_APPLY_GLSL, PBR_POINTS_APPLY_LAYERMAT_GLSL } from '../lib/gpgpuPbrMaterial';
 import { GM_ASSIGN_OPACITY, GM_ASSIGN_PBR, GM_FRAG_VARYING, GM_VERT_UNIFORMS, GM_VERT_VARYING, gmRewritePbrChunk, gmVertCompute } from '../lib/gpgpuGroupMaterialGlsl';
 
 // Sprite sheet (Phase AD): GLSL twins of lib/spriteSheet.ts
@@ -914,6 +914,13 @@ export interface DrawShaderVariantOptions {
    *  pbrPointsActive(config); off (the default) assembles the
    *  stock strings byte-identically. */
   pbr?: boolean;
+  /** Layer materials (mask evaluation unit 3): the vertex
+   *  gains the evaluated-material texture reads and the
+   *  fragment the per-particle varyings; with pbr, the
+   *  apply swaps to the layered form. Stands only while a
+   *  material-layer document with a mask exists; off (the
+   *  default) assembles the stock strings byte-identically. */
+  layerMat?: boolean;
   /** No-seed-varying (GS-14 stage 3, S5): while no
    *  consumer of vSeed can be live — the sprite rotation
    *  drive at rest (or the spin channel carrying the
@@ -1189,6 +1196,7 @@ const DRAW_FRAG_SHADOW_MUL = /* glsl */ `    col *= vShadowMul;
 
 export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   const crack = !!options?.vellumCrack;
+  const layerMat = !!options?.layerMat;
   const cluster = !!options?.clusterColor;
   const shadowMap = !!options?.shadowMap;
   const shadowTunnel = !!options?.shadowTunnel;
@@ -1217,6 +1225,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   const oitDepth = !!options?.oitDepth || !!options?.oitAccum;
   const vert = DRAW_VERT_HEAD
     + (crack ? DRAW_VERT_CRACK_UNIFORMS : '')
+    + (layerMat ? DRAW_VERT_LAYERMAT_UNIFORMS : '')
     + (cluster ? DRAW_VERT_CLUSTER_UNIFORMS : '')
     + (gm ? GM_VERT_UNIFORMS : '')
     + (shadowTunnel ? DRAW_VERT_SHADOWTUNNEL_UNIFORMS : '')
@@ -1231,6 +1240,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
     + (pointCloudAtlas ? DRAW_VERT_ATLAS_UNIFORMS : '')
     + DRAW_VERT_MID_A
     + (crack ? DRAW_VERT_CRACK_VARYING : '')
+    + (layerMat ? DRAW_VERT_LAYERMAT_VARYING : '')
     + (cluster ? DRAW_VERT_CLUSTER_VARYING : '')
     + (gm ? GM_VERT_VARYING : '')
     + (shadowMap ? DRAW_VERT_SHADOWMAP_VARYING : '')
@@ -1242,6 +1252,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
     + (oitDepth ? DRAW_VERT_OIT_DEPTH_VARYING : '')
     + DRAW_VERT_MID_B
     + (crack ? DRAW_VERT_CRACK_COMPUTE : '')
+    + (layerMat ? DRAW_VERT_LAYERMAT_COMPUTE : '')
     + (cluster ? DRAW_VERT_CLUSTER_COMPUTE : '')
     + (gm ? gmVertCompute('particleUv') : '')
     + (shadowMap ? DRAW_VERT_SHADOWMAP_COMPUTE : '')
@@ -1441,6 +1452,36 @@ const DRAW_FRAG_SPRITE_FRAME_VARYING = /* glsl */ `  // Sprite frame channel (Li
 const DRAW_FRAG_SPRITE_FRAME_CALL = /* glsl */ `float spriteFrame = kaloSpriteFrame(uSpriteSheetCols, uSpriteSheetRows, uSpriteSheetMode, uSpriteSheetFps, uSpriteSheetLoop, vNormAge, uGradTime, vSeed);`;
 const DRAW_FRAG_SPRITE_FRAME_CALL_CHANNEL = /* glsl */ `float spriteFrame = vSpriteFrame;`;
 const DRAW_FRAG_CRACK_VARYING = /* glsl */ `  varying float vCrack;
+`;
+const DRAW_VERT_LAYERMAT_UNIFORMS = /* glsl */ `  // Layer materials (mask unit 3): evaluated per-particle
+  // materials (packing: lib/gpgpuMaterialLayerTexture.ts).
+  uniform sampler2D uLayerMatTexA;
+  uniform sampler2D uLayerMatTexB;
+  uniform bool      uLayerMatEnabled;
+`;
+const DRAW_VERT_LAYERMAT_VARYING = /* glsl */ `  varying vec3 vLayerBaseColor;
+  varying vec3 vLayerScalars;
+  varying float vLayerMatOn;
+`;
+const DRAW_VERT_LAYERMAT_COMPUTE = /* glsl */ `    // Layer materials (mask unit 3): the particle's own
+    // texel of the evaluated-material textures, in the
+    // global texel layout like every other per-particle
+    // read. Disabled leaves the flag at exactly 0.0 and the
+    // fragment falls back to the flat uniforms.
+    vLayerMatOn = 0.0;
+    vLayerBaseColor = vec3(0.0);
+    vLayerScalars = vec3(0.0);
+    if (uLayerMatEnabled) {
+      vec4 lmA = texture2D(uLayerMatTexA, particleUv);
+      vec4 lmB = texture2D(uLayerMatTexB, particleUv);
+      vLayerBaseColor = lmA.rgb;
+      vLayerScalars = vec3(lmA.a, lmB.x, lmB.y);
+      vLayerMatOn = 1.0;
+    }
+`;
+const DRAW_FRAG_LAYERMAT_VARYING = /* glsl */ `  varying vec3 vLayerBaseColor;
+  varying vec3 vLayerScalars;
+  varying float vLayerMatOn;
 `;
 const DRAW_FRAG_CLUSTER_VARYING = /* glsl */ `  varying vec3 vClusterColor;
   varying float vClusterOn;
@@ -1731,6 +1772,7 @@ const DRAW_FRAG_POSE_OVERRIDE = /* glsl */ `
 
 export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   const crack = !!options?.vellumCrack;
+  const layerMat = !!options?.layerMat;
   const cluster = !!options?.clusterColor;
   const shadowMap = !!options?.shadowMap;
   const spinChannel = !!options?.spinChannel;
@@ -1757,6 +1799,7 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
     + (crack ? DRAW_FRAG_CRACK_VARYING : '')
     + (cluster ? DRAW_FRAG_CLUSTER_VARYING : '')
     + (gm ? GM_FRAG_VARYING : '')
+    + (layerMat ? DRAW_FRAG_LAYERMAT_VARYING : '')
     + (shadowMap ? DRAW_FRAG_SHADOWMAP_VARYING : '')
     + (spinChannel ? DRAW_FRAG_SPIN_VARYING : '')
     + (rulePose ? DRAW_FRAG_POSE_VARYING : '')
@@ -1772,7 +1815,7 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
     + (nodeColorGlsl ? DRAW_FRAG_NODE_COLOR_ASSIGN : '')
     + (crack ? DRAW_FRAG_CRACK_DARKEN : '')
     + (shadowMap ? DRAW_FRAG_SHADOWMAP_APPLY : '')
-    + (pbr ? PBR_POINTS_APPLY_GLSL : '')
+    + (pbr ? (layerMat ? (gm ? gmRewritePbrChunk(PBR_POINTS_APPLY_LAYERMAT_GLSL) : PBR_POINTS_APPLY_LAYERMAT_GLSL) : PBR_POINTS_APPLY_GLSL) : '')
     + DRAW_FRAG_TAIL;
   // Age free curve (B4): the opacity target's evaluation
   // swaps to the free curve while the variant stands. The

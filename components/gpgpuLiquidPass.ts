@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import {
+  registerGpuState,
+  renderTargetBytes,
+  unregisterGpuState,
+} from '../lib/gpuStateAccounting';
+import {
   LIQUID_MAX_SPEED,
   LIQUID_PAPER_MIN_DIVERGENCE_NEIGHBORS,
   LIQUID_PAPER_RELAXATION,
@@ -952,6 +957,14 @@ export class GpgpuLiquidPass {
     });
     this.stateA = [makeRt(), makeRt()];
     this.stateB = [makeRt(), makeRt()];
+    // CAND43-PREMISE-ACCOUNTING (M1): the liquid solver's two
+    // state pairs (the 1x1 max-speed / density-error readback
+    // targets are per-frame statistics, not state, and stay
+    // unregistered).
+    registerGpuState('liquid:a0', 'field', renderTargetBytes(this.stateA[0]));
+    registerGpuState('liquid:a1', 'field', renderTargetBytes(this.stateA[1]));
+    registerGpuState('liquid:b0', 'field', renderTargetBytes(this.stateB[0]));
+    registerGpuState('liquid:b1', 'field', renderTargetBytes(this.stateB[1]));
     const makeMat = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>) => new THREE.ShaderMaterial({
       uniforms,
       vertexShader: LIQUID_VERT,
@@ -1463,6 +1476,10 @@ export class GpgpuLiquidPass {
     this.stateA[1].dispose();
     this.stateB[0].dispose();
     this.stateB[1].dispose();
+    unregisterGpuState('liquid:a0');
+    unregisterGpuState('liquid:a1');
+    unregisterGpuState('liquid:b0');
+    unregisterGpuState('liquid:b1');
     this.mat.dispose();
     this.densityMat.dispose();
     this.evalMat.dispose();

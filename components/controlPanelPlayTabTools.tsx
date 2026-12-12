@@ -40,6 +40,7 @@ import {
   clearBakeV21PlaybackCache,
   getBakeV21Playback,
   prepareBakeV21PlaybackFrame,
+  setBakeV21PlaybackApplyActivity,
   setBakeV21PlaybackCache,
   startBakeV21Playback,
 } from '../lib/gpgpuStateCacheV21Playback';
@@ -50,10 +51,11 @@ import {
   openBakeV21OpfsStore,
   opfsChunkSource,
   probeOpfsWriteSupport,
+  readBakeV21OpfsActivity,
   recoverBakeV21,
 } from '../lib/bakeV21Opfs';
 import { memoryChunkSource, type BakeV21ChunkSource } from '../lib/bakeV21Chunks';
-import type { BakeV21Manifest } from '../lib/gpgpuStateCacheV21';
+import type { BakeV21Manifest, BakeV21ActivitySpec } from '../lib/gpgpuStateCacheV21';
 import { stateCacheV2ToPointCacheData } from '../lib/gpgpuStateCacheV2';
 import { orientChannelActive } from '../lib/gpgpuOrient';
 import { KALOKAGATHIA_APP_VERSION } from './controlPanelPlayTabRender';
@@ -101,6 +103,27 @@ import { FreeCurveEditor } from './controlPanelGlobalDisplayGpgpuForcesCore';
 import { TEXTURE_DEFINITIONS, TEXTURE_MAP_SIZE, generateTextureMap, getTextureDefinition, type NoiseTextureKind } from '../lib/texturePack';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { SectionTitle, TAB_SHORT_LABELS } from './controlPanelPlayTabShared';
+
+/**
+ * Download a v2.1 bake file set (4D unit 2): the manifest,
+ * the frame chunks and, when the bake declares activity,
+ * the activity chunk file — a declared bake saved without
+ * its activity file could not be loaded back whole (the
+ * loader requires the chunk whenever the manifest declares
+ * it).
+ */
+function downloadBakeV21FileSet(
+  files: ReturnType<typeof buildStateCacheFilesV21>,
+  download: (name: string, blob: Blob) => void,
+): void {
+  download(files.manifestFileName, new Blob([files.manifestText], { type: 'application/json' }));
+  for (const chunk of files.chunkFiles) {
+    download(chunk.fileName, new Blob([chunk.bytes as BlobPart], { type: 'application/octet-stream' }));
+  }
+  if (files.activityFile) {
+    download(files.activityFile.fileName, new Blob([files.activityFile.bytes as BlobPart], { type: 'application/octet-stream' }));
+  }
+}
 
 export const ParameterSearchSection: React.FC<{
   config: ParticleConfig;
@@ -997,6 +1020,16 @@ export const StateCacheSection: React.FC<{
   // operation state only — no config keys.
   const [bakeFormat, setBakeFormat] = React.useState<'v2' | 'v21'>('v2');
   const [bakeDest, setBakeDest] = React.useState<'file' | 'opfs'>('file');
+  // Activity wiring (4D unit 3, placement sheet): the two
+  // choices live in this section's panel-local state, like
+  // the format / destination selects above — no config
+  // keys. Derive defaults off, so a capture writes exactly
+  // the files it writes today; apply defaults on, which is
+  // the unit 2 form (a declared bake is masked at
+  // playback). Turning apply off is the viewer's explicit
+  // opt-out, passed to the player in the open.
+  const [bakeActivityDerive, setBakeActivityDerive] = React.useState(false);
+  const [playbackActivityApply, setPlaybackActivityApply] = React.useState(true);
   // OPFS-FIX (plan A): OPFS *writing* needs main-thread
   // createWritable, which Safari has never shipped (its OPFS
   // is reads + worker sync handles only), so on such browsers
@@ -1093,13 +1126,29 @@ export const StateCacheSection: React.FC<{
   // Bake wiring: hold a v2.1 bake for the dedicated
   // playback path (streamed; the v2 playback store is
   // cleared so the path presents this bake).
-  const holdV21 = (manifest: BakeV21Manifest, source: BakeV21ChunkSource, sourceName: string) => {
-    setBakeV21PlaybackCache(manifest, source, sourceName);
+  const holdV21 = (manifest: BakeV21Manifest, source: BakeV21ChunkSource, sourceName: string, activity?: BakeV21ActivitySpec) => {
+    setBakeV21PlaybackCache(manifest, source, sourceName, activity, { applyActivity: playbackActivityApply });
     clearStateCachePlaybackCache();
     setHeldV21({ manifest, sourceName });
     setPlaybackFrame(0);
     setPlaybackActive(false);
     setPlaybackStatus('');
+  };
+
+  // Activity wiring (4D unit 3): flipping the apply choice
+  // while a v2.1 bake is held re-points its player with the
+  // new choice. The store stops any active presentation
+  // and resets the frame position (its own discipline for
+  // a re-point), mirrored here like holdCacheV2 mirrors a
+  // re-point.
+  const handlePlaybackActivityApplyChange = (apply: boolean) => {
+    setPlaybackActivityApply(apply);
+    if (heldV21) {
+      setBakeV21PlaybackApplyActivity(apply);
+      setPlaybackFrame(0);
+      setPlaybackActive(false);
+      setPlaybackStatus('');
+    }
   };
 
   const handlePlaybackFrameChange = async (frameIndex: number) => {
@@ -1461,7 +1510,7 @@ export const StateCacheSection: React.FC<{
         // the stream player either way.
         if (bakeFormat === 'v21') {
           const resultV21 = await runStateCacheCaptureJobV21(
-            { fps, frames, warmupFrames, edition, provenance, validCount: captureValidCount },
+            { fps, frames, warmupFrames, edition, provenance, validCount: captureValidCount, deriveActivity: bakeActivityDerive },
             (done, total) => setProgress(`${done} / ${total}`),
           );
           setBusy(false);
@@ -1474,7 +1523,7 @@ export const StateCacheSection: React.FC<{
             setStatus(t('play.tools.captureNoOrientation'));
             return;
           }
-          const filesV21 = buildStateCacheFilesV21(resultV21.manifest, resultV21.binary);
+          const filesV21 = buildStateCacheFilesV21(resultV21.manifest, resultV21.binary, BAKE_V21_FILES_FRAMES_PER_CHUNK, resultV21.activity);
           const chunkBytes = filesV21.chunkFiles.map((c) => c.bytes);
           // OPFS-FIX (plan B): the file landing is shared by
           // the plain file destination and every OPFS fallback
@@ -1482,11 +1531,8 @@ export const StateCacheSection: React.FC<{
           // failed or refused OPFS save never costs a
           // re-capture.
           const saveV21ToFiles = () => {
-            download(filesV21.manifestFileName, new Blob([filesV21.manifestText], { type: 'application/json' }));
-            for (const chunk of filesV21.chunkFiles) {
-              download(chunk.fileName, new Blob([chunk.bytes as BlobPart], { type: 'application/octet-stream' }));
-            }
-            holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), t('play.tools.sourceCapturedBakeV21'));
+            downloadBakeV21FileSet(filesV21, download);
+            holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), t('play.tools.sourceCapturedBakeV21'), resultV21.activity);
           };
           if (bakeDestEffective === 'opfs') {
             try {
@@ -1509,10 +1555,11 @@ export const StateCacheSection: React.FC<{
                   chunkCount: chunkBytes.length,
                   framesPerChunk: BAKE_V21_FILES_FRAMES_PER_CHUNK,
                   v21Manifest: resultV21.manifest,
+                  activity: filesV21.activityFile?.bytes,
                 });
               });
               if (outcome.route === 'opfs') {
-                holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), t('play.tools.sourceCapturedBakeV21Opfs'));
+                holdV21(resultV21.manifest, memoryChunkSource(chunkBytes), t('play.tools.sourceCapturedBakeV21Opfs'), resultV21.activity);
                 setStatus(
                   t('play.tools.captureV21OpfsSaved', { count: resultV21.manifest.count.toLocaleString(), frameCount: resultV21.manifest.frameCount, generation: outcome.value.generation, chunkCount: chunkBytes.length }),
                 );
@@ -1604,7 +1651,7 @@ export const StateCacheSection: React.FC<{
         setStatus(t('play.tools.loadFailed', { message: loadedV21.error }));
         return;
       }
-      holdV21(loadedV21.manifest, loadedV21.source, t('play.tools.sourceLoadedBakeV21'));
+      holdV21(loadedV21.manifest, loadedV21.source, t('play.tools.sourceLoadedBakeV21'), loadedV21.activity);
       setStatus(
         t('play.tools.bakeV21Loaded', { count: loadedV21.manifest.count.toLocaleString(), frameCount: loadedV21.manifest.frameCount, fps: loadedV21.manifest.fps }),
       );
@@ -1664,7 +1711,14 @@ export const StateCacheSection: React.FC<{
         return;
       }
       const adopted = recovery.adopted;
-      holdV21(adopted.v21Manifest, opfsChunkSource(store, adopted.chunkCount), t('play.tools.sourceOpfsBakeV21'));
+      // Activity (4D unit 2): a generation whose manifest
+      // declares activity is held WITH its parsed spec; the
+      // reader throws when the stored chunk is missing or
+      // does not verify, and the refusal lands in the same
+      // load-failed status as any other OPFS failure —
+      // the bake is never held without its declared mask.
+      const adoptedActivity = await readBakeV21OpfsActivity(store, adopted);
+      holdV21(adopted.v21Manifest, opfsChunkSource(store, adopted.chunkCount), t('play.tools.sourceOpfsBakeV21'), adoptedActivity ?? undefined);
       setStatus(
         t('play.tools.opfsBakeLoaded', { count: adopted.v21Manifest.count.toLocaleString(), frameCount: adopted.v21Manifest.frameCount, fps: adopted.v21Manifest.fps, generation: adopted.generation }),
       );
@@ -1720,6 +1774,11 @@ export const StateCacheSection: React.FC<{
             <option value="file">{t('play.tools.bakeDestFile')}</option>
             <option value="opfs" disabled={!opfsWriteSupport.supported}>{t('play.tools.bakeDestOpfs')}</option>
           </select>
+        </label>
+        <label className="flex items-center gap-1 text-[10px] text-white/50">
+          <input type="checkbox" checked={bakeActivityDerive} disabled={busy}
+            onChange={(event) => setBakeActivityDerive(event.target.checked)} />
+          {t('play.tools.bakeActivityDeriveLabel')}
         </label>
         <button
           onClick={() => void handleCapture()}
@@ -1876,6 +1935,13 @@ export const StateCacheSection: React.FC<{
                 <input type="number" min={0} max={playbackHeld.frameCount - 1} step={1} value={playbackFrame} disabled={busy}
                   onChange={(event) => void handlePlaybackFrameChange(Number(event.target.value))} className={numberInputClass} />
               </label>
+              {heldV21 && (
+                <label className="flex items-center gap-1 text-[10px] text-white/50">
+                  <input type="checkbox" checked={playbackActivityApply} disabled={busy}
+                    onChange={(event) => handlePlaybackActivityApplyChange(event.target.checked)} />
+                  {t('play.tools.playbackActivityApplyLabel')}
+                </label>
+              )}
               {playbackActive ? (
                 <button
                   onClick={handleStopPlayback}

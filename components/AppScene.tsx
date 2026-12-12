@@ -9,6 +9,7 @@ import { noteSceneGenerationMounted, useSceneGeneration } from '../lib/sceneGene
 import { useSafeMode } from '../lib/safeMode';
 import { installBenchSurface, pushBenchFrame, uninstallBenchSurface } from '../lib/benchPack';
 import { armGpuTimestampDiag, disarmGpuTimestampDiag } from '../lib/gpuTimestampDiag';
+import { armGpuStateAccounting, disarmGpuStateAccounting } from '../lib/gpuStateAccounting';
 import { orthoZoomForDistance } from '../lib/hudState';
 
 /**
@@ -31,10 +32,15 @@ const BenchProbe: React.FC = () => {
     // for exactly the lifetime of this diag surface. Inert on
     // devices without the feature (the timer is null there).
     armGpuTimestampDiag();
+    // CAND43-PREMISE-ACCOUNTING: arm the input-arrival sampler
+    // for exactly the lifetime of this diag surface. The state
+    // registry itself is always live; only sampling is gated.
+    armGpuStateAccounting();
     // REVIEW2-S5-CLEANUP (E-6): remove the surface again when
     // the probe unmounts — it must not outlive the scene.
     return () => {
       disarmGpuTimestampDiag();
+      disarmGpuStateAccounting();
       uninstallBenchSurface();
     };
   }, [active]);
@@ -55,6 +61,12 @@ const BenchProbe: React.FC = () => {
       .then((kit) => {
         if (disposed) return;
         const longFrames = kit.observeLongFrames();
+        // GPUTIMER-02: arm WebGL2 per-span timing for exactly the
+        // lifetime of this diag surface (the WebGPU sibling is
+        // armed in the effect above). Inert where the timer-query
+        // extension is unavailable, and the span call sites issue
+        // no GL calls at all while unarmed.
+        kit.armWebGL2SpanDiag();
         const w = window as unknown as { __kaloPerfKit?: unknown };
         w.__kaloPerfKit = {
           bench: kit.attachKaloBench(),
@@ -62,6 +74,7 @@ const BenchProbe: React.FC = () => {
           gateMeasure: kit.gateMeasure,
         };
         cleanup = () => {
+          kit.disarmWebGL2SpanDiag();
           longFrames.disconnect();
           delete w.__kaloPerfKit;
         };

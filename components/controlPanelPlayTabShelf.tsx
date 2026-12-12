@@ -66,16 +66,16 @@ export const ShelfFavorites: React.FC<{
           {t('play.shelf.pinsEmpty')}
         </p>
       ) : (
-        <div className="mb-4 flex flex-wrap gap-1.5">
+        <div className="mb-4 flex flex-wrap gap-x-3 gap-y-1.5">
           {pinnedPresets.map((preset) => (
             <button
               key={preset.id}
               type="button"
               onClick={() => onLoadPreset(preset.id)}
-              className={`rounded-full border px-2.5 py-1 text-[10px] tracking-wide transition-colors ${
+              className={`px-2.5 py-1 text-[10px] tracking-wide transition-colors ${
                 preset.id === activePresetId
-                  ? 'border-amber-200/70 bg-amber-200/15 text-amber-100'
-                  : 'border-white/15 text-white/70 hover:border-amber-200/40 hover:text-white'
+                  ? 'font-semibold text-amber-100 underline decoration-amber-200/70 underline-offset-4'
+                  : 'text-white/70 hover:text-amber-100'
               }`}
             >
               ★ {preset.name}
@@ -580,15 +580,15 @@ export const PresetShelf: React.FC<{
       {showPinsBlock && pinnedPresets.length > 0 && (
         <div className="mb-4">
           <div className="mb-2 text-[9px] uppercase tracking-widest text-amber-200/70">{t('play.shelf.pinnedHeading')}</div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-x-3 gap-y-1.5">
             {pinnedPresets.map((preset) => (
               <button
                 key={preset.id}
                 onClick={() => onLoadPreset(preset.id)}
-                className={`rounded-full border px-2.5 py-1 text-[10px] tracking-wide transition-colors ${
+                className={`px-2.5 py-1 text-[10px] tracking-wide transition-colors ${
                   preset.id === activePresetId
-                    ? 'border-amber-200/70 bg-amber-200/15 text-amber-100'
-                    : 'border-white/15 text-white/70 hover:border-amber-200/40 hover:text-white'
+                    ? 'font-semibold text-amber-100 underline decoration-amber-200/70 underline-offset-4'
+                    : 'text-white/70 hover:text-amber-100'
                 }`}
               >
                 ★ {preset.name}
@@ -604,18 +604,19 @@ export const PresetShelf: React.FC<{
         placeholder="Search presets, motions, or categories"
         className="w-full bg-white/5 border border-white/10 rounded px-3 py-2 text-xs tracking-wide outline-none focus:border-white/40 mb-3"
       />
-      <div className="flex flex-wrap gap-1.5 mb-4">
+      <div className="flex flex-wrap gap-x-3 gap-y-1.5 mb-4">
         {PRESET_CATEGORY_OPTIONS.map((category) => {
           const isJumped = category === 'All' ? jumpGenre === null : jumpGenre === category;
           return (
             <button
               key={category}
               data-testid={`shelf-chip-${category.toLowerCase()}`}
+              aria-pressed={isJumped}
               onClick={() => handleChip(category)}
-              className={`px-2.5 py-1 rounded-full text-[10px] uppercase tracking-wider border transition-colors ${
+              className={`px-2.5 py-1 text-[10px] uppercase tracking-wider transition-colors ${
                 isJumped
-                  ? 'bg-white text-black border-white'
-                  : 'border-white/15 text-white/55 hover:border-white/35 hover:text-white'
+                  ? 'font-semibold text-white underline decoration-white/70 underline-offset-4'
+                  : 'text-white/45 hover:text-white/85'
               }`}
             >
               {presetCategoryLabel(category)}
@@ -624,16 +625,17 @@ export const PresetShelf: React.FC<{
         })}
       </div>
       {tagCounts.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 mb-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mb-4">
           <span className="text-[9px] uppercase tracking-widest text-white/35 mr-1">Tags</span>
           {tagCounts.map(({ tag, count }) => (
             <button
               key={tag}
+              aria-pressed={tagFilter === tag}
               onClick={() => setTagFilter((current) => (current === tag ? null : tag))}
-              className={`px-2 py-0.5 rounded-full text-[10px] border transition-colors ${
+              className={`px-2 py-0.5 text-[10px] transition-colors ${
                 tagFilter === tag
-                  ? 'bg-white/85 text-black border-white/85'
-                  : 'border-white/15 text-white/50 hover:border-white/35 hover:text-white'
+                  ? 'font-semibold text-white underline decoration-white/70 underline-offset-4'
+                  : 'text-white/45 hover:text-white/85'
               }`}
             >
               #{tag} <span className="opacity-60">{count}</span>

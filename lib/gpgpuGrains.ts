@@ -962,7 +962,7 @@ export function grainsDemReposeLookup(angleDeg: number): { muS: number; rollingF
   return { muS: last.muS, rollingFriction: last.rollingFriction };
 }
 /** Grid: candidates kept per cell (spike-proven). */
-export const GRAINS_DEM_CELL_CAPACITY = 16;
+export const GRAINS_DEM_CELL_CAPACITY = 24;
 /** Grid: per-axis dimension cap (same discipline as the WebGL grid). */
 export const GRAINS_DEM_GRID_MAX_DIM = 256;
 /** Grid: total cell cap; the cell size grows past this point. */

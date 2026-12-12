@@ -20,6 +20,13 @@
 //     the real-GPU measured width of the closed handle (ship-check
 //     record: 30x952 at 1920x1080) and is re-measured by this unit's
 //     geometry probe.
+//   BOTTOMBAR-STOW (2026-12-10): the transport gains the same
+//     stowed form — the track is no longer permanently 68px but
+//     reads open 68px / stowed 38px, with the stowed size recomputed
+//     below from the strip height (h-[18px] in controlPanelChrome)
+//     and the transport margins in styles.css. The E-2 rule itself
+//     is unchanged: the strip sits inside its own track at both
+//     sizes, so the canvas is never covered, only resized.
 // NOT covered here: the rendered geometry itself (the unit's
 // Playwright probe on the mini measures strip boxes vs the scene
 // cell), and the <=640px overlay form, which is the decided mobile
@@ -78,8 +85,8 @@ check(
   String(trackLiteral('shelf')),
 );
 check(
-  'E-2 transport track stays permanently 68px (S2-E2-FIX)',
-  trackLiteral('transport') === "'68px'",
+  'E-2 transport track: open 68px, stowed 38px (S2-E2-FIX + BOTTOMBAR-STOW)',
+  trackLiteral('transport') === "transportOpen ? '68px' : '38px'",
   String(trackLiteral('transport')),
 );
 check(
@@ -100,7 +107,8 @@ const marginOf = (selector) => {
 const topbarMargin = marginOf('.mg-topbar');
 const railMargin = marginOf('.mg-rail');
 const shelfMargin = marginOf('.mg-shelf-anchor');
-check('E-2 styles.css margins found for all three edges', Boolean(topbarMargin && railMargin && shelfMargin));
+const transportMargin = marginOf('.mg-transportbar');
+check('E-2 styles.css margins found for all four edges', Boolean(topbarMargin && railMargin && shelfMargin && transportMargin));
 
 // Collapsed strip sizes from controlPanelChrome: the topbar strip is
 // h-7 (1.75rem = 28px at the default root size), the rail strip is
@@ -136,6 +144,33 @@ if (shelfMargin) {
     'E-2 shelf closed track = margin 8 + handle 30 + margin 12 = 50',
     shelfMargin.left + SHELF_HANDLE_MEASURED + shelfMargin.right === 50,
     `${shelfMargin.left}+${SHELF_HANDLE_MEASURED}+${shelfMargin.right}`,
+  );
+}
+
+// BOTTOMBAR-STOW: the stowed transport strip is h-[18px] in the
+// `if (!open)` branch of ControlPanelTransportBar, and the open bar
+// keeps its h-12 (48px) height. Both track sizes recompute from the
+// same styles.css margins (8 top + 12 bottom).
+check(
+  'E-2 stowed transport strip is h-[18px] (18px)',
+  /if \(!open\) \{\s*return \(\s*<div[^>]*mg-transportbar[^>]*h-\[18px\]/.test(chrome),
+);
+check(
+  'E-2 open transport bar is h-12 (48px)',
+  /mg-transportbar[^>]*flex h-12/.test(chrome),
+);
+const TRANSPORT_STRIP = 18;
+const TRANSPORT_BAR = 48;
+if (transportMargin) {
+  check(
+    'E-2 transport stowed track = margin 8 + strip 18 + margin 12 = 38',
+    transportMargin.top + TRANSPORT_STRIP + transportMargin.bottom === 38,
+    `${transportMargin.top}+${TRANSPORT_STRIP}+${transportMargin.bottom}`,
+  );
+  check(
+    'E-2 transport open track = margin 8 + bar 48 + margin 12 = 68',
+    transportMargin.top + TRANSPORT_BAR + transportMargin.bottom === 68,
+    `${transportMargin.top}+${TRANSPORT_BAR}+${transportMargin.bottom}`,
   );
 }
 

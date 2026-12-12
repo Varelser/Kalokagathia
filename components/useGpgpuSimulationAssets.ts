@@ -141,6 +141,11 @@ function velocityVariantOptionsBase(config: ParticleConfig, texSize?: number): V
     grainsFullScan: grainsNeighborhoodMode(config) === 1
       && !grainsFullScanDowngradeApplies(config, getMaxTextureImageUnits()),
     flip3dCouple: flip3dActive(config),
+    // FIX-R2-GS-FLOORVEL (review 2, GS-3): the velocity
+    // pass's domain floor stop, gated exactly like the
+    // position pass's B2 clause (domainFloor there) — the
+    // variant stands only while FLIP 3D is alive.
+    domainFloor: flip3dActive(config),
     // Golden Showcase GS-01 (candidate E): the audio-swirl
     // chunk + uniform exist in the built string only while
     // the swirl gain key is above zero (same discipline).
@@ -902,6 +907,12 @@ export function createVelSimMaterial(texSize: number, config: ParticleConfig): T
       uFlip3dTransfer: { value: 1.0 },
       uFlip3dVelScale: { value: 0 },
       uFlip3dBounds:  { value: new THREE.Vector4(0, 0, 0, 150) },
+      // Domain floor stop (FIX-R2-GS-FLOORVEL): read only
+      // by the domain-floor variant of the velocity
+      // fragment; inert otherwise. The passes fill it per
+      // frame from -flip3dHalfExtent(config), exactly like
+      // the position material's B2 uniform.
+      uDomainFloorY: { value: -flip3dHalfExtent(config) },
       uFlip3dGridN:   { value: 1 },
       uFlip3dAtlasSize: { value: new THREE.Vector2(1, 1) },
       uFlip3dAtlasTiles: { value: new THREE.Vector2(1, 1) },

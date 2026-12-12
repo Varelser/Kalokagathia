@@ -255,8 +255,14 @@ const registry = JSON.parse(read('lib/keyRegistry/key_registry.json'));
 // PIN RE-RECORDED by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11):
 // 1,998 → 1,999 (the 1 particle sleep speed key, recorded in
 // CGROUP_C7_SLEEPSPEED_KEY_INTEGRATION_RECORD.md), so the count follows to 1999.
-check('the key count is 1,999 in both records',
-  fingerprintRecord.keyCount === 1999 && registry.keyCount === 1999,
+// PIN RE-RECORDED by PBR-EXPORT4 (landing integration, 2026-12-11):
+// 1,999 → 2,000 (the 1 PT export format key, recorded in
+// PBR_EXPORT4_INTEGRATION_RECORD.md), so the count follows to 2000.
+// PIN RE-RECORDED by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11):
+// 2,000 → 2,001 (the 1 SPH adaptive grid auto key, recorded in
+// CGROUP_C6_SPH_GRID_AUTO_INTEGRATION_RECORD.md), so the count follows to 2001.
+check('the key count is 2,001 in both records',
+  fingerprintRecord.keyCount === 2001 && registry.keyCount === 2001,
   `${fingerprintRecord.keyCount} / ${registry.keyCount}`);
 check('the fingerprint record and the registry agree',
   fingerprintRecord.fingerprint === registry.legacyFingerprint.value,

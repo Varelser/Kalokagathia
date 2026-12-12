@@ -1,10 +1,33 @@
 import React from 'react';
 import { EffectComposer, Bloom, BrightnessContrast, ChromaticAberration, Noise, Vignette } from '@react-three/postprocessing';
-import { useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import { BlendFunction } from 'postprocessing';
 import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import { getOrderedActivePostFxStageIds } from '../lib/postFxStack';
+import { beginWebGL2Span, endWebGL2Span } from '../lib/perfKit/perf-kit';
+
+// GPUTIMER-02: bracket the EffectComposer's render with the
+// webgl2.postfx span. The composer renders inside its own
+// useFrame at priority 1 (@react-three/postprocessing), so the
+// begin probe subscribes at the same priority BEFORE the
+// composer in tree order (same-priority subscribers run in
+// subscription order), and the end probe runs at priority 2,
+// after every priority-1 subscriber. Both probes are inert
+// while the diag span timing is unarmed (no GL calls at all).
+const PostFxSpanBegin: React.FC = () => {
+  useFrame(() => {
+    beginWebGL2Span('webgl2.postfx');
+  }, 1);
+  return null;
+};
+
+const PostFxSpanEnd: React.FC = () => {
+  useFrame(() => {
+    endWebGL2Span();
+  }, 2);
+  return null;
+};
 import { colorMasterEnabled } from '../lib/appStateConfigNormalization';
 import { SAFE_MODE_HEAVY_POST_STAGES, useSafeMode } from '../lib/safeMode';
 import { compileCheckShader, scheduleGlslCompileCheck } from '../lib/glslInjection';
@@ -461,7 +484,9 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
   }
 
   return (
-    <EffectComposer>
+    <>
+      <PostFxSpanBegin />
+      <EffectComposer>
       {orderedPostFxStages.map((stage) => {
         switch (stage) {
           case 'brightness-contrast':
@@ -567,6 +592,8 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
             return null;
         }
       })}
-    </EffectComposer>
+      </EffectComposer>
+      <PostFxSpanEnd />
+    </>
   );
 };

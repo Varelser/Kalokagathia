@@ -18,6 +18,10 @@
 import { getGpuTimestampDiagState, type GpuTimestampDiagState } from './gpuTimestampDiag';
 import { buildPassTimingSnapshot, type PassTimingSnapshot } from './perfKit/perf-kit';
 import {
+  getGpuStateAccountingSnapshot,
+  type GpuStateAccountingSnapshot,
+} from './gpuStateAccounting';
+import {
   getLoafDiagReport,
   resetLoafDiag,
   startLoafObservation,
@@ -136,6 +140,10 @@ export interface KaloBenchSurface {
   passTiming: () => PassTimingSnapshot;
   /** Stage-2 audit C3: Long Animation Frames observation (lib/loafDiag.ts). */
   loafReport: () => LoafDiagReport;
+  /** CAND43-PREMISE-ACCOUNTING: physics-state byte totals (M1) and
+   * input arrival -> consumption delay samples (M2), from
+   * lib/gpuStateAccounting.ts. */
+  stateAccounting: () => GpuStateAccountingSnapshot;
 }
 
 const sharedBench = new Bench();
@@ -164,6 +172,7 @@ export function installBenchSurface(): void {
     gpuTiming: () => getGpuTimestampDiagState(),
     passTiming: () => buildPassTimingSnapshot(),
     loafReport: () => getLoafDiagReport(),
+    stateAccounting: () => getGpuStateAccountingSnapshot(),
   };
   // Stage-2 audit C3: LoAF observation lives and dies with
   // this diag surface. Unsupported platforms stay inert.

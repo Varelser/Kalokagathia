@@ -232,6 +232,7 @@ export const PARAMETER_CATALOG: ParameterCatalogEntry[] = [
   { key: 'gpgpuSphRadius', label: "Interaction Radius", tab: 'global', min: 5, max: 200, step: 5 },
   { key: 'gpgpuSphAdaptiveEnabled', label: "SPH Adaptive Grid (0=Off, 1=On)", tab: 'global', min: 0, max: 1, step: 1 },
   { key: 'gpgpuParticleSleepSpeed', label: "Particle Sleep Speed", tab: 'global', min: 0, max: 10, step: 0.05 },
+  { key: 'gpgpuSphAdaptiveAutoEnabled', label: "SPH Adaptive Grid Auto (0=Off, 1=On)", tab: 'global', min: 0, max: 1, step: 1 },
   { key: 'gpgpuGrainsSize', label: "Grain Size", tab: 'global', min: 1, max: 60, step: 0.5 },
   { key: 'gpgpuGrainsStiffness', label: "Grain Stiffness", tab: 'global', min: 0, max: 10, step: 0.1 },
   { key: 'gpgpuGrainsFriction', label: "Grain Friction", tab: 'global', min: 0, max: 2, step: 0.05 },

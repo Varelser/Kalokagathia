@@ -272,7 +272,8 @@ try {
     // stage6-liquid-fps (d) but missed this test; same value as
     // that pin.
     check('e invariance: the stage-6 liquid block keeps its sha256 pin (full-form value)',
-      sha256(liquidBlock) === '0c5e233d31f713b53111daf6bd7f72a0705b9e07037137dc2c9630fca595f7ac',
+      // Pin updated 2026-12-11 (GPUTIMER-02-WEBGL2 landed: the liquid block's cell-sort call was renamed to the timed wrapper runGrainsCellSortPassTimed (instrumentation only, same arguments); new block sha pinned here).
+      sha256(liquidBlock) === '04437f3f717be57bfbf0c3a5e88ccb97eb6f6971713769d3fea0c9ecdadf0823',
       sha256(liquidBlock));
     check('e invariance: the gated runner consumes none of the grammar modules',
       !passes.includes('decideAdaptiveStep') && !passes.includes('adaptiveStepParamsFromTolerance')
@@ -337,9 +338,11 @@ try {
 // re-pinned by BATCH3-U6-NEURAL-MATERIAL (landing integration, 2026-12-10): 1,993 -> 1,995 keys, fingerprint 4d1e743b -> 81625a54.
 // re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys, fingerprint 81625a54 -> 9fda9214.
 // re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys, fingerprint 9fda9214 -> 8d7f17df.
+// re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys, fingerprint 8d7f17df -> dc2e93fd.
+// re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys, fingerprint dc2e93fd -> d1471b2d.
     check('e invariance: the fingerprint record reads 1,899 keys / a6fb8b10 (GS-18-FLOOR added the opt-in floor key)',
-      record.keyCount === 1999 && record.keyCount === record.keys.length
-      && record.fingerprint === '8d7f17dfd62b11092f1f19c7645d0ee99e07cec1d7b8de1d587a752c03a82aa5',
+      record.keyCount === 2001 && record.keyCount === record.keys.length
+      && record.fingerprint === 'd1471b2d1e06195103df3cafe6fc7680205d66f13b9512351a2deed3971e9dfa',
       `keyCount=${record.keyCount} fingerprint=${record.fingerprint}`);
   }
 

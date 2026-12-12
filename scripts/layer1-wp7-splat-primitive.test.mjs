@@ -212,10 +212,12 @@ try {
 // re-pinned by BATCH3-U6-NEURAL-MATERIAL (landing integration, 2026-12-10): 1,993 -> 1,995 keys, fingerprint 4d1e743b -> 81625a54.
 // re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys, fingerprint 81625a54 -> 9fda9214.
 // re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys, fingerprint 9fda9214 -> 8d7f17df.
+// re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys, fingerprint 8d7f17df -> dc2e93fd.
+// re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys, fingerprint dc2e93fd -> d1471b2d.
   check('fingerprint record carries the six splat keys (1899 total)',
     ['gpgpuSplatEnabled', 'gpgpuSplatScale', 'gpgpuSplatOpacity', 'gpgpuSplatColor',
       'gpgpuSplatScaleAttr', 'gpgpuSplatOpacityAttr']
-      .every((k) => record.keys.includes(k)) && record.keyCount === 1999,
+      .every((k) => record.keys.includes(k)) && record.keyCount === 2001,
     `keyCount=${record.keyCount}`);
 
   // ── (f) plan wiring ────────────────────────────────────

@@ -186,7 +186,9 @@ const regByKey = new Map(registry.keys.map((k) => [k.key, k]));
 // re-pinned by BATCH3-U6-NEURAL-MATERIAL (landing integration, 2026-12-10): 1,993 -> 1,995 keys, fingerprint 4d1e743b -> 81625a54.
 // re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys, fingerprint 81625a54 -> 9fda9214.
 // re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys, fingerprint 9fda9214 -> 8d7f17df.
-check('registry holds 1999 keys', registry.keyCount === 1999 && registry.keys.length === 1999);
+// re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys, fingerprint 8d7f17df -> dc2e93fd.
+// re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys, fingerprint dc2e93fd -> d1471b2d.
+check('registry holds 2001 keys', registry.keyCount === 2001 && registry.keys.length === 2001);
 check('registry defaults for the seven keys', regByKey.get('gpgpuPbrSheen')?.default === 0
   && regByKey.get('gpgpuPbrSheenRoughness')?.default === 0.5
   && regByKey.get('gpgpuPbrAnisotropy')?.default === 0

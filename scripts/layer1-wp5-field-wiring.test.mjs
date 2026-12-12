@@ -502,7 +502,8 @@ const EXT_CFG = cfg({ gpgpuFieldInstances: INSTANCES_JSON, gpgpuFieldLayers: LAY
     // (liquidPass.setMaxSpeed) — the GS-17 pin follow-up reached
     // stage6-liquid-fps (d) but missed this test; same value as
     // that pin.
-    sha256(liquidBlock) === '0c5e233d31f713b53111daf6bd7f72a0705b9e07037137dc2c9630fca595f7ac', sha256(liquidBlock));
+    // Pin updated 2026-12-11 (GPUTIMER-02-WEBGL2 landed: the liquid block's cell-sort call was renamed to the timed wrapper runGrainsCellSortPassTimed (instrumentation only, same arguments); new block sha pinned here).
+    sha256(liquidBlock) === '04437f3f717be57bfbf0c3a5e88ccb97eb6f6971713769d3fea0c9ecdadf0823', sha256(liquidBlock));
   check('f passes: the field supply additions precede the liquid block',
     liquidStart > -1 && passes.indexOf('uColFieldExtBase') > -1 && passes.indexOf('uColFieldExtBase') < liquidStart);
   // Pin updated 2026-11-28 (Layer 1 WP9 phase D: the

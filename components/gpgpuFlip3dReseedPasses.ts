@@ -35,16 +35,52 @@ import { flip3dCurrentVelTexture, type Flip3dTargets } from './gpgpuFlip3dPasses
 // The guard's window length and threshold are mechanism
 // constants fixed by the GS-06 addendum approval (the D-bar
 // 40-step single form) — deliberately NOT config keys.
-// THETA_D was re-derived by the GS-06 recalibration (stage
-// C4): the execution-form value 0.003968715140779463 cells/s
-// (the midpoint of the live separation band), converted to
-// this file's comparison scale (P units per mask cell) by
-// dividing by 4.26667. The conversion assumes the live
-// denominator (mask cell count) is 32768 under the w = 1
-// P2G base; if that base ever disappears, this constant
-// must be re-derived (RECAL_C4_THETA_DERIVATION section 4).
+//
+// THETA_D premise block (FIX-R2-GS-GUARD, review 2 GS-4):
+// the threshold's derivation premises are named constants
+// below, so the dependency is checkable in code and pinned
+// by test, not only stated in prose. THETA_D itself — the
+// value the suppression comparison reads — is the
+// unchanged literal and is NOT recomputed from the premise
+// constants at runtime: the two recorded computations
+// agree to 1.1e-19 (the stage C4 record's figure), not
+// bit-for-bit, and the placed value is the record-form
+// midpoint exactly.
+//
+// Derivation (GS-06 recalibration, stage C4;
+// RECAL_C4_THETA_DERIVATION section 4): the live
+// separation band fixed the EXECUTION-form value
+// FLIP3D_RESEED_GUARD_THETA_D_EXEC (cells/s; the
+// Σd_all / 32768 form). On this file's comparison scale
+// (P units per mask cell) the value is the execution form
+// divided by the readback bridge
+// FLIP3D_RESEED_GUARD_READBACK_DIVISOR (the records
+// equate it to 60 / 14.0625), and it independently equals
+// the midpoint of the record-form band
+// [0.00017751750638126396, 0.0016828162624733523].
+//
+// PREMISE: the conversion lands on this scale only while
+// the live mask denominator is
+// FLIP3D_RESEED_GUARD_MASK_CELLS (32768), which is a
+// consequence of the w = 1 P2G base. If that base ever
+// disappears and the mask cell count changes, THETA_D
+// must be re-derived; the EXEC value is fixed by the
+// band's own definition and carries no denominator
+// dependency — the dependency rides on the conversion
+// alone. The compared quantity itself
+// (dNow = sums[0] / sums[1]) divides by the readback's
+// own mask count and is not fixed to 32768.
 export const FLIP3D_RESEED_GUARD_WINDOW = 40;
 export const FLIP3D_RESEED_GUARD_THETA_D = 0.0009301668844273081;
+/** Stage C4 execution-form derivation (cells/s). */
+export const FLIP3D_RESEED_GUARD_THETA_D_EXEC = 0.003968715140779463;
+/** Premise: the live mask-cell denominator under the
+ * w = 1 P2G base. */
+export const FLIP3D_RESEED_GUARD_MASK_CELLS = 32768;
+/** Premise: the readback bridge divisor from the
+ * execution form to this file's comparison scale (the
+ * records equate it to 60 / 14.0625). */
+export const FLIP3D_RESEED_GUARD_READBACK_DIVISOR = 4.26667;
 
 export interface Flip3dReseedState {
   /** Firing event counter (the hash phase; advances only on
@@ -60,6 +96,18 @@ export interface Flip3dReseedState {
   /** D values ring, indexed by step % window; null = the
    * step's D was undefined (no previous field / no liquid). */
   dRing: (number | null)[];
+  /** Stepped frames accumulated since the guard last
+   * (re)started — the (re-)enable edge empties the ring and
+   * resets this to 0, and every accumulation push advances
+   * it. The suppression judgment waits until this reaches
+   * the window length (FIX-R2-GS-RESEED): the window that
+   * closes is then always fully accumulated since the
+   * restart, matching the mirror's form F1, whose step
+   * counter IS the accumulation age. The absolute step
+   * number cannot express this after a mid-scene restart,
+   * because framesStepped keeps counting across the edge
+   * while the ring restarts empty. */
+  guardAge: number;
 }
 
 export const createFlip3dReseedState = (): Flip3dReseedState => ({
@@ -69,6 +117,7 @@ export const createFlip3dReseedState = (): Flip3dReseedState => ({
   guardWasOn: false,
   hasPrev: false,
   dRing: new Array<number | null>(FLIP3D_RESEED_GUARD_WINDOW).fill(null),
+  guardAge: 0,
 });
 
 export interface Flip3dReseedTargets {
@@ -256,9 +305,13 @@ export function runFlip3dReseedPasses(args: Flip3dReseedRunArgs): { fired: boole
   if (!state.wasEnabled || (guardEnabled && !state.guardWasOn)) {
     // (Re-)enable edge: the guard restarts from an empty
     // window and no previous field (the mirror's semantics
-    // for a stepper that starts accumulating now).
+    // for a stepper that starts accumulating now). The
+    // accumulation age restarts with the ring, so the
+    // first window closes a full window of steps later
+    // (FIX-R2-GS-RESEED).
     state.hasPrev = false;
     state.dRing.fill(null);
+    state.guardAge = 0;
   }
   state.wasEnabled = true;
   state.guardWasOn = guardEnabled;
@@ -274,10 +327,17 @@ export function runFlip3dReseedPasses(args: Flip3dReseedRunArgs): { fired: boole
     splatPoints.material = mat;
     simScene.add(splatPoints);
     simMesh.visible = false;
-    gl.setRenderTarget(target);
-    gl.render(simScene, simCamera);
-    simMesh.visible = true;
-    simScene.remove(splatPoints);
+    // The visibility restore and the scene removal are in
+    // a finally (FIX-R2-GS-RESEEDRESTORE): a render
+    // exception must not leave the sim mesh hidden and the
+    // splat points parented to the sim scene.
+    try {
+      gl.setRenderTarget(target);
+      gl.render(simScene, simCamera);
+    } finally {
+      simMesh.visible = true;
+      simScene.remove(splatPoints);
+    }
   };
   const fillRT = (target: THREE.WebGLRenderTarget, r: number, g: number, b: number, a: number) => {
     (M.flip3dReseedFillMat.uniforms.uValue.value as THREE.Vector4).set(r, g, b, a);
@@ -339,6 +399,12 @@ export function runFlip3dReseedPasses(args: Flip3dReseedRunArgs): { fired: boole
   // relies on the clear.
   const prevAutoClear = gl.autoClear;
   gl.autoClear = false;
+  // The renderer's current render target is saved and
+  // restored on every exit path too (FIX-R2-GS-
+  // RESEEDRESTORE): every draw below retargets the
+  // renderer, and the caller continues with whatever
+  // target was current before this runner ran.
+  const prevRenderTarget = gl.getRenderTarget();
   try {
     // ── Guard accumulation (every stepped frame) ──
     if (guardEnabled) {
@@ -352,6 +418,7 @@ export function runFlip3dReseedPasses(args: Flip3dReseedRunArgs): { fired: boole
       const sums = readTexel(reduceTo1x1(rt.guardWork, targets.atlasWidth, targets.atlasHeight));
       const dNow = state.hasPrev && sums[1] > 0 ? sums[0] / sums[1] : null;
       state.dRing[step % FLIP3D_RESEED_GUARD_WINDOW] = dNow;
+      state.guardAge += 1;
       M.flip3dReseedCopyMat.uniforms.uTex.value = flip3dCurrentVelTexture(targets);
       drawInto(M.flip3dReseedCopyMat, rt.prevVel);
       state.hasPrev = true;
@@ -360,7 +427,18 @@ export function runFlip3dReseedPasses(args: Flip3dReseedRunArgs): { fired: boole
     // ── Firing opportunity ──
     const interval = Math.min(240, Math.max(1, Math.round(config.gpgpuFlipReseedInterval || 10)));
     if (step % interval !== 0) return { fired: false };
-    if (guardEnabled && step >= FLIP3D_RESEED_GUARD_WINDOW) {
+    // Judgment gate (FIX-R2-GS-RESEED): the window must
+    // have closed SINCE the guard last (re)started — the
+    // accumulation age, not the absolute step. Gating on
+    // the absolute step let a mid-scene re-enable judge
+    // over the first few samples after the edge (the mean
+    // below divides by the non-null count only), breaking
+    // form F1's "no judgment before the first window
+    // closes". From a scene-start enable the age equals
+    // the step, so the original behaviour there is
+    // unchanged (the mirror's step-1 D is undefined too:
+    // both first windows close with 39 defined samples).
+    if (guardEnabled && state.guardAge >= FLIP3D_RESEED_GUARD_WINDOW) {
       let sum = 0;
       let cnt = 0;
       for (let t = step - FLIP3D_RESEED_GUARD_WINDOW + 1; t <= step; t++) {
@@ -477,7 +555,13 @@ export function runFlip3dReseedPasses(args: Flip3dReseedRunArgs): { fired: boole
     setPointsUniforms(fillSplat);
     fillSplat.uniforms.uTauTex.value = rt.tauFinal.texture;
     fillSplat.uniforms.uMode.value = 0;
-    for (let r = 0; r < Math.round(maxRemaining); r++) {
+    // Round cap (FIX-R2-GS-RESEEDRESTORE): each round
+    // elects at least one remaining candidate, so the
+    // round count can never legitimately exceed the
+    // particle count; the cap only binds on a corrupt
+    // readback, which must not spin the election.
+    const fillRounds = Math.min(Math.round(maxRemaining), texSize * texSize);
+    for (let r = 0; r < fillRounds; r++) {
       fillRT(rt.fill, 16777216, 0, 0, 1);
       fillSplat.uniforms.uStateTex.value = stateCur.texture;
       drawPoints(fillSplat, rt.fill);
@@ -570,7 +654,10 @@ export function runFlip3dReseedPasses(args: Flip3dReseedRunArgs): { fired: boole
       const capFillSplat = M.flip3dReseedFillSplatMat;
       capFillSplat.uniforms.uTauTex.value = rt.capTauFinal.texture;
       capFillSplat.uniforms.uMode.value = 1;
-      for (let r = 0; r < need; r++) {
+      // Round cap, same invariant as the pre-selection
+      // fill (FIX-R2-GS-RESEEDRESTORE).
+      const capFillRounds = Math.min(need, texSize * texSize);
+      for (let r = 0; r < capFillRounds; r++) {
         fillRT(rt.capFill, 16777216, 0, 0, 1);
         capFillSplat.uniforms.uStateTex.value = stateCur.texture;
         drawPoints(capFillSplat, rt.capFill);
@@ -614,6 +701,7 @@ export function runFlip3dReseedPasses(args: Flip3dReseedRunArgs): { fired: boole
     state.event = event + 1;
     return { fired: true };
   } finally {
+    gl.setRenderTarget(prevRenderTarget);
     gl.autoClear = prevAutoClear;
     splatPoints.material = originalPointsMaterial;
   }

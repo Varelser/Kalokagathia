@@ -668,15 +668,16 @@ export const ControlPanelRail: React.FC<{
             key={tab.id}
             onClick={() => onSelectTab(tab.id)}
             data-testid={`rail-tab-${tab.id}`}
+            aria-pressed={activeTab === tab.id}
             className={`flex w-8 shrink-0 flex-col items-center gap-0.5 rounded-md px-1 py-1.5 transition-colors min-[641px]:w-11 ${
               activeTab === tab.id
-                ? 'bg-[#f5f5f5] font-semibold text-black'
-                : 'text-[#a3a3a3] hover:bg-white/[0.08] hover:text-white'
+                ? 'font-semibold text-white'
+                : 'text-[#a3a3a3] hover:text-white focus-visible:text-white'
             }`}
             title={tab.id === 'ai' ? t('chrome.aiTabDescription') : tab.description}
           >
             <tab.icon size={15} />
-            <span className="hidden text-[9px] uppercase tracking-wider min-[641px]:block">{tab.shortLabel}</span>
+            <span className={`hidden text-[9px] uppercase tracking-wider min-[641px]:block ${activeTab === tab.id ? 'underline decoration-white/70 underline-offset-4' : ''}`}>{tab.shortLabel}</span>
           </button>
         ))}
       </div>
@@ -855,6 +856,17 @@ const MacroStrip: React.FC<{
  * BOTTOM edge — the slim transport bar (~48px): primary play/pause,
  * shuffle, reset, the macro mini-sliders, and the expand handle for the
  * detail sheet that opens upward above it.
+ *
+ * BOTTOMBAR-STOW: like the other edges, the bar stows when not
+ * hovered. `open` is the effective open state from the layout root
+ * (hovered on desktop, forced open below the desktop width, so the
+ * strip branch below never renders on small screens). Stowed, the
+ * bar returns a slim 18px strip that keeps only the play-state
+ * button — the same transport-play-toggle testid, so exactly one
+ * play control exists at any time — which stays clickable in the
+ * strip, plus a passive open hint (chevron) on the right. The strip
+ * carries the same mg-transportbar class, so it shares the bar's
+ * grid placement and margins and sits inside the 38px stowed track.
  */
 export const ControlPanelTransportBar: React.FC<{
   config: ParticleConfig;
@@ -864,6 +876,8 @@ export const ControlPanelTransportBar: React.FC<{
   glossBoost: number;
   isPlaying: boolean;
   isPublicLibrary: boolean;
+  /** BOTTOMBAR-STOW: effective open state (root-owned). */
+  open: boolean;
   onRandomize: () => void;
   onReset: () => void;
   onToggleExpanded: () => void;
@@ -877,6 +891,7 @@ export const ControlPanelTransportBar: React.FC<{
   glossBoost,
   isPlaying,
   isPublicLibrary,
+  open,
   onRandomize,
   onReset,
   onToggleExpanded,
@@ -884,6 +899,28 @@ export const ControlPanelTransportBar: React.FC<{
   updateConfig,
 }) => {
   const t = useT();
+  if (!open) {
+    return (
+      <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-transportbar ${MG_EDGE_PANEL_CLASS} ${mgFadeClass(faded)} flex h-[18px] shrink-0 items-center gap-2 px-3 sm:px-4`}>
+        <button
+          type="button"
+          onClick={togglePlay}
+          data-testid="transport-play-toggle"
+          className={`flex shrink-0 items-center justify-center gap-1.5 font-semibold transition-colors ${
+            isPlaying
+              ? 'text-white/85 hover:text-white'
+              : 'text-red-400 hover:text-red-300'
+          }`}
+          title={isPlaying ? 'Pause' : 'Play'}
+        >
+          {isPlaying ? <Pause size={12} /> : <Play size={12} />}
+          <span className="text-[10px] uppercase">{isPlaying ? 'Pause' : 'Play'}</span>
+        </button>
+        <span className="flex-1" />
+        <ChevronUp size={12} className="shrink-0 text-white/40" aria-hidden="true" />
+      </div>
+    );
+  }
   return (
   <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-transportbar ${MG_EDGE_PANEL_CLASS} ${mgFadeClass(faded)} flex h-12 shrink-0 items-center gap-2 px-3 sm:px-4`}>
     <button
@@ -1272,7 +1309,7 @@ export const ControlPanelFooter: React.FC<{
       </div>
     )}
     <div className="mg-footer-secondary mt-4 grid gap-3 lg:grid-cols-[1fr_auto] lg:items-center">
-      <div className="flex items-center justify-between rounded-lg bg-[#171717] px-3 py-2 text-[10px] uppercase tracking-[0.24em] text-white/45">
+      <div className="flex items-center justify-between px-3 py-2 text-[10px] uppercase tracking-[0.24em] text-white/45">
         <span>Transparent BG</span>
         <button
           onClick={() => updateConfig('exportTransparent', !config.exportTransparent)}
@@ -1282,7 +1319,7 @@ export const ControlPanelFooter: React.FC<{
           <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-black transition-all ${config.exportTransparent ? 'left-[18px]' : 'left-0.5'}`} />
         </button>
       </div>
-      <div className="flex items-center justify-between rounded-lg bg-[#171717] px-3 py-2 text-[10px] uppercase tracking-[0.24em] text-white/45 lg:justify-end lg:gap-4">
+      <div className="flex items-center justify-between px-3 py-2 text-[10px] uppercase tracking-[0.24em] text-white/45 lg:justify-end lg:gap-4">
         <span>Resolution</span>
         <div className="flex gap-3 font-mono">
           <button disabled={isPublicLibrary} onClick={() => updateConfig('exportScale', 1)} className={`${config.exportScale === 1 ? 'text-white underline' : ''} disabled:no-underline disabled:opacity-30`}>1x</button>
@@ -1293,7 +1330,7 @@ export const ControlPanelFooter: React.FC<{
       </div>
     </div>
     <div className="mg-footer-secondary mt-3 grid gap-3 sm:grid-cols-2">
-      <div className="flex items-center justify-between gap-3 rounded-lg bg-[#171717] px-3 py-2 text-[10px] uppercase tracking-[0.24em] text-white/45">
+      <div className="flex items-center justify-between gap-3 px-3 py-2 text-[10px] uppercase tracking-[0.24em] text-white/45">
         <span>Format</span>
         <span className="flex items-center gap-2">
           <select
@@ -1302,7 +1339,7 @@ export const ControlPanelFooter: React.FC<{
             disabled={isPublicLibrary}
             value={captureFormat}
             onChange={(event) => setCaptureFormat(event.target.value as CaptureImageFormat)}
-            className="rounded bg-white/10 px-1.5 py-1 font-mono text-[10px] normal-case tracking-normal text-white disabled:opacity-30"
+            className="px-1.5 py-1 font-mono text-[10px] normal-case tracking-normal text-white disabled:opacity-30"
           >
             {CAPTURE_IMAGE_FORMATS.map((format) => (
               <option key={format} value={format} className="bg-[#171717]">
@@ -1329,7 +1366,7 @@ export const ControlPanelFooter: React.FC<{
           )}
         </span>
       </div>
-      <div className="flex items-center justify-between gap-3 rounded-lg bg-[#171717] px-3 py-2 text-[10px] uppercase tracking-[0.24em] text-white/45">
+      <div className="flex items-center justify-between gap-3 px-3 py-2 text-[10px] uppercase tracking-[0.24em] text-white/45">
         <span>Aspect</span>
         <select
           data-testid="deck-capture-aspect"
@@ -1337,7 +1374,7 @@ export const ControlPanelFooter: React.FC<{
           disabled={isPublicLibrary}
           value={captureAspect}
           onChange={(event) => setCaptureAspect(event.target.value as CaptureAspectPreset)}
-          className="rounded bg-white/10 px-1.5 py-1 font-mono text-[10px] normal-case tracking-normal text-white disabled:opacity-30"
+          className="px-1.5 py-1 font-mono text-[10px] normal-case tracking-normal text-white disabled:opacity-30"
         >
           {CAPTURE_ASPECT_PRESETS.map((preset) => (
             <option key={preset} value={preset} className="bg-[#171717]">

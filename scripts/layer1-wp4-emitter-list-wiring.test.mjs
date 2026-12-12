@@ -421,7 +421,8 @@ const cfg = (over) => ({ ...M.DEFAULT_CONFIG, ...over });
     // (liquidPass.setMaxSpeed) — the GS-17 pin follow-up reached
     // stage6-liquid-fps (d) but missed this test; same value as
     // that pin.
-    sha256(liquidBlock) === '0c5e233d31f713b53111daf6bd7f72a0705b9e07037137dc2c9630fca595f7ac');
+    // Pin updated 2026-12-11 (GPUTIMER-02-WEBGL2 landed: the liquid block's cell-sort call was renamed to the timed wrapper runGrainsCellSortPassTimed (instrumentation only, same arguments); new block sha pinned here).
+    sha256(liquidBlock) === '04437f3f717be57bfbf0c3a5e88ccb97eb6f6971713769d3fea0c9ecdadf0823');
 }
 
 console.log(`layer1-wp4-emitter-list-wiring: ${checks - failures}/${checks} checks passed`);

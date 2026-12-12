@@ -52,8 +52,11 @@ export interface ShellEdgeState {
 }
 
 /** Edges that can report hover: the three pinnable edges plus the
- *  bottom sheet (whose pin is App-owned isOpen, so it only hovers). */
-export type ShellHoverEdge = keyof ShellEdgeState | 'sheet';
+ *  bottom sheet (whose pin is App-owned isOpen, so it only hovers)
+ *  and the transport bar (BOTTOMBAR-STOW: it stows to a slim strip
+ *  and opens on hover like the other edges, but has no pin — the
+ *  bottom edge's pinned-open surface is the sheet, via isOpen). */
+export type ShellHoverEdge = keyof ShellEdgeState | 'sheet' | 'transport';
 
 const EDGE_PINS_STORAGE_KEY = 'kalokagathia.edgePins.v1';
 const loadEdgePins = (): ShellEdgeState => {
@@ -180,12 +183,14 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   const cpuFallback = useCpuFallback();
   // UI shell stage 2: the root owns the pin state (persisted in
   // kalokagathia.edgePins.v1) and the transient hover state for all
-  // four edges; the effective open state handed to the deck and used
+  // edges; the effective open state handed to the deck and used
   // for the grid tracks is pinned OR hovered. The sheet's pin is the
-  // App-owned isOpen (controlPanelProps), so the sheet only gains a
-  // hover term here. Plain setState on toggle — layout open/close
-  // does not run inside a View Transition (stage-1 sheet decision 6);
-  // the grid track transition animates instead.
+  // App-owned isOpen (controlPanelProps); its hover record is kept
+  // (the deck still reports it for the auto-fade) but, since
+  // BOTTOMBAR-STOW, it no longer opens the sheet. Plain setState on
+  // toggle — layout open/close does not run inside a View Transition
+  // (stage-1 sheet decision 6); the grid track transition animates
+  // instead.
   const [edgePins, setEdgePins] = React.useState<ShellEdgeState>(loadEdgePins);
   // REVIEW2-S5-CLEANUP (C-3): the pins persistence write lives in
   // the event handlers, not inside the setEdgePins updater —
@@ -208,6 +213,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     rail: false,
     shelf: false,
     sheet: false,
+    transport: false,
   });
   const edgeCloseTimers = React.useRef<Partial<Record<ShellHoverEdge, number>>>({});
   const handleEdgeHoverChange = React.useCallback((edge: ShellHoverEdge, hovering: boolean) => {
@@ -257,7 +263,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     });
     edgeCloseTimers.current = {};
     setTopPanelOpen(false);
-    setEdgeHover({ header: false, rail: false, shelf: false, sheet: false });
+    setEdgeHover({ header: false, rail: false, shelf: false, sheet: false, transport: false });
     const pins = edgePinsRef.current;
     if (pins.header || pins.rail || pins.shelf) {
       const next: ShellEdgeState = { header: false, rail: false, shelf: false };
@@ -287,9 +293,30 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     rail: edgePins.rail || edgeHover.rail,
     shelf: edgePins.shelf || edgeHover.shelf,
   };
+  // BOTTOMBAR-STOW: the transport bar stows like the other edges.
+  // Its open state is hover-only on desktop (no pin), and below the
+  // desktop width it is forced open — the strip is never rendered
+  // there, so the full bar stays permanently visible exactly as
+  // before (the decided mobile form). The width is subscribed via
+  // matchMedia so crossing the 641px boundary re-derives it.
+  const [desktopWidth, setDesktopWidth] = React.useState<boolean>(
+    () => typeof window === 'undefined' || window.matchMedia('(min-width: 641px)').matches,
+  );
+  React.useEffect(() => {
+    const mq = window.matchMedia('(min-width: 641px)');
+    const onChange = () => setDesktopWidth(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  const transportOpen = edgeHover.transport || !desktopWidth;
   const [sheetHeightVh, setSheetHeightVh] = React.useState<number | null>(loadSheetHeight);
   const [sheetDragging, setSheetDragging] = React.useState(false);
-  const sheetOpen = controlPanelProps.isOpen || edgeHover.sheet;
+  // BOTTOMBAR-STOW: the sheet opens only through its own controls
+  // (the transport bar's 詳細 toggle, the rail tabs, B, the palette);
+  // the stage-2 bottom-hover peek is removed — hovering the bottom
+  // edge now raises the transport bar itself.
+  const sheetOpen = controlPanelProps.isOpen;
   // Delayed follow (stage-1 sheet, item 4): while the grid tracks
   // animate (0.22s) the scene wrapper keeps its current pixel size, so
   // the WebGL / CPU canvases are not re-allocated mid-animation; when
@@ -299,7 +326,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // freeze alive until 280ms after the last move.
   const sceneFreezeRef = React.useRef<HTMLDivElement>(null);
   const [frozenSceneSize, setFrozenSceneSize] = React.useState<{ width: number; height: number } | null>(null);
-  const layoutSignature = `${edges.header}|${edges.rail}|${edges.shelf}|${sheetOpen}|${sheetHeightVh}|${topPanelOpen}`;
+  const layoutSignature = `${edges.header}|${edges.rail}|${edges.shelf}|${sheetOpen}|${sheetHeightVh}|${topPanelOpen}|${transportOpen}`;
   const layoutSignatureRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (layoutSignatureRef.current === layoutSignature) return;
@@ -338,12 +365,18 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // 12 + 26 (w-[26px] strip) + 8 = 46px, shelf 8 + 30 (handle) + 12
   // = 50px. The sheet track
   // mirrors the panel height rule (min(--mg-sheet-h, 880px)) plus its
-  // 8px top margin. The transport track is permanently 68px
+  // 8px top margin. The transport track was permanently 68px
   // (8 + 48 + 12), sheet open or closed (S2-E2-FIX, 2026-12-02): the
   // stage-1 form made it in-flow only while the sheet was open and let
   // the scene cell span down over it while closed, which the E-2 rule
   // (the transport never overlaps the canvas, even stowed) forbids —
   // the shipcheck measured a 48.0px overlap on the real GPU.
+  // BOTTOMBAR-STOW keeps that rule and gives the transport the same
+  // stowed form as the other edges: open it is 68px (8 + 48 + 12);
+  // stowed the track is sized to the strip plus its margins,
+  // 8 + 18 (h-[18px] strip) + 12 = 38px, so the strip sits inside
+  // its own track and the scene cell grows by 30px instead of being
+  // covered.
   const shellTrackStyle = {
     // Stage 3c: the top track grows by the top panel's height when
     // the panel is open (measured in the stage-3 probe; the panel is
@@ -352,7 +385,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     '--mg-track-rail': edges.rail ? '72px' : '46px',
     '--mg-track-shelf': edges.shelf ? '340px' : '50px',
     '--mg-track-sheet': sheetOpen ? `calc(min(${sheetHeightVh != null ? `${sheetHeightVh}dvh` : '30dvh'}, 880px) + 8px)` : '0px',
-    '--mg-track-transport': '68px',
+    '--mg-track-transport': transportOpen ? '68px' : '38px',
     ...(config.backgroundHex ? { backgroundColor: config.backgroundHex } : {}),
   } as React.CSSProperties;
   // Safe mode (Phase 15, Abyssal B): boot the crash-flag ladder
@@ -572,7 +605,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
             onEdgeHoverChange: handleEdgeHoverChange,
             topPanelOpen,
             onToggleTopPanel: toggleTopPanel,
-            sheetPeekOpen: edgeHover.sheet,
+            transportOpen,
             sheetHeightVh,
             onSheetHeightVhChange: setSheetHeightVh,
             onSheetDragActiveChange: setSheetDragging,

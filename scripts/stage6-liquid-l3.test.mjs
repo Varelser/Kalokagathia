@@ -186,10 +186,13 @@ try {
     passes.includes('&& dt > 0 && !config.gpgpuVerletEnabled;'));
   check('(vi) the contact replay suppresses while the solve stands',
     passes.includes('if (!liquidIntegrate && contactReplayEnabled({'));
+  // Pin tracking 2026-12-11 (GPUTIMER-02-WEBGL2 landed): the three sort build
+  // sites now call the timed wrapper runGrainsCellSortPassTimed, so the (vi)
+  // site count follows the timed call form (offsets unchanged in intent).
   const rebuildIdx = passes.indexOf('posTexture: posIn.texture,', solveIdx);
   check('(vi) the frame sort is rebuilt from the frame-start positions after the solve',
     rebuildIdx > solveIdx && rebuildIdx < contactIdx
-    && count(passes, 'runGrainsCellSortPass({') === 3,
+    && count(passes, 'runGrainsCellSortPassTimed({') === 3,
     `rebuild=${rebuildIdx} solve=${solveIdx} contact=${contactIdx}`);
   const liquidStart = passes.lastIndexOf(' // Liquid solver (Limit plan stage 6, L1-2)');
   const liquidBlock = passes.slice(liquidStart, passes.indexOf('export const SDF_SHAPE_IDS'));

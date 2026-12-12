@@ -70,7 +70,7 @@ check('registry holds the 4 hair keys with the sheet defaults',
   byKey.get('gpgpuHairMelanin')?.default === 0.6 &&
   byKey.get('gpgpuHairPheomelanin')?.default === 0 &&
   byKey.get('gpgpuHairTilt')?.default === -2 &&
-  reg.keyCount === 1999, `keyCount=${reg.keyCount}`); // re-pinned by PBR-NEXT1-STAGE1 (landing integration, 2026-12-09): 1,982 -> 1,984 keys; re-pinned by GS14-10M-RA (landing integration, 2026-12-09): 1,984 -> 1,985 keys; re-pinned by BATCH3-U1-BLENDER-DYNAMIC-PAINT (landing integration, 2026-12-10): 1,985 -> 1,993 keys; re-pinned by BATCH3-U6-NEURAL-MATERIAL (landing integration, 2026-12-10): 1,993 -> 1,995 keys; re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys; re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys
+  reg.keyCount === 2001, `keyCount=${reg.keyCount}`); // re-pinned by PBR-NEXT1-STAGE1 (landing integration, 2026-12-09): 1,982 -> 1,984 keys; re-pinned by GS14-10M-RA (landing integration, 2026-12-09): 1,984 -> 1,985 keys; re-pinned by BATCH3-U1-BLENDER-DYNAMIC-PAINT (landing integration, 2026-12-10): 1,985 -> 1,993 keys; re-pinned by BATCH3-U6-NEURAL-MATERIAL (landing integration, 2026-12-10): 1,993 -> 1,995 keys; re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys; re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys; re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys; re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

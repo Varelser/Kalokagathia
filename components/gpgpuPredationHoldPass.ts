@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  registerGpuState,
+  renderTargetBytes,
+  unregisterGpuState,
+} from '../lib/gpuStateAccounting';
 import { DM_HASH11_GLSL } from '../lib/gpgpuRandom';
 import {
   REP_PREY_FUNCTION_LINES,
@@ -137,6 +142,9 @@ export class GpgpuPredationHoldPass {
   constructor(texSize: number) {
     this.rtA = makeTarget(texSize);
     this.rtB = makeTarget(texSize);
+    // CAND43-PREMISE-ACCOUNTING (M1): the predation-hold state ping-pong.
+    registerGpuState('predation:a', 'solver-state', renderTargetBytes(this.rtA));
+    registerGpuState('predation:b', 'solver-state', renderTargetBytes(this.rtB));
     this.current = this.rtA;
     this.mat = new THREE.ShaderMaterial({
       uniforms: {
@@ -220,6 +228,8 @@ export class GpgpuPredationHoldPass {
   dispose(): void {
     this.rtA.dispose();
     this.rtB.dispose();
+    unregisterGpuState('predation:a');
+    unregisterGpuState('predation:b');
     this.mat.dispose();
     this.initMat.dispose();
     this.geo.dispose();

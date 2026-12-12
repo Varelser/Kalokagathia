@@ -38,6 +38,7 @@ import { getColumnSupply, resolvePathAsset } from '../lib/gpgpuPathAssets';
 import { resolvePathFollow } from '../lib/gpgpuPathFollow';
 import { getFlowFieldTexture, resolveNoiseFieldDomainRadius } from '../lib/mapSourceSupply';
 import { getOceanTexture } from '../lib/gpgpuOceanSupply';
+import { beginWebGL2Span, endWebGL2Span, resumeWebGL2Span, suspendWebGL2Span } from '../lib/perfKit/perf-kit';
 import { OCEAN_SUPPLY_BUOYANCY, resolveOceanParams } from '../lib/gpgpuOcean';
 import { resolveMergedSupplyPlan } from '../lib/gpgpuMergedSupply';
 import { normalizeAttrSlot, resolveAttrConsumers, resolveAttrDynInterval } from '../lib/gpgpuAttributes';
@@ -532,6 +533,26 @@ export function runGrainsCellSortPass(args: {
     }
   }
   return current.texture;
+}
+
+// GPUTIMER-02: the cell-sort build runs INSIDE runSimulationPasses
+// (the webgl2.sim-core span), and WebGL2 timer queries cannot nest
+// — so the timed entry below segments the outer span explicitly:
+// suspend it, measure the build flat as webgl2.cellbuild, then
+// resume the outer span as a new segment. Every span call is a
+// no-op while the diag span timing is unarmed, so the unarmed
+// path is the stock call with the stock arguments.
+function runGrainsCellSortPassTimed(
+  args: Parameters<typeof runGrainsCellSortPass>[0],
+): ReturnType<typeof runGrainsCellSortPass> {
+  const outer = suspendWebGL2Span();
+  beginWebGL2Span('webgl2.cellbuild');
+  try {
+    return runGrainsCellSortPass(args);
+  } finally {
+    endWebGL2Span();
+    resumeWebGL2Span(outer);
+  }
 }
 
 // Cross-frame cell-sort reuse (design A, stage 1): one
@@ -1165,6 +1186,7 @@ export function runSimulationPasses(args: {
         sphRestDensity: config.gpgpuSphRestDensity,
         sphAdaptiveEnabled: config.gpgpuSphAdaptiveEnabled,
         particleSleepSpeed: config.gpgpuParticleSleepSpeed,
+        sphAdaptiveAutoEnabled: config.gpgpuSphAdaptiveAutoEnabled,
         vFieldEnabled: config.gpgpuVFieldEnabled,
         vFieldType: { dipole: 0, saddle: 1, spiral: 2, source: 3, abc: 4, gyre: 5, worley: 6 }[config.gpgpuVFieldType] ?? 3,
         vFieldStrength: config.gpgpuVFieldStrength,
@@ -1540,7 +1562,7 @@ export function runSimulationPasses(args: {
     ? null
     : sortDecision === 'reuse'
       ? (sortReuseState!.tex as THREE.Texture)
-      : runGrainsCellSortPass({
+      : runGrainsCellSortPassTimed({
         gl,
         simScene,
         simCamera,
@@ -2385,7 +2407,7 @@ export function runSimulationPasses(args: {
     // build returned (grainsCellTex) — the bindings below
     // need no change.
     if (grainsCellTex && !liquidFrameSort) {
-      runGrainsCellSortPass({
+      runGrainsCellSortPassTimed({
         gl,
         simScene,
         simCamera,
@@ -2443,6 +2465,9 @@ export function runSimulationPasses(args: {
   // of the FLIP half extent, a mechanism quantity, never
   // a scene number.
   if (posSimMat.uniforms.uDomainFloorY) posSimMat.uniforms.uDomainFloorY.value = -flip3dHalfExtent(config);
+  // Domain floor stop (FIX-R2-GS-FLOORVEL): the velocity
+  // material's matching uniform, same value, same guard.
+  if (velSimMat.uniforms.uDomainFloorY) velSimMat.uniforms.uDomainFloorY.value = -flip3dHalfExtent(config);
   // GS-19 physics mode (N-Body): read only by the position
   // fragment's physics variant; the gate is true only
   // while the acceleration pass ran for this step (the
@@ -3677,7 +3702,7 @@ function runLiquidSolveStep(args: {
     // first-substep break did.
     let supply: LiquidSortSupply | null = args.frameSort ?? null;
     if (!supply) {
-      const sortTex = runGrainsCellSortPass({
+      const sortTex = runGrainsCellSortPassTimed({
         gl,
         simScene,
         simCamera,

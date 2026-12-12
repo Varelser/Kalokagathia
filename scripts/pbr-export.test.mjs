@@ -41,10 +41,12 @@ await build({ entryPoints: [ENTRY], bundle: true, platform: 'node', format: 'esm
 const M = await import(BUNDLE);
 try { rmSync(ENTRY); rmSync(BUNDLE); } catch {}
 
-// --- no new keys ---
+// --- registry total ---
 // re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys (the 3 crowd ORCA keys).
 // re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys (the 1 particle sleep speed key).
-check('registry total stays 1999 keys (unit adds none)', M.KEY_REGISTRY.length === 1999, `got ${M.KEY_REGISTRY.length}`);
+// re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys (export wiring unit 4 adds the 1 format key; units 1-3 added none).
+// re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys (the 1 SPH adaptive grid auto key).
+check('registry total is 2001 keys (units 1-3 added none, unit 4 adds the format key)', M.KEY_REGISTRY.length === 2001, `got ${M.KEY_REGISTRY.length}`);
 
 // --- event contract ---
 check('request event name', M.PBR_EXPORT_POSITIONS_REQUEST_EVENT === 'kalokagathia:pbr-export-positions-request');
@@ -228,7 +230,7 @@ check('radius scales with size', near(M.pbrExportParticleRadius({ gpgpuSize: 3, 
     capSrc.includes('aovChannels: string[]') && capSrc.includes('aovChannels: []'));
   const sceneSrc = readFileSync(join(ROOT, 'components/sceneCapture.tsx'), 'utf8');
   check('sceneCapture uses the set export and suffixes AOV files',
-    sceneSrc.includes('renderPbrExportSet({') && sceneSrc.includes('aov.suffix'));
+    sceneSrc.includes('renderPbrExportSet(req)') && sceneSrc.includes('aov.suffix'));
   const footerSrc = readFileSync(join(ROOT, 'components/controlPanelChrome.tsx'), 'utf8');
   check('footer has the AOV checkboxes',
     footerSrc.includes('deck-pbr-aov') && footerSrc.includes('deck-pbr-aov-') && footerSrc.includes('diffuse') && footerSrc.includes('id'));

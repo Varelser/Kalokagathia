@@ -52,6 +52,8 @@
 // part of this wiring).
 
 /** Slot value written to spawnResults when the stack is empty. */
+import { registerGpuState, unregisterGpuState } from './gpuStateAccounting';
+
 export const FREELIST_SPAWN_FAIL = 0xffffffff;
 
 /** Default per-batch op cap (spawn / despawn staging size). */
@@ -413,6 +415,22 @@ export function createWebgpuFreeList(
       })),
     });
   }
+  // CAND43-PREMISE-ACCOUNTING (M1): the free-list state as one
+  // aggregate entry (the two 16-byte params blocks are uniform-
+  // class control buffers and stay unregistered).
+  registerGpuState(
+    'wgpu:freeList',
+    'solver-state',
+    countersBuf.size
+      + freeStackBuf.size
+      + generationsBuf.size
+      + aliveFlagsBuf.size
+      + spawnResultsBuf.size
+      + despawnOpsBuf.size
+      + despawnStatusBuf.size
+      + aliveListBuf.size
+      + indirectArgsBuf.size,
+  );
   return {
     capacity,
     maxBatch,
@@ -444,6 +462,7 @@ export function destroyWebgpuFreeList(fl: WebgpuFreeListState): void {
   fl.despawnStatusBuf.destroy();
   fl.aliveListBuf.destroy();
   fl.indirectArgsBuf.destroy();
+  unregisterGpuState('wgpu:freeList');
 }
 
 function encodePass(

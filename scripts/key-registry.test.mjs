@@ -232,13 +232,21 @@ try { unlinkSync(BUNDLE); } catch {}
 // 1998 → 1999 (the 1 particle sleep speed key; the increment is the
 // unit's own legitimate registration, recorded in
 // CGROUP_C7_SLEEPSPEED_KEY_INTEGRATION_RECORD.md).
-check('registry key count is 1999', M.KEY_REGISTRY_KEY_COUNT === 1999 && M.KEY_REGISTRY.length === 1999,
+// PIN RE-RECORDED by PBR-EXPORT4 (landing integration, 2026-12-11):
+// 1999 → 2000 (the 1 PT export format key; the increment is the
+// unit's own legitimate registration, recorded in
+// PBR_EXPORT4_INTEGRATION_RECORD.md).
+// PIN RE-RECORDED by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11):
+// 2000 → 2001 (the 1 SPH adaptive grid auto key; the increment is the
+// unit's own legitimate registration, recorded in
+// CGROUP_C6_SPH_GRID_AUTO_INTEGRATION_RECORD.md).
+check('registry key count is 2001', M.KEY_REGISTRY_KEY_COUNT === 2001 && M.KEY_REGISTRY.length === 2001,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (8d7f17df…)', M.KEY_REGISTRY_FINGERPRINT === '8d7f17dfd62b11092f1f19c7645d0ee99e07cec1d7b8de1d587a752c03a82aa5');
+check('fingerprint matches the product record (d1471b2d…)', M.KEY_REGISTRY_FINGERPRINT === 'd1471b2d1e06195103df3cafe6fc7680205d66f13b9512351a2deed3971e9dfa');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 {
   const e = M.getKeyEntry('screenScanlineEnabled');

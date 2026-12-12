@@ -107,7 +107,10 @@ const passes = read('components/gpgpuSimulationPasses.ts');
 check('(iii) material initialises uDomainFloorY from -flip3dHalfExtent(config)',
   assets.includes('uDomainFloorY: { value: -flip3dHalfExtent(config) }'));
 check('(iii) both position build sites resolve domainFloor from flip3dActive(config)',
-  count(assets, 'domainFloor: flip3dActive(config)') === 2,
+  // FIX-R2-GS-FLOORVEL added the third site: the velocity
+  // variant options resolve the same option from the same
+  // predicate for the velocity pass's floor stop.
+  count(assets, 'domainFloor: flip3dActive(config)') === 3,
   `occurrences: ${count(assets, 'domainFloor: flip3dActive(config)')}`);
 check('(iii) position variant key carries the flip3dActive bit',
   assets.includes('flip3dActive(c)'));

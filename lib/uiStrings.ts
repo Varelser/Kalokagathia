@@ -2022,6 +2022,7 @@ const UI_STRINGS_PLAY = {
   'play.tools.bakeDestLabel': { ja: '保存先（v2.1時）', en: 'Destination (for v2.1)' },
   'play.tools.bakeDestFile': { ja: 'ファイル', en: 'File' },
   'play.tools.bakeDestOpfs': { ja: 'OPFS', en: 'OPFS' },
+  'play.tools.bakeActivityDeriveLabel': { ja: '活性情報を導出して付ける（v2.1時）', en: 'Derive and attach activity info (for v2.1)' },
   'play.tools.bakeDestOpfsUnsupported': {
     ja: 'このブラウザでは OPFS への書き込みに対応していないため、保存先はファイルになります（OPFS からの読み込みは可能です）。',
     en: 'This browser does not support writing to OPFS, so saves go to files instead (loading from OPFS still works).',
@@ -2087,6 +2088,7 @@ const UI_STRINGS_PLAY = {
   'play.tools.playbackActiveNote': { ja: ' / 専用再生路で表示中', en: ' / showing on the dedicated playback path' },
   'play.tools.playbackStopButton': { ja: '専用再生を停止', en: 'Stop dedicated playback' },
   'play.tools.playbackShowFrameButton': { ja: 'このフレームを専用再生路で表示（姿勢つき）', en: 'Show this frame on the dedicated playback path (with posture)' },
+  'play.tools.playbackActivityApplyLabel': { ja: '活性を再生に適用する', en: 'Apply activity to playback' },
   'play.tools.noHeldPlaybackCache': {
     ja: '保持中の v2 状態キャッシュ／v2.1 ベイクはありません。姿勢（Orient）を有効にして「撮影して保存」するか、v2 形式の状態キャッシュ（.json＋.bin）／v2.1 ベイク（.json＋チャンク）を上のボタンで読んでください。',
     en: 'No v2 state cache / v2.1 bake is held. Enable posture (Orient) and “Capture and save”, or load a v2 state cache (.json + .bin) / v2.1 bake (.json + chunks) with the button above.',

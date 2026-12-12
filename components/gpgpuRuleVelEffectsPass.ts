@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  registerGpuState,
+  renderTargetBytes,
+  unregisterGpuState,
+} from '../lib/gpuStateAccounting';
 import type { GpgpuRuleEvalBindings } from './gpgpuRuleEvalPass';
 
 /**
@@ -132,6 +137,8 @@ export class GpgpuRuleVelEffectsPass {
   constructor(texSize: number, fragmentA: string, fragmentB: string, fragmentC: string) {
     this.texSize = texSize;
     this.rt = makeCarrierTarget(texSize);
+    // CAND43-PREMISE-ACCOUNTING (M1): the velocity-effects carrier state.
+    registerGpuState('ruleVelFx', 'solver-state', renderTargetBytes(this.rt));
     this.matA = makeMaterial(fragmentA);
     this.matB = makeMaterial(fragmentB);
     this.matC = makeMaterial(fragmentC);
@@ -219,6 +226,7 @@ export class GpgpuRuleVelEffectsPass {
 
   dispose(): void {
     this.rt.dispose();
+    unregisterGpuState('ruleVelFx');
     this.matA.dispose();
     this.matB.dispose();
     this.matC.dispose();

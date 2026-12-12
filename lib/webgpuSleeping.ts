@@ -92,6 +92,7 @@ import {
   createEntryPointBindGroupLayout,
   type FreeListBindingDecl,
 } from './webgpuFreeList';
+import { registerGpuState, unregisterGpuState } from './gpuStateAccounting';
 
 /** Particle Sleeping configuration. Field-for-field the
  * CPU core's ParticleSleepConfig (lib/particleSleeping.ts);
@@ -529,6 +530,10 @@ export function createWebgpuSleeping(
       })),
     });
   }
+  // CAND43-PREMISE-ACCOUNTING (M1): the sleep state and its
+  // counters are solver state (the params block is a uniform-
+  // class control buffer and stays unregistered).
+  registerGpuState('wgpu:sleeping', 'solver-state', sleepStateBuf.size + countersBuf.size);
   return {
     capacity,
     config: { ...config },
@@ -544,6 +549,7 @@ export function destroyWebgpuSleeping(sl: WebgpuSleepingState): void {
   sl.paramsBuf.destroy();
   sl.sleepStateBuf.destroy();
   sl.countersBuf.destroy();
+  unregisterGpuState('wgpu:sleeping');
 }
 
 function encodePass(

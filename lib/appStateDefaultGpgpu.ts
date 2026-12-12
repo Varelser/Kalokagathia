@@ -347,6 +347,7 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   // through the wiring. Default 2.5 = the value the internal
   // constant carried, so default behaviour is unchanged.
   gpgpuParticleSleepSpeed: 2.5,
+  gpgpuSphAdaptiveAutoEnabled: false,
   gpgpuSphPressure: 3.0,
   gpgpuSphViscosity: 0.5,
   gpgpuSphRadius: 40.0,
@@ -1507,6 +1508,7 @@ f 8 1 105`,
   gpgpuPbrRenderAdaptiveTau: 0.03,
   gpgpuPbrRenderDenoise: false,
   gpgpuPbrRenderBvh: false,
+  gpgpuPbrExportFormat: 'png' as const,
   gpgpuSubgroupsFastPath: false,
   gpgpuF16Storage: false,
   gpgpuPbrRenderStrandCurves: false,

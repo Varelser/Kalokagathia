@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { buildDensityFragment, DENSITY_SAMPLES } from '../lib/gpgpuDensity';
+import {
+  registerGpuState,
+  renderTargetBytes,
+  unregisterGpuState,
+} from '../lib/gpuStateAccounting';
 
 /**
  * Density supply pass (Phase 22 stage 1).
@@ -37,6 +42,9 @@ export class GpgpuAttrDensityPass {
       depthBuffer: false,
       stencilBuffer: false,
     });
+    // CAND43-PREMISE-ACCOUNTING (M1): the density texture is
+    // physics input state for the attribute passes.
+    registerGpuState('attr:density', 'attribute', renderTargetBytes(this.rt));
     this.mat = new THREE.ShaderMaterial({
       uniforms: {
         uPosTex: { value: null as THREE.Texture | null },
@@ -76,6 +84,7 @@ export class GpgpuAttrDensityPass {
 
   dispose(): void {
     this.rt.dispose();
+    unregisterGpuState('attr:density');
     this.mat.dispose();
     this.geo.dispose();
   }

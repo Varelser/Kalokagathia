@@ -27,6 +27,13 @@
  *   - header 0x18 posProfile keeps the spec enum family
  *     value 1 ("u16"); the AoS/SoA distinction lives in
  *     positionLayout above so the enum is never misread.
+ *   - header 0x25: chunk kind (4D unit 1). 0 = frame chunk
+ *     (every pre-4D chunk carries 0 there), 1 = activity
+ *     chunk: a single bake-global chunk whose payload is
+ *     the per-element activity interval lists the
+ *     manifest's `activity` declaration names. The frame
+ *     reader refuses a non-zero kind byte, so an activity
+ *     chunk can never be misread as frames.
  *
  * The chunk layer never reinterprets frame bytes: a frame's
  * logical bytes are split into channel blocks purely by the
@@ -45,7 +52,7 @@
  * never looks inside a segment beyond its header.
  */
 
-import type { BakeV21Manifest } from './gpgpuStateCacheV21';
+import type { BakeV21ActivitySpec, BakeV21Manifest } from './gpgpuStateCacheV21';
 import {
   BAKE_V21_CODEC_VERSION_DELTA,
   bakeV21OrientationBytes,
@@ -78,6 +85,17 @@ export const BAKE_V21_CHUNK_MAGIC = 'MSBK';
 export const BAKE_V21_CHUNK_HEADER_BYTES = 64;
 export const BAKE_V21_CHUNK_DIR_ENTRY_BYTES = 64;
 export const BAKE_V21_CHUNK_ALIGNMENT = 16;
+
+/** Header byte 0x25: chunk kind. 0 = frame chunk (the only
+ *  kind before 4D), 1 = activity chunk (4D unit 1). */
+const BAKE_V21_CHUNK_KIND_FRAME = 0;
+const BAKE_V21_CHUNK_KIND_ACTIVITY = 1;
+const CHUNK_KIND_OFFSET = 0x25;
+/** chunkIndex value of the activity chunk: it is not part
+ *  of the frame-chunk sequence. */
+const BAKE_V21_ACTIVITY_CHUNK_INDEX = 0xffffffff;
+/** File name of the activity chunk in a bake file set. */
+export const BAKE_V21_ACTIVITY_FILE_NAME = 'activity.bin';
 
 const align16 = (n: number): number => Math.ceil(n / BAKE_V21_CHUNK_ALIGNMENT) * BAKE_V21_CHUNK_ALIGNMENT;
 
@@ -331,6 +349,9 @@ export function readBakeV21Chunk(bytes: Uint8Array): BakeV21ChunkReadResult {
   if (view.getUint16(0x04, true) !== 2 || view.getUint16(0x06, true) !== 1) {
     return fail('チャンクの formatMajor/minor が 2.1 ではありません。');
   }
+  if (bytes[CHUNK_KIND_OFFSET] !== BAKE_V21_CHUNK_KIND_FRAME) {
+    return fail('チャンク種別がフレームチャンクではありません（活性チャンクは readBakeV21ActivityChunk で読んでください）。');
+  }
   // Header CRC is computed with both CRC fields zeroed, the
   // same way the writer produced it.
   const headerCopy = new Uint8Array(bytes.subarray(0, BAKE_V21_CHUNK_HEADER_BYTES));
@@ -438,6 +459,177 @@ export function readBakeV21Chunk(bytes: Uint8Array): BakeV21ChunkReadResult {
     },
   };
   return { ok: true, chunk };
+}
+
+/* ---------------- activity chunk (4D unit 1) ---------------- */
+
+/**
+ * Serialize the bake's activity intervals (the normalized
+ * spec assembleBakeV21 returned) as one MSBK-family chunk.
+ * The manifest must declare the activity with matching
+ * counts — the declaration and the chunk are two spellings
+ * of the same fact, and a mismatch is a programming error,
+ * so this throws (same discipline as writeBakeV21Chunks).
+ *
+ * Payload (after the 64-byte header, no frame directory):
+ *   u32 elementCount, u32 intervalCount,
+ *   (elementCount + 1) u32 offsets into the interval array,
+ *   intervalCount x (u32 startFrame, u32 endFrame).
+ * Intervals are half-open [t0, t1) in bake-local frame
+ * indices. The header follows the frame-chunk layout with
+ * chunkIndex = 0xFFFFFFFF (not part of the frame sequence),
+ * startFrame = 0, frameCount = the bake's frameCount,
+ * channelMask = 0, and the ordering byte carried from the
+ * manifest so a header alone still names its ordering.
+ */
+export function writeBakeV21ActivityChunk(
+  manifest: BakeV21Manifest, activity: BakeV21ActivitySpec,
+): Uint8Array {
+  const decl = manifest.activity;
+  if (!decl) throw new Error('マニフェストに activity 宣言がありません。');
+  const elementCount = activity.intervals.length;
+  if (decl.elementCount !== elementCount || decl.intervalCount !== activity.intervalCount) {
+    throw new Error('activity 宣言と区間データの件数が一致しません。');
+  }
+  let counted = 0;
+  for (const list of activity.intervals) counted += list.length;
+  if (counted !== activity.intervalCount) {
+    throw new Error('activity の intervalCount が区間リストの実数と一致しません。');
+  }
+  const payloadBytes = 8 + 4 * (elementCount + 1) + 8 * activity.intervalCount;
+  const out = new Uint8Array(BAKE_V21_CHUNK_HEADER_BYTES + payloadBytes);
+  const view = new DataView(out.buffer);
+  let p = BAKE_V21_CHUNK_HEADER_BYTES;
+  view.setUint32(p, elementCount, true); p += 4;
+  view.setUint32(p, activity.intervalCount, true); p += 4;
+  let offset = 0;
+  for (let e = 0; e < elementCount; e++) {
+    view.setUint32(p, offset, true); p += 4;
+    offset += activity.intervals[e].length;
+  }
+  view.setUint32(p, offset, true); p += 4;
+  for (const list of activity.intervals) {
+    for (const [t0, t1] of list) {
+      view.setUint32(p, t0, true);
+      view.setUint32(p + 4, t1, true);
+      p += 8;
+    }
+  }
+  // Header (CRC discipline identical to frame chunks: the
+  // header CRC is computed with both CRC fields zero, then
+  // the payload CRC is stored, then the header CRC).
+  out.set([0x4d, 0x53, 0x42, 0x4b], 0); // "MSBK"
+  view.setUint16(0x04, 2, true);
+  view.setUint16(0x06, 1, true);
+  view.setUint32(0x08, BAKE_V21_ACTIVITY_CHUNK_INDEX, true);
+  view.setUint32(0x0c, 0, true);
+  view.setUint32(0x10, manifest.frameCount, true);
+  view.setUint32(0x14, 0, true); // channelMask: no frame channels
+  view.setUint8(0x18, 1); // posProfile: u16 family (spec enum)
+  view.setUint8(0x19, manifest.encoding.ordering === 'morton_sorted' ? 1 : 0);
+  view.setUint8(CHUNK_KIND_OFFSET, BAKE_V21_CHUNK_KIND_ACTIVITY);
+  const headerCrc = crc32Bytes(out.subarray(0, BAKE_V21_CHUNK_HEADER_BYTES));
+  view.setUint32(0x20, crc32Bytes(out.subarray(BAKE_V21_CHUNK_HEADER_BYTES)), true);
+  view.setUint32(0x1c, headerCrc, true);
+  return out;
+}
+
+export type BakeV21ActivityReadResult =
+  | { ok: true; activity: BakeV21ActivitySpec }
+  | { ok: false; error: string };
+
+/**
+ * Read an activity chunk against the manifest that
+ * declares it. Every count is cross-checked (declaration
+ * vs chunk payload vs payload structure) and every
+ * interval is validated (inside the bake, sorted and
+ * non-overlapping per element — the canonical form the
+ * writer produces); any disagreement refuses the chunk,
+ * never reinterprets it.
+ */
+export function readBakeV21ActivityChunk(
+  bytes: Uint8Array, manifest: BakeV21Manifest,
+): BakeV21ActivityReadResult {
+  const fail = (error: string): BakeV21ActivityReadResult => ({ ok: false, error });
+  const decl = manifest.activity;
+  if (!decl) return fail('マニフェストに activity 宣言がありません。');
+  if (bytes.byteLength < BAKE_V21_CHUNK_HEADER_BYTES + 8) return fail('活性チャンクが短すぎます。');
+  if (bytes[0] !== 0x4d || bytes[1] !== 0x53 || bytes[2] !== 0x42 || bytes[3] !== 0x4b) {
+    return fail('活性チャンクの magic が "MSBK" ではありません。');
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint16(0x04, true) !== 2 || view.getUint16(0x06, true) !== 1) {
+    return fail('活性チャンクの formatMajor/minor が 2.1 ではありません。');
+  }
+  if (bytes[CHUNK_KIND_OFFSET] !== BAKE_V21_CHUNK_KIND_ACTIVITY) {
+    return fail('チャンク種別が活性チャンクではありません。');
+  }
+  const headerCopy = new Uint8Array(bytes.subarray(0, BAKE_V21_CHUNK_HEADER_BYTES));
+  const storedHeaderCrc = view.getUint32(0x1c, true);
+  const storedPayloadCrc = view.getUint32(0x20, true);
+  new DataView(headerCopy.buffer).setUint32(0x1c, 0, true);
+  new DataView(headerCopy.buffer).setUint32(0x20, 0, true);
+  if (crc32Bytes(headerCopy) !== storedHeaderCrc) return fail('活性チャンクヘッダの CRC32 が一致しません。');
+  if (crc32Bytes(bytes.subarray(BAKE_V21_CHUNK_HEADER_BYTES)) !== storedPayloadCrc) {
+    return fail('活性チャンクペイロードの CRC32 が一致しません。');
+  }
+  if (view.getUint32(0x10, true) !== manifest.frameCount) {
+    return fail('活性チャンクのフレーム数がマニフェストと一致しません。');
+  }
+  let p = BAKE_V21_CHUNK_HEADER_BYTES;
+  const elementCount = view.getUint32(p, true); p += 4;
+  const intervalCount = view.getUint32(p, true); p += 4;
+  if (elementCount !== decl.elementCount || intervalCount !== decl.intervalCount) {
+    return fail('活性チャンクの件数がマニフェストの宣言と一致しません。');
+  }
+  const expectBytes = BAKE_V21_CHUNK_HEADER_BYTES + 8 + 4 * (elementCount + 1) + 8 * intervalCount;
+  if (bytes.byteLength !== expectBytes) {
+    return fail('活性チャンクのバイト長が件数から算出される長さと一致しません。');
+  }
+  const offsets: number[] = [];
+  for (let e = 0; e <= elementCount; e++) { offsets.push(view.getUint32(p, true)); p += 4; }
+  if (offsets[0] !== 0 || offsets[elementCount] !== intervalCount) {
+    return fail('活性チャンクのオフセット表が区間総数と一致しません。');
+  }
+  for (let e = 1; e <= elementCount; e++) {
+    if (offsets[e] < offsets[e - 1]) return fail('活性チャンクのオフセット表が単調ではありません。');
+  }
+  const intervals: [number, number][][] = [];
+  for (let e = 0; e < elementCount; e++) {
+    const list: [number, number][] = [];
+    let prevEnd = 0;
+    for (let k = offsets[e]; k < offsets[e + 1]; k++) {
+      const t0 = view.getUint32(p, true);
+      const t1 = view.getUint32(p + 4, true);
+      p += 8;
+      if (t0 >= t1 || t1 > manifest.frameCount || (list.length > 0 && t0 < prevEnd)) {
+        return fail(`要素 ${e} の活性区間 [${t0}, ${t1}) が不正です（ソート済み・重なりなし・ベイク範囲内が必要です）。`);
+      }
+      list.push([t0, t1]);
+      prevEnd = t1;
+    }
+    intervals.push(list);
+  }
+  return { ok: true, activity: { intervals, intervalCount } };
+}
+
+/**
+ * Pure membership test on read activity data: element
+ * `elementIndex` is active at frame position `framePos`
+ * (a real number, seconds * fps) iff some interval has
+ * t0 <= framePos < t1. The transition width is 0 (hard
+ * cut): membership is binary, there is no fade band.
+ */
+export function bakeV21ActivityIsActive(
+  activity: BakeV21ActivitySpec, elementIndex: number, framePos: number,
+): boolean {
+  const list = activity.intervals[elementIndex];
+  if (!list) return false;
+  for (const [t0, t1] of list) {
+    if (framePos < t0) return false;
+    if (framePos < t1) return true;
+  }
+  return false;
 }
 
 /* ---------------- chunk source (2D-swappable boundary) ------- */

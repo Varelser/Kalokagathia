@@ -102,6 +102,7 @@ import {
   createEntryPointBindGroupLayout,
   type FreeListBindingDecl,
 } from './webgpuFreeList';
+import { registerGpuState, unregisterGpuState } from './gpuStateAccounting';
 import { SPH_GRID_PARAMS_WGSL } from './webgpuSphGrid';
 import type { WebgpuSphGridState } from './webgpuSphGrid';
 
@@ -423,6 +424,14 @@ export function createWebgpuSphState(
   paramsF32[2] = initH;
   paramsF32[3] = SPH_STATE_INIT_MASS;
   device.queue.writeBuffer(paramsBuf, 0, paramsData);
+  // CAND43-PREMISE-ACCOUNTING (M1): the adaptive-SPH per-
+  // particle state as one aggregate entry (params uniform and
+  // counters staging excluded, per the accounting rules).
+  registerGpuState(
+    'wgpu:sphState',
+    'solver-state',
+    hmBuf.size + levelAliveBuf.size + judgeOutBuf.size + dminOutBuf.size + countersBuf.size,
+  );
   const bufferFor = (binding: number): GPUBuffer => {
     switch (binding) {
       case 0: return paramsBuf;
@@ -473,6 +482,7 @@ export function destroyWebgpuSphState(state: WebgpuSphStateState): void {
   state.dminOutBuf.destroy();
   state.countersBuf.destroy();
   state.countersStagingBuf.destroy();
+  unregisterGpuState('wgpu:sphState');
 }
 
 /** Encode the one-time init (stand the whole pool alive

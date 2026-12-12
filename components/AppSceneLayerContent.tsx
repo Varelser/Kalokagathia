@@ -1,5 +1,6 @@
 import React from 'react';
 import type { ParticleConfig } from '../types';
+import type { MetaballHoldFeed } from '../lib/gpgpuMetaballSkip';
 import { SceneGroup, ParticleSystem } from './scenePrimitives';
 import { getSceneGeneration, noteSceneComposition } from '../lib/sceneGeneration';
 // Perf (2026-11-14): the procedural / hybrid scene systems below are only
@@ -108,6 +109,11 @@ export const AppSceneLayerContent: React.FC<LayerContentProps> = ({
   const layer2Plan = getLayerSceneRenderPlan(config, 2);
   const layer3Plan = getLayerSceneRenderPlan(config, 3);
   const gpgpuPlan = getGpgpuRenderOutputPlan(config);
+  // CGROUP-C5-METABALL-HOLD-CAP: the hold feed shared by this
+  // layer's GpgpuSystem (publisher) and MetaballSystem
+  // (consumer) — the same hand-off pattern as metaballPosRef,
+  // created here because both ends live in this component.
+  const metaballHoldRef = React.useRef<MetaballHoldFeed | null>(null);
   // Parallax (Phase AZ): the five families below are wrapped in
   // ParallaxGroups. Every factor defaults to 0, where the wrapper
   // sits at the identity and the render is the legacy one exactly.
@@ -312,7 +318,7 @@ export const AppSceneLayerContent: React.FC<LayerContentProps> = ({
         </>
       )}
       {gpgpuPlan.core && (
-        <GpgpuSystem config={config} audioRef={audioRef} isPlaying={isPlaying} posReadbackRef={metaballPosRef} pointCloudCaptureRef={pointCloudCaptureRef} pyroFeedRef={pyroFeedRef} stateCacheFrameProviderEnabled={stateCacheFrameProviderEnabled} />
+        <GpgpuSystem config={config} audioRef={audioRef} isPlaying={isPlaying} posReadbackRef={metaballPosRef} pointCloudCaptureRef={pointCloudCaptureRef} pyroFeedRef={pyroFeedRef} metaballHoldRef={metaballHoldRef} stateCacheFrameProviderEnabled={stateCacheFrameProviderEnabled} />
       )}
       {/* Pyro volume raymarch (Phase 19 stage 4): sibling of
           the GPGPU system — the grid belongs to no layer. The
@@ -341,6 +347,7 @@ export const AppSceneLayerContent: React.FC<LayerContentProps> = ({
           config={config}
           posReadbackRef={metaballPosRef}
           isPlaying={isPlaying}
+          metaballHoldRef={metaballHoldRef}
         />
       )}
       </ParallaxGroup>

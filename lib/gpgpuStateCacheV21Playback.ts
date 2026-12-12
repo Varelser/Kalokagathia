@@ -1,7 +1,10 @@
 /**
  * gpgpuStateCacheV21Playback.ts — Phase 2C streaming playback
- * for bake v2.1 (standalone unit; product wiring is out of
- * scope).
+ * for bake v2.1, wired into the product through the
+ * dedicated playback path: the store at the bottom of this
+ * file holds the bake for the panel, and
+ * lib/gpgpuStateCachePlayback.ts delegates its frame
+ * resolution here while a v2.1 bake is held.
  *
  * The player reads a bake through the chunk container
  * (bakeV21Chunks.ts) behind the BakeV21ChunkSource boundary,
@@ -34,9 +37,37 @@
  * fractional frame position t * fps. wrap "clamp" (default)
  * pins to the first/last frame; wrap "loop" wraps around
  * the frame range (and interpolates across the seam).
+ *
+ * Activity (4D unit 2): when the manifest declares activity
+ * (the bake v2.1 activity chunk, unit 1) and the caller
+ * supplies the parsed spec, frame resolution applies the
+ * time activity mask INSIDE the validCount prefix: an
+ * element outside its intervals at the resolved position is
+ * presented with the v2 parked representation — the exact
+ * shape decodeBakeV21Frame restores the parked tail with
+ * (position sentinel, zero velocity / scalars, identity
+ * orientation) — so index correspondence never moves and
+ * nothing is deleted or reordered. The mask is a pure
+ * function of (spec, raw frame, position): interpolation
+ * runs on the RAW endpoint frames first and the set is
+ * evaluated once, at the sample position p = t * fps
+ * (half-open [t0, t1) membership, transition width 0), so a
+ * boundary never drags an interpolated position toward the
+ * sentinel. A bake with no declaration resolves exactly as
+ * before, object for object.
+ *
+ * Activity opt-out (4D unit 3): the placement sheet puts
+ * the apply choice with the caller. The stream options
+ * carry applyActivity (default true — the unit 2 form
+ * above); a caller that explicitly passes false still
+ * supplies the spec and still gets every declaration /
+ * spec validation above, but frame resolution skips the
+ * mask, so the bake presents its raw decoded frames. The
+ * opt-out is a caller decision passed in the open, never
+ * an omission of the data.
  */
 
-import type { BakeV21Manifest, BakeV21DecodedFrame, BakeV21DeltaChain } from './gpgpuStateCacheV21';
+import type { BakeV21Manifest, BakeV21DecodedFrame, BakeV21DeltaChain, BakeV21ActivitySpec } from './gpgpuStateCacheV21';
 import {
   BAKE_V21_CODEC_VERSION_DELTA,
   createBakeV21DeltaChain,
@@ -46,7 +77,7 @@ import {
   isBakeV21DeltaKeyFrame,
 } from './gpgpuStateCacheV21';
 import type { BakeV21Chunk, BakeV21ChunkSource } from './bakeV21Chunks';
-import { readBakeV21Chunk } from './bakeV21Chunks';
+import { readBakeV21Chunk, bakeV21ActivityIsActive } from './bakeV21Chunks';
 import { hermiteBasis, hermiteBasisDeriv } from './hermiteSampler';
 import type { StateCachePlaybackFrameData } from './gpgpuStateCachePlayback';
 import { buildGpgpuInitialDataFromStateFrame } from './gpgpuInitialData';
@@ -56,6 +87,26 @@ export interface BakeV21StreamPlayerOptions {
   cacheSize?: number;
   /** Prefetch the frame after the furthest sampled one. Default true. */
   prefetch?: boolean;
+  /**
+   * Parsed activity spec for a bake whose manifest declares
+   * activity (4D units 1-2). Required when the manifest
+   * declares it — the player refuses a declared bake it
+   * cannot mask rather than silently playing it unmasked —
+   * and refused when the manifest does not declare it (the
+   * declaration is the authority). The spec's counts must
+   * match the declaration.
+   */
+  activity?: BakeV21ActivitySpec;
+  /**
+   * Apply the activity mask at frame resolution (4D
+   * unit 3). Default true. Passing false is the caller's
+   * explicit decision to present the bake's raw frames:
+   * the activity spec is still required, still validated
+   * against the declaration, and still refused when
+   * missing or mismatched — only the masking step is
+   * skipped.
+   */
+  applyActivity?: boolean;
 }
 
 export interface BakeV21StreamStats {
@@ -114,6 +165,38 @@ export function createBakeV21StreamPlayer(
   const cacheSize = Math.max(2, options.cacheSize ?? 8);
   const prefetchEnabled = options.prefetch ?? true;
   const stats: BakeV21StreamStats = { chunkReads: 0, framesDecoded: 0, cacheHits: 0 };
+
+  // Activity (4D unit 2): the manifest declaration is the
+  // authority. A declared bake REQUIRES the parsed spec
+  // (supplied by whoever read the activity chunk); a spec
+  // without a declaration, or counts that disagree with the
+  // declaration, are caller errors and throw here, before
+  // any frame is resolved — the same discipline the chunk
+  // writer applies to a declaration/spec mismatch.
+  const activityDecl = manifest.activity ?? null;
+  const activity = options.activity ?? null;
+  // Activity opt-out (4D unit 3): the caller's explicit
+  // choice, defaulting to the unit 2 form (mask applied).
+  // The validations below run regardless of this choice —
+  // opting out never relaxes the declaration discipline.
+  const applyActivity = options.applyActivity ?? true;
+  if (activityDecl && !activity) {
+    throw new Error('マニフェストが activity を宣言していますが、区間データが渡されていません。宣言された活性を落として再生することはしません。');
+  }
+  if (!activityDecl && activity) {
+    throw new Error('activity の区間データが渡されましたが、マニフェストに activity 宣言がありません。');
+  }
+  if (activityDecl && activity) {
+    let counted = 0;
+    for (const list of activity.intervals) counted += list.length;
+    if (activity.intervals.length !== activityDecl.elementCount
+      || activity.intervalCount !== activityDecl.intervalCount
+      || counted !== activity.intervalCount) {
+      throw new Error('activity 宣言と区間データの件数が一致しません。');
+    }
+  }
+  /** Elements the mask may touch: the stored (validCount) prefix. */
+  const storedCount = manifest.validCount ?? manifest.count;
 
   const chunkCache = new Map<number, BakeV21Chunk>();
   const chunkInflight = new Map<number, Promise<BakeV21Chunk>>();
@@ -213,7 +296,7 @@ export function createBakeV21StreamPlayer(
     return decoded.frame;
   }
 
-  async function getFrame(frameIndex: number): Promise<BakeV21DecodedFrame> {
+  async function decodeFrame(frameIndex: number): Promise<BakeV21DecodedFrame> {
     const idx = Math.min(manifest.frameCount - 1, Math.max(0, Math.floor(frameIndex)));
     const hit = frameCache.get(idx);
     if (hit) {
@@ -262,8 +345,52 @@ export function createBakeV21StreamPlayer(
     if (nextFrame < 0 || nextFrame >= manifest.frameCount) return;
     if (frameCache.has(nextFrame) || frameInflight.has(nextFrame)) return;
     // Fire-and-forget; a prefetch failure must never surface
-    // as an unhandled rejection or fail a sample.
-    void getFrame(nextFrame).catch(() => undefined);
+    // as an unhandled rejection or fail a sample. Prefetch
+    // warms the RAW decode cache; the mask is applied per
+    // resolution, never to the cached frame.
+    void decodeFrame(nextFrame).catch(() => undefined);
+  }
+
+  /**
+   * Apply the activity mask to a decoded frame at frame
+   * position `pos` (4D unit 2). Without activity this is the
+   * identity — the raw frame object itself, so an undeclared
+   * bake streams exactly as before. It is likewise the
+   * identity when the caller explicitly opted out of the
+   * mask (applyActivity false, 4D unit 3): the spec was
+   * validated at construction, only the masking is skipped.
+   * With activity, the
+   * result is a copy in which every element of the stored
+   * (validCount) prefix outside its intervals at `pos`
+   * carries the v2 parked representation — the exact shape
+   * decodeBakeV21Frame restores the parked tail with:
+   * position (0, -99999, 0), zero velocity and scalars,
+   * identity orientation (0, 0, 0, 1). The parked tail is
+   * never touched and the cached raw frame is never mutated,
+   * so the same raw frame can be re-masked at any position.
+   */
+  function applyActivityMask(frame: BakeV21DecodedFrame, pos: number): BakeV21DecodedFrame {
+    if (!activity || !applyActivity) return frame;
+    const positions = new Float32Array(frame.positions);
+    const velocities = new Float32Array(frame.velocities);
+    const attrFrames = frame.attrFrames.map((col) => new Float32Array(col));
+    const orientations = frame.orientations ? new Float32Array(frame.orientations) : null;
+    for (let e = 0; e < storedCount; e++) {
+      if (bakeV21ActivityIsActive(activity, e, pos)) continue;
+      positions[e * 3] = 0; positions[e * 3 + 1] = -99999; positions[e * 3 + 2] = 0;
+      velocities[e * 3] = 0; velocities[e * 3 + 1] = 0; velocities[e * 3 + 2] = 0;
+      for (const col of attrFrames) col[e] = 0;
+      if (orientations) {
+        orientations[e * 4] = 0; orientations[e * 4 + 1] = 0;
+        orientations[e * 4 + 2] = 0; orientations[e * 4 + 3] = 1;
+      }
+    }
+    return { positions, velocities, attrFrames, orientations };
+  }
+
+  async function getFrame(frameIndex: number): Promise<BakeV21DecodedFrame> {
+    const idx = Math.min(manifest.frameCount - 1, Math.max(0, Math.floor(frameIndex)));
+    return applyActivityMask(await decodeFrame(idx), idx);
   }
 
   async function sampleAt(timeSec: number, wrap: 'clamp' | 'loop' = 'clamp'): Promise<BakeV21DecodedFrame> {
@@ -278,21 +405,24 @@ export function createBakeV21StreamPlayer(
       const nearest = wrap === 'loop'
         ? Math.round(pos) % frameCount
         : Math.min(frameCount - 1, Math.round(pos));
-      const frame = await getFrame(nearest);
+      const raw = await decodeFrame(nearest);
       maybePrefetch(nearest + 1);
-      return frame;
+      // The mask is a function of the sample position, not
+      // of the frame the data came from (4D unit 2): even on
+      // the nearest path the set is evaluated at pos itself.
+      return applyActivityMask(raw, pos);
     }
     const f0 = Math.floor(pos);
     const frac = pos - f0;
     if (frac === 0) {
-      const frame = await getFrame(f0);
+      const raw = await decodeFrame(f0);
       maybePrefetch(f0 + 1);
-      return frame;
+      return applyActivityMask(raw, pos);
     }
     const f1 = wrap === 'loop' ? (f0 + 1) % frameCount : Math.min(frameCount - 1, f0 + 1);
-    const [a, b] = await Promise.all([getFrame(f0), getFrame(f1)]);
+    const [a, b] = await Promise.all([decodeFrame(f0), decodeFrame(f1)]);
     maybePrefetch(f1 + 1);
-    if (f1 === f0) return a;
+    if (f1 === f0) return applyActivityMask(a, pos);
     const count = manifest.count;
     const orientations = a.orientations && b.orientations
       ? (() => {
@@ -319,19 +449,19 @@ export function createBakeV21StreamPlayer(
         velocities[i] = (d00 * a.positions[i] + d10 * (a.velocities[i] * h)
           + d01 * b.positions[i] + d11 * (b.velocities[i] * h)) / h;
       }
-      return {
+      return applyActivityMask({
         positions,
         velocities,
         attrFrames: a.attrFrames.map((col, c) => lerpArray(col, b.attrFrames[c], frac)),
         orientations,
-      };
+      }, pos);
     }
-    return {
+    return applyActivityMask({
       positions: lerpArray(a.positions, b.positions, frac),
       velocities: lerpArray(a.velocities, b.velocities, frac),
       attrFrames: a.attrFrames.map((col, c) => lerpArray(col, b.attrFrames[c], frac)),
       orientations,
-    };
+    }, pos);
   }
 
   return {
@@ -367,8 +497,19 @@ export function createBakeV21StreamPlayer(
 export interface BakeV21PlaybackStore {
   manifest: BakeV21Manifest;
   player: BakeV21StreamPlayer;
+  /** The chunk source the player reads through, kept so
+   *  the store can rebuild the player when a caller-side
+   *  choice changes (4D unit 3). */
+  source: BakeV21ChunkSource;
   /** Display name of where the bake came from. */
   sourceName: string;
+  /** The activity spec the player masks with (4D unit 2),
+   *  or null for a bake that declares none. */
+  activity: BakeV21ActivitySpec | null;
+  /** Whether the player applies the activity mask (4D
+   *  unit 3). True unless the caller explicitly opted
+   *  out at hold time or through the flip below. */
+  applyActivity: boolean;
   frameIndex: number;
   active: boolean;
   prepared: StateCachePlaybackFrameData | null;
@@ -392,10 +533,45 @@ export function setBakeV21PlaybackCache(
   manifest: BakeV21Manifest,
   source: BakeV21ChunkSource,
   sourceName = '',
+  activity?: BakeV21ActivitySpec,
+  options?: { applyActivity?: boolean },
 ): BakeV21StreamPlayer {
-  const player = createBakeV21StreamPlayer(manifest, source);
-  v21Store = { manifest, player, sourceName, frameIndex: 0, active: false, prepared: null };
+  const applyActivity = options?.applyActivity ?? true;
+  const player = createBakeV21StreamPlayer(manifest, source, {
+    ...(activity ? { activity } : {}),
+    applyActivity,
+  });
+  v21Store = {
+    manifest, player, source, sourceName, activity: activity ?? null,
+    applyActivity,
+    frameIndex: 0, active: false, prepared: null,
+  };
   return player;
+}
+
+/**
+ * Flip the activity-mask choice for the held bake (4D
+ * unit 3): the player is rebuilt from the store's own
+ * manifest / source / spec with the new choice, and the
+ * store's re-pointing discipline applies — any active
+ * presentation stops and the frame position resets to 0.
+ * Returns false when no bake is held. For a bake that
+ * declares no activity there is nothing to mask, so the
+ * choice is recorded but changes no frame.
+ */
+export function setBakeV21PlaybackApplyActivity(apply: boolean): boolean {
+  if (!v21Store) return false;
+  const { manifest, source, sourceName, activity } = v21Store;
+  const player = createBakeV21StreamPlayer(manifest, source, {
+    ...(activity ? { activity } : {}),
+    applyActivity: apply,
+  });
+  v21Store = {
+    manifest, player, source, sourceName, activity,
+    applyActivity: apply,
+    frameIndex: 0, active: false, prepared: null,
+  };
+  return true;
 }
 
 export function clearBakeV21PlaybackCache(): void {

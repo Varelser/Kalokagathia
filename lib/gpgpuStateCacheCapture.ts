@@ -38,15 +38,20 @@ import {
 import { reapplyLastRestoredCheckpoint } from './gpgpuCheckpointBridge';
 import {
   assembleBakeV21,
+  deriveBakeV21ActivityIntervals,
   parseBakeV21Manifest,
   BAKE_FORMAT_VERSION_V21,
+  type BakeV21ActivitySpec,
   type BakeV21FrameInput,
   type BakeV21Manifest,
   type BakeV21Result,
 } from './gpgpuStateCacheV21';
 import {
   memoryChunkSource,
+  readBakeV21ActivityChunk,
+  writeBakeV21ActivityChunk,
   writeBakeV21Chunks,
+  BAKE_V21_ACTIVITY_FILE_NAME,
   type BakeV21ChunkSource,
 } from './bakeV21Chunks';
 import { bakeChunkFileName } from './bakeV21Opfs';
@@ -689,10 +694,14 @@ export async function runStateCacheCaptureJobV2(
  * Posture rides only when the take carried it whole
  * (session.orientationChannel). Codec defaults apply
  * (u16 positions, u48 posture when present, velocity on).
+ * With options.deriveActivity the bake additionally
+ * carries activity intervals derived from the frames
+ * (4D unit 1); without it the bake has no activity info.
  */
 export function finishStateCacheCaptureV21(
   session: StateCacheCaptureSession,
   provenance: StateCacheProvenance,
+  options?: { deriveActivity?: boolean },
 ): BakeV21Result {
   if (session.frames.length === 0 || session.texSize === 0) {
     return { ok: false, error: 'キャッシュするフレームがありません。' };
@@ -727,19 +736,32 @@ export function finishStateCacheCaptureV21(
     loop: session.loop,
     interpolation: session.interpolation,
     validCount: session.validCount,
+    // Opt-in activity grant (4D unit 1): derived from the
+    // assembled frames by the parked-position predicate.
+    // Default (option absent) = no activity info, exactly
+    // the pre-4D bake.
+    ...(options?.deriveActivity
+      ? {
+          activityIntervals: deriveBakeV21ActivityIntervals(
+            frames, session.validCount ?? count,
+          ).intervals,
+        }
+      : {}),
   });
 }
 
 /** Run one capture and assemble it as a v2.1 bake — the
  *  third driver beside the v1 / v2 ones, sharing the take. */
 export async function runStateCacheCaptureJobV21(
-  args: StateCacheCaptureJobArgs & { provenance: StateCacheProvenance },
+  args: StateCacheCaptureJobArgs & { provenance: StateCacheProvenance; deriveActivity?: boolean },
   onProgress?: DeterministicRenderProgress,
   deps?: StateCacheCaptureDeps,
 ): Promise<BakeV21Result> {
   const run = await runCaptureSession(args, onProgress, deps);
   if (!run.ok) return run;
-  return finishStateCacheCaptureV21(run.session, args.provenance);
+  return finishStateCacheCaptureV21(run.session, args.provenance, {
+    deriveActivity: args.deriveActivity,
+  });
 }
 
 /* ---------------- file pair (save / load) ---------------- */
@@ -787,6 +809,9 @@ export interface StateCacheFilesV21 {
   manifestText: string;
   /** Chunk files in index order (chunk_0000.bin, ...). */
   chunkFiles: { fileName: string; bytes: Uint8Array }[];
+  /** Activity chunk file (activity.bin), present only when
+   *  the bake carries activity info (4D unit 1). */
+  activityFile?: { fileName: string; bytes: Uint8Array };
 }
 
 /**
@@ -795,17 +820,33 @@ export interface StateCacheFilesV21 {
  * it) plus one chunk file per chunk, named as the OPFS
  * store names them. The chunked container is the point of
  * the format — a v2.1 save is never flattened into one .bin.
+ * When the caller passes activity data (and the manifest
+ * declares it), the set additionally carries the activity
+ * chunk as activity.bin; a manifest that declares activity
+ * without the data is a programming error and throws.
  */
 export function buildStateCacheFilesV21(
   manifest: BakeV21Manifest,
   binary: ArrayBuffer,
   framesPerChunk: number = BAKE_V21_FILES_FRAMES_PER_CHUNK,
+  activity?: BakeV21ActivitySpec,
 ): StateCacheFilesV21 {
+  if (manifest.activity && !activity) {
+    throw new Error('マニフェストが activity を宣言していますが、区間データが渡されていません。');
+  }
   const chunks = writeBakeV21Chunks(manifest, binary, framesPerChunk);
   return {
     manifestFileName: STATE_CACHE_MANIFEST_FILENAME,
     manifestText: JSON.stringify(manifest, null, 2),
     chunkFiles: chunks.map((bytes, i) => ({ fileName: bakeChunkFileName(i), bytes })),
+    ...(activity
+      ? {
+          activityFile: {
+            fileName: BAKE_V21_ACTIVITY_FILE_NAME,
+            bytes: writeBakeV21ActivityChunk(manifest, activity),
+          },
+        }
+      : {}),
   };
 }
 
@@ -928,7 +969,7 @@ export function loadStateCacheFromFilesV2(files: Map<string, ArrayBuffer>): Stat
 /* ---------------- v2.1 load (bake wiring) ---------------- */
 
 export type StateCacheLoadResultV21 =
-  | { ok: true; manifest: BakeV21Manifest; source: BakeV21ChunkSource }
+  | { ok: true; manifest: BakeV21Manifest; source: BakeV21ChunkSource; activity?: BakeV21ActivitySpec }
   | { ok: false; error: string };
 
 /**
@@ -941,7 +982,9 @@ export type StateCacheLoadResultV21 =
  * contiguous from 0; a gap or a missing manifest refuses
  * the whole load with the reason. Chunk bytes themselves
  * are verified by the player on read (magic / CRC /
- * directory), not here.
+ * directory), not here. A manifest declaring activity
+ * (4D unit 1) additionally requires activity.bin in the
+ * selection, verified here by the activity chunk reader.
  */
 export function loadStateCacheFromFilesV21(
   files: Map<string, ArrayBuffer>,
@@ -975,5 +1018,26 @@ export function loadStateCacheFromFilesV21(
     }
     chunks.push(chunk);
   }
-  return { ok: true, manifest: parsed.manifest, source: memoryChunkSource(chunks) };
+  // Activity (4D unit 1): a manifest that DECLARES activity
+  // requires the activity chunk in the same selection —
+  // loading the bake without its declared activity would
+  // silently change its meaning, so it refuses. A manifest
+  // without the declaration ignores a stray activity.bin,
+  // like any other extra file.
+  let activity: BakeV21ActivitySpec | undefined;
+  if (parsed.manifest.activity) {
+    const activityName = names.find(
+      (n) => (n.split(/[\\/]/).pop() ?? n) === BAKE_V21_ACTIVITY_FILE_NAME,
+    );
+    if (!activityName) {
+      return { ok: false, error: `活性チャンク（${BAKE_V21_ACTIVITY_FILE_NAME}）が選択に含まれていません。マニフェストが activity を宣言しているため、チャンクファイルと一緒に選んでください。` };
+    }
+    const read = readBakeV21ActivityChunk(new Uint8Array(files.get(activityName)!), parsed.manifest);
+    if (!read.ok) return { ok: false, error: read.error };
+    activity = read.activity;
+  }
+  return {
+    ok: true, manifest: parsed.manifest, source: memoryChunkSource(chunks),
+    ...(activity ? { activity } : {}),
+  };
 }

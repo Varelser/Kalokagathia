@@ -147,8 +147,11 @@ const runDeckTransition = (update: () => void) => {
  * per-edge hover through `onEdgeHoverChange` (the root applies the
  * 320ms delayed close), toggles pins through `onTogglePin`, and reads
  * `pinnedEdges` to mark the pin toggles. The bottom sheet's pin stays
- * the App-owned isOpen; `sheetPeekOpen` tells the deck the sheet is
- * visible only because the transport/sheet zone is hovered.
+ * the App-owned isOpen. BOTTOMBAR-STOW: `transportOpen` is the
+ * transport bar's effective open state (hovered on desktop, forced
+ * open below the desktop width), computed by the root; the stage-2
+ * sheet peek on bottom hover is gone, so the sheet renders only
+ * while isOpen.
  */
 export interface ControlPanelShellProps {
   edges: ShellEdgeState;
@@ -160,7 +163,7 @@ export interface ControlPanelShellProps {
    *  the top grid track. */
   topPanelOpen: boolean;
   onToggleTopPanel: () => void;
-  sheetPeekOpen: boolean;
+  transportOpen: boolean;
   sheetHeightVh: number | null;
   onSheetHeightVhChange: React.Dispatch<React.SetStateAction<number | null>>;
   onSheetDragActiveChange: (active: boolean) => void;
@@ -885,10 +888,14 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   const railFx = makeEdgeFx('rail');
   const shelfFx = makeEdgeFx('shelf');
   const sheetFx = makeEdgeFx('sheet');
+  // BOTTOMBAR-STOW: the transport bar reports its own edge, so
+  // hovering the bottom edge raises the bar (which stows to a strip)
+  // instead of peeking the sheet.
+  const transportFx = makeEdgeFx('transport');
   const deckFaded = !deckActive;
-  // The sheet is rendered when pinned open (App-owned isOpen) or when
-  // the bottom zone is hovered (stage-2 peek).
-  const sheetVisible = isOpen || props.shell.sheetPeekOpen;
+  // The sheet is rendered only while pinned open (App-owned isOpen);
+  // the stage-2 bottom-hover peek is removed (BOTTOMBAR-STOW).
+  const sheetVisible = isOpen;
 
   const handleSelectBarTab = (tab: typeof activeTab) => {
     if (isOpen) {
@@ -1269,7 +1276,8 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         config={config}
         expanded={isOpen}
         faded={deckFaded}
-        fx={sheetFx}
+        fx={transportFx}
+        open={props.shell.transportOpen}
         glossBoost={glossBoost}
         isPlaying={props.isPlaying}
         isPublicLibrary={isPublicLibrary}

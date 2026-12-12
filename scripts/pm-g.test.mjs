@@ -72,8 +72,17 @@ const cfg = (over = {}) => ({ gpgpuGroupsData: groups, gpgpuParticleMaterials: m
   const count = (hay, needle) => hay.split(needle).length - 1;
   check('the rewrite keeps each channel uniform declaration exactly once',
     count(rewritten, 'uniform float uPbrMetallic;') === 1 && count(rewritten, 'uniform float uPbrClearcoatRoughness;') === 1);
+  // Pin re-fixed at the PBR-MASK3 (#115) re-landing (commander-approved):
+  // MASK3 split the shading body into kaloPbrShadeM (the channels are
+  // parameters now), so the chunk's only metallic read is the wrapper
+  // kaloPbrShade's argument. The rewritten reality is the global
+  // declaration plus that single routed read (2 occurrences), with
+  // uPbrMetallic surviving only as its protected declaration. If the
+  // rewrite stops routing the read, the count and the wrapper call
+  // below both break and this check fails.
   check('the rewrite declares the globals and routes the reads to them',
-    rewritten.includes('float kaloGmMetallic;') && count(rewritten, 'kaloGmMetallic') >= 3
+    rewritten.includes('float kaloGmMetallic;') && count(rewritten, 'kaloGmMetallic') === 2
+    && rewritten.includes('kaloPbrShadeM(N, worldPos, uPbrBaseColor, kaloGmMetallic, kaloGmRoughness, uPbrEnvIntensity)')
     && count(rewritten, 'uPbrMetallic') === 1, `uPbrMetallic x${count(rewritten, 'uPbrMetallic')}`);
   check('clearcoat and clearcoatRoughness are not confused',
     count(rewritten, 'uPbrClearcoat;') === 1 && rewritten.includes('float kaloGmClearcoat;')

@@ -49,6 +49,7 @@ import {
   type PbrRenderCamera,
   type PbrRenderConfigLike,
 } from './gpgpuPbrRender';
+import { encodeExr, type ExrChannelData } from './gpgpuPbrExr';
 
 /** Local twin of the renderer's (unexported) V3 tuple. */
 type V3 = [number, number, number];
@@ -342,16 +343,31 @@ export interface PbrExportSetRequest extends PbrExportRequest {
 }
 
 /**
- * Render the beauty plus the selected AOV channels
- * (unit 3). Each AOV is its own accumulation run with the
- * scene's aov selector set (the renderer accumulates one
- * channel at a time). Progress is reported across the
- * whole set (samples x (1 + channels)); a cancel in any
- * pass aborts the set and returns null, so nothing is
- * saved. With no channels selected this is exactly
- * renderPbrExportCanvas plus an empty aovs list.
+ * One rendered pass of a set export, as linear means
+ * (stride 4 per pixel, matching readLinear/readAovLinear).
  */
-export async function renderPbrExportSet(req: PbrExportSetRequest): Promise<PbrExportSet | null> {
+interface PbrExportPass {
+  key: string;
+  suffix: string;
+  kind: 'radiance' | 'data';
+  linear: Float32Array;
+}
+
+interface PbrExportPasses {
+  beauty: Float32Array;
+  aovs: PbrExportPass[];
+}
+
+/**
+ * The shared pass machinery of the set exports (units 3
+ * and 4): the beauty plus one accumulation run per
+ * selected AOV channel, with progress reported across the
+ * whole set and a cancel in any pass aborting everything
+ * (null), so nothing is saved. Conversion to files —
+ * canvases for the raster formats, EXR bytes for the EXR
+ * form — happens in the callers.
+ */
+async function runPbrExportPasses(req: PbrExportSetRequest): Promise<PbrExportPasses | null> {
   const wanted = (req.aovChannels ?? []).filter((k) => typeof k === 'string');
   const channels = PBR_EXPORT_AOV_CHANNELS.filter((c) => wanted.includes(c.key));
   const params = resolvePbrRenderParams(req.config);
@@ -388,8 +404,8 @@ export async function renderPbrExportSet(req: PbrExportSetRequest): Promise<PbrE
       }
       return true;
     };
-    const readMeans = async (): Promise<Float32Array> => {
-      const sums = await renderer.readLinear();
+    const readMeans = async (aov: boolean): Promise<Float32Array> => {
+      const sums = aov ? await renderer.readAovLinear() : await renderer.readLinear();
       const spp = Math.max(1, renderer.totalSamples());
       const out = new Float32Array(sums.length);
       for (let i = 0; i < sums.length; i++) out[i] = sums[i] / spp;
@@ -398,26 +414,109 @@ export async function renderPbrExportSet(req: PbrExportSetRequest): Promise<PbrE
     scene.aov = 0;
     renderer.setScene(scene, params, 0);
     if (!(await accumulatePass())) return null;
-    const beauty = pbrExportLinearToCanvas(await readMeans(), req.resX, req.resY);
-    if (!beauty) return null;
-    const aovs: PbrExportAovImage[] = [];
+    const beauty = await readMeans(false);
+    const aovs: PbrExportPass[] = [];
     for (const ch of channels) {
       scene.aov = ch.aov;
       renderer.setScene(scene, params, 0);
       renderer.clearAccumulation();
       if (!(await accumulatePass())) return null;
-      const sums = await renderer.readAovLinear();
-      const spp = Math.max(1, renderer.totalSamples());
-      const means = new Float32Array(sums.length);
-      for (let i = 0; i < sums.length; i++) means[i] = sums[i] / spp;
-      const canvas = ch.kind === 'radiance'
-        ? pbrExportLinearToCanvas(means, req.resX, req.resY)
-        : pbrExportDataToCanvas(means, req.resX, req.resY);
-      if (!canvas) return null;
-      aovs.push({ key: ch.key, suffix: ch.suffix, canvas });
+      const linear = await readMeans(true);
+      aovs.push({ key: ch.key, suffix: ch.suffix, kind: ch.kind, linear });
     }
     return { beauty, aovs };
   } finally {
     renderer.dispose();
   }
+}
+
+/**
+ * Render the beauty plus the selected AOV channels
+ * (unit 3) as canvases for the raster save formats. With
+ * no channels selected this is exactly
+ * renderPbrExportCanvas plus an empty aovs list.
+ */
+export async function renderPbrExportSet(req: PbrExportSetRequest): Promise<PbrExportSet | null> {
+  const passes = await runPbrExportPasses(req);
+  if (!passes) return null;
+  const beauty = pbrExportLinearToCanvas(passes.beauty, req.resX, req.resY);
+  if (!beauty) return null;
+  const aovs: PbrExportAovImage[] = [];
+  for (const pass of passes.aovs) {
+    const canvas = pass.kind === 'radiance'
+      ? pbrExportLinearToCanvas(pass.linear, req.resX, req.resY)
+      : pbrExportDataToCanvas(pass.linear, req.resX, req.resY);
+    if (!canvas) return null;
+    aovs.push({ key: pass.key, suffix: pass.suffix, canvas });
+  }
+  return { beauty, aovs };
+}
+
+/** One EXR file of a set export. */
+export interface PbrExportExrFile {
+  key: string;
+  suffix: string;
+  bytes: Uint8Array;
+}
+
+/** The result of an EXR set export: the beauty plus AOVs. */
+export interface PbrExportExrSet {
+  beauty: Uint8Array;
+  aovs: PbrExportExrFile[];
+}
+
+function exrChannelsFromLinear(linear: Float32Array, count: number, single: boolean): ExrChannelData[] {
+  if (single) {
+    const y = new Float32Array(count);
+    for (let i = 0; i < count; i++) y[i] = linear[i * 4];
+    return [{ name: 'Y', data: y }];
+  }
+  const r = new Float32Array(count);
+  const g = new Float32Array(count);
+  const b = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    r[i] = linear[i * 4];
+    g[i] = linear[i * 4 + 1];
+    b[i] = linear[i * 4 + 2];
+  }
+  return [
+    { name: 'R', data: r },
+    { name: 'G', data: g },
+    { name: 'B', data: b },
+  ];
+}
+
+/**
+ * Render the beauty plus the selected AOV channels as
+ * linear EXR files (unit 4). The values are the raw
+ * accumulation means — no tone mapping, no gamma — stored
+ * as half floats. Beauty / Diffuse / Specular / Normal
+ * carry R,G,B; Depth and ID are single-valued per pixel
+ * in the kernel output and are written as one Y channel.
+ * A cancel anywhere aborts the set (null), so nothing is
+ * saved, exactly as in the raster form.
+ */
+export async function renderPbrExportSetExr(req: PbrExportSetRequest): Promise<PbrExportExrSet | null> {
+  const passes = await runPbrExportPasses(req);
+  if (!passes) return null;
+  const count = req.resX * req.resY;
+  const beauty = encodeExr({
+    width: req.resX,
+    height: req.resY,
+    channels: exrChannelsFromLinear(passes.beauty, count, false),
+  });
+  const aovs: PbrExportExrFile[] = [];
+  for (const pass of passes.aovs) {
+    const single = pass.key === 'depth' || pass.key === 'id';
+    aovs.push({
+      key: pass.key,
+      suffix: pass.suffix,
+      bytes: encodeExr({
+        width: req.resX,
+        height: req.resY,
+        channels: exrChannelsFromLinear(pass.linear, count, single),
+      }),
+    });
+  }
+  return { beauty, aovs };
 }

@@ -42,6 +42,12 @@ import type { GpgpuAttrPassExtraBindings } from './gpgpuAttrDynPass';
  * the only changes are this header and the module's place in
  * the production tree.
  */
+import {
+  registerGpuState,
+  renderTargetBytes,
+  unregisterGpuState,
+} from '../lib/gpuStateAccounting';
+
 const ATTR_FEEDBACK_VERT = /* glsl */ `
 varying vec2 vUv;
 void main() {
@@ -70,6 +76,10 @@ export class GpgpuAttrFeedbackPass {
       stencilBuffer: false,
     });
     this.rts = [makeRt(), makeRt()];
+    // CAND43-PREMISE-ACCOUNTING (M1): the feedback pair is
+    // evolving attribute state (it feeds its own output back).
+    registerGpuState('attr:feedbackA', 'attribute', renderTargetBytes(this.rts[0]));
+    registerGpuState('attr:feedbackB', 'attribute', renderTargetBytes(this.rts[1]));
     this.mat = new THREE.ShaderMaterial({
       uniforms: {
         uSrc: { value: null as THREE.Texture | null },
@@ -147,6 +157,8 @@ export class GpgpuAttrFeedbackPass {
   dispose(): void {
     this.rts[0].dispose();
     this.rts[1].dispose();
+    unregisterGpuState('attr:feedbackA');
+    unregisterGpuState('attr:feedbackB');
     this.mat.dispose();
     this.geo.dispose();
   }

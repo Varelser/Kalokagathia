@@ -6,11 +6,19 @@
  * Layout (detail spec §2.2):
  *   opfs:/monosphere_bakes/{bakeId}/
  *     manifest_a.json / manifest_b.json   (A/B slots)
+ *     activity.bin                        (4D unit 2: the bake's
+ *                                          activity chunk, present
+ *                                          when the v2.1 manifest
+ *                                          declares activity; its
+ *                                          sha256 is sealed into the
+ *                                          generation manifest)
  *     chunks/chunk_0000.bin ...
  *     checkpoints/ckpt_0000.bin ...
  *
  * Commit order (crash-safe by construction):
- *   1. write chunk files (createWritable + close = flush);
+ *   1. write chunk files (createWritable + close = flush)
+ *      and, when the bake declares activity, the activity
+ *      chunk file;
  *   2. write the checkpoint file;
  *   3. write the OTHER manifest slot with generation + 1
  *      and a sha256 over the manifest body.
@@ -32,8 +40,9 @@
  * be driven by a test double with the same shape.
  */
 
-import type { BakeV21Manifest } from './gpgpuStateCacheV21';
+import type { BakeV21Manifest, BakeV21ActivitySpec } from './gpgpuStateCacheV21';
 import type { BakeV21ChunkSource } from './bakeV21Chunks';
+import { BAKE_V21_ACTIVITY_FILE_NAME, readBakeV21ActivityChunk } from './bakeV21Chunks';
 
 /* ---------------- structural OPFS typings ---------------- */
 
@@ -137,6 +146,13 @@ export interface BakeV21OpfsStore {
   listCheckpoints(): Promise<number[]>;
   writeManifestSlot(slot: 'a' | 'b', text: string): Promise<void>;
   readManifestSlot(slot: 'a' | 'b'): Promise<string | null>;
+  /** The bake's activity chunk file (4D unit 2), stored
+   *  beside the manifest slots under the activity chunk's
+   *  canonical file name. readActivity returns null when
+   *  the file is genuinely absent. */
+  writeActivity(bytes: Uint8Array): Promise<void>;
+  readActivity(): Promise<Uint8Array | null>;
+  deleteActivity(): Promise<void>;
 }
 
 async function writeFile(dir: OpfsDirHandleLike, name: string, bytes: Uint8Array): Promise<void> {
@@ -209,6 +225,9 @@ export async function openBakeV21OpfsStore(
       const data = await readFile(bakeDir, `manifest_${slot}.json`);
       return data ? new TextDecoder().decode(data) : null;
     },
+    writeActivity: (bytes) => writeFile(bakeDir, BAKE_V21_ACTIVITY_FILE_NAME, bytes),
+    readActivity: () => readFile(bakeDir, BAKE_V21_ACTIVITY_FILE_NAME),
+    deleteActivity: () => bakeDir.removeEntry(BAKE_V21_ACTIVITY_FILE_NAME),
   };
 }
 
@@ -231,16 +250,28 @@ export interface BakeV21GenerationManifest {
   checkpointFrame: number | null;
   /** The v2.1 bake manifest, verbatim. */
   v21Manifest: BakeV21Manifest;
+  /** sha256 of the activity chunk bytes (4D unit 2), sealed
+   *  with the generation: present iff the v2.1 manifest
+   *  declares activity. Readers verify the stored activity
+   *  file against it, so activity bytes written by a commit
+   *  that crashed before its manifest landed are detected
+   *  under the older adopted generation — never silently
+   *  adopted with it. */
+  activitySha256?: string;
   sha256: string;
 }
 
 type GenerationBody = Omit<BakeV21GenerationManifest, 'sha256'>;
 
-async function sha256Hex(text: string): Promise<string> {
+async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
   const subtle = (globalThis as { crypto?: { subtle?: { digest(a: string, d: Uint8Array): Promise<ArrayBuffer> } } }).crypto?.subtle;
   if (!subtle) throw new Error('この環境では crypto.subtle が使えません（sha256 が必要です）。');
-  const digest = await subtle.digest('SHA-256', new TextEncoder().encode(text));
+  const digest = await subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  return sha256HexBytes(new TextEncoder().encode(text));
 }
 
 async function sealGeneration(body: GenerationBody): Promise<BakeV21GenerationManifest> {
@@ -345,6 +376,11 @@ export interface BakeV21CommitPlan {
   chunks: Map<number, Uint8Array>;
   /** Checkpoint to write in this commit, if any. */
   checkpoint?: { frame: number; bytes: Uint8Array };
+  /** The activity chunk bytes (4D unit 2): required exactly
+   *  when the v2.1 manifest declares activity, refused
+   *  otherwise — the same discipline as
+   *  buildStateCacheFilesV21. */
+  activity?: Uint8Array;
   committedFrames: number;
   chunkCount: number;
   framesPerChunk: number;
@@ -409,10 +445,27 @@ async function commitBakeV21GenerationLocked(
       }
     }
   }
+  // Activity (4D unit 2): the plan must carry the activity
+  // chunk bytes exactly when the v2.1 manifest declares
+  // activity. Committing a declared generation without its
+  // chunk would leave a store whose adopted bake cannot be
+  // read back whole; chunk bytes without a declaration are
+  // equally ambiguous — refuse both, before anything is
+  // written.
+  const declaresActivity = !!plan.v21Manifest.activity;
+  if (declaresActivity && !plan.activity) {
+    throw new Error('マニフェストが activity を宣言していますが、活性チャンクがコミット計画に含まれていません。');
+  }
+  if (!declaresActivity && plan.activity) {
+    throw new Error('活性チャンクがコミット計画に含まれていますが、マニフェストに activity 宣言がありません。');
+  }
   const nextSlot: 'a' | 'b' = current.adoptedSlot === 'a' ? 'b' : 'a';
   const generation = (current.adopted?.generation ?? 0) + 1;
   for (const [index, bytes] of [...plan.chunks.entries()].sort((x, y) => x[0] - y[0])) {
     await store.writeChunk(index, bytes);
+  }
+  if (plan.activity) {
+    await store.writeActivity(plan.activity);
   }
   if (plan.checkpoint) {
     await store.writeCheckpoint(plan.checkpoint.frame, plan.checkpoint.bytes);
@@ -427,9 +480,46 @@ async function commitBakeV21GenerationLocked(
       ?? current.adopted?.checkpointFrame
       ?? null,
     v21Manifest: plan.v21Manifest,
+    ...(plan.activity ? { activitySha256: await sha256HexBytes(plan.activity) } : {}),
   });
   await store.writeManifestSlot(nextSlot, JSON.stringify(sealed));
   return sealed;
+}
+
+/* ---------------- adopted generation's activity (4D unit 2) ---------------- */
+
+/**
+ * Read the adopted generation's activity spec. Returns null
+ * when the adopted manifest declares no activity. A
+ * declared generation whose activity file is missing,
+ * fails the activity chunk reader's validation, or does
+ * not match the sha256 sealed into the generation manifest
+ * throws with the reason — the caller must refuse the bake
+ * rather than play it without its declared activity (the
+ * declaration is part of the bake's meaning). Generations
+ * sealed before unit 2 carry no activitySha256; for those,
+ * the chunk reader's own validation (counts against the
+ * declaration, both CRCs, interval normal form) is the
+ * check, exactly as on the file path.
+ */
+export async function readBakeV21OpfsActivity(
+  store: BakeV21OpfsStore,
+  adopted: BakeV21GenerationManifest,
+): Promise<BakeV21ActivitySpec | null> {
+  if (!adopted.v21Manifest.activity) return null;
+  const bytes = await store.readActivity();
+  if (!bytes) {
+    throw new Error(`活性チャンク（${BAKE_V21_ACTIVITY_FILE_NAME}）が OPFS にありません。マニフェストが activity を宣言しているため、このベイクは再生できません。`);
+  }
+  if (adopted.activitySha256) {
+    const digest = await sha256HexBytes(bytes);
+    if (digest !== adopted.activitySha256) {
+      throw new Error('活性チャンクの sha256 が世代マニフェストの封印と一致しません（コミット途中で止まった書き込みの可能性があります）。このベイクは再生できません。');
+    }
+  }
+  const read = readBakeV21ActivityChunk(bytes, adopted.v21Manifest);
+  if (!read.ok) throw new Error(read.error);
+  return read.activity;
 }
 
 /* ---------------- quota guard ---------------- */

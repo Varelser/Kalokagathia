@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import { getGpgpuRenderOutputPlan } from '../lib/sceneRenderRouting';
 import { SHADOW_CASTER_POINTS_USERDATA } from '../lib/lightShadowMap';
+import { SCENE_DEPTH_PARTICLE_USERDATA } from '../lib/sceneDepth';
 import { resolveAuxChainLevels } from '../lib/auxChain';
 import { trailAuxActive } from '../lib/trailAux';
 import { OIT_COMPOSITE_FRAG_GLSL, OIT_COMPOSITE_VERT_GLSL, useOitCompositeSource } from '../lib/oitComposite';
@@ -172,6 +173,13 @@ export const GpgpuRenderOutputs: FC<GpgpuRenderOutputsProps> = React.memo(({ con
           geometry={splatColumnsForm === 'columns' && splatColumnsGeo ? splatColumnsGeo : splatGeo}
           material={splatMat}
           frustumCulled={false}
+          // Scene depth supply (TAA-SPLAT-DEPTH-FIX): the splat
+          // draw is a presented particle path, so the depth
+          // capture raises its depthWrite for its own render
+          // (see lib/sceneDepth.ts).
+          ref={(obj) => {
+            if (obj) obj.userData[SCENE_DEPTH_PARTICLE_USERDATA] = true;
+          }}
         />
       )}
     </>

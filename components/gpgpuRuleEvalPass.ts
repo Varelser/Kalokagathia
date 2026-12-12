@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  registerGpuState,
+  renderTargetBytes,
+  unregisterGpuState,
+} from '../lib/gpuStateAccounting';
 
 /**
  * Rule evaluation pass (REP) — Grammar 2.0 stage 1, slice 1A.
@@ -206,6 +211,9 @@ export class GpgpuRuleEvalPass {
     const totalHeight = texSize + stripRows;
     this.rtA = makeTarget(texSize, totalHeight);
     this.rtB = makeTarget(texSize, totalHeight);
+    // CAND43-PREMISE-ACCOUNTING (M1): the rule-evaluation state ping-pong.
+    registerGpuState('ruleEval:a', 'solver-state', renderTargetBytes(this.rtA));
+    registerGpuState('ruleEval:b', 'solver-state', renderTargetBytes(this.rtB));
     if (stripRows > 0) {
       this.blitMat = new THREE.ShaderMaterial({
         uniforms: {
@@ -400,6 +408,8 @@ export class GpgpuRuleEvalPass {
   dispose(): void {
     this.rtA.dispose();
     this.rtB.dispose();
+    unregisterGpuState('ruleEval:a');
+    unregisterGpuState('ruleEval:b');
     this.mat.dispose();
     this.initMat.dispose();
     this.blitMat?.dispose();

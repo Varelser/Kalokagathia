@@ -76,6 +76,7 @@ import {
   type FreeListBindingDecl,
   type WebgpuFreeListState,
 } from './webgpuFreeList';
+import { registerGpuState, unregisterGpuState } from './gpuStateAccounting';
 import type { WebgpuSleepingState } from './webgpuSleeping';
 
 /** Workgroup size of the per-particle passes. */
@@ -288,6 +289,10 @@ export function createWebgpuSleepingConsumer(
       })),
     });
   }
+  // CAND43-PREMISE-ACCOUNTING (M1): the published sleep-state
+  // attribute buffer is evolving attribute state (the params
+  // block is a uniform-class control buffer, unregistered).
+  registerGpuState('wgpu:sleepAttr', 'attribute', attrBuf.size);
   return { capacity, pipelines, bindGroups, paramsBuf, attrBuf };
 }
 
@@ -313,6 +318,7 @@ export function updateSleepingConsumerSleepDelay(
 export function destroyWebgpuSleepingConsumer(cs: WebgpuSleepingConsumerState): void {
   cs.paramsBuf.destroy();
   cs.attrBuf.destroy();
+  unregisterGpuState('wgpu:sleepAttr');
 }
 
 function encodePass(

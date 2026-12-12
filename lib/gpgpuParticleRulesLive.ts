@@ -3610,3 +3610,338 @@ export function liveRulesWgslCoverable(
   }
   return true;
 }
+
+// ---------------------------------------------------------------------------
+// Static hold for the live rule evaluation set
+// (CGROUP-C4-RULE-HOLD-STATIC)
+// ---------------------------------------------------------------------------
+
+/**
+ * Does a compiled live condition (or a set-attr value
+ * expression, which compiles in the same variable set) read
+ * `t`? The REP fragment binds uTime unconditionally, so a
+ * condition reading only `t` changes every frame even though
+ * it reads no sim variable and no density — the same hole
+ * CGROUP-C3 found in the attribute grammar. Until this
+ * predicate existed, no scan counted the read.
+ */
+export function liveConditionUsesTimeVar(ast: CompiledAst): boolean {
+  return astReferencesVariable(ast, 't');
+}
+
+/**
+ * Does a compiled live condition read `state`? The previous
+ * output's .g is bound unconditionally, and until this
+ * predicate existed no scan counted the read. `state` is
+ * the one condition input that is the REP's own previous
+ * output (a feedback input), so its volatility treatment
+ * differs from every other variable: see
+ * classifyLiveRuleSetHold.
+ */
+export function liveConditionUsesStateVar(ast: CompiledAst): boolean {
+  return astReferencesVariable(ast, 'state');
+}
+
+/**
+ * The dependency classification of one classified live rule
+ * set, for the static hold (CGROUP-C4-RULE-HOLD-STATIC).
+ *
+ * The temporal semantics of the ACTIONS need no classifier:
+ * they are derived from the action union and the twin's
+ * composition rules (permit = OR, vel-scale = product,
+ * vel-cap = min, vel-align / time-scale / pose / rand /
+ * display / set-state = last-wins, the true-kill and pin
+ * latches are inherited inputs). Under an invariant matched
+ * set every action kind re-evaluates to the same output —
+ * no action in the current semantics accumulates (the
+ * live timeFactor is a last-wins constant, not an integral),
+ * so there is no non-idempotent effect to compensate for.
+ * What decides hold safety is therefore entirely on the
+ * input side, which is what this class records:
+ *
+ *  - Dynamic inputs (the value can change while the rule
+ *    signature and the bake generation stand): `t`, the sim
+ *    variables vel / age / rad, `den`, `sdf`, hit / hits,
+ *    prey / pred, predhold, predage, and the centroid
+ *    aggregates (their components refresh from the position
+ *    readback). A single dynamic read anywhere in the set —
+ *    in a condition OR in a set-attr value expression —
+ *    makes the whole set dynamic: the REP evaluates the
+ *    effective list in one pass into one texture, so the
+ *    operative granularity is the set, never the rule.
+ *  - Attribute slot reads (slots 0..3, by `slotN` or by
+ *    channel name; predicate targets read their slot, group
+ *    targets resolve membership from the attribute values
+ *    and so read every slot): static exactly when the
+ *    caller-supplied per-slot flags say the pre-write
+ *    attribute texture is static for that slot (the
+ *    CGROUP-C3 composition). Ext slots 4..7 read the ext
+ *    bake — a static input, tracked by texture identity in
+ *    the wiring, not by this class.
+ *  - Bake aggregates (count / fraction / mean / max): pure
+ *    functions of the pristine bake — static while the bake
+ *    generation stands.
+ *  - `state` reads: the feedback input. While no live rule
+ *    WRITES state (set-state / set-group), the carried state
+ *    is frozen at its initial value and a read is a read of
+ *    a constant. While a writer coexists with a reader, the
+ *    evaluation can transition autonomously under invariant
+ *    external inputs (a state==0 -> 1 -> 2 chain), and
+ *    holding would change the trajectory — the set is then
+ *    not hold-safe. The inherited mask latches (true-kill,
+ *    pin) need no condition of their own: under an invariant
+ *    matched set they are invariant too.
+ *  - The same-evaluation designation (two-phase evaluation):
+ *    the immediate visibility of a transition inside one
+ *    evaluation is the design intent, so a designated set
+ *    is never held.
+ *
+ * Aggregate kinds: the caller names the dynamic (centroid)
+ * variables through `dynamicAggregateNames` (see
+ * liveAggregateVariableNames). While bindings exist but the
+ * option is omitted, EVERY aggregate variable counts as
+ * dynamic — the safe side for a caller that cannot tell the
+ * kinds apart.
+ */
+export interface LiveRuleSetHoldClass {
+  /** Any live entry's condition or set-attr value reads `t`. */
+  readsTime: boolean;
+  /** Any live entry reads vel / age / rad. */
+  readsSim: boolean;
+  /** Any live entry reads `den`. */
+  readsDensity: boolean;
+  /** Any live entry reads `sdf`. */
+  readsSdf: boolean;
+  /** Any live entry reads hit / hits. */
+  readsContact: boolean;
+  /** Any live entry reads prey / pred. */
+  readsPredation: boolean;
+  /** Any live entry reads predhold. */
+  readsPredHold: boolean;
+  /** Any live entry reads predage. */
+  readsPredAge: boolean;
+  /** Any live entry reads an aggregate variable at all. */
+  readsAggregate: boolean;
+  /** Any live entry reads a centroid (dynamic) aggregate variable. */
+  readsDynamicAggregate: boolean;
+  /** Any live entry reads `state`. */
+  readsState: boolean;
+  /** Any live entry writes state (set-state / set-group). */
+  hasStateWriter: boolean;
+  /** Per-slot (0..3) attribute reads: `slotN`, the slot's
+   *  channel name, a predicate target on the slot, or any
+   *  group target (membership reads every slot). */
+  readsAttrSlot: readonly [boolean, boolean, boolean, boolean];
+  /** Any live entry reads an ext slot (4..7) — the ext bake,
+   *  a static input; recorded for the breakdown only. */
+  readsExtSlot: boolean;
+  /** Any attribute read (condition, value expression or
+   *  target) lands on a slot 0..3 whose static flag is not
+   *  set (or not supplied). */
+  readsDynamicAttrSlot: boolean;
+  /** The same-evaluation designation stands for this set. */
+  twoPhase: boolean;
+  /** At least one entry classifies 'live'. */
+  anyLive: boolean;
+  /**
+   * The set may be held: at least one live entry exists and
+   * no live entry's evaluation can change while the rule
+   * signature and the bake generation stand — no dynamic
+   * input is read, attribute reads land only on static
+   * slots, no state reader coexists with a state writer,
+   * and the same-evaluation designation does not stand.
+   * Re-evaluating such a set reproduces the identical
+   * output (the twin's step is a pure function of these
+   * inputs, and the inherited inputs cannot self-evolve
+   * under the state condition), so holding the first
+   * evaluation's output until the signature or the bake
+   * generation changes is result-identical to evaluating
+   * every frame.
+   */
+  holdSafe: boolean;
+}
+
+export function classifyLiveRuleSetHold(
+  classified: readonly LiveRuleClassification[],
+  options: {
+    names: readonly string[];
+    names2: readonly string[];
+    aggregateBindings?: readonly LiveAggregateBindingLike[];
+    /**
+     * The aggregate variable names whose supply is dynamic
+     * (the centroid bindings' variables — see
+     * liveAggregateVariableNames). Omitted while bindings
+     * exist = every aggregate variable is dynamic.
+     */
+    dynamicAggregateNames?: readonly string[];
+    /**
+     * Per-slot (0..3) static flags for the pre-write
+     * attribute texture (the CGROUP-C3 composition). A slot
+     * whose flag is false or absent counts as dynamic.
+     */
+    attrSlotStatic?: readonly boolean[];
+    /** The same-evaluation designation stands for this set. */
+    twoPhase?: boolean;
+  },
+): LiveRuleSetHoldClass {
+  const bindings = options.aggregateBindings ?? [];
+  const allAggregateNames = liveAggregateVariableNames(bindings);
+  const dynamicAggregateNames = new Set<string>(
+    options.dynamicAggregateNames ?? allAggregateNames,
+  );
+  const lowerNames = [
+    ...normalizeAttrNames(options.names).map((name) => name.toLowerCase()),
+    ...normalizeAttrNames2(options.names2).map((name) => name.toLowerCase()),
+  ];
+  let readsTime = false;
+  let readsSim = false;
+  let readsDensity = false;
+  let readsSdf = false;
+  let readsContact = false;
+  let readsPredation = false;
+  let readsPredHold = false;
+  let readsPredAge = false;
+  let readsAggregate = false;
+  let readsDynamicAggregate = false;
+  let readsState = false;
+  let hasStateWriter = false;
+  let readsExtSlot = false;
+  const readsAttrSlot: [boolean, boolean, boolean, boolean] = [false, false, false, false];
+  let anyLive = false;
+
+  const scanAst = (ast: CompiledAst): void => {
+    if (liveConditionUsesTimeVar(ast)) readsTime = true;
+    if (astUsesSimVar(ast)) readsSim = true;
+    if (astUsesDensityVar(ast)) readsDensity = true;
+    if (astReferencesVariable(ast, 'sdf')) readsSdf = true;
+    if (liveConditionUsesContactVars(ast)) readsContact = true;
+    if (liveConditionUsesPredationVars(ast)) readsPredation = true;
+    if (liveConditionUsesPredholdVar(ast)) readsPredHold = true;
+    if (liveConditionUsesPredageVar(ast)) readsPredAge = true;
+    if (liveConditionUsesStateVar(ast)) readsState = true;
+    if (bindings.length > 0 && astUsesAggregateVar(ast, bindings)) {
+      readsAggregate = true;
+      for (const name of allAggregateNames) {
+        if (dynamicAggregateNames.has(name) && astReferencesVariable(ast, name)) {
+          readsDynamicAggregate = true;
+          break;
+        }
+      }
+    }
+    for (let slot = 0; slot < ATTR_SLOT_COUNT_TOTAL; slot++) {
+      const byIndex = astReferencesVariable(ast, `slot${slot}`);
+      const name = lowerNames[slot];
+      const byName = !!name && astReferencesVariable(ast, name);
+      if (!byIndex && !byName) continue;
+      if (slot < 4) readsAttrSlot[slot] = true;
+      else readsExtSlot = true;
+    }
+  };
+
+  for (const entry of classified) {
+    if (entry.route !== 'live') continue;
+    anyLive = true;
+    if (entry.conditionAst) scanAst(entry.conditionAst);
+    if (entry.setAttrExprAst) scanAst(entry.setAttrExprAst);
+    if (entry.rule.action.type === 'set-state' || entry.rule.action.type === 'set-group') {
+      hasStateWriter = true;
+    }
+    const target = entry.rule.target;
+    if (target.type === 'predicate') {
+      readsAttrSlot[target.slot] = true;
+    } else if (target.type === 'group') {
+      // Group membership resolves from the attribute values
+      // (the shader evaluates a predicate-source group from
+      // the live texture; the twin from the bake attr data),
+      // so a group target reads every slot.
+      readsAttrSlot[0] = true;
+      readsAttrSlot[1] = true;
+      readsAttrSlot[2] = true;
+      readsAttrSlot[3] = true;
+    }
+  }
+
+  const attrSlotStatic = options.attrSlotStatic ?? [];
+  let readsDynamicAttrSlot = false;
+  for (let slot = 0; slot < 4; slot++) {
+    if (readsAttrSlot[slot] && attrSlotStatic[slot] !== true) {
+      readsDynamicAttrSlot = true;
+    }
+  }
+  const twoPhase = options.twoPhase === true;
+  const holdSafe = anyLive
+    && !readsTime
+    && !readsSim
+    && !readsDensity
+    && !readsSdf
+    && !readsContact
+    && !readsPredation
+    && !readsPredHold
+    && !readsPredAge
+    && !readsDynamicAggregate
+    && !readsDynamicAttrSlot
+    && !(readsState && hasStateWriter)
+    && !twoPhase;
+  return {
+    readsTime,
+    readsSim,
+    readsDensity,
+    readsSdf,
+    readsContact,
+    readsPredation,
+    readsPredHold,
+    readsPredAge,
+    readsAggregate,
+    readsDynamicAggregate,
+    readsState,
+    hasStateWriter,
+    readsAttrSlot,
+    readsExtSlot,
+    readsDynamicAttrSlot,
+    twoPhase,
+    anyLive,
+    holdSafe,
+  };
+}
+
+/**
+ * The execution gate for the live rule evaluation set under
+ * the static hold (CGROUP-C4-RULE-HOLD-STATIC) — the same
+ * shape as the attribute stages' gate (attrPassShouldRun).
+ *
+ * A set that is not hold-safe keeps the legacy cadence
+ * EXACTLY: evaluate on frame-counter multiples of the user
+ * interval, hold the output between evaluations. The user
+ * interval (gpgpuRuleEvalInterval) remains a floor for every
+ * set — nothing ever evaluates more often than it allows.
+ *
+ * A hold-safe set's output is a pure function of the rule
+ * signature and the bake generation (classifyLiveRuleSetHold),
+ * so it evaluates only when it has not evaluated since the
+ * passes were (re)built, or when an input changed — the
+ * wiring folds the bake generation into `inputChanged`
+ * through the bake / ext-bake texture identities (a rebake
+ * mints a fresh DataTexture) and the final attribute stage's
+ * signature.
+ */
+export interface LiveRuleHoldGateInput {
+  /** The gate's own frame counter (increments once per frame while the pass stands). */
+  frame: number;
+  /** The resolved user interval (>= 1). */
+  interval: number;
+  /** The set classified hold-safe. */
+  holdSafe: boolean;
+  /** The pass has produced an output since it was (re)built. */
+  hasOutput: boolean;
+  /** A bake / ext-bake texture identity changed, or the final
+   *  attribute stage's signature changed, since this gate
+   *  last evaluated. */
+  inputChanged: boolean;
+}
+
+export function liveRuleHoldShouldRun(gate: LiveRuleHoldGateInput): boolean {
+  if (!gate.holdSafe) {
+    return gate.frame % gate.interval === 0;
+  }
+  return !gate.hasOutput || gate.inputChanged;
+}

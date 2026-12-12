@@ -588,6 +588,10 @@ export function syncVisualUniforms(args: {
   // while no consumer is active — null resolves the draw drives
   // off and keeps the legacy draw bit-identical.
   attrTexture?: THREE.Texture | null;
+  // Layer materials (mask unit 3): the evaluated
+  // per-particle material textures, or null — null resolves
+  // the draw enable off and keeps the flat material exact.
+  layerMatTextures?: { a: THREE.Texture; b: THREE.Texture } | null;
   groupDisplayTexture?: THREE.Texture | null;
   // Vellum crack visualisation (Phase 19 stage 3): the tear
   // state texture (this frame's output), or null — null keeps
@@ -1010,6 +1014,11 @@ export function syncVisualUniforms(args: {
     if (drawMat.uniforms.uPbrLightIntensity) drawMat.uniforms.uPbrLightIntensity.value = config.gpgpuLightEnabled ? config.gpgpuLightIntensity : 0;
     if (drawMat.uniforms.uPbrLightRadius) drawMat.uniforms.uPbrLightRadius.value = config.gpgpuLightRadius;
   }
+  // Layer materials (mask unit 3): guarded writes, like
+  // the PBR block above — the entries exist from creation.
+  if (drawMat.uniforms.uLayerMatTexA) drawMat.uniforms.uLayerMatTexA.value = args.layerMatTextures?.a ?? null;
+  if (drawMat.uniforms.uLayerMatTexB) drawMat.uniforms.uLayerMatTexB.value = args.layerMatTextures?.b ?? null;
+  if (drawMat.uniforms.uLayerMatEnabled) drawMat.uniforms.uLayerMatEnabled.value = !!args.layerMatTextures;
   // Occlusion-map shadow (Phase Z): the baked grid for the point
   // receiver. Inactive (no texture) yields exactly 1.0 in the
   // vertex shader, so the legacy draw stays bit-identical.

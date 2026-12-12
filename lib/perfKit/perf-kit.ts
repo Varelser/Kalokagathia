@@ -799,6 +799,497 @@ export function createWebGPUTimer(device: WebGPUDeviceLike | null): WebGPUTimer 
 }
 
 // ---------------------------------------------------------------------------
+// WebGL2 multi-span timer (unit GPUTIMER-02-WEBGL2)
+//
+// The single-query timer above cannot serve a frame with several
+// measured sections: EXT_disjoint_timer_query_webgl2 allows only
+// ONE active TIME_ELAPSED query at a time, so sections are FLAT —
+// a section must end before the next begins, and nesting is a
+// contract violation (counted, never silently absorbed). This
+// manager keeps up to RING_CAPACITY queries in flight, collects
+// them at the next frame head (poll), and pushes landed values
+// into per-label collectors with the SAME statistics shape as
+// C2's WebGPU section collectors (lib/gpuTimestampDiag.ts), so
+// both paths feed one snapshot (see buildPassTimingSnapshot).
+//
+// Where a driver legitimately runs INSIDE another section's
+// driver (the grains cell-sort build inside runSimulationPasses),
+// the caller segments the outer section explicitly with
+// suspendSpan()/resumeSpan(): the outer label lands as several
+// segment samples for that frame, and the per-frame total is the
+// sum of the same-frame landings. That is the flat-query
+// constraint speaking, not a hidden approximation — the raw
+// landings keep every segment visible.
+//
+// Robustness rules mirror the helpers above: never throw into
+// the host app, release every query object, count disjoint /
+// invalid / ring-saturated losses as `dropped` on the label's
+// collector instead of poisoning the statistics.
+// ---------------------------------------------------------------------------
+
+/** Statistics for one WebGL2 span label — same fields and rank
+ *  rule as C2's GpuTimestampSectionStats. */
+export interface WebGL2SpanStats {
+  n: number;
+  avgMs: number;
+  p95Ms: number;
+  p99Ms: number;
+  maxMs: number;
+  emaMs: number;
+  dropped: number;
+  /** Frame counter value of the last landed sample (0 = never). */
+  updatedFrame: number;
+}
+
+/** One landed WebGL2 span sample, in landing order. */
+export interface WebGL2SpanLanding {
+  /** Frame counter of the frame the span was begun in. */
+  frame: number;
+  label: string;
+  ms: number;
+}
+
+/** EMA coefficient for the span collectors — the same value C2
+ *  fixes for its section collectors (GPU_TIMESTAMP_EMA_ALPHA),
+ *  so both paths smooth identically. Display/calibration
+ *  statistic, not a control parameter. */
+export const WEBGL2_SPAN_EMA_ALPHA = 0.2;
+
+/** Maximum queries in flight. One frame of the wired label set
+ *  needs well under 20; 64 leaves room for several unpolled
+ *  frames before saturation starts dropping (and counting). */
+export const WEBGL2_SPAN_RING_CAPACITY = 64;
+
+const WEBGL2_SPAN_SAMPLE_CAPACITY = 1 << 12;
+const WEBGL2_SPAN_LANDING_CAPACITY = 1 << 11;
+
+class WebGL2SpanCollector {
+  private values = new Float64Array(WEBGL2_SPAN_SAMPLE_CAPACITY);
+  private n = 0;
+  private ema = 0;
+  dropped = 0;
+  updatedFrame = 0;
+
+  push(ms: number, frame: number): void {
+    this.ema = this.n === 0 ? ms : this.ema + WEBGL2_SPAN_EMA_ALPHA * (ms - this.ema);
+    this.updatedFrame = frame;
+    if (this.n < WEBGL2_SPAN_SAMPLE_CAPACITY) this.values[this.n++] = ms;
+  }
+
+  stats(): WebGL2SpanStats {
+    const s = Array.from(this.values.subarray(0, this.n)).sort((a, b) => a - b);
+    let sum = 0;
+    for (const v of s) sum += v;
+    return {
+      n: this.n,
+      avgMs: this.n ? +((sum / this.n)).toFixed(3) : 0,
+      p95Ms: this.n ? +s[Math.min(this.n - 1, Math.floor(this.n * 0.95))].toFixed(3) : 0,
+      p99Ms: this.n ? +s[Math.min(this.n - 1, Math.floor(this.n * 0.99))].toFixed(3) : 0,
+      maxMs: this.n ? +s[this.n - 1].toFixed(3) : 0,
+      emaMs: +(this.ema).toFixed(3),
+      dropped: this.dropped,
+      updatedFrame: this.updatedFrame,
+    };
+  }
+}
+
+interface WebGL2SpanPending {
+  query: WebGLQuery;
+  label: string;
+  frame: number;
+}
+
+export interface WebGL2SpanTimer {
+  supported: boolean;
+  /** Open a span. Returns false — without touching GL — when a
+   *  span is already open (flatness contract) or the ring is
+   *  saturated (counted as dropped on the label). */
+  beginSpan: (label: string) => boolean;
+  /** Close the open span. Returns false when none is open. */
+  endSpan: () => boolean;
+  /** End the open span (if any) and return its label, so a
+   *  nested driver can be measured flat; resumeSpan reopens
+   *  it as a new segment. Null when no span is open. */
+  suspendSpan: () => string | null;
+  /** Reopen a label returned by suspendSpan (no-op for null). */
+  resumeSpan: (label: string | null) => void;
+  /** Collect the queries whose results have arrived, in
+   *  submission order (harvested a frame group at a time —
+   *  see poll). `frame` becomes the frame counter new
+   *  spans are stamped with. */
+  poll: (frame: number) => void;
+  /** Per-label statistics for every label seen so far. */
+  sectionStats: () => Map<string, WebGL2SpanStats>;
+  /** Landed samples, oldest first. */
+  landings: () => WebGL2SpanLanding[];
+  /** begin/end calls rejected by the flatness contract. */
+  contractViolations: () => number;
+  /** Release all outstanding queries. Idempotent. */
+  dispose: () => void;
+}
+
+export function createWebGL2SpanTimer(gl: WebGL2RenderingContext | null): WebGL2SpanTimer {
+  const unsupported: WebGL2SpanTimer = {
+    supported: false,
+    beginSpan: () => false,
+    endSpan: () => false,
+    suspendSpan: () => null,
+    resumeSpan: () => undefined,
+    poll: () => undefined,
+    sectionStats: () => new Map(),
+    landings: () => [],
+    contractViolations: () => 0,
+    dispose: () => undefined,
+  };
+  if (!gl) return unsupported;
+  const ext = ((): { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null => {
+    try {
+      return gl.getExtension('EXT_disjoint_timer_query_webgl2') as {
+        TIME_ELAPSED_EXT: number;
+        GPU_DISJOINT_EXT: number;
+      } | null;
+    } catch {
+      return null;
+    }
+  })();
+  if (!ext) return unsupported;
+  const timeElapsed = ext.TIME_ELAPSED_EXT;
+  const gpuDisjoint = ext.GPU_DISJOINT_EXT;
+
+  const collectors = new Map<string, WebGL2SpanCollector>();
+  const landed: WebGL2SpanLanding[] = [];
+  let pending: WebGL2SpanPending[] = [];
+  // Cost reduction (2026-12-11, premise re-check for #102):
+  // harvested query objects are recycled through this free list
+  // instead of being deleted and re-created per span. A query
+  // enters the list only from the harvest path, where its result
+  // is known to be available, so re-beginning it is always
+  // legal; dispose() deletes every pooled object, so the
+  // release-every-query rule still holds (at dispose time).
+  const freeQueries: WebGLQuery[] = [];
+  let open: { query: WebGLQuery; label: string; frame: number } | null = null;
+  let currentFrame = 0;
+  let violations = 0;
+  let disposed = false;
+
+  const collectorFor = (label: string): WebGL2SpanCollector => {
+    let c = collectors.get(label);
+    if (!c) {
+      c = new WebGL2SpanCollector();
+      collectors.set(label, c);
+    }
+    return c;
+  };
+
+  const deleteQuery = (q: WebGLQuery): void => {
+    try {
+      gl.deleteQuery(q);
+    } catch {
+      /* a dead context must not throw into the host */
+    }
+  };
+
+  const obtainQuery = (): WebGLQuery | null => {
+    const pooled = freeQueries.pop();
+    if (pooled) return pooled;
+    try {
+      return gl.createQuery();
+    } catch {
+      return null;
+    }
+  };
+
+  const beginSpan = (label: string): boolean => {
+    if (disposed) return false;
+    if (open) {
+      violations++;
+      return false;
+    }
+    if (pending.length >= WEBGL2_SPAN_RING_CAPACITY) {
+      collectorFor(label).dropped++;
+      return false;
+    }
+    const query = obtainQuery();
+    if (!query) {
+      collectorFor(label).dropped++;
+      return false;
+    }
+    try {
+      gl.beginQuery(timeElapsed, query);
+    } catch {
+      // A query whose begin failed is in an unknown state;
+      // delete it rather than recycling it.
+      deleteQuery(query);
+      collectorFor(label).dropped++;
+      return false;
+    }
+    open = { query, label, frame: currentFrame };
+    return true;
+  };
+
+  const endSpan = (): boolean => {
+    if (disposed || !open) {
+      if (!disposed) violations++;
+      return false;
+    }
+    const closing = open;
+    open = null;
+    try {
+      gl.endQuery(timeElapsed);
+    } catch {
+      collectorFor(closing.label).dropped++;
+      deleteQuery(closing.query);
+      return false;
+    }
+    pending.push(closing);
+    return true;
+  };
+
+  return {
+    supported: true,
+    beginSpan,
+    endSpan,
+    suspendSpan: () => {
+      if (!open) return null;
+      const label = open.label;
+      return endSpan() ? label : null;
+    },
+    resumeSpan: (label) => {
+      if (label !== null) beginSpan(label);
+    },
+    poll: (frame) => {
+      currentFrame = frame;
+      if (disposed || pending.length === 0) return;
+      // Cost reduction (2026-12-11): queries complete in
+      // submission order, and pending is grouped by the frame
+      // the spans were begun in (frame stamps are
+      // non-decreasing along the array). Availability is
+      // therefore checked once per frame group — on the
+      // group's LAST query — instead of once per query: when
+      // the tail is available, every query in the group is
+      // available too, so each result can be read without a
+      // blocking wait. A group whose tail is not yet available
+      // is carried over whole (its samples land one harvest
+      // later at most; the samples and their frame stamps are
+      // unchanged). The disjoint flag is read lazily — only
+      // when this poll will actually harvest a group — and
+      // once per poll, then applied to every sample the poll
+      // harvests, exactly as before.
+      let consumed = 0;
+      let disjoint: boolean | null = null;
+      while (consumed < pending.length) {
+        const groupFrame = pending[consumed].frame;
+        let tail = consumed;
+        while (tail + 1 < pending.length && pending[tail + 1].frame === groupFrame) tail++;
+        let available = false;
+        try {
+          available = gl.getQueryParameter(pending[tail].query, gl.QUERY_RESULT_AVAILABLE) as boolean;
+        } catch {
+          available = false;
+        }
+        if (!available) break;
+        if (disjoint === null) {
+          try {
+            disjoint = gl.getParameter(gpuDisjoint) as boolean;
+          } catch {
+            disjoint = false;
+          }
+        }
+        for (let i = consumed; i <= tail; i++) {
+          const entry = pending[i];
+          const collector = collectorFor(entry.label);
+          if (disjoint) {
+            collector.dropped++;
+            freeQueries.push(entry.query);
+            continue;
+          }
+          let ns: number;
+          try {
+            ns = gl.getQueryParameter(entry.query, gl.QUERY_RESULT) as number;
+          } catch {
+            collector.dropped++;
+            freeQueries.push(entry.query);
+            continue;
+          }
+          freeQueries.push(entry.query);
+          const ms = typeof ns === 'number' ? ns / 1e6 : NaN;
+          if (!isValidFrameSample(ms)) {
+            collector.dropped++;
+            continue;
+          }
+          collector.push(ms, entry.frame);
+          landed.push({ frame: entry.frame, label: entry.label, ms });
+          if (landed.length > WEBGL2_SPAN_LANDING_CAPACITY) {
+            landed.splice(0, landed.length - WEBGL2_SPAN_LANDING_CAPACITY);
+          }
+        }
+        consumed = tail + 1;
+      }
+      if (consumed > 0) pending.splice(0, consumed);
+    },
+    sectionStats: () => {
+      const out = new Map<string, WebGL2SpanStats>();
+      for (const [label, c] of collectors) out.set(label, c.stats());
+      return out;
+    },
+    landings: () => landed.slice(),
+    contractViolations: () => violations,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      if (open) {
+        try {
+          gl.endQuery(timeElapsed);
+        } catch {
+          /* ignore — releasing either way */
+        }
+        deleteQuery(open.query);
+        open = null;
+      }
+      for (const entry of pending) deleteQuery(entry.query);
+      pending = [];
+      for (const q of freeQueries) deleteQuery(q);
+      freeQueries.length = 0;
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// WebGL2 span wiring — module-level. The arm is gated: the
+// ?diag=1 bench probe that arms C2 REQUESTS the arm, but the arm
+// only takes effect while this unit's own dedicated gate is open
+// (query parameter `?gt02=1`, default off — see
+// webGL2SpanGateOpen below). The gate is a separate surface from
+// ?diag=1 on purpose: the fixed-cost triage (2026-12-11) showed
+// every issued span boundary splits the draw stream and costs
+// ~0.09 ms on the premise scene, so on any surface where the
+// gate is closed — production sessions and ?diag=1 gate /
+// premise measurements alike — no boundary is ever issued and
+// the instrumentation overhead is zero BY CONSTRUCTION (premise
+// re-registration, PREMISE_REREGISTRATION.md). Unarmed, every
+// entry point below is a no-op that issues NO GL calls at all
+// (the frame-head hook returns before even looking at the
+// context), so an unarmed session's command stream is unchanged.
+// The timer binds to the first context the frame head sees; a
+// different context (canvas remount) disposes and rebinds.
+// ---------------------------------------------------------------------------
+
+let webgl2SpanArmed = false;
+let webgl2SpanTimer: WebGL2SpanTimer | null = null;
+let webgl2SpanGl: WebGL2RenderingContext | null = null;
+let webgl2SpanFrame = 0;
+
+/** Query parameter of the dedicated WebGL2 span gate. Separate
+ *  from ?diag=1 (the PERFKIT surface): ?diag=1 loads the kit and
+ *  requests the arm, but span boundaries are issued only when
+ *  this gate is also open. Default (parameter absent or not
+ *  exactly '1') is closed. */
+export const WEBGL2_SPAN_GATE_PARAM = 'gt02';
+
+/** True while the dedicated span gate is open. Reads the page's
+ *  query string; in non-browser contexts (unit tests, SSR) there
+ *  is no location and the gate is closed. Tests may stub
+ *  `globalThis.location` to open it. */
+export function webGL2SpanGateOpen(): boolean {
+  try {
+    const search = (globalThis as { location?: { search?: unknown } }).location?.search;
+    if (typeof search !== 'string' || search.length === 0) return false;
+    return new URLSearchParams(search).get(WEBGL2_SPAN_GATE_PARAM) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Request arming of WebGL2 span timing (called by the ?diag=1
+ *  bench probe). The arm takes effect only while the dedicated
+ *  gate is open; with the gate closed the request is refused and
+ *  the wiring stays disarmed, so no span boundary can be issued.
+ *  Returns whether the arm is in effect after the call. */
+export function armWebGL2SpanDiag(): boolean {
+  if (!webGL2SpanGateOpen()) return false;
+  webgl2SpanArmed = true;
+  return true;
+}
+
+/** Disarm and release the span timer (diag hook cleanup). */
+export function disarmWebGL2SpanDiag(): void {
+  webgl2SpanArmed = false;
+  if (webgl2SpanTimer) {
+    webgl2SpanTimer.dispose();
+    webgl2SpanTimer = null;
+    webgl2SpanGl = null;
+  }
+}
+
+export function webGL2SpanDiagArmed(): boolean {
+  return webgl2SpanArmed;
+}
+
+/** Frame-head hook: bind (or rebind) the timer to this frame's
+ *  context and collect the queries that landed since the last
+ *  frame. Call once per frame before any span is opened. */
+export function beginWebGL2SpanFrame(gl: WebGL2RenderingContext | null): void {
+  if (!webgl2SpanArmed || !gl) return;
+  if (webgl2SpanTimer && webgl2SpanGl !== gl) {
+    webgl2SpanTimer.dispose();
+    webgl2SpanTimer = null;
+    webgl2SpanGl = null;
+  }
+  if (!webgl2SpanTimer) {
+    webgl2SpanTimer = createWebGL2SpanTimer(gl);
+    webgl2SpanGl = gl;
+  }
+  webgl2SpanFrame++;
+  webgl2SpanTimer.poll(webgl2SpanFrame);
+}
+
+/** Open a span on the bound timer. No-op while unarmed. */
+export function beginWebGL2Span(label: string): void {
+  if (webgl2SpanTimer) webgl2SpanTimer.beginSpan(label);
+}
+
+/** Close the open span. No-op while unarmed. */
+export function endWebGL2Span(): void {
+  if (webgl2SpanTimer) webgl2SpanTimer.endSpan();
+}
+
+/** End the open span and return its label (nested-driver
+ *  segmentation); null while unarmed or when no span is open. */
+export function suspendWebGL2Span(): string | null {
+  return webgl2SpanTimer ? webgl2SpanTimer.suspendSpan() : null;
+}
+
+/** Reopen a label returned by suspendWebGL2Span. */
+export function resumeWebGL2Span(label: string | null): void {
+  if (label !== null && webgl2SpanTimer) webgl2SpanTimer.resumeSpan(label);
+}
+
+/** Run `fn` inside a span (for call sites that are expressions,
+ *  where a begin/end pair cannot be placed). */
+export function withWebGL2Span<T>(label: string, fn: () => T): T {
+  beginWebGL2Span(label);
+  try {
+    return fn();
+  } finally {
+    endWebGL2Span();
+  }
+}
+
+/** The bound span timer's state, or null while unbound. */
+export function getWebGL2SpanState(): {
+  supported: boolean;
+  sections: Map<string, WebGL2SpanStats>;
+  landings: WebGL2SpanLanding[];
+} | null {
+  if (!webgl2SpanTimer) return null;
+  return {
+    supported: webgl2SpanTimer.supported,
+    sections: webgl2SpanTimer.sectionStats(),
+    landings: webgl2SpanTimer.landings(),
+  };
+}
+
+// ---------------------------------------------------------------------------
 // __kaloBench adapter — prefer the product's existing bench when present.
 // ---------------------------------------------------------------------------
 
@@ -859,9 +1350,10 @@ export function attachKaloBench(
 // carry only one timestampWrites pair, so this kit does NOT run
 // a second WebGPU timer on product passes; it only shapes C2's
 // per-section state into the snapshot below. The WebGL2 labels
-// are the GPUTIMER-02 plan's set: in this unit they appear as
-// supported-but-unwired entries (n = 0) so consumers can code
-// against the full label set from the start. The two paths are
+// are the GPUTIMER-02 set, wired by that unit to the multi-span
+// timer above; a label with no landed sample yet still appears
+// as an entry with n = 0, so consumers can code against the
+// full label set from the start. The two paths are
 // never summed together: WebGPU section times are a separate
 // accounting from WebGL2 frame times (the WebGPU result reaches
 // the screen through the one-step-behind WebGL2 mirror).
@@ -949,9 +1441,9 @@ export interface PassTimingSnapshot {
  *  spec value (lib/verificationSuite.ts C12 note: ~100 µs). */
 export const PASS_TIMING_QUANT_FLOOR_MS = 0.1;
 
-/** WebGL2 labels planned for unit GPUTIMER-02-WEBGL2. Present
- *  in the snapshot from GPUTIMER-01 on, with n = 0 until that
- *  unit wires them. */
+/** WebGL2 labels of unit GPUTIMER-02-WEBGL2. Present in the
+ *  snapshot from GPUTIMER-01 on; wired to the multi-span timer
+ *  by GPUTIMER-02 (n = 0 until a label's first sample lands). */
 export const PASS_TIMING_WEBGL2_LABELS: readonly string[] = [
   'webgl2.sim-core',
   'webgl2.cellbuild',
@@ -974,13 +1466,23 @@ export interface PassTimingLandingSample {
   actualGpuMs: number;
 }
 
-/** Landed per-section samples, oldest first. */
+/** Landed per-section samples, oldest first. WebGPU (C2)
+ *  landings first, then WebGL2 span landings — each list is
+ *  internally oldest-first, and the label prefix keeps the two
+ *  paths' accounting separate. */
 export function readPassTimingLandings(): PassTimingLandingSample[] {
-  return getGpuTimestampLandings().map((l) => ({
+  const out = getGpuTimestampLandings().map((l) => ({
     frameIndex: l.frame,
     label: l.label,
     actualGpuMs: l.ms,
   }));
+  const span = getWebGL2SpanState();
+  if (span) {
+    for (const l of span.landings) {
+      out.push({ frameIndex: l.frame, label: l.label, actualGpuMs: l.ms });
+    }
+  }
+  return out;
 }
 
 function emptyEntry(label: string, path: 'webgpu' | 'webgl2'): PassTimingEntry {
@@ -1019,8 +1521,22 @@ export function buildPassTimingSnapshot(): PassTimingSnapshot {
         }
       : emptyEntry(def.label, 'webgpu'));
   }
+  const span = getWebGL2SpanState();
   for (const label of PASS_TIMING_WEBGL2_LABELS) {
-    entries.set(label, emptyEntry(label, 'webgl2'));
+    const s = span?.sections.get(label);
+    entries.set(label, s
+      ? {
+          label,
+          path: 'webgl2',
+          emaMs: s.emaMs,
+          avgMs: s.avgMs,
+          p95Ms: s.p95Ms,
+          n: s.n,
+          dropped: s.dropped,
+          updatedFrame: s.updatedFrame,
+          quantFloorMs: PASS_TIMING_QUANT_FLOOR_MS,
+        }
+      : emptyEntry(label, 'webgl2'));
   }
   // The sort-reuse entry rides the same arm as the rest
   // of the snapshot: the wiring aggregates always, but

@@ -115,3 +115,85 @@ function subscribeSceneDepthSource(listener: () => void): () => void {
 export function useSceneDepthSource(): SceneDepthSource | null {
   return React.useSyncExternalStore(subscribeSceneDepthSource, getSceneDepthSource, getSceneDepthSource);
 }
+
+// ---------------------------------------------------------------------------
+// Particle depth supply (TAA-SPLAT-DEPTH-FIX): the capture's
+// re-render only records surfaces whose materials write depth,
+// and every particle draw material is depthWrite:false for the
+// main render (blended surfaces must not self-occlude there).
+// The temporal history's acceptance test, however, consumes
+// this depth as the scene's surface depth: in particle-only
+// scenes the published texture was uniformly the clear value,
+// so the stored view depth carried no per-pixel scene depth at
+// all and acceptance could not see the presented surface. The
+// Gaussian splat draw therefore marks its object with
+// SCENE_DEPTH_PARTICLE_USERDATA, and the capture raises
+// depthWrite on the marked materials for its own render only
+// (restored immediately after, even on throw), so the published
+// depth carries the particle surfaces' per-pixel depth while
+// the main render is untouched. A marked material whose
+// opacity uniform (uOpacity / uOpacityMul) is exactly 0
+// presents nothing this frame and is skipped, so an invisible
+// path never writes depth.
+
+export const SCENE_DEPTH_PARTICLE_USERDATA = 'kaloSceneDepthParticle';
+
+export interface SceneDepthMaterialLike {
+  depthWrite: boolean;
+  uniforms?: Record<string, { value: unknown } | undefined>;
+}
+
+export interface SceneDepthNodeLike {
+  userData?: Record<string, unknown>;
+  material?: SceneDepthMaterialLike | SceneDepthMaterialLike[];
+  traverse?: (cb: (obj: SceneDepthNodeLike) => void) => void;
+}
+
+function materialPresentsSurface(material: SceneDepthMaterialLike): boolean {
+  const uniforms = material.uniforms;
+  if (!uniforms) return true;
+  for (const key of ['uOpacity', 'uOpacityMul']) {
+    const entry = uniforms[key];
+    if (entry && typeof entry.value === 'number' && entry.value === 0) return false;
+  }
+  return true;
+}
+
+/** Materials of every object under `root` marked as a particle
+ *  depth supplier, deduplicated, invisible (opacity 0) ones
+ *  excluded. Structural typing only -- no three.js import -- so
+ *  the unit test can drive it with plain fakes. */
+export function collectSceneDepthParticleMaterials(root: SceneDepthNodeLike): SceneDepthMaterialLike[] {
+  const out: SceneDepthMaterialLike[] = [];
+  const seen = new Set<SceneDepthMaterialLike>();
+  const visit = (obj: SceneDepthNodeLike) => {
+    if (obj.userData && obj.userData[SCENE_DEPTH_PARTICLE_USERDATA]) {
+      const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+      for (const mat of mats) {
+        if (!seen.has(mat) && materialPresentsSurface(mat)) {
+          seen.add(mat);
+          out.push(mat);
+        }
+      }
+    }
+  };
+  if (typeof root.traverse === 'function') root.traverse(visit);
+  else visit(root);
+  return out;
+}
+
+/** Runs `fn` with depthWrite raised on every marked particle
+ *  material under `root`, restoring each material's previous
+ *  value afterwards (including when `fn` throws). */
+export function withSceneDepthParticleWrite<T>(root: SceneDepthNodeLike, fn: () => T): T {
+  const mats = collectSceneDepthParticleMaterials(root);
+  const prev = mats.map((m) => m.depthWrite);
+  for (const mat of mats) mat.depthWrite = true;
+  try {
+    return fn();
+  } finally {
+    mats.forEach((mat, i) => {
+      mat.depthWrite = prev[i];
+    });
+  }
+}

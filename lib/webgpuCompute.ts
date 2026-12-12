@@ -48,6 +48,7 @@ import {
 import { assembleWebGPUDiagPair, type WebGPUDiagMirrorHalf, type WebGPUDiagSnapshot } from './webgpuDiagSnapshot';
 import { LIVE_RULE_MASK_FULL_PERMIT } from './gpgpuParticleRulesLive';
 import { noteCpuReadback } from './gpgpuReadbackCounter';
+import { registerGpuState, unregisterGpuState } from './gpuStateAccounting';
 import { createCapabilityRegistry, type CapabilityRegistry } from './capabilityRegistry';
 import { reportWebgpuDeviceLost, reportWebgpuUncapturedError } from './gpuDeviceHealth';
 import {
@@ -84,6 +85,13 @@ import {
   encodeSphStateInit,
   type WebgpuSphStateState,
 } from './webgpuSphState';
+import {
+  createSphGridAutoState,
+  decideSphGridAuto,
+  noteSphGridAutoStep,
+  type SphGridAutoDecision,
+  type SphGridAutoState,
+} from './webgpuSphGridAuto';
 import {
   createWebgpuSleeping,
   destroyWebgpuSleeping,
@@ -4357,6 +4365,12 @@ export type WebGPUComputeState = {
    * by the step on the same gate as the stage-1 grid.
    * Null while no adaptive frame has run. */
   sphState: WebgpuSphStateState | null;
+  /** Adaptive SPH automatic engagement (C-group C6,
+   * lib/webgpuSphGridAuto.ts): the premise monitor's
+   * state, created lazily by the step while the
+   * automatic key is on and the manual key is off.
+   * Null while no automatic frame has run. */
+  sphGridAuto: SphGridAutoState | null;
 };
 
 type Flip3dPipelines = {
@@ -4791,6 +4805,20 @@ export async function initWebGPUCompute(
   const prevPosBuf = device.createBuffer(bufOpts);
   device.queue.writeBuffer(prevPosBuf, 0, initialPos.buffer as ArrayBuffer, initialPos.byteOffset, initialPos.byteLength);
 
+  // CAND43-PREMISE-ACCOUNTING (M1): declare the main state set.
+  // morph / morphNormal / initPos are static inputs (uploaded
+  // once, never rewritten by a pass); the rest evolve. Uniform
+  // blocks and readback staging buffers are not state and stay
+  // unregistered (see lib/gpuStateAccounting.ts).
+  registerGpuState('wgpu:posA', 'position', posABuf.size);
+  registerGpuState('wgpu:posB', 'position', posBBuf.size);
+  registerGpuState('wgpu:velA', 'velocity', velABuf.size);
+  registerGpuState('wgpu:velB', 'velocity', velBBuf.size);
+  registerGpuState('wgpu:prevPos', 'position', prevPosBuf.size);
+  registerGpuState('wgpu:morph', 'static-input', morphBuf.size);
+  registerGpuState('wgpu:morphNormal', 'static-input', morphNormalBuf.size);
+  registerGpuState('wgpu:initPos', 'static-input', initPosBuf.size);
+
   // Particle Life species matrix (36 f32): zeros until the first
   // step supplies one; read only while Particle Life is enabled.
   const particleLifeBuf = device.createBuffer({
@@ -5023,6 +5051,7 @@ export async function initWebGPUCompute(
     sphGrid: null,
     sphVelPipeline: null,
     sphState: null,
+    sphGridAuto: null,
   };
 }
 
@@ -5080,6 +5109,21 @@ function ensureFlip3dGrid(state: WebGPUComputeState, resolution: number): Flip3d
     phiPingIsA: true,
     framesStepped: 0,
   };
+  // CAND43-PREMISE-ACCOUNTING (M1): the grid's buffers plus the
+  // two coupling textures (rgba32float, texels x 16 bytes) as
+  // one aggregate entry.
+  {
+    const g = state.flipGrid;
+    registerGpuState(
+      'wgpu:flipGrid',
+      'grid',
+      g.velA.size + g.velB.size + g.presA.size + g.presB.size
+        + g.transferI.size + g.phiA.size + g.phiB.size + g.scratch.size
+        + g.curv.size + g.star.size + g.demTransferI.size + g.reactionI.size
+        + g.coupleVelTex.width * g.coupleVelTex.height * 16
+        + g.coupleBaseTex.width * g.coupleBaseTex.height * 16,
+    );
+  }
   return state.flipGrid;
 }
 
@@ -5098,6 +5142,7 @@ function destroyFlip3dGrid(grid: Flip3dGridState): void {
   grid.coupleBaseTex.destroy();
   grid.demTransferI.destroy();
   grid.reactionI.destroy();
+  unregisterGpuState('wgpu:flipGrid');
 }
 
 /** Create the Grains DEM state on first use (stage 2-1) and
@@ -5221,6 +5266,21 @@ function ensureGrainsDemState(
     state.dem = null;
     return null;
   }
+  // CAND43-PREMISE-ACCOUNTING (M1): the DEM state as one
+  // aggregate entry — the same buffer set destroyGrainsDemState
+  // tears down (uniform blocks and the readback staging buffer
+  // excluded, per the accounting module's rules).
+  {
+    const d = state.dem;
+    registerGpuState(
+      'wgpu:dem',
+      'solver-state',
+      d.angVelBuf.size + d.quatBuf.size + d.histBuf.size
+        + d.boundaryHistBuf.size + d.contribBuf.size
+        + d.cellCountBuf.size + d.cellSlotsBuf.size + d.statsBuf.size
+        + d.prevPosBuf.size + d.sleepDummyBuf.size,
+    );
+  }
   return state.dem;
 }
 
@@ -5238,6 +5298,7 @@ function destroyGrainsDemState(dem: GrainsDemState): void {
   dem.statsStagingBuf.destroy();
   dem.prevPosBuf.destroy();
   dem.sleepDummyBuf.destroy();
+  unregisterGpuState('wgpu:dem');
 }
 
 /** Create the MPM solver state on first use and recreate it
@@ -5325,6 +5386,19 @@ function ensureMpmState(
   // initialised; epoch 0 would read as already-claimed). The
   // write is queued before any step submit that uses it.
   device.queue.writeBuffer(state.mpm.sparseBuf, 8, new Uint32Array([1]));
+  // CAND43-PREMISE-ACCOUNTING (M1): the MPM state as one
+  // aggregate entry — the same buffer set destroyMpmState
+  // tears down (uniform block and readback staging excluded).
+  {
+    const m = state.mpm;
+    registerGpuState(
+      'wgpu:mpm',
+      'solver-state',
+      m.stateFBuf.size + m.stateCBuf.size + m.gridMomMassBuf.size
+        + m.gridVelBuf.size + m.sparseBuf.size + m.sparseIndirectBuf.size
+        + m.statsBuf.size,
+    );
+  }
   return state.mpm;
 }
 
@@ -5337,6 +5411,7 @@ function destroyMpmState(mpm: MpmState): void {
   mpm.sparseBuf.destroy();
   mpm.sparseIndirectBuf.destroy();
   mpm.statsBuf.destroy();
+  unregisterGpuState('wgpu:mpm');
   if (mpm.statsPending) {
     // A stats readback is in flight on the staging buffer:
     // destroying it now would reject the pending mapAsync
@@ -5359,6 +5434,10 @@ function ensureFluidGrid(state: WebGPUComputeState): void {
   };
   state.fluidABuf = state.device.createBuffer(opts);
   state.fluidBBuf = state.device.createBuffer(opts);
+  // CAND43-PREMISE-ACCOUNTING (M1): the MAC velocity grid pair
+  // (unregistered by destroyWebGPUCompute with the main set).
+  registerGpuState('wgpu:fluidA', 'field', state.fluidABuf.size);
+  registerGpuState('wgpu:fluidB', 'field', state.fluidBBuf.size);
   const init = createFluidInitialFieldData();
   state.device.queue.writeBuffer(state.fluidABuf, 0, init.buffer as ArrayBuffer, init.byteOffset, init.byteLength);
   state.device.queue.writeBuffer(state.fluidBBuf, 0, init.buffer as ArrayBuffer, init.byteOffset, init.byteLength);
@@ -5593,6 +5672,15 @@ export interface WebGPUForceParams {
   // sleepSpeed is the same 2.5), so default behaviour is
   // unchanged.
   particleSleepSpeed?: number;
+  // Adaptive SPH automatic engagement (C-group C6):
+  // optional — when true (and sphEnabled, and the manual
+  // flag above is off), the step runs the premise
+  // monitor (lib/webgpuSphGridAuto.ts): the grid is
+  // built as a probe and the grid supply engages only
+  // in scenes whose consumed stats readbacks confirm
+  // zero overflow drops. Absent / false = the monitor
+  // never runs. WebGPU route only.
+  sphAdaptiveAutoEnabled?: boolean;
   vFieldEnabled: boolean; vFieldType: number; vFieldStrength: number; vFieldScale: number;
   springEnabled: boolean; springStrength: number;
   sdfEnabled: boolean; sdfShape: number; sdfX: number; sdfY: number; sdfZ: number; sdfSize: number; sdfBounce: number;
@@ -5988,6 +6076,13 @@ function ensureLiveRepState(
     steps: 0,
   };
   state.liveRep = rep;
+  // CAND43-PREMISE-ACCOUNTING (M1): the live rule-evaluation
+  // state pair plus its carrier texture (rgba32float).
+  registerGpuState(
+    'wgpu:liveRep',
+    'solver-state',
+    rep.stateA.size + rep.stateB.size + rep.tex.width * rep.tex.height * 16,
+  );
   return rep;
 }
 
@@ -5996,6 +6091,7 @@ function destroyLiveRepState(rep: LiveRepState): void {
   rep.stateA.destroy();
   rep.stateB.destroy();
   rep.tex.destroy();
+  unregisterGpuState('wgpu:liveRep');
 }
 
 /** The velocity-effects pass state (VEL-EFFECTS-WGSL):
@@ -6096,6 +6192,14 @@ function ensureLiveFxState(
     readEval: 0,
   };
   state.liveFx = fx;
+  // CAND43-PREMISE-ACCOUNTING (M1): the live effect-aggregate
+  // output plus its carrier texture (rgba32float); the readback
+  // staging buffer is not state and stays unregistered.
+  registerGpuState(
+    'wgpu:liveFx',
+    'solver-state',
+    fx.outBuf.size + fx.tex.width * fx.tex.height * 16,
+  );
   return fx;
 }
 
@@ -6104,12 +6208,13 @@ function destroyLiveFxState(fx: LiveFxState): void {
   fx.outBuf.destroy();
   fx.tex.destroy();
   fx.stagingBuf.destroy();
+  unregisterGpuState('wgpu:liveFx');
 }
 
 export function stepWebGPUCompute(
   state: WebGPUComputeState,
   pingIsA: boolean,
-  delta: number,
+  deltaIn: number,
   time: number,
   gravity: number,
   turbulence: number,
@@ -6125,6 +6230,25 @@ export function stepWebGPUCompute(
 ): void {
   const { device, velPipeline, posPipeline, posABuf, posBBuf, velABuf, velBBuf, morphBuf, morphNormalBuf, initPosBuf, prevPosBuf, particleLifeBuf, velUBuf, posUBuf, texSize } = state;
   const N = texSize * texSize;
+
+  // XP section 5-24 product track (2026-12-11): while the DEM
+  // plan is active, cap the frame delta at the DEM frame
+  // quantum the accumulator can consume (maxSubsteps x
+  // GRAINS_DEM_DT). The DEM receives gravity only through the
+  // velocity pass (operator splitting; the substeps add none)
+  // and the lifecycle converts product velocity with the fixed
+  // (speed x 60) factor, so an uncapped live delta - the app
+  // loop's rAF delta, clamped to 0.05 s there - delivers
+  // delta / (1/60) times the gravity impulse per unit of DEM
+  // time while the accumulator drops the excess time: the
+  // pile is over-driven every frame and never settles. The
+  // cap keeps the velocity pass, the conversion and the
+  // accumulator in one time convention. At a delta at or
+  // below the quantum (the certified harness's fixed 1/60
+  // step included) this is a no-op.
+  const delta = dem && dem.active
+    ? Math.min(deltaIn, Math.max(1, Math.floor(dem.maxSubsteps)) * GRAINS_DEM_DT)
+    : deltaIn;
 
   // Diagnostic snapshot support (Stage 0 S7, plan A1): number
   // this step so the staging copies at the end of the step can
@@ -6825,6 +6949,7 @@ export function stepWebGPUCompute(
   let sphGrid: WebgpuSphGridState | null = null;
   let sphStatsCopyQueued = false;
   let sphJudgeCountersCopyQueued = false;
+  let sphAutoDecision: SphGridAutoDecision | null = null;
   if (f && f.sphEnabled && f.sphAdaptiveEnabled) {
     sphGrid = ensureWebGPUSphGrid(state, f.sphRadius, bounceRadius);
     if (sphGrid) {
@@ -6888,6 +7013,50 @@ export function stepWebGPUCompute(
         }
       }
     }
+  } else if (f && f.sphEnabled && f.sphAdaptiveAutoEnabled) {
+    // Adaptive SPH automatic engagement (C-group C6,
+    // lib/webgpuSphGridAuto.ts): with the manual key off
+    // and the automatic key on, the premise monitor
+    // decides whether this step builds the grid and
+    // whether the velocity pass below may use the grid
+    // supply. The supply engages only after a consumed
+    // stats readback confirms zero overflow drops for
+    // the scene; a drop observation latches the scene
+    // back to the stock supply and stops the probe
+    // builds. The judge follows the build, as in the
+    // manual block above. With both keys off this branch
+    // never runs and the step is the stock one,
+    // bit-identical.
+    if (!state.sphGridAuto) state.sphGridAuto = createSphGridAutoState();
+    const autoParticleCount = state.texSize * state.texSize;
+    const autoPlanKey = sphGridPlanKey(
+      resolveSphGrid(f.sphRadius, bounceRadius, autoParticleCount),
+      autoParticleCount,
+    );
+    const autoGrid = state.sphGrid;
+    sphAutoDecision = decideSphGridAuto(state.sphGridAuto, {
+      manualOn: false,
+      autoOn: true,
+      planKey: autoPlanKey,
+      gridPlanKey: autoGrid ? autoGrid.planKey : null,
+      lastDrops: autoGrid && autoGrid.statsCache.readbacks > 0
+        ? autoGrid.statsCache.overflowDrops
+        : null,
+      readbacks: autoGrid ? autoGrid.statsCache.readbacks : 0,
+    });
+    if (sphAutoDecision.build) {
+      sphGrid = ensureWebGPUSphGrid(state, f.sphRadius, bounceRadius);
+      if (sphGrid) {
+        sphStatsCopyQueued = !sphGrid.statsPending;
+        encodeSphGridBuild(sphGrid, enc, posIn, sphStatsCopyQueued);
+        const sphState = ensureWebGPUSphState(state, f.sphRadius);
+        if (sphState) {
+          if (!sphState.initialized) encodeSphStateInit(sphState, enc);
+          sphJudgeCountersCopyQueued = !sphState.countersPending;
+          encodeSphJudge(sphState, enc, sphGrid, posIn, sphJudgeCountersCopyQueued);
+        }
+      }
+    }
   } else {
     // The adaptive path stood down this step: positions
     // keep moving without the grid being consumed, so a
@@ -6917,16 +7086,25 @@ export function stepWebGPUCompute(
     { binding: 19, resource: state.demKindTex.createView() },
   ];
   let activeVelPipeline = velPipeline;
-  if (sphGrid) {
+  let sphGridSupplied = false;
+  if (sphGrid && (sphAutoDecision === null || sphAutoDecision.gridSupply)) {
     const variant = ensureWebGPUSphVelPipeline(state);
     if (variant) {
       activeVelPipeline = variant;
+      sphGridSupplied = true;
       velEntries.push(
         { binding: 15, resource: { buffer: sphGrid.cellCountBuf } },
         { binding: 16, resource: { buffer: sphGrid.cellSlotsBuf } },
         { binding: 17, resource: { buffer: sphGrid.paramsBuf } },
       );
     }
+  }
+  if (sphAutoDecision && state.sphGridAuto) {
+    noteSphGridAutoStep(
+      state.sphGridAuto,
+      sphAutoDecision.build && sphGrid !== null,
+      sphGridSupplied,
+    );
   }
   const velBG = device.createBindGroup({
     layout: activeVelPipeline.getBindGroupLayout(0),
@@ -8269,6 +8447,42 @@ export function getWebGPUSphGridStats(state: WebGPUComputeState): {
   };
 }
 
+/** The automatic-engagement surface for the diag hook
+ * (C-group C6): the premise monitor's phase and
+ * counters, read-only. `active` is false while no
+ * automatic frame has run on this state. */
+export function getWebGPUSphGridAutoStats(state: WebGPUComputeState): {
+  active: boolean;
+  phase: 'probing' | 'promoted' | 'latched' | null;
+  planKey: string | null;
+  builds: number;
+  gridSupplySteps: number;
+  switches: number;
+  staleSteps: number;
+} {
+  const auto = state.sphGridAuto;
+  if (!auto) {
+    return {
+      active: false,
+      phase: null,
+      planKey: null,
+      builds: 0,
+      gridSupplySteps: 0,
+      switches: 0,
+      staleSteps: 0,
+    };
+  }
+  return {
+    active: true,
+    phase: auto.phase,
+    planKey: auto.planKey,
+    builds: auto.builds,
+    gridSupplySteps: auto.gridSupplySteps,
+    switches: auto.switches,
+    staleSteps: auto.staleSteps,
+  };
+}
+
 /** Adaptive SPH stage 2: ensure the per-particle
  * adaptive state (lib/webgpuSphState.ts) for this
  * step. The pool size is fixed per compute state, so
@@ -8482,6 +8696,19 @@ export async function readbackWebGPUClumpPositions(
 export function destroyWebGPUCompute(state: WebGPUComputeState): void {
   clumpQuatStagingBufs.get(state)?.destroy();
   clumpQuatStagingBufs.delete(state);
+  // CAND43-PREMISE-ACCOUNTING (M1): drop the main set's and the
+  // fluid grid's entries (the sub-states unregister themselves
+  // through their own destroy functions below).
+  unregisterGpuState('wgpu:posA');
+  unregisterGpuState('wgpu:posB');
+  unregisterGpuState('wgpu:velA');
+  unregisterGpuState('wgpu:velB');
+  unregisterGpuState('wgpu:prevPos');
+  unregisterGpuState('wgpu:morph');
+  unregisterGpuState('wgpu:morphNormal');
+  unregisterGpuState('wgpu:initPos');
+  unregisterGpuState('wgpu:fluidA');
+  unregisterGpuState('wgpu:fluidB');
   state.posABuf.destroy();
   state.posBBuf.destroy();
   state.velABuf.destroy();

@@ -174,7 +174,9 @@ export type NackReason =
   | 'stale-generation'
   | 'bad-payload'
   | 'protocol-mismatch'
-  | 'wrong-sink-kind';
+  | 'wrong-sink-kind'
+  | 'duplicate-id-conflict'
+  | 'apply-failed';
 
 export interface AckMessage {
   type: 'ack';
@@ -192,7 +194,7 @@ export interface NackMessage {
   channel: string;
   generation: number;
   reason: NackReason;
-  /** stale-generation のとき受信側の現在世代（送信側の再採番の手がかり）。 */
+  /** stale-generation／duplicate-id-conflict のとき受信側の現在世代（送信側の再採番の手がかり）。 */
   currentGeneration?: number;
 }
 
@@ -246,6 +248,8 @@ export function parseBridgeMessage(input: unknown): BridgeMessage | null {
       'bad-payload',
       'protocol-mismatch',
       'wrong-sink-kind',
+      'duplicate-id-conflict',
+      'apply-failed',
     ];
     if (!reasons.includes(m.reason as NackReason)) return null;
     // currentGeneration は送信側の採番表へ採用される値なので、
@@ -371,9 +375,21 @@ export class BridgeReceiver {
       appliedCount: 0,
     };
 
-    // 冪等な再受理: 同じ世代・同じ id は ack 喪失時の再送。再適用しない。
+    // 冪等な再受理: 同じ世代・同じ id・同じ内容は ack 喪失時の再送。再適用しない。
+    // 同じ id・世代でも内容が違えば再送ではなく、再起動した送信側が採番を
+    // 振り直した衝突。黙って捨てず、現在世代を添えて拒否し再採番を促す。
     if (msg.generation === cur.generation && cur.lastAppliedId !== null && msg.id === cur.lastAppliedId) {
-      return { type: 'ack', id: msg.id, channel: msg.channel, generation: msg.generation, duplicate: true };
+      if (msg.payload.contentHash === cur.lastContentHash) {
+        return { type: 'ack', id: msg.id, channel: msg.channel, generation: msg.generation, duplicate: true };
+      }
+      return {
+        type: 'nack',
+        id: msg.id,
+        channel: msg.channel,
+        generation: msg.generation,
+        reason: 'duplicate-id-conflict',
+        currentGeneration: cur.generation,
+      };
     }
     // 競合規則: 新しい世代だけが正。古い（または同世代の別 id）は拒否。
     if (msg.generation <= cur.generation) {
@@ -399,13 +415,24 @@ export class BridgeReceiver {
       };
     }
 
-    this.applyHandler({
-      channel: msg.channel,
-      sink: assignment.sink,
-      generation: msg.generation,
-      messageId: msg.id,
-      content,
-    });
+    try {
+      this.applyHandler({
+        channel: msg.channel,
+        sink: assignment.sink,
+        generation: msg.generation,
+        messageId: msg.id,
+        content,
+      });
+    } catch {
+      // 適用の失敗は世代も状態も消費しない。同じ世代・id のまま送り直せる。
+      return {
+        type: 'nack',
+        id: msg.id,
+        channel: msg.channel,
+        generation: msg.generation,
+        reason: 'apply-failed',
+      };
+    }
     this.state.set(msg.channel, {
       generation: msg.generation,
       lastAppliedId: msg.id,
@@ -491,14 +518,14 @@ export class BridgeSender {
     return msg;
   }
 
-  /** ack/nack を受けて pending を整理する。stale の nack では受信側世代へ採番を合わせる。 */
+  /** ack/nack を受けて pending を整理する。stale／duplicate-id-conflict の nack では受信側世代へ採番を合わせる。 */
   handleResponse(res: BridgeResponse): void {
     if (res.type === 'ack') {
       this.pending.delete(res.id);
       return;
     }
     if (
-      res.reason === 'stale-generation' &&
+      (res.reason === 'stale-generation' || res.reason === 'duplicate-id-conflict') &&
       typeof res.currentGeneration === 'number' &&
       Number.isInteger(res.currentGeneration) &&
       res.currentGeneration >= 0

@@ -523,6 +523,11 @@ const VEL_FRAG_TAIL_RIGID_FREE = /* glsl */ `    if (rigidFree) {
 // strings (both pinned by scripts/phase18-shader-hash.mjs).
 export interface VelocityTailVariantOptions {
   flip3dCouple?: boolean;
+  // FIX-R2-GS-FLOORVEL: the domain floor stop segment,
+  // spliced before the final write — only while FLIP 3D
+  // is alive (the position pass's B2 clause is gated
+  // identically).
+  domainFloor?: boolean;
   // B-REM fluid pair (2026-12-03): while the fluid field
   // is not requested, the stock tail's fluid block (the
   // only reader of uFluidTex, and of uFlipBaseTex outside
@@ -743,6 +748,29 @@ const VEL_FRAG_TAIL_ORCA_BLOCK = /* glsl */ `    // Crowd ORCA supply (E04-S1b):
 
 `;
 
+// FIX-R2-GS-FLOORVEL (review 2, GS-3): the domain floor
+// stop. The position pass clamps a below-floor particle
+// onto the domain floor plane (its B2 clause) but leaves
+// the velocity untouched, so a particle resting on the
+// floor keeps accumulating downward velocity step after
+// step. The velocity pass owns the matching stop: a
+// particle at (or below) the floor plane sheds its
+// downward velocity. Spliced in as the tail's FINAL
+// operation, right before the output write, so the value
+// the position pass integrates is already at rest. Only
+// in this variant; the stock tail string is
+// byte-identical.
+const VEL_FRAG_TAIL_DOMAIN_FLOOR_SEGMENT = /* glsl */ `    // Domain floor stop (FIX-R2-GS-FLOORVEL): at or
+    // below the domain floor plane, the downward velocity
+    // is shed — the position pass's clamp has a velocity
+    // counterpart, so resting particles stop accumulating
+    // downward velocity.
+    if (pos.y <= uDomainFloorY && vel.y < 0.0) {
+      vel.y = 0.0;
+    }
+
+`;
+
 export function buildVelocityTail(options?: VelocityTailVariantOptions): string {
   let rest = options?.particleRulesLive
     ? VEL_FRAG_TAIL_REST.replace(VEL_FRAG_TAIL_DRAG_BLOCK, VEL_FRAG_TAIL_DRAG_BLOCK_LIVE)
@@ -768,6 +796,12 @@ export function buildVelocityTail(options?: VelocityTailVariantOptions): string 
     rest = rest.replace(
       VEL_FRAG_TAIL_OUTPUT_LINE,
       VEL_FRAG_TAIL_ORCA_BLOCK + VEL_FRAG_TAIL_OUTPUT_LINE,
+    );
+  }
+  if (options?.domainFloor) {
+    rest = rest.replace(
+      VEL_FRAG_TAIL_OUTPUT_LINE,
+      VEL_FRAG_TAIL_DOMAIN_FLOOR_SEGMENT + VEL_FRAG_TAIL_OUTPUT_LINE,
     );
   }
   if (options?.ageFreeForce) {

@@ -53,6 +53,26 @@
  * The tail is convention, not recovered data — same wording
  * as v2.
  *
+ * Time activity (4D unit 1, 2026-12-10): a bake MAY carry
+ * per-element activity intervals — the frames in which each
+ * stored element is alive — as an opt-in extra chunk
+ * (lib/bakeV21Chunks.ts, chunk kind 1) declared in the
+ * manifest's `activity` field. The form is an interval
+ * list: each stored element owns zero or more half-open
+ * frame intervals [t0, t1), so slot reuse (parked -> born
+ * -> dead -> reborn, lib/gpgpuSpawnAllocator.ts) is
+ * represented exactly. Intervals index the STORED elements
+ * (the validCount prefix) in stored order, so the grant
+ * requires ordering 'id_preserved'; morton_sorted destroys
+ * the cross-frame index correspondence the intervals speak
+ * about and is refused. A bake WITHOUT the declaration has
+ * no activity info and every element is treated as always
+ * active — the pre-4D behaviour, unchanged. The transition
+ * width is 0 (hard cut): activity is pure set membership,
+ * there is no fade carrier in the supply chain. Applying
+ * the mask at playback is a separate unit; this module
+ * only assembles / declares / derives the data.
+ *
  * Channel budget (per stored particle per frame):
  *   position    aabb-u16x3          6 B
  *   orientation smallest-three-u48  6 B  (DEFAULT; u32 = 4 B
@@ -199,6 +219,29 @@ export interface BakeV21Encoding {
   frameTable: BakeV21FrameTableEntry[];
 }
 
+/** Manifest declaration of the optional activity chunk
+ *  (4D unit 1). `elementCount` is the stored element count
+ *  the interval lists index (validCount ?? count);
+ *  `intervalCount` is the total number of intervals over
+ *  all elements. The chunk reader cross-checks both against
+ *  the chunk's own payload counts, so a declaration that
+ *  disagrees with the chunk is refused, never reinterpreted. */
+export interface BakeV21ActivityDeclaration {
+  kind: 'interval-list';
+  elementCount: number;
+  intervalCount: number;
+}
+
+/** Normalized activity data: per stored element, its
+ *  half-open frame intervals [t0, t1), sorted by t0 and
+ *  merged (no overlaps, no touching neighbours). This is
+ *  the shape assembleBakeV21 returns when activity is
+ *  granted and the shape the activity chunk reader returns. */
+export interface BakeV21ActivitySpec {
+  intervals: [number, number][][];
+  intervalCount: number;
+}
+
 export interface BakeV21Manifest {
   format: 'statecache-manifest-v2';
   version: 2;
@@ -223,6 +266,11 @@ export interface BakeV21Manifest {
   encoding: BakeV21Encoding;
   /** FNV-1a over each frame's compressed stored bytes. */
   frameHashes: string[];
+  /** Opt-in time-activity declaration (4D unit 1). Absent
+   *  = no activity info (every element always active). The
+   *  interval data itself lives in the activity chunk
+   *  (lib/bakeV21Chunks.ts), never in the manifest. */
+  activity?: BakeV21ActivityDeclaration;
 }
 
 export interface BakeV21FrameInput {
@@ -245,7 +293,7 @@ export interface BakeV21Decoded {
 }
 
 export type BakeV21Result =
-  | { ok: true; manifest: BakeV21Manifest; binary: ArrayBuffer }
+  | { ok: true; manifest: BakeV21Manifest; binary: ArrayBuffer; activity?: BakeV21ActivitySpec }
   | { ok: false; error: string };
 
 export type BakeV21DecodeResult =
@@ -626,6 +674,92 @@ export function bakeV21BytesPerParticle(args: {
     + (args.includeVelocity ? 6 : 0) + 2 * args.scalarCount;
 }
 
+/**
+ * Validate and normalize caller-supplied activity
+ * intervals for a bake of `frameCount` frames: one list per
+ * stored element, each interval integer [t0, t1) with
+ * 0 <= t0 < t1 <= frameCount. Normalization sorts by t0
+ * and merges overlapping or touching intervals, so the
+ * stored form is canonical (the chunk reader relies on
+ * per-element lists being sorted and disjoint). Anything
+ * malformed is refused with its reason — never repaired
+ * silently beyond the sort/merge canonicalization.
+ */
+export function normalizeBakeV21ActivityIntervals(
+  raw: readonly (readonly (readonly [number, number])[])[],
+  frameCount: number,
+): { ok: true; activity: BakeV21ActivitySpec } | { ok: false; error: string } {
+  const intervals: [number, number][][] = [];
+  let intervalCount = 0;
+  for (let e = 0; e < raw.length; e++) {
+    const list = raw[e];
+    if (!Array.isArray(list)) {
+      return { ok: false, error: `活性区間: 要素 ${e} の区間リストが配列ではありません。` };
+    }
+    const cleaned: [number, number][] = [];
+    for (const iv of list) {
+      const t0 = iv?.[0];
+      const t1 = iv?.[1];
+      if (!Number.isInteger(t0) || !Number.isInteger(t1)
+        || (t0 as number) < 0 || (t1 as number) > frameCount || (t0 as number) >= (t1 as number)) {
+        return { ok: false, error: `活性区間: 要素 ${e} の区間 [${String(t0)}, ${String(t1)}) が不正です（0 <= t0 < t1 <= ${frameCount} の整数が必要です）。` };
+      }
+      cleaned.push([t0 as number, t1 as number]);
+    }
+    cleaned.sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+    const merged: [number, number][] = [];
+    for (const [t0, t1] of cleaned) {
+      const last = merged[merged.length - 1];
+      if (last && t0 <= last[1]) {
+        if (t1 > last[1]) last[1] = t1;
+      } else {
+        merged.push([t0, t1]);
+      }
+    }
+    intervals.push(merged);
+    intervalCount += merged.length;
+  }
+  return { ok: true, activity: { intervals, intervalCount } };
+}
+
+/**
+ * Derive activity intervals from assembled-frame inputs by
+ * the sim's own parked predicate: an element is active in
+ * frame f iff its position is not the parked sentinel
+ * (0, -99999, 0) — the exact vec3 the position passes write
+ * for parked particles (lib/webgpuCompute.ts). The age
+ * channel cannot witness aliveness (a parked particle's
+ * age is FROZEN — the kill/pin segments write it back
+ * unchanged), so the position is the authority; age-column
+ * discontinuities (a birth resets age) only corroborate
+ * the boundaries this returns. Maximal runs of active
+ * frames become the element's intervals. Only the stored
+ * prefix (first `stored` elements) is read; frames are the
+ * count-wide assemble inputs (positions xyz per element).
+ */
+export function deriveBakeV21ActivityIntervals(
+  frames: BakeV21FrameInput[], stored: number,
+): BakeV21ActivitySpec {
+  const intervals: [number, number][][] = [];
+  for (let e = 0; e < stored; e++) intervals.push([]);
+  for (let f = 0; f < frames.length; f++) {
+    const pos = frames[f].positions;
+    for (let e = 0; e < stored; e++) {
+      const parked = pos[e * 3] === PARKED[0]
+        && pos[e * 3 + 1] === PARKED[1]
+        && pos[e * 3 + 2] === PARKED[2];
+      if (parked) continue;
+      const list = intervals[e];
+      const last = list[list.length - 1];
+      if (last && last[1] === f) last[1] = f + 1;
+      else list.push([f, f + 1]);
+    }
+  }
+  let intervalCount = 0;
+  for (const list of intervals) intervalCount += list.length;
+  return { intervals, intervalCount };
+}
+
 export function assembleBakeV21(args: {
   fps: number;
   texSize: number;
@@ -652,6 +786,11 @@ export function assembleBakeV21(args: {
   /** KEY interval for frameCoding 'delta' (default
    *  BAKE_V21_DELTA_KEY_INTERVAL_FRAMES). */
   deltaKeyInterval?: number;
+  /** Opt-in activity intervals (4D unit 1): one interval
+   *  list per STORED element, in stored order. Granted only
+   *  for ordering 'id_preserved' (see the module header).
+   *  Absent = no activity info, exactly the pre-4D bake. */
+  activityIntervals?: readonly (readonly (readonly [number, number])[])[];
 }): BakeV21Result {
   const attributeDecls = args.attributeDecls ?? [];
   const ordering = args.ordering ?? 'id_preserved';
@@ -687,6 +826,18 @@ export function assembleBakeV21(args: {
     stored = args.validCount;
   }
   if (args.frames.length === 0) return fail('フレームがありません。');
+  let activity: BakeV21ActivitySpec | undefined;
+  if (args.activityIntervals !== undefined) {
+    if (ordering === 'morton_sorted') {
+      return fail('活性情報は ordering "morton_sorted" のベイクには付けられません（フレーム間の index 対応が壊れるため、区間が要素について語れません）。');
+    }
+    if (args.activityIntervals.length !== stored) {
+      return fail(`活性区間の要素数 (${args.activityIntervals.length}) が格納要素数 (${stored}) と一致しません。`);
+    }
+    const normalized = normalizeBakeV21ActivityIntervals(args.activityIntervals, args.frames.length);
+    if (!normalized.ok) return normalized;
+    activity = normalized.activity;
+  }
   const hasOrientation = args.frames[0].orientations !== undefined;
   const scalars = attributeDecls.map((d) => ({
     name: d.name,
@@ -851,9 +1002,19 @@ export function assembleBakeV21(args: {
       frameTable,
     },
     frameHashes,
+    ...(activity ? {
+      activity: {
+        kind: 'interval-list' as const,
+        elementCount: stored,
+        intervalCount: activity.intervalCount,
+      },
+    } : {}),
   };
   if (frameCoding !== 'delta') {
-    return { ok: true, manifest, binary: bytes.buffer as ArrayBuffer };
+    return {
+      ok: true, manifest, binary: bytes.buffer as ArrayBuffer,
+      ...(activity ? { activity } : {}),
+    };
   }
   // codecVersion 2 transform: the frames above are the
   // absolute (version 1) stored form. Replace each frame's
@@ -906,7 +1067,10 @@ export function assembleBakeV21(args: {
   let writeOff = 0;
   for (const fv of framesV2) { bytesV2.set(fv, writeOff); writeOff += fv.byteLength; }
   manifest.encoding.codecVersion = BAKE_V21_CODEC_VERSION_DELTA;
-  return { ok: true, manifest, binary: bytesV2.buffer as ArrayBuffer };
+  return {
+    ok: true, manifest, binary: bytesV2.buffer as ArrayBuffer,
+    ...(activity ? { activity } : {}),
+  };
 }
 
 /**
@@ -1007,6 +1171,20 @@ export function parseBakeV21Manifest(text: string):
   }
   if (interpolation === 'hermite' && (vel === null || vel === undefined)) {
     return { kind: 'error', error: 'interpolation "hermite" は速度チャンネルを接線に使うため、速度チャンネルの無いマニフェストは受理しません。' };
+  }
+  // Optional activity declaration (4D unit 1): when present
+  // it must be exactly the one implemented form, and its
+  // element count must name the stored prefix — a
+  // declaration that disagrees with the bake it rides on is
+  // refused, never reinterpreted. Absent = no activity info.
+  if (m.activity !== undefined) {
+    const act = m.activity as Record<string, unknown> | null;
+    const storedCount = typeof m.validCount === 'number' ? m.validCount : m.count;
+    if (!act || typeof act !== 'object' || act.kind !== 'interval-list'
+      || act.elementCount !== storedCount
+      || !Number.isInteger(act.intervalCount) || (act.intervalCount as number) < 0) {
+      return { kind: 'error', error: 'activity 宣言が不正です（kind "interval-list"、elementCount は格納要素数と一致、intervalCount は 0 以上の整数が必要です）。' };
+    }
   }
   const manifest = raw as unknown as BakeV21Manifest;
   const expectBpp = bakeV21BytesPerParticle({

@@ -39,8 +39,9 @@
 // (= nBodySamples / particleCount, applied in the shader
 // from the velocity uniforms). SPH_GRID_DENSITY_TRIM is
 // the fine trim the calibration ladder fixes against the
-// reference scenes; stage 1 ships it at 1.0 (unfixed —
-// the ladder's real-GPU runs are a later frame).
+// reference scenes; the column-32 ladder fixed it at
+// 6.597838903031102 (TRIM-FIX, integrated 2026-12-05;
+// the re-built verify passed inside the [1.8, 2.2] band).
 //
 // Stage 2 (retention + the split/merge judge) is NOT part
 // of this module: nothing here keeps per-particle adaptive
@@ -53,6 +54,7 @@ import {
   createEntryPointBindGroupLayout,
   type FreeListBindingDecl,
 } from './webgpuFreeList';
+import { registerGpuState, unregisterGpuState } from './gpuStateAccounting';
 
 /** Total-cell cap of the SPH grid (DEM's
  * GRAINS_DEM_GRID_MAX_CELLS, same value). */
@@ -75,10 +77,10 @@ export const SPH_GRID_STATS_BYTES = 16;
 export const SPH_GRID_BUILD_WORKGROUP = 256;
 
 /** Calibration trim for the grid density (design §2.4).
- * Fixed by the calibration ladder's reference scenes;
- * stage 1 ships 1.0 = unfixed. The WGSL fragment below
- * carries the same literal; the stage-1 suite pins the
- * two against each other. */
+ * Fixed by the calibration ladder's reference scenes
+ * (column-32 ladder, TRIM-FIX integrated 2026-12-05).
+ * The WGSL fragment below carries the same literal; the
+ * stage-1 suite pins the two against each other. */
 export const SPH_GRID_DENSITY_TRIM = 6.597838903031102;
 
 /** The density rescale that matches the grid density's
@@ -262,9 +264,10 @@ fn sphGridCellOf(p: vec3f) -> vec3i {
 }
 
 // Calibration trim for the grid density (design §2.4):
-// fixed by the calibration ladder's reference scenes,
-// 1.0 = unfixed in stage 1. Mirrors SPH_GRID_DENSITY_TRIM
-// in lib/webgpuSphGrid.ts (the stage-1 suite pins them).
+// fixed by the calibration ladder's reference scenes
+// (column-32 ladder, TRIM-FIX integrated 2026-12-05).
+// Mirrors SPH_GRID_DENSITY_TRIM in lib/webgpuSphGrid.ts
+// (the stage-1 suite pins them).
 const SPH_GRID_DENSITY_TRIM : f32 = 6.597838903031102;
 `;
 
@@ -286,7 +289,8 @@ export const SPH_GRID_VEL_BLOCK_WGSL = /* wgsl */ `
   // so its expectation matches the sampled form the
   // RestDensity keys were calibrated against (stage-0
   // twin equivalence; TRIM is the calibration ladder's
-  // trim, 1.0 = unfixed in stage 1). The pressure reads
+  // trim, fixed at 6.597838903031102 by the column-32
+  // ladder). The pressure reads
   // the completed self density on both sides — the
   // sampled form's pi / pj both read the running self
   // density, so the completed value is the same role with
@@ -493,6 +497,14 @@ export function createWebgpuSphGrid(
   paramsU32[7] = plan.cap;
   paramsU32[8] = particleCount;
   device.queue.writeBuffer(paramsBuf, 0, paramsData);
+  // CAND43-PREMISE-ACCOUNTING (M1): declare the grid's state
+  // bytes as one aggregate entry (the params uniform and the
+  // readback staging buffer are not state and stay unregistered).
+  registerGpuState(
+    'wgpu:sphGrid',
+    'grid',
+    cellCountBuf.size + cellSlotsBuf.size + statsBuf.size,
+  );
   return {
     device,
     plan,
@@ -515,6 +527,7 @@ export function destroyWebgpuSphGrid(grid: WebgpuSphGridState): void {
   grid.cellSlotsBuf.destroy();
   grid.statsBuf.destroy();
   grid.statsStagingBuf.destroy();
+  unregisterGpuState('wgpu:sphGrid');
 }
 
 /** Encode one frame's grid build: clear the counts and

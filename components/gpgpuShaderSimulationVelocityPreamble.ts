@@ -931,6 +931,9 @@ const VEL_FRAG_PREAMBLE_TAIL = /* glsl */ `  varying vec2 vUv;
 export interface VelocityPreambleVariantOptions {
   grainsFullScan?: boolean;
   flip3dCouple?: boolean;
+  // FIX-R2-GS-FLOORVEL: the domain-floor uniform
+  // declaration, only while FLIP 3D is alive.
+  domainFloor?: boolean;
   // Golden Showcase GS-01 (candidate E): the audio-swirl
   // uniform. Spliced in only behind this option, in the
   // Phase 19 manner — the default preamble stays
@@ -1612,11 +1615,24 @@ const VEL_FRAG_PREAMBLE_ORCA = /* glsl */ `
   uniform bool uOrcaSupplyEnabled;
 `;
 
+// FIX-R2-GS-FLOORVEL (review 2, GS-3): the domain floor
+// plane declaration for the velocity pass's floor stop
+// segment (the tail chunk). A lone float uniform — it
+// spends no texture unit. Only in the domain-floor
+// variant (FLIP 3D alive, like the position pass's B2
+// clause); the default preamble stays byte-identical.
+const VEL_FRAG_PREAMBLE_DOMAIN_FLOOR = /* glsl */ `  // Domain floor (FIX-R2-GS-FLOORVEL): the FLIP grid
+  // domain's lower bound, the same mechanism quantity the
+  // position pass's B2 clause clamps onto.
+  uniform float uDomainFloorY;
+`;
+
 export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions): string {
   const assembled = VEL_FRAG_PREAMBLE_HEAD
     + (options?.grainsFullScan ? VEL_FRAG_PREAMBLE_GRAINS_SCAN + VEL_FRAG_PREAMBLE_GRAINS_CELL : '')
     + VEL_FRAG_PREAMBLE_MID
     + (options?.flip3dCouple ? VEL_FRAG_PREAMBLE_FLIP3D : '')
+    + (options?.domainFloor ? VEL_FRAG_PREAMBLE_DOMAIN_FLOOR : '')
     + (options?.audioSwirl ? VEL_FRAG_PREAMBLE_AUDIO_SWIRL : '')
     + (options?.flowForce ? VEL_FRAG_PREAMBLE_FLOW : '')
     + (options?.steeringSeek ? VEL_FRAG_PREAMBLE_STEERING : '')
