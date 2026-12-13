@@ -99,14 +99,12 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
   // Feedback mask (Phase AF): the raster mask source (image /
   // terrain-derived / text / path / edge) modulates the decay
   // spatially. Unready source → no modulation (legacy decay).
-  if (config.postFeedbackMaskEnabled && config.gpgpuMaskSource) {
-    const maskState = resolveMapSourceTexture(config.gpgpuMaskSource, config);
-    feedbackPass.maskTexture = maskState.ready ? maskState.texture : null;
-    feedbackPass.maskStrength = config.postFeedbackMaskStrength;
-  } else {
-    feedbackPass.maskTexture = null;
-    feedbackPass.maskStrength = 0;
-  }
+  // The texture itself is resolved per frame below (E02-1): the
+  // supply slots are registered from another component's useFrame
+  // and change without a React re-render, so a render-time
+  // resolution goes permanently stale. The strength is config-only
+  // and stays on the render path.
+  feedbackPass.maskStrength = config.postFeedbackMaskEnabled ? config.postFeedbackMaskStrength : 0;
   const kaleidoscopePass = React.useMemo(() => new KaleidoscopePass(), []);
   React.useEffect(() => () => kaleidoscopePass.dispose(), [kaleidoscopePass]);
   kaleidoscopePass.segments = config.postKaleidoscopeSegments;
@@ -303,31 +301,45 @@ export const AppScenePostFx: React.FC<{ config: ParticleConfig }> = ({ config })
   React.useEffect(() => () => compositePass.dispose(), [compositePass]);
   compositePass.modeIndex = compositeBlendModeIndex(config.postCompositeMode);
   compositePass.mixAmount = config.postCompositeMix;
-  if (config.postCompositeEnabled) {
-    // The stored source parses through the shared AF parser
-    // (Phase BJ: 'noise-field' joins the original three; an
-    // unrecognised value keeps the AM fallback to the text
-    // supply, exactly as the original ternary resolved it).
-    const afKind = parseAfMapSource(config.postCompositeSource) ?? 'text';
-    // E02: the reaction kind carries its layer in the stored
-    // string's suffix (reaction-field:layer3) — resolve the
-    // stored string itself instead of collapsing it through
-    // afMapSource, which would always land on layer 2. Every
-    // other kind resolves exactly as before.
-    // The text kind's layer-3 variant carries its layer in the
-    // suffix the same way (text-raster:layer3), so it resolves
-    // from the stored string too; every other value resolves
-    // exactly as before.
-    const layerState = resolveAfMapSourceTexture(
-      config.postCompositeSource === TEXT_RASTER_LAYER3_SOURCE
-        ? config.postCompositeSource
-        : afKind === 'reaction' ? config.postCompositeSource : afMapSource(afKind),
-      config,
-    );
-    compositePass.sourceTexture = layerState && layerState.ready ? layerState.texture : null;
-  } else {
-    compositePass.sourceTexture = null;
-  }
+  // Frame-side supply resolution (E02-1): the feedback mask and
+  // the composite source read module slots that the supply systems
+  // register / null from their own useFrame (registration does not
+  // re-render this component). Resolving here every frame follows
+  // late registration, ping-pong swaps and unmount nulling; the
+  // config-only assignments above stay on the render path.
+  useFrame(() => {
+    if (config.postFeedbackMaskEnabled && config.gpgpuMaskSource) {
+      const maskState = resolveMapSourceTexture(config.gpgpuMaskSource, config);
+      feedbackPass.maskTexture = maskState.ready ? maskState.texture : null;
+    } else {
+      feedbackPass.maskTexture = null;
+    }
+    if (config.postCompositeEnabled) {
+      // The stored source parses through the shared AF parser
+      // (Phase BJ: 'noise-field' joins the original three; an
+      // unrecognised value keeps the AM fallback to the text
+      // supply, exactly as the original ternary resolved it).
+      const afKind = parseAfMapSource(config.postCompositeSource) ?? 'text';
+      // E02: the reaction kind carries its layer in the stored
+      // string's suffix (reaction-field:layer3) — resolve the
+      // stored string itself instead of collapsing it through
+      // afMapSource, which would always land on layer 2. Every
+      // other kind resolves exactly as before.
+      // The text kind's layer-3 variant carries its layer in the
+      // suffix the same way (text-raster:layer3), so it resolves
+      // from the stored string too; every other value resolves
+      // exactly as before.
+      const layerState = resolveAfMapSourceTexture(
+        config.postCompositeSource === TEXT_RASTER_LAYER3_SOURCE
+          ? config.postCompositeSource
+          : afKind === 'reaction' ? config.postCompositeSource : afMapSource(afKind),
+        config,
+      );
+      compositePass.sourceTexture = layerState && layerState.ready ? layerState.texture : null;
+    } else {
+      compositePass.sourceTexture = null;
+    }
+  });
   // Glitch (Phase AM): stateless apart from its frame counter
   // while the transfer strength is 0; above 0 the pass holds
   // its previous output for the data-mosh transfer.

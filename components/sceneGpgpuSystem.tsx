@@ -69,17 +69,29 @@ import {
 } from '../lib/gpgpuReadbackCounter';
 import {
   consumePointerArrivals,
+  listGpuStateEntries,
   recordPointerArrival,
   registerGpuState,
   renderTargetBytes,
   unregisterGpuState,
 } from '../lib/gpuStateAccounting';
 import {
+  collateSpeculation,
+  getSpecPremiseMonitor,
+  predictNextSpecRecord,
+  resetSpeculationState,
+  specReadSetFromFragment,
+  specStepSpeculatable,
+  specTimeForPrediction,
+  type SpecInputRecord,
+  type SpecReadSet,
+} from '../lib/gpgpuSpeculation';
+import {
   emitterIndexForIndex,
   resolveEmitterList,
 } from '../lib/gpgpuEmitterList';
 import { armAuxPassLandingProbe, getAuxPassDiagState } from '../lib/auxPassDiag';
-import { beginWebGL2Span, beginWebGL2SpanFrame, endWebGL2Span } from '../lib/perfKit/perf-kit';
+import { beginWebGL2Span, beginWebGL2SpanFrame, buildPassTimingSnapshot, endWebGL2Span } from '../lib/perfKit/perf-kit';
 import { getAuxTrailAbDiagState, requestAuxTrailAbStage } from '../lib/auxTrailAbDiag';
 import {
   armAuxTickProbe,
@@ -3206,6 +3218,25 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   const attrFeedbackSignatureRef = useRef('');
   const attrFeedbackTextureRef = useRef<THREE.Texture | null>(null);
   const attrFeedbackFrameRef = useRef(0);
+  // CAND43-SPEC-CORE: the one pending speculation per stage-1
+  // kind. A pending entry names the pass instance it was run
+  // on (a rebuilt pass invalidates it), the predicted input
+  // record, and the fragment's read set. Collation happens at
+  // the stage's evaluation point in the next frame; anything
+  // else (stage gone, pass rebuilt, cadence skip) discards it.
+  const specPendingFeedbackRef = useRef<{
+    pass: GpgpuAttrFeedbackPass;
+    record: SpecInputRecord;
+    readSet: SpecReadSet;
+  } | null>(null);
+  const specPendingDynRef = useRef<{
+    pass: GpgpuAttrDynPass;
+    record: SpecInputRecord;
+    readSet: SpecReadSet;
+  } | null>(null);
+  // Previous frame's projected record (dt excluded) for the
+  // monitor's input-quiet feed.
+  const specPrevRecordRef = useRef<SpecInputRecord | null>(null);
   // Spin channel (Grammar 2.0 stage 2, B3): the dedicated
   // ping-pong state pass and its published texture.
   const spinPassRef = useRef<GpgpuSpinPass | null>(null);
@@ -3558,22 +3589,6 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         relaxSeconds: Math.max(0, config.gpgpuVellumTetRelaxSeconds ?? 0),
       }
     : null;
-  const xpbdGoalsPassSupply = xpbdGoalsRef.current && familyAllowed('xpbd-goals')
-    ? {
-        lambdaMat: xpbdGoalsLambdaMat,
-        applyMat: xpbdGoalsApplyMat,
-        lambdaRT: xpbdGoalsRef.current.lambdaRT,
-        goalTex: xpbdGoalsRef.current.goalTex,
-        paramTex: xpbdGoalsRef.current.paramTex,
-        anchorTex: xpbdGoalsRef.current.anchorTex,
-        adjTex: xpbdGoalsRef.current.adjTex,
-        invMassTex: vellumTetRef.current?.invMassTex ?? vellumMeshRef.current?.invMassTex ?? xpbdGoalsRef.current.invMassTex,
-        goalWidth: xpbdGoalsRef.current.goalWidth,
-        goalHeight: xpbdGoalsRef.current.goalHeight,
-        adjWidth: xpbdGoalsRef.current.adjWidth,
-        maxGoalDegree: xpbdGoalsRef.current.maxGoalDegree,
-      }
-    : null;
   const vellumMeshPassSupply = vellumMeshRef.current && familyAllowed('vellum-mesh')
     ? {
         lambdaMat: vellumMeshLambdaMat,
@@ -3601,6 +3616,22 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           && vellumMeshRef.current.vertexCount <= SELF_COLLISION_MAX_VERTICES
           ? config.gpgpuVellumSelfThickness
           : 0,
+      }
+    : null;
+  const xpbdGoalsPassSupply = xpbdGoalsRef.current && familyAllowed('xpbd-goals')
+    ? {
+        lambdaMat: xpbdGoalsLambdaMat,
+        applyMat: xpbdGoalsApplyMat,
+        lambdaRT: xpbdGoalsRef.current.lambdaRT,
+        goalTex: xpbdGoalsRef.current.goalTex,
+        paramTex: xpbdGoalsRef.current.paramTex,
+        anchorTex: xpbdGoalsRef.current.anchorTex,
+        adjTex: xpbdGoalsRef.current.adjTex,
+        invMassTex: vellumTetPassSupply?.invMassTex ?? vellumMeshPassSupply?.invMassTex ?? xpbdGoalsRef.current.invMassTex,
+        goalWidth: xpbdGoalsRef.current.goalWidth,
+        goalHeight: xpbdGoalsRef.current.goalHeight,
+        adjWidth: xpbdGoalsRef.current.adjWidth,
+        maxGoalDegree: xpbdGoalsRef.current.maxGoalDegree,
       }
     : null;
 
@@ -4175,6 +4206,11 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     attrDynPassRef.current = null;
     attrFeedbackPassRef.current?.dispose();
     attrFeedbackPassRef.current = null;
+    // Speculation monitor hygiene: the monitor is a module
+    // singleton, so without this its latch, counters and
+    // windows would outlive the mount (the module's own
+    // docs assume a fresh mount starts clean).
+    resetSpeculationState();
     spinPassRef.current?.dispose();
     spinPassRef.current = null;
     spinTextureRef.current = null;
@@ -4379,6 +4415,11 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     // pending arrival with its arrival -> consumption delay.
     // No-op unless the diag sampler is armed.
     consumePointerArrivals(performance.now());
+
+    // CAND43-SPEC-CORE: frame-start stamp for the premise
+    // monitor's busy estimate (read at the frame tail). Taken
+    // only while the opt-in key is on.
+    const specFrameStartMs = config.gpgpuSpeculativeSimEnabled ? performance.now() : 0;
 
     // Global time scale (B3): scales the sim step (and the accumulated
     // sim clock) in realtime playback; the deterministic renderer locks
@@ -4692,7 +4733,44 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       const bakeAttrTex = attrTexRef.current;
       if (attrFeedbackPass && bakeAttrTex) {
         if (attrFeedbackFrameRef.current % attrDynInterval === 0) {
-          attrFeedbackTextureRef.current = attrFeedbackPass.run(glCtx, bakeAttrTex, timeRef.current, attrPassExtra);
+          // CAND43-SPEC-CORE: collate the pending speculation
+          // against this evaluation's actual inputs (on the
+          // fragment's projection). A hit promotes the shadow
+          // pair and skips the run; a miss falls through to
+          // the normal run below. Inert while the key is off
+          // (no pending is ever issued then).
+          let specPromoted = false;
+          const specPending = specPendingFeedbackRef.current;
+          if (specPending) {
+            specPendingFeedbackRef.current = null;
+            if (specPending.pass === attrFeedbackPass) {
+              const actual: SpecInputRecord = {
+                dt,
+                t: timeRef.current,
+                bake: bakeAttrTex,
+                src2: attrPassExtra.src2Tex ?? null,
+                posTex: attrPassExtra.posTex ?? null,
+                velTex: attrPassExtra.velTex ?? null,
+                ageDenom: attrPassExtra.ageDenom ?? 0,
+                radiusDenom: attrPassExtra.radiusDenom ?? 0,
+              };
+              const collation = collateSpeculation(specPending.record, actual, specPending.readSet);
+              const monitor = getSpecPremiseMonitor();
+              monitor.observeOutcome(collation.hit, performance.now());
+              if (collation.hit) {
+                attrFeedbackTextureRef.current = attrFeedbackPass.promoteSpeculative();
+                monitor.notePromotion();
+                specPromoted = true;
+              } else {
+                attrFeedbackPass.discardSpeculative();
+              }
+            } else {
+              getSpecPremiseMonitor().observeDiscard();
+            }
+          }
+          if (!specPromoted) {
+            attrFeedbackTextureRef.current = attrFeedbackPass.run(glCtx, bakeAttrTex, timeRef.current, attrPassExtra);
+          }
           // The feedback stage is never static-held, but its
           // evaluations still rewrite the stage-1 output the
           // downstream stages read — count them in the
@@ -4734,9 +4812,50 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           hasOutput: attrDynTextureRef.current !== null,
           inputChanged: dynInputChanged,
         })) {
-          attrDynTextureRef.current = attrDynPass.run(glCtx, bakeAttrTex, timeRef.current, attrPassExtra);
+          // CAND43-SPEC-CORE: collation, as in the feedback
+          // branch. A hit promotes the shadow target and
+          // updates the hold bookkeeping exactly as a run
+          // would; a miss falls through to the normal run.
+          let specPromoted = false;
+          const specPending = specPendingDynRef.current;
+          if (specPending) {
+            specPendingDynRef.current = null;
+            if (specPending.pass === attrDynPass) {
+              const actual: SpecInputRecord = {
+                dt,
+                t: timeRef.current,
+                bake: bakeAttrTex,
+                src2: attrPassExtra.src2Tex ?? null,
+                posTex: attrPassExtra.posTex ?? null,
+                velTex: attrPassExtra.velTex ?? null,
+                ageDenom: attrPassExtra.ageDenom ?? 0,
+                radiusDenom: attrPassExtra.radiusDenom ?? 0,
+              };
+              const collation = collateSpeculation(specPending.record, actual, specPending.readSet);
+              const monitor = getSpecPremiseMonitor();
+              monitor.observeOutcome(collation.hit, performance.now());
+              if (collation.hit) {
+                attrDynTextureRef.current = attrDynPass.promoteSpeculative();
+                monitor.notePromotion();
+                specPromoted = true;
+              } else {
+                attrDynPass.discardSpeculative();
+              }
+            } else {
+              getSpecPremiseMonitor().observeDiscard();
+            }
+          }
+          if (!specPromoted) {
+            attrDynTextureRef.current = attrDynPass.run(glCtx, bakeAttrTex, timeRef.current, attrPassExtra);
+          }
           attrDynHoldRef.current = { bake: bakeAttrTex, src2: attrPassExtra.src2Tex };
           attrStage1SeqRef.current += 1;
+        } else if (specPendingDynRef.current) {
+          // The step is held this frame, so the pending
+          // speculation's target frame has passed.
+          specPendingDynRef.current.pass.discardSpeculative();
+          specPendingDynRef.current = null;
+          getSpecPremiseMonitor().observeDiscard();
         }
         attrDynTexture = attrDynTextureRef.current;
       }
@@ -4941,6 +5060,57 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     // capability registry routes live-rule configs there).
     // Between evaluations the last output texture is held.
     let ruleLiveTexture: THREE.Texture | null = null;
+    // G3-10 (review 2): the aggregate supply refresh,
+    // shared by the REP block below and the fx block
+    // further down. It used to live inside the REP block
+    // alone, so an fx-only rule list (no REP fragment)
+    // consumed the held vectors' initial zeros forever.
+    let aggregateSupplyRefreshed = false;
+    const refreshAggregateSupply = (): void => {
+      if (aggregateBindings.length === 0) return;
+      const bakeData = attrTexRef.current
+        ? (attrTexRef.current.image.data as Float32Array)
+        : null;
+      if (!bakeData) return;
+          const st = aggregateSupplyRef.current;
+          const count = texSize * texSize;
+          const sig = `${attrTexRef.current?.uuid ?? ''}|${config.gpgpuGroupsData ?? ''}|${aggregateBindingsSignature}`;
+          const needsCentroid = aggregateBindings.some((b) => b.kind === 'centroid');
+          const interval = aggregateReadbackInterval(count);
+          let positions: Float32Array | null = null;
+          if (needsCentroid && (st.signature !== sig || st.evalCount % interval === 0)) {
+            if (!st.posRgba || st.posRgba.length !== count * 4) {
+              st.posRgba = new Float32Array(count * 4);
+              st.positions = new Float32Array(count * 3);
+            }
+            glCtx.readRenderTargetPixels(posIn, 0, 0, texSize, texSize, st.posRgba);
+            for (let i = 0; i < count; i += 1) {
+              st.positions![i * 3] = st.posRgba[i * 4];
+              st.positions![i * 3 + 1] = st.posRgba[i * 4 + 1];
+              st.positions![i * 3 + 2] = st.posRgba[i * 4 + 2];
+            }
+            positions = st.positions;
+          }
+          if (st.signature !== sig || positions !== null) {
+            const supply = computeAggregateSupply(aggregateBindings, {
+              groupDefs: ruleLiveGroupDefs,
+              attrData: bakeData,
+              count,
+              positions,
+            });
+            for (let i = 0; i < st.vectors.length; i += 1) {
+              st.vectors[i].set(
+                supply[i * 4] ?? 0,
+                supply[i * 4 + 1] ?? 0,
+                supply[i * 4 + 2] ?? 0,
+                supply[i * 4 + 3] ?? 0,
+              );
+            }
+            st.signature = sig;
+          }
+          st.evalCount += 1;
+      aggregateSupplyRefreshed = true;
+    };
     if (ruleLiveFragment && !routing.useWebGPU) {
       // Rule attribute-write stage lifecycle, tied to the
       // REP's (Layer 1 WP2 phase B3): built only while a live
@@ -5098,48 +5268,9 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           // exists nothing here runs and the REP bindings
           // are exactly what they were before this stage.
           if (aggregateBindings.length > 0) {
-            const bakeData = attrTexRef.current
-              ? (attrTexRef.current.image.data as Float32Array)
-              : null;
-            if (bakeData) {
-              const st = aggregateSupplyRef.current;
-              const count = texSize * texSize;
-              const sig = `${attrTexRef.current?.uuid ?? ''}|${config.gpgpuGroupsData ?? ''}|${aggregateBindingsSignature}`;
-              const needsCentroid = aggregateBindings.some((b) => b.kind === 'centroid');
-              const interval = aggregateReadbackInterval(count);
-              let positions: Float32Array | null = null;
-              if (needsCentroid && (st.signature !== sig || st.evalCount % interval === 0)) {
-                if (!st.posRgba || st.posRgba.length !== count * 4) {
-                  st.posRgba = new Float32Array(count * 4);
-                  st.positions = new Float32Array(count * 3);
-                }
-                glCtx.readRenderTargetPixels(posIn, 0, 0, texSize, texSize, st.posRgba);
-                for (let i = 0; i < count; i += 1) {
-                  st.positions![i * 3] = st.posRgba[i * 4];
-                  st.positions![i * 3 + 1] = st.posRgba[i * 4 + 1];
-                  st.positions![i * 3 + 2] = st.posRgba[i * 4 + 2];
-                }
-                positions = st.positions;
-              }
-              if (st.signature !== sig || positions !== null) {
-                const supply = computeAggregateSupply(aggregateBindings, {
-                  groupDefs: ruleLiveGroupDefs,
-                  attrData: bakeData,
-                  count,
-                  positions,
-                });
-                for (let i = 0; i < st.vectors.length; i += 1) {
-                  st.vectors[i].set(
-                    supply[i * 4] ?? 0,
-                    supply[i * 4 + 1] ?? 0,
-                    supply[i * 4 + 2] ?? 0,
-                    supply[i * 4 + 3] ?? 0,
-                  );
-                }
-                st.signature = sig;
-              }
-              st.evalCount += 1;
-              (ruleEvalBindings as { aggData?: readonly THREE.Vector4[] }).aggData = st.vectors;
+            refreshAggregateSupply();
+            if (aggregateSupplyRefreshed) {
+              (ruleEvalBindings as { aggData?: readonly THREE.Vector4[] }).aggData = aggregateSupplyRef.current.vectors;
             }
           }
           ruleEvalTextureRef.current = ruleEvalPass.run(glCtx, ruleEvalBindings);
@@ -5267,6 +5398,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           hasOutput: ruleVelFxTextureRef.current !== null,
           inputChanged: ruleHoldChanged(ruleFxHoldStampRef.current),
         })) {
+          if (!aggregateSupplyRefreshed && aggregateBindings.length > 0) refreshAggregateSupply();
           ruleVelFxTextureRef.current = ruleVelFxPass.run(glCtx, {
             attrTex: simAttrTex,
             extTex: attrTex2Ref.current,
@@ -5817,6 +5949,16 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         const repReadTarget = ruleEvalPassRef.current.readTarget;
         let sk = spawnKinDriveRef.current;
         if (!sk || sk.texSize !== texSize || sk.initPosTex !== initPosTexRef.current) {
+          if (sk) {
+            // S2-4: a replaced drive takes its textures
+            // with it — they were dropped undisposed, one
+            // pair per texSize / init change. A standing
+            // supply borrows these textures, so unpoint it
+            // first (the supply owns nothing itself).
+            if (spawnKinSupplyRef.current?.posTex === sk.posTex) spawnKinSupplyRef.current = null;
+            sk.posTex.dispose();
+            sk.velTex.dispose();
+          }
           const capacity = texSize * texSize;
           const posData = new Float32Array(capacity * 4);
           const velData = new Float32Array(capacity * 4);
@@ -5860,6 +6002,11 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           }
         }
       } else if (spawnKinDriveRef.current) {
+        // S2-4: dispose the drive's textures as it stands
+        // down (the supply nulled alongside borrows them
+        // and owns nothing).
+        spawnKinDriveRef.current.posTex.dispose();
+        spawnKinDriveRef.current.velTex.dispose();
         spawnKinDriveRef.current = null;
         spawnKinSupplyRef.current = null;
       }
@@ -7126,6 +7273,150 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       setParticleDensitySource(null);
     }
 
+    // CAND43-SPEC-CORE: speculative issuance, at the frame
+    // tail, after every confirmed step of this frame has been
+    // issued. The next frame's stage-1 step is evaluated into
+    // the standing pass's shadow target under the predicted
+    // record (hold prediction; t reconstituted as
+    // confirmedTime + predictedDt, form (a)). The pending
+    // entry is collated at the stage's evaluation point in
+    // the next frame (see the feedback / dyn branches above).
+    // Everything here is inert while the opt-in key is off.
+    //
+    // Known exception (FIX-SPEC-PENDING-VALIDITY, #238): the
+    // collation side deliberately does NOT re-check the
+    // opt-in key. A pending entry issued on the last ON frame
+    // is still collated — and on a hit promoted — at the next
+    // frame's evaluation point even if the key was switched
+    // off in between. The exception is bounded to that single
+    // frame by the wiring itself: a pending entry is consumed
+    // (nulled) at the first evaluation point after issuance,
+    // discarded on any pass/bake identity change or when the
+    // step does not run, and since #238 the collation also
+    // requires bit equality of the consumed t, so the
+    // promotion happens only for the exact inputs the
+    // confirmed step would have received anyway.
+    if (config.gpgpuSpeculativeSimEnabled && !routing.useWebGPU && !flipReseeded && !isDeterministicJobActive()) {
+      const monitor = getSpecPremiseMonitor();
+      const nowMs = performance.now();
+      // Premise feed: idle = frame interval - busy, where
+      // busy is the larger of the pass-timing GPU sum (when
+      // the diag timing is armed) and this callback's CPU
+      // duration (the conservative direction for idle).
+      let busyMs = specFrameStartMs > 0 ? nowMs - specFrameStartMs : 0;
+      const timingSnap = buildPassTimingSnapshot();
+      if (timingSnap.armed && timingSnap.supported) {
+        let gpuBusy = 0;
+        let any = false;
+        timingSnap.entries.forEach((entry) => {
+          if (entry.path === 'webgl2' && entry.n > 0) { gpuBusy += entry.avgMs; any = true; }
+        });
+        if (any) busyMs = Math.max(busyMs, gpuBusy);
+      }
+      // This frame's actual stage-1 record (the prediction
+      // base). posOut / velOut hold the frame-end state the
+      // next frame reads (the ping-pong flip above already
+      // accounted for; a reseeding frame is excluded by the
+      // flipReseeded gate).
+      const frameRecord: SpecInputRecord = {
+        dt,
+        t: timeRef.current,
+        bake: attrTexRef.current,
+        src2: attrTex2Ref.current ?? null,
+        posTex: posOut.texture,
+        velTex: velOut.texture,
+        ageDenom: Math.max(simConfig.gpgpuAgeMax, 0.001),
+        radiusDenom: Math.max(simConfig.gpgpuBounceRadius, 0.001),
+      };
+      const prevRecord = specPrevRecordRef.current;
+      // Input-quiet change definition (FIX-SPEC-QUIET-DETECT,
+      // F8): the posTex / velTex identities are NOT counted
+      // as a change here. They are the ping-pong targets and
+      // swap every frame while the sim steps, so counting
+      // them would reset the quiet counter on effectively
+      // every frame and the input-quiet suspension could
+      // never engage. The record itself still carries both
+      // fields unchanged for prediction and collation; only
+      // the change definition feeding the quiet counter
+      // excludes them.
+      const recordChanged = !prevRecord
+        || prevRecord.bake !== frameRecord.bake
+        || prevRecord.src2 !== frameRecord.src2
+        || prevRecord.ageDenom !== frameRecord.ageDenom
+        || prevRecord.radiusDenom !== frameRecord.radiusDenom;
+      specPrevRecordRef.current = frameRecord;
+      monitor.observeFrame(delta * 1000 - busyMs, recordChanged);
+      // Shadow VRAM currently held (accounting entries the
+      // passes registered for their shadow targets).
+      let shadowBytes = 0;
+      for (const entry of listGpuStateEntries()) {
+        if (entry.id.startsWith('spec:') || entry.id.startsWith('attr:feedbackSpec')) shadowBytes += entry.bytes;
+      }
+      const busyEstimate = monitor.snapshot(nowMs).lastSpecBusyMs ?? busyMs;
+      // FIX-SPEC-SHADOW-BUDGET: the issuance-target pass
+      // allocates its shadow lazily on its first speculative
+      // run, so those bytes are not in the accounting yet;
+      // the gate judges the post-allocation total (a
+      // configuration over the cap does not speculate from
+      // the start). The target is the pass the outer branch
+      // below selects (feedback when its branch stands,
+      // otherwise dyn).
+      let prospectiveShadowBytes = 0;
+      if (activeAttrFeedbackFragment && attrFeedbackPassRef.current && attrTexRef.current) {
+        prospectiveShadowBytes = attrFeedbackPassRef.current.prospectiveShadowBytes();
+      } else if (attrDynFragment && !attrDynStatic && attrDynPassRef.current && attrTexRef.current) {
+        prospectiveShadowBytes = attrDynPassRef.current.prospectiveShadowBytes();
+      }
+      const gate = monitor.canSpeculate(nowMs, shadowBytes, busyEstimate, prospectiveShadowBytes);
+      if (gate.ok) {
+        const predicted = predictNextSpecRecord(frameRecord);
+        const specExtra = {
+          src2Tex: predicted.src2 as THREE.Texture | null,
+          posTex: predicted.posTex as THREE.Texture,
+          velTex: predicted.velTex as THREE.Texture,
+          ageDenom: predicted.ageDenom,
+          radiusDenom: predicted.radiusDenom,
+          denTex: null,
+        };
+        const specTime = specTimeForPrediction(timeRef.current, predicted.dt);
+        try {
+          if (activeAttrFeedbackFragment && attrFeedbackPassRef.current && attrTexRef.current) {
+            // The feedback frame counter was already
+            // advanced for the next frame; speculate only
+            // when that frame evaluates the stage.
+            if (attrFeedbackFrameRef.current % attrDynInterval === 0) {
+              const readSet = specReadSetFromFragment(activeAttrFeedbackFragment);
+              if (specStepSpeculatable(readSet)) {
+                const t0 = performance.now();
+                attrFeedbackPassRef.current.runSpeculative(glCtx, attrTexRef.current, specTime, specExtra);
+                monitor.noteSpecBusy(performance.now() - t0);
+                if (specPendingFeedbackRef.current) monitor.observeDiscard();
+                specPendingFeedbackRef.current = { pass: attrFeedbackPassRef.current, record: predicted, readSet };
+              }
+            }
+          } else if (attrDynFragment && !attrDynStatic && attrDynPassRef.current && attrTexRef.current) {
+            if (attrDynFrameRef.current % attrDynInterval === 0) {
+              const readSet = specReadSetFromFragment(attrDynFragment);
+              if (specStepSpeculatable(readSet)) {
+                const t0 = performance.now();
+                attrDynPassRef.current.runSpeculative(glCtx, attrTexRef.current, specTime, specExtra);
+                monitor.noteSpecBusy(performance.now() - t0);
+                if (specPendingDynRef.current) monitor.observeDiscard();
+                specPendingDynRef.current = { pass: attrDynPassRef.current, record: predicted, readSet };
+              }
+            }
+          }
+        } catch {
+          // An anomaly around a speculative run stops the
+          // mechanism for this mount (the premise monitor's
+          // one-way latch); the confirmed path is untouched.
+          monitor.latchOff('speculative-run-exception');
+          specPendingFeedbackRef.current = null;
+          specPendingDynRef.current = null;
+        }
+      }
+    }
+
   });
 
   // Flow-field glyph overlay (Phase AF2): mounted inside the
@@ -7141,7 +7432,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         <GpgpuMorphFibers config={config} />
       )}
       {config.gpgpuStrandEnabled && (
-        <GpgpuStrands config={config} />
+        <GpgpuStrands config={config} isPlaying={isPlaying} />
       )}
       {config.gpgpuOceanEnabled && (
         <OceanSurfaceMesh config={config} />

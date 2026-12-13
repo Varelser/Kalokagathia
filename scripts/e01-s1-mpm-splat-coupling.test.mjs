@@ -139,5 +139,37 @@ const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
   ok('determinism: identical output', JSON.stringify(a) === JSON.stringify(b));
 }
 
+
+// ── E01-1: degenerate F must not collapse the splat ──────────
+// svd3 used to return a zero U column for sig <= 1e-5, so the
+// SIGMA_MIN clamp was defeated and the axis mapped to zero.
+{
+  const r = M.coupleMpmSplat([1, 0, 0, 0, 1, 0, 0, 0, 0], [0, 0, 0, 1], S0);
+  const eig = M.eigSym3(reconstruct(r));
+  const vals = sorted(eig.values);
+  ok('E01-1: flat F keeps every splat axis positive', vals[0] > 0.01, `min=${vals[0]}`);
+  ok('E01-1: clamped axis lands at SIGMA_MIN scale', close(vals[0], (0.1 * 4) ** 2, 0.01), `min=${vals[0]} expected ~0.16`);
+  const rz = M.coupleMpmSplat([0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 1], S0);
+  const eigZ = M.eigSym3(reconstruct(rz));
+  ok('E01-1: zero F still yields a positive splat', sorted(eigZ.values)[0] > 0.01,
+    `min=${sorted(eigZ.values)[0]}`);
+}
+
+// ── E01-2: tiny splats still get their rotation ──────────────
+// The absolute 1e-12 Jacobi skip left eigenvectors at identity
+// for matrices at the 1e-14 scale.
+{
+  const th = Math.PI / 6;
+  const c = Math.cos(th), s = Math.sin(th);
+  const R = [c, -s, 0, s, c, 0, 0, 0, 1];
+  const D = [3e-14, 0, 0, 0, 1e-14, 0, 0, 0, 2e-14];
+  const A = matMul(matMul(R, D), transpose(R));
+  const eig = M.eigSym3(A);
+  const rec = matMul(matMul(eig.vectors, [eig.values[0], 0, 0, 0, eig.values[1], 0, 0, 0, eig.values[2]]), transpose(eig.vectors));
+  ok('E01-2: tiny matrix reconstructs from its eigendecomposition', matClose(rec, A, 1e-27));
+  const offDiag = Math.max(Math.abs(eig.vectors[1]), Math.abs(eig.vectors[3]));
+  ok('E01-2: tiny matrix eigenvectors are rotated, not identity', offDiag > 0.1, `off=${offDiag}`);
+}
+
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

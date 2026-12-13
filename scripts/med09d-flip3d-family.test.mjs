@@ -90,8 +90,22 @@ const near = (a, b, eps = 1e-5) => Math.abs(a - b) < eps;
 {
   const wgsl = readFileSync(join(root, 'lib/webgpuCompute.ts'), 'utf8');
   check('the WGSL surface helpers divide by flipTapSpan',
-    wgsl.includes('fn flipTapSpan(c: f32) -> f32')
-    && (wgsl.match(/flipTapSpan\(cell\./g) || []).length >= 6);
+    wgsl.includes('fn flipTapSpan(c: f32) -> f32'));
+  // Re-pinned 2026-12-13 FIX-R2-MED-CURVATURE (#166): the normal
+  // clamps its centre first (MED-10), so its three spans now read
+  // from the clamped centre (flipTapSpan(c.) while the curvature's
+  // three keep reading from its own centre (flipTapSpan(cell.).
+  // The old whole-file count (flipTapSpan(cell. >= 6) cannot
+  // distinguish the two sides, so the counts are pinned per
+  // function instead.
+  const normalFn = wgsl.slice(wgsl.indexOf('fn flipNormalAt'), wgsl.indexOf('fn flipCurvatureAt'));
+  check('the WGSL normal divides by flipTapSpan at the clamped centre',
+    (normalFn.match(/flipTapSpan\(c\./g) || []).length === 3
+    && (normalFn.match(/flipTapSpan\(cell\./g) || []).length === 0);
+  const curvatureAt = wgsl.indexOf('fn flipCurvatureAt');
+  const curvatureFn = wgsl.slice(curvatureAt, wgsl.indexOf('\n}', curvatureAt));
+  check('the WGSL curvature divides by flipTapSpan at its own centre',
+    (curvatureFn.match(/flipTapSpan\(cell\./g) || []).length === 3);
   const surfaceBlock = wgsl.slice(wgsl.indexOf('FLIP3D_SURFACE_FN'), wgsl.indexOf('FLIP3D_CURVATURE_WGSL'));
   check('the WGSL surface block keeps no uniform * 0.5 difference', !surfaceBlock.includes(') * 0.5'));
   check('the WGSL tension gradChi divides per axis',

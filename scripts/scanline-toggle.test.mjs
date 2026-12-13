@@ -185,13 +185,14 @@ check(`all ${jsonDesigned} JSON library records with intensity > 0 carry explici
 // re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys, fingerprint 9fda9214 -> 8d7f17df.
 // re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys, fingerprint 8d7f17df -> dc2e93fd.
 // re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys, fingerprint dc2e93fd -> d1471b2d.
+// re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys, fingerprint d1471b2d -> 3c1ecf93.
 const vk = JSON.parse(readFileSync(join(ROOT, 'scripts/validate-keys.fingerprint.json'), 'utf8'));
-check('validate-keys record is 2001 keys and includes screenScanlineEnabled',
-  vk.keyCount === 2001 && vk.keys.includes('screenScanlineEnabled'), String(vk.keyCount));
+check('validate-keys record is 2002 keys and includes screenScanlineEnabled',
+  vk.keyCount === 2002 && vk.keys.includes('screenScanlineEnabled'), String(vk.keyCount));
 const registry = JSON.parse(readFileSync(join(ROOT, 'lib/keyRegistry/key_registry.json'), 'utf8'));
 const regEntry = registry.keys.find((e) => e.key === 'screenScanlineEnabled');
 check('key registry contains screenScanlineEnabled with default false',
-  !!regEntry && regEntry.default === false && registry.keyCount === 2001,
+  !!regEntry && regEntry.default === false && registry.keyCount === 2002,
   regEntry ? JSON.stringify(regEntry.default) : 'missing');
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

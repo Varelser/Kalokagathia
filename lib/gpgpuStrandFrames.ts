@@ -54,6 +54,45 @@ export function createStrandFramesScratch(count: number): StrandFrames {
  * component index; `count` is the particle count (>= 2).
  * Performs no allocation. Bit-identical to `computeBishopFrames`.
  */
+/**
+ * Orthonormalize v against the unit tangent t (E03S2B-2): the
+ * projection v - (v.t)t, normalized. When the projection is
+ * degenerate (v parallel to t, or non-finite), the old code
+ * fell back through normalize3 to the fixed axis [0, 1, 0] —
+ * which is itself parallel to a [0, 1, 0] tangent, so the
+ * stored normal equalled the tangent and the binormal
+ * t x n collapsed to zero (the ribbon width vanished). The
+ * fallback now takes the world axis least aligned with t and
+ * orthonormalizes that instead; its projection length is at
+ * least sqrt(1 - 1/3), so the result is always a genuine unit
+ * normal perpendicular to t.
+ */
+function orthonormalAgainst(
+  vx: number, vy: number, vz: number,
+  tx: number, ty: number, tz: number,
+): [number, number, number] {
+  const d = vx * tx + vy * ty + vz * tz;
+  let ox = vx - d * tx;
+  let oy = vy - d * ty;
+  let oz = vz - d * tz;
+  let len = Math.hypot(ox, oy, oz);
+  if (!(len > 1e-9)) {
+    const ax = Math.abs(tx);
+    const ay = Math.abs(ty);
+    const az = Math.abs(tz);
+    let bx = 1; let by = 0; let bz = 0; let best = ax;
+    if (ay < best) { bx = 0; by = 1; bz = 0; best = ay; }
+    if (az < best) { bx = 0; by = 0; bz = 1; best = az; }
+    const dd = bx * tx + by * ty + bz * tz;
+    ox = bx - dd * tx;
+    oy = by - dd * ty;
+    oz = bz - dd * tz;
+    len = Math.hypot(ox, oy, oz);
+  }
+  return [ox / len, oy / len, oz / len];
+}
+
+
 export function computeBishopFramesInto(
   points: ArrayLike<number>,
   offset: number,
@@ -89,36 +128,29 @@ export function computeBishopFramesInto(
 
   // Initial normal: the world axis least aligned with t0,
   // orthonormalized against t0 (fixed rule -> deterministic).
-  const t0x = tangents[0];
-  const t0y = tangents[1];
-  const t0z = tangents[2];
-  let axisX = 1;
-  let axisY = 0;
-  let axisZ = 0;
-  let best = Infinity;
-  for (let a = 0; a < 3; a++) {
-    const ax = a === 0 ? 1 : 0;
-    const ay = a === 1 ? 1 : 0;
-    const az = a === 2 ? 1 : 0;
-    const d = Math.abs(ax * t0x + ay * t0y + az * t0z);
-    if (d < best) { best = d; axisX = ax; axisY = ay; axisZ = az; }
+  // Tie handling (E03S2B-1): at the default vertical pose t0 =
+  // (0,-1,0) the X and Z axes tie exactly at |a.t0| = 0, and a
+  // strict-< argmin flips its winner under arbitrarily small
+  // perturbations of t0, jumping the initial normal by 90 degrees.
+  // Axes within AXIS_TIE_EPS of the minimum count as tied and the
+  // fixed priority order (x, then y, then z — the same order the
+  // trail geometry's leastAlignedAxis documents) decides among
+  // them, so the choice is stable under perturbations below eps.
+  // The conditioning cost is nil: a tied axis is within eps of
+  // least-aligned, far below the 1/sqrt(3) worst case.
+  const AXIS_TIE_EPS = 1e-3;
+  const t0: [number, number, number] = [tangents[0], tangents[1], tangents[2]];
+  const axes: Array<[number, number, number]> = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const dots = axes.map((a) => Math.abs(a[0] * t0[0] + a[1] * t0[1] + a[2] * t0[2]));
+  const minDot = Math.min(...dots);
+  let axis = axes[0];
+  for (let i = 0; i < axes.length; i++) {
+    if (dots[i] <= minDot + AXIS_TIE_EPS) { axis = axes[i]; break; }
   }
-  const d0 = axisX * t0x + axisY * t0y + axisZ * t0z;
-  {
-    const vx = axisX - d0 * t0x;
-    const vy = axisY - d0 * t0y;
-    const vz = axisZ - d0 * t0z;
-    const len = Math.hypot(vx, vy, vz);
-    if (!(len > 1e-12)) {
-      normals[0] = 0;
-      normals[1] = 1;
-      normals[2] = 0;
-    } else {
-      normals[0] = vx / len;
-      normals[1] = vy / len;
-      normals[2] = vz / len;
-    }
-  }
+  const [n0x, n0y, n0z] = orthonormalAgainst(axis[0], axis[1], axis[2], t0[0], t0[1], t0[2]);
+  normals[0] = n0x;
+  normals[1] = n0y;
+  normals[2] = n0z;
 
   // Parallel transport: rotate the previous normal by the
   // rotation taking t(i-1) to t(i); re-orthonormalize.
@@ -152,20 +184,10 @@ export function computeBishopFramesInto(
     }
     // Re-orthonormalize against the current tangent (also the
     // fallback path for degenerate steps).
-    const d = nx * bx + ny * by + nz * bz;
-    const vx = nx - d * bx;
-    const vy = ny - d * by;
-    const vz = nz - d * bz;
-    const len = Math.hypot(vx, vy, vz);
-    if (!(len > 1e-12)) {
-      normals[i * 3] = 0;
-      normals[i * 3 + 1] = 1;
-      normals[i * 3 + 2] = 0;
-    } else {
-      normals[i * 3] = vx / len;
-      normals[i * 3 + 1] = vy / len;
-      normals[i * 3 + 2] = vz / len;
-    }
+    const [ox, oy, oz] = orthonormalAgainst(nx, ny, nz, bx, by, bz);
+    normals[i * 3] = ox;
+    normals[i * 3 + 1] = oy;
+    normals[i * 3 + 2] = oz;
   }
 
   // Binormals: b = t x n.

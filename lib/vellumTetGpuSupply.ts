@@ -44,6 +44,21 @@ import { buildVellumTetSupply } from './vellumTetConstraints';
 /** Tet texture layout width (texels per row). */
 export const VELLUM_TET_TEX_WIDTH = 1024;
 
+/** Widest adjacency texture the supply will build. The
+ *  adjacency layout is texSize * maxDegree texels wide;
+ *  past the WebGL2 texture-size ceiling a DataTexture of
+ *  that width is incomplete and samples as garbage, so
+ *  the supply refuses to stand instead (S2-10). */
+export const VELLUM_TET_ADJ_TEX_MAX_WIDTH = 16384;
+
+/** The adjacency texture width for a pool size and a
+ *  maximum tet degree, or null when it would exceed
+ *  VELLUM_TET_ADJ_TEX_MAX_WIDTH. */
+export function vellumTetAdjTexWidth(texSize: number, maxDegree: number): number | null {
+  const width = Math.max(0, Math.floor(texSize)) * Math.max(0, Math.floor(maxDegree));
+  return width <= VELLUM_TET_ADJ_TEX_MAX_WIDTH ? width : null;
+}
+
 /** The bake-stage grid decision: the largest cubic grid
  *  whose vertex count fits the pool. */
 export function resolveVellumTetGrid(texSize: number): { nx: number; ny: number; nz: number; vertexCount: number } {
@@ -130,7 +145,8 @@ export function buildVellumTetGpuSupply(
   // payload packs slots per vertex; repack into the mesh
   // apply pass's addressing (x + slot x texSize, y).
   const maxDegree = payload.maxDegree;
-  const adjTexWidth = texSize * maxDegree;
+  const adjTexWidth = vellumTetAdjTexWidth(texSize, maxDegree);
+  if (adjTexWidth === null) return null;
   const adjTexHeight = texSize;
   const adjData = new Float32Array(adjTexWidth * adjTexHeight * 4);
   for (let v = 0; v < vertexCount; v++) {

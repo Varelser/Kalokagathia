@@ -261,8 +261,11 @@ const registry = JSON.parse(read('lib/keyRegistry/key_registry.json'));
 // PIN RE-RECORDED by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11):
 // 2,000 → 2,001 (the 1 SPH adaptive grid auto key, recorded in
 // CGROUP_C6_SPH_GRID_AUTO_INTEGRATION_RECORD.md), so the count follows to 2001.
-check('the key count is 2,001 in both records',
-  fingerprintRecord.keyCount === 2001 && registry.keyCount === 2001,
+// PIN RE-RECORDED by CAND43-SPEC-CORE (landing integration, 2026-12-13):
+// 2,001 → 2,002 (the 1 speculative sim key, recorded in
+// CAND43_SPEC_CORE_INTEGRATION_RECORD.md), so the count follows to 2002.
+check('the key count is 2,002 in both records',
+  fingerprintRecord.keyCount === 2002 && registry.keyCount === 2002,
   `${fingerprintRecord.keyCount} / ${registry.keyCount}`);
 check('the fingerprint record and the registry agree',
   fingerprintRecord.fingerprint === registry.legacyFingerprint.value,

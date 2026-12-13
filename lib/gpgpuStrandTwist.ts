@@ -71,6 +71,18 @@ export function createStrandTwist(
   params: Partial<StrandTwistParams> = {},
 ): StrandTwistState {
   const p: StrandTwistParams = { ...STRAND_TWIST_DEFAULTS, ...params };
+  // Parameter boundaries (E03S2A-2): segmentLength divides the
+  // stiffness, a negative rigidity is an anti-spring, and a
+  // non-positive inertia breaks the acceleration outright.
+  if (!Number.isFinite(p.segmentLength) || p.segmentLength <= 0) {
+    p.segmentLength = STRAND_TWIST_DEFAULTS.segmentLength;
+  }
+  if (!Number.isFinite(p.torsionalRigidity) || p.torsionalRigidity < 0) {
+    p.torsionalRigidity = STRAND_TWIST_DEFAULTS.torsionalRigidity;
+  }
+  if (!Number.isFinite(p.particleInertia) || p.particleInertia <= 0) {
+    p.particleInertia = STRAND_TWIST_DEFAULTS.particleInertia;
+  }
   const per = Math.max(2, Math.floor(p.particlesPerStrand));
   const strands = Math.max(1, Math.floor(p.strandCount));
   const count = strands * per;
@@ -105,13 +117,35 @@ export function stepStrandTwist(
   input: StrandTwistInput,
   dt: number,
 ): void {
+  // Entry validation (E03S2A-2): a non-positive or non-finite
+  // step has no integration to do.
+  if (!Number.isFinite(dt) || dt <= 0) return;
   const p = state.params;
   const { phi, omega } = state;
   const per = Math.max(2, Math.floor(p.particlesPerStrand));
-  const substeps = Math.max(1, Math.floor(p.substeps));
+  // Live-mutated parameters are re-guarded here (the scene
+  // component writes torsionalRigidity every frame).
+  const GJ = Number.isFinite(p.torsionalRigidity) && p.torsionalRigidity > 0
+    ? p.torsionalRigidity : 0;
+  const L = Number.isFinite(p.segmentLength) && p.segmentLength > 0
+    ? p.segmentLength : STRAND_TWIST_DEFAULTS.segmentLength;
+  const J = Number.isFinite(p.particleInertia) && p.particleInertia > 0
+    ? p.particleInertia : STRAND_TWIST_DEFAULTS.particleInertia;
+  const k = GJ / L; // segment stiffness GJ/L
+  let substeps = Math.max(1, Math.floor(p.substeps));
+  // CFL guard (E03S2A-1): the chain's highest mode is
+  // w_max = 2 * sqrt(k / J), and symplectic Euler is stable only
+  // for dtSub < 2 / w_max = sqrt(J / k). The bare integrator used
+  // to diverge exponentially for stiff / short-segment setups;
+  // the substep count now rises to keep dtSub under 90% of the
+  // limit. Default parameters are far inside the limit, so their
+  // integration is unchanged.
+  if (k > 0) {
+    const dtLimit = 0.9 * Math.sqrt(J / k);
+    if (dt / substeps > dtLimit) substeps = Math.ceil(dt / dtLimit);
+  }
   const dtSub = dt / substeps;
-  const k = p.torsionalRigidity / p.segmentLength; // segment stiffness GJ/L
-  const invJ = 1 / Math.max(p.particleInertia, 1e-9);
+  const invJ = 1 / J;
   const accel = new Float32Array(per);
 
   for (let sub = 0; sub < substeps; sub++) {
@@ -134,8 +168,10 @@ export function stepStrandTwist(
       omega[start] = 0;
     }
   }
-  if (input.damping > 0) {
-    const keep = 1 - input.damping;
+  // Damping boundary (E03S2A-2): keep clamped to [0, 1], the
+  // same rule as the position twin.
+  const keep = Math.min(1, Math.max(0, 1 - input.damping));
+  if (keep < 1) {
     for (let i = 0; i < omega.length; i++) omega[i] *= keep;
   }
 }

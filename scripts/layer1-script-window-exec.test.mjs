@@ -27,7 +27,12 @@ const ok = (cond, name, detail = '') => { if (cond) { pass++; } else { fail++; c
   ok(M.isScriptBakeWindowClientMessage({ type: 'script-bake-window-run-bake', sessionId: 's1', source: 'x' }), 'client guard accepts run-bake');
   ok(M.isScriptBakeWindowHostMessage({ type: 'script-bake-window-bake-result', sessionId: 's1', ok: true, summary: '', outputHash: '' }), 'host guard accepts bake-result');
   ok(M.isScriptBakeWindowClientMessage({ type: 'script-bake-window-patch', sessionId: 's1', patch: {} }), 'client guard still accepts patch');
-  ok(M.isScriptBakeWindowHostMessage({ type: 'script-bake-window-slice', sessionId: 's1', slice: {} }), 'host guard still accepts slice');
+  // FIX-R2-S2-WINDOWMSG: the guard now shape-checks the
+  // payload — a real slice is accepted, an empty one is
+  // refused (this assertion previously pinned the shallow
+  // guard's acceptance of an empty object).
+  ok(M.isScriptBakeWindowHostMessage({ type: 'script-bake-window-slice', sessionId: 's1', slice: { gpgpuScriptEnabled: true, gpgpuScriptTarget: 'attrBake', gpgpuScriptSource: '', gpgpuScriptSeed: 0, gpgpuScriptFormatVersion: 1, gpgpuScriptOutputHash: '' } }), 'host guard accepts a well-formed slice');
+  ok(!M.isScriptBakeWindowHostMessage({ type: 'script-bake-window-slice', sessionId: 's1', slice: {} }), 'host guard refuses an empty slice payload');
   ok(!M.isScriptBakeWindowClientMessage({ type: 'script-bake-window-bake-result', sessionId: 's1' }), 'bake-result is not a client message');
   ok(!M.isScriptBakeWindowHostMessage({ type: 'script-bake-window-run-bake', sessionId: 's1' }), 'run-bake is not a host message');
 }

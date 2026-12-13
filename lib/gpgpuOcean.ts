@@ -370,6 +370,27 @@ export function buildOceanTextureData(
  *  supply's texture data (the scene's frame loop uses
  *  this form so the field is generated once and shared
  *  with the display). */
+/** The surface slope at a grid cell, by central
+ *  differences on the wrapped grid (S2-9). At cell
+ *  centres the world-space bilinear sampler degenerates
+ *  to the centre tap, so this direct form is the same
+ *  value the sampler path computed — without the 16
+ *  degenerate taps per texel it used to spend. */
+export function sampleOceanSlopeAtCell(
+  field: Float32Array,
+  size: number,
+  extent: number,
+  i: number,
+  j: number,
+): { dx: number; dz: number } {
+  const cell = extent / size;
+  const at = (ii: number, jj: number) => field[(((jj % size) + size) % size) * size + (((ii % size) + size) % size)];
+  return {
+    dx: (at(i + 1, j) - at(i - 1, j)) / (2 * cell),
+    dz: (at(i, j + 1) - at(i, j - 1)) / (2 * cell),
+  };
+}
+
 export function packOceanTextureData(
   spectrum: OceanSpectrum,
   field: Float32Array,
@@ -378,15 +399,18 @@ export function packOceanTextureData(
   const { size, extent } = spectrum.params;
   const reuse = scratchFor(spectrum, scratch);
   const data = reuse ? reuse.packed : new Float32Array(size * size * 4);
+  const dirRad = (spectrum.params.windDirectionDeg * Math.PI) / 180;
+  const drift = Math.max(0, spectrum.params.windSpeed) * OCEAN_DRIFT_FACTOR;
+  const follow = Math.max(0, spectrum.params.waveHeight) * 0.5;
+  const driftX = Math.cos(dirRad) * drift;
+  const driftZ = Math.sin(dirRad) * drift;
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
       const cell = j * size + i;
-      const x = ((i + 0.5) / size) * extent - extent / 2;
-      const z = ((j + 0.5) / size) * extent - extent / 2;
-      const flow = oceanSurfaceFlow(field, size, extent, spectrum.params, x, z);
+      const slope = sampleOceanSlopeAtCell(field, size, extent, i, j);
       data[cell * 4] = field[cell];
-      data[cell * 4 + 1] = flow.x;
-      data[cell * 4 + 2] = flow.z;
+      data[cell * 4 + 1] = driftX - slope.dx * follow;
+      data[cell * 4 + 2] = driftZ - slope.dz * follow;
       data[cell * 4 + 3] = 1;
     }
   }

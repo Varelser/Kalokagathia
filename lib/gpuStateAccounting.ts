@@ -40,6 +40,20 @@
  * (lib/benchPack.ts `stateAccounting()`). Nothing here feeds
  * back into simulation or rendering: with the diag surface
  * absent the module is a silent registry and a no-op sampler.
+ *
+ * Instance suffixes (FIX-SPEC-SHADOW-MOUNT-ACCOUNTING): a
+ * pass class that can exist in several instances at once
+ * (two mounted scenes) would register the same role ids
+ * from every instance, and the replace-on-register /
+ * delete-by-id semantics above would let the instances
+ * clobber each other's entries. Such a pass claims one
+ * suffix per instance from claimGpuStateInstanceSuffix()
+ * and appends it to every id it registers, so each
+ * instance's entries stay its own. The claim counter is
+ * monotonic for the module's lifetime and is NOT rewound
+ * by resetGpuStateAccounting(): a live pass keeps its
+ * claimed suffix, so re-issuing a number after a reset
+ * would resurrect the collisions.
  */
 
 export type GpuStateCategory =
@@ -100,6 +114,21 @@ function nowMs(): number {
 
 function touch(): void {
   lastChangeMs = nowMs();
+}
+
+// --- Instance suffix claims -----------------------------------
+
+let instanceSuffixCounter = 0;
+
+/**
+ * Claim the per-instance suffix a multi-instance pass
+ * appends to every registration id it owns (see the module
+ * header). Each call returns a fresh `#<n>`; numbers are
+ * never re-issued, even across resetGpuStateAccounting().
+ */
+export function claimGpuStateInstanceSuffix(): string {
+  instanceSuffixCounter += 1;
+  return `#${instanceSuffixCounter}`;
 }
 
 /**
@@ -289,7 +318,11 @@ export function getGpuStateAccountingSnapshot(): GpuStateAccountingSnapshot {
   };
 }
 
-/** Clear the registry and the samples (tests only). */
+/**
+ * Clear the registry and the samples (tests only). The
+ * instance suffix counter is deliberately NOT rewound (see
+ * claimGpuStateInstanceSuffix).
+ */
 export function resetGpuStateAccounting(): void {
   registry.clear();
   pendingArrivals.length = 0;

@@ -119,6 +119,41 @@ export function taaClampToNeighbourhood(
   ];
 }
 
+/** CPU twin of the accumulation shader's age-on-clamp
+ *  discount (FIX-NP2TAA-AGE-ON-CLAMP): the share of the
+ *  stored sample count that survives the neighbourhood
+ *  clamp, from how far the clamp moved the history colour
+ *  against the box's diagonal extent. No movement keeps the
+ *  share whole (1); a movement large against the box drives
+ *  the share toward 0; a collapsed box with any movement
+ *  keeps nothing (the history sat entirely outside the one
+ *  colour the current frame allows). Non-finite inputs
+ *  degrade to 1 (no discount on bad data). */
+export function taaClampAgeKeepFactor(
+  hist: readonly [number, number, number],
+  clamped: readonly [number, number, number],
+  min: readonly [number, number, number],
+  max: readonly [number, number, number],
+): number {
+  const move = Math.hypot(clamped[0] - hist[0], clamped[1] - hist[1], clamped[2] - hist[2]);
+  if (!(move > 0) || !Number.isFinite(move)) return 1;
+  const extent = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+  if (!Number.isFinite(extent)) return 1;
+  return extent / (extent + move);
+}
+
+/** CPU twin of the accumulation shader's discounted sample
+ *  count: the stored count scaled by the clamp's keep
+ *  factor, plus the new sample, capped at the stage maximum
+ *  (the same shared cap as the undiscounted count — a
+ *  pixel the clamp did not move matures to exactly the same
+ *  count as before this fix). */
+export function taaSampleCountAfterClamp(previousCount: number, keepFactor: number): number {
+  const prev = Number.isFinite(previousCount) ? Math.max(0, previousCount) : 0;
+  const keep = Number.isFinite(keepFactor) ? Math.min(1, Math.max(0, keepFactor)) : 1;
+  return Math.min(prev * keep + 1, TEMPORAL_HISTORY_MAX_SAMPLES);
+}
+
 // ---------------------------------------------------------------------------
 // Jitter phase store: the jitter hook publishes the phase it
 // applied for the frame now being drawn (null while no jitter
@@ -158,6 +193,16 @@ export function resetTaaJitterPhase(): void {
 // piece that is this stage's own is the clamp: the history
 // colour is limited to the current frame's 3x3 neighbourhood
 // min/max instead of a variance box.
+//
+// Age-on-clamp (FIX-NP2TAA-AGE-ON-CLAMP): the clamp also
+// discounts the sample count it stores. A history colour the
+// clamp had to move is partly the current frame's colour
+// already, so counting it as a fully matured sample would
+// pin the blend weight at the cap (about 1/25) and hold the
+// replaced colour in place (the NP2-TAA (c) ghost residual).
+// The stored count is scaled by the share of the history the
+// clamp kept; an unmoved history is untouched, so a static
+// pixel matures to the cap exactly as before.
 
 export const TAA_ACCUM_FRAG = /* glsl */ `
 uniform sampler2D tDiffuse;
@@ -237,7 +282,19 @@ void main() {
   float newM2;
   if (accepted) {
     vec3 clamped = clamp(histColor, nMin, nMax);
-    newCount = min(histCount + 1.0, uMaxSamples);
+    // Age-on-clamp (FIX-NP2TAA-AGE-ON-CLAMP): discount the
+    // stored count by the share of the history the clamp
+    // kept — the movement it imposed on the colour, against
+    // the box's diagonal extent. No movement keeps the count
+    // whole (a static pixel inside the box matures to the
+    // cap exactly as before); a movement large against the
+    // box drives the effective count toward zero, so the
+    // pixel re-weights toward the current frame instead of
+    // holding the replaced colour at the matured weight.
+    float clampMove = length(clamped - histColor);
+    float boxExtent = length(nMax - nMin);
+    float ageKeep = clampMove <= 0.0 ? 1.0 : boxExtent / (boxExtent + clampMove);
+    newCount = min(histCount * ageKeep + 1.0, uMaxSamples);
     float alpha = 1.0 / newCount;
     newColor = mix(clamped, cur, alpha);
     newM1 = mix(histM1, curLuma, alpha);

@@ -65,7 +65,10 @@ for (const k of Object.keys(NUM_RANGES)) {
 for (const [k, r] of Object.entries(NUM_RANGES)) {
   const e = M.PARAMETER_CATALOG.find((c) => c.key === k);
   ok(`parameter catalog range matches panel: ${k}`,
-    !!e && e.min === r.min && e.max === r.max && e.step === r.step && e.tab === 'layer1',
+    // FIX-R2-G3-CATALOG: the tab pin follows the real placement —
+    // the sliders live in the Global Display PostFx panel, whose
+    // catalog tab is 'global' (was pinned to 'layer1').
+    !!e && e.min === r.min && e.max === r.max && e.step === r.step && e.tab === 'global',
     e ? `min=${e.min} max=${e.max} step=${e.step} tab=${e.tab}` : 'missing');
   ok(`JA label registered: ${k}`, !!M.PARAMETER_LABELS_JA[k]);
   ok(`default inside range: ${k}`, M.DEFAULT_CONFIG[k] >= r.min && M.DEFAULT_CONFIG[k] <= r.max);

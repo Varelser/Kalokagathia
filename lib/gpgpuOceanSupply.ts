@@ -19,6 +19,11 @@ import { oceanActive, resolveOceanParams } from './gpgpuOcean';
 let oceanTexture: THREE.DataTexture | null = null;
 let displayHeights: Float32Array | null = null;
 let displaySize = 0;
+// S2-8: bumped on every registration so the display mesh
+// can skip its per-frame copy on the frames where the
+// supply did not regenerate (the supply runs on a
+// cadence; the mesh renders every frame).
+let supplyVersion = 0;
 
 /** Register one regenerated field (packed RGBA data from
  *  buildOceanTextureData plus the raw heights for the
@@ -26,6 +31,7 @@ let displaySize = 0;
 export function registerOceanSupply(data: Float32Array, heights: Float32Array, size: number): void {
   displayHeights = heights;
   displaySize = size;
+  supplyVersion += 1;
   if (oceanTexture && oceanTexture.image.width === size && oceanTexture.image.height === size) {
     (oceanTexture.image.data as Float32Array).set(data);
     oceanTexture.needsUpdate = true;
@@ -61,7 +67,7 @@ export function getOceanTexture(config: Pick<ParticleConfig, 'gpgpuOceanEnabled'
 /** The display's view of the current field. */
 export function getOceanDisplayField(
   config: Pick<ParticleConfig, 'gpgpuOceanEnabled' | 'gpgpuOceanWindSpeed' | 'gpgpuOceanWindDirection' | 'gpgpuOceanWaveHeight' | 'gpgpuOceanGridSize' | 'gpgpuOceanExtent' | 'gpgpuSeed'>,
-): { heights: Float32Array; size: number; extent: number } | null {
+): { heights: Float32Array; size: number; extent: number; version: number } | null {
   if (!oceanActive(config) || !displayHeights || displaySize === 0) return null;
-  return { heights: displayHeights, size: displaySize, extent: resolveOceanParams(config).extent };
+  return { heights: displayHeights, size: displaySize, extent: resolveOceanParams(config).extent, version: supplyVersion };
 }

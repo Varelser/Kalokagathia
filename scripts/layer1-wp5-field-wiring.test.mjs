@@ -516,8 +516,13 @@ const EXT_CFG = cfg({ gpgpuFieldInstances: INSTANCES_JSON, gpgpuFieldLayers: LAY
   // v2.37.0) after the local-time term; the field gate term
   // itself is unchanged, the line now ends with the attach
   // term. Collation: PIN_REFRESH_20261206_RECORD.md.
+  // Pin updated 2026-12-13 (G3-14 STEER): the condition
+  // gained the path-asset steering consumer
+  // (steerPathAssetAttrActive) after the attach term; the
+  // field gate and attach terms are unchanged, the line
+  // now ends with the steer term.
   check('f passes: uAttrEnabled gains the field gate consumer',
-    passes.includes('|| fieldGroupGateActive(config) || localTime.active || pathFollowAttachAttrActive);'));
+    passes.includes('|| fieldGroupGateActive(config) || localTime.active || pathFollowAttachAttrActive || steerPathAssetAttrActive);'));
   const preamble = M.buildVelocityPreamble({ liquidSolver: true });
   const liqBlock = preamble.slice(
     preamble.indexOf('  // Liquid solver (Stage 6, L0)'),
@@ -554,11 +559,15 @@ const EXT_CFG = cfg({ gpgpuFieldInstances: INSTANCES_JSON, gpgpuFieldLayers: LAY
   // tail below is the measured current value; the file is
   // byte-identical to the shipped v2.44.0 tree. Collation:
   // PIN_REFRESH_20261206_RECORD.md.
+  // Pin updated 2026-12-12 (FIX-R2-G3-MESHSDF): the six
+  // mesh SDF switching keys were appended after the ocean
+  // switch in the assets rebuild-effect deps; the pinned
+  // tail below follows the measured landed value.
   check('f assets: variant resolution + uniform entries wired',
     assets.includes('fieldExt: fieldInstancesExtended(config)')
     && assets.includes('surfaceTension: genericSurfaceTensionActive(config)')
     && assets.includes('uColFieldExtBase:      { value: 0 }')
-    && assets.includes('config.gpgpuSphSurfaceTensionAkinci, config.gpgpuSphSurfaceTensionAkinciMode, config.gpgpuSheeterStrength, config.gpgpuSheeterSurfaceThreshold, config.gpgpuSheeterRange, config.gpgpuFlipParkedHoldEnabled, config.gpgpuNBodyEnabled, config.gpgpuNBodyPhysicsMode, config.gpgpuFlowForceEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.glslSharedSnippets, config.gpgpuSpawnKinEnabled, config.gpgpuSpawnKinMaxTotal, config.gpgpuCrowdVariation, config.gpgpuOceanEnabled, gl, velSimMat]'));
+    && assets.includes('config.gpgpuSphSurfaceTensionAkinci, config.gpgpuSphSurfaceTensionAkinciMode, config.gpgpuSheeterStrength, config.gpgpuSheeterSurfaceThreshold, config.gpgpuSheeterRange, config.gpgpuFlipParkedHoldEnabled, config.gpgpuNBodyEnabled, config.gpgpuNBodyPhysicsMode, config.gpgpuFlowForceEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.glslSharedSnippets, config.gpgpuSpawnKinEnabled, config.gpgpuSpawnKinMaxTotal, config.gpgpuCrowdVariation, config.gpgpuOceanEnabled, config.gpgpuMeshSdfEnabled, config.gpgpuMorphObjSource, config.gpgpuMeshSdfMultiEnabled, config.gpgpuMeshSdfBody2ObjSource, config.gpgpuMeshSdfBody3ObjSource, config.gpgpuMeshSdfBody4ObjSource, gl, velSimMat]'));
 }
 
 console.log(`\n${checks} checks, ${failures} failures`);

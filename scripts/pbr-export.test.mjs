@@ -46,7 +46,8 @@ try { rmSync(ENTRY); rmSync(BUNDLE); } catch {}
 // re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys (the 1 particle sleep speed key).
 // re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys (export wiring unit 4 adds the 1 format key; units 1-3 added none).
 // re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys (the 1 SPH adaptive grid auto key).
-check('registry total is 2001 keys (units 1-3 added none, unit 4 adds the format key)', M.KEY_REGISTRY.length === 2001, `got ${M.KEY_REGISTRY.length}`);
+// re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys (the 1 speculative sim key).
+check('registry total is 2002 keys (units 1-3 added none, unit 4 adds the format key)', M.KEY_REGISTRY.length === 2002, `got ${M.KEY_REGISTRY.length}`);
 
 // --- event contract ---
 check('request event name', M.PBR_EXPORT_POSITIONS_REQUEST_EVENT === 'kalokagathia:pbr-export-positions-request');

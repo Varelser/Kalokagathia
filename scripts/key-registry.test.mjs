@@ -240,13 +240,17 @@ try { unlinkSync(BUNDLE); } catch {}
 // 2000 → 2001 (the 1 SPH adaptive grid auto key; the increment is the
 // unit's own legitimate registration, recorded in
 // CGROUP_C6_SPH_GRID_AUTO_INTEGRATION_RECORD.md).
-check('registry key count is 2001', M.KEY_REGISTRY_KEY_COUNT === 2001 && M.KEY_REGISTRY.length === 2001,
+// PIN RE-RECORDED by CAND43-SPEC-CORE (landing integration, 2026-12-13):
+// 2001 → 2002 (the 1 speculative sim key; the increment is the
+// unit's own legitimate registration, recorded in
+// CAND43_SPEC_CORE_INTEGRATION_RECORD.md).
+check('registry key count is 2002', M.KEY_REGISTRY_KEY_COUNT === 2002 && M.KEY_REGISTRY.length === 2002,
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (d1471b2d…)', M.KEY_REGISTRY_FINGERPRINT === 'd1471b2d1e06195103df3cafe6fc7680205d66f13b9512351a2deed3971e9dfa');
+check('fingerprint matches the product record (3c1ecf93…)', M.KEY_REGISTRY_FINGERPRINT === '3c1ecf93748839552dbb0961fe4501b0738d73dd116d969252e36a43317af33b');
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 {
   const e = M.getKeyEntry('screenScanlineEnabled');

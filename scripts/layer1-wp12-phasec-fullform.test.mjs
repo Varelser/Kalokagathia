@@ -414,10 +414,11 @@ try {
 // re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys, fingerprint 9fda9214 -> 8d7f17df.
 // re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys, fingerprint 8d7f17df -> dc2e93fd.
 // re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys, fingerprint dc2e93fd -> d1471b2d.
+// re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys, fingerprint d1471b2d -> 3c1ecf93.
     check('e record: the fingerprint record reads 1,898 keys including the new key',
-      record.keyCount === 2001 && record.keyCount === record.keys.length
+      record.keyCount === 2002 && record.keyCount === record.keys.length
       && record.keys.includes('gpgpuLiquidAdaptiveEnabled')
-      && record.fingerprint === 'd1471b2d1e06195103df3cafe6fc7680205d66f13b9512351a2deed3971e9dfa',
+      && record.fingerprint === '3c1ecf93748839552dbb0961fe4501b0738d73dd116d969252e36a43317af33b',
       `keyCount=${record.keyCount} fingerprint=${record.fingerprint}`);
   }
 

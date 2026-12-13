@@ -95,6 +95,12 @@ export function createStrandBundle(
   params: Partial<StrandBundleParams> = {},
 ): StrandBundleState {
   const p: StrandBundleParams = { ...STRAND_BUNDLE_DEFAULTS, ...params };
+  // Parameter boundaries (E03S1A-2): a non-positive or non-finite
+  // segmentLength would poison every constraint rest length and
+  // the strain readout's division; fall back to the default.
+  if (!Number.isFinite(p.segmentLength) || p.segmentLength <= 0) {
+    p.segmentLength = STRAND_BUNDLE_DEFAULTS.segmentLength;
+  }
   const per = Math.max(2, Math.floor(p.particlesPerStrand));
   const strands = Math.max(1, Math.floor(p.strandCount));
   const count = strands * per;
@@ -162,6 +168,10 @@ export function stepStrandBundle(
   input: StrandWindInput,
   dt: number,
 ): void {
+  // Entry validation (E03S1A-1): the velocity reconstruction
+  // divides by dtSub, so dt <= 0 or a non-finite dt would turn
+  // every velocity into NaN. A non-positive step is a no-op.
+  if (!Number.isFinite(dt) || dt <= 0) return;
   const p = state.params;
   const { positions, prevPositions, velocities, invMasses } = state;
   const substeps = Math.max(1, Math.floor(p.substeps));
@@ -228,8 +238,11 @@ export function stepStrandBundle(
       velocities[i * 3 + 2] = (positions[i * 3 + 2] - prevPositions[i * 3 + 2]) / dtSub;
     }
   }
-  if (p.damping > 0) {
-    const keep = 1 - p.damping;
+  // Damping boundary (E03S1A-2): keep is clamped to [0, 1] — an
+  // out-of-range damping used to flip and amplify velocities
+  // (damping > 1) or amplify them outright (damping < 0).
+  const keep = Math.min(1, Math.max(0, 1 - p.damping));
+  if (keep < 1) {
     for (let i = 0; i < velocities.length; i++) velocities[i] *= keep;
   }
 }
@@ -251,6 +264,9 @@ export function strandRootPosition(state: StrandBundleState, s: number): [number
 export function strandMaxStrain(state: StrandBundleState): number {
   const per = Math.max(2, Math.floor(state.params.particlesPerStrand));
   const rest = state.params.segmentLength;
+  // Strain is a ratio over rest; an invalid rest has no strain
+  // readout (creation sanitizes it, this guards hand-built state).
+  if (!Number.isFinite(rest) || rest <= 0) return 0;
   let max = 0;
   for (let s = 0; s < state.strandStart.length; s++) {
     const start = state.strandStart[s];

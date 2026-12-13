@@ -210,8 +210,13 @@ function idbPut(db: IDBDatabase, key: string, value: string): Promise<boolean> {
  * write paths that gate on it can proceed.
  */
 export function ensureStorageHydration(): Promise<boolean> {
-  if (hydrationSettled) {
-    return Promise.resolve(idbAvailable);
+  // A settled SUCCESS is final. A settled failure is not
+  // (MED-13): the attempt still marked hydration settled
+  // so fallback flows could proceed, but the next call
+  // starts a fresh attempt rather than returning the
+  // latched false forever.
+  if (hydrationSettled && idbAvailable) {
+    return Promise.resolve(true);
   }
   if (!hydrationPromise) {
     hydrationPromise = (async () => {
@@ -261,6 +266,12 @@ export function ensureStorageHydration(): Promise<boolean> {
       idbAvailable = available;
       hydrationSettled = true;
       notifySettled();
+      if (!available) {
+        // Clear the attempt so a later call retries
+        // (MED-13); concurrent callers of THIS attempt
+        // already hold its promise and still get false.
+        hydrationPromise = null;
+      }
       return available;
     })();
   }

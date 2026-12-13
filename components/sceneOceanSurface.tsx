@@ -20,6 +20,7 @@ import { oceanActive, resolveOceanParams } from '../lib/gpgpuOcean';
 
 export function OceanSurfaceMesh({ config }: { config: ParticleConfig }) {
   const meshRef = useRef<THREE.Mesh>(null);
+  const appliedVersionRef = useRef(-1);
   const params = resolveOceanParams(config);
   const geometry = useMemo(() => {
     const g = new THREE.PlaneGeometry(params.extent, params.extent, params.size - 1, params.size - 1);
@@ -36,14 +37,24 @@ export function OceanSurfaceMesh({ config }: { config: ParticleConfig }) {
       return;
     }
     mesh.visible = true;
+    // S2-8: the supply regenerates on a cadence, not
+    // every frame — while the registered field is the
+    // one already on the mesh, the copy and the normal
+    // recompute would reproduce the same vertices.
+    if (field.version === appliedVersionRef.current) return;
+    appliedVersionRef.current = field.version;
     const pos = geometry.attributes.position as THREE.BufferAttribute;
     const arr = pos.array as Float32Array;
     const size = field.size;
-    // Plane rows run from +extent/2 (z) down; field row 0
-    // is z = -extent/2, so rows are written flipped.
+    // After rotateX(-PI/2) the plane's first row sits at
+    // z = -extent/2 — the same side as field row 0
+    // (lib/gpgpuOcean.ts: cell row j maps to
+    // z = ((j + 0.5) / size) * extent - extent / 2), so
+    // rows are written straight; flipping them here
+    // mirrored the shown surface against the physics.
     for (let v = 0; v < size * size; v++) {
       const row = Math.floor(v / size);
-      arr[v * 3 + 1] = field.heights[(size - 1 - row) * size + (v % size)];
+      arr[v * 3 + 1] = field.heights[row * size + (v % size)];
     }
     pos.needsUpdate = true;
     geometry.computeVertexNormals();

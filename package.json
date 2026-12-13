@@ -81,6 +81,7 @@
     "start": "npm run dev",
     "sync:public-library": "node scripts/sync-public-library.mjs",
     "typecheck": "tsc --noEmit",
+    "test:ai-control-catalog": "node scripts/ai-control-catalog.test.mjs",
     "verify:audio": "node scripts/verify-audio.mjs",
     "verify:collision": "node scripts/verify-collision.mjs",
     "verify:export": "node scripts/verify-export.mjs",
@@ -102,5 +103,5 @@
     "verify:sweep-cases": "node scripts/headless-sweep-cases-generate.mjs"
   },
   "type": "module",
-  "version": "2.50.0"
+  "version": "2.51.0"
 }

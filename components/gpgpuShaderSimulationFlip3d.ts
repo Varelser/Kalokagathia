@@ -204,6 +204,13 @@ float flipTapSpan(float c) {
   return min(c + 1.0, uGridN - 1.0) - max(c - 1.0, 0.0);
 }
 vec3 flip3dNormalAt(sampler2D phiTex, vec3 cell) {
+  // MED-10: clamp the centre like the CPU twin's
+  // clampCell — pyroFetch clamps each tap, so without
+  // this an out-of-range centre (a boundary cell's
+  // neighbour) collapses its gradient to the edge value
+  // on both sides instead of reading the edge cell's own
+  // gradient, and the curvature flips sign at the border.
+  cell = pyroClampCell(cell);
   vec3 g = vec3(
     (pyroFetch(phiTex, cell + vec3(1.0, 0.0, 0.0)).r - pyroFetch(phiTex, cell - vec3(1.0, 0.0, 0.0)).r) / max(flipTapSpan(cell.x), 1.0),
     (pyroFetch(phiTex, cell + vec3(0.0, 1.0, 0.0)).r - pyroFetch(phiTex, cell - vec3(0.0, 1.0, 0.0)).r) / max(flipTapSpan(cell.y), 1.0),

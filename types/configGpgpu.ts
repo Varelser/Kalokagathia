@@ -651,6 +651,9 @@ export interface ParticleConfigGpgpu {
   gpgpuSphAdaptiveEnabled: boolean;
   gpgpuParticleSleepSpeed: number;
   gpgpuSphAdaptiveAutoEnabled: boolean;
+  /** CAND43-SPEC-CORE: opt-in speculative execution of the
+   * attribute stage-1 step (default OFF). */
+  gpgpuSpeculativeSimEnabled: boolean;
   gpgpuSphPressure: number;
   gpgpuSphViscosity: number;
   gpgpuSphRadius: number;

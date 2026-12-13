@@ -78,14 +78,43 @@ export type ScriptBakeWindowClientMessage =
   | { type: 'script-bake-window-run-bake'; sessionId: string; source: string }
   | { type: 'script-bake-window-closed'; sessionId: string };
 
+/** Structural check of a config slice payload
+ *  (S2-20 / MED-11): the six fields with their types,
+ *  the target inside the script contract's set. This is
+ *  a shape check, not the script validation — the host
+ *  still runs validateScriptConfig on what it applies. */
+export function isScriptBakeWindowSlice(value: unknown): value is ScriptBakeWindowSlice {
+  if (!value || typeof value !== 'object') return false;
+  const v = value as Record<string, unknown>;
+  return typeof v.gpgpuScriptEnabled === 'boolean'
+    && typeof v.gpgpuScriptTarget === 'string'
+    && (SCRIPT_TARGETS as readonly string[]).includes(v.gpgpuScriptTarget)
+    && typeof v.gpgpuScriptSource === 'string'
+    && typeof v.gpgpuScriptSeed === 'number' && Number.isFinite(v.gpgpuScriptSeed)
+    && typeof v.gpgpuScriptFormatVersion === 'number' && Number.isFinite(v.gpgpuScriptFormatVersion)
+    && typeof v.gpgpuScriptOutputHash === 'string';
+}
+
 export function isScriptBakeWindowHostMessage(value: unknown): value is ScriptBakeWindowHostMessage {
   if (!value || typeof value !== 'object') return false;
-  const v = value as { type?: unknown; sessionId?: unknown };
-  return typeof v.type === 'string'
-    && v.type.startsWith('script-bake-window-')
-    && typeof v.sessionId === 'string'
-    && (v.type === 'script-bake-window-connect' || v.type === 'script-bake-window-slice'
-      || v.type === 'script-bake-window-bake-result');
+  const v = value as { type?: unknown; sessionId?: unknown; slice?: unknown; ok?: unknown; summary?: unknown; outputHash?: unknown };
+  if (typeof v.type !== 'string'
+    || !v.type.startsWith('script-bake-window-')
+    || typeof v.sessionId !== 'string') return false;
+  // S2-20 / MED-11: the envelope alone is not enough —
+  // each variant's payload is shape-checked, because the
+  // consumers dereference it directly.
+  switch (v.type) {
+    case 'script-bake-window-connect':
+    case 'script-bake-window-slice':
+      return isScriptBakeWindowSlice(v.slice);
+    case 'script-bake-window-bake-result':
+      return typeof v.ok === 'boolean'
+        && typeof v.summary === 'string'
+        && typeof v.outputHash === 'string';
+    default:
+      return false;
+  }
 }
 
 export function isScriptBakeWindowClientMessage(value: unknown): value is ScriptBakeWindowClientMessage {

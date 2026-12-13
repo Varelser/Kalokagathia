@@ -528,6 +528,7 @@ const DESCRIPTIONS: Record<string, string> = {
   gpgpuSphAdaptiveEnabled: 'SPH の近傍供給をサンプリングから格子（セルリスト）へ切り替える適応SPHの有効化（WebGPU経路のみ）。既定は無効で、無効時は従来のサンプリング供給と同一。どのプリセットでも自動では有効にならない',
   gpgpuParticleSleepSpeed: '粒子スリープの静穏速度閾値（この速度未満が持続すると静穏時間を積み、静穏が続くと眠る。WebGPU経路の粒子スリープ状態機械のみ）。既定は 2.5 で従来の内部定数と同値のため、既定では従来と同一。較正ラダーで識別力のある範囲は 0.25〜0.5',
   gpgpuSphAdaptiveAutoEnabled: '適応SPH格子の自動有効化（WebGPU経路のみ）。有効時は格子を試行構築し、容量超過（drop）が無いことが読み戻しで確認できた場面でのみ近傍供給を格子へ切り替える。drop を観測した場面では従来のサンプリング供給へ固定される。既定は無効で、手動の適応SPHが有効な間はそちらが優先される',
+  gpgpuSpeculativeSimEnabled: '属性ステージ1（フィードバック／動的再評価）の投機実行（WebGL2経路のみ）。有効時はGPUのアイドル時間に次フレームのステップを影ターゲットへ先行計算し、実際の入力が予測とビット一致した場合だけ結果を採用する。不一致時は通常計算に戻るため、計算結果は無効時とビット単位で同一になる。既定は無効',
   gpgpuSphPressure: 'SPH 流体の圧力の強さ',
   gpgpuSphViscosity: 'SPH 流体の粘性',
   gpgpuSphRestDensity: 'SPH 流体の基準密度',

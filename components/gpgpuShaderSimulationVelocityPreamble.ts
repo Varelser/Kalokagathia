@@ -983,7 +983,9 @@ export interface VelocityPreambleVariantOptions {
   // unit frees, which closes every three-addition
   // combination that does not itself request the mesh SDF
   // (17 -> 16). Resolved in velocityVariantOptions as
-  // !isMeshSdfRequested(config): the option flips only on
+  // !(isMeshSdfRequested(config) ||
+  // isMeshSdfMultiRequested(config)) — the multi atlas
+  // shares this sampler slot (G3-2): the option flips only on
   // config changes, which the existing variant rebuild
   // path already covers, and while a bake is still pending
   // the sampler simply stands (the per-frame uniform

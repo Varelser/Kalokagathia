@@ -89,17 +89,17 @@ check('all-broken yields []', presetSessionDeclarations({ userParameters: [broke
 {
   const originalFetch = globalThis.fetch;
   const payload = { id: 'cat-1', name: 'Cat', config: baseConfig, createdAt: 'x', updatedAt: 'x', userParameters: [decl, broken] };
-  globalThis.fetch = async () => ({ headers: { get: () => 'application/json' }, json: async () => JSON.parse(JSON.stringify(payload)) });
+  globalThis.fetch = async () => ({ ok: true, headers: { get: () => 'application/json' }, json: async () => JSON.parse(JSON.stringify(payload)) });
   const rec = await fetchCatalogPreset('cat-1');
   check('catalog record declarations sanitised', rec?.userParameters?.length === 1 && rec.userParameters[0].id === decl.id);
 
   const payloadBroken = { ...payload, userParameters: [broken] };
-  globalThis.fetch = async () => ({ headers: { get: () => 'application/json' }, json: async () => JSON.parse(JSON.stringify(payloadBroken)) });
+  globalThis.fetch = async () => ({ ok: true, headers: { get: () => 'application/json' }, json: async () => JSON.parse(JSON.stringify(payloadBroken)) });
   const rec2 = await fetchCatalogPreset('cat-1');
   check('catalog all-broken declarations drop the field', rec2 && !('userParameters' in rec2));
 
   const payloadLegacy = { id: 'cat-1', name: 'Cat', config: baseConfig, createdAt: 'x', updatedAt: 'x' };
-  globalThis.fetch = async () => ({ headers: { get: () => 'application/json' }, json: async () => JSON.parse(JSON.stringify(payloadLegacy)) });
+  globalThis.fetch = async () => ({ ok: true, headers: { get: () => 'application/json' }, json: async () => JSON.parse(JSON.stringify(payloadLegacy)) });
   const rec3 = await fetchCatalogPreset('cat-1');
   check('legacy catalog record untouched', rec3 && !('userParameters' in rec3) && rec3.name === 'Cat');
   globalThis.fetch = originalFetch;

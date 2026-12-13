@@ -26,22 +26,47 @@ export const STRAND_WIND_GAIN = 120;
 /** The twin's registered scenario gravity (scene units / s^2). */
 export const STRAND_GRAVITY_Y = -240;
 
+/** Sanity caps for the resolver (E03S1B-3): far above any
+ *  authored value (defaults are 64 strands / 8 segments), they
+ *  exist so a corrupt or hand-edited config cannot allocate an
+ *  unbounded CPU bundle. */
+export const STRAND_COUNT_MAX = 2048;
+export const STRAND_SEGMENTS_MAX = 128;
+
+const finOr = (v: number, fallback: number): number =>
+  (Number.isFinite(v) ? v : fallback);
+const clampTo = (v: number, lo: number, hi: number): number =>
+  Math.min(hi, Math.max(lo, v));
+
 /** Authored keys → twin bundle parameters. */
 export function resolveStrandBundleParams(
   config: ParticleConfig,
 ): StrandBundleParams {
-  const segments = Math.max(2, Math.floor(config.gpgpuStrandSegments));
-  const length = Math.max(1, config.gpgpuStrandLength);
+  const d = STRAND_BUNDLE_DEFAULTS;
+  // Finiteness + bounds (E03S1B-3): previously only lower bounds
+  // were applied and stiffness / damping passed through raw, so
+  // a NaN or 1e9 in a shared config flowed straight into the
+  // twin. Every field now falls back to the default when
+  // non-finite and clamps to its documented range; the resolved
+  // defaults are unchanged.
+  const segments = clampTo(
+    Math.floor(finOr(config.gpgpuStrandSegments, d.particlesPerStrand - 1)),
+    2, STRAND_SEGMENTS_MAX,
+  );
+  const length = clampTo(
+    finOr(config.gpgpuStrandLength, d.segmentLength * (d.particlesPerStrand - 1)),
+    1, 10000,
+  );
   return {
-    ...STRAND_BUNDLE_DEFAULTS,
-    strandCount: Math.max(1, Math.floor(config.gpgpuStrandCount)),
+    ...d,
+    strandCount: clampTo(Math.floor(finOr(config.gpgpuStrandCount, d.strandCount)), 1, STRAND_COUNT_MAX),
     particlesPerStrand: segments + 1,
     segmentLength: length / segments,
-    rootSpacing: Math.max(0.5, config.gpgpuStrandRootSpacing),
+    rootSpacing: clampTo(finOr(config.gpgpuStrandRootSpacing, d.rootSpacing), 0.5, 1000),
     rootY: 0,
-    stretchStiffness: config.gpgpuStrandStretch,
-    bendStiffness: config.gpgpuStrandBend,
-    damping: config.gpgpuStrandDamping,
+    stretchStiffness: clampTo(finOr(config.gpgpuStrandStretch, d.stretchStiffness), 0, 1),
+    bendStiffness: clampTo(finOr(config.gpgpuStrandBend, d.bendStiffness), 0, 1),
+    damping: clampTo(finOr(config.gpgpuStrandDamping, d.damping), 0, 1),
   };
 }
 

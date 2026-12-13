@@ -43,6 +43,7 @@ import type { GpgpuAttrPassExtraBindings } from './gpgpuAttrDynPass';
  * the production tree.
  */
 import {
+  claimGpuStateInstanceSuffix,
   registerGpuState,
   renderTargetBytes,
   unregisterGpuState,
@@ -65,6 +66,22 @@ export class GpgpuAttrFeedbackPass {
   private geo: THREE.PlaneGeometry;
   private lastBake: THREE.Texture | null = null;
   private hasState = false;
+  // CAND43-SPEC-CORE: the shadow pair + its meta state (the
+  // pair-and-meta doubling of design §2.6). Created lazily by
+  // the first speculative run; promotion exchanges the whole
+  // (pair, readIdx, hasState, lastBake) tuple with the
+  // confirmed one (role swap, C_save ~ 0). The confirmed path
+  // never reads the shadow pair while it is the shadow.
+  private specRts: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null = null;
+  private specReadIdx = 0;
+  private specLastBake: THREE.Texture | null = null;
+  private specHasState = false;
+  // FIX-SPEC-SHADOW-MOUNT-ACCOUNTING: the per-instance
+  // suffix appended to every accounting id this pass
+  // registers (confirmed pair and shadow pair alike), so a
+  // second mounted instance never replaces or unregisters
+  // this instance's entries.
+  private accountSuffix: string;
 
   constructor(texSize: number, fragmentShader: string) {
     const makeRt = () => new THREE.WebGLRenderTarget(texSize, texSize, {
@@ -76,10 +93,11 @@ export class GpgpuAttrFeedbackPass {
       stencilBuffer: false,
     });
     this.rts = [makeRt(), makeRt()];
+    this.accountSuffix = claimGpuStateInstanceSuffix();
     // CAND43-PREMISE-ACCOUNTING (M1): the feedback pair is
     // evolving attribute state (it feeds its own output back).
-    registerGpuState('attr:feedbackA', 'attribute', renderTargetBytes(this.rts[0]));
-    registerGpuState('attr:feedbackB', 'attribute', renderTargetBytes(this.rts[1]));
+    registerGpuState('attr:feedbackA' + this.accountSuffix, 'attribute', renderTargetBytes(this.rts[0]));
+    registerGpuState('attr:feedbackB' + this.accountSuffix, 'attribute', renderTargetBytes(this.rts[1]));
     this.mat = new THREE.ShaderMaterial({
       uniforms: {
         uSrc: { value: null as THREE.Texture | null },
@@ -123,6 +141,20 @@ export class GpgpuAttrFeedbackPass {
     }
     const writeIdx = this.readIdx === 0 ? 1 : 0;
     const prevTex = this.hasState ? this.rts[this.readIdx].texture : bake;
+    this.renderInto(gl, this.rts[writeIdx], bake, prevTex, time, extra);
+    this.readIdx = writeIdx;
+    this.hasState = true;
+    return this.rts[this.readIdx].texture;
+  }
+
+  private renderInto(
+    gl: THREE.WebGLRenderer,
+    target: THREE.WebGLRenderTarget,
+    bake: THREE.Texture,
+    prevTex: THREE.Texture,
+    time: number,
+    extra?: GpgpuAttrPassExtraBindings,
+  ): void {
     this.mat.uniforms.uSrc.value = bake;
     this.mat.uniforms.uPrev.value = prevTex;
     if (extra) {
@@ -135,12 +167,90 @@ export class GpgpuAttrFeedbackPass {
     }
     this.mat.uniforms.uTime.value = time;
     const prev = gl.getRenderTarget();
-    gl.setRenderTarget(this.rts[writeIdx]);
+    gl.setRenderTarget(target);
     gl.render(this.scene, this.cam);
     gl.setRenderTarget(prev);
-    this.readIdx = writeIdx;
-    this.hasState = true;
+  }
+
+  // CAND43-SPEC-CORE: evaluate one speculative step into the
+  // shadow pair. The feedback chain continues from the
+  // CONFIRMED state (uPrev is the confirmed pair's current
+  // texture, or the bake before the first confirmed run) —
+  // the shadow pair's own previous contents are never read,
+  // so a miss costs nothing to undo (no restore, C_save ~ 0).
+  runSpeculative(
+    gl: THREE.WebGLRenderer,
+    bake: THREE.Texture,
+    time: number,
+    extra?: GpgpuAttrPassExtraBindings,
+  ): THREE.Texture {
+    if (!this.specRts) {
+      const makeRt = () => new THREE.WebGLRenderTarget(this.rts[0].width, this.rts[0].height, {
+        type: THREE.FloatType,
+        format: THREE.RGBAFormat,
+        minFilter: THREE.NearestFilter,
+        magFilter: THREE.NearestFilter,
+        depthBuffer: false,
+        stencilBuffer: false,
+      });
+      this.specRts = [makeRt(), makeRt()];
+      registerGpuState('attr:feedbackSpecA' + this.accountSuffix, 'attribute', renderTargetBytes(this.specRts[0]));
+      registerGpuState('attr:feedbackSpecB' + this.accountSuffix, 'attribute', renderTargetBytes(this.specRts[1]));
+    }
+    if (bake !== this.specLastBake) {
+      this.specLastBake = bake;
+      this.specHasState = false;
+    }
+    const writeIdx = this.specReadIdx === 0 ? 1 : 0;
+    const prevTex = this.hasState && bake === this.lastBake ? this.rts[this.readIdx].texture : bake;
+    this.renderInto(gl, this.specRts[writeIdx], bake, prevTex, time, extra);
+    this.specReadIdx = writeIdx;
+    this.specHasState = true;
+    return this.specRts[this.specReadIdx].texture;
+  }
+
+  /** Whether a speculative result is currently held. */
+  get hasSpeculative(): boolean {
+    return this.specRts !== null && this.specHasState;
+  }
+
+  /** Bytes the first speculative run will register for the
+   *  shadow pair, or 0 once the pair exists. The scene's
+   *  issuance gate adds this to the held shadow bytes so the
+   *  VRAM cap judges the post-allocation total
+   *  (FIX-SPEC-SHADOW-BUDGET). */
+  prospectiveShadowBytes(): number {
+    return this.specRts ? 0 : 2 * renderTargetBytes(this.rts[0]);
+  }
+
+  // CAND43-SPEC-CORE: promote the shadow pair to the
+  // confirmed role: the (pair, readIdx, hasState, lastBake)
+  // tuples exchange wholesale. Both pairs share format and
+  // size, so the accounting entries stay correct under
+  // their ids without re-registration. Returns the new
+  // confirmed state texture.
+  promoteSpeculative(): THREE.Texture {
+    if (!this.specRts) return this.rts[this.readIdx].texture;
+    const confirmedRts = this.rts;
+    const confirmedReadIdx = this.readIdx;
+    const confirmedHasState = this.hasState;
+    const confirmedLastBake = this.lastBake;
+    this.rts = this.specRts;
+    this.readIdx = this.specReadIdx;
+    this.hasState = this.specHasState;
+    this.lastBake = this.specLastBake;
+    this.specRts = confirmedRts;
+    this.specReadIdx = confirmedReadIdx;
+    this.specHasState = confirmedHasState;
+    this.specLastBake = confirmedLastBake;
     return this.rts[this.readIdx].texture;
+  }
+
+  /** Drop the held speculative result (its contents are
+   *  simply never read; the next speculative run overwrites
+   *  the shadow side it writes). */
+  discardSpeculative(): void {
+    this.specHasState = false;
   }
 
   /**
@@ -157,8 +267,14 @@ export class GpgpuAttrFeedbackPass {
   dispose(): void {
     this.rts[0].dispose();
     this.rts[1].dispose();
-    unregisterGpuState('attr:feedbackA');
-    unregisterGpuState('attr:feedbackB');
+    unregisterGpuState('attr:feedbackA' + this.accountSuffix);
+    unregisterGpuState('attr:feedbackB' + this.accountSuffix);
+    if (this.specRts) {
+      this.specRts[0].dispose();
+      this.specRts[1].dispose();
+      unregisterGpuState('attr:feedbackSpecA' + this.accountSuffix);
+      unregisterGpuState('attr:feedbackSpecB' + this.accountSuffix);
+    }
     this.mat.dispose();
     this.geo.dispose();
   }

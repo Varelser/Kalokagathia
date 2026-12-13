@@ -10,7 +10,11 @@
 // the real lib/gpgpuSortRepair.ts decision functions (bundled
 // with esbuild) across motion regimes: static / slow / micro and
 // moderate camera orbits, camera cut, velocity burst, fast orbit,
-// turbulence, coherent flow, frozen — plus texSize 128/256 spots.
+// turbulence, coherent flow, frozen — plus texSize 128/256 spots
+// and sort-RT pair recreation (reseed) scenes: the twin models
+// the RT pair's identity and per-side contents, so a reseed at
+// an unchanged texSize is exercised exactly as the runtime's
+// seed effect produces it (FIX-PERF31-SORT-EQUIV).
 //
 // Run: node scripts/layer1-sort-repair.test.mjs  (exit 0 = pass)
 import assert from 'node:assert/strict';
@@ -193,7 +197,18 @@ function sameOrder(aKeys, aIds, bKeys, bIds) {
 }
 
 // Scene driver mirroring runDepthSortPassProgressive's control flow.
-function runScene({ texSize, particles, frames, cameraAt, stepParticles }) {
+// The sort RT pair is modelled as two identity tokens plus the
+// content of each side (an order, or null while that side has
+// never been written). A reseed event (the runtime's seed effect
+// recreating sortRTA/sortRTB) swaps in a fresh pair whose sides
+// are both unwritten — at the SAME texSize, so the texSize guard
+// cannot see it — and, as in the product, the driver state is
+// NOT invalidated by the recreation itself. Rekeying from an
+// unwritten side reads the fresh target's zeroed texels: every
+// entry's uv is (0,0), i.e. every entry points at particle 0
+// (the degenerate multiset the PERF31 triage observed on the
+// real driver; FIX-PERF31-SORT-EQUIV).
+function runScene({ texSize, particles, frames, cameraAt, stepParticles, reseedAt }) {
   const n = texSize * texSize;
   const logN = lib.bitonicLogN(texSize);
   const fullSteps = lib.planFullBitonicSteps(logN);
@@ -203,6 +218,7 @@ function runScene({ texSize, particles, frames, cameraAt, stepParticles }) {
   const oddEven = makeOddEven(n);
   const identity = new Uint32Array(n);
   for (let i = 0; i < n; i++) identity[i] = i;
+  const zeroOrder = new Uint32Array(n); // every entry = particle 0
   const keysFor = (cam, order) => {
     const out = new Float64Array(n);
     for (let s = 0; s < n; s++) {
@@ -212,13 +228,18 @@ function runScene({ texSize, particles, frames, cameraAt, stepParticles }) {
     return out;
   };
   const state = lib.createSortRepairState();
-  let prevOrder = null;
+  let pair = { A: {}, B: {} };
+  let content = { A: null, B: null };
   const records = [];
   for (let f = 0; f < frames; f++) {
     stepParticles(f, particles);
     const cam = cameraAt(f);
     const snap = lib.snapshotCamera(cam.position, cam.quaternion);
-    const mode = lib.decideSortRepairMode(state, texSize, snap);
+    if (reseedAt && reseedAt(f)) {
+      pair = { A: {}, B: {} };
+      content = { A: null, B: null };
+    }
+    const mode = lib.decideSortRepairMode(state, texSize, snap, pair.A, pair.B);
     net.load(keysFor(cam, null), identity);
     for (const { stage, step } of fullSteps) net.step(stage, step);
     const stock = net.result();
@@ -230,13 +251,24 @@ function runScene({ texSize, particles, frames, cameraAt, stepParticles }) {
     let repairInversions = null;
     let finalKeys = stockKeys;
     let finalIds = stockIds;
-    if (mode === 'full' || !prevOrder) {
+    if (mode === 'full') {
       passes = 1 + fullSteps.length;
       outcome = 'full';
-      lib.noteSortRepairOutcome(state, 'full', false, texSize, snap);
+      // runDepthSortPass writes the depth stage into A and
+      // ping-pongs once per bitonic step.
+      let holderIsB = false;
+      for (let s = 0; s < fullSteps.length; s++) holderIsB = !holderIsB;
+      content[holderIsB ? 'B' : 'A'] = stockIds;
+      lib.noteSortRepairOutcome(state, 'full', holderIsB, texSize, snap, pair.A, pair.B);
     } else {
-      oddEven.load(keysFor(cam, prevOrder), prevOrder);
-      for (const pass of repairPasses) oddEven.step(pass.shifted);
+      const prevSide = state.resultInB ? 'B' : 'A';
+      const prevContent = content[prevSide];
+      // Rekey reads the previous result side of the CURRENT
+      // pair. Unwritten side -> every entry is particle 0.
+      const rekeyOrder = prevContent === null ? zeroOrder : prevContent;
+      oddEven.load(keysFor(cam, rekeyOrder), rekeyOrder);
+      let holderIsB = !state.resultInB;
+      for (const pass of repairPasses) { oddEven.step(pass.shifted); holderIsB = !holderIsB; }
       let r = oddEven.result();
       const repairKeys = Float64Array.from(r.keys);
       const repairIds = Uint32Array.from(r.ids);
@@ -246,24 +278,23 @@ function runScene({ texSize, particles, frames, cameraAt, stepParticles }) {
         outcome = 'repaired';
         finalKeys = repairKeys;
         finalIds = repairIds;
-        lib.noteSortRepairOutcome(state, 'repaired', false, texSize, snap);
       } else {
         net.load(repairKeys, repairIds);
-        for (const { stage, step } of fullSteps) net.step(stage, step);
+        for (const { stage, step } of fullSteps) { net.step(stage, step); holderIsB = !holderIsB; }
         r = net.result();
         finalKeys = Float64Array.from(r.keys);
         finalIds = Uint32Array.from(r.ids);
         passes += fullSteps.length;
         outcome = 'fallback';
-        lib.noteSortRepairOutcome(state, 'fallback', false, texSize, snap);
       }
+      content[holderIsB ? 'B' : 'A'] = finalIds;
+      lib.noteSortRepairOutcome(state, outcome, holderIsB, texSize, snap, pair.A, pair.B);
     }
     assert.ok(
       sameOrder(finalKeys, finalIds, stockKeys, stockIds),
       `frame ${f}: progressive output must equal the full sort (outcome=${outcome})`,
     );
     records.push({ frame: f, mode, outcome, passes, repairInversions, latchLeft: state.latchFramesLeft });
-    prevOrder = finalIds;
   }
   return records;
 }
@@ -297,24 +328,26 @@ assert.deepEqual(lib.planInversionCheckSizes(256), [128, 64, 32, 16, 8, 4, 2, 1]
   const cam = lookAtCamera([0, 6, 30], [0, 0, 0]);
   const snap = lib.snapshotCamera(cam.position, cam.quaternion);
   const st = lib.createSortRepairState();
-  assert.equal(lib.decideSortRepairMode(st, 64, snap), 'full', 'no valid previous frame -> full');
-  lib.noteSortRepairOutcome(st, 'full', false, 64, snap);
-  assert.equal(lib.decideSortRepairMode(st, 64, snap), 'repair', 'same camera -> repair');
+  const PA = {};
+  const PB = {};
+  assert.equal(lib.decideSortRepairMode(st, 64, snap, PA, PB), 'full', 'no valid previous frame -> full');
+  lib.noteSortRepairOutcome(st, 'full', false, 64, snap, PA, PB);
+  assert.equal(lib.decideSortRepairMode(st, 64, snap, PA, PB), 'repair', 'same camera -> repair');
   const movedCam = lookAtCamera([1.5, 6, 30], [0, 0, 0]);
   const moved = lib.snapshotCamera(movedCam.position, movedCam.quaternion);
-  assert.equal(lib.decideSortRepairMode(st, 64, moved), 'full', 'position jump beyond eps -> full');
+  assert.equal(lib.decideSortRepairMode(st, 64, moved, PA, PB), 'full', 'position jump beyond eps -> full');
   const rotatedCam = lookAtCamera([Math.sin(0.1) * 30, 6, Math.cos(0.1) * 30], [0, 0, 0]);
   const rotated = lib.snapshotCamera(rotatedCam.position, rotatedCam.quaternion);
-  assert.equal(lib.decideSortRepairMode(st, 64, rotated), 'full', 'rotation beyond eps -> full');
-  assert.equal(lib.decideSortRepairMode(st, 128, snap), 'full', 'texSize change -> full');
-  lib.noteSortRepairOutcome(st, 'fallback', false, 64, snap);
-  lib.noteSortRepairOutcome(st, 'fallback', false, 64, snap);
-  assert.equal(lib.decideSortRepairMode(st, 64, snap), 'repair', 'two fallbacks: still repair');
-  lib.noteSortRepairOutcome(st, 'fallback', false, 64, snap);
-  assert.equal(lib.decideSortRepairMode(st, 64, snap), 'full', 'three consecutive fallbacks: latched to full');
+  assert.equal(lib.decideSortRepairMode(st, 64, rotated, PA, PB), 'full', 'rotation beyond eps -> full');
+  assert.equal(lib.decideSortRepairMode(st, 128, snap, PA, PB), 'full', 'texSize change -> full');
+  lib.noteSortRepairOutcome(st, 'fallback', false, 64, snap, PA, PB);
+  lib.noteSortRepairOutcome(st, 'fallback', false, 64, snap, PA, PB);
+  assert.equal(lib.decideSortRepairMode(st, 64, snap, PA, PB), 'repair', 'two fallbacks: still repair');
+  lib.noteSortRepairOutcome(st, 'fallback', false, 64, snap, PA, PB);
+  assert.equal(lib.decideSortRepairMode(st, 64, snap, PA, PB), 'full', 'three consecutive fallbacks: latched to full');
   assert.equal(st.latchFramesLeft, lib.SORT_REPAIR_LATCH_FRAMES);
   lib.invalidateSortRepairState(st);
-  assert.equal(lib.decideSortRepairMode(st, 64, snap), 'full', 'invalidated state -> full');
+  assert.equal(lib.decideSortRepairMode(st, 64, snap, PA, PB), 'full', 'invalidated state -> full');
 }
 
 // ---------- odd-even port micro-checks ----------
@@ -470,6 +503,73 @@ const mkScenes = (texSize, frames) => {
     assert.equal(recs.filter((r) => r.outcome === 'fallback').length, 0, `A_static@${ts}: no fallbacks`);
     console.log(`PERF31 A_static@${ts}: repaired throughout, all frames exact`);
   }
+  // J: reseeds at the SAME texSize, inserted mid-scene (twice in
+  // a row at 10/11, then at 25 and 40). The reseed frame must
+  // take the full path on pair provenance alone (camera and
+  // texSize are unchanged), and the repair must resume on the
+  // frame after. Without the provenance guard the reseed frame
+  // rekeys from an unwritten target and adopts the degenerate
+  // all-particle-0 order — this scene is the twin's record of
+  // the FIX-PERF31-SORT-EQUIV defect.
+  const jRecs = runScene({
+    texSize: 64,
+    particles: makeParticles(64 * 64, BOX, 0.6, 21),
+    frames: 60,
+    cameraAt: () => staticCam(),
+    stepParticles: (f, P) => advect(P, BOX, DT),
+    reseedAt: (f) => f === 10 || f === 11 || f === 25 || f === 40,
+  });
+  for (const f of [10, 11, 25, 40]) {
+    assert.equal(jRecs[f].mode, 'full', `J: reseed frame ${f} must take the full path (pair provenance)`);
+  }
+  for (const f of [12, 26, 41]) {
+    assert.equal(jRecs[f].outcome, 'repaired', `J: repair resumes on the frame after a reseed (frame ${f})`);
+  }
+  assert.equal(jRecs.filter((r) => r.outcome === 'fallback').length, 0, 'J: no fallbacks expected');
+  console.log('PERF31 J_reseedSameSize: reseeds at 10/11/25/40 forced full, repair resumed, all frames exact');
+  // J2: a reseed on EVERY frame — the pair never survives to
+  // the next frame, so the full path must be taken throughout.
+  const j2Recs = runScene({
+    texSize: 64,
+    particles: makeParticles(64 * 64, BOX, 0.6, 23),
+    frames: 45,
+    cameraAt: () => staticCam(),
+    stepParticles: (f, P) => advect(P, BOX, DT),
+    reseedAt: () => true,
+  });
+  assert.ok(
+    j2Recs.every((r) => r.mode === 'full' && r.outcome === 'full'),
+    'J2: a reseed on every frame keeps the full path',
+  );
+  console.log('PERF31 J2_reseedEveryFrame: full path on every frame, all frames exact');
+}
+
+// ---------- provenance (pair identity) unit checks ----------
+{ // decide() must treat a sort-RT pair change as a full-sort
+  // trigger even when texSize and camera are unchanged (the
+  // pair is compared per slot: either side recreated suffices),
+  // and the texSize guard must keep composing with it (K).
+  const cam = lookAtCamera([0, 6, 30], [0, 0, 0]);
+  const snap = lib.snapshotCamera(cam.position, cam.quaternion);
+  const pair1 = { A: {}, B: {} };
+  const pair2 = { A: {}, B: {} };
+  const st = lib.createSortRepairState();
+  assert.equal(st.pairA, null, 'a fresh state records no pair');
+  assert.equal(st.pairB, null, 'a fresh state records no pair');
+  lib.noteSortRepairOutcome(st, 'full', false, 64, snap, pair1.A, pair1.B);
+  assert.equal(lib.decideSortRepairMode(st, 64, snap, pair1.A, pair1.B), 'repair', 'same pair -> repair');
+  assert.equal(lib.decideSortRepairMode(st, 64, snap, pair2.A, pair2.B), 'full', 'pair-only difference -> full');
+  assert.equal(lib.decideSortRepairMode(st, 64, snap, pair1.A, pair2.B), 'full', 'one side recreated -> full');
+  // K: reseed + texSize change compose — each guard alone suffices.
+  assert.equal(lib.decideSortRepairMode(st, 128, snap, pair2.A, pair2.B), 'full', 'K: size change + new pair -> full');
+  assert.equal(lib.decideSortRepairMode(st, 128, snap, pair1.A, pair1.B), 'full', 'K: size change alone -> full');
+  assert.equal(lib.decideSortRepairMode(st, 64, snap, pair2.A, pair2.B), 'full', 'K: pair change alone -> full');
+  // invalidate clears the recorded pair as well.
+  lib.invalidateSortRepairState(st);
+  assert.equal(st.pairA, null, 'invalidate clears pairA');
+  assert.equal(st.pairB, null, 'invalidate clears pairB');
+  assert.equal(lib.decideSortRepairMode(st, 64, snap, pair1.A, pair1.B), 'full', 'invalidated state -> full');
+  console.log('PERF31 provenance: pair identity gates the repair path; guards compose (K)');
 }
 
 // ---------- wiring checks on the real sources ----------

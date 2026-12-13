@@ -382,7 +382,20 @@ export class GpgpuScriptBakeStore {
       sourceHash: provenance?.sourceHash ?? hashScriptSource(this.current.gpgpuScriptSource),
       target: provenance?.target ?? this.current.gpgpuScriptTarget,
     };
-    this.current = { ...this.current, gpgpuScriptOutputHash: hash };
+    // MED-7: the output-hash stamp belongs to the config
+    // the bake actually ran against. When a different
+    // config was applied while the bake was in flight,
+    // stamping the hash onto it would claim the new
+    // config produced outputs it never ran — record the
+    // bake (above, with its own provenance) and leave the
+    // current config's stamp untouched. The match is the
+    // same sourceHash + target identity as the provenance.
+    const belongsToCurrent = !provenance
+      || (provenance.sourceHash === hashScriptSource(this.current.gpgpuScriptSource)
+        && provenance.target === this.current.gpgpuScriptTarget);
+    if (belongsToCurrent) {
+      this.current = { ...this.current, gpgpuScriptOutputHash: hash };
+    }
     return this.lastGoodBake;
   }
 

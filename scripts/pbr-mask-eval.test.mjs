@@ -35,7 +35,7 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 // ── registry untouched (no new keys in this unit) ──────
 {
   const reg = JSON.parse(readFileSync('lib/keyRegistry/key_registry.json', 'utf8'));
-  check('registry still 2,001 keys', reg.keyCount === 2001); // re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys (the 3 crowd ORCA keys); re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys (the 1 particle sleep speed key); re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys (the 1 PT export format key); re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys (the 1 SPH adaptive grid auto key)
+  check('registry still 2,002 keys', reg.keyCount === 2002); // re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys (the 3 crowd ORCA keys); re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys (the 1 particle sleep speed key); re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys (the 1 PT export format key); re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys (the 1 SPH adaptive grid auto key); re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys (the 1 speculative sim key)
 }
 
 // ── mask factor curve ──────────────────────────────────

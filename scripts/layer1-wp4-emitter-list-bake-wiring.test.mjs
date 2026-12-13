@@ -42,7 +42,7 @@ const check = (name, cond, detail = '') => {
   // spawn-order texture's G channel. Record:
   // kalokagathia-pro/expanded-ruler/item5b-assignment-fix-implementation-record-20261202.md
   check('a runtime: imports the list predicate + resolver',
-    runtime.includes("import { emitterAssignmentValues, emitterListActive, resolveEmitterList } from '../lib/gpgpuEmitterList';"));
+    runtime.includes("import { emitterAssignmentValues, emitterListActive, parseEmitterList, resolveEmitterList } from '../lib/gpgpuEmitterList';"));
   check('a runtime: the bake options gate carries the list predicate',
     runtime.includes("|| (stageOn('deform') && deformVariantActive(config)) || (stageOn('emitter-list') && emitterListActive(config))"));
   // PIN RE-RECORDED 2026-12-01 (EMIT-REF): the resolution is

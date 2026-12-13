@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  claimGpuStateInstanceSuffix,
   registerGpuState,
   renderTargetBytes,
   unregisterGpuState,
@@ -65,6 +66,19 @@ export class GpgpuAttrDynPass {
   private cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private geo: THREE.PlaneGeometry;
   private accountId: string | null;
+  // FIX-SPEC-SHADOW-MOUNT-ACCOUNTING: the per-instance
+  // suffix appended to every accounting id this pass
+  // registers (the confirmed role id and the shadow id
+  // alike), so a second mounted instance never replaces or
+  // unregisters this instance's entries.
+  private accountSuffix: string;
+  // CAND43-SPEC-CORE: the shadow target of the speculative
+  // pair (design §2.6 / §3.3). Created lazily by the first
+  // speculative run; promotion exchanges it with the
+  // confirmed target (role swap, C_save ~ 0). The confirmed
+  // path never reads it while it is the shadow.
+  private specRt: THREE.WebGLRenderTarget | null = null;
+  private specAccountId: string | null = null;
 
   constructor(texSize: number, fragmentShader: string) {
     this.rt = new THREE.WebGLRenderTarget(texSize, texSize, {
@@ -76,6 +90,7 @@ export class GpgpuAttrDynPass {
       stencilBuffer: false,
     });
     this.accountId = null;
+    this.accountSuffix = claimGpuStateInstanceSuffix();
     this.mat = new THREE.ShaderMaterial({
       uniforms: {
         uSrc: { value: null as THREE.Texture | null },
@@ -155,12 +170,88 @@ export class GpgpuAttrDynPass {
   // ruleWrite) right after construction; dispose() unregisters.
   registerAccounting(id: string): void {
     this.accountId = id;
-    registerGpuState(`attr:${id}`, 'attribute', renderTargetBytes(this.rt));
+    registerGpuState(`attr:${id}${this.accountSuffix}`, 'attribute', renderTargetBytes(this.rt));
+  }
+
+  // CAND43-SPEC-CORE: run the same evaluation into the shadow
+  // target. The run is the confirmed run with the pair roles
+  // exchanged for its duration, so the speculative result is
+  // produced by exactly the confirmed code path and inputs —
+  // only the destination differs. The confirmed target's
+  // contents are never touched.
+  runSpeculative(
+    gl: THREE.WebGLRenderer,
+    src: THREE.Texture,
+    time: number,
+    extra?: GpgpuAttrPassExtraBindings,
+  ): THREE.Texture {
+    if (!this.specRt) {
+      this.specRt = new THREE.WebGLRenderTarget(this.rt.width, this.rt.height, {
+        type: THREE.FloatType,
+        format: THREE.RGBAFormat,
+        minFilter: THREE.NearestFilter,
+        magFilter: THREE.NearestFilter,
+        depthBuffer: false,
+        stencilBuffer: false,
+      });
+      // Instance-unique accounting id (the role id the scene
+      // registered, plus this instance's claimed suffix) —
+      // never a fixed literal shared across instances.
+      this.specAccountId = `spec:attr-${this.accountId ?? 'dyn'}${this.accountSuffix}`;
+      registerGpuState(this.specAccountId, 'attribute', renderTargetBytes(this.specRt));
+    }
+    const confirmed = this.rt;
+    this.rt = this.specRt;
+    try {
+      return this.run(gl, src, time, extra);
+    } finally {
+      this.rt = confirmed;
+    }
+  }
+
+  /** Whether a speculative result is currently held. */
+  get hasSpeculative(): boolean {
+    return this.specRt !== null;
+  }
+
+  /** Bytes the first speculative run will register for the
+   *  shadow target, or 0 once it exists. The scene's
+   *  issuance gate adds this to the held shadow bytes so the
+   *  VRAM cap judges the post-allocation total
+   *  (FIX-SPEC-SHADOW-BUDGET). */
+  prospectiveShadowBytes(): number {
+    return this.specRt ? 0 : renderTargetBytes(this.rt);
+  }
+
+  // CAND43-SPEC-CORE: promote the shadow target to the
+  // confirmed role (the pair swap). Both targets have
+  // identical formats and sizes, so the accounting entries
+  // stay correct under their ids without re-registration.
+  // Returns the new confirmed output texture.
+  promoteSpeculative(): THREE.Texture {
+    if (!this.specRt) return this.rt.texture;
+    const shadow = this.specRt;
+    this.specRt = this.rt;
+    this.rt = shadow;
+    return this.rt.texture;
+  }
+
+  /** Drop the held speculative result (its contents are
+   *  simply never read; the next speculative run overwrites
+   *  the shadow). Kept as an explicit hook for the wiring's
+   *  bookkeeping symmetry. */
+  discardSpeculative(): void {
+    // No state to clear: the shadow target is write-only
+    // until promoted.
   }
 
   dispose(): void {
     this.rt.dispose();
-    if (this.accountId) unregisterGpuState(`attr:${this.accountId}`);
+    if (this.accountId) unregisterGpuState(`attr:${this.accountId}${this.accountSuffix}`);
+    if (this.specRt) {
+      this.specRt.dispose();
+      if (this.specAccountId) unregisterGpuState(this.specAccountId);
+    }
     this.mat.dispose();
     this.geo.dispose();
   }

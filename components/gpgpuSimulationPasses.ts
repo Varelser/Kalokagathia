@@ -34,7 +34,7 @@ import { resolveEmitLightPos } from '../lib/gpgpuLightUnits';
 import { meanderStandaloneActive } from '../lib/gpgpuMeander';
 import { COLUMN_TEX_WIDTH, FIELD_COLUMN_LAYOUT, fieldGroupGateActive, fieldInstancesExtended, fieldLayerSlotAttrActive } from '../lib/gpgpuFieldInstances';
 import { b3SlotAttrActive, resolveRelDrag, resolveTargetSpeed, targetSpeedActive } from '../lib/gpgpuSpeedDragSpin';
-import { getColumnSupply, resolvePathAsset } from '../lib/gpgpuPathAssets';
+import { getColumnSupply, resolvePathAsset, steerPathAssetSlotAttrStands } from '../lib/gpgpuPathAssets';
 import { resolvePathFollow } from '../lib/gpgpuPathFollow';
 import { getFlowFieldTexture, resolveNoiseFieldDomainRadius } from '../lib/mapSourceSupply';
 import { getOceanTexture } from '../lib/gpgpuOceanSupply';
@@ -173,6 +173,8 @@ import type { AuxLevelParams } from '../lib/auxChain';
 import { AUX_EMIT_SHAPE_IDS } from '../lib/auxEmit';
 import { resolvePingPongTargets } from './gpgpuExecutionRouting';
 import { replicaAgeBase, replicaSeedOffset, replicaTimeOffset } from '../lib/replicaIndependent';
+import { velocitySlopeSamplerReturned } from './gpgpuShaderSimulationVelocityPreamble';
+import { velocityVariantOptions } from './useGpgpuSimulationAssets';
 
 export function updateMouseWorldPosition(args: {
   mouseNDC: THREE.Vector2;
@@ -2010,14 +2012,23 @@ export function runSimulationPasses(args: {
   // collide with the same terrain.
   const terrainColliderTex = getTerrainColliderTexture(config);
   // Slope derivation (ETC-SAMPLER R2 stage 2): while the
-  // rule velocity-effects variant stands, its slope chunk
+  // slope sampler give-back stands, its slope chunk
   // derives the slope force's vector from this texture's
   // B/A gradient components — so while the slope force
   // resolves, the field's collider bake is bound even when
   // the collider's own key is off. The enable below stays
   // with the collider key alone, so the collider force
   // itself does not engage on the derivation's account.
-  const slopeDerivationTex = !terrainColliderTex && ruleVelEffectsActive(config) && isSlopeForceActive(config)
+  // G3-3 / S2-2 (review 2): the supply predicate follows
+  // the shader's own give-back predicate over the same
+  // resolved variant options the assets build the fragment
+  // from. The old single-condition form
+  // (ruleVelEffectsActive alone) left the derived slope
+  // chunk reading an unbound texture in every other
+  // give-back configuration (flow force, emitter list,
+  // paired additions), where the null texture's gradient
+  // decodes to a constant (-1, -1) acceleration.
+  const slopeDerivationTex = !terrainColliderTex && velocitySlopeSamplerReturned(velocityVariantOptions(config, texSize)) && isSlopeForceActive(config)
     ? getTerrainFieldColliderTexture(config)
     : null;
   if (velSimMat.uniforms.uTerrainColliderEnabled) velSimMat.uniforms.uTerrainColliderEnabled.value = !!terrainColliderTex;
@@ -2124,7 +2135,12 @@ export function runSimulationPasses(args: {
     // hold's enable could stand (it has its own uniform)
     // while the attribute read stayed dark.
     const pathFollowAttachAttrActive = resolvePathFollow(config).attach.active;
-    if (velSimMat.uniforms.uAttrEnabled) velSimMat.uniforms.uAttrEnabled.value = !!attrTex && (attrConsumers.forceActive || attrConsumers.groupActive || attrConsumers.steerStateActive || particleRulesActive || fieldLayerSlotAttrActive(config) || b3SlotAttrActive(config) || fieldGroupGateActive(config) || localTime.active || pathFollowAttachAttrActive);
+    // G3-14: the path-asset steering slot, the same
+    // discipline as the attachment hold above — the asset
+    // chunks read it through attrData, so it is an
+    // uAttrEnabled consumer of its own.
+    const steerPathAssetAttrActive = steerPathAssetSlotAttrStands(config);
+    if (velSimMat.uniforms.uAttrEnabled) velSimMat.uniforms.uAttrEnabled.value = !!attrTex && (attrConsumers.forceActive || attrConsumers.groupActive || attrConsumers.steerStateActive || particleRulesActive || fieldLayerSlotAttrActive(config) || b3SlotAttrActive(config) || fieldGroupGateActive(config) || localTime.active || pathFollowAttachAttrActive || steerPathAssetAttrActive);
     if (velSimMat.uniforms.uAttrForceEnabled) velSimMat.uniforms.uAttrForceEnabled.value = !!attrTex && attrConsumers.forceActive;
     if (velSimMat.uniforms.uAttrForceSlot) velSimMat.uniforms.uAttrForceSlot.value = normalizeAttrSlot(config.gpgpuAttrForceSlot);
     if (velSimMat.uniforms.uAttrForceAmount) velSimMat.uniforms.uAttrForceAmount.value = Math.max(0, Math.min(1, config.gpgpuAttrForceAmount ?? 1));
@@ -3125,10 +3141,18 @@ export function runSimulationPasses(args: {
     // CLOTH-GPU: the connection-table solve replaces the grid
     // solve while the mesh supply stands. Volume (a shell
     // grid feature) and the stitch sweep stay grid-only.
-    const meshSupply = args.vellumMeshSupply ?? null;
-    const meshReady = !!xpbdReady && !!meshSupply;
     const tetSupply = args.vellumTetSupply ?? null;
     const tetReady = !!xpbdReady && !!tetSupply;
+    const meshSupply = args.vellumMeshSupply ?? null;
+    // S2-14: tet precedence, the same rule the bake
+    // applies ('the two topologies cannot share one
+    // bake'): while the tet supply stands, the pool's
+    // layout IS the tet grid, so the mesh table solve —
+    // whose adjacency describes the cloth layout — must
+    // not also run over it. Under the 'unified-cloth-tet'
+    // profile both supplies stand, and both solves used
+    // to execute over the one pool every substep.
+    const meshReady = !!xpbdReady && !!meshSupply && !tetReady;
     const goalsSupply = args.xpbdGoalsSupply ?? null;
     const goalsReady = !!xpbdReady && !!goalsSupply;
     if (xpbdReady) {
@@ -3142,7 +3166,12 @@ export function runSimulationPasses(args: {
       const dtSub = Math.max(args.dt, 1e-6) / vellum.substeps;
       const alphaTilde = vellum.compliance / (dtSub * dtSub);
       const alphaTildeBend = vellum.bendCompliance / (dtSub * dtSub);
-      const volumeEngaged = !meshReady && vellum.modeId === 1 && vellum.volumeEnabled
+      // S2-11: !tetReady joins !meshReady — while the tet
+      // solve stands, its own constitutive volume term is
+      // the volume constraint; the legacy path would solve
+      // the same positions a second time in this substep,
+      // against a rest shape baked from the grid layout.
+      const volumeEngaged = !meshReady && !tetReady && vellum.modeId === 1 && vellum.volumeEnabled
         && args.vellumVolumeReduceMat && args.vellumVolumeProjMat && args.vellumVolumeApplyMat
         && args.vellumVolumeChain && args.vellumVolumeChain.length > 0
         && args.vellumLambdaVolRT && args.vellumGradTex && args.vellumVolumeInfo;

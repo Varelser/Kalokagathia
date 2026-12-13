@@ -225,7 +225,11 @@ export function extractGridPositions(
   texSize: number,
 ): { positions: Float32Array; width: number; height: number } | null {
   let size = Math.floor(texSize);
-  if (size <= 0 || size * size * 4 > data.length) {
+  // Verified review S8 #11: a NaN texSize made both comparisons
+  // below false, skipping the inference branch and returning an
+  // empty grid with NaN dimensions; non-finite sizes now infer
+  // (or fail) like any other inconsistent size.
+  if (!Number.isFinite(size) || size <= 0 || size * size * 4 > data.length) {
     const texelCount = Math.floor(data.length / 4);
     const inferred = Math.floor(Math.sqrt(texelCount));
     if (inferred <= 0 || inferred * inferred !== texelCount) return null;

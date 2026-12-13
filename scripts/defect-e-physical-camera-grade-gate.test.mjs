@@ -13,7 +13,7 @@
 // a pixel. This test pins the gate's truth table around the
 // physical term and the unchanged authored behaviour.
 import { build } from 'esbuild';
-import { readFileSync, unlinkSync } from 'node:fs';
+import { unlinkSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -36,8 +36,12 @@ await build({
   },
   bundle: true, platform: 'node', format: 'esm', outfile: BUNDLE, logLevel: 'silent',
 });
-const M = await import(pathToFileURL(BUNDLE).href);
-try { unlinkSync(BUNDLE); } catch {}
+let M;
+try {
+  M = await import(pathToFileURL(BUNDLE).href);
+} finally {
+  try { unlinkSync(BUNDLE); } catch {}
+}
 
 const grade = (over) => M.getActivePostFxStageIds({ ...M.DEFAULT_CONFIG, ...over }).includes('output-grade');
 const PHYS = { cameraPhysicalEnabled: true, cameraAperture: 2.8, cameraIso: 100 };
@@ -64,10 +68,27 @@ check('physical OFF with fast shutter values: no stage',
 check('physical at reference + authored 1.08: stage via the authored term, pass resolves to 1',
   grade({ ...PHYS, cameraShutterSeconds: 0.008, postExposure: 1.08 }) === true);
 
-// -- wiring pin ----------------------------------------------------------------------
-const stack = readFileSync(join(ROOT, 'lib', 'postFxStack.ts'), 'utf8');
-check('the gate carries the physical term',
-  stack.includes('physicalCamera.active && Math.abs(physicalCamera.exposure - 1.0) > 0.001'));
+// -- the physical term, pinned by behaviour (MED-22; verified review
+// S7 B-6 replaced the old source-string pin, which broke on legitimate
+// reformatting and passed on a comment even if the code broke) -------
+// The gate opens while |resolved exposure - 1| > 0.001. Shutter times
+// just inside and just outside that band pin BOTH the term's presence
+// (deleting it turns the "opens" cases off) and its threshold (moving
+// it to 0.01 turns them off; moving it to 0.0001 turns the "stays
+// shut" cases on). Exposure is linear in shutter seconds around the
+// reference 0.008 (asserted first, like the resolver checks above).
+check('resolver: shutter for exposure 1.0005', Math.abs(M.resolvePhysicalCamera({ ...PHYS, cameraShutterSeconds: 0.008004 }).exposure - 1.0005) < 1e-6);
+check('resolver: shutter for exposure 1.002', Math.abs(M.resolvePhysicalCamera({ ...PHYS, cameraShutterSeconds: 0.008016 }).exposure - 1.002) < 1e-6);
+check('resolver: shutter for exposure 0.9995', Math.abs(M.resolvePhysicalCamera({ ...PHYS, cameraShutterSeconds: 0.007996 }).exposure - 0.9995) < 1e-6);
+check('resolver: shutter for exposure 0.998', Math.abs(M.resolvePhysicalCamera({ ...PHYS, cameraShutterSeconds: 0.007984 }).exposure - 0.998) < 1e-6);
+check('physical exposure 1.0005 (inside the band): no stage',
+  grade({ ...PHYS, cameraShutterSeconds: 0.008004 }) === false);
+check('physical exposure 1.002 (outside the band): grade stage',
+  grade({ ...PHYS, cameraShutterSeconds: 0.008016 }) === true);
+check('physical exposure 0.9995 (inside the band): no stage',
+  grade({ ...PHYS, cameraShutterSeconds: 0.007996 }) === false);
+check('physical exposure 0.998 (outside the band): grade stage',
+  grade({ ...PHYS, cameraShutterSeconds: 0.007984 }) === true);
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

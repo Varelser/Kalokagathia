@@ -60,7 +60,7 @@ const sliceIn = {
     'the seed clamps into range and a non-finite seed is dropped');
 }
 {
-  ok(M.isScriptBakeWindowHostMessage({ type: 'script-bake-window-connect', sessionId: 's', slice: {} })
+  ok(M.isScriptBakeWindowHostMessage({ type: 'script-bake-window-connect', sessionId: 's', slice: { gpgpuScriptEnabled: true, gpgpuScriptTarget: 'attrBake', gpgpuScriptSource: '', gpgpuScriptSeed: 0, gpgpuScriptFormatVersion: 1, gpgpuScriptOutputHash: '' } })
     && !M.isScriptBakeWindowHostMessage({ type: 'script-bake-window-patch', sessionId: 's', patch: {} })
     && !M.isScriptBakeWindowHostMessage({ type: 'other', sessionId: 's' })
     && !M.isScriptBakeWindowHostMessage(null),

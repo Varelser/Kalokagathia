@@ -3951,10 +3951,15 @@ fn flipTapSpan(c: f32) -> f32 {
   return min(c + 1.0, u.gridN - 1.0) - max(c - 1.0, 0.0);
 }
 fn flipNormalAt(cell: vec3f) -> vec3f {
+  // MED-10: clamp the centre like the CPU twin's
+  // clampCell — flipTexelOf clamps each fetch, so without
+  // this an out-of-range centre collapses its gradient
+  // instead of reading the edge cell's own gradient.
+  let c = clamp(cell, vec3f(0.0), vec3f(u.gridN - 1.0));
   let g = vec3f(
-    (fetchPhi(cell + vec3f(1.0, 0.0, 0.0)).r - fetchPhi(cell - vec3f(1.0, 0.0, 0.0)).r) / max(flipTapSpan(cell.x), 1.0),
-    (fetchPhi(cell + vec3f(0.0, 1.0, 0.0)).r - fetchPhi(cell - vec3f(0.0, 1.0, 0.0)).r) / max(flipTapSpan(cell.y), 1.0),
-    (fetchPhi(cell + vec3f(0.0, 0.0, 1.0)).r - fetchPhi(cell - vec3f(0.0, 0.0, 1.0)).r) / max(flipTapSpan(cell.z), 1.0)
+    (fetchPhi(c + vec3f(1.0, 0.0, 0.0)).r - fetchPhi(c - vec3f(1.0, 0.0, 0.0)).r) / max(flipTapSpan(c.x), 1.0),
+    (fetchPhi(c + vec3f(0.0, 1.0, 0.0)).r - fetchPhi(c - vec3f(0.0, 1.0, 0.0)).r) / max(flipTapSpan(c.y), 1.0),
+    (fetchPhi(c + vec3f(0.0, 0.0, 1.0)).r - fetchPhi(c - vec3f(0.0, 0.0, 1.0)).r) / max(flipTapSpan(c.z), 1.0)
   );
   let len = length(g);
   return select(vec3f(0.0), g / len, len >= 1e-9);

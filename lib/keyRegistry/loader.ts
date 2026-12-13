@@ -16,15 +16,15 @@
 // normalizeConfig over the preset library. Coexists with the
 // current loader; the runtime does not load through this yet.
 import type { KeyRegistryEntry } from './index';
+// MED-26 (S8 #7): the colour-master gated set is the product's
+// published constant — this file previously carried a private
+// seven-key copy that never gated node colour or splat SH1, so a
+// registry-loaded config could diverge from normalizeConfig.
+import { COLOR_MASTER_FEATURE_KEYS } from '../appStateConfigNormalization';
 import { findParticleMaterial, parseParticleMaterialsScene } from '../gpgpuParticleMaterials';
 
 export type ConfigMap = Record<string, unknown>;
 
-const COLOR_MASTER_FEATURE_KEYS = [
-  'gpgpuVelColorEnabled', 'gpgpuAgeColorEnabled', 'gpgpuGradEnabled',
-  'gpgpuAttrColorEnabled', 'gpgpuGroupColorEnabled',
-  'gpgpuRigidClusterColorEnabled', 'gpgpuAuxInheritColor',
-];
 
 function cloneDefault(v: unknown): unknown {
   // Deep for plain data (REVIEW S6 #11): a one-level

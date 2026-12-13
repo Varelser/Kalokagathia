@@ -12,7 +12,19 @@
 //      against the current positions and camera. Same cost
 //      as the stock depth stage it replaces, and the entry
 //      multiset afterwards is exactly the one the stock
-//      depth stage would have produced this frame.
+//      depth stage would have produced this frame —
+//      PROVIDED the texture being rekeyed is the one the
+//      previous frame's result was actually written into.
+//      That provenance is not automatic: the runtime
+//      recreates the sort targets on every reseed, and a
+//      fresh target holds no order at all (rekeying it
+//      yields a degenerate multiset whose key sequence is
+//      trivially sorted, so the exact check alone cannot
+//      catch it). The state therefore records the identity
+//      of the sort-target pair that produced the stored
+//      result, and decideSortRepairMode admits the repair
+//      path only when the current pair is that same pair
+//      (FIX-PERF31-SORT-EQUIV).
 //   2. REPAIR — odd-even transposition rounds (distance-1
 //      compare-exchange in both pair alignments, uniform
 //      descending direction). One round provably reduces
@@ -160,6 +172,16 @@ export interface SortRepairState {
   camera: SortRepairCameraSnapshot | null;
   consecutiveFallbacks: number;
   latchFramesLeft: number;
+  /** Identity token of the sortRTA that held the recorded
+   *  result (opaque object identity, compared with !==
+   *  only). The runtime recreates the sort targets on
+   *  reseed without changing texSize; unless the pair that
+   *  produced the stored result is still the current pair,
+   *  resultInB points at a target that was never written. */
+  pairA: object | null;
+  /** Same, for sortRTB. The pair is compared per slot:
+   *  either side recreated invalidates the stored result. */
+  pairB: object | null;
 }
 
 export function createSortRepairState(): SortRepairState {
@@ -170,6 +192,8 @@ export function createSortRepairState(): SortRepairState {
     camera: null,
     consecutiveFallbacks: 0,
     latchFramesLeft: 0,
+    pairA: null,
+    pairB: null,
   };
 }
 
@@ -179,8 +203,11 @@ export function decideSortRepairMode(
   state: SortRepairState,
   texSize: number,
   camera: SortRepairCameraSnapshot,
+  pairA: object | null,
+  pairB: object | null,
 ): SortRepairMode {
   if (!state.valid || state.texSize !== texSize || !state.camera) return 'full';
+  if (state.pairA !== pairA || state.pairB !== pairB) return 'full';
   if (bitonicLogN(texSize) < SORT_REPAIR_MIN_LOGN) return 'full';
   if (progressivePassCount(texSize) >= 1 + planFullBitonicSteps(bitonicLogN(texSize)).length) return 'full';
   if (state.latchFramesLeft > 0) return 'full';
@@ -194,19 +221,25 @@ export function decideSortRepairMode(
 export type SortRepairOutcome = 'full' | 'repaired' | 'fallback';
 
 /** Records a finished frame: which target holds the result,
- *  the camera that produced it, and the fallback bookkeeping
- *  (latch arming / cooldown). */
+ *  the identity of the pair that holds it, the camera that
+ *  produced it, and the fallback bookkeeping (latch arming /
+ *  cooldown). Every outcome records the current pair: on all
+ *  paths the result lies inside the current pair's targets. */
 export function noteSortRepairOutcome(
   state: SortRepairState,
   outcome: SortRepairOutcome,
   resultInB: boolean,
   texSize: number,
   camera: SortRepairCameraSnapshot,
+  pairA: object | null,
+  pairB: object | null,
 ): void {
   state.valid = true;
   state.resultInB = resultInB;
   state.texSize = texSize;
   state.camera = camera;
+  state.pairA = pairA;
+  state.pairB = pairB;
   if (outcome === 'fallback') {
     state.consecutiveFallbacks += 1;
     if (state.consecutiveFallbacks >= SORT_REPAIR_LATCH_THRESHOLD) {
@@ -225,6 +258,8 @@ export function invalidateSortRepairState(state: SortRepairState): void {
   state.camera = null;
   state.consecutiveFallbacks = 0;
   state.latchFramesLeft = 0;
+  state.pairA = null;
+  state.pairB = null;
 }
 
 /** Exact adjacent-inversion count for a descending key

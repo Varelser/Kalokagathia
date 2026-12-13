@@ -113,9 +113,11 @@ export const COLOR_MASTER_FEATURE_KEYS = [
   'gpgpuVelColorEnabled',
   'gpgpuAgeColorEnabled',
   'gpgpuGradEnabled',
+  'gpgpuNodeColorEnabled',
   'gpgpuAttrColorEnabled',
   'gpgpuGroupColorEnabled',
   'gpgpuRigidClusterColorEnabled',
+  'gpgpuSplatSh1Enabled',
   'gpgpuAuxInheritColor',
 ] as const satisfies readonly (keyof ParticleConfig)[];
 
@@ -137,29 +139,20 @@ export function colorMasterEnabled(
  */
 export function resolveColorMaster(config: ParticleConfig): ParticleConfig {
   if (colorMasterEnabled(config)) return config;
-  if (!config.gpgpuVelColorEnabled
-    && !config.gpgpuAgeColorEnabled
-    && !config.gpgpuGradEnabled
-    && !config.gpgpuNodeColorEnabled
-    && !config.gpgpuAttrColorEnabled
-    && !config.gpgpuGroupColorEnabled
-    && !config.gpgpuRigidClusterColorEnabled
-    && !config.gpgpuSplatSh1Enabled
-    && !(config.gpgpuAuxInheritColor > 0)) {
-    return config;
+  // MED-26 (verified review S8 #7): the gated set is derived from
+  // COLOR_MASTER_FEATURE_KEYS — the published list previously
+  // named only seven keys while this function gated nine (node
+  // colour and splat SH1 were missing from the list), and the
+  // registry loader carried a third, divergent copy.
+  const anyOn = COLOR_MASTER_FEATURE_KEYS.some((k) => (k === 'gpgpuAuxInheritColor'
+    ? config.gpgpuAuxInheritColor > 0
+    : config[k] === true));
+  if (!anyOn) return config;
+  const offPatch: Record<string, unknown> = {};
+  for (const k of COLOR_MASTER_FEATURE_KEYS) {
+    offPatch[k] = k === 'gpgpuAuxInheritColor' ? 0 : false;
   }
-  return {
-    ...config,
-    gpgpuVelColorEnabled: false,
-    gpgpuAgeColorEnabled: false,
-    gpgpuGradEnabled: false,
-    gpgpuNodeColorEnabled: false,
-    gpgpuAttrColorEnabled: false,
-    gpgpuGroupColorEnabled: false,
-    gpgpuRigidClusterColorEnabled: false,
-    gpgpuSplatSh1Enabled: false,
-    gpgpuAuxInheritColor: 0,
-  };
+  return { ...config, ...(offPatch as Partial<ParticleConfig>) };
 }
 
 /**

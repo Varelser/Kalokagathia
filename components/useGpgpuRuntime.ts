@@ -16,11 +16,11 @@ import {
 } from '../lib/gpgpuExecutionFoundation';
 import { resolvePingPongTargets } from './gpgpuExecutionRouting';
 import { clampEmitterVelSpeed, clampEmitterVelSpread, emitterTransformActive, emitterVelocityDirectedActive, resolveEmitterBaseDirection, resolveEmitterTransform } from '../lib/gpgpuEmitter';
-import { emitterAssignmentValues, emitterListActive, resolveEmitterList } from '../lib/gpgpuEmitterList';
+import { emitterAssignmentValues, emitterListActive, parseEmitterList, resolveEmitterList } from '../lib/gpgpuEmitterList';
 import { buildEmitterSourceClouds, combineEmitterSourceClouds } from '../lib/gpgpuEmitterSource';
 import { crowdPopulateActive, planCrowdPopulate } from '../lib/gpgpuCrowdFlow';
 import { resolveSecondaryEmission, secondaryEmissionActive } from '../lib/gpgpuSecondaryEmission';
-import { resolvePathAsset } from '../lib/gpgpuPathAssets';
+import { resolvePathAsset, steerPathAssetSlotAttrStands } from '../lib/gpgpuPathAssets';
 import { resolveEmitLightPos } from '../lib/gpgpuLightUnits';
 import { fieldGroupGateActive, fieldLayerSlotAttrActive } from '../lib/gpgpuFieldInstances';
 import { localTimeVariantActive } from '../lib/gpgpuLocalTime';
@@ -74,6 +74,7 @@ import {
   reportWebglContextRestored,
   subscribeGpuDeviceHealth,
 } from '../lib/gpuDeviceHealth';
+import { createWebglRestoreScheduler } from '../lib/webglContextRecovery';
 import { useDebouncedValue, TERRAIN_EROSION_DEBOUNCE_MS } from '../lib/useDebouncedValue';
 import {
   initWebGPUCompute,
@@ -148,6 +149,8 @@ import {
 } from '../lib/gpgpuParticleRules';
 import { resolveParticleRulesWithSets } from '../lib/gpgpuRuleSets';
 import { liveRuleEvalStands } from '../lib/gpgpuParticleRulesLive';
+import { parsePipelineGraph } from '../lib/pipelineGraph';
+import { collectPipelineAggregateBindings } from '../lib/pipelineAggregateSupply';
 import { predationRepStands } from '../lib/gpgpuPredation';
 import { lifecycleRepStands } from '../lib/gpgpuLifecycleRules';
 import {
@@ -1230,6 +1233,14 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   const lightPosDepX = config.gpgpuEmitShape === 'light' ? emitLightPos.x : 0;
   const lightPosDepY = config.gpgpuEmitShape === 'light' ? emitLightPos.y : 0;
   const lightPosDepZ = config.gpgpuEmitShape === 'light' ? emitLightPos.z : 0;
+  // G3-5: a weightFromLight element's assignment weight
+  // reads its light unit's intensity (resolveEmitterList),
+  // so the bake's assignment channel must re-bake when an
+  // intensity changes — masked off while no element
+  // weights itself by light, like the position deps.
+  const lightIntensityDep = parseEmitterList(config.gpgpuEmitters ?? '').some((e) => e.weightFromLight)
+    ? [config.gpgpuLightIntensity, config.gpgpuLight2Intensity, config.gpgpuLight3Intensity, config.gpgpuLight4Intensity].join('|')
+    : '';
   // Emission sources (stage 2, E3): while a source or the
   // emission mask is live, the bake reads emission inputs
   // from across the config (the morph cloud's whole input
@@ -1824,6 +1835,11 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       spawnOrderTexRef.current?.dispose();
       spawnOrderTexRef.current = null;
       spawnOrderMaxRef.current = 0;
+      // S2-4: the emit-ref cloud texture is disposed on
+      // bake rebuilds but was missing from this cleanup,
+      // so it leaked whenever the effect tore down.
+      emitRefCloudTexRef.current?.dispose();
+      emitRefCloudTexRef.current = null;
       vellumRestTexRef.current?.dispose();
       vellumRestTexRef.current = null;
       sortRTARef.current?.dispose();
@@ -1882,7 +1898,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     // Emitter list (Layer 1 WP4): the bake reads the authored
     // list, so changing it reseeds the pool with the list law.
     config.gpgpuEmitters,
-    lightPosDepX, lightPosDepY, lightPosDepZ,
+    lightPosDepX, lightPosDepY, lightPosDepZ, lightIntensityDep,
     // GPU device-loss recovery (audit fix 2).
     gpuRecoveryNonce]);
 
@@ -1945,19 +1961,49 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // WebGL context loss (audit fix 2): preventDefault is what
   // allows the context to be restored at all; on restore the
   // seed rebuilds the render targets.
+  //
+  // Restore requests (FIX-GS16-CONTEXT-RECOVERY): audit fix 2
+  // waited for the browser to restore on its own, and a
+  // browser may never do that for a prevented loss — GS-16's
+  // cold-start loss sat unrestored for the whole observation
+  // window and the scene froze for good. The scheduler in
+  // lib/webglContextRecovery.ts now asks for the restoration
+  // through the WEBGL_lose_context extension, with backoff
+  // and an episode budget. When the restore lands, the
+  // restored handler below closes the episode and bumps the
+  // recovery nonce, so the seed effect disposes and rebuilds
+  // every render target and re-seeds the pool; three.js
+  // re-creates its programs on first use after the restore
+  // (the path GS-17 already survived on, once Chrome chose
+  // to restore it).
   useEffect(() => {
     const canvas = gl.domElement;
+    // The extension object is captured while the context is
+    // alive: once the context is lost, getExtension is not
+    // guaranteed to hand it out again, and restoreContext()
+    // must be called on the object captured here.
+    const loseContextExt = gl
+      .getContext()
+      .getExtension('WEBGL_lose_context');
+    const restoreScheduler = createWebglRestoreScheduler({
+      requestRestore: () => {
+        loseContextExt?.restoreContext();
+      },
+    });
     const onLost = (event: Event) => {
       event.preventDefault();
       reportWebglContextLost();
+      restoreScheduler.contextLost();
     };
     const onRestored = () => {
+      restoreScheduler.contextRestored();
       reportWebglContextRestored();
       setGpuRecoveryNonce((n) => n + 1);
     };
     canvas.addEventListener('webglcontextlost', onLost);
     canvas.addEventListener('webglcontextrestored', onRestored);
     return () => {
+      restoreScheduler.dispose();
       canvas.removeEventListener('webglcontextlost', onLost);
       canvas.removeEventListener('webglcontextrestored', onRestored);
     };
@@ -3629,11 +3675,23 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // scene suppresses the REP run on the null texture, and
   // live rules silently never evaluate (real-GPU gate
   // finding, C group).
+  // G3-9 (review 2): the aggregate options, resolved
+  // exactly as the scene resolves them for its own
+  // fragment build — without them a rule list that only
+  // references aggregate variables compiles to null here
+  // and the bake (and with it the REP and set-attr) never
+  // stands.
+  const liveAggregateGraph = parsePipelineGraph(config.gpgpuPipelineGraph);
+  const liveAggregateBindings = liveAggregateGraph
+    ? collectPipelineAggregateBindings(liveAggregateGraph, normalizeAttrNames(config.gpgpuAttrNames)).bindings
+    : [];
   const liveRepStands = liveRuleEvalStands(config.gpgpuParticleRulesLive ?? '', {
     names: config.gpgpuAttrNames,
     names2: config.gpgpuAttrNames2,
     groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
     densityAvailable: true,
+    aggregateBindings: liveAggregateBindings,
+    aggregatesAvailable: liveAggregateBindings.length > 0,
   }) || predationRepStands(config, {
     names: config.gpgpuAttrNames,
     names2: config.gpgpuAttrNames2,
@@ -3782,7 +3840,12 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // bake stands while the designation stands.
   const demKindAttrStands = parseGpgpuGroups(config.gpgpuGroupsData ?? '')
     .some((d) => d.materialId === DEM_KIND_MATERIAL_ID);
-  const attrSignature = (attrConsumers.anyActive || particleRules.length > 0 || liveRepStands || inheritAttrStands || fieldLayerAttrStands || b3AttrStands || ruleVelFxAttrStands || pathFollowAttachAttrStands || orientAttrStands || spriteFrameAttrStands || fieldGroupGateAttrStands || localTimeAttrStands || crowdBehaviorAttrStands || groupDisplayAttrStands || demKindAttrStands)
+  // G3-14: the path-asset steering slot is an attribute
+  // consumer of its own (the asset chunks read it through
+  // attrData) — without this term the bake never runs in
+  // a path-only configuration and the slot reads 0.
+  const steerPathAssetAttrStands = steerPathAssetSlotAttrStands(config);
+  const attrSignature = (attrConsumers.anyActive || particleRules.length > 0 || liveRepStands || inheritAttrStands || fieldLayerAttrStands || b3AttrStands || ruleVelFxAttrStands || pathFollowAttachAttrStands || orientAttrStands || spriteFrameAttrStands || fieldGroupGateAttrStands || localTimeAttrStands || crowdBehaviorAttrStands || groupDisplayAttrStands || demKindAttrStands || steerPathAssetAttrStands)
     ? [
       texSize,
       config.gpgpuSeed,

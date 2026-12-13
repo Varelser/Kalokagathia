@@ -27,9 +27,15 @@ await build({
   outfile: BUNDLE,
 }).catch((err) => { console.error(err); process.exit(1); });
 
-const runner = await import(pathToFileURL(BUNDLE).href);
+let runner;
+let cacheMod;
+try {
+  runner = await import(pathToFileURL(BUNDLE).href);
+  cacheMod = await import(pathToFileURL(BUNDLE).href);
+} finally {
+  try { unlinkSync(BUNDLE); } catch {}
+}
 const { runBakeJob, extractCheckpoint } = runner;
-const cacheMod = await import(pathToFileURL(BUNDLE).href);
 const { mergeBakeJobParts } = cacheMod;
 
 const TEX = 4, COUNT = TEX * TEX, FPS = 60, SEED = 42, HASH = 'scene-hash-test';
@@ -116,6 +122,5 @@ const badFrame = cp !== null && cp.ok ? runBakeJob({
 }) : null;
 check('checkpoint at non-boundary frame refused', badFrame !== null && !badFrame.ok, badFrame === null ? 'prerequisite failed: checkpoint extract' : '');
 
-try { unlinkSync(BUNDLE); } catch {}
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

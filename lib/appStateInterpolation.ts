@@ -11,8 +11,22 @@ function interpolateValue(fromValue: unknown, toValue: unknown, progress: number
   }
 
   if (Array.isArray(fromValue) && Array.isArray(toValue)) {
-    const maxLength = Math.max(fromValue.length, toValue.length);
-    return Array.from({ length: maxLength }, (_, index) => interpolateValue(fromValue[index], toValue[index], progress));
+    // Verified review S8 #10: scanning to the longer length and
+    // letting missing elements fall back to the other side broke
+    // both endpoints — progress 0 picked up elements that exist
+    // only in `to`, and progress 1 kept the tail of `from`. The
+    // result takes the length of the side the discrete switch
+    // below would pick (from before 0.5, to from 0.5 on): the
+    // shared prefix interpolates element-wise and the tail is
+    // taken verbatim from the owning side, so progress 0 is
+    // exactly `from` and progress 1 is exactly `to`.
+    const sharedLength = Math.min(fromValue.length, toValue.length);
+    const resultLength = progress < 0.5 ? fromValue.length : toValue.length;
+    return Array.from({ length: resultLength }, (_, index) => (
+      index < sharedLength
+        ? interpolateValue(fromValue[index], toValue[index], progress)
+        : (progress < 0.5 ? fromValue[index] : toValue[index])
+    ));
   }
 
   if (isPlainObject(fromValue) && isPlainObject(toValue)) {

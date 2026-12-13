@@ -24,13 +24,15 @@ import {
 } from './gpgpuScriptBake';
 import type { GpgpuScriptBakeRunner, ScriptBakeResult } from './gpgpuScriptBakeRunner';
 
-/** The pool tex size for a particle count — the same
- *  ladder the scene uses (sceneMetaballSystem's
- *  getTexSizeForCount, same GPU cap source). */
+/** The pool tex size for a particle count — powers of
+ *  two only, matching the runtime's getTexSize
+ *  (useGpgpuRuntime), which rounds up to a power of two;
+ *  a non-power step (the former 768) made the bake build
+ *  its inputs at a size the live pool never uses. */
 export function texSizeForScriptBake(count: number): number {
   const cap = getMaxGpgpuTexSize();
   const n = Math.ceil(Math.sqrt(Math.max(1, count)));
-  const sizes = [16, 32, 64, 128, 256, 512, 768, 1024].filter((s) => s <= cap);
+  const sizes = [16, 32, 64, 128, 256, 512, 1024].filter((s) => s <= cap);
   return sizes.find((s) => s >= n) ?? cap;
 }
 
@@ -77,15 +79,40 @@ export function summarizeScriptBakeResult(result: ScriptBakeResult): { ok: boole
 }
 
 /**
- * Run one bake for the window: build the store from the
- * slice (the caller has already applied the source to
- * the standing config through the validated patch path),
- * create the runner, bake once, dispose. Never throws —
- * failures come back in the summary.
+ * The standing bake store (S2-18). The store exists to
+ * retain the verified last-good bake across runs — a
+ * failed run reports it as `retained` and the summary
+ * can truthfully say the previous outputs are kept.
+ * Creating a fresh store per run (the previous shape)
+ * discarded that retention every time, so the mechanism
+ * never operated on this path. One store stands in the
+ * host for the page's lifetime; each run applies its
+ * slice through the store's validated apply path first.
+ */
+let standingStore: GpgpuScriptBakeStore | null = null;
+
+/** Drop the standing store (tests, and any future host
+ *  lifecycle reset). The next run starts from its slice. */
+export function resetScriptBakeHostStore(): void {
+  standingStore = null;
+}
+
+/**
+ * Run one bake for the window: apply the slice to the
+ * standing store (the caller has already applied the
+ * source to the standing config through the validated
+ * patch path), create the runner, bake once, dispose.
+ * Never throws — failures come back in the summary.
  */
 export async function executeScriptBakeRun(args: {
   slice: GpgpuScriptConfigSlice;
   inputs: ScriptBakeInputs | null;
+  /** The attrBake connection's declared channel set
+   *  (scriptAttrDeclaredChannels over the config's
+   *  attribute definitions). Without it the runner
+   *  adopts no channels and an attrBake result always
+   *  comes back empty. */
+  declaredChannels?: readonly string[];
   createRunner: (store: GpgpuScriptBakeStore) => GpgpuScriptBakeRunner;
 }): Promise<{ ok: boolean; summary: string; outputHash: string }> {
   if (!args.inputs) {
@@ -93,9 +120,25 @@ export async function executeScriptBakeRun(args: {
   }
   let runner: GpgpuScriptBakeRunner | null = null;
   try {
-    const store = new GpgpuScriptBakeStore(args.slice);
+    if (!standingStore) {
+      standingStore = new GpgpuScriptBakeStore(args.slice);
+    } else {
+      // The validated apply path retains the current
+      // config on a validation failure; in that case the
+      // run does not proceed against a config the caller
+      // did not ask for.
+      const applied = standingStore.applyConfig({ ...args.slice });
+      if (!applied.ok) {
+        return {
+          ok: false,
+          summary: `ベイク実行: 失敗 — 設定全体の検証: ${applied.error}`,
+          outputHash: '',
+        };
+      }
+    }
+    const store = standingStore;
     runner = args.createRunner(store);
-    const result = await runner.bakeOne({ inputs: args.inputs });
+    const result = await runner.bakeOne({ inputs: args.inputs, declaredChannels: args.declaredChannels });
     return summarizeScriptBakeResult(result);
   } catch (error) {
     return {

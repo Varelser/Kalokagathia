@@ -63,7 +63,9 @@ check('registry carries gpgpuF16Storage', keys.has('gpgpuF16Storage'));
 // now 2,000 keys (recorded in PBR_EXPORT4_INTEGRATION_RECORD.md).
 // PIN RE-RECORDED by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): the combined set is
 // now 2,001 keys (recorded in CGROUP_C6_SPH_GRID_AUTO_INTEGRATION_RECORD.md).
-check('registry total is 2001 keys', M.KEY_REGISTRY.length === 2001, `got ${M.KEY_REGISTRY.length}`);
+// PIN RE-RECORDED by CAND43-SPEC-CORE (landing integration, 2026-12-13): the combined set is
+// now 2,002 keys (recorded in CAND43_SPEC_CORE_INTEGRATION_RECORD.md).
+check('registry total is 2002 keys', M.KEY_REGISTRY.length === 2002, `got ${M.KEY_REGISTRY.length}`);
 for (const k of ['gpgpuSubgroupsFastPath', 'gpgpuF16Storage']) {
   const e = M.KEY_REGISTRY.find((x) => x.key === k);
   check(`${k} is a boolean key defaulting to false`, e?.type === 'boolean' && e?.default === false);

@@ -73,8 +73,13 @@ check('standing: the signature carries the attach term',
 const passes = readFileSync(join(ROOT, 'components', 'gpgpuSimulationPasses.ts'), 'utf8');
 check('uAttrEnabled: the passes resolve the attach predicate',
   passes.includes('const pathFollowAttachAttrActive = resolvePathFollow(config).attach.active;'));
+// PIN RE-RECORDED 2026-12-13 (G3-14 STEER): the steer
+// term (steerPathAssetAttrActive) was appended after the
+// attach term, so the attach term is no longer the last
+// one. The pin now requires both terms in order, with the
+// attach term itself unchanged.
 check('uAttrEnabled: the enumeration carries the attach term',
-  /uAttrEnabled\.value = !!attrTex && \([^;]*\|\| pathFollowAttachAttrActive\)/.test(passes));
+  /uAttrEnabled\.value = !!attrTex && \([^;]*\|\| pathFollowAttachAttrActive \|\| steerPathAssetAttrActive\)/.test(passes));
 // The hold's own enable keeps requiring the texture (unchanged).
 check('the hold enable still requires the attribute texture',
   passes.includes('fu.uPathFollowAttachEnabled.value = pathFollow.attach.active && !!args.attrTex'));

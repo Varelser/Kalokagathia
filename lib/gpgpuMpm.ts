@@ -496,9 +496,12 @@ export function svd3(F: readonly number[]): MpmSvd3 {
   for (let sweep = 0; sweep < 10; sweep++) {
     for (const [p, q] of pairs) {
       const apq = a[q][p];
-      if (Math.abs(apq) < 1e-12) continue;
       const app = a[p][p];
       const aqq = a[q][q];
+      // Scale-relative skip (E01-2, applied here as the same
+      // defect on the coupling path): an absolute 1e-12 threshold
+      // skips every rotation for a tiny F, leaving V axis-aligned.
+      if (Math.abs(apq) <= 1e-12 * Math.sqrt(Math.abs(app * aqq))) continue;
       const tau = (aqq - app) / (2 * apq);
       const t = tau >= 0
         ? 1 / (tau + Math.sqrt(1 + tau * tau))
@@ -569,6 +572,53 @@ export function svd3(F: readonly number[]): MpmSvd3 {
       let sum = 0;
       for (let k = 0; k < 3; k++) sum += R[r * 3 + k] * V[k * 3 + cc];
       U[r * 3 + cc] = sum;
+    }
+  }
+  // Degenerate axes (E01-1): sigInv zeroes axes with sig <= 1e-5,
+  // which leaves the corresponding U column at zero — not a
+  // rotation — and silently defeats the splat coupling's
+  // SIGMA_MIN clamp (a clamped axis still maps to zero through a
+  // zero column). Complete the frame so U is always a proper
+  // rotation: normalize the surviving columns, rebuild a missing
+  // column from the cross product of the other two (cyclic order
+  // keeps det = +1), and if two are missing rebuild a
+  // perpendicular pair around the survivor; if none survive, the
+  // identity.
+  {
+    const col = (k: number): [number, number, number] => [U[k], U[3 + k], U[6 + k]];
+    const setCol = (k: number, v: [number, number, number]) => { U[k] = v[0]; U[3 + k] = v[1]; U[6 + k] = v[2]; };
+    const norm = (v: [number, number, number]) => Math.hypot(v[0], v[1], v[2]);
+    const cross = (a: [number, number, number], b: [number, number, number]): [number, number, number] => [
+      a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0],
+    ];
+    const good: number[] = [];
+    for (let k = 0; k < 3; k++) {
+      const n = norm(col(k));
+      if (n > 1e-9) { const c = col(k); setCol(k, [c[0] / n, c[1] / n, c[2] / n]); good.push(k); }
+    }
+    if (good.length === 2) {
+      const missing = 3 - good[0] - good[1];
+      setCol(missing, cross(col((missing + 1) % 3), col((missing + 2) % 3)));
+    } else if (good.length === 1) {
+      const i = good[0];
+      const ci = col(i);
+      const axes: Array<[number, number, number]> = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+      let ref = axes[0]; let best = Infinity;
+      for (const a of axes) {
+        const d = Math.abs(a[0] * ci[0] + a[1] * ci[1] + a[2] * ci[2]);
+        if (d < best) { best = d; ref = a; }
+      }
+      const d = ref[0] * ci[0] + ref[1] * ci[1] + ref[2] * ci[2];
+      const raw: [number, number, number] = [ref[0] - d * ci[0], ref[1] - d * ci[1], ref[2] - d * ci[2]];
+      const n = norm(raw);
+      const j = (i + 1) % 3;
+      const k = (i + 2) % 3;
+      setCol(j, [raw[0] / n, raw[1] / n, raw[2] / n]);
+      // (i, j, k) is a cyclic triple, so u_k = u_i x u_j keeps
+      // the frame right-handed (det = +1).
+      setCol(k, cross(col(i), col(j)));
+    } else if (good.length === 0) {
+      for (let i = 0; i < 9; i++) U[i] = i % 4 === 0 ? 1 : 0;
     }
   }
   return { U, sig, V };

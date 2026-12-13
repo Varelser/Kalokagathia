@@ -114,6 +114,30 @@ let steadyAt2 = 0;
   ok('w2 recovery <= 0.5 x gust-end', recovery <= 0.5 * d480);
 }
 
+// ── E03S1A-1/-2: degenerate step inputs stay finite ──────────
+{
+  const input = { wind: [3, 0, 0], gravityY: -9.8 };
+  const st = M.createStrandBundle({ strandCount: 4, particlesPerStrand: 5 });
+  const before = M.strandBundleHash(st);
+  M.stepStrandBundle(st, input, 0);
+  M.stepStrandBundle(st, input, -1 / 60);
+  M.stepStrandBundle(st, input, Number.NaN);
+  ok('E03S1A-1: dt <= 0 / NaN steps are no-ops', M.strandBundleHash(st) === before
+    && M.strandAllFinite(st));
+  M.stepStrandBundle(st, input, 1 / 60);
+  ok('E03S1A-1: a normal step still advances and stays finite',
+    M.strandBundleHash(st) !== before && M.strandAllFinite(st));
+  const hot = M.createStrandBundle({ strandCount: 4, particlesPerStrand: 5, damping: 5 });
+  for (let s = 0; s < 30; s++) M.stepStrandBundle(hot, input, 1 / 60);
+  ok('E03S1A-2: damping > 1 cannot amplify velocities', M.strandAllFinite(hot)
+    && Math.max(...hot.velocities.map(Math.abs)) < 1e6,
+    `maxV=${Math.max(...hot.velocities.map(Math.abs))}`);
+  const bad = M.createStrandBundle({ strandCount: 2, particlesPerStrand: 3, segmentLength: 0 });
+  ok('E03S1A-2: segmentLength 0 falls back to the default',
+    bad.params.segmentLength === M.STRAND_BUNDLE_DEFAULTS.segmentLength
+    && Number.isFinite(M.strandMaxStrain(bad)));
+}
+
 if (failures > 0) {
   console.log(`${failures} FAILURES`);
   process.exit(1);

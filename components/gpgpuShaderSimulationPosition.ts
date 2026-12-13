@@ -1,4 +1,5 @@
 import { EMIT_SHAPE_GLSL } from '../lib/gpgpuEmitShapes';
+import { velocitySpawnOrderSamplerReturned } from './gpgpuShaderSimulationVelocityPreamble';
 import { NEIGHBOR_SELF_SKIP_GLSL, NEIGHBOR_SUV_GLSL } from '../lib/gpgpuNeighborLoop';
 import { DM_HASH11_GLSL_INDENTED } from '../lib/gpgpuRandom';
 import { DIST_GLSL, DIST_MAX_OPS } from '../lib/gpgpuDistribution';
@@ -1997,6 +1998,19 @@ export interface PositionFragmentVariantOptions {
   // the column texture), keeping the two passes' gate values
   // identical (the texture-unit-fix discipline).
   fieldInstances?: boolean;
+  // G3-4: the co-standing variants that make the velocity
+  // pass return the spawn-order sampler (the shared
+  // predicate's remaining inputs). The position pass
+  // resolves its baked-assignment form through the same
+  // predicate, so the respawn position and the initial
+  // velocity always take the same emitter assignment.
+  pathAssets?: boolean;
+  crowdPathAssets?: boolean;
+  flowForce?: boolean;
+  ruleVelEffects?: boolean;
+  pathFollow?: boolean;
+  crowdBehavior?: boolean;
+  ocean?: boolean;
 }
 
 // Merged-supply forms (stage 2 texture-unit follow-up):
@@ -2098,11 +2112,18 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
   // splices below must not fire for it.
   const emitterListStands = !!options?.emitterList && !options?.emitterMask && !options?.emitterCloud && !options?.emitterPath && !options?.emitterPathAsset;
   // Item 5(b) fix: the baked assignment is readable
-  // exactly while the order sampler declaration stands —
-  // the same condition that swaps the declaration out
-  // below (live / field variants derive the gate value
-  // instead and keep the hash walk).
-  const spawnOrderSamplerStands = !(options?.particleRulesLive || options?.fieldInstances);
+  // exactly while the order sampler declaration stands.
+  // G3-4: the condition is the velocity pass's shared
+  // predicate (velocitySpawnOrderSamplerReturned), not
+  // the earlier two-variant subset — under any of the
+  // other eight variants the velocity pass walks the
+  // hash for its assignment, and this pass must walk it
+  // too, or the respawn position and the initial
+  // velocity land on different emitters. (The MID
+  // declaration swap below keeps its own two-variant
+  // condition: that one is about the texture unit, not
+  // the assignment source.)
+  const spawnOrderSamplerStands = !velocitySpawnOrderSamplerReturned(options);
   if (options?.emitterMask) {
     tail = tail.replace(
       POS_FRAG_RESPAWN_PLACEMENT_LEGACY,

@@ -133,6 +133,33 @@ function totalEnergy(st) {
   ok('determinism (bit-identical twist hash)', M.strandTwistHash(a) === M.strandTwistHash(b));
 }
 
+// ── E03S2A-1/-2: stiff setups stay stable, bad inputs guarded ──
+{
+  const DT60 = 1 / 60;
+  // k = GJ / L = 4e5 with substeps 1: dtSub * w_max >> 2, the
+  // bare integrator diverged exponentially.
+  const stiff = M.createStrandTwist({
+    strandCount: 2, particlesPerStrand: 9,
+    torsionalRigidity: 4e5, segmentLength: 1, substeps: 1,
+  });
+  for (let s = 0; s < 600; s++) M.stepStrandTwist(stiff, { tipTorque: 5, damping: 0.01 }, DT60);
+  ok('E03S2A-1: stiff / short-segment setup stays finite under the CFL guard',
+    M.strandTwistAllFinite(stiff));
+  ok('E03S2A-1: stiff setup stays bounded', Math.max(...stiff.phi.map(Math.abs)) < 100,
+    `maxPhi=${Math.max(...stiff.phi.map(Math.abs))}`);
+  const st = M.createStrandTwist({ strandCount: 2, particlesPerStrand: 5 });
+  const h0 = M.strandTwistHash(st);
+  M.stepStrandTwist(st, { tipTorque: 5, damping: 0 }, 0);
+  M.stepStrandTwist(st, { tipTorque: 5, damping: 0 }, Number.NaN);
+  ok('E03S2A-2: dt <= 0 / NaN steps are no-ops', M.strandTwistHash(st) === h0);
+  const neg = M.createStrandTwist({ strandCount: 1, particlesPerStrand: 5, torsionalRigidity: -50 });
+  ok('E03S2A-2: negative rigidity falls back to the default',
+    neg.params.torsionalRigidity === M.STRAND_TWIST_DEFAULTS.torsionalRigidity);
+  const badLen = M.createStrandTwist({ strandCount: 1, particlesPerStrand: 5, segmentLength: 0 });
+  ok('E03S2A-2: segmentLength 0 falls back to the default',
+    badLen.params.segmentLength === M.STRAND_TWIST_DEFAULTS.segmentLength);
+}
+
 if (failures > 0) {
   console.log(`${failures} FAILURES`);
   process.exit(1);

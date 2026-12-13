@@ -80,7 +80,7 @@ check('half of 1e-8 underflows to 0', M.halfBitsToFloat(M.floatToHalfBits(1e-8))
   // re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): the submission tree pinned 1,985 keys;
   // the landing-time registry is 2,000 keys (the 1,999-key baseline + this unit's format key).
   // re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys (the 1 SPH adaptive grid auto key).
-  check('registry holds the format key (2001 keys)', registry.keyCount === 2001 && !!entry,
+  check('registry holds the format key (2002 keys)', registry.keyCount === 2002 && !!entry,
     `keyCount=${registry.keyCount}`);
   check('the format key defaults to png in the registry', entry && entry.default === 'png' && entry.type === "'png' | 'exr'");
   const defaults = readFileSync(join(ROOT, 'lib/appStateDefaultGpgpu.ts'), 'utf8');

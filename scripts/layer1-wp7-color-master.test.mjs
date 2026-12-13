@@ -168,14 +168,19 @@ try {
 
   // ── (e) key registration ───────────────────────────────
   check('master key defaults to false', DEFAULT_CONFIG.gpgpuColorMasterEnabled === false);
-  check('feature key list is the seven colour keys',
-    COLOR_MASTER_FEATURE_KEYS.length === 7
+  // PIN RE-RECORDED 2026-12-03 (MED-26): the list previously
+  // pinned at seven keys was the defect's fossil — the resolver
+  // always gated nine. The list now names the resolver's set.
+  check('feature key list is the nine colour keys the resolver gates',
+    COLOR_MASTER_FEATURE_KEYS.length === 9
       && COLOR_MASTER_FEATURE_KEYS.includes('gpgpuVelColorEnabled')
       && COLOR_MASTER_FEATURE_KEYS.includes('gpgpuAgeColorEnabled')
       && COLOR_MASTER_FEATURE_KEYS.includes('gpgpuGradEnabled')
+      && COLOR_MASTER_FEATURE_KEYS.includes('gpgpuNodeColorEnabled')
       && COLOR_MASTER_FEATURE_KEYS.includes('gpgpuAttrColorEnabled')
       && COLOR_MASTER_FEATURE_KEYS.includes('gpgpuGroupColorEnabled')
       && COLOR_MASTER_FEATURE_KEYS.includes('gpgpuRigidClusterColorEnabled')
+      && COLOR_MASTER_FEATURE_KEYS.includes('gpgpuSplatSh1Enabled')
       && COLOR_MASTER_FEATURE_KEYS.includes('gpgpuAuxInheritColor'),
     COLOR_MASTER_FEATURE_KEYS.join(','));
   const record = JSON.parse(readFileSync(join(ROOT, 'scripts', 'validate-keys.fingerprint.json'), 'utf8'));
@@ -195,6 +200,11 @@ try {
       && resolvedOff.gpgpuGroupColorEnabled === false
       && resolvedOff.gpgpuRigidClusterColorEnabled === false
       && resolvedOff.gpgpuAuxInheritColor === 0);
+  check('master off forces node colour and splat SH1 off (the two keys the list had missed)',
+    (() => {
+      const r = resolveColorMaster(cfg({ gpgpuNodeColorEnabled: true, gpgpuSplatSh1Enabled: true }));
+      return r.gpgpuNodeColorEnabled === false && r.gpgpuSplatSh1Enabled === false;
+    })());
   check('master off leaves non-colour fields untouched',
     resolvedOff.gpgpuColor === DEFAULT_CONFIG.gpgpuColor
       && resolvedOff.gpgpuAuxColor === DEFAULT_CONFIG.gpgpuAuxColor

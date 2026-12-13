@@ -325,6 +325,21 @@ function resolvePathAssetUncached(config: PathAssetConfigSlice): PathAssetResolu
   };
 }
 
+/**
+ * The path slot as an attribute consumer (G3-14): while
+ * either asset steering variant stands and a slot is
+ * assigned, the velocity chunk picks each particle's
+ * path by reading that slot through attrData — so the
+ * attribute bake and the velocity pass's uAttrEnabled
+ * must both stand for it, like every other slot reader.
+ * Without the term the bake never runs in a path-only
+ * configuration and the slot reads 0 (path 0 for all).
+ */
+export function steerPathAssetSlotAttrStands(config: ParticleConfig): boolean {
+  return (steeringPathAssetActive(config) || steeringCrowdPathAssetActive(config))
+    && resolvePathAsset(config).slot >= 0;
+}
+
 /** The variant gate: the asset differs from the legacy path. */
 export function pathAssetExtended(config: PathAssetConfigSlice): boolean {
   return resolvePathAsset(config).extended;

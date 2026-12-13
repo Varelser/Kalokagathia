@@ -172,9 +172,10 @@ export function presetSessionDeclarations(
 export async function fetchCatalogPreset(presetId: string): Promise<PresetRecord | null> {
   try {
     const r = await fetch(`/presets/${encodeURIComponent(presetId)}.json`);
-    if (!(r.headers.get('content-type') || '').includes('json')) return null;
+    if (!r.ok) return null;
+    if (!(r.headers.get('content-type') || '').toLowerCase().includes('json')) return null;
     const rec = (await r.json()) as PresetRecord | null;
-    if (rec && rec.id === presetId && rec.config && typeof rec.config === 'object') {
+    if (rec && rec.id === presetId && rec.config && typeof rec.config === 'object' && !Array.isArray(rec.config) && typeof rec.name === 'string') {
       // Phase 21 stage 1: sanitise bundled declarations on the way
       // in; drop the field entirely when nothing valid remains so
       // the record stays shape-identical to a legacy record.

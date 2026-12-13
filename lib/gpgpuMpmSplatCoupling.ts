@@ -105,9 +105,14 @@ export function eigSym3(Ain: Mat3): { values: [number, number, number]; vectors:
   for (let sweep = 0; sweep < 10; sweep++) {
     for (const [p, q] of pairs) {
       const apq = a[p * 3 + q];
-      if (Math.abs(apq) < 1e-12) continue;
       const app = a[p * 3 + p];
       const aqq = a[q * 3 + q];
+      // Scale-relative skip (E01-2): the absolute 1e-12 threshold
+      // skipped every rotation for a tiny splat (all off-diagonals
+      // below it), leaving the eigenvectors at the identity
+      // regardless of the matrix's actual anisotropy. The Jacobi
+      // criterion is relative to the diagonal pair it annihilates.
+      if (Math.abs(apq) <= 1e-12 * Math.sqrt(Math.abs(app * aqq))) continue;
       const tau = (aqq - app) / (2 * apq);
       const t = tau >= 0
         ? 1 / (tau + Math.sqrt(1 + tau * tau))

@@ -85,6 +85,35 @@ const at = (arr, i) => [arr[i * 3], arr[i * 3 + 1], arr[i * 3 + 2]];
     Math.hypot(n90[0] - f.binormals[15], n90[1] - f.binormals[16], n90[2] - f.binormals[17]) < 1e-6);
 }
 
+{
+  // E03S2B-1: 既定鉛直姿勢 (t0 = (0,-1,0)) では X 軸と Z 軸が
+  // 完全タイになる。優先順位 (x, y, z) で X 由来の初期法線に
+  // 固定され、微小な摂動でも勝者が入れ替わらないこと。
+  const mk = (dx, dz) => {
+    const pts = new Float32Array(5 * 3);
+    for (let k = 0; k < 5; k++) { pts[k * 3] = dx * k; pts[k * 3 + 1] = -10 * k; pts[k * 3 + 2] = dz * k; }
+    return M.computeBishopFrames(pts, 0, 5);
+  };
+  const base = mk(0, 0);
+  ok('frames: vertical pose picks the x-priority initial normal',
+    Math.abs(base.normals[0] - 1) < 1e-9 && Math.abs(base.normals[1]) < 1e-9 && Math.abs(base.normals[2]) < 1e-9,
+    `n0=(${base.normals[0]}, ${base.normals[1]}, ${base.normals[2]})`);
+  for (const [dx, dz] of [[1e-3, 0], [0, 1e-3], [-1e-3, 1e-3]]) {
+    const f = mk(dx, dz);
+    const d = dot(at(f.normals, 0), at(base.normals, 0));
+    ok(`frames: initial normal is stable under perturbation (${dx}, ${dz})`, d > 1 - 1e-9, `dot=${d}`);
+  }
+  // タイでない場合は従来どおり真の最小整列軸が勝つ (t0 がほぼ X
+  // 軸なら Y/Z のうち小さい方 — ここでは Z 方向へ倒して Z 軸が
+  // 最小になる配置で Y 由来でないことを確認する代わりに、
+  // t0=(1,0,0) で初期法線が Y 由来 (優先順位の y) になること)
+  const ptsX = new Float32Array(5 * 3);
+  for (let k = 0; k < 5; k++) { ptsX[k * 3] = 10 * k; ptsX[k * 3 + 1] = 0; ptsX[k * 3 + 2] = 0; }
+  const fx = M.computeBishopFrames(ptsX, 0, 5);
+  ok('frames: x-aligned tangent picks the y-priority perpendicular',
+    Math.abs(fx.normals[1] - 1) < 1e-9, `n0=(${fx.normals[0]}, ${fx.normals[1]}, ${fx.normals[2]})`);
+}
+
 // ── キー登録 (3件) ──────────────────────────────────────────
 const NEW_KEYS = ['gpgpuStrandTwistTorque', 'gpgpuStrandTwistRigidity', 'gpgpuStrandRibbonWidth'];
 for (const key of NEW_KEYS) {
@@ -130,4 +159,44 @@ if (failures > 0) {
   console.log(`${failures} FAILURES`);
   process.exit(1);
 }
+// ── E03S2B-2: degenerate inputs never zero a binormal ─────────
+{
+  const cases = {
+    'xz fold': [0, 0, 0, 1, 0, 0, 0, 0, 0, -1, 0, 0],
+    'xz doubled run': [0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0],
+    'xz triple start': [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0],
+    'xz doubled end': [0, 0, 0, 1, 0, 0, 2, 0, 0, 2, 0, 0],
+    'vertical doubled': [0, 0, 0, 0, -1, 0, 0, -1, 0, 0, -2, 0],
+    'all identical': [1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3],
+    'nan point': [0, 0, 0, Number.NaN, 0, 0, 2, 0, 0, 3, 0, 0],
+  };
+  for (const [name, pts] of Object.entries(cases)) {
+    const f = M.computeBishopFrames(pts, 0, pts.length / 3);
+    let minB = Infinity;
+    let maxDot = 0;
+    for (let i = 0; i < pts.length / 3; i++) {
+      minB = Math.min(minB, Math.hypot(f.binormals[i * 3], f.binormals[i * 3 + 1], f.binormals[i * 3 + 2]));
+      maxDot = Math.max(maxDot, Math.abs(
+        f.tangents[i * 3] * f.normals[i * 3]
+        + f.tangents[i * 3 + 1] * f.normals[i * 3 + 1]
+        + f.tangents[i * 3 + 2] * f.normals[i * 3 + 2]));
+    }
+    ok(`E03S2B-2: ${name}: binormals stay unit`, minB > 0.99, `minB=${minB}`);
+    ok(`E03S2B-2: ${name}: normals stay perpendicular`, maxDot < 1e-6, `maxDot=${maxDot}`);
+  }
+}
+
+// ── E03S2B-3: count boundary ─────────────────────────────────
+{
+  const one = M.computeBishopFrames(new Float32Array([5, 6, 7]), 0, 1);
+  ok('E03S2B-3: count=1 yields the canonical single frame',
+    one.tangents[0] === 0 && one.tangents[1] === 1 && one.tangents[2] === 0
+      && one.normals[0] === 1 && one.normals[1] === 0 && one.normals[2] === 0
+      && one.binormals[0] === 0 && one.binormals[1] === 0 && one.binormals[2] === -1,
+    `t=${[...one.tangents]} n=${[...one.normals]} b=${[...one.binormals]}`);
+  const zero = M.computeBishopFrames(new Float32Array(0), 0, 0);
+  ok('E03S2B-3: count=0 yields empty frames, no NaN',
+    zero.tangents.length === 0 && zero.normals.length === 0 && zero.binormals.length === 0);
+}
+
 console.log('ALL PASS');

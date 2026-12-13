@@ -209,6 +209,30 @@ export function writeBakeV21Chunks(
     && src.byteLength !== frameBytes * manifest.frameCount) {
     throw new Error('バイナリのバイト長がマニフェストと一致しません。');
   }
+  // Writer integrity (MED-3): the block split must account
+  // for every logical byte — a manifest whose declared
+  // bytesPerParticle disagrees with its own block layout
+  // would otherwise split frames at wrong offsets and
+  // clamp silently through subarray. The frame table is
+  // dereferenced per frame below, so its length is
+  // validated up front instead of failing mid-write.
+  // The block-total check is limited to the non-delta
+  // path: for codecVersion 2, bytesPerParticle keeps its
+  // version-1 meaning while the stored form is the delta
+  // segment sequence, so the logical block total is not
+  // required to equal the frame byte length there (the
+  // delta path is covered instead by the reader matching
+  // frameLogicalBytes against the stored bytes).
+  const logicalBlockSizes = bakeV21FrameBlockSizes(manifest);
+  const blockTotal = logicalBlockSizes.reduce((a, b) => a + b, 0);
+  if (enc.codecVersion !== BAKE_V21_CODEC_VERSION_DELTA && blockTotal !== frameBytes) {
+    throw new Error(
+      `マニフェストのブロック構成の合計 (${blockTotal}B) がフレームのバイト長 (${frameBytes}B) と一致しません。`,
+    );
+  }
+  if (!Array.isArray(enc.frameTable) || enc.frameTable.length < manifest.frameCount) {
+    throw new Error('マニフェストの frameTable の長さが frameCount より短いです。');
+  }
   // Slice the packed stream into per-frame stored bytes
   // with per-frame block sizes. Version 1 frames are
   // fixed-length; version 2 frames are sliced by their
@@ -445,6 +469,26 @@ export function readBakeV21Chunk(bytes: Uint8Array): BakeV21ChunkReadResult {
       if (paddedTotal !== entry.frameByteLength) {
         throw new Error(
           `フレーム ${entry.frameIndex} のブロック構成がマニフェストと一致しません (chunk=${entry.frameByteLength}B / manifest=${paddedTotal}B)。`,
+        );
+      }
+      // Header cross-check (MED-2): the padded total
+      // cannot distinguish every layout — an orientation
+      // profile change (u32 vs u48 at small counts) or a
+      // channel swap can pad to the same total, and the
+      // CRCs cover the frame region itself, not the
+      // manifest's reading of it. The header's channel
+      // mask and orientation profile must also agree with
+      // the caller's manifest.
+      const expectedMask = channelMask(manifest);
+      if (expectedMask !== chunk.channelMask) {
+        throw new Error(
+          `フレーム ${entry.frameIndex} のチャンネル構成がマニフェストと一致しません (chunk mask=${chunk.channelMask} / manifest mask=${expectedMask})。`,
+        );
+      }
+      const expectedProfile = bakeV21ChunkOrientationKind(manifest) ?? 'none';
+      if (expectedProfile !== chunk.orientationProfile) {
+        throw new Error(
+          `フレーム ${entry.frameIndex} の orientation プロファイルがマニフェストと一致しません (chunk=${chunk.orientationProfile} / manifest=${expectedProfile})。`,
         );
       }
       const logical = new Uint8Array(blockSizes.reduce((a, b) => a + b, 0));

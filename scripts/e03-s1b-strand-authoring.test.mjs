@@ -77,7 +77,7 @@ const strengthIdx = panelSrc.indexOf('gpgpuMorphStrength');
 ok('strand block sits between Surface Fibers and the morph strength controls',
   fiberIdx >= 0 && strandIdx > fiberIdx && strengthIdx > strandIdx);
 ok('scene mounts GpgpuStrands gated on the key',
-  sceneSrc.includes('gpgpuStrandEnabled') && sceneSrc.includes('<GpgpuStrands config={config} />'));
+  sceneSrc.includes('gpgpuStrandEnabled') && sceneSrc.includes('<GpgpuStrands config={config} isPlaying={isPlaying} />'));
 ok('recipe exists', starterSrc.includes("createStarterPreset('starter-gpgpu-strand-wind-bundle'"));
 
 // ── 供給の解決 ──────────────────────────────────────────────
@@ -117,6 +117,24 @@ ok('recipe exists', starterSrc.includes("createStarterPreset('starter-gpgpu-stra
   const mean = sum / state.strandStart.length;
   console.log('RECORD smoke mean tip lateral at strength 1.0:', mean);
   ok('smoke: bundle deflects under the authored wind (matches S1a W1)', Math.abs(mean - 36.67) < 2.0);
+}
+
+// ── E03S1B-3: resolver boundaries ─────────────────────────────
+{
+  const cfg = { ...M.DEFAULT_CONFIG };
+  const absurd = M.resolveStrandBundleParams({
+    ...cfg,
+    gpgpuStrandCount: 1e9, gpgpuStrandSegments: 1e6,
+    gpgpuStrandStretch: Number.NaN, gpgpuStrandDamping: 7,
+  });
+  ok('E03S1B-3: strand count is capped', absurd.strandCount === M.STRAND_COUNT_MAX,
+    `count=${absurd.strandCount}`);
+  ok('E03S1B-3: segments are capped', absurd.particlesPerStrand === M.STRAND_SEGMENTS_MAX + 1,
+    `per=${absurd.particlesPerStrand}`);
+  ok('E03S1B-3: NaN stiffness falls back to the default', absurd.stretchStiffness === 1.0);
+  ok('E03S1B-3: damping clamps to [0, 1]', absurd.damping === 1);
+  const neg = M.resolveStrandBundleParams({ ...cfg, gpgpuStrandDamping: -2, gpgpuStrandBend: -1 });
+  ok('E03S1B-3: negative damping / bend clamp to 0', neg.damping === 0 && neg.bendStiffness === 0);
 }
 
 if (failures > 0) {

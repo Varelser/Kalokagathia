@@ -77,6 +77,21 @@ export function xpbdBindGenerationIdentity(initId: string, bakeId: string, group
   return `${initId}.${bakeId}.${(h >>> 0).toString(36)}`;
 }
 
+/** Widest adjacency texture this supply will allocate.
+ *  Same ceiling as the vellum-tet supply
+ *  (FIX-R2-S2-TETWIDTH): a texture dimension above the
+ *  platform maximum would fail allocation silently, so the
+ *  width is decided here, before any buffer exists. */
+export const XPBD_GOALS_ADJ_TEX_MAX_WIDTH = 16384;
+
+/** The adjacency texture width for a pool and goal
+ *  degree, or null when it would exceed
+ *  XPBD_GOALS_ADJ_TEX_MAX_WIDTH. */
+export function xpbdGoalsAdjTexWidth(texSize: number, maxGoalDegree: number): number | null {
+  const width = Math.max(0, Math.floor(texSize)) * Math.max(1, Math.floor(maxGoalDegree));
+  return width <= XPBD_GOALS_ADJ_TEX_MAX_WIDTH ? width : null;
+}
+
 export interface XpbdGoalsGpuSupply {
   goals: readonly XpbdGoal[];
   /** Bind candidates the caps turned away during
@@ -158,7 +173,8 @@ export function buildXpbdGoalsGpuSupply(
   for (const goal of goals) for (const idx of goal.indices) degree[idx] += 1;
   let maxGoalDegree = 0;
   for (let i = 0; i < poolCount; i++) maxGoalDegree = Math.max(maxGoalDegree, degree[i]);
-  const adjTexWidth = texSize * Math.max(1, maxGoalDegree);
+  const adjTexWidth = xpbdGoalsAdjTexWidth(texSize, maxGoalDegree);
+  if (adjTexWidth === null) return null;
   const adjTexHeight = texSize;
   const adjData = new Float32Array(adjTexWidth * adjTexHeight * 4);
   const cursor = new Int32Array(poolCount);

@@ -23,7 +23,7 @@
 // colors are never touched, so the drawing stays bit-identical
 // to S2b.
 
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
@@ -54,6 +54,7 @@ import {
 
 type Props = {
   config: ParticleConfig;
+  isPlaying: boolean;
 };
 
 const STRAND_DT = 1 / 60;
@@ -63,7 +64,7 @@ interface StrandSim {
   twist: StrandTwistState;
 }
 
-export const GpgpuStrands: React.FC<Props> = React.memo(({ config }) => {
+export const GpgpuStrands: React.FC<Props> = React.memo(({ config, isPlaying }) => {
   const enabled = config.gpgpuStrandEnabled;
   const ribbon = config.gpgpuStrandRibbonWidth > 0;
   // Structural signature: the sim is rebuilt only when a
@@ -87,6 +88,12 @@ export const GpgpuStrands: React.FC<Props> = React.memo(({ config }) => {
   const simRef = useRef<StrandSim | null>(null);
   simRef.current = sim;
   const accRef = useRef(0);
+  // A rebuilt sim starts its accumulator from zero (E03S1B-2):
+  // leftover time from the previous bundle would otherwise fire
+  // a burst of steps in the new one.
+  useEffect(() => {
+    accRef.current = 0;
+  }, [sim]);
   // HOTSPOT-14: per-frame scratch for the Bishop-frame pass,
   // sized to the current bundle and reused across frames
   // (rebuilt only when the bundle dimensions change).
@@ -128,6 +135,15 @@ export const GpgpuStrands: React.FC<Props> = React.memo(({ config }) => {
     return geo;
   }, [sim, ribbon]);
 
+  // Release the GPU buffers when a geometry is replaced or the
+  // component unmounts (E03S1B-1): without this every rebuild
+  // (signature change, ribbon toggle) leaked one buffer pair.
+  useEffect(() => {
+    return () => {
+      lineGeometry?.dispose();
+    };
+  }, [lineGeometry]);
+
   const ribbonGeometry = useMemo(() => {
     if (!sim || !ribbon) return null;
     const { bundle } = sim;
@@ -153,6 +169,12 @@ export const GpgpuStrands: React.FC<Props> = React.memo(({ config }) => {
     return geo;
   }, [sim, ribbon]);
 
+  useEffect(() => {
+    return () => {
+      ribbonGeometry?.dispose();
+    };
+  }, [ribbonGeometry]);
+
   useFrame((state, delta) => {
     const current = simRef.current;
     if (!current) return;
@@ -162,13 +184,21 @@ export const GpgpuStrands: React.FC<Props> = React.memo(({ config }) => {
     bundle.params.bendStiffness = config.gpgpuStrandBend;
     bundle.params.damping = config.gpgpuStrandDamping;
     twist.params.torsionalRigidity = config.gpgpuStrandTwistRigidity;
-    accRef.current = Math.min(accRef.current + delta, STRAND_DT * 4);
-    const windInput = resolveStrandWindInput(config);
-    const twistInput = resolveStrandTwistInput(config);
-    while (accRef.current >= STRAND_DT) {
-      stepStrandBundle(bundle, windInput, STRAND_DT);
-      stepStrandTwist(twist, twistInput, STRAND_DT);
-      accRef.current -= STRAND_DT;
+    // Pause + delta hygiene (E03S1B-2): while paused the bundle
+    // holds still (the draw below still runs, so the frozen
+    // strands render and the scatter colors follow the camera).
+    // A non-finite or negative delta used to NaN the accumulator
+    // and stop the sim permanently; it now contributes nothing.
+    if (isPlaying) {
+      const d = Number.isFinite(delta) && delta > 0 ? delta : 0;
+      accRef.current = Math.min(accRef.current + d, STRAND_DT * 4);
+      const windInput = resolveStrandWindInput(config);
+      const twistInput = resolveStrandTwistInput(config);
+      while (accRef.current >= STRAND_DT) {
+        stepStrandBundle(bundle, windInput, STRAND_DT);
+        stepStrandTwist(twist, twistInput, STRAND_DT);
+        accRef.current -= STRAND_DT;
+      }
     }
     const per = bundle.params.particlesPerStrand;
     // S2c scatter parameters are resolved once per frame (the

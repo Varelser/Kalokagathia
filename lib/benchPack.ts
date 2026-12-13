@@ -22,6 +22,10 @@ import {
   type GpuStateAccountingSnapshot,
 } from './gpuStateAccounting';
 import {
+  getSpeculationSnapshot,
+  type SpeculationSnapshot,
+} from './gpgpuSpeculation';
+import {
   getLoafDiagReport,
   resetLoafDiag,
   startLoafObservation,
@@ -144,6 +148,10 @@ export interface KaloBenchSurface {
    * input arrival -> consumption delay samples (M2), from
    * lib/gpuStateAccounting.ts. */
   stateAccounting: () => GpuStateAccountingSnapshot;
+  /** CAND43-SPEC-CORE: speculative-execution monitor state
+   * (premise gates, hit / miss / promotion counters), from
+   * lib/gpgpuSpeculation.ts. */
+  speculation: () => SpeculationSnapshot;
 }
 
 const sharedBench = new Bench();
@@ -173,6 +181,7 @@ export function installBenchSurface(): void {
     passTiming: () => buildPassTimingSnapshot(),
     loafReport: () => getLoafDiagReport(),
     stateAccounting: () => getGpuStateAccountingSnapshot(),
+    speculation: () => getSpeculationSnapshot(performance.now()),
   };
   // Stage-2 audit C3: LoAF observation lives and dies with
   // this diag surface. Unsupported platforms stay inert.

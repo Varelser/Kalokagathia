@@ -348,6 +348,7 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   // constant carried, so default behaviour is unchanged.
   gpgpuParticleSleepSpeed: 2.5,
   gpgpuSphAdaptiveAutoEnabled: false,
+  gpgpuSpeculativeSimEnabled: false,
   gpgpuSphPressure: 3.0,
   gpgpuSphViscosity: 0.5,
   gpgpuSphRadius: 40.0,

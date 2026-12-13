@@ -170,7 +170,15 @@ export function despillChromaColor(
     out[1] += compDir[1] * back;
     out[2] += compDir[2] * back;
   }
-  return out;
+  // MED-30 (verified review S8 #12): the compensated result is
+  // clamped to [0, 1]. The compensation direction can carry a
+  // channel out of range (its components go negative for
+  // non-primary key colours, and the return can overshoot 1
+  // even for the default green key: [0, 0.6, 0] despilled to
+  // [1.0045, 0.2, 1.0045] before this clamp). Luminance is
+  // preserved exactly for every pixel whose result stays in
+  // range; only out-of-range results are pulled back.
+  return [clamp01(out[0]), clamp01(out[1]), clamp01(out[2])];
 }
 
 /**
@@ -295,6 +303,10 @@ void main() {
   if (compNorm > 0.0001) {
     color += compDir * (removedLum / compNorm);
   }
+  // MED-30 (S8 #12): clamp the despilled colour to [0, 1],
+  // mirroring the CPU twin — the compensation can push a
+  // channel out of range.
+  color = clamp(color, 0.0, 1.0);
   gl_FragColor = vec4(color, alpha);
 }
 `;

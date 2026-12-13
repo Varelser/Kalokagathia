@@ -231,8 +231,10 @@ export function runDepthSortPass(args: {
 // the pure module lib/gpgpuSortRepair.ts; this driver owns
 // the GPU machinery (rekey / check / reduction materials and
 // targets) and the frame state. Whenever the repair path is
-// not taken — first frame, camera gate, latch cooldown, or
-// a failed exact check — the frame's output comes from the
+// not taken — first frame, camera gate, latch cooldown, a
+// sort-target pair recreated since the stored result was
+// produced (pair provenance, FIX-PERF31-SORT-EQUIV), or a
+// failed exact check — the frame's output comes from the
 // stock full network, so the produced order is always the
 // full sort's order (see the lib module's header for the
 // guarantee argument). The splat columns call keeps using
@@ -350,12 +352,12 @@ export function runDepthSortPassProgressive(
   }
 
   const camSnap = snapshotCamera(camera.position, camera.quaternion);
-  const mode = decideSortRepairMode(state, texSize, camSnap);
+  const mode = decideSortRepairMode(state, texSize, camSnap, sortRTA, sortRTB);
 
   if (mode === 'full') {
     const tex = runDepthSortPass(args);
     if (tex) {
-      noteSortRepairOutcome(state, 'full', tex === sortRTB.texture, texSize, camSnap);
+      noteSortRepairOutcome(state, 'full', tex === sortRTB.texture, texSize, camSnap, sortRTA, sortRTB);
     } else {
       invalidateSortRepairState(state);
     }
@@ -435,9 +437,9 @@ export function runDepthSortPassProgressive(
     // running it on the repaired state still produces
     // exactly the full sort's output for this frame.
     runSteps(planFullBitonicSteps(logN));
-    noteSortRepairOutcome(state, 'fallback', holder === sortRTB, texSize, camSnap);
+    noteSortRepairOutcome(state, 'fallback', holder === sortRTB, texSize, camSnap, sortRTA, sortRTB);
   } else {
-    noteSortRepairOutcome(state, 'repaired', holder === sortRTB, texSize, camSnap);
+    noteSortRepairOutcome(state, 'repaired', holder === sortRTB, texSize, camSnap, sortRTA, sortRTB);
   }
   return holder.texture;
 }

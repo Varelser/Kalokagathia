@@ -733,7 +733,11 @@ export function stepCpuParticles(
 ): void {
   const { pos, vel, home, phase, count } = state;
   const step = Math.min(dt, 0.05);
-  if (step <= 0) return;
+  // MED-15: Math.min(NaN, 0.05) is NaN and NaN <= 0 is
+  // false, so a NaN dt used to sail past this guard and
+  // propagate into every particle's position. A
+  // non-finite step is no step at all.
+  if (!Number.isFinite(step) || step <= 0) return;
 
   // Morph parameters shared by both branches (Phase X2): the WebGL
   // velocity shader composes the attractor force and the morph force

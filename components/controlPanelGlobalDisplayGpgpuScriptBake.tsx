@@ -4,6 +4,7 @@ import { Toggle } from './controlPanelParts';
 import {
   SCRIPT_TARGETS,
   hashScriptSource,
+  scriptAttrDeclaredChannels,
   validateScriptConfig,
   type GpgpuScriptConfigSlice,
   type GpgpuScriptTarget,
@@ -139,6 +140,7 @@ export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
             const outcome = await executeScriptBakeRun({
               slice: runSlice,
               inputs,
+              declaredChannels: scriptAttrDeclaredChannels(configRef.current.gpgpuAttrDefinitions),
               createRunner: createDefaultScriptBakeRunner,
             });
             if (outcome.ok) updateConfig('gpgpuScriptOutputHash', outcome.outputHash);
