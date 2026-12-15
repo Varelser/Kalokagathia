@@ -2,13 +2,14 @@
 // a higher-degree file's degree-1 coefficients sit at
 // the channel stride, not at f_rest_3..8.
 import { build } from 'esbuild';
-import { writeFileSync, unlinkSync } from 'node:fs';
+import { writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(ROOT, 'scripts', `.sr-entry-${process.pid}.ts`);
-const BUNDLE = join(ROOT, 'scripts', `.sr-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'sr-')), 'bundle.mjs');
 writeFileSync(ENTRY, `
 export { parseGaussianSplatPly } from ${JSON.stringify(join(ROOT, 'lib/gaussianSplatIngest.ts'))};
 `);

@@ -61,12 +61,13 @@
 
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
-import { readFileSync, unlinkSync } from 'node:fs';
+import {mkdtempSync,  readFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.l1wp5d-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'layer1-wp5-field-wiring-')), 'bundle.mjs');
 
 let failures = 0;
 let checks = 0;

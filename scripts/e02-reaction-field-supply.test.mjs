@@ -4,7 +4,8 @@
 // Run from the project root: node scripts/e02-reaction-field-supply.test.mjs
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 const require = createRequire(join(process.cwd(), 'package.json'));
 const esbuild = require('esbuild');
@@ -19,7 +20,9 @@ function eq(a, b, label) {
   ok(a === b, `${label} (got ${JSON.stringify(a)}, want ${JSON.stringify(b)})`);
 }
 
-const entry = join(process.cwd(), 'scripts/.e02-entry.ts');
+const TMPD = mkdtempSync(join(tmpdir(), 'e02-reaction-field-supply-'));
+process.on('exit', () => { try { rmSync(TMPD, { recursive: true, force: true }); } catch {} });
+const entry = join(TMPD, 'entry.ts');
 writeFileSync(entry, `
 export {
   REACTION_FIELD_SOURCE,
@@ -33,12 +36,18 @@ export {
   resolveAfMapSourceTexture,
 } from ${JSON.stringify(join(process.cwd(), 'lib/mapSourceSupply.ts'))};
 `);
-const bundlePath = join(process.cwd(), 'scripts/.e02-bundle.mjs');
+const bundlePath = join(TMPD, 'bundle.mjs');
 await esbuild.build({
   entryPoints: [entry],
   bundle: true, platform: 'node', format: 'esm', outfile: bundlePath, logLevel: 'silent',
 });
 const S = await import(bundlePath);
+// Temp cleanup (E02-3, re-applied on the BUNDLE-FIX form):
+// the entry shim and bundle are build intermediates; delete
+// them as soon as the import is done (the exit handler above
+// removes the whole temp folder as well).
+rmSync(entry, { force: true });
+rmSync(bundlePath, { force: true });
 const cfg = {};
 
 // --- sentinel strings and parsing ---

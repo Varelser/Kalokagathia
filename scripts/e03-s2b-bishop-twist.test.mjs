@@ -155,10 +155,15 @@ ok('scene component drives the twist twin and ribbons',
   void bundle;
 }
 
-if (failures > 0) {
-  console.log(`${failures} FAILURES`);
-  process.exit(1);
-}
+// NOTE (fix-20261214): the exit judgment used to sit here,
+// before the E03S2B-2 / E03S2B-3 sections, so failures in
+// those sections never reached the exit code and the run
+// printed ALL PASS unconditionally. It now sits after ALL
+// sections, at the end of the file (finding 3 of the
+// 2026-12-14 disposition). Until the fixed form lands, this
+// file's pass/fail must be read from its FAIL lines, not
+// from the exit code.
+
 // ── E03S2B-2: degenerate inputs never zero a binormal ─────────
 {
   const cases = {
@@ -199,4 +204,54 @@ if (failures > 0) {
     zero.tangents.length === 0 && zero.normals.length === 0 && zero.binormals.length === 0);
 }
 
+// ── E03S2B-3 (fix-20261214): the Into form and out-of-contract
+// counts. On the pre-LOW-E form, computeBishopFramesInto with
+// count <= 0 fell through and wrote NaN into the caller's
+// (non-empty) buffer, and the allocating wrapper threw on a
+// negative count. The landing form sanitizes the count and
+// returns early, writing nothing.
+{
+  const pts3 = new Float32Array([0, 0, 0, 1, 0, 0, 2, 0, 0]);
+  const sentinelScratch = () => {
+    const s = M.createStrandFramesScratch(3);
+    s.tangents.fill(7); s.normals.fill(7); s.binormals.fill(7);
+    return s;
+  };
+  const untouched = (s) => [...s.tangents, ...s.normals, ...s.binormals].every((v) => v === 7);
+  for (const [name, c] of [['count=0', 0], ['count=-2', -2], ['count=NaN', Number.NaN]]) {
+    const s = sentinelScratch();
+    const r = M.computeBishopFramesInto(pts3, 0, c, s);
+    ok(`E03S2B-3: Into with ${name} writes nothing and returns the buffer`,
+      r === s && untouched(s));
+  }
+  let negThrew = false;
+  let neg = null;
+  try { neg = M.computeBishopFrames(new Float32Array(0), 0, -2); } catch { negThrew = true; }
+  ok('E03S2B-3: wrapper with count=-2 yields empty frames, no throw',
+    !negThrew && neg !== null && neg.tangents.length === 0 && neg.normals.length === 0 && neg.binormals.length === 0);
+  const nanW = M.computeBishopFrames(new Float32Array(0), 0, Number.NaN);
+  ok('E03S2B-3: wrapper with count=NaN yields empty frames',
+    nanW.tangents.length === 0 && nanW.normals.length === 0 && nanW.binormals.length === 0);
+  // A fractional count is floored (the preserved form's
+  // sanitize): 2.5 computes exactly the count=2 frames.
+  const two = M.computeBishopFrames(pts3, 0, 2);
+  const frac = M.computeBishopFrames(pts3, 0, 2.5);
+  ok('E03S2B-3: wrapper with count=2.5 yields the count=2 frames',
+    frac.tangents.length === 6
+      && [...frac.tangents].every((v, i) => v === two.tangents[i])
+      && [...frac.normals].every((v, i) => v === two.normals[i])
+      && [...frac.binormals].every((v, i) => v === two.binormals[i]),
+    `len=${frac.tangents.length}`);
+  const sFrac = sentinelScratch();
+  M.computeBishopFramesInto(pts3, 0, 2.5, sFrac);
+  ok('E03S2B-3: Into with count=2.5 writes exactly 2 frames',
+    [...sFrac.tangents].slice(0, 6).every((v, i) => v === two.tangents[i])
+      && sFrac.tangents[6] === 7 && sFrac.tangents[7] === 7 && sFrac.tangents[8] === 7
+      && sFrac.normals[6] === 7 && sFrac.binormals[6] === 7);
+}
+
+if (failures > 0) {
+  console.log(`${failures} FAILURES`);
+  process.exit(1);
+}
 console.log('ALL PASS');

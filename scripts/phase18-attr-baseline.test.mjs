@@ -23,12 +23,13 @@
 // Pins measured on v1.99.0 (2026-11-23, Phase 18 stage 0).
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
-import { unlinkSync } from 'node:fs';
+import { unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.p18ab-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'p18ab-')), 'bundle.mjs');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);

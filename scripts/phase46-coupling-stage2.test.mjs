@@ -23,12 +23,13 @@
 // (guarded by uRigidFreeEnabled); the source-level guards are
 // checked here as strings, the collision law numerically.
 import { build } from 'esbuild';
-import { unlinkSync, readFileSync } from 'node:fs';
+import {mkdtempSync,  unlinkSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.p46-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'phase46-coupling-stage2-')), 'bundle.mjs');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);
@@ -202,7 +203,7 @@ function run({ scale = 0.1, torque = false, wakeThreshold = 0, startSleeping = f
 // Phase 19 discipline: the stock assemblies must carry no
 // trace of the feature; the rigidFree options splice it in.
 {
-  const BUNDLE2 = join(ROOT, 'scripts', `.p46-bundle2-${process.pid}.mjs`);
+  const BUNDLE2 = join(mkdtempSync(join(tmpdir(), 'phase46-coupling-stage2-')), 'bundle.mjs');
   await build({
     stdin: {
       contents: `

@@ -11,12 +11,13 @@
 //   - defaults inert; WebGPU routing declares the feature so a
 //     config using it routes to WebGL instead of dropping it
 import { build } from 'esbuild';
-import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.p15-collision-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'p15-collision-')), 'bundle.mjs');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);

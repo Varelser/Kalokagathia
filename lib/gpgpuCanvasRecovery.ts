@@ -1,0 +1,792 @@
+// Canvas-remount recovery (FIX-GS16-RECOVERY-U2-REBUILD):
+// the second stage of the GS-16 recovery ladder.
+//
+// The first stage (lib/webglContextRecovery.ts, #216) asks
+// the browser to restore the lost context in place. A
+// browser may refuse for the whole episode — then nothing
+// in the product could bring the scene back, because every
+// rebuild path stood on the lost context. This module is
+// the recovery layer for the second stage: on a trigger
+// it retires the lost scene generation and asks the
+// layout to remount the main Canvas (S1, the Canvas-remount
+// form selected for U2: the only rebuild form in the
+// product under which the gl object identity changes —
+// #258 §2/§7), so a fresh Canvas / WebGLRenderer / context
+// rebuilds every resource from the seed path at production
+// quality. One attempt per loss episode. The trigger is
+// the health banner's manual action, or the layer's own
+// deadline (U1, #263: 30 s from the detection, held by
+// this layer itself — fixation addendum 2 §1).
+//
+// What the layer owns:
+//   - the scene generation counter. Components capture the
+//     generation once at mount and tag every note with it,
+//     so a late signal from the retired tree (a delayed
+//     restored, a re-run seed, a late error) can never act
+//     on the new generation (C12; placements 1-5).
+//   - the C08 observation: the new generation's seed effect
+//     has run and its live hooks + initial-state applier
+//     are registered. Re-application entry points
+//     (reapplyLastAppliedInitialState /
+//     reapplyLastRestoredCheckpoint) are refused with the
+//     reason until C08 lands, so nothing writes into the
+//     retired generation's targets (placements 1-2).
+//   - the C10 / C11 observation: completed frames published
+//     by the new generation's scene after C08 — the first
+//     is the display standing back up (C10); C11 is the
+//     simulation continuing, backed by the state evidence
+//     (fingerprint / position statistics, addendum 1 §1)
+//     the scene reads at the completed frame: a later
+//     frame whose evidence has advanced past the C10
+//     frame's. A stopped scene re-displayed with an
+//     unchanged fingerprint never reaches C11 — a frame
+//     count alone is not the backing the design asks for.
+//     Post-loss all-zero reads and captureState are never
+//     evidence (#259 V0: an all-zero read is the readback
+//     buffer's retained contents, not the pool's state).
+//   - the failure determination (addendum 5 No.2, four
+//     forms): the rebuild path's own error, C08 not
+//     arriving inside the observation window, C10 / C11
+//     not arriving inside the window after C08, or the new
+//     generation losing its own context before C11. A
+//     determined failure hands a record to the third
+//     stage (U3, #264) and the layer does not retry on
+//     its own; the episode itself stays open for budget
+//     purposes until the recovery completes or the manual
+//     restart takes over (addendum 5 No.11), so a further
+//     loss while failed recounts nothing.
+//   - the frozen sim time (U2c, #262): at the start of an
+//     episode (the loss detection) the layer reads the sim
+//     clock's value from its owner through the owner's own
+//     port the scene registers — never the checkpoint
+//     bridge's hook, whose restore path is refused in
+//     scenes the bridge cannot save (addendum 5 No.4) —
+//     holds it across the remount, and writes it back
+//     through the new generation's own port the moment
+//     that port registers, so the new generation resumes
+//     from the frozen value instead of restarting at
+//     zero. The bridge clock (frame / substep counts)
+//     restarts with the mount as it always does; only the
+//     sim time is carried.
+//
+// What the layer does NOT own: the live config and the
+// preset libraries (they live outside the Canvas and
+// survive the remount — the new generation's seed/applier
+// consume them as they are), lastApplied / lastRestored
+// (never re-applied and never discarded here), the camera's
+// live pose (re-initialised by the remount; only the
+// config's normative view values carry over), and the sim
+// clock's storage (the owner's timeRef is the only keeper
+// of the live value; this layer holds only the frozen
+// copy for the length of an episode — U2c, #262).
+//
+// The state machine is pure and injectable (clock / timers)
+// for the dedicated test; the module singleton below wires
+// it to the health store (a successful recovery clears the
+// WebGL-lost banner) and exposes the snapshot as an
+// external store for the layout.
+//
+// Node-safe: no window / document access at module scope
+// (verify scripts import the module graph under node).
+
+import { useSyncExternalStore } from 'react';
+import { reportWebglContextRestored } from './gpuDeviceHealth';
+
+/** Observation window for C08 and for C10 / C11 after C08,
+ * pre-registered by U2 from #259 V0's measurement: the
+ * longest observed ordinary initialisation was 1.21 s
+ * (7 runs, median 1,168 ms, range 1,017–1,207 ms), and the
+ * window is fixed at roughly five times that. U2 does not
+ * measure initialisation itself; V1a (#266) may re-fix the
+ * value. */
+export const CANVAS_RECOVERY_OBSERVATION_WINDOW_MS = 6000;
+
+/** The recovery deadline (ms from the loss detection) the
+ * fixation design fixes as authoritative
+ * (FIX-GS16-RECOVERY-U1-DEADLINE; fixation addendum 2
+ * §1): the recovery layer holds the deadline itself —
+ * armed at the loss detection, released by a first-stage
+ * restore — and at the deadline the second stage starts
+ * on the same procedure as the manual trigger. The first
+ * stage's restore ladder is cut off at the same value
+ * (WEBGL_RESTORE_DEADLINE_MS in
+ * lib/webglContextRecovery.ts; the U1 dedicated test pins
+ * the two equal). A deadline expiry is a transition, not
+ * a failure determination (addendum 5 No.2 keeps the two
+ * records distinct). */
+export const CANVAS_RECOVERY_DEADLINE_MS = 30_000;
+
+export type CanvasRecoveryPhase =
+  | 'idle'
+  /** A loss episode is open and the second stage has not
+   * been attempted yet. */
+  | 'lost'
+  /** The attempt is spent; waiting for the new generation's
+   * C08 (seed run + hooks / applier registered). */
+  | 'rebuilding-c08'
+  /** C08 landed; waiting for C10 / C11 (completed frames). */
+  | 'rebuilding-frames'
+  /** Failure determined (addendum 5 No.2); the record is
+   * for the third stage. The episode is NOT closed for
+   * budget purposes (addendum 5 No.11): it stays open
+   * until the recovery completes or the manual restart
+   * takes over, so a further loss recounts no budget. */
+  | 'failed';
+
+export type CanvasRecoveryFailureKind =
+  /** (a) The rebuild path itself errored. */
+  | 'rebuild-error'
+  /** (b) C08 did not arrive inside the window. */
+  | 'c08-timeout'
+  /** (c) C10 / C11 did not arrive inside the window after C08. */
+  | 'frames-timeout'
+  /** (d) The new generation lost its context before C11. */
+  | 'relost';
+
+export interface CanvasRecoveryFailure {
+  kind: CanvasRecoveryFailureKind;
+  /** The generation the failed attempt built. */
+  generation: number;
+  episode: number;
+  message?: string;
+}
+
+export interface CanvasRecoverySnapshot {
+  phase: CanvasRecoveryPhase;
+  /** Current scene generation. The layout keys the main
+   * scene by this value, so a bump remounts the Canvas. */
+  generation: number;
+  /** Loss-episode counter (1-based once the first loss
+   * opens). A loss after a *recovered* episode opens a
+   * new episode with a fresh attempt; a loss while the
+   * previous episode stands failed does not (addendum 5
+   * No.11 — the budget is never recounted). */
+  episode: number;
+  /** The manual trigger can fire now: an episode is open
+   * and its one attempt is unspent. */
+  canRequestRebuild: boolean;
+  /** A rebuild attempt is in flight (C08 or frames wait). */
+  rebuilding: boolean;
+  c08Reached: boolean;
+  c10Reached: boolean;
+  failure: CanvasRecoveryFailure | null;
+  /** The frozen sim time (seconds) read from the owner at
+   * the start of the open episode (U2c, #262); null when
+   * no episode is open or no port was registered to read
+   * from. Kept after a failure determination — the third
+   * stage's evacuation carries it across a reload
+   * (addendum 6, hole B) — and cleared when the episode
+   * closes as recovered. */
+  frozenSimTimeSec: number | null;
+}
+
+/** State evidence the scene reads at a completed frame
+ * and passes with the frame note (addendum 1 §1: C11 is
+ * backed by a state fingerprint / position statistics,
+ * never by a single non-zero read). The scene-side values
+ * are the simulation clock and the count of substeps that
+ * actually ran — both advance only while the simulation
+ * itself advances, so a stopped scene re-displayed frame
+ * after frame presents the same evidence and cannot
+ * complete C11. */
+export interface CanvasRecoveryFrameEvidence {
+  /** Simulation time (seconds) at the completed frame. */
+  simTimeSec: number;
+  /** Cumulative simulation substeps that actually ran up
+   * to this frame (the checkpoint clock's count). */
+  totalSubsteps: number;
+}
+
+/** The sim clock owner's own read / write port
+ * (FIX-GS16-RECOVERY-U2C-CONSISTENCY; addendum 5 No.4,
+ * addendum 6): the scene registers closures over its own
+ * timeRef — the same closures its checkpoint live hooks
+ * expose, registered here directly so the recovery layer
+ * never depends on the checkpoint bridge (whose restore
+ * path is refused in scenes the bridge cannot save). */
+export interface CanvasRecoverySimTimePort {
+  read(): number;
+  write(value: number): void;
+}
+
+export interface CanvasRecoveryMachineDeps {
+  /** Ask the layout to remount the main Canvas for the new
+   * generation (the singleton drives this through the
+   * snapshot: the generation bump is the request). */
+  onRemountRequest?: (generation: number) => void;
+  /** The episode closed as recovered: either the first
+   * stage restored the current generation while the episode
+   * was open, or the rebuild reached C11. */
+  onRecovered?: (generation: number) => void;
+  /** Failure was determined; the record is the third
+   * stage's input. */
+  onFailed?: (failure: CanvasRecoveryFailure) => void;
+  /** The first stage's deadline (ms from the loss
+   * detection; U1, #263). When set, the layer arms its
+   * own deadline timer as the episode opens: if the
+   * first stage has not closed the episode by then, the
+   * second stage starts on the same procedure as the
+   * manual trigger. When unset, no deadline runs — the
+   * manual-only shape the machine's earlier unit tests
+   * drive. */
+  deadlineMs?: number;
+  now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
+}
+
+export interface CanvasRecoveryMachine {
+  /** The main scene's context was lost. A loss of the
+   * current generation while a rebuild waits for C11 is
+   * failure form (d); a loss tagged with a retired
+   * generation is ignored. */
+  contextLost(generation: number): void;
+  /** The main scene's context was restored. Returns
+   * 'stale' when the event belongs to a retired generation
+   * — the caller must not let it act on the new generation
+   * (no nonce bump, no banner change). */
+  contextRestored(generation: number): 'current' | 'stale';
+  /** The manual trigger. Fires only while an episode is
+   * open and its attempt is unspent; returns whether it
+   * fired. */
+  requestRebuild(): boolean;
+  /** Adopt a reload continuation (U3, #264): the page
+   * was reloaded by the third stage after a failure
+   * determination, and this fresh page's mount is the
+   * episode's second stage-2 attempt (addendum 6, hole
+   * A — at most two attempts per episode). Valid only
+   * from 'idle', before any loss on this page: the
+   * machine enters the C08 wait for generation 0 (the
+   * reload was the remount, so no generation bump) with
+   * the frozen value the evacuation carried across the
+   * reload held for the write-back at the new
+   * generation's port registration. Returns whether the
+   * continuation was adopted. */
+  adoptReloadContinuation(frozenSimTimeSec: number | null): boolean;
+  /** C08 part: the tagged generation's seed effect ran. */
+  noteSeed(generation: number): void;
+  /** C08 part: the tagged generation's checkpoint live
+   * hooks were registered. */
+  noteLiveHooks(generation: number): void;
+  /** C08 part: the tagged generation's initial-state
+   * applier was registered. */
+  noteApplier(generation: number): void;
+  /** One completed frame published by the tagged
+   * generation's scene, with the state evidence read at
+   * that frame. Counts only after C08: the first frame
+   * is C10; the recovery completes (C11) at a later frame
+   * whose evidence has advanced past the C10 frame's
+   * evidence (addendum 1 §1). A frame without evidence,
+   * or with evidence identical to the C10 frame's, shows
+   * no continuation and does not complete the recovery. */
+  noteFrame(generation: number, evidence?: CanvasRecoveryFrameEvidence): void;
+  /** The rebuild path itself errored (failure form (a)). */
+  noteError(generation: number, message: string): void;
+  /** Register the sim clock owner's own port for a
+   * generation (U2c, #262). When the port of the
+   * generation a rebuild built registers while a frozen
+   * value is still unapplied, the value is written back
+   * through it at once — before that generation's frames
+   * advance the clock — and marked applied. A
+   * same-generation registration (a capture remount,
+   * which never bumps the generation) never receives the
+   * value. Returns the unregister function. */
+  registerSimTimePort(
+    generation: number,
+    port: CanvasRecoverySimTimePort,
+  ): () => void;
+  /** Re-application gate (placements 1-2): while a rebuild
+   * waits for the new generation's C08, re-application is
+   * refused with this reason; otherwise null. */
+  reapplyBlockReason(): string | null;
+  getSnapshot(): CanvasRecoverySnapshot;
+  /** Snapshot-change subscription (external store). */
+  subscribe(fn: () => void): () => void;
+  dispose(): void;
+}
+
+export function createCanvasRecoveryMachine(
+  deps: CanvasRecoveryMachineDeps,
+): CanvasRecoveryMachine {
+  const setTimer =
+    deps.setTimer ??
+    ((fn: () => void, ms: number) => setTimeout(fn, ms));
+  const clearTimer =
+    deps.clearTimer ??
+    ((handle: unknown) =>
+      clearTimeout(handle as ReturnType<typeof setTimeout>));
+
+  let disposed = false;
+  let phase: CanvasRecoveryPhase = 'idle';
+  let generation = 0;
+  let episode = 0;
+  let marks = { seed: false, liveHooks: false, applier: false };
+  /** State evidence of the C10 frame; C11 is a later
+   * frame whose evidence advanced past this one. */
+  let c10Evidence: CanvasRecoveryFrameEvidence | null = null;
+  let c10Reached = false;
+  let failure: CanvasRecoveryFailure | null = null;
+  let timer: unknown = null;
+  /** The sim clock owner's registered port (U2c) and the
+   * frozen value read through it at the episode's start. */
+  let simTimePort: {
+    generation: number;
+    port: CanvasRecoverySimTimePort;
+  } | null = null;
+  let frozenSimTimeSec: number | null = null;
+  let frozenFromGeneration = -1;
+  /** The port instance the frozen value was written back
+   * through; a re-registration (a fresh port instance for
+   * the same rebuilding generation, whose clock restarted
+   * with its mount) receives the value again. */
+  let frozenAppliedPort: CanvasRecoverySimTimePort | null = null;
+
+  const listeners = new Set<() => void>();
+  let snapshot: CanvasRecoverySnapshot = buildSnapshot();
+
+  function buildSnapshot(): CanvasRecoverySnapshot {
+    return {
+      phase,
+      generation,
+      episode,
+      canRequestRebuild: phase === 'lost',
+      rebuilding: phase === 'rebuilding-c08' || phase === 'rebuilding-frames',
+      c08Reached: marks.seed && marks.liveHooks && marks.applier,
+      c10Reached,
+      failure,
+      frozenSimTimeSec,
+    };
+  }
+
+  function emit(): void {
+    snapshot = buildSnapshot();
+    listeners.forEach((fn) => fn());
+  }
+
+  const cancelTimer = (): void => {
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+  };
+
+  /** The first stage's deadline timer (U1), kept apart
+   * from the observation-window timer: the deadline runs
+   * while the phase is 'lost', the window while a rebuild
+   * waits for its evidence. */
+  let deadlineTimer: unknown = null;
+  const cancelDeadline = (): void => {
+    if (deadlineTimer !== null) {
+      clearTimer(deadlineTimer);
+      deadlineTimer = null;
+    }
+  };
+  const armDeadline = (): void => {
+    cancelDeadline();
+    if (deps.deadlineMs === undefined) return;
+    deadlineTimer = setTimer(() => {
+      deadlineTimer = null;
+      if (disposed) return;
+      // The deadline is the layer's own (addendum 2 §1):
+      // at the deadline, with the episode still open and
+      // the first stage uncompleted, the second stage
+      // starts on the manual trigger's procedure. An
+      // expiry is a transition, not a failure (addendum 5
+      // No.2).
+      if (phase === 'lost') beginRebuild();
+    }, deps.deadlineMs);
+  };
+
+  const fail = (kind: CanvasRecoveryFailureKind, message?: string): void => {
+    cancelTimer();
+    cancelDeadline();
+    phase = 'failed';
+    failure = { kind, generation, episode, message };
+    emit();
+    deps.onFailed?.(failure);
+  };
+
+  const startWindow = (onTimeout: () => void): void => {
+    cancelTimer();
+    timer = setTimer(() => {
+      timer = null;
+      if (disposed) return;
+      onTimeout();
+    }, CANVAS_RECOVERY_OBSERVATION_WINDOW_MS);
+  };
+
+  const mark = (key: 'seed' | 'liveHooks' | 'applier', gen: number): void => {
+    if (disposed) return;
+    if (gen !== generation) return;
+    if (phase !== 'rebuilding-c08') return;
+    if (marks[key]) return;
+    marks = { ...marks, [key]: true };
+    if (marks.seed && marks.liveHooks && marks.applier) {
+      phase = 'rebuilding-frames';
+      c10Evidence = null;
+      startWindow(() => {
+        if (phase === 'rebuilding-frames') fail('frames-timeout');
+      });
+    }
+    emit();
+  };
+
+  /** The second stage's start procedure, shared by the
+   * manual trigger and the deadline (U1): the attempt is
+   * spent, the generation is retired first, and the
+   * remount is requested for the new generation. Fires
+   * only while an episode is open in 'lost'. */
+  const beginRebuild = (): boolean => {
+    if (disposed) return false;
+    if (phase !== 'lost') return false;
+    cancelDeadline();
+    generation += 1;
+    marks = { seed: false, liveHooks: false, applier: false };
+    c10Evidence = null;
+    c10Reached = false;
+    phase = 'rebuilding-c08';
+    startWindow(() => {
+      if (phase === 'rebuilding-c08') fail('c08-timeout');
+    });
+    emit();
+    deps.onRemountRequest?.(generation);
+    return true;
+  };
+
+  return {
+    contextLost(gen: number): void {
+      if (disposed) return;
+      if (gen !== generation) return;
+      if (phase === 'rebuilding-c08' || phase === 'rebuilding-frames') {
+        // The new generation lost its own context before
+        // C11: failure form (d). The attempt is spent.
+        fail('relost');
+        return;
+      }
+      if (phase === 'lost') return;
+      if (phase === 'failed') {
+        // Addendum 5 No.11: a failure determination is
+        // neither a completed recovery nor the handover
+        // to the manual restart — the episode stays open
+        // until one of those, so a re-loss while failed
+        // opens no new episode and recounts no attempt
+        // budget. (The record already handed to the third
+        // stage stands; the exit from failed is the
+        // reload / the third stage, not a fresh budget.)
+        return;
+      }
+      // idle: a fresh loss opens a new episode with a
+      // fresh attempt budget. A loss after a *recovered*
+      // episode lands here, because the recovery returned
+      // the phase to idle.
+      episode += 1;
+      phase = 'lost';
+      // U2c: the frozen value is the owner's value read at
+      // the start of the episode (addendum 6), through the
+      // port registered for this generation. Without a
+      // port the layer holds nothing and the remount
+      // restarts the clock as it did before U2c.
+      frozenSimTimeSec =
+        simTimePort !== null && simTimePort.generation === gen
+          ? simTimePort.port.read()
+          : null;
+      frozenFromGeneration = gen;
+      frozenAppliedPort = null;
+      // U1: the layer's own deadline starts at the
+      // detection (addendum 2 §1).
+      armDeadline();
+      emit();
+    },
+    contextRestored(gen: number): 'current' | 'stale' {
+      if (disposed) return 'stale';
+      if (gen !== generation) return 'stale';
+      if (phase === 'lost') {
+        // The first stage restored the current generation:
+        // the episode closes as recovered without spending
+        // the second stage's attempt. The clock was never
+        // reset, so the frozen value is simply discarded,
+        // and the deadline is released (addendum 2 §1).
+        phase = 'idle';
+        frozenSimTimeSec = null;
+        frozenAppliedPort = null;
+        cancelDeadline();
+        emit();
+        deps.onRecovered?.(gen);
+      }
+      // While rebuilding, a restored for the current
+      // generation is expected (the fresh context's own
+      // lifecycle) and changes nothing here: C08 / C10 /
+      // C11 are the recovery's evidence, not this event.
+      return 'current';
+    },
+    requestRebuild(): boolean {
+      return beginRebuild();
+    },
+    adoptReloadContinuation(frozen: number | null): boolean {
+      if (disposed) return false;
+      if (phase !== 'idle') return false;
+      // The reload itself was the remount (U3, #264):
+      // generation 0 of this fresh page is the rebuilt
+      // generation, so the C08 wait starts without a
+      // generation bump and the scene's notes for
+      // generation 0 are the evidence. The frozen value
+      // is held as if read at this episode's start from
+      // a generation before this page
+      // (frozenFromGeneration = -1), so the existing
+      // write-back in registerSimTimePort delivers it to
+      // generation 0's port. A loss before C11 is
+      // failure form (d), a silent mount is form (b) —
+      // both already handled by the phases entered here.
+      episode += 1;
+      marks = { seed: false, liveHooks: false, applier: false };
+      c10Evidence = null;
+      c10Reached = false;
+      failure = null;
+      frozenSimTimeSec = frozen;
+      frozenFromGeneration = -1;
+      frozenAppliedPort = null;
+      phase = 'rebuilding-c08';
+      startWindow(() => {
+        if (phase === 'rebuilding-c08') fail('c08-timeout');
+      });
+      emit();
+      // A port may already be registered for generation
+      // 0 (this module's startup adoption is not ordered
+      // against the scene's mount effect): write the
+      // frozen value back through it now.
+      if (
+        frozenSimTimeSec !== null &&
+        simTimePort !== null &&
+        simTimePort.generation === generation &&
+        simTimePort.port !== frozenAppliedPort
+      ) {
+        simTimePort.port.write(frozenSimTimeSec);
+        frozenAppliedPort = simTimePort.port;
+      }
+      return true;
+    },
+    noteSeed(gen: number): void {
+      mark('seed', gen);
+    },
+    noteLiveHooks(gen: number): void {
+      mark('liveHooks', gen);
+    },
+    noteApplier(gen: number): void {
+      mark('applier', gen);
+    },
+    noteFrame(gen: number, evidence?: CanvasRecoveryFrameEvidence): void {
+      if (disposed) return;
+      if (gen !== generation) return;
+      if (phase !== 'rebuilding-frames') return;
+      if (!c10Reached) {
+        // First completed frame after C08: the display
+        // stands back up (C10). Its evidence is the
+        // baseline C11 must advance past.
+        c10Reached = true;
+        c10Evidence = evidence ?? null;
+        emit();
+        return;
+      }
+      // C11 (addendum 1 §1): the simulation continuing,
+      // backed by the state evidence advancing between
+      // frames — the sim clock or the count of substeps
+      // that actually ran moved past the C10 frame's
+      // values. A frame with no evidence, or with the
+      // C10 frame's evidence unchanged (a stopped scene
+      // re-displayed), shows no continuation: the wait
+      // continues and the window's failure form (c)
+      // decides if advancement never comes.
+      const advanced =
+        evidence != null &&
+        c10Evidence != null &&
+        (evidence.simTimeSec > c10Evidence.simTimeSec ||
+          evidence.totalSubsteps > c10Evidence.totalSubsteps);
+      if (!advanced) return;
+      // C10 + C11 observed: the episode closes as
+      // recovered (addendum 6, hole E: recovery completes
+      // when the stage's path stands the scene up and
+      // C10 + C11 are observed). The frozen value has been
+      // written back and the clock runs from it; the
+      // layer's copy is released.
+      cancelTimer();
+      phase = 'idle';
+      frozenSimTimeSec = null;
+      frozenAppliedPort = null;
+      emit();
+      deps.onRecovered?.(gen);
+    },
+    noteError(gen: number, message: string): void {
+      if (disposed) return;
+      if (gen !== generation) return;
+      if (phase !== 'rebuilding-c08' && phase !== 'rebuilding-frames') return;
+      fail('rebuild-error', message);
+    },
+    registerSimTimePort(
+      gen: number,
+      port: CanvasRecoverySimTimePort,
+    ): () => void {
+      if (disposed) return () => {};
+      simTimePort = { generation: gen, port };
+      // U2c write-back: the generation a rebuild built has
+      // registered its owner's port while the frozen value
+      // is still unapplied — write it back now, before the
+      // new generation's frames advance the clock from
+      // zero. Only the rebuild's own generation receives
+      // it (gen > the generation the value was read from);
+      // a same-generation registration never does.
+      if (
+        frozenSimTimeSec !== null &&
+        port !== frozenAppliedPort &&
+        gen === generation &&
+        gen > frozenFromGeneration &&
+        (phase === 'rebuilding-c08' || phase === 'rebuilding-frames')
+      ) {
+        port.write(frozenSimTimeSec);
+        frozenAppliedPort = port;
+      }
+      return () => {
+        if (
+          simTimePort !== null &&
+          simTimePort.generation === gen &&
+          simTimePort.port === port
+        ) {
+          simTimePort = null;
+        }
+      };
+    },
+    reapplyBlockReason(): string | null {
+      if (phase !== 'rebuilding-c08') return null;
+      return 'コンテキスト喪失からの作り直しが進行中で、新しいシーンの初期化（C08）がまだ完了していないため、再適用できません。作り直しの完了後に改めてお試しください。';
+    },
+    getSnapshot(): CanvasRecoverySnapshot {
+      return snapshot;
+    },
+    subscribe(fn: () => void): () => void {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    dispose(): void {
+      disposed = true;
+      cancelTimer();
+      cancelDeadline();
+    },
+  };
+}
+
+/* ---------------- singleton + external store ---------------- */
+
+const canvasRecoveryMachine = createCanvasRecoveryMachine({
+  // U1 (#263): the singleton runs with the fixation's
+  // deadline, so an episode the first stage cannot close
+  // starts the second stage automatically at 30 s.
+  deadlineMs: CANVAS_RECOVERY_DEADLINE_MS,
+  onRecovered: () => {
+    // A recovered episode clears the WebGL-lost banner:
+    // the context the banner reported on is back (first
+    // stage) or replaced (second stage).
+    reportWebglContextRestored();
+  },
+});
+
+/** The current scene generation. Components capture this
+ * once at mount and tag every recovery note with the
+ * captured value; reading it live at note time would let a
+ * retired tree speak for the new generation. */
+export function getCanvasRecoveryGeneration(): number {
+  return canvasRecoveryMachine.getSnapshot().generation;
+}
+
+/** Register the sim clock owner's own port for a scene
+ * generation (U2c, #262): the scene passes closures over
+ * its own timeRef, so the layer can read the frozen value
+ * at a loss and write it back into the rebuilt
+ * generation. Returns the unregister function. */
+export function registerCanvasRecoverySimTimePort(
+  generation: number,
+  port: CanvasRecoverySimTimePort,
+): () => void {
+  return canvasRecoveryMachine.registerSimTimePort(generation, port);
+}
+
+export function noteCanvasRecoveryContextLost(generation: number): void {
+  canvasRecoveryMachine.contextLost(generation);
+}
+
+/** Returns 'stale' for a retired generation's restored —
+ * the caller must not bump the recovery nonce or clear the
+ * banner for it (C12). */
+export function noteCanvasRecoveryContextRestored(
+  generation: number,
+): 'current' | 'stale' {
+  return canvasRecoveryMachine.contextRestored(generation);
+}
+
+/** The manual second-stage trigger (the health banner's
+ * rebuild action). One attempt per loss episode. */
+export function requestCanvasRebuild(): boolean {
+  return canvasRecoveryMachine.requestRebuild();
+}
+
+/** Adopt a reload continuation in the singleton (U3,
+ * #264): called by the third stage at startup when its
+ * page-outside record carries a determined failure from
+ * the page that reloaded. */
+export function adoptCanvasRecoveryReloadContinuation(
+  frozenSimTimeSec: number | null,
+): boolean {
+  return canvasRecoveryMachine.adoptReloadContinuation(frozenSimTimeSec);
+}
+
+export function noteCanvasRecoverySeed(generation: number): void {
+  canvasRecoveryMachine.noteSeed(generation);
+}
+
+export function noteCanvasRecoveryLiveHooks(generation: number): void {
+  canvasRecoveryMachine.noteLiveHooks(generation);
+}
+
+export function noteCanvasRecoveryApplier(generation: number): void {
+  canvasRecoveryMachine.noteApplier(generation);
+}
+
+/** Hot path (called at every completed frame's tail):
+ * an O(1) phase check inside the machine; a no-op unless
+ * the current generation is waiting for C10 / C11. The
+ * evidence is the state fingerprint / position statistics
+ * the scene reads at the completed frame (addendum 1
+ * §1); C11 requires it to advance past the C10 frame's. */
+export function noteCanvasRecoveryFrame(
+  generation: number,
+  evidence?: CanvasRecoveryFrameEvidence,
+): void {
+  canvasRecoveryMachine.noteFrame(generation, evidence);
+}
+
+export function noteCanvasRecoveryError(generation: number, message: string): void {
+  canvasRecoveryMachine.noteError(generation, message);
+}
+
+/** Re-application gate for lib/gpgpuInitialState.ts and
+ * lib/gpgpuCheckpointBridge.ts: the refusal reason while a
+ * rebuild waits for C08, otherwise null. */
+export function canvasRecoveryReapplyBlockReason(): string | null {
+  return canvasRecoveryMachine.reapplyBlockReason();
+}
+
+export function subscribeCanvasRecovery(fn: () => void): () => void {
+  return canvasRecoveryMachine.subscribe(fn);
+}
+
+export function getCanvasRecoverySnapshot(): CanvasRecoverySnapshot {
+  return canvasRecoveryMachine.getSnapshot();
+}
+
+export function useCanvasRecovery(): CanvasRecoverySnapshot {
+  return useSyncExternalStore(
+    subscribeCanvasRecovery,
+    getCanvasRecoverySnapshot,
+    getCanvasRecoverySnapshot,
+  );
+}

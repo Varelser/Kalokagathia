@@ -158,5 +158,61 @@ const allSolid = (s) => [...s.melt].every((v) => v <= 0);
     `v0x=${s.velocities[0].toFixed(4)} v1x=${s.velocities[3].toFixed(4)}`);
 }
 
+// ── P7: no phase lock at exactly T === meltT (E05S1A-1) ──────
+// Strict inequalities used to skip both crossing branches when a
+// particle sat exactly at the melt temperature with phi at a pure
+// end: the field could drive it across forever without the
+// transition ever starting.
+{
+  const s = M.createPhaseBody({ gravityY: 0, anchorStiffness: 0, substeps: 1 });
+  for (let i = 0; i < s.temperatures.length; i++) { s.temperatures[i] = 1.0; s.melt[i] = 0; }
+  for (let step = 0; step < 120; step++) M.stepPhaseBody(s, () => 1.5, DT);
+  ok('P7: heating from exactly meltT enters the transition', maxPhi(s) > 0, `maxPhi=${maxPhi(s)}`);
+  const s2 = M.createPhaseBody({ gravityY: 0, anchorStiffness: 0, substeps: 1 });
+  for (let i = 0; i < s2.temperatures.length; i++) { s2.temperatures[i] = 1.0; s2.melt[i] = 1; }
+  for (let step = 0; step < 120; step++) M.stepPhaseBody(s2, () => 0.5, DT);
+  ok('P7: cooling from exactly meltT enters the transition', Math.min(...s2.melt) < 1, `minPhi=${Math.min(...s2.melt)}`);
+}
+
+// ── P8: latentHeat = 0 stays finite and snaps (E05S1A-2) ─────
+{
+  const s = M.createPhaseBody({ gravityY: 0, anchorStiffness: 0, substeps: 1, latentHeat: 0 });
+  for (let step = 0; step < 600; step++) M.stepPhaseBody(s, () => 1.5, DT);
+  ok('P8: latentHeat 0 under a hot field is finite', M.phaseBodyAllFinite(s));
+  ok('P8: latentHeat 0 melts fully (no pinning)', allLiquid(s), `maxPhi=${maxPhi(s)}`);
+  const s2 = M.createPhaseBody({ gravityY: 0, anchorStiffness: 0, substeps: 1, latentHeat: 0 });
+  for (let i = 0; i < s2.melt.length; i++) s2.melt[i] = 1;
+  for (let i = 0; i < s2.temperatures.length; i++) s2.temperatures[i] = 1.5;
+  for (let step = 0; step < 600; step++) M.stepPhaseBody(s2, () => 0.5, DT);
+  ok('P8: latentHeat 0 under a cold field freezes fully', allSolid(s2), `maxPhi=${maxPhi(s2)}`);
+}
+
+// ── P8T: latentHeat = 0 keeps temperatures finite (E05S1A-2) ──
+// Landing-added discrimination check. P8's finiteness check goes
+// through phaseBodyAllFinite, which inspects positions only; with
+// latentHeat = 0 the unfixed step divides by latentHeat and the
+// temperatures go NaN while the positions stay finite, so P8 alone
+// cannot tell whether E05S1A-2 is present. Same hot-field scene
+// as P8, checking the temperatures array directly.
+{
+  const s = M.createPhaseBody({ gravityY: 0, anchorStiffness: 0, substeps: 1, latentHeat: 0 });
+  for (let step = 0; step < 600; step++) M.stepPhaseBody(s, () => 1.5, DT);
+  ok('P8T: latentHeat 0 keeps temperatures finite',
+    [...s.temperatures].every((v) => Number.isFinite(v)),
+    `T0=${s.temperatures[0]}`);
+}
+
+// ── E05S1A-4: the body hash sees the high bits ───────────────
+{
+  const a = M.createPhaseBody();
+  const b = M.createPhaseBody();
+  // A 16-unit position offset is 2^16 in mix units: invisible
+  // to the old folds (bits 0-15 and 8-15), distinct now.
+  b.positions[0] += 16;
+  ok('E05S1A-4: hash distinguishes values differing only above bit 16',
+    M.phaseBodyHash(a) !== M.phaseBodyHash(b),
+    `ha=${M.phaseBodyHash(a)} hb=${M.phaseBodyHash(b)}`);
+}
+
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

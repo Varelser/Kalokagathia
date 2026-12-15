@@ -1,0 +1,131 @@
+// Phase B unit J (PBR-EXR-J): cryptomatte FLOAT EXR
+// export — dedicated checks. The HALF path must stay
+// byte-identical (sha pinned from the pre-J encoder), the
+// FLOAT variant round-trips exactly, string attributes
+// survive, the crypto conversion lays out the two ranks
+// with true coverage, the manifest resolves every key in
+// the image, and the format enum gained 'cryptomatte'
+// with the key count / fingerprint untouched.
+import { build } from 'esbuild';
+import { writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+
+const ROOT = process.cwd();
+const ENTRY = join(ROOT, 'scripts/.pbr-exr-crypto-entry.ts');
+const BUNDLE = join(ROOT, 'scripts/.pbr-exr-crypto-bundle.mjs');
+
+let failures = 0;
+function check(name, ok, detail = '') {
+  if (ok) console.log(`PASS  ${name}`);
+  else { failures++; console.log(`FAIL  ${name} ${detail}`); }
+}
+
+writeFileSync(ENTRY, `
+export { encodeExr, decodeExr } from ${JSON.stringify(join(ROOT, 'lib/gpgpuPbrExr.ts'))};
+export { pbrExportCryptoExrChannels, pbrExportCryptoNameForKey } from ${JSON.stringify(join(ROOT, 'lib/gpgpuPbrExport.ts'))};
+`);
+await build({ entryPoints: [ENTRY], bundle: true, platform: 'node', format: 'esm', outfile: BUNDLE, logLevel: 'silent' });
+const M = await import(pathToFileURL(BUNDLE).href);
+rmSync(ENTRY, { force: true });
+rmSync(BUNDLE, { force: true });
+const E = M;
+const X = M;
+
+// 1. HALF path byte-identity (baseline from project-mask4,
+// the pre-J encoder, fixed 4x2 input).
+{
+  const mk = (n, f) => ({ name: n, data: Float32Array.from({ length: 8 }, (_, i) => f(i)) });
+  const bytes = E.encodeExr({ width: 4, height: 2, channels: [mk('R', (i) => i * 0.25), mk('G', (i) => 1.5 - i * 0.1), mk('B', (i) => i % 3)] });
+  const sha = createHash('sha256').update(bytes).digest('hex');
+  check('half encode is byte-identical to the pre-J encoder', sha === '469c186448e5d76f16195f22fab7141420970fda03d695d1a287f7adccbf51fd', sha);
+  const back = E.decodeExr(bytes);
+  check('half decode: no float channels, values round-trip',
+    back.channels.every((c) => c.pixelType === undefined)
+      && Math.abs(back.channels.find((c) => c.name === 'R').data[3] - 0.75) < 1e-3);
+}
+
+// 2. FLOAT round trip + string attributes.
+{
+  const vals = [0, 1, 2, 100042, 0.5, 1 / 3, 100099, 0.25];
+  const img = {
+    width: 4, height: 2,
+    channels: [
+      { name: 'cryptomatte00.R', data: Float32Array.from(vals), pixelType: 'float' },
+      { name: 'cryptomatte00.G', data: Float32Array.from(vals.map((v) => v / 256)), pixelType: 'float' },
+    ],
+    attributes: { 'cryptomatte/name': 'cryptomatte', 'cryptomatte/manifest': '{"1":"sphere"}' },
+  };
+  const back = E.decodeExr(E.encodeExr(img));
+  const r = back.channels.find((c) => c.name === 'cryptomatte00.R');
+  const g = back.channels.find((c) => c.name === 'cryptomatte00.G');
+  check('float channels decode as float with exact values',
+    r.pixelType === 'float' && vals.every((v, i) => r.data[i] === Math.fround(v)) && vals.every((v, i) => g.data[i] === Math.fround(v / 256)));
+  check('string attributes round-trip',
+    back.attributes['cryptomatte/name'] === 'cryptomatte' && back.attributes['cryptomatte/manifest'] === '{"1":"sphere"}',
+    JSON.stringify(back.attributes));
+}
+
+// 3. Crypto conversion: layout, coverage, manifest.
+{
+  // 2 pixels, spp 4: px0 = sphere 3 + background 1;
+  // px1 = particle 2 + ground 2.
+  const crypto = new Float32Array([1, 3, 0, 1, 100042, 2, 2, 2]);
+  const { channels, manifest } = X.pbrExportCryptoExrChannels(crypto, 4, 2);
+  const by = Object.fromEntries(channels.map((c) => [c.name, c]));
+  check('channels are the four FLOAT cryptomatte channels',
+    channels.length === 4 && channels.every((c) => c.pixelType === 'float')
+      && ['cryptomatte00.R', 'cryptomatte00.G', 'cryptomatte00.B', 'cryptomatte01.R'].every((n) => by[n]));
+  check('rank layout: R=id1 G=cov1 B=id2, 01.R=cov2',
+    by['cryptomatte00.R'].data[0] === 1 && by['cryptomatte00.G'].data[0] === 0.75
+      && by['cryptomatte00.B'].data[0] === 0 && by['cryptomatte01.R'].data[0] === 0.25
+      && by['cryptomatte00.R'].data[1] === 100042 && by['cryptomatte00.G'].data[1] === 0.5
+      && by['cryptomatte00.B'].data[1] === 2 && by['cryptomatte01.R'].data[1] === 0.5);
+  check('coverage sums to 1 per pixel',
+    Math.abs(by['cryptomatte00.G'].data[0] + by['cryptomatte01.R'].data[0] - 1) < 1e-6
+      && Math.abs(by['cryptomatte00.G'].data[1] + by['cryptomatte01.R'].data[1] - 1) < 1e-6);
+  check('manifest resolves every key in the image',
+    manifest['0'] === 'background' && manifest['1'] === 'sphere'
+      && manifest['2'] === 'ground' && manifest['100042'] === 'particle',
+    JSON.stringify(manifest));
+  check('name mapping follows the key derivation vocabulary',
+    X.pbrExportCryptoNameForKey(0) === 'background' && X.pbrExportCryptoNameForKey(1) === 'sphere'
+      && X.pbrExportCryptoNameForKey(2) === 'ground' && X.pbrExportCryptoNameForKey(100) === 'particle'
+      && X.pbrExportCryptoNameForKey(100099) === 'particle');
+}
+
+// 4. Enum wiring: registry entry, count / fingerprint
+// untouched (0 new keys).
+{
+  const reg = JSON.parse(readFileSync(join(ROOT, 'lib/keyRegistry/key_registry.json'), 'utf8'));
+  const entry = reg.keys.find((e) => e.key === 'gpgpuPbrExportFormat');
+  check('registry: format enum includes cryptomatte',
+    !!entry && entry.type === "'png' | 'exr' | 'cryptomatte'", entry && entry.type);
+  const names = reg.keys.map((e) => e.key);
+  const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
+  // re-pinned by PBR-EXR-J landing (2026-12-14): the submission pinned its
+  // 1,985-key base (fingerprint 24dd319a…); the landing-time registry holds
+  // 2,014 keys with fingerprint 4de1a3ee… and is unchanged by this unit
+  // (0 new keys; only the format enum gains a value).
+  // re-pinned by PBR-FOGGRID-G (#224 landing, 2026-12-14): 2,014 -> 2,015
+  // keys, fingerprint 4de1a3ee… -> 4a0cb25d… (that unit adds 1 key).
+  check('registry: 2018 keys (after PBR-CAUSTICS-I), fingerprint matches', // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys
+    reg.keyCount === 2018 && names.length === 2018 && fp.startsWith('275c17f3'), // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys, fingerprint 6c9cb05e… -> 275c17f3…
+    `${reg.keyCount} ${fp.slice(0, 8)}`);
+  const cfg = readFileSync(join(ROOT, 'types/configGpgpu.ts'), 'utf8');
+  check('config type union includes cryptomatte',
+    cfg.includes("gpgpuPbrExportFormat: 'png' | 'exr' | 'cryptomatte';"));
+  const ai = readFileSync(join(ROOT, 'lib/aiControlCatalog.ts'), 'utf8');
+  check('ai catalog values include cryptomatte',
+    ai.includes("values: ['png', 'exr', 'cryptomatte']"));
+  const cap = readFileSync(join(ROOT, 'components/sceneCapture.tsx'), 'utf8');
+  check('sceneCapture treats cryptomatte as an EXR set',
+    cap.includes("cfg.gpgpuPbrExportFormat === 'cryptomatte'"));
+  const exp = readFileSync(join(ROOT, 'lib/gpgpuPbrExport.ts'), 'utf8');
+  check('export module: crypto pass reads readCrypto with the pass-local enable',
+    exp.includes('renderer.readCrypto()') && exp.includes('gpgpuPbrRenderCryptomatte: true'));
+}
+
+console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);
+process.exit(failures === 0 ? 0 : 1);

@@ -9,12 +9,13 @@
 // Design: kalokagathia-pro/BAKE_WIRING_PREP.md,
 // expanded-ruler/foundation-closing/lane4-cache.md (M-1/M-2).
 import { build } from 'esbuild';
-import { unlinkSync } from 'node:fs';
+import {mkdtempSync,  unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.bakev21w-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'stage-bake-v21-wiring-')), 'bundle.mjs');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);

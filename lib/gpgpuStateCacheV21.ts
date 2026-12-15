@@ -217,6 +217,14 @@ export interface BakeV21Encoding {
   scalars: { name: string; kind: BakeV21ScalarKind }[];
   bytesPerParticle: number;
   frameTable: BakeV21FrameTableEntry[];
+  /** Opt-in event KEY declaration (#283, U1): the frames
+   *  the caller declared as event KEYs, in ascending frame
+   *  order. Present only on codecVersion 2 bakes assembled
+   *  with an explicit event plan (an empty array is a
+   *  confirmed empty plan). Absent = no plan was given.
+   *  Decoders do not depend on this declaration: segments
+   *  carry their own KEY marks. */
+  eventKeys?: BakeV21EventKeyDeclaration[];
 }
 
 /** Manifest declaration of the optional activity chunk
@@ -240,6 +248,25 @@ export interface BakeV21ActivityDeclaration {
 export interface BakeV21ActivitySpec {
   intervals: [number, number][][];
   intervalCount: number;
+}
+
+/** Reason for an event KEY (#283, U1). v1 defines exactly
+ *  one: the frame at which a correspondence break — a
+ *  change that invalidates the stored index <-> particle
+ *  identity correspondence, or the meaning of earlier
+ *  references — first takes effect becomes a decode
+ *  restart point (a KEY frame). Event KEYs are a matter
+ *  of capacity and random-access granularity, never of
+ *  correctness: the delta coding is a lossless value
+ *  difference either way. */
+export type BakeV21EventKeyReason = 'correspondence-break';
+
+/** One declared event KEY: a frame index in the bake and
+ *  its reason. The plan is normalized by assembleBakeV21
+ *  (ascending frame order, duplicates folded). */
+export interface BakeV21EventKeyDeclaration {
+  frame: number;
+  reason: BakeV21EventKeyReason;
 }
 
 export interface BakeV21Manifest {
@@ -786,6 +813,17 @@ export function assembleBakeV21(args: {
   /** KEY interval for frameCoding 'delta' (default
    *  BAKE_V21_DELTA_KEY_INTERVAL_FRAMES). */
   deltaKeyInterval?: number;
+  /** Event KEY plan (#283, U1): frames declared as event
+   *  KEYs by the layer that made the change (see
+   *  BakeV21EventKeyReason). Accepted only with
+   *  frameCoding 'delta'; naming it with 'absolute' (or
+   *  omitting frameCoding) is refused, never silently
+   *  dropped. An empty array is a confirmed empty plan,
+   *  distinct from omitting the plan. Event KEYs join the
+   *  periodic KEYs as a union and do NOT restart the
+   *  periodic schedule. Absent = exactly the pre-#283
+   *  bake. */
+  eventKeyFrames?: readonly BakeV21EventKeyDeclaration[];
   /** Opt-in activity intervals (4D unit 1): one interval
    *  list per STORED element, in stored order. Granted only
    *  for ordering 'id_preserved' (see the module header).
@@ -815,6 +853,41 @@ export function assembleBakeV21(args: {
       return fail(`deltaKeyInterval は 1 以上の整数が必要です（${String(args.deltaKeyInterval)}）。`);
     }
   }
+  // Event KEY plan (#283, U1): validated and normalized
+  // here, applied as a union with the periodic KEYs in
+  // the codecVersion 2 transform below. The encoder never
+  // infers events from the frame values; the plan comes
+  // from the layer that made the change.
+  let eventKeys: BakeV21EventKeyDeclaration[] | undefined;
+  if (args.eventKeyFrames !== undefined) {
+    if (frameCoding !== 'delta') {
+      return fail('eventKeyFrames は frameCoding "delta" でのみ受理します。版1では事象 KEY を書かないため、同時指定は黙って捨てず拒否します。');
+    }
+    if (!Array.isArray(args.eventKeyFrames)) {
+      return fail('eventKeyFrames は { frame, reason } の配列が必要です。');
+    }
+    const byFrame = new Map<number, BakeV21EventKeyReason>();
+    for (const entry of args.eventKeyFrames) {
+      const frame = (entry as { frame?: unknown } | null)?.frame;
+      const reason = (entry as { reason?: unknown } | null)?.reason;
+      if (!Number.isInteger(frame) || (frame as number) < 0
+        || (frame as number) >= args.frames.length) {
+        return fail(`eventKeyFrames の frame は 0..${args.frames.length - 1} の整数が必要です（${String(frame)}）。`);
+      }
+      if (reason !== 'correspondence-break') {
+        return fail(`eventKeyFrames の reason は "correspondence-break" のみ受理します（${String(reason)}）。`);
+      }
+      const prevReason = byFrame.get(frame as number);
+      if (prevReason !== undefined && prevReason !== reason) {
+        return fail(`eventKeyFrames の frame ${String(frame)} に異なる reason が重なっています。`);
+      }
+      byFrame.set(frame as number, reason as BakeV21EventKeyReason);
+    }
+    eventKeys = [...byFrame.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([frame, reason]) => ({ frame, reason }));
+  }
+  const eventKeySet = new Set((eventKeys ?? []).map((e) => e.frame));
   if (!Number.isFinite(args.fps) || args.fps <= 0) return fail('fps は 0 より大きい数値が必要です。');
   if (!Number.isInteger(args.texSize) || args.texSize <= 0) return fail('texSize は 1 以上の整数が必要です。');
   const count = args.texSize * args.texSize;
@@ -1036,7 +1109,9 @@ export function assembleBakeV21(args: {
     const absView = new DataView(frameAbs.buffer, frameAbs.byteOffset, frameAbs.byteLength);
     const posWords = new Uint16Array(wordsPerChannel);
     for (let i = 0; i < wordsPerChannel; i++) posWords[i] = absView.getUint16(i * 2, true);
-    const forceKey = f % deltaKeyInterval === 0;
+    // Periodic KEYs and declared event KEYs form a union;
+    // an event KEY does not restart the periodic schedule.
+    const forceKey = f % deltaKeyInterval === 0 || eventKeySet.has(f);
     const posSeg = encodeBakeV21DeltaSegment(prevPosWords, posWords, forceKey);
     prevPosWords = posWords;
     const frameParts: Uint8Array[] = [posSeg];
@@ -1067,6 +1142,9 @@ export function assembleBakeV21(args: {
   let writeOff = 0;
   for (const fv of framesV2) { bytesV2.set(fv, writeOff); writeOff += fv.byteLength; }
   manifest.encoding.codecVersion = BAKE_V21_CODEC_VERSION_DELTA;
+  if (eventKeys !== undefined) {
+    manifest.encoding.eventKeys = eventKeys.map((e) => ({ ...e }));
+  }
   return {
     ok: true, manifest, binary: bytesV2.buffer as ArrayBuffer,
     ...(activity ? { activity } : {}),
@@ -1184,6 +1262,34 @@ export function parseBakeV21Manifest(text: string):
       || act.elementCount !== storedCount
       || !Number.isInteger(act.intervalCount) || (act.intervalCount as number) < 0) {
       return { kind: 'error', error: 'activity 宣言が不正です（kind "interval-list"、elementCount は格納要素数と一致、intervalCount は 0 以上の整数が必要です）。' };
+    }
+  }
+  // Optional event KEY declaration (#283, U1): when
+  // present it must be exactly the implemented form — an
+  // array of { frame, reason: 'correspondence-break' } in
+  // strictly ascending frame order inside the bake — and
+  // it is defined only over codecVersion 2. A declaration
+  // that disagrees is refused, never reinterpreted.
+  // Absent = no event plan was recorded. Decoders do not
+  // depend on this declaration.
+  if (enc.eventKeys !== undefined) {
+    if (enc.codecVersion !== BAKE_V21_CODEC_VERSION_DELTA) {
+      return { kind: 'error', error: 'eventKeys 宣言は codecVersion 2（差分セグメント）でのみ定義されます。' };
+    }
+    if (!Array.isArray(enc.eventKeys)) {
+      return { kind: 'error', error: 'eventKeys 宣言が不正です（{ frame, reason } の配列が必要です）。' };
+    }
+    let prevEventFrame = -1;
+    for (const entry of enc.eventKeys as unknown[]) {
+      const e = entry as Record<string, unknown> | null;
+      if (!e || typeof e !== 'object'
+        || !Number.isInteger(e.frame) || (e.frame as number) < 0
+        || (e.frame as number) >= (m.frameCount as number)
+        || e.reason !== 'correspondence-break'
+        || (e.frame as number) <= prevEventFrame) {
+        return { kind: 'error', error: 'eventKeys 宣言が不正です（frame はフレーム範囲内の昇順の整数、reason は "correspondence-break" が必要です）。' };
+      }
+      prevEventFrame = e.frame as number;
     }
   }
   const manifest = raw as unknown as BakeV21Manifest;

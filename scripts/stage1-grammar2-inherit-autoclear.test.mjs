@@ -58,13 +58,14 @@
 //    three changes that default, this case fails and the
 //    fix's premise must be re-reviewed
 import { build } from 'esbuild';
-import { readFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.s1inhac-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 's1inhac-')), 'bundle.mjs');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);
@@ -117,8 +118,13 @@ check('1c the discipline variable is used at exactly the two sites',
 // seed write (stage B) wraps its two renders the same way
 // (under its own prevRepSeedAutoClear variable), adding
 // the two seed sites.
+// Count updated for PERF-SIM-CLEAR-SKIP (2026-12-15): the
+// velocity / position main passes render through
+// renderMainSimPassUncleared, which wraps its single render
+// in the same save -> off -> render -> restore discipline
+// (under its own prevAutoClear variable), adding one site.
 check('1d toggling is scoped: autoClear=false appears only at the wrapped sites + the pre-existing merge site',
-  passes.split(OFF).length - 1 === 7,
+  passes.split(OFF).length - 1 === 8,
   `found ${passes.split(OFF).length - 1}`);
 
 // ── 2. guard pins ─────────────────────────────────────────

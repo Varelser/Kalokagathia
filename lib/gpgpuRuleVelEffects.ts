@@ -42,19 +42,19 @@
  *
  * The fragment trio is cached by the same signature
  * ingredients the scene's REP signature uses (rule text,
- * predation parameters, groups data, attribute names),
- * plus the flow key and the probed unit count for the
- * downgrade half.
+ * predation parameters, the lifecycle document, groups
+ * data, attribute names), plus the flow key and the probed
+ * unit count for the downgrade half.
  */
 import {
   buildRuleVelEffectsFragment,
   buildRuleVelEffectsWgsl,
   liveRuleVelFxSpeedBound,
-  resolveLiveParticleRules,
   type LiveRuleVelFxSpeedBound,
 } from './gpgpuParticleRulesLive';
 import { parseGpgpuGroups } from './gpgpuGroups';
-import { resolveLiveRulesWithPredation, type PredationConfigSlice } from './gpgpuPredation';
+import { type PredationConfigSlice } from './gpgpuPredation';
+import { resolveLiveRulesWithLifecycle } from './gpgpuLifecycleRules';
 import { parsePipelineGraph } from './pipelineGraph';
 import { collectPipelineAggregateBindings } from './pipelineAggregateSupply';
 import { normalizeAttrNames } from './gpgpuAttributes';
@@ -63,6 +63,7 @@ import { TEXTURE_UNIT_FLOOR } from './flip3dAtlasDowngrade';
 
 export type RuleVelEffectsConfigSlice = PredationConfigSlice & {
   gpgpuParticleRulesLive?: string;
+  gpgpuLifecycle?: string;
   gpgpuAttrNames?: readonly string[];
   gpgpuAttrNames2?: readonly string[];
   gpgpuGroupsData?: string;
@@ -90,6 +91,7 @@ function fragmentsSignature(config: RuleVelEffectsConfigSlice): string {
     config.gpgpuPredationStrike ?? '',
     config.gpgpuPredationStrikeFrames ?? '',
     config.gpgpuPredationGraceSeconds ?? '',
+    config.gpgpuLifecycle ?? '',
     config.gpgpuGroupsData ?? '',
     (config.gpgpuAttrNames ?? []).join(','),
     (config.gpgpuAttrNames2 ?? []).join(','),
@@ -110,7 +112,13 @@ export function buildRuleVelEffectsFragments(
 ): RuleVelEffectsFragments | null {
   const signature = fragmentsSignature(config);
   if (fragmentsCache && fragmentsCache.signature === signature) return fragmentsCache.fragments;
-  const rules = resolveLiveRulesWithPredation(config);
+  // FIX-FX-LIFECYCLE-MERGE: the resolution is the
+  // lifecycle-merged list, so a lifecycle stage's
+  // velocity-effects action reaches this pass exactly as
+  // a user rule's does (previously the predation-merged
+  // list only, and stage fx actions were silently inert
+  // on the GPU route while the twin applied them).
+  const rules = resolveLiveRulesWithLifecycle(config);
   // WP28 stage 3 aggregate supply (defect F, 2026-12-01):
   // the fx fragment builder already resolves aggregate
   // variables and declares the supply uniform — it was
@@ -173,20 +181,25 @@ let speedBoundCache: { text: string; bound: LiveRuleVelFxSpeedBound } | null = n
  * form (PERF30-C1C-FXSTRICT): its cap floor counts
  * only vel-cap rules proven to bind every particle.
  * The bound is a pure
- * function of the rule text, so it is memoised on the
- * text alone: a live-rule edit changes the text and the
+ * function of the resolved rule list, so it is memoised
+ * on the pair of documents the list's velocity actions
+ * depend on: an edit to either changes the key and the
  * next call recomputes — the same signature discipline
  * as the fragment cache above, and the same moment the
  * rebuilt shaders start applying the new list. The
  * generated predation rules carry no vel-scale /
- * vel-cap actions, so the user list is the whole input.
+ * vel-cap actions, so the predation parameters cannot
+ * move the bound; but lifecycle stages can carry both
+ * (FIX-FX-LIFECYCLE-MERGE), so the resolved list is the
+ * lifecycle-merged one and the user list alone is no
+ * longer the whole input.
  */
 export function resolveRuleVelEffectsSpeedBound(
-  config: { gpgpuParticleRulesLive?: string },
+  config: RuleVelEffectsConfigSlice,
 ): LiveRuleVelFxSpeedBound {
-  const text = config.gpgpuParticleRulesLive ?? '';
+  const text = `${config.gpgpuParticleRulesLive ?? ''}\n${config.gpgpuLifecycle ?? ''}`;
   if (speedBoundCache && speedBoundCache.text === text) return speedBoundCache.bound;
-  const bound = liveRuleVelFxSpeedBound(resolveLiveParticleRules(text));
+  const bound = liveRuleVelFxSpeedBound(resolveLiveRulesWithLifecycle(config));
   speedBoundCache = { text, bound };
   return bound;
 }
@@ -218,7 +231,7 @@ export function buildRuleVelEffectsWgslSource(
 ): RuleVelEffectsWgslSource | null {
   const signature = fragmentsSignature(config);
   if (wgslCache && wgslCache.signature === signature) return wgslCache.source;
-  const rules = resolveLiveRulesWithPredation(config);
+  const rules = resolveLiveRulesWithLifecycle(config);
   const wgsl = buildRuleVelEffectsWgsl(rules, {
     names: config.gpgpuAttrNames ?? [],
     names2: config.gpgpuAttrNames2 ?? [],

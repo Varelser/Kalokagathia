@@ -526,6 +526,12 @@ export interface StateCacheCaptureJobArgs {
    *  scene's authored particle count, stored as the v2
    *  manifest's validCount. The v1 driver ignores it. */
   validCount?: number;
+  /** Frame coding for the v2.1 driver (candidate 34
+   *  wiring): 'absolute' writes codecVersion 1, 'delta'
+   *  writes codecVersion 2. Omit = the assembler's own
+   *  default ('absolute'), exactly as before this wiring.
+   *  The v1 / v2 drivers ignore it. */
+  frameCoding?: 'absolute' | 'delta';
 }
 
 export interface StateCacheCaptureDeps {
@@ -697,11 +703,15 @@ export async function runStateCacheCaptureJobV2(
  * With options.deriveActivity the bake additionally
  * carries activity intervals derived from the frames
  * (4D unit 1); without it the bake has no activity info.
+ * With options.frameCoding the caller chooses the frame
+ * coding the assembler writes ('absolute' = codecVersion
+ * 1, 'delta' = codecVersion 2); without it the
+ * assembler's own default applies, exactly as before.
  */
 export function finishStateCacheCaptureV21(
   session: StateCacheCaptureSession,
   provenance: StateCacheProvenance,
-  options?: { deriveActivity?: boolean },
+  options?: { deriveActivity?: boolean; frameCoding?: 'absolute' | 'delta' },
 ): BakeV21Result {
   if (session.frames.length === 0 || session.texSize === 0) {
     return { ok: false, error: 'キャッシュするフレームがありません。' };
@@ -747,6 +757,14 @@ export function finishStateCacheCaptureV21(
           ).intervals,
         }
       : {}),
+    // Opt-in frame coding (candidate 34 wiring): the
+    // choice is passed through only when given, so an
+    // omitted choice reaches the assembler exactly as
+    // before this wiring (its default resolves to
+    // 'absolute' / codecVersion 1).
+    ...(options?.frameCoding
+      ? { frameCoding: options.frameCoding }
+      : {}),
   });
 }
 
@@ -761,6 +779,7 @@ export async function runStateCacheCaptureJobV21(
   if (!run.ok) return run;
   return finishStateCacheCaptureV21(run.session, args.provenance, {
     deriveActivity: args.deriveActivity,
+    frameCoding: args.frameCoding,
   });
 }
 

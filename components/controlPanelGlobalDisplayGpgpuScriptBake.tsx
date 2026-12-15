@@ -20,7 +20,7 @@ import {
   type ScriptBakeWindowHostMessage,
 } from '../lib/scriptBakeWindow';
 import { t as tText, useT, type UiStringId } from '../lib/i18n';
-import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
+import type { GlobalDisplayScriptBakeSectionProps } from './controlPanelGlobalDisplayEffectsShared';
 import { buildScriptBakeInputsForConfig, executeScriptBakeRun } from '../lib/gpgpuScriptBakeHost';
 import { createDefaultScriptBakeRunner } from '../lib/gpgpuScriptBakeWorkerFactory';
 
@@ -50,7 +50,7 @@ const TARGET_LABELS: Record<GpgpuScriptTarget, UiStringId> = {
 // asks, the host builds the inputs from the config's own
 // initial data, runs the bake, records the output hash
 // in the config, and returns the result to the window.
-export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+export const ScriptBakeBlock: React.FC<GlobalDisplayScriptBakeSectionProps> = ({ config, stampScriptBakeOutputHash, updateConfig }) => {
   const t = useT();
   const slice: GpgpuScriptConfigSlice = {
     gpgpuScriptEnabled: config.gpgpuScriptEnabled,
@@ -129,6 +129,22 @@ export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
           });
           return;
         }
+        if (!runSlice.gpgpuScriptEnabled) {
+          // #250: a run never starts while the script stands
+          // disabled — its plan would resolve to null and the
+          // bake could only fail, and a completion landing
+          // from a disabled start must never be stamped.
+          // Refuse up front, in the same result shape as a
+          // validation refusal.
+          postToWindow({
+            type: 'script-bake-window-bake-result',
+            sessionId,
+            ok: false,
+            summary: 'ベイク実行: 失敗 — スクリプトベイクが無効（Off）のため、実行を開始しませんでした',
+            outputHash: '',
+          });
+          return;
+        }
         if (event.data.source !== sliceRef.current.gpgpuScriptSource) {
           lastEchoedRef.current = JSON.stringify(runSlice);
           updateConfig('gpgpuScriptSource', event.data.source);
@@ -143,7 +159,25 @@ export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
               declaredChannels: scriptAttrDeclaredChannels(configRef.current.gpgpuAttrDefinitions),
               createRunner: createDefaultScriptBakeRunner,
             });
-            if (outcome.ok) updateConfig('gpgpuScriptOutputHash', outcome.outputHash);
+            if (outcome.ok) {
+              // #250: the completion stamp goes through the
+              // guarded stamp, never a bare updateConfig —
+              // the belonging judgment runs inside setConfig's
+              // functional form against the LATEST standing
+              // config and is the store's one judgment
+              // (scriptBakeBelongsTo). The provenance is the
+              // slice this run actually executed (runSlice).
+              // A bake that no longer belongs (a mid-flight
+              // swap of enabled / source / target / seed)
+              // leaves the standing config's hash untouched;
+              // the window still receives the run's own
+              // result below, exactly as before.
+              stampScriptBakeOutputHash(outcome.outputHash, {
+                sourceHash: hashScriptSource(runSlice.gpgpuScriptSource),
+                target: runSlice.gpgpuScriptTarget,
+                seed: runSlice.gpgpuScriptSeed,
+              });
+            }
             setStatus(outcome.summary.split('\n')[0] ?? '');
             postToWindow({
               type: 'script-bake-window-bake-result',
@@ -175,7 +209,7 @@ export const ScriptBakeBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [postToWindow, updateConfig]);
+  }, [postToWindow, stampScriptBakeOutputHash, updateConfig]);
 
   const sliceJson = JSON.stringify(slice);
   React.useEffect(() => {

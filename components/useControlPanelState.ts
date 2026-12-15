@@ -114,6 +114,7 @@ export function useControlPanelState({
     setEditingPresetName: localState.setEditingPresetName,
     setLibraryImportMode: localState.setLibraryImportMode,
     setPresetName: localState.setPresetName,
+    stampScriptBakeOutputHash: configHelpers.stampScriptBakeOutputHash,
     updateConfig: configHelpers.updateConfig,
     updateLayer1Array: configHelpers.updateLayer1Array,
     updateLayerArray: configHelpers.updateLayerArray,

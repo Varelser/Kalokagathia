@@ -16,6 +16,7 @@ import type { ConfigHistoryEntry } from '../lib/useConfigHistory';
 import type { PendingProjectMerge, ProjectImportMode } from '../lib/projectTransferSharedTypes';
 import type { UseUserPresetsResult } from '../lib/useUserPresets';
 import type { PointCloudCaptureState } from '../lib/pointCloudExport';
+import type { ScriptBakeProvenance } from '../lib/gpgpuScriptBake';
 import { ControlPanelTab, type ScreenFxPreset } from './controlPanelParts';
 import type { ComparePreviewOrientation, LayerFocusMode, LayerToggleState, SnapshotSlot } from './controlPanelTypes';
 
@@ -41,6 +42,11 @@ export interface ControlPanelContentProps {
   lockedPanelClass: string;
   updateConfig: UpdateConfig;
   applyScreenFxPreset: (preset: ScreenFxPreset) => void;
+  /** FIX-MED-BAKE-HOST-COMPLETION-BELONGS (#250): the script
+   *  bake host's guarded completion stamp — the belonging
+   *  judgment runs inside setConfig's functional form
+   *  against the latest standing config. */
+  stampScriptBakeOutputHash: (outputHash: string, provenance: ScriptBakeProvenance) => void;
   applyPerformancePreset: (mode: 'editing' | 'balanced' | 'cinematic') => void;
   presetName: string;
   setPresetName: React.Dispatch<React.SetStateAction<string>>;

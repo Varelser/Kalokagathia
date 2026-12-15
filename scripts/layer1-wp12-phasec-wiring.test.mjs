@@ -69,12 +69,13 @@
 
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
-import { readFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.wp12phasec-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'wp12phasec-')), 'bundle.mjs');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 
@@ -342,8 +343,8 @@ try {
 // re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys, fingerprint dc2e93fd -> d1471b2d.
 // re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys, fingerprint d1471b2d -> 3c1ecf93.
     check('e invariance: the fingerprint record reads 1,899 keys / a6fb8b10 (GS-18-FLOOR added the opt-in floor key)',
-      record.keyCount === 2002 && record.keyCount === record.keys.length
-      && record.fingerprint === '3c1ecf93748839552dbb0961fe4501b0738d73dd116d969252e36a43317af33b',
+      record.keyCount === 2018 && record.keyCount === record.keys.length // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
+      && record.fingerprint === '275c17f3656fdcbf9fbd2e0df158e0121a3ab9aada6e065aeffc6dd91466a8ff', // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): fingerprint b54ff74d… -> 4de1a3ee… // re-pinned by PBR-MESH-K (#229): fingerprint c9c92544… -> 6c9cb05e… // re-pinned by PBR-CAUSTICS-I (#231): fingerprint 6c9cb05e… -> 275c17f3…
       `keyCount=${record.keyCount} fingerprint=${record.fingerprint}`);
   }
 

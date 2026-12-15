@@ -115,6 +115,17 @@ function stepPhaseScalar(
   a: number,
   latentHeat: number,
 ): [number, number] {
+  if (!(latentHeat > 0)) {
+    // Zero / invalid latent heat (E05S1A-2): nothing pins T at
+    // meltT and every division below would blow up, so the
+    // enthalpy bookkeeping degenerates to its L -> 0 limit: T
+    // follows the drive directly and phi snaps to the side T
+    // lands on (unchanged when T lands exactly on meltT).
+    const target = T + (fieldT - T) * a;
+    if (target > meltT) return [target, 1];
+    if (target < meltT) return [target, 0];
+    return [target, phi];
+  }
   if (phi > 0 && phi < 1) {
     // In transition: T pinned, the drive moves phi.
     const q = (fieldT - meltT) * a;
@@ -131,13 +142,17 @@ function stepPhaseScalar(
   }
   const drive = (fieldT - T) * a;
   const target = T + drive;
-  if (phi === 0 && T < meltT && target > meltT) {
+  // Boundary (E05S1A-1): T <= meltT, not T < meltT — with strict
+  // inequalities a particle sitting exactly at meltT with phi = 0
+  // (or phi = 1, below) never enters the transition branch and
+  // stays phase-locked while the field drives it across.
+  if (phi === 0 && T <= meltT && target > meltT) {
     const overshoot = target - meltT;
     const next = overshoot / latentHeat;
     if (next >= 1) return [meltT + (next - 1) * latentHeat, 1];
     return [meltT, next];
   }
-  if (phi === 1 && T > meltT && target < meltT) {
+  if (phi === 1 && T >= meltT && target < meltT) {
     const overshoot = target - meltT; // negative
     const next = 1 + overshoot / latentHeat;
     if (next <= 0) return [meltT + next * latentHeat, 0];
@@ -289,7 +304,10 @@ export function phaseBodyHash(state: PhaseBodyState): number {
   const mix = (v: number) => {
     hash ^= (v | 0) & 0xffff;
     hash = Math.imul(hash, 16777619);
-    hash ^= ((v | 0) >>> 8) & 0xff;
+    // High half (E05S1A-4): the old second fold took bits 8-15
+    // again ((v >>> 8) & 0xff), so bits 16+ never entered the
+    // hash and values differing only up there collided.
+    hash ^= ((v | 0) >>> 16) & 0xffff;
     hash = Math.imul(hash, 16777619);
   };
   for (let i = 0; i < state.positions.length; i++) mix(Math.round(state.positions[i] * 4096));

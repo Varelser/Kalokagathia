@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Circle,
   Clapperboard,
   ClipboardCopy,
   Code,
@@ -36,7 +37,10 @@ import {
   Undo2,
   Zap,
 } from 'lucide-react';
+import type * as THREE from 'three';
 import type { ParticleConfig, PresetRecord } from '../types';
+import { CanvasStreamWidget } from './canvasStreamWidget';
+import { formatElapsed, useCanvasStream } from '../lib/useCanvasStream';
 import { ControlPanelTab } from './controlPanelParts';
 import type { UpdateConfig } from './controlPanelTabsShared';
 import {
@@ -975,9 +979,12 @@ export const ControlPanelTransportBar: React.FC<{
  * (~320px when open): header, the scrollable shelf (search, category
  * chips, tag chips, preset cards with pins), and the export cluster
  * (Save Image / Copy PNG / Transparent BG / Resolution — the deck
- * footer) pinned at the panel bottom. Collapsed it is a slim handle
- * strip on the right edge. On small screens the open panel becomes a
- * near-full-width overlay drawer (styles.css).
+ * footer) pinned at the panel bottom, with the Live Canvas Stream
+ * section (STREAM-WIDGET-SHELF, 2026-12-10) directly under it.
+ * Collapsed it is a slim handle strip on the right edge, which also
+ * carries the recording indicator (red dot + elapsed) while a
+ * stream recording is in progress. On small screens the open panel
+ * becomes a near-full-width overlay drawer (styles.css).
  */
 export const ControlPanelShelf: React.FC<{
   activePresetId: string | null;
@@ -1002,6 +1009,13 @@ export const ControlPanelShelf: React.FC<{
   /** D-06 idea 2: re-apply targets for the favorites tab. */
   onApplyMode: (mode: 'perspective' | 'orthographic') => void;
   onApplyMacro: (macroId: string, position: number) => void;
+  /** STREAM-WIDGET-SHELF (2026-12-10): the scene renderer ref.
+   *  The shelf owns the canvas stream state (the section in the
+   *  export cluster below renders it, and the stowed handle shows
+   *  the recording indicator), so the hook lives here, above the
+   *  open/stowed branch — recording continues while the shelf is
+   *  stowed. */
+  rendererRef: React.RefObject<THREE.WebGLRenderer | null>;
 }> = ({
   activePresetId,
   config,
@@ -1021,8 +1035,32 @@ export const ControlPanelShelf: React.FC<{
   formatPresetDate,
   onApplyMode,
   onApplyMacro,
+  rendererRef,
 }) => {
   const t = useT();
+  // STREAM-WIDGET-SHELF: the canvas stream state (recording engine
+  // is lib/useCanvasStream.ts, unchanged). Called unconditionally
+  // above the open/stowed branch so a recording in progress keeps
+  // its timer — and its handle indicator — while the shelf is
+  // stowed.
+  const stream = useCanvasStream(rendererRef);
+  // STREAM-WIDGET-SHELF download fix (2026-12-12): the finished
+  // recording's automatic download fires here — beside the stream
+  // state, which this shelf owns and which survives stowing — so
+  // it fires exactly once per recording, when downloadUrl first
+  // appears. It used to live in <CanvasStreamWidget>, but that
+  // section unmounts every time the shelf is stowed, so its
+  // effect re-fired the same .webm download on every reopen.
+  // The widget keeps only the manual "Download Again" button.
+  React.useEffect(() => {
+    if (!stream.downloadUrl || !stream.downloadName) return;
+    const anchor = document.createElement('a');
+    anchor.href = stream.downloadUrl;
+    anchor.download = stream.downloadName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  }, [stream.downloadUrl, stream.downloadName]);
   // UI shell stage 3a: the shelf panel's contents are reorganized
   // into tabs — favorites (D-06: pins + recent, the head group) /
   // presets (the classic shelf) / user (user presets). The
@@ -1081,6 +1119,12 @@ export const ControlPanelShelf: React.FC<{
         <ChevronLeft size={14} />
         <Library size={15} />
         <span className="text-[9px] uppercase tracking-[0.2em] [writing-mode:vertical-rl]">Shelf</span>
+        {stream.isRecording && (
+          <span data-testid="shelf-rec-indicator" className="flex flex-col items-center gap-1.5 text-red-300">
+            <Circle size={8} className="fill-red-400 text-red-400 animate-pulse" />
+            <span className="font-mono text-[9px] [writing-mode:vertical-rl]">{formatElapsed(stream.elapsed)}</span>
+          </span>
+        )}
       </button>
     );
   }
@@ -1170,6 +1214,7 @@ export const ControlPanelShelf: React.FC<{
         )}
       </div>
       <ControlPanelFooter config={config} isPublicLibrary={isPublicLibrary} onSave={onSave} updateConfig={updateConfig} />
+      <CanvasStreamWidget stream={stream} />
     </div>
   );
 };

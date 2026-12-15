@@ -3,11 +3,13 @@
 // Run: node scripts/phase15-morph-noise-supply.test.mjs
 
 import { build } from 'esbuild';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.p15-morph-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'phase15-morph-noise-supply-')), 'bundle.mjs');
 
 let failures = 0;
 function check(label, cond, extra = '') {

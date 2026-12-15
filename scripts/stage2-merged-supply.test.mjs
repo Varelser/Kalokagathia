@@ -35,12 +35,13 @@
 //    compile and the velocity pass froze on real GPU
 //    (GATE_STAGE4_RECORD premise check).
 import { build } from 'esbuild';
-import { readFileSync, unlinkSync } from 'node:fs';
+import {mkdtempSync,  readFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.s2ms-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'stage2-merged-supply-')), 'bundle.mjs');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);

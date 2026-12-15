@@ -108,11 +108,11 @@ check('finite out-of-range values clamp instead of dropping',
     const kept = parsed.lights[0];
     return parsed.problems.length === 0 && kept.intensity === 1000 && kept.radius === 0 && kept.col[0] === 64;
   })());
-check('five valid lights keep four and report over-limit once',
+check('257 valid lights keep 256 and report over-limit once', // re-pinned by PBR-MANYLIGHTS-E (#228): cap 4 -> 256
   (() => {
-    const parsed = M.parsePbrLightsDocument(doc([light(), light(), light(), light(), light()]));
+    const parsed = M.parsePbrLightsDocument(doc(Array.from({ length: 257 }, () => light())));
     return parsed.lights.length === M.PBR_CUSTOM_LIGHTS_MAX
-      && parsed.problems.length === 1 && parsed.problems[0].reason === 'over-limit' && parsed.problems[0].index === 4;
+      && parsed.problems.length === 1 && parsed.problems[0].reason === 'over-limit' && parsed.problems[0].index === 256;
   })());
 check('a document whose items all drop has preset as its source',
   M.pbrLightSourceOf(doc([42])) === 'preset');
@@ -264,8 +264,8 @@ const registry = JSON.parse(read('lib/keyRegistry/key_registry.json'));
 // PIN RE-RECORDED by CAND43-SPEC-CORE (landing integration, 2026-12-13):
 // 2,001 → 2,002 (the 1 speculative sim key, recorded in
 // CAND43_SPEC_CORE_INTEGRATION_RECORD.md), so the count follows to 2002.
-check('the key count is 2,002 in both records',
-  fingerprintRecord.keyCount === 2002 && registry.keyCount === 2002,
+check('the key count is 2,005 in both records',
+  fingerprintRecord.keyCount === 2018 && registry.keyCount === 2018, // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
   `${fingerprintRecord.keyCount} / ${registry.keyCount}`);
 check('the fingerprint record and the registry agree',
   fingerprintRecord.fingerprint === registry.legacyFingerprint.value,

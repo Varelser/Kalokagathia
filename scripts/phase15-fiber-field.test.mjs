@@ -9,10 +9,11 @@
 import { build } from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
-import { unlinkSync } from 'node:fs';
+import {mkdtempSync,  unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.p15-fiber-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'phase15-fiber-field-')), 'bundle.mjs');
 
 let failures = 0;
 function check(label, cond, extra = '') {

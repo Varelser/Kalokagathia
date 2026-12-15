@@ -36,12 +36,13 @@
 // Run: node scripts/layer1-wp10-user-params.test.mjs
 
 import { build } from 'esbuild';
-import { unlinkSync } from 'node:fs';
+import {mkdtempSync,  unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.wp10upa-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'layer1-wp10-user-params-')), 'bundle.mjs');
 let failures = 0;
 let checks = 0;
 const check = (name, cond, detail = '') => {

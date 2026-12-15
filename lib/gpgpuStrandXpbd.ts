@@ -88,6 +88,12 @@ export interface StrandBundleState {
   invMasses: Float32Array;
   /** Per-strand first particle index. */
   strandStart: Int32Array;
+  /** Solver scratch (E03S1A-3): the XPBD lambda arrays, kept
+   *  on the state and reused across steps instead of being
+   *  reallocated at every step. Lazily created by the stepper
+   *  so hand-built states still work. */
+  distLambda?: Float32Array;
+  jointLambda?: Float32Array;
 }
 
 /** Create a bundle at rest: straight strands hanging from their roots. */
@@ -181,8 +187,16 @@ export function stepStrandBundle(
   const segLen = p.segmentLength;
   const stretchAlphaTilde = xpbdAlphaTilde(xpbdAlphaFromStiffness(p.stretchStiffness), dtSub);
   const bendAlphaTilde = xpbdAlphaTilde(xpbdAlphaFromStiffness(p.bendStiffness), dtSub);
-  const distLambda = new Float32Array(state.count);
-  const jointLambda = new Float32Array(state.count);
+  // Scratch reuse (E03S1A-3): allocate once per state, not
+  // once per step.
+  if (!state.distLambda || state.distLambda.length !== state.count) {
+    state.distLambda = new Float32Array(state.count);
+  }
+  if (!state.jointLambda || state.jointLambda.length !== state.count) {
+    state.jointLambda = new Float32Array(state.count);
+  }
+  const distLambda = state.distLambda;
+  const jointLambda = state.jointLambda;
   const [wx, wy, wz] = input.wind;
   const volume = input.volume ?? null;
 

@@ -105,10 +105,22 @@ check(
 );
 check('P-5 rail hides while the shelf drawer is open at ≤640', /\.mg-root\.mg-shelf-open \.mg-rail \{ display: none; \}/.test(css));
 {
+  // STREAM-WIDGET-SHELF (2026-12-10) re-reading of the P-4 pin.
+  // The pin's intent: the stream widget's on-canvas form is fixed
+  // and can never sit on other UI (the original defect had the
+  // pill covering the logotype at top:10/left:10; P-4 moved it to
+  // a top-right dock). The widget no longer floats over the
+  // canvas at all — it is a section inside the shelf's export
+  // cluster — so the fixed form is now pinned by the ABSENCE of
+  // any dock: no .mg-stream-widget rule may remain in styles.css,
+  // the layout root must not mount the widget over the scene,
+  // and the shelf must be what hosts the stream section.
   const widgetRule = css.match(/\.mg-stream-widget \{[^}]*\}/g) || [];
-  const mobileDock = widgetRule.find((r) => r.includes('top: 48px'));
-  check('P-4 stream widget docks top-right below the bar at ≤640', !!mobileDock && mobileDock.includes('right: 46px') && mobileDock.includes('z-index: 40'), JSON.stringify(widgetRule));
-  check('P-4 stream widget no longer docks on the logotype', !widgetRule.some((r) => r.includes('top: 10px')));
+  check('P-4 stream widget has no on-canvas dock rule left', widgetRule.length === 0, JSON.stringify(widgetRule));
+  const layoutSrc = read('components/AppRootLayout.tsx');
+  check('P-4 layout root no longer mounts the stream widget', !layoutSrc.includes('<CanvasStreamWidget'));
+  const chromeSrc = read('components/controlPanelChrome.tsx');
+  check('P-4 shelf hosts the stream section', chromeSrc.includes('<CanvasStreamWidget stream={stream} />'));
 }
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

@@ -35,7 +35,7 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 // ── registry untouched (no new keys in this unit) ──────
 {
   const reg = JSON.parse(readFileSync('lib/keyRegistry/key_registry.json', 'utf8'));
-  check('registry still 2,002 keys', reg.keyCount === 2002); // re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys (the 3 crowd ORCA keys); re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys (the 1 particle sleep speed key); re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys (the 1 PT export format key); re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys (the 1 SPH adaptive grid auto key); re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys (the 1 speculative sim key)
+  check('registry still 2,005 keys', reg.keyCount === 2018); // re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys (the 3 crowd ORCA keys); re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys (the 1 particle sleep speed key); re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys (the 1 PT export format key); re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys (the 1 SPH adaptive grid auto key); re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys (the 1 speculative sim key) // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
 }
 
 // ── mask factor curve ──────────────────────────────────
@@ -134,7 +134,7 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
   const params = M.resolvePbrRenderParams({});
   const buf = M.buildPbrRenderUniformData(scene, params, 0, 64, 64);
   const u32 = new Uint32Array(buf);
-  check('uniform size 560', buf.byteLength === 560 && M.PBR_RENDER_UNIFORM_SIZE === 560);
+  check('uniform size 640', buf.byteLength === 640 && M.PBR_RENDER_UNIFORM_SIZE === 640); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 560 -> 592 // re-pinned by FIX-PBR-SPECULARLEVEL-GL-FIXED (#278): 624 -> 640 (PBR-1 material block appended)
   check('layerMask switch on for the masked scene', u32[136] === 1);
   const buf2 = M.buildPbrRenderUniformData(plain, params, 0, 64, 64);
   check('layerMask switch off otherwise', new Uint32Array(buf2)[136] === 0);

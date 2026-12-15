@@ -11,6 +11,12 @@ import { installBenchSurface, pushBenchFrame, uninstallBenchSurface } from '../l
 import { armGpuTimestampDiag, disarmGpuTimestampDiag } from '../lib/gpuTimestampDiag';
 import { armGpuStateAccounting, disarmGpuStateAccounting } from '../lib/gpuStateAccounting';
 import { orthoZoomForDistance } from '../lib/hudState';
+import {
+  flushRecoveryViewpoint,
+  noteRecoveryViewpoint,
+  registerRecoveryViewpointPort,
+  type RecoveryViewpoint,
+} from '../lib/gpgpuRecoveryStage3';
 
 /**
  * Bench probe (Phase 15, Abyssal C): under ?diag=1 only, feeds
@@ -196,6 +202,64 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
   React.useEffect(() => {
     noteSceneGenerationMounted(sceneGeneration);
   }, [sceneGeneration]);
+  // Third-stage viewpoint port (FIX-GS16-RECOVERY-U3-OFFPAGE):
+  // the live viewpoint's real values live only in the camera
+  // and the controls (U0a inventory), so the main scene
+  // registers closures over them with the recovery layer —
+  // read for the standing snapshot the layer keeps
+  // page-outside, apply for the handover viewpoint a reload
+  // carried back. The camera rig adopts camera moves it did
+  // not cause into its base state, so an applied viewpoint
+  // becomes the scene's viewpoint as-is. Display-only
+  // preview scenes (stateCacheFrameProviderEnabled ===
+  // false) never register, mirroring the sim-time port.
+  React.useEffect(() => {
+    if (stateCacheFrameProviderEnabled === false) return undefined;
+    const unregisterViewpointPort = registerRecoveryViewpointPort({
+      read: (): RecoveryViewpoint | null => {
+        const controls = controlsRef.current;
+        if (!controls) return null;
+        const cam = controls.object as THREE.PerspectiveCamera;
+        return {
+          position: [cam.position.x, cam.position.y, cam.position.z],
+          target: [controls.target.x, controls.target.y, controls.target.z],
+          fov: typeof cam.fov === 'number' ? cam.fov : null,
+          zoom: typeof cam.zoom === 'number' ? cam.zoom : null,
+        };
+      },
+      apply: (v: RecoveryViewpoint): boolean => {
+        const controls = controlsRef.current;
+        if (!controls) return false;
+        const cam = controls.object as THREE.PerspectiveCamera;
+        cam.position.set(v.position[0], v.position[1], v.position[2]);
+        controls.target.set(v.target[0], v.target[1], v.target[2]);
+        if (v.fov !== null && typeof cam.fov === 'number') cam.fov = v.fov;
+        if (v.zoom !== null && typeof cam.zoom === 'number') cam.zoom = v.zoom;
+        cam.updateProjectionMatrix();
+        controls.update();
+        return true;
+      },
+    });
+    // The note / flush triggers ride the controls' own
+    // events ('change' while a gesture moves the camera,
+    // 'end' when it settles) rather than the JSX props:
+    // the props carry the interaction-state wiring and
+    // stay byte-identical to their prior form.
+    const controls = controlsRef.current;
+    const onViewpointChange = (): void => { noteRecoveryViewpoint(); };
+    const onViewpointEnd = (): void => { flushRecoveryViewpoint(); };
+    if (controls) {
+      controls.addEventListener('change', onViewpointChange);
+      controls.addEventListener('end', onViewpointEnd);
+    }
+    return () => {
+      if (controls) {
+        controls.removeEventListener('change', onViewpointChange);
+        controls.removeEventListener('end', onViewpointEnd);
+      }
+      unregisterViewpointPort();
+    };
+  }, [stateCacheFrameProviderEnabled]);
   const safeMode = useSafeMode();
   const adaptiveDpr = React.useMemo(() => {
     const range = getAdaptiveDprRange(effectiveConfig);

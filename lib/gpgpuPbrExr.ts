@@ -22,12 +22,20 @@ export interface ExrChannelData {
   name: string;
   /** One value per pixel, row-major, top row first. */
   data: Float32Array;
+  /** EXR pixel type (unit J): 'half' (1, the default and
+   *  the only type before unit J) or 'float' (2). */
+  pixelType?: 'half' | 'float';
 }
 
 export interface ExrImage {
   width: number;
   height: number;
   channels: ExrChannelData[];
+  /** Extra string header attributes (unit J: the
+   *  cryptomatte attribute set). On encode they are
+   *  written in name order among the built-ins; decode
+   *  returns every string attribute it finds. */
+  attributes?: Record<string, string>;
 }
 
 /** IEEE 754 float32 -> half bits (round to nearest even). */
@@ -108,7 +116,7 @@ export function encodeExr(image: ExrImage): Uint8Array {
   const chlist: number[] = [];
   for (const ch of channels) {
     pushString(chlist, ch.name); chlist.push(0);
-    pushU32(chlist, 1); // pixel type: half
+    pushU32(chlist, ch.pixelType === 'float' ? 2 : 1); // pixel type: half 1 / float 2 (unit J)
     chlist.push(0, 0, 0, 0); // pLinear + reserved
     pushU32(chlist, 1); // x sampling
     pushU32(chlist, 1); // y sampling
@@ -120,6 +128,17 @@ export function encodeExr(image: ExrImage): Uint8Array {
   // increasing y) — not strings. (Verified against the
   // reference reader in ImageMagick/OpenEXR 3.5.4.)
   attribute(bytes, 'compression', 'compression', [0]);
+  // Unit J: caller-supplied string attributes, written in
+  // name order. The built-in attributes are already in
+  // name order and the cryptomatte names sort between
+  // 'compression' and 'dataWindow', so extras go here.
+  const extras = Object.entries(image.attributes ?? {})
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  for (const [name, value] of extras) {
+    const sb: number[] = [];
+    pushString(sb, value);
+    attribute(bytes, name, 'string', sb);
+  }
   const win: number[] = [];
   pushU32(win, 0); pushU32(win, 0); pushU32(win, width - 1); pushU32(win, height - 1);
   attribute(bytes, 'dataWindow', 'box2i', win);
@@ -138,8 +157,12 @@ export function encodeExr(image: ExrImage): Uint8Array {
     const payload: number[] = [];
     for (const ch of channels) {
       for (let x = 0; x < width; x++) {
-        const h = floatToHalfBits(ch.data[y * width + x]);
-        payload.push(h & 0xff, (h >> 8) & 0xff);
+        if (ch.pixelType === 'float') {
+          pushF32(payload, ch.data[y * width + x]);
+        } else {
+          const h = floatToHalfBits(ch.data[y * width + x]);
+          payload.push(h & 0xff, (h >> 8) & 0xff);
+        }
       }
     }
     const chunk: number[] = [];
@@ -180,6 +203,8 @@ export function decodeExr(bytes: Uint8Array): ExrImage {
   };
   let width = 0; let height = 0;
   const channelNames: string[] = [];
+  const channelTypes: number[] = [];
+  const attributes: Record<string, string> = {};
   for (;;) {
     if (bytes[pos] === 0) { pos++; break; }
     const name = readString();
@@ -194,9 +219,15 @@ export function decodeExr(bytes: Uint8Array): ExrImage {
         p++;
         if (n === '') break;
         channelNames.push(n);
+        channelTypes.push(view.getUint32(p, true));
         p += 4 + 4 + 8; // pixel type, pLinear+reserved, sampling x/y
       }
       pos = end;
+    } else if (type === 'string') {
+      let s = '';
+      for (let i = 0; i < size; i++) s += String.fromCharCode(bytes[pos + i]);
+      attributes[name] = s;
+      pos += size;
     } else if (name === 'dataWindow') {
       width = view.getInt32(pos + 8, true) + 1;
       height = view.getInt32(pos + 12, true) + 1;
@@ -206,17 +237,26 @@ export function decodeExr(bytes: Uint8Array): ExrImage {
     }
     void type;
   }
-  const channels: ExrChannelData[] = channelNames.map((name) => ({ name, data: new Float32Array(width * height) }));
+  const channels: ExrChannelData[] = channelNames.map((name, i) => {
+    const ch: ExrChannelData = { name, data: new Float32Array(width * height) };
+    if (channelTypes[i] === 2) ch.pixelType = 'float';
+    return ch;
+  });
   const tableAt = pos;
   for (let y = 0; y < height; y++) {
     const chunkAt = Number(view.getBigUint64(tableAt + y * 8, true));
     let p = chunkAt + 8;
     for (const ch of channels) {
       for (let x = 0; x < width; x++) {
-        ch.data[y * width + x] = halfBitsToFloat(view.getUint16(p, true));
-        p += 2;
+        if (ch.pixelType === 'float') {
+          ch.data[y * width + x] = view.getFloat32(p, true);
+          p += 4;
+        } else {
+          ch.data[y * width + x] = halfBitsToFloat(view.getUint16(p, true));
+          p += 2;
+        }
       }
     }
   }
-  return { width, height, channels };
+  return { width, height, channels, attributes };
 }

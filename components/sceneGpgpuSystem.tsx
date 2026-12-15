@@ -17,6 +17,12 @@ import {
   saveLiveCheckpoint,
 } from '../lib/gpgpuCheckpointBridge';
 import { runDeterministicMeasurement, runDeterministicFrameCapture } from '../lib/gpgpuDeterministicMeasure';
+import {
+  getCanvasRecoveryGeneration,
+  noteCanvasRecoveryFrame,
+  noteCanvasRecoveryLiveHooks,
+  registerCanvasRecoverySimTimePort,
+} from '../lib/gpgpuCanvasRecovery';
 import { resolveTrailAuxLifeSeconds, trailAuxActive } from '../lib/trailAux';
 import { auxRulesEnabled } from '../lib/auxRep';
 import { extractLineageRecords, summarizeAuxRepTexels, summarizeLineageTexels } from '../lib/auxLineageStats';
@@ -162,7 +168,6 @@ import {
   buildRuleEvalFragment,
   classifyLiveRules,
   liveRulesHaveAction,
-  resolveLiveParticleRules,
 } from '../lib/gpgpuParticleRulesLive';
 import { classifyLiveRuleSetHold, liveAggregateVariableNames, liveRuleHoldShouldRun } from '../lib/gpgpuParticleRulesLive';
 import { buildAttrMappingFragment, parseAttrMappings } from '../lib/gpgpuAttrMappings';
@@ -415,6 +420,18 @@ function metaballHoldPathCertified(c: ParticleConfig): boolean {
 
 export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config, isPlaying, posReadbackRef, pointCloudCaptureRef, pyroFeedRef, metaballHoldRef, stateCacheFrameProviderEnabled = true }) => {
   const { gl, camera, scene } = useThree();
+  // Canvas-remount recovery (FIX-GS16-RECOVERY-U2-REBUILD):
+  // the main scene captures the recovery layer's generation
+  // once at mount and tags its live-hooks / frame notes with
+  // it, mirroring the runtime's capture. Preview scenes
+  // (stateCacheFrameProviderEnabled === false) never note,
+  // the same discipline as the frame provider above.
+  const canvasRecoveryMain = stateCacheFrameProviderEnabled !== false;
+  const canvasRecoveryGenRef = useRef<number | null>(null);
+  if (canvasRecoveryGenRef.current === null) {
+    canvasRecoveryGenRef.current = getCanvasRecoveryGeneration();
+  }
+  const canvasRecoveryGen = canvasRecoveryGenRef.current;
   // Phase DH (DA3 path B): the latest frame's simulation targets,
   // published for the ?diag=1 diagnostic hook below. Inert unless
   // the hook is registered (URL parameter), and the ref itself is
@@ -2850,13 +2867,22 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // restore port; the clock is this scene's timeRef. The
   // bridge's frame clock restarts with each mount, like the
   // sim clock itself.
+  // FIX-GS16-RECOVERY-PREVIEW-REGISTRATION: the registration
+  // is gated on the same main-scene identification as the
+  // frame provider above — a display-only preview scene
+  // (stateCacheFrameProviderEnabled === false) never
+  // registers, so its mount cannot take the single slot
+  // over from the main scene (nor null it on unmount), and
+  // it never resets the bridge clock either: the clock
+  // belongs to the registered scene's hooks.
   useEffect(() => {
+    if (!stateCacheFrameProviderEnabled) return undefined;
     resetCheckpointClock();
     const velReadbackRef: { current: Float32Array | null } = { current: null };
     let posBuf: Float32Array | null = null;
     let orientBuf: Float32Array | null = null;
     let stateBBuf: Float32Array | null = null;
-    return registerCheckpointLiveHooks({
+    const unregisterCheckpointLiveHooks = registerCheckpointLiveHooks({
       captureFrame: () => {
         const ctx = diagFrameRef.current;
         if (!ctx) return { error: 'no-frame-yet' };
@@ -2963,7 +2989,33 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         };
       },
     });
-  }, [gl]);
+    // Canvas-remount recovery (FIX-GS16-RECOVERY-U2-REBUILD):
+    // the live-hooks registration is one of C08's three
+    // parts; the note sits right after it lands.
+    if (canvasRecoveryMain) noteCanvasRecoveryLiveHooks(canvasRecoveryGen);
+    // Frozen sim time (FIX-GS16-RECOVERY-U2C-CONSISTENCY):
+    // the recovery layer reads and restores this scene's
+    // sim clock through the owner's own port — the same
+    // closures over timeRef the live hooks above expose,
+    // registered with the recovery layer directly so the
+    // freeze never depends on the checkpoint bridge
+    // (addendum 5 No.4). A rebuilt generation's port
+    // registration is where the layer writes the frozen
+    // value back, before this generation's frames advance
+    // the clock.
+    const unregisterSimTimePort = canvasRecoveryMain
+      ? registerCanvasRecoverySimTimePort(canvasRecoveryGen, {
+          read: () => timeRef.current,
+          write: (value) => {
+            timeRef.current = value;
+          },
+        })
+      : null;
+    return () => {
+      unregisterSimTimePort?.();
+      unregisterCheckpointLiveHooks();
+    };
+  }, [gl, stateCacheFrameProviderEnabled]);
 
   useEffect(() => {
     const canvas = gl.domElement;
@@ -3928,8 +3980,17 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   const mergedPlan = ruleLiveFragment
     ? resolveMergedSupplyPlan(config, texSize)
     : null;
+  // FIX-RULELIVE-SIGNATURE-LIFECYCLE: ruleLiveRules is the
+  // lifecycle-merged list, so the lifecycle document is an
+  // ingredient of every signature keyed on fragments built
+  // from that list (this one, auxrep and raw below). A
+  // lifecycle-only edit (a daemon threshold, a stage rule)
+  // changes the fragment while no other ingredient moves;
+  // without the ingredient the passes keep evaluating the
+  // pre-edit fragment. Placement follows mergedSignature's
+  // convention: right after the predation ingredients.
   const ruleLiveSignature = ruleLiveFragment
-    ? `rep|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${ruleLiveInterval}|${texSize}|merged${mergedPlan?.stripRows ?? 0}${ruleLiveTwoPhase ? '|x2' : ''}|agg:${aggregateBindingsSignature}` + (ruleLiveHoldSafe ? '|hold' : '')
+    ? `rep|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${ruleLiveInterval}|${texSize}|merged${mergedPlan?.stripRows ?? 0}${ruleLiveTwoPhase ? '|x2' : ''}|agg:${aggregateBindingsSignature}` + (ruleLiveHoldSafe ? '|hold' : '')
     : '';
   const ruleEvalPassRef = useRef<GpgpuRuleEvalPass | null>(null);
   const ruleEvalSignatureRef = useRef('');
@@ -4038,8 +4099,12 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       },
     )
     : null;
+  // FIX-RULELIVE-SIGNATURE-LIFECYCLE: the Aux fragment is
+  // built from the same lifecycle-merged list (its set-state
+  // / set-group subset), so the lifecycle document rides
+  // this signature too (see ruleLiveSignature above).
   const auxRepSignature = auxRepFragment
-    ? `auxrep|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${ruleLiveInterval}`
+    ? `auxrep|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${ruleLiveInterval}`
     : '';
   const auxRepPassRef = useRef<GpgpuRuleEvalPass | null>(null);
   const aux2RepPassRef = useRef<GpgpuRuleEvalPass | null>(null);
@@ -4088,8 +4153,12 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       aggregatesAvailable: aggregateBindings.length > 0,
     },
   );
+  // FIX-RULELIVE-SIGNATURE-LIFECYCLE: the attribute-write
+  // fragment is built from the same lifecycle-merged list
+  // (its set-attr subset), so the lifecycle document rides
+  // this signature too (see ruleLiveSignature above).
   const ruleAttrWriteSignature = ruleAttrWriteFragment
-    ? `raw|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${texSize}|agg:${aggregateBindingsSignature}`
+    ? `raw|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${texSize}|agg:${aggregateBindingsSignature}`
     : '';
   const ruleAttrWritePassRef = useRef<GpgpuAttrDynPass | null>(null);
   const ruleAttrWriteSignatureRef = useRef('');
@@ -4116,8 +4185,13 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // the empty binding, as the pass's contract records.
   const ruleVelFxFragments = buildRuleVelEffectsFragments(config);
   const ruleVelFxStands = ruleVelEffectsActive(config);
+  // FIX-FX-LIFECYCLE-MERGE: the fx fragments are built
+  // from the lifecycle-merged list (lib/gpgpuRuleVelEffects.ts
+  // resolves resolveLiveRulesWithLifecycle), so the
+  // lifecycle document rides this signature too (see
+  // ruleLiveSignature above).
   const ruleVelFxSignature = ruleVelFxFragments && ruleVelFxStands
-    ? `fxv|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${texSize}|agg:${aggregateBindingsSignature}` + (ruleLiveHoldSafe ? '|hold' : '')
+    ? `fxv|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${texSize}|agg:${aggregateBindingsSignature}` + (ruleLiveHoldSafe ? '|hold' : '')
     : '';
   const ruleVelFxPassRef = useRef<GpgpuRuleVelEffectsPass | null>(null);
   const ruleVelFxSignatureRef = useRef('');
@@ -4141,8 +4215,14 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // an activation re-bakes the morph target with the
   // triggered particles fractured. Without a fracture rule
   // there is no readback and no cost.
+  // FIX-RULELIVE-SIGNATURE-LIFECYCLE: the classification
+  // runs over ruleLiveRules — the same lifecycle-merged
+  // list the REP fragment is built from. It previously ran
+  // over the pre-merge user list, so a fracture rule that
+  // exists only as a lifecycle stage never started the
+  // readback even though the REP set its fracture bit.
   const ruleLiveHasFracture = !!ruleLiveFragment && classifyLiveRules(
-    resolveLiveParticleRules(config.gpgpuParticleRulesLive ?? ''),
+    ruleLiveRules,
     {
       names: config.gpgpuAttrNames,
       names2: config.gpgpuAttrNames2,
@@ -4254,6 +4334,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     // the runtime's applier reaches the Orient pass through
     // this getter (the ref itself is declared above).
     getOrientPass: () => orientPassRef.current,
+    // Canvas-remount recovery (FIX-GS16-RECOVERY-U2-REBUILD):
+    // the runtime notes seed / applier / context events to
+    // the recovery layer only for the main scene.
+    stateCacheFrameProviderEnabled,
   });
   const {
     rtRef,
@@ -7019,6 +7103,23 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     // checkpoint meta section — noted here, at the step's
     // tail, where the completed frame is published.
     noteCheckpointFrame(dt);
+
+    // Canvas-remount recovery (FIX-GS16-RECOVERY-U2-REBUILD):
+    // a completed frame is the only C10 / C11 evidence the
+    // recovery layer accepts (never a readback — #259 V0).
+    // The note is an O(1) phase check inside the layer and
+    // a no-op unless this generation is being rebuilt. The
+    // evidence passed with it is the state fingerprint /
+    // position statistics readable here at the frame tail
+    // (addendum 1 §1): the sim clock and the checkpoint
+    // clock's count of substeps that actually ran — C11
+    // requires them to advance past the C10 frame's.
+    if (canvasRecoveryMain) {
+      noteCanvasRecoveryFrame(canvasRecoveryGen, {
+        simTimeSec: timeRef.current,
+        totalSubsteps: getCheckpointClock().totalSubsteps,
+      });
+    }
 
     // GS-06: on a reseeding firing frame the frame-end state
     // already sits in the input targets, so the orientation

@@ -3,10 +3,15 @@
 // and the recipe-form shape assets. Run from the project
 // root on the mini lane.
 import { build } from 'esbuild';
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 
-const entry = 'scripts/.shape-graph-entry.ts';
+const TMPD = mkdtempSync(join(tmpdir(), 'layer1-shape-graph-'));
+process.on('exit', () => { try { rmSync(TMPD, { recursive: true, force: true }); } catch {} });
+const entry = join(TMPD, 'entry.ts');
 writeFileSync(entry, `
 export {
   PIPELINE_VALUE_TYPES, PIPELINE_NODE_DEFINITIONS, PIPELINE_IMPLICIT_CONVERSIONS,
@@ -19,8 +24,8 @@ export {
 } from '${process.cwd()}/lib/gpgpuShapeGraph';
 export { APP_STATE_DEFAULT_GPGPU } from '${process.cwd()}/lib/appStateDefaultGpgpu';
 `);
-await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', outfile: 'scripts/.shape-graph-bundle.mjs' });
-const M = await import('./.shape-graph-bundle.mjs');
+await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', outfile: join(TMPD, 'bundle.mjs') });
+const M = await import(pathToFileURL(join(TMPD, 'bundle.mjs')).href);
 
 let pass = 0, fail = 0;
 const ok = (cond, label) => { if (cond) { pass += 1; } else { fail += 1; console.log('FAIL:', label); } };

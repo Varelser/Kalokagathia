@@ -21,12 +21,13 @@
 //      in rotData, never NaN; a finite unnormalised
 //      quaternion still normalises as before.
 import { build } from 'esbuild';
-import { unlinkSync } from 'node:fs';
+import {mkdtempSync,  unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.fix-s3-ingest-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'fix-s3-ingest-finiteness-')), 'bundle.mjs');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);

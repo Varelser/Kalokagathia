@@ -142,6 +142,10 @@ export interface BvhInstance {
   /** Rotation around Y, radians. */
   rotY: number;
   scale: number;
+  /** Phase B unit K: index into the install's material
+   *  records, or undefined for the scene material. Packed
+   *  into the instance texel's free .z slot (-1 = none). */
+  mat?: number;
 }
 
 export interface PackedTlas {
@@ -170,7 +174,7 @@ export function buildTlas(instances: BvhInstance[], rootMin: BvhVec3, rootMax: B
   tlas.order.forEach((ii, slot) => {
     const inst = instances[ii];
     instData.set([inst.pos[0], inst.pos[1], inst.pos[2], inst.scale], slot * 8);
-    instData.set([Math.cos(inst.rotY), Math.sin(inst.rotY), 0, 0], slot * 8 + 4);
+    instData.set([Math.cos(inst.rotY), Math.sin(inst.rotY), inst.mat ?? -1, 0], slot * 8 + 4);
   });
   return {
     topData: packNodes(tlas.nodes, BVH_TOP_TEXELS),

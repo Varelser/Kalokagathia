@@ -140,6 +140,7 @@ const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 }
 
 
+
 // ── E01-1: degenerate F must not collapse the splat ──────────
 // svd3 used to return a zero U column for sig <= 1e-5, so the
 // SIGMA_MIN clamp was defeated and the axis mapped to zero.
@@ -169,6 +170,56 @@ const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
   ok('E01-2: tiny matrix reconstructs from its eigendecomposition', matClose(rec, A, 1e-27));
   const offDiag = Math.max(Math.abs(eig.vectors[1]), Math.abs(eig.vectors[3]));
   ok('E01-2: tiny matrix eigenvectors are rotated, not identity', offDiag > 0.1, `off=${offDiag}`);
+}
+
+// ── E01-3/-4: quaternion defense + canonical eigen order ─────
+{
+  const refl = M.mat3ToQuat([1, 0, 0, 0, 1, 0, 0, 0, -1]);
+  ok('E01-3: reflection input yields a finite unit quaternion',
+    refl.every(Number.isFinite) && Math.abs(Math.hypot(...refl) - 1) < 1e-9, `q=${refl}`);
+  const nan = M.mat3ToQuat([Number.NaN, 0, 0, 0, 1, 0, 0, 0, 1]);
+  ok('E01-3: NaN input yields the identity quaternion',
+    nan[0] === 0 && nan[1] === 0 && nan[2] === 0 && nan[3] === 1, `q=${nan}`);
+  const e = M.eigSym3([2, 0, 0, 0, 5, 0, 0, 0, 3]);
+  let signsOk = true;
+  for (let col = 0; col < 3; col++) {
+    const c = [e.vectors[col], e.vectors[3 + col], e.vectors[6 + col]];
+    const lead = c.reduce((acc, x) => (Math.abs(x) > Math.abs(acc) ? x : acc), c[0]);
+    if (lead < 0) signsOk = false;
+  }
+  ok('E01-4: eigenvector signs are canonical (largest component positive)',
+    signsOk && e.values[0] === 2 && e.values[1] === 5 && e.values[2] === 3,
+    `values=${e.values} vectors=${e.vectors}`);
+}
+
+// ── E01-4 (fix-20261214): a non-diagonal case where the sign
+// actually flips. The diagonal case above cannot distinguish
+// the canonicalization (the raw Jacobi vectors are already
+// canonical there). The matrix below was measured against the
+// pre-canonicalization form (probe on the current tree,
+// 2026-12-14): its column 1 comes back with lead component
+// -0.6026, so the sign check below FAILS there and passes only
+// once E01-4's canonicalization is in place. The eigenvalues
+// are well separated (2.64, -0.71, -1.29), so this is not a
+// near-tie artifact. The reconstruction (the covariance the
+// column represents) is unchanged by the flip. This is also
+// the shape of the discontinuity the 2026-12-14 declaration
+// records: when two components of a column nearly tie in
+// magnitude, a tiny input change swaps which component leads
+// and the column's sign flips.
+{
+  const A = [1.536872, 1.117739, -1.113999, 1.117739, -0.470798, -0.844642, -1.113999, -0.844642, -0.425688];
+  const e = M.eigSym3(A);
+  let signsOk = true;
+  for (let col = 0; col < 3; col++) {
+    const cc = [e.vectors[col], e.vectors[3 + col], e.vectors[6 + col]];
+    const lead = cc.reduce((acc, x) => (Math.abs(x) > Math.abs(acc) ? x : acc), cc[0]);
+    if (lead < 0) signsOk = false;
+  }
+  ok('E01-4: non-diagonal eigenvector signs are canonical (a column actually flips)',
+    signsOk, `vectors=${e.vectors}`);
+  const rec = matMul(matMul(e.vectors, [e.values[0], 0, 0, 0, e.values[1], 0, 0, 0, e.values[2]]), transpose(e.vectors));
+  ok('E01-4: non-diagonal reconstruction is unchanged by the flip', matClose(rec, A, 1e-9));
 }
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`);

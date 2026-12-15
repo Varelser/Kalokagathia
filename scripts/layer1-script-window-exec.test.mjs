@@ -2,13 +2,14 @@
 // bridge protocol extension, the host orchestration
 // (inputs, run, summary, disposal) with a fake runner.
 import { build } from 'esbuild';
-import { writeFileSync, unlinkSync } from 'node:fs';
+import {mkdtempSync,  writeFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(ROOT, 'scripts', `.sw-entry-${process.pid}.ts`);
-const BUNDLE = join(ROOT, 'scripts', `.sw-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'layer1-script-window-exec-')), 'bundle.mjs');
 writeFileSync(ENTRY, `
 export { isScriptBakeWindowClientMessage, isScriptBakeWindowHostMessage } from ${JSON.stringify(join(ROOT, 'lib/scriptBakeWindow.ts'))};
 export { buildScriptBakeInputsForConfig, executeScriptBakeRun, summarizeScriptBakeResult, texSizeForScriptBake } from ${JSON.stringify(join(ROOT, 'lib/gpgpuScriptBakeHost.ts'))};

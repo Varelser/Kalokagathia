@@ -4,9 +4,14 @@
 // registry (profiles + validation). Run from the project
 // root on the mini lane.
 import { build } from 'esbuild';
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-const entry = 'scripts/.unification-entry.ts';
+const TMPD = mkdtempSync(join(tmpdir(), 'layer1-unification-'));
+process.on('exit', () => { try { rmSync(TMPD, { recursive: true, force: true }); } catch {} });
+const entry = join(TMPD, 'entry.ts');
 writeFileSync(entry, `
 export {
   parseXpbdGoals, serializeXpbdGoals, evaluateXpbdGoal, applyXpbdGoals, tetSignedVolume,
@@ -16,8 +21,8 @@ export {
 } from '${process.cwd()}/lib/solverFamilyRegistry';
 export { APP_STATE_DEFAULT_GPGPU } from '${process.cwd()}/lib/appStateDefaultGpgpu';
 `);
-await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', outfile: 'scripts/.unification-bundle.mjs' });
-const M = await import('./.unification-bundle.mjs');
+await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', outfile: join(TMPD, 'bundle.mjs') });
+const M = await import(pathToFileURL(join(TMPD, 'bundle.mjs')).href);
 
 let pass = 0, fail = 0;
 const ok = (cond, label) => { if (cond) { pass += 1; } else { fail += 1; console.log('FAIL:', label); } };

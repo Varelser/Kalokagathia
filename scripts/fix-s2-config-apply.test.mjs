@@ -5,13 +5,14 @@
 // reset the rest of the script configuration
 // (review S2 #8).
 import { build } from 'esbuild';
-import { writeFileSync, unlinkSync } from 'node:fs';
+import {mkdtempSync,  writeFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(ROOT, 'scripts', `.fix-s2-config-entry-${process.pid}.ts`);
-const BUNDLE = join(ROOT, 'scripts', `.fix-s2-config-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'fix-s2-config-apply-')), 'bundle.mjs');
 writeFileSync(ENTRY, `export { GpgpuScriptBakeStore } from ${JSON.stringify(join(ROOT, 'lib/gpgpuScriptBake.ts'))};`);
 await build({ entryPoints: [ENTRY], bundle: true, platform: 'node', format: 'esm', outfile: BUNDLE, logLevel: 'silent' });
 const { GpgpuScriptBakeStore } = await import(pathToFileURL(BUNDLE).href);

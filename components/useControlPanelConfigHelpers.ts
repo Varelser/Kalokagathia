@@ -3,6 +3,11 @@ import type { Layer2Type, ParticleConfig } from '../types';
 import { normalizeParticleContrast } from '../lib/appState';
 import { getUiLanguageNow, uiLocale } from '../lib/i18n';
 import { type ScreenFxPreset } from './controlPanelParts';
+import {
+  scriptBakeBelongsTo,
+  type GpgpuScriptConfigSlice,
+  type ScriptBakeProvenance,
+} from '../lib/gpgpuScriptBake';
 
 type LayerLockState = { layer1: boolean; layer2: boolean; layer3: boolean };
 
@@ -78,6 +83,36 @@ export function useControlPanelConfigHelpers({
       return;
     }
     setConfig((prev) => ({ ...prev, ...preset.values }));
+  };
+
+  // FIX-MED-BAKE-HOST-COMPLETION-BELONGS (#250): the script
+  // bake host's completion stamp, guarded by the same
+  // belonging judgment the store uses (scriptBakeBelongsTo,
+  // lib/gpgpuScriptBake.ts). The comparison runs inside
+  // setConfig's functional form, so it reads the LATEST
+  // standing config — never a render-time snapshot: a bake
+  // whose source / target / seed was swapped mid-flight, or
+  // that finishes while the script stands disabled, leaves
+  // the standing config's output hash untouched. Returning
+  // `prev` unchanged keeps a refused stamp a true no-op.
+  const stampScriptBakeOutputHash = (outputHash: string, provenance: ScriptBakeProvenance) => {
+    if (isPublicLibrary) {
+      return;
+    }
+    setConfig((prev) => {
+      const current: GpgpuScriptConfigSlice = {
+        gpgpuScriptEnabled: prev.gpgpuScriptEnabled,
+        gpgpuScriptTarget: prev.gpgpuScriptTarget,
+        gpgpuScriptSource: prev.gpgpuScriptSource,
+        gpgpuScriptSeed: prev.gpgpuScriptSeed,
+        gpgpuScriptFormatVersion: prev.gpgpuScriptFormatVersion,
+        gpgpuScriptOutputHash: prev.gpgpuScriptOutputHash,
+      };
+      if (!scriptBakeBelongsTo(current, provenance, provenance.seed ?? prev.gpgpuScriptSeed)) {
+        return prev;
+      }
+      return { ...prev, gpgpuScriptOutputHash: outputHash };
+    });
   };
 
   const applyPerformancePreset = (mode: 'editing' | 'balanced' | 'cinematic') => {
@@ -246,6 +281,7 @@ export function useControlPanelConfigHelpers({
     applyScreenFxPreset,
     formatPresetDate,
     lockedPanelClass,
+    stampScriptBakeOutputHash,
     updateConfig,
     updateLayer1Array,
     updateLayerArray,

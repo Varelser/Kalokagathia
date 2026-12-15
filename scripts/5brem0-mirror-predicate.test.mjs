@@ -7,12 +7,13 @@
 // variant alone and for the emitter list combined with
 // each give-back variant.
 import { build } from 'esbuild';
-import { unlinkSync } from 'node:fs';
+import { unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const ROOT = process.cwd();
-const BUNDLE = join(ROOT, 'scripts', `.5brem0-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), '5brem0-')), 'bundle.mjs');
 await build({
   stdin: {
     contents: [

@@ -66,10 +66,11 @@
 import { build } from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
-import { readFileSync, unlinkSync } from 'node:fs';
+import {mkdtempSync,  readFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.layer1-chroma-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'layer1-chroma-core-edge-')), 'bundle.mjs');
 
 let failures = 0;
 function check(label, cond, extra = '') {

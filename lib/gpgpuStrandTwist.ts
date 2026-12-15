@@ -64,6 +64,10 @@ export interface StrandTwistState {
   omega: Float32Array;
   /** Per-strand first particle index. */
   strandStart: Int32Array;
+  /** Stepper scratch (E03S2A-3): per-strand accelerations,
+   *  reused across steps instead of reallocated per call.
+   *  Lazily created by the stepper. */
+  accelScratch?: Float32Array;
 }
 
 /** Create a twist state at rest (all angles and velocities zero). */
@@ -146,7 +150,11 @@ export function stepStrandTwist(
   }
   const dtSub = dt / substeps;
   const invJ = 1 / J;
-  const accel = new Float32Array(per);
+  // Scratch reuse (E03S2A-3).
+  if (!state.accelScratch || state.accelScratch.length !== per) {
+    state.accelScratch = new Float32Array(per);
+  }
+  const accel = state.accelScratch;
 
   for (let sub = 0; sub < substeps; sub++) {
     for (let s = 0; s < state.strandStart.length; s++) {

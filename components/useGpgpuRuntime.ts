@@ -75,6 +75,14 @@ import {
   subscribeGpuDeviceHealth,
 } from '../lib/gpuDeviceHealth';
 import { createWebglRestoreScheduler } from '../lib/webglContextRecovery';
+import { WEBGL_RESTORE_DEADLINE_MS } from '../lib/webglContextRecovery';
+import {
+  getCanvasRecoveryGeneration,
+  noteCanvasRecoveryApplier,
+  noteCanvasRecoveryContextLost,
+  noteCanvasRecoveryContextRestored,
+  noteCanvasRecoverySeed,
+} from '../lib/gpgpuCanvasRecovery';
 import { useDebouncedValue, TERRAIN_EROSION_DEBOUNCE_MS } from '../lib/useDebouncedValue';
 import {
   initWebGPUCompute,
@@ -822,6 +830,15 @@ type UseGpgpuRuntimeArgs = {
    * first run instead (components/gpgpuOrientPass.ts).
    */
   getOrientPass?: () => GpgpuOrientPass | null;
+  /**
+   * Mirrors the scene's prop of the same name (FIX-GS16-
+   * RECOVERY-U2-REBUILD): only the main scene's runtime
+   * speaks to the canvas-remount recovery layer — preview
+   * scenes pass false, exactly as they already decline the
+   * state-cache frame provider, so their seed / applier /
+   * context events can never pose as the main generation's.
+   */
+  stateCacheFrameProviderEnabled?: boolean;
 };
 
 /**
@@ -1066,7 +1083,21 @@ export function buildMorphBakeData(
   return baked;
 }
 
-export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpuRuntimeArgs): GpgpuRuntimeRefs {
+export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCacheFrameProviderEnabled }: UseGpgpuRuntimeArgs): GpgpuRuntimeRefs {
+  // Canvas-remount recovery (FIX-GS16-RECOVERY-U2-REBUILD):
+  // the main scene's runtime captures the recovery layer's
+  // scene generation once, at first render, and tags every
+  // note with the captured value — after a remount the new
+  // runtime captures the new generation, and this tree's
+  // late signals keep the retired tag, so they can never
+  // act on the new generation (C12). Preview runtimes
+  // (stateCacheFrameProviderEnabled === false) never note.
+  const canvasRecoveryMain = stateCacheFrameProviderEnabled !== false;
+  const canvasRecoveryGenRef = useRef<number | null>(null);
+  if (canvasRecoveryGenRef.current === null) {
+    canvasRecoveryGenRef.current = getCanvasRecoveryGeneration();
+  }
+  const canvasRecoveryGen = canvasRecoveryGenRef.current;
   const rtRef = useRef<{
     posA: THREE.WebGLRenderTarget;
     posB: THREE.WebGLRenderTarget;
@@ -1266,6 +1297,13 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     wgVel: Float32Array,
     morphData: Float32Array | null,
     morphNormalData: Float32Array | null,
+    // Called once, when this init's completion lands for
+    // the current generation (success or the failure
+    // settle) — never for a superseded init. The seed
+    // effect passes its Canvas-recovery seed note here so
+    // the note stands only after initialization completes
+    // (addendum 1 §1, C08's arrival point).
+    onSettled?: () => void,
   ): void => {
     const initGen = ++webgpuInitGenRef.current;
     webgpuInitInFlightRef.current = true;
@@ -1279,6 +1317,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
         return;
       }
       noteGpgpuBackendSettled(getSceneGeneration());
+      onSettled?.();
       webgpuStateRef.current = state;
       // Phase 28 (9-5): hand the new state the current attribute
       // bake, if one exists — the bake effect may have run while
@@ -1314,6 +1353,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       // until the next reseed (audit 2-1).
       console.error('[gpgpu] WebGPU compute init failed; continuing on the WebGL path.', err);
       noteGpgpuBackendSettled(getSceneGeneration());
+      onSettled?.();
     });
   };
 
@@ -1797,6 +1837,17 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
     // buffers — but it must still settle the backend wait, or
     // the deterministic renderer waits forever. A seed that
     // does select it initializes exactly as before.
+    // Canvas-remount recovery (FIX-GS16-RECOVERY-U2-REBUILD):
+    // the seed effect's run is one of C08's three parts, and
+    // the seed mark stands only after initialization
+    // completes (addendum 1 §1: C08 is taken at capacity /
+    // format / link / initialization completion, not at the
+    // allocation request). On the WebGPU path the init is
+    // async, so the note is deferred to that init's
+    // completion (the startWebgpuInit callback below); on
+    // the WebGL path the seed body is the initialization
+    // and it has fully run by the tail note further down.
+    let seedNoteDeferred = false;
     if (resolveWebgpuInitGate(config, detectWebgpuEnvironmentSupported()).shouldInitialize) {
       const wgPos = posData.slice() as Float32Array;
       const wgVel = velData.slice() as Float32Array;
@@ -1805,10 +1856,17 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       const wgMorph = buildMorphBakeData(config, texSize);
       // Phase X3: the companion normal cloud travels with the target
       // cloud so the WGSL velocity pass can run the OBJ normal kick.
-      startWebgpuInit(wgPos, wgVel, wgMorph ? wgMorph.data : null, wgMorph ? wgMorph.normalData : null);
+      seedNoteDeferred = true;
+      startWebgpuInit(wgPos, wgVel, wgMorph ? wgMorph.data : null, wgMorph ? wgMorph.normalData : null, () => {
+        if (canvasRecoveryMain) noteCanvasRecoverySeed(canvasRecoveryGen);
+      });
     } else {
       noteGpgpuBackendSettled(getSceneGeneration());
     }
+
+    // The recovery layer only counts the note while the
+    // captured generation is the one being rebuilt.
+    if (!seedNoteDeferred && canvasRecoveryMain) noteCanvasRecoverySeed(canvasRecoveryGen);
 
     return () => {
       // Any init still in flight is now stale; its late
@@ -1987,16 +2045,35 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       .getExtension('WEBGL_lose_context');
     const restoreScheduler = createWebglRestoreScheduler({
       requestRestore: () => {
+        // Generation discipline (FIX-GS16-RECOVERY-U2-REBUILD,
+        // C12): once the recovery layer has retired this
+        // generation, stop asking the browser to restore the
+        // old context — the remount replaces it.
+        if (canvasRecoveryMain && canvasRecoveryGen !== getCanvasRecoveryGeneration()) return;
         loseContextExt?.restoreContext();
       },
+      // The fixation's deadline (FIX-GS16-RECOVERY-U1-DEADLINE;
+      // addendum 2 §1): the ladder is cut off at 30 s from
+      // the detection. onGiveUp stays unconnected — the
+      // second stage's start is the recovery layer's own
+      // deadline (armed by the note in onLost below), never
+      // this scheduler's give-up.
+      deadlineMs: WEBGL_RESTORE_DEADLINE_MS,
     });
     const onLost = (event: Event) => {
       event.preventDefault();
       reportWebglContextLost();
+      if (canvasRecoveryMain) noteCanvasRecoveryContextLost(canvasRecoveryGen);
       restoreScheduler.contextLost();
     };
     const onRestored = () => {
       restoreScheduler.contextRestored();
+      // Generation discipline (C12): a restored that belongs
+      // to a retired generation must not act on the new one —
+      // no banner change, no recovery nonce (a nonce bump
+      // would re-run this tree's seed against the new
+      // generation's pool).
+      if (canvasRecoveryMain && noteCanvasRecoveryContextRestored(canvasRecoveryGen) === 'stale') return;
       reportWebglContextRestored();
       setGpuRecoveryNonce((n) => n + 1);
     };
@@ -2058,7 +2135,16 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
   // posture: every check runs BEFORE any target is written,
   // and q is never dropped silently: no place for the q,
   // no apply.
-  useEffect(() => registerStateCacheInitialStateApplier(({ texSize: dataTexSize, initialData }) => {
+  useEffect(() => {
+    // FIX-GS16-RECOVERY-PREVIEW-REGISTRATION: the applier
+    // registration is gated on the same main-scene
+    // identification as the recovery notes below — a
+    // display-only preview scene
+    // (stateCacheFrameProviderEnabled === false) never
+    // registers, so its mount cannot take the single slot
+    // over from the main scene (nor null it on unmount).
+    if (stateCacheFrameProviderEnabled === false) return undefined;
+    const unregisterStateCacheApplier = registerStateCacheInitialStateApplier(({ texSize: dataTexSize, initialData }) => {
     if (dataTexSize !== texSize) {
       return {
         ok: false,
@@ -2265,7 +2351,15 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass }: UseGpgpu
       }
     }
     return { ok: true };
-  }), [gl, texSize, config, getOrientPass]);
+    });
+    // Canvas-remount recovery (FIX-GS16-RECOVERY-U2-REBUILD):
+    // the applier's registration is one of C08's three parts.
+    // The note sits right after the registration, so it can
+    // only be counted once this generation's applier is the
+    // live one.
+    if (canvasRecoveryMain) noteCanvasRecoveryApplier(canvasRecoveryGen);
+    return unregisterStateCacheApplier;
+  }, [gl, texSize, config, getOrientPass, stateCacheFrameProviderEnabled]);
 
   // Aux chain pools (Phase W1): allocated only while the configured
   // chain depth reaches them — depth 1 (the default) allocates

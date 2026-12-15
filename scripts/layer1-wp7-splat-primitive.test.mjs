@@ -39,12 +39,13 @@
 // file pins the string / numeric / plan level.
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
-import { readFileSync, unlinkSync } from 'node:fs';
+import {mkdtempSync,  readFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.wp7c1-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'layer1-wp7-splat-primitive-')), 'bundle.mjs');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);
@@ -218,7 +219,7 @@ try {
   check('fingerprint record carries the six splat keys (1899 total)',
     ['gpgpuSplatEnabled', 'gpgpuSplatScale', 'gpgpuSplatOpacity', 'gpgpuSplatColor',
       'gpgpuSplatScaleAttr', 'gpgpuSplatOpacityAttr']
-      .every((k) => record.keys.includes(k)) && record.keyCount === 2002,
+      .every((k) => record.keys.includes(k)) && record.keyCount === 2018, // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
     `keyCount=${record.keyCount}`);
 
   // ── (f) plan wiring ────────────────────────────────────

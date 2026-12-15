@@ -127,6 +127,7 @@ import {
 import { resolveLayeredPbrMaterial, resolveLayeredPbrMaterialParts } from './gpgpuMaterialLayers';
 import { computeParticleLayerMaterials } from './gpgpuMaterialLayerMasks';
 import { parsePbrLightsDocument } from './gpgpuPbrLights';
+import { buildEnvMipChain } from './gpgpuPbrHdr';
 import {
   getOrCreateComputePipeline,
   type PipelineCacheDevice,
@@ -152,11 +153,17 @@ export interface PbrRenderConfigLike extends PbrConfigLike {
   gpgpuPbrTexMode?: string;
   gpgpuPbrTexScale?: number;
   gpgpuPbrTexStrength?: number;
+  /** Phase B unit B: image texture (albedo modulation). */
+  gpgpuPbrImageTexture?: boolean;
+  gpgpuPbrImageTextureScale?: number;
+  gpgpuPbrEnvImage?: boolean;
   gpgpuPbrRenderAdaptive?: boolean;
   gpgpuPbrRenderAdaptiveTau?: number;
   gpgpuPbrRenderDenoise?: boolean;
   /** (24): BVH geometry path (mesh instances) in the PT renderer. */
   gpgpuPbrRenderBvh?: boolean;
+  gpgpuPbrBvhMaterials?: boolean;
+  gpgpuPbrCausticParticles?: boolean;
   /** (24): strand curves as PT geometry (needs the BVH path). */
   gpgpuPbrRenderStrandCurves?: boolean;
   /** PBR-W2 bundle B: hair material (Chiang 2016); tilt in degrees. */
@@ -175,6 +182,11 @@ export interface PbrRenderConfigLike extends PbrConfigLike {
   gpgpuPbrFogColor?: string;
   gpgpuPbrFogDensity?: number;
   gpgpuPbrFogAnisotropy?: number;
+  gpgpuPbrFogGrid?: boolean;
+  gpgpuPbrManyLights?: boolean;
+  gpgpuPbrEmissive?: boolean;
+  gpgpuPbrEmissiveColor?: string;
+  gpgpuPbrEmissiveIntensity?: number;
 }
 
 export interface PbrRenderParams {
@@ -268,6 +280,31 @@ export interface PbrRenderExtensions {
   texScale: number;
   /** B7: pattern-cell albedo factor (the prototype's texB). */
   texStrength: number;
+  /** Phase B unit B: image texture stands (albedo modulation
+   *  by a user image; the image itself arrives through the
+   *  renderer's setAlbedoImage, never through the config). */
+  imageTexture: boolean;
+  /** Phase B unit B: image texture UV repeat scale. */
+  imageTexScale: number;
+  /** Phase B unit C: HDRI environment image stands (the
+   *  image itself arrives through the renderer's
+   *  setEnvironmentImage, never through the config). */
+  envImage: boolean;
+  /** Phase B unit D: the mesh sphere emits (Le term plus,
+   *  when a light slot is free, registration as a sampled
+   *  light). */
+  emissive: boolean;
+  /** Phase B unit D: emission colour (linear RGB). */
+  emissiveColor: [number, number, number];
+  /** Phase B unit D: emission intensity (radiance scale). */
+  emissiveIntensity: number;
+  /** Phase B unit E (#228): the many-lights path stands;
+   *  the kernel samples the lights texture instead of this
+   *  writer's uniform array. Unit D's registration condition
+   *  (in the uniform writer below) reads this flag: while it
+   *  stands there is no emissive registration, which is what
+   *  keeps the registration invariant. */
+  manyLights: boolean;
   /** B2: variance-based adaptive sampling stands. */
   adaptive: boolean;
   /** B2: relative standard-error threshold for more samples. */
@@ -284,6 +321,8 @@ export interface PbrRenderExtensions {
   restir: boolean;
   /** (24): BVH geometry path stands (mesh instances via TLAS/BLAS). */
   bvh: boolean;
+  bvhMaterials: boolean;
+  causticParticles: boolean;
   /** (24): strand curves stand as PT geometry (curve BLAS). */
   strandCurves: boolean;
   /** B9: caustic mode ('approx' = the Phase C analytic term). */
@@ -300,6 +339,9 @@ export interface PbrRenderExtensions {
   fogDensity: number;
   /** B5: Henyey-Greenstein anisotropy g. */
   fogAnisotropy: number;
+  /** Phase B unit G: the fog density comes from the
+   * particle grid density field (heterogeneous medium). */
+  fogGrid: boolean;
 }
 
 /** Every extension off = the Phase C behaviour. */
@@ -308,6 +350,12 @@ export const PBR_RENDER_EXTENSIONS_OFF: PbrRenderExtensions = {
   sssRadius: 1.2,
   texMode: 'none',
   texScale: 2,
+  imageTexture: false,
+  imageTexScale: 1,
+  envImage: false,
+  emissive: false,
+  emissiveColor: [1, 1, 1],
+  emissiveIntensity: 1,
   texStrength: 0.35,
   adaptive: false,
   adaptiveTau: 0.03,
@@ -317,6 +365,8 @@ export const PBR_RENDER_EXTENSIONS_OFF: PbrRenderExtensions = {
   cryptomatte: false,
   restir: false,
   bvh: false,
+  bvhMaterials: false,
+  causticParticles: false,
   strandCurves: false,
   causticMode: 'approx',
   causticScale: 1450,
@@ -325,6 +375,8 @@ export const PBR_RENDER_EXTENSIONS_OFF: PbrRenderExtensions = {
   fogColor: hexToLinearRgb(PBR_RENDER_FOG_COLOR_HEX),
   fogDensity: 0.03,
   fogAnisotropy: 0,
+  fogGrid: false,
+  manyLights: false,
 };
 
 export function normalizePbrTexMode(value: unknown): PbrRenderTexMode {
@@ -348,6 +400,12 @@ export function resolvePbrRenderExtensions(config: PbrRenderConfigLike): PbrRend
     sssRadius: clamp(config.gpgpuPbrSssRadius ?? 1.2, 0.05, 10),
     texMode: normalizePbrTexMode(config.gpgpuPbrTexMode),
     texScale: clamp(config.gpgpuPbrTexScale ?? 2, 0.1, 20),
+    imageTexture: config.gpgpuPbrImageTexture === true,
+    imageTexScale: clamp(config.gpgpuPbrImageTextureScale ?? 1, 0.05, 20),
+    envImage: config.gpgpuPbrEnvImage === true,
+    emissive: config.gpgpuPbrEmissive === true,
+    emissiveColor: hexToLinearRgb(config.gpgpuPbrEmissiveColor ?? '#ffffff'),
+    emissiveIntensity: clamp(config.gpgpuPbrEmissiveIntensity ?? 1, 0, 8),
     texStrength: clamp(config.gpgpuPbrTexStrength ?? 0.35, 0, 1),
     adaptive: config.gpgpuPbrRenderAdaptive === true,
     adaptiveTau: clamp(config.gpgpuPbrRenderAdaptiveTau ?? 0.03, 0.005, 0.2),
@@ -357,6 +415,8 @@ export function resolvePbrRenderExtensions(config: PbrRenderConfigLike): PbrRend
     cryptomatte: config.gpgpuPbrRenderCryptomatte === true,
     restir: config.gpgpuPbrRenderRestir === true,
     bvh: config.gpgpuPbrRenderBvh === true,
+    bvhMaterials: config.gpgpuPbrBvhMaterials === true,
+    causticParticles: config.gpgpuPbrCausticParticles === true,
     strandCurves: config.gpgpuPbrRenderStrandCurves === true,
     causticMode: normalizePbrCausticMode(config.gpgpuPbrRenderCausticMode),
     causticScale: clamp(config.gpgpuPbrRenderCausticScale ?? 1450, 0, 10000),
@@ -365,6 +425,8 @@ export function resolvePbrRenderExtensions(config: PbrRenderConfigLike): PbrRend
     fogColor: hexToLinearRgb(config.gpgpuPbrFogColor ?? PBR_RENDER_FOG_COLOR_HEX),
     fogDensity: clamp(config.gpgpuPbrFogDensity ?? 0.03, 0, 0.5),
     fogAnisotropy: clamp(config.gpgpuPbrFogAnisotropy ?? 0, -0.95, 0.95),
+    fogGrid: config.gpgpuPbrFogGrid === true,
+    manyLights: config.gpgpuPbrManyLights === true,
   };
 }
 
@@ -539,6 +601,16 @@ export function pbrRenderStorageBufferLimit(adapterMax: number): number {
 /** The requiredLimits object for the renderer's device request. */
 export function pbrRenderRequiredLimits(adapterMaxStorageBuffers: number): { maxStorageBuffersPerShaderStage: number } {
   return { maxStorageBuffersPerShaderStage: pbrRenderStorageBufferLimit(adapterMaxStorageBuffers) };
+}
+
+/** Whether an adapter can bind the trace kernel at all: it
+ * bundles PBR_RENDER_STORAGE_BUFFER_LIMIT storage buffers in
+ * one stage, so an adapter capped below that (e.g. 8) can
+ * never build the pipeline — the branch is made explicit here
+ * instead of surfacing as a deep validation error (review
+ * PBR-4). */
+export function pbrRenderStorageBuffersSupported(adapterMax: number): boolean {
+  return Number.isFinite(adapterMax) && Math.floor(adapterMax) >= PBR_RENDER_STORAGE_BUFFER_LIMIT;
 }
 
 // ── Scene description ───────────────────────────────────────
@@ -866,8 +938,9 @@ export function pbrPrototypeCloudCenters(count = 6000): Float32Array {
  * the Phase C block occupies bytes 0..255 unchanged (sampleStart
  * stays at byte 160); the Phase B block appends at byte 256 and
  * the PBR-W2 bundle A block (sheen / anisotropy / iridescence)
- * appends at byte 480. */
-export const PBR_RENDER_UNIFORM_SIZE = 560;
+ * appends at byte 480; the PBR-1 material block (specularLevel /
+ * clearcoat / clearcoatRoughness / subsurface) appends at byte 624. */
+export const PBR_RENDER_UNIFORM_SIZE = 640;
 
 /** Byte offset of the photonTotal field inside the uniform
  * block (the renderer patches it per photon batch). */
@@ -902,6 +975,76 @@ export function resolvePbrHairParams(config: PbrRenderConfigLike): PbrHairParams
     pheomelanin: num(config.gpgpuHairPheomelanin, PBR_HAIR_DEFAULTS.pheomelanin),
     tilt: num(config.gpgpuHairTilt, -2) * Math.PI / 180,
   };
+}
+
+/** Phase B unit G: resolution of the fog density field. */
+export const PBR_FOG_GRID_DIM = 32;
+
+/** IEEE 754 half-precision encoding of a finite float. */
+export function pbrFloatToHalfBits(v: number): number {
+  if (!Number.isFinite(v)) return v > 0 ? 0x7c00 : 0xfc00;
+  const f = new Float32Array(1);
+  const u = new Uint32Array(f.buffer);
+  f[0] = v;
+  const x = u[0];
+  const sign = (x >> 16) & 0x8000;
+  const exp = ((x >> 23) & 0xff) - 112;
+  const frac = x & 0x7fffff;
+  if (exp <= 0) {
+    if (exp < -10) return sign;
+    const m = frac | 0x800000;
+    const shift = 14 - exp;
+    let half = sign | (m >> shift);
+    if ((m >> (shift - 1)) & 1 && ((m & ((1 << shift) - 1)) !== 0 || (half & 1) !== 0)) half += 1;
+    return half;
+  }
+  if (exp >= 31) return sign | 0x7c00;
+  let half = sign | (exp << 10) | (frac >> 13);
+  if ((frac >> 12) & 1 && ((frac & 0xfff) !== 0 || (half & 1) !== 0)) half += 1;
+  return half;
+}
+
+/** Phase B unit G: build the normalized fog density field
+ * from the particle grid: every particle is splatted with
+ * trilinear weights into a 32^3 field over the grid box, the
+ * field is normalized by its maximum (so the shader's local
+ * extinction is fogDensity * field, with fogDensity as the
+ * majorant), and the result is half-float encoded for an
+ * r16float texture_3d. Returns null for an empty grid. */
+export function buildPbrFogDensityField(grid: PbrParticleGrid | null): Uint16Array | null {
+  if (!grid || grid.gridDim <= 0) return null;
+  const dim = PBR_FOG_GRID_DIM;
+  const field = new Float32Array(dim * dim * dim);
+  const span = grid.gridCell * grid.gridDim;
+  if (!(span > 0)) return null;
+  const count = Math.floor(grid.particleData.length / 4);
+  const at = (x: number, y: number, z: number): number => (z * dim + y) * dim + x;
+  for (let i = 0; i < count; i++) {
+    const fx = ((grid.particleData[i * 4] - grid.gridMin[0]) / span) * dim - 0.5;
+    const fy = ((grid.particleData[i * 4 + 1] - grid.gridMin[1]) / span) * dim - 0.5;
+    const fz = ((grid.particleData[i * 4 + 2] - grid.gridMin[2]) / span) * dim - 0.5;
+    const bx = Math.min(Math.max(Math.floor(fx), 0), dim - 2);
+    const by = Math.min(Math.max(Math.floor(fy), 0), dim - 2);
+    const bz = Math.min(Math.max(Math.floor(fz), 0), dim - 2);
+    const wx = Math.min(Math.max(fx - bx, 0), 1);
+    const wy = Math.min(Math.max(fy - by, 0), 1);
+    const wz = Math.min(Math.max(fz - bz, 0), 1);
+    for (let dz = 0; dz <= 1; dz++) {
+      for (let dy = 0; dy <= 1; dy++) {
+        for (let dx = 0; dx <= 1; dx++) {
+          const w = (dx ? wx : 1 - wx) * (dy ? wy : 1 - wy) * (dz ? wz : 1 - wz);
+          field[at(bx + dx, by + dy, bz + dz)] += w;
+        }
+      }
+    }
+  }
+  let max = 0;
+  for (let i = 0; i < field.length; i++) if (field[i] > max) max = field[i];
+  const out = new Uint16Array(dim * dim * dim);
+  if (max > 0) {
+    for (let i = 0; i < field.length; i++) out[i] = pbrFloatToHalfBits(field[i] / max);
+  }
+  return out;
 }
 
 /** The fog occlusion volume in particle mode (B5): the grid's
@@ -963,7 +1106,19 @@ export function buildPbrRenderUniformData(
   const m = scene.material;
   f[24] = m.baseColor[0]; f[25] = m.baseColor[1]; f[26] = m.baseColor[2]; f[27] = m.metallic;
   f[28] = m.roughness; f[29] = m.envIntensity; f[30] = scene.light.intensity; f[31] = scene.transmission;
-  f[32] = scene.ior; f[33] = params.quality; f[34] = scene.envRot; f[35] = params.bounces;
+  // S3 #10 remainder (rebuilt, #196): a non-positive or
+  // non-finite ior would divide by zero (or flip sign) in the
+  // kernel's 1.0 / ior terms, so fall back to the physical
+  // default 1.5. The check runs on the value as stored in
+  // float32: a finite double such as 1e39 still becomes
+  // Infinity in the f32 slot, so the double itself is not
+  // what has to be tested. The claim covers only the u.ior
+  // written here (f[32]); ior uses outside this choke point
+  // (e.g. iridescenceIor at f[125]) are not covered by this
+  // unit's claim and are a separate unit's scope.
+  const iorF32 = Math.fround(scene.ior);
+  f[32] = (Number.isFinite(iorF32) && iorF32 > 0) ? scene.ior : 1.5;
+  f[33] = params.quality; f[34] = scene.envRot; f[35] = params.bounces;
   f[36] = params.aperture; f[37] = cam.focusDist; f[38] = scene.particles ? 1 : 0;
   f[39] = scene.particles ? scene.particles.particleData[3] ?? 0.2 : 0.2;
   u[40] = sampleStart >>> 0; u[41] = resX >>> 0; u[42] = resY >>> 0; u[43] = clamp(Math.round(scene.aov), 0, 7);
@@ -979,7 +1134,31 @@ export function buildPbrRenderUniformData(
   // stride 32 bytes = 8 floats: pos xyz, intensity, col rgb,
   // radius), then the extension scalars in struct order.
   const ext = scene.extensions ?? PBR_RENDER_EXTENSIONS_OFF;
-  const lights = (scene.lights && scene.lights.length > 0 ? scene.lights : [scene.light]).slice(0, 4);
+  const lightCap = ext.manyLights ? PBR_MANY_LIGHTS_MAX : 4;
+  const lights = (scene.lights && scene.lights.length > 0 ? scene.lights : [scene.light]).slice(0, lightCap);
+  // Phase B unit D: an emissive mesh sphere also stands in
+  // the light list as a sampled light when a slot is free
+  // (the placement sheet's decision: a full list leaves the
+  // Le term only, existing lights are never displaced).
+  // The registration stands only while the registered light
+  // takes part through the delivery path the kernel actually
+  // samples: this writer's array is that path, but under the
+  // many-lights path (unit E, #228) the kernel samples the
+  // lights texture, which this registration does not reach,
+  // so there is no registration (and no registered flag)
+  // there. The diffuse-continuation Le weight (0.5) presumes
+  // a participating registered light; this condition is what
+  // keeps that invariant.
+  let emissiveRegistered = false;
+  if (ext.emissive && ext.manyLights !== true && lights.length < lightCap) {
+    lights.push({
+      pos: mesh.center,
+      col: ext.emissiveColor,
+      intensity: ext.emissiveIntensity,
+      radius: mesh.radius,
+    });
+    emissiveRegistered = true;
+  }
   for (let i = 0; i < 4; i++) {
     const lg = lights[Math.min(i, lights.length - 1)];
     const base = 64 + i * 8;
@@ -1005,7 +1184,7 @@ export function buildPbrRenderUniformData(
   f[111] = 0; // photonTotal: patched by the renderer per photon batch
   f[112] = ext.sss;
   f[113] = ext.sssRadius;
-  f[114] = 0; f[115] = 0; // pad
+  f[114] = ext.manyLights ? 1 : 0; f[115] = 0; // pad
   const vol = pbrRenderFogVolume(grid);
   f[116] = vol.center[0]; f[117] = vol.center[1]; f[118] = vol.center[2];
   f[119] = vol.radius;
@@ -1026,7 +1205,75 @@ export function buildPbrRenderUniformData(
   // kernel reads before touching the per-particle material
   // texture (binding 17).
   u[136] = scene.layerMats ? 1 : 0;
+  // Phase B unit B: the image texture scale rides the BVH
+  // row's spare float (byte 524), the stand flag the mask
+  // block's last spare float (byte 556).
+  f[131] = ext.imageTexture ? ext.imageTexScale : 0;
+  f[139] = ext.imageTexture ? 1 : 0;
+  // Phase B unit C: the HDRI environment switch rides the
+  // BVH row's first spare float (byte 520).
+  f[130] = ext.envImage ? 1 : 0;
+  // Phase B unit D block (bytes 560..591): the emissive
+  // colour / intensity / stand / registered flag.
+  f[140] = ext.emissiveColor[0]; f[141] = ext.emissiveColor[1]; f[142] = ext.emissiveColor[2];
+  f[143] = ext.emissiveIntensity;
+  u[144] = ext.emissive ? 1 : 0;
+  u[145] = emissiveRegistered ? 1 : 0;
+  f[146] = 0; f[147] = 0;
+  // Phase B unit G block (bytes 592..623): the fog grid
+  // flag, alignment padding, the grid box (min + span).
+  f[148] = ext.fogGrid && grid ? 1 : 0;
+  // Phase B unit I: the actual particle count rides the
+  // G block's first padding float (struct field
+  // causticParticleCount), taken from the scene's grid
+  // (0 when the scene has no particles). The photon kernel
+  // gates its particle-caster branch on this count, never
+  // on the particle buffer's length: an empty scene
+  // installs a one-element stand-in buffer, and the
+  // stand-in's zeroed entry would otherwise replace the
+  // mesh caster (centre at the origin, radius 0).
+  f[149] = scene.particles ? scene.particles.count : 0;
+  f[150] = ext.bvhMaterials ? 1 : 0; f[151] = ext.causticParticles ? 1 : 0;
+  put3(152, grid ? grid.gridMin : ([0, 0, 0] as V3));
+  f[155] = grid ? grid.gridCell * grid.gridDim : 0;
+  // PBR-1 material block (bytes 624..639): the specular /
+  // clearcoat / subsurface scalars of the scene material, in
+  // struct order. The specularLevel transfer carries the
+  // material default fallback (0.5, the resolvePbrMaterial
+  // default): a hand-built scene whose material omits the
+  // field lands on 0.5 instead of undefined -> NaN
+  // (FIX-PBR-SPECULARLEVEL-GL-FIXED, #278; the form mirrors
+  // FIX-R2-PBR-PRESENTGUARD (#196), finding 3).
+  f[156] = m.specularLevel ?? 0.5; f[157] = m.clearcoat;
+  f[158] = m.clearcoatRoughness; f[159] = m.subsurface;
   return buf;
+}
+
+/** Phase B unit E: the many-lights cap and the lights data
+ * texture packing. The texture carries the SAME list the
+ * uniform writer resolves (document/preset list, capped, with
+ * the unit D emissive registration applied under the same
+ * rule), two texels per light: A = (pos xyz, intensity),
+ * B = (col rgb, radius). 512 texels wide = 256 lights. */
+export const PBR_MANY_LIGHTS_MAX = 256;
+
+export function packPbrLightsTextureData(scene: PbrRenderScene): Float32Array {
+  const ext = scene.extensions ?? PBR_RENDER_EXTENSIONS_OFF;
+  const cap = ext.manyLights ? PBR_MANY_LIGHTS_MAX : 4;
+  const lights = (scene.lights && scene.lights.length > 0 ? scene.lights : [scene.light]).slice(0, cap);
+  if (ext.emissive && ext.manyLights !== true && lights.length < cap) {
+    const mesh = scene.mesh ?? { center: PBR_RENDER_PROTOTYPE_MESH.center, radius: PBR_RENDER_PROTOTYPE_MESH.radius };
+    lights.push({ pos: mesh.center, col: ext.emissiveColor, intensity: ext.emissiveIntensity, radius: mesh.radius });
+  }
+  const data = new Float32Array(512 * 4);
+  for (let i = 0; i < lights.length; i++) {
+    const lg = lights[i];
+    const o = i * 8;
+    data[o] = lg.pos[0]; data[o + 1] = lg.pos[1]; data[o + 2] = lg.pos[2]; data[o + 3] = lg.intensity;
+    const col = lg.col ?? [1, 1, 1];
+    data[o + 4] = col[0]; data[o + 5] = col[1]; data[o + 6] = col[2]; data[o + 7] = lg.radius;
+  }
+  return data;
 }
 
 /** Resolution guard for renderer creation: both axes are
@@ -1113,16 +1360,23 @@ struct KaloPtU {
   fogColor: vec3f, fogDensity: f32,
   fogG: f32, restir: u32, causticMode: u32, texMode: u32,
   texScale: f32, texB: f32, causticScale: f32, photonTotal: f32,
-  sss: f32, sssRadius: f32, padB1: f32, padB2: f32,
+  sss: f32, sssRadius: f32, manyLights: f32, padB2: f32,
   volCenter: vec3f, volRadius: f32,
   sheen: f32, sheenRoughness: f32, anisotropy: f32, anisotropyRotation: f32,
   iridescence: f32, iridescenceIor: f32, iridescenceThickness: f32, padW2A: f32,
   // (24) block (bytes 512..527): BVH path flags, patched by the
   // renderer per scene (extension on AND data installed).
-  bvhMode: u32, strandCurves: u32, padBvh1: f32, padBvh2: f32,
+  bvhMode: u32, strandCurves: u32, envImage: f32, texImageScale: f32,
   hairRough: f32, hairMelanin: f32, hairPheo: f32, hairTilt: f32,
   // Mask evaluation (unit 1) block (bytes 544..559).
-  layerMask: u32, padL1: f32, padL2: f32, padL3: f32,
+  layerMask: u32, padL1: f32, padL2: f32, texImage: f32,
+  // Phase B unit D block (bytes 560..591).
+  emissiveCol: vec3f, emissiveIntensity: f32,
+  emissive: u32, emissiveReg: u32, padD1: f32, padD2: f32,
+  // Phase B unit G block (bytes 592..623).
+  fogGrid: f32, causticParticleCount: f32, bvhMaterials: f32, causticParticles: f32,
+  fogBoxMin: vec3f, fogBoxSpan: f32,
+  specularLevel: f32, clearcoat: f32, clearcoatRoughness: f32, subsurface: f32,
 };
 @group(0) @binding(0) var<uniform> u: KaloPtU;
 @group(0) @binding(1) var<storage, read_write> accum: array<f32>;
@@ -1151,12 +1405,44 @@ struct KaloPtU {
 // envIntensity, 0, 0). Bound always; read only when
 // u.layerMask == 1.
 @group(0) @binding(17) var layerMats: texture_2d<f32>;
+@group(0) @binding(18) var albedoTex: texture_2d<f32>;
+@group(0) @binding(19) var albedoSampler: sampler;
+// Phase B unit C: the HDRI environment image (equirect,
+// rgba16float, host-built box mip chain). Bound always;
+// read only when u.envImage stands.
+@group(0) @binding(20) var envTex: texture_2d<f32>;
+@group(0) @binding(21) var envSampler: sampler;
+// Phase B unit G: the fog density field (r16float 32^3,
+// host-splatted from the particle grid, max-normalized).
+// Bound always; read only when u.fogGrid stands.
+@group(0) @binding(30) var fogTex: texture_3d<f32>;
+@group(0) @binding(31) var fogSampler: sampler;
 fn kaloPtLayerMat(pi: u32, k: u32) -> vec4f {
   let idx = pi * 2u + k;
   return textureLoad(layerMats, vec2u(idx % 1024u, idx / 1024u), 0);
 }
+// Phase B unit K: per-instance BVH material records, in the
+// layerMats layout (texel 0 = (baseColor rgb, metallic),
+// texel 1 = (roughness, envIntensity, reserved, reserved)).
+fn kaloPtBvhMat(mi: u32, k: u32) -> vec4f {
+  let idx = mi * 2u + k;
+  return textureLoad(bvhMats, vec2u(idx % 1024u, idx / 1024u), 0);
+}
 fn kaloBvhTexel(t: texture_2d<f32>, i: i32) -> vec4f {
   return textureLoad(t, vec2i(i % 4096, i / 4096), 0);
+}
+// Phase B unit E: the full light list (rgba32float, two
+// texels per light, at most 256 lights). Bound always; read
+// only when u.manyLights stands.
+@group(0) @binding(24) var lightsTex: texture_2d<f32>;
+@group(0) @binding(25) var bvhMats: texture_2d<f32>;
+fn kaloPtLightAt(li: i32) -> KaloPtLight {
+  if (u.manyLights > 0.5) {
+    let a = textureLoad(lightsTex, vec2i(li * 2, 0), 0);
+    let b = textureLoad(lightsTex, vec2i(li * 2 + 1, 0), 0);
+    return KaloPtLight(a.xyz, a.w, b.xyz, b.w);
+  }
+  return u.lights[li];
 }
 struct KaloBvhNode { mn: vec3f, mx: vec3f, a: i32, b: i32, typ: i32 };
 fn kaloBvhNode(t: texture_2d<f32>, i: i32) -> KaloBvhNode {
@@ -1220,9 +1506,9 @@ fn kaloBvhCurve(ro: vec3f, rd: vec3f, p0: vec3f, p1: vec3f, r: f32, tMax: f32, a
 fn kaloBvhRotYcs(v: vec3f, cs: vec2f) -> vec3f {
   return vec3f(cs.x * v.x + cs.y * v.z, v.y, -cs.y * v.x + cs.x * v.z);
 }
-struct KaloBvhHit { t: f32, n: vec3f, prim: i32, tan: vec3f, strand: i32, curve: bool };
+struct KaloBvhHit { t: f32, n: vec3f, prim: i32, tan: vec3f, strand: i32, curve: bool, mat: i32 };
 fn kaloBlasHit(ro: vec3f, rd: vec3f, tSeed: f32) -> KaloBvhHit {
-  var best = KaloBvhHit(tSeed, vec3f(0.0, 1.0, 0.0), -1, vec3f(0.0, 1.0, 0.0), -1, false);
+  var best = KaloBvhHit(tSeed, vec3f(0.0, 1.0, 0.0), -1, vec3f(0.0, 1.0, 0.0), -1, false, -1);
   let ird = 1.0 / rd;
   var stack: array<i32, 40>;
   var sp = 0; stack[0] = 0; sp = 1;
@@ -1275,7 +1561,7 @@ fn kaloBlasAny(ro: vec3f, rd: vec3f, tMax: f32) -> bool {
   return false;
 }
 fn kaloPtTraceBvh(ro: vec3f, rd: vec3f, tSeed: f32) -> KaloBvhHit {
-  var best = KaloBvhHit(tSeed, vec3f(0.0, 1.0, 0.0), -1, vec3f(0.0, 1.0, 0.0), -1, false);
+  var best = KaloBvhHit(tSeed, vec3f(0.0, 1.0, 0.0), -1, vec3f(0.0, 1.0, 0.0), -1, false, -1);
   let ird = 1.0 / rd;
   var stack: array<i32, 32>;
   var sp = 0; stack[0] = 0; sp = 1;
@@ -1299,6 +1585,7 @@ fn kaloPtTraceBvh(ro: vec3f, rd: vec3f, tSeed: f32) -> KaloBvhHit {
           best.n = normalize(kaloBvhRotYcs(bh.n, iB.xy));
           best.tan = normalize(kaloBvhRotYcs(bh.tan, iB.xy));
           best.strand = bh.strand; best.curve = bh.curve;
+          best.mat = i32(floor(iB.z + 0.5));
         }
       }
     } else {
@@ -1309,7 +1596,7 @@ fn kaloPtTraceBvh(ro: vec3f, rd: vec3f, tSeed: f32) -> KaloBvhHit {
   return best;
 }
 fn kaloPtCurveHit(ro: vec3f, rd: vec3f, tSeed: f32) -> KaloBvhHit {
-  var best = KaloBvhHit(tSeed, vec3f(0.0, 1.0, 0.0), -1, vec3f(0.0, 1.0, 0.0), -1, false);
+  var best = KaloBvhHit(tSeed, vec3f(0.0, 1.0, 0.0), -1, vec3f(0.0, 1.0, 0.0), -1, false, -1);
   let ird = 1.0 / rd;
   var stack: array<i32, 40>;
   var sp = 0; stack[0] = 0; sp = 1;
@@ -1434,6 +1721,22 @@ fn kaloPtEnvBlur(d: vec3f) -> vec3f {
 fn kaloPtEnvMap(d: vec3f, rough: f32) -> vec3f {
   let cr = cos(u.envRot); let sr = sin(u.envRot);
   let dr = vec3f(d.x * cr - d.z * sr, d.y, d.x * sr + d.z * cr);
+  // Phase B unit C: the HDRI environment image. The UV is
+  // the three.js equirect convention (the WGSL twin of
+  // iblEnvironment.ts's equirectUvForDirection), with v
+  // flipped for the texture's row order (the file's first
+  // scanline is the zenith); the mip level follows the same
+  // rough * 1.15 blend factor as the procedural pair, mapped
+  // onto the chain. The chain is a box filter, not a GGX
+  // prefilter (recorded in the unit C placement sheet).
+  if (u.envImage > 0.5) {
+    let uv = vec2f(
+      atan2(dr.z, dr.x) * 0.15915494 + 0.5,
+      0.5 - asin(clamp(dr.y, -1.0, 1.0)) * 0.31830989,
+    );
+    let maxLod = f32(textureNumLevels(envTex) - 1u);
+    return textureSampleLevel(envTex, envSampler, uv, clamp(rough * 1.15, 0.0, 1.0) * maxLod).rgb;
+  }
   // FIX-F2-ENV: the prototype's mix factor (rough * 1.15).
   return mix(kaloPtEnvSharp(dr), kaloPtEnvBlur(dr), clamp(rough * 1.15, 0.0, 1.0));
 }
@@ -1578,9 +1881,28 @@ fn kaloPtRotY(v: vec3f, a: f32) -> vec3f {
   let c = cos(a); let s = sin(a);
   return vec3f(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
 }
+// Zero-safe normalize (S3 #10 remainder, rebuilt #196): a
+// degenerate input (coincident points, opposing L + V, a zero
+// cross factor) would otherwise poison the sample with NaN;
+// fall back to +Y when the length is not above 1e-6 — the
+// same threshold and comparison direction as the material
+// twin's vNorm (lib/gpgpuPbrMaterial.ts). The numeric claim
+// is agreement within tolerance, not bit identity: v / l and
+// the twin's v * (1 / l) can differ by ulps, and a legitimate
+// vector of length <= 1e-6 also falls back to +Y. The
+// within-tolerance claim is further limited for subnormal
+// inputs: a GPU may flush subnormal f32 values to zero, so
+// components or lengths in the subnormal range are not
+// guaranteed to match the JS-side twin (not fixed here; a
+// stated limit of the claim only).
+fn kaloPtSafeNorm(v: vec3f) -> vec3f {
+  let l = length(v);
+  if (l > 1e-6) { return v / l; }
+  return vec3f(0.0, 1.0, 0.0);
+}
 fn kaloPtTangent(n: vec3f) -> vec3f {
   let a = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.9);
-  return normalize(cross(a, n));
+  return kaloPtSafeNorm(cross(a, n));
 }
 fn kaloPtGgxDir(n: vec3f, v: vec3f, rough: f32) -> vec3f {
   let a = max(rough * rough, 1e-3);
@@ -1589,7 +1911,7 @@ fn kaloPtGgxDir(n: vec3f, v: vec3f, rough: f32) -> vec3f {
   let cth = sqrt((1.0 - u2) / (1.0 + (a * a - 1.0) * u2));
   let sth = sqrt(max(1.0 - cth * cth, 0.0));
   let t = kaloPtTangent(n); let b = cross(n, t);
-  let h = normalize(t * (sth * cos(phi)) + b * (sth * sin(phi)) + n * cth);
+  let h = kaloPtSafeNorm(t * (sth * cos(phi)) + b * (sth * sin(phi)) + n * cth);
   return reflect(-v, h);
 }
 fn kaloPtCosDir(n: vec3f) -> vec3f {
@@ -1597,13 +1919,13 @@ fn kaloPtCosDir(n: vec3f) -> vec3f {
   let phi = 6.2831853 * u1;
   let r = sqrt(u2);
   let t = kaloPtTangent(n); let b = cross(n, t);
-  return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + n * sqrt(max(1.0 - u2, 0.0)));
+  return kaloPtSafeNorm(t * (r * cos(phi)) + b * (r * sin(phi)) + n * sqrt(max(1.0 - u2, 0.0)));
 }
 // Single area light (disc sampling = soft shadows).
 fn kaloPtLightPoint(n: vec3f) -> vec3f {
   let c = u.lightPosW;
   if (u.lightRadius <= 0.001) { return c; }
-  let toL = normalize(c - n);
+  let toL = kaloPtSafeNorm(c - n);
   let t = kaloPtTangent(toL); let b = cross(toL, t);
   let a = 6.2831853 * kaloPtRnd(); let r = u.lightRadius * sqrt(kaloPtRnd());
   return c + (t * cos(a) + b * sin(a)) * r;
@@ -1644,7 +1966,7 @@ fn kaloPtLightVis(p: vec3f) -> f32 {
 fn kaloPtLightPointAt(lg: KaloPtLight, p: vec3f) -> vec3f {
   let c = lg.pos;
   if (lg.radius <= 0.001) { return c; }
-  let toL = normalize(c - p);
+  let toL = kaloPtSafeNorm(c - p);
   let t = kaloPtTangent(toL); let b = cross(toL, t);
   let a = 6.2831853 * kaloPtRnd(); let r = lg.radius * sqrt(kaloPtRnd());
   return c + (t * cos(a) + b * sin(a)) * r;
@@ -1687,6 +2009,23 @@ fn kaloPtIsoDir() -> vec3f {
 }
 // B7: procedural texture factor (3D checker / horizontal
 // bands) at a point; 1 = untextured.
+// Phase B unit B: the image texture factor of a surface hit
+// (1 = untextured). Mesh and particle hits take spherical UVs
+// from the shading normal (each particle proxy sphere carries
+// the whole image); ground hits take planar world-XZ UVs. The
+// kernel is a compute shader, so sampling is explicit-LOD 0
+// (no mip chain in this stage).
+fn kaloPtImageFactor(p: vec3f, n: vec3f, isGround: bool) -> vec3f {
+  if (u.texImage < 0.5) { return vec3f(1.0); }
+  var uv = vec2f(0.0);
+  if (isGround) {
+    uv = p.xz * (0.05 * u.texImageScale);
+  } else {
+    uv = vec2f(atan2(n.z, n.x) * 0.15915494 + 0.5, acos(clamp(n.y, -1.0, 1.0)) * 0.31830989) * u.texImageScale;
+  }
+  return textureSampleLevel(albedoTex, albedoSampler, fract(uv), 0.0).rgb;
+}
+
 fn kaloPtTexFactor(p: vec3f) -> f32 {
   if (u.texMode == 0u) { return 1.0; }
   if (u.texMode == 2u) {
@@ -1763,7 +2102,90 @@ fn kaloPtVolOccl(p: vec3f, lp: vec3f) -> f32 {
 // the segment; volume events do not consume a bounce, so the
 // Beer-Lambert factor holds in expectation). With no event,
 // thr carries the segment transmittance and false returns.
+// Phase B unit G: normalized density of the fog grid at p
+// (0 outside the grid box).
+fn kaloPtFogGridAt(p: vec3f) -> f32 {
+  let rel = (p - u.fogBoxMin) / max(u.fogBoxSpan, 1e-6);
+  if (any(rel < vec3f(0.0)) || any(rel > vec3f(1.0))) { return 0.0; }
+  return textureSampleLevel(fogTex, fogSampler, rel, 0.0).r;
+}
+// Phase B unit G: slab clip of the ray against the fog grid
+// box; (tEnter, tExit), empty when tEnter > tExit.
+fn kaloPtFogBoxInterval(ro: vec3f, rd: vec3f) -> vec2f {
+  let bmin = u.fogBoxMin;
+  let bmax = u.fogBoxMin + vec3f(u.fogBoxSpan);
+  var t0 = 0.0;
+  var t1 = 1e30;
+  for (var a = 0; a < 3; a++) {
+    let o = ro[a];
+    let d = rd[a];
+    if (abs(d) < 1e-9) {
+      if (o < bmin[a] || o > bmax[a]) { return vec2f(1.0, 0.0); }
+    } else {
+      var ta = (bmin[a] - o) / d;
+      var tb = (bmax[a] - o) / d;
+      if (ta > tb) { let tmp = ta; ta = tb; tb = tmp; }
+      t0 = max(t0, ta);
+      t1 = min(t1, tb);
+    }
+  }
+  return vec2f(t0, t1);
+}
 fn kaloPtSampleFog(ro: ptr<function, vec3f>, rd: ptr<function, vec3f>, tMax: f32, thr: ptr<function, vec3f>, col: ptr<function, vec3f>, aov: ptr<function, vec3f>, firstHit: bool) -> bool {
+  // Phase B unit G: heterogeneous medium. The free flight is
+  // Woodcock-tracked against the majorant u.fogDensity (the
+  // density field is max-normalized, so the local extinction
+  // is fogDensity * field <= fogDensity); on the no-event
+  // exit the segment transmittance inside the box is the
+  // marched optical depth of the field. Outside the box the
+  // density is zero and the segment is clear. The event body
+  // is the B5 one.
+  if (u.fogGrid > 0.5) {
+    let densG = u.fogDensity;
+    let iv = kaloPtFogBoxInterval(*ro, *rd);
+    let t0 = iv.x;
+    let t1 = min(iv.y, tMax);
+    if (t0 < t1) {
+      var t = t0;
+      var eventP = vec3f(0.0);
+      var hasEvent = false;
+      for (var e = 0; e < 200; e++) {
+        let step = -log(max(kaloPtRnd(), 1e-6)) / densG;
+        t += step;
+        if (t >= t1) { break; }
+        let p = *ro + *rd * t;
+        if (kaloPtRnd() < kaloPtFogGridAt(p)) { eventP = p; hasEvent = true; break; }
+      }
+      if (hasEvent) {
+        *thr *= u.fogColor;
+        if (firstHit) {
+          let lg = u.lights[0];
+          let lp = kaloPtLightPointAt(lg, eventP);
+          let lv = lp - eventP; let dl = length(lv); let ld = lv / max(dl, 1e-6);
+          let ph = kaloPtPhaseHG(dot(*rd, ld), u.fogG);
+          let occ = kaloPtVolOccl(eventP, lp);
+          let att = lg.intensity / (1.0 + 0.012 * dl * dl);
+          let insc = *thr * u.fogColor * (kaloPtEnvBlur(*rd) * 0.35 + lg.col * (ph * 6.2831853 * att * occ));
+          *col += insc;
+          if (u.aov == 1u) { *aov += insc; }
+        }
+        *ro = eventP;
+        *rd = kaloPtHgDir(*rd, u.fogG);
+        return true;
+      }
+      let cell = max(u.fogBoxSpan / 32.0, 1e-4);
+      var steps = i32(ceil((t1 - t0) / cell));
+      steps = min(steps, 512);
+      let dt = (t1 - t0) / f32(steps);
+      var tau = 0.0;
+      for (var s = 0; s < steps; s++) {
+        let p = *ro + *rd * (t0 + (f32(s) + 0.5) * dt);
+        tau += kaloPtFogGridAt(p) * dt;
+      }
+      *thr *= exp(-densG * tau);
+    }
+    return false;
+  }
   let dens = u.fogDensity;
   var t = 0.0;
   for (var e = 0; e < 10; e++) {
@@ -1891,9 +2313,9 @@ fn kaloHairEval(T: vec3f, U: vec3f, rd: vec3f, L: vec3f) -> vec3f {
 }
 fn kaloHairDirect(hp: vec3f, T: vec3f, U: vec3f, rd: vec3f, tint: vec3f) -> vec3f {
   var sum = vec3f(0.0);
-  for (var li = 0; li < 4; li++) {
+  for (var li = 0; li < 256; li++) {
     if (li >= i32(u.lightCount)) { break; }
-    let lg = u.lights[li];
+    let lg = kaloPtLightAt(li);
     let lp = kaloPtLightPointAt(lg, hp);
     var lv = lp - hp; let dl = length(lv); let ld = lv / max(dl, 1e-6);
     let vis = kaloPtVisToPoint(hp + U * 0.03, lp);
@@ -1904,6 +2326,41 @@ fn kaloHairDirect(hp: vec3f, T: vec3f, U: vec3f, rd: vec3f, tint: vec3f) -> vec3
   return sum;
 }
 
+// Phase B unit L: medium-stack helpers for kaloPtTrace
+// (fixed capacity 4; id 0 = air, 1 = mesh sphere medium,
+// 2 = particle medium; Schmidt & Budge priority-stack
+// discipline in last-in form).
+fn kaloPtMedTop(stack: ptr<function, array<u32, 4>>, depth: ptr<function, i32>) -> u32 {
+  if (*depth > 0) { return (*stack)[*depth - 1]; }
+  return 0u;
+}
+fn kaloPtMedPush(stack: ptr<function, array<u32, 4>>, depth: ptr<function, i32>, id: u32) {
+  if (*depth < 4) { (*stack)[*depth] = id; *depth += 1; }
+}
+fn kaloPtMedPop(stack: ptr<function, array<u32, 4>>, depth: ptr<function, i32>, id: u32) {
+  var i = *depth - 1;
+  while (i >= 0) {
+    if ((*stack)[i] == id) {
+      for (var j = i; j + 1 < *depth; j++) { (*stack)[j] = (*stack)[j + 1]; }
+      *depth -= 1;
+      break;
+    }
+    i -= 1;
+  }
+}
+fn kaloPtMedFarAfterPop(stack: ptr<function, array<u32, 4>>, depth: ptr<function, i32>, id: u32) -> u32 {
+  // The medium that becomes current when the topmost
+  // entry equal to id is removed (the removal itself is
+  // kaloPtMedPop's job).
+  var idx = -1;
+  for (var i = *depth - 1; i >= 0; i--) {
+    if ((*stack)[i] == id) { idx = i; break; }
+  }
+  if (idx < 0) { return kaloPtMedTop(stack, depth); }
+  if (idx < *depth - 1) { return (*stack)[*depth - 1]; }
+  if (*depth >= 2) { return (*stack)[*depth - 2]; }
+  return 0u;
+}
 fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
   var out: KaloPtTraceOut;
   out.col = vec3f(0.0); out.aov = vec3f(0.0); out.depth = 0.0; out.idv = 0.0;
@@ -1911,7 +2368,12 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
   var alb = u.baseColor;
   var metal = u.metallic;
   var rough = max(u.roughness, 0.03);
-  var f0 = mix(vec3f(0.04), alb, metal);
+  // Dielectric F0 = 0.08 * specularLevel (#196; 0.5 reproduces
+  // the former 0.04). The #196 claim covers this WebGPU compute
+  // path only; the GL path (lib/gpgpuPbrRenderGl.ts) had its
+  // own fixed 0.04 dielectric F0, which was handled separately
+  // by FIX-PBR-SPECULARLEVEL-GL-FIXED (#278).
+  var f0 = mix(vec3f(0.08 * u.specularLevel), alb, metal);
   // Mask evaluation (unit 1): the env intensity follows the
   // current hit's material when per-particle materials are
   // active; starts at the flat value either way.
@@ -1936,7 +2398,28 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
   // FIX-F6-GLASS: interior state for the Beer term below (the
   // prototype's 'inside': set by the transmission branch,
   // cleared by the ground hit and the opaque bounces).
-  var inside = false;
+  // Phase B unit L: the boolean is now the depth of a fixed
+  // medium stack (capacity 4): entering a dielectric pushes
+  // its medium id, exiting pops it, opaque bounces and the
+  // ground / hair hits clear it, and a reflection at an
+  // interface leaves it unchanged. The boolean form this
+  // replaces set its state from !front on a reflection.
+  // The two forms agree (the Beer gate and eta alike)
+  // only along paths that start outside a medium, whose
+  // crossings the trace fully registers, and that never
+  // reflect at a face of a different medium while inside
+  // a medium. On untracked paths (a start inside a
+  // medium, a missed exit crossing) the state itself is
+  // untracked; and on a registered path that reflects at
+  // another medium's front face from inside, the boolean
+  // form drops the medium (inside set to false) where the
+  // stack keeps it — a difference that follows the stack
+  // semantics, recorded as a known difference outside
+  // the agreement condition, not a defect. The
+  // differences are pinned by the dedicated test
+  // (correction 2026-12-14; X4 reflection 2026-12-14).
+  var medStack: array<u32, 4>;
+  var medDepth = 0;
   var caust = 0.0;
   // FIX-F2-ENV: the loop bound follows the prototype's form —
   // segments run while b <= bounces (bounces + 1 segments,
@@ -1951,7 +2434,7 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
     // (24): BVH hit state. hitTan / hitStrand are the hit record
     // the hair BSDF (bundle B) consumes; in this unit a curve hit
     // shades with the subject material's opaque form.
-    var hitBvh = false; var hitCurve = false; var hitStrand = -1; var hitTan = vec3f(0.0, 1.0, 0.0);
+    var hitBvh = false; var hitCurve = false; var hitStrand = -1; var hitTan = vec3f(0.0, 1.0, 0.0); var hitMat = -1;
     if (u.mode > 0.5) {
       // Cloud ray: rotate the camera ray into the grid's rest
       // frame, then intersect unrotated particles.
@@ -1981,14 +2464,14 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
       if (bh.prim >= 0) {
         hitT = bh.t; hitP = ro + rd * hitT; hitN = bh.n;
         isGround = false; hitIdx = -1.0;
-        hitBvh = true; hitCurve = false; hitStrand = bh.strand; hitTan = bh.tan;
+        hitBvh = true; hitCurve = false; hitStrand = bh.strand; hitTan = bh.tan; hitMat = bh.mat;
       }
       if (u.strandCurves > 0u) {
         let ch = kaloPtCurveHit(ro, rd, hitT);
         if (ch.prim >= 0) {
           hitT = ch.t; hitP = ro + rd * hitT; hitN = ch.n;
           isGround = false; hitIdx = -1.0;
-          hitBvh = true; hitCurve = true; hitStrand = ch.strand; hitTan = ch.tan;
+          hitBvh = true; hitCurve = true; hitStrand = ch.strand; hitTan = ch.tan; hitMat = -1;
         }
       }
     }
@@ -2041,12 +2524,23 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
       let lm1 = kaloPtLayerMat(lpi, 1u);
       alb = lm0.rgb; metal = lm0.a; rough = max(lm1.r, 0.03);
       envInt = lm1.g;
-      f0 = mix(vec3f(0.04), alb, metal);
+      f0 = mix(vec3f(0.08 * u.specularLevel), alb, metal);
+    }
+    // Phase B unit K: a BVH hit whose instance carries a
+    // material record reads the record instead of the scene
+    // material (the mask evaluation's BVH form). Reserved
+    // record slots (transmission / ior) are not read in v1.
+    if (u.bvhMaterials > 0.5 && hitBvh && hitMat >= 0) {
+      let bm0 = kaloPtBvhMat(u32(hitMat), 0u);
+      let bm1 = kaloPtBvhMat(u32(hitMat), 1u);
+      alb = bm0.rgb; metal = bm0.a; rough = max(bm1.r, 0.03);
+      envInt = bm1.g;
+      f0 = mix(vec3f(0.08 * u.specularLevel), alb, metal);
     }
     // B7: the surface albedo carries the procedural texture.
     var texP = hitP;
     if (u.mode > 0.5 && u.rot != 0.0) { texP = kaloPtRotY(hitP - u.rotCenter, -u.rot) + u.rotCenter; }
-    let albT = alb * kaloPtTexFactor(texP);
+    let albT = alb * kaloPtTexFactor(texP) * kaloPtImageFactor(hitP, n, isGround);
     if (first) {
       out.depth = hitT;
       out.idv = select(1.0, 0.0, isGround);
@@ -2107,7 +2601,7 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
         thr *= hpR.att / max(ci2, 0.25);
         ro = hitP + hitN * 0.02;
         lastSpec = true;
-        inside = false;
+        medDepth = 0;
       }
     } else if (isGround) {
       // The caustic term is added ungated: it is light that
@@ -2118,6 +2612,10 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
       // caustic stands (caust 0) this equals the prototype's
       // gated form unchanged.
       let gtex = kaloPtTexFactor(vec3f(hitP.x, 0.0, hitP.z));
+      // Phase B unit B: the ground branch never reads albT,
+      // so the image factor multiplies here directly, beside
+      // the procedural factor it mirrors.
+      let gimg = kaloPtImageFactor(hitP, n, true);
       // FIX-F2-ENV: the ground's direct light follows the
       // prototype's form — each light contributes
       // col * ndl * att * (0.10 + 0.90 * vis), and the sum takes
@@ -2133,9 +2631,9 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
       // hit computes it, the first ground hit applies it) is
       // unchanged; single-ground-hit paths are identical.
       caust = 0.0;
-      for (var li = 1; li < 4; li++) {
+      for (var li = 1; li < 256; li++) {
         if (li >= i32(u.lightCount)) { break; }
-        let lg = u.lights[li];
+        let lg = kaloPtLightAt(li);
         let lp2 = kaloPtLightPointAt(lg, hitP);
         let lv2 = lp2 - hitP; let dl2 = length(lv2); let ld2 = lv2 / max(dl2, 1e-6);
         let ndl2 = max(ld2.y, 0.0);
@@ -2145,7 +2643,7 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
           glight += lg.col * specTintV * (ndl2 * att2 * (0.10 + 0.90 * vis2));
         }
       }
-      var gdir = thr * vec3f(0.055) * gtex * (glight + vec3f(0.30));
+      var gdir = thr * vec3f(0.055) * gtex * gimg * (glight + vec3f(0.30));
       if (u.causticMode == 1u && trans > 0.01) {
         // B9 physical caustics: bilinear read of the photon
         // grid, keyed to the key light's sampled attenuation
@@ -2170,22 +2668,57 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
       // 0.40 * gtex and a GGX reflection at roughness 0.30
       // instead of a cosine bounce; a reflected ray that dives
       // below the plane ends the path, as in the prototype.
-      thr *= vec3f(0.40) * gtex;
+      thr *= vec3f(0.40) * gtex * gimg;
       ro = hitP + n * 0.02;
       rd = kaloPtGgxDir(n, -rd, 0.30); lastSpec = true;
-      inside = false;
+      medDepth = 0;
       if (rd.y < 0.0) { break; }
     } else {
+      // Phase B unit D: the emissive term (Le) of the mesh
+      // sphere. Front faces only (a transmission exit hit
+      // does not emit). The weight is the v1 balance form:
+      // full for camera and specular-chain arrivals (the
+      // light sampler cannot reach those paths), one half
+      // when the sphere also stands in the light list (the
+      // direct loops sample the same surface there).
+      if (u.emissive > 0u && !isGround && hitIdx < 0.0 && !hitBvh && dot(hitN, rd) < 0.0) {
+        var leW = 1.0;
+        if (b > 0 && !lastSpec && u.emissiveReg > 0u) { leW = 0.5; }
+        out.col += thr * u.emissiveCol * (u.emissiveIntensity * leW);
+      }
       // FIX-F6-GLASS: Beer absorption for the segment just
       // travelled inside the medium, in the prototype's form —
       // pow of the clamped base colour over the segment length,
       // applied at every interior hit before the direct light.
       // The ported form applied an exp factor once, inside the
       // transmission branch at the exit hit only.
-      if (inside) {
+      if (medDepth > 0) {
         let absorb = pow(clamp(alb, vec3f(0.03), vec3f(1.0)), vec3f(hitT * 0.14));
         thr *= absorb;
       }
+      // Phase B unit L: a crossing whose far side is the
+      // same medium as the near side is not an interface —
+      // the stack updates (reference-counted) and the ray
+      // passes straight through: no direct light and no
+      // bounce selection at the internal surface.
+      var medPass = false;
+      if (trans > 0.01 && metal < 0.5 && !hitBvh) {
+        let hitMed = select(1u, 2u, hitIdx >= 0.0);
+        var nearMed = kaloPtMedTop(&medStack, &medDepth);
+        var farMed = hitMed;
+        if (!front) {
+          nearMed = hitMed;
+          farMed = kaloPtMedFarAfterPop(&medStack, &medDepth, hitMed);
+        }
+        if (nearMed == farMed && nearMed != 0u) {
+          if (front) { kaloPtMedPush(&medStack, &medDepth, hitMed); }
+          else { kaloPtMedPop(&medStack, &medDepth, hitMed); }
+          ro = hitP + rd * 0.02;
+          lastSpec = true;
+          medPass = true;
+        }
+      }
+      if (!medPass) {
       let v = -rd;
       var dirDif = vec3f(0.0);
       var dirSpc = vec3f(0.0);
@@ -2195,15 +2728,15 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
         // winner, W = wSum / (M * phat).
         var wSum = 0.0; var winPhat = 0.0;
         var winCd = vec3f(0.0); var winCs = vec3f(0.0); var winLp = vec3f(0.0);
-        for (var li = 0; li < 4; li++) {
+        for (var li = 0; li < 256; li++) {
           if (li >= i32(u.lightCount)) { break; }
-          let lg = u.lights[li];
+          let lg = kaloPtLightAt(li);
           let lp2 = kaloPtLightPointAt(lg, hitP);
           let lv2 = lp2 - hitP; let dl2 = length(lv2); let ld2 = lv2 / max(dl2, 1e-6);
           let ndl2 = max(dot(n, ld2), 0.0);
           if (ndl2 <= 0.0) { continue; }
           let att2 = lg.intensity / (1.0 + 0.012 * dl2 * dl2);
-          let hv2 = normalize(v + ld2);
+          let hv2 = kaloPtSafeNorm(v + ld2);
           let ndh2r = max(dot(n, hv2), 0.0);
           var dgr = kaloPtDGgx(ndh2r, rough);
           if (u.anisotropy > 0.001) { dgr = kaloPtDaniso(n, hv2, rough); }
@@ -2237,16 +2770,16 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
           dirSpc = thr * winCs * visW * wgt;
         }
       } else {
-        for (var li = 0; li < 4; li++) {
+        for (var li = 0; li < 256; li++) {
           if (li >= i32(u.lightCount)) { break; }
-          let lg = u.lights[li];
+          let lg = kaloPtLightAt(li);
           let lp2 = kaloPtLightPointAt(lg, hitP);
           let lv2 = lp2 - hitP; let dl2 = length(lv2); let ld2 = lv2 / max(dl2, 1e-6);
           let ndl2 = max(dot(n, ld2), 0.0);
           if (ndl2 <= 0.0) { continue; }
           let vis2 = kaloPtVisToPoint(hitP + n * 0.03, lp2);
           let att2 = lg.intensity / (1.0 + 0.012 * dl2 * dl2);
-          let hv2 = normalize(v + ld2);
+          let hv2 = kaloPtSafeNorm(v + ld2);
           // FIX-F2-ENV: the prototype's direct specular form
           // (D * 0.22 * Schlick-F * PI * ndl, folded convention),
           // replacing f0 * D * ndh^3 * 6.0 with no ndl factor.
@@ -2310,7 +2843,7 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
         var nro = ro; var nrd = rd; var nthr = thr;
         let sssOk = kaloPtWalkSss(hitP, n, front, hitC, hitR, clamp(albT, vec3f(0.02), vec3f(1.0)), &nro, &nrd, &nthr);
         ro = nro; rd = nrd; thr = nthr; lastSpec = false;
-        inside = false;
+        medDepth = 0;
         if (!sssOk) { break; }
       } else if (trans > 0.01 && metal < 0.5 && !hitBvh && kaloPtRnd() < trans) {
         // FIX-F6-GLASS: the prototype's transmission branch
@@ -2326,12 +2859,23 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
         // prototype's form; 'inside' follows the prototype
         // (refraction keeps the entering state, the mirror
         // reflection negates it).
-        let eta = select(iorL, 1.0 / iorL, front);
+        // Phase B unit L: the IOR ratio is taken against
+        // the medium on the far side of the interface (the
+        // stack top after the crossing), not always air.
+        let hitMed = select(1u, 2u, hitIdx >= 0.0);
+        var nearMed = kaloPtMedTop(&medStack, &medDepth);
+        var farMed = hitMed;
+        if (!front) {
+          nearMed = hitMed;
+          farMed = kaloPtMedFarAfterPop(&medStack, &medDepth, hitMed);
+        }
+        let eta = select(iorL, 1.0, nearMed == 0u) / select(iorL, 1.0, farMed == 0u);
         var refr = refract(rd, n, eta);
         if (dot(refr, refr) < 0.001 || kaloPtRnd() < fsch) {
           rd = normalize(reflect(rd, n)); lastSpec = true;
           ro = hitP + n * 0.02;
-          inside = !front;
+          // (unit L: a reflection does not cross the
+          // interface — the medium stack is unchanged.)
         } else {
           if (u.quality > 2.5 && u.spectral == 0u) {
             if (waveB < 0.0) {
@@ -2348,7 +2892,8 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
           rd = normalize(refr);
           ro = hitP - n * 0.02;
           lastSpec = true;
-          inside = front;
+          if (front) { kaloPtMedPush(&medStack, &medDepth, hitMed); }
+          else { kaloPtMedPop(&medStack, &medDepth, hitMed); }
         }
       } else if (kaloPtRnd() < clamp(0.25 + 0.75 * max(metal, fsch), 0.05, 1.0)) {
         // FIX-F2-ENV: the prototype's bounce selection
@@ -2359,12 +2904,13 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
         rd = kaloPtGgxDir(n, v, rough); lastSpec = true;
         thr *= mix(vec3f(fsch), albT, metal);
         ro = hitP + n * 0.02;
-        inside = false;
+        medDepth = 0;
       } else {
         rd = kaloPtCosDir(n); lastSpec = false;
         thr *= albT * (1.0 - metal) * (1.0 - trans);
         ro = hitP + n * 0.02;
-        inside = false;
+        medDepth = 0;
+      }
       }
     }
     first = false;
@@ -2457,7 +3003,7 @@ fn kaloPtAces(x: vec3f) -> vec3f {
 }
 @fragment
 fn kaloPtPresentMain(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let resX = u32(pb.y); let resY = u32(pb.z);
+  let resX = max(u32(pb.y), 1u); let resY = max(u32(pb.z), 1u);
   let x = min(u32(pos.x), resX - 1u); let y = min(u32(pos.y), resY - 1u);
   let idx = (y * resX + x) * 4u;
   let total = max(pb.x, 1.0);
@@ -2520,19 +3066,28 @@ struct KaloPtU {
   fogColor: vec3f, fogDensity: f32,
   fogG: f32, restir: u32, causticMode: u32, texMode: u32,
   texScale: f32, texB: f32, causticScale: f32, photonTotal: f32,
-  sss: f32, sssRadius: f32, padB1: f32, padB2: f32,
+  sss: f32, sssRadius: f32, manyLights: f32, padB2: f32,
   volCenter: vec3f, volRadius: f32,
   sheen: f32, sheenRoughness: f32, anisotropy: f32, anisotropyRotation: f32,
   iridescence: f32, iridescenceIor: f32, iridescenceThickness: f32, padW2A: f32,
   // (24) block (bytes 512..527): BVH path flags, patched by the
   // renderer per scene (extension on AND data installed).
-  bvhMode: u32, strandCurves: u32, padBvh1: f32, padBvh2: f32,
+  bvhMode: u32, strandCurves: u32, envImage: f32, texImageScale: f32,
   hairRough: f32, hairMelanin: f32, hairPheo: f32, hairTilt: f32,
   // Mask evaluation (unit 1) block (bytes 544..559).
-  layerMask: u32, padL1: f32, padL2: f32, padL3: f32,
+  layerMask: u32, padL1: f32, padL2: f32, texImage: f32,
+  // Phase B unit D block (bytes 560..591).
+  emissiveCol: vec3f, emissiveIntensity: f32,
+  emissive: u32, emissiveReg: u32, padD1: f32, padD2: f32,
+  // Phase B unit G block (bytes 592..623).
+  fogGrid: f32, causticParticleCount: f32, bvhMaterials: f32, causticParticles: f32,
+  fogBoxMin: vec3f, fogBoxSpan: f32,
+  specularLevel: f32, clearcoat: f32, clearcoatRoughness: f32, subsurface: f32,
 };
 @group(0) @binding(0) var<uniform> u: KaloPtU;
 @group(0) @binding(1) var<storage, read_write> causticGridW: array<atomic<u32>>;
+@group(0) @binding(2) var<storage, read> phParts: array<vec4f>;
+@group(0) @binding(3) var<storage, read> phCum: array<f32>;
 
 var<private> gPhSeed: u32;
 fn kaloPhSeed(s: u32) { gPhSeed = s * 2654435761u + 1u; }
@@ -2553,6 +3108,10 @@ fn kaloPhSphHit(ro: vec3f, rd: vec3f, c: vec3f, r: f32) -> f32 {
   if (t1 > 1e-3) { return t1; }
   return -1.0;
 }
+fn kaloPhRotY(v: vec3f, a: f32) -> vec3f {
+  let c = cos(a); let s = sin(a);
+  return vec3f(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+}
 fn kaloPhTangent(n: vec3f) -> vec3f {
   let a = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.9);
   return normalize(cross(a, n));
@@ -2562,8 +3121,35 @@ fn kaloPhTangent(n: vec3f) -> vec3f {
 fn kaloPhMain(@builtin(global_invocation_id) gid: vec3u) {
   kaloPhSeed(gid.x + u.sampleStart + u32(u.photonTotal));
   let lg = u.lights[0];
-  let cen = u.meshCenter;
-  let rad = u.meshRadius;
+  var cen = u.meshCenter;
+  var rad = u.meshRadius;
+  if (u.causticParticles > 0.5) {
+    // Phase B unit I: particle casters. Pick one particle with
+    // probability exactly proportional to its disc area
+    // (binary search over the host-built cumulative r^2 table
+    // at binding 3), then cast through it on the shared path
+    // below, exactly like the analytic sphere. The pick runs
+    // only when the host's actual particle count (uniform
+    // causticParticleCount) is non-zero: the buffer length is
+    // not a signal, because an empty scene installs a
+    // one-element stand-in buffer whose zeroed entry would
+    // replace the mesh caster (§5.5 fix).
+    let pn = u32(u.causticParticleCount);
+    if (pn > 0u) {
+      let tgt = kaloPhRnd() * phCum[pn - 1u];
+      var lo = 0u; var hi = pn - 1u;
+      while (lo < hi) {
+        let mid = (lo + hi) / 2u;
+        if (phCum[mid] <= tgt) { lo = mid + 1u; } else { hi = mid; }
+      }
+      let pick = phParts[lo];
+      cen = pick.xyz;
+      if (u.mode > 0.5) {
+        cen = kaloPhRotY(cen - u.rotCenter, u.rot) + u.rotCenter;
+      }
+      rad = pick.w;
+    }
+  }
   // Origin: a point on the key light's disc, facing the sphere.
   let toC = normalize(cen - lg.pos);
   let lt = kaloPhTangent(toC); let lb = cross(toC, lt);
@@ -2718,10 +3304,13 @@ interface PbrGpuDevice {
   /** Negotiated device features (real GPUDevice only; mock
    *  devices in tests omit it and read as "no features"). */
   features?: { has: (name: string) => boolean };
+  /** Negotiated device limits (real GPUDevice only; devices
+   *  that do not report it are not refused at the door). */
+  limits?: { maxStorageBuffersPerShaderStage?: number };
   createBuffer: (desc: { size: number; usage: number }) => PbrGpuBuffer;
   createShaderModule: (desc: { code: string }) => unknown;
   createComputePipeline: (desc: { layout: string; compute: { module: unknown; entryPoint: string } }) => { getBindGroupLayout: (i: number) => unknown };
-  createTexture: (desc: { size: [number, number]; format: string; usage: number }) => PbrGpuTexture;
+  createTexture: (desc: { size: [number, number]; format: string; usage: number; mipLevelCount?: number }) => PbrGpuTexture;
   createBindGroup: (desc: { layout: unknown; entries: Array<{ binding: number; resource: { buffer: PbrGpuBuffer } | PbrGpuTextureView }> }) => unknown;
   createCommandEncoder: () => {
     beginComputePass: () => { setPipeline: (p: unknown) => void; setBindGroup: (i: number, g: unknown) => void; dispatchWorkgroups: (x: number, y: number) => void; end: () => void };
@@ -2765,6 +3354,7 @@ export async function requestPbrRenderDevice(): Promise<unknown | null> {
   if (!nav?.gpu) return null;
   const adapter = await nav.gpu.requestAdapter();
   if (!adapter) return null;
+  if (!pbrRenderStorageBuffersSupported(adapter.limits.maxStorageBuffersPerShaderStage)) return null;
   const limits = pbrRenderRequiredLimits(adapter.limits.maxStorageBuffersPerShaderStage);
   const capabilities = createCapabilityRegistry({
     features: adapter.features ?? [],
@@ -2786,6 +3376,11 @@ export async function requestPbrRenderDevice(): Promise<unknown | null> {
 export interface PbrBvhInstall {
   blas: PackedBlas;
   tlas: PackedTlas;
+  /** Phase B unit K: per-instance material records in the
+   *  layerMats layout (2 texels per record, 1024-wide,
+   *  1024x64 texels total). Read only while the scene's
+   *  bvhMaterials extension stands. */
+  materials?: Float32Array;
 }
 
 export interface PbrRenderer {
@@ -2803,6 +3398,23 @@ export interface PbrRenderer {
   /** (24): install (or clear, with null) the strand curve BLAS
    *  (the supply bridge's packed output). */
   setStrandCurveData(data: PackedCurveBlas | null): void;
+  /** Phase B unit B: install a user image (raw RGBA8 bytes,
+   *  row-major, width*height*4) as the albedo texture. The
+   *  image is sampled only while the scene's imageTexture
+   *  extension stands. */
+  setAlbedoImage(width: number, height: number, data: Uint8Array): void;
+  /** Phase B unit B: drop the installed image (back to the
+   *  1x1 white stand-in). */
+  clearAlbedoImage(): void;
+  /** Phase B unit C: install an HDRI environment image
+   *  (linear RGB floats, row-major, top scanline first;
+   *  3 floats per pixel). A box-filtered mip chain is built
+   *  on the host. The image is sampled only while the
+   *  scene's envImage extension stands. */
+  setEnvironmentImage(width: number, height: number, data: Float32Array): void;
+  /** Phase B unit C: drop the installed environment image
+   *  (back to the 1x1 black stand-in). */
+  clearEnvironmentImage(): void;
   /** Accumulate `samples` more samples per pixel (batches of 4). */
   accumulate(samples: number): void;
   /** Total samples accumulated so far per pixel. */
@@ -2850,6 +3462,13 @@ export function createPbrRenderer(
   fastPathOptions?: PbrFastPathOptions,
 ): PbrRenderer {
   const dev = device as PbrGpuDevice;
+  const reportedMax = dev.limits?.maxStorageBuffersPerShaderStage;
+  if (typeof reportedMax === 'number' && !pbrRenderStorageBuffersSupported(reportedMax)) {
+    throw new Error(
+      `createPbrRenderer: device reports maxStorageBuffersPerShaderStage=${reportedMax},`
+      + ` below the required ${PBR_RENDER_STORAGE_BUFFER_LIMIT} storage buffers per shader stage`,
+    );
+  }
   const { resX, resY } = pbrRenderClampResolution(resXIn, resYIn);
   const accBytes = resX * resY * 4 * 4;
   const mk = (size: number, usage: number): PbrGpuBuffer =>
@@ -2866,6 +3485,10 @@ export function createPbrRenderer(
   const guideBuf = mk(accBytes, PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_SRC | PBR_GPU_USAGE.COPY_DST);
   const cryptoBuf = mk(accBytes, PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_SRC | PBR_GPU_USAGE.COPY_DST);
   const causticBuf = mk(256 * 256 * 4, PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_DST);
+  // Phase B unit I: cumulative r^2 table for the photon
+  // pass's area-proportional particle pick (binding 3);
+  // rebuilt with the particle grid in setScene.
+  let causticCumBuf = dev.createBuffer({ size: 4, usage: PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_DST });
   const denA = mk(accBytes, PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_SRC);
   const denB = mk(accBytes, PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_SRC);
   const denUni = mk(16, PBR_GPU_USAGE.UNIFORM | PBR_GPU_USAGE.COPY_DST);
@@ -2894,9 +3517,10 @@ export function createPbrRenderer(
   // Mock devices (the GL test harness) may lack createTexture;
   // the dummy view is then a placeholder object — a real device
   // always provides createTexture, and installs require it.
-  const dummyView: PbrGpuTextureView = typeof dev.createTexture === 'function'
-    ? mkBvhTex(1, 1).createView()
-    : {};
+  const dummyTex: PbrGpuTexture | null = typeof dev.createTexture === 'function'
+    ? mkBvhTex(1, 1)
+    : null;
+  const dummyView: PbrGpuTextureView = dummyTex ? dummyTex.createView() : {};
   let bvhTexReal: { nodes: PbrGpuTexture; tris: PbrGpuTexture; top: PbrGpuTexture; inst: PbrGpuTexture } | null = null;
   let curveTexReal: { curves: PbrGpuTexture; curveNodes: PbrGpuTexture } | null = null;
   let bvhViews = { nodes: dummyView, tris: dummyView, top: dummyView, inst: dummyView, curves: dummyView, curveNodes: dummyView };
@@ -2907,7 +3531,108 @@ export function createPbrRenderer(
   // scene with layerMats is set, mirroring the BVH textures.
   let layerMatsTex: PbrGpuTexture | null = null;
   let layerMatsView: PbrGpuTextureView = dummyView;
+  // Phase B unit K: per-instance BVH material records texture.
+  let bvhMatsTex: PbrGpuTexture | null = null;
+  let bvhMatsView: PbrGpuTextureView = dummyView;
   let uploadedLayerMats: Float32Array | null = null;
+  // Phase B unit B: the image (albedo) texture, binding 18,
+  // and its sampler, binding 19. A 1x1 white texture stands
+  // until setAlbedoImage installs a real one, so the trace
+  // bind group always holds valid resources. TEXTURE_BINDING
+  // | COPY_DST, the BVH textures' usage pair.
+  const ALBEDO_TEX_USAGE = 0x04 | 0x02;
+  let albedoTexObj: PbrGpuTexture | null = null;
+  let albedoView: PbrGpuTextureView = dummyView;
+  const albedoSampler = (dev as unknown as { createSampler?: (desc: unknown) => unknown }).createSampler?.({
+    magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat',
+  }) ?? {};
+  const installWhiteAlbedo = (): void => {
+    if (typeof dev.createTexture !== 'function') return;
+    albedoTexObj?.destroy?.();
+    albedoTexObj = dev.createTexture({ size: [1, 1], format: 'rgba8unorm-srgb', usage: ALBEDO_TEX_USAGE });
+    dev.queue.writeTexture({ texture: albedoTexObj }, new Uint8Array([255, 255, 255, 255]).buffer as ArrayBuffer, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1]);
+    albedoView = albedoTexObj.createView();
+  };
+  installWhiteAlbedo();
+  // Phase B unit C: the HDRI environment texture, binding
+  // 20, and its sampler, binding 21. A 1x1 black texture
+  // stands in until setEnvironmentImage installs a real one,
+  // so the trace bind group always holds valid resources.
+  const ENV_TEX_USAGE = 0x04 | 0x02;
+  let envTexObj: PbrGpuTexture | null = null;
+  let envView: PbrGpuTextureView = dummyView;
+  const envSampler = (dev as unknown as { createSampler?: (desc: unknown) => unknown }).createSampler?.({
+    magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'clamp-to-edge',
+  }) ?? {};
+  const installBlackEnv = (): void => {
+    if (typeof dev.createTexture !== 'function') return;
+    envTexObj?.destroy?.();
+    envTexObj = dev.createTexture({ size: [1, 1], format: 'rgba16float', usage: ENV_TEX_USAGE });
+    const buf = new Uint8Array(256);
+    dev.queue.writeTexture({ texture: envTexObj }, buf.buffer as ArrayBuffer, { bytesPerRow: 256, rowsPerImage: 1 }, [1, 1]);
+    envView = envTexObj.createView();
+  };
+  installBlackEnv();
+
+  // Phase B unit G: the fog density field texture, binding
+  // 30, and its sampler, binding 31. A 1x1x1 zero texture
+  // stands in until setScene installs a real field, so the
+  // trace bind group always holds valid resources.
+  const FOG_TEX_USAGE = 0x04 | 0x02;
+  let fogTexObj: PbrGpuTexture | null = null;
+  let fogView: PbrGpuTextureView = dummyView;
+  let fogFieldInstalled = false;
+  const fogSampler = (dev as unknown as { createSampler?: (desc: unknown) => unknown }).createSampler?.({
+    magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge',
+  }) ?? {};
+  const installFogStandIn = (): void => {
+    if (typeof dev.createTexture !== 'function') return;
+    // #288: destroy the replaced texture (a real field when
+    // setScene drops back to the stand-in) before re-creating.
+    fogTexObj?.destroy?.();
+    fogTexObj = dev.createTexture({ size: [1, 1, 1], dimension: '3d', format: 'r16float', usage: FOG_TEX_USAGE } as unknown as { size: [number, number]; format: string; usage: number });
+    const buf = new Uint8Array(256);
+    dev.queue.writeTexture({ texture: fogTexObj }, buf.buffer as ArrayBuffer, { bytesPerRow: 256, rowsPerImage: 1 }, [1, 1, 1] as unknown as [number, number]);
+    fogView = fogTexObj.createView();
+    fogFieldInstalled = false;
+  };
+  installFogStandIn();
+  // Phase B unit E: the lights data texture (binding 24,
+  // rgba32float 512x1, two texels per light). Created once;
+  // setScene rewrites its contents in place when the
+  // many-lights extension stands, so the view never changes
+  // and the bind group needs no rebuild for it.
+  const LIGHTS_TEX_USAGE = 0x04 | 0x02;
+  let lightsTexObj: PbrGpuTexture | null = null;
+  let lightsView: PbrGpuTextureView = dummyView;
+  if (typeof dev.createTexture === 'function') {
+    lightsTexObj = dev.createTexture({ size: [512, 1], format: 'rgba32float', usage: LIGHTS_TEX_USAGE } as unknown as { size: [number, number]; format: string; usage: number });
+    dev.queue.writeTexture({ texture: lightsTexObj }, new Float32Array(512 * 4).buffer as ArrayBuffer, { bytesPerRow: 512 * 16, rowsPerImage: 1 }, [512, 1] as unknown as [number, number]);
+    lightsView = lightsTexObj.createView();
+  }
+  const installLightsTexture = (sc: PbrRenderScene): void => {
+    if (!lightsTexObj) return;
+    const data = packPbrLightsTextureData(sc);
+    dev.queue.writeTexture({ texture: lightsTexObj }, data.buffer as ArrayBuffer, { bytesPerRow: 512 * 16, rowsPerImage: 1 }, [512, 1] as unknown as [number, number]);
+  };
+  const installFogField = (g: PbrParticleGrid): boolean => {
+    if (typeof dev.createTexture !== 'function') return false;
+    const field = buildPbrFogDensityField(g);
+    if (!field) return false;
+    fogTexObj?.destroy?.();
+    fogTexObj = dev.createTexture({ size: [PBR_FOG_GRID_DIM, PBR_FOG_GRID_DIM, PBR_FOG_GRID_DIM], dimension: '3d', format: 'r16float', usage: FOG_TEX_USAGE } as unknown as { size: [number, number]; format: string; usage: number });
+    const paddedRow = 256;
+    const buf = new Uint8Array(paddedRow * PBR_FOG_GRID_DIM * PBR_FOG_GRID_DIM);
+    const src = new Uint8Array(field.buffer, field.byteOffset, field.byteLength);
+    const rowBytes = PBR_FOG_GRID_DIM * 2;
+    for (let yz = 0; yz < PBR_FOG_GRID_DIM * PBR_FOG_GRID_DIM; yz++) {
+      buf.set(src.subarray(yz * rowBytes, (yz + 1) * rowBytes), yz * paddedRow);
+    }
+    dev.queue.writeTexture({ texture: fogTexObj }, buf.buffer as ArrayBuffer, { bytesPerRow: paddedRow, rowsPerImage: PBR_FOG_GRID_DIM }, [PBR_FOG_GRID_DIM, PBR_FOG_GRID_DIM, PBR_FOG_GRID_DIM] as unknown as [number, number]);
+    fogView = fogTexObj.createView();
+    fogFieldInstalled = true;
+    return true;
+  };
   const writeBvhTex = (tex: PbrGpuTexture, data: Float32Array, h: number): void => {
     dev.queue.writeTexture({ texture: tex }, data.buffer as ArrayBuffer, { bytesPerRow: 4096 * 16, rowsPerImage: h }, [4096, h]);
   };
@@ -2936,11 +3661,13 @@ export function createPbrRenderer(
   const photonPipeline = getOrCreateComputePipeline(cacheDevice, {
     code: fastPathPrelude + PBR_RENDER_PHOTON_WGSL, entryPoint: 'kaloPhMain', layout: { kind: 'auto' },
   });
-  const photonBindGroup = dev.createBindGroup({
+  let photonBindGroup = dev.createBindGroup({
     layout: photonPipeline.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: uniformBuf } },
       { binding: 1, resource: { buffer: causticBuf } },
+      { binding: 2, resource: { buffer: gridBufs.parts } },
+      { binding: 3, resource: { buffer: causticCumBuf } },
     ],
   });
   const denoisePipeline = getOrCreateComputePipeline(cacheDevice, {
@@ -2979,6 +3706,25 @@ export function createPbrRenderer(
         { binding: 15, resource: bvhViews.curves },
         { binding: 16, resource: bvhViews.curveNodes },
         { binding: 17, resource: layerMatsView },
+        { binding: 18, resource: albedoView },
+        { binding: 19, resource: albedoSampler as PbrGpuTextureView },
+        { binding: 20, resource: envView },
+        { binding: 21, resource: envSampler as PbrGpuTextureView },
+        { binding: 24, resource: lightsView },
+        { binding: 25, resource: bvhMatsView },
+        { binding: 30, resource: fogView },
+        { binding: 31, resource: fogSampler as PbrGpuTextureView },
+      ],
+    });
+    // Phase B unit I: the photon pass reads the particle
+    // buffer too; its bind group follows the grid swaps.
+    photonBindGroup = dev.createBindGroup({
+      layout: photonPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: uniformBuf } },
+        { binding: 1, resource: { buffer: causticBuf } },
+        { binding: 2, resource: { buffer: gridBufs.parts } },
+        { binding: 3, resource: { buffer: causticCumBuf } },
       ],
     });
   };
@@ -3022,6 +3768,7 @@ export function createPbrRenderer(
       if (!data) {
         bvhInstalled = false;
         bvhViews = { ...bvhViews, nodes: dummyView, tris: dummyView, top: dummyView, inst: dummyView };
+        bvhMatsView = dummyView;
         rebuildBindGroup();
         return;
       }
@@ -3033,6 +3780,16 @@ export function createPbrRenderer(
       writeBvhTex(bvhTexReal.top, data.tlas.topData, 16);
       writeBvhTex(bvhTexReal.inst, data.tlas.instData, 4);
       bvhViews = { ...bvhViews, nodes: bvhTexReal.nodes.createView(), tris: bvhTexReal.tris.createView(), top: bvhTexReal.top.createView(), inst: bvhTexReal.inst.createView() };
+      if (data.materials) {
+        if (!bvhMatsTex) bvhMatsTex = mkBvhTex(1024, 64);
+        // Not writeBvhTex: that helper hardcodes the BVH
+        // arenas 4096-wide layout; the records texture is
+        // 1024 wide like layerMats.
+        dev.queue.writeTexture({ texture: bvhMatsTex }, data.materials.buffer as ArrayBuffer, { bytesPerRow: 1024 * 16, rowsPerImage: 64 }, [1024, 64]);
+        bvhMatsView = bvhMatsTex.createView();
+      } else {
+        bvhMatsView = dummyView;
+      }
       bvhInstalled = true;
       rebuildBindGroup();
     },
@@ -3079,8 +3836,36 @@ export function createPbrRenderer(
         gridBufs.parts = swap(gridBufs.parts, g.particleData.buffer as ArrayBuffer, gridMinBytes.parts);
         gridBufs.cells = swap(gridBufs.cells, g.cells.buffer as ArrayBuffer, gridMinBytes.cells);
         gridBufs.entries = swap(gridBufs.entries, g.entries.buffer as ArrayBuffer, gridMinBytes.entries);
+        {
+          const pd = g.particleData;
+          const cum = new Float32Array(pd.length / 4);
+          let run = 0;
+          for (let i = 0; i < cum.length; i++) { const rr = pd[i * 4 + 3]; run += rr * rr; cum[i] = run; }
+          const nb = dev.createBuffer({ size: Math.max(cum.byteLength, 4), usage: PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_DST });
+          dev.queue.writeBuffer(nb, 0, cum.buffer as ArrayBuffer);
+          causticCumBuf.destroy?.();
+          causticCumBuf = nb;
+        }
         uploadedGrid = g;
+        // Phase B unit G: (re)build the fog density field
+        // for the new grid when the extension stands; drop
+        // back to the stand-in when it does not.
+        if (scene.extensions?.fogGrid === true) {
+          installFogField(g);
+        } else if (fogFieldInstalled) {
+          installFogStandIn();
+        }
         rebuildBindGroup();
+      }
+      // Phase B unit G: the extension toggled on without
+      // a grid change still needs its field installed.
+      if (scene.extensions?.fogGrid === true && !fogFieldInstalled && scene.particles) {
+        if (installFogField(scene.particles)) rebuildBindGroup();
+      }
+      // Phase B unit E: refresh the lights data texture
+      // whenever the many-lights extension stands.
+      if (scene.extensions?.manyLights === true) {
+        installLightsTexture(scene);
       }
       // Mask evaluation (unit 1): upload the per-particle
       // materials as a 1024-wide rgba32float texture, two
@@ -3113,14 +3898,66 @@ export function createPbrRenderer(
         rebuildBindGroup();
       }
     },
+    setAlbedoImage(width: number, height: number, data: Uint8Array) {
+      if (typeof dev.createTexture !== 'function') return;
+      const w = Math.max(1, Math.floor(width));
+      const h = Math.max(1, Math.floor(height));
+      const rowBytes = w * 4;
+      // writeTexture rows must be 256-byte aligned; pad on
+      // the host side so any image width installs.
+      const paddedRow = Math.ceil(rowBytes / 256) * 256;
+      const buf = new Uint8Array(paddedRow * h);
+      for (let y = 0; y < h; y++) {
+        buf.set(data.subarray(y * rowBytes, Math.min(data.length, (y + 1) * rowBytes)), y * paddedRow);
+      }
+      albedoTexObj?.destroy?.();
+      albedoTexObj = dev.createTexture({ size: [w, h], format: 'rgba8unorm-srgb', usage: ALBEDO_TEX_USAGE });
+      dev.queue.writeTexture({ texture: albedoTexObj }, buf.buffer as ArrayBuffer, { bytesPerRow: paddedRow, rowsPerImage: h }, [w, h]);
+      albedoView = albedoTexObj.createView();
+      rebuildBindGroup();
+    },
+    clearAlbedoImage() {
+      installWhiteAlbedo();
+      rebuildBindGroup();
+    },
+    setEnvironmentImage(width: number, height: number, data: Float32Array) {
+      if (typeof dev.createTexture !== 'function') return;
+      const chain = buildEnvMipChain(width, height, data);
+      envTexObj?.destroy?.();
+      envTexObj = dev.createTexture({
+        size: [chain.width, chain.height], format: 'rgba16float', usage: ENV_TEX_USAGE, mipLevelCount: chain.levels.length,
+      });
+      chain.levels.forEach((level, levelIndex) => {
+        // writeTexture rows must be 256-byte aligned; pad on
+        // the host side so any level width installs.
+        const rowBytes = level.width * 8;
+        const paddedRow = Math.ceil(rowBytes / 256) * 256;
+        const buf = new Uint8Array(paddedRow * level.height);
+        const src = new Uint8Array(level.data.buffer, level.data.byteOffset, rowBytes * level.height);
+        for (let y = 0; y < level.height; y++) {
+          buf.set(src.subarray(y * rowBytes, (y + 1) * rowBytes), y * paddedRow);
+        }
+        dev.queue.writeTexture(
+          { texture: envTexObj as PbrGpuTexture, mipLevel: levelIndex } as unknown as { texture: PbrGpuTexture },
+          buf.buffer as ArrayBuffer, { bytesPerRow: paddedRow, rowsPerImage: level.height }, [level.width, level.height],
+        );
+      });
+      envView = envTexObj.createView();
+      rebuildBindGroup();
+    },
+    clearEnvironmentImage() {
+      installBlackEnv();
+      rebuildBindGroup();
+    },
     accumulate(samples) {
       // B9: while physical caustics stand over a transmissive
       // mesh scene, each accumulate call first traces a photon
       // batch into the ground grid (65,536 photons, the
       // prototype's batch size).
       const ext = currentScene?.extensions ?? PBR_RENDER_EXTENSIONS_OFF;
-      if (currentScene && ext.causticMode === 'physical' && currentScene.mesh
-        && currentScene.transmission > 0.01) {
+      if (currentScene && ext.causticMode === 'physical'
+        && currentScene.transmission > 0.01
+        && (currentScene.mesh || (ext.causticParticles && currentScene.particles))) {
         dispatchPhotons(65536);
       }
       if (ext.adaptive) sqValid = true;
@@ -3224,8 +4061,24 @@ export function createPbrRenderer(
     readDenoised: () => readback(denoiseOut ?? accumBuf),
     totalPhotons: () => photonTotal,
     dispose() {
-      for (const b of [uniformBuf, accumBuf, aovBuf, sqBuf, targetsBuf, guideBuf, cryptoBuf, causticBuf, denA, denB, denUni, gridBufs.parts, gridBufs.cells, gridBufs.entries]) b.destroy?.();
+      for (const b of [uniformBuf, accumBuf, aovBuf, sqBuf, targetsBuf, guideBuf, cryptoBuf, causticBuf, causticCumBuf, denA, denB, denUni, gridBufs.parts, gridBufs.cells, gridBufs.entries]) b.destroy?.();
       layerMatsTex?.destroy?.();
+      albedoTexObj?.destroy?.();
+      if (bvhTexReal) for (const t of Object.values(bvhTexReal)) t.destroy?.();
+      if (curveTexReal) for (const t of Object.values(curveTexReal)) t.destroy?.();
+      dummyTex?.destroy?.();
+      // #288: the fog density texture; cleared so a repeated
+      // dispose does not destroy it a second time.
+      fogTexObj?.destroy?.();
+      fogTexObj = null;
+      // Residual texture leaks (#296): the environment, BVH
+      // materials and lights textures were never destroyed.
+      envTexObj?.destroy?.();
+      envTexObj = null;
+      bvhMatsTex?.destroy?.();
+      bvhMatsTex = null;
+      lightsTexObj?.destroy?.();
+      lightsTexObj = null;
     },
   };
 }

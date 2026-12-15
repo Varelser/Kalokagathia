@@ -16,12 +16,13 @@
 // (7) the wiring points (defaults / types / catalogs /
 // descriptions / panel) for the 19 new keys.
 import { build } from 'esbuild';
-import { readFileSync, unlinkSync } from 'node:fs';
+import {mkdtempSync,  readFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.pbr3-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'layer1-pbr-extensions-')), 'bundle.mjs');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);
@@ -142,8 +143,8 @@ try { unlinkSync(BUNDLE); } catch {}
   // PIN RE-RECORDED by PBR-W2-BUNDLE-A (2026-12-07): the block
   // grew 480 → 512 bytes (the wave-2 material block appends at
   // byte 480; the photonTotal offset is unchanged).
-  check('uniform size / photon offset constants', M.PBR_RENDER_UNIFORM_SIZE === 560
-    && M.PBR_RENDER_PHOTON_TOTAL_OFFSET === 444 && buf.byteLength === 560); // re-pinned by MASK-EVAL-1: 544 -> 560
+  check('uniform size / photon offset constants', M.PBR_RENDER_UNIFORM_SIZE === 640 // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 560 -> 592 // re-pinned by PBR-FOGGRID-G: 592 -> 624 (fog grid block appended) // re-pinned by FIX-PBR-SPECULARLEVEL-GL-FIXED (#278): 624 -> 640 (PBR-1 material block appended)
+    && M.PBR_RENDER_PHOTON_TOTAL_OFFSET === 444 && buf.byteLength === 640); // re-pinned by MASK-EVAL-1: 544 -> 560 // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 560 -> 592 // re-pinned by FIX-PBR-SPECULARLEVEL-GL-FIXED (#278): 624 -> 640 (PBR-1 material block appended)
   check('lights array packs at float 64 with stride 8', f[64] === 3 && f[65] === 14 && near(f[67], 2.2)
     && f[72] === -13 && near(f[73], 9.35) && near(f[75], 0.85) && near(f[76], 0.62) && near(f[79], 2.6)
     && f[80] === 2 && near(f[83], 1.25), `${f[64]},${f[72]},${f[75]},${f[80]}`);

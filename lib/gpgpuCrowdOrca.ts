@@ -60,7 +60,10 @@ function length(a: OrcaVec2): number {
 /**
  * エージェント対 (self, other) の ORCA 半平面を作る。
  * 重なっていない対は VO^τ、重なっている対は VO^dt（その歩の刻みで
- * 作る速度障害物）を使う（論文の扱いどおり）。
+ * 作る速度障害物）を使う（論文の扱いどおり。ただし引数境界
+ * （E04S1A-2）と重なり分岐のゼロガード（E04S1A-1）は論文の扱いに
+ * 含まれない、本実装が退化入力に対して足した逃げである。
+ * 2026-12-14 申告訂正で明記）
  */
 export function orcaLineForPair(
   self: OrcaAgentState,
@@ -69,6 +72,17 @@ export function orcaLineForPair(
   timeStep: number,
   share = 0.5,
 ): OrcaLine {
+  // Argument boundaries (E04S1A-2): both horizons divide below, so
+  // a non-positive or non-finite value would poison every line
+  // with NaN. An invalid timeHorizon falls back to the registered
+  // form (2.0, see OrcaParams); an invalid timeStep floors to a
+  // tiny positive step, whose overlap line degenerates to a
+  // maximal separation that the LP still bounds by maxSpeed.
+  // (Declaration correction 2026-12-14: no basis for the 1e-6
+  // timeStep floor is recorded in this unit's source materials;
+  // the value is kept as-is.)
+  const tau = Number.isFinite(timeHorizon) && timeHorizon > 0 ? timeHorizon : 2.0;
+  const dtSafe = Number.isFinite(timeStep) && timeStep > 0 ? timeStep : 1e-6;
   const relPos = sub(other.position, self.position);
   const relVel = sub(self.velocity, other.velocity);
   const distSq = lengthSq(relPos);
@@ -81,8 +95,8 @@ export function orcaLineForPair(
   if (distSq > combinedRadiusSq) {
     // 重なっていない: VO^τ の境界への最短ベクトル u を求める
     const w: OrcaVec2 = [
-      relVel[0] - relPos[0] / timeHorizon,
-      relVel[1] - relPos[1] / timeHorizon,
+      relVel[0] - relPos[0] / tau,
+      relVel[1] - relPos[1] / tau,
     ];
     const wLengthSq = lengthSq(w);
     const dotProduct1 = dot(w, relPos);
@@ -91,7 +105,7 @@ export function orcaLineForPair(
       const wLength = Math.sqrt(wLengthSq);
       const unitW: OrcaVec2 = [w[0] / wLength, w[1] / wLength];
       direction = [unitW[1], -unitW[0]];
-      const s = combinedRadius / timeHorizon - wLength;
+      const s = combinedRadius / tau - wLength;
       u = [s * unitW[0], s * unitW[1]];
     } else {
       // 脚の切断面
@@ -115,13 +129,39 @@ export function orcaLineForPair(
   } else {
     // 重なっている: VO^dt の円の切断面
     const w: OrcaVec2 = [
-      relVel[0] - relPos[0] / timeStep,
-      relVel[1] - relPos[1] / timeStep,
+      relVel[0] - relPos[0] / dtSafe,
+      relVel[1] - relPos[1] / dtSafe,
     ];
     const wLength = length(w);
-    const unitW: OrcaVec2 = [w[0] / wLength, w[1] / wLength];
+    // Zero guard (E04S1A-1): the guard threshold is 1e-12,
+    // applied to both wLength here and d below. When
+    // wLength <= 1e-12, w / wLength is unusable: at w = 0
+    // (relVel exactly cancels relPos / dt; coincident agents
+    // at rest are the extreme case) it would NaN the whole
+    // solve, and in the band 0 < wLength <= 1e-12 the direction
+    // of w itself can be dominated by rounding. The guard
+    // substitutes a fixed direction instead: the line of
+    // centers (-relPos / d) when d > 1e-12 — escaping along
+    // the line of centers keeps reciprocity, because the
+    // partner's line takes the opposite direction — or a
+    // fixed +x when d <= 1e-12 (a deterministic convention,
+    // not derived from the pair's geometry). (Declaration
+    // correction 2026-12-14: an earlier wording called the
+    // line of centers "the continuous limit of unitW as
+    // w -> 0 with relVel = 0"; that basis does not hold,
+    // since with relVel = 0 and d > 0, w = -relPos / dt is
+    // not 0 and no such limit exists. The basis is the
+    // reciprocity-preserving escape above, and +x is a
+    // fixed convention.)
+    let unitW: OrcaVec2;
+    if (wLength > 1e-12) {
+      unitW = [w[0] / wLength, w[1] / wLength];
+    } else {
+      const d = length(relPos);
+      unitW = d > 1e-12 ? [-relPos[0] / d, -relPos[1] / d] : [1, 0];
+    }
     direction = [unitW[1], -unitW[0]];
-    const s = combinedRadius / timeStep - wLength;
+    const s = combinedRadius / dtSafe - wLength;
     u = [s * unitW[0], s * unitW[1]];
   }
 
@@ -293,9 +333,56 @@ export function orcaComputeVelocity(
 ): OrcaVec2 {
   const self = agents[selfIndex];
   const lines: OrcaLine[] = [];
+  // Neighbor cutoff (E04-ORCA-SCAN, revised 2026-12-14; claim
+  // wording corrected 2026-12-14): a pair with
+  // d > R + tau * (|relVel| + 2 * maxSpeed_i + 2 * |v_i|) is
+  // guaranteed to have its half-plane contain the whole speed
+  // disc, so excluding it cannot change the LP result in exact
+  // arithmetic. Bit-identity with the no-cutoff form is claimed
+  // only for the scenes the dedicated test pins by measurement;
+  // in floating point the d^2 > range^2 comparison can exclude
+  // a pair that fails the condition mathematically when it sits
+  // within a few ulp of the threshold. Every other pair builds
+  // its line: the exclusion applies only where this sufficient
+  // condition holds. The condition is sufficient, not
+  // necessary — a pair that fails it may still never bind.
+  // There is no monotone inclusion between this form's
+  // exclusion set and the original (maxSpeed_i + maxSpeed_j)
+  // form's: when maxSpeed_j is large this form's range is the
+  // shorter one and it can exclude a pair the original form
+  // kept. |v_i| is computed once outside the loop; |relVel|
+  // costs one square root per pair. If an agent value
+  // (position, velocity, radius or maxSpeed) is NaN, the range
+  // is NaN, the comparison is false, and the pair is kept (the
+  // safe side); a NaN timeHorizon is not covered by that
+  // statement, because the horizon below falls back to 2.0 and
+  // the range stays finite. tau is the horizon orcaLineForPair
+  // actually uses: the fallback below returns the raw value
+  // whenever timeHorizon is finite and positive, so the two
+  // agree there unconditionally; for out-of-default values
+  // (NaN, Infinity, 0, negative) the invariance above presumes
+  // orcaLineForPair applies the same fallback, which is
+  // FIX-R2-E04-ORCA's (#181) change and not this unit's — in
+  // this standalone form orcaLineForPair receives the raw
+  // timeHorizon. Lines still enter in index order, so the
+  // determinism note above is intact; the saving is that the
+  // LP no longer receives one line per agent in the scene.
+  const horizon = Number.isFinite(params.timeHorizon) && params.timeHorizon > 0
+    ? params.timeHorizon : 2.0;
+  const selfSpeed = Math.sqrt(
+    self.velocity[0] * self.velocity[0] + self.velocity[1] * self.velocity[1]);
   for (let j = 0; j < agents.length; j++) {
     if (j === selfIndex) continue;
-    lines.push(orcaLineForPair(self, agents[j], params.timeHorizon, timeStep, agents[j].reciprocates === false ? 1 : 0.5));
+    const other = agents[j];
+    const dx = other.position[0] - self.position[0];
+    const dy = other.position[1] - self.position[1];
+    const relVx = self.velocity[0] - other.velocity[0];
+    const relVy = self.velocity[1] - other.velocity[1];
+    const relSpeed = Math.sqrt(relVx * relVx + relVy * relVy);
+    const range = self.radius + other.radius
+      + horizon * (relSpeed + 2 * self.maxSpeed + 2 * selfSpeed);
+    if (dx * dx + dy * dy > range * range) continue;
+    lines.push(orcaLineForPair(self, other, params.timeHorizon, timeStep, other.reciprocates === false ? 1 : 0.5));
   }
   const result: OrcaVec2 = [0, 0];
   const failLine = linearProgram2(lines, self.maxSpeed, self.preferredVelocity, false, result);

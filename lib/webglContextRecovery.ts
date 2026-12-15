@@ -18,6 +18,10 @@
 // runtime drives. On a loss it asks for the restore after a
 // short delay, retries with backoff while the loss persists,
 // and stops asking when the per-episode schedule runs out.
+// A scheduler created with the restore deadline
+// (FIX-GS16-RECOVERY-U1-DEADLINE) is additionally cut off
+// at the deadline: the deadline is authoritative over the
+// ladder's tail (fixation addendum 2 §1).
 // Loss episodes are also budgeted — at most
 // WEBGL_RESTORE_EPISODE_LIMIT episode starts inside
 // WEBGL_RESTORE_EPISODE_WINDOW_MS, the same 3-per-minute
@@ -46,6 +50,20 @@ export const WEBGL_RESTORE_DELAYS_MS: readonly number[] = [
   300, 1_000, 2_500, 5_000, 10_000, 20_000, 40_000,
 ];
 
+/** The restore deadline (ms from the loss detection) the
+ * fixation design fixes as authoritative
+ * (FIX-GS16-RECOVERY-U1-DEADLINE; fixation addendum 2
+ * §1): when a scheduler is created with this deadline,
+ * the request ladder is cut off at it — inside the
+ * deadline the ladder fires at 0.3 / 1.3 / 3.8 / 8.8 /
+ * 18.8 s — and at the deadline the episode gives up
+ * (onGiveUp), so the recovery layer's own deadline,
+ * armed at the same detection, can start the second
+ * stage. The deadline is authoritative over the ladder:
+ * the ladder's later rungs exist for schedulers created
+ * without one. */
+export const WEBGL_RESTORE_DEADLINE_MS = 30_000;
+
 /** Automatic-recovery episode budget, mirroring the WebGPU
  * path's "at most 3 automatic recoveries inside a minute"
  * rule in components/useGpgpuRuntime.ts. */
@@ -61,6 +79,14 @@ export interface WebglRestoreSchedulerDeps {
    * restore: the episode's schedule ran out, or the
    * episode budget inside the window is spent. */
   onGiveUp?: () => void;
+  /** The restore deadline (ms from the loss detection;
+   * U1, #263). When set, the ladder never schedules a
+   * request that would fire past the deadline; instead
+   * the episode gives up (onGiveUp) exactly at the
+   * deadline. When unset, the ladder runs its full
+   * course — the shape the scheduler's earlier unit
+   * tests drive. */
+  deadlineMs?: number;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -94,6 +120,9 @@ export function createWebglRestoreScheduler(
   let attempt = 0;
   let timer: unknown = null;
   let episodeStarts: number[] = [];
+  /** The open episode's detection time (the deadline's
+   * origin; U1). */
+  let episodeStartedAtMs: number | null = null;
 
   const cancelPending = (): void => {
     if (timer !== null) {
@@ -105,10 +134,33 @@ export function createWebglRestoreScheduler(
   const scheduleNext = (): void => {
     if (attempt >= WEBGL_RESTORE_DELAYS_MS.length) {
       inEpisode = false;
+      episodeStartedAtMs = null;
       deps.onGiveUp?.();
       return;
     }
     const delay = WEBGL_RESTORE_DELAYS_MS[attempt];
+    if (deps.deadlineMs !== undefined && episodeStartedAtMs !== null) {
+      const elapsed = now() - episodeStartedAtMs;
+      if (elapsed + delay > deps.deadlineMs) {
+        // The deadline is authoritative (addendum 2 §1):
+        // the ladder is cut off here — no request is
+        // scheduled past the deadline, and the episode
+        // gives up exactly at it. The recovery layer's
+        // own deadline, armed at the same detection,
+        // starts the second stage from there; nothing in
+        // this scheduler starts that stage (addendum 2
+        // §1: the transition's trigger is not delegated
+        // to onGiveUp).
+        timer = setTimer(() => {
+          timer = null;
+          if (disposed || !inEpisode) return;
+          inEpisode = false;
+          episodeStartedAtMs = null;
+          deps.onGiveUp?.();
+        }, Math.max(0, deps.deadlineMs - elapsed));
+        return;
+      }
+    }
     timer = setTimer(() => {
       timer = null;
       if (disposed || !inEpisode) return;
@@ -132,6 +184,7 @@ export function createWebglRestoreScheduler(
       episodeStarts.push(t);
       inEpisode = true;
       attempt = 0;
+      episodeStartedAtMs = t;
       scheduleNext();
     },
     contextRestored(): void {
@@ -139,11 +192,13 @@ export function createWebglRestoreScheduler(
       cancelPending();
       inEpisode = false;
       attempt = 0;
+      episodeStartedAtMs = null;
     },
     dispose(): void {
       disposed = true;
       cancelPending();
       inEpisode = false;
+      episodeStartedAtMs = null;
     },
   };
 }

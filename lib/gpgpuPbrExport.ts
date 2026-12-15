@@ -65,6 +65,9 @@ export interface PbrExportConfig extends PbrRenderConfigLike {
   gpgpuSize?: number;
   gpgpuBounceRadius?: number;
   gpgpuPbrRenderAdaptive?: boolean;
+  /** Unit J: the export format ('cryptomatte' adds the
+   *  FLOAT cryptomatte file to the EXR set). */
+  gpgpuPbrExportFormat?: string;
 }
 
 export interface PbrExportViewCamera {
@@ -203,9 +206,9 @@ export function pbrExportSrgb(x: number): number {
  * sRGB); 'data' channels present raw, exactly as the
  * renderer's own present does (normal is stored as
  * n*0.5+0.5, depth as 1 - hitT/34, ID as flat levels).
- * Cryptomatte (aov 6 / 7) is out of scope for this unit:
- * it presents from a separate accumulation with its own
- * semantics.
+ * Cryptomatte (aov 6 / 7) is not an AOV channel here:
+ * unit J exports it as its own FLOAT EXR file, driven
+ * by the export format (see renderPbrExportSetExr).
  */
 export interface PbrExportAovChannel {
   key: string;
@@ -356,6 +359,10 @@ interface PbrExportPass {
 interface PbrExportPasses {
   beauty: Float32Array;
   aovs: PbrExportPass[];
+  /** Unit J: the raw cryptomatte accumulation
+   *  (k1, c1, k2, c2 per pixel) and its sample count,
+   *  present only when the format asks for it. */
+  crypto?: { data: Float32Array; spp: number };
 }
 
 /**
@@ -382,7 +389,7 @@ async function runPbrExportPasses(req: PbrExportSetRequest): Promise<PbrExportPa
       mesh: null,
     });
     const total = Math.max(4, Math.round(params.samples / 4) * 4);
-    const grandTotal = total * (1 + channels.length);
+    const grandTotal = total * (1 + channels.length + (req.config.gpgpuPbrExportFormat === 'cryptomatte' ? 1 : 0));
     let grandDone = 0;
     const accumulatePass = async (): Promise<boolean> => {
       if (req.config.gpgpuPbrRenderAdaptive === true) {
@@ -424,7 +431,19 @@ async function runPbrExportPasses(req: PbrExportSetRequest): Promise<PbrExportPa
       const linear = await readMeans(true);
       aovs.push({ key: ch.key, suffix: ch.suffix, kind: ch.kind, linear });
     }
-    return { beauty, aovs };
+    let crypto: PbrExportPasses['crypto'];
+    if (req.config.gpgpuPbrExportFormat === 'cryptomatte') {
+      // Unit J: one more accumulation with the renderer's
+      // cryptomatte accumulation enabled for this pass
+      // only (the caller's own config is not changed).
+      const cryptoParams = resolvePbrRenderParams({ ...req.config, gpgpuPbrRenderCryptomatte: true });
+      scene.aov = 6;
+      renderer.setScene(scene, cryptoParams, 0);
+      renderer.clearAccumulation();
+      if (!(await accumulatePass())) return null;
+      crypto = { data: await renderer.readCrypto(), spp: Math.max(1, renderer.totalSamples()) };
+    }
+    return { beauty, aovs, crypto };
   } finally {
     renderer.dispose();
   }
@@ -518,5 +537,82 @@ export async function renderPbrExportSetExr(req: PbrExportSetRequest): Promise<P
       }),
     });
   }
+  if (passes.crypto) {
+    const { channels, manifest } = pbrExportCryptoExrChannels(passes.crypto.data, passes.crypto.spp, count);
+    aovs.push({
+      key: 'cryptomatte',
+      suffix: '-cryptomatte',
+      bytes: encodeExr({
+        width: req.resX,
+        height: req.resY,
+        channels,
+        attributes: {
+          'cryptomatte/conversion': 'uint32_to_float32',
+          'cryptomatte/hash': 'KalokagathiaB7 (product key derivation, not MurmurHash3_32)',
+          'cryptomatte/manifest': JSON.stringify(manifest),
+          'cryptomatte/name': 'cryptomatte',
+        },
+      }),
+    });
+  }
   return { beauty, aovs };
+}
+
+/** Unit J: the manifest name for one cryptomatte key,
+ *  in the key derivation's own vocabulary (the host twin
+ *  pbrRenderCryptoKeyForHit: sphere 1, ground 2, a
+ *  particle 100 + hash, miss 0). */
+export function pbrExportCryptoNameForKey(key: number): string {
+  if (key === 1) return 'sphere';
+  if (key === 2) return 'ground';
+  if (key >= 100) return 'particle';
+  return 'background';
+}
+
+/**
+ * Unit J: convert the raw cryptomatte accumulation
+ * (k1, c1, k2, c2 per pixel, counts over spp samples)
+ * into the FLOAT channels of the cryptomatte EXR plus
+ * the header manifest. Channels follow the usual
+ * two-rank layout: cryptomatte00.R/.G carry rank 1's ID
+ * and coverage, cryptomatte00.B rank 2's ID and
+ * cryptomatte01.R its coverage. Coverage is the count
+ * over the total sample count, so the background key
+ * (0) takes its share like any other key. The manifest
+ * names every key value that actually appears in the
+ * image, so a compositor can resolve every ID in the
+ * file.
+ */
+export function pbrExportCryptoExrChannels(
+  crypto: Float32Array,
+  spp: number,
+  count: number,
+): { channels: ExrChannelData[]; manifest: Record<string, string> } {
+  const id0 = new Float32Array(count);
+  const cov0 = new Float32Array(count);
+  const id1 = new Float32Array(count);
+  const cov1 = new Float32Array(count);
+  const manifest: Record<string, string> = {};
+  const denom = Math.max(1, spp);
+  for (let i = 0; i < count; i++) {
+    const k1 = crypto[i * 4];
+    const c1 = crypto[i * 4 + 1];
+    const k2 = crypto[i * 4 + 2];
+    const c2 = crypto[i * 4 + 3];
+    id0[i] = k1;
+    cov0[i] = c1 / denom;
+    id1[i] = k2;
+    cov1[i] = c2 / denom;
+    manifest[String(Math.round(k1))] = pbrExportCryptoNameForKey(k1);
+    manifest[String(Math.round(k2))] = pbrExportCryptoNameForKey(k2);
+  }
+  return {
+    channels: [
+      { name: 'cryptomatte00.B', data: id1, pixelType: 'float' },
+      { name: 'cryptomatte00.G', data: cov0, pixelType: 'float' },
+      { name: 'cryptomatte00.R', data: id0, pixelType: 'float' },
+      { name: 'cryptomatte01.R', data: cov1, pixelType: 'float' },
+    ],
+    manifest,
+  };
 }

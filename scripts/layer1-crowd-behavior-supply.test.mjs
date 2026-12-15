@@ -4,13 +4,14 @@
 // that consumes them (declaration, multiplied terms,
 // sampler budget paid by the give-back ladder).
 import { build } from 'esbuild';
-import { writeFileSync, unlinkSync } from 'node:fs';
+import { writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(ROOT, 'scripts', `.cb2-entry-${process.pid}.ts`);
-const BUNDLE = join(ROOT, 'scripts', `.cb2-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'cb2-')), 'bundle.mjs');
 writeFileSync(ENTRY, `
 export { buildCrowdBehaviorMultipliers, crowdBehaviorSupplyStands, crowdVariationFactor } from ${JSON.stringify(join(ROOT, 'lib/gpgpuCrowdBehavior.ts'))};
 export { buildVelocityFragment } from ${JSON.stringify(join(ROOT, 'components/gpgpuShaderSimulationVelocity.ts'))};

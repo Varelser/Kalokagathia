@@ -133,7 +133,7 @@ check('hit carries strand id 0', !!hitC && hitC.strand === 0, hitC && String(hit
 check('hit t near 30 - radius', !!hitC && Math.abs(hitC.t - (30 - 0.35)) < 0.4, hitC && hitC.t.toFixed(3));
 
 // ---------- (4)+(5) uniform + extensions
-check('uniform size 560', M.PBR_RENDER_UNIFORM_SIZE === 560); // re-pinned by MASK-EVAL-1: 544 -> 560
+check('uniform size 640', M.PBR_RENDER_UNIFORM_SIZE === 640); // re-pinned by MASK-EVAL-1: 544 -> 560 // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 560 -> 592 // re-pinned by PBR-FOGGRID-G: 592 -> 624 (fog grid block appended) // re-pinned by FIX-PBR-SPECULARLEVEL-GL-FIXED (#278): 624 -> 640 (PBR-1 material block appended)
 check('bvh flags offset 512', M.PBR_RENDER_BVH_FLAGS_OFFSET === 512);
 const ext0 = M.resolvePbrRenderExtensions({});
 check('extensions default off', ext0.bvh === false && ext0.strandCurves === false);
@@ -143,7 +143,7 @@ const scene = M.pbrRenderSceneFromConfig({}, {
   camera: { pos: [14, 10, 20], target: [0, 6.35, 0], focal: 3.1152, focusDist: 26 },
 });
 const uni = M.buildPbrRenderUniformData(scene, M.resolvePbrRenderParams({}), 0, 64, 64);
-check('uniform data is 560 bytes', uni.byteLength === 560, String(uni.byteLength)); // re-pinned by MASK-EVAL-1: 544 -> 560
+check('uniform data is 640 bytes', uni.byteLength === 640, String(uni.byteLength)); // re-pinned by MASK-EVAL-1: 544 -> 560 // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 560 -> 592 // re-pinned by FIX-PBR-SPECULARLEVEL-GL-FIXED (#278): 624 -> 640 (PBR-1 material block appended)
 check('writer leaves the BVH flag words zero (renderer patches them)', new Float32Array(uni)[128] === 0 && new Float32Array(uni)[129] === 0);
 
 // ---------- (6) WGSL vocabulary

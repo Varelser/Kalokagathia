@@ -205,7 +205,7 @@ export const ScreenshotManager: React.FC<{ config: ParticleConfig; saveTrigger: 
         detail: { active: true, done, total },
       }));
     };
-    const exr = cfg.gpgpuPbrExportFormat === 'exr';
+    const exr = cfg.gpgpuPbrExportFormat === 'exr' || cfg.gpgpuPbrExportFormat === 'cryptomatte';
     try {
       const req = {
         config: cfg,

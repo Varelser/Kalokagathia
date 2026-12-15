@@ -6,13 +6,14 @@
 // Now only NotFoundError reads as absent; anything else
 // propagates and recovery fails loudly, deleting nothing.
 import { build } from 'esbuild';
-import { writeFileSync, unlinkSync } from 'node:fs';
+import { writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(ROOT, 'scripts', `.fix-s2-opfs-entry-${process.pid}.ts`);
-const BUNDLE = join(ROOT, 'scripts', `.fix-s2-opfs-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'fix-s2-opfs-')), 'bundle.mjs');
 writeFileSync(ENTRY, `export { openBakeV21OpfsStore, recoverBakeV21, commitBakeV21Generation } from ${JSON.stringify(join(ROOT, 'lib/bakeV21Opfs.ts'))};`);
 await build({ entryPoints: [ENTRY], bundle: true, platform: 'node', format: 'esm', outfile: BUNDLE, logLevel: 'silent' });
 const { openBakeV21OpfsStore, recoverBakeV21, commitBakeV21Generation } = await import(pathToFileURL(BUNDLE).href);

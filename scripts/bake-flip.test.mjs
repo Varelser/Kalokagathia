@@ -9,12 +9,13 @@
 //     identical frame hashes (determinism), and a chained
 //     split run matches the full run's hashes.
 import { build } from 'esbuild';
-import { rmSync } from 'node:fs';
+import {mkdtempSync,  rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const OUTDIR = join(ROOT, 'scripts', `.bake-flip-bundle-${process.pid}`);
+const OUTDIR = mkdtempSync(join(tmpdir(), 'bake-flip-'));
 const BUNDLE = join(OUTDIR, 'bakeFlip.mjs');
 const BUNDLE2 = join(OUTDIR, 'bakeRunner.mjs');
 let failures = 0;

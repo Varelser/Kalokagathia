@@ -21,10 +21,8 @@
  * (position end − velocity begin, the exact write points the
  * two-slot version used), so existing consumers of
  * `__kaloBench.gpuTiming()` keep receiving the same quantity.
- * The step envelope (last issued section's end − first issued
- * section's begin) is derived the same way and kept alongside,
- * so the gap between the section sum and a measured bracket
- * stays observable.
+ * The step envelope is derived the same way from the target
+ * measured on that step and kept alongside.
  *
  * Diagnostic only, by construction:
  * - The timer is created only when the device actually has the
@@ -38,6 +36,26 @@
  * - Results land in this module's own collectors and are read
  *   through window.__kaloBench.gpuTiming() (diag surface only).
  *   Nothing here feeds a gate, a verdict, or product behaviour.
+ *
+ * Sampling rotation (unit FIX-GPUTIMER82-DEVICELOSS): a step
+ * never carries more than two timestamp samples. Wiring every
+ * section's writes into every step — the original
+ * GPUTIMER-01 shape — lost the device during page startup on
+ * Metal (command-buffer out-of-memory): each pass carrying
+ * timestampWrites adds counter-sampling work to the step's
+ * command buffer, and the measured bisection (2026-12-11)
+ * isolated the per-step count of timestamped passes as the
+ * trigger (disabling resolve/readback, shrinking the staging
+ * ring to one, and shrinking the query set to two slots all
+ * still lost the device; the legacy two-edge wiring survived
+ * the same scene). The timer therefore rotates its sampling
+ * target per step: the legacy bracket pair on one step, then
+ * one section per step in pipeline order. Every section
+ * still lands samples (at 1/9 of the step rate), the bracket
+ * still lands on its own steps, and passes outside the
+ * current target receive a timestampWrites object with no
+ * indices, which writes nothing. The per-step envelope is
+ * the span of the target measured on that step.
  *
  * GPU timestamps are quantised by the platform (see the note in
  * lib/verificationSuite.ts); treat the numbers as relative
@@ -91,6 +109,24 @@ const SLOT_COUNT = SECTION_COUNT * 2;
 /** Total timestamp bytes resolved per step (16 u64 slots). */
 const RESOLVE_BYTES = SLOT_COUNT * 8;
 
+/** Mask bit (past the per-section bits) marking that a
+ *  resolved step carries the legacy bracket pair (velocity
+ *  begin / position end) instead of a single section. */
+const BRACKET_BIT = 1 << SECTION_COUNT;
+
+/** Sampling rotation targets, in cycle order. The bracket
+ *  pair comes first so a freshly created timer measures the
+ *  legacy bracket on its first timed step; the eight
+ *  sections follow in pipeline order. */
+type TimingTarget =
+  | { kind: 'bracket' }
+  | { kind: 'section'; index: number };
+
+const TIMING_ROTATION: readonly TimingTarget[] = [
+  { kind: 'bracket' },
+  ...GPU_TIMESTAMP_SECTIONS.map((_, index) => ({ kind: 'section', index }) as TimingTarget),
+];
+
 export interface GpuTimestampSectionStats {
   n: number;
   avgMs: number;
@@ -135,8 +171,8 @@ export interface GpuTimestampDiagState {
   /** Per-section stats; a section appears once it has landed a
    *  sample or dropped one. */
   sections: Partial<Record<GpuTimestampSectionId, GpuTimestampSectionStats>>;
-  /** Step envelope stats (last issued section's end − first
-   *  issued section's begin); null until one lands. */
+  /** Step envelope stats (the span of the target measured
+   *  on that step); null until one lands. */
   envelope: GpuTimestampDiagStats | null;
   /** Resolved-step counter (monotonic; survives reset). */
   frame: number;
@@ -279,8 +315,8 @@ interface StagingSlot {
   pending: boolean;
   /** A mapAsync for this slot is currently in flight. */
   polling: boolean;
-  /** Bitmask (over section indices) of the sections that were
-   *  fully issued for the step this slot carries. */
+  /** Bitmask (over section indices, plus BRACKET_BIT) of
+   *  what was fully issued for the step this slot carries. */
   mask: number;
   /** Resolved-step counter value of that step. */
   frame: number;
@@ -302,6 +338,17 @@ const STAGING_RING = 3;
  * If one side of a section was issued without the other (a
  * wiring bug), the section is counted as dropped rather than
  * read from a half-written pair.
+ *
+ * Sampling rotation: only the current rotation target's
+ * writes are live (see the module header). `sectionWrites`
+ * and its begin/end variants return a no-index writes object
+ * for every non-target section, so a step encodes at most
+ * two timestamp samples — the target section's pair, or the
+ * bracket pair (velocity begin on the velocity pass,
+ * position end on the position pass). The target advances
+ * once per `resolveInto` call, whether or not that step
+ * issued anything, so a section whose passes never run
+ * cannot stall the cycle.
  */
 export class GpuStepTimer {
   private querySet: GPUQuerySet;
@@ -315,6 +362,12 @@ export class GpuStepTimer {
   private beginIssued = new Array<boolean>(SECTION_COUNT).fill(false);
 
   private endIssued = new Array<boolean>(SECTION_COUNT).fill(false);
+
+  private rotationCursor = 0;
+
+  private bracketBeginIssued = false;
+
+  private bracketEndIssued = false;
 
   constructor(device: GPUDevice) {
     this.querySet = device.createQuerySet({ type: 'timestamp', count: SLOT_COUNT });
@@ -341,34 +394,90 @@ export class GpuStepTimer {
     return GPU_TIMESTAMP_SECTIONS.findIndex((s) => s.id === section);
   }
 
+  private target(): TimingTarget {
+    return TIMING_ROTATION[this.rotationCursor];
+  }
+
+  /** The sampling target the next timed step will measure:
+   *  'bracket' or a section id. Exposed for diagnostics and
+   *  tests; the rotation is otherwise internal. */
+  activeTimingTarget(): GpuTimestampSectionId | 'bracket' {
+    const t = this.target();
+    return t.kind === 'bracket' ? 'bracket' : GPU_TIMESTAMP_SECTIONS[t.index].id;
+  }
+
+  /** A writes object that samples nothing (no indices). Handed
+   *  to passes outside the current rotation target so the
+   *  wiring shape stays identical while the step's encoded
+   *  timestamp samples stay capped at two. */
+  private idleWrites(): GPUComputePassTimestampWrites {
+    return { querySet: this.querySet };
+  }
+
+  private isTargetSection(i: number): boolean {
+    const t = this.target();
+    return t.kind === 'section' && t.index === i;
+  }
+
   /** timestampWrites carrying both edges of a single-pass
-   *  section. */
+   *  section. Live only while the section is the rotation
+   *  target; on bracket steps the velocity / position calls
+   *  carry the bracket's single edge instead. */
   sectionWrites(section: GpuTimestampSectionId): GPUComputePassTimestampWrites {
     const i = this.sectionIndex(section);
     const def = GPU_TIMESTAMP_SECTIONS[i];
-    this.beginIssued[i] = true;
-    this.endIssued[i] = true;
-    return {
-      querySet: this.querySet,
-      beginningOfPassWriteIndex: def.beginSlot,
-      endOfPassWriteIndex: def.endSlot,
-    };
+    if (this.isTargetSection(i)) {
+      this.beginIssued[i] = true;
+      this.endIssued[i] = true;
+      return {
+        querySet: this.querySet,
+        beginningOfPassWriteIndex: def.beginSlot,
+        endOfPassWriteIndex: def.endSlot,
+      };
+    }
+    if (this.target().kind === 'bracket') {
+      if (section === 'velocity') {
+        this.bracketBeginIssued = true;
+        return { querySet: this.querySet, beginningOfPassWriteIndex: def.beginSlot };
+      }
+      if (section === 'position') {
+        this.bracketEndIssued = true;
+        return { querySet: this.querySet, endOfPassWriteIndex: def.endSlot };
+      }
+    }
+    return this.idleWrites();
   }
 
   /** timestampWrites for the first pass of a multi-pass
-   *  section. */
+   *  section. On bracket steps the velocity begin write is
+   *  the bracket's begin edge. */
   sectionBeginWrites(section: GpuTimestampSectionId): GPUComputePassTimestampWrites {
     const i = this.sectionIndex(section);
-    this.beginIssued[i] = true;
-    return { querySet: this.querySet, beginningOfPassWriteIndex: GPU_TIMESTAMP_SECTIONS[i].beginSlot };
+    if (this.isTargetSection(i)) {
+      this.beginIssued[i] = true;
+      return { querySet: this.querySet, beginningOfPassWriteIndex: GPU_TIMESTAMP_SECTIONS[i].beginSlot };
+    }
+    if (this.target().kind === 'bracket' && section === 'velocity') {
+      this.bracketBeginIssued = true;
+      return { querySet: this.querySet, beginningOfPassWriteIndex: GPU_TIMESTAMP_SECTIONS[i].beginSlot };
+    }
+    return this.idleWrites();
   }
 
   /** timestampWrites for the last pass of a multi-pass
-   *  section. */
+   *  section. On bracket steps the position end write is
+   *  the bracket's end edge. */
   sectionEndWrites(section: GpuTimestampSectionId): GPUComputePassTimestampWrites {
     const i = this.sectionIndex(section);
-    this.endIssued[i] = true;
-    return { querySet: this.querySet, endOfPassWriteIndex: GPU_TIMESTAMP_SECTIONS[i].endSlot };
+    if (this.isTargetSection(i)) {
+      this.endIssued[i] = true;
+      return { querySet: this.querySet, endOfPassWriteIndex: GPU_TIMESTAMP_SECTIONS[i].endSlot };
+    }
+    if (this.target().kind === 'bracket' && section === 'position') {
+      this.bracketEndIssued = true;
+      return { querySet: this.querySet, endOfPassWriteIndex: GPU_TIMESTAMP_SECTIONS[i].endSlot };
+    }
+    return this.idleWrites();
   }
 
   /** timestampWrites for the first measured pass of a step.
@@ -400,6 +509,22 @@ export class GpuStepTimer {
       this.beginIssued[i] = false;
       this.endIssued[i] = false;
     }
+    if (this.bracketBeginIssued && this.bracketEndIssued) {
+      mask |= BRACKET_BIT;
+    }
+    // A half-issued bracket pair is NOT counted as dropped:
+    // in scenes where the DEM group replaces the position
+    // pass, the position end write legitimately never runs,
+    // so a lone velocity begin is an absent bracket, not a
+    // wiring bug — the same tolerance sections get (absent
+    // is not dropped). An issued pair whose delta reads
+    // invalid still counts as dropped in consume().
+    this.bracketBeginIssued = false;
+    this.bracketEndIssued = false;
+    // The sampling target advances once per step, whether or
+    // not this step issued anything (a target whose passes
+    // never run must not stall the cycle).
+    this.rotationCursor = (this.rotationCursor + 1) % TIMING_ROTATION.length;
     if (!mask) return false;
     let slot: StagingSlot | null = null;
     for (let k = 0; k < STAGING_RING; k++) {
@@ -489,10 +614,13 @@ export class GpuStepTimer {
     // position section's end minus the velocity section's
     // begin — the same two write points the two-slot timer
     // used, so the value is continuous with pre-GPUTIMER-01
-    // measurements (within platform quantisation).
+    // measurements (within platform quantisation). Under the
+    // sampling rotation the pair is issued on bracket steps
+    // and marked with BRACKET_BIT instead of the two section
+    // bits.
     const vel = this.sectionIndex('velocity');
     const pos = this.sectionIndex('position');
-    if ((slot.mask & (1 << vel)) && (slot.mask & (1 << pos))) {
+    if (slot.mask & BRACKET_BIT) {
       const ms = deltaMs(
         GPU_TIMESTAMP_SECTIONS[vel].beginSlot,
         GPU_TIMESTAMP_SECTIONS[pos].endSlot,
@@ -500,10 +628,14 @@ export class GpuStepTimer {
       if (ms === null) collector.dropped += 1;
       else collector.push(ms);
     }
-    // Envelope: first issued section's begin to last issued
-    // section's end. The difference between this and the sum
-    // of the sections is the inter-section gap (copies and
-    // clears between passes), kept observable on purpose.
+    // Envelope: first issued target's begin to last issued
+    // target's end. Under the sampling rotation a step
+    // measures a single target, so the envelope is that
+    // target's span (the bracket span on bracket steps).
+    if (slot.mask & BRACKET_BIT) {
+      if (first < 0 || vel < first) first = vel;
+      if (pos > last) last = pos;
+    }
     if (first >= 0 && last > first) {
       const ms = deltaMs(
         GPU_TIMESTAMP_SECTIONS[first].beginSlot,

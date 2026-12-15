@@ -2,13 +2,14 @@
 // product-light law (lib/gpgpuLight.ts lightFalloff) in all
 // three implementations (TS, GLSL chunk, WGSL chunk).
 import { build } from 'esbuild';
-import { writeFileSync, unlinkSync } from 'node:fs';
+import { writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(ROOT, 'scripts', `.at-entry-${process.pid}.ts`);
-const BUNDLE = join(ROOT, 'scripts', `.at-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'at-')), 'bundle.mjs');
 writeFileSync(ENTRY, `
 export { pbrLightFalloff, PBR_MATERIAL_GLSL, PBR_MATERIAL_WGSL } from ${JSON.stringify(join(ROOT, 'lib/gpgpuPbrMaterial.ts'))};
 export { lightFalloff } from ${JSON.stringify(join(ROOT, 'lib/gpgpuLight.ts'))};

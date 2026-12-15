@@ -2,6 +2,7 @@ import { Dispatch, SetStateAction, useCallback, useEffect, useRef, useState } fr
 import type { ParticleConfig, PresetRecord, PresetSequenceItem, ProjectData, ProjectManifest } from '../types';
 import { buildProjectManifest, buildProjectData, buildProjectDataAsync, saveProjectData } from './projectState';
 import { AutosaveScheduler, stringifyJsonChunked } from './projectAutosaveAsync';
+import { registerRecoveryFlushPort } from './gpgpuRecoveryFlushPort';
 import {
   buildProjectExportFileName,
   buildProjectImportNotice,
@@ -280,6 +281,13 @@ export function useProjectTransfer({
     if (autosavePublicModeRef.current) return;
     saveProjectData(autosaveSnapshotRef.current('Autosave Project'));
   }, [clearAutosaveTimers]);
+
+  // Third stage (FIX-GS16-RECOVERY-U3-OFFPAGE): the recovery
+  // layer calls this same synchronous flush through its flush
+  // port right before the automatic reload fires, so the
+  // reload cannot discard a save still inside the debounce
+  // window above or inside an in-flight async run.
+  useEffect(() => registerRecoveryFlushPort(flushAutosave), [flushAutosave]);
 
   useEffect(() => {
     if (isPublicLibraryMode) return;

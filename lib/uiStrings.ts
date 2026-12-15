@@ -427,6 +427,22 @@ const UI_STRINGS_SETTINGS = {
     ja: 'WebGLコンテキストが失われました。復旧を待っています…',
     en: 'The WebGL context was lost. Waiting for it to be restored…',
   },
+  'app.webglRebuildAction': {
+    ja: '画面を作り直して再開',
+    en: 'Rebuild the scene and resume',
+  },
+  'app.webglRebuilding': {
+    ja: '画面を作り直しています…',
+    en: 'Rebuilding the scene…',
+  },
+  'app.webglRebuildFailed': {
+    ja: '画面の作り直しでは復旧できませんでした。ページを再読み込みしてください。',
+    en: 'Rebuilding the scene did not recover it. Please reload the page.',
+  },
+  'app.webglManualReloadAction': {
+    ja: 'ページを再読み込み',
+    en: 'Reload the page',
+  },
   'app.gpuUncapturedError': {
     ja: 'GPUで未捕捉のエラーが発生しました。動作が不安定な場合はページを再読み込みしてください。',
     en: 'An uncaptured GPU error occurred. Reload the page if the app becomes unstable.',

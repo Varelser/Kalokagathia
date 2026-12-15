@@ -63,34 +63,45 @@ export function quatToMat3(q: readonly [number, number, number, number]): Mat3 {
 }
 
 export function mat3ToQuat(m: Mat3): [number, number, number, number] {
+  // Input defense (E01-3): a non-orthonormal or non-finite
+  // matrix (reflection, scaling, NaN) used to push negative
+  // values into the branch square roots and return a NaN
+  // quaternion. Non-finite input now yields the identity, the
+  // roots are clamped at zero, and the result is normalized
+  // (a zero / non-finite norm also falls back to identity).
+  // Proper rotations are unaffected.
+  for (let i = 0; i < 9; i++) {
+    if (!Number.isFinite(m[i])) return [0, 0, 0, 1];
+  }
   const trace = m[0] + m[4] + m[8];
   let x: number, y: number, z: number, w: number;
   if (trace > 0) {
-    const s = Math.sqrt(trace + 1) * 2;
+    const s = Math.sqrt(Math.max(0, trace + 1)) * 2;
     w = 0.25 * s;
     x = (m[7] - m[5]) / s;
     y = (m[2] - m[6]) / s;
     z = (m[3] - m[1]) / s;
   } else if (m[0] > m[4] && m[0] > m[8]) {
-    const s = Math.sqrt(1 + m[0] - m[4] - m[8]) * 2;
+    const s = Math.sqrt(Math.max(0, 1 + m[0] - m[4] - m[8])) * 2;
     w = (m[7] - m[5]) / s;
     x = 0.25 * s;
     y = (m[1] + m[3]) / s;
     z = (m[2] + m[6]) / s;
   } else if (m[4] > m[8]) {
-    const s = Math.sqrt(1 + m[4] - m[0] - m[8]) * 2;
+    const s = Math.sqrt(Math.max(0, 1 + m[4] - m[0] - m[8])) * 2;
     w = (m[2] - m[6]) / s;
     x = (m[1] + m[3]) / s;
     y = 0.25 * s;
     z = (m[5] + m[7]) / s;
   } else {
-    const s = Math.sqrt(1 + m[8] - m[0] - m[4]) * 2;
+    const s = Math.sqrt(Math.max(0, 1 + m[8] - m[0] - m[4])) * 2;
     w = (m[3] - m[1]) / s;
     x = (m[2] + m[6]) / s;
     y = (m[5] + m[7]) / s;
     z = 0.25 * s;
   }
-  const n = Math.hypot(x, y, z, w) || 1;
+  const n = Math.hypot(x, y, z, w);
+  if (!(n > 1e-12) || !Number.isFinite(n)) return [0, 0, 0, 1];
   let q: [number, number, number, number] = [x / n, y / n, z / n, w / n];
   if (q[3] < 0) q = [-q[0], -q[1], -q[2], -q[3]];
   return q;
@@ -139,7 +150,33 @@ export function eigSym3(Ain: Mat3): { values: [number, number, number]; vectors:
       }
     }
   }
-  return { values: [a[0], a[4], a[8]], vectors: v };
+  // Canonical signs (E01-4): Jacobi leaves each eigenvector's
+  // sign arbitrary; fix it by making the vector's
+  // largest-|component| entry positive (first such entry wins
+  // ties). The axis ORDER is deliberately not canonicalized
+  // here: the coupling's contract (see the diagonal-stretch
+  // case in the dedicated test) is that a diagonal Sigma'
+  // presents its axes in x/y/z order, and a size sort would
+  // permute the (quat, scale) representation. Permutation
+  // continuity across eigenvalue crossings needs a stateful
+  // reference and is out of scope for this stateless helper.
+  const vecs: Mat3 = [...v];
+  for (let col = 0; col < 3; col++) {
+    const bx = vecs[col];
+    const by = vecs[3 + col];
+    const bz = vecs[6 + col];
+    const ay = Math.abs(by);
+    const az = Math.abs(bz);
+    let lead = bx;
+    if (ay > Math.abs(lead)) lead = by;
+    if (az > Math.abs(lead)) lead = bz;
+    if (lead < 0) {
+      vecs[col] = -bx;
+      vecs[3 + col] = -by;
+      vecs[6 + col] = -bz;
+    }
+  }
+  return { values: [a[0], a[4], a[8]], vectors: vecs };
 }
 
 export function coupleMpmSplat(

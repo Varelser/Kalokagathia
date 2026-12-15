@@ -14,12 +14,13 @@
 //   D1d  key wiring: default false, resolveRigid reads it,
 //        description + AI catalog spec present.
 import { build } from 'esbuild';
-import { unlinkSync, readFileSync } from 'node:fs';
+import {mkdtempSync,  unlinkSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.p47-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'phase47-rigid-floor-multisample-')), 'bundle.mjs');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);

@@ -10,7 +10,8 @@
 import { build } from 'esbuild';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { unlinkSync } from 'node:fs';
+import { unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failures = 0;
@@ -20,7 +21,7 @@ const check = (name, cond, detail = '') => {
   else { failures++; console.log(`FAIL  ${name}${detail ? ` — ${detail}` : ''}`); }
 };
 
-const BUNDLE = join(ROOT, 'scripts', `.bakev21-stream-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'bakev21-stream-')), 'bundle.mjs');
 await build({
   stdin: {
     contents: `

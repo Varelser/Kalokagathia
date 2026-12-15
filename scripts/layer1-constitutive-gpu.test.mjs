@@ -3,13 +3,14 @@
 // the twin consistency (at the baked rest state the volume
 // constraint is exactly satisfied, so every Δλ is 0).
 import { build } from 'esbuild';
-import { writeFileSync, unlinkSync } from 'node:fs';
+import { writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(ROOT, 'scripts', `.cg-entry-${process.pid}.ts`);
-const BUNDLE = join(ROOT, 'scripts', `.cg-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'cg-')), 'bundle.mjs');
 writeFileSync(ENTRY, `
 export { resolveVellumTetGrid, vellumTetLive, vellumTetSupplySignature, buildVellumTetGpuSupply } from ${JSON.stringify(join(ROOT, 'lib/vellumTetGpuSupply.ts'))};
 export { simulateVellumTetLambdaPass } from ${JSON.stringify(join(ROOT, 'lib/vellumTetConstraints.ts'))};

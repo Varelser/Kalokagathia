@@ -324,6 +324,14 @@ export interface ScriptGoodBake {
   hash: string;
   sourceHash: string;
   target: GpgpuScriptTarget;
+  /** The seed the outputs were actually baked with. The
+   * plan carries the seed into the Worker and the outputs
+   * depend on it, so the seed is part of the bake's
+   * identity: a record without it cannot tell the bake
+   * that ran from a seed-only swap (FIX-MED-SCRIPTBAKE-
+   * PROVENANCE-SEED, the seed extension of the MED-03
+   * provenance). */
+  seed: number;
 }
 
 export type ScriptSharePayload = Omit<GpgpuScriptConfigSlice, 'gpgpuScriptSource'> & {
@@ -332,6 +340,47 @@ export type ScriptSharePayload = Omit<GpgpuScriptConfigSlice, 'gpgpuScriptSource
   gpgpuScriptIncluded: boolean;
   requiresRunConfirmation?: boolean;
 };
+
+/** The identity a finished bake carries back to its
+ *  completion point: the source hash, target and
+ *  (optionally) seed of the plan that actually ran
+ *  (MED-03 / FIX-MED-SCRIPTBAKE-PROVENANCE-SEED). */
+export type ScriptBakeProvenance = {
+  sourceHash: string;
+  target: GpgpuScriptTarget;
+  seed?: number;
+};
+
+/**
+ * The belonging judgment (MED-7, enabled gate #246): does
+ * a bake that finished with this provenance belong to the
+ * config standing NOW? True when there is no provenance
+ * (the legacy unconditional stamp), or when the standing
+ * config is still enabled and matches the provenance on
+ * all three identity axes — source hash, target, seed.
+ * A provenance without a seed reads its seed term against
+ * `recordedSeed` (the seed of the bake as recorded), which
+ * makes that term trivially true, exactly as the store's
+ * original inline form read.
+ *
+ * This is the ONE judgment both completion paths share:
+ * the store's recordGoodBake stamps its standing slice,
+ * and the panel host's guarded stamp
+ * (FIX-MED-BAKE-HOST-COMPLETION-BELONGS, #250) stamps the
+ * app config through the config helpers — both call this
+ * function, so the two paths cannot drift apart.
+ */
+export function scriptBakeBelongsTo(
+  current: GpgpuScriptConfigSlice,
+  provenance: ScriptBakeProvenance | undefined,
+  recordedSeed: number,
+): boolean {
+  return !provenance
+    || (current.gpgpuScriptEnabled
+      && provenance.sourceHash === hashScriptSource(current.gpgpuScriptSource)
+      && provenance.target === current.gpgpuScriptTarget
+      && (provenance.seed ?? recordedSeed) === current.gpgpuScriptSeed);
+}
 
 /**
  * The validated store (the custom-force discipline, design
@@ -368,19 +417,24 @@ export class GpgpuScriptBakeStore {
   recordGoodBake(
     outputs: Record<string, Float32Array>,
     hash: string,
-    provenance?: { sourceHash: string; target: GpgpuScriptTarget },
+    provenance?: ScriptBakeProvenance,
   ): ScriptGoodBake {
     // Provenance (MED-03, review S2 #11): the caller that ran
     // the bake passes the executed plan's source hash and
     // target, so a config applied while the bake was in
     // flight cannot rewrite what the recorded bake claims to
     // be. Without provenance the current config is used,
-    // exactly as before.
+    // exactly as before. The seed rides along on the same
+    // terms (FIX-MED-SCRIPTBAKE-PROVENANCE-SEED): the plan
+    // carries it into the Worker and the outputs depend on
+    // it, so a record that omits it cannot distinguish the
+    // bake that ran from a seed-only swap.
     this.lastGoodBake = {
       outputs,
       hash,
       sourceHash: provenance?.sourceHash ?? hashScriptSource(this.current.gpgpuScriptSource),
       target: provenance?.target ?? this.current.gpgpuScriptTarget,
+      seed: provenance?.seed ?? this.current.gpgpuScriptSeed,
     };
     // MED-7: the output-hash stamp belongs to the config
     // the bake actually ran against. When a different
@@ -389,10 +443,16 @@ export class GpgpuScriptBakeStore {
     // config produced outputs it never ran — record the
     // bake (above, with its own provenance) and leave the
     // current config's stamp untouched. The match is the
-    // same sourceHash + target identity as the provenance.
-    const belongsToCurrent = !provenance
-      || (provenance.sourceHash === hashScriptSource(this.current.gpgpuScriptSource)
-        && provenance.target === this.current.gpgpuScriptTarget);
+    // same sourceHash + target + seed identity as the
+    // provenance, and the stamp additionally requires the
+    // script to still be enabled on the current config at
+    // completion time: a bake that finishes while the
+    // script stands disabled is recorded (above) but not
+    // adopted onto the disabled config. The enabled gate
+    // sits inside the provenance branch only -- a call
+    // without provenance keeps the legacy unconditional
+    // stamp, matching how a missing seed is treated.
+    const belongsToCurrent = scriptBakeBelongsTo(this.current, provenance, this.lastGoodBake.seed);
     if (belongsToCurrent) {
       this.current = { ...this.current, gpgpuScriptOutputHash: hash };
     }

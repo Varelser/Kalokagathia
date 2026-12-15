@@ -8,12 +8,13 @@
 // Run: node scripts/key-registry.test.mjs
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
-import { unlinkSync } from 'node:fs';
+import {mkdtempSync,  unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.key-registry-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'key-registry-')), 'bundle.mjs');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);
@@ -244,13 +245,13 @@ try { unlinkSync(BUNDLE); } catch {}
 // 2001 → 2002 (the 1 speculative sim key; the increment is the
 // unit's own legitimate registration, recorded in
 // CAND43_SPEC_CORE_INTEGRATION_RECORD.md).
-check('registry key count is 2002', M.KEY_REGISTRY_KEY_COUNT === 2002 && M.KEY_REGISTRY.length === 2002,
+check('registry key count is 2005', M.KEY_REGISTRY_KEY_COUNT === 2018 && M.KEY_REGISTRY.length === 2018, // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (3c1ecf93…)', M.KEY_REGISTRY_FINGERPRINT === '3c1ecf93748839552dbb0961fe4501b0738d73dd116d969252e36a43317af33b');
+check('fingerprint matches the product record (1f062053…)', M.KEY_REGISTRY_FINGERPRINT === '275c17f3656fdcbf9fbd2e0df158e0121a3ab9aada6e065aeffc6dd91466a8ff'); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): fingerprint b54ff74d… -> 4de1a3ee… // re-pinned by PBR-MESH-K (#229): fingerprint c9c92544… -> 6c9cb05e… // re-pinned by PBR-CAUSTICS-I (#231): fingerprint 6c9cb05e… -> 275c17f3…
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 {
   const e = M.getKeyEntry('screenScanlineEnabled');
@@ -455,7 +456,7 @@ check('PBR-1 numeric ranges come from the panel catalog', (() => {
     const r = M.getKeyEntry(k)?.range;
     return r && r.min === min && r.max === max && r.step === step;
   };
-  return eq('gpgpuPbrMetallic', 0, 1, 0.01) && eq('gpgpuPbrRoughness', 0, 1, 0.01)
+  return eq('gpgpuPbrMetallic', 0, 1, 0.01) && eq('gpgpuPbrRoughness', 0.03, 1, 0.01)
     && eq('gpgpuPbrSpecularLevel', 0, 1, 0.01) && eq('gpgpuPbrClearcoat', 0, 1, 0.01)
     && eq('gpgpuPbrClearcoatRoughness', 0, 1, 0.01) && eq('gpgpuPbrSubsurface', 0, 1, 0.01)
     && eq('gpgpuPbrEnvIntensity', 0, 2, 0.05);

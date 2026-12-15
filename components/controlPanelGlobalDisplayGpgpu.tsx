@@ -1,6 +1,6 @@
 import React from 'react';
 
-import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
+import type { GlobalDisplayEffectsSharedProps, GlobalDisplayScriptBakeSectionProps } from './controlPanelGlobalDisplayEffectsShared';
 import { GlobalDisplayGpgpuAdvancedRenderSection } from './controlPanelGlobalDisplayGpgpuAdvancedRender';
 import { PbrLightsRow } from './controlPanelPbrLightsRow';
 import { GlobalDisplayGpgpuForcesSection } from './controlPanelGlobalDisplayGpgpuForces';
@@ -450,8 +450,9 @@ const NeuralMaterialSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ conf
   );
 };
 
-export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps> = ({
+export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayScriptBakeSectionProps> = ({
   config,
+  stampScriptBakeOutputHash,
   updateConfig,
 }) => {
   const t = useT();
@@ -1070,7 +1071,7 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayEffectsSharedProps
 
           <GlobalDisplayGpgpuTrailsSection config={config} updateConfig={updateConfig} />
           <GlobalDisplayGpgpuAdvancedRenderSection config={config} updateConfig={updateConfig} />
-          <GlobalDisplayGpgpuForcesSection config={config} updateConfig={updateConfig} />
+          <GlobalDisplayGpgpuForcesSection config={config} updateConfig={updateConfig} stampScriptBakeOutputHash={stampScriptBakeOutputHash} />
           <GlobalDisplayGpgpuParticleRulesSection config={config} updateConfig={updateConfig} />
         </>
       )}

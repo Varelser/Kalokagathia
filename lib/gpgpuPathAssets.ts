@@ -653,6 +653,13 @@ export function getColumnSupply(config: ColumnConfigSlice): ColumnSupply | null 
     config.gpgpuSteerSeekPaths ?? '',
     config.gpgpuSteerSeekPathSvg ?? '',
     String(config.gpgpuSteerSeekPathSvgScale ?? ''),
+    // Curve assets are the path asset's fourth source and
+    // resolvePathAsset's own cache keys on the document, so
+    // the supply must turn over when the document alone
+    // changes — otherwise the packed path sections keep
+    // the pre-edit curves while every path-asset consumer
+    // resolves fresh (FIX-COLUMNSUPPLY-CURVEASSETS-SIGNATURE).
+    config.gpgpuCurveAssets ?? '',
     // The emitter pack derives per-element light weights and
     // positions from the light unit keys, so the cache must
     // turn over when any of them (or the list, or the chosen

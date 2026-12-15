@@ -8,6 +8,15 @@
 // type, ↑/↓ to choose, Enter to act, Esc to close. Rows run on click
 // exactly like Enter runs the selected row (acceptance condition
 // carried from the 2026-11-28 audit, verified by the D-06 probe).
+//
+// COMMAND-PALETTE-TRACK (2026-12-10): the palette no longer overlays
+// the canvas. The open state is owned by AppRootLayout, which sizes
+// a dedicated palette track in the root grid (the same placement as
+// the top panel's state); on desktop widths the card renders inside
+// that track and the scrim is gone, so clicking outside the card no
+// longer closes it (Esc / the ⌘K toggle / running an item / the top
+// bar's search icon close it). At ≤640px the modal form — scrim
+// included — is unchanged, as decided in the placement sheet.
 
 import React from 'react';
 import type { PresetRecord } from '../types';
@@ -47,32 +56,45 @@ export const CommandPalette: React.FC<{
   onJumpToTab?: (tab: ControlPanelTab) => void;
   onRevealParameter?: (entry: ParameterCatalogEntry) => void;
   commands?: PaletteCommand[];
-}> = ({ presets, onLoadPreset, onJumpToTab, onRevealParameter, commands }) => {
+  /** COMMAND-PALETTE-TRACK: the open state is owned by
+   *  AppRootLayout (it sizes the palette grid track). The palette
+   *  sends open/close requests through onOpenChange and reports
+   *  its visible result count through onVisibleCountChange, which
+   *  the layout root uses to size the track to the result list. */
+  isOpen: boolean;
+  onOpenChange: (open: boolean) => void;
+  onVisibleCountChange?: (count: number) => void;
+}> = ({ presets, onLoadPreset, onJumpToTab, onRevealParameter, commands, isOpen, onOpenChange, onVisibleCountChange }) => {
   const t = useT();
   const language = useUiLanguage();
-  const [isOpen, setIsOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [selectedIndex, setSelectedIndex] = React.useState(0);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
+
+  // The once-registered window listeners read the current open
+  // state and the callback through refs (the state itself lives in
+  // AppRootLayout now); the firing behaviour is unchanged.
+  const isOpenRef = React.useRef(isOpen);
+  isOpenRef.current = isOpen;
+  const onOpenChangeRef = React.useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
 
   React.useEffect(() => {
     const openFresh = () => {
       setQuery('');
       setSelectedIndex(0);
-      setIsOpen(true);
+      onOpenChangeRef.current(true);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        setIsOpen((prev) => {
-          if (!prev) {
-            setQuery('');
-            setSelectedIndex(0);
-          }
-          return !prev;
-        });
+        if (!isOpenRef.current) {
+          setQuery('');
+          setSelectedIndex(0);
+        }
+        onOpenChangeRef.current(!isOpenRef.current);
       } else if (event.key === 'Escape') {
-        setIsOpen(false);
+        onOpenChangeRef.current(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -132,6 +154,14 @@ export const CommandPalette: React.FC<{
     return [...presetItems, ...commandItems, ...parameterItems];
   }, [presets, query, t, language, commands]);
 
+  // COMMAND-PALETTE-TRACK: report the visible result count so the
+  // layout root can size the palette track to the list (the cap is
+  // applied on the layout side). Fires on open and whenever the
+  // count moves while typing.
+  React.useEffect(() => {
+    if (isOpen) onVisibleCountChange?.(items.length);
+  }, [isOpen, items, onVisibleCountChange]);
+
   const clampedIndex = Math.min(selectedIndex, Math.max(0, items.length - 1));
 
   if (!isOpen) {
@@ -148,12 +178,12 @@ export const CommandPalette: React.FC<{
       onJumpToTab?.(item.entry.tab);
       onRevealParameter?.(item.entry);
     }
-    setIsOpen(false);
+    onOpenChange(false);
   };
 
   const onInputKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Escape') {
-      setIsOpen(false);
+      onOpenChange(false);
     } else if (event.key === 'ArrowDown') {
       event.preventDefault();
       setSelectedIndex((prev) => Math.min(items.length - 1, prev + 1));
@@ -166,14 +196,24 @@ export const CommandPalette: React.FC<{
     }
   };
 
+  const handleBackdropClick = () => {
+    // COMMAND-PALETTE-TRACK: on desktop widths the card sits in its
+    // grid track with no scrim, and clicking outside the card no
+    // longer closes the palette (approved behaviour change). At
+    // ≤640px the modal form is unchanged, scrim click included.
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches) {
+      onOpenChange(false);
+    }
+  };
+
   return (
     <div
       data-testid="command-palette"
-      className="fixed inset-0 z-[100] flex items-start justify-center bg-black/60 backdrop-blur-sm pt-[12vh] px-4"
-      onClick={() => setIsOpen(false)}
+      className="mg-palette fixed inset-0 z-[100] flex items-start justify-center bg-black/60 backdrop-blur-sm pt-[12vh] px-4"
+      onClick={handleBackdropClick}
     >
       <div
-        className="w-full max-w-xl rounded-2xl border border-white/15 bg-neutral-900/95 text-white shadow-2xl overflow-hidden"
+        className="mg-palette-card w-full max-w-xl rounded-2xl border border-white/15 bg-neutral-900/95 text-white shadow-2xl overflow-hidden"
         onClick={(event) => event.stopPropagation()}
       >
         <input
@@ -183,9 +223,9 @@ export const CommandPalette: React.FC<{
           onChange={(event) => { setQuery(event.target.value); setSelectedIndex(0); }}
           onKeyDown={onInputKeyDown}
           placeholder={t('palette.placeholder')}
-          className="w-full bg-transparent px-4 py-3.5 text-sm outline-none placeholder:text-white/30 border-b border-white/10"
+          className="w-full shrink-0 bg-transparent px-4 py-3.5 text-sm outline-none placeholder:text-white/30 border-b border-white/10"
         />
-        <div className="max-h-[50vh] overflow-y-auto py-2">
+        <div className="mg-palette-list max-h-[50vh] overflow-y-auto py-2">
           {items.length === 0 && (
             <p className="px-4 py-3 text-[11px] text-white/40">{t('palette.empty')}</p>
           )}
@@ -210,7 +250,7 @@ export const CommandPalette: React.FC<{
             </button>
           ))}
         </div>
-        <p className="px-4 py-2 text-[10px] text-white/30 border-t border-white/10">
+        <p className="shrink-0 px-4 py-2 text-[10px] text-white/30 border-t border-white/10">
           {t('palette.footer')}
         </p>
       </div>

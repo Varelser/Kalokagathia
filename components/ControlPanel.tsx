@@ -1,5 +1,6 @@
 import React from 'react';
 import { flushSync } from 'react-dom';
+import type * as THREE from 'three';
 import {
   ControlPanelRail,
   ControlPanelShelf,
@@ -164,9 +165,27 @@ export interface ControlPanelShellProps {
   topPanelOpen: boolean;
   onToggleTopPanel: () => void;
   transportOpen: boolean;
+  /** COMMAND-PALETTE-TRACK: the command palette's open state and
+   *  its visible-result count, owned by AppRootLayout because they
+   *  size the palette grid track; the deck wires them through to
+   *  CommandPalette unchanged. */
+  paletteOpen: boolean;
+  onPaletteOpenChange: (open: boolean) => void;
+  onPaletteVisibleCountChange: (count: number) => void;
+  /** SETTINGS-PAGE-TRACK: the settings page's open state, owned by
+   *  AppRootLayout because at ≥641px it sizes the settings grid
+   *  track (the page is a track surface there, not an overlay). */
+  settingsOpen: boolean;
+  onSettingsOpenChange: (open: boolean) => void;
   sheetHeightVh: number | null;
   onSheetHeightVhChange: React.Dispatch<React.SetStateAction<number | null>>;
   onSheetDragActiveChange: (active: boolean) => void;
+  /** STREAM-WIDGET-SHELF (2026-12-10): the scene renderer ref,
+   *  handed down the same AppRootLayout -> deck props path so the
+   *  shelf can host the canvas stream section (the stream UI used
+   *  to be a floating pill mounted by the layout root itself).
+   *  No config key is involved. */
+  rendererRef: React.RefObject<THREE.WebGLRenderer | null>;
 }
 
 export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShellProps }> = (props) => {
@@ -361,6 +380,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     setEditingPresetName,
     setLibraryImportMode,
     setPresetName,
+    stampScriptBakeOutputHash,
     updateConfig,
     updateLayer1Array,
     updateLayerArray,
@@ -426,7 +446,12 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
    * - Workspaces (lib/workspaces) snapshot UI state + config;
    *   applying writes through the same setConfig + normalizeConfig
    *   path as every other restore. */
-  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  // SETTINGS-PAGE-TRACK: the open state itself is owned by
+  // AppRootLayout and arrives through the shell prop (at ≥641px the
+  // page takes a grid track, so the layout root sizes it); the
+  // setters below keep their stage-5 call sites unchanged.
+  const settingsOpen = props.shell.settingsOpen;
+  const setSettingsOpen = props.shell.onSettingsOpenChange;
   const baselineRef = React.useRef<{ id: string | null; snap: Record<string, unknown> } | null>(null);
   const baselineTransRef = React.useRef(false);
   React.useEffect(() => {
@@ -695,7 +720,9 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         const r = await fetch(`/presets/${encodeURIComponent(activePresetId)}.json`);
         // REVIEW2 S5/B-10: a JSON-shaped error body (404/500) is not
         // a preset record — only a successful response may be parsed.
-        if (r.ok && (r.headers.get('content-type') || '').includes('json')) {
+        // MED-18R: the content-type match is case-insensitive — an
+        // ‘Application/JSON’ response is a preset record too.
+        if (r.ok && (r.headers.get('content-type') || '').toLowerCase().includes('json')) {
           const rec = (await r.json()) as { config?: Record<string, unknown> } | null;
           if (rec?.config) {
             catalogClean = canonical(normalizeConfig(rec.config) as unknown as Record<string, unknown>)
@@ -998,7 +1025,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
       }
       className={`mg-deck pointer-events-none absolute inset-0 z-50 flex flex-col gap-2 p-2 text-white sm:p-3 ${edges.header ? 'mg-header-open' : ''}`}
     >
-      <CommandPalette presets={props.presets} commands={paletteCommands} onLoadPreset={handleLoadPresetRecorded} onJumpToTab={(tab) => { setIsOpen(true); jumpToTab(tab); }} onRevealParameter={(entry) => { (window as unknown as { __mgPendingReveal?: unknown }).__mgPendingReveal = { ...entry, at: Date.now() }; window.dispatchEvent(new CustomEvent('kalokagathia:reveal-setting', { detail: entry })); }} />
+      <CommandPalette isOpen={props.shell.paletteOpen} onOpenChange={props.shell.onPaletteOpenChange} onVisibleCountChange={props.shell.onPaletteVisibleCountChange} presets={props.presets} commands={paletteCommands} onLoadPreset={handleLoadPresetRecorded} onJumpToTab={(tab) => { setIsOpen(true); jumpToTab(tab); }} onRevealParameter={(entry) => { (window as unknown as { __mgPendingReveal?: unknown }).__mgPendingReveal = { ...entry, at: Date.now() }; window.dispatchEvent(new CustomEvent('kalokagathia:reveal-setting', { detail: entry })); }} />
       <ControlPanelTopBar
         activePresetName={activePresetName}
         collapsed={!edges.header}
@@ -1066,6 +1093,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
           open={edges.shelf}
           pinned={props.shell.pinnedEdges.shelf}
           presets={props.presets}
+          rendererRef={props.shell.rendererRef}
           updateConfig={updateConfig}
           userPresets={props.userPresets}
           formatPresetDate={formatPresetDate}
@@ -1131,6 +1159,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                 updateConfig={updateConfig}
                 applyPerformancePreset={applyPerformancePreset}
                 applyScreenFxPreset={applyScreenFxPreset}
+                stampScriptBakeOutputHash={stampScriptBakeOutputHash}
                 presetName={presetName}
                 setPresetName={setPresetName}
                 handleCreatePreset={handleCreatePreset}
@@ -1287,11 +1316,14 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         togglePlay={props.togglePlay}
         updateConfig={updateConfig}
       />
-      {/* UI shell stage 5: the settings page (index surface). It is
-          an overlay INSIDE the deck root, so the appearance settings
-          (font / monochrome) apply to it too; the canvas behind it
-          is never covered by a *panel* — this is a modal page the
-          user explicitly opened, closed with × / Esc. */}
+      {/* UI shell stage 5: the settings page (index surface).
+          SETTINGS-PAGE-TRACK: at ≥641px the page is no longer an
+          overlay — AppRootLayout gives it a right-edge grid track
+          and the scene cell shrinks beside it (the standing rule:
+          drawn content must never be hidden); at ≤640px it keeps
+          the full-screen overlay form. Either way it stays INSIDE
+          the deck root, so the appearance settings (font /
+          monochrome) apply to it too. Closed with × / Esc. */}
       {settingsOpen && (
         <ControlPanelSettingsPage
           config={config}

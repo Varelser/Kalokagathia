@@ -56,6 +56,7 @@ import {
   type BakeV21Checkpoint,
 } from './bakeV21Checkpoint';
 import { LIQUID_SPACING_PER_SUPPORT } from './gpgpuLiquid';
+import { canvasRecoveryReapplyBlockReason } from './gpgpuCanvasRecovery';
 import {
   applyInitialDataAsInitialState,
   type InitialStateResult,
@@ -772,6 +773,13 @@ export function getLastRestoredCheckpoint(): { checkpoint: BakeV21Checkpoint; so
  *  mirroring reapplyLastAppliedInitialState for the particle
  *  half. Null when nothing was restored yet. */
 export function reapplyLastRestoredCheckpoint(): CheckpointRestoreResult | null {
+  // Canvas-remount recovery gate (FIX-GS16-RECOVERY-U2-REBUILD,
+  // placements 1-2): while the second stage waits for the new
+  // generation's C08, the live hooks still belong to the
+  // retired generation — refuse with the reason instead of
+  // restoring into them. lastRestored itself is untouched.
+  const recoveryBlock = canvasRecoveryReapplyBlockReason();
+  if (recoveryBlock) return { ok: false, error: recoveryBlock };
   if (!lastRestored) return null;
   return restoreCheckpointObject(
     lastRestored.checkpoint,

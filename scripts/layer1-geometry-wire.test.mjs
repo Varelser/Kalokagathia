@@ -3,13 +3,14 @@
 // stack 'graph' source, both resolving through the
 // stage-1 connection point.
 import { build } from 'esbuild';
-import { writeFileSync, unlinkSync } from 'node:fs';
+import { writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(ROOT, 'scripts', `.gw-entry-${process.pid}.ts`);
-const BUNDLE = join(ROOT, 'scripts', `.gw-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'gw-')), 'bundle.mjs');
 writeFileSync(ENTRY, `
 export { parseEmitterList, emitterRefSourceStands } from ${JSON.stringify(join(ROOT, 'lib/gpgpuEmitterList.ts'))};
 export { buildEmitterSourceClouds } from ${JSON.stringify(join(ROOT, 'lib/gpgpuEmitterSource.ts'))};

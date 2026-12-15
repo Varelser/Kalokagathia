@@ -304,6 +304,24 @@ check('e a non-object output set is refused without throwing',
     'lib/parameterDescriptionsEn.ts',
     'types/configGpgpu.ts',
     'components/controlPanelGlobalDisplayGpgpuScriptBake.tsx',
+    // FIX-MED-BAKE-HOST-COMPLETION-BELONGS (#250, 2026-12-14):
+    // the config helpers join the mention set — they own
+    // setConfig, and the host's guarded completion stamp is
+    // decided there, inside setConfig's functional form,
+    // reading the standing script slice's keys to run the
+    // shared belonging judgment (scriptBakeBelongsTo). It
+    // writes only the output-hash key, and only when the
+    // judgment passes. The containment point stands.
+    'components/useControlPanelConfigHelpers.ts',
+    // #250 (same unit): the shared panel props type
+    // (components/controlPanelTabsShared.tsx) joins the
+    // mention set — the mention is the gpgpuScriptBake
+    // module path only, in a type-only import of the
+    // provenance shape carried by the guarded stamp's
+    // signature (ControlPanelContentProps). It reads no
+    // script config values, holds no config, and runs no
+    // Worker. The containment point stands.
+    'components/controlPanelTabsShared.tsx',
     'lib/scriptBakeWindow.ts',
     'components/ScriptBakeWindow.tsx',
     'lib/pipelineListEval.ts',
@@ -502,7 +520,7 @@ check('e a non-object output set is refused without throwing',
 // re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys, fingerprint dc2e93fd -> d1471b2d.
 // re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys, fingerprint d1471b2d -> 3c1ecf93.
   check('i the fingerprint record carries the six script keys at 1,898 total',
-    six.every((k) => record.keys.includes(k)) && record.keyCount === 2002
+    six.every((k) => record.keys.includes(k)) && record.keyCount === 2018 // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
       && record.keyCount === record.keys.length,
     `keyCount=${record.keyCount}`);
 }

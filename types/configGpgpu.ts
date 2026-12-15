@@ -62,6 +62,12 @@ export interface ParticleConfigGpgpu {
   gpgpuSplatLodDistance: number;
   gpgpuSplatStreamEnabled: boolean;
   gpgpuSplatStreamBudget: number;
+  // Splat-to-mesh conversion (ANGELO-SPLAT-MESH): default off —
+  // while off the conversion path is never called and the splat
+  // supply/draw stay byte-identical. The budget is a hard cap on
+  // the generated mesh only (source splats are never thinned).
+  splatMeshEnabled: boolean;
+  splatMeshTriangleBudget: number;
   // Point-cloud atlas supply (GS-14 stage 2, 10M foundation
   // unit 3 = R-A): while on AND a BIN-form attribute cloud
   // is registered AND its atlas supply stands, the main
@@ -191,6 +197,12 @@ export interface ParticleConfigGpgpu {
   // consumed as the emission cloud while the emission
   // source is 'placement'. '' = nothing authored.
   gpgpuPlacement: string;
+  // Rule-based scatter placement (ANGELO-SCATTER,
+  // lib/gpgpuRuleScatter.ts): default off / empty spec — while
+  // off (or the spec is ''), the placement paths stay
+  // byte-identical to the pre-scatter behaviour.
+  gpgpuRuleScatterEnabled: boolean;
+  gpgpuRuleScatterSpec: string;
   gpgpuGeomSpinSpeed: number;
   // Spin random range (Phase AH): per-particle multiplier spread
   // around the spin speed. 0 = every instance at exactly the base
@@ -1844,6 +1856,14 @@ export interface ParticleConfigGpgpu {
   gpgpuVellumTetEnabled: boolean;
   gpgpuVellumTetCompliance: number;
   gpgpuVellumTetRelaxSeconds: number;
+  // Tension map (ANGELO-TENSION, lib/tensionMap.ts): signed
+  // per-vertex deformation field for diagnostics. Default off —
+  // while off the module is never called and behaviour is
+  // byte-identical. The palette defaults to 'mono' (the
+  // product's monochrome register); 'diverging' is for
+  // diagnostics only.
+  tensionMapEnabled: boolean;
+  tensionMapPalette: 'mono' | 'diverging';
   gpgpuVellumVolumeEnabled: boolean;
   gpgpuVellumVolumeRatio: number;
   gpgpuVellumVolumeCompliance: number;
@@ -2349,13 +2369,16 @@ export interface ParticleConfigGpgpu {
   gpgpuPbrSssRadius: number;
   gpgpuPbrTexMode: 'none' | 'checker' | 'bands';
   gpgpuPbrTexScale: number;
+  gpgpuPbrImageTexture: boolean;
+  gpgpuPbrImageTextureScale: number;
+  gpgpuPbrEnvImage: boolean;
   gpgpuPbrTexStrength: number;
   gpgpuPbrRenderAdaptive: boolean;
   gpgpuPbrRenderAdaptiveTau: number;
   gpgpuPbrRenderDenoise: boolean;
   gpgpuPbrRenderBvh: boolean;
   /** PT export file family (export wiring unit 4): 'png' keeps the raster save path exactly; 'exr' saves linear EXR files instead. */
-  gpgpuPbrExportFormat: 'png' | 'exr';
+  gpgpuPbrExportFormat: 'png' | 'exr' | 'cryptomatte';
   /** Next-plan (1): subgroup fast path for the PT renderer. */
   gpgpuSubgroupsFastPath: boolean;
   /** Next-plan (1): f16 storage for eligible usages (SH/colour/density). */
@@ -2384,6 +2407,16 @@ export interface ParticleConfigGpgpu {
   gpgpuPbrFogColor: string;
   gpgpuPbrFogDensity: number;
   gpgpuPbrFogAnisotropy: number;
+  /** Phase B unit G: sample the fog density from the
+   * particle grid (heterogeneous medium) instead of the
+   * uniform B5 density. */
+  gpgpuPbrFogGrid: boolean;
+  gpgpuPbrManyLights: boolean;
+  gpgpuPbrBvhMaterials: boolean;
+  gpgpuPbrCausticParticles: boolean;
+  gpgpuPbrEmissive: boolean;
+  gpgpuPbrEmissiveColor: string;
+  gpgpuPbrEmissiveIntensity: number;
   // Which light unit the 'light' emit shape places around
   // (1-4, default 1 = the legacy light position). A pure
   // position reference like the legacy behaviour: the named

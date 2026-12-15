@@ -1,8 +1,8 @@
 // GPUTIMER-01-WGPU dedicated test: per-section WebGPU timing
 // (C2 multi-slot extension).
 //   (a) behavioural tests of GpuStepTimer against a fake device
-//       (slot table, section derivation, absent vs dropped,
-//       ring saturation, invalid deltas);
+//       (slot table, sampling rotation, section derivation,
+//       absent vs dropped, ring saturation, invalid deltas);
 //   (b) the PERFKIT pass-timing snapshot shape built on top;
 //   (c) source pins for the webgpuCompute wiring.
 // Run via Node's type stripping (Node v24), like perf-kit.test.mjs.
@@ -85,18 +85,39 @@ function frameFromDurations(durationsMs) {
   return times;
 }
 
-function issueAllSections(timer) {
-  timer.sectionWrites('fluid');
-  timer.sectionBeginWrites('flip');
-  timer.sectionEndWrites('flip');
-  timer.sectionWrites('replica');
-  timer.sectionWrites('fx');
-  timer.sectionWrites('velocity');
-  timer.sectionWrites('position');
-  timer.sectionBeginWrites('dem');
-  timer.sectionEndWrites('dem');
-  timer.sectionBeginWrites('mpm');
-  timer.sectionEndWrites('mpm');
+function issueSection(timer, id) {
+  if (id === 'flip' || id === 'dem' || id === 'mpm') {
+    timer.sectionBeginWrites(id);
+    timer.sectionEndWrites(id);
+  } else {
+    timer.sectionWrites(id);
+  }
+}
+
+function issueTarget(timer) {
+  const t = timer.activeTimingTarget();
+  if (t === 'bracket') {
+    timer.beginWrites();
+    timer.endWrites();
+  } else {
+    issueSection(timer, t);
+  }
+}
+
+/** Advance the sampling rotation by one step without issuing
+ *  anything (resolveInto advances the target once per call
+ *  and resolves nothing when nothing was issued). */
+function advanceRotation(timer) {
+  assert.equal(timer.resolveInto(makeEncoder()), false);
+}
+
+/** Drive the rotation until the given target is active. */
+function rotateTo(timer, target) {
+  for (let k = 0; k < 9; k++) {
+    if (timer.activeTimingTarget() === target) return;
+    advanceRotation(timer);
+  }
+  throw new Error(`target ${target} not reached`);
 }
 
 // ---------------------------------------------------------------------------
@@ -137,14 +158,20 @@ test('constructor: 16-slot query set, 128B resolve, 3 staging buffers', () => {
   for (const s of staging) assert.equal(s.__desc.size, 128);
 });
 
-test('full step: sections land, bracket and envelope are derived', async () => {
+test('full cycle: every target lands in rotation; bracket and envelope derived', async () => {
   diag.resetGpuTimestampDiag();
   const { device, scripted } = makeFakeDevice();
   const timer = diag.createGpuStepTimer(device);
   const durations = [0.10, 0.20, 0.05, 0.05, 1.00, 0.50, 0.30, 0.40];
-  scripted.push(frameFromDurations(durations));
-  issueAllSections(timer);
-  const enc = makeEncoder();
+  // One scripted frame per resolved step: 1 bracket step +
+  // 8 section steps.
+  for (let k = 0; k < 9; k++) scripted.push(frameFromDurations(durations));
+  // Bracket step (the initial target): velocity begin +
+  // position end, the legacy write points.
+  assert.equal(timer.activeTimingTarget(), 'bracket');
+  timer.beginWrites();
+  timer.endWrites();
+  let enc = makeEncoder();
   assert.equal(timer.resolveInto(enc), true);
   const resolve = enc.calls.find((c) => c[0] === 'resolve');
   assert.equal(resolve[2], 0); // firstQuery
@@ -153,8 +180,17 @@ test('full step: sections land, bracket and envelope are derived', async () => {
   assert.equal(copy[5], 128); // bytes
   timer.poll();
   await flush();
-  const st = diag.getGpuTimestampDiagState();
+  // Section steps in pipeline order.
   const ids = ['fluid', 'flip', 'replica', 'fx', 'velocity', 'position', 'dem', 'mpm'];
+  for (const id of ids) {
+    assert.equal(timer.activeTimingTarget(), id);
+    issueSection(timer, id);
+    enc = makeEncoder();
+    assert.equal(timer.resolveInto(enc), true);
+    timer.poll();
+    await flush();
+  }
+  const st = diag.getGpuTimestampDiagState();
   ids.forEach((id, i) => {
     assert.equal(st.sections[id].n, 1, id);
     assert.equal(st.sections[id].avgMs, durations[i], id);
@@ -166,12 +202,11 @@ test('full step: sections land, bracket and envelope are derived', async () => {
   assert.equal(st.step.n, 1);
   assert.equal(st.step.avgMs, 1.5);
   assert.equal(st.samples, 1);
-  // Envelope = last end − first begin = the whole scripted span.
-  assert.equal(st.envelope.n, 1);
-  assert.equal(st.envelope.avgMs, 2.6);
-  // Contiguous scripting: the section sum equals the envelope.
-  const sum = durations.reduce((a, b) => a + b, 0);
-  assert.equal(st.envelope.avgMs, +sum.toFixed(3));
+  // Envelope: one sample per resolved step — the bracket
+  // span (1.5) on the bracket step, each section's own
+  // duration on its step.
+  assert.equal(st.envelope.n, 9);
+  assert.equal(st.envelope.maxMs, 1.5);
   // Landing log carries every section once.
   const landings = diag.getGpuTimestampLandings();
   assert.equal(landings.length, 8);
@@ -180,22 +215,52 @@ test('full step: sections land, bracket and envelope are derived', async () => {
   assert.equal(landings[4].ms, 1.0);
 });
 
+test('rotation: one target per step, non-target writes carry no indices', () => {
+  diag.resetGpuTimestampDiag();
+  const { device } = makeFakeDevice();
+  const timer = diag.createGpuStepTimer(device);
+  // Bracket step: the velocity / position calls carry one
+  // edge each; every other section's writes are index-free,
+  // so the step encodes at most two timestamp samples.
+  assert.equal(timer.activeTimingTarget(), 'bracket');
+  const vw = timer.sectionWrites('velocity');
+  assert.equal(vw.beginningOfPassWriteIndex, 8);
+  assert.equal(vw.endOfPassWriteIndex, undefined);
+  const pw = timer.sectionWrites('position');
+  assert.equal(pw.beginningOfPassWriteIndex, undefined);
+  assert.equal(pw.endOfPassWriteIndex, 11);
+  const fw = timer.sectionWrites('fluid');
+  assert.equal(fw.beginningOfPassWriteIndex, undefined);
+  assert.equal(fw.endOfPassWriteIndex, undefined);
+  assert.equal(timer.resolveInto(makeEncoder()), true);
+  // Next step targets fluid with both edges; velocity idles.
+  assert.equal(timer.activeTimingTarget(), 'fluid');
+  const fw2 = timer.sectionWrites('fluid');
+  assert.equal(fw2.beginningOfPassWriteIndex, 0);
+  assert.equal(fw2.endOfPassWriteIndex, 1);
+  const vw2 = timer.sectionWrites('velocity');
+  assert.equal(vw2.beginningOfPassWriteIndex, undefined);
+  assert.equal(vw2.endOfPassWriteIndex, undefined);
+});
+
 test('absent section: not sampled, not dropped; bracket still derived', async () => {
   diag.resetGpuTimestampDiag();
   const { device, scripted } = makeFakeDevice();
   const timer = diag.createGpuStepTimer(device);
   scripted.push(frameFromDurations([null, null, null, null, 2.0, 1.0, null, null]));
+  // Bracket step: the velocity / position calls carry the
+  // bracket's edges only — no section is sampled.
+  assert.equal(timer.activeTimingTarget(), 'bracket');
   timer.sectionWrites('velocity');
   timer.sectionWrites('position');
   assert.equal(timer.resolveInto(makeEncoder()), true);
   timer.poll();
   await flush();
   const st = diag.getGpuTimestampDiagState();
-  assert.equal(st.sections.velocity.n, 1);
-  assert.equal(st.sections.position.n, 1);
+  assert.equal(st.sections.velocity, undefined); // bracket edges are not a section sample
   assert.equal(st.sections.fluid, undefined); // never landed, never dropped
   assert.equal(st.step.avgMs, 3.0);
-  assert.equal(st.envelope.avgMs, 3.0); // single contiguous span
+  assert.equal(st.envelope.avgMs, 3.0); // the bracket span
   assert.equal(st.dropped, 0);
 });
 
@@ -204,20 +269,34 @@ test('half-issued section: counted dropped, never read', async () => {
   const { device, scripted } = makeFakeDevice();
   const timer = diag.createGpuStepTimer(device);
   scripted.push(frameFromDurations([null, null, null, null, 1.0, 1.0, null, null]));
-  timer.sectionWrites('velocity');
-  timer.sectionWrites('position');
+  rotateTo(timer, 'dem');
   timer.sectionBeginWrites('dem'); // end never issued
-  assert.equal(timer.resolveInto(makeEncoder()), true);
+  // A step with ONLY a half-issued section resolves nothing.
+  assert.equal(timer.resolveInto(makeEncoder()), false);
   timer.poll();
   await flush();
   const st = diag.getGpuTimestampDiagState();
   assert.equal(st.sections.dem.n, 0);
   assert.equal(st.sections.dem.dropped, 1);
-  assert.equal(st.sections.velocity.n, 1);
-  // A step with ONLY a half-issued section resolves nothing.
+  // A full cycle later the same half-issuance counts again.
+  rotateTo(timer, 'dem');
   timer.sectionBeginWrites('dem');
   assert.equal(timer.resolveInto(makeEncoder()), false);
   assert.equal(diag.getGpuTimestampDiagState().sections.dem.dropped, 2);
+});
+
+test('half-issued bracket: absent, not dropped (position pass may not run)', () => {
+  diag.resetGpuTimestampDiag();
+  const { device } = makeFakeDevice();
+  const timer = diag.createGpuStepTimer(device);
+  // Bracket step where only the velocity begin is issued —
+  // the shape of a scene whose position pass is replaced
+  // (the DEM group owns the position update there). Nothing
+  // resolves, nothing is dropped.
+  assert.equal(timer.activeTimingTarget(), 'bracket');
+  timer.beginWrites();
+  assert.equal(timer.resolveInto(makeEncoder()), false);
+  assert.equal(diag.getGpuTimestampDiagState().dropped, 0);
 });
 
 test('nothing issued: resolveInto is a no-op', () => {
@@ -233,38 +312,115 @@ test('ring saturation: 4th unresolved step drops, counted per section', async ()
   const { device } = makeFakeDevice({ hangMap: true });
   const timer = diag.createGpuStepTimer(device);
   for (let k = 0; k < 3; k++) {
-    timer.sectionWrites('velocity');
-    timer.sectionWrites('position');
+    issueTarget(timer);
     assert.equal(timer.resolveInto(makeEncoder()), true, `step ${k}`);
     timer.poll(); // maps hang: slots stay pending
   }
-  timer.sectionWrites('velocity');
-  timer.sectionWrites('position');
+  const fourth = timer.activeTimingTarget();
+  issueTarget(timer);
   assert.equal(timer.resolveInto(makeEncoder()), false);
   const st = diag.getGpuTimestampDiagState();
   assert.equal(st.dropped, 1);
-  assert.equal(st.sections.velocity.dropped, 1);
-  assert.equal(st.sections.velocity.n, 0);
+  // The dropped step is counted on its own target's counter.
+  assert.equal(st.sections[fourth].dropped, 1);
+  assert.equal(st.sections[fourth].n, 0);
 });
 
 test('invalid delta: section dropped, no phantom sample', async () => {
   diag.resetGpuTimestampDiag();
   const { device, scripted } = makeFakeDevice();
   const timer = diag.createGpuStepTimer(device);
-  const frame = frameFromDurations([null, null, null, null, 1.0, 1.0, null, null]);
-  frame[11] = frame[8] - 5n; // position end lands before the velocity begin: both the section pair and the derived bracket read invalid
-  scripted.push(frame);
+  // Section case: the velocity pair reads negative.
+  const f1 = frameFromDurations([null, null, null, null, 1.0, 1.0, null, null]);
+  f1[9] = f1[8] - 5n; // velocity end before its begin
+  scripted.push(f1);
+  rotateTo(timer, 'velocity');
   timer.sectionWrites('velocity');
-  timer.sectionWrites('position');
   assert.equal(timer.resolveInto(makeEncoder()), true);
   timer.poll();
   await flush();
-  const st = diag.getGpuTimestampDiagState();
-  assert.equal(st.sections.position.n, 0);
-  assert.equal(st.sections.position.dropped, 1);
-  assert.equal(st.sections.velocity.n, 1);
+  let st = diag.getGpuTimestampDiagState();
+  assert.equal(st.sections.velocity.n, 0);
+  assert.equal(st.sections.velocity.dropped, 1);
+  // Bracket case: position end lands before the velocity
+  // begin — the bracket is underivable and counted dropped.
+  const f2 = frameFromDurations([null, null, null, null, 1.0, 1.0, null, null]);
+  f2[11] = f2[8] - 5n;
+  scripted.push(f2);
+  rotateTo(timer, 'bracket');
+  timer.beginWrites();
+  timer.endWrites();
+  assert.equal(timer.resolveInto(makeEncoder()), true);
+  timer.poll();
+  await flush();
+  st = diag.getGpuTimestampDiagState();
   assert.equal(st.step, null); // bracket underivable → no step sample
   assert.equal(st.dropped, 1); // the failed bracket is counted
+});
+
+test('device-loss pin (#220): non-target writes are index-free objects, never undefined', () => {
+  diag.resetGpuTimestampDiag();
+  const { device, querySets } = makeFakeDevice();
+  const timer = diag.createGpuStepTimer(device);
+  const single = ['fluid', 'replica', 'fx', 'velocity', 'position'];
+  const multi = ['flip', 'dem', 'mpm'];
+  // The load-bearing shape behind the #220 device-survival
+  // result: on every step, EVERY section's writes call
+  // returns a timestampWrites object carrying the timer's
+  // query set; sections outside the rotation target get NO
+  // indices (the object writes nothing), and the step
+  // encodes exactly the target's two indexed edges. The
+  // reverted correction dropped the writes for non-target
+  // passes (undefined instead) and re-lost the device —
+  // this pin fails if that shape changes.
+  for (let step = 0; step < 9; step++) {
+    const target = timer.activeTimingTarget();
+    let indexed = 0;
+    const check = (w, edges) => {
+      assert.ok(w !== undefined && w !== null && typeof w === 'object',
+        `step ${step}: writes must be an object, never undefined`);
+      assert.equal(w.querySet, querySets[0], `step ${step}: writes carry the timer query set`);
+      const hasB = 'beginningOfPassWriteIndex' in w;
+      const hasE = 'endOfPassWriteIndex' in w;
+      if (edges === 'none') {
+        assert.equal(hasB, false, `step ${step}: non-target write must have no begin index`);
+        assert.equal(hasE, false, `step ${step}: non-target write must have no end index`);
+      }
+      if (hasB) indexed += 1;
+      if (hasE) indexed += 1;
+      return { hasB, hasE };
+    };
+    for (const id of single) {
+      const w = timer.sectionWrites(id);
+      if (target === 'bracket' && id === 'velocity') {
+        const r = check(w);
+        assert.ok(r.hasB && !r.hasE, 'bracket step: velocity carries the begin edge');
+      } else if (target === 'bracket' && id === 'position') {
+        const r = check(w);
+        assert.ok(!r.hasB && r.hasE, 'bracket step: position carries the end edge');
+      } else if (id === target) {
+        const r = check(w);
+        assert.ok(r.hasB && r.hasE, 'target section carries both edges');
+      } else {
+        check(w, 'none');
+      }
+    }
+    for (const id of multi) {
+      const wb = timer.sectionBeginWrites(id);
+      const we = timer.sectionEndWrites(id);
+      if (id === target) {
+        const rb = check(wb);
+        assert.ok(rb.hasB && !rb.hasE, 'target multi-pass section: begin write carries the begin edge');
+        const re = check(we);
+        assert.ok(!re.hasB && re.hasE, 'target multi-pass section: end write carries the end edge');
+      } else {
+        check(wb, 'none');
+        check(we, 'none');
+      }
+    }
+    assert.equal(indexed, 2, `step ${step}: exactly two indexed edges (the measured target)`);
+    timer.resolveInto(makeEncoder());
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -277,8 +433,14 @@ test('snapshot: webgpu entries from state, webgl2 labels unwired', async () => {
   const timer = diag.createGpuStepTimer(device);
   diag.armGpuTimestampDiag();
   diag.noteGpuStepTimerCreated(true);
-  scripted.push(frameFromDurations([null, null, null, null, 0.8, 0.2, null, null]));
+  scripted.push(frameFromDurations([null, null, null, null, 0.8, null, null, null]));
+  scripted.push(frameFromDurations([null, null, null, null, null, 0.2, null, null]));
+  rotateTo(timer, 'velocity');
   timer.sectionWrites('velocity');
+  timer.resolveInto(makeEncoder());
+  timer.poll();
+  await flush();
+  rotateTo(timer, 'position');
   timer.sectionWrites('position');
   timer.resolveInto(makeEncoder());
   timer.poll();
@@ -335,4 +497,21 @@ test('wiring pins: bench surface exposes passTiming', () => {
   const bench = read('lib/benchPack.ts');
   assert.ok(bench.includes('passTiming: () => buildPassTimingSnapshot(),'));
   assert.ok(bench.includes('passTiming: () => PassTimingSnapshot;'));
+});
+
+test('device-loss pin (#220): wiring hands every timed pass a timestampWrites object', () => {
+  const compute = read('lib/webgpuCompute.ts');
+  // Armed steps attach timestampWrites to EVERY section
+  // pass through these helpers — the timer itself decides
+  // (via the rotation) which writes carry indices. The
+  // helpers must never drop the writes for a non-target
+  // pass: the reverted #220 correction did exactly that
+  // (and touched webgpuCompute for it) and re-lost the
+  // device. This pin fails if that shape changes.
+  assert.ok(compute.includes('stepTiming ? { timestampWrites: stepTimer!.sectionWrites(section) } : undefined'));
+  assert.ok(compute.includes('stepTiming ? { timestampWrites: stepTimer!.sectionBeginWrites(section) } : undefined'));
+  assert.ok(compute.includes('stepTiming ? { timestampWrites: stepTimer!.sectionEndWrites(section) } : undefined'));
+  // No target-based filtering in the wiring: the rotation
+  // state stays inside the timer.
+  assert.ok(!compute.includes('activeTimingTarget'));
 });

@@ -38,13 +38,14 @@
 //
 // Run: node scripts/item5b-assignment-bake.test.mjs
 import { build } from 'esbuild';
-import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, unlinkSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(ROOT, 'scripts', `.item5b-entry-${process.pid}.ts`);
-const BUNDLE = join(ROOT, 'scripts', `.item5b-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'item5b-')), 'bundle.mjs');
 writeFileSync(ENTRY, `
   export { emitterAssignmentValues, emitterIndexForIndex, resolveEmitterList } from ${JSON.stringify(join(ROOT, 'lib/gpgpuEmitterList.ts'))};
   export { buildVelocityFragment } from ${JSON.stringify(join(ROOT, 'components/gpgpuShaderSimulationVelocity.ts'))};

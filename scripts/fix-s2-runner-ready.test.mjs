@@ -10,13 +10,14 @@
 //      killed whatever Worker was current);
 //  (4) disposing during the handshake settles waiters.
 import { build } from 'esbuild';
-import { writeFileSync, unlinkSync } from 'node:fs';
+import {mkdtempSync,  writeFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(ROOT, 'scripts', `.fix-s2-runner-entry-${process.pid}.ts`);
-const BUNDLE = join(ROOT, 'scripts', `.fix-s2-runner-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'fix-s2-runner-ready-')), 'bundle.mjs');
 writeFileSync(ENTRY, [
   `export { GpgpuScriptBakeRunner } from ${JSON.stringify(join(ROOT, 'lib/gpgpuScriptBakeRunner.ts'))};`,
   `export { GpgpuScriptBakeStore, scriptBakeInputsFromInitialData } from ${JSON.stringify(join(ROOT, 'lib/gpgpuScriptBake.ts'))};`,

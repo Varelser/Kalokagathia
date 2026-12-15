@@ -655,6 +655,30 @@ const contactBindingsScratch: GpgpuContactBindings = {
   terrain: null,
 };
 
+// RENDER-SPEED-S1: the velocity and position main passes render a
+// fullscreen quad whose fragment shaders write every texel of their
+// targets unconditionally - the built-in chunk set of neither main
+// shader contains a discard (the shader family discards live only
+// in separate passes with their own targets: the N-body accel pass
+// and the FLIP 3D passes) - so the automatic clear issued for
+// velOut / posOut before each of these renders is dead work: the
+// cleared values are never observable in the outputs. The two
+// main-pass renders go through this helper, which suppresses the
+// clear for exactly their duration and always restores the
+// previous setting. Every other render in this module keeps its
+// clear, and the two renders themselves keep theirs whenever user
+// GLSL can reach the velocity shader (see the guard in
+// runSimulationPasses).
+function renderMainSimPassUncleared(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+  const prevAutoClear = gl.autoClear;
+  gl.autoClear = false;
+  try {
+    gl.render(scene, camera);
+  } finally {
+    gl.autoClear = prevAutoClear;
+  }
+}
+
 export function runSimulationPasses(args: {
   useWebGPU: boolean;
   config: ParticleConfig;
@@ -991,6 +1015,15 @@ export function runSimulationPasses(args: {
     webgpuPosTex,
     webgpuPingIsARef,
   } = args;
+
+  // RENDER-SPEED-S1: user GLSL reaches the velocity main shader
+  // only through the custom force snippet (shared snippets enter
+  // through the same resolution), and its forbidden-token list
+  // does not exclude discard - a discarded texel reads as the
+  // clear value today, so while a custom force is active the two
+  // main-pass renders below keep their clear and only the
+  // built-in-only configuration takes the uncleared form.
+  const mainPassClearSuppressionSafe = !(config.gpgpuCustomForceEnabled && config.gpgpuCustomForceCode.trim() !== '');
 
   if (useWebGPU && webgpuState) {
     // Live particle rules (Grammar 2.0 stage 1, WGSL slice):
@@ -2382,7 +2415,8 @@ export function runSimulationPasses(args: {
   }
   simMesh.material = velSimMat;
   gl.setRenderTarget(velOut);
-  gl.render(simScene, simCamera);
+  if (mainPassClearSuppressionSafe) renderMainSimPassUncleared(gl, simScene, simCamera);
+  else gl.render(simScene, simCamera);
 
   // Liquid solver (stage 6, L3 integration connection):
   // the DFSPH correction runs HERE — directly on the
@@ -2951,7 +2985,8 @@ export function runSimulationPasses(args: {
   }
   simMesh.material = posSimMat;
   gl.setRenderTarget(posOut);
-  gl.render(simScene, simCamera);
+  if (mainPassClearSuppressionSafe) renderMainSimPassUncleared(gl, simScene, simCamera);
+  else gl.render(simScene, simCamera);
 
   // GS-19 physics mode (N-Body): the position render has
   // consumed the acceleration pair, so the step closes —

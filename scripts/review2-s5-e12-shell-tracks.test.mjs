@@ -27,6 +27,24 @@
 //     and the transport margins in styles.css. The E-2 rule itself
 //     is unchanged: the strip sits inside its own track at both
 //     sizes, so the canvas is never covered, only resized.
+//   COMMAND-PALETTE-TRACK (2026-12-10): the root grid gains a
+//     palette row under the top row, driven by --mg-track-palette
+//     like every other track: 0px while the palette is closed, and
+//     while open the card chrome plus its bottom margin plus the
+//     visible result rows (34dvh guard) — the same no-overlap rule
+//     (the card sits in its own track and the scene cell shrinks
+//     instead of being covered). The grid-rows pin below is re-read
+//     to include the palette property in position, and the palette
+//     track literal and margin are pinned with it; the E-2 rule
+//     itself is not relaxed.
+// SETTINGS-PAGE-TRACK revision (2026-12-10): the grid gains a
+// fourth column — the settings track. Its closed size is 0px,
+// which does not relax E-2: nothing renders in the track while
+// the page is closed (there is no stowed strip to keep clear of
+// the canvas), and while open the page is a surface inside its
+// own track, so the scene cell shrinks instead of being covered.
+// Pinned below: the settings track literal and the extended
+// grid-template-columns.
 // NOT covered here: the rendered geometry itself (the unit's
 // Playwright probe on the mini measures strip boxes vs the scene
 // cell), and the <=640px overlay form, which is the decided mobile
@@ -92,6 +110,14 @@ check(
 check(
   'E-2 sheet track stays 0px while closed (nothing renders in it)',
   /'--mg-track-sheet': sheetOpen \? `calc\(/.test(rootLayout) && /: '0px',/.test(rootLayout.split("'--mg-track-sheet'")[1].split('\n')[0]),
+);
+check(
+  'E-2 palette track: 0px while closed; open = chrome + margin + visible rows, 34dvh guard (COMMAND-PALETTE-TRACK)',
+  /'--mg-track-palette': paletteOpen \? `calc\(\$\{PALETTE_CHROME_PX \+ 8\}px \+ min\(\$\{paletteVisibleRows \* PALETTE_ROW_PX\}px, 34dvh\)\)` : '0px',/.test(rootLayout),
+);
+check(
+  'E-2 settings track (SETTINGS-PAGE-TRACK): open clamp(400px, 40vw, 680px), closed 0px (the page is not rendered while closed)',
+  /'--mg-track-settings': settingsOpen \? 'clamp\(400px, 40vw, 680px\)' : '0px',/.test(rootLayout),
 );
 
 // ---- E-2: arithmetic behind the closed sizes ---------------------------
@@ -174,12 +200,25 @@ if (transportMargin) {
   );
 }
 
+// COMMAND-PALETTE-TRACK: the palette card's bottom margin inside
+// its track (styles.css .mg-palette) is the +8 the track calc adds
+// on top of the card chrome and the list rows.
+const paletteMargin = marginOf('.mg-palette');
+check('E-2 styles.css palette margin found', Boolean(paletteMargin));
+if (paletteMargin) {
+  check(
+    'E-2 palette bottom margin = 8 (the +8 in the palette track calc)',
+    paletteMargin.bottom === 8,
+    `${paletteMargin.bottom}`,
+  );
+}
+
 // The grid must still be driven by the custom properties (the inline
 // values above are the single source of track sizes).
 check(
   'E-2 styles.css grid rows/columns still use the --mg-track-* properties',
-  /grid-template-rows: var\(--mg-track-top, 0px\) minmax\(0, 1fr\) var\(--mg-track-sheet, 0px\) var\(--mg-track-transport, 0px\);/.test(styles)
-    && /grid-template-columns: var\(--mg-track-rail, 0px\) minmax\(0, 1fr\) var\(--mg-track-shelf, 0px\);/.test(styles),
+  /grid-template-rows: var\(--mg-track-top, 0px\) var\(--mg-track-palette, 0px\) minmax\(0, 1fr\) var\(--mg-track-sheet, 0px\) var\(--mg-track-transport, 0px\);/.test(styles)
+    && /grid-template-columns: var\(--mg-track-rail, 0px\) minmax\(0, 1fr\) var\(--mg-track-shelf, 0px\) var\(--mg-track-settings, 0px\);/.test(styles),
 );
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

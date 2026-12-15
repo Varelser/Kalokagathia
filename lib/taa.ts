@@ -13,6 +13,17 @@
 // (the brief's neighbourhood clamp; deliberately NOT the SVGF
 // stage's variance clamp — the history base's design note
 // reserves the clamp as the one piece each consumer adds).
+// FIX-NP2TAA-CLAMP-FORM adds a second min/max box over the
+// same neighbourhood, built in YCoCg (luma / chroma) space,
+// and applies it to the RGB-clamped colour in sequence (a
+// sequential projection - RGB box first, then the YCoCg
+// box - not a projection onto the two boxes' intersection):
+// the second box still moves a colour the RGB box alone
+// passes wherever the neighbourhood's colours vary along a
+// correlated direction (the RGB box alone spans from the
+// darkest gap to the brightest point of a particle cloud and
+// lets an old colour sit inside it unclipped). The variance
+// clamp remains the SVGF stage's form, not this stage's.
 //
 // The stage is the history base's second consumer (the SVGF
 // stage is the first). It holds its OWN TemporalHistory
@@ -119,6 +130,64 @@ export function taaClampToNeighbourhood(
   ];
 }
 
+/** YCoCg (luma / chroma) transform of a linear RGB colour —
+ *  the space the clamp-form box is built in
+ *  (FIX-NP2TAA-CLAMP-FORM). The transform is linear and
+ *  exactly invertible (taaFromYCoCg); it carries no
+ *  parameters. Co is the red / blue chroma axis, Cg the
+ *  green chroma axis. */
+export function taaToYCoCg(
+  rgb: readonly [number, number, number],
+): [number, number, number] {
+  const [r, g, b] = rgb;
+  return [
+    0.25 * r + 0.5 * g + 0.25 * b,
+    0.5 * r - 0.5 * b,
+    -0.25 * r + 0.5 * g - 0.25 * b,
+  ];
+}
+
+/** Inverse of taaToYCoCg. */
+export function taaFromYCoCg(
+  ycocg: readonly [number, number, number],
+): [number, number, number] {
+  const [y, co, cg] = ycocg;
+  return [y + co - cg, y + cg, y - co - cg];
+}
+
+/** CPU twin of the accumulation shader's clamp form
+ *  (FIX-NP2TAA-CLAMP-FORM): limit one history colour first
+ *  to the neighbourhood's RGB min/max box, then to the same
+ *  neighbourhood's YCoCg min/max box - a sequential
+ *  projection (RGB box first, then the YCoCg box), not a
+ *  projection onto the two boxes' intersection: the second
+ *  clamp can move a colour back outside the first box, so
+ *  the result is not guaranteed to lie inside both.
+ *  `min` / `max` are the RGB box; `chromaMin` / `chromaMax`
+ *  are the YCoCg box.
+ *  A colour the RGB box alone would pass unchanged can
+ *  still be moved by the YCoCg box when it sits off the
+ *  neighbourhood's colour direction; a colour that differs
+ *  from the neighbourhood only along that direction (a pure
+ *  brightness step at the same chromaticity) is not moved
+ *  beyond what the RGB box does. */
+export function taaClampToNeighbourhoodForm(
+  value: readonly [number, number, number],
+  min: readonly [number, number, number],
+  max: readonly [number, number, number],
+  chromaMin: readonly [number, number, number],
+  chromaMax: readonly [number, number, number],
+): [number, number, number] {
+  const rgbClamped = taaClampToNeighbourhood(value, min, max);
+  const ycocg = taaToYCoCg(rgbClamped);
+  const chromaClamped: [number, number, number] = [
+    Math.min(Math.max(ycocg[0], chromaMin[0]), chromaMax[0]),
+    Math.min(Math.max(ycocg[1], chromaMin[1]), chromaMax[1]),
+    Math.min(Math.max(ycocg[2], chromaMin[2]), chromaMax[2]),
+  ];
+  return taaFromYCoCg(chromaClamped);
+}
+
 /** CPU twin of the accumulation shader's age-on-clamp
  *  discount (FIX-NP2TAA-AGE-ON-CLAMP): the share of the
  *  stored sample count that survives the neighbourhood
@@ -194,6 +263,21 @@ export function resetTaaJitterPhase(): void {
 // colour is limited to the current frame's 3x3 neighbourhood
 // min/max instead of a variance box.
 //
+// Clamp form (FIX-NP2TAA-CLAMP-FORM): the history colour is
+// additionally limited to the same neighbourhood's min/max
+// box in YCoCg (luma / chroma) space, applied in sequence
+// after the RGB box (a sequential projection, not a
+// projection onto the two min/max boxes' intersection).
+// The RGB box
+// of a point-cloud neighbourhood spans from the darkest gap
+// to the brightest point, and an old colour anywhere inside
+// that span passed the clamp unmoved; the YCoCg box is
+// narrower across the neighbourhood's colour direction, so
+// an old colour off that direction is clipped (and the
+// age-on-clamp discount below sees the movement). Both
+// boxes are built from the current frame alone — no history
+// statistics feed either box.
+//
 // Age-on-clamp (FIX-NP2TAA-AGE-ON-CLAMP): the clamp also
 // discounts the sample count it stores. A history colour the
 // clamp had to move is partly the current frame's colour
@@ -226,6 +310,14 @@ uniform float uDepthRejectAbs;
 varying vec2 vUv;
 ${SCENE_DEPTH_GLSL}
 ${TEMPORAL_HISTORY_GLSL}
+vec3 kaloTaaToYCoCg(vec3 c) {
+  return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b,
+              0.5 * c.r - 0.5 * c.b,
+              -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
+}
+vec3 kaloTaaFromYCoCg(vec3 c) {
+  return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
+}
 void main() {
   vec3 cur = texture2D(tDiffuse, vUv).rgb;
   float curLuma = kaloTemporalLuminance(cur);
@@ -234,14 +326,22 @@ void main() {
 
   // Neighbourhood range of the current frame (3x3): the clamp
   // box of the history colour (this stage's own clamp form).
+  // The second range is the same neighbourhood in YCoCg
+  // (luma / chroma) space — the clamp form's box
+  // (FIX-NP2TAA-CLAMP-FORM).
   vec3 nMin = cur;
   vec3 nMax = cur;
+  vec3 cMin = kaloTaaToYCoCg(cur);
+  vec3 cMax = cMin;
   for (int dy = -1; dy <= 1; dy++) {
     for (int dx = -1; dx <= 1; dx++) {
       if (dx == 0 && dy == 0) continue;
       vec3 s = texture2D(tDiffuse, vUv + vec2(float(dx), float(dy)) * uTexel).rgb;
       nMin = min(nMin, s);
       nMax = max(nMax, s);
+      vec3 sYcocg = kaloTaaToYCoCg(s);
+      cMin = min(cMin, sYcocg);
+      cMax = max(cMax, sYcocg);
     }
   }
 
@@ -282,6 +382,15 @@ void main() {
   float newM2;
   if (accepted) {
     vec3 clamped = clamp(histColor, nMin, nMax);
+    // Clamp form (FIX-NP2TAA-CLAMP-FORM): limit the same
+    // colour to the neighbourhood's YCoCg box as well, in
+    // sequence after the RGB box (a sequential projection,
+    // not a projection onto the two min/max boxes'
+    // intersection). A colour the RGB box passed can still
+    // be moved here; the age-on-clamp discount below is
+    // computed from the final clamped colour, so it sees
+    // this movement too.
+    clamped = kaloTaaFromYCoCg(clamp(kaloTaaToYCoCg(clamped), cMin, cMax));
     // Age-on-clamp (FIX-NP2TAA-AGE-ON-CLAMP): discount the
     // stored count by the share of the history the clamp
     // kept — the movement it imposed on the colour, against

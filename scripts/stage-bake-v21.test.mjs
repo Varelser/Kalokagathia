@@ -15,7 +15,8 @@
 //     velocity f16 relative error <= 1e-3 (normal domain).
 // Run: node scripts/stage-bake-v21.test.mjs
 import { build } from 'esbuild';
-import { unlinkSync, writeFileSync } from 'node:fs';
+import { unlinkSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -34,7 +35,7 @@ const rng = (seed) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
-const BUNDLE = join(ROOT, 'scripts', `.bakev21-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'bakev21-')), 'bundle.mjs');
 await build({
   stdin: {
     contents: `

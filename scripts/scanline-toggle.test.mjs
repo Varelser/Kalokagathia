@@ -187,12 +187,12 @@ check(`all ${jsonDesigned} JSON library records with intensity > 0 carry explici
 // re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys, fingerprint dc2e93fd -> d1471b2d.
 // re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys, fingerprint d1471b2d -> 3c1ecf93.
 const vk = JSON.parse(readFileSync(join(ROOT, 'scripts/validate-keys.fingerprint.json'), 'utf8'));
-check('validate-keys record is 2002 keys and includes screenScanlineEnabled',
-  vk.keyCount === 2002 && vk.keys.includes('screenScanlineEnabled'), String(vk.keyCount));
+check('validate-keys record is 2005 keys and includes screenScanlineEnabled',
+  vk.keyCount === 2018 && vk.keys.includes('screenScanlineEnabled'), String(vk.keyCount)); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
 const registry = JSON.parse(readFileSync(join(ROOT, 'lib/keyRegistry/key_registry.json'), 'utf8'));
 const regEntry = registry.keys.find((e) => e.key === 'screenScanlineEnabled');
 check('key registry contains screenScanlineEnabled with default false',
-  !!regEntry && regEntry.default === false && registry.keyCount === 2002,
+  !!regEntry && regEntry.default === false && registry.keyCount === 2018, // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
   regEntry ? JSON.stringify(regEntry.default) : 'missing');
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

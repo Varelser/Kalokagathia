@@ -18,12 +18,13 @@
 // UI ranges.
 // Run: node scripts/key-registry-catalog-drift.test.mjs
 import { build } from 'esbuild';
-import { unlinkSync } from 'node:fs';
+import {mkdtempSync,  unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.key-registry-drift-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'key-registry-catalog-drift-')), 'bundle.mjs');
 const KIND_MISMATCH_BASELINE = 0; // 2026-11-29, see header. Lower this when the fix lands; never raise it.
 let failures = 0;
 const check = (name, cond, detail = '') => {

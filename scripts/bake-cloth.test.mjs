@@ -12,12 +12,13 @@
 //     reproduces the full run's hashes (cloth state is
 //     position/velocity only; topology is scene data).
 import { build } from 'esbuild';
-import { rmSync } from 'node:fs';
+import {mkdtempSync,  rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const OUTDIR = join(ROOT, 'scripts', `.bake-cloth-bundle-${process.pid}`);
+const OUTDIR = mkdtempSync(join(tmpdir(), 'bake-cloth-'));
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);

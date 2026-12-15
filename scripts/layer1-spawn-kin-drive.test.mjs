@@ -2,11 +2,14 @@
 // table, determinism, supply packing, and the wiring pins
 // (variants, sampler budget, passes, runtime). Run with node.
 import { build } from 'esbuild';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const ROOT = process.cwd();
-const entry = join(ROOT, 'scripts/_skd_entry.ts');
+const TMPD = mkdtempSync(join(tmpdir(), 'layer1-spawn-kin-drive-'));
+process.on('exit', () => { try { rmSync(TMPD, { recursive: true, force: true }); } catch {} });
+const entry = join(TMPD, 'entry.ts');
 writeFileSync(entry, `
 export { createSpawnKinDriveState, runSpawnKinDriveCycle, spawnKinCycleSeed, SPAWN_KIN_DRIVE_CADENCE } from ${JSON.stringify(join(ROOT, 'lib/gpgpuSpawnKinDrive.ts'))};
 export { spawnKinActive } from ${JSON.stringify(join(ROOT, 'lib/gpgpuSpawnKin.ts'))};
@@ -14,7 +17,7 @@ export { buildPositionFragment } from ${JSON.stringify(join(ROOT, 'components/gp
 export { buildVelocityFragment } from ${JSON.stringify(join(ROOT, 'components/gpgpuShaderSimulationVelocity.ts'))};
 export { velocitySlopeSamplerReturned } from ${JSON.stringify(join(ROOT, 'components/gpgpuShaderSimulationVelocityPreamble.ts'))};
 `);
-const bundlePath = join(ROOT, 'scripts/_skd_bundle.mjs');
+const bundlePath = join(TMPD, 'bundle.mjs');
 await build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'node', outfile: bundlePath, logLevel: 'silent' });
 const M = await import(bundlePath);
 

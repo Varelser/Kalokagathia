@@ -2,13 +2,14 @@
 // the registry, the velocity variant's shader form and
 // sampler census, and the field generation cost.
 import { build } from 'esbuild';
-import { writeFileSync, unlinkSync } from 'node:fs';
+import { writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(ROOT, 'scripts', `.ol-entry-${process.pid}.ts`);
-const BUNDLE = join(ROOT, 'scripts', `.ol-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'ol-')), 'bundle.mjs');
 writeFileSync(ENTRY, `
 export { buildOceanSpectrum, oceanHeightFieldAt, buildOceanTextureData, packOceanTextureData, oceanSurfaceFlow, oceanSupplySignature, resolveOceanParams, OCEAN_SUPPLY_BUOYANCY } from ${JSON.stringify(join(ROOT, 'lib/gpgpuOcean.ts'))};
 export { registerOceanSupply, clearOceanSupply, getOceanTexture, getOceanDisplayField } from ${JSON.stringify(join(ROOT, 'lib/gpgpuOceanSupply.ts'))};

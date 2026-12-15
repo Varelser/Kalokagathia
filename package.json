@@ -103,5 +103,5 @@
     "verify:sweep-cases": "node scripts/headless-sweep-cases-generate.mjs"
   },
   "type": "module",
-  "version": "2.51.0"
+  "version": "2.52.0"
 }

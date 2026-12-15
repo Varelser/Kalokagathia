@@ -1,6 +1,6 @@
 import React from 'react';
 
-import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
+import type { GlobalDisplayEffectsSharedProps, GlobalDisplayScriptBakeSectionProps } from './controlPanelGlobalDisplayEffectsShared';
 
 import { Slider, Toggle } from './controlPanelParts';
 import { AgeCurveBlock, MapSourceBlock, MaskSourceBlock } from './controlPanelGlobalDisplayGpgpuForcesMapBlocks';
@@ -188,8 +188,9 @@ const AgeCurveWindowHost: React.FC<GlobalDisplayEffectsSharedProps> = ({ config,
   );
 };
 
-export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsSharedProps> = ({
+export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayScriptBakeSectionProps> = ({
   config,
+  stampScriptBakeOutputHash,
   updateConfig,
 }) => {
   const t = useT();
@@ -531,7 +532,7 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayEffectsS
     <GeomCustomFragmentGlslBlock config={config} updateConfig={updateConfig} />
 
     {/* Script Bake (Layer 1 WP11 phase C): the C1 authoring keys */}
-    <ScriptBakeBlock config={config} updateConfig={updateConfig} />
+    <ScriptBakeBlock config={config} updateConfig={updateConfig} stampScriptBakeOutputHash={stampScriptBakeOutputHash} />
 
     {/* Simple LFO (B3, Kinetix-style single-target view of the modulation engine) */}
     <SimpleLfoBlock config={config} updateConfig={updateConfig} />

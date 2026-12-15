@@ -5,6 +5,8 @@ import { CpuFallbackScene } from './CpuFallbackScene';
 import { setCpuFallbackSetting, useCpuFallback } from '../lib/cpuFallback';
 import { bootSafeMode, resetSafeMode, useSafeMode } from '../lib/safeMode';
 import { dismissGpuDeviceNotice, gpuDeviceNoticeVisible, useGpuDeviceHealth } from '../lib/gpuDeviceHealth';
+import { requestCanvasRebuild, useCanvasRecovery } from '../lib/gpgpuCanvasRecovery';
+import { requestRecoveryManualReload, useRecoveryStage3 } from '../lib/gpgpuRecoveryStage3';
 import { useT } from '../lib/i18n';
 import { FLIP3D_GRAINS_DOWNGRADE_NOTICE, useFlip3dGrainsDowngrade } from '../lib/flip3dAtlasDowngrade';
 import { useVelocityUnitDowngrade, velocityUnitDowngradeNotice } from '../lib/velocityUnitDowngrade';
@@ -13,7 +15,6 @@ import { useExtensionProjectNotice } from '../lib/useExtensionHooks';
 import { AppComparePreview } from './AppComparePreview';
 import { ControlPanelHud } from './controlPanelHud';
 import { AppExecutionDiagnosticsOverlay } from './AppExecutionDiagnosticsOverlay';
-import { CanvasStreamWidget } from './canvasStreamWidget';
 import { getInterLayerContactAmount } from '../lib/appState';
 import type { ParticleConfig } from '../types';
 import type { ComparePreviewOrientation, ControlPanelProps } from './controlPanelTypes';
@@ -74,6 +75,18 @@ const loadEdgePins = (): ShellEdgeState => {
     return fallback;
   }
 };
+
+/** COMMAND-PALETTE-TRACK (2026-12-10): palette track sizing. The
+ *  row height and the card chrome are the measured geometry of
+ *  CommandPalette's card (unit probe on the mini, 1440x900: input
+ *  row 49px + footer 33.5px + card borders 2px = 84.5px of chrome;
+ *  one result row 48.5px); the card itself is height-filled to
+ *  the track with its result list flexing (internal scroll), so
+ *  these constants set the stage size, never an overflow over
+ *  the scene cell. */
+const PALETTE_STAGE_MAX_ROWS = 8;
+const PALETTE_ROW_PX = 48.5;
+const PALETTE_CHROME_PX = 84.5;
 
 const SHEET_HEIGHT_STORAGE_KEY = 'kalokagathia.sheetHeight.v1';
 const SHEET_HEIGHT_MIN_VH = 18;
@@ -245,6 +258,31 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   const toggleTopPanel = React.useCallback(() => {
     setTopPanelOpen((prev) => !prev);
   }, []);
+  // COMMAND-PALETTE-TRACK (2026-12-10): the command palette's open
+  // state lives here because it sizes a dedicated palette track in
+  // the root grid — the card sits in that track under the top bar
+  // instead of overlaying the canvas on a scrim. Transient UI state
+  // like topPanelOpen: not persisted and no config key is involved.
+  // The palette reports its visible result count; the track is the
+  // card chrome plus one row per visible result, capped at
+  // PALETTE_STAGE_MAX_ROWS rows and at 34dvh of list height, plus
+  // the card's 8px bottom margin inside the track.
+  const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const [paletteVisibleRows, setPaletteVisibleRows] = React.useState(PALETTE_STAGE_MAX_ROWS);
+  const handlePaletteOpenChange = React.useCallback((open: boolean) => {
+    setPaletteOpen(open);
+  }, []);
+  const handlePaletteVisibleCountChange = React.useCallback((count: number) => {
+    setPaletteVisibleRows(Math.max(1, Math.min(PALETTE_STAGE_MAX_ROWS, count)));
+  }, []);
+  // SETTINGS-PAGE-TRACK: the settings page's open state also lives
+  // here (the same placement as the top panel above): at ≥641px the
+  // page is a surface inside a right-edge grid track, so the layout
+  // root needs the state to size that track — opening the page
+  // shrinks the scene cell instead of covering the canvas (the
+  // standing rule: drawn content must never be hidden). Transient
+  // UI state like the top panel's: not persisted, no config key.
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
   const toggleEdgePin = React.useCallback((key: keyof ShellEdgeState) => {
     const next = { ...edgePinsRef.current, [key]: !edgePinsRef.current[key] };
     edgePinsRef.current = next;
@@ -326,7 +364,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // freeze alive until 280ms after the last move.
   const sceneFreezeRef = React.useRef<HTMLDivElement>(null);
   const [frozenSceneSize, setFrozenSceneSize] = React.useState<{ width: number; height: number } | null>(null);
-  const layoutSignature = `${edges.header}|${edges.rail}|${edges.shelf}|${sheetOpen}|${sheetHeightVh}|${topPanelOpen}|${transportOpen}`;
+  const layoutSignature = `${edges.header}|${edges.rail}|${edges.shelf}|${sheetOpen}|${sheetHeightVh}|${topPanelOpen}|${transportOpen}|${paletteOpen}|${paletteVisibleRows}|${settingsOpen}`;
   const layoutSignatureRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (layoutSignatureRef.current === layoutSignature) return;
@@ -382,10 +420,20 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     // the panel is open (measured in the stage-3 probe; the panel is
     // one wrapped row of segment groups under the 40px bar).
     '--mg-track-top': edges.header ? (topPanelOpen ? '118px' : '60px') : '48px',
+    '--mg-track-palette': paletteOpen ? `calc(${PALETTE_CHROME_PX + 8}px + min(${paletteVisibleRows * PALETTE_ROW_PX}px, 34dvh))` : '0px',
     '--mg-track-rail': edges.rail ? '72px' : '46px',
     '--mg-track-shelf': edges.shelf ? '340px' : '50px',
     '--mg-track-sheet': sheetOpen ? `calc(min(${sheetHeightVh != null ? `${sheetHeightVh}dvh` : '30dvh'}, 880px) + 8px)` : '0px',
     '--mg-track-transport': transportOpen ? '68px' : '38px',
+    // SETTINGS-PAGE-TRACK: the settings track (right edge, right of
+    // the shelf column) is 0px while the page is closed — the page
+    // is not rendered then, so nothing overflows the scene cell.
+    // Open, it takes clamp(400px, 40vw, 680px): wide enough for the
+    // index surface's label + control rows (the shelf's 320px panel
+    // is too narrow for them), capped so the scene keeps the
+    // majority of wide viewports. The width is a transient layout
+    // value held here, like the other track sizes — not persisted.
+    '--mg-track-settings': settingsOpen ? 'clamp(400px, 40vw, 680px)' : '0px',
     ...(config.backgroundHex ? { backgroundColor: config.backgroundHex } : {}),
   } as React.CSSProperties;
   // Safe mode (Phase 15, Abyssal B): boot the crash-flag ladder
@@ -397,6 +445,13 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   const velocityUnitDowngrade = useVelocityUnitDowngrade();
   const extensionProjectNotice = useExtensionProjectNotice();
   const gpuHealth = useGpuDeviceHealth();
+  // Canvas-remount recovery (FIX-GS16-RECOVERY-U2-REBUILD):
+  // the layout keys the main scene by the recovery layer's
+  // generation, so the layer's rebuild request remounts the
+  // Canvas (and only the main scene — the compare preview
+  // below is not keyed).
+  const canvasRecovery = useCanvasRecovery();
+  const recoveryStage3 = useRecoveryStage3();
   const [cinema, setCinema] = React.useState(false);
   const [hint, setHint] = React.useState(false);
   const [cursorIdle, setCursorIdle] = React.useState(false);
@@ -484,7 +539,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
       if (cinema && window.matchMedia('(max-width: 640px)').matches) setCinema(false);
     }}
     style={shellTrackStyle}
-    className={`mg-root relative w-full h-screen ${config.backgroundColor === 'white' ? 'bg-white' : 'bg-black'}${cinema ? ' mg-cinema' : ''}${cinema && cursorIdle ? ' cursor-none' : ''}${edges.header ? ' mg-header-open' : ''}${edges.rail ? ' mg-rail-open' : ''}${edges.shelf ? ' mg-shelf-open' : ''}${sheetOpen ? ' mg-sheet-open' : ''}${sheetDragging ? ' mg-shell-dragging' : ''}`}>
+    className={`mg-root relative w-full h-screen ${config.backgroundColor === 'white' ? 'bg-white' : 'bg-black'}${cinema ? ' mg-cinema' : ''}${cinema && cursorIdle ? ' cursor-none' : ''}${edges.header ? ' mg-header-open' : ''}${edges.rail ? ' mg-rail-open' : ''}${edges.shelf ? ' mg-shelf-open' : ''}${sheetOpen ? ' mg-sheet-open' : ''}${sheetDragging ? ' mg-shell-dragging' : ''}${settingsOpen ? ' mg-settings-open' : ''}`}>
     {flip3dGrainsDowngrade.active && (
       <div
         className="absolute left-1/2 z-[999] flex -translate-x-1/2 items-center gap-3 rounded border border-sky-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-sky-200"
@@ -516,11 +571,33 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
       >
         <span>
           {gpuHealth.webglLost
-            ? t('app.webglContextLost')
+            ? canvasRecovery.rebuilding
+              ? t('app.webglRebuilding')
+              : canvasRecovery.phase === 'failed'
+                ? t('app.webglRebuildFailed')
+                : t('app.webglContextLost')
             : gpuHealth.webgpuLost
               ? t('app.gpuDeviceLost')
               : t('app.gpuUncapturedError')}
         </span>
+        {gpuHealth.webglLost && canvasRecovery.phase === 'failed' && recoveryStage3.mode === 'manual' && (
+          <button
+            type="button"
+            className="underline"
+            onClick={() => requestRecoveryManualReload()}
+          >
+            {t('app.webglManualReloadAction')}
+          </button>
+        )}
+        {gpuHealth.webglLost && canvasRecovery.canRequestRebuild && (
+          <button
+            type="button"
+            className="underline"
+            onClick={() => requestCanvasRebuild()}
+          >
+            {t('app.webglRebuildAction')}
+          </button>
+        )}
         {!gpuHealth.webglLost && (
           <button
             type="button"
@@ -565,6 +642,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
         />
       ) : (
         <AppScene
+          key={canvasRecovery.generation}
           dynResEnabled
           audioRef={audioRef}
           config={displayConfig}
@@ -606,14 +684,23 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
             topPanelOpen,
             onToggleTopPanel: toggleTopPanel,
             transportOpen,
+            paletteOpen,
+            onPaletteOpenChange: handlePaletteOpenChange,
+            onPaletteVisibleCountChange: handlePaletteVisibleCountChange,
+            settingsOpen,
+            onSettingsOpenChange: setSettingsOpen,
             sheetHeightVh,
             onSheetHeightVhChange: setSheetHeightVh,
             onSheetDragActiveChange: setSheetDragging,
+            rendererRef,
           }}
         />
       </React.Suspense>
     )}
-    <CanvasStreamWidget rendererRef={rendererRef} />
+    {/* STREAM-WIDGET-SHELF (2026-12-10): the canvas stream UI is
+        no longer mounted here as a floating pill over the scene;
+        it lives in the shelf's export cluster and receives the
+        renderer through the shell prop above. */}
     <AppExecutionDiagnosticsOverlay config={config} />
     {cinema && hint && (
       <div className="mg-cinema-hint pointer-events-none absolute bottom-6 left-1/2 z-[90] -translate-x-1/2 rounded-full border border-white/20 bg-black/55 px-4 py-2 text-[11px] tracking-wider text-white/85 backdrop-blur-md">

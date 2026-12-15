@@ -22,7 +22,7 @@ const outputs = { pos: new Float32Array([1, 2, 3]) };
 
 // Matching provenance: the stamp lands.
 {
-  const store = new M.GpgpuScriptBakeStore({ gpgpuScriptSource: 'src-a' });
+  const store = new M.GpgpuScriptBakeStore({ gpgpuScriptSource: 'src-a', gpgpuScriptEnabled: true });
   const bake = store.recordGoodBake(outputs, 'hash-a', { sourceHash: M.hashScriptSource('src-a'), target: store.current.gpgpuScriptTarget });
   ok('matching bake records', bake.hash === 'hash-a' && bake.sourceHash === M.hashScriptSource('src-a'));
   ok('matching bake stamps the current config', store.current.gpgpuScriptOutputHash === 'hash-a');
@@ -30,7 +30,7 @@ const outputs = { pos: new Float32Array([1, 2, 3]) };
 // Config swapped mid-flight: the bake records with its
 // own provenance, the new config keeps its own stamp.
 {
-  const store = new M.GpgpuScriptBakeStore({ gpgpuScriptSource: 'src-a' });
+  const store = new M.GpgpuScriptBakeStore({ gpgpuScriptSource: 'src-a', gpgpuScriptEnabled: true });
   const target = store.current.gpgpuScriptTarget;
   const applied = store.applyConfig({ gpgpuScriptSource: 'src-b' });
   ok('mid-flight config applies', applied.ok === true);

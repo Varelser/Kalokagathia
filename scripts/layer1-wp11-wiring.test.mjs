@@ -145,7 +145,7 @@ check('a normalizeConfig passes authored strings through verbatim',
 // re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys, fingerprint dc2e93fd -> d1471b2d.
 // re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys, fingerprint d1471b2d -> 3c1ecf93.
   check('a fingerprint record carries the seven phase-C keys at 1,898 total',
-    seven.every((k) => record.keys.includes(k)) && record.keyCount === 2002
+    seven.every((k) => record.keys.includes(k)) && record.keyCount === 2018 // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
       && record.keyCount === record.keys.length,
     `keyCount=${record.keyCount}`);
 }

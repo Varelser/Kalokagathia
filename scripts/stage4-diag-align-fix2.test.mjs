@@ -26,12 +26,13 @@
 //      captureSpinStats reports the raw accumulated-angle
 //      mean. (The GPU-side behaviour is the re-gate's job.)
 import { build } from 'esbuild';
-import { readFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.s4fix2-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 's4fix2-')), 'bundle.mjs');
 let failures = 0;
 let total = 0;
 const check = (name, cond, detail = '') => {

@@ -50,6 +50,7 @@ import { normalizeAttrNames } from './gpgpuAttributes';
 
 export type MergedSupplyConfigSlice = PredationConfigSlice & ColumnConfigSlice & {
   gpgpuParticleRulesLive?: string;
+  gpgpuLifecycle?: string;
   gpgpuAttrNames?: readonly string[];
   gpgpuAttrNames2?: readonly string[];
   gpgpuGroupsData?: string;
@@ -79,6 +80,14 @@ function mergedSignature(config: MergedSupplyConfigSlice, texSize: number): stri
     config.gpgpuPredationStrike ?? '',
     config.gpgpuPredationStrikeFrames ?? '',
     config.gpgpuPredationGraceSeconds ?? '',
+    // The plan's fragment test reads the lifecycle-merged
+    // rule list (resolveLiveRulesWithLifecycle), so the
+    // cache must turn over on a lifecycle-only edit too:
+    // without this ingredient a daemon added or removed
+    // through the lifecycle panel leaves every consumer
+    // resolving through the stale plan
+    // (FIX-MERGEDSUPPLY-LIFECYCLE-SIGNATURE).
+    config.gpgpuLifecycle ?? '',
     config.gpgpuGroupsData ?? '',
     (config.gpgpuAttrNames ?? []).join(','),
     (config.gpgpuAttrNames2 ?? []).join(','),
@@ -88,6 +97,11 @@ function mergedSignature(config: MergedSupplyConfigSlice, texSize: number): stri
     config.gpgpuSteerSeekPaths ?? '',
     config.gpgpuSteerSeekPathSvg ?? '',
     String(config.gpgpuSteerSeekPathSvgScale ?? ''),
+    // Curve assets feed the column supply's path sections
+    // and, through the layout, this plan's texel count, so
+    // a curve-only edit must turn the plan over too
+    // (FIX-COLUMNSUPPLY-CURVEASSETS-SIGNATURE).
+    config.gpgpuCurveAssets ?? '',
     // The emitter list extends the column supply's layout
     // (Layer 1 WP4, phase D2), so the strip height derived
     // from it changes with the list too.

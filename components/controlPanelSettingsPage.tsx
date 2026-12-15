@@ -1,6 +1,13 @@
 /**
- * UI shell stage 5 (prototype): the settings page — a full-screen
- * index surface (索引面), not a second home for settings.
+ * UI shell stage 5 (prototype): the settings page — an index
+ * surface (索引面), not a second home for settings.
+ *
+ * SETTINGS-PAGE-TRACK: at ≥641px the page is a surface inside the
+ * root layout's right-edge settings track (AppRootLayout owns the
+ * open state and the track; the canvas stays visible beside it).
+ * The full-screen overlay form remains only at ≤640px. Placement
+ * lives in styles.css (.mg-settings-page); the contents below are
+ * unchanged from stage 5.
  *
  * What lives here (PLAN_UI_SHELL stage 5 + branch3-sorting §8):
  *  - 環境 tab: S1 (work environment / UI defaults, incl. font,
@@ -338,7 +345,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
     <div
       ref={rootRef}
       data-testid="settings-page"
-      className="mg-settings-page pointer-events-auto absolute inset-0 z-[90] flex flex-col bg-[#0a0a0a]/97 text-white backdrop-blur-xl"
+      className="mg-settings-page pointer-events-auto flex flex-col bg-[#0a0a0a]/97 text-white backdrop-blur-xl"
       role="dialog"
       aria-label={t('settings.titleAria')}
     >

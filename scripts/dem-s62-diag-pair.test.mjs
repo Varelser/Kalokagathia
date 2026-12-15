@@ -31,12 +31,13 @@
 //   same cycle only while the pair is wanted
 // Run: node scripts/dem-s62-diag-pair.test.mjs   (from the project root)
 import { build } from 'esbuild';
-import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, unlinkSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.dem-s62-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'dem-s62-')), 'bundle.mjs');
 const ENTRY = join(ROOT, 'scripts', `.dem-s62-entry-${process.pid}.ts`);
 let failures = 0;
 const check = (name, cond, detail = '') => {

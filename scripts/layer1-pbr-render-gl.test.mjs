@@ -19,12 +19,13 @@
 // WebGPU first (behaviour on WebGPU hosts unchanged), then
 // WebGL2, then null.
 import { build } from 'esbuild';
-import { readFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.pbr4-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'pbr4-')), 'bundle.mjs');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);
@@ -153,8 +154,8 @@ const moduleSrc = readFileSync(join(ROOT, 'lib', 'gpgpuPbrRenderGl.ts'), 'utf8')
   // grew 480 → 512 bytes (the wave-2 material block appends at
   // byte 480; the photonTotal offset is unchanged).
   check('uniform: block is 528 bytes, photonTotal offset 444',
-    M.PBR_RENDER_UNIFORM_SIZE === 560 && M.PBR_RENDER_PHOTON_TOTAL_OFFSET === 444
-    && buf.byteLength === 560); // re-pinned by MASK-EVAL-1: 544 -> 560
+    M.PBR_RENDER_UNIFORM_SIZE === 640 && M.PBR_RENDER_PHOTON_TOTAL_OFFSET === 444 // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 560 -> 592 // re-pinned by PBR-FOGGRID-G: 592 -> 624 (fog grid block appended) // re-pinned by FIX-PBR-SPECULARLEVEL-GL-FIXED (#278): 624 -> 640 (PBR-1 material block appended)
+    && buf.byteLength === 640); // re-pinned by MASK-EVAL-1: 544 -> 560 // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 560 -> 592 // re-pinned by FIX-PBR-SPECULARLEVEL-GL-FIXED (#278): 624 -> 640 (PBR-1 material block appended)
   check('uniform: sampleStart lands at byte 160 (u[40]) with resX / resY after it',
     u[40] === 7 && u[41] === 64 && u[42] === 32, `${u[40]} ${u[41]} ${u[42]}`);
 }
@@ -255,7 +256,7 @@ class MockGl {
   r.setScene(scene, params, 0);
   const full = gl.calls.bufferSubData.find((c) => c.offset === 0);
   check('mock renderer: setScene writes the full 528-byte uniform',
-    !!full && full.byteLength === 560); // re-pinned by MASK-EVAL-1: 544 -> 560
+    !!full && full.byteLength === 640); // re-pinned by MASK-EVAL-1: 544 -> 560 // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 560 -> 592 // re-pinned by FIX-PBR-SPECULARLEVEL-GL-FIXED (#278): 624 -> 640 (PBR-1 material block appended)
   check('mock renderer: photon total patched at byte 444 on setScene',
     gl.calls.bufferSubData.some((c) => c.offset === 444 && c.first === 0));
   check('mock renderer: total starts at 0', r.totalSamples() === 0);
@@ -361,7 +362,7 @@ class MockGl {
     setNavigator({
       gpu: {
         requestAdapter: async () => ({
-          limits: { maxStorageBuffersPerShaderStage: 8 },
+          limits: { maxStorageBuffersPerShaderStage: 10 },
           requestDevice: async () => mockDevice,
         }),
       },
@@ -370,6 +371,21 @@ class MockGl {
     check('selector: WebGPU present → webgpu backend (preferred, unchanged)',
       !!selB && selB.backend === 'webgpu');
     selB?.renderer.dispose();
+
+    // PBR-4: an adapter capped at 8 storage buffers cannot bind
+    // the trace kernel's 10, so the selector falls to WebGL2.
+    setNavigator({
+      gpu: {
+        requestAdapter: async () => ({
+          limits: { maxStorageBuffersPerShaderStage: 8 },
+          requestDevice: async () => mockDevice,
+        }),
+      },
+    });
+    const selD = await M.createPbrExportRenderer(32, 32, canvasA);
+    check('selector: 8-buffer WebGPU adapter → webgl2 backend (PBR-4)',
+      !!selD && selD.backend === 'webgl2');
+    selD?.renderer.dispose();
   } finally {
     setNavigator(savedNavigator);
   }

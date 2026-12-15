@@ -30,6 +30,7 @@ import { normalizeAgeCurvePoints } from '../lib/ageCurve';
 import { ageCurveTargetSuppressed, resolveAgeFreeCurve } from '../lib/gpgpuAgeFreeCurves';
 import { normalizeLightDir } from '../lib/gpgpuLight';
 import { resolveLayeredPbrMaterial } from '../lib/gpgpuMaterialLayers';
+import { pbrGeometryActive, pbrPointsActive } from '../lib/gpgpuPbrMaterial';
 import { bakeShadowOcclusionMap, bakeTunnelShadowOcclusionMap, buildShadowScene, FOG_VOLUME_MULTI_SCATTER_COEF } from '../lib/shadowOcclusion';
 import { getLightShadowSource } from '../lib/lightShadowMap';
 import { normalizeAttrNames, normalizeAttrSlot, resolveAttrColorSlots, resolveAttrConsumers } from '../lib/gpgpuAttributes';
@@ -995,7 +996,7 @@ export function syncVisualUniforms(args: {
   // them — hence the guarded writes. The direct light reuses
   // the Phase T light keys; while that light is disabled the
   // PBR direct term is zero (the environment term remains).
-  if (drawMat.uniforms.uPbrBaseColor) {
+  if (pbrPointsActive(config) && drawMat.uniforms.uPbrBaseColor) {
     const pbr = resolveLayeredPbrMaterial(config);
     (drawMat.uniforms.uPbrBaseColor.value as THREE.Vector3).set(pbr.baseColor[0], pbr.baseColor[1], pbr.baseColor[2]);
     if (drawMat.uniforms.uPbrMetallic) drawMat.uniforms.uPbrMetallic.value = pbr.metallic;
@@ -1454,7 +1455,7 @@ export function syncVisualUniforms(args: {
     // PBR material (PBR-1): same guarded fill as the points
     // draw — the entries exist from creation, only the pbr
     // variant's shader declares them.
-    if (geomMat.uniforms.uPbrBaseColor) {
+    if (pbrGeometryActive(config) && geomMat.uniforms.uPbrBaseColor) {
       const pbr = resolveLayeredPbrMaterial(config);
       (geomMat.uniforms.uPbrBaseColor.value as THREE.Vector3).set(pbr.baseColor[0], pbr.baseColor[1], pbr.baseColor[2]);
       if (geomMat.uniforms.uPbrMetallic) geomMat.uniforms.uPbrMetallic.value = pbr.metallic;

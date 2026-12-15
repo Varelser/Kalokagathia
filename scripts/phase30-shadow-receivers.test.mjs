@@ -13,13 +13,14 @@
 //   - materials carry the shadow uniform entries, the variant
 //     swap effects exist, and the per-frame syncs write from
 //     the shared store with the guarded pattern.
-import { readFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { build } from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.p30-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'p30-')), 'bundle.mjs');
 await build({
   stdin: {
     contents: `

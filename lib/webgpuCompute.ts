@@ -6955,6 +6955,42 @@ export function stepWebGPUCompute(
   let sphStatsCopyQueued = false;
   let sphJudgeCountersCopyQueued = false;
   let sphAutoDecision: SphGridAutoDecision | null = null;
+  // Bypass reset drive (FIX-C6-BYPASS-RESET-WIRING, #230):
+  // the pure module's bypass branch — the reset that
+  // clears a latched scene judgement and a promoted phase
+  // when the manual key is on or the automatic key is off
+  // — was unreachable from the wiring while
+  // decideSphGridAuto was called only inside the automatic
+  // route below, with the flags fixed to manualOn: false /
+  // autoOn: true. Drive it here, ahead of the step gate,
+  // on every frame the gate will not take the automatic
+  // route (SPH off, the manual key on, or the automatic
+  // key off), with the keys resolved exactly as the gate
+  // resolves them, so the call lands on the module's
+  // bypass branch and the reset actually runs. The
+  // decision the module returns on this path is
+  // deliberately not taken: the manual route's supply
+  // stays resolved by the gate exactly as before, and the
+  // step accounting (noteSphGridAutoStep) stays on the
+  // automatic route only. A frame the gate sends down the
+  // automatic route skips the drive entirely, and a
+  // configuration that never engaged the automatic route
+  // has no state to drive, so nothing is called and the
+  // frame is unchanged.
+  const sphAutoBypassState = state.sphGridAuto;
+  if (
+    sphAutoBypassState
+    && !(f && f.sphEnabled && !f.sphAdaptiveEnabled && f.sphAdaptiveAutoEnabled)
+  ) {
+    decideSphGridAuto(sphAutoBypassState, {
+      manualOn: Boolean(f && f.sphAdaptiveEnabled),
+      autoOn: Boolean(f && f.sphEnabled && f.sphAdaptiveAutoEnabled),
+      planKey: sphAutoBypassState.planKey ?? '',
+      gridPlanKey: null,
+      lastDrops: null,
+      readbacks: 0,
+    });
+  }
   if (f && f.sphEnabled && f.sphAdaptiveEnabled) {
     sphGrid = ensureWebGPUSphGrid(state, f.sphRadius, bounceRadius);
     if (sphGrid) {

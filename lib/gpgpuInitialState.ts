@@ -4,6 +4,7 @@ import {
 } from './gpgpuInitialData';
 import type { StateCacheData } from './gpgpuStateCache';
 import type { StateCacheDataV2 } from './gpgpuStateCacheV2';
+import { canvasRecoveryReapplyBlockReason } from './gpgpuCanvasRecovery';
 
 /**
  * Initial State (Grammar 2.0 stage 3, slice S1): put one
@@ -206,6 +207,13 @@ export function clearLastAppliedInitialState(): void {
 export function reapplyLastAppliedInitialState(
   activeApplier?: StateCacheInitialStateApplier | null,
 ): InitialStateResult {
+  // Canvas-remount recovery gate (FIX-GS16-RECOVERY-U2-REBUILD,
+  // placements 1-2): while the second stage waits for the new
+  // generation's C08, the registered applier still belongs to
+  // the retired generation — refuse with the reason instead of
+  // writing into its targets. lastApplied itself is untouched.
+  const recoveryBlock = canvasRecoveryReapplyBlockReason();
+  if (recoveryBlock) return fail(recoveryBlock);
   if (!lastApplied) {
     return fail('引き継ぐ適用済み初期状態が記録されていません。');
   }

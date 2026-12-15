@@ -429,7 +429,7 @@ export class GpgpuScriptBakeRunner {
     const adopted = this.adopt(plan.target, outputs, request);
     if (!adopted.ok) return fail(adopted.error);
     const hash = hashScriptOutputs(outputs);
-    this.store.recordGoodBake(outputs, hash, { sourceHash: hashScriptSource(plan.source), target: plan.target });
+    this.store.recordGoodBake(outputs, hash, { sourceHash: hashScriptSource(plan.source), target: plan.target, seed: plan.seed });
     return {
       ok: true,
       target: plan.target,
@@ -525,7 +525,7 @@ export class GpgpuScriptBakeRunner {
       for (const frame of frames) {
         lastHash = hashScriptOutputs(frame.outputs);
         frame.hash = lastHash;
-        this.store.recordGoodBake(frame.outputs, lastHash, { sourceHash, target: plan.target });
+        this.store.recordGoodBake(frame.outputs, lastHash, { sourceHash, target: plan.target, seed: plan.seed });
       }
       return { ok: true, frames, hash: lastHash, startupMs: startedBefore ? 0 : this.startupMsValue };
     });

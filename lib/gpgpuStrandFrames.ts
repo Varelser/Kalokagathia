@@ -99,6 +99,29 @@ export function computeBishopFramesInto(
   count: number,
   out: StrandFrames,
 ): StrandFrames {
+  // Boundary (E03S2B-3), expressed for the Into form: the
+  // contract is count >= 2. The count is sanitized so that
+  // count <= 0 yields empty frames (the caller's valid
+  // region is empty, so nothing is written) and count === 1
+  // yields the canonical single frame explicitly (tangent =
+  // the normalize3 fallback axis, normal = x orthonormalized
+  // against it, binormal = t x n) instead of by incidental
+  // fallthrough. For count >= 2 the arithmetic below is
+  // unchanged (n === count).
+  const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+  if (n === 0) return out;
+  if (n === 1) {
+    out.tangents[0] = 0;
+    out.tangents[1] = 1;
+    out.tangents[2] = 0;
+    out.normals[0] = 1;
+    out.normals[1] = 0;
+    out.normals[2] = 0;
+    out.binormals[0] = 0;
+    out.binormals[1] = 0;
+    out.binormals[2] = -1;
+    return out;
+  }
   const tangents = out.tangents;
   const normals = out.normals;
   const binormals = out.binormals;
@@ -108,9 +131,9 @@ export function computeBishopFramesInto(
 
   // Tangents: central differences, one-sided at the ends.
   // (normalize3 inlined: same hypot, same threshold, same divides.)
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < n; i++) {
     const a = Math.max(0, i - 1);
-    const b = Math.min(count - 1, i + 1);
+    const b = Math.min(n - 1, i + 1);
     const dx = px(b) - px(a);
     const dy = py(b) - py(a);
     const dz = pz(b) - pz(a);
@@ -154,7 +177,7 @@ export function computeBishopFramesInto(
 
   // Parallel transport: rotate the previous normal by the
   // rotation taking t(i-1) to t(i); re-orthonormalize.
-  for (let i = 1; i < count; i++) {
+  for (let i = 1; i < n; i++) {
     const ax = tangents[(i - 1) * 3];
     const ay = tangents[(i - 1) * 3 + 1];
     const az = tangents[(i - 1) * 3 + 2];
@@ -191,7 +214,7 @@ export function computeBishopFramesInto(
   }
 
   // Binormals: b = t x n.
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < n; i++) {
     const tx = tangents[i * 3];
     const ty = tangents[i * 3 + 1];
     const tz = tangents[i * 3 + 2];
@@ -215,12 +238,16 @@ export function computeBishopFrames(
   offset: number,
   count: number,
 ): StrandFrames {
+  // Boundary (E03S2B-3): sanitize before allocating, so a
+  // negative or non-finite count cannot throw in the
+  // Float32Array constructor (see computeBishopFramesInto).
+  const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
   const scratch: StrandFrames = {
-    tangents: new Float32Array(count * 3),
-    normals: new Float32Array(count * 3),
-    binormals: new Float32Array(count * 3),
+    tangents: new Float32Array(n * 3),
+    normals: new Float32Array(n * 3),
+    binormals: new Float32Array(n * 3),
   };
-  return computeBishopFramesInto(points, offset, count, scratch);
+  return computeBishopFramesInto(points, offset, n, scratch);
 }
 
 /**

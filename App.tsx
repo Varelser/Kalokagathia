@@ -51,7 +51,7 @@ import { useUserPresets } from './lib/useUserPresets';
 import { useProjectTransfer } from './lib/useProjectTransfer';
 import { useSequenceController } from './lib/useSequenceController';
 import { usePointCachePlayback } from './lib/usePointCachePlayback';
-import { decodeConfigPayload, enterSharedView, fetchCatalogPreset, parseShareHash, presetSessionDeclarations } from './lib/shareLink';
+import { decodeConfigPayload, enterSharedView, fetchCatalogPreset, isSharedView, parseShareHash, presetSessionDeclarations } from './lib/shareLink';
 import { setSessionUserParameters } from './lib/userParameters';
 import { maybeWarnHeavyPreset } from './lib/gpuTierWarnings';
 import { initGpuTier } from './lib/gpuTier';
@@ -214,6 +214,19 @@ const AppBody: React.FC = () => {
   // cancellation flag cleared by the effect cleanup, and a hashchange
   // subscription re-runs the effect when a new link arrives.
   const shareHandledHashRef = useRef<string | null>(null);
+  // MED-18R fix (2026-12-14): while a #p= link waits for a preset
+  // that is not in the library yet, this records the hash and the
+  // scene (config object) as it was when the wait began. A late
+  // resolution may only replace the scene while it is still that
+  // scene — see shareSceneEdited inside the effect.
+  // Claim limit: while the preset is still missing and the scene
+  // is untouched, every `presets` change re-runs the effect and
+  // retries the starter/catalog resolution. There is deliberately
+  // no retry count or interval cap (a cap would cut off presets
+  // published much later, which is the point of the wait); the
+  // retry is bounded by actual library changes, and the miss path
+  // itself changes no state, so it cannot re-trigger itself.
+  const sharePendingRef = useRef<{ hash: string; scene: ParticleConfig } | null>(null);
   const [shareHash, setShareHash] = useState(() => window.location.hash);
   useEffect(() => {
     const onHashChange = () => setShareHash(window.location.hash);
@@ -225,7 +238,27 @@ const AppBody: React.FC = () => {
     const parsed = parseShareHash(shareHash);
     if (!parsed) {
       shareHandledHashRef.current = shareHash;
+      sharePendingRef.current = null;
       return;
+    }
+    if (parsed.kind === 'preset') {
+      const pending = sharePendingRef.current;
+      if (pending && pending.hash === shareHash && !isSharedView()) {
+        // MED-18R fix: the visitor left shared view while this link
+        // was still waiting for its preset. Withdraw the pending
+        // application instead of pulling them back into shared view
+        // (the enterSharedView below is the only way back in, and
+        // this effect re-runs on every `presets` change) and stop
+        // retrying against a scene they have taken over.
+        shareHandledHashRef.current = shareHash;
+        sharePendingRef.current = null;
+        return;
+      }
+      if (!pending || pending.hash !== shareHash) {
+        sharePendingRef.current = { hash: shareHash, scene: latestConfigRef.current };
+      }
+    } else {
+      sharePendingRef.current = null;
     }
     let cancelled = false;
     enterSharedView();
@@ -250,15 +283,39 @@ const AppBody: React.FC = () => {
     // the resolved preset record become the session-only overlay,
     // exactly like #c= bundles. Records without declarations leave
     // the overlay untouched — the legacy behaviour.
+    // MED-18R fix: true when the scene has changed since this link
+    // started waiting, by anything other than the app installing
+    // its own untouched defaults — the initial placeholder or the
+    // starter fill-in object, the same identity test those installs
+    // use. Any other change means the visitor has taken over the
+    // scene, so a late resolution must not morph over their work.
+    const shareSceneEdited = (): boolean => {
+      const pending = sharePendingRef.current;
+      if (!pending || pending.hash !== shareHash) return false;
+      const scene = latestConfigRef.current;
+      return (
+        scene !== pending.scene &&
+        scene !== initialConfigRef.current &&
+        scene !== starterConfigRef.current
+      );
+    };
     const applyPresetDeclarations = (rec: PresetRecord) => {
       const bundled = presetSessionDeclarations(rec);
       if (bundled.length > 0) setSessionUserParameters(bundled);
     };
     const local = presets.find((preset) => preset.id === parsed.id);
     if (local) {
+      if (shareSceneEdited()) {
+        // The preset arrived after the visitor started editing:
+        // withdraw the pending application and stop retrying.
+        shareHandledHashRef.current = shareHash;
+        sharePendingRef.current = null;
+        return;
+      }
       applyConfigMorph(local.config, presetBlendDuration, local.id);
       applyPresetDeclarations(local);
       shareHandledHashRef.current = shareHash;
+      sharePendingRef.current = null;
       return;
     }
     // Perf stage 4: the starter library now loads on an idle schedule,
@@ -273,10 +330,18 @@ const AppBody: React.FC = () => {
           if (cancelled) return;
           const hit = starter.presets.find((preset) => preset.id === parsed.id);
           if (hit) {
+            if (!isSharedView() || shareSceneEdited()) {
+              // Withdrawn while the starter library was loading:
+              // settle the hash so the retry stops here.
+              shareHandledHashRef.current = shareHash;
+              sharePendingRef.current = null;
+              return;
+            }
             setPresets((prev) => (prev.some((preset) => preset.id === hit.id) ? prev : [...prev, hit]));
             applyConfigMorph(hit.config, presetBlendDuration, hit.id);
             applyPresetDeclarations(hit);
             shareHandledHashRef.current = shareHash;
+            sharePendingRef.current = null;
             return;
           }
         } catch {
@@ -287,14 +352,28 @@ const AppBody: React.FC = () => {
       fetchCatalogPreset(parsed.id)
         .then((rec) => {
           if (cancelled) return;
-          // The link counts as handled even when the id resolves to
-          // nothing: the default scene stays, as before.
-          shareHandledHashRef.current = shareHash;
+          if (!isSharedView() || shareSceneEdited()) {
+            // MED-18R fix: withdrawn while the fetch was in flight —
+            // the visitor left shared view, or started editing the
+            // scene this link was waiting to replace. Settle the
+            // hash so the retry stops instead of morphing over
+            // their work on a later pass.
+            shareHandledHashRef.current = shareHash;
+            sharePendingRef.current = null;
+            return;
+          }
           if (rec) {
+            shareHandledHashRef.current = shareHash;
+            sharePendingRef.current = null;
             setPresets((prev) => (prev.some((preset) => preset.id === rec.id) ? prev : [...prev, rec]));
             applyConfigMorph(rec.config, presetBlendDuration, rec.id);
             applyPresetDeclarations(rec);
           }
+          // MED-18R: a catalog miss does not settle the hash. The
+          // default scene stays, but the marker stays unset, so a
+          // later pass can still land the link if the preset appears
+          // in the local library afterwards (this effect re-runs
+          // when `presets` changes).
         })
         .catch(() => { /* unknown preset id: keep the default scene */ });
     })();

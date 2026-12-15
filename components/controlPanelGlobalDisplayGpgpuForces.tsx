@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { useT } from '../lib/i18n';
-import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
+import type { GlobalDisplayScriptBakeSectionProps } from './controlPanelGlobalDisplayEffectsShared';
 import { GlobalDisplayGpgpuForcesCoreSection } from './controlPanelGlobalDisplayGpgpuForcesCore';
 import { GlobalDisplayGpgpuForcesMorphSection } from './controlPanelGlobalDisplayGpgpuForcesMorph';
 import { GlobalDisplayGpgpuForcesAuxColorSection } from './controlPanelGlobalDisplayGpgpuForcesAuxColor';
@@ -22,8 +22,9 @@ const loadForcesView = (): ForcesView => {
   }
 };
 
-export const GlobalDisplayGpgpuForcesSection: React.FC<GlobalDisplayEffectsSharedProps> = ({
+export const GlobalDisplayGpgpuForcesSection: React.FC<GlobalDisplayScriptBakeSectionProps> = ({
   config,
+  stampScriptBakeOutputHash,
   updateConfig,
 }) => {
   const t = useT();
@@ -86,7 +87,7 @@ export const GlobalDisplayGpgpuForcesSection: React.FC<GlobalDisplayEffectsShare
           <GlobalDisplayGpgpuForcesCoreSection config={config} updateConfig={updateConfig} />
           <GlobalDisplayGpgpuForcesMorphSection config={config} updateConfig={updateConfig} />
           <GlobalDisplayGpgpuForcesAuxColorSection config={config} updateConfig={updateConfig} />
-          <GlobalDisplayGpgpuForcesMapsSection config={config} updateConfig={updateConfig} />
+          <GlobalDisplayGpgpuForcesMapsSection config={config} updateConfig={updateConfig} stampScriptBakeOutputHash={stampScriptBakeOutputHash} />
         </>
       )}
     </>

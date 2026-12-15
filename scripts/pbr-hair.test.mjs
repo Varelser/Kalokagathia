@@ -29,7 +29,7 @@ await build({
 const M = await import(bundlePath);
 try { unlinkSync(bundlePath); } catch { /* best effort */ }
 
-check('uniform size is 560', M.PBR_RENDER_UNIFORM_SIZE === 560, String(M.PBR_RENDER_UNIFORM_SIZE)); // re-pinned by MASK-EVAL-1: 544 -> 560
+check('uniform size is 640', M.PBR_RENDER_UNIFORM_SIZE === 640, String(M.PBR_RENDER_UNIFORM_SIZE)); // re-pinned by MASK-EVAL-1: 544 -> 560 // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 560 -> 592 // re-pinned by PBR-FOGGRID-G: 592 -> 624 (fog grid block appended) // re-pinned by FIX-PBR-SPECULARLEVEL-GL-FIXED (#278): 624 -> 640 (PBR-1 material block appended)
 check('BVH flags offset stays 512', M.PBR_RENDER_BVH_FLAGS_OFFSET === 512);
 
 const d = M.resolvePbrHairParams({});
@@ -70,7 +70,7 @@ check('registry holds the 4 hair keys with the sheet defaults',
   byKey.get('gpgpuHairMelanin')?.default === 0.6 &&
   byKey.get('gpgpuHairPheomelanin')?.default === 0 &&
   byKey.get('gpgpuHairTilt')?.default === -2 &&
-  reg.keyCount === 2002, `keyCount=${reg.keyCount}`); // re-pinned by PBR-NEXT1-STAGE1 (landing integration, 2026-12-09): 1,982 -> 1,984 keys; re-pinned by GS14-10M-RA (landing integration, 2026-12-09): 1,984 -> 1,985 keys; re-pinned by BATCH3-U1-BLENDER-DYNAMIC-PAINT (landing integration, 2026-12-10): 1,985 -> 1,993 keys; re-pinned by BATCH3-U6-NEURAL-MATERIAL (landing integration, 2026-12-10): 1,993 -> 1,995 keys; re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys; re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys; re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys; re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys; re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys
+  reg.keyCount === 2018, `keyCount=${reg.keyCount}`); // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-NEXT1-STAGE1 (landing integration, 2026-12-09): 1,982 -> 1,984 keys; re-pinned by GS14-10M-RA (landing integration, 2026-12-09): 1,984 -> 1,985 keys; re-pinned by BATCH3-U1-BLENDER-DYNAMIC-PAINT (landing integration, 2026-12-10): 1,985 -> 1,993 keys; re-pinned by BATCH3-U6-NEURAL-MATERIAL (landing integration, 2026-12-10): 1,993 -> 1,995 keys; re-pinned by E04-S1B (landing integration, 2026-12-11): 1,995 -> 1,998 keys; re-pinned by CGROUP-C7-SLEEPSPEED-KEY (landing integration, 2026-12-11): 1,998 -> 1,999 keys; re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys; re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys; re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

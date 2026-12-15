@@ -1,17 +1,34 @@
 // components/canvasStreamWidget.tsx
-// Floating Live Canvas Stream widget.
-// Provides one-click WebM recording + OBS Browser Source integration hint.
+// Live Canvas Stream section, hosted by the preset shelf's export
+// cluster (STREAM-WIDGET-SHELF, 2026-12-10).
+//
+// The stream UI used to be a floating pill fixed over the canvas
+// bottom-right (plus an expanded card on top of the scene). It now
+// lives inside the right shelf — next to Save Image and the other
+// canvas outputs — so it never covers the drawn scene: the shelf
+// takes a grid track and the canvas shrinks beside it. The stream
+// state itself is owned by ControlPanelShelf (which also renders
+// the recording indicator on the shelf handle while the shelf is
+// stowed) and arrives here as a prop; the recording engine is
+// lib/useCanvasStream.ts, unchanged.
+//
+// Download handling: the finished recording's automatic download
+// fires in ControlPanelShelf, beside the stream state — NOT here.
+// This section unmounts every time the shelf is stowed, so an
+// effect here would re-fire the same download on every reopen
+// (defect found in the #200 pre-landing review, fixed 2026-12-12).
+// This widget keeps only the manual "Download Again" button, which
+// re-uses the hidden anchor below.
 
-import React, { useEffect, useRef, useState } from 'react';
-import * as THREE from 'three';
-import { Circle, Download, MonitorPlay, Radio, Square, X } from 'lucide-react';
-import { useCanvasStream, formatElapsed, type StreamBitrate } from '../lib/useCanvasStream';
+import React, { useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Circle, Download, MonitorPlay, Square } from 'lucide-react';
+import { formatElapsed, type CanvasStreamState, type StreamBitrate } from '../lib/useCanvasStream';
 
 interface Props {
-  rendererRef: React.RefObject<THREE.WebGLRenderer | null>;
+  stream: CanvasStreamState;
 }
 
-export const CanvasStreamWidget: React.FC<Props> = ({ rendererRef }) => {
+export const CanvasStreamWidget: React.FC<Props> = ({ stream }) => {
   const [expanded, setExpanded] = useState(false);
   const downloadLinkRef = useRef<HTMLAnchorElement>(null);
 
@@ -27,43 +44,46 @@ export const CanvasStreamWidget: React.FC<Props> = ({ rendererRef }) => {
     startRecording,
     stopRecording,
     canRecord,
-  } = useCanvasStream(rendererRef);
-
-  // Auto-trigger download when blob URL is ready
-  useEffect(() => {
-    if (downloadUrl && downloadName && downloadLinkRef.current) {
-      downloadLinkRef.current.href = downloadUrl;
-      downloadLinkRef.current.download = downloadName;
-      downloadLinkRef.current.click();
-    }
-  }, [downloadUrl, downloadName]);
+  } = stream;
 
   const obsUrl = typeof window !== 'undefined'
     ? `${window.location.origin}${window.location.pathname}`
     : '';
 
   return (
-    <div className="mg-stream-widget fixed bottom-6 right-6 z-50 flex flex-col items-end gap-2 select-none">
-      {/* Hidden download anchor */}
+    <div className="mg-stream-section border-t border-white/10 px-5 py-4 sm:px-6" data-testid="stream-section">
+      {/* Hidden download anchor — used by the manual Download
+          Again button only; the automatic download lives in the
+          shelf (see the header note). */}
       <a ref={downloadLinkRef} className="hidden" />
 
-      {/* Expanded panel */}
-      {expanded && (
-        <div className="rounded-xl border border-white/15 bg-black/85 backdrop-blur-md shadow-2xl p-4 w-64 text-white">
-          {/* Header */}
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2 text-[10px] uppercase tracking-widest font-bold text-white/70">
-              <Radio size={11} />
-              Live Canvas Stream
-            </div>
-            <button
-              onClick={() => setExpanded(false)}
-              className="text-white/40 hover:text-white/80 transition-colors"
-            >
-              <X size={14} />
-            </button>
-          </div>
+      {/* Entry row — the section's header and toggle. While
+          recording it doubles as the status line (red dot +
+          elapsed), so the state stays visible with the section
+          stowed inside the open shelf as well. */}
+      <button
+        type="button"
+        data-testid="stream-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(v => !v)}
+        className="flex w-full items-center gap-2 text-left text-[10px] uppercase tracking-[0.24em] text-white/45 transition-colors hover:text-white"
+      >
+        {isRecording ? (
+          <Circle size={8} className="shrink-0 fill-red-400 text-red-400 animate-pulse" />
+        ) : (
+          <MonitorPlay size={13} className="shrink-0" />
+        )}
+        <span>Stream</span>
+        {isRecording && (
+          <span className="ml-auto font-mono text-[11px] normal-case tracking-normal text-red-300">{formatElapsed(elapsed)}</span>
+        )}
+        <span className={isRecording ? '' : 'ml-auto'}>
+          {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+        </span>
+      </button>
 
+      {expanded && (
+        <div className="mt-4 text-white">
           {!canRecord && (
             <p className="text-[10px] text-yellow-400/80 mb-3">
               MediaRecorder not supported in this browser. Try Chrome or Firefox.
@@ -198,30 +218,6 @@ export const CanvasStreamWidget: React.FC<Props> = ({ rendererRef }) => {
           </div>
         </div>
       )}
-
-      {/* Toggle button */}
-      <button
-        onClick={() => setExpanded(v => !v)}
-        className={`flex items-center gap-2 rounded-full px-4 py-2 text-[10px] uppercase tracking-widest font-bold border transition-all shadow-lg ${
-          isRecording
-            ? 'border-red-500/60 bg-red-500/20 text-red-300 animate-pulse'
-            : expanded
-            ? 'border-white/30 bg-white/15 text-white'
-            : 'border-white/15 bg-black/70 text-white/60 hover:bg-white/10 hover:text-white'
-        }`}
-      >
-        {isRecording ? (
-          <>
-            <Circle size={8} className="fill-red-400 text-red-400" />
-            {formatElapsed(elapsed)}
-          </>
-        ) : (
-          <>
-            <MonitorPlay size={13} />
-            Stream
-          </>
-        )}
-      </button>
     </div>
   );
 };

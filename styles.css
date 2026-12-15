@@ -393,11 +393,11 @@
      bottom-panel layout; it is the right-edge panel now.) */
   .mg-flow-sub > section:has(canvas),
   .mg-flow-sub > section:has([class*="h-[430px]"]) { flex-basis: 100%; }
-  /* Canvas-adjacent overlays clear the bottom transport bar: the stream
-     widget and the diagnostics dock sit above it; the expanded sheet and
-     shelf (z-50, later in paint order at equal z via DOM order is
-     unreliable — the widget drops to z-40) slide over them while open. */
-  .mg-stream-widget { bottom: 88px; z-index: 40; }
+  /* Canvas-adjacent overlays clear the bottom transport bar: the
+     diagnostics dock sits above it. (The stream widget sat here
+     too until STREAM-WIDGET-SHELF (2026-12-10) moved it into the
+     shelf's export cluster; it no longer overlays the canvas, so
+     no rule for it remains.) */
   .mg-diagnostics { bottom: 88px; }
 }
 
@@ -442,18 +442,27 @@
    recorded as a judgment handover in the unit manifest, not changed
    here.
    ========================================================================== */
+/* SETTINGS-PAGE-TRACK: the settings page's placement lives here so
+   both forms are decided in one place (it used to be Tailwind
+   classes on the element: absolute inset-0 z-[90]). The base rule
+   is the stage-5 full-screen overlay form, which remains the form
+   at ≤640px (the mobile deck is a tap-driven overlay by decided
+   form); the ≥641px shell block below turns the page into a grid
+   surface in the root's settings track instead. */
+.mg-settings-page { position: absolute; inset: 0; z-index: 90; }
 .mg-scene-cell { position: absolute; inset: 0; }
 .mg-scene-freeze { position: absolute; inset: 0; }
 @media (min-width: 641px) {
   .mg-root {
     display: grid;
     grid-template-areas:
-      "top top top"
-      "rail scene shelf"
-      "sheet sheet sheet"
-      "transport transport transport";
-    grid-template-rows: var(--mg-track-top, 0px) minmax(0, 1fr) var(--mg-track-sheet, 0px) var(--mg-track-transport, 0px);
-    grid-template-columns: var(--mg-track-rail, 0px) minmax(0, 1fr) var(--mg-track-shelf, 0px);
+      "top top top top"
+      "palette palette palette palette"
+      "rail scene shelf settings"
+      "sheet sheet sheet settings"
+      "transport transport transport transport";
+    grid-template-rows: var(--mg-track-top, 0px) var(--mg-track-palette, 0px) minmax(0, 1fr) var(--mg-track-sheet, 0px) var(--mg-track-transport, 0px);
+    grid-template-columns: var(--mg-track-rail, 0px) minmax(0, 1fr) var(--mg-track-shelf, 0px) var(--mg-track-settings, 0px);
     transition: grid-template-rows 0.22s ease, grid-template-columns 0.22s ease;
   }
   /* While the sheet height is being dragged, tracks follow instantly. */
@@ -477,6 +486,32 @@
      because the transport now permanently owns the bottom track and
      the E-2 rule forbids the canvas under it. */
   .mg-topbar { grid-area: top; align-self: start; margin: 12px 12px 8px; z-index: 50; }
+  /* COMMAND-PALETTE-TRACK (2026-12-10): on desktop widths the
+     command palette card sits in the dedicated palette grid track
+     under the top track (the track height is set inline by
+     AppRootLayout from the visible result count) instead of
+     overlaying the canvas on a scrim. The card fills the track
+     height and its result list flexes with internal scroll, so the
+     card can never spill over the scene cell. At ≤640px none of
+     this applies and the palette keeps its modal form (the utility
+     classes on the element), scrim included. */
+  .mg-palette {
+    grid-area: palette;
+    position: relative;
+    inset: auto;
+    z-index: 50;
+    align-items: stretch;
+    margin: 0 12px 8px;
+    padding: 0;
+    background: transparent;
+    -webkit-backdrop-filter: none !important;
+  }
+  /* The unprefixed half of the backdrop reset lives in its own
+     rule: the CSS processor drops an unprefixed backdrop-filter
+     declaration that shares a rule with the -webkit- form. */
+  .mg-root .mg-palette { backdrop-filter: none !important; }
+  .mg-palette-card { height: 100%; display: flex; flex-direction: column; }
+  .mg-palette-list { flex: 1 1 auto; min-height: 0; max-height: none; }
   /* Bottom margin 12px (was 68px): the 68px inset existed to clear
      the transport overlay band; the transport now sits in its own
      track below this row (S2-E2-FIX, 2026-12-02), so the inset only
@@ -486,7 +521,7 @@
   .mg-root.mg-sheet-open .mg-rail { margin-bottom: 0; }
   .mg-shelf-anchor {
     grid-area: shelf;
-    grid-row: 2 / span 2;
+    grid-row: 3 / span 2;
     position: static;
     justify-self: end;
     /* Bottom margin 12px (was 68px), same reason as the rail above:
@@ -495,6 +530,25 @@
   }
   .mg-root.mg-header-open .mg-shelf-anchor { margin-top: 0; }
   .mg-root.mg-sheet-open .mg-shelf-anchor { margin-bottom: 0; }
+  /* SETTINGS-PAGE-TRACK: while open, the settings page is the
+     surface of the settings track (the area spans the scene and
+     sheet rows, like the shelf anchor beside it); the track is
+     0px while closed and the page is not rendered then, so there
+     is no stowed form to keep clear of the canvas. Margins mirror
+     the shelf anchor's so the right-side surfaces align. The
+     page's own contents (header, tabs, internal scroll) are
+     unchanged — only the container moved. */
+  .mg-settings-page {
+    grid-area: settings;
+    position: relative;
+    inset: auto;
+    z-index: 50;
+    margin: 48px 12px 12px 8px;
+    min-width: 0;
+    min-height: 0;
+  }
+  .mg-root.mg-header-open .mg-settings-page { margin-top: 0; }
+  .mg-root.mg-sheet-open .mg-settings-page { margin-bottom: 0; }
   .mg-sheet { grid-area: sheet; width: auto; margin: 8px 12px 0; z-index: 50; }
   /* Shelf open: the sheet stops at the shelf column (the structural
      successor of the removed :has margin rule above). */
@@ -792,27 +846,12 @@
   }
 
   /* --- 3. Overlays outside the deck move clear of the sheet -------------
-     The stream widget sat at bottom-right, exactly where the sheet's
-     footer controls are; on small screens it docks at the top above
-     the sheet instead. Diagnostics (off by default, pointer-events-none)
-     move to the top as well so they can never cover sheet controls. */
-  /* LIVEQA-FIX P-4 (2026-12-06, isolated unit): the top-left dock sat
-     at top:10/left:10, exactly on the stowed top bar, covering most
-     of the logotype (live QA P-4, measured: pill x10–113 y10–43,
-     logotype x35–145 y14–30). The pill now docks top-right, below
-     the bar and clear of the shelf handle strip: top 48px (bar
-     bottom 36px + 12px gap) and right 46px (root pad 8 + handle 30
-     + 8px gap). z-index drops to 40, the ≥641px relationship, so an
-     opened edge (header / sheet / shelf, z-50+) slides over the
-     widget instead of the widget covering deck controls. */
-  .mg-stream-widget {
-    top: 48px;
-    right: 46px;
-    left: auto;
-    bottom: auto;
-    z-index: 40;
-    align-items: flex-end;
-  }
+     Diagnostics (off by default, pointer-events-none) move to the
+     top so they can never cover sheet controls. (The stream
+     widget used to dock here at small sizes — LIVEQA-FIX P-4
+     (2026-12-06) moved it top-right, clear of the logotype —
+     until STREAM-WIDGET-SHELF (2026-12-10) moved it into the
+     shelf's export cluster outright, so no dock rule remains.) */
   .mg-diagnostics { top: 64px; left: 10px; bottom: auto; }
 }
 

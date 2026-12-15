@@ -9,12 +9,13 @@
 // shape is xyz-packed, count * 3 — see
 // assembleStateCacheV2).
 import { build } from 'esbuild';
-import { rmSync } from 'node:fs';
+import {mkdtempSync,  rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const OUTDIR = join(ROOT, 'scripts', `.fix-s2-rigid-bundle-${process.pid}`);
+const OUTDIR = mkdtempSync(join(tmpdir(), 'fix-s2-rigid-checkpoint-'));
 let failures = 0;
 let passes = 0;
 const check = (name, cond, detail = '') => {

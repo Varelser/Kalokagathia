@@ -72,9 +72,17 @@ check(
   /useState<boolean>\(\s*\(\) => typeof window === 'undefined' \|\| window\.matchMedia\('\(min-width: 641px\)'\)\.matches,\s*\)/.test(rootLayout)
     && /mq\.addEventListener\('change', onChange\)/.test(rootLayout),
 );
+// Re-read at the COMMAND-PALETTE-TRACK landing (2026-12-14,
+// E1 landing instruction (3)): the signature tail gained the
+// palette terms after transportOpen, so the pin now covers
+// the full union tail instead of ending at transportOpen.
+// Re-read at the SETTINGS-PAGE-TRACK landing (2026-12-15): the
+// signature tail gained the settings term after the palette
+// terms, so the pin now covers the full union tail instead of
+// ending at paletteVisibleRows.
 check(
-  'layout signature includes transportOpen (scene freeze follows the track)',
-  /const layoutSignature = `[^`]*\$\{transportOpen\}`;/.test(rootLayout),
+  'layout signature includes transportOpen, then the palette terms, then settingsOpen (SETTINGS-PAGE-TRACK)',
+  /const layoutSignature = `[^`]*\$\{transportOpen\}\|\$\{paletteOpen\}\|\$\{paletteVisibleRows\}\|\$\{settingsOpen\}`;/.test(rootLayout),
 );
 check(
   'shell prop hands transportOpen to the deck',

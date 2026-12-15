@@ -2,13 +2,14 @@
 // resolver, the goals GPU supply packing, and the Jacobi
 // twins' convergence (the GPU form's semantics).
 import { build } from 'esbuild';
-import { writeFileSync, unlinkSync } from 'node:fs';
+import { writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(ROOT, 'scripts', `.ue-entry-${process.pid}.ts`);
-const BUNDLE = join(ROOT, 'scripts', `.ue-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'ue-')), 'bundle.mjs');
 writeFileSync(ENTRY, `
 export { resolveProfileFamilies } from ${JSON.stringify(join(ROOT, 'lib/solverFamilyRegistry.ts'))};
 export { xpbdGoalsLive, buildXpbdGoalsGpuSupply, simulateXpbdGoalsLambdaPass, simulateXpbdGoalsApplyPass } from ${JSON.stringify(join(ROOT, 'lib/xpbdGoalsGpuSupply.ts'))};

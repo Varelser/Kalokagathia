@@ -34,8 +34,10 @@ import { hexToLinearRgb } from './gpgpuPbrMaterial';
  * retention, and the window says so on its face.
  */
 
-/** The renderer's light cap (B1: at most 4 reach the kernel). */
-export const PBR_CUSTOM_LIGHTS_MAX = 4;
+/** The renderer's light cap (B1: at most 4 reach the kernel
+ * in the uniform-array path; unit E (#228) raises the authored
+ * cap to the many-lights texture capacity, 256). */
+export const PBR_CUSTOM_LIGHTS_MAX = 256;
 
 export const PBR_LIGHTS_DOCUMENT_VERSION = 1;
 

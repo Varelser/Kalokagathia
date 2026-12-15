@@ -18,13 +18,14 @@
 //   terrain maps / textures keep object identity across
 //   generalized resolves and unrelated config changes
 import { build } from 'esbuild';
-import { unlinkSync } from 'node:fs';
+import {mkdtempSync,  unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.l1wp7e-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'layer1-wp7-derived-maps-')), 'bundle.mjs');
 let failures = 0;
 let total = 0;
 const check = (name, cond, detail = '') => {

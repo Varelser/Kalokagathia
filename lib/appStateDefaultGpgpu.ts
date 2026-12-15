@@ -41,6 +41,10 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuSplatLodDistance: 1,
   gpgpuSplatStreamEnabled: false,
   gpgpuSplatStreamBudget: 1048576,
+  // Splat-to-mesh conversion (ANGELO-SPLAT-MESH): default off —
+  // the conversion path is never called until opted in.
+  splatMeshEnabled: false,
+  splatMeshTriangleBudget: 20000,
   // Point-cloud atlas supply (GS-14 stage 2, unit 3 =
   // R-A): default off — the points draw stays on the grid
   // supply until opted in.
@@ -102,6 +106,10 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuGeomSpecies4ObjSource: '',
   gpgpuSpeciesSet: '',
   gpgpuPlacement: '',
+  // Rule-based scatter placement (ANGELO-SCATTER): default
+  // off with an empty spec — placement stays legacy verbatim.
+  gpgpuRuleScatterEnabled: false,
+  gpgpuRuleScatterSpec: '',
   gpgpuGeomSpinSpeed: 0.0,
   gpgpuGeomSpinRandom: 0,
   gpgpuGeomStretch: 0.0,
@@ -1220,6 +1228,11 @@ f 8 1 105`,
   gpgpuVellumTetEnabled: false,
   gpgpuVellumTetCompliance: 0,
   gpgpuVellumTetRelaxSeconds: 0,
+  // Tension map (ANGELO-TENSION, lib/tensionMap.ts): default off —
+  // while off the module is never called and behaviour is
+  // byte-identical. Palette defaults to the monochrome register.
+  tensionMapEnabled: false,
+  tensionMapPalette: 'mono' as const,
   // SDF Collider
   gpgpuSdfEnabled: false,
   gpgpuSdfShape: 'sphere' as const,
@@ -1504,6 +1517,9 @@ f 8 1 105`,
   gpgpuPbrSssRadius: 1.2,
   gpgpuPbrTexMode: 'none' as const,
   gpgpuPbrTexScale: 2,
+  gpgpuPbrImageTexture: false,
+  gpgpuPbrImageTextureScale: 1,
+  gpgpuPbrEnvImage: false,
   gpgpuPbrTexStrength: 0.35,
   gpgpuPbrRenderAdaptive: false,
   gpgpuPbrRenderAdaptiveTau: 0.03,
@@ -1529,6 +1545,13 @@ f 8 1 105`,
   gpgpuPbrFogColor: '#f4f6f9',
   gpgpuPbrFogDensity: 0.03,
   gpgpuPbrFogAnisotropy: 0,
+  gpgpuPbrFogGrid: false,
+  gpgpuPbrManyLights: false,
+  gpgpuPbrBvhMaterials: false,
+  gpgpuPbrCausticParticles: false,
+  gpgpuPbrEmissive: false,
+  gpgpuPbrEmissiveColor: '#ffffff',
+  gpgpuPbrEmissiveIntensity: 1,
   // Emit light unit (stage 2, E4): 1 = the legacy light
   // position, so 'light'-shape bakes stay bit-identical.
   gpgpuEmitLightUnit: 1,

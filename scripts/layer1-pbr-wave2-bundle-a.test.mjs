@@ -132,7 +132,7 @@ check('anisotropy 0.9 changes the direct shading', shadeAniso.some((x, i) => !ne
   `${shadeAniso} vs ${shadeBase}`);
 
 // ── (4) PT uniform block ─────────────────────────────────────
-check('PBR_RENDER_UNIFORM_SIZE is 560', M.PBR_RENDER_UNIFORM_SIZE === 560); // 512 at bundle A; (24) appended the BVH flags block; re-pinned by MASK-EVAL-1: 544 -> 560
+check('PBR_RENDER_UNIFORM_SIZE is 640', M.PBR_RENDER_UNIFORM_SIZE === 640); // 512 at bundle A; (24) appended the BVH flags block; re-pinned by MASK-EVAL-1: 544 -> 560 // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 560 -> 592 // re-pinned by PBR-FOGGRID-G: 592 -> 624 (fog grid block appended) // re-pinned by FIX-PBR-SPECULARLEVEL-GL-FIXED (#278): 624 -> 640 (PBR-1 material block appended)
 check('photon total offset unchanged at 444', M.PBR_RENDER_PHOTON_TOTAL_OFFSET === 444);
 const cfg = {
   gpgpuPbrSheen: 0.11, gpgpuPbrSheenRoughness: 0.22, gpgpuPbrAnisotropy: 0.33,
@@ -144,7 +144,7 @@ const scene = M.pbrRenderSceneFromConfig(cfg, {
 });
 const buf = M.buildPbrRenderUniformData(scene, M.resolvePbrRenderParams(cfg), 0, 64, 64);
 const f32 = new Float32Array(buf);
-check('uniform buffer is 560 bytes', buf.byteLength === 560); // re-pinned by MASK-EVAL-1: 544 -> 560
+check('uniform buffer is 640 bytes', buf.byteLength === 640); // re-pinned by MASK-EVAL-1: 544 -> 560 // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 560 -> 592 // re-pinned by FIX-PBR-SPECULARLEVEL-GL-FIXED (#278): 624 -> 640 (PBR-1 material block appended)
 check('W2 block at floats 120..126', near(f32[120], 0.11, 1e-6) && near(f32[121], 0.22, 1e-6)
   && near(f32[122], 0.33, 1e-6) && near(f32[123], 0.44, 1e-6) && near(f32[124], 0.55, 1e-6)
   && near(f32[125], 1.66, 1e-6) && near(f32[126], 777, 1e-6),
@@ -189,7 +189,7 @@ const regByKey = new Map(registry.keys.map((k) => [k.key, k]));
 // re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys, fingerprint 8d7f17df -> dc2e93fd.
 // re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys, fingerprint dc2e93fd -> d1471b2d.
 // re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys, fingerprint d1471b2d -> 3c1ecf93.
-check('registry holds 2002 keys', registry.keyCount === 2002 && registry.keys.length === 2002);
+check('registry holds 2005 keys', registry.keyCount === 2018 && registry.keys.length === 2018); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
 check('registry defaults for the seven keys', regByKey.get('gpgpuPbrSheen')?.default === 0
   && regByKey.get('gpgpuPbrSheenRoughness')?.default === 0.5
   && regByKey.get('gpgpuPbrAnisotropy')?.default === 0

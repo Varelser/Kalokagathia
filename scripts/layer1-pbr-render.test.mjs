@@ -19,12 +19,13 @@
 // stock invariance: with the switch off the module is never
 // imported by the scene and no existing shader changes.
 import { build } from 'esbuild';
-import { readFileSync, unlinkSync } from 'node:fs';
+import {mkdtempSync,  readFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BUNDLE = join(ROOT, 'scripts', `.pbr2-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'layer1-pbr-render-')), 'bundle.mjs');
 let failures = 0;
 const check = (name, cond, detail = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);
@@ -155,7 +156,7 @@ check('requiredLimits object carries the raised limit',
   // PIN RE-RECORDED by PBR-W2-BUNDLE-A (2026-12-07): the block
   // grew 480 → 512 bytes (the wave-2 material block appends at
   // byte 480; every earlier offset is unchanged).
-  check('uniform size is 560 bytes', M.PBR_RENDER_UNIFORM_SIZE === 560); // re-pinned by MASK-EVAL-1: 544 -> 560 (layerMask block appended)
+  check('uniform size is 640 bytes', M.PBR_RENDER_UNIFORM_SIZE === 640); // re-pinned by MASK-EVAL-1: 544 -> 560 (layerMask block appended) // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 560 -> 592 // re-pinned by PBR-FOGGRID-G: 592 -> 624 (fog grid block appended) // re-pinned by FIX-PBR-SPECULARLEVEL-GL-FIXED (#278): 624 -> 640 (PBR-1 material block appended)
   const scene = M.pbrRenderSceneFromConfig(
     { gpgpuPbrBaseColor: '#ffffff', gpgpuLightEnabled: true, gpgpuLightPosX: 3, gpgpuLightPosY: 14, gpgpuLightPosZ: 3, gpgpuLightIntensity: 2.2 },
     { camera: { pos: [14, 10, 20], target: [0, 6.35, 0], focal: 3.1152, focusDist: 26 } },

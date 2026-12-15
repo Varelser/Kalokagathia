@@ -182,7 +182,10 @@ for (const p of [0, 1, 2]) {
     const v = M.shadeFiberPoint(t, L, V, Ps)[0];
     if (v > best) {
       best = v;
-      const thi = Math.asin(Math.max(-1, Math.min(1, -(L[0] * t[0] + L[1] * t[1] + L[2] * t[2]))));
+      // E03S2C-1: theta_i in the same toward convention as the
+      // module (this line previously used the propagation sign,
+      // matching the caller's bug and masking it).
+      const thi = Math.asin(Math.max(-1, Math.min(1, L[0] * t[0] + L[1] * t[1] + L[2] * t[2])));
       const tho = Math.asin(Math.max(-1, Math.min(1, V[0] * t[0] + V[1] * t[1] + V[2] * t[2])));
       bestThh = (tho + thi) / 2;
     }
@@ -234,6 +237,115 @@ for (const p of [0, 1, 2]) {
     && on.params.sigmaA[0] === 0.5 && on.params.sigmaA[1] === 0.5 && on.params.sigmaA[2] === 0.5
     && on.params.eta === 1.55
     && Math.abs(Math.hypot(...on.lightDir) - 1) < 1e-9);
+}
+
+// ── E03S2C-2: attenuation chord is 2 cos(gammaT), not 4 cos^2 ──
+{
+  // Black-box: A(p) = (1-f)^2 f^(p-1) exp(-sigmaA * seg * p / cosTt).
+  // With thetaI = thetaD = 0 (cosTt = 1) and f = A(0)[0]:
+  // seg = -(ln(A2/A1) - ln f) / sigmaA.
+  const segAt = (h) => {
+    const f = M.hairAttenuation(0, h, 0, 0, P)[0];
+    const a1 = M.hairAttenuation(1, h, 0, 0, P)[0];
+    const a2 = M.hairAttenuation(2, h, 0, 0, P)[0];
+    return -(Math.log(a2 / a1) - Math.log(f)) / P.sigmaA[0];
+  };
+  ok('E03S2C-2: chord at h = 0 is the diameter 2', Math.abs(segAt(0) - 2) < 1e-9,
+    `seg=${segAt(0)}`);
+  const gammaT = Math.asin(0.5 / P.eta);
+  ok('E03S2C-2: chord at h = 0.5 is 2 cos(gammaT)',
+    Math.abs(segAt(0.5) - 2 * Math.cos(gammaT)) < 1e-9, `seg=${segAt(0.5)}`);
+}
+
+// ── E03S2C-3: the single-pass azimuthal evaluation is exact ──
+{
+  // hairScatterS (single pass) must reproduce the manual
+  // per-lobe composition bit-for-bit.
+  const thetaH = (0.4 + -0.3) / 2;
+  const thetaD = (-0.3 - 0.4) / 2;
+  const denom = Math.max(Math.cos(thetaD) ** 2, 1e-4);
+  const manual = [0, 0, 0];
+  for (const p of [0, 1, 2]) {
+    const m = M.hairLongitudinal(p, thetaH, P);
+    if (m <= 0) continue;
+    const n = M.hairAzimuthal(p, 0.9, 0.4, -0.3, P);
+    for (let c = 0; c < 3; c++) manual[c] += (m * n[c]) / denom;
+  }
+  const fast = M.hairScatterS(0.4, -0.3, 0.9, P);
+  ok('E03S2C-3: single-pass S matches the per-lobe composition exactly',
+    fast[0] === manual[0] && fast[1] === manual[1] && fast[2] === manual[2],
+    `fast=${fast} manual=${manual}`);
+}
+
+// ── E03S2C-3 golden: QUAD 形が分割前の対の形とビット同一 ────
+{
+  // 参照形は保全した対の形の実物 (scripts/fixtures の写し、
+  // sha256 59be853b…)。対象モジュールと同じ esbuild 束ね方式で読む。
+  // 格子は照合側 golden.mjs の設計 (36組パラメータ格子＋角度格子、
+  // Object.is 比較、着地形の非有限値の数え上げ) をそのまま踏襲する。
+  const REF_ENTRY = join(here, '.e03s2c-ref-entry.ts');
+  const REF_BUNDLE = join(here, '.e03s2c-ref-bundle.mjs');
+  writeFileSync(REF_ENTRY, [
+    `export * from ${JSON.stringify(join(here, 'fixtures', 'e03s2c-hair-scatter.pair-form.ts'))};`,
+    '',
+  ].join('\n'));
+  esbuild.buildSync({ entryPoints: [REF_ENTRY], bundle: true, format: 'esm', outfile: REF_BUNDLE, logLevel: 'silent' });
+  const A = await import(REF_BUNDLE);
+  rmSync(REF_ENTRY, { force: true });
+  rmSync(REF_BUNDLE, { force: true });
+  const B = M;
+  const D = Math.PI / 180;
+  const paramsList = [];
+  for (const eta of [1.0001, 1.33, 1.55, 2.4]) for (const sa of [[0, 0, 0], [0.5, 0.5, 0.5], [0.2, 1.3, 4.0]]) for (const [b, a] of [[7.5, -7.5], [2, 3], [20, -10]])
+    paramsList.push({ betaR: b * D, alphaR: a * D, sigmaA: sa, eta });
+  let n = 0, diff = 0, nonfinite = 0; const eq = (x, y) => Object.is(x, y);
+  for (const P of paramsList) {
+    for (let ti = -1.5; ti <= 1.5; ti += 0.3) for (let to = -1.5; to <= 1.5; to += 0.3) for (let ph = -3.2; ph <= 3.2; ph += 0.4) {
+      const a = A.hairScatterS(ti, to, ph, P), b = B.hairScatterS(ti, to, ph, P); n++;
+      for (let c = 0; c < 3; c++) { if (!eq(a[c], b[c])) diff++; if (!Number.isFinite(b[c])) nonfinite++; }
+      for (const p of [0, 1, 2]) { const x = A.hairAzimuthal(p, ph, ti, to, P), y = B.hairAzimuthal(p, ph, ti, to, P); n++; for (let c = 0; c < 3; c++) if (!eq(x[c], y[c])) diff++; }
+    }
+    for (const p of [0, 1, 2]) for (let h = -1; h <= 1; h += 0.05) for (const ti of [-1.2, 0, 0.4, 1.2]) { const x = A.hairAttenuation(p, h, ti, 0.3, P), y = B.hairAttenuation(p, h, ti, 0.3, P); n++; for (let c = 0; c < 3; c++) if (!eq(x[c], y[c])) diff++; }
+  }
+  ok('E03S2C-3 golden: QUAD form bit-identical to the preserved pair form (36-param grid)',
+    diff === 0 && nonfinite === 0,
+    `evaluations=${n} mismatches=${diff} nonfinite=${nonfinite}`);
+}
+
+// ── E03S2C-4: shade inputs are normalized / defended ────────
+{
+  const L = [0, 1, 0];
+  const vl = Math.hypot(0.3, -1);
+  const V = [0, 0.3 / vl, -1 / vl];
+  const base = M.shadeFiberPoint([0, 1, 0], L, V, P);
+  const scaled = M.shadeFiberPoint([0, 1, 0], [L[0] * 3, L[1] * 3, L[2] * 3], [V[0] * 0.5, V[1] * 0.5, V[2] * 0.5], P);
+  ok('E03S2C-4: scaled light/view directions shade identically',
+    scaled[0] === base[0] && scaled[1] === base[1] && scaled[2] === base[2],
+    `base=${base} scaled=${scaled}`);
+  const zero = M.shadeFiberPoint([0, 1, 0], [0, 0, 0], V, P);
+  ok('E03S2C-4: zero light direction shades black, not NaN',
+    zero[0] === 0 && zero[1] === 0 && zero[2] === 0, `zero=${zero}`);
+  // 2026-12-14 (fix-20261214): the three input classes the
+  // original section never tried — a zero view direction, NaN,
+  // and Infinity. The Infinity cases are the discriminating
+  // ones: hypot of an infinite component is Infinity, which
+  // passed the original `!(ll0 > 1e-12)` guard and divided
+  // into NaN (finding 1 of the 2026-12-14 disposition).
+  const zeroV = M.shadeFiberPoint([0, 1, 0], L, [0, 0, 0], P);
+  ok('E03S2C-4: zero view direction shades black, not NaN',
+    zeroV[0] === 0 && zeroV[1] === 0 && zeroV[2] === 0, `zeroV=${zeroV}`);
+  const nanL = M.shadeFiberPoint([0, 1, 0], [Number.NaN, 1, 0], V, P);
+  ok('E03S2C-4: NaN light direction shades black, not NaN',
+    nanL[0] === 0 && nanL[1] === 0 && nanL[2] === 0, `nanL=${nanL}`);
+  const nanV = M.shadeFiberPoint([0, 1, 0], L, [0, Number.NaN, -1], P);
+  ok('E03S2C-4: NaN view direction shades black, not NaN',
+    nanV[0] === 0 && nanV[1] === 0 && nanV[2] === 0, `nanV=${nanV}`);
+  const infL = M.shadeFiberPoint([0, 1, 0], [Infinity, 1, 0], V, P);
+  ok('E03S2C-4: infinite light direction shades black, not NaN',
+    infL[0] === 0 && infL[1] === 0 && infL[2] === 0, `infL=${infL}`);
+  const infV = M.shadeFiberPoint([0, 1, 0], L, [0, Infinity, -1], P);
+  ok('E03S2C-4: infinite view direction shades black, not NaN',
+    infV[0] === 0 && infV[1] === 0 && infV[2] === 0, `infV=${infV}`);
 }
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

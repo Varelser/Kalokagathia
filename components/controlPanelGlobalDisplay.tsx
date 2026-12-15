@@ -18,6 +18,7 @@ export const GlobalDisplaySection: React.FC<ControlPanelContentProps> = ({
   config,
   contactAmount,
   isPublicLibrary,
+  stampScriptBakeOutputHash,
   updateConfig,
 }) => {
   const t = useT();
@@ -340,6 +341,7 @@ export const GlobalDisplaySection: React.FC<ControlPanelContentProps> = ({
           config={config}
           updateConfig={updateConfig}
           applyScreenFxPreset={applyScreenFxPreset}
+          stampScriptBakeOutputHash={stampScriptBakeOutputHash}
         />
       </div>
 

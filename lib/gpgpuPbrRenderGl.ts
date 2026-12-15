@@ -112,6 +112,9 @@ import {
   PBR_RENDER_PHOTON_TOTAL_OFFSET,
   PBR_RENDER_UNIFORM_SIZE,
   buildPbrRenderUniformData,
+  buildPbrFogDensityField,
+  packPbrLightsTextureData,
+  PBR_FOG_GRID_DIM,
   computePbrAdaptiveTargets,
   createPbrRenderer,
   pbrRenderClampResolution,
@@ -146,6 +149,37 @@ export function pbrRenderGlAccumulationFormat(probe: {
   if (probe.colorBufferFloat && probe.floatBlend) return 'float32';
   if (probe.colorBufferHalfFloat) return 'float16';
   return null;
+}
+
+/** Sample ceiling of the float16 accumulation stage (PBR-5):
+ * the accumulation carries the sample count in alpha and sums
+ * linearly, FP16 represents integers exactly only up to 2048,
+ * and the sum grows toward the 65504 ceiling with the count —
+ * so the float16 stage stops accumulating at 2048 samples.
+ * Recorded remainder: a single extremely bright sample can
+ * still push the sum past the ceiling inside the cap; that is
+ * the design trade-off the review finding recorded, not
+ * something this cap claims to solve. */
+export const PBR_RENDER_GL_FLOAT16_SAMPLE_CAP = 2048;
+
+/** The accumulation ceiling for a reserve-path format. */
+export function pbrRenderGlSampleCap(format: PbrRenderGlFormat): number {
+  return format === 'float16' ? PBR_RENDER_GL_FLOAT16_SAMPLE_CAP : Infinity;
+}
+
+/** Batches (of 4 samples) one accumulate() call may add: the
+ * float32 form keeps the standing Math.max(1, round(n / 4));
+ * the float16 form is clamped to the remaining cap budget in
+ * whole batches and returns 0 once the cap is reached. */
+export function pbrRenderGlAccumulateBatches(
+  format: PbrRenderGlFormat,
+  currentTotal: number,
+  requestedSamples: number,
+): number {
+  if (format !== 'float16') return Math.max(1, Math.round(requestedSamples / 4));
+  const remaining = pbrRenderGlSampleCap(format) - currentTotal;
+  if (remaining <= 0) return 0;
+  return Math.min(Math.max(1, Math.round(requestedSamples / 4)), Math.floor(remaining / 4));
 }
 
 export interface PbrRenderGlContext {
@@ -234,10 +268,23 @@ layout(std140) uniform KaloPtU {
   vec3 fogColor; float fogDensity;
   float fogG; uint restir; uint causticMode; uint texMode;
   float texScale; float texB; float causticScale; float photonTotal;
-  float sss; float sssRadius; float padB1; float padB2;
+  float sss; float sssRadius; float manyLights; float padB2;
   vec3 volCenter; float volRadius;
   float sheen; float sheenRoughness; float anisotropy; float anisotropyRotation;
   float iridescence; float iridescenceIor; float iridescenceThickness; float padW2A;
+  // (24) / hair / mask blocks (bytes 512..559): declared so
+  // the std140 offsets stay aligned with the WGSL layout;
+  // the GL path does not read them.
+  uint bvhMode; uint strandCurves; float envImage; float texImageScale;
+  float hairRough; float hairMelanin; float hairPheo; float hairTilt;
+  uint layerMask; float padL1; float padL2; float texImage;
+  // Phase B unit D block (bytes 560..591).
+  vec3 emissiveCol; float emissiveIntensity;
+  uint emissive; uint emissiveReg; float padD1; float padD2;
+  // Phase B unit G block (bytes 592..623).
+  float fogGrid; float causticParticleCount; float bvhMaterials; float causticParticles;
+  vec3 fogBoxMin; float fogBoxSpan;
+  float specularLevel; float clearcoat; float clearcoatRoughness; float subsurface;
 } u;
 `;
 
@@ -257,6 +304,7 @@ export const PBR_RENDER_GL_TRACE_GLSL = /* glsl */ `#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
+precision highp sampler3D;
 precision highp usampler2D;
 ${PBR_RENDER_GL_UNIFORM_BLOCK_GLSL}
 uniform sampler2D uPartsTex;
@@ -265,6 +313,19 @@ uniform usampler2D uEntriesTex;
 uniform usampler2D uTargetsTex;
 uniform sampler2D uCausticTex;
 uniform sampler2D uCryptoTex;
+uniform sampler3D uFogTex;
+// Phase B unit E: the full light list (rgba32float, two
+// texels per light, at most 256 lights). Bound always on
+// unit 7; read only when u.manyLights stands.
+uniform sampler2D uLightsTex;
+KaloPtLight kaloPtLightAt(int li) {
+  if (u.manyLights > 0.5) {
+    vec4 a = texelFetch(uLightsTex, ivec2(li * 2, 0), 0);
+    vec4 b = texelFetch(uLightsTex, ivec2(li * 2 + 1, 0), 0);
+    return KaloPtLight(a.xyz, a.w, b.xyz, b.w);
+  }
+  return u.lights[li];
+}
 layout(location = 0) out vec4 outAccum;
 layout(location = 1) out vec4 outAov;
 layout(location = 2) out vec4 outGuide;
@@ -617,7 +678,78 @@ float kaloPtVolOccl(vec3 p, vec3 lp) {
   float th = kaloPtSphHit(p, ld, u.meshCenter, u.meshRadius);
   return (th > 1e-3 && th < dl) ? 0.0 : 1.0;
 }
+float kaloPtFogGridAt(vec3 p) {
+  vec3 rel = (p - u.fogBoxMin) / max(u.fogBoxSpan, 1e-6);
+  if (any(lessThan(rel, vec3(0.0))) || any(greaterThan(rel, vec3(1.0)))) { return 0.0; }
+  return texture(uFogTex, rel).r;
+}
+vec2 kaloPtFogBoxInterval(vec3 ro, vec3 rd) {
+  vec3 bmin = u.fogBoxMin;
+  vec3 bmax = u.fogBoxMin + vec3(u.fogBoxSpan);
+  float t0 = 0.0;
+  float t1 = 1e30;
+  for (int a = 0; a < 3; a++) {
+    float o = ro[a];
+    float d = rd[a];
+    if (abs(d) < 1e-9) {
+      if (o < bmin[a] || o > bmax[a]) { return vec2(1.0, 0.0); }
+    } else {
+      float ta = (bmin[a] - o) / d;
+      float tb = (bmax[a] - o) / d;
+      if (ta > tb) { float tmp = ta; ta = tb; tb = tmp; }
+      t0 = max(t0, ta);
+      t1 = min(t1, tb);
+    }
+  }
+  return vec2(t0, t1);
+}
 bool kaloPtSampleFog(inout vec3 ro, inout vec3 rd, float tMax, inout vec3 thr, inout vec3 col, inout vec3 aov, bool firstHit) {
+  if (u.fogGrid > 0.5) {
+    float densG = u.fogDensity;
+    vec2 iv = kaloPtFogBoxInterval(ro, rd);
+    float t0 = iv.x;
+    float t1 = min(iv.y, tMax);
+    if (t0 < t1) {
+      float t = t0;
+      vec3 eventP = vec3(0.0);
+      bool hasEvent = false;
+      for (int e = 0; e < 200; e++) {
+        float step = -log(max(kaloPtRnd(), 1e-6)) / densG;
+        t += step;
+        if (t >= t1) { break; }
+        vec3 p = ro + rd * t;
+        if (kaloPtRnd() < kaloPtFogGridAt(p)) { eventP = p; hasEvent = true; break; }
+      }
+      if (hasEvent) {
+        thr *= u.fogColor;
+        if (firstHit) {
+          KaloPtLight lg = u.lights[0];
+          vec3 lp = kaloPtLightPointAt(lg, eventP);
+          vec3 lv = lp - eventP; float dl = length(lv); vec3 ld = lv / max(dl, 1e-6);
+          float ph = kaloPtPhaseHG(dot(rd, ld), u.fogG);
+          float occ = kaloPtVolOccl(eventP, lp);
+          float att = lg.intensity / (1.0 + 0.012 * dl * dl);
+          vec3 insc = thr * u.fogColor * (kaloPtEnvBlur(rd) * 0.35 + lg.col * (ph * 6.2831853 * att * occ));
+          col += insc;
+          if (u.aov == 1u) { aov += insc; }
+        }
+        ro = eventP;
+        rd = kaloPtHgDir(rd, u.fogG);
+        return true;
+      }
+      float cell = max(u.fogBoxSpan / 32.0, 1e-4);
+      int steps = int(ceil((t1 - t0) / cell));
+      steps = min(steps, 512);
+      float dt = (t1 - t0) / float(steps);
+      float tau = 0.0;
+      for (int s = 0; s < steps; s++) {
+        vec3 p = ro + rd * (t0 + (float(s) + 0.5) * dt);
+        tau += kaloPtFogGridAt(p) * dt;
+      }
+      thr *= exp(-densG * tau);
+    }
+    return false;
+  }
   float dens = u.fogDensity;
   float t = 0.0;
   for (int e = 0; e < 10; e++) {
@@ -647,6 +779,32 @@ bool kaloPtSampleFog(inout vec3 ro, inout vec3 rd, float tMax, inout vec3 thr, i
   return false;
 }
 struct KaloPtTraceOut { vec3 col; vec3 aov; float depth; float idv; vec3 gn; float gd; float ckey; };
+// Phase B unit L: medium-stack helpers, mirrored from
+// the WebGPU path (fixed capacity 4; id 0 = air, 1 =
+// mesh sphere medium, 2 = particle medium).
+uint kaloPtMedTop(in uint s[4], int d) { return d > 0 ? s[d - 1] : 0u; }
+void kaloPtMedPush(inout uint s[4], inout int d, uint id) {
+  if (d < 4) { s[d] = id; d += 1; }
+}
+void kaloPtMedPop(inout uint s[4], inout int d, uint id) {
+  for (int i = d - 1; i >= 0; i--) {
+    if (s[i] == id) {
+      for (int j = i; j + 1 < d; j++) { s[j] = s[j + 1]; }
+      d -= 1;
+      break;
+    }
+  }
+}
+uint kaloPtMedFarAfterPop(in uint s[4], int d, uint id) {
+  int idx = -1;
+  for (int i = d - 1; i >= 0; i--) {
+    if (s[i] == id) { idx = i; break; }
+  }
+  if (idx < 0) { return kaloPtMedTop(s, d); }
+  if (idx < d - 1) { return s[d - 1]; }
+  if (d >= 2) { return s[d - 2]; }
+  return 0u;
+}
 KaloPtTraceOut kaloPtTrace(vec3 ro0, vec3 rd0) {
   KaloPtTraceOut traceOut;
   traceOut.col = vec3(0.0); traceOut.aov = vec3(0.0); traceOut.depth = 0.0; traceOut.idv = 0.0;
@@ -654,7 +812,7 @@ KaloPtTraceOut kaloPtTrace(vec3 ro0, vec3 rd0) {
   vec3 alb = u.baseColor;
   float metal = u.metallic;
   float rough = max(u.roughness, 0.03);
-  vec3 f0 = mix(vec3(0.04), alb, metal);
+  vec3 f0 = mix(vec3(0.08 * u.specularLevel), alb, metal);
   float trans = clamp(u.transmission, 0.0, 1.0);
   float heroLambda = 0.0;
   float waveB = -1.0; // FIX-F6-GLASS: per-path hero band (the prototype's 'wave').
@@ -671,7 +829,16 @@ KaloPtTraceOut kaloPtTrace(vec3 ro0, vec3 rd0) {
   bool lastSpec = false;
   // FIX-F6-GLASS: interior state for the Beer term below,
   // mirrored from the WebGPU path.
-  bool inside = false;
+  // Phase B unit L: the boolean is now the depth of a
+  // fixed medium stack (capacity 4), mirrored from the
+  // WebGPU path. (The two forms agree only along paths
+  // that start outside a medium, whose crossings the
+  // trace fully registers, and that never reflect at a
+  // face of a different medium while inside a medium;
+  // see the WebGPU comment. Correction 2026-12-14;
+  // X4 reflection 2026-12-14.)
+  uint medStack[4];
+  int medDepth = 0;
   float caust = 0.0;
   // FIX-F2-ENV: the prototype's loop bound (segments run
   // while b <= bounces), mirrored from the WebGPU path.
@@ -760,9 +927,9 @@ KaloPtTraceOut kaloPtTrace(vec3 ro0, vec3 rd0) {
       // and a +0.30 environment term inside the 0.055 * gtex
       // factor; the caustic stays folded into the key light.
       vec3 glight = u.lights[0].col * specTintV * (ndl * att * (0.10 + 0.90 * vis + caust));
-      for (int li = 1; li < 4; li++) {
+      for (int li = 1; li < 256; li++) {
         if (li >= int(u.lightCount)) { break; }
-        KaloPtLight lg = u.lights[li];
+        KaloPtLight lg = kaloPtLightAt(li);
         vec3 lp2 = kaloPtLightPointAt(lg, hitP);
         vec3 lv2 = lp2 - hitP; float dl2 = length(lv2); vec3 ld2 = lv2 / max(dl2, 1e-6);
         float ndl2 = max(ld2.y, 0.0);
@@ -796,25 +963,53 @@ KaloPtTraceOut kaloPtTrace(vec3 ro0, vec3 rd0) {
       thr *= vec3(0.40) * gtex;
       ro = hitP + n * 0.02;
       rd = kaloPtGgxDir(n, -rd, 0.30); lastSpec = true;
-      inside = false;
+      medDepth = 0;
       if (rd.y < 0.0) { break; }
     } else {
+      // Phase B unit D: the emissive term (Le) of the mesh
+      // sphere, mirrored from the WebGPU path (the GL path
+      // has no BVH hits, so the mesh gate needs no hitBvh).
+      if (u.emissive > 0u && !isGround && hitIdx < 0.0 && dot(hitN, rd) < 0.0) {
+        float leW = 1.0;
+        if (b > 0 && !lastSpec && u.emissiveReg > 0u) { leW = 0.5; }
+        traceOut.col += thr * u.emissiveCol * (u.emissiveIntensity * leW);
+      }
       // FIX-F6-GLASS: Beer absorption for the segment just
       // travelled inside the medium, in the prototype's form,
       // mirrored from the WebGPU path.
-      if (inside) {
+      if (medDepth > 0) {
         vec3 absorb = pow(clamp(alb, vec3(0.03), vec3(1.0)), vec3(hitT * 0.14));
         thr *= absorb;
       }
+      // Phase B unit L: same-medium crossings pass
+      // straight through, mirrored from the WebGPU path.
+      bool medPass = false;
+      if (trans > 0.01 && metal < 0.5) {
+        uint hitMed = hitIdx >= 0.0 ? 2u : 1u;
+        uint nearMed = kaloPtMedTop(medStack, medDepth);
+        uint farMed = hitMed;
+        if (!front) {
+          nearMed = hitMed;
+          farMed = kaloPtMedFarAfterPop(medStack, medDepth, hitMed);
+        }
+        if (nearMed == farMed && nearMed != 0u) {
+          if (front) { kaloPtMedPush(medStack, medDepth, hitMed); }
+          else { kaloPtMedPop(medStack, medDepth, hitMed); }
+          ro = hitP + rd * 0.02;
+          lastSpec = true;
+          medPass = true;
+        }
+      }
+      if (!medPass) {
       vec3 v = -rd;
       vec3 dirDif = vec3(0.0);
       vec3 dirSpc = vec3(0.0);
       if (u.restir == 1u && u.lightCount > 0u) {
         float wSum = 0.0; float winPhat = 0.0;
         vec3 winCd = vec3(0.0); vec3 winCs = vec3(0.0); vec3 winLp = vec3(0.0);
-        for (int li = 0; li < 4; li++) {
+        for (int li = 0; li < 256; li++) {
           if (li >= int(u.lightCount)) { break; }
-          KaloPtLight lg = u.lights[li];
+          KaloPtLight lg = kaloPtLightAt(li);
           vec3 lp2 = kaloPtLightPointAt(lg, hitP);
           vec3 lv2 = lp2 - hitP; float dl2 = length(lv2); vec3 ld2 = lv2 / max(dl2, 1e-6);
           float ndl2 = max(dot(n, ld2), 0.0);
@@ -851,9 +1046,9 @@ KaloPtTraceOut kaloPtTrace(vec3 ro0, vec3 rd0) {
           dirSpc = thr * winCs * visW * wgt;
         }
       } else {
-        for (int li = 0; li < 4; li++) {
+        for (int li = 0; li < 256; li++) {
           if (li >= int(u.lightCount)) { break; }
-          KaloPtLight lg = u.lights[li];
+          KaloPtLight lg = kaloPtLightAt(li);
           vec3 lp2 = kaloPtLightPointAt(lg, hitP);
           vec3 lv2 = lp2 - hitP; float dl2 = length(lv2); vec3 ld2 = lv2 / max(dl2, 1e-6);
           float ndl2 = max(dot(n, ld2), 0.0);
@@ -909,19 +1104,28 @@ KaloPtTraceOut kaloPtTrace(vec3 ro0, vec3 rd0) {
         vec3 nro = ro; vec3 nrd = rd; vec3 nthr = thr;
         bool sssOk = kaloPtWalkSss(hitP, n, front, hitC, hitR, clamp(albT, vec3(0.02), vec3(1.0)), nro, nrd, nthr);
         ro = nro; rd = nrd; thr = nthr; lastSpec = false;
-        inside = false;
+        medDepth = 0;
         if (!sssOk) { break; }
       } else if (trans > 0.01 && metal < 0.5 && kaloPtRnd() < trans) {
         // FIX-F6-GLASS: the prototype's transmission branch
         // form, mirrored from the WebGPU path (metallic gate,
         // Schlick split to a mirror reflection, per-path hero
         // band, 0.02 origins; Beer at the hit processing top).
-        float eta = front ? 1.0 / iorL : iorL;
+        // Phase B unit L: IOR ratio against the far-side
+        // medium, mirrored from the WebGPU path.
+        uint hitMed = hitIdx >= 0.0 ? 2u : 1u;
+        uint nearMed = kaloPtMedTop(medStack, medDepth);
+        uint farMed = hitMed;
+        if (!front) {
+          nearMed = hitMed;
+          farMed = kaloPtMedFarAfterPop(medStack, medDepth, hitMed);
+        }
+        float eta = (nearMed == 0u ? 1.0 : iorL) / (farMed == 0u ? 1.0 : iorL);
         vec3 refr = refract(rd, n, eta);
         if (dot(refr, refr) < 0.001 || kaloPtRnd() < fsch) {
           rd = normalize(reflect(rd, n)); lastSpec = true;
           ro = hitP + n * 0.02;
-          inside = !front;
+          // (unit L: a reflection leaves the stack unchanged.)
         } else {
           if (u.quality > 2.5 && u.spectral == 0u) {
             if (waveB < 0.0) {
@@ -938,7 +1142,8 @@ KaloPtTraceOut kaloPtTrace(vec3 ro0, vec3 rd0) {
           rd = normalize(refr);
           ro = hitP - n * 0.02;
           lastSpec = true;
-          inside = front;
+          if (front) { kaloPtMedPush(medStack, medDepth, hitMed); }
+          else { kaloPtMedPop(medStack, medDepth, hitMed); }
         }
       } else if (kaloPtRnd() < clamp(0.25 + 0.75 * max(metal, fsch), 0.05, 1.0)) {
         // FIX-F2-ENV: the prototype's bounce selection and
@@ -946,12 +1151,13 @@ KaloPtTraceOut kaloPtTrace(vec3 ro0, vec3 rd0) {
         rd = kaloPtGgxDir(n, v, rough); lastSpec = true;
         thr *= mix(vec3(fsch), albT, metal);
         ro = hitP + n * 0.02;
-        inside = false;
+        medDepth = 0;
       } else {
         rd = kaloPtCosDir(n); lastSpec = false;
         thr *= albT * (1.0 - metal) * (1.0 - trans);
         ro = hitP + n * 0.02;
-        inside = false;
+        medDepth = 0;
+      }
       }
     }
     first = false;
@@ -1365,6 +1571,73 @@ export function createPbrRendererGl(
   const mkAccumTex = (): WebGLTexture =>
     mkTex(resX, resY, accInternal, gl.RGBA, gl.FLOAT, null);
 
+  // Phase B unit G: the fog density field as an R16F 3D
+  // texture (linear filtering is core for half float in
+  // WebGL2). A 1x1x1 zero texture stands in until setScene
+  // installs a real field.
+  const mkTex3d = (
+    dim: number,
+    data: Uint16Array | null,
+  ): WebGLTexture => {
+    const tex = gl.createTexture();
+    if (!tex) throw new Error('PBR-4 WebGL2: texture allocation failed');
+    gl.bindTexture(gl.TEXTURE_3D, tex);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R16F, dim, dim, dim, 0, gl.RED, gl.HALF_FLOAT, data);
+    gl.bindTexture(gl.TEXTURE_3D, null);
+    return tex;
+  };
+  // The stand-in is created lazily and the whole 3D path
+  // is skipped when the context offers no texImage3D (the
+  // recording mock GL in the test suite); a real WebGL2
+  // context always provides it.
+  const hasTex3d = typeof (gl as unknown as { texImage3D?: unknown }).texImage3D === 'function';
+  let fogTexGl: WebGLTexture | null = hasTex3d ? mkTex3d(1, new Uint16Array(1)) : null;
+  let fogFieldInstalledGl = false;
+  const installFogFieldGl = (g: PbrParticleGrid): boolean => {
+    if (!hasTex3d) return false;
+    const field = buildPbrFogDensityField(g);
+    if (!field) return false;
+    if (fogTexGl) gl.deleteTexture(fogTexGl);
+    fogTexGl = mkTex3d(PBR_FOG_GRID_DIM, field);
+    fogFieldInstalledGl = true;
+    return true;
+  };
+  // Phase B unit E: the lights data texture on unit 7
+  // (RGBA32F 512x1, two texels per light). Created once;
+  // setScene rewrites its contents in place when the
+  // many-lights extension stands.
+  const mkLightsTexGl = (data: Float32Array | null): WebGLTexture => {
+    const tex = gl.createTexture();
+    if (!tex) throw new Error('PBR-4 WebGL2: texture allocation failed');
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 512, 1, 0, gl.RGBA, gl.FLOAT, data);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return tex;
+  };
+  let lightsTexGl: WebGLTexture | null = mkLightsTexGl(null);
+  const installLightsTextureGl = (sc: PbrRenderScene): void => {
+    if (!lightsTexGl) return;
+    const data = packPbrLightsTextureData(sc);
+    gl.bindTexture(gl.TEXTURE_2D, lightsTexGl);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 512, 1, gl.RGBA, gl.FLOAT, data);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  };
+  const installFogStandInGl = (): void => {
+    if (!hasTex3d) return;
+    if (fogTexGl) gl.deleteTexture(fogTexGl);
+    fogTexGl = mkTex3d(1, new Uint16Array(1));
+    fogFieldInstalledGl = false;
+  };
+
   const accumTex = mkAccumTex();
   const aovTex = mkAccumTex();
   const guideTex = mkAccumTex();
@@ -1440,6 +1713,8 @@ export function createPbrRendererGl(
   setSampler(traceProg, 'uTargetsTex', 3);
   setSampler(traceProg, 'uCausticTex', 4);
   setSampler(traceProg, 'uCryptoTex', 5);
+  setSampler(traceProg, 'uFogTex', 6);
+  setSampler(traceProg, 'uLightsTex', 7);
   gl.useProgram(denoiseProg);
   setSampler(denoiseProg, 'uDenSrc', 0);
   setSampler(denoiseProg, 'uDenGuide', 1);
@@ -1477,6 +1752,14 @@ export function createPbrRendererGl(
     for (const [unit, tex] of units) {
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, tex);
+    }
+    if (fogTexGl) {
+      gl.activeTexture(gl.TEXTURE0 + 6);
+      gl.bindTexture(gl.TEXTURE_3D, fogTexGl);
+    }
+    if (lightsTexGl) {
+      gl.activeTexture(gl.TEXTURE0 + 7);
+      gl.bindTexture(gl.TEXTURE_2D, lightsTexGl);
     }
     gl.activeTexture(gl.TEXTURE0);
   };
@@ -1531,6 +1814,14 @@ export function createPbrRendererGl(
     // fallback renderer accepts and ignores installs.
     setBvhData(_data) {},
     setStrandCurveData(_data) {},
+    // Phase B unit B: the GL fallback carries no image
+    // texture in this stage (recorded limitation, mirroring
+    // unit A's sampler treatment); the stubs satisfy the
+    // shared renderer interface.
+    setAlbedoImage(_width, _height, _data) {},
+    clearAlbedoImage() {},
+    setEnvironmentImage(_width, _height, _data) {},
+    clearEnvironmentImage() {},
     setScene(scene, params, sampleStart) {
       gl.bindBuffer(gl.UNIFORM_BUFFER, uniformBuf);
       gl.bufferSubData(
@@ -1574,9 +1865,47 @@ export function createPbrRendererGl(
           gl.R32UI, gl.RED_INTEGER, gl.UNSIGNED_INT, pad(g.entries, 1),
         );
         uploadedGrid = g;
+        // Phase B unit G: (re)build the fog density field
+        // for the new grid when the extension stands; drop
+        // back to the stand-in when it does not.
+        if (scene.extensions?.fogGrid === true) {
+          installFogFieldGl(g);
+        } else if (fogFieldInstalledGl) {
+          installFogStandInGl();
+        }
+      }
+      // Phase B unit G: the extension toggled on without a
+      // grid change still needs its field installed.
+      if (scene.extensions?.fogGrid === true && !fogFieldInstalledGl && scene.particles) {
+        installFogFieldGl(scene.particles);
+      }
+      // Phase B unit E: refresh the lights data texture
+      // whenever the many-lights extension stands.
+      if (scene.extensions?.manyLights === true) {
+        installLightsTextureGl(scene);
       }
     },
     accumulate(samples) {
+      // PBR-5: through the format cap — once the float16 cap
+      // is reached no further batches (and no photon pre-pass)
+      // run, and totalSamples() keeps reporting the true count.
+      // Declared side effect of this shape: a cap-reached call
+      // also skips the sqValid set below; no consumer waits on
+      // sqValid (its only reader is runDenoise's parameter),
+      // and the flag already stands from earlier calls in any
+      // sequence that can reach the cap (clearAccumulation
+      // resets the total and the flag together).
+      // Caveat on the previous sentence (an estimate from the
+      // host sequences identified for this unit, not a proven
+      // invariant): "the flag already stands" assumes adaptive
+      // was enabled in the calls that reached the cap. A caller
+      // that enables adaptive only after the cap is reached,
+      // without clearing accumulation first, would leave
+      // sqValid unset; the only consequence is that the
+      // denoiser does not use the variance estimate — nothing
+      // waits on the flag, so no path stalls.
+      const batches = pbrRenderGlAccumulateBatches(ctx.format, total, samples);
+      if (batches === 0) return;
       // B9 photon pre-pass, the WebGPU renderer's condition
       // and batch size unchanged.
       const ext = currentScene?.extensions ?? PBR_RENDER_EXTENSIONS_OFF;
@@ -1585,7 +1914,6 @@ export function createPbrRendererGl(
         dispatchPhotons(65536);
       }
       if (ext.adaptive) sqValid = true;
-      const batches = Math.max(1, Math.round(samples / 4));
       for (let i = 0; i < batches; i++) {
         // Advance the seed base (byte offset 160 =
         // sampleStart) so batches never repeat the same 4
@@ -1661,7 +1989,7 @@ export function createPbrRendererGl(
     async renderAdaptive(maxRounds = 12) {
       if (!currentScene || !currentParams) return;
       const ext = currentScene.extensions ?? PBR_RENDER_EXTENSIONS_OFF;
-      const max = currentParams.samples;
+      const max = Math.min(currentParams.samples, pbrRenderGlSampleCap(ctx.format));
       if (total === 0) renderer.accumulate(16);
       for (let round = 0; round < maxRounds; round++) {
         if (total >= max) break;
@@ -1722,6 +2050,8 @@ export function createPbrRendererGl(
         accumTex, aovTex, guideTex, sqTex, cryptoTexA, cryptoTexB,
         denTexA, denTexB, causticTex, targetsTex, partsTex, cellsTex, entriesTex,
       ]) gl.deleteTexture(tex);
+      if (fogTexGl) { gl.deleteTexture(fogTexGl); fogTexGl = null; }
+      if (lightsTexGl) { gl.deleteTexture(lightsTexGl); lightsTexGl = null; }
       for (const fbo of [mrtFbo, causticFbo, denFbo, readFbo]) gl.deleteFramebuffer(fbo);
       for (const prog of [traceProg, photonProg, denoiseProg]) gl.deleteProgram(prog);
       gl.deleteBuffer(uniformBuf);

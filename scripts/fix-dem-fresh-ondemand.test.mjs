@@ -11,13 +11,14 @@
 // pins cover the wiring (pair waiter floor, provider
 // ping pass-through, stale kick in readDiagFramePair).
 import { build } from 'esbuild';
-import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(ROOT, 'scripts', `.fresh-entry-${process.pid}.ts`);
-const BUNDLE = join(ROOT, 'scripts', `.fresh-bundle-${process.pid}.mjs`);
+const BUNDLE = join(mkdtempSync(join(tmpdir(), 'fresh-')), 'bundle.mjs');
 writeFileSync(ENTRY, `
 export { captureWebGPUDiagSnapshotOnDemand } from ${JSON.stringify(join(ROOT, 'lib/webgpuCompute.ts'))};
 `);

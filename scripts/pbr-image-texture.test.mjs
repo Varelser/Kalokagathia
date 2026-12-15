@@ -1,0 +1,98 @@
+// Phase B unit B dedicated test (2026-12-11): the image
+// texture (albedo modulation) wiring of the PT renderer.
+// Pins (1) the resolve mapping and clamps of the two new keys,
+// (2) the extensions-off defaults, (3) the uniform slots
+// (scale f[131] ex padBvh2, flag f[139] ex padL3),
+// (4) the WGSL form (bindings 18/19, the image factor, the
+// multiply at the B7 point, the struct renames),
+// (5) the registry entries, (6) the GL stubs (the recorded
+// limitation: the fallback carries no image texture here).
+import { build } from 'esbuild';
+import { readFileSync, unlinkSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const BUNDLE = join(ROOT, 'scripts', `.pbr-image-texture-bundle-${process.pid}.mjs`);
+let failures = 0;
+const check = (name, cond, detail = '') => {
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : ` — ${detail}`}`);
+  if (!cond) failures += 1;
+};
+
+await build({
+  stdin: {
+    contents: `
+      export { resolvePbrRenderExtensions, buildPbrRenderUniformData, pbrRenderSceneFromConfig, PBR_RENDER_EXTENSIONS_OFF } from './lib/gpgpuPbrRender.ts';
+      export { APP_STATE_DEFAULT_GPGPU } from './lib/appStateDefaultGpgpu.ts';
+      export { KEY_REGISTRY, KEY_REGISTRY_KEY_COUNT, getKeyEntry } from './lib/keyRegistry/index.ts';
+    `,
+    resolveDir: ROOT, loader: 'ts',
+  },
+  bundle: true, platform: 'node', format: 'esm', outfile: BUNDLE, logLevel: 'silent',
+});
+const M = await import(pathToFileURL(BUNDLE).href);
+try { unlinkSync(BUNDLE); } catch {}
+
+// (1) resolve mapping (the extensions resolver feeds the
+// scene, and the uniform writer reads the scene's extensions).
+const off = M.resolvePbrRenderExtensions({});
+check('default resolve: imageTexture off', off.imageTexture === false);
+check('default resolve: imageTexScale 1', off.imageTexScale === 1);
+const onCfg = { gpgpuPbrImageTexture: true, gpgpuPbrImageTextureScale: 4 };
+const on = M.resolvePbrRenderExtensions(onCfg);
+check('resolve maps the switch on', on.imageTexture === true);
+check('resolve maps the scale', on.imageTexScale === 4);
+check('scale clamps high to 20', M.resolvePbrRenderExtensions({ gpgpuPbrImageTextureScale: 100 }).imageTexScale === 20);
+check('scale clamps low to 0.05', M.resolvePbrRenderExtensions({ gpgpuPbrImageTextureScale: 0 }).imageTexScale === 0.05);
+const appDef = M.resolvePbrRenderExtensions({ ...M.APP_STATE_DEFAULT_GPGPU });
+check('app defaults resolve off / 1', appDef.imageTexture === false && appDef.imageTexScale === 1);
+
+// (2) extensions-off defaults.
+check('extensions-off: imageTexture false', M.PBR_RENDER_EXTENSIONS_OFF.imageTexture === false);
+check('extensions-off: imageTexScale 1', M.PBR_RENDER_EXTENSIONS_OFF.imageTexScale === 1);
+
+// (3) uniform slots (the writer reads the scene's extensions;
+// buildPbrRenderUniformData's params argument is the tier
+// params, for which the extensions-off-shaped minimal object
+// suffices here because only the extension slots are read).
+const CAMERA = { pos: [0, 8.85, 26], target: [0, 6.85, 0], focal: 3.1152, focusDist: 26 };
+const TIER = { full: true, quality: 1, samples: 32, bounces: 4, aperture: 0 };
+const sceneOff = M.pbrRenderSceneFromConfig({}, { camera: CAMERA });
+const fOff = new Float32Array(M.buildPbrRenderUniformData(sceneOff, TIER, 0, 64, 64));
+check('uniform flag f[139] is 0 while off', fOff[139] === 0, `got ${fOff[139]}`);
+check('uniform scale f[131] stays 0 while off (BVH spare contract)', fOff[131] === 0, `got ${fOff[131]}`);
+const sceneOn = M.pbrRenderSceneFromConfig(onCfg, { camera: CAMERA });
+const fOn = new Float32Array(M.buildPbrRenderUniformData(sceneOn, TIER, 0, 64, 64));
+check('uniform flag f[139] is 1 while on', fOn[139] === 1, `got ${fOn[139]}`);
+check('uniform scale f[131] carries 4', fOn[131] === 4, `got ${fOn[131]}`);
+
+// (4) WGSL / TS source form.
+const src = readFileSync(join(ROOT, 'lib', 'gpgpuPbrRender.ts'), 'utf8');
+check('WGSL declares binding 18 (albedo texture)', src.includes('@group(0) @binding(18) var albedoTex: texture_2d<f32>;'));
+check('WGSL declares binding 19 (sampler)', src.includes('@group(0) @binding(19) var albedoSampler: sampler;'));
+check('WGSL has the image factor', src.includes('fn kaloPtImageFactor(p: vec3f, n: vec3f, isGround: bool) -> vec3f'));
+check('image factor samples explicit LOD 0', src.includes('textureSampleLevel(albedoTex, albedoSampler, fract(uv), 0.0)'));
+check('multiply stands at the B7 point', src.includes('let albT = alb * kaloPtTexFactor(texP) * kaloPtImageFactor(hitP, n, isGround);'));
+check('ground branch carries the factor beside gtex', src.includes('let gimg = kaloPtImageFactor(hitP, n, true);')
+  && src.includes('var gdir = thr * vec3f(0.055) * gtex * gimg * (glight + vec3f(0.30));')
+  && src.includes('thr *= vec3f(0.40) * gtex * gimg;'));
+check('struct renames stand (2 copies each)',
+  (src.match(/texImageScale: f32/g) || []).length === 2 && (src.match(/texImage: f32/g) || []).length === 2);
+check('renderer installs the white stand-in', src.includes('installWhiteAlbedo'));
+check('bind group carries entries 18/19', src.includes('{ binding: 18, resource: albedoView }') && src.includes('{ binding: 19, resource: albedoSampler as PbrGpuTextureView }'));
+
+// (5) registry entries.
+check('registry holds 2005 keys', M.KEY_REGISTRY_KEY_COUNT === 2018 && M.KEY_REGISTRY.length === 2018); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
+const kb = M.getKeyEntry('gpgpuPbrImageTexture');
+check('bool key registered (boolean, default false)', !!kb && kb.type === 'boolean' && kb.default === false);
+const ks = M.getKeyEntry('gpgpuPbrImageTextureScale');
+check('scale key registered (number, default 1)', !!ks && ks.type === 'number' && ks.default === 1);
+check('scale key range is 0.05..20 step 0.05', !!ks && ks.range && ks.range.min === 0.05 && ks.range.max === 20 && ks.range.step === 0.05);
+
+// (6) GL stubs.
+const gl = readFileSync(join(ROOT, 'lib', 'gpgpuPbrRenderGl.ts'), 'utf8');
+check('GL carries the interface stubs', gl.includes('setAlbedoImage(_width, _height, _data) {}') && gl.includes('clearAlbedoImage() {}'));
+
+console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);
+process.exit(failures === 0 ? 0 : 1);
