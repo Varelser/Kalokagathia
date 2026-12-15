@@ -126,20 +126,28 @@ export const catalogDescription = (key: string, language: UiLanguage): string | 
  *  (label, Japanese label, key, Japanese description, English
  *  description)? Plan stage 7: the parameter search index answers in
  *  the display language's labels — and, by holding both, in the
- *  other language too. */
+ *  other language too.
+ *  UI prototype stage 7: `foldCase` makes the Japanese label /
+ *  description comparisons case-insensitive as well (the settings
+ *  search passes it, so 「layer 2」 finds 「Layer 2の…」). Without it the
+ *  Japanese comparisons stay case-sensitive, as before. Only the
+ *  comparison is folded; no displayed text changes. */
 export const catalogMatchesSearch = (
   key: string,
   englishLabel: string,
   query: string,
+  options: { foldCase?: boolean } = {},
 ): boolean => {
   const needle = query.trim().toLowerCase();
   if (!needle) return false;
   if (englishLabel.toLowerCase().includes(needle)) return true;
   if (key.toLowerCase().includes(needle)) return true;
+  const jaNeedle = options.foldCase ? needle : query.trim();
+  const jaHay = (text: string): string => (options.foldCase ? text.toLowerCase() : text);
   const jaLabel = PARAMETER_LABELS_JA[key];
-  if (jaLabel && jaLabel.includes(query.trim())) return true;
+  if (jaLabel && jaHay(jaLabel).includes(jaNeedle)) return true;
   const jaDesc = getParameterDescription(key);
-  if (jaDesc && jaDesc.includes(query.trim())) return true;
+  if (jaDesc && jaHay(jaDesc).includes(jaNeedle)) return true;
   const enDesc = getParameterDescriptionEn(key);
   if (enDesc && enDesc.toLowerCase().includes(needle)) return true;
   return false;

@@ -61,9 +61,9 @@ export const ControlPanelProjectIOCompareSection: React.FC<ControlPanelProjectIO
         <div className="mb-2 grid grid-cols-4 gap-2">
           {([
             ['all', 'All'],
-            ['layer1', 'L1'],
-            ['layer2', 'L2'],
-            ['layer3', 'L3'],
+            ['layer1', 'Layer 1'],
+            ['layer2', 'Layer 2'],
+            ['layer3', 'Layer 3'],
           ] as const).map(([value, label]) => (
             <button
               key={value}

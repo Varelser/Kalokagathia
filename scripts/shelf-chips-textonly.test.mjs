@@ -6,12 +6,18 @@
 // selector convention (top bar TextSeg / shelf tab row): selected =
 // semibold + full white + underline (white 70%, offset 4px), unselected
 // = white 45% brightening to 85% on hover, no border / fill / rounding,
-// hit area kept by padding. Pinned chips keep their amber "pinned" mark
-// colour and align only the distinction mechanism (semibold + amber
-// underline + intensity). This test pins that form in the source:
+// hit area kept by padding. UI prototype stage 6: the pinned chips use
+// the same selected form as the other two groups (white text + white
+// underline, fixed in stage 4); the earlier amber selected colour
+// (text-amber-100 / decoration-amber-200/70 / hover:text-amber-100) is
+// retired. UI prototype stage 7: the pinned chips' unselected state is
+// aligned to the other two groups as well (white 45% / 85% on hover,
+// was 70% / 100%). This test pins that form in the source:
 //   (1) none of the four chip className spots keeps pill styling
-//       (rounded-full / border),
-//   (2) each group carries the convention's selected-state set,
+//       (rounded-full / border) or gains a box (bg- / ring / outline),
+//   (2) each group carries the convention's selected-state set, and the
+//       pinned chips' selected branch is exactly the category / tag one,
+//       with no amber token left anywhere in a pinned chip,
 //   (3) the two duplicated pinned-chip className spots stay identical,
 //   (4) the category chips' data-testid survives,
 //   (5) category and tag chips expose aria-pressed.
@@ -64,6 +70,7 @@ const WHITE_IDLE = ['text-white/45', 'hover:text-white/85'];
 function checkGroup(label, tpl, selectedTokens, idleTokens) {
   check(`${label}: no pill rounding remains`, !tpl.includes('rounded-full'));
   check(`${label}: no border remains`, !tpl.includes('border'));
+  check(`${label}: no box (bg- / ring / outline) added`, !/(^|[\s'`:])(bg-|ring|outline)/.test(tpl));
   for (const token of selectedTokens) {
     check(`${label}: selected set carries ${token}`, tpl.includes(token));
   }
@@ -79,12 +86,45 @@ if (tagTemplates.length === 1) {
   checkGroup('tag', tagTemplates[0], WHITE_SET, WHITE_IDLE);
 }
 pinnedTemplates.forEach((tpl, i) => {
-  checkGroup(
-    `pinned[${i}]`,
-    tpl,
-    ['font-semibold', 'text-amber-100', 'underline', 'decoration-amber-200/70', 'underline-offset-4'],
-    ['text-white/70'],
-  );
+  checkGroup(`pinned[${i}]`, tpl, WHITE_SET, WHITE_IDLE);
+});
+
+// (2a) UI prototype stage 7: the unselected branch (the `: '...'` literal)
+// of every chip spot is exactly the category / tag idle set (white 45%,
+// 85% on hover), token for token; the pinned chips' former 70% / 100%
+// idle form is gone.
+const idleBranch = (tpl) => {
+  const m = tpl.match(/:\s*'([^']*)'/);
+  return m ? m[1].trim().split(/\s+/).sort().join(' ') : null;
+};
+const IDLE_SET = [...WHITE_IDLE].sort().join(' ');
+[...categoryTemplates.map((t) => ['category', t]), ...tagTemplates.map((t) => ['tag', t]), ...pinnedTemplates.map((t, i) => [`pinned[${i}]`, t])]
+  .forEach(([label, tpl]) => {
+    const got = idleBranch(tpl);
+    check(`${label}: unselected branch is exactly the white 45% / hover 85% set`, got === IDLE_SET, `got "${got}"`);
+  });
+pinnedTemplates.forEach((tpl, i) => {
+  check(`pinned[${i}]: former idle text-white/70 is gone`, !/(^|[\s'`])text-white\/70(?=[\s'`]|$)/.test(tpl));
+  check(`pinned[${i}]: former hover:text-white (100%) is gone`, !/(^|[\s'`])hover:text-white(?=[\s'`]|$)/.test(tpl));
+});
+
+// (2b) The selected branch (the `? '...'` literal) of every chip spot is
+// the one stage-4 form, token for token; and the retired amber form is
+// not back in any pinned chip (selected, idle or hover).
+const selectedBranch = (tpl) => {
+  const m = tpl.match(/\?\s*'([^']*)'/);
+  return m ? m[1].trim().split(/\s+/).sort().join(' ') : null;
+};
+const STAGE4_SELECTED = [...WHITE_SET].sort().join(' ');
+[...categoryTemplates.map((t) => ['category', t]), ...tagTemplates.map((t) => ['tag', t]), ...pinnedTemplates.map((t, i) => [`pinned[${i}]`, t])]
+  .forEach(([label, tpl]) => {
+    const got = selectedBranch(tpl);
+    check(`${label}: selected branch is exactly the white + underline set`, got === STAGE4_SELECTED, `got "${got}"`);
+  });
+pinnedTemplates.forEach((tpl, i) => {
+  check(`pinned[${i}]: no amber token remains (text-/decoration-/hover:)`, !/amber/.test(tpl));
+  check(`pinned[${i}]: retired text-amber-100 is gone`, !tpl.includes('text-amber-100'));
+  check(`pinned[${i}]: retired decoration-amber-200/70 is gone`, !tpl.includes('decoration-amber-200/70'));
 });
 
 // (3) The two pinned spots are duplicated styling: they must stay identical.

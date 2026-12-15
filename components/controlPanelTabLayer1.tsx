@@ -9,7 +9,7 @@ export const Layer1TabContent: React.FC<ControlPanelContentProps> = ({ config, l
   return (
   <div className={lockedPanelClass}>
     <div>
-      <h3 className="text-xs font-bold text-white/40 uppercase tracking-widest mb-4">L1: Core Structure</h3>
+      <h3 className="text-xs font-bold text-white/40 uppercase tracking-widest mb-4">Layer 1: Core Structure</h3>
       <Toggle label="Core Visibility" value={config.layer1Enabled} options={[{ label: 'Visible', val: true }, { label: 'Hidden', val: false }]} onChange={(v) => updateConfig('layer1Enabled', v)} />
       {config.layer1Enabled && (
         <>
@@ -71,7 +71,7 @@ export const Layer1TabContent: React.FC<ControlPanelContentProps> = ({ config, l
 
     {config.layer1Enabled && (
       <div className="mt-4 border-t border-white/10 pt-4">
-        <h3 className="text-xs font-bold text-white/40 uppercase tracking-widest mb-4">L1: Dynamics</h3>
+        <h3 className="text-xs font-bold text-white/40 uppercase tracking-widest mb-4">Layer 1: Dynamics</h3>
         <Slider label="Chaos (Global Jitter)" value={config.jitter} min={0} max={500} step={0.1} onChange={(v) => updateConfig('jitter', v)} />
         <Slider label="Pulse Speed" value={config.pulseSpeed} min={0} max={10.0} step={0.001} onChange={(v) => updateConfig('pulseSpeed', v)} />
         <Slider label="Pulse Depth" value={config.pulseAmplitude} min={0} max={5000} step={1} onChange={(v) => updateConfig('pulseAmplitude', v)} />
@@ -89,7 +89,7 @@ export const Layer1TabContent: React.FC<ControlPanelContentProps> = ({ config, l
     )}
     {config.layer1Enabled && (
       <div className="mt-4 border-t border-white/10 pt-4">
-        <h3 className="text-xs font-bold text-white/40 uppercase tracking-widest mb-3">L1: SDF Shape</h3>
+        <h3 className="text-xs font-bold text-white/40 uppercase tracking-widest mb-3">Layer 1: SDF Shape</h3>
         <Toggle label="SDF Shape Mode" value={config.layer1SdfEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('layer1SdfEnabled', v)} />
         {config.layer1SdfEnabled && (
           <>

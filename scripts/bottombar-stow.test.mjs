@@ -12,6 +12,10 @@
 //   - the sheet's open state is isOpen only, on both the layout
 //     root (sheetOpen) and the deck (sheetVisible), and the
 //     sheetPeekOpen prop is gone from both sides;
+//     (UI prototype stage 4 / item 7: rewritten to the decided
+//     stage-1 A form — isOpen OR the desktop transient / hover open,
+//     handed to the deck as shell.sheetOpen; the transport also stays
+//     open while the sheet is hovered);
 //   - the strip branch in ControlPanelTransportBar: h-[18px],
 //     carrying the bar's grid class, with the play toggle keeping
 //     its transport-play-toggle testid — the testid appears exactly
@@ -63,9 +67,14 @@ check(
 );
 
 // ---- effective open state -------------------------------------------------
+// UI prototype stage 4 / item 7: rewritten to the decided stage-1 A form.
+// The transport also stays open while the pointer is on the sheet (so the
+// sheet does not shift under the pointer); the pre-prototype form
+// (hovered OR not desktop only) must fail.
 check(
-  'transportOpen = hovered OR not desktop width (mobile forced open)',
-  /const transportOpen = edgeHover\.transport \|\| !desktopWidth;/.test(rootLayout),
+  'transportOpen = hovered OR sheet hovered OR not desktop width (mobile forced open)',
+  /const transportOpen = edgeHover\.transport \|\| edgeHover\.sheet \|\| !desktopWidth;/.test(rootLayout)
+    && !/const transportOpen = edgeHover\.transport \|\| !desktopWidth;/.test(rootLayout),
 );
 check(
   'desktop width is subscribed via the 641px matchMedia query',
@@ -90,9 +99,13 @@ check(
 );
 
 // ---- sheet peek removed -----------------------------------------------------
+// UI prototype stage 4 / item 7: rewritten to the decided stage-1 A form —
+// the sheet is open when pinned (isOpen) OR, on desktop, transiently
+// opened / hovered. The peek prop stays gone (asserts below unchanged).
 check(
-  'root sheetOpen is isOpen only (no hover term)',
-  /const sheetOpen = controlPanelProps\.isOpen;/.test(rootLayout),
+  'root sheetOpen = isOpen OR (desktop AND sheet hover / transient open)',
+  /const sheetOpen = controlPanelProps\.isOpen \|\| \(desktopWidth && edgeHover\.sheet\);/.test(rootLayout)
+    && !/const sheetOpen = controlPanelProps\.isOpen;/.test(rootLayout),
 );
 check(
   'no sheetPeekOpen remains in AppRootLayout',
@@ -102,9 +115,13 @@ check(
   'no sheetPeekOpen remains in ControlPanel',
   !/sheetPeekOpen/.test(controlPanel),
 );
+// UI prototype stage 4 / item 7: the deck shows the sheet from the
+// root's effective open state (shell.sheetOpen), not from isOpen alone.
 check(
-  'deck sheetVisible is isOpen only',
-  /const sheetVisible = isOpen;/.test(controlPanel),
+  'deck sheetVisible follows the root effective sheetOpen',
+  /const sheetOpen = props\.shell\.sheetOpen;/.test(controlPanel)
+    && /const sheetVisible = sheetOpen;/.test(controlPanel)
+    && !/const sheetVisible = isOpen;/.test(controlPanel),
 );
 check(
   'shell prop type carries transportOpen',

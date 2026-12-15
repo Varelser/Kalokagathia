@@ -133,6 +133,7 @@ import {
   type PipelineCacheDevice,
 } from './webgpuPipelineCache';
 import { createCapabilityRegistry } from './capabilityRegistry';
+import { PBR_OIDN_WGSL, planPbrOidnPasses, PBR_OIDN_WEIGHTS_BYTES, pbrOidnRunBufferBytes, pbrOidnLimitBreach } from './gpgpuPbrOidn';
 import {
   buildPbrFastPathPrelude,
   resolvePbrFastPathModes,
@@ -166,6 +167,7 @@ export interface PbrRenderConfigLike extends PbrConfigLike {
   gpgpuPbrCausticParticles?: boolean;
   /** (24): strand curves as PT geometry (needs the BVH path). */
   gpgpuPbrRenderStrandCurves?: boolean;
+  gpgpuPbrPcgSampler?: boolean;
   /** PBR-W2 bundle B: hair material (Chiang 2016); tilt in degrees. */
   gpgpuHairRoughness?: number;
   gpgpuHairMelanin?: number;
@@ -176,6 +178,7 @@ export interface PbrRenderConfigLike extends PbrConfigLike {
   gpgpuPbrRenderCryptomatte?: boolean;
   gpgpuPbrRenderRestir?: boolean;
   gpgpuPbrRenderCausticMode?: string;
+  gpgpuPbrRenderDenoiseModel?: string;
   gpgpuPbrRenderCausticScale?: number;
   gpgpuPbrLightPreset?: string;
   gpgpuPbrFogEnabled?: boolean;
@@ -242,6 +245,10 @@ export function pbrRenderFullActive(config: PbrRenderConfigLike): boolean {
 // ── Phase B extensions (PBR-3) ──────────────────────────────
 
 export type PbrRenderTexMode = 'none' | 'checker' | 'bands';
+export type PbrRenderDenoiseModel = 'svgf' | 'oidn';
+export function normalizePbrDenoiseModel(value: unknown): PbrRenderDenoiseModel {
+  return value === 'oidn' ? 'oidn' : 'svgf';
+}
 export type PbrRenderCausticMode = 'approx' | 'physical' | 'off';
 export type PbrRenderLightPreset = 'single' | 'studio';
 
@@ -325,8 +332,12 @@ export interface PbrRenderExtensions {
   causticParticles: boolean;
   /** (24): strand curves stand as PT geometry (curve BLAS). */
   strandCurves: boolean;
+  /** Phase B unit A: PCG hash sampler stands (default: the LCG sampler). */
+  pcgSampler: boolean;
   /** B9: caustic mode ('approx' = the Phase C analytic term). */
   causticMode: PbrRenderCausticMode;
+  /** Phase B unit H: denoise model (default 'svgf' = B3). */
+  denoiseModel: PbrRenderDenoiseModel;
   /** B9: physical caustic flux scale (prototype calibration). */
   causticScale: number;
   /** B1: light preset that seeds the scene's lights array. */
@@ -368,7 +379,9 @@ export const PBR_RENDER_EXTENSIONS_OFF: PbrRenderExtensions = {
   bvhMaterials: false,
   causticParticles: false,
   strandCurves: false,
+  pcgSampler: false,
   causticMode: 'approx',
+  denoiseModel: 'svgf',
   causticScale: 1450,
   lightPreset: 'single',
   fogEnabled: false,
@@ -418,7 +431,9 @@ export function resolvePbrRenderExtensions(config: PbrRenderConfigLike): PbrRend
     bvhMaterials: config.gpgpuPbrBvhMaterials === true,
     causticParticles: config.gpgpuPbrCausticParticles === true,
     strandCurves: config.gpgpuPbrRenderStrandCurves === true,
+    pcgSampler: config.gpgpuPbrPcgSampler === true,
     causticMode: normalizePbrCausticMode(config.gpgpuPbrRenderCausticMode),
+    denoiseModel: normalizePbrDenoiseModel(config.gpgpuPbrRenderDenoiseModel),
     causticScale: clamp(config.gpgpuPbrRenderCausticScale ?? 1450, 0, 10000),
     lightPreset: normalizePbrLightPreset(config.gpgpuPbrLightPreset),
     fogEnabled: config.gpgpuPbrFogEnabled === true,
@@ -598,9 +613,44 @@ export function pbrRenderStorageBufferLimit(adapterMax: number): number {
   return Math.max(0, Math.min(PBR_RENDER_STORAGE_BUFFER_LIMIT, max));
 }
 
-/** The requiredLimits object for the renderer's device request. */
-export function pbrRenderRequiredLimits(adapterMaxStorageBuffers: number): { maxStorageBuffersPerShaderStage: number } {
-  return { maxStorageBuffersPerShaderStage: pbrRenderStorageBufferLimit(adapterMaxStorageBuffers) };
+/** Adapter byte limits a device request can raise (the
+ * WebGPU limits maxStorageBufferBindingSize / maxBufferSize). */
+export interface PbrRenderAdapterByteLimits {
+  maxStorageBufferBindingSize: number;
+  maxBufferSize: number;
+}
+
+/** The WebGPU spec default byte limits. Devices that do not
+ * report their negotiated limits (mock devices in tests) read
+ * as these values. */
+export const PBR_RENDER_DEFAULT_DEVICE_LIMITS: PbrRenderAdapterByteLimits = {
+  maxStorageBufferBindingSize: 134217728,
+  maxBufferSize: 268435456,
+};
+
+/** The requiredLimits object for the renderer's device request.
+ * The storage-buffer count stays at the renderer's own ceiling;
+ * when the adapter's byte limits are supplied they are requested
+ * at the adapter maximum, so the stride-8 guide buffer (32 B per
+ * pixel since unit H) and the OIDN tensor buffers stay bindable
+ * at large resolutions wherever the adapter supports them.
+ * Non-finite adapter values are omitted rather than requested. */
+export function pbrRenderRequiredLimits(
+  adapterMaxStorageBuffers: number,
+  adapterByteLimits?: PbrRenderAdapterByteLimits,
+): { maxStorageBuffersPerShaderStage: number; maxStorageBufferBindingSize?: number; maxBufferSize?: number } {
+  const out: { maxStorageBuffersPerShaderStage: number; maxStorageBufferBindingSize?: number; maxBufferSize?: number } = {
+    maxStorageBuffersPerShaderStage: pbrRenderStorageBufferLimit(adapterMaxStorageBuffers),
+  };
+  if (adapterByteLimits) {
+    if (Number.isFinite(adapterByteLimits.maxStorageBufferBindingSize)) {
+      out.maxStorageBufferBindingSize = Math.max(0, Math.floor(adapterByteLimits.maxStorageBufferBindingSize));
+    }
+    if (Number.isFinite(adapterByteLimits.maxBufferSize)) {
+      out.maxBufferSize = Math.max(0, Math.floor(adapterByteLimits.maxBufferSize));
+    }
+  }
+  return out;
 }
 
 /** Whether an adapter can bind the trace kernel at all: it
@@ -1205,6 +1255,12 @@ export function buildPbrRenderUniformData(
   // kernel reads before touching the per-particle material
   // texture (binding 17).
   u[136] = scene.layerMats ? 1 : 0;
+  // Phase B unit A: the sampler switch rides the mask block's
+  // first padding float (struct field samplerPcg).
+  f[137] = scene.extensions?.pcgSampler ? 1 : 0;
+  // Phase B unit H: the OIDN albedo-guide gate rides the mask
+  // block's second padding float (struct field oidnGuides).
+  f[138] = scene.extensions?.denoiseModel === 'oidn' ? 1 : 0;
   // Phase B unit B: the image texture scale rides the BVH
   // row's spare float (byte 524), the stand flag the mask
   // block's last spare float (byte 556).
@@ -1369,7 +1425,7 @@ struct KaloPtU {
   bvhMode: u32, strandCurves: u32, envImage: f32, texImageScale: f32,
   hairRough: f32, hairMelanin: f32, hairPheo: f32, hairTilt: f32,
   // Mask evaluation (unit 1) block (bytes 544..559).
-  layerMask: u32, padL1: f32, padL2: f32, texImage: f32,
+  layerMask: u32, samplerPcg: f32, oidnGuides: f32, texImage: f32,
   // Phase B unit D block (bytes 560..591).
   emissiveCol: vec3f, emissiveIntensity: f32,
   emissive: u32, emissiveReg: u32, padD1: f32, padD2: f32,
@@ -1663,10 +1719,36 @@ fn kaloPtBvhOccluded(ro: vec3f, rd: vec3f, tMax: f32) -> bool {
 
 
 var<private> gSeed: u32;
+// Phase B unit A: two sampler forms behind u.samplerPcg. The
+// default form is the original LCG, byte-identical to before.
+// The PCG form is the prototype's hash (Jarzynski & Olano 2020,
+// RXS-M-XS output over the PCG LCG step; constants verified
+// against the published sources): the linearly-seeded LCG
+// streams are shifts of one cycle, the PCG scramble decorrelates
+// them. The PCG float conversion divides by 2^32 (not 2^32 - 1
+// as in the prototype); the 32-bit word itself is identical to
+// the prototype's. The division alone does not keep the result
+// below 1.0: in f32, words from 2^32 - 128 up round to exactly
+// 1.0 (about 3e-8 per draw, measured in the 2026-12-14 advance
+// check), which the product's indexing / log uses do not
+// tolerate, so the converted draw is clamped to 0.99999994,
+// the largest f32 below 1.
 fn kaloPtSeed(px: u32, py: u32, s: u32) {
-  gSeed = px * 1973u + py * 9277u + s * 26699u + 1u;
+  if (u.samplerPcg > 0.5) {
+    var x = px * 1973u + py * 9277u + s * 26699u + 1442695041u;
+    x = x * 747796405u + 2891336453u;
+    let w = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+    gSeed = (w >> 22u) ^ w;
+  } else {
+    gSeed = px * 1973u + py * 9277u + s * 26699u + 1u;
+  }
 }
 fn kaloPtRnd() -> f32 {
+  if (u.samplerPcg > 0.5) {
+    gSeed = gSeed * 747796405u + 2891336453u;
+    let w = ((gSeed >> ((gSeed >> 28u) + 4u)) ^ gSeed) * 277803737u;
+    return min(f32((w >> 22u) ^ w) * (1.0 / 4294967296.0), 0.99999994);
+  }
   gSeed = gSeed * 1664525u + 1013904223u;
   return f32(gSeed >> 8u) / 16777216.0;
 }
@@ -2214,7 +2296,7 @@ fn kaloPtSampleFog(ro: ptr<function, vec3f>, rd: ptr<function, vec3f>, tMax: f32
   }
   return false;
 }
-struct KaloPtTraceOut { col: vec3f, aov: vec3f, depth: f32, idv: f32, gn: vec3f, gd: f32, ckey: f32 };
+struct KaloPtTraceOut { col: vec3f, aov: vec3f, depth: f32, idv: f32, gn: vec3f, gd: f32, ckey: f32, galb: vec3f };
 
 // PBR-W2 bundle B: hair BSDF (Chiang 2016 far field, melanin
 // form), evaluated at curve hits. Longitudinal lobes are
@@ -2364,7 +2446,7 @@ fn kaloPtMedFarAfterPop(stack: ptr<function, array<u32, 4>>, depth: ptr<function
 fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
   var out: KaloPtTraceOut;
   out.col = vec3f(0.0); out.aov = vec3f(0.0); out.depth = 0.0; out.idv = 0.0;
-  out.gn = vec3f(0.0); out.gd = 80.0; out.ckey = 0.0;
+  out.gn = vec3f(0.0); out.gd = 80.0; out.ckey = 0.0; out.galb = vec3f(0.0);
   var alb = u.baseColor;
   var metal = u.metallic;
   var rough = max(u.roughness, 0.03);
@@ -2546,7 +2628,7 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
       out.idv = select(1.0, 0.0, isGround);
       if (hitIdx >= 0.0) { out.idv = 2.0 + fract(hitIdx * 0.61803398875) * 6.0; }
       // B3 guides + B7 cryptomatte key of the first hit.
-      out.gn = n; out.gd = hitT;
+      out.gn = n; out.gd = hitT; out.galb = albT;
       out.ckey = select(1.0, 2.0, isGround);
       if (hitIdx >= 0.0) { out.ckey = kaloPtCryptoKey(parts[u32(hitIdx)].xyz); }
       if (u.aov == 3u) { out.aov = n * 0.5 + 0.5; return out; }
@@ -2932,6 +3014,7 @@ fn kaloPtMain(@builtin(global_invocation_id) gid: vec3u) {
   let SPP = 4u;
   var acc = vec3f(0.0); var aovA = vec3f(0.0);
   var gAcc = vec4f(0.0);
+  var aAcc = vec3f(0.0);
   var ck1 = 0.0; var cc1 = 0.0; var ck2 = 0.0; var cc2 = 0.0;
   var added = 0u;
   for (var s = 0u; s < SPP; s++) {
@@ -2956,6 +3039,7 @@ fn kaloPtMain(@builtin(global_invocation_id) gid: vec3u) {
     aovA += t.aov;
     added += 1u;
     gAcc += vec4f(t.gn, t.gd);
+    aAcc += t.galb;
     if (u.adapt == 1u) {
       let lum = dot(t.col, vec3f(0.2126, 0.7152, 0.0722));
       sqAcc[idx * 4u + 0u] += t.col.r * t.col.r;
@@ -2973,10 +3057,18 @@ fn kaloPtMain(@builtin(global_invocation_id) gid: vec3u) {
   aovAcc[idx * 4u + 1u] += aovA.g;
   aovAcc[idx * 4u + 2u] += aovA.b;
   aovAcc[idx * 4u + 3u] += f32(added);
-  guideAcc[idx * 4u + 0u] += gAcc.x;
-  guideAcc[idx * 4u + 1u] += gAcc.y;
-  guideAcc[idx * 4u + 2u] += gAcc.z;
-  guideAcc[idx * 4u + 3u] += gAcc.w;
+  guideAcc[idx * 8u + 0u] += gAcc.x;
+  guideAcc[idx * 8u + 1u] += gAcc.y;
+  guideAcc[idx * 8u + 2u] += gAcc.z;
+  guideAcc[idx * 8u + 3u] += gAcc.w;
+  // Phase B unit H: the OIDN albedo guide (second half of the
+  // stride-8 guide record) accumulates only when the denoise
+  // model selects it (zero cost otherwise).
+  if (u.oidnGuides > 0.5) {
+    guideAcc[idx * 8u + 4u] += aAcc.x;
+    guideAcc[idx * 8u + 5u] += aAcc.y;
+    guideAcc[idx * 8u + 6u] += aAcc.z;
+  }
   // B7: fold this batch's top-2 into the pixel's stored pair.
   var bk1 = cryptoAcc[idx * 4u + 0u]; var bc1 = cryptoAcc[idx * 4u + 1u];
   var bk2 = cryptoAcc[idx * 4u + 2u]; var bc2 = cryptoAcc[idx * 4u + 3u];
@@ -3075,7 +3167,7 @@ struct KaloPtU {
   bvhMode: u32, strandCurves: u32, envImage: f32, texImageScale: f32,
   hairRough: f32, hairMelanin: f32, hairPheo: f32, hairTilt: f32,
   // Mask evaluation (unit 1) block (bytes 544..559).
-  layerMask: u32, padL1: f32, padL2: f32, texImage: f32,
+  layerMask: u32, samplerPcg: f32, oidnGuides: f32, texImage: f32,
   // Phase B unit D block (bytes 560..591).
   emissiveCol: vec3f, emissiveIntensity: f32,
   emissive: u32, emissiveReg: u32, padD1: f32, padD2: f32,
@@ -3090,8 +3182,22 @@ struct KaloPtU {
 @group(0) @binding(3) var<storage, read> phCum: array<f32>;
 
 var<private> gPhSeed: u32;
-fn kaloPhSeed(s: u32) { gPhSeed = s * 2654435761u + 1u; }
+fn kaloPhSeed(s: u32) {
+  if (u.samplerPcg > 0.5) {
+    var x = s * 2654435761u + 1442695041u;
+    x = x * 747796405u + 2891336453u;
+    let w = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+    gPhSeed = (w >> 22u) ^ w;
+  } else {
+    gPhSeed = s * 2654435761u + 1u;
+  }
+}
 fn kaloPhRnd() -> f32 {
+  if (u.samplerPcg > 0.5) {
+    gPhSeed = gPhSeed * 747796405u + 2891336453u;
+    let w = ((gPhSeed >> ((gPhSeed >> 28u) + 4u)) ^ gPhSeed) * 277803737u;
+    return min(f32((w >> 22u) ^ w) * (1.0 / 4294967296.0), 0.99999994);
+  }
   gPhSeed = gPhSeed * 1664525u + 1013904223u;
   return f32(gPhSeed >> 8u) / 16777216.0;
 }
@@ -3206,11 +3312,11 @@ fn kaloDnMean(idx: u32) -> vec3f {
 }
 fn kaloDnGuideN(idx: u32) -> vec3f {
   let n = max(denSrc[idx * 4u + 3u], 1.0);
-  return vec3f(denGuide[idx * 4u], denGuide[idx * 4u + 1u], denGuide[idx * 4u + 2u]) / n;
+  return vec3f(denGuide[idx * 8u], denGuide[idx * 8u + 1u], denGuide[idx * 8u + 2u]) / n;
 }
 fn kaloDnGuideD(idx: u32) -> f32 {
   let n = max(denSrc[idx * 4u + 3u], 1.0);
-  return denGuide[idx * 4u + 3u] / n;
+  return denGuide[idx * 8u + 3u] / n;
 }
 
 @compute @workgroup_size(8, 8)
@@ -3304,9 +3410,17 @@ interface PbrGpuDevice {
   /** Negotiated device features (real GPUDevice only; mock
    *  devices in tests omit it and read as "no features"). */
   features?: { has: (name: string) => boolean };
-  /** Negotiated device limits (real GPUDevice only; devices
-   *  that do not report it are not refused at the door). */
-  limits?: { maxStorageBuffersPerShaderStage?: number };
+  /** Negotiated device limits (real GPUDevice only). The
+   *  storage-buffer count reads as unbounded when unreported
+   *  (the device is not refused at the door); the byte limits
+   *  read as the WebGPU spec defaults when unreported (see
+   *  PBR_RENDER_DEFAULT_DEVICE_LIMITS). Devices created outside
+   *  requestPbrRenderDevice should be requested with the same
+   *  raised limits for the OIDN path to stand at large
+   *  resolutions. (One merged field: the count arrived with the
+   *  storage-buffer support work, the byte limits with unit H;
+   *  the #205 landing merged the two declarations.) */
+  limits?: { maxStorageBuffersPerShaderStage?: number } & Partial<PbrRenderAdapterByteLimits>;
   createBuffer: (desc: { size: number; usage: number }) => PbrGpuBuffer;
   createShaderModule: (desc: { code: string }) => unknown;
   createComputePipeline: (desc: { layout: string; compute: { module: unknown; entryPoint: string } }) => { getBindGroupLayout: (i: number) => unknown };
@@ -3325,8 +3439,9 @@ const PBR_GPU_USAGE = {
 } as const;
 
 /** Request a device for the export renderer, with the storage-
- * buffer limit raised per pbrRenderRequiredLimits. Returns null
- * when WebGPU is unavailable.
+ * buffer limit and the two byte limits raised per
+ * pbrRenderRequiredLimits. Returns null when WebGPU is
+ * unavailable.
  *
  * Next-plan (1) stage 1: the fast-path features (subgroups /
  * shader-f16) are planned through the capability registry and
@@ -3340,7 +3455,7 @@ export async function requestPbrRenderDevice(): Promise<unknown | null> {
     navigator?: {
       gpu?: {
         requestAdapter: () => Promise<{
-          limits: { maxStorageBuffersPerShaderStage: number };
+          limits: { maxStorageBuffersPerShaderStage: number; maxStorageBufferBindingSize: number; maxBufferSize: number };
           features?: Iterable<string>;
           wgslLanguageFeatures?: Iterable<string>;
           requestDevice: (d: {
@@ -3355,7 +3470,7 @@ export async function requestPbrRenderDevice(): Promise<unknown | null> {
   const adapter = await nav.gpu.requestAdapter();
   if (!adapter) return null;
   if (!pbrRenderStorageBuffersSupported(adapter.limits.maxStorageBuffersPerShaderStage)) return null;
-  const limits = pbrRenderRequiredLimits(adapter.limits.maxStorageBuffersPerShaderStage);
+  const limits = pbrRenderRequiredLimits(adapter.limits.maxStorageBuffersPerShaderStage, adapter.limits);
   const capabilities = createCapabilityRegistry({
     features: adapter.features ?? [],
     wgslLanguageFeatures: adapter.wgslLanguageFeatures ?? [],
@@ -3366,7 +3481,15 @@ export async function requestPbrRenderDevice(): Promise<unknown | null> {
     { id: 'shader-f16' },
   ]);
   return adapter.requestDevice({
-    requiredLimits: { maxStorageBuffersPerShaderStage: limits.maxStorageBuffersPerShaderStage },
+    requiredLimits: {
+      maxStorageBuffersPerShaderStage: limits.maxStorageBuffersPerShaderStage,
+      ...(limits.maxStorageBufferBindingSize !== undefined
+        ? { maxStorageBufferBindingSize: limits.maxStorageBufferBindingSize }
+        : {}),
+      ...(limits.maxBufferSize !== undefined
+        ? { maxBufferSize: limits.maxBufferSize }
+        : {}),
+    },
     ...(plan.requiredFeatures.length > 0
       ? { requiredFeatures: plan.requiredFeatures }
       : {}),
@@ -3434,6 +3557,13 @@ export interface PbrRenderer {
   renderAdaptive(maxRounds?: number): Promise<void>;
   /** B3: run the à-trous denoise over the current accumulation. */
   runDenoise(iterations?: number): void;
+  /** Phase B unit H: run the OIDN UNet over the current
+   * accumulation (beauty + normal/albedo guides) with the given
+   * weights bytes; the result lands where readDenoised() reads.
+   * Returns false when the model is not OIDN, the weights are
+   * malformed, the resolution is not divisible by 16, or the
+   * plan's buffers exceed the device limits. */
+  runDenoiseOidn(weights: ArrayBuffer): boolean;
   /** Read back the squared sums (B2; w = squared luminance). */
   readSquares(): Promise<Float32Array>;
   /** Read back the cryptomatte accumulation (k1, c1, k2, c2). */
@@ -3482,7 +3612,12 @@ export function createPbrRenderer(
   // pair + its uniform (B3).
   const sqBuf = mk(accBytes, PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_SRC | PBR_GPU_USAGE.COPY_DST);
   const targetsBuf = mk(resX * resY * 4, PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_DST);
-  const guideBuf = mk(accBytes, PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_SRC | PBR_GPU_USAGE.COPY_DST);
+  // Phase B unit H: the guide buffer is stride 8 since unit H
+  // (normal xyz + depth | albedo rgb + pad). The albedo half is
+  // written only when the denoise model selects OIDN. A separate
+  // buffer is impossible: the main kernel already binds the
+  // device's 10 storage buffers.
+  const guideBuf = mk(accBytes * 2, PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_SRC | PBR_GPU_USAGE.COPY_DST);
   const cryptoBuf = mk(accBytes, PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_SRC | PBR_GPU_USAGE.COPY_DST);
   const causticBuf = mk(256 * 256 * 4, PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_DST);
   // Phase B unit I: cumulative r^2 table for the photon
@@ -3683,6 +3818,7 @@ export function createPbrRenderer(
   let photonTotal = 0;
   let sqValid = false;
   let denoiseOut: PbrGpuBuffer | null = null;
+  let oidnWeightsBuf: PbrGpuBuffer | null = null;
 
   const rebuildBindGroup = (): void => {
     bindGroup = dev.createBindGroup({
@@ -4056,6 +4192,84 @@ export function createPbrRenderer(
         denoiseOut = dst;
       }
     },
+    runDenoiseOidn(weights: ArrayBuffer) {
+      const ext = currentScene?.extensions ?? PBR_RENDER_EXTENSIONS_OFF;
+      if (ext.denoiseModel !== 'oidn') return false;
+      if (!weights || weights.byteLength !== PBR_OIDN_WEIGHTS_BYTES) return false;
+      const plan = planPbrOidnPasses(resX, resY);
+      if (!plan) return false;
+      // Revision (2026-12-14): pre-flight the run's byte counts
+      // against the device's negotiated limits. WebGPU reports
+      // oversize allocations and bindings as validation errors,
+      // not exceptions, so without this check the passes below
+      // would submit against invalid buffers and still return
+      // true (a silent failure). On a breach nothing is
+      // allocated and the caller's SVGF result stays in place.
+      const breach = pbrOidnLimitBreach(
+        pbrOidnRunBufferBytes(plan, resX, resY),
+        {
+          maxStorageBufferBindingSize:
+            dev.limits?.maxStorageBufferBindingSize ?? PBR_RENDER_DEFAULT_DEVICE_LIMITS.maxStorageBufferBindingSize,
+          maxBufferSize:
+            dev.limits?.maxBufferSize ?? PBR_RENDER_DEFAULT_DEVICE_LIMITS.maxBufferSize,
+        },
+      );
+      if (breach) return false;
+      // Weights upload, cached per renderer instance.
+      if (!oidnWeightsBuf) {
+        oidnWeightsBuf = mk(weights.byteLength, PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_DST);
+        dev.queue.writeBuffer(oidnWeightsBuf, 0, weights);
+      }
+      const tensors = new Map<string, PbrGpuBuffer>();
+      const mkTensor = (name: string): PbrGpuBuffer => {
+        let b = tensors.get(name);
+        if (!b) { b = mk(Math.max(plan.tensors[name] * 4, 4), PBR_GPU_USAGE.STORAGE | PBR_GPU_USAGE.COPY_DST); tensors.set(name, b); }
+        return b;
+      };
+      const external = (name: string): PbrGpuBuffer => {
+        if (name === 'accum') return accumBuf;
+        if (name === 'guide') return guideBuf;
+        if (name === 'albedo') return guideBuf;
+        if (name === 'weights') return oidnWeightsBuf as PbrGpuBuffer;
+        return denA;
+      };
+      const resolveBuf = (ref: string): PbrGpuBuffer =>
+        (ref === 'accum' || ref === 'guide' || ref === 'albedo' || ref === 'weights' || ref === 'denoiseOut') ? external(ref) : mkTensor(ref);
+      const uni = mk(48, PBR_GPU_USAGE.UNIFORM | PBR_GPU_USAGE.COPY_DST);
+      try {
+        for (const pass of plan.passes) {
+          const ab = new ArrayBuffer(48);
+          const uu = new Uint32Array(ab); const uf = new Float32Array(ab);
+          const U = pass.uniform;
+          uu[0] = U.cIn ?? 0; uu[1] = U.cOut ?? 0; uu[2] = U.h; uu[3] = U.w;
+          uu[4] = U.wOff ?? 0; uu[5] = U.bOff ?? 0; uu[6] = U.relu ?? 0; uu[7] = U.pool ?? 0;
+          uu[8] = U.cA ?? 0; uf[9] = 1; uu[10] = U.swap ?? 0;
+          dev.queue.writeBuffer(uni, 0, ab);
+          const pipe = getOrCreateComputePipeline(cacheDevice, {
+            code: PBR_OIDN_WGSL, entryPoint: pass.entry, layout: { kind: 'auto' },
+          });
+          const entries = Object.entries(pass.inputs).map(([binding, ref]) => ({
+            binding: Number(binding),
+            resource: { buffer: resolveBuf(ref as string) },
+          }));
+          entries.push({ binding: 0, resource: { buffer: uni } });
+          entries.sort((a, b) => a.binding - b.binding);
+          const bg = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries });
+          const enc = dev.createCommandEncoder();
+          const cp = enc.beginComputePass();
+          cp.setPipeline(pipe);
+          cp.setBindGroup(0, bg);
+          cp.dispatchWorkgroups(Math.ceil(pass.count / 256), 1);
+          cp.end();
+          dev.queue.submit([enc.finish()]);
+        }
+        denoiseOut = denA;
+        return true;
+      } finally {
+        for (const b of tensors.values()) b.destroy?.();
+        uni.destroy?.();
+      }
+    },
     readSquares: () => readback(sqBuf),
     readCrypto: () => readback(cryptoBuf),
     readDenoised: () => readback(denoiseOut ?? accumBuf),
@@ -4063,6 +4277,7 @@ export function createPbrRenderer(
     dispose() {
       for (const b of [uniformBuf, accumBuf, aovBuf, sqBuf, targetsBuf, guideBuf, cryptoBuf, causticBuf, causticCumBuf, denA, denB, denUni, gridBufs.parts, gridBufs.cells, gridBufs.entries]) b.destroy?.();
       layerMatsTex?.destroy?.();
+      oidnWeightsBuf?.destroy?.();
       albedoTexObj?.destroy?.();
       if (bvhTexReal) for (const t of Object.values(bvhTexReal)) t.destroy?.();
       if (curveTexReal) for (const t of Object.values(curveTexReal)) t.destroy?.();

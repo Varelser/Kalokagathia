@@ -245,13 +245,13 @@ try { unlinkSync(BUNDLE); } catch {}
 // 2001 → 2002 (the 1 speculative sim key; the increment is the
 // unit's own legitimate registration, recorded in
 // CAND43_SPEC_CORE_INTEGRATION_RECORD.md).
-check('registry key count is 2005', M.KEY_REGISTRY_KEY_COUNT === 2018 && M.KEY_REGISTRY.length === 2018, // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
+check('registry key count is 2005', M.KEY_REGISTRY_KEY_COUNT === 2020 && M.KEY_REGISTRY.length === 2020, // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys
   `${M.KEY_REGISTRY_KEY_COUNT}/${M.KEY_REGISTRY.length}`);
 const names = M.KEY_REGISTRY.map((e) => e.key);
 check('no duplicate keys', new Set(names).size === names.length);
 const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
 check('fingerprint equals sha256 of the sorted key set (validate-keys formula)', fp === M.KEY_REGISTRY_FINGERPRINT, fp);
-check('fingerprint matches the product record (1f062053…)', M.KEY_REGISTRY_FINGERPRINT === '275c17f3656fdcbf9fbd2e0df158e0121a3ab9aada6e065aeffc6dd91466a8ff'); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): fingerprint b54ff74d… -> 4de1a3ee… // re-pinned by PBR-MESH-K (#229): fingerprint c9c92544… -> 6c9cb05e… // re-pinned by PBR-CAUSTICS-I (#231): fingerprint 6c9cb05e… -> 275c17f3…
+check('fingerprint matches the product record (1f062053…)', M.KEY_REGISTRY_FINGERPRINT === 'c11ce0f6efb035c9eec950bdf764c06f93a52b4015959b9773bb09b92fe6cfe2'); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): fingerprint b54ff74d… -> 4de1a3ee… // re-pinned by PBR-MESH-K (#229): fingerprint c9c92544… -> 6c9cb05e… // re-pinned by PBR-CAUSTICS-I (#231): fingerprint 6c9cb05e… -> 275c17f3… // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): fingerprint 275c17f3… -> 2b57cb2c… // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): fingerprint 2b57cb2c… -> c11ce0f6…
 check('every entry is in the legacy fingerprint', M.KEY_REGISTRY.every((e) => e.inLegacyFingerprint === true));
 {
   const e = M.getKeyEntry('screenScanlineEnabled');

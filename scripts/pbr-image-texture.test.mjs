@@ -83,7 +83,7 @@ check('renderer installs the white stand-in', src.includes('installWhiteAlbedo')
 check('bind group carries entries 18/19', src.includes('{ binding: 18, resource: albedoView }') && src.includes('{ binding: 19, resource: albedoSampler as PbrGpuTextureView }'));
 
 // (5) registry entries.
-check('registry holds 2005 keys', M.KEY_REGISTRY_KEY_COUNT === 2018 && M.KEY_REGISTRY.length === 2018); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
+check('registry holds 2005 keys', M.KEY_REGISTRY_KEY_COUNT === 2020 && M.KEY_REGISTRY.length === 2020); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys
 const kb = M.getKeyEntry('gpgpuPbrImageTexture');
 check('bool key registered (boolean, default false)', !!kb && kb.type === 'boolean' && kb.default === false);
 const ks = M.getKeyEntry('gpgpuPbrImageTextureScale');

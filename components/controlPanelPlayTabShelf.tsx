@@ -1,5 +1,5 @@
 import React from 'react';
-import { Library, Minus, Plus, Sparkles } from 'lucide-react';
+import { FoldVertical, Library, Minus, Plus, Sparkles, UnfoldVertical } from 'lucide-react';
 import type { PresetRecord } from '../types';
 import { PRESET_CATEGORY_OPTIONS, getPresetCategories, getPresetPerformanceTier, getPresetSearchText, presetCategoryLabel } from '../lib/presetCatalog';
 import { deriveGeneratedSeries, generatedSeriesLabel, loadGeneratedCollectionIndex, probeGeneratedCollectionAvailable, type GeneratedPresetEntry } from '../lib/generatedCollection';
@@ -60,7 +60,7 @@ export const ShelfFavorites: React.FC<{
   };
   return (
     <div data-testid="shelf-favorites">
-      <div className="mb-2 text-[9px] uppercase tracking-widest text-amber-200/70">{t('play.shelf.pinnedHeading')}</div>
+      <div className="mb-2 text-[9px] uppercase tracking-widest text-white/55">{t('play.shelf.pinnedHeading')}</div>
       {pinnedPresets.length === 0 ? (
         <p className="mb-4 text-[11px] leading-relaxed text-white/40">
           {t('play.shelf.pinsEmpty')}
@@ -74,8 +74,8 @@ export const ShelfFavorites: React.FC<{
               onClick={() => onLoadPreset(preset.id)}
               className={`px-2.5 py-1 text-[10px] tracking-wide transition-colors ${
                 preset.id === activePresetId
-                  ? 'font-semibold text-amber-100 underline decoration-amber-200/70 underline-offset-4'
-                  : 'text-white/70 hover:text-amber-100'
+                  ? 'font-semibold text-white underline decoration-white/70 underline-offset-4'
+                  : 'text-white/45 hover:text-white/85'
               }`}
             >
               ★ {preset.name}
@@ -565,7 +565,9 @@ export const PresetShelf: React.FC<{
           title={isPinned ? t('common.unpin') : t('play.shelf.pinAction')}
           onClick={() => togglePin(preset.id)}
           className={`absolute bottom-2 right-2 z-10 rounded-full px-1 text-sm leading-none transition-colors ${
-            isPinned ? 'text-amber-300' : 'text-white/30 hover:text-amber-200'
+            // UI prototype stage 3 / J: the pin star is white (was
+            // amber) — filled ★ at full white vs hollow ☆ at 30%.
+            isPinned ? 'text-white' : 'text-white/30 hover:text-white/80'
           }`}
         >
           {isPinned ? '★' : '☆'}
@@ -579,7 +581,7 @@ export const PresetShelf: React.FC<{
       {!bare && <SectionTitle icon={<Library size={12} />}>{t('chrome.shelfHeading')}</SectionTitle>}
       {showPinsBlock && pinnedPresets.length > 0 && (
         <div className="mb-4">
-          <div className="mb-2 text-[9px] uppercase tracking-widest text-amber-200/70">{t('play.shelf.pinnedHeading')}</div>
+          <div className="mb-2 text-[9px] uppercase tracking-widest text-white/55">{t('play.shelf.pinnedHeading')}</div>
           <div className="flex flex-wrap gap-x-3 gap-y-1.5">
             {pinnedPresets.map((preset) => (
               <button
@@ -587,8 +589,8 @@ export const PresetShelf: React.FC<{
                 onClick={() => onLoadPreset(preset.id)}
                 className={`px-2.5 py-1 text-[10px] tracking-wide transition-colors ${
                   preset.id === activePresetId
-                    ? 'font-semibold text-amber-100 underline decoration-amber-200/70 underline-offset-4'
-                    : 'text-white/70 hover:text-amber-100'
+                    ? 'font-semibold text-white underline decoration-white/70 underline-offset-4'
+                    : 'text-white/45 hover:text-white/85'
                 }`}
               >
                 ★ {preset.name}
@@ -648,17 +650,21 @@ export const PresetShelf: React.FC<{
           type="button"
           data-testid="shelf-genres-open-all"
           onClick={() => setAllGenresOpen(true)}
-          className="text-[11px] tracking-wider text-white/50 transition-colors hover:text-white"
+          className="flex h-6 w-6 items-center justify-center text-white/50 transition-colors hover:text-white"
+          title={t('play.shelf.openAll')}
+          aria-label={t('play.shelf.openAll')}
         >
-          {t('play.shelf.openAll')}
+          <UnfoldVertical size={14} strokeWidth={1.5} aria-hidden="true" />
         </button>
         <button
           type="button"
           data-testid="shelf-genres-close-all"
           onClick={() => setAllGenresOpen(false)}
-          className="text-[11px] tracking-wider text-white/50 transition-colors hover:text-white"
+          className="flex h-6 w-6 items-center justify-center text-white/50 transition-colors hover:text-white"
+          title={t('tabs.closeAll')}
+          aria-label={t('tabs.closeAll')}
         >
-          {t('tabs.closeAll')}
+          <FoldVertical size={14} strokeWidth={1.5} aria-hidden="true" />
         </button>
         <span className="ml-auto text-[10px] tracking-wider text-white/35">
           {presets.length} presets · {genres.length} genres
@@ -748,17 +754,21 @@ export const PresetShelf: React.FC<{
                       type="button"
                       data-testid="shelf-generated-open-all"
                       onClick={() => setAllGenSeriesOpen(true)}
-                      className="text-[11px] tracking-wider text-white/50 transition-colors hover:text-white"
+                      className="flex h-6 w-6 items-center justify-center text-white/50 transition-colors hover:text-white"
+                      title={t('play.shelf.openAll')}
+                      aria-label={t('play.shelf.openAll')}
                     >
-                      {t('play.shelf.openAll')}
+                      <UnfoldVertical size={14} strokeWidth={1.5} aria-hidden="true" />
                     </button>
                     <button
                       type="button"
                       data-testid="shelf-generated-close-all"
                       onClick={() => setAllGenSeriesOpen(false)}
-                      className="text-[11px] tracking-wider text-white/50 transition-colors hover:text-white"
+                      className="flex h-6 w-6 items-center justify-center text-white/50 transition-colors hover:text-white"
+                      title={t('tabs.closeAll')}
+                      aria-label={t('tabs.closeAll')}
                     >
-                      {t('tabs.closeAll')}
+                      <FoldVertical size={14} strokeWidth={1.5} aria-hidden="true" />
                     </button>
                   </div>
                   {genApplyNote && <p className="mb-3 text-[11px] text-amber-200/80">{genApplyNote}</p>}

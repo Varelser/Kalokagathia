@@ -29,7 +29,7 @@ export const CONTROL_DESCRIPTIONS: Record<string, string> = {
   'Layer Repulsion': 'レイヤー間の反発のオン/オフ',
   'Emit Shape': '放出形状（エミッタの形）の切替',
   'Velocity Align': '速度方向へ粒子の向きを揃える機能のオン/オフ',
-  'Core Visibility': '中心核（レイヤー1の核）の表示オン/オフ',
+  'Core Visibility': '中心核（Layer 1の核）の表示オン/オフ',
   'Particle Color': '粒子の色（白/黒）の切替',
   // ---- procedural mode specific controls ----
   'Profile': '時間変化プロファイル（成長・崩壊・結晶化など、時間の経過の型）の切替',
@@ -261,20 +261,20 @@ export const CONTROL_NOTE_LINKS: Record<string, string> = {
 // Descriptions + note links for config-key selects (generic enum editors
 // expose the config key as aria-label).
 export const CONTROL_KEY_DESCRIPTIONS: Record<string, string> = {
-  layer2Source: 'レイヤー2の発生形状（ソース）',
-  layer2Type: 'レイヤー2のモーション（動きの種類）',
-  layer2SpriteMode: 'レイヤー2の粒子スプライト形状',
-  layer2ConnectionStyle: 'レイヤー2の接続線スタイル',
-  layer3Source: 'レイヤー3の発生形状（ソース）',
-  layer3Type: 'レイヤー3のモーション（動きの種類）',
-  layer3SpriteMode: 'レイヤー3の粒子スプライト形状',
-  layer3ConnectionStyle: 'レイヤー3の接続線スタイル',
+  layer2Source: 'Layer 2の発生形状（ソース）',
+  layer2Type: 'Layer 2のモーション（動きの種類）',
+  layer2SpriteMode: 'Layer 2の粒子スプライト形状',
+  layer2ConnectionStyle: 'Layer 2の接続線スタイル',
+  layer3Source: 'Layer 3の発生形状（ソース）',
+  layer3Type: 'Layer 3のモーション（動きの種類）',
+  layer3SpriteMode: 'Layer 3の粒子スプライト形状',
+  layer3ConnectionStyle: 'Layer 3の接続線スタイル',
   gpgpuEmitShape: 'GPGPUの発生形状（エミッタの形）',
 };
 
 export const CONTROL_KEY_NOTE_LINKS: Record<string, string> = {
   layer2Source: '8a8b5795-fc25-4629-bf6f-08a4bff3e676', // 発生形状（ソース）
-  layer2Type: 'bce302a7-ba7b-42f9-b20f-792378b3a1b8', // 描画システム（レイヤー2／3で選べる種類）
+  layer2Type: 'bce302a7-ba7b-42f9-b20f-792378b3a1b8', // 描画システム（Layer 2／3で選べる種類）
   layer2SpriteMode: 'c60e5ec7-9c84-43c4-b5f4-6eea118ea3fd', // マテリアル（素材感）
   layer2ConnectionStyle: '8d4a80fa-7a14-41aa-96c3-28eed78eae84', // 物理と流れ
   layer3Source: '8a8b5795-fc25-4629-bf6f-08a4bff3e676',

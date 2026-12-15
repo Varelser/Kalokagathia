@@ -43,9 +43,10 @@ export type SettingsPageTab = 'env' | 'global' | 'layer1' | 'layer2' | 'layer3' 
 export const SETTINGS_PAGE_TABS: { id: SettingsPageTab; label: string }[] = [
   { id: 'env', label: '環境' },
   { id: 'global', label: '共通' },
-  { id: 'layer1', label: 'レイヤー1' },
-  { id: 'layer2', label: 'レイヤー2' },
-  { id: 'layer3', label: 'レイヤー3' },
+  // UI prototype stage 3 / F: layers are called "Layer N" everywhere.
+  { id: 'layer1', label: 'Layer 1' },
+  { id: 'layer2', label: 'Layer 2' },
+  { id: 'layer3', label: 'Layer 3' },
   { id: 'audio', label: '音' },
 ];
 
@@ -146,20 +147,55 @@ export const NON_CATALOG_KEYS: string[] = Object.keys(DEFAULT_CONFIG as unknown 
   .filter((key) => !CATALOG_KEY_SET.has(key))
   .sort();
 
+/** Search-only aliases for the retired layer notation. UI prototype
+ *  stage 5 unified the displayed name 「レイヤーN」 to 「Layer N」
+ *  (labels, descriptions, AI glosses, toggle words); the old form is
+ *  kept here as a query alias so a search typed the old way still
+ *  lands on the same items. The alias is never displayed: it only
+ *  adds a second query form that every matcher below also tries.
+ *  The alias is emitted in the display casing ("Layer"); since UI
+ *  prototype stage 7 every matcher compares case-insensitively, so
+ *  the casing no longer matters for the match. Queries without
+ *  「レイヤー」 get exactly one form (the trimmed query). */
+export const settingsSearchQueryForms = (query: string): string[] => {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  const forms = [trimmed];
+  if (trimmed.includes('レイヤー')) {
+    const alias = trimmed
+      .replace(/レイヤー[ \u3000]?(?=[0-9])/g, 'Layer ')
+      .replace(/レイヤー/g, 'Layer');
+    if (alias !== trimmed) forms.push(alias);
+  }
+  return forms;
+};
+
 export const searchSettingsIndex = (
   query: string,
   limit = 40,
   changedOnlyKeys: Set<string> | null = null,
 ): SettingsSearchResult[] => {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [];
+  const forms = settingsSearchQueryForms(query);
+  if (forms.length === 0) return [];
+  const needles = forms.map((form) => form.toLowerCase());
+  /** UI prototype stage 7: every haystack (keys, English and Japanese
+   *  text, toggle words, AI gloss) is compared case-insensitively.
+   *  Only the comparison folds case; titles and hints are built from
+   *  the items' own text, unchanged. */
+  const hitLower = (hay: string): boolean => needles.some((needle) => hay.toLowerCase().includes(needle));
+  /** word lists that match in both directions (extensions, sections) */
+  const hitWords = (words: string[]): boolean =>
+    needles.some((needle) => words.some((word) => {
+      const w = word.toLowerCase();
+      return w.includes(needle) || needle.includes(w);
+    }));
   const results: SettingsSearchResult[] = [];
 
   // S-group native keys live on the page itself (環境 tab), even
   // though they have no catalog row.
   for (const key of ENV_NATIVE_KEYS) {
     if (changedOnlyKeys && !changedOnlyKeys.has(key)) continue;
-    if (!key.toLowerCase().includes(needle)) continue;
+    if (!hitLower(key)) continue;
     results.push({
       kind: 'page-row',
       id: `env:${key}`,
@@ -181,8 +217,8 @@ export const searchSettingsIndex = (
   const emittedToggleKeys = new Set<string>();
   for (const toggle of PANEL_TOGGLES) {
     if (changedOnlyKeys && !changedOnlyKeys.has(toggle.key)) continue;
-    const hay = [toggle.label, toggle.key, ...(toggle.words ?? [])].join('\n').toLowerCase();
-    if (!hay.includes(needle)) continue;
+    const hay = [toggle.label, toggle.key, ...(toggle.words ?? [])].join('\n');
+    if (!hitLower(hay)) continue;
     results.push({
       kind: 'reveal-key',
       id: `key:${toggle.key}`,
@@ -198,8 +234,8 @@ export const searchSettingsIndex = (
   for (const entry of PARAMETER_CATALOG) {
     const gloss = AI_GLOSS_BY_KEY.get(entry.key as string);
     const hit =
-      catalogMatchesSearch(entry.key as string, entry.label, query)
-      || (gloss ?? '').includes(query.trim());
+      forms.some((form) => catalogMatchesSearch(entry.key as string, entry.label, form, { foldCase: true }))
+      || hitLower(gloss ?? '');
     if (!hit) continue;
     if (changedOnlyKeys && !changedOnlyKeys.has(entry.key as string)) continue;
     const page = pageAnchorForCatalogEntry(entry);
@@ -229,7 +265,7 @@ export const searchSettingsIndex = (
     if (emittedToggleKeys.has(key)) continue;
     if (changedOnlyKeys && !changedOnlyKeys.has(key)) continue;
     const gloss = AI_GLOSS_BY_KEY.get(key);
-    if (!key.toLowerCase().includes(needle) && !(gloss ?? '').includes(query.trim())) continue;
+    if (!hitLower(key) && !hitLower(gloss ?? '')) continue;
     results.push({
       kind: 'reveal-key',
       id: `key:${key}`,
@@ -243,9 +279,9 @@ export const searchSettingsIndex = (
 
   for (const solver of SOLVER_ENTRIES) {
     if (
-      solver.name.toLowerCase().includes(needle)
-      || solver.nameEn.toLowerCase().includes(needle)
-      || solver.prefix.toLowerCase().includes(needle)
+      hitLower(solver.name)
+      || hitLower(solver.nameEn)
+      || hitLower(solver.prefix)
     ) {
       results.push({
         kind: 'page-row',
@@ -263,7 +299,7 @@ export const searchSettingsIndex = (
   // word searches land on its master row (EXT-2).
   {
     const words = ['拡張', 'extension', 'プラグイン', 'plugin'];
-    if (words.some((word) => word.includes(needle) || needle.includes(word))) {
+    if (hitWords(words)) {
       results.push({
         kind: 'page-row',
         id: 'page:extensions',
@@ -283,7 +319,7 @@ export const searchSettingsIndex = (
     { title: i18nT('settings.pbrLightsSectionTitle'), label: 'PBR Lights', tab: 'global', words: ['ライト', 'light', '照明', 'pbr lights'] },
   ];
   for (const section of sectionEntries) {
-    if (section.words.some((word) => word.includes(needle) || needle.includes(word))) {
+    if (hitWords(section.words)) {
       results.push({
         kind: 'reveal-section',
         id: `section:${section.label}`,

@@ -546,42 +546,183 @@ export async function renderPbrExportSetExr(req: PbrExportSetRequest): Promise<P
         width: req.resX,
         height: req.resY,
         channels,
-        attributes: {
-          'cryptomatte/conversion': 'uint32_to_float32',
-          'cryptomatte/hash': 'KalokagathiaB7 (product key derivation, not MurmurHash3_32)',
-          'cryptomatte/manifest': JSON.stringify(manifest),
-          'cryptomatte/name': 'cryptomatte',
-        },
+        attributes: pbrExportCryptoExrAttributes(manifest),
       }),
     });
   }
   return { beauty, aovs };
 }
 
+/** MurmurHash3_x86_32 (seed 0) over the UTF-8 bytes
+ *  of a string. Unit #245: used only to derive the
+ *  cryptomatte layer metadata key below (the method
+ *  the Cryptomatte specification suggests); object
+ *  IDs keep the product key derivation declared in
+ *  the 'hash' attribute. */
+export function pbrExportMurmurHash3_32(text: string): number {
+  const bytes = new TextEncoder().encode(text);
+  const len = bytes.length;
+  let h = 0;
+  const nblocks = Math.floor(len / 4);
+  for (let i = 0; i < nblocks; i++) {
+    let k = bytes[i * 4] | (bytes[i * 4 + 1] << 8) | (bytes[i * 4 + 2] << 16) | (bytes[i * 4 + 3] << 24);
+    k = Math.imul(k, 0xcc9e2d51);
+    k = (k << 15) | (k >>> 17);
+    k = Math.imul(k, 0x1b873593);
+    h ^= k;
+    h = (h << 13) | (h >>> 19);
+    h = (Math.imul(h, 5) + 0xe6546b64) | 0;
+  }
+  let k = 0;
+  const tail = len & 3;
+  const at = nblocks * 4;
+  if (tail === 3) k ^= bytes[at + 2] << 16;
+  if (tail >= 2) k ^= bytes[at + 1] << 8;
+  if (tail >= 1) {
+    k ^= bytes[at];
+    k = Math.imul(k, 0xcc9e2d51);
+    k = (k << 15) | (k >>> 17);
+    k = Math.imul(k, 0x1b873593);
+    h ^= k;
+  }
+  h ^= len;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+/** The cryptomatte layer metadata key for a layer
+ *  name: the first seven characters of the hex
+ *  MurmurHash3_32 of the name, as the specification
+ *  suggests. Header attributes are indexed by this
+ *  key ('cryptomatte/<key>/name', and so on). */
+export function pbrExportCryptoLayerKey(layerName: string): string {
+  return pbrExportMurmurHash3_32(layerName).toString(16).padStart(8, '0').slice(0, 7);
+}
+
+const cryptoIdView = new DataView(new ArrayBuffer(4));
+
+/** The specification's uint32_to_float32 conversion
+ *  of a key: the float stored in the ID channels is
+ *  the key's bit pattern with the exponent clamped
+ *  into [1, 254] (an exponent of 0 or 255 has its
+ *  lowest bit toggled), NOT the key's numeric value
+ *  (unit #245; unit J stored the number itself while
+ *  declaring this conversion). */
+export function pbrExportCryptoIdFloat(key: number): number {
+  let bits = key >>> 0;
+  const exp = (bits >>> 23) & 0xff;
+  if (exp === 0 || exp === 255) bits = (bits ^ 0x800000) >>> 0;
+  cryptoIdView.setUint32(0, bits);
+  return cryptoIdView.getFloat32(0);
+}
+
+/** The manifest ID of a key: the 8-digit hex of the
+ *  converted float's bits (the specification writes
+ *  the bytes of the 32-bit float hash as hex). */
+export function pbrExportCryptoIdHex(key: number): string {
+  cryptoIdView.setFloat32(0, pbrExportCryptoIdFloat(key));
+  return cryptoIdView.getUint32(0).toString(16).padStart(8, '0');
+}
+
+/** The cryptomatte header attributes, indexed by the
+ *  layer metadata key as the specification requires
+ *  (unit #245; unit J wrote them without the key).
+ *  The manifest maps names to converted IDs (see
+ *  pbrExportCryptoExrChannels). */
+export function pbrExportCryptoExrAttributes(manifest: Record<string, string>): Record<string, string> {
+  const layer = `cryptomatte/${pbrExportCryptoLayerKey('cryptomatte')}`;
+  return {
+    [`${layer}/conversion`]: 'uint32_to_float32',
+    [`${layer}/hash`]: 'KalokagathiaB7 (product key derivation, not MurmurHash3_32)',
+    [`${layer}/manifest`]: JSON.stringify(manifest),
+    [`${layer}/name`]: 'cryptomatte',
+  };
+}
+
 /** Unit J: the manifest name for one cryptomatte key,
  *  in the key derivation's own vocabulary (the host twin
  *  pbrRenderCryptoKeyForHit: sphere 1, ground 2, a
- *  particle 100 + hash, miss 0). */
+ *  particle 100 + hash, miss 0). Unit #245: each
+ *  particle key carries its own name
+ *  ('particle/<key>'), so a reader can select one
+ *  particle instead of all of them at once; the key
+ *  value itself stays the particle identifier. */
 export function pbrExportCryptoNameForKey(key: number): string {
   if (key === 1) return 'sphere';
   if (key === 2) return 'ground';
-  if (key >= 100) return 'particle';
+  if (key >= 100) return `particle/${Math.round(key)}`;
   return 'background';
+}
+
+/** Unit #245 fix: record one key in the manifest,
+ * guarding the name <-> ID correspondence. The
+ * specification's uint32_to_float32 conversion is
+ * two-to-one on the exponent 0 / 255 bands (keys k
+ * and k + 2^23 convert to the same bits), and
+ * several keys share one name ('background' covers
+ * every key outside 1, 2 and the particle range),
+ * so an unguarded assignment can silently leave an
+ * ID with no name, or a name pointing at the wrong
+ * ID. Both breaks are detected here and fail the
+ * export loudly instead of writing a manifest that
+ * mis-resolves: a compositor selecting by name
+ * would otherwise pick the wrong pixels with no
+ * sign of error. The same name with the same ID
+ * (one key repeated across pixels and ranks) is
+ * the normal case and passes. The name and the ID
+ * are both derived from the rounded key, so the
+ * pair always describes the same key. */
+function addPbrExportCryptoManifestEntry(
+  manifest: Record<string, string>,
+  idOwners: Record<string, string>,
+  rawKey: number,
+): void {
+  const key = Math.round(rawKey);
+  const name = pbrExportCryptoNameForKey(key);
+  const hex = pbrExportCryptoIdHex(key);
+  const byName = manifest[name];
+  if (byName !== undefined && byName !== hex) {
+    throw new Error(
+      `cryptomatte manifest: name '${name}' is produced by keys with two different IDs (${byName} and ${hex}); the name would resolve to only one of them`,
+    );
+  }
+  const byId = idOwners[hex];
+  if (byId !== undefined && byId !== name) {
+    throw new Error(
+      `cryptomatte manifest: ID ${hex} is produced by both '${byId}' and '${name}'; the uint32_to_float32 conversion collides for these keys`,
+    );
+  }
+  manifest[name] = hex;
+  idOwners[hex] = name;
 }
 
 /**
  * Unit J: convert the raw cryptomatte accumulation
  * (k1, c1, k2, c2 per pixel, counts over spp samples)
  * into the FLOAT channels of the cryptomatte EXR plus
- * the header manifest. Channels follow the usual
- * two-rank layout: cryptomatte00.R/.G carry rank 1's ID
- * and coverage, cryptomatte00.B rank 2's ID and
- * cryptomatte01.R its coverage. Coverage is the count
- * over the total sample count, so the background key
- * (0) takes its share like any other key. The manifest
- * names every key value that actually appears in the
- * image, so a compositor can resolve every ID in the
- * file.
+ * the header manifest. Channels follow the two-rank
+ * layout the Cryptomatte specification fixes (unit
+ * #245): cryptomatte00.R/.G carry rank 1's ID and
+ * coverage, cryptomatte00.B/.A rank 2's ID and its
+ * coverage. Coverage is the count over the total
+ * sample count, so the background key (0) takes its
+ * share like any other key. IDs are stored through
+ * the specification's uint32_to_float32 conversion
+ * (pbrExportCryptoIdFloat), and the manifest maps
+ * every name that actually appears in the image to
+ * its converted ID in hex (the specification's
+ * direction: names are the keys, IDs the values), so
+ * a compositor can resolve every ID in the file.
+ * The correspondence is guarded while building:
+ * if two keys would leave a name pointing at two
+ * IDs, or one ID claimed by two names, the
+ * conversion throws instead of writing a manifest
+ * that mis-resolves (see
+ * addPbrExportCryptoManifestEntry).
  */
 export function pbrExportCryptoExrChannels(
   crypto: Float32Array,
@@ -593,25 +734,26 @@ export function pbrExportCryptoExrChannels(
   const id1 = new Float32Array(count);
   const cov1 = new Float32Array(count);
   const manifest: Record<string, string> = {};
+  const idOwners: Record<string, string> = {};
   const denom = Math.max(1, spp);
   for (let i = 0; i < count; i++) {
     const k1 = crypto[i * 4];
     const c1 = crypto[i * 4 + 1];
     const k2 = crypto[i * 4 + 2];
     const c2 = crypto[i * 4 + 3];
-    id0[i] = k1;
+    id0[i] = pbrExportCryptoIdFloat(Math.round(k1));
     cov0[i] = c1 / denom;
-    id1[i] = k2;
+    id1[i] = pbrExportCryptoIdFloat(Math.round(k2));
     cov1[i] = c2 / denom;
-    manifest[String(Math.round(k1))] = pbrExportCryptoNameForKey(k1);
-    manifest[String(Math.round(k2))] = pbrExportCryptoNameForKey(k2);
+    addPbrExportCryptoManifestEntry(manifest, idOwners, k1);
+    addPbrExportCryptoManifestEntry(manifest, idOwners, k2);
   }
   return {
     channels: [
+      { name: 'cryptomatte00.A', data: cov1, pixelType: 'float' },
       { name: 'cryptomatte00.B', data: id1, pixelType: 'float' },
       { name: 'cryptomatte00.G', data: cov0, pixelType: 'float' },
       { name: 'cryptomatte00.R', data: id0, pixelType: 'float' },
-      { name: 'cryptomatte01.R', data: cov1, pixelType: 'float' },
     ],
     manifest,
   };

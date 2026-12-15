@@ -129,8 +129,11 @@ ok(mapBlocks.includes('REACTION_FIELD_LAYER3_SOURCE'), 'pin: map blocks wire the
 // exact string must still exist verbatim, in its new home).
 const uiStrings = readFileSync(join(process.cwd(), 'lib/uiStrings.ts'), 'utf8');
 ok(mapBlocks.includes("t('global.gpgpuForcesMapBlocks.reactionFieldLayer3')")
-  && uiStrings.includes("'global.gpgpuForcesMapBlocks.reactionFieldLayer3': { ja: '反応拡散場（レイヤー3）'"),
+  && uiStrings.includes("'global.gpgpuForcesMapBlocks.reactionFieldLayer3': { ja: '反応拡散場（Layer 3）'"),
   'pin: layer-3 button label present');
+// UI prototype stage 4 / item 4: the "Layer N" unification is complete
+// in the dictionary; the old 「レイヤーN」 form must not come back.
+ok(!/レイヤー ?[0-9]/.test(uiStrings), 'pin: no legacy レイヤーN label left in uiStrings');
 
 console.log(`e02-reaction-field-supply: ${checks} checks, ${failures} failures`);
 if (failures > 0) process.exit(1);

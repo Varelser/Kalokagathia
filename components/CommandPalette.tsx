@@ -244,7 +244,9 @@ export const CommandPalette: React.FC<{
                 <span className="block truncate text-xs font-medium">{item.title}</span>
                 <span className="block truncate font-mono text-[9px] text-white/35">{item.hint}</span>
               </span>
-              <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] uppercase tracking-wider ${item.kind === 'preset' ? 'border-white/25 text-white/60' : 'border-white/15 text-white/40'}`}>
+              {/* UI prototype stage 3 / G: the kind badge is text-only (no pill
+                  border); preset reads brighter than command / param. */}
+              <span data-testid="palette-kind" className={`shrink-0 px-1 py-0.5 text-[9px] uppercase tracking-wider ${item.kind === 'preset' ? 'font-semibold text-white/65' : 'text-white/40'}`}>
                 {item.kind === 'preset' ? 'Preset' : item.kind === 'command' ? t('palette.kindCommand') : 'Param'}
               </span>
             </button>

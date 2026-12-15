@@ -2012,6 +2012,7 @@ export function createPbrRendererGl(
         renderer.accumulate(Math.min(maxTarget - total, 64));
       }
     },
+    runDenoiseOidn(_weights: ArrayBuffer) { return false; },
     runDenoise(iterations = 4) {
       const iters = Math.max(1, Math.round(iterations));
       for (let i = 0; i < iters; i++) {

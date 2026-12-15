@@ -35,9 +35,11 @@ export const NOISE_SOURCE_IDS: NoiseSourceId[] = ['master', 'layer1', 'layer2', 
 
 export const NOISE_SOURCE_OPTIONS: { value: NoiseSourceId; label: string }[] = [
   { value: 'master', label: 'Noise · 全体 Master' },
-  { value: 'layer1', label: 'Noise · レイヤー1 Layer 1' },
-  { value: 'layer2', label: 'Noise · レイヤー2 Layer 2' },
-  { value: 'layer3', label: 'Noise · レイヤー3 Layer 3' },
+  // UI prototype stage 3 / F: "Layer N" only (display label; the
+  // value ids are unchanged).
+  { value: 'layer1', label: 'Noise · Layer 1' },
+  { value: 'layer2', label: 'Noise · Layer 2' },
+  { value: 'layer3', label: 'Noise · Layer 3' },
   { value: 'binaural', label: 'Noise · バイノーラル Binaural' },
 ];
 

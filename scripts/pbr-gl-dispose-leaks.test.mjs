@@ -294,9 +294,9 @@ const OFF = M.PBR_RENDER_EXTENSIONS_OFF;
   const registry = JSON.parse(readFileSync(join(ROOT, 'lib', 'keyRegistry', 'key_registry.json'), 'utf8'));
   const names = registry.keys.map((k) => (typeof k === 'string' ? k : k.key)).sort();
   const fp = createHash('sha256').update(`${names.join('\n')}\n`).digest('hex');
-  check('registry untouched by this unit (2018 keys, base fingerprint as measured at implementation)',
-    registry.keyCount === 2018 && registry.keys.length === 2018
-    && fp === '275c17f3656fdcbf9fbd2e0df158e0121a3ab9aada6e065aeffc6dd91466a8ff',
+  check('registry untouched by this unit (2020 keys, base fingerprint as measured at implementation)',
+    registry.keyCount === 2020 && registry.keys.length === 2020 // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys
+    && fp === 'c11ce0f6efb035c9eec950bdf764c06f93a52b4015959b9773bb09b92fe6cfe2', // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys, fingerprint 275c17f3… -> 2b57cb2c… // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): fingerprint 2b57cb2c… -> c11ce0f6…
     `count ${registry.keyCount}/${registry.keys.length} fp ${fp}`);
 }
 

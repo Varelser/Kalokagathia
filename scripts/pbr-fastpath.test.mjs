@@ -65,7 +65,7 @@ check('registry carries gpgpuF16Storage', keys.has('gpgpuF16Storage'));
 // now 2,001 keys (recorded in CGROUP_C6_SPH_GRID_AUTO_INTEGRATION_RECORD.md).
 // PIN RE-RECORDED by CAND43-SPEC-CORE (landing integration, 2026-12-13): the combined set is
 // now 2,002 keys (recorded in CAND43_SPEC_CORE_INTEGRATION_RECORD.md).
-check('registry total is 2005 keys', M.KEY_REGISTRY.length === 2018, `got ${M.KEY_REGISTRY.length}`); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
+check('registry total is 2005 keys', M.KEY_REGISTRY.length === 2020, `got ${M.KEY_REGISTRY.length}`); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys
 for (const k of ['gpgpuSubgroupsFastPath', 'gpgpuF16Storage']) {
   const e = M.KEY_REGISTRY.find((x) => x.key === k);
   check(`${k} is a boolean key defaulting to false`, e?.type === 'boolean' && e?.default === false);

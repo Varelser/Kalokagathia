@@ -157,7 +157,10 @@ ok(postFxPanel.includes("{ label: 'Text Raster (Layer 3)', val: 'text-raster:lay
 
 const mapBlocks = readFileSync(join(process.cwd(), 'components/controlPanelGlobalDisplayGpgpuForcesMapBlocks.tsx'), 'utf8');
 ok(mapBlocks.includes('TEXT_RASTER_LAYER3_SOURCE'), 'pin: map blocks wire the layer-3 text variant');
-ok(mapBlocks.includes('文字ラスタ（レイヤー3）'), 'pin: layer-3 text button label present');
+// UI prototype stage 4 / item 4: the layer name is unified to "Layer N"
+// (the stage-3 F vocabulary); the old katakana spelling of 「Layer 3」 must be gone.
+ok(mapBlocks.includes('文字ラスタ（Layer 3）'), 'pin: layer-3 text button label present');
+ok(!/レイヤー ?[0-9]/.test(mapBlocks), 'pin: no legacy レイヤーN label left in map blocks');
 ok(mapBlocks.includes('const applyAfTextLayer3 = () => {'), 'pin: mask block captures the layer-3 grid at assignment');
 ok(mapBlocks.includes('config.layer3TextMapText,'), 'pin: mask capture reads the layer-3 text key');
 ok(mapBlocks.includes('onPickTextLayer3={applyAfTextLayer3}'), 'pin: mask picker passes the layer-3 text handler');

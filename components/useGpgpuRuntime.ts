@@ -1771,8 +1771,11 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     // CAND43-PREMISE-ACCOUNTING (M1): declare this effect's state
     // allocations. Keyed by role — this effect disposes and
     // recreates the same roles on every texSize / config change,
-    // and re-registration replaces the previous entries, so no
-    // unregister is needed here.
+    // and re-registration replaces the previous entries while
+    // this effect lives. The cleanup below unregisters every
+    // role all the same: replacement alone would leave the
+    // entries standing as ghosts once the effect unmounts for
+    // good (FIX-SEED-CLEANUP-UNREGISTER).
     registerGpuState('main:posA', 'position', renderTargetBytes(posA));
     registerGpuState('main:posB', 'position', renderTargetBytes(posB));
     registerGpuState('main:velA', 'velocity', renderTargetBytes(velA));
@@ -1886,8 +1889,23 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       rtRef.current?.velA.dispose();
       rtRef.current?.velB.dispose();
       rtRef.current = null;
+      // FIX-SEED-CLEANUP-UNREGISTER: drop this seed's M1
+      // accounting entries alongside the targets they name.
+      // This cleanup also runs before a re-seed: roles that
+      // are registered again then replace their entries, and
+      // six of the nineteen roles are registered only while
+      // their targets exist — unregistering an id that was
+      // never registered is a no-op in the registry, so
+      // dropping every role here is safe either way; on the
+      // final unmount it keeps the registry from holding
+      // ghost entries for state that no longer exists.
+      unregisterGpuState('main:posA');
+      unregisterGpuState('main:posB');
+      unregisterGpuState('main:velA');
+      unregisterGpuState('main:velB');
       prevPosRTRef.current?.dispose();
       prevPosRTRef.current = null;
+      unregisterGpuState('main:prevPos');
       initPosTexRef.current?.dispose();
       initPosTexRef.current = null;
       spawnOrderTexRef.current?.dispose();
@@ -1904,24 +1922,38 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       sortRTARef.current = null;
       sortRTBRef.current?.dispose();
       sortRTBRef.current = null;
+      unregisterGpuState('sort:a');
+      unregisterGpuState('sort:b');
       auxRtRef.current?.posA.dispose();
       auxRtRef.current?.posB.dispose();
       auxRtRef.current?.velA.dispose();
       auxRtRef.current?.velB.dispose();
       auxRtRef.current = null;
+      unregisterGpuState('aux:posA');
+      unregisterGpuState('aux:posB');
+      unregisterGpuState('aux:velA');
+      unregisterGpuState('aux:velB');
       wwRtRef.current?.posA.dispose();
       wwRtRef.current?.posB.dispose();
       wwRtRef.current?.velA.dispose();
       wwRtRef.current?.velB.dispose();
       wwRtRef.current = null;
+      unregisterGpuState('ww:posA');
+      unregisterGpuState('ww:posB');
+      unregisterGpuState('ww:velA');
+      unregisterGpuState('ww:velB');
       fluidRTARef.current?.dispose();
       fluidRTARef.current = null;
       fluidRTBRef.current?.dispose();
       fluidRTBRef.current = null;
+      unregisterGpuState('fluid:a');
+      unregisterGpuState('fluid:b');
       flipTransferRTRef.current?.dispose();
       flipTransferRTRef.current = null;
       flipPressureRTRef.current?.dispose();
       flipPressureRTRef.current = null;
+      unregisterGpuState('flip:transfer');
+      unregisterGpuState('flip:pressure');
       if (webgpuStateRef.current) {
         destroyWebGPUCompute(webgpuStateRef.current);
         webgpuStateRef.current = null;

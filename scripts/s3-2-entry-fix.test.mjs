@@ -74,9 +74,12 @@ check(
   'S3-2 collapsed bar keeps its h-7 form',
   chrome.includes('flex h-7 shrink-0 items-center gap-2 px-3'),
 );
+// UI prototype stage 4 / item 7: rewritten to the decided stage-1 K form —
+// the stowed strip's top-expand opens the header (onOpen) and no longer
+// toggles the collapsed/pin state.
 check(
-  'S3-2 top-expand button keeps its own box and handler',
-  chrome.includes('data-testid="top-expand"') && chrome.includes('onClick={onToggleCollapsed}'),
+  'S3-2 top-expand button keeps its own testid and opens the header (onOpen)',
+  /data-testid="top-expand"\s*onClick=\{onOpen\}/.test(chrome) && !chrome.includes('onClick={onToggleCollapsed}'),
 );
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

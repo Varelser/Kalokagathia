@@ -33,6 +33,12 @@ rmSync(BUNDLE, { force: true });
 const E = M;
 const X = M;
 
+const bitsOf = (f) => {
+  const v = new DataView(new ArrayBuffer(4));
+  v.setFloat32(0, f);
+  return v.getUint32(0);
+};
+
 // 1. HALF path byte-identity (baseline from project-mask4,
 // the pre-J encoder, fixed 4x2 input).
 {
@@ -68,6 +74,13 @@ const X = M;
 }
 
 // 3. Crypto conversion: layout, coverage, manifest.
+// Section 3 re-pinned by FIX-EXR-CRYPTOMATTE-STANDARD
+// (#245 landing, 2026-12-15): rank-2 coverage lives in
+// cryptomatte00.A (no cryptomatte01.R), the stored IDs
+// are the uint32_to_float32 conversion of the key
+// (compared by bit pattern), the manifest maps names
+// to converted ID hex, and particle keys are named
+// per key.
 {
   // 2 pixels, spp 4: px0 = sphere 3 + background 1;
   // px1 = particle 2 + ground 2.
@@ -76,23 +89,23 @@ const X = M;
   const by = Object.fromEntries(channels.map((c) => [c.name, c]));
   check('channels are the four FLOAT cryptomatte channels',
     channels.length === 4 && channels.every((c) => c.pixelType === 'float')
-      && ['cryptomatte00.R', 'cryptomatte00.G', 'cryptomatte00.B', 'cryptomatte01.R'].every((n) => by[n]));
-  check('rank layout: R=id1 G=cov1 B=id2, 01.R=cov2',
-    by['cryptomatte00.R'].data[0] === 1 && by['cryptomatte00.G'].data[0] === 0.75
-      && by['cryptomatte00.B'].data[0] === 0 && by['cryptomatte01.R'].data[0] === 0.25
-      && by['cryptomatte00.R'].data[1] === 100042 && by['cryptomatte00.G'].data[1] === 0.5
-      && by['cryptomatte00.B'].data[1] === 2 && by['cryptomatte01.R'].data[1] === 0.5);
+      && ['cryptomatte00.R', 'cryptomatte00.G', 'cryptomatte00.B', 'cryptomatte00.A'].every((n) => by[n]));
+  check('rank layout: R=converted id1 G=cov1 B=converted id2, A=cov2',
+    bitsOf(by['cryptomatte00.R'].data[0]) === 0x00800001 && by['cryptomatte00.G'].data[0] === 0.75
+      && bitsOf(by['cryptomatte00.B'].data[0]) === 0x00800000 && by['cryptomatte00.A'].data[0] === 0.25
+      && bitsOf(by['cryptomatte00.R'].data[1]) === 0x008186ca && by['cryptomatte00.G'].data[1] === 0.5
+      && bitsOf(by['cryptomatte00.B'].data[1]) === 0x00800002 && by['cryptomatte00.A'].data[1] === 0.5);
   check('coverage sums to 1 per pixel',
-    Math.abs(by['cryptomatte00.G'].data[0] + by['cryptomatte01.R'].data[0] - 1) < 1e-6
-      && Math.abs(by['cryptomatte00.G'].data[1] + by['cryptomatte01.R'].data[1] - 1) < 1e-6);
+    Math.abs(by['cryptomatte00.G'].data[0] + by['cryptomatte00.A'].data[0] - 1) < 1e-6
+      && Math.abs(by['cryptomatte00.G'].data[1] + by['cryptomatte00.A'].data[1] - 1) < 1e-6);
   check('manifest resolves every key in the image',
-    manifest['0'] === 'background' && manifest['1'] === 'sphere'
-      && manifest['2'] === 'ground' && manifest['100042'] === 'particle',
+    manifest['background'] === '00800000' && manifest['sphere'] === '00800001'
+      && manifest['ground'] === '00800002' && manifest['particle/100042'] === '008186ca',
     JSON.stringify(manifest));
   check('name mapping follows the key derivation vocabulary',
     X.pbrExportCryptoNameForKey(0) === 'background' && X.pbrExportCryptoNameForKey(1) === 'sphere'
-      && X.pbrExportCryptoNameForKey(2) === 'ground' && X.pbrExportCryptoNameForKey(100) === 'particle'
-      && X.pbrExportCryptoNameForKey(100099) === 'particle');
+      && X.pbrExportCryptoNameForKey(2) === 'ground' && X.pbrExportCryptoNameForKey(100) === 'particle/100'
+      && X.pbrExportCryptoNameForKey(100099) === 'particle/100099');
 }
 
 // 4. Enum wiring: registry entry, count / fingerprint
@@ -111,7 +124,7 @@ const X = M;
   // re-pinned by PBR-FOGGRID-G (#224 landing, 2026-12-14): 2,014 -> 2,015
   // keys, fingerprint 4de1a3ee… -> 4a0cb25d… (that unit adds 1 key).
   check('registry: 2018 keys (after PBR-CAUSTICS-I), fingerprint matches', // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys
-    reg.keyCount === 2018 && names.length === 2018 && fp.startsWith('275c17f3'), // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys, fingerprint 6c9cb05e… -> 275c17f3…
+    reg.keyCount === 2020 && names.length === 2020 && fp.startsWith('c11ce0f6'), // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys, fingerprint 6c9cb05e… -> 275c17f3… // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys, fingerprint 275c17f3… -> 2b57cb2c… // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): fingerprint 2b57cb2c… -> c11ce0f6…
     `${reg.keyCount} ${fp.slice(0, 8)}`);
   const cfg = readFileSync(join(ROOT, 'types/configGpgpu.ts'), 'utf8');
   check('config type union includes cryptomatte',

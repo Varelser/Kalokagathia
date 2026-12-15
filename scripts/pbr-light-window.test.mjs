@@ -265,7 +265,7 @@ const registry = JSON.parse(read('lib/keyRegistry/key_registry.json'));
 // 2,001 → 2,002 (the 1 speculative sim key, recorded in
 // CAND43_SPEC_CORE_INTEGRATION_RECORD.md), so the count follows to 2002.
 check('the key count is 2,005 in both records',
-  fingerprintRecord.keyCount === 2018 && registry.keyCount === 2018, // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
+  fingerprintRecord.keyCount === 2020 && registry.keyCount === 2020, // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys
   `${fingerprintRecord.keyCount} / ${registry.keyCount}`);
 check('the fingerprint record and the registry agree',
   fingerprintRecord.fingerprint === registry.legacyFingerprint.value,

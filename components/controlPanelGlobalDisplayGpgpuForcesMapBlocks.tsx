@@ -252,7 +252,7 @@ const AfSourceButtons: React.FC<{
         onClick={onPickTextLayer3}
         className={`rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-widest transition-colors ${source === TEXT_RASTER_LAYER3_SOURCE ? 'border-white/70 bg-white/20 text-white' : 'border-white/15 text-white/60 hover:bg-white/10'}`}
       >
-        文字ラスタ（レイヤー3）
+        文字ラスタ（Layer 3）
       </button>
     )}
     {onPickFill && (
@@ -481,7 +481,7 @@ export const MapSourceBlock: React.FC<{
           : isAfMapSource(source)
           ? parseAfMapSource(source) === 'text'
             ? source === TEXT_RASTER_LAYER3_SOURCE
-              ? '文字ラスタ（レイヤー3）を設定済み: 現在のテキスト設定（レイヤー3 TextMap）に追随する内部供給です。'
+              ? '文字ラスタ（Layer 3）を設定済み: 現在のテキスト設定（Layer 3 TextMap）に追随する内部供給です。'
               : t('global.gpgpuForcesMapBlocks.mapTextRasterSet')
             : parseAfMapSource(source) === 'path'
               ? parsePathRasterFillMode(source) !== 'none'
@@ -855,7 +855,7 @@ export const MaskSourceBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ con
           : isAfMapSource(source)
           ? parseAfMapSource(source) === 'text'
             ? source === TEXT_RASTER_LAYER3_SOURCE
-              ? `文字ラスタ（レイヤー3）をマスクに供給中: 描画 clip と Kill はレイヤー3のテキスト設定に追随し、輝度マップ（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}）はベイク用に選択時点の文字から抽出済みです。文字を変えたら選び直してください。`
+              ? `文字ラスタ（Layer 3）をマスクに供給中: 描画 clip と Kill はLayer 3のテキスト設定に追随し、輝度マップ（${config.gpgpuMaskMapWidth}×${config.gpgpuMaskMapHeight}）はベイク用に選択時点の文字から抽出済みです。文字を変えたら選び直してください。`
               : t('global.gpgpuForcesMapBlocks.maskTextSupplying', { width: config.gpgpuMaskMapWidth, height: config.gpgpuMaskMapHeight })
             : parseAfMapSource(source) === 'path'
               ? parsePathRasterFillMode(source) !== 'none'

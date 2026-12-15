@@ -87,24 +87,28 @@ const trackLiteral = (name) => {
   const m = rootLayout.match(new RegExp(`'--mg-track-${name}': ([^,]+),`));
   return m ? m[1].trim() : null;
 };
+// UI prototype stage 4 / item 7: the four track literals are rewritten
+// to the decided stage-1 B/D values (stowed 28/26/26/26px; header row 1
+// 60px, + row 2 96px, + top panel 154px). Exact equality, so the old
+// 48/46/50/38px literals fail.
 check(
-  'E-2 top track: open 118px/60px, closed 48px',
-  trackLiteral('top') === "edges.header ? (topPanelOpen ? '118px' : '60px') : '48px'",
+  'E-2 top track: open 60px (row 1) / 96px (row 2) / 154px (top panel), stowed 28px',
+  trackLiteral('top') === "edges.header ? (headerRow2 ? (topPanelOpen ? '154px' : '96px') : '60px') : '28px'",
   String(trackLiteral('top')),
 );
 check(
-  'E-2 rail track: open 72px, closed 46px',
-  trackLiteral('rail') === "edges.rail ? '72px' : '46px'",
+  'E-2 rail track: open 72px, stowed 26px',
+  trackLiteral('rail') === "edges.rail ? '72px' : '26px'",
   String(trackLiteral('rail')),
 );
 check(
-  'E-2 shelf track: open 340px, closed 50px',
-  trackLiteral('shelf') === "edges.shelf ? '340px' : '50px'",
+  'E-2 shelf track: open 340px, stowed 26px',
+  trackLiteral('shelf') === "edges.shelf ? '340px' : '26px'",
   String(trackLiteral('shelf')),
 );
 check(
-  'E-2 transport track: open 68px, stowed 38px (S2-E2-FIX + BOTTOMBAR-STOW)',
-  trackLiteral('transport') === "transportOpen ? '68px' : '38px'",
+  'E-2 transport track: open 68px, stowed 26px (S2-E2-FIX + BOTTOMBAR-STOW + stage-1 B)',
+  trackLiteral('transport') === "transportOpen ? '68px' : '26px'",
   String(trackLiteral('transport')),
 );
 check(
@@ -215,10 +219,14 @@ if (paletteMargin) {
 
 // The grid must still be driven by the custom properties (the inline
 // values above are the single source of track sizes).
+// UI prototype stage 4 / item 7: columns rewritten to the decided
+// stage-2 E form — a fourth column for the settings corner. The old
+// three-column definition must be gone.
 check(
-  'E-2 styles.css grid rows/columns still use the --mg-track-* properties',
+  'E-2 styles.css grid rows/columns still use the --mg-track-* properties (4 columns: + settings corner)',
   /grid-template-rows: var\(--mg-track-top, 0px\) var\(--mg-track-palette, 0px\) minmax\(0, 1fr\) var\(--mg-track-sheet, 0px\) var\(--mg-track-transport, 0px\);/.test(styles)
-    && /grid-template-columns: var\(--mg-track-rail, 0px\) minmax\(0, 1fr\) var\(--mg-track-shelf, 0px\) var\(--mg-track-settings, 0px\);/.test(styles),
+    && /grid-template-columns: var\(--mg-track-rail, 0px\) minmax\(0, 1fr\) var\(--mg-track-shelf, 0px\) var\(--mg-track-settings, 0px\);/.test(styles)
+    && !/grid-template-columns: var\(--mg-track-rail, 0px\) minmax\(0, 1fr\) var\(--mg-track-shelf, 0px\);/.test(styles),
 );
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

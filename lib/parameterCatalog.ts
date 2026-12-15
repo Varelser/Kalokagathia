@@ -956,5 +956,7 @@ export function searchParameters(query: string, limit = 30): ParameterCatalogEnt
   // Japanese label, Japanese and English descriptions) regardless of
   // the display language — the palette and the settings index both
   // resolve their display text through lib/i18n.ts.
-  return PARAMETER_CATALOG.filter((entry) => catalogMatchesSearch(entry.key, entry.label, query)).slice(0, limit);
+  // Stage 8 tail: case-insensitive for the Japanese label/description
+  // too, the same as the settings search (lib/settingsIndex.ts).
+  return PARAMETER_CATALOG.filter((entry) => catalogMatchesSearch(entry.key, entry.label, query, { foldCase: true })).slice(0, limit);
 }

@@ -31,6 +31,10 @@
 //       stays boxed on purpose (commander decision 2026-12-11), so it
 //       is outside this check's scope,
 //   (4) out-of-scope fills (utility toggles, pin button) are intact.
+//       UI prototype stage 4 / item 7: (4) and the Transparent BG
+//       switch are rewritten to the decided text-only forms (see the
+//       checks at the end); the rail tab block is the stage-2 form
+//       restored by stage 4 / item 3 and its checks are unchanged.
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -155,19 +159,33 @@ check(
 );
 check('footer: format select testid survives', CHROME.includes('data-testid="deck-capture-format"'));
 check('footer: aspect select testid survives', CHROME.includes('data-testid="deck-capture-aspect"'));
+// UI prototype stage 4 / item 7: rewritten to the decided stage-3 H form —
+// Transparent BG is a text-only Off / On choice writing exportTransparent;
+// the rounded switch must be gone.
 check(
-  'footer: transparent-bg toggle switch itself is unchanged',
-  CHROME.includes("className={`relative h-5 w-9 rounded-full transition-colors ${config.exportTransparent ? 'bg-white' : 'bg-white/20'}"),
+  'footer: transparent-bg is a text-only Off/On choice (switch removed)',
+  CHROME.includes('data-testid={`deck-transparent-${value ? \'on\' : \'off\'}`}')
+    && CHROME.includes("aria-pressed={config.exportTransparent === value}")
+    && CHROME.includes("onClick={() => updateConfig('exportTransparent', value)}")
+    && CHROME.includes('className={choiceClass(config.exportTransparent === value)}')
+    && !CHROME.includes('relative h-5 w-9 rounded-full'),
 );
 
-// (4) Out-of-scope fills intact.
+// (4) UI prototype stage 4 / item 7: the two former "out of scope" fills
+// are rewritten to the decided forms. Rail utility toggles (Wake Lock /
+// PiP / Fullscreen): ON = full white text + underline bar, no filled box
+// (stage-3 G, kept as the correct form). Pin button: box-less EdgePinButton
+// (stage-1 K), pinned = semibold full white (stage-3 J). The old filled
+// forms must be gone.
 check(
-  'out of scope: utility toggle ON fill is unchanged',
-  CHROME.includes("active ? 'bg-[#f5f5f5] text-black' : 'text-white/75 hover:bg-[#f5f5f5] hover:text-black'"),
+  'rail utility toggle ON is text-only (white + underline, no white fill)',
+  CHROME.includes("active ? 'border-white/70 text-white' : 'border-transparent text-white/45 hover:text-white/85'")
+    && !CHROME.includes("active ? 'bg-[#f5f5f5] text-black'"),
 );
 check(
-  'out of scope: pin button fill is unchanged',
-  CHROME.includes("${pinned ? 'bg-white/15 text-white' : ''}"),
+  'pin button is box-less; pinned = semibold full white',
+  CHROME.includes("pinned ? 'font-semibold text-white hover:text-white/85' : 'text-white/40 hover:text-white/85'")
+    && !CHROME.includes("${pinned ? 'bg-white/15 text-white' : ''}"),
 );
 
 if (failures > 0) {

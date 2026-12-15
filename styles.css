@@ -35,6 +35,29 @@
   background: rgba(10, 10, 10, 0.35);
 }
 .mg-h:hover { color: rgba(255, 255, 255, 0.85) !important; }
+/* UI prototype stage 8 / item 4: the sheet's section heads in the
+   bar's thin-line form — no dark rounded box; a 1px hairline under the
+   title (white 10%, 30% on hover) marks the head, and the +/− glyph
+   stays at the right. Every head has the same height and no bottom
+   margin while folded, so a folded tab reads as an even list. */
+.mg-sheet .mg-h {
+  padding: 8px 34px 8px 2px;
+  border-radius: 0;
+  background: transparent;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.mg-sheet .mg-h:hover { border-bottom-color: rgba(255, 255, 255, 0.3); }
+.mg-sheet .mg-fold .mg-h,
+.mg-sheet .mg-fold > .mg-keep { margin-bottom: 0 !important; }
+/* A folded box-style block (Sequence, User Parameters: their own
+   frame + fill) drops the frame while folded, so its head lines up
+   with the other heads; opened, the block keeps its own form. */
+.mg-sheet [data-mg-fold-box].mg-fold {
+  padding: 0 !important;
+  margin: 0 !important;
+  border-color: transparent !important;
+  background: transparent !important;
+}
 .mg-h::after {
   content: '\2212';
   position: absolute;
@@ -43,7 +66,6 @@
   transform: translateY(-50%);
   width: 28px;
   height: 28px;
-  border-radius: 9999px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -54,7 +76,9 @@
   color: #a3a3a3;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
-.mg-h:hover::after { background: rgba(255, 255, 255, 0.10); color: #ffffff; }
+/* UI prototype stage 3 / G: the fold glyph is text-only — no round
+   hover fill; hover brightens and bolds the glyph instead. */
+.mg-h:hover::after { color: #ffffff; font-weight: 600; }
 .mg-fold .mg-h::after { content: '+'; }
 .mg-fold > *:not(.mg-keep) { display: none !important; }
 
@@ -73,7 +97,10 @@
 
 /* Changed-vs-baseline markers */
 .mg-dot-on { position: relative; }
-.mg-dot-on::after { content: ''; position: absolute; top: 2px; right: -6px; width: 6px; height: 6px; border-radius: 9999px; background: #38bdf8; box-shadow: 0 0 6px rgba(56, 189, 248, 0.85); }
+/* UI prototype stage 3 / J: the changed marker is white (was sky
+   blue) — a full-white dot with a dark ring, so it reads by brightness
+   against both the glass and lighter rows. */
+.mg-dot-on::after { content: ''; position: absolute; top: 2px; right: -6px; width: 6px; height: 6px; border-radius: 9999px; background: #ffffff; box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.85), 0 0 5px rgba(255, 255, 255, 0.55); }
 .mg-changed-only .mg-dot-off { display: none !important; }
 
 /* Basic (simple) deck mode: non-primary rows/sections are hidden, never removed */
@@ -149,6 +176,108 @@
 .mg-deck input[type="email"]:focus,
 .mg-deck textarea:focus {
   background-color: #262626;
+}
+
+/* UI prototype stage 3 / G: underline-only text fields (settings
+   search, workspace name). Without a box an input could read as plain
+   text, so the field keeps three cues: a 1px hairline under the whole
+   field width, placeholder text, and (search) a leading glyph; the
+   hairline brightens 30% → 55% on hover → full white on focus. The
+   selector out-ranks the shared filled-input rule above. */
+.mg-deck input[type="text"].mg-text-field,
+.mg-deck input[type="text"].mg-text-field:hover,
+.mg-deck input[type="text"].mg-text-field:focus {
+  background-color: transparent;
+  border-radius: 0;
+  border-width: 0 0 1px 0;
+  border-style: solid;
+}
+.mg-deck input[type="text"].mg-text-field { border-bottom-color: rgba(255, 255, 255, 0.30); }
+.mg-deck input[type="text"].mg-text-field:hover { border-bottom-color: rgba(255, 255, 255, 0.55); }
+.mg-deck input[type="text"].mg-text-field:focus { border-bottom-color: #ffffff; }
+
+/* UI prototype stage 3 / J: the stopped cue without colour — the
+   PLAY label blinks (opacity 1 ↔ 0.25). With reduced motion it holds
+   still at full white with an underline instead. */
+/* UI prototype stage 8 / item 2: the bottom bar's macro sliders
+   (.mg-macro-range), rebuilt in the bar's thin-line monochrome form.
+   A 1px line (white 18%) whose filled part up to the value (white 85%,
+   from --mg-fill set inline) reads the position, and a 2px x 12px
+   vertical tick as the thumb — no round knob, no fill box. The input
+   stays 24px tall for the hit area (the old one was 18px). Desktop
+   only: the <=640px block keeps its 28px touch thumb for every range.
+   The selectors carry the extra class, so they win over the shared
+   .mg-deck input[type="range"] rules without !important. */
+@media (min-width: 641px) {
+  .mg-deck input[type="range"].mg-macro-range {
+    height: 24px;
+    background: transparent;
+    cursor: ew-resize;
+    outline: none;
+  }
+  .mg-deck input[type="range"].mg-macro-range::-webkit-slider-runnable-track {
+    height: 1px;
+    border-radius: 0;
+    background: linear-gradient(to right, rgba(255, 255, 255, 0.85) var(--mg-fill, 0%), rgba(255, 255, 255, 0.18) var(--mg-fill, 0%));
+  }
+  .mg-deck input[type="range"].mg-macro-range:hover::-webkit-slider-runnable-track,
+  .mg-deck input[type="range"].mg-macro-range:focus-visible::-webkit-slider-runnable-track {
+    background: linear-gradient(to right, rgba(255, 255, 255, 1) var(--mg-fill, 0%), rgba(255, 255, 255, 0.32) var(--mg-fill, 0%));
+  }
+  .mg-deck input[type="range"].mg-macro-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 2px;
+    height: 12px;
+    margin-top: -5.5px;
+    border-radius: 0;
+    background: #ffffff;
+    border: 0;
+    box-shadow: none;
+    transition: height 120ms ease, margin-top 120ms ease;
+  }
+  .mg-deck input[type="range"].mg-macro-range:hover::-webkit-slider-thumb,
+  .mg-deck input[type="range"].mg-macro-range:active::-webkit-slider-thumb,
+  .mg-deck input[type="range"].mg-macro-range:focus-visible::-webkit-slider-thumb {
+    height: 16px;
+    margin-top: -7.5px;
+  }
+  .mg-deck input[type="range"].mg-macro-range:focus-visible {
+    outline: 1px dotted rgba(255, 255, 255, 0.6);
+    outline-offset: 2px;
+  }
+  .mg-deck input[type="range"].mg-macro-range::-moz-range-track {
+    height: 1px;
+    border-radius: 0;
+    background: rgba(255, 255, 255, 0.18);
+  }
+  .mg-deck input[type="range"].mg-macro-range::-moz-range-progress {
+    height: 1px;
+    background: rgba(255, 255, 255, 0.85);
+  }
+  .mg-deck input[type="range"].mg-macro-range::-moz-range-thumb {
+    width: 2px;
+    height: 12px;
+    border-radius: 0;
+    background: #ffffff;
+    border: 0;
+  }
+}
+.mg-deck[data-mono="binary"] input[type="range"].mg-macro-range::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, #ffffff var(--mg-fill, 0%), rgba(255, 255, 255, 0.35) var(--mg-fill, 0%));
+}
+.mg-deck[data-mono="binary"] input[type="range"].mg-macro-range::-webkit-slider-thumb {
+  width: 2px; height: 12px; margin-top: -5.5px;
+  background: #ffffff; border: 0;
+}
+
+@keyframes mg-stopped-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+.mg-stopped-blink { animation: mg-stopped-blink 1.1s steps(2, jump-none) infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .mg-stopped-blink { animation: none; text-decoration: underline; text-underline-offset: 3px; }
 }
 
 /* RAIL-DROPDOWN-TEXTONLY: deck selects drop the filled box for the
@@ -375,6 +504,16 @@
   /* The Play tab's root is a container, not a section: full row, its
      sections tile inside it via .mg-flow-sub. */
   .mg-flow > .mg-flow-sub { flex: 1 1 100%; }
+  /* UI prototype stage 8 / item 4 (multi-section tabs: Home's sub-flow
+     and Main): folded sections tile as an even grid of heads (260px
+     tiles, tighter gaps); an opened section takes the full row, so its
+     contents read in one place instead of a 330px column squeezed
+     beside the folded heads. The order of the sections is unchanged. */
+  .mg-flow[data-tab="global"], .mg-flow-sub { gap: 12px 22px; }
+  .mg-flow[data-tab="global"] > .mg-fold,
+  .mg-flow-sub > .mg-fold { flex: 0 1 260px; margin: 0 !important; padding: 0 !important; }
+  .mg-flow[data-tab="global"] > [data-fold-key]:not(.mg-fold),
+  .mg-flow-sub > [data-fold-key]:not(.mg-fold) { flex: 1 1 100%; margin-top: 6px; margin-bottom: 6px; }
   /* Single-form tabs: one centred column at a readable measure instead
      of full-width slider rows. */
   .mg-flow[data-tab="layer1"] > *,
@@ -455,6 +594,10 @@
 @media (min-width: 641px) {
   .mg-root {
     display: grid;
+    /* UI prototype stage 2 / E: a fourth column on the right holds the
+       settings corner; it spans the scene + sheet rows and is 0px
+       while the corner is closed (--mg-track-settings, AppRootLayout),
+       so the closed geometry is exactly the stage-1 geometry. */
     grid-template-areas:
       "top top top top"
       "palette palette palette palette"
@@ -873,6 +1016,71 @@
   contain-intrinsic-size: auto 44px;
 }
 
+/* UI prototype stage 2 / E + I: the settings corner.
+   ≤640px: the stage-5 overlay form (the deck is an overlay there, no
+   grid). ≥641px: a grid child in the root's `settings` column (see
+   the stage-1 grid block), a glass panel like the other open edges;
+   the scene cell shrinks beside it. Layout inside: search bar on top,
+   category nav on the left, content pane on the right. */
+.mg-settings-page {
+  position: absolute;
+  inset: 0;
+  z-index: 90;
+}
+.mg-settings-body { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+.mg-settings-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  flex-shrink: 0;
+  padding: 6px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.mg-settings-nav-group { display: contents; }
+@media (min-width: 641px) {
+  .mg-settings-page {
+    position: relative;
+    inset: auto;
+    grid-area: settings;
+    margin: 0 12px 0 0;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    z-index: 50;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .mg-settings-body { flex-direction: row; }
+  .mg-settings-nav {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    width: 176px;
+    gap: 0;
+    padding: 10px 8px 16px;
+    overflow-y: auto;
+    border-bottom: 0;
+    border-right: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .mg-settings-nav-group { display: block; }
+}
+/* I: two columns when the content pane is wide enough. A container
+   query on the pane itself (not the viewport), because the pane width
+   depends on the corner column (clamp(560px, 46vw, 860px)) minus the
+   nav: two columns from 600px of pane width, i.e. viewports from about
+   1700px; narrower panes keep one readable column. Blocks that are
+   long-form or tables (workspaces list, user parameters, extensions,
+   notes) span both columns. */
+.mg-settings-pane { container-type: inline-size; }
+@container (min-width: 600px) {
+  .mg-settings-cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 32px;
+    align-items: start;
+  }
+  .mg-settings-cols > .mg-settings-span { grid-column: 1 / -1; }
+}
+
 /* ==========================================================================
    UI shell stage 6 (2026-12-02, prototype): the finish — visual density
    reflection, binary monochrome by token thresholding, HUD bright-scene
@@ -928,6 +1136,7 @@
 }
 .mg-deck[data-mono="binary"] h3 { color: #ffffff; }
 .mg-deck[data-mono="binary"] .mg-h { background: #000000; }
+.mg-deck[data-mono="binary"] .mg-sheet .mg-h { background: transparent; border-bottom-color: #ffffff; }
 .mg-deck[data-mono="binary"] :is(
   [class~="text-white/20"], [class~="text-white/25"], [class~="text-white/30"],
   [class~="text-white/35"], [class~="text-white/40"], [class~="text-white/42"],
@@ -986,3 +1195,80 @@
    blend is on the wrap elements so value + label invert together. */
 .mg-hud-value-wrap, .mg-hud-toast { mix-blend-mode: difference; }
 .mg-hud-value, .mg-hud-label, .mg-hud-toast-name, .mg-hud-toast-sub { text-shadow: none; }
+
+/* ==========================================================================
+   UI prototype stage 1 (2026-12-14, isolated copy ~/uiproto/project).
+   B: stowed strips without frame. At ≥641px a stowed edge
+   (.mg-edge-stowed, set by controlPanelChrome on the collapsed
+   branches only) drops the panel frame — border, radius, shadow,
+   backdrop blur and the glass background — and keeps a single hairline
+   on its canvas-facing side plus its text / chevron. The strips shrink
+   and the stowed grid tracks in AppRootLayout shrink with them
+   (top 28px, rail 26px, shelf 26px, transport 26px; strip + margins).
+   mix-blend-mode: difference keeps the white text legible on a white
+   or light root background (same technique as the HUD below).
+   Open panels are untouched. Below 641px none of this applies (the
+   class has no rules there), so the mobile strips are unchanged.
+   ========================================================================== */
+@media (min-width: 641px) {
+  .mg-deck .mg-edge.mg-edge-stowed {
+    border-color: transparent;
+    border-radius: 0;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background-image: none !important;
+    background-color: transparent;
+    mix-blend-mode: difference;
+  }
+  .mg-deck .mg-edge.mg-edge-stowed button { padding: 0; }
+  .mg-deck .mg-edge.mg-edge-stowed .mg-stowed-hide { display: none; }
+  /* top: 5 + 18 + 5 = 28px track */
+  .mg-deck .mg-topbar.mg-edge-stowed {
+    height: 18px;
+    margin: 5px 12px;
+    border-bottom-color: rgba(255, 255, 255, 0.14);
+  }
+  /* rail: 6 + 16 + 4 = 26px track */
+  .mg-deck .mg-rail.mg-edge-stowed {
+    width: 16px;
+    margin: 6px 4px 6px 6px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    border-right-color: rgba(255, 255, 255, 0.14);
+  }
+  /* shelf: 4 + 16 + 6 = 26px track */
+  .mg-deck .mg-shelf-anchor.mg-shelf-anchor-closed {
+    width: 16px;
+    margin: 6px 6px 6px 4px;
+  }
+  .mg-deck .mg-shelf-handle.mg-edge-stowed {
+    gap: 6px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    border-left-color: rgba(255, 255, 255, 0.14);
+  }
+  /* transport: 4 + 16 + 6 = 26px track */
+  .mg-deck .mg-transportbar.mg-edge-stowed {
+    height: 16px;
+    margin: 4px 12px 6px;
+    border-top-color: rgba(255, 255, 255, 0.14);
+  }
+}
+
+/* D: the header's second row. Below 641px it is always shown with the
+   header (no hover there) and wraps like row 1 does under B6 案A, so
+   every control stays reachable with no horizontal scroll. */
+@media (max-width: 640px) {
+  .mg-deck .mg-topbar-row2 {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 36px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  .mg-deck .mg-topbar-row2 > .mg-topbar-actions {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+}

@@ -27,6 +27,7 @@ import {
 } from '../lib/controlDescriptions';
 import { CONTROL_KEY_DESCRIPTIONS_EN, getControlDescriptionEn } from '../lib/controlDescriptionsEn';
 import { catalogDescription, useT, useUiLanguage } from '../lib/i18n';
+import { FoldVertical, UnfoldVertical } from 'lucide-react';
 
 const FOLD_STORAGE_KEY = 'kalokagathia.folds.v1';
 type FoldMap = Record<string, boolean>;
@@ -37,6 +38,43 @@ const loadFolds = (): FoldMap => {
     return {};
   }
 };
+
+/** UI prototype stage 8 / item 4: the level-1 fold heads of the sheet.
+ *  Besides the section headers (h3 with tracking-widest), a top-level
+ *  block of the flow (a direct child of .mg-flow / .mg-flow-sub that
+ *  holds no such header — e.g. Sequence, User Parameters) whose first
+ *  element is (or starts with) a short tracking-widest title becomes
+ *  foldable too: that first row is the head, the block the fold
+ *  container (data-mg-fold-box). Before this, those blocks could
+ *  not be folded, so "close all" left them open. */
+const collectFoldHeads = (root: HTMLElement): HTMLElement[] => {
+  const heads = Array.from(root.querySelectorAll('h3')).filter((h) =>
+    (h.className || '').includes('tracking-widest'),
+  ) as HTMLElement[];
+  Array.from(root.querySelectorAll<HTMLElement>('.mg-flow, .mg-flow-sub')).forEach((flow) => {
+    Array.from(flow.children).forEach((child) => {
+      if (!(child instanceof HTMLElement) || child.classList.contains('mg-flow-sub')) return;
+      if (child.children.length < 2) return;
+      if (heads.some((h) => child.contains(h))) return;
+      const first = child.firstElementChild as HTMLElement | null;
+      const title = [first, (first?.firstElementChild as HTMLElement | null) ?? null].find(
+        (el) => el && (el.className || '').toString().includes('tracking-widest'),
+      );
+      const text = (first?.textContent || '').trim();
+      if (!first || !title || !text || text.length > 60) return;
+      child.dataset.mgFoldBox = '1';
+      // The head is the block's whole first row (the title row, with
+      // any switch it carries), so the fold glyph sits at the row end.
+      heads.push(first);
+    });
+  });
+  return heads;
+};
+/** The container a level-1 head folds. */
+const foldContainerOf = (h: HTMLElement): HTMLElement | null =>
+  (h.closest('section') as HTMLElement | null)
+  || (h.closest('[data-mg-fold-box]') as HTMLElement | null)
+  || (h.parentElement as HTMLElement | null);
 
 // TD §7 stage 1: per-tab panel/graph view. Only the audio tab
 // has a graph view in this stage; the choice is remembered.
@@ -404,17 +442,18 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
     const root = rootRef.current;
     if (!root) return;
     const folds = loadFolds();
-    const heads = Array.from(root.querySelectorAll('h3')).filter((h) =>
-      (h.className || '').includes('tracking-widest'),
-    );
-    heads.forEach((h, i) => {
-      const container = (h.closest('section') as HTMLElement | null) || (h.parentElement as HTMLElement | null);
+    const heads = collectFoldHeads(root);
+    heads.forEach((h) => {
+      const container = foldContainerOf(h);
       if (!container) return;
       h.classList.add('mg-h');
       const keep = Array.from(container.children).find((c) => c === h || c.contains(h));
       if (keep) (keep as HTMLElement).classList.add('mg-keep');
       const key = activeTab + '|' + (h.textContent || '').trim();
-      const open = key in folds ? folds[key] : i === 0;
+      // UI prototype stage 8 / item 4: stowed by default — every
+      // section starts folded until the user opens it (the choice is
+      // remembered per tab + title, as before). Was: first one open.
+      const open = key in folds ? folds[key] : false;
       container.classList.toggle('mg-fold', !open);
       container.dataset.foldKey = key;
     });
@@ -423,19 +462,19 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
     //     Coverage Completion, post-stack boxes, deck boxes),
     // (b) grid axis groups whose first child is a col-span label (Wind / Bias…),
     // (c) border-t blocks with an uppercase label header (Nearby Connections…).
-    const markSub = (container: HTMLElement, titleEl: HTMLElement, keepEl: HTMLElement, subKey: string, indexInSection: number) => {
+    const markSub = (container: HTMLElement, titleEl: HTMLElement, keepEl: HTMLElement, subKey: string) => {
       titleEl.classList.add('mg-h2');
       keepEl.classList.add('mg-keep2');
-      const open = subKey in folds ? folds[subKey] : indexInSection === 0;
+      // Stage 8 / item 4: sub-blocks start folded too (was: first open).
+      const open = subKey in folds ? folds[subKey] : false;
       container.classList.toggle('mg-fold2', !open);
       container.dataset.foldKey2 = subKey;
     };
     heads.forEach((h) => {
-      const section = (h.closest('section') as HTMLElement | null) || (h.parentElement as HTMLElement | null);
+      const section = foldContainerOf(h);
       if (!section) return;
       const sectionTitle = (h.textContent || '').trim();
       const claimed = new Set<HTMLElement>();
-      let subIndex = 0;
       const candidates: { container: HTMLElement; titleEl: HTMLElement; keepEl: HTMLElement; title: string }[] = [];
       // (a) bordered rounded boxes
       Array.from(section.querySelectorAll('div')).forEach((box) => {
@@ -483,8 +522,7 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
           return true;
         })
         .forEach((c) => {
-          markSub(c.container, c.titleEl, c.keepEl, activeTab + '|' + sectionTitle + '|' + c.title, subIndex);
-          subIndex += 1;
+          markSub(c.container, c.titleEl, c.keepEl, activeTab + '|' + sectionTitle + '|' + c.title);
         });
     });
   }, [activeTab]);
@@ -703,9 +741,13 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
       }
       return;
     }
-    const h = (e.target as HTMLElement).closest('h3.mg-h') as HTMLElement | null;
+    const h = (e.target as HTMLElement).closest('.mg-h') as HTMLElement | null;
     if (!h) return;
-    const container = (h.closest('section') as HTMLElement | null) || (h.parentElement as HTMLElement | null);
+    // Stage 8 / item 4: a control inside a head (e.g. the Sequence
+    // on/off switch in its title row) works as itself, not as a fold.
+    const control = (e.target as HTMLElement).closest('button, input, select, textarea, a, label');
+    if (control && control !== h && h.contains(control)) return;
+    const container = foldContainerOf(h);
     if (!container) return;
     const nowFolded = container.classList.toggle('mg-fold');
     const key = container.dataset.foldKey;
@@ -751,47 +793,40 @@ export const ControlPanelContent: React.FC<ControlPanelContentProps> = (props) =
           Public exhibition mode: scene parameters and sequence editing are locked. You can still load, morph, play, and export.
         </div>
       )}
-      <div className="mb-4 flex w-full flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            const root = rootRef.current;
-            if (!root) return;
-            const folds = loadFolds();
-            Array.from(root.querySelectorAll('h3')).filter((h) => (h.className || '').includes('tracking-widest')).forEach((h) => {
-              folds[activeTab + '|' + (h.textContent || '').trim()] = true;
-            });
-            Array.from(root.querySelectorAll('[data-fold-key2]')).forEach((el) => {
-              const k = (el as HTMLElement).dataset.foldKey2;
-              if (k) folds[k] = true;
-            });
-            try { localStorage.setItem(FOLD_STORAGE_KEY, JSON.stringify(folds)); } catch { /* storage unavailable */ }
-            applyFolds();
-          }}
-          className="rounded-md px-3 py-1.5 text-[10px] tracking-wider text-[#a3a3a3] transition-colors hover:bg-white/[0.08] hover:text-white"
-        >
-          すべて開く
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            const root = rootRef.current;
-            if (!root) return;
-            const folds = loadFolds();
-            Array.from(root.querySelectorAll('h3')).filter((h) => (h.className || '').includes('tracking-widest')).forEach((h) => {
-              folds[activeTab + '|' + (h.textContent || '').trim()] = false;
-            });
-            Array.from(root.querySelectorAll('[data-fold-key2]')).forEach((el) => {
-              const k = (el as HTMLElement).dataset.foldKey2;
-              if (k) folds[k] = false;
-            });
-            try { localStorage.setItem(FOLD_STORAGE_KEY, JSON.stringify(folds)); } catch { /* storage unavailable */ }
-            applyFolds();
-          }}
-          className="rounded-md px-3 py-1.5 text-[10px] tracking-wider text-[#a3a3a3] transition-colors hover:bg-white/[0.08] hover:text-white"
-        >
-          {t('tabs.closeAll')}
-        </button>
+      <div className="mb-4 flex w-full flex-wrap items-center gap-1">
+        {/* UI prototype stage 8 / item 1: open all / close all are icons
+            (were the captions すべて開く / Close all, in two languages);
+            the name stays text in title and aria-label. Stage 8 / item
+            4: they cover every fold head (collectFoldHeads), so close
+            all now also folds Sequence / User Parameters. */}
+        {([true, false] as const).map((open) => (
+          <button
+            key={open ? 'open' : 'close'}
+            type="button"
+            data-testid={open ? 'sheet-open-all' : 'sheet-close-all'}
+            onClick={() => {
+              const root = rootRef.current;
+              if (!root) return;
+              const folds = loadFolds();
+              collectFoldHeads(root).forEach((h) => {
+                folds[activeTab + '|' + (h.textContent || '').trim()] = open;
+              });
+              Array.from(root.querySelectorAll('[data-fold-key2]')).forEach((el) => {
+                const k = (el as HTMLElement).dataset.foldKey2;
+                if (k) folds[k] = open;
+              });
+              try { localStorage.setItem(FOLD_STORAGE_KEY, JSON.stringify(folds)); } catch { /* storage unavailable */ }
+              applyFolds();
+            }}
+            className="flex h-7 w-7 items-center justify-center text-white/45 transition-colors hover:text-white/85"
+            title={open ? t('play.shelf.openAll') : t('tabs.closeAll')}
+            aria-label={open ? t('play.shelf.openAll') : t('tabs.closeAll')}
+          >
+            {open
+              ? <UnfoldVertical size={15} strokeWidth={1.5} aria-hidden="true" />
+              : <FoldVertical size={15} strokeWidth={1.5} aria-hidden="true" />}
+          </button>
+        ))}
         {activeTab === 'audio' && (
           <span className="flex items-center gap-1 rounded-md bg-[#171717] p-1" title={t('tabs.audioViewTitle')}>
             {(['panel', 'graph'] as TabView[]).map((view) => (

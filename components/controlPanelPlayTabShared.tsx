@@ -8,9 +8,10 @@ export const SectionTitle: React.FC<{ icon: React.ReactNode; children: React.Rea
 
 export const TAB_SHORT_LABELS: Record<string, string> = {
   global: 'Main',
-  layer1: 'L1',
-  layer2: 'L2',
-  layer3: 'L3',
+  // UI prototype stage 3 / F: layers are called "Layer N" everywhere.
+  layer1: 'Layer 1',
+  layer2: 'Layer 2',
+  layer3: 'Layer 3',
   ambient: 'Amb',
   audio: 'FX',
 };

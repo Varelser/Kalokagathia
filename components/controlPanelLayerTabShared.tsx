@@ -16,7 +16,8 @@ import {
 
 export const SharedLayerTabContent: React.FC<SharedLayerTabContentProps> = ({ layerIndex, config, lockedPanelClass, updateConfig, updateLayerArray, updateMotionArray, updatePositionArray }) => {
   const layerName = `Layer ${layerIndex}`;
-  const layerShortName = `L${layerIndex}`;
+  // UI prototype stage 3 / F: "Layer N" (was "LN"), one name for the layer.
+  const layerShortName = `Layer ${layerIndex}`;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const read = <T = any>(suffix: string) => config[getLayerKey(layerIndex, suffix)] as T;
   const write = (suffix: string, value: unknown) => updateConfig(getLayerKey(layerIndex, suffix) as never, value as never);

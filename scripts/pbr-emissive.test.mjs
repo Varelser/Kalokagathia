@@ -129,7 +129,7 @@ const uni = (cfg, mutate) => {
 // ---- (5) registry ----
 {
   const reg = JSON.parse(readFileSync(join(ROOT, 'lib', 'keyRegistry', 'key_registry.json'), 'utf8'));
-  check('registry holds 2018 keys', reg.keyCount === 2018 && reg.keys.length === 2018, `${reg.keyCount}`); // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
+  check('registry holds 2018 keys', reg.keyCount === 2020 && reg.keys.length === 2020, `${reg.keyCount}`); // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys
   const names = reg.keys.map((k) => k.key);
   for (const k of ['gpgpuPbrEmissive', 'gpgpuPbrEmissiveColor', 'gpgpuPbrEmissiveIntensity']) {
     check(`registry has ${k}`, names.includes(k));

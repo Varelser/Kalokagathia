@@ -6,6 +6,8 @@ import {
   ControlPanelShelf,
   ControlPanelTopBar,
   ControlPanelTransportBar,
+  EdgeCloseButton,
+  EdgePinButton,
   MG_EDGE_PANEL_CLASS,
   getTabTier,
   getTabsForTier,
@@ -74,7 +76,9 @@ import {
  * and can be pinned open; the default is all-closed and the stage-1
  * kalokagathia.edges.v1 key is no longer read (branch-1 decision
  * (i)). Pin state persists in kalokagathia.edgePins.v1, owned by
- * AppRootLayout like the rest of the shell state.
+ * AppRootLayout like the rest of the shell state. UI prototype stage 4 /
+ * item 5: one store for all pins, sheet included (lib/shellPinStore.ts,
+ * kalokagathia.edgePins.v2).
  */
 
 /**
@@ -159,6 +163,20 @@ export interface ControlPanelShellProps {
   pinnedEdges: ShellEdgeState;
   onTogglePin: (key: keyof ShellEdgeState) => void;
   onEdgeHoverChange: (edge: ShellHoverEdge, hovering: boolean) => void;
+  /** UI prototype stage 1 / A + K: open / close an edge independently
+   *  of its pin. Desktop: transient open (folds when the pointer goes
+   *  back to the canvas); close also releases the pin. ≤640px: the
+   *  stage-1 click semantics (pin / isOpen).
+   *  UI prototype stage 4 / item 2: `origin` marks where a sheet open
+   *  came from; a keyboard-origin sheet is not auto-folded. Omitted =
+   *  inferred by the root from the latest keydown / pointerdown. */
+  onOpenEdge: (edge: ShellHoverEdge, origin?: 'keyboard' | 'pointer') => void;
+  onCloseEdge: (edge: ShellHoverEdge) => void;
+  /** UI prototype stage 1 / A: the sheet's effective open state
+   *  (pinned isOpen OR hovered / transiently opened). */
+  sheetOpen: boolean;
+  /** UI prototype stage 1 / D: whether the header's second row shows. */
+  headerRow2: boolean;
   /** UI shell stage 3c: the top panel (camera / background groups)
    *  under the always bar; owned by AppRootLayout because it sizes
    *  the top grid track. */
@@ -186,6 +204,13 @@ export interface ControlPanelShellProps {
    *  to be a floating pill mounted by the layout root itself).
    *  No config key is involved. */
   rendererRef: React.RefObject<THREE.WebGLRenderer | null>;
+  /** UI prototype stage 2 / I: the sheet's content-fitted height in
+   *  px (desktop, no user-dragged height). The root caps it at the
+   *  former fixed default (30dvh), so the sheet only ever shrinks to
+   *  its content; null = not measured (falls back to 30dvh).
+   *  (settingsOpen / onSettingsOpenChange are declared above —
+   *  SETTINGS-PAGE-TRACK.) */
+  onSheetAutoHeightChange: (px: number | null) => void;
 }
 
 export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShellProps }> = (props) => {
@@ -202,6 +227,15 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // hover and pin toggles back through the same prop.
   const edges = props.shell.edges;
   const togglePin = props.shell.onTogglePin;
+  // UI prototype stage 1 / A: every command that used to pin the sheet
+  // open (setIsOpen(true)) now opens it transiently through the root;
+  // the pin itself is the sheet's own pin button. The ref keeps
+  // callbacks with empty dependency lists current.
+  const openSheet = React.useCallback((origin?: 'keyboard' | 'pointer') => props.shell.onOpenEdge('sheet', origin), [props.shell.onOpenEdge]);
+  const closeSheet = React.useCallback(() => props.shell.onCloseEdge('sheet'), [props.shell.onCloseEdge]);
+  const openSheetRef = React.useRef(openSheet);
+  openSheetRef.current = openSheet;
+  const sheetOpen = props.shell.sheetOpen;
   // Detail-sheet height override (null = CSS default 30dvh / 45dvh).
   const sheetHeightVh = props.shell.sheetHeightVh;
   const setSheetHeightVh = props.shell.onSheetHeightVhChange;
@@ -410,6 +444,13 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     runDeckTransition(() => selectTier(tier));
   };
 
+  // #304-3 composition (landing judgment (a)): the prototype's
+  // stage 3 / H sheet Export tab is NOT taken. It was the receiving
+  // half of moving the export cluster out of the shelf; the shelf
+  // keeps the cluster (ControlPanelFooter with the stream widget
+  // under it) in the product form pinned by stream-widget-shelf, so
+  // rendering the same footer here as well would duplicate it.
+
   const jumpToTab = (tab: typeof activeTab) => {
     const needed = getTabTier(tab);
     const rank = { play: 0, design: 1, lab: 2 } as const;
@@ -450,6 +491,9 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // AppRootLayout and arrives through the shell prop (at ≥641px the
   // page takes a grid track, so the layout root sizes it); the
   // setters below keep their stage-5 call sites unchanged.
+  // (UI prototype stage 2 / E: the same move seen from the deck
+  // side — every existing opener below keeps calling
+  // setSettingsOpen.)
   const settingsOpen = props.shell.settingsOpen;
   const setSettingsOpen = props.shell.onSettingsOpenChange;
   const baselineRef = React.useRef<{ id: string | null; snap: Record<string, unknown> } | null>(null);
@@ -550,7 +594,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
       }
       const validTabs = getTabsForTier('lab').map((t) => t.id);
       if ((validTabs as string[]).includes(entry.ui.activeTab)) {
-        setIsOpen(true);
+        props.shell.onOpenEdge('sheet');
         jumpToTabRef.current?.(entry.ui.activeTab as ControlPanelTab);
       }
       persistWorkspaces({ ...workspaceDict, current: name });
@@ -585,7 +629,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   const dispatchReveal = React.useCallback(
     (detail: { key?: string; tab: ControlPanelTab; label: string }) => {
       setSettingsOpen(false);
-      setIsOpen(true);
+      openSheetRef.current();
       jumpToTabRef.current?.(detail.tab);
       (window as unknown as Record<string, unknown>).__mgPendingReveal = { ...detail, at: Date.now() };
       window.dispatchEvent(new CustomEvent('kalokagathia:reveal-setting', { detail }));
@@ -860,6 +904,9 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // for that edge (focus opens an edge for keyboard users; blur to
   // outside the edge releases it, with the root's delayed close).
   const makeEdgeFx = (edge: ShellHoverEdge): EdgeFxProps => ({
+    // UI prototype stage 1 / K: marks the edge element for the root's
+    // pointer watcher (close-suppression release, transient sheet fold).
+    'data-mg-edge': edge,
     // REVIEW2 S5/B-11: on touch-primary devices the synthesized
     // enter/pointer events of a tap must not raise the deck's hover
     // state (no leave follows them there); the root's edge hover-open
@@ -920,17 +967,26 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // instead of peeking the sheet.
   const transportFx = makeEdgeFx('transport');
   const deckFaded = !deckActive;
-  // The sheet is rendered only while pinned open (App-owned isOpen);
-  // the stage-2 bottom-hover peek is removed (BOTTOMBAR-STOW).
-  const sheetVisible = isOpen;
+  // UI prototype stage 1 / A: the sheet renders while effectively open
+  // (pinned isOpen OR hovered / transiently opened, root-computed).
+  const sheetVisible = sheetOpen;
+  // The 詳細 control in the transport reports hover for the sheet edge,
+  // so resting on it opens the sheet (desktop; the root ignores hover
+  // below 641px). It carries its own data-mg-edge so the root's
+  // pointer watcher treats it as part of the sheet edge.
+  const sheetTriggerFx = {
+    'data-mg-edge': 'sheet',
+    onMouseEnter: () => props.shell.onEdgeHoverChange('sheet', true),
+    onMouseLeave: () => props.shell.onEdgeHoverChange('sheet', false),
+  };
 
   const handleSelectBarTab = (tab: typeof activeTab) => {
-    if (isOpen) {
+    if (sheetOpen) {
       runDeckTransition(() => setActiveTab(tab));
     } else {
       // Opening the sheet changes the layout: no View Transition
       // (stage-1 decision 6) — the grid track transition animates.
-      setIsOpen(true);
+      openSheet();
       setActiveTab(tab);
     }
   };
@@ -945,14 +1001,18 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // focus is on the canvas / page body.
   const shortcutStateRef = React.useRef({
     activePresetId: props.activePresetId,
-    isOpen,
+    sheetOpen,
+    openSheet,
+    closeSheet,
     onLoadPreset: handleLoadPresetRecorded,
     presets: props.presets,
     togglePlay: props.togglePlay,
   });
   shortcutStateRef.current = {
     activePresetId: props.activePresetId,
-    isOpen,
+    sheetOpen,
+    openSheet,
+    closeSheet,
     onLoadPreset: handleLoadPresetRecorded,
     presets: props.presets,
     togglePlay: props.togglePlay,
@@ -988,12 +1048,16 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
       if (event.key === 'f' || event.key === 'F') {
         toggleFullscreen();
       } else if (event.key === 'b' || event.key === 'B') {
-        setIsOpen(!shortcutStateRef.current.isOpen);
+        // UI prototype stage 1 / A: B opens transiently / closes.
+        // Stage 4 / item 2: a B-key open is keyboard-origin, so the
+        // root does not auto-fold it (only B / close / Esc close it).
+        if (state.sheetOpen) state.closeSheet();
+        else state.openSheet('keyboard');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setIsOpen]);
+  }, []);
 
   // D-06 idea 1 (Sugi 2026-12-01): operation commands are palette
   // search targets too. Every `run` below is the exact handler the
@@ -1002,7 +1066,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // UI language); keywords carry both languages' terms.
   const paletteCommands: PaletteCommand[] = [
     { id: 'settings', title: tShell('palette.cmdSettings'), keywords: 'settings config 設定 せってい セッティング', run: () => setSettingsOpen(true) },
-    { id: 'node-graph', title: tShell('palette.cmdNodeGraph'), keywords: 'node graph wiring pipeline ノードグラフ 配線', run: () => { setIsOpen(true); jumpToTab('play'); } },
+    { id: 'node-graph', title: tShell('palette.cmdNodeGraph'), keywords: 'node graph wiring pipeline ノードグラフ 配線', run: () => { openSheet(); jumpToTab('play'); } },
     { id: 'camera-background', title: tShell('palette.cmdCameraBackground'), keywords: 'camera background カメラ 背景', run: () => props.shell.onToggleTopPanel() },
     { id: 'undo', title: tShell('palette.cmdUndo'), keywords: 'undo 元に戻す アンドゥ', run: () => props.onUndoConfig?.() },
     { id: 'redo', title: tShell('palette.cmdRedo'), keywords: 'redo やり直す リドゥ', run: () => props.onRedoConfig?.() },
@@ -1010,6 +1074,44 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     { id: 'embed', title: tShell('palette.cmdEmbed'), keywords: 'embed iframe 埋め込み コード', run: () => { void handleCopyEmbed(); } },
     { id: 'stream', title: tShell('palette.cmdStream'), keywords: 'stream obs url 配信', run: () => { void handleCopyStream(); } },
   ];
+
+  /* UI prototype stage 2 / I: content-fitted default sheet height.
+   * The fixed 30dvh default left the lower half of the sheet empty
+   * when a tab's content is one row. While the sheet is open on a
+   * desktop width and the user has NOT dragged a height
+   * (sheetHeightVh == null), measure the natural content height —
+   * chrome (resize grip + tab strip) plus the content's own extent,
+   * which does not depend on the track height — and report it to the
+   * root, which caps it at the former 30dvh. The measurement runs in a
+   * short settle window after open / tab / mode changes only (lazy
+   * sections mount within it); folding sections afterwards does NOT
+   * resize the sheet, so the canvas does not jump while working. */
+  const sheetRef = React.useRef<HTMLDivElement>(null);
+  const reportSheetAutoHeight = props.shell.onSheetAutoHeightChange;
+  React.useEffect(() => {
+    if (!sheetOpen || sheetHeightVh != null) return undefined;
+    if (!window.matchMedia('(min-width: 641px)').matches) return undefined;
+    const measure = () => {
+      const sheet = sheetRef.current;
+      const panel = sheet?.querySelector<HTMLElement>('.mg-sheet-panel');
+      const scroll = panel?.querySelector<HTMLElement>('.mg-content-scroll');
+      if (!panel || !scroll) return;
+      const scrollRect = scroll.getBoundingClientRect();
+      let contentBottom = 0;
+      for (const child of Array.from(scroll.children) as HTMLElement[]) {
+        if (getComputedStyle(child).position === 'fixed') continue;
+        const rect = child.getBoundingClientRect();
+        const marginBottom = parseFloat(getComputedStyle(child).marginBottom) || 0;
+        contentBottom = Math.max(contentBottom, rect.bottom + marginBottom - scrollRect.top + scroll.scrollTop);
+      }
+      const padBottom = parseFloat(getComputedStyle(scroll).paddingBottom) || 0;
+      const chrome = panel.getBoundingClientRect().height - scroll.clientHeight;
+      const natural = Math.ceil(chrome + contentBottom + padBottom);
+      if (natural > 0) reportSheetAutoHeight(Math.max(112, natural));
+    };
+    const timers = [0, 120, 400, 900].map((ms) => window.setTimeout(measure, ms));
+    return () => timers.forEach((id) => window.clearTimeout(id));
+  }, [sheetOpen, sheetHeightVh, activeTab, deckMode, reportSheetAutoHeight]);
 
   return (
     <div
@@ -1025,7 +1127,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
       }
       className={`mg-deck pointer-events-none absolute inset-0 z-50 flex flex-col gap-2 p-2 text-white sm:p-3 ${edges.header ? 'mg-header-open' : ''}`}
     >
-      <CommandPalette isOpen={props.shell.paletteOpen} onOpenChange={props.shell.onPaletteOpenChange} onVisibleCountChange={props.shell.onPaletteVisibleCountChange} presets={props.presets} commands={paletteCommands} onLoadPreset={handleLoadPresetRecorded} onJumpToTab={(tab) => { setIsOpen(true); jumpToTab(tab); }} onRevealParameter={(entry) => { (window as unknown as { __mgPendingReveal?: unknown }).__mgPendingReveal = { ...entry, at: Date.now() }; window.dispatchEvent(new CustomEvent('kalokagathia:reveal-setting', { detail: entry })); }} />
+      <CommandPalette isOpen={props.shell.paletteOpen} onOpenChange={props.shell.onPaletteOpenChange} onVisibleCountChange={props.shell.onPaletteVisibleCountChange} presets={props.presets} commands={paletteCommands} onLoadPreset={handleLoadPresetRecorded} onJumpToTab={(tab) => { openSheet(); jumpToTab(tab); }} onRevealParameter={(entry) => { (window as unknown as { __mgPendingReveal?: unknown }).__mgPendingReveal = { ...entry, at: Date.now() }; window.dispatchEvent(new CustomEvent('kalokagathia:reveal-setting', { detail: entry })); }} />
       <ControlPanelTopBar
         activePresetName={activePresetName}
         collapsed={!edges.header}
@@ -1040,13 +1142,16 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         onShare={() => { void handleShare(); }}
         onCopyEmbed={() => { void handleCopyEmbed(); }}
         onCopyStream={() => { void handleCopyStream(); }}
-        onToggleCollapsed={() => togglePin('header')}
+        onOpen={() => props.shell.onOpenEdge('header')}
+        onClose={() => props.shell.onCloseEdge('header')}
+        onTogglePin={() => togglePin('header')}
         pinned={props.shell.pinnedEdges.header}
+        row2={props.shell.headerRow2}
         shareNote={shareNote}
         tier={panelTier}
         topPanelOpen={props.shell.topPanelOpen}
         onToggleTopPanel={props.shell.onToggleTopPanel}
-        onOpenNodeGraph={() => { setIsOpen(true); jumpToTab('play'); }}
+        onOpenNodeGraph={() => { openSheet(); jumpToTab('play'); }}
         onViewModeSelect={handleViewModeSelect}
         updateConfig={updateConfig}
         canRedo={props.canRedoConfig ?? false}
@@ -1071,7 +1176,9 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
           glossBoost={glossBoost}
           isPlaying={props.isPlaying}
           onSelectTab={handleSelectBarTab}
-          onToggleCollapsed={() => togglePin('rail')}
+          onOpen={() => props.shell.onOpenEdge('rail')}
+          onClose={() => props.shell.onCloseEdge('rail')}
+          onTogglePin={() => togglePin('rail')}
           pinned={props.shell.pinnedEdges.rail}
           tier={panelTier}
           updateConfig={updateConfig}
@@ -1089,7 +1196,9 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
           onLoadPreset={handleLoadPresetRecorded}
           onLoadGeneratedPreset={handleLoadGeneratedPresetRecorded}
           onSave={props.onSave}
-          onToggleOpen={() => togglePin('shelf')}
+          onOpen={() => props.shell.onOpenEdge('shelf')}
+          onClose={() => props.shell.onCloseEdge('shelf')}
+          onTogglePin={() => togglePin('shelf')}
           open={edges.shelf}
           pinned={props.shell.pinnedEdges.shelf}
           presets={props.presets}
@@ -1102,7 +1211,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         />
       </div>
       {sheetVisible && (
-        <div {...sheetFx} className={`mg-sheet w-full shrink-0 ${mgFadeClass(deckFaded)}`}>
+        <div {...sheetFx} className={`mg-sheet w-full shrink-0 ${mgFadeClass(deckFaded)}`} ref={sheetRef}>
           <div style={mgGlassStyle(glossBoost)} className={`mg-sheet-panel mg-panel-open ${MG_EDGE_PANEL_CLASS} flex w-full flex-col`}>
               <div
                 id="sheet-resize-handle"
@@ -1146,6 +1255,12 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                     {tab.label}
                   </button>
                 ))}
+                {/* UI prototype stage 1 / K: pin and close are separate
+                    controls; the pin keeps the sheet open (App-owned
+                    isOpen), close folds it and releases the pin. */}
+                <span className="flex-1" />
+                <EdgePinButton testid="sheet-pin" pinned={isOpen} onToggle={() => setIsOpen(!isOpen)} />
+                <EdgeCloseButton testid="sheet-close" direction="down" onClose={closeSheet} />
               </div>
               <ControlPanelContent
                 activeTab={activeTab}
@@ -1303,7 +1418,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
       )}
       <ControlPanelTransportBar
         config={config}
-        expanded={isOpen}
+        expanded={sheetOpen}
         faded={deckFaded}
         fx={transportFx}
         open={props.shell.transportOpen}
@@ -1312,7 +1427,8 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         isPublicLibrary={isPublicLibrary}
         onRandomize={props.onRandomize}
         onReset={props.onReset}
-        onToggleExpanded={() => setIsOpen(!isOpen)}
+        onToggleExpanded={() => (sheetOpen ? closeSheet() : openSheet())}
+        sheetTriggerFx={sheetTriggerFx}
         togglePlay={props.togglePlay}
         updateConfig={updateConfig}
       />
@@ -1323,7 +1439,10 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
           drawn content must never be hidden); at ≤640px it keeps
           the full-screen overlay form. Either way it stays INSIDE
           the deck root, so the appearance settings (font /
-          monochrome) apply to it too. Closed with × / Esc. */}
+          monochrome) apply to it too. Closed with × / Esc.
+          (UI prototype stage 2 / E: the same corner — at ≥641px the
+          deck root is display:contents and the corner is a grid
+          child in its own `settings` column, styles.css.) */}
       {settingsOpen && (
         <ControlPanelSettingsPage
           config={config}

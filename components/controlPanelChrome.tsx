@@ -8,8 +8,6 @@ import {
   ChevronUp,
   Circle,
   Clapperboard,
-  ClipboardCopy,
-  Code,
   Download,
   ExternalLink,
   Globe,
@@ -23,14 +21,14 @@ import {
   Moon,
   Music,
   Pause,
+  Pin,
   PictureInPicture2,
   Play,
   Plus,
   Redo2,
-  RefreshCw,
+  RotateCcw,
   Scan,
   Settings,
-  Share2,
   Shuffle,
   SlidersHorizontal,
   Sparkles,
@@ -75,11 +73,15 @@ import {
 } from '../lib/captureExport';
 
 export const CONTROL_PANEL_TABS: { id: ControlPanelTab; icon: LucideIcon; label: string; shortLabel: string; description: string }[] = [
-  { id: 'play', icon: SlidersHorizontal, label: 'Play', shortLabel: 'Play', description: 'Pick a preset, bend it with macro knobs, and see the expression map.' },
+  // UI prototype stage 3 / F: the `play` tab is named "Home" so the
+  // word "Play" belongs to the transport verb only (tab id unchanged,
+  // nothing persisted changes); the tier formerly labelled "Play" is
+  // "Simple". Layers are called "Layer N" everywhere (no "L1").
+  { id: 'play', icon: SlidersHorizontal, label: 'Home', shortLabel: 'Home', description: 'Pick a preset, bend it with macro knobs, and see the expression map.' },
   { id: 'global', icon: Globe, label: 'Main', shortLabel: 'Main', description: 'Presets, sequence flow, export, and global display controls.' },
-  { id: 'layer1', icon: Layers, label: 'Layer 1', shortLabel: 'L1', description: 'Primary point cloud density, source layout, and motion tuning.' },
-  { id: 'layer2', icon: Zap, label: 'Layer 2', shortLabel: 'L2', description: 'Secondary reactive structure, lines, and physics-driven accents.' },
-  { id: 'layer3', icon: Sparkles, label: 'Layer 3', shortLabel: 'L3', description: 'Tertiary detail field, auxiliary sparks, and fine motion shaping.' },
+  { id: 'layer1', icon: Layers, label: 'Layer 1', shortLabel: 'Layer 1', description: 'Primary point cloud density, source layout, and motion tuning.' },
+  { id: 'layer2', icon: Zap, label: 'Layer 2', shortLabel: 'Layer 2', description: 'Secondary reactive structure, lines, and physics-driven accents.' },
+  { id: 'layer3', icon: Sparkles, label: 'Layer 3', shortLabel: 'Layer 3', description: 'Tertiary detail field, auxiliary sparks, and fine motion shaping.' },
   { id: 'ambient', icon: Haze, label: 'Ambient', shortLabel: 'Amb', description: 'Atmosphere, supporting particles, and space-filling texture.' },
   { id: 'audio', icon: Music, label: 'Audio FX', shortLabel: 'FX', description: 'Audio input, analysis, routing, and reactive deformation controls.' },
   // The AI tab's description is intentionally empty here: the render
@@ -102,7 +104,7 @@ export type PanelTier = 'play' | 'design' | 'lab';
  *  lib/i18n wherever a gloss is rendered — the same ID-keeping shape
  *  as the generation axis glosses (play.* glossId). */
 export const PANEL_TIERS: { id: PanelTier; label: string; gloss: UiStringId }[] = [
-  { id: 'play', label: 'Play', gloss: 'chrome.tierPlayGloss' },
+  { id: 'play', label: 'Simple', gloss: 'chrome.tierPlayGloss' },
   { id: 'design', label: 'Design', gloss: 'chrome.tierDesignGloss' },
   { id: 'lab', label: 'Lab', gloss: 'chrome.tierLabGloss' },
 ];
@@ -137,6 +139,8 @@ export function getTabsForTier(tier: PanelTier) {
  * tint sampled from the scene behind the deck.
  */
 export interface EdgeFxProps {
+  /** UI prototype stage 1 / K: edge marker for the root's pointer watcher. */
+  'data-mg-edge'?: string;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
   onPointerDown: () => void;
@@ -153,6 +157,87 @@ export const mgGlassStyle = (glossBoost: number): React.CSSProperties => ({
 
 export const mgFadeClass = (faded: boolean): string =>
   `transition-opacity duration-500 ${faded ? 'opacity-[0.22]' : 'opacity-100'}`;
+
+/**
+ * UI prototype stage 1 / B: marker class for the stowed strips. At
+ * ≥641px styles.css strips the frame (border, radius, shadow, blur,
+ * glass background) and shrinks the strip, leaving a hairline and text
+ * only; below 641px the class has no rules, so the mobile strips are
+ * unchanged. The panel class itself is untouched (open panels keep
+ * their glass surface).
+ */
+export const MG_EDGE_STOWED_CLASS = 'mg-edge-stowed';
+
+/**
+ * UI prototype stage 1 / K: the pin is its own control, separate from
+ * open / close. Text-like (no box): an outlined pin at low contrast,
+ * tilted, while unpinned; a filled, upright pin in the accent colour
+ * with a "PINNED" caption while pinned, so the state reads at a
+ * glance and is never mistaken for a close chevron.
+ */
+export const EdgePinButton: React.FC<{
+  pinned: boolean;
+  onToggle: () => void;
+  testid: string;
+  /** Formerly hid the "Pinned" caption on narrow edges. UI prototype
+   *  stage 8 / item 1: the caption is retired everywhere (the pin icon,
+   *  filled + upright, carries the state), so this is now a no-op kept
+   *  for the existing call sites. */
+  compact?: boolean;
+  className?: string;
+}> = ({ pinned, onToggle, testid, className = 'flex' }) => {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      data-testid={testid}
+      aria-pressed={pinned}
+      onClick={onToggle}
+      className={`${className} shrink-0 items-center gap-1 px-1 py-1 text-[10px] uppercase tracking-[0.14em] transition-colors ${
+        // UI prototype stage 3 / J: no accent colour — pinned reads by
+        // full white + fill + upright + caption, unpinned by 40% white.
+        pinned ? 'font-semibold text-white hover:text-white/85' : 'text-white/40 hover:text-white/85'
+      }`}
+      title={pinned ? t('common.unpin') : t('common.pin')}
+      aria-label={pinned ? t('common.unpin') : t('common.pin')}
+    >
+      <Pin
+        size={13}
+        strokeWidth={1.5}
+        className={`transition-transform ${pinned ? 'rotate-0' : 'rotate-45'}`}
+        fill={pinned ? 'currentColor' : 'none'}
+        aria-hidden="true"
+      />
+    </button>
+  );
+};
+
+/**
+ * UI prototype stage 1 / K: the close (fold) control. It always folds
+ * the edge now and releases its pin; the chevron points the way the
+ * edge folds. Text-like, no box.
+ */
+export const EdgeCloseButton: React.FC<{
+  onClose: () => void;
+  testid: string;
+  direction: 'up' | 'down' | 'left' | 'right';
+  title?: string;
+}> = ({ onClose, testid, direction, title }) => {
+  const t = useT();
+  const Icon = direction === 'up' ? ChevronUp : direction === 'down' ? ChevronDown : direction === 'left' ? ChevronLeft : ChevronRight;
+  return (
+    <button
+      type="button"
+      data-testid={testid}
+      onClick={onClose}
+      className="flex shrink-0 items-center justify-center px-1 py-1 text-white/55 transition-colors hover:text-white"
+      title={title ?? t('chrome.collapse')}
+      aria-label={title ?? t('chrome.collapse')}
+    >
+      <Icon size={15} strokeWidth={1.5} aria-hidden="true" />
+    </button>
+  );
+};
 
 /**
  * UI shell stage 3c: a text-only segment control for the top bar —
@@ -233,10 +318,14 @@ export const ControlPanelTopBar: React.FC<{
   /** Stream URL copy (Phase 8): the OBS Browser Source URL for the
    *  current scene. Optional, same pattern as onCopyEmbed. */
   onCopyStream?: () => void;
-  onToggleCollapsed: () => void;
-  /** UI shell stage 2: whether this edge is pinned open (the toggle
-   *  button now toggles the pin, not a plain collapse). */
+  /** UI prototype stage 1 / K: open, close and pin are separate. */
+  onOpen: () => void;
+  onClose: () => void;
+  onTogglePin: () => void;
+  /** UI shell stage 2: whether this edge is pinned open. */
   pinned: boolean;
+  /** UI prototype stage 1 / D: whether the second row shows. */
+  row2: boolean;
   shareNote: string;
   tier: PanelTier;
   /** UI shell stage 3c: the top panel (camera / background groups). */
@@ -274,8 +363,11 @@ export const ControlPanelTopBar: React.FC<{
   onShare,
   onCopyEmbed,
   onCopyStream,
-  onToggleCollapsed,
+  onOpen,
+  onClose,
+  onTogglePin,
   pinned,
+  row2,
   shareNote,
   tier,
   topPanelOpen,
@@ -294,35 +386,45 @@ export const ControlPanelTopBar: React.FC<{
   const effectiveEngines = React.useMemo(() => summarizeExecutionEngines(config), [config]);
   if (collapsed) {
     return (
-      <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-topbar ${MG_EDGE_PANEL_CLASS} ${mgFadeClass(faded)} flex h-7 shrink-0 items-center gap-2 px-3`}>
-        <span className="h-1.5 w-1.5 rounded-full bg-[#9cffc1]" aria-hidden="true" />
+      <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-topbar ${MG_EDGE_PANEL_CLASS} ${MG_EDGE_STOWED_CLASS} ${mgFadeClass(faded)} flex h-7 shrink-0 items-center gap-2 px-3`}>
+        {/* UI prototype stage 3 / J: the status dot is white (was green). */}
+        <span className="h-1.5 w-1.5 rounded-full bg-white/80" aria-hidden="true" />
         <span className="text-[10px] font-light uppercase tracking-[0.2em] text-white/70">Kalokagathia</span>
         <span className="flex-1" />
         <button
           type="button"
           data-testid="top-expand"
-          onClick={onToggleCollapsed}
-          className="flex items-center justify-center rounded-md p-1 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+          onClick={onOpen}
+          className="flex items-center justify-center p-1 text-white/55 transition-colors hover:text-white"
           title={t('chrome.openHeader')}
+          aria-label={t('chrome.openHeader')}
         >
-          <ChevronDown size={14} />
+          <ChevronDown size={14} strokeWidth={1.5} aria-hidden="true" />
         </button>
       </div>
     );
   }
   return (
     <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-topbar ${MG_EDGE_PANEL_CLASS} ${mgFadeClass(faded)} flex shrink-0 flex-col`}>
-      <div className="flex h-10 items-center gap-2 px-3 sm:px-4">
+      {/* UI prototype stage 1 / D — row 1: title, the loaded preset name,
+          tier, Basic/Pro, 3D/2D (plus the fold control).
+          UI prototype stage 4 / item 1 (decided): the preset name stays
+          on row 1 at every width (it was md-only). It uses the text-only
+          vocabulary of the bar — the TextSeg caption form (9px uppercase,
+          white 35%) followed by the name as plain 11px text — with no
+          box, no fill and no icon. */}
+      <div className="mg-topbar-row1 flex h-10 items-center gap-2 px-3 sm:px-4">
       <div className="flex shrink-0 items-center gap-2">
-        <span className="h-1.5 w-1.5 rounded-full bg-[#9cffc1]" aria-hidden="true" />
+        <span className="h-1.5 w-1.5 rounded-full bg-white/80" aria-hidden="true" />
         <span className="hidden text-[10px] uppercase tracking-[0.18em] text-white/45 min-[420px]:block">
           {isPublicLibrary ? 'Exhibition' : 'Studio'}
         </span>
         <span className="text-xs font-light uppercase tracking-[0.2em] text-white/80">Kalokagathia</span>
       </div>
       {activePresetName && (
-        <div className="hidden min-w-0 max-w-[170px] shrink truncate text-[11px] tracking-wider text-white/50 md:block" title={activePresetName}>
-          {activePresetName}
+        <div data-testid="top-preset" className="flex min-w-0 max-w-[120px] shrink items-center gap-1 sm:max-w-[220px]" title={`${t('chrome.presetHudLabel')}: ${activePresetName}`}>
+          <span className="mr-0.5 hidden shrink-0 text-[9px] uppercase tracking-[0.14em] text-white/35 min-[420px]:inline">{t('chrome.presetHudLabel')}</span>
+          <span data-testid="top-preset-name" className="min-w-0 truncate text-[11px] tracking-wider text-white/70">{activePresetName}</span>
         </div>
       )}
       <div className="mg-topbar-scroll flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
@@ -353,7 +455,18 @@ export const ControlPanelTopBar: React.FC<{
             { value: 'orthographic', label: '2D', testid: 'top-view-2d' },
           ]}
         />
-        <TopSegDivider />
+      </div>
+      {pinned && !row2 && (
+        <Pin size={11} fill="currentColor" className="shrink-0 text-white/80" aria-label={t('common.unpin')} />
+      )}
+      <EdgeCloseButton testid="top-collapse" direction="up" onClose={onClose} />
+      </div>
+      {/* UI prototype stage 1 / D — row 2 (hover): execution, quality,
+          node graph, camera/background, search, workspace, settings,
+          undo/redo, share, embed, stream, pin. */}
+      {row2 && (
+      <div data-testid="top-row2" className="mg-topbar-row2 flex h-9 items-center gap-2 border-t border-white/[0.06] px-3 sm:px-4">
+      <div className="mg-topbar-scroll flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
         <TextSeg
           caption={t('chrome.captionExecution')}
           title={t('chrome.backendTitle')}
@@ -383,13 +496,12 @@ export const ControlPanelTopBar: React.FC<{
             { value: 'cinematic', label: 'Cinematic', testid: 'top-quality-cinematic' },
           ]}
         />
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
+        <TopSegDivider />
         <button
           type="button"
           data-testid="top-node-graph"
           onClick={onOpenNodeGraph}
-          className="hidden px-1 py-1 text-[11px] tracking-wider text-white/55 transition-colors hover:text-white md:block"
+          className="hidden shrink-0 px-1 py-1 text-[11px] tracking-wider text-white/55 transition-colors hover:text-white md:block"
           title={t('chrome.nodeGraphTitle')}
         >
           {t('chrome.nodeGraph')}
@@ -399,7 +511,7 @@ export const ControlPanelTopBar: React.FC<{
           data-testid="top-panel-toggle"
           aria-expanded={topPanelOpen}
           onClick={onToggleTopPanel}
-          className={`flex items-center gap-0.5 px-1 py-1 text-[11px] tracking-wider transition-colors hover:text-white ${
+          className={`flex shrink-0 items-center gap-0.5 px-1 py-1 text-[11px] tracking-wider transition-colors hover:text-white ${
             topPanelOpen ? 'font-semibold text-white underline decoration-white/70 underline-offset-4' : 'text-white/55'
           }`}
           title={t('chrome.cameraBackgroundTitle')}
@@ -407,12 +519,16 @@ export const ControlPanelTopBar: React.FC<{
           {t('chrome.cameraBackground')}
           {topPanelOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
         </button>
-        {shareNote && <span className="hidden text-[10px] tracking-wider text-emerald-300/90 lg:inline">{shareNote}</span>}
+      </div>
+      {/* UI prototype stage 3 / G: every action here is text-only (TextSeg vocabulary: 45% white, brighter on hover; no box, no hover fill). */}
+      <div className="mg-topbar-actions flex shrink-0 items-center gap-1.5">
+        {/* UI prototype stage 3 / J: the result note is white (was emerald); brightness + its own position carry it. */}
+        {shareNote && <span data-testid="top-share-note" className="hidden text-[10px] font-semibold tracking-wider text-white/90 lg:inline">{shareNote}</span>}
         <button
           type="button"
           data-testid="top-search"
           onClick={() => window.dispatchEvent(new CustomEvent('kalokagathia:open-palette'))}
-          className="flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+          className="flex items-center justify-center p-1.5 text-white/55 transition-colors hover:text-white"
           title={t('chrome.searchTitle')}
         >
           <Search size={14} />
@@ -432,7 +548,7 @@ export const ControlPanelTopBar: React.FC<{
               type="button"
               data-testid="top-settings"
               onClick={onOpenSettings}
-              className="flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+              className="flex items-center justify-center p-1.5 text-white/55 transition-colors hover:text-white"
               title={t('chrome.settingsTitle')}
             >
               <Settings size={14} />
@@ -445,7 +561,7 @@ export const ControlPanelTopBar: React.FC<{
             data-testid="top-undo"
             onClick={onUndo}
             disabled={!canUndo}
-            className="flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-white/75"
+            className="flex items-center justify-center p-1.5 text-white/55 transition-colors hover:text-white disabled:cursor-default disabled:opacity-30 disabled:hover:text-white/55"
             title={t('chrome.undoTitle')}
           >
             <Undo2 size={14} />
@@ -457,7 +573,7 @@ export const ControlPanelTopBar: React.FC<{
             data-testid="top-redo"
             onClick={onRedo}
             disabled={!canRedo}
-            className="flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-white/75"
+            className="flex items-center justify-center p-1.5 text-white/55 transition-colors hover:text-white disabled:cursor-default disabled:opacity-30 disabled:hover:text-white/55"
             title={t('chrome.redoTitle')}
           >
             <Redo2 size={14} />
@@ -467,22 +583,20 @@ export const ControlPanelTopBar: React.FC<{
           type="button"
           data-testid="top-share"
           onClick={onShare}
-          className="flex items-center justify-center gap-1.5 rounded-md bg-[#171717] px-2.5 py-1.5 text-[10px] tracking-wider text-white/75 transition-colors hover:bg-[#f5f5f5] hover:text-black"
+          className="flex shrink-0 items-center justify-center px-1 py-1 text-[11px] tracking-wider text-white/45 transition-colors hover:text-white/85"
           title={t('chrome.shareTitle')}
         >
-          <Share2 size={13} />
-          <span className="hidden sm:inline">{t('chrome.share')}</span>
+          {t('chrome.share')}
         </button>
         {onCopyEmbed && (
           <button
             type="button"
             data-testid="top-embed"
             onClick={onCopyEmbed}
-            className="flex items-center justify-center gap-1.5 rounded-md bg-[#171717] px-2.5 py-1.5 text-[10px] tracking-wider text-white/75 transition-colors hover:bg-[#f5f5f5] hover:text-black"
+            className="flex shrink-0 items-center justify-center px-1 py-1 text-[11px] tracking-wider text-white/45 transition-colors hover:text-white/85"
             title={t('chrome.embedTitle')}
           >
-            <Code size={13} />
-            <span className="hidden sm:inline">{t('chrome.embed')}</span>
+            {t('chrome.embed')}
           </button>
         )}
         {onCopyStream && (
@@ -490,25 +604,16 @@ export const ControlPanelTopBar: React.FC<{
             type="button"
             data-testid="top-stream"
             onClick={onCopyStream}
-            className="flex items-center justify-center gap-1.5 rounded-md bg-[#171717] px-2.5 py-1.5 text-[10px] tracking-wider text-white/75 transition-colors hover:bg-[#f5f5f5] hover:text-black"
+            className="flex shrink-0 items-center justify-center px-1 py-1 text-[11px] tracking-wider text-white/45 transition-colors hover:text-white/85"
             title={t('chrome.streamTitle')}
           >
-            <Clapperboard size={13} />
-            <span className="hidden sm:inline">{t('chrome.stream')}</span>
+            {t('chrome.stream')}
           </button>
         )}
-        <button
-          type="button"
-          data-testid="top-collapse"
-          aria-pressed={pinned}
-          onClick={onToggleCollapsed}
-          className={`flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white ${pinned ? 'bg-white/15 text-white' : ''}`}
-          title={pinned ? t('common.unpin') : t('common.pin')}
-        >
-          <ChevronUp size={15} />
-        </button>
+        <EdgePinButton testid="top-pin" pinned={pinned} onToggle={onTogglePin} />
       </div>
       </div>
+      )}
       {topPanelOpen && (
         <div
           data-testid="top-panel"
@@ -590,9 +695,13 @@ export const ControlPanelTopBar: React.FC<{
 
 /**
  * LEFT edge — the vertical rail (~52px). The tier-filtered tab switch
- * (PLAY / MAIN / L1 / L2 / L3 / Ambient / Audio FX / AI) as icon+label
- * buttons, and at its bottom the platform utility cluster from the tech
- * batch (Wake Lock, Document PiP, Fullscreen) plus the cinema toggle.
+ * (Home / MAIN / Layer 1 / Layer 2 / Layer 3 / Ambient / Audio FX / AI)
+ * as icon+label buttons, and at its bottom the platform utility cluster
+ * from the tech batch (Wake Lock, Document PiP, Fullscreen) plus the
+ * cinema toggle. UI prototype stage 4 / item 3 (decided): the stage-3 F
+ * removal of the rail tab list is withdrawn — the rail selects tabs as
+ * it did at the end of stage 2; the sheet's own tab strip stays too.
+ * The labels are the stage-3 unified names (tab.shortLabel).
  * Collapsed it shrinks to a slim strip with a restore chevron. On small
  * screens it is a compact icon strip (labels hidden).
  */
@@ -605,12 +714,15 @@ export const ControlPanelRail: React.FC<{
   glossBoost: number;
   isPlaying: boolean;
   onSelectTab: (tab: ControlPanelTab) => void;
-  onToggleCollapsed: () => void;
+  /** UI prototype stage 1 / K: open, close and pin are separate. */
+  onOpen: () => void;
+  onClose: () => void;
+  onTogglePin: () => void;
   /** UI shell stage 2: whether this edge is pinned open. */
   pinned: boolean;
   tier: PanelTier;
   updateConfig: UpdateConfig;
-}> = ({ activeTab, collapsed, config, faded, fx, glossBoost, isPlaying, onSelectTab, onToggleCollapsed, pinned, tier, updateConfig }) => {
+}> = ({ activeTab, collapsed, config, faded, fx, glossBoost, isPlaying, onSelectTab, onOpen, onClose, onTogglePin, pinned, tier, updateConfig }) => {
   const t = useT();
   // Platform tech batch (2026-11-13): wake lock follows playback, the PiP
   // button mirrors the canvas into a Document PiP window, and the
@@ -634,35 +746,38 @@ export const ControlPanelRail: React.FC<{
   };
   if (collapsed) {
     return (
-      <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-rail ${MG_EDGE_PANEL_CLASS} ${mgFadeClass(faded)} flex w-[26px] shrink-0 flex-col items-center py-2`}>
+      <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-rail ${MG_EDGE_PANEL_CLASS} ${MG_EDGE_STOWED_CLASS} ${mgFadeClass(faded)} flex w-[26px] shrink-0 flex-col items-center py-2`}>
         <button
           type="button"
           data-testid="rail-expand"
-          onClick={onToggleCollapsed}
-          className="flex items-center justify-center rounded-md p-1 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+          onClick={onOpen}
+          className="flex items-center justify-center p-1 text-white/55 transition-colors hover:text-white"
           title={t('chrome.openRail')}
+          aria-label={t('chrome.openRail')}
         >
-          <ChevronRight size={14} />
+          <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" />
         </button>
       </div>
     );
   }
+  // UI prototype stage 3 / G: utility toggles in the text-only
+  // vocabulary — on = full white with an underline bar, off = 45%
+  // white; no filled box.
   const utilityButtonClass = (active: boolean) =>
-    `flex items-center justify-center rounded-md p-2 transition-colors ${
-      active ? 'bg-[#f5f5f5] text-black' : 'text-white/75 hover:bg-[#f5f5f5] hover:text-black'
+    `flex items-center justify-center border-b p-2 transition-colors ${
+      active ? 'border-white/70 text-white' : 'border-transparent text-white/45 hover:text-white/85'
     }`;
   return (
     <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-rail ${MG_EDGE_PANEL_CLASS} ${mgFadeClass(faded)} flex w-10 shrink-0 flex-col items-center gap-1 py-2 min-[641px]:w-[52px]`}>
-      <button
-        type="button"
-        data-testid="rail-collapse"
-        aria-pressed={pinned}
-        onClick={onToggleCollapsed}
-        className={`mb-1 flex shrink-0 items-center justify-center rounded-md p-1 text-white/60 transition-colors hover:bg-white/10 hover:text-white ${pinned ? 'bg-white/15 text-white' : ''}`}
-        title={pinned ? t('common.unpin') : t('common.pin')}
-      >
-        <ChevronLeft size={14} />
-      </button>
+      {/* UI prototype stage 1 / K: pin and fold side by side; the
+          pin is compact here (the rail is too narrow for a caption —
+          the filled accent pin is the pinned cue). */}
+      <div className="mb-1 flex shrink-0 items-center justify-center gap-0">
+        <EdgePinButton testid="rail-pin" compact className="hidden min-[641px]:flex" pinned={pinned} onToggle={onTogglePin} />
+        <EdgeCloseButton testid="rail-collapse" direction="left" onClose={onClose} />
+      </div>
+      {/* UI prototype stage 4 / item 3: the stage-2 rail tab list,
+          restored as it was (stage-3 F withdrawn). */}
       {/* The tab list scrolls inside the rail when the middle row is
           short (detail sheet open, Lab tier shows eight tabs); the
           utility cluster below stays pinned and always reachable. */}
@@ -707,7 +822,7 @@ export const ControlPanelRail: React.FC<{
             updateConfig('cameraDistance', next);
             publishHud({ kind: 'zoom', label: t('chrome.zoomLabel'), value: `${hudZoomPercent(next)}%` });
           }}
-          className="flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+          className="flex items-center justify-center p-1.5 text-white/55 transition-colors hover:text-white"
           title={t('chrome.zoomInTitle')}
         >
           <Plus size={14} />
@@ -723,7 +838,7 @@ export const ControlPanelRail: React.FC<{
             updateConfig('cameraDistance', next);
             publishHud({ kind: 'zoom', label: t('chrome.zoomLabel'), value: `${hudZoomPercent(next)}%` });
           }}
-          className="flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+          className="flex items-center justify-center p-1.5 text-white/55 transition-colors hover:text-white"
           title={t('chrome.zoomOutTitle')}
         >
           <Minus size={14} />
@@ -735,7 +850,7 @@ export const ControlPanelRail: React.FC<{
             updateConfig('cameraDistance', 60);
             publishHud({ kind: 'zoom', label: t('chrome.zoomLabel'), value: '100%' });
           }}
-          className="flex items-center justify-center rounded-md p-1.5 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+          className="flex items-center justify-center p-1.5 text-white/45 transition-colors hover:text-white"
           title={t('chrome.zoomResetTitle')}
         >
           <Scan size={13} />
@@ -780,7 +895,7 @@ export const ControlPanelRail: React.FC<{
           type="button"
           data-testid="cinema-toggle"
           onClick={() => window.dispatchEvent(new CustomEvent('kalokagathia:toggle-cinema'))}
-          className="flex items-center justify-center rounded-md p-2 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+          className="flex items-center justify-center border-b border-transparent p-2 text-white/45 transition-colors hover:text-white/85"
           title={t('chrome.viewingModeTitle')}
         >
           <Clapperboard size={16} />
@@ -832,26 +947,47 @@ const MacroStrip: React.FC<{
       className={`mg-macro-scroll flex min-w-0 flex-1 items-center gap-4 overflow-x-auto px-1 ${isPublicLibrary ? 'pointer-events-none opacity-50' : ''}`}
       title={t('chrome.macroTitle')}
     >
-      {MACRO_DEFINITIONS.map((definition) => (
-        <label
-          key={definition.id}
-          className="flex shrink-0 items-center gap-2"
-          title={t('chrome.macroRangeTitle', { label: definition.label, gloss: definition.gloss, low: definition.lowLabel, high: definition.highLabel })}
-        >
-          <span className="text-[9px] uppercase tracking-[0.14em] text-white/50">{definition.label}</span>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
-            value={getMacroValue(config, definition)}
-            data-testid={`transport-macro-${definition.id}`}
-            aria-label={`${definition.label} · ${definition.gloss}`}
-            onChange={(event) => applyMacro(definition.id, Number(event.target.value))}
-            className="w-[72px]"
-          />
-        </label>
-      ))}
+      {MACRO_DEFINITIONS.map((definition) => {
+        const position = getMacroValue(config, definition);
+        return (
+          <label
+            key={definition.id}
+            className="group flex shrink-0 items-center gap-1.5"
+            title={t('chrome.macroRangeTitle', { label: definition.label, gloss: definition.gloss, low: definition.lowLabel, high: definition.highLabel })}
+          >
+            <span className="text-[9px] uppercase tracking-[0.1em] text-white/45 transition-colors group-hover:text-white/85 group-focus-within:text-white">{definition.label}</span>
+            {/* UI prototype stage 8 / item 2: the round-knob slider is
+                rebuilt in the bar's thin-line monochrome form (styles.css
+                .mg-macro-range): a 1px line whose filled part (white
+                85%) shows the position, and a 2px vertical tick as the
+                thumb. It stays a native range input, so the hit area
+                (24px tall, the whole 72px width as before), pointer drag and keyboard
+                (arrows ±1%, Home / End) are kept; Shift + arrow moves
+                ±10%. The value shows only while operating, in the
+                auto-dismiss HUD (on grab and on every move). */}
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={position}
+              data-testid={`transport-macro-${definition.id}`}
+              aria-label={`${definition.label} · ${definition.gloss}`}
+              aria-valuetext={`${Math.round(position * 100)}%`}
+              onChange={(event) => applyMacro(definition.id, Number(event.target.value))}
+              onPointerDown={() => publishHud({ kind: 'value', label: definition.label, value: `${Math.round(position * 100)}%` })}
+              onKeyDown={(event) => {
+                if (!event.shiftKey || (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft' && event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+                event.preventDefault();
+                const delta = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 0.1 : -0.1;
+                applyMacro(definition.id, Math.min(1, Math.max(0, Math.round((position + delta) * 100) / 100)));
+              }}
+              className="mg-macro-range w-[72px]"
+              style={{ '--mg-fill': `${Math.round(position * 1000) / 10}%` } as React.CSSProperties}
+            />
+          </label>
+        );
+      })}
     </div>
   );
 };
@@ -882,9 +1018,16 @@ export const ControlPanelTransportBar: React.FC<{
   isPublicLibrary: boolean;
   /** BOTTOMBAR-STOW: effective open state (root-owned). */
   open: boolean;
+  /** (#304-3 composition: the prototype stage 4 / item 6 stream
+   *  row and its onCopyStream prop are not taken — the stream
+   *  relocation is unit #310; the top bar keeps its own copy.) */
   onRandomize: () => void;
   onReset: () => void;
   onToggleExpanded: () => void;
+  /** UI prototype stage 1 / A: hover handlers for the 詳細 control
+   *  (it reports hover for the sheet edge, so resting on it opens
+   *  the sheet on desktop). */
+  sheetTriggerFx?: { 'data-mg-edge': string; onMouseEnter: () => void; onMouseLeave: () => void };
   togglePlay: () => void;
   updateConfig: UpdateConfig;
 }> = ({
@@ -899,29 +1042,41 @@ export const ControlPanelTransportBar: React.FC<{
   onRandomize,
   onReset,
   onToggleExpanded,
+  sheetTriggerFx,
   togglePlay,
   updateConfig,
 }) => {
   const t = useT();
+  // (#304-3 composition: UI prototype stage 1 / C's stream row in
+  // this band is not taken — the recorder stays in the shelf, unit
+  // #310 owns the relocation. The bar always shows the macro strip.)
   if (!open) {
     return (
-      <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-transportbar ${MG_EDGE_PANEL_CLASS} ${mgFadeClass(faded)} flex h-[18px] shrink-0 items-center gap-2 px-3 sm:px-4`}>
+      <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-transportbar ${MG_EDGE_PANEL_CLASS} ${MG_EDGE_STOWED_CLASS} ${mgFadeClass(faded)} flex h-[18px] shrink-0 items-center gap-2 px-3 sm:px-4`}>
         <button
           type="button"
           onClick={togglePlay}
           data-testid="transport-play-toggle"
-          className={`flex shrink-0 items-center justify-center gap-1.5 font-semibold transition-colors ${
+          data-stopped={isPlaying ? undefined : 'true'}
+          className={`flex shrink-0 items-center justify-center px-1 transition-colors ${
+            // UI prototype stage 3 / J: stopped no longer turns red.
+            // Stage 8 / item 1: icon only — the icon shows the action
+            // (Pause while playing, Play while stopped); stopped, the
+            // Play icon blinks (mg-stopped-blink). The name stays text
+            // for assistive tech (aria-label) and hover (title).
             isPlaying
               ? 'text-white/85 hover:text-white'
-              : 'text-red-400 hover:text-red-300'
+              : 'text-white hover:text-white/85'
           }`}
           title={isPlaying ? 'Pause' : 'Play'}
+          aria-label={isPlaying ? 'Pause' : 'Play'}
         >
-          {isPlaying ? <Pause size={12} /> : <Play size={12} />}
-          <span className="text-[10px] uppercase">{isPlaying ? 'Pause' : 'Play'}</span>
+          {isPlaying
+            ? <Pause size={12} strokeWidth={1.5} aria-hidden="true" />
+            : <Play size={12} strokeWidth={1.5} className="mg-stopped-blink" aria-hidden="true" />}
         </button>
         <span className="flex-1" />
-        <ChevronUp size={12} className="shrink-0 text-white/40" aria-hidden="true" />
+        <ChevronUp size={12} strokeWidth={1.5} className="shrink-0 text-white/40" aria-hidden="true" />
       </div>
     );
   }
@@ -930,45 +1085,62 @@ export const ControlPanelTransportBar: React.FC<{
     <button
       onClick={togglePlay}
       data-testid="transport-play-toggle"
-      className={`flex shrink-0 items-center justify-center gap-1.5 rounded-md px-3 py-2 font-semibold transition-colors ${
+      data-stopped={isPlaying ? undefined : 'true'}
+      // UI prototype stage 8 / item 1: the stage-3 G exception (the
+      // play/pause button kept a white box as the primary operation) is
+      // overridden by the bar rebuild — no fill, no frame, monochrome
+      // thin-line icon like the rest of the bar. The icon names the
+      // action: Pause (two bars) while playing, Play (triangle) while
+      // stopped; stopped, the icon blinks (mg-stopped-blink) at full
+      // white. Slightly larger than the other bar icons as the primary
+      // control; the hit area stays button-sized by padding.
+      className={`flex h-9 w-9 shrink-0 items-center justify-center transition-colors ${
         isPlaying
-          ? 'bg-[#f5f5f5] text-black hover:bg-[#262626] hover:text-white'
-          : 'bg-red-500/80 text-white hover:bg-red-500'
+          ? 'text-white/85 hover:text-white'
+          : 'text-white hover:text-white/85'
       }`}
       title={isPlaying ? 'Pause' : 'Play'}
+      aria-label={isPlaying ? 'Pause' : 'Play'}
     >
-      {isPlaying ? <Pause size={15} /> : <Play size={15} />}
-      <span className="hidden text-[11px] uppercase sm:inline">{isPlaying ? 'Pause' : 'Play'}</span>
+      {isPlaying
+        ? <Pause size={18} strokeWidth={1.5} aria-hidden="true" />
+        : <Play size={18} strokeWidth={1.5} className="mg-stopped-blink" aria-hidden="true" />}
     </button>
     <button
       onClick={onRandomize}
       disabled={isPublicLibrary}
       data-testid="transport-randomize"
-      className="flex shrink-0 items-center justify-center rounded-md bg-[#171717] p-2 text-white/75 transition-colors hover:bg-[#f5f5f5] hover:text-black disabled:cursor-not-allowed disabled:opacity-30"
-      title={isPublicLibrary ? 'Locked in public build' : 'Randomize'}
+      // UI prototype stage 8 / item 1: icon (was the text label).
+      className="flex h-8 w-8 shrink-0 items-center justify-center text-white/45 transition-colors hover:text-white/85 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:text-white/45"
+      title={isPublicLibrary ? t('transport.lockedPublic') : `${t('transport.shuffle')} — ${t('transport.shuffleTitle')}`}
+      aria-label={t('transport.shuffle')}
     >
-      <Shuffle size={16} />
+      <Shuffle size={15} strokeWidth={1.5} aria-hidden="true" />
     </button>
     <button
       onClick={onReset}
       disabled={isPublicLibrary}
       data-testid="transport-reset"
-      className="flex shrink-0 items-center justify-center rounded-md bg-[#171717] p-2 text-white/75 transition-colors hover:bg-[#f5f5f5] hover:text-black disabled:cursor-not-allowed disabled:opacity-30"
-      title={isPublicLibrary ? 'Locked in public build' : 'Reset'}
+      className="flex h-8 w-8 shrink-0 items-center justify-center text-white/45 transition-colors hover:text-white/85 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:text-white/45"
+      title={isPublicLibrary ? t('transport.lockedPublic') : `${t('transport.reset')} — ${t('transport.resetTitle')}`}
+      aria-label={t('transport.reset')}
     >
-      <RefreshCw size={16} />
+      <RotateCcw size={15} strokeWidth={1.5} aria-hidden="true" />
     </button>
     <MacroStrip config={config} isPublicLibrary={isPublicLibrary} updateConfig={updateConfig} />
     <button
       type="button"
+      {...sheetTriggerFx}
       data-testid="sheet-toggle"
       aria-expanded={expanded}
       onClick={onToggleExpanded}
-      className="flex shrink-0 items-center justify-center gap-1 rounded-md p-2 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+      // UI prototype stage 8 / item 1: icon only (the 詳細 / たたむ
+      // caption is retired); the chevron points where the sheet goes.
+      className={`flex h-8 w-8 shrink-0 items-center justify-center transition-colors ${expanded ? 'text-white' : 'text-white/55 hover:text-white'}`}
       title={expanded ? t('chrome.collapseSheetTitle') : t('chrome.expandSheetTitle')}
+      aria-label={expanded ? t('chrome.collapse') : t('chrome.details')}
     >
-      {expanded ? <ChevronDown size={18} /> : <ChevronUp size={18} />}
-      <span className="hidden text-[11px] tracking-wider sm:inline">{expanded ? t('chrome.collapse') : t('chrome.details')}</span>
+      {expanded ? <ChevronDown size={18} strokeWidth={1.5} aria-hidden="true" /> : <ChevronUp size={18} strokeWidth={1.5} aria-hidden="true" />}
     </button>
   </div>
   );
@@ -985,6 +1157,8 @@ export const ControlPanelTransportBar: React.FC<{
  * carries the recording indicator (red dot + elapsed) while a
  * stream recording is in progress. On small screens the open panel
  * becomes a near-full-width overlay drawer (styles.css).
+ * (#304-3 composition: UI prototype stage 3 / H's move of the export
+ * cluster into the sheet is not taken — see ControlPanel.tsx.)
  */
 export const ControlPanelShelf: React.FC<{
   activePresetId: string | null;
@@ -996,12 +1170,14 @@ export const ControlPanelShelf: React.FC<{
   onLoadPreset: (presetId: string) => void;
   onLoadGeneratedPreset?: (presetId: string) => Promise<boolean>;
   onSave: () => void;
-  onToggleOpen: () => void;
+  /** UI prototype stage 1 / K: open, close and pin are separate. */
+  onOpen: () => void;
+  onClose: () => void;
+  onTogglePin: () => void;
   open: boolean;
   /** UI shell stage 2: whether this edge is pinned open. */
   pinned: boolean;
   presets: PresetRecord[];
-  updateConfig: UpdateConfig;
   /** UI shell stage 3a: the user tab hosts the existing user
    *  presets block (public build only, same guard as the Main tab). */
   userPresets?: UseUserPresetsResult;
@@ -1009,6 +1185,7 @@ export const ControlPanelShelf: React.FC<{
   /** D-06 idea 2: re-apply targets for the favorites tab. */
   onApplyMode: (mode: 'perspective' | 'orthographic') => void;
   onApplyMacro: (macroId: string, position: number) => void;
+  updateConfig: UpdateConfig;
   /** STREAM-WIDGET-SHELF (2026-12-10): the scene renderer ref.
    *  The shelf owns the canvas stream state (the section in the
    *  export cluster below renders it, and the stowed handle shows
@@ -1026,16 +1203,18 @@ export const ControlPanelShelf: React.FC<{
   onLoadPreset,
   onLoadGeneratedPreset,
   onSave,
-  onToggleOpen,
+  onOpen,
+  onClose,
+  onTogglePin,
   open,
   pinned,
   presets,
-  updateConfig,
   userPresets,
   formatPresetDate,
   onApplyMode,
   onApplyMacro,
   rendererRef,
+  updateConfig,
 }) => {
   const t = useT();
   // STREAM-WIDGET-SHELF: the canvas stream state (recording engine
@@ -1112,12 +1291,12 @@ export const ControlPanelShelf: React.FC<{
         {...fx}
         style={mgGlassStyle(glossBoost)}
         data-testid="shelf-open"
-        onClick={onToggleOpen}
-        className={`mg-edge mg-shelf-handle ${MG_EDGE_PANEL_CLASS} ${mgFadeClass(faded)} flex h-full w-full flex-col items-center gap-2 py-3 text-white/70 transition-colors hover:text-white`}
+        onClick={onOpen}
+        className={`mg-edge mg-shelf-handle ${MG_EDGE_PANEL_CLASS} ${MG_EDGE_STOWED_CLASS} ${mgFadeClass(faded)} flex h-full w-full flex-col items-center gap-2 py-3 text-white/70 transition-colors hover:text-white`}
         title={t('chrome.openShelf')}
       >
         <ChevronLeft size={14} />
-        <Library size={15} />
+        <Library size={15} className="mg-stowed-hide" />
         <span className="text-[9px] uppercase tracking-[0.2em] [writing-mode:vertical-rl]">Shelf</span>
         {stream.isRecording && (
           <span data-testid="shelf-rec-indicator" className="flex flex-col items-center gap-1.5 text-red-300">
@@ -1139,22 +1318,14 @@ export const ControlPanelShelf: React.FC<{
           target="_blank"
           rel="noreferrer"
           data-testid="shelf-catalog-link"
-          className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 text-[10px] uppercase tracking-[0.14em] text-white/55 transition-colors hover:bg-white/10 hover:text-white"
+          className="flex shrink-0 items-center gap-1 px-1 py-1.5 text-[10px] uppercase tracking-[0.14em] text-white/45 transition-colors hover:text-white/85"
           title={t('chrome.catalogTitle')}
         >
           Catalog
           <ExternalLink size={12} />
         </a>
-        <button
-          type="button"
-          data-testid="shelf-close"
-          aria-pressed={pinned}
-          onClick={onToggleOpen}
-          className={`flex items-center justify-center rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white ${pinned ? 'bg-white/15 text-white' : ''}`}
-          title={pinned ? t('common.unpin') : t('common.pin')}
-        >
-          <ChevronRight size={15} />
-        </button>
+        <EdgePinButton testid="shelf-pin" pinned={pinned} onToggle={onTogglePin} />
+        <EdgeCloseButton testid="shelf-close" direction="right" onClose={onClose} />
       </div>
       <div className="flex shrink-0 items-center gap-1 border-b border-white/10 px-4 py-1.5" role="tablist" aria-label={t('chrome.shelfTabsAria')}>
         {([
@@ -1290,29 +1461,62 @@ export const ControlPanelFooter: React.FC<{
     window.addEventListener('kalokagathia:copy-png-result', onResult);
     return () => window.removeEventListener('kalokagathia:copy-png-result', onResult);
   }, [copySupported, t]);
+  // UI prototype stage 3 / H: every choice in the export view uses
+  // the settings page's TextOptions form (caption above, options as
+  // text; selected = full white, semibold, underline; others 45%).
+  // AOV is a multi-select in the same form (each option toggles).
+  const choiceClass = (selected: boolean) =>
+    `py-0.5 text-xs normal-case tracking-normal transition-colors disabled:cursor-not-allowed disabled:opacity-30 ${
+      selected
+        ? 'font-semibold text-white underline decoration-white/70 underline-offset-4'
+        : 'text-white/45 hover:text-white/85'
+    }`;
+  const captionClass = 'mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65';
+  const aovOptions: { key: string; label: UiStringId }[] = [
+    { key: 'diffuse', label: 'export.aovDiffuse' },
+    { key: 'specular', label: 'export.aovSpecular' },
+    { key: 'normal', label: 'export.aovNormal' },
+    { key: 'depth', label: 'export.aovDepth' },
+    { key: 'id', label: 'export.aovId' },
+  ];
   return (
-  <div className="mg-footer border-t border-white/10 bg-black/30 px-5 py-5 sm:px-6">
-    <button
-      onClick={onSave}
-      data-testid="deck-save"
-      disabled={pbrProgress.active}
-      className="mg-save-btn flex w-full items-center justify-center gap-2 rounded-lg bg-[#f5f5f5] py-3 text-black transition-colors hover:bg-[#262626] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-    >
-      <Download size={16} /> Save Image (High-Res)
-    </button>
-    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] uppercase tracking-[0.18em] text-white/45" data-testid="deck-pbr-aov">
-      <span>AOV</span>
-      {[['diffuse', 'Diffuse'], ['specular', 'Specular'], ['normal', 'Normal'], ['depth', 'Depth'], ['id', 'ID']].map(([key, label]) => (
-        <label key={key} className="flex cursor-pointer items-center gap-1 normal-case tracking-normal text-white/70">
-          <input
-            type="checkbox"
-            data-testid={`deck-pbr-aov-${key}`}
-            checked={captureAov.includes(key)}
-            onChange={(e) => setCaptureAov((prev) => (e.target.checked ? [...prev, key] : prev.filter((k) => k !== key)))}
-          />
-          {label}
-        </label>
-      ))}
+  <div className="mg-footer px-5 py-4 sm:px-6" data-testid="deck-export-view">
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+      {/* UI prototype stage 8 / item 1: the stage-3 G box exception is
+          retired here too — Save Image is drawn in the same monochrome
+          thin-line form as the bar (no white fill, no frame): a
+          thin-line icon plus its label at full white, semibold, with a
+          1px underline bar that brightens on hover. It stays the most
+          prominent control of the view by weight and size, not by a
+          fill. The label stays text: it is an action name, not an
+          open / close caption. */}
+      <button
+        onClick={onSave}
+        data-testid="deck-save"
+        disabled={pbrProgress.active}
+        className="mg-save-btn flex items-center justify-center gap-2 border-b border-white/40 px-1 py-2 text-[13px] font-semibold tracking-wider text-white transition-colors hover:border-white disabled:cursor-not-allowed disabled:opacity-40"
+        title={t('export.saveImage')}
+      >
+        <Download size={16} strokeWidth={1.5} aria-hidden="true" /> {t('export.saveImage')}
+      </button>
+      {copySupported && (
+        <span className="flex items-center gap-3">
+          <button
+            type="button"
+            data-testid="deck-copy-png"
+            onClick={() => {
+              stickyCopyNote(t('chrome.copying'));
+              window.dispatchEvent(new CustomEvent('kalokagathia:copy-png'));
+            }}
+            className="px-1 py-1 text-[11px] tracking-wider text-white/45 transition-colors hover:text-white/85"
+            title={t('chrome.copyPngTitle')}
+          >
+            {t('export.copyPng')}
+          </button>
+          {/* J: the result note is white (was emerald). */}
+          {copyNote && <span data-testid="deck-copy-note" className="text-[10px] font-semibold tracking-wider text-white/90">{copyNote}</span>}
+        </span>
+      )}
     </div>
     {pbrProgress.active && (
       <div className="mt-3 rounded-lg bg-[#171717] px-3 py-2" data-testid="deck-pbr-progress">
@@ -1330,53 +1534,67 @@ export const ControlPanelFooter: React.FC<{
           type="button"
           data-testid="deck-pbr-cancel"
           onClick={() => window.dispatchEvent(new CustomEvent(PBR_EXPORT_CANCEL_EVENT))}
-          className="mt-2 flex items-center justify-center gap-2 rounded-lg border border-white/25 px-4 py-1.5 text-[11px] tracking-wider text-white/80 transition-colors hover:bg-white/10 hover:text-white"
+          className="mt-2 px-1 py-1 text-[11px] tracking-wider text-white/60 transition-colors hover:text-white"
         >
           {t('chrome.pbrCancel')}
         </button>
       </div>
     )}
-    {copySupported && (
-      <div className="mt-3 flex items-center gap-3">
-        <button
-          type="button"
-          data-testid="deck-copy-png"
-          onClick={() => {
-            stickyCopyNote(t('chrome.copying'));
-            window.dispatchEvent(new CustomEvent('kalokagathia:copy-png'));
-          }}
-          className="flex items-center justify-center gap-2 rounded-lg border border-white/25 px-4 py-2 text-[11px] tracking-wider text-white/80 transition-colors hover:bg-white/10 hover:text-white"
-          title={t('chrome.copyPngTitle')}
-        >
-          <ClipboardCopy size={14} /> Copy PNG
-        </button>
-        {copyNote && <span className="text-[10px] tracking-wider text-emerald-300/90">{copyNote}</span>}
-      </div>
-    )}
-    <div className="mg-footer-secondary mt-4 grid gap-3 lg:grid-cols-[1fr_auto] lg:items-center">
-      <div className="flex items-center justify-between px-3 py-2 text-[10px] uppercase tracking-[0.24em] text-white/45">
-        <span>Transparent BG</span>
-        <button
-          onClick={() => updateConfig('exportTransparent', !config.exportTransparent)}
-          disabled={isPublicLibrary}
-          className={`relative h-5 w-9 rounded-full transition-colors ${config.exportTransparent ? 'bg-white' : 'bg-white/20'} disabled:cursor-not-allowed disabled:opacity-30`}
-        >
-          <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-black transition-all ${config.exportTransparent ? 'left-[18px]' : 'left-0.5'}`} />
-        </button>
-      </div>
-      <div className="flex items-center justify-between px-3 py-2 text-[10px] uppercase tracking-[0.24em] text-white/45 lg:justify-end lg:gap-4">
-        <span>Resolution</span>
-        <div className="flex gap-3 font-mono">
-          <button disabled={isPublicLibrary} onClick={() => updateConfig('exportScale', 1)} className={`${config.exportScale === 1 ? 'text-white underline' : ''} disabled:no-underline disabled:opacity-30`}>1x</button>
-          <button disabled={isPublicLibrary} onClick={() => updateConfig('exportScale', 2)} className={`${config.exportScale === 2 ? 'text-white underline' : ''} disabled:no-underline disabled:opacity-30`}>2x</button>
-          <button disabled={isPublicLibrary} onClick={() => updateConfig('exportScale', 4)} className={`${config.exportScale === 4 ? 'text-white underline' : ''} disabled:no-underline disabled:opacity-30`}>4x</button>
-          <button disabled={isPublicLibrary} onClick={() => updateConfig('exportScale', 8)} className={`${config.exportScale === 8 ? 'text-white underline' : ''} disabled:no-underline disabled:opacity-30`}>8x</button>
+    <div className="mg-footer-secondary mt-4 grid gap-x-6 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
+      <div data-testid="deck-pbr-aov">
+        <div className={captionClass}>{t('export.aov')}</div>
+        <div className="flex flex-wrap gap-x-3 gap-y-1">
+          {aovOptions.map(({ key, label }) => (
+            <button
+              key={key}
+              type="button"
+              data-testid={`deck-pbr-aov-${key}`}
+              aria-pressed={captureAov.includes(key)}
+              onClick={() => setCaptureAov((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))}
+              className={choiceClass(captureAov.includes(key))}
+            >
+              {t(label)}
+            </button>
+          ))}
         </div>
       </div>
-    </div>
-    <div className="mg-footer-secondary mt-3 grid gap-3 sm:grid-cols-2">
-      <div className="flex items-center justify-between gap-3 px-3 py-2 text-[10px] uppercase tracking-[0.24em] text-white/45">
-        <span>Format</span>
+      <div>
+        <div className={captionClass}>{t('export.transparentBg')}</div>
+        <div className="flex flex-wrap gap-x-3 gap-y-1">
+          {([false, true] as const).map((value) => (
+            <button
+              key={String(value)}
+              type="button"
+              data-testid={`deck-transparent-${value ? 'on' : 'off'}`}
+              aria-pressed={config.exportTransparent === value}
+              disabled={isPublicLibrary}
+              onClick={() => updateConfig('exportTransparent', value)}
+              className={choiceClass(config.exportTransparent === value)}
+            >
+              {value ? t('common.on') : t('common.off')}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div>
+        <div className={captionClass}>{t('export.resolution')}</div>
+        <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono">
+          {([1, 2, 4, 8] as const).map((scale) => (
+            <button
+              key={scale}
+              type="button"
+              aria-pressed={config.exportScale === scale}
+              disabled={isPublicLibrary}
+              onClick={() => updateConfig('exportScale', scale)}
+              className={choiceClass(config.exportScale === scale)}
+            >
+              {scale}x
+            </button>
+          ))}
+        </div>
+      </div>
+      <div>
+        <div className={captionClass}>{t('export.format')}</div>
         <span className="flex items-center gap-2">
           <select
             data-testid="deck-capture-format"
@@ -1411,8 +1629,8 @@ export const ControlPanelFooter: React.FC<{
           )}
         </span>
       </div>
-      <div className="flex items-center justify-between gap-3 px-3 py-2 text-[10px] uppercase tracking-[0.24em] text-white/45">
-        <span>Aspect</span>
+      <div>
+        <div className={captionClass}>{t('export.aspect')}</div>
         <select
           data-testid="deck-capture-aspect"
           aria-label={t('chrome.stillAspectAria')}
@@ -1423,13 +1641,13 @@ export const ControlPanelFooter: React.FC<{
         >
           {CAPTURE_ASPECT_PRESETS.map((preset) => (
             <option key={preset} value={preset} className="bg-[#171717]">
-              {preset === 'original' ? 'Original' : preset}
+              {preset === 'original' ? t('export.aspectOriginal') : preset}
             </option>
           ))}
         </select>
       </div>
     </div>
-    <div className="mt-4 text-center">
+    <div className="mt-4">
       <a
         href={NOTE_GUIDE_URL}
         target="_blank"

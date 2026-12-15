@@ -184,6 +184,23 @@ void main() {
 }
 `;
 
+/**
+ * Registration sequence for the accounting ids in the
+ * constructor. The scene coexists up to four instances of
+ * this pass (the main REP plus the three Aux REP levels), so
+ * the fixed pair of ids 'ruleEval:a' / 'ruleEval:b' the
+ * constructor first registered collided across instances: a
+ * later construction replaced an earlier instance's entries
+ * (an undercount against the M1 total), and disposing one
+ * instance unregistered the surviving instances' entries.
+ * Each instance now takes the next sequence number and
+ * registers `ruleEval<seq>:a` / `ruleEval<seq>:b`; dispose()
+ * removes exactly its own pair. The accounting CONTENT is
+ * unchanged — same targets, same category, same byte sizes;
+ * only the keying is per-instance.
+ */
+let nextRuleEvalAccountSeq = 1;
+
 export class GpgpuRuleEvalPass {
   private rtA: THREE.WebGLRenderTarget;
   private rtB: THREE.WebGLRenderTarget;
@@ -204,6 +221,11 @@ export class GpgpuRuleEvalPass {
    *  are the plain squares they always were). */
   private readonly texSize: number;
   private readonly stripRows: number;
+  /** This instance's accounting ids for its ping-pong pair
+   *  (see nextRuleEvalAccountSeq). Stored so dispose()
+   *  unregisters exactly this instance's entries. */
+  private readonly accountIdA: string;
+  private readonly accountIdB: string;
 
   constructor(texSize: number, fragmentShader: string, stripRows = 0) {
     this.texSize = texSize;
@@ -211,9 +233,15 @@ export class GpgpuRuleEvalPass {
     const totalHeight = texSize + stripRows;
     this.rtA = makeTarget(texSize, totalHeight);
     this.rtB = makeTarget(texSize, totalHeight);
-    // CAND43-PREMISE-ACCOUNTING (M1): the rule-evaluation state ping-pong.
-    registerGpuState('ruleEval:a', 'solver-state', renderTargetBytes(this.rtA));
-    registerGpuState('ruleEval:b', 'solver-state', renderTargetBytes(this.rtB));
+    // CAND43-PREMISE-ACCOUNTING (M1): the rule-evaluation
+    // state ping-pong, registered under this instance's own
+    // ids (see nextRuleEvalAccountSeq above).
+    const accountSeq = nextRuleEvalAccountSeq;
+    nextRuleEvalAccountSeq += 1;
+    this.accountIdA = `ruleEval${accountSeq}:a`;
+    this.accountIdB = `ruleEval${accountSeq}:b`;
+    registerGpuState(this.accountIdA, 'solver-state', renderTargetBytes(this.rtA));
+    registerGpuState(this.accountIdB, 'solver-state', renderTargetBytes(this.rtB));
     if (stripRows > 0) {
       this.blitMat = new THREE.ShaderMaterial({
         uniforms: {
@@ -408,8 +436,8 @@ export class GpgpuRuleEvalPass {
   dispose(): void {
     this.rtA.dispose();
     this.rtB.dispose();
-    unregisterGpuState('ruleEval:a');
-    unregisterGpuState('ruleEval:b');
+    unregisterGpuState(this.accountIdA);
+    unregisterGpuState(this.accountIdB);
     this.mat.dispose();
     this.initMat.dispose();
     this.blitMat?.dispose();

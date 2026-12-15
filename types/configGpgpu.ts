@@ -2384,6 +2384,8 @@ export interface ParticleConfigGpgpu {
   /** Next-plan (1): f16 storage for eligible usages (SH/colour/density). */
   gpgpuF16Storage: boolean;
   gpgpuPbrRenderStrandCurves: boolean;
+  /** Phase B unit A: PCG hash sampler for the PT renderer (opt-in; default = the LCG sampler). */
+  gpgpuPbrPcgSampler: boolean;
   gpgpuHairRoughness: number;
   gpgpuHairMelanin: number;
   gpgpuHairPheomelanin: number;
@@ -2393,6 +2395,8 @@ export interface ParticleConfigGpgpu {
   gpgpuPbrRenderCryptomatte: boolean;
   gpgpuPbrRenderRestir: boolean;
   gpgpuPbrRenderCausticMode: 'approx' | 'physical' | 'off';
+  /** Phase B unit H: PT denoise model (wave-2 (20) approved form). */
+  gpgpuPbrRenderDenoiseModel: 'svgf' | 'oidn';
   gpgpuPbrRenderCausticScale: number;
   gpgpuPbrLightPreset: 'single' | 'studio';
   /** Custom light array for the export PBR renderer as one

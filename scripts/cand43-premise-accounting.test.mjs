@@ -237,7 +237,7 @@ const liquid = read('components/gpgpuLiquidPass.ts');
 check('spin pair registered', spin.includes("registerGpuState('spin:a'") && spin.includes("unregisterGpuState('spin:a')"));
 check('orient pair registered', orient.includes("registerGpuState('orient:a'") && orient.includes("unregisterGpuState('orient:a')"));
 check('contact pair registered', contact.includes("registerGpuState('contact:a'") && contact.includes("unregisterGpuState('contact:a')"));
-check('ruleEval pair registered', ruleEval.includes("registerGpuState('ruleEval:a'") && ruleEval.includes("unregisterGpuState('ruleEval:a')"));
+check('ruleEval pair registered', ruleEval.includes('registerGpuState(this.accountIdA') && ruleEval.includes('registerGpuState(this.accountIdB') && ruleEval.includes('unregisterGpuState(this.accountIdA)') && ruleEval.includes('unregisterGpuState(this.accountIdB)'));
 check('predation pair registered', predation.includes("registerGpuState('predation:a'") && predation.includes("unregisterGpuState('predation:a')"));
 check('ruleVelFx registered', ruleVelFx.includes("registerGpuState('ruleVelFx'") && ruleVelFx.includes("unregisterGpuState('ruleVelFx')"));
 check('liquid pairs registered', liquid.includes("registerGpuState('liquid:a0'") && liquid.includes("registerGpuState('liquid:b1'") && liquid.includes("unregisterGpuState('liquid:b1')"));

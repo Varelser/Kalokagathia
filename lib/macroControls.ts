@@ -54,8 +54,8 @@ export const MACRO_DEFINITIONS: MacroDefinition[] = [
     lowLabel: 'compact',
     highLabel: 'wide',
     targets: [
-      { key: 'layer2RadiusScale', from: 0.3, to: 3 },
-      { key: 'layer3RadiusScale', from: 0.3, to: 3 },
+      { key: 'layer2RadiusScale', from: 0.3, to: 6 },
+      { key: 'layer3RadiusScale', from: 0.3, to: 6 },
     ],
   },
   {
@@ -65,8 +65,8 @@ export const MACRO_DEFINITIONS: MacroDefinition[] = [
     lowLabel: 'ordered',
     highLabel: 'chaotic',
     targets: [
-      { key: 'layer2Complexity', from: 0, to: 25 },
-      { key: 'layer3Complexity', from: 0, to: 25 },
+      { key: 'layer2Complexity', from: 0, to: 50 },
+      { key: 'layer3Complexity', from: 0, to: 50 },
       { key: 'gpgpuTurbulence', from: 0, to: 1 },
     ],
   },
@@ -77,10 +77,10 @@ export const MACRO_DEFINITIONS: MacroDefinition[] = [
     lowLabel: 'still',
     highLabel: 'fast',
     targets: [
-      { key: 'layer2FlowSpeed', from: 0, to: 4 },
-      { key: 'layer3FlowSpeed', from: 0, to: 4 },
-      { key: 'gpgpuSpeed', from: 0.1, to: 3 },
-      { key: 'rotationSpeedY', from: 0, to: 0.08 },
+      { key: 'layer2FlowSpeed', from: 0, to: 8 },
+      { key: 'layer3FlowSpeed', from: 0, to: 8 },
+      { key: 'gpgpuSpeed', from: 0.1, to: 5 },
+      { key: 'rotationSpeedY', from: 0, to: 0.16 },
     ],
   },
   {
@@ -90,11 +90,11 @@ export const MACRO_DEFINITIONS: MacroDefinition[] = [
     lowLabel: 'buoyant',
     highLabel: 'heavy',
     targets: [
-      { key: 'layer2Gravity', from: 0, to: -120 },
-      { key: 'layer3Gravity', from: 0, to: -120 },
-      { key: 'layer2Resistance', from: 0, to: 0.6 },
-      { key: 'layer3Resistance', from: 0, to: 0.6 },
-      { key: 'gpgpuGravity', from: 0, to: 1.5 },
+      { key: 'layer2Gravity', from: 0, to: -200 },
+      { key: 'layer3Gravity', from: 0, to: -200 },
+      { key: 'layer2Resistance', from: 0, to: 0.9 },
+      { key: 'layer3Resistance', from: 0, to: 0.9 },
+      { key: 'gpgpuGravity', from: 0, to: 2 },
     ],
   },
   {
@@ -104,9 +104,9 @@ export const MACRO_DEFINITIONS: MacroDefinition[] = [
     lowLabel: 'crisp',
     highLabel: 'lingering',
     targets: [
-      { key: 'screenPersistenceIntensity', from: 0, to: 0.95 },
-      { key: 'layer2Trail', from: 0, to: 0.95 },
-      { key: 'layer3Trail', from: 0, to: 0.95 },
+      { key: 'screenPersistenceIntensity', from: 0, to: 0.99 },
+      { key: 'layer2Trail', from: 0, to: 0.99 },
+      { key: 'layer3Trail', from: 0, to: 0.99 },
     ],
   },
   {
@@ -129,7 +129,7 @@ export const MACRO_DEFINITIONS: MacroDefinition[] = [
     highLabel: 'radiant',
     targets: [
       { key: 'particleGlow', from: 0, to: 1.5 },
-      { key: 'postBloomIntensity', from: 0, to: 3 },
+      { key: 'postBloomIntensity', from: 0, to: 5 },
       { key: 'opacity', from: 0.35, to: 1 },
     ],
   },

@@ -33,10 +33,22 @@
  *
  * No long scroll: groups are folded with summary headings, tabs
  * split the catalog, and search jumps directly to a row.
+ *
+ * UI prototype stage 2 / E (2026-12-14): the page becomes the
+ * settings CORNER. It no longer covers the screen (absolute inset-0
+ * z-[90]); at ≥641px it is a grid child in the root's `settings`
+ * column, so the scene cell shrinks beside it like any open edge.
+ * Layout: search on top, category nav on the left (the six stage-5
+ * categories; 環境's former fold groups are its sub-entries, one pane
+ * each), content pane on the right. Search still calls the single
+ * index (searchSettingsIndex) with the same arguments. Items, keys,
+ * and every write path are unchanged — only the arrangement moved.
+ * I: the pane switches to two columns when it is ≥600px wide
+ * (container query, styles.css).
  */
 
 import React from 'react';
-import { X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import type { ParticleConfig } from '../types';
 import type { UpdateConfig } from './controlPanelTabsShared';
 import type { ControlPanelTab } from './controlPanelParts';
@@ -156,27 +168,57 @@ const TextOptions = <T extends string>({
   </div>
 );
 
-const GroupSection: React.FC<{
-  id: string;
-  title: string;
-  summary: string;
-  open: boolean;
-  onToggle: (id: string) => void;
+/* UI prototype stage 2 / E: the settings corner's category model.
+ * The six stage-5 page tabs stay the categories (lib/settingsIndex
+ * SETTINGS_PAGE_TABS, unchanged); the 環境 category's former fold
+ * groups (S1 / S2 / S3 / B4 / B5 / B6 / 拡張) become its sub-entries
+ * in the nav, each shown as its own pane (System-Settings form)
+ * instead of an accordion. Group ids are the stage-5 ids. */
+type EnvGroupId = 's1' | 's2' | 's3' | 'b4' | 'b5' | 'b6' | 'b7';
+const ENV_GROUP_IDS: EnvGroupId[] = ['s1', 's2', 's3', 'b4', 'b5', 'b6', 'b7'];
+const ENV_GROUP_TITLE: Record<EnvGroupId, UiStringId> = {
+  s1: 'settings.s1Title',
+  s2: 'settings.s2Title',
+  s3: 'settings.s3Title',
+  b4: 'settings.b4Title',
+  b5: 'settings.b5Title',
+  b6: 'settings.b6Title',
+  b7: 'settings.extTitle',
+};
+
+/** Which 環境 group carries a page anchor (the stage-5 jump mapping,
+ *  unchanged). */
+const envGroupForAnchor = (anchor: string): EnvGroupId =>
+  anchor.startsWith('env-gpgpuExtensions')
+    ? 'b7'
+    : anchor.startsWith('env-export')
+      ? 's2'
+      : anchor.startsWith('env-gpgpuDeterministic') || anchor.startsWith('env-deterministic')
+        ? 's3'
+        : anchor.startsWith('env-renderQuality')
+          ? 'b4'
+          : 's1';
+
+const NavItem: React.FC<{
+  active: boolean;
+  indent?: boolean;
+  testid: string;
+  onClick: () => void;
   children: React.ReactNode;
-}> = ({ id, title, summary, open, onToggle, children }) => (
-  <section className="border-b border-white/10" data-settings-group={id}>
-    <button
-      type="button"
-      onClick={() => onToggle(id)}
-      aria-expanded={open}
-      className="flex w-full items-baseline gap-3 px-1 py-3 text-left"
-    >
-      <span className={`text-[10px] text-white/40 transition-transform ${open ? 'rotate-90' : ''}`}>▶</span>
-      <span className="shrink-0 text-xs font-semibold tracking-wider text-white/90">{title}</span>
-      <span className="min-w-0 truncate text-[11px] text-white/45">{summary}</span>
-    </button>
-    {open && <div className="px-1 pb-4 pl-6">{children}</div>}
-  </section>
+}> = ({ active, indent, testid, onClick, children }) => (
+  <button
+    type="button"
+    data-testid={testid}
+    aria-current={active ? 'page' : undefined}
+    onClick={onClick}
+    className={`max-w-full truncate rounded-md px-1.5 py-1 text-left text-xs tracking-wider transition-colors sm:block sm:w-full sm:whitespace-normal sm:px-2 sm:py-1.5 sm:leading-snug ${indent ? 'sm:pl-5' : ''} ${
+      active
+        ? 'font-semibold text-white underline decoration-white/70 underline-offset-4 sm:bg-white/[0.07] sm:no-underline'
+        : 'text-white/50 hover:text-white/85'
+    }`}
+  >
+    {children}
+  </button>
 );
 
 const CatalogRow: React.FC<{
@@ -219,13 +261,14 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
   const t = useT();
   const language = useUiLanguage();
   const [activeTab, setActiveTab] = React.useState<SettingsPageTab>('env');
+  const [envGroup, setEnvGroup] = React.useState<EnvGroupId>('s1');
   const [query, setQuery] = React.useState('');
   const [changedOnly, setChangedOnly] = React.useState(false);
-  const [openGroups, setOpenGroups] = React.useState<Record<string, boolean>>({ s1: true });
   const [workspaceNameInput, setWorkspaceNameInput] = React.useState('');
   const [applyNote, setApplyNote] = React.useState<string | null>(null);
   const rootRef = React.useRef<HTMLDivElement>(null);
   const searchRef = React.useRef<HTMLInputElement>(null);
+  const paneRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => searchRef.current?.focus(), 40);
@@ -265,19 +308,21 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
     }
   }, []);
 
-  const toggleGroup = React.useCallback((id: string) => {
-    setOpenGroups((prev) => ({ ...prev, [id]: !prev[id] }));
+  /** Select a category / 環境 group from the nav: leaves search mode
+   *  and starts the pane at the top. */
+  const selectCategory = React.useCallback((tab: SettingsPageTab, group?: EnvGroupId) => {
+    setActiveTab(tab);
+    if (group) setEnvGroup(group);
+    setQuery('');
+    paneRef.current?.scrollTo({ top: 0 });
   }, []);
 
-  /** Jump to a row/entry inside the page: switch tab, open its
-   *  group if any, scroll and flash. */
+  /** Jump to a row/entry inside the corner: select its category (and
+   *  環境 group), scroll and flash. */
   const jumpInsidePage = React.useCallback((pageTab: SettingsPageTab, anchor: string) => {
     setActiveTab(pageTab);
     setQuery('');
-    if (pageTab === 'env') {
-      const group = anchor.startsWith('env-gpgpuExtensions') ? 'b7' : anchor.startsWith('env-export') ? 's2' : anchor.startsWith('env-gpgpuDeterministic') || anchor.startsWith('env-deterministic') ? 's3' : anchor.startsWith('env-renderQuality') ? 'b4' : 's1';
-      setOpenGroups((prev) => ({ ...prev, [group]: true }));
-    }
+    if (pageTab === 'env') setEnvGroup(envGroupForAnchor(anchor));
     const tryFind = () => {
       const root = rootRef.current;
       if (!root) return;
@@ -302,10 +347,14 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
     }
   }, [jumpInsidePage, props]);
 
+  // The single index (lib/settingsIndex), called exactly as in stage 5:
+  // same function, same limit, same changed-only filter. The corner
+  // adds no private index.
   const searchResults = React.useMemo(
     () => (query.trim() ? searchSettingsIndex(query, 40, changedOnly ? changedSet : null) : []),
     [query, changedOnly, changedSet],
   );
+  const searchOnPageCount = searchResults.filter((result) => result.kind === 'page-row').length;
 
   const pinnedList = [
     props.pinnedEdges.header && t('settings.edgeTop'),
@@ -319,11 +368,394 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
   const monoLabel = appearance.monochrome === 'off' ? t('common.off') : appearance.monochrome === 'grayscale' ? t('settings.monoShortGrayscale') : t('settings.monoShortBinary');
   const densityLabel = appearance.visualDensity === 'compact' ? t('settings.densityCompact') : t('settings.densityComfortable');
 
+  const envSummary = (id: EnvGroupId): string => {
+    switch (id) {
+      case 's1':
+        return t('settings.s1Summary', {
+          mode: props.deckMode === 'pro' ? 'Pro' : 'Basic',
+          font: fontLabel,
+          mono: monoLabel,
+          density: densityLabel,
+          workspacePart: props.currentWorkspace ? t('settings.s1SummaryWorkspace', { name: props.currentWorkspace }) : '',
+        });
+      case 's2':
+        return t('settings.s2Summary', {
+          scale: config.exportScale,
+          transparent: config.exportTransparent ? t('common.on') : t('common.off'),
+          fps: props.videoFps,
+          seconds: props.videoDurationSeconds,
+        });
+      case 's3':
+        return t('settings.s3Summary', {
+          mode: config.gpgpuDeterministicMode ? t('common.on') : t('common.off'),
+          fps: config.gpgpuDeterministicFps,
+          bg: config.deterministicBackgroundMode,
+        });
+      case 'b4':
+        return t('settings.b4Summary', { quality: config.renderQuality });
+      case 'b5':
+        return t('settings.b5Summary', { midi: midiOscSummary.midiCount, osc: midiOscSummary.oscCount });
+      case 'b6':
+        return t('settings.b6Summary', { count: declarations.length });
+      default:
+        return t('settings.extSummary');
+    }
+  };
+
+  const lockedClass = isPublicLibrary ? 'pointer-events-none opacity-60' : '';
+
+  const renderEnvGroup = (id: EnvGroupId): React.ReactNode => {
+    switch (id) {
+      case 's1':
+        return (
+          <>
+            <div>
+              <TextOptions
+                label={t('settings.deckModeLabel')}
+                value={props.deckMode}
+                options={[
+                  { value: 'basic', label: 'Basic' },
+                  { value: 'pro', label: 'Pro' },
+                ]}
+                onChange={props.onDeckModeChange}
+              />
+            </div>
+            <div className="mb-4">
+              <div className="mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('settings.edgePinsHeading')}</div>
+              <p className="mb-1.5 text-[11px] text-white/50">
+                {t('settings.edgePinsCurrent', { list: pinnedList || t('settings.none') })}
+              </p>
+              <button
+                type="button"
+                disabled={!pinnedList}
+                onClick={props.onClearPins}
+                className="text-xs text-white/60 underline-offset-4 hover:text-white disabled:opacity-30"
+              >
+                {t('settings.unpinAll')}
+              </button>
+            </div>
+            <div className="mb-4">
+              <div className="mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('settings.sheetHeightHeading')}</div>
+              <button
+                type="button"
+                onClick={props.onResetSheetHeight}
+                className="text-xs text-white/60 underline-offset-4 hover:text-white"
+              >
+                {t('settings.resetDefault')}
+              </button>
+            </div>
+            <div>
+              <TextOptions
+                label={t('settings.fontLabel')}
+                value={appearance.font ?? 'noto-sans-jp'}
+                options={UI_FONT_OPTIONS.map((option) => ({ value: option.id, label: option.label }))}
+                onChange={appearance.onFontChange}
+              />
+            </div>
+            <div>
+              <TextOptions
+                label={t('settings.monoLabel')}
+                value={appearance.monochrome}
+                options={[
+                  { value: 'off' as UiMonochrome, label: t('settings.monoOff') },
+                  { value: 'grayscale' as UiMonochrome, label: t('settings.monoGrayscale') },
+                  { value: 'binary' as UiMonochrome, label: t('settings.monoBinary') },
+                ]}
+                onChange={appearance.onMonochromeChange}
+              />
+              <p className="-mt-2 mb-4 text-[10px] leading-relaxed text-white/40">
+                {t('settings.monoNote')}
+              </p>
+            </div>
+            <div>
+              <TextOptions
+                label={t('settings.languageLabel')}
+                value={appearance.language}
+                options={[
+                  { value: 'ja' as UiLanguage, label: '日本語' },
+                  { value: 'en' as UiLanguage, label: 'English' },
+                ]}
+                onChange={appearance.onLanguageChange}
+              />
+              <p className="-mt-2 mb-4 text-[10px] leading-relaxed text-white/40">
+                {t('settings.languageNote')}
+              </p>
+            </div>
+            <div>
+              <TextOptions
+                label={t('settings.densityLabel')}
+                value={appearance.visualDensity}
+                options={[
+                  { value: 'comfortable' as UiVisualDensity, label: t('settings.densityComfortable') },
+                  { value: 'compact' as UiVisualDensity, label: t('settings.densityCompact') },
+                ]}
+                onChange={appearance.onVisualDensityChange}
+              />
+              <p className="-mt-2 mb-4 text-[10px] leading-relaxed text-white/40">
+                {t('settings.densityNote')}
+              </p>
+            </div>
+            <div className="mg-settings-span">
+              <div className="mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('settings.workspacesHeading')}</div>
+              <p className="mb-2 text-[11px] leading-relaxed text-white/50">
+                {t('settings.workspacesNote')}
+              </p>
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={workspaceNameInput}
+                  onChange={(event) => setWorkspaceNameInput(event.target.value)}
+                  placeholder={t('settings.workspaceNamePlaceholder')}
+                  data-testid="workspace-name-input"
+                  // UI prototype stage 3 / G: no box — an underline-only
+                  // field (the hairline is the "write here" cue; it
+                  // brightens on focus, and the text caret shows).
+                  className="mg-text-field min-w-0 flex-1 border-0 border-b border-white/30 bg-transparent px-0.5 py-1.5 text-xs outline-none placeholder:text-white/35 hover:border-white/55 focus:border-white"
+                />
+                <button
+                  type="button"
+                  data-testid="workspace-save"
+                  disabled={!workspaceNameInput.trim() || isPublicLibrary}
+                  onClick={() => {
+                    const name = workspaceNameInput.trim();
+                    if (!name) return;
+                    props.onSaveWorkspace(name);
+                    setWorkspaceNameInput('');
+                    setApplyNote(t('settings.workspaceSaved', { name }));
+                    publishHud({ kind: 'value', label: t('settings.workspaceHudLabel'), value: name });
+                  }}
+                  className="rounded-md bg-[#f5f5f5] px-3 py-1.5 text-xs font-bold text-black disabled:opacity-30"
+                >
+                  {t('settings.workspaceSaveCurrent')}
+                </button>
+              </div>
+              {props.workspaceNames.length === 0 && (
+                <p className="text-[11px] text-white/40">{t('settings.workspacesEmpty')}</p>
+              )}
+              {props.workspaceNames.map((name) => (
+                <div key={name} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-white/5 py-2">
+                  <span className={`text-xs ${props.currentWorkspace === name ? 'font-semibold text-white' : 'text-white/75'}`}>
+                    {name}
+                    {props.currentWorkspace === name && <span className="ml-2 text-[10px] text-white/45">{t('settings.workspaceCurrent')}</span>}
+                  </span>
+                  <span className="text-[10px] text-white/35">{props.workspaceSavedAt[name] ?? ''}</span>
+                  <span className="ml-auto flex gap-3">
+                    <button
+                      type="button"
+                      disabled={isPublicLibrary}
+                      onClick={() => {
+                        const skipped = props.onApplyWorkspace(name);
+                        setApplyNote(
+                          skipped.length > 0
+                            ? t('settings.workspaceAppliedSkipped', { name, skipped: skipped.join(', ') })
+                            : t('settings.workspaceApplied', { name }),
+                        );
+                        publishHud({ kind: 'value', label: t('settings.workspaceHudLabel'), value: name });
+                      }}
+                      className="text-xs text-white/70 underline-offset-4 hover:text-white disabled:opacity-30"
+                    >
+                      {t('settings.apply')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => props.onDeleteWorkspace(name)}
+                      className="text-xs text-white/40 underline-offset-4 hover:text-white"
+                    >
+                      {t('settings.delete')}
+                    </button>
+                  </span>
+                </div>
+              ))}
+              {applyNote && <p className="mt-2 text-[11px] text-white/60">{applyNote}</p>}
+            </div>
+          </>
+        );
+      case 's2':
+        return (
+          <>
+            <div data-settings-anchor="env-exportScale">
+              <TextOptions
+                label={t('settings.exportScaleLabel')}
+                value={String(config.exportScale)}
+                options={[
+                  { value: '1', label: '1x' },
+                  { value: '2', label: '2x' },
+                  { value: '4', label: '4x' },
+                  { value: '8', label: '8x' },
+                ]}
+                onChange={(value) => updateConfig('exportScale', Number(value))}
+              />
+            </div>
+            <div data-settings-anchor="env-exportTransparent" className={lockedClass}>
+              <Toggle
+                label={t('settings.exportTransparentLabel')}
+                value={config.exportTransparent}
+                options={[
+                  { label: t('common.off'), val: false },
+                  { label: t('common.on'), val: true },
+                ]}
+                onChange={(value) => updateConfig('exportTransparent', value)}
+              />
+            </div>
+            <div className={lockedClass}>
+              <Slider
+                label={t('settings.videoFpsLabel')}
+                value={props.videoFps}
+                min={12}
+                max={60}
+                step={1}
+                onChange={props.onVideoFpsChange}
+              />
+            </div>
+            <div className={lockedClass}>
+              <Slider
+                label={t('settings.videoDurationLabel')}
+                value={props.videoDurationSeconds}
+                min={1}
+                max={300}
+                step={1}
+                onChange={props.onVideoDurationSecondsChange}
+              />
+            </div>
+            <div className={lockedClass}>
+              <Toggle
+                label={t('settings.videoTargetLabel')}
+                value={props.videoExportMode}
+                options={[
+                  { label: t('settings.videoTargetCurrent'), val: 'current' as const },
+                  { label: t('settings.videoTargetSequence'), val: 'sequence' as const },
+                ]}
+                onChange={props.onVideoExportModeChange}
+              />
+            </div>
+            <p className="mg-settings-span text-[10px] leading-relaxed text-white/40">{t('settings.s2Note')}</p>
+          </>
+        );
+      case 's3':
+        return (
+          <>
+            <div data-settings-anchor="env-gpgpuDeterministicMode" className={lockedClass}>
+              <Toggle
+                label={t('settings.detModeLabel')}
+                value={config.gpgpuDeterministicMode}
+                options={[
+                  { label: t('common.off'), val: false },
+                  { label: t('common.on'), val: true },
+                ]}
+                onChange={(value) => updateConfig('gpgpuDeterministicMode', value)}
+              />
+            </div>
+            <div data-settings-anchor="env-gpgpuDeterministicFps" className={lockedClass}>
+              <Slider
+                label={t('settings.detFpsLabel')}
+                value={config.gpgpuDeterministicFps}
+                min={1}
+                max={240}
+                step={1}
+                onChange={(value) => updateConfig('gpgpuDeterministicFps', value)}
+              />
+            </div>
+            <div data-settings-anchor="env-deterministicBackgroundMode">
+              <TextOptions
+                label={t('settings.detBgLabel')}
+                value={config.deterministicBackgroundMode}
+                options={[
+                  { value: 'opaque', label: t('common.opaque') },
+                  { value: 'transparent', label: t('common.transparent') },
+                  { value: 'unmult', label: 'UnMult' },
+                ]}
+                onChange={(value) => updateConfig('deterministicBackgroundMode', value)}
+              />
+            </div>
+          </>
+        );
+      case 'b4':
+        return (
+          <>
+            <div data-settings-anchor="env-renderQuality">
+              <TextOptions
+                label={t('settings.renderQualityLabel')}
+                value={config.renderQuality}
+                options={[
+                  { value: 'draft', label: t('settings.qualityDraft') },
+                  { value: 'balanced', label: t('settings.qualityBalanced') },
+                  { value: 'cinematic', label: t('settings.qualityCinematic') },
+                ]}
+                onChange={(value) => updateConfig('renderQuality', value)}
+              />
+            </div>
+            <div>
+              <div className="mb-2 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('settings.perfPresetsHeading')}</div>
+              <div className={`flex flex-wrap gap-3 ${lockedClass}`}>
+                {([
+                  { mode: 'editing' as const, label: 'Optimize Edit' },
+                  { mode: 'balanced' as const, label: 'Balanced' },
+                  { mode: 'cinematic' as const, label: 'Cinematic' },
+                ]).map((preset) => (
+                  <button
+                    key={preset.mode}
+                    type="button"
+                    onClick={() => props.applyPerformancePreset(preset.mode)}
+                    className="text-xs text-white/60 underline-offset-4 hover:text-white"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="mg-settings-span mt-2 text-[10px] leading-relaxed text-white/40">
+              {t('settings.b4Note')}
+            </p>
+          </>
+        );
+      case 'b5':
+        return (
+          <div className="mg-settings-span">
+            <p className="mb-3 text-[11px] leading-relaxed text-white/50">
+              {t('settings.b5Body')}
+            </p>
+            <div className="flex flex-wrap gap-4">
+              <button
+                type="button"
+                onClick={() => props.onRevealSection('play', 'MIDI Control')}
+                className="text-xs text-white/70 underline-offset-4 hover:text-white"
+              >
+                {t('settings.openMidiSection')}
+              </button>
+              <button
+                type="button"
+                onClick={() => props.onRevealSection('play', 'OSC Control')}
+                className="text-xs text-white/70 underline-offset-4 hover:text-white"
+              >
+                {t('settings.openOscSection')}
+              </button>
+            </div>
+            <p className="mt-3 text-[10px] text-white/35">{t('settings.oscBridgeUrl', { url: DEFAULT_OSC_BRIDGE_URL })}</p>
+          </div>
+        );
+      case 'b6':
+        return (
+          <div className="mg-settings-span">
+            <p className="mb-2 text-[11px] leading-relaxed text-white/50">
+              {t('settings.b6Body')}
+            </p>
+            <UserParametersSection config={config} isPublicLibrary={isPublicLibrary} updateConfig={updateConfig} />
+          </div>
+        );
+      default:
+        return (
+          <div className="mg-settings-span">
+            <SettingsExtensionsSection config={config} updateConfig={updateConfig} />
+          </div>
+        );
+    }
+  };
+
   const renderCatalogTab = (tab: Exclude<SettingsPageTab, 'env' | 'global'>) => {
     const rows = pageRowsForTab(tab).filter((entry) => !changedOnly || changedSet.has(entry.key as string));
     return (
-      <div>
-        <p className="px-1 py-3 text-[11px] leading-relaxed text-white/45">
+      <div className="mg-settings-cols">
+        <p className="mg-settings-span px-1 py-3 text-[11px] leading-relaxed text-white/45">
           {t('settings.primaryRowsNote')}
         </p>
         {rows.map((entry) => (
@@ -336,10 +768,18 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
             locked={isPublicLibrary}
           />
         ))}
-        {rows.length === 0 && <p className="px-1 py-2 text-[11px] text-white/40">{t('settings.noRows')}</p>}
+        {rows.length === 0 && <p className="mg-settings-span px-1 py-2 text-[11px] text-white/40">{t('settings.noRows')}</p>}
       </div>
     );
   };
+
+  /** Category label for a search result landing inside the corner. */
+  const pageResultPlace = (result: Extract<SettingsSearchResult, { kind: 'page-row' }>): string =>
+    result.pageTab === 'env'
+      ? `${t(SETTINGS_TAB_STRING.env)} › ${t(ENV_GROUP_TITLE[envGroupForAnchor(result.anchor)])}`
+      : t(SETTINGS_TAB_STRING[result.pageTab]);
+
+  const searching = query.trim().length > 0;
 
   return (
     <div
@@ -349,9 +789,11 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
       role="dialog"
       aria-label={t('settings.titleAria')}
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/10 px-4 py-3 sm:px-6">
+      {/* Top: title + the search (reaches every item, page and panel) +
+          changed-only + close. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/10 px-4 py-3">
         <h2 className="text-sm font-semibold tracking-widest">{t('settings.title')}</h2>
-        <div className="relative min-w-0 flex-1 sm:max-w-md">
+        <div className="relative min-w-0 flex-1">
           <input
             ref={searchRef}
             data-testid="settings-search"
@@ -359,8 +801,12 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t('settings.searchPlaceholder')}
-            className="w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm outline-none placeholder:text-white/30 focus:border-white/35"
+            // UI prototype stage 3 / G: no box — a leading search glyph
+            // plus an underline-only field (the glyph and the hairline
+            // say "type here"; the line goes full white on focus).
+            className="mg-text-field w-full border-0 border-b border-white/30 bg-transparent py-1.5 pl-6 pr-1 text-sm outline-none placeholder:text-white/35 hover:border-white/55 focus:border-white"
           />
+          <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-0.5 top-1/2 -translate-y-1/2 text-white/45" />
         </div>
         <button
           type="button"
@@ -384,451 +830,120 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
         </button>
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-x-1 border-b border-white/10 px-4 sm:px-6" role="tablist" aria-label={t('settings.tabsAria')}>
-        {SETTINGS_PAGE_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab.id}
-            data-testid={`settings-tab-${tab.id}`}
-            onClick={() => { setActiveTab(tab.id); setQuery(''); }}
-            className={`px-2.5 py-2.5 text-xs tracking-wider transition-colors ${
-              activeTab === tab.id
-                ? 'font-semibold text-white underline decoration-white/70 underline-offset-4'
-                : 'text-white/45 hover:text-white/85'
-            }`}
-          >
-            {t(SETTINGS_TAB_STRING[tab.id])}
-          </button>
-        ))}
-      </div>
-
-      <div className="mg-settings-scroll min-h-0 flex-1 overflow-y-auto px-4 sm:px-6" data-testid="settings-scroll">
-        <div className="mx-auto max-w-3xl pb-10">
-          {query.trim() ? (
-            <div className="py-3">
-              {searchResults.length === 0 && (
-                <p className="px-1 py-3 text-xs text-white/40">{t('settings.noMatches')}</p>
-              )}
-              {searchResults.map((result) => (
-                <button
-                  key={result.id}
-                  type="button"
-                  onClick={() => runSearchResult(result)}
-                  className="flex w-full items-baseline justify-between gap-3 border-b border-white/5 px-1 py-2.5 text-left hover:bg-white/5"
+      <div className="mg-settings-body">
+        {/* Left: category nav (the six stage-5 categories; 環境 lists its
+            groups as sub-entries). */}
+        <nav className="mg-settings-nav" aria-label={t('settings.tabsAria')} data-testid="settings-nav">
+          {SETTINGS_PAGE_TABS.map((tab) => (
+            <div key={tab.id} className="mg-settings-nav-group">
+              <NavItem
+                testid={`settings-tab-${tab.id}`}
+                active={!searching && activeTab === tab.id && tab.id !== 'env'}
+                onClick={() => selectCategory(tab.id, tab.id === 'env' ? 's1' : undefined)}
+              >
+                <span className={tab.id === 'env' ? 'text-white/80' : ''}>{t(SETTINGS_TAB_STRING[tab.id])}</span>
+              </NavItem>
+              {tab.id === 'env' && ENV_GROUP_IDS.map((id) => (
+                <NavItem
+                  key={id}
+                  testid={`settings-nav-env-${id}`}
+                  indent
+                  active={!searching && activeTab === 'env' && envGroup === id}
+                  onClick={() => selectCategory('env', id)}
                 >
-                  <span className="min-w-0">
-                    <span className="block truncate text-xs font-medium text-white/90">{result.title}</span>
-                    <span className="block truncate text-[10px] text-white/35">{result.hint}</span>
-                  </span>
-                  <span className="shrink-0 text-[10px] text-white/40">{result.kind === 'page-row' ? t('settings.resultOnPage') : t('settings.resultToPanel')}</span>
-                </button>
+                  {t(ENV_GROUP_TITLE[id])}
+                </NavItem>
               ))}
             </div>
-          ) : activeTab === 'env' ? (
-            <>
-              <GroupSection
-                id="s1"
-                title={t('settings.s1Title')}
-                summary={t('settings.s1Summary', {
-                  mode: props.deckMode === 'pro' ? 'Pro' : 'Basic',
-                  font: fontLabel,
-                  mono: monoLabel,
-                  density: densityLabel,
-                  workspacePart: props.currentWorkspace ? t('settings.s1SummaryWorkspace', { name: props.currentWorkspace }) : '',
-                })}
-                open={!!openGroups.s1}
-                onToggle={toggleGroup}
-              >
-                <TextOptions
-                  label={t('settings.deckModeLabel')}
-                  value={props.deckMode}
-                  options={[
-                    { value: 'basic', label: 'Basic' },
-                    { value: 'pro', label: 'Pro' },
-                  ]}
-                  onChange={props.onDeckModeChange}
-                />
-                <div className="mb-4">
-                  <div className="mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('settings.edgePinsHeading')}</div>
-                  <p className="mb-1.5 text-[11px] text-white/50">
-                    {t('settings.edgePinsCurrent', { list: pinnedList || t('settings.none') })}
+          ))}
+        </nav>
+
+        {/* Right: the selected category's content pane, or the search
+            results while a query is typed. */}
+        <div ref={paneRef} className="mg-settings-scroll mg-settings-pane min-h-0 min-w-0 flex-1 overflow-y-auto px-4 sm:px-6" data-testid="settings-scroll">
+          <div className="pb-10">
+            {searching ? (
+              <div className="py-3" data-testid="settings-results">
+                {searchResults.length > 0 && (
+                  <p className="px-1 pb-2 text-[10px] tracking-wider text-white/40" data-testid="settings-results-count">
+                    {searchResults.length} · {t('settings.resultOnPage')} {searchOnPageCount} / {t('settings.resultToPanel')} {searchResults.length - searchOnPageCount}
                   </p>
-                  <button
-                    type="button"
-                    disabled={!pinnedList}
-                    onClick={props.onClearPins}
-                    className="text-xs text-white/60 underline-offset-4 hover:text-white disabled:opacity-30"
-                  >
-                    {t('settings.unpinAll')}
-                  </button>
-                </div>
-                <div className="mb-4">
-                  <div className="mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('settings.sheetHeightHeading')}</div>
-                  <button
-                    type="button"
-                    onClick={props.onResetSheetHeight}
-                    className="text-xs text-white/60 underline-offset-4 hover:text-white"
-                  >
-                    {t('settings.resetDefault')}
-                  </button>
-                </div>
-                <TextOptions
-                  label={t('settings.fontLabel')}
-                  value={appearance.font ?? 'noto-sans-jp'}
-                  options={UI_FONT_OPTIONS.map((option) => ({ value: option.id, label: option.label }))}
-                  onChange={appearance.onFontChange}
-                />
-                <TextOptions
-                  label={t('settings.monoLabel')}
-                  value={appearance.monochrome}
-                  options={[
-                    { value: 'off' as UiMonochrome, label: t('settings.monoOff') },
-                    { value: 'grayscale' as UiMonochrome, label: t('settings.monoGrayscale') },
-                    { value: 'binary' as UiMonochrome, label: t('settings.monoBinary') },
-                  ]}
-                  onChange={appearance.onMonochromeChange}
-                />
-                <p className="-mt-2 mb-4 text-[10px] leading-relaxed text-white/40">
-                  {t('settings.monoNote')}
-                </p>
-                <TextOptions
-                  label={t('settings.languageLabel')}
-                  value={appearance.language}
-                  options={[
-                    { value: 'ja' as UiLanguage, label: '日本語' },
-                    { value: 'en' as UiLanguage, label: 'English' },
-                  ]}
-                  onChange={appearance.onLanguageChange}
-                />
-                <p className="-mt-2 mb-4 text-[10px] leading-relaxed text-white/40">
-                  {t('settings.languageNote')}
-                </p>
-                <TextOptions
-                  label={t('settings.densityLabel')}
-                  value={appearance.visualDensity}
-                  options={[
-                    { value: 'comfortable' as UiVisualDensity, label: t('settings.densityComfortable') },
-                    { value: 'compact' as UiVisualDensity, label: t('settings.densityCompact') },
-                  ]}
-                  onChange={appearance.onVisualDensityChange}
-                />
-                <p className="-mt-2 mb-4 text-[10px] leading-relaxed text-white/40">
-                  {t('settings.densityNote')}
-                </p>
-                <div className="mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('settings.workspacesHeading')}</div>
-                <p className="mb-2 text-[11px] leading-relaxed text-white/50">
-                  {t('settings.workspacesNote')}
-                </p>
-                <div className="mb-3 flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={workspaceNameInput}
-                    onChange={(event) => setWorkspaceNameInput(event.target.value)}
-                    placeholder={t('settings.workspaceNamePlaceholder')}
-                    data-testid="workspace-name-input"
-                    className="min-w-0 flex-1 rounded-md border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs outline-none placeholder:text-white/30 focus:border-white/35"
-                  />
-                  <button
-                    type="button"
-                    data-testid="workspace-save"
-                    disabled={!workspaceNameInput.trim() || isPublicLibrary}
-                    onClick={() => {
-                      const name = workspaceNameInput.trim();
-                      if (!name) return;
-                      props.onSaveWorkspace(name);
-                      setWorkspaceNameInput('');
-                      setApplyNote(t('settings.workspaceSaved', { name }));
-                      publishHud({ kind: 'value', label: t('settings.workspaceHudLabel'), value: name });
-                    }}
-                    className="rounded-md bg-[#f5f5f5] px-3 py-1.5 text-xs font-bold text-black disabled:opacity-30"
-                  >
-                    {t('settings.workspaceSaveCurrent')}
-                  </button>
-                </div>
-                {props.workspaceNames.length === 0 && (
-                  <p className="text-[11px] text-white/40">{t('settings.workspacesEmpty')}</p>
                 )}
-                {props.workspaceNames.map((name) => (
-                  <div key={name} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-white/5 py-2">
-                    <span className={`text-xs ${props.currentWorkspace === name ? 'font-semibold text-white' : 'text-white/75'}`}>
-                      {name}
-                      {props.currentWorkspace === name && <span className="ml-2 text-[10px] text-white/45">{t('settings.workspaceCurrent')}</span>}
+                {searchResults.length === 0 && (
+                  <p className="px-1 py-3 text-xs text-white/40">{t('settings.noMatches')}</p>
+                )}
+                {searchResults.map((result) => (
+                  <button
+                    key={result.id}
+                    type="button"
+                    data-testid="settings-result"
+                    data-result-kind={result.kind}
+                    onClick={() => runSearchResult(result)}
+                    className="flex w-full items-baseline justify-between gap-3 border-b border-white/5 px-1 py-2.5 text-left hover:bg-white/5"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate text-xs font-medium text-white/90">{result.title}</span>
+                      <span className="block truncate text-[10px] text-white/35">{result.hint}</span>
                     </span>
-                    <span className="text-[10px] text-white/35">{props.workspaceSavedAt[name] ?? ''}</span>
-                    <span className="ml-auto flex gap-3">
-                      <button
-                        type="button"
-                        disabled={isPublicLibrary}
-                        onClick={() => {
-                          const skipped = props.onApplyWorkspace(name);
-                          setApplyNote(
-                            skipped.length > 0
-                              ? t('settings.workspaceAppliedSkipped', { name, skipped: skipped.join(', ') })
-                              : t('settings.workspaceApplied', { name }),
-                          );
-                          publishHud({ kind: 'value', label: t('settings.workspaceHudLabel'), value: name });
-                        }}
-                        className="text-xs text-white/70 underline-offset-4 hover:text-white disabled:opacity-30"
-                      >
-                        {t('settings.apply')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => props.onDeleteWorkspace(name)}
-                        className="text-xs text-white/40 underline-offset-4 hover:text-white"
-                      >
-                        {t('settings.delete')}
-                      </button>
+                    <span className="shrink-0 text-right text-[10px] text-white/40">
+                      {result.kind === 'page-row' ? (
+                        <>
+                          {t('settings.resultOnPage')}
+                          <span className="block text-white/30">{pageResultPlace(result)}</span>
+                        </>
+                      ) : t('settings.resultToPanel')}
                     </span>
-                  </div>
+                  </button>
                 ))}
-                {applyNote && <p className="mt-2 text-[11px] text-white/60">{applyNote}</p>}
-              </GroupSection>
-
-              <GroupSection
-                id="s2"
-                title={t('settings.s2Title')}
-                summary={t('settings.s2Summary', {
-                  scale: config.exportScale,
-                  transparent: config.exportTransparent ? t('common.on') : t('common.off'),
-                  fps: props.videoFps,
-                  seconds: props.videoDurationSeconds,
-                })}
-                open={!!openGroups.s2}
-                onToggle={toggleGroup}
-              >
-                <div data-settings-anchor="env-exportScale">
-                  <TextOptions
-                    label={t('settings.exportScaleLabel')}
-                    value={String(config.exportScale)}
-                    options={[
-                      { value: '1', label: '1x' },
-                      { value: '2', label: '2x' },
-                      { value: '4', label: '4x' },
-                      { value: '8', label: '8x' },
-                    ]}
-                    onChange={(value) => updateConfig('exportScale', Number(value))}
-                  />
+              </div>
+            ) : activeTab === 'env' ? (
+              <section data-settings-group={envGroup}>
+                <header className="px-1 pb-3 pt-4">
+                  <h3 className="text-xs font-semibold tracking-wider text-white/90">{t(ENV_GROUP_TITLE[envGroup])}</h3>
+                  <p className="mt-1 text-[11px] text-white/45">{envSummary(envGroup)}</p>
+                </header>
+                <div className="mg-settings-cols px-1">
+                  {renderEnvGroup(envGroup)}
                 </div>
-                <div data-settings-anchor="env-exportTransparent" className={isPublicLibrary ? 'pointer-events-none opacity-60' : ''}>
-                  <Toggle
-                    label={t('settings.exportTransparentLabel')}
-                    value={config.exportTransparent}
-                    options={[
-                      { label: t('common.off'), val: false },
-                      { label: t('common.on'), val: true },
-                    ]}
-                    onChange={(value) => updateConfig('exportTransparent', value)}
-                  />
-                </div>
-                <div className={isPublicLibrary ? 'pointer-events-none opacity-60' : ''}>
-                  <Slider
-                    label={t('settings.videoFpsLabel')}
-                    value={props.videoFps}
-                    min={12}
-                    max={60}
-                    step={1}
-                    onChange={props.onVideoFpsChange}
-                  />
-                  <Slider
-                    label={t('settings.videoDurationLabel')}
-                    value={props.videoDurationSeconds}
-                    min={1}
-                    max={300}
-                    step={1}
-                    onChange={props.onVideoDurationSecondsChange}
-                  />
-                  <Toggle
-                    label={t('settings.videoTargetLabel')}
-                    value={props.videoExportMode}
-                    options={[
-                      { label: t('settings.videoTargetCurrent'), val: 'current' as const },
-                      { label: t('settings.videoTargetSequence'), val: 'sequence' as const },
-                    ]}
-                    onChange={props.onVideoExportModeChange}
-                  />
-                </div>
-                <p className="text-[10px] leading-relaxed text-white/40">{t('settings.s2Note')}</p>
-              </GroupSection>
-
-              <GroupSection
-                id="s3"
-                title={t('settings.s3Title')}
-                summary={t('settings.s3Summary', {
-                  mode: config.gpgpuDeterministicMode ? t('common.on') : t('common.off'),
-                  fps: config.gpgpuDeterministicFps,
-                  bg: config.deterministicBackgroundMode,
-                })}
-                open={!!openGroups.s3}
-                onToggle={toggleGroup}
-              >
-                <div data-settings-anchor="env-gpgpuDeterministicMode" className={isPublicLibrary ? 'pointer-events-none opacity-60' : ''}>
-                  <Toggle
-                    label={t('settings.detModeLabel')}
-                    value={config.gpgpuDeterministicMode}
-                    options={[
-                      { label: t('common.off'), val: false },
-                      { label: t('common.on'), val: true },
-                    ]}
-                    onChange={(value) => updateConfig('gpgpuDeterministicMode', value)}
-                  />
-                </div>
-                <div data-settings-anchor="env-gpgpuDeterministicFps" className={isPublicLibrary ? 'pointer-events-none opacity-60' : ''}>
-                  <Slider
-                    label={t('settings.detFpsLabel')}
-                    value={config.gpgpuDeterministicFps}
-                    min={1}
-                    max={240}
-                    step={1}
-                    onChange={(value) => updateConfig('gpgpuDeterministicFps', value)}
-                  />
-                </div>
-                <div data-settings-anchor="env-deterministicBackgroundMode">
-                  <TextOptions
-                    label={t('settings.detBgLabel')}
-                    value={config.deterministicBackgroundMode}
-                    options={[
-                      { value: 'opaque', label: t('common.opaque') },
-                      { value: 'transparent', label: t('common.transparent') },
-                      { value: 'unmult', label: 'UnMult' },
-                    ]}
-                    onChange={(value) => updateConfig('deterministicBackgroundMode', value)}
-                  />
-                </div>
-              </GroupSection>
-
-              <GroupSection
-                id="b4"
-                title={t('settings.b4Title')}
-                summary={t('settings.b4Summary', { quality: config.renderQuality })}
-                open={!!openGroups.b4}
-                onToggle={toggleGroup}
-              >
-                <div data-settings-anchor="env-renderQuality">
-                  <TextOptions
-                    label={t('settings.renderQualityLabel')}
-                    value={config.renderQuality}
-                    options={[
-                      { value: 'draft', label: t('settings.qualityDraft') },
-                      { value: 'balanced', label: t('settings.qualityBalanced') },
-                      { value: 'cinematic', label: t('settings.qualityCinematic') },
-                    ]}
-                    onChange={(value) => updateConfig('renderQuality', value)}
-                  />
-                </div>
-                <div className="mb-2 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('settings.perfPresetsHeading')}</div>
-                <div className={`flex flex-wrap gap-3 ${isPublicLibrary ? 'pointer-events-none opacity-60' : ''}`}>
-                  {([
-                    { mode: 'editing' as const, label: 'Optimize Edit' },
-                    { mode: 'balanced' as const, label: 'Balanced' },
-                    { mode: 'cinematic' as const, label: 'Cinematic' },
-                  ]).map((preset) => (
-                    <button
-                      key={preset.mode}
-                      type="button"
-                      onClick={() => props.applyPerformancePreset(preset.mode)}
-                      className="text-xs text-white/60 underline-offset-4 hover:text-white"
+              </section>
+            ) : activeTab === 'global' ? (
+              <div className="mg-settings-cols">
+                <p className="mg-settings-span px-1 py-3 text-[11px] leading-relaxed text-white/45">
+                  {t('settings.solversIntro')}
+                </p>
+                {SOLVER_ENTRIES.map((solver) => {
+                  const rows = solverCatalogRows(solver.prefix);
+                  const enabled = solver.enableKey ? Boolean(config[solver.enableKey]) : null;
+                  return (
+                    <div
+                      key={solver.prefix}
+                      data-settings-anchor={`solver-${solver.prefix}`}
+                      className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-white/5 px-1 py-3"
                     >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-                <p className="mt-2 text-[10px] leading-relaxed text-white/40">
-                  {t('settings.b4Note')}
-                </p>
-              </GroupSection>
-
-              <GroupSection
-                id="b5"
-                title={t('settings.b5Title')}
-                summary={t('settings.b5Summary', { midi: midiOscSummary.midiCount, osc: midiOscSummary.oscCount })}
-                open={!!openGroups.b5}
-                onToggle={toggleGroup}
-              >
-                <p className="mb-3 text-[11px] leading-relaxed text-white/50">
-                  {t('settings.b5Body')}
-                </p>
-                <div className="flex flex-wrap gap-4">
-                  <button
-                    type="button"
-                    onClick={() => props.onRevealSection('play', 'MIDI Control')}
-                    className="text-xs text-white/70 underline-offset-4 hover:text-white"
-                  >
-                    {t('settings.openMidiSection')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => props.onRevealSection('play', 'OSC Control')}
-                    className="text-xs text-white/70 underline-offset-4 hover:text-white"
-                  >
-                    {t('settings.openOscSection')}
-                  </button>
-                </div>
-                <p className="mt-3 text-[10px] text-white/35">{t('settings.oscBridgeUrl', { url: DEFAULT_OSC_BRIDGE_URL })}</p>
-              </GroupSection>
-
-              <GroupSection
-                id="b6"
-                title={t('settings.b6Title')}
-                summary={t('settings.b6Summary', { count: declarations.length })}
-                open={!!openGroups.b6}
-                onToggle={toggleGroup}
-              >
-                <p className="mb-2 text-[11px] leading-relaxed text-white/50">
-                  {t('settings.b6Body')}
-                </p>
-                <UserParametersSection config={config} isPublicLibrary={isPublicLibrary} updateConfig={updateConfig} />
-              </GroupSection>
-
-              <GroupSection
-                id="b7"
-                title={t('settings.extTitle')}
-                summary={t('settings.extSummary')}
-                open={!!openGroups.b7}
-                onToggle={toggleGroup}
-              >
-                <SettingsExtensionsSection config={config} updateConfig={updateConfig} />
-              </GroupSection>
-            </>
-          ) : activeTab === 'global' ? (
-            <div>
-              <p className="px-1 py-3 text-[11px] leading-relaxed text-white/45">
-                {t('settings.solversIntro')}
-              </p>
-              {SOLVER_ENTRIES.map((solver) => {
-                const rows = solverCatalogRows(solver.prefix);
-                const enabled = solver.enableKey ? Boolean(config[solver.enableKey]) : null;
-                return (
-                  <div
-                    key={solver.prefix}
-                    data-settings-anchor={`solver-${solver.prefix}`}
-                    className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-white/5 px-1 py-3"
-                  >
-                    <span className="text-xs font-medium text-white/90">{solverDisplayName(solver, language)}</span>
-                    <span className="text-[11px] text-white/45">
-                      {enabled == null ? t('settings.solverEnabledPanel') : enabled ? t('settings.solverEnabled') : t('settings.solverDisabled')}
-                      {t('settings.solverDeepRows', { count: rows.length })}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const first = rows[0];
-                        if (first) props.onRevealCatalogEntry(first);
-                        else props.onRevealSection('global', solver.name.split(' ').pop() ?? solver.name);
-                      }}
-                      className="ml-auto text-xs text-white/70 underline-offset-4 hover:text-white"
-                    >
-                      {t('common.openInPanel')}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            renderCatalogTab(activeTab)
-          )}
+                      <span className="text-xs font-medium text-white/90">{solverDisplayName(solver, language)}</span>
+                      <span className="text-[11px] text-white/45">
+                        {enabled == null ? t('settings.solverEnabledPanel') : enabled ? t('settings.solverEnabled') : t('settings.solverDisabled')}
+                        {t('settings.solverDeepRows', { count: rows.length })}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const first = rows[0];
+                          if (first) props.onRevealCatalogEntry(first);
+                          else props.onRevealSection('global', solver.name.split(' ').pop() ?? solver.name);
+                        }}
+                        className="ml-auto text-xs text-white/70 underline-offset-4 hover:text-white"
+                      >
+                        {t('common.openInPanel')}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              renderCatalogTab(activeTab)
+            )}
+          </div>
         </div>
       </div>
     </div>

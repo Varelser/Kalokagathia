@@ -28,6 +28,7 @@ const ControlPanel = React.lazy(() =>
 );
 import type { PointCloudCaptureState } from '../lib/pointCloudExport';
 import type { AudioLevels } from '../lib/audioControllerTypes';
+import { loadShellPins, writeShellPins } from '../lib/shellPinStore';
 
 /**
  * UI shell stage 1 (2026-11-30): the four-edge open/close state and the
@@ -42,7 +43,9 @@ import type { AudioLevels } from '../lib/audioControllerTypes';
  * (branch-1 decision (i): read-and-discard) — everyone starts
  * all-closed with handles only, and only edges the user explicitly
  * pins come back on the next load. Pin state is UI state, so it lives
- * in a new small localStorage key (kalokagathia.edgePins.v1); no
+ * in a new small localStorage key (kalokagathia.edgePins.v1 — since
+ * UI prototype stage 4 / item 5 the unified v2 key that also holds the
+ * sheet pin, see lib/shellPinStore.ts); no
  * config keys are added and the sheet height key is unchanged
  * (kalokagathia.sheetHeight.v1).
  */
@@ -59,21 +62,13 @@ export interface ShellEdgeState {
  *  bottom edge's pinned-open surface is the sheet, via isOpen). */
 export type ShellHoverEdge = keyof ShellEdgeState | 'sheet' | 'transport';
 
-const EDGE_PINS_STORAGE_KEY = 'kalokagathia.edgePins.v1';
+// UI prototype stage 4 / item 5: the edge pins and the sheet pin share
+// one store (lib/shellPinStore.ts, kalokagathia.edgePins.v2, migrated
+// from kalokagathia.edgePins.v1). The root reads / writes the three edge
+// fields; the sheet field is written from App's isPanelOpen.
 const loadEdgePins = (): ShellEdgeState => {
-  const fallback: ShellEdgeState = { header: false, rail: false, shelf: false };
-  try {
-    const raw = localStorage.getItem(EDGE_PINS_STORAGE_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<ShellEdgeState>;
-    return {
-      header: parsed.header === true,
-      rail: parsed.rail === true,
-      shelf: parsed.shelf === true,
-    };
-  } catch {
-    return fallback;
-  }
+  const { header, rail, shelf } = loadShellPins();
+  return { header, rail, shelf };
 };
 
 /** COMMAND-PALETTE-TRACK (2026-12-10): palette track sizing. The
@@ -195,7 +190,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // The deck, shelf and transport below are untouched either way.
   const cpuFallback = useCpuFallback();
   // UI shell stage 2: the root owns the pin state (persisted in
-  // kalokagathia.edgePins.v1) and the transient hover state for all
+  // kalokagathia.edgePins.v2 via lib/shellPinStore.ts) and the transient hover state for all
   // edges; the effective open state handed to the deck and used
   // for the grid tracks is pinned OR hovered. The sheet's pin is the
   // App-owned isOpen (controlPanelProps); its hover record is kept
@@ -215,11 +210,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   const edgePinsRef = React.useRef(edgePins);
   edgePinsRef.current = edgePins;
   const persistEdgePins = React.useCallback((next: ShellEdgeState) => {
-    try {
-      localStorage.setItem(EDGE_PINS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      /* storage unavailable */
-    }
+    writeShellPins({ header: next.header, rail: next.rail, shelf: next.shelf });
   }, []);
   const [edgeHover, setEdgeHover] = React.useState<Record<ShellHoverEdge, boolean>>({
     header: false,
@@ -229,11 +220,78 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     transport: false,
   });
   const edgeCloseTimers = React.useRef<Partial<Record<ShellHoverEdge, number>>>({});
+  const edgeHoverRef = React.useRef(edgeHover);
+  edgeHoverRef.current = edgeHover;
+  // UI prototype stage 1 / K: an explicit close (the chevron button)
+  // while the pointer is still over the edge would be undone by the
+  // very next mouseenter on the stowed strip that replaces the panel.
+  // A closed edge therefore ignores hover-open until the pointer has
+  // left that edge once (a leave event, or a pointer move whose target
+  // is outside every [data-mg-edge="<edge>"] element — see the
+  // document listener below, which also covers an edge that unmounted
+  // under the pointer and so never reports its leave).
+  const edgeSuppressed = React.useRef<Partial<Record<ShellHoverEdge, boolean>>>({});
+  // A command-opened sheet (rail tab, B, palette, reveal) gets a short
+  // grace before the canvas-fold below may act, so the pointer can
+  // travel across the canvas to the sheet (1200ms, prototype value).
+  const sheetFoldGraceUntil = React.useRef(0);
+  // UI prototype stage 4 / item 2 (decided): a sheet opened from the
+  // keyboard (B, or any command whose triggering input was a key — the
+  // palette's Enter, Enter/Space on a focused control, the settings
+  // search's Enter) is NOT auto-folded. Only a pointer-origin open
+  // (hover, or a click on a strip / tab / palette row) keeps the stage-1
+  // auto-fold. The origin of the current transient open is recorded
+  // when the sheet goes from closed to open (a keyboard open on an
+  // already open sheet upgrades it to keyboard-held) and is cleared when
+  // the sheet closes (close button, B, Esc). The ref is what the fold
+  // paths read; the state mirror only feeds data-sheet-open-origin on
+  // the root so the origin is observable.
+  type SheetOpenOrigin = 'keyboard' | 'pointer' | 'hover';
+  const sheetOpenOriginRef = React.useRef<SheetOpenOrigin | null>(null);
+  const [sheetOpenOrigin, setSheetOpenOriginState] = React.useState<SheetOpenOrigin | null>(null);
+  const setSheetOpenOrigin = React.useCallback((origin: SheetOpenOrigin | null) => {
+    sheetOpenOriginRef.current = origin;
+    setSheetOpenOriginState(origin);
+  }, []);
+  // Input-modality tracker: the last trusted keydown / pointerdown seen
+  // (capture phase, so it runs before any handler that opens the sheet).
+  // A command open with no explicit origin counts as keyboard when the
+  // latest input was a key within the last second.
+  const lastInput = React.useRef<{ kind: 'keyboard' | 'pointer'; at: number }>({ kind: 'pointer', at: 0 });
+  React.useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.isTrusted) return;
+      lastInput.current = { kind: 'keyboard', at: performance.now() };
+    };
+    const onPointer = (event: PointerEvent) => {
+      if (!event.isTrusted) return;
+      lastInput.current = { kind: 'pointer', at: performance.now() };
+    };
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('pointerdown', onPointer, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('pointerdown', onPointer, true);
+    };
+  }, []);
+  const resolveOpenOrigin = (explicit?: 'keyboard' | 'pointer'): 'keyboard' | 'pointer' => {
+    if (explicit) return explicit;
+    const last = lastInput.current;
+    return last.kind === 'keyboard' && performance.now() - last.at < 1000 ? 'keyboard' : 'pointer';
+  };
   const handleEdgeHoverChange = React.useCallback((edge: ShellHoverEdge, hovering: boolean) => {
     // Hover-open is a desktop behaviour: at ≤640px the deck is the
     // touch overlay and its edges stay click-driven, exactly as in
     // stage 1 (a tap has no reliable enter/leave pair).
     if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 641px)').matches) return;
+    if (hovering && edgeSuppressed.current[edge]) return;
+    if (!hovering) edgeSuppressed.current[edge] = false;
+    // Stage 4 / item 2: a keyboard-opened sheet ignores the hover
+    // leave (no delayed close); it closes only on an explicit close.
+    if (edge === 'sheet' && !hovering && sheetOpenOriginRef.current === 'keyboard') return;
+    if (edge === 'sheet' && hovering && !edgeHoverRef.current.sheet && sheetOpenOriginRef.current === null) {
+      setSheetOpenOrigin('hover');
+    }
     const timers = edgeCloseTimers.current;
     if (timers[edge]) {
       window.clearTimeout(timers[edge]);
@@ -249,7 +307,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
         setEdgeHover((prev) => (prev[edge] ? { ...prev, [edge]: false } : prev));
       }, 320);
     }
-  }, []);
+  }, [setSheetOpenOrigin]);
   // UI shell stage 3c: the top panel (camera / background quick
   // groups under the always bar) is transient UI state owned here
   // because it sizes the top grid track. It is not persisted and no
@@ -302,6 +360,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     edgeCloseTimers.current = {};
     setTopPanelOpen(false);
     setEdgeHover({ header: false, rail: false, shelf: false, sheet: false, transport: false });
+    setSheetOpenOrigin(null);
     const pins = edgePinsRef.current;
     if (pins.header || pins.rail || pins.shelf) {
       const next: ShellEdgeState = { header: false, rail: false, shelf: false };
@@ -310,9 +369,81 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
       persistEdgePins(next);
     }
     setSheetOpenRef.current(false);
-  }, [persistEdgePins]);
+  }, [persistEdgePins, setSheetOpenOrigin]);
   const closeAllEdgesRef = React.useRef(closeAllEdges);
   closeAllEdgesRef.current = closeAllEdges;
+  // UI prototype stage 1 / A + K: open and close are separate from the
+  // pin. On desktop an explicit open (a strip click, a rail tab, B, the
+  // palette, a reveal) is a transient open — the same state a hover
+  // produces — so it folds again once the pointer leaves for the
+  // canvas; only a pin keeps an edge open. Below 641px there is no
+  // hover, so open/close keep the stage-1 click semantics (the pin /
+  // the App-owned isOpen is the open state there).
+  const isDesktopNow = () => typeof window === 'undefined' || window.matchMedia('(min-width: 641px)').matches;
+  const openEdge = React.useCallback((edge: ShellHoverEdge, origin?: 'keyboard' | 'pointer') => {
+    if (!isDesktopNow()) {
+      if (edge === 'sheet') setSheetOpenRef.current(true);
+      else if (edge !== 'transport' && !edgePinsRef.current[edge]) toggleEdgePin(edge);
+      return;
+    }
+    edgeSuppressed.current[edge] = false;
+    if (edge === 'sheet') {
+      sheetFoldGraceUntil.current = performance.now() + 1200;
+      // Stage 4 / item 2: record where this open came from. Keyboard
+      // always wins (it upgrades an already open sheet); a pointer open
+      // only sets the origin when the sheet was closed.
+      const resolved = resolveOpenOrigin(origin);
+      if (resolved === 'keyboard') setSheetOpenOrigin('keyboard');
+      else if (!edgeHoverRef.current.sheet) setSheetOpenOrigin('pointer');
+    }
+    const timers = edgeCloseTimers.current;
+    if (timers[edge]) {
+      window.clearTimeout(timers[edge]);
+      timers[edge] = undefined;
+    }
+    setEdgeHover((prev) => (prev[edge] ? prev : { ...prev, [edge]: true }));
+  }, [toggleEdgePin, setSheetOpenOrigin]);
+  const closeEdge = React.useCallback((edge: ShellHoverEdge) => {
+    const timers = edgeCloseTimers.current;
+    if (timers[edge]) {
+      window.clearTimeout(timers[edge]);
+      timers[edge] = undefined;
+    }
+    if (isDesktopNow()) edgeSuppressed.current[edge] = true;
+    setEdgeHover((prev) => (prev[edge] ? { ...prev, [edge]: false } : prev));
+    if (edge === 'sheet') {
+      setSheetOpenOrigin(null);
+      setSheetOpenRef.current(false);
+    } else if (edge !== 'transport' && edgePinsRef.current[edge]) toggleEdgePin(edge);
+  }, [toggleEdgePin, setSheetOpenOrigin]);
+  // Document-level pointer watcher (passive, ref checks only):
+  //  - releases a K-suppression once the pointer is outside that edge;
+  //  - folds a transiently opened sheet once the pointer is over the
+  //    scene (a command-opened sheet never saw a mouseenter, so it has
+  //    no mouseleave to fold it — the canvas is "away from the edge").
+  //    The usual 320ms delayed close applies, and entering the sheet
+  //    cancels it.
+  React.useEffect(() => {
+    const onPointerMove = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const suppressed = edgeSuppressed.current;
+      (Object.keys(suppressed) as ShellHoverEdge[]).forEach((edge) => {
+        if (suppressed[edge] && !target?.closest(`[data-mg-edge="${edge}"]`)) suppressed[edge] = false;
+      });
+      if (
+        edgeHoverRef.current.sheet
+        && sheetOpenOriginRef.current !== 'keyboard'
+        && !edgeCloseTimers.current.sheet
+        && performance.now() >= sheetFoldGraceUntil.current
+        && target?.closest('.mg-scene-cell')
+        && !target.closest('[data-mg-edge]')
+      ) {
+        handleEdgeHoverChange('sheet', false);
+      }
+    };
+    document.addEventListener('pointermove', onPointerMove, { passive: true });
+    return () => document.removeEventListener('pointermove', onPointerMove);
+  }, [handleEdgeHoverChange]);
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -347,14 +478,46 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
-  const transportOpen = edgeHover.transport || !desktopWidth;
+  // UI prototype stage 1 / A: the transport also stays raised while the
+  // pointer is in the sheet, so the sheet does not drop by the
+  // transport's open/stowed difference under the pointer.
+  const transportOpen = edgeHover.transport || edgeHover.sheet || !desktopWidth;
   const [sheetHeightVh, setSheetHeightVh] = React.useState<number | null>(loadSheetHeight);
   const [sheetDragging, setSheetDragging] = React.useState(false);
-  // BOTTOMBAR-STOW: the sheet opens only through its own controls
-  // (the transport bar's 詳細 toggle, the rail tabs, B, the palette);
-  // the stage-2 bottom-hover peek is removed — hovering the bottom
-  // edge now raises the transport bar itself.
-  const sheetOpen = controlPanelProps.isOpen;
+  // UI prototype stage 2 / I: content-fitted default sheet height (px),
+  // reported by the deck while no height has been dragged. Capped at
+  // the former fixed default 30dvh in the track below, so the sheet
+  // can only get shorter than before, never taller.
+  const [sheetAutoPx, setSheetAutoPx] = React.useState<number | null>(null);
+  // UI prototype stage 2 / E: the settings corner takes its own grid
+  // column at ≥641px (styles.css). (settingsOpen itself is declared
+  // above with the other track states — SETTINGS-PAGE-TRACK.)
+  const [cinema, setCinema] = React.useState(false);
+  // #304-3 composition (landing judgment (a)): the cinema-linked
+  // close of the settings track is NOT taken — the track width and
+  // the root class key off settingsOpen directly (the product form
+  // pinned by settings-page-track). settingsTrackOpen remains only
+  // as a layoutSignature component, so a cinema toggle still runs
+  // the scene freeze like any other layout change.
+  const settingsTrackOpen = settingsOpen && !cinema;
+  // UI prototype stage 1 / A: the sheet folds like the other edges.
+  // Its effective open state is pinned (the App-owned isOpen, now only
+  // set by the sheet's pin button and by the ≤640px click path) OR
+  // hovered/transiently opened (the transport's 詳細 control on hover
+  // or click, rail tabs, B, the palette). On desktop the transient
+  // part folds when the pointer leaves for the canvas.
+  const sheetOpen = controlPanelProps.isOpen || (desktopWidth && edgeHover.sheet);
+  // Stage 4 / item 2: whatever ended the transient open (delayed hover
+  // close, canvas fold, close button, Esc) also ends its origin.
+  React.useEffect(() => {
+    if (!edgeHover.sheet && sheetOpenOriginRef.current !== null) setSheetOpenOrigin(null);
+  }, [edgeHover.sheet, setSheetOpenOrigin]);
+  // UI prototype stage 1 / D: the header is two rows. Row 1 (title,
+  // tier, Basic/Pro, 3D/2D) is the open header; row 2 (the rest) shows
+  // while the pointer / focus is on the header, while the top panel
+  // (whose toggle lives in row 2) is open, and always below 641px
+  // (no hover there).
+  const headerRow2 = edges.header && (edgeHover.header || topPanelOpen || !desktopWidth);
   // Delayed follow (stage-1 sheet, item 4): while the grid tracks
   // animate (0.22s) the scene wrapper keeps its current pixel size, so
   // the WebGL / CPU canvases are not re-allocated mid-animation; when
@@ -364,7 +527,12 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // freeze alive until 280ms after the last move.
   const sceneFreezeRef = React.useRef<HTMLDivElement>(null);
   const [frozenSceneSize, setFrozenSceneSize] = React.useState<{ width: number; height: number } | null>(null);
-  const layoutSignature = `${edges.header}|${edges.rail}|${edges.shelf}|${sheetOpen}|${sheetHeightVh}|${topPanelOpen}|${transportOpen}|${paletteOpen}|${paletteVisibleRows}|${settingsOpen}`;
+  // (Union of both sides: UI prototype stage 2 / E adds headerRow2,
+  // sheetAutoPx and settingsTrackOpen; COMMAND-PALETTE-TRACK and
+  // SETTINGS-PAGE-TRACK add the palette parts and the settingsOpen
+  // tail both product tests pin. The order of the parts does not
+  // matter — the signature is only compared for change.)
+  const layoutSignature = `${edges.header}|${headerRow2}|${edges.rail}|${edges.shelf}|${sheetOpen}|${sheetHeightVh}|${sheetAutoPx}|${settingsTrackOpen}|${topPanelOpen}|${transportOpen}|${paletteOpen}|${paletteVisibleRows}|${settingsOpen}`;
   const layoutSignatureRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (layoutSignatureRef.current === layoutSignature) return;
@@ -415,16 +583,39 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // 8 + 18 (h-[18px] strip) + 12 = 38px, so the strip sits inside
   // its own track and the scene cell grows by 30px instead of being
   // covered.
+  // UI prototype stage 1 / B: the stowed strips lose their frame,
+  // shadow and glass (styles.css .mg-edge-stowed, ≥641px) and shrink,
+  // so the stowed tracks shrink with them — strip + margins:
+  //   top       5 + 18 + 5  = 28px (was 48)
+  //   rail      6 + 16 + 4  = 26px (was 46)
+  //   shelf     4 + 16 + 6  = 26px (was 50)
+  //   transport 4 + 16 + 6  = 26px (was 38)
+  // The strips still sit inside their own tracks (E-2 rule kept: no
+  // edge overlaps the canvas, even stowed).
+  // UI prototype stage 1 / D: the open header is 60px with row 1 only
+  // (12 + 40 + 8), 96px with row 2 (12 + 40 + 36 + 8), and the top
+  // panel adds its measured 58px under row 2 as before (118 − 60).
+  // UI prototype stage 2 / I: with no dragged height the sheet height is
+  // its measured content, capped at the former 30dvh default (null
+  // measurement = the former 30dvh exactly).
+  const sheetHeightExpr = sheetHeightVh != null
+    ? `${sheetHeightVh}dvh`
+    : sheetAutoPx != null ? `${sheetAutoPx}px, 30dvh` : '30dvh';
+  // UI prototype stage 2 / E: the settings corner column. It sits right
+  // of the shelf column and spans the scene + sheet rows; width
+  // clamp(560px, 46vw, 860px) + its 12px right margin.
   const shellTrackStyle = {
-    // Stage 3c: the top track grows by the top panel's height when
-    // the panel is open (measured in the stage-3 probe; the panel is
-    // one wrapped row of segment groups under the 40px bar).
-    '--mg-track-top': edges.header ? (topPanelOpen ? '118px' : '60px') : '48px',
+    // Stage 3c + UI prototype stage 1 / D: the top track grows by
+    // the top panel's height when the panel is open; with row 2
+    // shown it is 96px (12 + 40 + 36 + 8), 154px with the top panel
+    // added, 60px with row 1 only, and the stowed strip takes 28px
+    // (stage 1 / B sizes above).
+    '--mg-track-top': edges.header ? (headerRow2 ? (topPanelOpen ? '154px' : '96px') : '60px') : '28px',
     '--mg-track-palette': paletteOpen ? `calc(${PALETTE_CHROME_PX + 8}px + min(${paletteVisibleRows * PALETTE_ROW_PX}px, 34dvh))` : '0px',
-    '--mg-track-rail': edges.rail ? '72px' : '46px',
-    '--mg-track-shelf': edges.shelf ? '340px' : '50px',
-    '--mg-track-sheet': sheetOpen ? `calc(min(${sheetHeightVh != null ? `${sheetHeightVh}dvh` : '30dvh'}, 880px) + 8px)` : '0px',
-    '--mg-track-transport': transportOpen ? '68px' : '38px',
+    '--mg-track-rail': edges.rail ? '72px' : '26px',
+    '--mg-track-shelf': edges.shelf ? '340px' : '26px',
+    '--mg-track-sheet': sheetOpen ? `calc(min(${sheetHeightExpr}, 880px) + 8px)` : '0px',
+    '--mg-track-transport': transportOpen ? '68px' : '26px',
     // SETTINGS-PAGE-TRACK: the settings track (right edge, right of
     // the shelf column) is 0px while the page is closed — the page
     // is not rendered then, so nothing overflows the scene cell.
@@ -433,6 +624,10 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     // is too narrow for them), capped so the scene keeps the
     // majority of wide viewports. The width is a transient layout
     // value held here, like the other track sizes — not persisted.
+    // (#304-3 composition, landing judgment (a): the prototype's
+    // wider calc(clamp(560px, 46vw, 860px) + 12px) form and its
+    // cinema-linked close are not taken; the product form above is
+    // the one settings-page-track pins.)
     '--mg-track-settings': settingsOpen ? 'clamp(400px, 40vw, 680px)' : '0px',
     ...(config.backgroundHex ? { backgroundColor: config.backgroundHex } : {}),
   } as React.CSSProperties;
@@ -452,7 +647,8 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // below is not keyed).
   const canvasRecovery = useCanvasRecovery();
   const recoveryStage3 = useRecoveryStage3();
-  const [cinema, setCinema] = React.useState(false);
+  // (cinema state is declared above, next to the settings corner
+  // state — UI prototype stage 2 / E.)
   const [hint, setHint] = React.useState(false);
   const [cursorIdle, setCursorIdle] = React.useState(false);
   const idleTimer = React.useRef<number | null>(null);
@@ -539,6 +735,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
       if (cinema && window.matchMedia('(max-width: 640px)').matches) setCinema(false);
     }}
     style={shellTrackStyle}
+    data-sheet-open-origin={sheetOpenOrigin ?? undefined}
     className={`mg-root relative w-full h-screen ${config.backgroundColor === 'white' ? 'bg-white' : 'bg-black'}${cinema ? ' mg-cinema' : ''}${cinema && cursorIdle ? ' cursor-none' : ''}${edges.header ? ' mg-header-open' : ''}${edges.rail ? ' mg-rail-open' : ''}${edges.shelf ? ' mg-shelf-open' : ''}${sheetOpen ? ' mg-sheet-open' : ''}${sheetDragging ? ' mg-shell-dragging' : ''}${settingsOpen ? ' mg-settings-open' : ''}`}>
     {flip3dGrainsDowngrade.active && (
       <div
@@ -681,6 +878,10 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
             pinnedEdges: edgePins,
             onTogglePin: toggleEdgePin,
             onEdgeHoverChange: handleEdgeHoverChange,
+            onOpenEdge: openEdge,
+            onCloseEdge: closeEdge,
+            sheetOpen,
+            headerRow2,
             topPanelOpen,
             onToggleTopPanel: toggleTopPanel,
             transportOpen,
@@ -693,6 +894,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
             onSheetHeightVhChange: setSheetHeightVh,
             onSheetDragActiveChange: setSheetDragging,
             rendererRef,
+            onSheetAutoHeightChange: setSheetAutoPx,
           }}
         />
       </React.Suspense>
@@ -700,7 +902,9 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     {/* STREAM-WIDGET-SHELF (2026-12-10): the canvas stream UI is
         no longer mounted here as a floating pill over the scene;
         it lives in the shelf's export cluster and receives the
-        renderer through the shell prop above. */}
+        renderer through the shell prop above. (UI prototype stage
+        1 / C's TransportStreamHost mount is not taken in #304-3 —
+        the stream relocation is split off as unit #310.) */}
     <AppExecutionDiagnosticsOverlay config={config} />
     {cinema && hint && (
       <div className="mg-cinema-hint pointer-events-none absolute bottom-6 left-1/2 z-[90] -translate-x-1/2 rounded-full border border-white/20 bg-black/55 px-4 py-2 text-[11px] tracking-wider text-white/85 backdrop-blur-md">

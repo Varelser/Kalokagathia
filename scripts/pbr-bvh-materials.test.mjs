@@ -44,7 +44,7 @@ const glSrc = readFileSync(join(ROOT, 'lib/gpgpuPbrRenderGl.ts'), 'utf8');
 const entry = reg.keys.find(k => k.key === 'gpgpuPbrBvhMaterials');
 check('registry contains gpgpuPbrBvhMaterials', !!entry);
 check('registry key type is boolean', entry && entry.type === 'boolean', entry && entry.type);
-check('registry keyCount is 2018', reg.keyCount === 2018, String(reg.keyCount)); // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
+check('registry keyCount is 2020', reg.keyCount === 2020, String(reg.keyCount)); // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys
 check('default config has the key off', M.APP_STATE_DEFAULT_GPGPU.gpgpuPbrBvhMaterials === false);
 
 // ---------- (2) uniform: size unchanged, flag at f[150]

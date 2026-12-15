@@ -1,0 +1,14 @@
+OIDN weights notice (Phase B unit H)
+
+The file pbr-oidn-weights.bin in this directory contains the
+trained weights of the rt_hdr_alb_nrm filter from Intel Open
+Image Denoise (OIDN) 2.5.1, converted to a raw float32 array
+(919,811 parameters; the layer layout is recorded in
+lib/gpgpuPbrOidn.ts).
+
+Open Image Denoise is licensed under the Apache License,
+Version 2.0. Source: https://github.com/RenderKit/oidn
+The original distribution's license file (LICENSE.txt, Apache
+2.0) accompanied the weights when they were obtained; the
+conversion changed only the container format, not the values'
+provenance.

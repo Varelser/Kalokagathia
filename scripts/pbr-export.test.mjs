@@ -47,7 +47,7 @@ try { rmSync(ENTRY); rmSync(BUNDLE); } catch {}
 // re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys (export wiring unit 4 adds the 1 format key; units 1-3 added none).
 // re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys (the 1 SPH adaptive grid auto key).
 // re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys (the 1 speculative sim key).
-check('registry total is 2005 keys (units 1-3 added none, unit 4 adds the format key)', M.KEY_REGISTRY.length === 2018, `got ${M.KEY_REGISTRY.length}`); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys
+check('registry total is 2005 keys (units 1-3 added none, unit 4 adds the format key)', M.KEY_REGISTRY.length === 2020, `got ${M.KEY_REGISTRY.length}`); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys
 
 // --- event contract ---
 check('request event name', M.PBR_EXPORT_POSITIONS_REQUEST_EVENT === 'kalokagathia:pbr-export-positions-request');
