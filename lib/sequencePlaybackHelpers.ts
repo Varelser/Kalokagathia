@@ -1,6 +1,7 @@
 import { Dispatch, SetStateAction } from 'react';
 import type { ParticleConfig, PresetRecord, PresetSequenceItem, SequenceTransitionEasing } from '../types';
 import { getSequenceItemResolvedConfig } from './sequenceEditing';
+import { requestSceneAutoRotationReset } from './sceneAutoRotationReset';
 
 export type SequenceApplyConfigInstant = (
   nextConfig: ParticleConfig,
@@ -52,6 +53,7 @@ export function loadSequenceItem(
   stopSequencePlayback();
   setters.setSequenceStepProgress(0);
   setters.setActiveSequenceItemId(itemId);
+  requestSceneAutoRotationReset();
   applyConfigInstant(resolvedConfig, item.keyframeConfig ? null : item.presetId);
 }
 
@@ -81,6 +83,7 @@ export function startSequencePlayback(
 
   setters.setIsSequencePlaying(true);
   setters.setActiveSequenceItemId(firstItem.id);
+  requestSceneAutoRotationReset();
   applyConfigInstant(resolvedConfig, firstItem.keyframeConfig ? null : firstItem.presetId);
 }
 
@@ -127,6 +130,7 @@ export function advanceSequencePlayback({
     }
 
     setters.setActiveSequenceItemId(firstItem.id);
+    requestSceneAutoRotationReset();
     applyConfigMorph(
       firstConfig,
       firstItem.transitionSeconds,
@@ -149,6 +153,7 @@ export function advanceSequencePlayback({
   }
 
   setters.setActiveSequenceItemId(nextItem.id);
+  requestSceneAutoRotationReset();
   applyConfigMorph(
     nextConfig,
     nextItem.transitionSeconds,

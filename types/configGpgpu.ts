@@ -2394,6 +2394,8 @@ export interface ParticleConfigGpgpu {
   gpgpuPbrRenderDispersion: number;
   gpgpuPbrRenderCryptomatte: boolean;
   gpgpuPbrRenderRestir: boolean;
+  gpgpuPbrRenderRestirTemporal: boolean;
+  gpgpuPbrRenderRestirSpatial: boolean;
   gpgpuPbrRenderCausticMode: 'approx' | 'physical' | 'off';
   /** Phase B unit H: PT denoise model (wave-2 (20) approved form). */
   gpgpuPbrRenderDenoiseModel: 'svgf' | 'oidn';

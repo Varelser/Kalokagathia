@@ -173,8 +173,8 @@ const OFF = M.PBR_RENDER_EXTENSIONS_OFF;
   let r = null;
   try { r = M.createPbrRendererGl({ gl, format: 'float32' }, 64, 32); } catch (e) { threw = e; }
   check('construction does not throw', threw === null, String(threw));
-  check('construction creates fifteen textures (fog stand-in + lights + thirteen standing)',
-    gl.textures.length === 15, `got ${gl.textures.length}`);
+  check('construction creates sixteen textures (fog stand-in + lights + thirteen standing + the ReSTIR dummy)',
+    gl.textures.length === 16, `got ${gl.textures.length}`); // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): unit F's standing 1x1 record dummy texture adds one construction texture
   check('construction installs exactly one fog texture (the 1x1 stand-in), alive',
     fogs().length === 1 && fogs()[0].w === 1 && fogs()[0].del === 0,
     `got ${fogs().length} w=${fogs()[0]?.w} del=${fogs()[0]?.del}`);
@@ -295,8 +295,8 @@ const OFF = M.PBR_RENDER_EXTENSIONS_OFF;
   const names = registry.keys.map((k) => (typeof k === 'string' ? k : k.key)).sort();
   const fp = createHash('sha256').update(`${names.join('\n')}\n`).digest('hex');
   check('registry untouched by this unit (2020 keys, base fingerprint as measured at implementation)',
-    registry.keyCount === 2020 && registry.keys.length === 2020 // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys
-    && fp === 'c11ce0f6efb035c9eec950bdf764c06f93a52b4015959b9773bb09b92fe6cfe2', // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys, fingerprint 275c17f3… -> 2b57cb2c… // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): fingerprint 2b57cb2c… -> c11ce0f6…
+    registry.keyCount === 2022 && registry.keys.length === 2022 // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys
+    && fp === 'abf5a1ded544b1cc2d20055d93ece2096ac32269c2b727e6891189a73b8f0fce', // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys, fingerprint 275c17f3… -> 2b57cb2c… // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): fingerprint 2b57cb2c… -> c11ce0f6… // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): fingerprint c11ce0f6… -> abf5a1de…
     `count ${registry.keyCount}/${registry.keys.length} fp ${fp}`);
 }
 

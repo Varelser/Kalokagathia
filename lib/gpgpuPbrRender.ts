@@ -177,6 +177,8 @@ export interface PbrRenderConfigLike extends PbrConfigLike {
   gpgpuPbrRenderDispersion?: number;
   gpgpuPbrRenderCryptomatte?: boolean;
   gpgpuPbrRenderRestir?: boolean;
+  gpgpuPbrRenderRestirTemporal?: boolean;
+  gpgpuPbrRenderRestirSpatial?: boolean;
   gpgpuPbrRenderCausticMode?: string;
   gpgpuPbrRenderDenoiseModel?: string;
   gpgpuPbrRenderCausticScale?: number;
@@ -326,6 +328,12 @@ export interface PbrRenderExtensions {
   cryptomatte: boolean;
   /** B8: ReSTIR reservoir direct light stands. */
   restir: boolean;
+  /** Unit F: the previous batch's merged record of this
+   * pixel joins the merge (temporal reuse). */
+  restirTemporal: boolean;
+  /** Unit F: the previous batch's merged records of the
+   * 4 neighbours join the merge (spatial reuse). */
+  restirSpatial: boolean;
   /** (24): BVH geometry path stands (mesh instances via TLAS/BLAS). */
   bvh: boolean;
   bvhMaterials: boolean;
@@ -375,6 +383,8 @@ export const PBR_RENDER_EXTENSIONS_OFF: PbrRenderExtensions = {
   dispersion: 1,
   cryptomatte: false,
   restir: false,
+  restirTemporal: false,
+  restirSpatial: false,
   bvh: false,
   bvhMaterials: false,
   causticParticles: false,
@@ -427,6 +437,8 @@ export function resolvePbrRenderExtensions(config: PbrRenderConfigLike): PbrRend
     dispersion: clamp(config.gpgpuPbrRenderDispersion ?? 1, 0, 3),
     cryptomatte: config.gpgpuPbrRenderCryptomatte === true,
     restir: config.gpgpuPbrRenderRestir === true,
+    restirTemporal: config.gpgpuPbrRenderRestirTemporal === true,
+    restirSpatial: config.gpgpuPbrRenderRestirSpatial === true,
     bvh: config.gpgpuPbrRenderBvh === true,
     bvhMaterials: config.gpgpuPbrBvhMaterials === true,
     causticParticles: config.gpgpuPbrCausticParticles === true,
@@ -995,6 +1007,35 @@ export const PBR_RENDER_UNIFORM_SIZE = 640;
 /** Byte offset of the photonTotal field inside the uniform
  * block (the renderer patches it per photon batch). */
 export const PBR_RENDER_PHOTON_TOTAL_OFFSET = 444;
+/** Byte offset of the restirGen word (the reused pad1 slot,
+ * index 57) in the uniform block; the renderers patch it per
+ * scene like the photon total. Unit F (#285 rev2, 2026-12-16):
+ * no new uniform bytes — float 115 (the padB2 slot) carries
+ * the spatial reuse flag, float 127 (the padW2A slot) the
+ * temporal reuse flag, and pad1 carries the generation. (F's
+ * original design put both flags at floats 114 / 115; float
+ * 114 has carried unit E's manyLights flag since #228, so the
+ * temporal flag moved to the free padW2A slot.) */
+export const PBR_RENDER_RESTIR_GEN_OFFSET = 228;
+
+/** Unit F: FNV-1a signature of a built uniform block, used
+ * to detect scene changes for the record generation counter.
+ * The words that change per batch or per renderer patch are
+ * excluded: sampleStart (index 40), restirGen itself (57),
+ * the photon total (float 111) and the BVH flag words
+ * (128 / 129, patched after the build; BVH installs advance
+ * the generation through their own setters instead). */
+export function pbrRestirSceneSignature(buf: ArrayBuffer): number {
+  const u = new Uint32Array(buf);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < u.length; i++) {
+    if (i === 40 || i === 57 || i === 111 || i === 128 || i === 129) continue;
+    h ^= u[i] >>> 0;
+    h = Math.imul(h, 0x01000193);
+    h ^= h >>> 13;
+  }
+  return h >>> 0;
+}
 /** (24): byte offset of the BVH flag words (bvhMode, strandCurves) in the uniform. */
 export const PBR_RENDER_BVH_FLAGS_OFFSET = 512;
 
@@ -1234,17 +1275,18 @@ export function buildPbrRenderUniformData(
   f[111] = 0; // photonTotal: patched by the renderer per photon batch
   f[112] = ext.sss;
   f[113] = ext.sssRadius;
-  f[114] = ext.manyLights ? 1 : 0; f[115] = 0; // pad
+  f[114] = ext.manyLights ? 1 : 0; f[115] = ext.restirSpatial ? 1 : 0;
   const vol = pbrRenderFogVolume(grid);
   f[116] = vol.center[0]; f[117] = vol.center[1]; f[118] = vol.center[2];
   f[119] = vol.radius;
   // PBR-W2 bundle A block (bytes 480..511): the wave-2 material
   // lobes from the scene material, in struct order; the last
-  // float is struct padding.
+  // float carries unit F's temporal reuse flag (#285 rev2:
+  // the padW2A slot, free in both struct declarations).
   f[120] = m.sheen; f[121] = m.sheenRoughness;
   f[122] = m.anisotropy; f[123] = m.anisotropyRotation;
   f[124] = m.iridescence; f[125] = m.iridescenceIor;
-  f[126] = m.iridescenceThickness; f[127] = 0;
+  f[126] = m.iridescenceThickness; f[127] = ext.restirTemporal ? 1 : 0;
   // PBR-W2 bundle B block (bytes 528..543): the hair material
   // from the scene, in struct order. Floats 128..131 stay zero
   // here; the renderer patches the (24) BVH flags there.
@@ -1408,7 +1450,7 @@ struct KaloPtU {
   sampleStart: u32, resX: u32, resY: u32, aov: u32,
   rot: f32, lightRadius: f32, focal: f32, padF: f32, meshCenter: vec3f, meshRadius: f32,
   gridMin: vec3f, gridCell: f32,
-  gridDim: u32, pad1: u32, pad2: u32, pad3: u32,
+  gridDim: u32, restirGen: u32, pad2: u32, pad3: u32,
   rotCenter: vec3f, padR: f32,
   // Phase B block (PBR-3), bytes 256..479.
   lights: array<KaloPtLight, 4>,
@@ -1416,10 +1458,10 @@ struct KaloPtU {
   fogColor: vec3f, fogDensity: f32,
   fogG: f32, restir: u32, causticMode: u32, texMode: u32,
   texScale: f32, texB: f32, causticScale: f32, photonTotal: f32,
-  sss: f32, sssRadius: f32, manyLights: f32, padB2: f32,
+  sss: f32, sssRadius: f32, manyLights: f32, restirSpatial: f32,
   volCenter: vec3f, volRadius: f32,
   sheen: f32, sheenRoughness: f32, anisotropy: f32, anisotropyRotation: f32,
-  iridescence: f32, iridescenceIor: f32, iridescenceThickness: f32, padW2A: f32,
+  iridescence: f32, iridescenceIor: f32, iridescenceThickness: f32, restirTemporal: f32,
   // (24) block (bytes 512..527): BVH path flags, patched by the
   // renderer per scene (extension on AND data installed).
   bvhMode: u32, strandCurves: u32, envImage: f32, texImageScale: f32,
@@ -1473,6 +1515,14 @@ struct KaloPtU {
 // Bound always; read only when u.fogGrid stands.
 @group(0) @binding(30) var fogTex: texture_3d<f32>;
 @group(0) @binding(31) var fogSampler: sampler;
+@group(0) @binding(26) var restirPrevData0: texture_2d<f32>;
+@group(0) @binding(27) var restirPrevData1: texture_2d<f32>;
+@group(0) @binding(28) var restirPrevData2: texture_2d<f32>;
+@group(0) @binding(29) var restirPrevMeta: texture_2d<u32>;
+@group(0) @binding(32) var restirCurData0: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(33) var restirCurData1: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(34) var restirCurData2: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(35) var restirCurMeta: texture_storage_2d<rgba32uint, write>;
 fn kaloPtLayerMat(pi: u32, k: u32) -> vec4f {
   let idx = pi * 2u + k;
   return textureLoad(layerMats, vec2u(idx % 1024u, idx / 1024u), 0);
@@ -2296,7 +2346,14 @@ fn kaloPtSampleFog(ro: ptr<function, vec3f>, rd: ptr<function, vec3f>, tMax: f32
   }
   return false;
 }
-struct KaloPtTraceOut { col: vec3f, aov: vec3f, depth: f32, idv: f32, gn: vec3f, gd: f32, ckey: f32, galb: vec3f };
+struct KaloPtTraceOut {
+  col: vec3f, aov: vec3f, depth: f32, idv: f32, gn: vec3f, gd: f32, ckey: f32, galb: vec3f,
+  // Unit F: the primary hit's merged reservoir record
+  // (method A: the completed weight W is stored directly).
+  // rValid is 0 unless the merge produced a winner.
+  rLp: vec3f, rW: f32, rHitP: vec3f, rWSum: f32,
+  rN: vec3f, rC: f32, rLi: u32, rValid: u32,
+};
 
 // PBR-W2 bundle B: hair BSDF (Chiang 2016 far field, melanin
 // form), evaluated at curve hits. Longitudinal lobes are
@@ -2443,10 +2500,87 @@ fn kaloPtMedFarAfterPop(stack: ptr<function, array<u32, 4>>, depth: ptr<function
   if (*depth >= 2) { return (*stack)[*depth - 2]; }
   return 0u;
 }
-fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
+// Unit F: one candidate evaluation of the B8 reservoir
+// target at a shading point — the exact arithmetic of the
+// reservoir loop body, factored out so the merge step can
+// re-evaluate a stored winner at the destination point
+// (h_d(Y_s)) with the destination's own context. Consumes
+// no random draws: the light point is an input, so the
+// initial reservoir built from it keeps the pre-F draw
+// sequence exactly (stage-0 equivalence).
+struct KaloPtCand { cd: vec3f, cs: vec3f, phat: f32 };
+fn kaloPtEvalCand(lg: KaloPtLight, lp2: vec3f, hitP: vec3f, n: vec3f, v: vec3f, albT: vec3f, f0: vec3f, rough: f32, metal: f32, trans: f32, specTintV: vec3f) -> KaloPtCand {
+  var r: KaloPtCand;
+  r.cd = vec3f(0.0); r.cs = vec3f(0.0); r.phat = 0.0;
+  let lv2 = lp2 - hitP; let dl2 = length(lv2); let ld2 = lv2 / max(dl2, 1e-6);
+  let ndl2 = max(dot(n, ld2), 0.0);
+  if (ndl2 <= 0.0) { return r; }
+  let att2 = lg.intensity / (1.0 + 0.012 * dl2 * dl2);
+  let hv2 = kaloPtSafeNorm(v + ld2);
+  let ndh2r = max(dot(n, hv2), 0.0);
+  var dgr = kaloPtDGgx(ndh2r, rough);
+  if (u.anisotropy > 0.001) { dgr = kaloPtDaniso(n, hv2, rough); }
+  let sp2 = dgr * pow(ndh2r, 3.0);
+  // FIX-F6-GLASS: the prototype's (1 - transmission) gate on
+  // the direct diffuse — the reservoir target carries the
+  // same diffuse as the plain loop.
+  let cd = albT * (1.0 - metal) * (1.0 - trans) * ndl2 * att2 * lg.col * specTintV;
+  var f0r = f0;
+  if (u.iridescence > 0.001) {
+    f0r = mix(f0, kaloPtFilmFresnel(max(dot(hv2, v), 0.0)), u.iridescence * (1.0 - metal));
+  }
+  var cs = f0r * sp2 * 6.0 * ndl2 * att2 * lg.col * specTintV;
+  if (u.sheen > 0.001) {
+    // The candidate carries the same sheen lobe as the
+    // plain loop (the Wave2-18 rule), in the plain loop's
+    // own folded form.
+    cs += albT * kaloPtSheenDV(ndh2r, ndl2, max(dot(n, v), 0.0)) * ndl2 * att2 * lg.col * specTintV * 3.14159265 * u.sheen;
+  }
+  r.cd = cd; r.cs = cs;
+  r.phat = max(cd.r + cs.r, max(cd.g + cs.g, cd.b + cs.b));
+  return r;
+}
+
+// Unit F: one stored record of the previous batch.
+struct KaloPtRestirRec {
+  lp: vec3f, w: f32, hitP: vec3f, wSum: f32,
+  nrm: vec3f, c: f32, li: u32, gen: u32, batch: u32, flags: u32,
+};
+fn kaloPtRestirLoad(idx: u32) -> KaloPtRestirRec {
+  let tc = vec2i(i32(idx % u.resX), i32(idx / u.resX));
+  let v0 = textureLoad(restirPrevData0, tc, 0);
+  let v1 = textureLoad(restirPrevData1, tc, 0);
+  let v2 = textureLoad(restirPrevData2, tc, 0);
+  let m = textureLoad(restirPrevMeta, tc, 0);
+  var r: KaloPtRestirRec;
+  r.lp = v0.xyz; r.w = v0.w;
+  r.hitP = v1.xyz; r.wSum = v1.w;
+  r.nrm = v2.xyz; r.c = v2.w;
+  r.li = m.x; r.gen = m.y; r.batch = m.z; r.flags = m.w;
+  return r;
+}
+
+// Unit F: the record validity checks of design 3.5 that do
+// not need the destination point: the record stands, belongs
+// to the current generation, is not from the future, and is
+// at most 4 batches old. (The spatial geometry checks —
+// source point within 2% of meshRadius, normal agreement
+// 0.9 — are applied at the collection site, which knows the
+// destination point.)
+fn kaloPtRestirUsable(r: KaloPtRestirRec, curBatch: u32) -> bool {
+  return (r.flags & 1u) != 0u
+    && r.gen == u.restirGen
+    && r.batch <= curBatch
+    && (curBatch - r.batch) <= 4u
+    && r.li < u.lightCount;
+}
+
+fn kaloPtTrace(ro0: vec3f, rd0: vec3f, pxIdx: u32, px: u32, py: u32) -> KaloPtTraceOut {
   var out: KaloPtTraceOut;
   out.col = vec3f(0.0); out.aov = vec3f(0.0); out.depth = 0.0; out.idv = 0.0;
   out.gn = vec3f(0.0); out.gd = 80.0; out.ckey = 0.0; out.galb = vec3f(0.0);
+  out.rLp = vec3f(0.0); out.rW = 0.0; out.rHitP = vec3f(0.0); out.rWSum = 0.0;
+  out.rN = vec3f(0.0); out.rC = 0.0; out.rLi = 0u; out.rValid = 0u;
   var alb = u.baseColor;
   var metal = u.metallic;
   var rough = max(u.roughness, 0.03);
@@ -2807,49 +2941,133 @@ fn kaloPtTrace(ro0: vec3f, rd0: vec3f) -> KaloPtTraceOut {
       if (u.restir == 1u && u.lightCount > 0u) {
         // B8: the ReSTIR DI reservoir core — one unshadowed
         // candidate per light, a single visibility ray for the
-        // winner, W = wSum / (M * phat).
+        // winner, W = wSum / max(phat, 1e-9) — the weight
+        // estimates the full light sum F (no 1/L factor;
+        // B8 weight convention as determined 2026-12-14).
         var wSum = 0.0; var winPhat = 0.0;
         var winCd = vec3f(0.0); var winCs = vec3f(0.0); var winLp = vec3f(0.0);
+        var winLi = -1;
         for (var li = 0; li < 256; li++) {
           if (li >= i32(u.lightCount)) { break; }
           let lg = kaloPtLightAt(li);
           let lp2 = kaloPtLightPointAt(lg, hitP);
-          let lv2 = lp2 - hitP; let dl2 = length(lv2); let ld2 = lv2 / max(dl2, 1e-6);
-          let ndl2 = max(dot(n, ld2), 0.0);
-          if (ndl2 <= 0.0) { continue; }
-          let att2 = lg.intensity / (1.0 + 0.012 * dl2 * dl2);
-          let hv2 = kaloPtSafeNorm(v + ld2);
-          let ndh2r = max(dot(n, hv2), 0.0);
-          var dgr = kaloPtDGgx(ndh2r, rough);
-          if (u.anisotropy > 0.001) { dgr = kaloPtDaniso(n, hv2, rough); }
-          let sp2 = dgr * pow(ndh2r, 3.0);
-          // FIX-F6-GLASS: the prototype's (1 - transmission)
-          // gate on the direct diffuse — the reservoir target
-          // carries the same diffuse as the plain loop below.
-          let cd = albT * (1.0 - metal) * (1.0 - trans) * ndl2 * att2 * lg.col * specTintV;
-          var f0r = f0;
-          if (u.iridescence > 0.001) {
-            f0r = mix(f0, kaloPtFilmFresnel(max(dot(hv2, v), 0.0)), u.iridescence * (1.0 - metal));
-          }
-          var cs = f0r * sp2 * 6.0 * ndl2 * att2 * lg.col * specTintV;
-          if (u.sheen > 0.001) {
-            // The candidate carries the same sheen lobe as the
-            // plain loop (the Wave2-18 rule), in the plain
-            // loop's own folded form.
-            cs += albT * kaloPtSheenDV(ndh2r, ndl2, max(dot(n, v), 0.0)) * ndl2 * att2 * lg.col * specTintV * 3.14159265 * u.sheen;
-          }
-          let phat = max(cd.r + cs.r, max(cd.g + cs.g, cd.b + cs.b));
+          let ev = kaloPtEvalCand(lg, lp2, hitP, n, v, albT, f0, rough, metal, trans, specTintV);
+          let phat = ev.phat;
           if (phat <= 0.0) { continue; }
           wSum += phat;
-          if (kaloPtRnd() * wSum < phat) {
-            winPhat = phat; winCd = cd; winCs = cs; winLp = lp2;
-          }
+          if (kaloPtRnd() * wSum < phat) { winPhat = phat; winCd = ev.cd; winCs = ev.cs; winLp = lp2; winLi = li; }
         }
-        if (winPhat > 0.0) {
-          let visW = kaloPtVisToPoint(hitP + n * 0.03, winLp);
-          let wgt = wSum / (max(f32(u.lightCount), 1.0) * max(winPhat, 1e-9));
-          dirDif = thr * winCd * visW * wgt;
-          dirSpc = thr * winCs * visW * wgt;
+        let reuseF = first && (u.restirTemporal > 0.5 || u.restirSpatial > 0.5);
+        if (!reuseF) {
+          if (winPhat > 0.0) {
+            let visW = kaloPtVisToPoint(hitP + n * 0.03, winLp);
+            let wgt = wSum / max(winPhat, 1e-9);
+            dirDif = thr * winCd * visW * wgt;
+            dirSpc = thr * winCs * visW * wgt;
+          }
+        } else {
+          // Unit F: merge the initial reservoir with the
+          // previous batch's records (primary hits only).
+          // Explicit merge denominator (theory note A-4,
+          // conclusion 2): every source is re-evaluated at
+          // this point, a_s = c_s * W_s * h_d(Y_s), A = sum
+          // a_s, C = sum c_s, the winner is drawn in
+          // proportion to a_s, and the completed weight is
+          // W_d = A / (C * max(h_d(Y_d), 1e-9)), so the
+          // invariant W_d * C * h_d(Y_d) = A holds by
+          // construction. The initial reservoir always takes
+          // part with c = 1 (the support-coverage floor);
+          // reused sources are capped at M_CAP = 20 per
+          // batch (D1, same cap for time and space). The
+          // confidence C is a merge weight, NOT an
+          // independent sample count (design 3.7), and the
+          // stored C is the uncapped sum — the cap applies
+          // when the record is used as a source. A source
+          // that passes the validity checks but re-evaluates
+          // to h_d = 0 adds its confidence but no
+          // contribution and cannot win; a source that fails
+          // the checks adds neither (design 3.5). Spatial
+          // reuse can carry a structural negative bias where
+          // the source's and destination's supports disagree
+          // (design 3.7); temporal reuse at the same pixel of
+          // the same scene has matching support and does not
+          // carry that bias, given generation invalidation.
+          // The 1e-9 floor changes the estimator on tiny
+          // target domains exactly as in the initial
+          // reservoir (B8 floor, kept).
+          let curBatch = u.sampleStart / 4u;
+          var cLp: array<vec3f, 5>;
+          var cW: array<f32, 5>;
+          var cCf: array<f32, 5>;
+          var cLi: array<i32, 5>;
+          var nC = 0;
+          if (u.restirTemporal > 0.5) {
+            let rec = kaloPtRestirLoad(pxIdx);
+            if (kaloPtRestirUsable(rec, curBatch)) {
+              cLp[nC] = rec.lp; cW[nC] = rec.w; cCf[nC] = rec.c; cLi[nC] = i32(rec.li); nC += 1;
+            }
+          }
+          if (u.restirSpatial > 0.5) {
+            // The 4 neighbours of the PREVIOUS batch only
+            // (the current batch is never read), in the
+            // fixed order left, right, up, down (D4). The
+            // selection is deterministic and draws nothing.
+            for (var k = 0; k < 4; k++) {
+              var nx = i32(px); var ny = i32(py);
+              if (k == 0) { nx -= 1; } else if (k == 1) { nx += 1; } else if (k == 2) { ny -= 1; } else { ny += 1; }
+              if (nx < 0 || ny < 0 || nx >= i32(u.resX) || ny >= i32(u.resY)) { continue; }
+              let rec = kaloPtRestirLoad(u32(ny) * u.resX + u32(nx));
+              if (!kaloPtRestirUsable(rec, curBatch)) { continue; }
+              if (distance(rec.hitP, hitP) > 0.02 * u.meshRadius) { continue; }
+              if (dot(rec.nrm, n) < 0.9) { continue; }
+              cLp[nC] = rec.lp; cW[nC] = rec.w; cCf[nC] = rec.c; cLi[nC] = i32(rec.li); nC += 1;
+            }
+          }
+          var sA: array<f32, 6>;
+          var sCd: array<vec3f, 6>;
+          var sCs: array<vec3f, 6>;
+          var sLp: array<vec3f, 6>;
+          var sH: array<f32, 6>;
+          var sLi: array<i32, 6>;
+          var nSrc = 0;
+          var mA = 0.0; var mC = 0.0;
+          if (winPhat > 0.0) {
+            // Source 0: the initial reservoir itself,
+            // c_0 = 1, a_0 = W_0 * h_d(Y_0) = wSum (the
+            // reservoir identity), kept in the factored
+            // form so the invariant reads uniformly.
+            let w0 = wSum / max(winPhat, 1e-9);
+            let a0 = 1.0 * w0 * winPhat;
+            sA[nSrc] = a0; sCd[nSrc] = winCd; sCs[nSrc] = winCs; sLp[nSrc] = winLp; sH[nSrc] = winPhat; sLi[nSrc] = winLi;
+            nSrc += 1; mA += a0; mC += 1.0;
+          }
+          for (var k = 0; k < nC; k++) {
+            let ev = kaloPtEvalCand(kaloPtLightAt(cLi[k]), cLp[k], hitP, n, v, albT, f0, rough, metal, trans, specTintV);
+            let ck = min(cCf[k], 20.0);
+            let ak = ck * cW[k] * ev.phat;
+            sA[nSrc] = ak; sCd[nSrc] = ev.cd; sCs[nSrc] = ev.cs; sLp[nSrc] = cLp[k]; sH[nSrc] = ev.phat; sLi[nSrc] = cLi[k];
+            nSrc += 1; mA += ak; mC += ck;
+          }
+          if (mA > 0.0) {
+            // One draw from this sample's stream, continuing
+            // behind the initial reservoir's draws.
+            var win = 0;
+            for (var k = 0; k < nSrc; k++) { if (sA[k] > 0.0) { win = k; } }
+            let pick = kaloPtRnd() * mA;
+            var run = 0.0;
+            for (var k = 0; k < nSrc; k++) {
+              run += sA[k];
+              if (pick < run) { win = k; break; }
+            }
+            let wD = mA / (mC * max(sH[win], 1e-9));
+            let visW = kaloPtVisToPoint(hitP + n * 0.03, sLp[win]);
+            dirDif = thr * sCd[win] * visW * wD;
+            dirSpc = thr * sCs[win] * visW * wD;
+            out.rLp = sLp[win]; out.rW = wD;
+            out.rHitP = hitP; out.rWSum = mA;
+            out.rN = n; out.rC = mC;
+            out.rLi = u32(sLi[win]); out.rValid = 1u;
+          }
         }
       } else {
         for (var li = 0; li < 256; li++) {
@@ -3017,6 +3235,8 @@ fn kaloPtMain(@builtin(global_invocation_id) gid: vec3u) {
   var aAcc = vec3f(0.0);
   var ck1 = 0.0; var cc1 = 0.0; var ck2 = 0.0; var cc2 = 0.0;
   var added = 0u;
+  var lastT: KaloPtTraceOut;
+  var tracedLast = false;
   for (var s = 0u; s < SPP; s++) {
     kaloPtSeed(gid.x, gid.y, u.sampleStart + s);
     // B2: pixels whose adaptive target is already met add no
@@ -3034,7 +3254,8 @@ fn kaloPtMain(@builtin(global_invocation_id) gid: vec3u) {
       let fp = u.camPosW + rd * u.focusDist;
       rd = normalize(fp - ro);
     }
-    let t = kaloPtTrace(ro, rd);
+    let t = kaloPtTrace(ro, rd, idx, gid.x, gid.y);
+    if (s == SPP - 1u) { lastT = t; tracedLast = true; }
     acc += t.col;
     aovA += t.aov;
     added += 1u;
@@ -3048,6 +3269,19 @@ fn kaloPtMain(@builtin(global_invocation_id) gid: vec3u) {
       sqAcc[idx * 4u + 3u] += lum * lum;
     }
     kaloPtCryptoMerge(&ck1, &cc1, &ck2, &cc2, t.ckey, 1.0);
+  }
+  // Unit F (I2): the batch's record for this pixel is the
+  // LAST sample's merged result. A pixel whose last sample
+  // was skipped by the adaptive rule writes nothing, so its
+  // previous record stands and ages out by the batch-gap
+  // rule. Written only when reuse stands, so reuse-off
+  // batches never touch the record textures.
+  if (tracedLast && u.restir == 1u && (u.restirTemporal > 0.5 || u.restirSpatial > 0.5)) {
+    let tc = vec2i(i32(gid.x), i32(gid.y));
+    textureStore(restirCurData0, tc, vec4f(lastT.rLp, lastT.rW));
+    textureStore(restirCurData1, tc, vec4f(lastT.rHitP, lastT.rWSum));
+    textureStore(restirCurData2, tc, vec4f(lastT.rN, lastT.rC));
+    textureStore(restirCurMeta, tc, vec4u(lastT.rLi, u.restirGen, u.sampleStart / 4u, lastT.rValid));
   }
   accum[idx * 4u + 0u] += acc.r;
   accum[idx * 4u + 1u] += acc.g;
@@ -3151,17 +3385,17 @@ struct KaloPtU {
   sampleStart: u32, resX: u32, resY: u32, aov: u32,
   rot: f32, lightRadius: f32, focal: f32, padF: f32, meshCenter: vec3f, meshRadius: f32,
   gridMin: vec3f, gridCell: f32,
-  gridDim: u32, pad1: u32, pad2: u32, pad3: u32,
+  gridDim: u32, restirGen: u32, pad2: u32, pad3: u32,
   rotCenter: vec3f, padR: f32,
   lights: array<KaloPtLight, 4>,
   lightCount: u32, adapt: u32, spectral: u32, specDisp: f32,
   fogColor: vec3f, fogDensity: f32,
   fogG: f32, restir: u32, causticMode: u32, texMode: u32,
   texScale: f32, texB: f32, causticScale: f32, photonTotal: f32,
-  sss: f32, sssRadius: f32, manyLights: f32, padB2: f32,
+  sss: f32, sssRadius: f32, manyLights: f32, restirSpatial: f32,
   volCenter: vec3f, volRadius: f32,
   sheen: f32, sheenRoughness: f32, anisotropy: f32, anisotropyRotation: f32,
-  iridescence: f32, iridescenceIor: f32, iridescenceThickness: f32, padW2A: f32,
+  iridescence: f32, iridescenceIor: f32, iridescenceThickness: f32, restirTemporal: f32,
   // (24) block (bytes 512..527): BVH path flags, patched by the
   // renderer per scene (extension on AND data installed).
   bvhMode: u32, strandCurves: u32, envImage: f32, texImageScale: f32,
@@ -3808,7 +4042,61 @@ export function createPbrRenderer(
   const denoisePipeline = getOrCreateComputePipeline(cacheDevice, {
     code: PBR_RENDER_DENOISE_WGSL, entryPoint: 'kaloDnMain', layout: { kind: 'auto' },
   });
-  let bindGroup: unknown = null;
+  // Unit F: the merged-record ping-pong (bindings 26..29 read / 32..35 write).
+  // Allocated lazily the first time a scene stands reuse up
+  // (design 3.8: with reuse off the textures are never
+  // allocated); 1x1 dummy sets stand in until then so the
+  // bind groups always validate. restirParity selects which
+  // set the next batch reads as the previous batch. Each set
+  // is four textures (three rgba32float data planes and one
+  // rgba32uint meta plane) and serves both directions —
+  // sampled as the previous batch, storage-written as the
+  // current batch — so every texture carries TEXTURE_BINDING
+  // | STORAGE_BINDING. (Revision 2026-12-14: this store was
+  // two storage buffers until the stage-6 rehearsal showed
+  // the trace pipeline exceeding the per-stage storage-
+  // buffer limit; see the WGSL binding comment.)
+  let bindGroups: [unknown, unknown] = [null, null];
+  interface PbrRestirTexSet { data: [PbrGpuTexture, PbrGpuTexture, PbrGpuTexture]; meta: PbrGpuTexture }
+  interface PbrRestirViewSet { data: [PbrGpuTextureView, PbrGpuTextureView, PbrGpuTextureView]; meta: PbrGpuTextureView }
+  const RESTIR_TEX_USAGE = 0x04 | 0x08; // TEXTURE_BINDING | STORAGE_BINDING
+  const mkRestirTexSet = (w: number, h: number): PbrRestirTexSet => ({
+    data: [
+      dev.createTexture({ size: [w, h], format: 'rgba32float', usage: RESTIR_TEX_USAGE }),
+      dev.createTexture({ size: [w, h], format: 'rgba32float', usage: RESTIR_TEX_USAGE }),
+      dev.createTexture({ size: [w, h], format: 'rgba32float', usage: RESTIR_TEX_USAGE }),
+    ],
+    meta: dev.createTexture({ size: [w, h], format: 'rgba32uint', usage: RESTIR_TEX_USAGE }),
+  });
+  const restirViewSet = (s: PbrRestirTexSet): PbrRestirViewSet => ({
+    data: [s.data[0].createView(), s.data[1].createView(), s.data[2].createView()],
+    meta: s.meta.createView(),
+  });
+  const dummyRestirViews: PbrRestirViewSet = { data: [dummyView, dummyView, dummyView], meta: dummyView };
+  let restirTexs: [PbrRestirTexSet, PbrRestirTexSet] | null = null;
+  let restirDummyTexs: [PbrRestirTexSet, PbrRestirTexSet] | null = null;
+  let restirParity = 0;
+  let restirSig: number | null = null;
+  let restirGen = 0;
+  const patchRestirGen = (): void => {
+    const b = new ArrayBuffer(4);
+    new Uint32Array(b)[0] = restirGen >>> 0;
+    dev.queue.writeBuffer(uniformBuf, PBR_RENDER_RESTIR_GEN_OFFSET, b);
+  };
+  const bumpRestirGen = (): void => {
+    restirGen = (restirGen + 1) >>> 0;
+    patchRestirGen();
+  };
+  const ensureRestirTexs = (): void => {
+    if (restirTexs) return;
+    // Mock devices (the GL test harness) may lack
+    // createTexture; the dummy views then stand in, as with
+    // the BVH textures. A real device always provides it.
+    if (typeof dev.createTexture !== 'function') return;
+    restirTexs = [mkRestirTexSet(resX, resY), mkRestirTexSet(resX, resY)];
+    rebuildBindGroup();
+  };
+
   let total = 0;
   let sampleCursor = 0;
   let uploadedGrid: PbrParticleGrid | null = null;
@@ -3821,7 +4109,12 @@ export function createPbrRenderer(
   let oidnWeightsBuf: PbrGpuBuffer | null = null;
 
   const rebuildBindGroup = (): void => {
-    bindGroup = dev.createBindGroup({
+    if (!restirDummyTexs && typeof dev.createTexture === 'function') {
+      restirDummyTexs = [mkRestirTexSet(1, 1), mkRestirTexSet(1, 1)];
+    }
+    const setA = restirTexs ? restirViewSet(restirTexs[0]) : (restirDummyTexs ? restirViewSet(restirDummyTexs[0]) : dummyRestirViews);
+    const setB = restirTexs ? restirViewSet(restirTexs[1]) : (restirDummyTexs ? restirViewSet(restirDummyTexs[1]) : dummyRestirViews);
+    const mkGroup = (prev: PbrRestirViewSet, cur: PbrRestirViewSet): unknown => dev.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: uniformBuf } },
@@ -3850,8 +4143,18 @@ export function createPbrRenderer(
         { binding: 25, resource: bvhMatsView },
         { binding: 30, resource: fogView },
         { binding: 31, resource: fogSampler as PbrGpuTextureView },
+        { binding: 26, resource: prev.data[0] },
+        { binding: 27, resource: prev.data[1] },
+        { binding: 28, resource: prev.data[2] },
+        { binding: 29, resource: prev.meta },
+        { binding: 32, resource: cur.data[0] },
+        { binding: 33, resource: cur.data[1] },
+        { binding: 34, resource: cur.data[2] },
+        { binding: 35, resource: cur.meta },
       ],
     });
+    bindGroups = [mkGroup(setA, setB), mkGroup(setB, setA)];
+
     // Phase B unit I: the photon pass reads the particle
     // buffer too; its bind group follows the grid swaps.
     photonBindGroup = dev.createBindGroup({
@@ -3901,6 +4204,7 @@ export function createPbrRenderer(
       return fastPathModes;
     },
     setBvhData(data) {
+      bumpRestirGen();
       if (!data) {
         bvhInstalled = false;
         bvhViews = { ...bvhViews, nodes: dummyView, tris: dummyView, top: dummyView, inst: dummyView };
@@ -3930,6 +4234,7 @@ export function createPbrRenderer(
       rebuildBindGroup();
     },
     setStrandCurveData(data) {
+      bumpRestirGen();
       if (!data) {
         curveInstalled = false;
         bvhViews = { ...bvhViews, curves: dummyView, curveNodes: dummyView };
@@ -3946,7 +4251,20 @@ export function createPbrRenderer(
       rebuildBindGroup();
     },
     setScene(scene, params, sampleStart) {
-      dev.queue.writeBuffer(uniformBuf, 0, buildPbrRenderUniformData(scene, params, sampleStart, resX, resY));
+      const uniformData = buildPbrRenderUniformData(scene, params, sampleStart, resX, resY);
+      // Unit F: a scene-signature change advances the record
+      // generation, so the kernel refuses every record the
+      // previous scene left (design 3.6); the generation word
+      // is written into the block before the upload. The
+      // record textures stand up lazily on the first scene
+      // that asks for reuse.
+      const sig = pbrRestirSceneSignature(uniformData);
+      if (restirSig === null) restirSig = sig;
+      else if (sig !== restirSig) { restirSig = sig; restirGen = (restirGen + 1) >>> 0; }
+      new Uint32Array(uniformData)[57] = restirGen >>> 0;
+      dev.queue.writeBuffer(uniformBuf, 0, uniformData);
+      const ext0 = scene.extensions ?? PBR_RENDER_EXTENSIONS_OFF;
+      if (ext0.restir && (ext0.restirTemporal || ext0.restirSpatial)) ensureRestirTexs();
       sampleCursor = sampleStart;
       currentScene = scene;
       currentParams = params;
@@ -3983,6 +4301,7 @@ export function createPbrRenderer(
           causticCumBuf = nb;
         }
         uploadedGrid = g;
+        bumpRestirGen();
         // Phase B unit G: (re)build the fog density field
         // for the new grid when the extension stands; drop
         // back to the stand-in when it does not.
@@ -4008,6 +4327,7 @@ export function createPbrRenderer(
       // texels per particle.
       if (scene.layerMats !== uploadedLayerMats) {
         uploadedLayerMats = scene.layerMats ?? null;
+        bumpRestirGen();
         layerMatsTex?.destroy?.();
         layerMatsTex = null;
         layerMatsView = dummyView;
@@ -4036,6 +4356,7 @@ export function createPbrRenderer(
     },
     setAlbedoImage(width: number, height: number, data: Uint8Array) {
       if (typeof dev.createTexture !== 'function') return;
+      bumpRestirGen();
       const w = Math.max(1, Math.floor(width));
       const h = Math.max(1, Math.floor(height));
       const rowBytes = w * 4;
@@ -4053,6 +4374,7 @@ export function createPbrRenderer(
       rebuildBindGroup();
     },
     clearAlbedoImage() {
+      bumpRestirGen();
       installWhiteAlbedo();
       rebuildBindGroup();
     },
@@ -4108,11 +4430,15 @@ export function createPbrRenderer(
         const enc = dev.createCommandEncoder();
         const pass = enc.beginComputePass();
         pass.setPipeline(pipeline);
-        pass.setBindGroup(0, bindGroup);
+        pass.setBindGroup(0, bindGroups[restirParity]);
         pass.dispatchWorkgroups(Math.ceil(resX / 8), Math.ceil(resY / 8));
         pass.end();
         dev.queue.submit([enc.finish()]);
         total += 4;
+        // Unit F: the batch just wrote its records into the
+        // current set; the next batch reads them as the
+        // previous batch.
+        restirParity ^= 1;
       }
     },
     totalSamples: () => total,
@@ -4144,6 +4470,9 @@ export function createPbrRenderer(
       sqValid = false;
       denoiseOut = null;
       patchPhotonTotal();
+      // Unit F: clearing the accumulation discards the
+      // record history with it (design 3.6).
+      bumpRestirGen();
     },
     async renderAdaptive(maxRounds = 12) {
       if (!currentScene || !currentParams) return;
@@ -4279,6 +4608,10 @@ export function createPbrRenderer(
       layerMatsTex?.destroy?.();
       oidnWeightsBuf?.destroy?.();
       albedoTexObj?.destroy?.();
+      // Unit F: the record texture sets (and their dummies).
+      for (const s of [...(restirTexs ?? []), ...(restirDummyTexs ?? [])]) {
+        for (const t of [...s.data, s.meta]) t.destroy?.();
+      }
       if (bvhTexReal) for (const t of Object.values(bvhTexReal)) t.destroy?.();
       if (curveTexReal) for (const t of Object.values(curveTexReal)) t.destroy?.();
       dummyTex?.destroy?.();

@@ -461,7 +461,7 @@
   z-index: 55;
   display: flex;
 }
-.mg-shelf-anchor-open { width: 320px; }
+.mg-shelf-anchor-open { width: 420px; } /* stage 9 / item 1: was 320px (track 340 -> 440) */
 .mg-shelf-anchor-closed { width: 30px; }
 
 /* The deck footer was designed for a full-width sheet; inside the 320px

@@ -5,6 +5,7 @@ import type { Notice } from './audioControllerTypes';
 import { maybeWarnHeavyPreset } from './gpuTierWarnings';
 import { persistPresetRecordsVerifiedIdb } from './presetLibraryPersist';
 import { createPresetRecord, duplicatePresetRecord } from './presetRecordFactory';
+import { requestSceneAutoRotationReset } from './sceneAutoRotationReset';
 import { getHydratedPayload, useStorageHydrated } from './storageDb';
 import {
   USER_PRESET_LIMIT,
@@ -218,6 +219,7 @@ export function useUserPresets({
     const duplicate = duplicatePresetRecord(sourcePreset);
     setUserPresets((prev) => [duplicate, ...prev]);
     setActiveUserPresetId(duplicate.id);
+    requestSceneAutoRotationReset();
     applyConfigInstant(normalizeConfig(duplicate.config), null);
   }, [applyConfigInstant, enabled, setUserPresets, userPresets]);
 
@@ -238,6 +240,7 @@ export function useUserPresets({
       return;
     }
     maybeWarnHeavyPreset(preset);
+    requestSceneAutoRotationReset();
     if (applyConfigInstant(preset.config, null)) {
       setActiveUserPresetId(presetId);
     }
@@ -252,6 +255,7 @@ export function useUserPresets({
       return;
     }
     maybeWarnHeavyPreset(preset);
+    requestSceneAutoRotationReset();
     if (applyConfigMorph(preset.config, presetBlendDuration, null)) {
       setActiveUserPresetId(presetId);
     }

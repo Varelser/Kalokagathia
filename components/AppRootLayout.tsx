@@ -15,6 +15,7 @@ import { useExtensionProjectNotice } from '../lib/useExtensionHooks';
 import { AppComparePreview } from './AppComparePreview';
 import { ControlPanelHud } from './controlPanelHud';
 import { AppExecutionDiagnosticsOverlay } from './AppExecutionDiagnosticsOverlay';
+import { TransportStreamHost } from './transportStream';
 import { getInterLayerContactAmount } from '../lib/appState';
 import type { ParticleConfig } from '../types';
 import type { ComparePreviewOrientation, ControlPanelProps } from './controlPanelTypes';
@@ -613,7 +614,10 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     '--mg-track-top': edges.header ? (headerRow2 ? (topPanelOpen ? '154px' : '96px') : '60px') : '28px',
     '--mg-track-palette': paletteOpen ? `calc(${PALETTE_CHROME_PX + 8}px + min(${paletteVisibleRows * PALETTE_ROW_PX}px, 34dvh))` : '0px',
     '--mg-track-rail': edges.rail ? '72px' : '26px',
-    '--mg-track-shelf': edges.shelf ? '340px' : '26px',
+    // UI prototype stage 9 / item 1: the open shelf track widened
+    // 340px -> 440px (anchor 320 -> 420 + margins 8 / 12); the scene
+    // cell shrinks, the shelf does not overlay the canvas.
+    '--mg-track-shelf': edges.shelf ? '440px' : '26px',
     '--mg-track-sheet': sheetOpen ? `calc(min(${sheetHeightExpr}, 880px) + 8px)` : '0px',
     '--mg-track-transport': transportOpen ? '68px' : '26px',
     // SETTINGS-PAGE-TRACK: the settings track (right edge, right of
@@ -893,18 +897,21 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
             sheetHeightVh,
             onSheetHeightVhChange: setSheetHeightVh,
             onSheetDragActiveChange: setSheetDragging,
-            rendererRef,
             onSheetAutoHeightChange: setSheetAutoPx,
           }}
         />
       </React.Suspense>
     )}
-    {/* STREAM-WIDGET-SHELF (2026-12-10): the canvas stream UI is
-        no longer mounted here as a floating pill over the scene;
-        it lives in the shelf's export cluster and receives the
-        renderer through the shell prop above. (UI prototype stage
-        1 / C's TransportStreamHost mount is not taken in #304-3 —
-        the stream relocation is split off as unit #310.) */}
+    {/* UI prototype stage 1 / C: the transport stream host renders
+        nothing; it owns the canvas recorder and publishes its
+        state to the transport band. STREAM-RELOCATE-TO-BAND
+        (#310): this mount overturns STREAM-WIDGET-SHELF
+        (2026-12-10), which had placed the stream section in the
+        shelf's export cluster — the recorder's owner is this host
+        now, and the shelf holds no stream state. (The mount was
+        not taken in #304-3; the relocation was split off as this
+        unit.) */}
+    <TransportStreamHost rendererRef={rendererRef} />
     <AppExecutionDiagnosticsOverlay config={config} />
     {cinema && hint && (
       <div className="mg-cinema-hint pointer-events-none absolute bottom-6 left-1/2 z-[90] -translate-x-1/2 rounded-full border border-white/20 bg-black/55 px-4 py-2 text-[11px] tracking-wider text-white/85 backdrop-blur-md">

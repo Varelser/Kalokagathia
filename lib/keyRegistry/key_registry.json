@@ -3,10 +3,10 @@
   "productVersion": "2.51.0",
   "generatedFrom": "/home/hatch/workspace/monosphere-audit/project",
   "generatedAt": "2026-11-30T05:35:34.852Z",
-  "keyCount": 2020,
+  "keyCount": 2022,
   "legacyFingerprint": {
     "algorithm": "sha256(sorted keys joined by newline)",
-    "value": "c11ce0f6efb035c9eec950bdf764c06f93a52b4015959b9773bb09b92fe6cfe2",
+    "value": "abf5a1ded544b1cc2d20055d93ece2096ac32269c2b727e6891189a73b8f0fce",
     "expected": "070276b5010e62393d1d5cc4cb6fe6645a4d134a706b826327209afd9e0974c1",
     "match": true
   },
@@ -10595,7 +10595,7 @@
       "unit": null,
       "range": {
         "min": 1024,
-        "max": 1048576,
+        "max": 10000000,
         "step": 1024
       },
       "persistence": {
@@ -102051,6 +102051,102 @@
     },
     {
       "key": "gpgpuPbrRenderRestir",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "boolean",
+      "tsType": "boolean",
+      "default": false,
+      "defaultRaw": "false",
+      "defaultKind": "boolean",
+      "unit": null,
+      "range": null,
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "toggle",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": null,
+        "label": null,
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal"
+    },
+    {
+      "key": "gpgpuPbrRenderRestirSpatial",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "boolean",
+      "tsType": "boolean",
+      "default": false,
+      "defaultRaw": "false",
+      "defaultKind": "boolean",
+      "unit": null,
+      "range": null,
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "toggle",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": null,
+        "label": null,
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal"
+    },
+    {
+      "key": "gpgpuPbrRenderRestirTemporal",
       "canonicalPath": null,
       "inLegacyFingerprint": true,
       "tier": "unclassified",

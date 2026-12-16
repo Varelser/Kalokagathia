@@ -1,12 +1,18 @@
 // AI control catalog (AI integration Phase 1): the curated subset of
 // ParticleConfig keys an LLM is allowed to touch, with Japanese glosses and
-// validation metadata. Numeric ranges come from PARAMETER_CATALOG (the same
-// source the panel sliders use) unless overridden below for keys the panel
-// exposes as non-slider inputs. Everything the model returns is validated
-// against this catalog before it reaches the live config — unknown keys,
-// wrong types, out-of-range numbers and illegal enum values are dropped.
+// validation metadata. Numeric ranges resolve from three declared sources:
+// RANGE_OVERRIDES below (keys the panel exposes as non-slider inputs),
+// PARAMETER_CATALOG (the same source the panel sliders use), and the key
+// registry (lib/keyRegistry), which carries the panel-derived range for
+// every key. A numeric key no source covers is published WITHOUT a range
+// and cannot be patched through this catalog (see AI_UNSOURCED_RANGE_KEYS);
+// no default range is ever fabricated. Everything the model returns is
+// validated against this catalog before it reaches the live config —
+// unknown keys, wrong types, out-of-range numbers and illegal enum
+// values are dropped.
 import type { ParticleConfig } from '../types';
 import { PARAMETER_CATALOG } from './parameterCatalog';
+import { KEY_REGISTRY } from './keyRegistry/index';
 
 export type AiParamKind = 'number' | 'boolean' | 'enum';
 
@@ -1143,6 +1149,8 @@ const BOOLS: BoolDef[] = [
   ['gpgpuPbrRenderSpectral', 'GPGPU PBR書き出しレンダーのヒーロー波長スペクトルサンプリング（B6）の有効化（PBR-3）'],
   ['gpgpuPbrRenderCryptomatte', 'GPGPU PBR書き出しレンダーのCryptomatte AOV（B7）の有効化（PBR-3）'],
   ['gpgpuPbrRenderRestir', 'GPGPU PBR書き出しレンダーの直接光リザーバ再サンプリング核（B8）の有効化（PBR-3）'],
+  ['gpgpuPbrRenderRestirSpatial', 'GPGPU PBR書き出しレンダーのReSTIR空間再利用（前バッチの4近傍レコードの統合、単位F）の有効化'],
+  ['gpgpuPbrRenderRestirTemporal', 'GPGPU PBR書き出しレンダーのReSTIR時間再利用（前バッチの自画素レコードの統合、単位F）の有効化'],
   ['gpgpuPbrFogEnabled', 'GPGPU PBR書き出しレンダーの霧（均質媒質、B5）の有効化（PBR-3）'],
   ['gpgpuPbrFogGrid', 'GPGPU PBR書き出しレンダーの霧の密度場（不均質媒質、フェーズB単位G）の有効化'],
   ['gpgpuPbrManyLights', 'GPGPU PBR書き出しレンダーの多数光源（最大256灯、フェーズB単位E）の有効化'],
@@ -1475,9 +1483,40 @@ const RANGE_OVERRIDES: Partial<Record<keyof ParticleConfig, { min: number; max: 
 const catalogRange = new Map<string, { min: number; max: number; step: number }>();
 for (const e of PARAMETER_CATALOG) catalogRange.set(e.key as string, { min: e.min, max: e.max, step: e.step });
 
+// Registry ranges (FIX-AI-FALLBACK-RANGE, #424): the key registry carries
+// the panel-derived range for every key, so a NUMS key the parameter
+// catalog does not list still resolves its real range here instead of
+// falling through to a fabricated default. Only entries whose range is a
+// full numeric { min, max, step } triple qualify; discrete (allowedValues)
+// and open-ended entries stay unsourced (below).
+const registryRange = new Map<string, { min: number; max: number; step: number }>();
+for (const e of KEY_REGISTRY) {
+  const r = e.range;
+  if (r && typeof r.min === 'number' && typeof r.max === 'number' && typeof r.step === 'number') {
+    registryRange.set(e.key, { min: r.min, max: r.max, step: r.step });
+  }
+}
+
+/**
+ * NUMS keys no range source covers (no override, no catalog entry, no
+ * registry range). Their specs are published WITHOUT min/max/step and
+ * validateAiPatch rejects numeric patches for them: until a real range
+ * is registered somewhere, the AI path must not touch the key at all.
+ * This list is the visible record of that state. The previous derivation
+ * silently substituted { min: 0, max: 1, step: 0.01 } for every such key,
+ * which clamped legitimate values on keys whose real range is wider
+ * (and let out-of-range values through on keys whose real range is
+ * narrower) without any surface trace.
+ */
+export const AI_UNSOURCED_RANGE_KEYS: string[] = [];
+
 export const AI_PARAM_SPECS: AiParamSpec[] = [
   ...NUMS.map(([key, gloss]): AiParamSpec => {
-    const r = RANGE_OVERRIDES[key] ?? catalogRange.get(key as string) ?? { min: 0, max: 1, step: 0.01 };
+    const r = RANGE_OVERRIDES[key] ?? catalogRange.get(key as string) ?? registryRange.get(key as string);
+    if (!r) {
+      if (!AI_UNSOURCED_RANGE_KEYS.includes(key as string)) AI_UNSOURCED_RANGE_KEYS.push(key as string);
+      return { key, kind: 'number', gloss };
+    }
     return { key, kind: 'number', gloss, min: r.min, max: r.max, step: r.step };
   }),
   ...BOOLS.map(([key, gloss]): AiParamSpec => ({ key, kind: 'boolean', gloss })),
@@ -1510,7 +1549,9 @@ export function buildAiContext(config: ParticleConfig): string {
   const lines: string[] = [];
   for (const s of AI_PARAM_SPECS) {
     const cur = fmtVal((config as unknown as Record<string, unknown>)[s.key as string]);
-    if (s.kind === 'number') lines.push(`${s.key} (${s.min}..${s.max})=${cur} ${s.gloss}`);
+    if (s.kind === 'number') lines.push(s.min === undefined || s.max === undefined
+      ? `${s.key} (範囲未定義)=${cur} ${s.gloss}`
+      : `${s.key} (${s.min}..${s.max})=${cur} ${s.gloss}`);
     else if (s.kind === 'boolean') lines.push(`${s.key} (T/F)=${cur} ${s.gloss}`);
     else lines.push(`${s.key} (${(s.values ?? []).join('|')})=${cur} ${s.gloss}`);
   }
@@ -1564,6 +1605,7 @@ export function validateAiPatch(raw: unknown, config: ParticleConfig): AiValidat
     const from = (config as unknown as Record<string, unknown>)[key];
     if (spec.kind === 'number') {
       if (typeof value !== 'number' || !Number.isFinite(value)) { rejected.push(`${key}: 数値でない`); continue; }
+      if (spec.min === undefined || spec.max === undefined) { rejected.push(`${key}: 範囲未定義`); continue; }
       const clamped = Math.min(spec.max ?? value, Math.max(spec.min ?? value, value));
       const step = spec.step ?? 0;
       const snapped = step > 0 ? Math.round(clamped / step) * step : clamped;

@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import type { ParticleConfig } from '../types';
 import type { SnapshotSlot } from '../components/controlPanelTypes';
+import { requestSceneAutoRotationReset } from './sceneAutoRotationReset';
 
 const createEmptySnapshotSlots = (): SnapshotSlot[] => Array.from({ length: 4 }, (): SnapshotSlot => null);
 const createSnapshotLabel = (slotIndex: number) => `Snapshot ${String.fromCharCode(65 + slotIndex)}`;
@@ -65,12 +66,14 @@ export const useAppSnapshots = ({
   const handleLoadSnapshot = useCallback((slotIndex: number) => {
     const snapshot = loadSnapshotConfig(slotIndex);
     if (!snapshot) return;
+    requestSceneAutoRotationReset();
     applyConfigInstant(snapshot, null);
   }, [applyConfigInstant, loadSnapshotConfig]);
 
   const handleMorphSnapshot = useCallback((slotIndex: number) => {
     const snapshot = loadSnapshotConfig(slotIndex);
     if (!snapshot) return;
+    requestSceneAutoRotationReset();
     applyConfigMorph(snapshot, Math.max(0.4, presetBlendDuration), null);
   }, [applyConfigMorph, loadSnapshotConfig, presetBlendDuration]);
 

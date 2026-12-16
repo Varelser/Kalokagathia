@@ -940,6 +940,8 @@ const DESCRIPTIONS: Record<string, string> = {
   gpgpuPbrRenderDispersion: 'スペクトル時の分散（Cauchy式のIOR変化）の強さ倍率。虹が画像上で分離して見えることは主張しない',
   gpgpuPbrRenderCryptomatte: 'CryptomatteのAOVチャンネル（6＝第1キー、7＝第2キー）を出すか。既定OFF',
   gpgpuPbrRenderRestir: '直接光のリザーバ再サンプリング核（候補から1灯を選び直して可視判定を1本にまとめる）を使うか。既定OFF',
+  gpgpuPbrRenderRestirTemporal: 'ReSTIR Directの時間再利用（前バッチの統合済みレコードを同じ画素で統合し直す）を使うか。ReSTIR DirectがONのときだけ効く。既定OFF',
+  gpgpuPbrRenderRestirSpatial: 'ReSTIR Directの空間再利用（前バッチの4近傍の統合済みレコードを統合し直す）を使うか。ReSTIR DirectがONのときだけ効く。既定OFF',
   gpgpuPbrRenderDenoiseModel: 'PT書き出しのデノイズモデル。svgf=従来のà-trous（既定）、oidn=学習系UNet（重みの読み込みが必要）',
   gpgpuPbrRenderCausticMode: 'コースティクスの方式（approx＝解析項（従来形）、physical＝光子グリッド（発生体はメッシュ球のみ）、off＝なし）',
   gpgpuPbrRenderCausticScale: '物理コースティクスのフラックス倍率（光子グリッドの読み出し倍率）',

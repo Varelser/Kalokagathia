@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+// weak13-operator-generated-starters.test.mjs — テスト強化単位
+// #341 WEAK13-OPERATORGENERATEDSTARTERS
+//
+// 目的: lib/operatorGeneratedStarters.ts（生成スターター
+// プリセット群を作るロジック＋データ）のうち、変異実測
+// （WEAK13-TRIAGE）で「本物の穴」と確定した25件を殺す。出力は
+// 決定的なデータ（生成プリセット群）なので、生成結果の assert
+// で殺す形。
+//
+// 殺す形:
+// - 全生成プリセットの createdAt / updatedAt が
+//   OPERATOR_TIMESTAMP（2026-03-29T00:00:00.000Z）であること。
+// - cameraControlMode / renderQuality の index 偶奇・剰余に
+//   よる選択パターン（先頭標本）。
+// - 全生成プリセットで ambientEnabled が false、combo /
+//   dedicated 系で layer3Enabled が true であること。
+// - エクスポート配列ごとの生成結果ダイジェスト（sha256、
+//   id / name / timestamps / config 全体）で、レシピ選択述語
+//   （getRecipe、dedicated の layer2 / layer3 検索、collision
+//   review の find）と上限クランプの効きを固定する。
+//
+// 注記: optimizeStarterConfig の上限のうち、現行レシピデータで
+// 実際に効くのは layer3Count の 4500 のみ（生成結果に上限値
+// ちょうどのプリセットが12件ある）。他の上限は現行データの
+// 最大値が上限未満のため、+1 の num_shift は生成結果からは
+// 観測できない（データが上限を超えた時点でダイジェスト側の
+// assert が効くようになる。本テストのダイジェストは上限を
+// 超えた値の混入も検出する）。
+//
+// 仕様の正は実装の現行挙動。
+// Run: node scripts/weak13-operator-generated-starters.test.mjs
+
+import { createHash } from 'node:crypto';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+let failures = 0;
+let checks = 0;
+const check = (name, cond) => {
+  checks += 1;
+  if (!cond) { failures += 1; console.error(`FAIL: ${name}`); }
+};
+
+async function load(rel) {
+  const out = await build({
+    entryPoints: [join(ROOT, rel)], bundle: true, format: 'esm',
+    write: false, logLevel: 'silent',
+  });
+  const code = out.outputFiles[0].text;
+  return import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+}
+
+const M = await load('lib/operatorGeneratedStarters.ts');
+const digest = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
+
+const EXPECTED = {
+  OPERATOR_STARTER_PRESETS: [160, '6a31fb59df4250fab27720404f8189ae477d20ee75ba32efd4223d7d4d72fe88'],
+  OPERATOR_STARTER_SEQUENCES: [160, '2b065fbd9b16b70a1f36b376f9f501bcc864b6b6c15bbc6237b902010bbee698'],
+  OPERATOR_COMBO_PRESETS: [5, '18fd94844be104c16e4363dbcbb5093413f21aa80c340965e9879bd83e5cab5e'],
+  OPERATOR_COMBO_SEQUENCES: [5, 'eac1a7c5c43242648be47a2c849c890ebe06d082d34c656b5404369b195adfd1'],
+  OPERATOR_DEDICATED_AXIS_PRESETS: [6, 'f218e12aa679ed9e07cb3ae3644413f3a61ee2658a9755d0861eb992ce8e91b3'],
+  OPERATOR_DEDICATED_AXIS_SEQUENCES: [6, '8cfd110a717fd835e82a7c595ffcfeae51e8e89d74a905a72824a0b3fb170a7c'],
+  OPERATOR_DEDICATED_SUBAXIS_PRESETS: [12, '4cd7ded075fc54afba0dcb298cf5c49d73910cacd873bb4428abdd6271bbc2c6'],
+  OPERATOR_DEDICATED_SUBAXIS_SEQUENCES: [12, '58628c7174590d3642fe40c27a6e6cb8a4210e85329f0cb6cfd690fa6c690960'],
+  OPERATOR_COLLISION_REVIEW_PRESETS: [6, '1f0e419a736f5998f9bfaec18de75a736ec6e0f01e8774faf11daf486a51076b'],
+  OPERATOR_COLLISION_REVIEW_SEQUENCES: [6, '43d027f791e13c73ed4aa801f08dc0b13f88c715b2168b2eaeeb216ec01f037c'],
+  OPERATOR_ATLAS_STACK_PRESETS: [12, 'd6bc1154a643649443734dc1f71ee820e2d0495ad6f215d9af3b3b31796a76cf'],
+  OPERATOR_ATLAS_STACK_SEQUENCES: [12, '1f2eba6351b3ef76822822d8a91dfb5c5819b0ed41fcfde189c16b1e1842cfcf'],
+};
+
+for (const [key, [len, hex]] of Object.entries(EXPECTED)) {
+  const v = M[key];
+  check(`${key}: 件数 ${len}`, Array.isArray(v) && v.length === len);
+  check(`${key}: 生成結果ダイジェスト`, digest(v) === hex);
+}
+
+const ALL_PRESETS = [
+  ...M.OPERATOR_STARTER_PRESETS, ...M.OPERATOR_COMBO_PRESETS,
+  ...M.OPERATOR_DEDICATED_AXIS_PRESETS, ...M.OPERATOR_DEDICATED_SUBAXIS_PRESETS,
+  ...M.OPERATOR_COLLISION_REVIEW_PRESETS, ...M.OPERATOR_ATLAS_STACK_PRESETS,
+];
+
+// OPERATOR_TIMESTAMP（L7）
+check('全プリセットの createdAt / updatedAt は固定タイムスタンプ',
+  ALL_PRESETS.every((p) => p.createdAt === '2026-03-29T00:00:00.000Z' && p.updatedAt === '2026-03-29T00:00:00.000Z'));
+
+// cameraControlMode / renderQuality の選択（L60 / L61、標本）
+{
+  const s = M.OPERATOR_STARTER_PRESETS;
+  const modes = s.slice(0, 6).map((p) => `${p.config.cameraControlMode}/${p.config.renderQuality}`);
+  check('スターター先頭6件の mode/quality パターン',
+    JSON.stringify(modes) === JSON.stringify([
+      'hybrid/cinematic', 'auto/balanced', 'hybrid/balanced',
+      'auto/cinematic', 'hybrid/balanced', 'auto/balanced',
+    ]));
+}
+
+// ambientEnabled（L63 / L96 / L119 / L145 ほか基礎 config）
+check('全プリセットで ambientEnabled は false',
+  ALL_PRESETS.every((p) => p.config.ambientEnabled === false));
+
+// layer3Enabled（L99 / L123 ほか）
+check('combo 系で layer3Enabled は true',
+  M.OPERATOR_COMBO_PRESETS.every((p) => p.config.layer3Enabled === true));
+check('dedicated 系で layer3Enabled は true',
+  M.OPERATOR_DEDICATED_AXIS_PRESETS.every((p) => p.config.layer3Enabled === true)
+  && M.OPERATOR_DEDICATED_SUBAXIS_PRESETS.every((p) => p.config.layer3Enabled === true));
+
+// 上限クランプの効き（layer3Count 4500 が現行データで効く分）
+check('layer3Count が 4500 を超えるプリセットは無い',
+  ALL_PRESETS.every((p) => (p.config.layer3Count ?? 0) <= 4500));
+check('layer3Count 4500 ちょうどのプリセットが存在する（上限が効いている）',
+  ALL_PRESETS.some((p) => p.config.layer3Count === 4500));
+
+console.log(`weak13-operator-generated-starters: ${checks - failures}/${checks} checks passed`);
+if (failures > 0) { console.error('FAILURES: ' + failures); process.exit(1); }
+console.log('ALL PASS');

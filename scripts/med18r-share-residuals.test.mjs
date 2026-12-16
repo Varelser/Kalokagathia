@@ -61,6 +61,7 @@ const extractBody = (src, startIdx) => {
       morphs: [],
       presetAdds: 0,
       decls: 0,
+      resets: 0,
       pending: { hash: '#p=xyz', scene: { tag: 'scene-at-open' } },
     };
     const shareHandledHashRef = {
@@ -74,7 +75,7 @@ const extractBody = (src, startIdx) => {
     const fn = new Function(
       'rec', 'cancelled', 'shareHandledHashRef', 'sharePendingRef', 'shareHash',
       'setPresets', 'applyConfigMorph', 'presetBlendDuration', 'applyPresetDeclarations',
-      'isSharedView', 'shareSceneEdited',
+      'isSharedView', 'shareSceneEdited', 'requestSceneAutoRotationReset',
       body,
     );
     fn(
@@ -85,6 +86,7 @@ const extractBody = (src, startIdx) => {
       () => { state.decls += 1; },
       () => opts.shared !== false,
       () => opts.edited === true,
+      () => { state.resets += 1; },
     );
     return state;
   };
@@ -93,11 +95,13 @@ const extractBody = (src, startIdx) => {
   check('catalog miss (rec = null) does NOT settle the hash', miss.marker === null);
   check('catalog miss applies nothing', miss.morphs.length === 0 && miss.presetAdds === 0);
   check('catalog miss keeps the pending application open', miss.pending !== null);
+  check('catalog miss requests no auto-rotation reset (#292)', miss.resets === 0);
 
   const hit = runHandler({ id: 'xyz', config: { a: 1 } });
   check('catalog hit settles the hash', hit.marker === '#p=xyz');
   check('catalog hit applies the resolved preset', hit.morphs.length === 1 && hit.morphs[0] === 'xyz');
   check('catalog hit clears the pending application', hit.pending === null);
+  check('catalog hit requests the auto-rotation reset exactly once (#292)', hit.resets === 1);
 
   // The retry vehicle: the share effect re-runs when `presets` changes.
   check('share effect still re-runs on presets changes (the retry path)',
@@ -114,16 +118,22 @@ const extractBody = (src, startIdx) => {
     lateHitEdited.morphs.length === 0 && lateHitEdited.presetAdds === 0);
   check('late hit + scene edited: the pending application is withdrawn (hash settled, retry stops)',
     lateHitEdited.marker === '#p=xyz' && lateHitEdited.pending === null);
+  check('late hit + scene edited: no auto-rotation reset is requested (#292: the guard returns before the issuance)',
+    lateHitEdited.resets === 0);
 
   const lateHitExited = runHandler({ id: 'xyz', config: { a: 1 } }, { shared: false });
   check('late hit + shared view left: the preset is NOT applied',
     lateHitExited.morphs.length === 0 && lateHitExited.presetAdds === 0);
   check('late hit + shared view left: the pending application is withdrawn',
     lateHitExited.marker === '#p=xyz' && lateHitExited.pending === null);
+  check('late hit + shared view left: no auto-rotation reset is requested (#292)',
+    lateHitExited.resets === 0);
 
   const lateHitClean = runHandler({ id: 'xyz', config: { a: 1 } }, { edited: false, shared: true });
   check('late hit + scene untouched + still in shared view: the preset IS applied',
     lateHitClean.morphs.length === 1 && lateHitClean.morphs[0] === 'xyz');
+  check('late hit + scene untouched + still in shared view: the auto-rotation reset is requested exactly once (#292)',
+    lateHitClean.resets === 1);
 
   // The edit guard itself, extracted from the real source and
   // executed: identity against the scene at open, with the app's

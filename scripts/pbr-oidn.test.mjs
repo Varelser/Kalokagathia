@@ -62,7 +62,7 @@ check('convAt body is the wave-2 form', wgsl.includes('acc += srcA[cbase + u32(y
 
 // ---- key wiring -------------------------------------------------
 const registry = JSON.parse(readFileSync('lib/keyRegistry/key_registry.json', 'utf8'));
-check('registry total is 2,020 in this tree', registry.keyCount === 2020, String(registry.keyCount));
+check('registry total is 2,020 in this tree', registry.keyCount === 2022, String(registry.keyCount)); // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys
 const rec = registry.keys.find((k) => k.key === 'gpgpuPbrRenderDenoiseModel');
 check('denoise model key registered', !!rec);
 check('registry default is svgf', rec && rec.default === 'svgf');
@@ -74,7 +74,7 @@ check('types declare the enum', types.includes("gpgpuPbrRenderDenoiseModel: 'svg
 const catalog = readFileSync('lib/aiControlCatalog.ts', 'utf8');
 check('AI catalog enum values match the registry union', catalog.includes("{ key: 'gpgpuPbrRenderDenoiseModel'") && catalog.includes("values: ['svgf', 'oidn']"));
 const finger = JSON.parse(readFileSync('scripts/validate-keys.fingerprint.json', 'utf8'));
-check('fingerprint record matches the registry', finger.keyCount === 2020 && finger.fingerprint === registry.legacyFingerprint.value && finger.fingerprint.startsWith('c11ce0f6'), String(finger.fingerprint));
+check('fingerprint record matches the registry', finger.keyCount === 2022 && finger.fingerprint === registry.legacyFingerprint.value && finger.fingerprint.startsWith('abf5a1de'), String(finger.fingerprint)); // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): fingerprint c11ce0f6… -> abf5a1de…
 
 // ---- renderer wiring --------------------------------------------
 const renderer = readFileSync('lib/gpgpuPbrRender.ts', 'utf8');

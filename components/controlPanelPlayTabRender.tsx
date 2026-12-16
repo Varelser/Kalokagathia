@@ -329,7 +329,8 @@ export const PERFORMANCE_SAMPLE_MS = 150;
 export const PerformanceSection: React.FC<{
   config: ParticleConfig;
   onApplyConfig?: ControlPanelContentProps['onApplyConfig'];
-}> = ({ config, onApplyConfig }) => {
+  onApplyConfigSilent?: ControlPanelContentProps['onApplyConfigSilent'];
+}> = ({ config, onApplyConfig, onApplyConfigSilent }) => {
   const t = useT();
   const [isRecording, setIsRecording] = React.useState(false);
   const [take, setTake] = React.useState<PerformanceTake | null>(null);
@@ -378,6 +379,13 @@ export const PerformanceSection: React.FC<{
 
   React.useEffect(() => {
     if (!isPlaying || !take || !onApplyConfig) return;
+    // #293: the ticks below apply through the silent variant —
+    // a tick is the continuation of the performance, not a new
+    // config document, so it must not reset the accumulated
+    // auto-rotation. The start and loop-wrap base applies in
+    // this same effect keep the issuing entry (onApplyConfig):
+    // a take starts there as a new document.
+    const applyTick = onApplyConfigSilent ?? onApplyConfig;
     const playback = {
       startStamp: performance.now(),
       startOffset: playheadRef.current >= take.durationMs ? 0 : playheadRef.current,
@@ -404,15 +412,15 @@ export const PerformanceSection: React.FC<{
       if (interpolate) {
         // Interpolated playback: numeric keys move continuously, so the
         // config is applied on every tick, not only at keyframes.
-        if (index >= 0) onApplyConfig(reconstructInterpolatedAt(take, t));
+        if (index >= 0) applyTick(reconstructInterpolatedAt(take, t));
         playback.lastIndex = index;
       } else if (index !== playback.lastIndex) {
         playback.lastIndex = index;
-        if (index >= 0) onApplyConfig(reconstructAt(take, t));
+        if (index >= 0) applyTick(reconstructAt(take, t));
       }
     }, 50);
     return () => window.clearInterval(timer);
-  }, [isPlaying, take, loop, onApplyConfig, interpolate]);
+  }, [isPlaying, take, loop, onApplyConfig, onApplyConfigSilent, interpolate]);
 
   const startRecording = () => {
     recorderRef.current = new PerformanceRecorder(configRef.current);

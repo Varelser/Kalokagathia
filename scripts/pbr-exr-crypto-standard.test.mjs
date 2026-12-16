@@ -179,7 +179,7 @@ const bitsOf = (f) => {
   const names = reg.keys.map((e) => e.key);
   const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
   check('registry: key count and fingerprint unchanged by this unit',
-    reg.keyCount === names.length && fp.startsWith('c11ce0f6'),
+    reg.keyCount === names.length && fp.startsWith('abf5a1de'), // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): fingerprint c11ce0f6… -> abf5a1de…
     `${reg.keyCount} ${fp.slice(0, 8)}`);
 }
 

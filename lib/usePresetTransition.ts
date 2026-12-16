@@ -4,7 +4,6 @@ import { applyTransitionEasing, DEFAULT_SEQUENCE_EASING, interpolateConfig, norm
 import { interpolateConfigShaped } from './appStateInterpolation';
 import { bumpGrainsDemConfigEpoch } from './gpgpuGrains';
 import { diffConfigPatch, getLiveConfigStore } from './liveConfigOverlay';
-import { requestSceneAutoRotationReset } from './sceneAutoRotationReset';
 import { resolveTransitionShape } from './transitionShape';
 
 type UsePresetTransitionArgs = {
@@ -105,11 +104,10 @@ export function createPresetMorphDriver(deps: PresetMorphDriverDeps): PresetMorp
     // Config load: the DEM engine re-initialises its contact
     // history on the next stepped frame (design section 7).
     bumpGrainsDemConfigEpoch();
-    // Recipe / link application: restart the scene's accumulated
-    // auto-rotation from zero (GS-14 product fix), so the new
-    // config does not inherit the previous config's rotation
-    // offset - a speed-0 recipe included.
-    requestSceneAutoRotationReset();
+    // No auto-rotation reset is requested here (#292): the
+    // request moved to the apply call sites, so restores that
+    // also pass through here (undo / redo) keep the accumulated
+    // rotation. See lib/sceneAutoRotationReset.ts.
     deps.commitConfig(normalizeConfig(nextConfig));
     deps.setActivePresetId(nextPresetId);
     return true;
@@ -130,11 +128,8 @@ export function createPresetMorphDriver(deps: PresetMorphDriverDeps): PresetMorp
     // Config load: the DEM engine re-initialises its contact
     // history on the next stepped frame (design section 7).
     bumpGrainsDemConfigEpoch();
-    // Recipe / link application: restart the scene's accumulated
-    // auto-rotation from zero (GS-14 product fix) at the start of
-    // the morph; the morph's own interpolated speeds re-accumulate
-    // from there, as decided.
-    requestSceneAutoRotationReset();
+    // No auto-rotation reset is requested here either (#292):
+    // issuing lives at the call sites (see the instant path).
 
     const fromConfig = normalizeConfig(interrupted ?? deps.getLatestConfig());
     const toConfig = normalizeConfig(targetConfig);

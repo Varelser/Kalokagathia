@@ -42,6 +42,8 @@ import {
   parseBakeV21Manifest,
   BAKE_FORMAT_VERSION_V21,
   type BakeV21ActivitySpec,
+  type BakeV21EventKeyDeclaration,
+  type BakeV21EventKeyReason,
   type BakeV21FrameInput,
   type BakeV21Manifest,
   type BakeV21Result,
@@ -280,6 +282,15 @@ export interface StateCacheCaptureSession {
    *  = store the whole pool. Validated by the v2 assembly
    *  against the take's texSize; the v1 finish ignores it. */
   validCount?: number;
+  /** Event KEY declarations collected during the take
+   *  (#284, U2): frames at which the layer that made the
+   *  change confirmed a correspondence break, declared
+   *  through declareStateCacheCaptureEventKey. The v2.1
+   *  finish merges them with the finish option's own plan
+   *  and hands the union to the assembler; the v1 / v2
+   *  finishes ignore them. Empty = nothing was declared
+   *  during the take. */
+  eventKeyFrames: BakeV21EventKeyDeclaration[];
 }
 
 export function createStateCacheCaptureSession(args: {
@@ -304,7 +315,36 @@ export function createStateCacheCaptureSession(args: {
     liquidQFrames: [],
     liquidQChannel: null,
     validCount: args.validCount,
+    eventKeyFrames: [],
   };
+}
+
+/**
+ * Declare an event KEY on a capture session (#284, U2):
+ * the layer that confirmed a correspondence break during
+ * the take reports the frame at which the break first
+ * takes effect. The declaration is only recorded here —
+ * the v2.1 finish merges it with the job-side plan and
+ * the assembler validates and normalizes the union (a
+ * frame outside the finished take, or a plan that reaches
+ * the assembler without 'delta' coding, is refused there,
+ * never silently dropped). The session itself never
+ * derives events from frame values: a break is declared
+ * by the layer that made it, or it is not an event.
+ */
+export function declareStateCacheCaptureEventKey(
+  session: StateCacheCaptureSession,
+  frame: number,
+  reason: BakeV21EventKeyReason = 'correspondence-break',
+): { ok: true } | { ok: false; error: string } {
+  if (!Number.isInteger(frame) || frame < 0) {
+    return { ok: false, error: `事象 KEY のフレームは 0 以上の整数が必要です（${String(frame)}）。` };
+  }
+  if (reason !== 'correspondence-break') {
+    return { ok: false, error: `事象 KEY の reason は "correspondence-break" のみ受理します（${String(reason)}）。` };
+  }
+  session.eventKeyFrames.push({ frame, reason });
+  return { ok: true };
 }
 
 export function pushStateCacheCaptureFrame(
@@ -532,6 +572,18 @@ export interface StateCacheCaptureJobArgs {
    *  default ('absolute'), exactly as before this wiring.
    *  The v1 / v2 drivers ignore it. */
   frameCoding?: 'absolute' | 'delta';
+  /** Event KEY plan for the v2.1 driver (#284, U2):
+   *  frames the calling layer declares as correspondence
+   *  breaks (see BakeV21EventKeyDeclaration). It reaches
+   *  the assembler only together with frameCoding
+   *  'delta': naming it with 'absolute' (or omitting
+   *  frameCoding) makes the v2.1 finish refuse, never
+   *  silently drop the plan. An empty array is a
+   *  confirmed empty plan, distinct from omitting it.
+   *  Declarations made on the session during the take
+   *  are merged in by the v2.1 finish. The v1 / v2
+   *  drivers ignore it. */
+  eventKeyFrames?: readonly BakeV21EventKeyDeclaration[];
 }
 
 export interface StateCacheCaptureDeps {
@@ -707,11 +759,24 @@ export async function runStateCacheCaptureJobV2(
  * coding the assembler writes ('absolute' = codecVersion
  * 1, 'delta' = codecVersion 2); without it the
  * assembler's own default applies, exactly as before.
+ * With options.eventKeyFrames the caller hands in an
+ * event KEY plan (#284, U2), which the finish merges
+ * with the declarations collected on the session during
+ * the take (session.eventKeyFrames) into one plan for
+ * the assembler. When neither side names a plan, nothing
+ * is passed and the bake is exactly the pre-#284 one; an
+ * explicitly empty option plan is passed as an empty
+ * plan, which the assembler records as a confirmed
+ * empty eventKeys declaration.
  */
 export function finishStateCacheCaptureV21(
   session: StateCacheCaptureSession,
   provenance: StateCacheProvenance,
-  options?: { deriveActivity?: boolean; frameCoding?: 'absolute' | 'delta' },
+  options?: {
+    deriveActivity?: boolean;
+    frameCoding?: 'absolute' | 'delta';
+    eventKeyFrames?: readonly BakeV21EventKeyDeclaration[];
+  },
 ): BakeV21Result {
   if (session.frames.length === 0 || session.texSize === 0) {
     return { ok: false, error: 'キャッシュするフレームがありません。' };
@@ -765,6 +830,21 @@ export function finishStateCacheCaptureV21(
     ...(options?.frameCoding
       ? { frameCoding: options.frameCoding }
       : {}),
+    // Opt-in event KEY plan (#284, U2): the finish
+    // option's plan and the declarations the session
+    // collected during the take are merged into one
+    // plan. When neither side names a plan, nothing is
+    // passed and the assembler is called exactly as
+    // before this wiring; an explicitly empty option
+    // plan still passes, as an empty plan.
+    ...(options?.eventKeyFrames !== undefined || session.eventKeyFrames.length > 0
+      ? {
+          eventKeyFrames: [
+            ...(options?.eventKeyFrames ?? []),
+            ...session.eventKeyFrames,
+          ],
+        }
+      : {}),
   });
 }
 
@@ -780,6 +860,7 @@ export async function runStateCacheCaptureJobV21(
   return finishStateCacheCaptureV21(run.session, args.provenance, {
     deriveActivity: args.deriveActivity,
     frameCoding: args.frameCoding,
+    eventKeyFrames: args.eventKeyFrames,
   });
 }
 

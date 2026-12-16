@@ -165,6 +165,8 @@ export interface ControlPanelContentProps {
   onSyncApplyPresets?: (presets: PresetRecord[]) => void;
   onSyncNotice?: (notice: { tone: 'success' | 'error'; message: string }) => void;
   onApplyConfig?: (config: ParticleConfig) => void;
+  /** The non-issuing apply variant (#293: take-playback ticks). */
+  onApplyConfigSilent?: (config: ParticleConfig) => void;
   /** User presets (My Presets) API — present only in public scope. */
   userPresets?: UseUserPresetsResult;
   onSaveBredPreset?: (config: ParticleConfig, name: string) => void;

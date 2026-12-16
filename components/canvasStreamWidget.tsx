@@ -1,24 +1,29 @@
 // components/canvasStreamWidget.tsx
-// Live Canvas Stream section, hosted by the preset shelf's export
-// cluster (STREAM-WIDGET-SHELF, 2026-12-10).
+// Live Canvas Stream section — retained in the tree but no longer
+// mounted anywhere (STREAM-RELOCATE-TO-BAND, #310).
 //
-// The stream UI used to be a floating pill fixed over the canvas
-// bottom-right (plus an expanded card on top of the scene). It now
-// lives inside the right shelf — next to Save Image and the other
-// canvas outputs — so it never covers the drawn scene: the shelf
-// takes a grid track and the canvas shrinks beside it. The stream
-// state itself is owned by ControlPanelShelf (which also renders
-// the recording indicator on the shelf handle while the shelf is
-// stowed) and arrives here as a prop; the recording engine is
-// lib/useCanvasStream.ts, unchanged.
+// History: the stream UI used to be a floating pill fixed over
+// the canvas bottom-right (plus an expanded card on top of the
+// scene). STREAM-WIDGET-SHELF (2026-12-10) moved it inside the
+// right shelf — next to Save Image and the other canvas outputs —
+// as this section, with the stream state owned by the shelf and
+// arriving here as a prop. #310 overturned that placement: the
+// recorder is now owned by TransportStreamHost
+// (components/transportStream.tsx, mounted by the layout root),
+// its state is published through an external store, and the
+// transport band renders the stream row, the toggle and the
+// stowed-strip recording indicator. Following the UI prototype's
+// stage-1 decision (unmount, do not delete), this file is kept
+// with its contents intact; nothing imports it.
 //
 // Download handling: the finished recording's automatic download
-// fires in ControlPanelShelf, beside the stream state — NOT here.
-// This section unmounts every time the shelf is stowed, so an
-// effect here would re-fire the same download on every reopen
-// (defect found in the #200 pre-landing review, fixed 2026-12-12).
-// This widget keeps only the manual "Download Again" button, which
-// re-uses the hidden anchor below.
+// fires beside the stream state, in the owner — the transport
+// stream host now, the shelf before #310 — never in a section
+// like this one, which unmounts when its container stows (an
+// effect here would re-fire the same download on every reopen;
+// defect found in the #200 pre-landing review, fixed 2026-12-12).
+// This section keeps only the manual "Download Again" button,
+// which re-uses the hidden anchor below.
 
 import React, { useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Circle, Download, MonitorPlay, Square } from 'lucide-react';

@@ -200,11 +200,19 @@ check('shader: the RGB neighbourhood clamp line is unchanged',
   frag.includes('vec3 clamped = clamp(histColor, nMin, nMax);'));
 check('shader: the YCoCg box accumulates over the same neighbourhood samples',
   frag.includes('cMin = min(cMin, sYcocg);') && frag.includes('cMax = max(cMax, sYcocg);'));
+// Re-pinned by FIX-NP2TAA-CLAMP-FORM-B2 (#286): the YCoCg
+// clamp's Y range is now the variance interval J_Y, so the
+// application takes the component form below. The pinned
+// properties are the same (the YCoCg clamp applies to the
+// RGB-clamped colour, before the age-on-clamp movement is
+// read); the B2 unit's own test pins the J_Y construction.
 check('shader: the YCoCg clamp is applied to the RGB-clamped colour',
-  frag.includes('clamped = kaloTaaFromYCoCg(clamp(kaloTaaToYCoCg(clamped), cMin, cMax));'));
+  frag.includes('vec3 clampedYcocg = kaloTaaToYCoCg(clamped);')
+  && frag.includes('clamped = kaloTaaFromYCoCg(vec3(')
+  && frag.includes('clamp(clampedYcocg.x, jyLo, jyHi)'));
 check('shader: the form clamp runs before the age-on-clamp movement is read',
-  frag.indexOf('clamp(kaloTaaToYCoCg(clamped), cMin, cMax)') >= 0
-  && frag.indexOf('clamp(kaloTaaToYCoCg(clamped), cMin, cMax)') < frag.indexOf('float clampMove'));
+  frag.indexOf('clamp(clampedYcocg.x, jyLo, jyHi)') >= 0
+  && frag.indexOf('clamp(clampedYcocg.x, jyLo, jyHi)') < frag.indexOf('float clampMove'));
 check('shader: the variance clamp of the shared base is never called on the history colour (SVGF stage form)',
   !frag.includes('kaloTemporalClampToBox(histColor') && !frag.includes('kaloTemporalClampToBox(clamped')
   && frag.split('kaloTemporalClampToBox').length - 1 === 1

@@ -47,6 +47,7 @@ import { useConfigUndoRedo } from './lib/useConfigUndoRedo';
 import { createPointCloudCaptureState, type PointCloudCaptureState } from './lib/pointCloudExport';
 import { usePresetLibrary } from './lib/usePresetLibrary';
 import { usePresetTransition } from './lib/usePresetTransition';
+import { requestSceneAutoRotationReset } from './lib/sceneAutoRotationReset';
 import { useUserPresets } from './lib/useUserPresets';
 import { useProjectTransfer } from './lib/useProjectTransfer';
 import { useSequenceController } from './lib/useSequenceController';
@@ -266,7 +267,10 @@ const AppBody: React.FC = () => {
       decodeConfigPayload(parsed.payload).then((data) => {
         if (cancelled) return;
         shareHandledHashRef.current = shareHash;
-        if (data?.config) applyConfigMorph(data.config as unknown as ParticleConfig, presetBlendDuration, null);
+        if (data?.config) {
+          requestSceneAutoRotationReset();
+          applyConfigMorph(data.config as unknown as ParticleConfig, presetBlendDuration, null);
+        }
         // Phase 18 stage 5: bundled declarations become the
         // session-only overlay (never localStorage); exitSharedView
         // discards them.
@@ -312,6 +316,7 @@ const AppBody: React.FC = () => {
         sharePendingRef.current = null;
         return;
       }
+      requestSceneAutoRotationReset();
       applyConfigMorph(local.config, presetBlendDuration, local.id);
       applyPresetDeclarations(local);
       shareHandledHashRef.current = shareHash;
@@ -338,6 +343,7 @@ const AppBody: React.FC = () => {
               return;
             }
             setPresets((prev) => (prev.some((preset) => preset.id === hit.id) ? prev : [...prev, hit]));
+            requestSceneAutoRotationReset();
             applyConfigMorph(hit.config, presetBlendDuration, hit.id);
             applyPresetDeclarations(hit);
             shareHandledHashRef.current = shareHash;
@@ -366,6 +372,7 @@ const AppBody: React.FC = () => {
             shareHandledHashRef.current = shareHash;
             sharePendingRef.current = null;
             setPresets((prev) => (prev.some((preset) => preset.id === rec.id) ? prev : [...prev, rec]));
+            requestSceneAutoRotationReset();
             applyConfigMorph(rec.config, presetBlendDuration, rec.id);
             applyPresetDeclarations(rec);
           }
@@ -461,6 +468,9 @@ const AppBody: React.FC = () => {
     undo: undoConfig,
   } = useConfigUndoRedo({
     applyConfig: (nextConfig: ParticleConfig) => {
+      // #292 exception: undo / redo restores deliberately do NOT
+      // request an auto-rotation reset; the accumulated rotation
+      // is kept (issuing lives at the other apply call sites).
       stopSequencePlayback();
       applyConfigInstant(nextConfig, null);
     },
@@ -742,6 +752,7 @@ const AppBody: React.FC = () => {
       stopSequencePlayback();
       maybeWarnHeavyPreset(rec);
       setPresets((prev) => (prev.some((preset) => preset.id === rec.id) ? prev : [...prev, rec]));
+      requestSceneAutoRotationReset();
       applyConfigInstant(rec.config, rec.id);
       return true;
     },
@@ -778,6 +789,16 @@ const AppBody: React.FC = () => {
     libraryScope: LIBRARY_SCOPE,
     onAddPresetToSequence: handleAddPresetToSequence,
     onApplyConfig: (nextConfig: ParticleConfig) => {
+      requestSceneAutoRotationReset();
+      applyConfigInstant(nextConfig, null);
+    },
+    // #293: the take-playback ticks' entry — the same instant
+    // apply WITHOUT the reset request. A playback tick is the
+    // continuation of one performance, not a new config document,
+    // so the take's own rotation speeds keep accumulating across
+    // the whole playback. Playback start / loop base applies and
+    // scrub keep using onApplyConfig above.
+    onApplyConfigSilent: (nextConfig: ParticleConfig) => {
       applyConfigInstant(nextConfig, null);
     },
     userPresets,
@@ -828,6 +849,7 @@ const AppBody: React.FC = () => {
     onSaveBredPreset: (bredConfig: ParticleConfig, name: string) => {
       const record = handleSaveBredPreset(bredConfig, name);
       if (record) {
+        requestSceneAutoRotationReset();
         applyConfigInstant(record.config, record.id);
       }
     },
@@ -957,6 +979,7 @@ const AppBody: React.FC = () => {
             const hit = presets.find((preset) => preset.id === id)
               ?? starterLibrary?.presets.find((preset) => preset.id === id);
             if (!hit) return false;
+            requestSceneAutoRotationReset();
             applyConfigMorph(hit.config, presetBlendDuration, hit.id);
             return true;
           },

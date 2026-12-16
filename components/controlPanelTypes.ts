@@ -65,6 +65,9 @@ export interface ControlPanelPresetProps {
   userPresets?: UseUserPresetsResult;
   /** Apply an arbitrary config immediately (used by preset breeding previews). */
   onApplyConfig?: (config: ParticleConfig) => void;
+  /** Apply an arbitrary config immediately WITHOUT requesting an
+   *  auto-rotation reset (#293: take-playback ticks only). */
+  onApplyConfigSilent?: (config: ParticleConfig) => void;
   /** Create a preset from an arbitrary config and load it (used by preset breeding). */
   onSaveBredPreset?: (config: ParticleConfig, name: string) => void;
   /** Cross-device sync (item 8): replace the library with a merged pull result. */

@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "c11ce0f6efb035c9eec950bdf764c06f93a52b4015959b9773bb09b92fe6cfe2",
-  "keyCount": 2020,
+  "fingerprint": "abf5a1ded544b1cc2d20055d93ece2096ac32269c2b727e6891189a73b8f0fce",
+  "keyCount": 2022,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -808,6 +808,8 @@
     "gpgpuPbrRenderFull",
     "gpgpuPbrRenderQuality",
     "gpgpuPbrRenderRestir",
+    "gpgpuPbrRenderRestirSpatial",
+    "gpgpuPbrRenderRestirTemporal",
     "gpgpuPbrRenderSamples",
     "gpgpuPbrRenderSpectral",
     "gpgpuPbrRenderStrandCurves",
@@ -2025,5 +2027,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-12-15T03:26:38.187Z"
+  "recordedAt": "2026-12-15T18:46:56.035Z"
 }

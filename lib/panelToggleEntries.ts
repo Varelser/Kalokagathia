@@ -180,6 +180,8 @@ export const PANEL_TOGGLES: PanelToggleEntry[] = [
   { key: 'gpgpuPbrRenderDenoise', label: 'Denoise（à-trous）', words: ['GPGPU PBR書き出しレンダーのà-trousデノイズ（B3）の有効化（PBR-3）', 'à-trous'] },
   { key: 'gpgpuPbrRenderFull', label: 'Render Full (PT書き出し)', words: ['GPGPU PBR書き出しレンダー（WebGPUパストレーシング、PBR-2）の有効化'] },
   { key: 'gpgpuPbrRenderRestir', label: 'ReSTIR Direct（リザーバ核）', words: ['GPGPU PBR書き出しレンダーの直接光リザーバ再サンプリング核（B8）の有効化（PBR-3）', 'リザーバ核'] },
+  { key: 'gpgpuPbrRenderRestirSpatial', label: 'ReSTIR Spatial Reuse', words: ['GPGPU PBR書き出しレンダーのReSTIR空間再利用（前バッチの4近傍レコードの統合、単位F）の有効化'] },
+  { key: 'gpgpuPbrRenderRestirTemporal', label: 'ReSTIR Temporal Reuse', words: ['GPGPU PBR書き出しレンダーのReSTIR時間再利用（前バッチの自画素レコードの統合、単位F）の有効化'] },
   { key: 'gpgpuPbrRenderSpectral', label: 'Spectral（ヒーロー波長）', words: ['GPGPU PBR書き出しレンダーのヒーロー波長スペクトルサンプリング（B6）の有効化（PBR-3）', 'ヒーロー波長'] },
   { key: 'gpgpuPbrSssEnabled', label: 'SSS Enabled（表面下散乱）', words: ['GPGPU PBR書き出しレンダーの表面下散乱（ランダムウォーク、B4）の有効化（PBR-3）', '表面下散乱'] },
   { key: 'gpgpuPbrTarget', label: 'PBR Target', words: ['PBRマテリアルの適用先'] },

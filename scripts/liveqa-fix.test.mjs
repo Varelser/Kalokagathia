@@ -115,12 +115,19 @@ check('P-5 rail hides while the shelf drawer is open at ≤640', /\.mg-root\.mg-
   // any dock: no .mg-stream-widget rule may remain in styles.css,
   // the layout root must not mount the widget over the scene,
   // and the shelf must be what hosts the stream section.
+  // STREAM-RELOCATE-TO-BAND (#310) re-reading: the hosting moved
+  // once more — the shelf no longer hosts the stream section. The
+  // recorder is owned by TransportStreamHost (mounted by the
+  // layout root) and the transport band renders the stream row,
+  // so the hosting pin below now names the band. The intent is
+  // unchanged: no .mg-stream-widget dock rule may remain, and the
+  // layout root must not mount the widget over the scene.
   const widgetRule = css.match(/\.mg-stream-widget \{[^}]*\}/g) || [];
   check('P-4 stream widget has no on-canvas dock rule left', widgetRule.length === 0, JSON.stringify(widgetRule));
   const layoutSrc = read('components/AppRootLayout.tsx');
   check('P-4 layout root no longer mounts the stream widget', !layoutSrc.includes('<CanvasStreamWidget'));
   const chromeSrc = read('components/controlPanelChrome.tsx');
-  check('P-4 shelf hosts the stream section', chromeSrc.includes('<CanvasStreamWidget stream={stream} />'));
+  check('P-4 transport band hosts the stream row', chromeSrc.includes('<TransportStreamRow stream={stream} onCopyObsUrl={onCopyStream} />'));
 }
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

@@ -4,6 +4,7 @@ import { PUBLIC_PRESET_LIBRARY } from './appState';
 import { isStarterPresetSequence, presetSequenceItemsEqual } from './lazyStarterLibrary';
 import { isWakeLockSupported } from './platformFeatures';
 import { getSequenceItemResolvedConfig } from './sequenceEditing';
+import { requestSceneAutoRotationReset } from './sceneAutoRotationReset';
 import { useStorageHydrated } from './storageDb';
 import {
   KIOSK_HINT_VISIBLE_MS,
@@ -136,6 +137,7 @@ export function useKioskMode({
       const resolved = getSequenceItemResolvedConfig(item, presetsRef.current);
       if (!resolved) continue;
       currentIndexRef.current = nextIndex;
+      requestSceneAutoRotationReset();
       applyConfigMorphRef.current(
         resolved,
         item.transitionSeconds,

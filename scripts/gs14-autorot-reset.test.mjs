@@ -20,6 +20,13 @@
 // morph's own interpolated speeds re-accumulate from zero during
 // the morph, as decided.
 //
+// #292 (2026-12-14): the request moved from the apply paths to
+// the apply call sites, so undo / redo restores — which also pass
+// through the apply paths — keep the accumulated rotation. The
+// receiver and SceneGroup are unchanged; the behavioural pins
+// below simulate the call-site pattern (a request at application
+// time) and are unaffected.
+//
 // Pins: (1) an instant application does not carry the accumulated
 // rotation over, (2) a morph application does not either (only
 // the morph's own interpolated speeds accumulate), (3) a reset
@@ -30,7 +37,9 @@
 // recipe clears the residual offset — including while paused,
 // (6) with no request pending the frame step is bit-identical to
 // the legacy inline accumulation, (7) the wiring: both apply
-// paths request the reset next to the DEM epoch bump, and
+// paths keep the DEM epoch bump, the reset request no longer
+// lives in the transition (#292: it moved to the apply call
+// sites, pinned by fix-autorot-undo-exception.test.mjs), and
 // SceneGroup steps through the shared advance function.
 import { build } from 'esbuild';
 import { readFileSync, unlinkSync } from 'node:fs';
@@ -205,15 +214,10 @@ const det = (acc, cursor, sx, sy, step) =>
 {
   const transition = readFileSync(join(ROOT, 'lib/usePresetTransition.ts'), 'utf8');
   const sceneGroup = readFileSync(join(ROOT, 'components/sceneGroup.tsx'), 'utf8');
-  check('transition imports the reset request',
-    transition.includes("import { requestSceneAutoRotationReset } from './sceneAutoRotationReset';"));
   const epochCalls = [...transition.matchAll(/bumpGrainsDemConfigEpoch\(\);/g)].map((m) => m.index);
-  const resetCalls = [...transition.matchAll(/requestSceneAutoRotationReset\(\);/g)].map((m) => m.index);
   check('both apply paths bump the DEM epoch (2 call sites)', epochCalls.length === 2, `${epochCalls.length}`);
-  check('both apply paths request the reset (2 call sites)', resetCalls.length === 2, `${resetCalls.length}`);
-  check('each reset request follows its path\u2019s epoch bump (instant before morph)',
-    resetCalls.length === 2 && epochCalls.length === 2 &&
-    epochCalls[0] < resetCalls[0] && resetCalls[0] < epochCalls[1] && epochCalls[1] < resetCalls[1]);
+  check('transition no longer requests the reset (#292: issuing moved to the apply call sites)',
+    !transition.includes('requestSceneAutoRotationReset'));
   check('SceneGroup steps through the shared advance function',
     sceneGroup.includes('advanceSceneAutoRotation(autoRot.current, cursor, {'));
   check('SceneGroup reads the deterministic feed as before',

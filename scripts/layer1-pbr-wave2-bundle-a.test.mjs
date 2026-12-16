@@ -156,9 +156,9 @@ for (const [name, src, needles] of [
   ['raster GLSL', M.PBR_MATERIAL_GLSL, ['uPbrSheen', 'uPbrAnisotropy', 'uPbrIridescence', 'uPbrIridescenceThickness', 'kaloPbrDAniso', 'kaloPbrFilmFresnel', 'kaloPbrSheenCharlieD']],
   ['raster WGSL', M.PBR_MATERIAL_WGSL, ['sheenRoughness', 'anisotropyRotation', 'iridescenceThickness', 'kaloPbrDAniso', 'kaloPbrFilmFresnel', 'kaloPbrSheenCharlieD']],
   ['PT WGSL trace', M.PBR_RENDER_COMPUTE_WGSL, ['iridescenceIor', 'iridescenceThickness', 'kaloPtDaniso', 'kaloPtFilmFresnel', 'kaloPtSheenDV', 'u.sheen']],
-  ['PT WGSL photon struct', M.PBR_RENDER_PHOTON_WGSL, ['iridescenceIor', 'iridescenceThickness', 'padW2A']],
+  ['PT WGSL photon struct', M.PBR_RENDER_PHOTON_WGSL, ['iridescenceIor', 'iridescenceThickness', 'restirTemporal']], // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): uniform field padW2A renamed restirTemporal
   ['PT GLSL trace', M.PBR_RENDER_GL_TRACE_GLSL, ['iridescenceIor', 'iridescenceThickness', 'kaloPtDaniso', 'kaloPtFilmFresnel', 'kaloPtSheenDV', 'u.sheen']],
-  ['PT GLSL photon struct', M.PBR_RENDER_GL_PHOTON_VERTEX_GLSL, ['iridescenceIor', 'padW2A']],
+  ['PT GLSL photon struct', M.PBR_RENDER_GL_PHOTON_VERTEX_GLSL, ['iridescenceIor', 'restirTemporal']], // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): uniform field padW2A renamed restirTemporal
 ]) {
   const missing = needles.filter((n) => !src.includes(n));
   check(`${name} carries the W2 lobes`, missing.length === 0, `missing: ${missing.join(', ')}`);
@@ -189,7 +189,7 @@ const regByKey = new Map(registry.keys.map((k) => [k.key, k]));
 // re-pinned by PBR-EXPORT4 (landing integration, 2026-12-11): 1,999 -> 2,000 keys, fingerprint 8d7f17df -> dc2e93fd.
 // re-pinned by CGROUP-C6-SPH-GRID-AUTO (landing integration, 2026-12-11): 2,000 -> 2,001 keys, fingerprint dc2e93fd -> d1471b2d.
 // re-pinned by CAND43-SPEC-CORE (landing integration, 2026-12-13): 2,001 -> 2,002 keys, fingerprint d1471b2d -> 3c1ecf93.
-check('registry holds 2005 keys', registry.keyCount === 2020 && registry.keys.length === 2020); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys
+check('registry holds 2005 keys', registry.keyCount === 2022 && registry.keys.length === 2022); // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys
 check('registry defaults for the seven keys', regByKey.get('gpgpuPbrSheen')?.default === 0
   && regByKey.get('gpgpuPbrSheenRoughness')?.default === 0.5
   && regByKey.get('gpgpuPbrAnisotropy')?.default === 0

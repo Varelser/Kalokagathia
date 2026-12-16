@@ -116,6 +116,17 @@ export const CANVAS_RECOVERY_OBSERVATION_WINDOW_MS = 6000;
  * records distinct). */
 export const CANVAS_RECOVERY_DEADLINE_MS = 30_000;
 
+/** The post-continuation stability watch's span
+ * (#336): the count of completed frames after an
+ * adopted continuation's recovery close that the
+ * watch stands for, and the cap after which it
+ * stands down even if the count was never reached.
+ * The window each frame re-arms is the observation
+ * window above — the layer's own bound for evidence
+ * that is due. */
+export const CANVAS_RECOVERY_CONTINUATION_WATCH_FRAMES = 90;
+export const CANVAS_RECOVERY_CONTINUATION_WATCH_CAP_MS = 60000;
+
 export type CanvasRecoveryPhase =
   | 'idle'
   /** A loss episode is open and the second stage has not
@@ -230,6 +241,13 @@ export interface CanvasRecoveryMachineDeps {
    * manual-only shape the machine's earlier unit tests
    * drive. */
   deadlineMs?: number;
+  /** Whether the page is currently visible (the
+   * post-continuation stability watch, #336): a
+   * hidden page stops completing frames by the
+   * browser's own rule, so at an expiry the watch
+   * stands down instead of declaring a stall. When
+   * unset, the page is treated as visible. */
+  isVisible?: () => boolean;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -340,6 +358,16 @@ export function createCanvasRecoveryMachine(
    * the same rebuilding generation, whose clock restarted
    * with its mount) receives the value again. */
   let frozenAppliedPort: CanvasRecoverySimTimePort | null = null;
+
+  /** Post-continuation stability watch (#336): set
+   * when this page adopted a reload continuation;
+   * armed when that episode closes as recovered. */
+  let continuationAdopted = false;
+  let watchArmed = false;
+  let watchSpent = false;
+  let watchFrames = 0;
+  let watchTimer: unknown = null;
+  let watchCapTimer: unknown = null;
 
   const listeners = new Set<() => void>();
   let snapshot: CanvasRecoverySnapshot = buildSnapshot();
@@ -453,6 +481,87 @@ export function createCanvasRecoveryMachine(
     return true;
   };
 
+  /* -------- post-continuation stability watch (#336) -------- */
+
+  const cancelWatchTimers = (): void => {
+    if (watchTimer !== null) {
+      clearTimer(watchTimer);
+      watchTimer = null;
+    }
+    if (watchCapTimer !== null) {
+      clearTimer(watchCapTimer);
+      watchCapTimer = null;
+    }
+  };
+
+  const disarmWatch = (): void => {
+    watchArmed = false;
+    watchSpent = true;
+    cancelWatchTimers();
+  };
+
+  const onWatchWindowExpired = (): void => {
+    watchTimer = null;
+    if (disposed || !watchArmed) return;
+    if (phase !== 'idle') {
+      disarmWatch();
+      return;
+    }
+    if (deps.isVisible && !deps.isVisible()) {
+      // A hidden page's frames are stopped by the
+      // browser, not by a stalled recovery.
+      disarmWatch();
+      return;
+    }
+    // The recovered continuation stopped completing
+    // frames while the page stands visible and the
+    // phase reads idle: the recovery is stalled, not
+    // recovered. The frozen value is read through
+    // the port exactly as at a loss detection, a new
+    // episode opens, and the second stage starts at
+    // once on the manual trigger's procedure — no
+    // loss was delivered, so the first stage has
+    // nothing to restore.
+    disarmWatch();
+    frozenSimTimeSec =
+      simTimePort !== null && simTimePort.generation === generation
+        ? simTimePort.port.read()
+        : null;
+    frozenFromGeneration = generation;
+    frozenAppliedPort = null;
+    episode += 1;
+    generation += 1;
+    marks = { seed: false, liveHooks: false, applier: false };
+    c10Evidence = null;
+    c10Reached = false;
+    phase = 'rebuilding-c08';
+    startWindow(() => {
+      if (phase === 'rebuilding-c08') fail('c08-timeout');
+    });
+    emit();
+    deps.onRemountRequest?.(generation);
+  };
+
+  const armWatchWindow = (): void => {
+    if (watchTimer !== null) clearTimer(watchTimer);
+    watchTimer = setTimer(
+      onWatchWindowExpired,
+      CANVAS_RECOVERY_OBSERVATION_WINDOW_MS,
+    );
+  };
+
+  const armWatch = (): void => {
+    if (watchSpent || watchArmed) return;
+    watchArmed = true;
+    watchFrames = 0;
+    armWatchWindow();
+    watchCapTimer = setTimer(() => {
+      watchCapTimer = null;
+      if (disposed || !watchArmed) return;
+      disarmWatch();
+    }, CANVAS_RECOVERY_CONTINUATION_WATCH_CAP_MS);
+  };
+
   return {
     contextLost(gen: number): void {
       if (disposed) return;
@@ -545,6 +654,7 @@ export function createCanvasRecoveryMachine(
       frozenSimTimeSec = frozen;
       frozenFromGeneration = -1;
       frozenAppliedPort = null;
+      continuationAdopted = true;
       phase = 'rebuilding-c08';
       startWindow(() => {
         if (phase === 'rebuilding-c08') fail('c08-timeout');
@@ -577,6 +687,19 @@ export function createCanvasRecoveryMachine(
     noteFrame(gen: number, evidence?: CanvasRecoveryFrameEvidence): void {
       if (disposed) return;
       if (gen !== generation) return;
+      // Post-continuation stability watch (#336): a
+      // completed frame while the watch stands is the
+      // evidence the recovery is alive — it re-arms
+      // the window, and the frame that reaches the
+      // watch's count ends the watch as satisfied.
+      if (watchArmed && phase === 'idle') {
+        watchFrames += 1;
+        if (watchFrames >= CANVAS_RECOVERY_CONTINUATION_WATCH_FRAMES) {
+          disarmWatch();
+        } else {
+          armWatchWindow();
+        }
+      }
       if (phase !== 'rebuilding-frames') return;
       if (!c10Reached) {
         // First completed frame after C08: the display
@@ -614,6 +737,10 @@ export function createCanvasRecoveryMachine(
       frozenAppliedPort = null;
       emit();
       deps.onRecovered?.(gen);
+      // Post-continuation stability watch (#336):
+      // an adopted continuation's close is watched
+      // for the start-up span that follows it.
+      if (continuationAdopted) armWatch();
     },
     noteError(gen: number, message: string): void {
       if (disposed) return;
@@ -671,6 +798,7 @@ export function createCanvasRecoveryMachine(
       disposed = true;
       cancelTimer();
       cancelDeadline();
+      cancelWatchTimers();
     },
   };
 }
@@ -678,6 +806,11 @@ export function createCanvasRecoveryMachine(
 /* ---------------- singleton + external store ---------------- */
 
 const canvasRecoveryMachine = createCanvasRecoveryMachine({
+  // The stability watch's visibility probe (#336):
+  // a hidden page's stopped frames are the browser's
+  // own doing, never a stalled recovery.
+  isVisible: () =>
+    typeof document === 'undefined' || document.visibilityState !== 'hidden',
   // U1 (#263): the singleton runs with the fixation's
   // deadline, so an episode the first stage cannot close
   // starts the second stage automatically at 30 s.

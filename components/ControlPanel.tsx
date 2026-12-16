@@ -1,7 +1,7 @@
 import React from 'react';
 import { flushSync } from 'react-dom';
-import type * as THREE from 'three';
 import {
+  ControlPanelFooter,
   ControlPanelRail,
   ControlPanelShelf,
   ControlPanelTopBar,
@@ -198,12 +198,11 @@ export interface ControlPanelShellProps {
   sheetHeightVh: number | null;
   onSheetHeightVhChange: React.Dispatch<React.SetStateAction<number | null>>;
   onSheetDragActiveChange: (active: boolean) => void;
-  /** STREAM-WIDGET-SHELF (2026-12-10): the scene renderer ref,
-   *  handed down the same AppRootLayout -> deck props path so the
-   *  shelf can host the canvas stream section (the stream UI used
-   *  to be a floating pill mounted by the layout root itself).
-   *  No config key is involved. */
-  rendererRef: React.RefObject<THREE.WebGLRenderer | null>;
+  /** STREAM-RELOCATE-TO-BAND (#310): the shell no longer carries
+   *  a renderer ref. The canvas recorder is owned by
+   *  TransportStreamHost (mounted by AppRootLayout itself), so
+   *  the STREAM-WIDGET-SHELF (2026-12-10) hand-down through this
+   *  props path is retired. No config key is involved. */
   /** UI prototype stage 2 / I: the sheet's content-fitted height in
    *  px (desktop, no user-dragged height). The root caps it at the
    *  former fixed default (30dvh), so the sheet only ever shrinks to
@@ -444,14 +443,17 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     runDeckTransition(() => selectTier(tier));
   };
 
-  // #304-3 composition (landing judgment (a)): the prototype's
-  // stage 3 / H sheet Export tab is NOT taken. It was the receiving
-  // half of moving the export cluster out of the shelf; the shelf
-  // keeps the cluster (ControlPanelFooter with the stream widget
-  // under it) in the product form pinned by stream-widget-shelf, so
-  // rendering the same footer here as well would duplicate it.
+  // UI prototype stage 3 / H (EXPORT-TAB-RELOCATE, #311): the
+  // sheet's Export tab. A view switch local to the sheet (transient
+  // UI state; no config key, nothing persisted, ControlPanelTab
+  // unchanged): while it is on, the sheet shows the export cluster
+  // (ControlPanelFooter) instead of the active tab's sections.
+  // Selecting any regular tab — from the strip, the palette or a
+  // reveal — returns to the sections.
+  const [sheetExportView, setSheetExportView] = React.useState(false);
 
   const jumpToTab = (tab: typeof activeTab) => {
+    setSheetExportView(false);
     const needed = getTabTier(tab);
     const rank = { play: 0, design: 1, lab: 2 } as const;
     if (rank[needed] > rank[panelTier]) {
@@ -981,6 +983,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   };
 
   const handleSelectBarTab = (tab: typeof activeTab) => {
+    setSheetExportView(false);
     if (sheetOpen) {
       runDeckTransition(() => setActiveTab(tab));
     } else {
@@ -1188,26 +1191,23 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
       <div className={`mg-shelf-anchor pointer-events-none ${edges.shelf ? 'mg-shelf-anchor-open' : 'mg-shelf-anchor-closed'}`}>
         <ControlPanelShelf
           activePresetId={props.activePresetId}
-          config={config}
           faded={deckFaded}
           fx={shelfFx}
           glossBoost={glossBoost}
           isPublicLibrary={isPublicLibrary}
           onLoadPreset={handleLoadPresetRecorded}
           onLoadGeneratedPreset={handleLoadGeneratedPresetRecorded}
-          onSave={props.onSave}
           onOpen={() => props.shell.onOpenEdge('shelf')}
           onClose={() => props.shell.onCloseEdge('shelf')}
           onTogglePin={() => togglePin('shelf')}
           open={edges.shelf}
           pinned={props.shell.pinnedEdges.shelf}
           presets={props.presets}
-          rendererRef={props.shell.rendererRef}
-          updateConfig={updateConfig}
           userPresets={props.userPresets}
           formatPresetDate={formatPresetDate}
           onApplyMode={handleViewModeSelect}
           onApplyMacro={handleApplyMacro}
+          onSave={props.onSave}
         />
       </div>
       {sheetVisible && (
@@ -1242,12 +1242,12 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                     key={tab.id}
                     type="button"
                     role="tab"
-                    aria-selected={activeTab === tab.id}
+                    aria-selected={!sheetExportView && activeTab === tab.id}
                     data-testid={`sheet-tab-${tab.id}`}
                     onClick={() => handleSelectBarTab(tab.id)}
                     title={tab.description}
                     className={`px-1.5 py-1 text-[11px] tracking-wider transition-colors ${
-                      activeTab === tab.id
+                      !sheetExportView && activeTab === tab.id
                         ? 'font-semibold text-white underline decoration-white/70 underline-offset-4'
                         : 'text-white/45 hover:text-white/85'
                     }`}
@@ -1255,6 +1255,28 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                     {tab.label}
                   </button>
                 ))}
+                {/* UI prototype stage 3 / H: the export cluster's home —
+                    the last tab of the strip, after a divider, offered
+                    in every tier (it is not a parameter tab). */}
+                <span className="mx-1 h-3.5 shrink-0 border-l border-white/15" aria-hidden="true" />
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sheetExportView}
+                  data-testid="sheet-tab-export"
+                  onClick={() => {
+                    if (!sheetOpen) openSheet();
+                    setSheetExportView(true);
+                  }}
+                  title={tShell('export.tabTitle')}
+                  className={`px-1.5 py-1 text-[11px] tracking-wider transition-colors ${
+                    sheetExportView
+                      ? 'font-semibold text-white underline decoration-white/70 underline-offset-4'
+                      : 'text-white/45 hover:text-white/85'
+                  }`}
+                >
+                  {tShell('export.tab')}
+                </button>
                 {/* UI prototype stage 1 / K: pin and close are separate
                     controls; the pin keeps the sheet open (App-owned
                     isOpen), close folds it and releases the pin. */}
@@ -1262,6 +1284,14 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                 <EdgePinButton testid="sheet-pin" pinned={isOpen} onToggle={() => setIsOpen(!isOpen)} />
                 <EdgeCloseButton testid="sheet-close" direction="down" onClose={closeSheet} />
               </div>
+              {sheetExportView && (
+                <div className="min-h-0 flex-1 overflow-y-auto">
+                  <ControlPanelFooter config={config} isPublicLibrary={isPublicLibrary} updateConfig={updateConfig} />
+                </div>
+              )}
+              {/* Kept mounted (hidden) while the export view shows, so
+                  the sections keep their local state across the switch. */}
+              <div className={sheetExportView ? 'hidden' : 'contents'}>
               <ControlPanelContent
                 activeTab={activeTab}
                 config={config}
@@ -1385,6 +1415,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                 onLoadPreset={handleLoadPresetRecorded}
                 onRandomize={props.onRandomize}
                 onApplyConfig={props.onApplyConfig}
+                onApplyConfigSilent={props.onApplyConfigSilent}
                 userPresets={props.userPresets}
                 onSaveBredPreset={props.onSaveBredPreset}
                 onSyncApplyPresets={props.onSyncApplyPresets}
@@ -1413,6 +1444,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                 audioNotice={props.audioNotice}
                 onDismissAudioNotice={props.onDismissAudioNotice}
               />
+              </div>
           </div>
         </div>
       )}
@@ -1425,6 +1457,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         glossBoost={glossBoost}
         isPlaying={props.isPlaying}
         isPublicLibrary={isPublicLibrary}
+        onCopyStream={() => { void handleCopyStream(); }}
         onRandomize={props.onRandomize}
         onReset={props.onReset}
         onToggleExpanded={() => (sheetOpen ? closeSheet() : openSheet())}

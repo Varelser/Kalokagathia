@@ -102,8 +102,8 @@ check(
   String(trackLiteral('rail')),
 );
 check(
-  'E-2 shelf track: open 340px, stowed 26px',
-  trackLiteral('shelf') === "edges.shelf ? '340px' : '26px'",
+  'E-2 shelf track: open 440px, stowed 26px (stage-9 widening)',
+  trackLiteral('shelf') === "edges.shelf ? '440px' : '26px'",
   String(trackLiteral('shelf')),
 );
 check(

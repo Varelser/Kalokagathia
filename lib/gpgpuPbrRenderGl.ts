@@ -110,6 +110,7 @@
 import {
   PBR_RENDER_EXTENSIONS_OFF,
   PBR_RENDER_PHOTON_TOTAL_OFFSET,
+  PBR_RENDER_RESTIR_GEN_OFFSET,
   PBR_RENDER_UNIFORM_SIZE,
   buildPbrRenderUniformData,
   buildPbrFogDensityField,
@@ -118,6 +119,7 @@ import {
   computePbrAdaptiveTargets,
   createPbrRenderer,
   pbrRenderClampResolution,
+  pbrRestirSceneSignature,
   requestPbrRenderDevice,
 } from './gpgpuPbrRender.ts';
 import { PBR_FAST_PATH_OFF } from './gpgpuFastPath.ts';
@@ -261,17 +263,17 @@ layout(std140) uniform KaloPtU {
   uint sampleStart; uint resX; uint resY; uint aov;
   float rot; float lightRadius; float focal; float padF; vec3 meshCenter; float meshRadius;
   vec3 gridMin; float gridCell;
-  uint gridDim; uint pad1; uint pad2; uint pad3;
+  uint gridDim; uint restirGen; uint pad2; uint pad3;
   vec3 rotCenter; float padR;
   KaloPtLight lights[4];
   uint lightCount; uint adapt; uint spectral; float specDisp;
   vec3 fogColor; float fogDensity;
   float fogG; uint restir; uint causticMode; uint texMode;
   float texScale; float texB; float causticScale; float photonTotal;
-  float sss; float sssRadius; float manyLights; float padB2;
+  float sss; float sssRadius; float manyLights; float restirSpatial;
   vec3 volCenter; float volRadius;
   float sheen; float sheenRoughness; float anisotropy; float anisotropyRotation;
-  float iridescence; float iridescenceIor; float iridescenceThickness; float padW2A;
+  float iridescence; float iridescenceIor; float iridescenceThickness; float restirTemporal;
   // (24) / hair / mask blocks (bytes 512..559): declared so
   // the std140 offsets stay aligned with the WGSL layout;
   // the GL path does not read them.
@@ -318,6 +320,13 @@ uniform sampler3D uFogTex;
 // texels per light, at most 256 lights). Bound always on
 // unit 7; read only when u.manyLights stands.
 uniform sampler2D uLightsTex;
+// Unit F (#285 rev2): the previous batch's merged records.
+// Bound on units 8 / 9 / 10 (6 is the fog volume's, 7 the
+// light list's); the dummy texture stands in while reuse is
+// off, and its zero meta fails the validity checks.
+uniform sampler2D uRestirPrevA;
+uniform sampler2D uRestirPrevB;
+uniform sampler2D uRestirPrevC;
 KaloPtLight kaloPtLightAt(int li) {
   if (u.manyLights > 0.5) {
     vec4 a = texelFetch(uLightsTex, ivec2(li * 2, 0), 0);
@@ -331,6 +340,9 @@ layout(location = 1) out vec4 outAov;
 layout(location = 2) out vec4 outGuide;
 layout(location = 3) out vec4 outSq;
 layout(location = 4) out vec4 outCrypto;
+layout(location = 5) out vec4 outRestirA;
+layout(location = 6) out vec4 outRestirB;
+layout(location = 7) out vec4 outRestirC;
 
 vec4 kaloPtPart(uint i) {
   return texelFetch(uPartsTex, ivec2(int(i & 1023u), int(i >> 10u)), 0);
@@ -778,7 +790,12 @@ bool kaloPtSampleFog(inout vec3 ro, inout vec3 rd, float tMax, inout vec3 thr, i
   }
   return false;
 }
-struct KaloPtTraceOut { vec3 col; vec3 aov; float depth; float idv; vec3 gn; float gd; float ckey; };
+struct KaloPtTraceOut {
+  vec3 col; vec3 aov; float depth; float idv; vec3 gn; float gd; float ckey;
+  // Unit F: the primary hit's merged reservoir record
+  // (rValid is 0 unless the merge produced a winner).
+  vec3 rLp; float rW; vec3 rHitP; vec3 rN; float rC; uint rLi; uint rValid;
+};
 // Phase B unit L: medium-stack helpers, mirrored from
 // the WebGPU path (fixed capacity 4; id 0 = air, 1 =
 // mesh sphere medium, 2 = particle medium).
@@ -805,10 +822,78 @@ uint kaloPtMedFarAfterPop(in uint s[4], int d, uint id) {
   if (d >= 2) { return s[d - 2]; }
   return 0u;
 }
-KaloPtTraceOut kaloPtTrace(vec3 ro0, vec3 rd0) {
+// Unit F: one candidate evaluation of the B8 reservoir
+// target at a shading point — the exact arithmetic of the
+// reservoir loop body, factored out so the merge step can
+// re-evaluate a stored winner at the destination point
+// (h_d(Y_s)) with the destination's own context. Consumes
+// no random draws: the light point is an input, so the
+// initial reservoir built from it keeps the pre-F draw
+// sequence exactly (stage-0 equivalence).
+struct KaloPtCand { vec3 cd; vec3 cs; float phat; };
+KaloPtCand kaloPtEvalCand(KaloPtLight lg, vec3 lp2, vec3 hitP, vec3 n, vec3 v, vec3 albT, vec3 f0, float rough, float metal, float trans, vec3 specTintV) {
+  KaloPtCand r;
+  r.cd = vec3(0.0); r.cs = vec3(0.0); r.phat = 0.0;
+  vec3 lv2 = lp2 - hitP; float dl2 = length(lv2); vec3 ld2 = lv2 / max(dl2, 1e-6);
+  float ndl2 = max(dot(n, ld2), 0.0);
+  if (ndl2 <= 0.0) { return r; }
+  float att2 = lg.intensity / (1.0 + 0.012 * dl2 * dl2);
+  vec3 hv2 = normalize(v + ld2);
+  float ndh2r = max(dot(n, hv2), 0.0);
+  float dgr = kaloPtDGgx(ndh2r, rough);
+  if (u.anisotropy > 0.001) { dgr = kaloPtDaniso(n, hv2, rough); }
+  float sp2 = dgr * pow(ndh2r, 3.0);
+  // FIX-F6-GLASS: the prototype's (1 - transmission) gate
+  // on the direct diffuse (the reservoir target), mirrored
+  // from the WebGPU path.
+  vec3 cd = albT * (1.0 - metal) * (1.0 - trans) * ndl2 * att2 * lg.col * specTintV;
+  vec3 f0r = f0;
+  if (u.iridescence > 0.001) {
+    f0r = mix(f0, kaloPtFilmFresnel(max(dot(hv2, v), 0.0)), u.iridescence * (1.0 - metal));
+  }
+  vec3 cs = f0r * sp2 * 6.0 * ndl2 * att2 * lg.col * specTintV;
+  if (u.sheen > 0.001) {
+    cs += albT * kaloPtSheenDV(ndh2r, ndl2, max(dot(n, v), 0.0)) * ndl2 * att2 * lg.col * specTintV * 3.14159265 * u.sheen;
+  }
+  r.cd = cd; r.cs = cs;
+  r.phat = max(cd.r + cs.r, max(cd.g + cs.g, cd.b + cs.b));
+  return r;
+}
+
+// Unit F: one stored record of the previous batch. The meta
+// word is float-bit packed into texture B's fourth channel:
+// bit 31 valid, bits 30..7 batch, bits 6..4 winner light.
+// The generation is not stored — the host clears both sets
+// when the generation advances (the same observable
+// invalidation as the WGSL generation check).
+struct KaloPtRestirRec {
+  vec3 lp; float w; vec3 hitP; vec3 nrm; float c; uint li; uint batch; bool valid;
+};
+KaloPtRestirRec kaloPtRestirLoad(uint nx, uint ny) {
+  ivec2 tc = ivec2(int(nx), int(ny));
+  vec4 ra = texelFetch(uRestirPrevA, tc, 0);
+  vec4 rb = texelFetch(uRestirPrevB, tc, 0);
+  vec4 rc = texelFetch(uRestirPrevC, tc, 0);
+  uint meta = floatBitsToUint(rb.w);
+  KaloPtRestirRec r;
+  r.lp = ra.xyz; r.w = ra.w;
+  r.hitP = rb.xyz;
+  r.nrm = rc.xyz; r.c = rc.w;
+  r.li = (meta >> 4u) & 7u;
+  r.batch = (meta >> 7u) & 0xFFFFFFu;
+  r.valid = (meta & 0x80000000u) != 0u;
+  return r;
+}
+bool kaloPtRestirUsable(KaloPtRestirRec r, uint curBatch) {
+  return r.valid && r.batch <= curBatch && (curBatch - r.batch) <= 4u && r.li < u.lightCount;
+}
+
+KaloPtTraceOut kaloPtTrace(vec3 ro0, vec3 rd0, uint px, uint py) {
   KaloPtTraceOut traceOut;
   traceOut.col = vec3(0.0); traceOut.aov = vec3(0.0); traceOut.depth = 0.0; traceOut.idv = 0.0;
   traceOut.gn = vec3(0.0); traceOut.gd = 80.0; traceOut.ckey = 0.0;
+  traceOut.rLp = vec3(0.0); traceOut.rW = 0.0; traceOut.rHitP = vec3(0.0);
+  traceOut.rN = vec3(0.0); traceOut.rC = 0.0; traceOut.rLi = 0u; traceOut.rValid = 0u;
   vec3 alb = u.baseColor;
   float metal = u.metallic;
   float rough = max(u.roughness, 0.03);
@@ -1007,43 +1092,107 @@ KaloPtTraceOut kaloPtTrace(vec3 ro0, vec3 rd0) {
       if (u.restir == 1u && u.lightCount > 0u) {
         float wSum = 0.0; float winPhat = 0.0;
         vec3 winCd = vec3(0.0); vec3 winCs = vec3(0.0); vec3 winLp = vec3(0.0);
+        int winLi = -1;
         for (int li = 0; li < 256; li++) {
           if (li >= int(u.lightCount)) { break; }
           KaloPtLight lg = kaloPtLightAt(li);
           vec3 lp2 = kaloPtLightPointAt(lg, hitP);
-          vec3 lv2 = lp2 - hitP; float dl2 = length(lv2); vec3 ld2 = lv2 / max(dl2, 1e-6);
-          float ndl2 = max(dot(n, ld2), 0.0);
-          if (ndl2 <= 0.0) { continue; }
-          float att2 = lg.intensity / (1.0 + 0.012 * dl2 * dl2);
-          vec3 hv2 = normalize(v + ld2);
-          float ndh2r = max(dot(n, hv2), 0.0);
-          float dgr = kaloPtDGgx(ndh2r, rough);
-          if (u.anisotropy > 0.001) { dgr = kaloPtDaniso(n, hv2, rough); }
-          float sp2 = dgr * pow(ndh2r, 3.0);
-          // FIX-F6-GLASS: the prototype's (1 - transmission)
-          // gate on the direct diffuse (the reservoir target),
-          // mirrored from the WebGPU path.
-          vec3 cd = albT * (1.0 - metal) * (1.0 - trans) * ndl2 * att2 * lg.col * specTintV;
-          vec3 f0r = f0;
-          if (u.iridescence > 0.001) {
-            f0r = mix(f0, kaloPtFilmFresnel(max(dot(hv2, v), 0.0)), u.iridescence * (1.0 - metal));
-          }
-          vec3 cs = f0r * sp2 * 6.0 * ndl2 * att2 * lg.col * specTintV;
-          if (u.sheen > 0.001) {
-            cs += albT * kaloPtSheenDV(ndh2r, ndl2, max(dot(n, v), 0.0)) * ndl2 * att2 * lg.col * specTintV * 3.14159265 * u.sheen;
-          }
-          float phat = max(cd.r + cs.r, max(cd.g + cs.g, cd.b + cs.b));
+          KaloPtCand ev = kaloPtEvalCand(lg, lp2, hitP, n, v, albT, f0, rough, metal, trans, specTintV);
+          float phat = ev.phat;
           if (phat <= 0.0) { continue; }
           wSum += phat;
           if (kaloPtRnd() * wSum < phat) {
-            winPhat = phat; winCd = cd; winCs = cs; winLp = lp2;
+            winPhat = phat; winCd = ev.cd; winCs = ev.cs; winLp = lp2; winLi = li;
           }
         }
-        if (winPhat > 0.0) {
-          float visW = kaloPtVisToPoint(hitP + n * 0.03, winLp);
-          float wgt = wSum / (max(float(u.lightCount), 1.0) * max(winPhat, 1e-9));
-          dirDif = thr * winCd * visW * wgt;
-          dirSpc = thr * winCs * visW * wgt;
+        bool reuseF = first && (u.restirTemporal > 0.5 || u.restirSpatial > 0.5);
+        if (!reuseF) {
+          if (winPhat > 0.0) {
+            float visW = kaloPtVisToPoint(hitP + n * 0.03, winLp);
+            // B8 weight convention: W = wSum / max(phat, 1e-9) (no 1/L).
+            float wgt = wSum / max(winPhat, 1e-9);
+            dirDif = thr * winCd * visW * wgt;
+            dirSpc = thr * winCs * visW * wgt;
+          }
+        } else {
+          // Unit F: merge the initial reservoir with the
+          // previous batch's records (primary hits only) —
+          // the explicit merge denominator of the WGSL
+          // kernel, mirrored: a_s = c_s * W_s * h_d(Y_s),
+          // A = sum a_s, C = sum c_s, the winner drawn in
+          // proportion to a_s, W_d = A / (C * max(h_d(Y_d),
+          // 1e-9)). The initial reservoir always takes part
+          // with c = 1; reused sources are capped at
+          // M_CAP = 20 per batch (D1). The confidence C is
+          // a merge weight, NOT an independent sample count
+          // (design 3.7); a source that passes the validity
+          // checks but re-evaluates to h_d = 0 adds its
+          // confidence but no contribution, and a source
+          // that fails the checks adds neither (design
+          // 3.5). Spatial reuse can carry a structural
+          // negative bias where supports disagree (design
+          // 3.7); temporal reuse at the same pixel does
+          // not, given generation invalidation (host-side
+          // here: the record sets are cleared when the
+          // generation advances).
+          uint curBatch = u.sampleStart / 4u;
+          vec3 cLp[5]; float cW[5]; float cCf[5]; int cLi[5];
+          int nC = 0;
+          if (u.restirTemporal > 0.5) {
+            KaloPtRestirRec rec = kaloPtRestirLoad(px, py);
+            if (kaloPtRestirUsable(rec, curBatch)) {
+              cLp[nC] = rec.lp; cW[nC] = rec.w; cCf[nC] = rec.c; cLi[nC] = int(rec.li); nC += 1;
+            }
+          }
+          if (u.restirSpatial > 0.5) {
+            // The 4 neighbours of the PREVIOUS batch only,
+            // in the fixed order left, right, up, down
+            // (D4); the selection draws nothing.
+            for (int k = 0; k < 4; k++) {
+              int nx = int(px); int ny = int(py);
+              if (k == 0) { nx -= 1; } else if (k == 1) { nx += 1; } else if (k == 2) { ny -= 1; } else { ny += 1; }
+              if (nx < 0 || ny < 0 || nx >= int(u.resX) || ny >= int(u.resY)) { continue; }
+              KaloPtRestirRec rec = kaloPtRestirLoad(uint(nx), uint(ny));
+              if (!kaloPtRestirUsable(rec, curBatch)) { continue; }
+              if (distance(rec.hitP, hitP) > 0.02 * u.meshRadius) { continue; }
+              if (dot(rec.nrm, n) < 0.9) { continue; }
+              cLp[nC] = rec.lp; cW[nC] = rec.w; cCf[nC] = rec.c; cLi[nC] = int(rec.li); nC += 1;
+            }
+          }
+          float sA[6]; vec3 sCd[6]; vec3 sCs[6]; vec3 sLp[6]; float sH[6]; int sLi[6];
+          int nSrc = 0;
+          float mA = 0.0; float mC = 0.0;
+          if (winPhat > 0.0) {
+            float w0 = wSum / max(winPhat, 1e-9);
+            float a0 = 1.0 * w0 * winPhat;
+            sA[nSrc] = a0; sCd[nSrc] = winCd; sCs[nSrc] = winCs; sLp[nSrc] = winLp; sH[nSrc] = winPhat; sLi[nSrc] = winLi;
+            nSrc += 1; mA += a0; mC += 1.0;
+          }
+          for (int k = 0; k < nC; k++) {
+            KaloPtCand ev = kaloPtEvalCand(kaloPtLightAt(cLi[k]), cLp[k], hitP, n, v, albT, f0, rough, metal, trans, specTintV);
+            float ck = min(cCf[k], 20.0);
+            float ak = ck * cW[k] * ev.phat;
+            sA[nSrc] = ak; sCd[nSrc] = ev.cd; sCs[nSrc] = ev.cs; sLp[nSrc] = cLp[k]; sH[nSrc] = ev.phat; sLi[nSrc] = cLi[k];
+            nSrc += 1; mA += ak; mC += ck;
+          }
+          if (mA > 0.0) {
+            int win = 0;
+            for (int k = 0; k < nSrc; k++) { if (sA[k] > 0.0) { win = k; } }
+            float pick = kaloPtRnd() * mA;
+            float run = 0.0;
+            for (int k = 0; k < nSrc; k++) {
+              run += sA[k];
+              if (pick < run) { win = k; break; }
+            }
+            float wD = mA / (mC * max(sH[win], 1e-9));
+            float visW = kaloPtVisToPoint(hitP + n * 0.03, sLp[win]);
+            dirDif = thr * sCd[win] * visW * wD;
+            dirSpc = thr * sCs[win] * visW * wD;
+            traceOut.rLp = sLp[win]; traceOut.rW = wD;
+            traceOut.rHitP = hitP;
+            traceOut.rN = n; traceOut.rC = mC;
+            traceOut.rLi = uint(sLi[win]); traceOut.rValid = 1u;
+          }
         }
       } else {
         for (int li = 0; li < 256; li++) {
@@ -1181,6 +1330,8 @@ void main() {
   vec4 gAcc = vec4(0.0); vec4 sqA = vec4(0.0);
   float ck1 = 0.0; float cc1 = 0.0; float ck2 = 0.0; float cc2 = 0.0;
   uint added = 0u;
+  KaloPtTraceOut lastT;
+  bool tracedLast = false;
   for (uint s = 0u; s < 4u; s++) {
     kaloPtSeed(px, py, u.sampleStart + s);
     if (u.adapt == 1u && (u.sampleStart + s) >= target) { continue; }
@@ -1195,7 +1346,8 @@ void main() {
       vec3 fp = u.camPosW + rd * u.focusDist;
       rd = normalize(fp - ro);
     }
-    KaloPtTraceOut t = kaloPtTrace(ro, rd);
+    KaloPtTraceOut t = kaloPtTrace(ro, rd, px, py);
+    if (s == 3u) { lastT = t; tracedLast = true; }
     acc += t.col;
     aovA += t.aov;
     added += 1u;
@@ -1215,6 +1367,27 @@ void main() {
   kaloPtCryptoMerge(bk1, bc1, bk2, bc2, ck1, cc1);
   kaloPtCryptoMerge(bk1, bc1, bk2, bc2, ck2, cc2);
   outCrypto = vec4(bk1, bc1, bk2, bc2);
+  // Unit F (I2): the batch's record is the LAST sample's
+  // merged result. The host routes these outputs and
+  // attaches the write set only while reuse stands; a
+  // pixel whose last sample was skipped by the adaptive
+  // rule copies its previous record through, so the record
+  // stands and ages out by the batch-gap rule.
+  if (u.restir == 1u && (u.restirTemporal > 0.5 || u.restirSpatial > 0.5)) {
+    if (tracedLast) {
+      uint rValidBit = (lastT.rValid != 0u && lastT.rLi < 8u) ? 1u : 0u;
+      uint meta = (rValidBit << 31u) | (((u.sampleStart / 4u) & 0xFFFFFFu) << 7u) | ((lastT.rLi & 7u) << 4u);
+      outRestirA = vec4(lastT.rLp, lastT.rW);
+      outRestirB = vec4(lastT.rHitP, uintBitsToFloat(meta));
+      outRestirC = vec4(lastT.rN, lastT.rC);
+    } else {
+      outRestirA = texelFetch(uRestirPrevA, ivec2(int(px), int(py)), 0);
+      outRestirB = texelFetch(uRestirPrevB, ivec2(int(px), int(py)), 0);
+      outRestirC = texelFetch(uRestirPrevC, ivec2(int(px), int(py)), 0);
+    }
+  } else {
+    outRestirA = vec4(0.0); outRestirB = vec4(0.0); outRestirC = vec4(0.0);
+  }
 }
 `;
 
@@ -1713,6 +1886,9 @@ export function createPbrRendererGl(
   setSampler(traceProg, 'uTargetsTex', 3);
   setSampler(traceProg, 'uCausticTex', 4);
   setSampler(traceProg, 'uCryptoTex', 5);
+  setSampler(traceProg, 'uRestirPrevA', 8);
+  setSampler(traceProg, 'uRestirPrevB', 9);
+  setSampler(traceProg, 'uRestirPrevC', 10);
   setSampler(traceProg, 'uFogTex', 6);
   setSampler(traceProg, 'uLightsTex', 7);
   gl.useProgram(denoiseProg);
@@ -1735,6 +1911,57 @@ export function createPbrRendererGl(
   // MRT's fifth output for that batch. Swapped per batch.
   let cryptoRead = cryptoTexA;
   let cryptoWrite = cryptoTexB;
+  // Unit F: the merged-record ping-pong — two sets of three
+  // RGBA32F textures (A: winner light point + W; B: source
+  // hit point + packed meta; C: source normal + C), swapped
+  // per batch like the crypto pair. Created lazily the first
+  // time a scene stands reuse up, and only on the float32
+  // rung: the meta word packs bits into a float channel,
+  // which needs exact 32-bit storage. On the float16 rung
+  // the reuse flags stay inert — the outputs are never
+  // routed and the reads hit the dummy texture, whose zero
+  // meta fails the validity checks, so the merge reduces to
+  // the initial reservoir. The generation is not stored in
+  // the records: when it advances, the host clears both
+  // sets, which is the same observable invalidation as the
+  // WGSL generation check.
+  const restirDummyTex = mkTex(1, 1, gl.RGBA32F, gl.RGBA, gl.FLOAT, new Float32Array(4));
+  let restirSets: [WebGLTexture[], WebGLTexture[]] | null = null;
+  let restirRead: WebGLTexture[] | null = null;
+  let restirWrite: WebGLTexture[] | null = null;
+  let restirActive = false;
+  let restirSig: number | null = null;
+  let restirGen = 0;
+  const ensureRestirSets = (): void => {
+    if (restirSets) return;
+    const mkSet = (): WebGLTexture[] => [
+      mkTex(resX, resY, gl.RGBA32F, gl.RGBA, gl.FLOAT, null),
+      mkTex(resX, resY, gl.RGBA32F, gl.RGBA, gl.FLOAT, null),
+      mkTex(resX, resY, gl.RGBA32F, gl.RGBA, gl.FLOAT, null),
+    ];
+    restirSets = [mkSet(), mkSet()];
+    restirRead = restirSets[0];
+    restirWrite = restirSets[1];
+  };
+  const clearRestirSets = (): void => {
+    if (!restirSets) return;
+    for (const set of restirSets) {
+      for (const tex of set) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, denFbo);
+        gl.framebufferTexture2D(
+          gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0,
+        );
+        gl.clearBufferfv(gl.COLOR, 0, new Float32Array([0, 0, 0, 0]));
+      }
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    restirRead = restirSets[0];
+    restirWrite = restirSets[1];
+  };
+  const bumpRestirGen = (): void => {
+    restirGen = (restirGen + 1) >>> 0;
+    clearRestirSets();
+  };
 
   const patchPhotonTotal = (): void => {
     gl.bindBuffer(gl.UNIFORM_BUFFER, uniformBuf);
@@ -1748,6 +1975,9 @@ export function createPbrRendererGl(
     const units: Array<[number, WebGLTexture]> = [
       [0, partsTex], [1, cellsTex], [2, entriesTex],
       [3, targetsTex], [4, causticTex], [5, cryptoRead],
+      [8, restirRead ? restirRead[0] : restirDummyTex],
+      [9, restirRead ? restirRead[1] : restirDummyTex],
+      [10, restirRead ? restirRead[2] : restirDummyTex],
     ];
     for (const [unit, tex] of units) {
       gl.activeTexture(gl.TEXTURE0 + unit);
@@ -1823,16 +2053,26 @@ export function createPbrRendererGl(
     setEnvironmentImage(_width, _height, _data) {},
     clearEnvironmentImage() {},
     setScene(scene, params, sampleStart) {
+      const uniformData = buildPbrRenderUniformData(scene, params, sampleStart, resX, resY);
+      // Unit F: a scene-signature change advances the record
+      // generation (the sets are cleared, so no record of
+      // the previous scene can be read); the generation word
+      // is written into the block for layout parity with the
+      // WebGPU renderer before the upload.
+      const sig = pbrRestirSceneSignature(uniformData);
+      if (restirSig === null) restirSig = sig;
+      else if (sig !== restirSig) { restirSig = sig; bumpRestirGen(); }
+      new Uint32Array(uniformData)[PBR_RENDER_RESTIR_GEN_OFFSET / 4] = restirGen >>> 0;
       gl.bindBuffer(gl.UNIFORM_BUFFER, uniformBuf);
-      gl.bufferSubData(
-        gl.UNIFORM_BUFFER, 0,
-        buildPbrRenderUniformData(scene, params, sampleStart, resX, resY),
-      );
+      gl.bufferSubData(gl.UNIFORM_BUFFER, 0, uniformData);
       gl.bindBuffer(gl.UNIFORM_BUFFER, null);
       sampleCursor = sampleStart;
       currentScene = scene;
       currentParams = params;
       patchPhotonTotal();
+      const extS = scene.extensions ?? PBR_RENDER_EXTENSIONS_OFF;
+      restirActive = extS.restir && (extS.restirTemporal || extS.restirSpatial) && ctx.format === 'float32';
+      if (restirActive) ensureRestirSets();
       if (scene.particles && scene.particles !== uploadedGrid) {
         const g = scene.particles;
         const w = PBR_RENDER_GL_DATA_TEX_WIDTH;
@@ -1865,6 +2105,7 @@ export function createPbrRendererGl(
           gl.R32UI, gl.RED_INTEGER, gl.UNSIGNED_INT, pad(g.entries, 1),
         );
         uploadedGrid = g;
+        bumpRestirGen();
         // Phase B unit G: (re)build the fog density field
         // for the new grid when the extension stands; drop
         // back to the stand-in when it does not.
@@ -1929,6 +2170,30 @@ export function createPbrRendererGl(
         gl.framebufferTexture2D(
           gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT4, gl.TEXTURE_2D, cryptoWrite, 0,
         );
+        // Unit F: while reuse stands, the record write set
+        // is attached at 5 / 6 / 7 and routed; the record
+        // outputs replace (never accumulate).
+        if (restirActive && restirWrite) {
+          gl.framebufferTexture2D(
+            gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT5, gl.TEXTURE_2D, restirWrite[0], 0,
+          );
+          gl.framebufferTexture2D(
+            gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT6, gl.TEXTURE_2D, restirWrite[1], 0,
+          );
+          gl.framebufferTexture2D(
+            gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT7, gl.TEXTURE_2D, restirWrite[2], 0,
+          );
+          gl.drawBuffers([
+            gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2,
+            gl.COLOR_ATTACHMENT3, gl.COLOR_ATTACHMENT4, gl.COLOR_ATTACHMENT5,
+            gl.COLOR_ATTACHMENT6, gl.COLOR_ATTACHMENT7,
+          ]);
+        } else {
+          gl.drawBuffers([
+            gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2,
+            gl.COLOR_ATTACHMENT3, gl.COLOR_ATTACHMENT4,
+          ]);
+        }
         gl.viewport(0, 0, resX, resY);
         gl.enable(gl.BLEND);
         gl.blendEquation(gl.FUNC_ADD);
@@ -1937,6 +2202,9 @@ export function createPbrRendererGl(
         // carries the stored pair folded in (read from the
         // ping-pong source), it must not add onto stale data.
         blendFunci(4, gl.ONE, gl.ZERO);
+        blendFunci(5, gl.ONE, gl.ZERO);
+        blendFunci(6, gl.ONE, gl.ZERO);
+        blendFunci(7, gl.ONE, gl.ZERO);
         gl.useProgram(traceProg);
         gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, uniformBuf);
         bindDataTextures();
@@ -1948,6 +2216,13 @@ export function createPbrRendererGl(
         const swap = cryptoRead;
         cryptoRead = cryptoWrite;
         cryptoWrite = swap;
+        // Unit F: the batch just wrote its records into the
+        // write set; it becomes the next batch's read set.
+        if (restirSets && restirRead && restirWrite) {
+          const swapR = restirRead;
+          restirRead = restirWrite;
+          restirWrite = swapR;
+        }
         total += 4;
       }
     },
@@ -1980,6 +2255,9 @@ export function createPbrRendererGl(
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       cryptoRead = cryptoTexA;
       cryptoWrite = cryptoTexB;
+      // Unit F: clearing the accumulation discards the
+      // record history with it (design 3.6).
+      bumpRestirGen();
       total = 0;
       photonTotal = 0;
       sqValid = false;
@@ -2050,6 +2328,8 @@ export function createPbrRendererGl(
       for (const tex of [
         accumTex, aovTex, guideTex, sqTex, cryptoTexA, cryptoTexB,
         denTexA, denTexB, causticTex, targetsTex, partsTex, cellsTex, entriesTex,
+        restirDummyTex,
+        ...(restirSets ? [...restirSets[0], ...restirSets[1]] : []),
       ]) gl.deleteTexture(tex);
       if (fogTexGl) { gl.deleteTexture(fogTexGl); fogTexGl = null; }
       if (lightsTexGl) { gl.deleteTexture(lightsTexGl); lightsTexGl = null; }

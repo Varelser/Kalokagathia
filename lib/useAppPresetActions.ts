@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import type { PresetRecord } from '../types';
 import { maybeWarnHeavyPreset } from './gpuTierWarnings';
+import { requestSceneAutoRotationReset } from './sceneAutoRotationReset';
 
 type UseAppPresetActionsArgs = {
   applyConfigInstant: (nextConfig: PresetRecord['config'], nextPresetId?: string | null) => boolean;
@@ -23,6 +24,7 @@ export function useAppPresetActions({
       return false;
     }
 
+    requestSceneAutoRotationReset();
     return applyConfigInstant(preset.config, presetId);
   }, [applyConfigInstant, presets]);
 
@@ -32,6 +34,7 @@ export function useAppPresetActions({
       return false;
     }
 
+    requestSceneAutoRotationReset();
     return applyConfigMorph(preset.config, presetBlendDuration, presetId);
   }, [applyConfigMorph, presetBlendDuration, presets]);
 

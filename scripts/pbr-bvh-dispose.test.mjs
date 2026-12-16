@@ -71,8 +71,8 @@ const countTex = (textures, w, h, format) => textures.filter((t) => isTex(t, w, 
 
 const { device, textures } = makeFakeDevice();
 const renderer = M.createPbrRenderer(device, 64, 64);
-check('construction creates exactly one rgba32float 1x1 texture (the dummy)',
-  countTex(textures, 1, 1, 'rgba32float') === 1, `got ${countTex(textures, 1, 1, 'rgba32float')}`);
+check('construction creates seven rgba32float 1x1 textures (the dummy + the six ReSTIR dummy data planes)',
+  countTex(textures, 1, 1, 'rgba32float') === 7, `got ${countTex(textures, 1, 1, 'rgba32float')}`); // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): unit F's two standing 1x1 dummy record sets add six rgba32float data planes at construction
 check('construction creates exactly one rgba8unorm-srgb 1x1 texture (the white albedo)',
   countTex(textures, 1, 1, 'rgba8unorm-srgb') === 1, `got ${countTex(textures, 1, 1, 'rgba8unorm-srgb')}`);
 const dummy = textures.find((t) => isTex(t, 1, 1, 'rgba32float'));

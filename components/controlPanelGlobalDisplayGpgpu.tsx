@@ -954,6 +954,22 @@ export const GlobalDisplayGpgpuSection: React.FC<GlobalDisplayScriptBakeSectionP
                 options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
                 onChange={(v) => updateConfig('gpgpuPbrRenderRestir', v)}
               />
+              {config.gpgpuPbrRenderRestir && (
+                <Toggle
+                  label="ReSTIR Temporal Reuse"
+                  value={config.gpgpuPbrRenderRestirTemporal}
+                  options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+                  onChange={(v) => updateConfig('gpgpuPbrRenderRestirTemporal', v)}
+                />
+              )}
+              {config.gpgpuPbrRenderRestir && (
+                <Toggle
+                  label="ReSTIR Spatial Reuse"
+                  value={config.gpgpuPbrRenderRestirSpatial}
+                  options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+                  onChange={(v) => updateConfig('gpgpuPbrRenderRestirSpatial', v)}
+                />
+              )}
               <Toggle
                 label="Caustic Mode"
                 value={config.gpgpuPbrRenderCausticMode}

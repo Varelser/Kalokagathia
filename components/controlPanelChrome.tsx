@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Circle,
   Clapperboard,
   Download,
   ExternalLink,
@@ -35,10 +34,7 @@ import {
   Undo2,
   Zap,
 } from 'lucide-react';
-import type * as THREE from 'three';
 import type { ParticleConfig, PresetRecord } from '../types';
-import { CanvasStreamWidget } from './canvasStreamWidget';
-import { formatElapsed, useCanvasStream } from '../lib/useCanvasStream';
 import { ControlPanelTab } from './controlPanelParts';
 import type { UpdateConfig } from './controlPanelTabsShared';
 import {
@@ -64,6 +60,12 @@ import { getCaptureExportOptions, setCaptureExportOptions } from './sceneCapture
 import { PBR_EXPORT_CANCEL_EVENT, PBR_EXPORT_PROGRESS_EVENT } from '../lib/gpgpuPbrExportEvents';
 import { useT } from '../lib/i18n';
 import type { UiStringId } from '../lib/uiStrings';
+import {
+  TransportStreamRow,
+  TransportStreamStripIndicator,
+  TransportStreamToggle,
+  useTransportStreamState,
+} from './transportStream';
 import {
   CAPTURE_ASPECT_PRESETS,
   CAPTURE_IMAGE_FORMATS,
@@ -1018,9 +1020,11 @@ export const ControlPanelTransportBar: React.FC<{
   isPublicLibrary: boolean;
   /** BOTTOMBAR-STOW: effective open state (root-owned). */
   open: boolean;
-  /** (#304-3 composition: the prototype stage 4 / item 6 stream
-   *  row and its onCopyStream prop are not taken — the stream
-   *  relocation is unit #310; the top bar keeps its own copy.) */
+  /** UI prototype stage 4 / item 6: the stream row's "Copy OBS URL"
+   *  runs the same stream copy as the top bar (/?stream=1 + share hash).
+   *  (Not taken in #304-3 — the stream relocation was split off as
+   *  unit #310, STREAM-RELOCATE-TO-BAND, which takes it here.) */
+  onCopyStream: () => void;
   onRandomize: () => void;
   onReset: () => void;
   onToggleExpanded: () => void;
@@ -1039,6 +1043,7 @@ export const ControlPanelTransportBar: React.FC<{
   isPlaying,
   isPublicLibrary,
   open,
+  onCopyStream,
   onRandomize,
   onReset,
   onToggleExpanded,
@@ -1047,9 +1052,13 @@ export const ControlPanelTransportBar: React.FC<{
   updateConfig,
 }) => {
   const t = useT();
-  // (#304-3 composition: UI prototype stage 1 / C's stream row in
-  // this band is not taken — the recorder stays in the shelf, unit
-  // #310 owns the relocation. The bar always shows the macro strip.)
+  // UI prototype stage 1 / C: the Live Canvas Stream recorder lives in
+  // this band (no floating widget over the canvas). The state is
+  // published by TransportStreamHost through an external store; this
+  // band only subscribes. (Taken by STREAM-RELOCATE-TO-BAND, #310 —
+  // #304-3 did not take the stream row and split the relocation off
+  // as this unit.)
+  const stream = useTransportStreamState();
   if (!open) {
     return (
       <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-transportbar ${MG_EDGE_PANEL_CLASS} ${MG_EDGE_STOWED_CLASS} ${mgFadeClass(faded)} flex h-[18px] shrink-0 items-center gap-2 px-3 sm:px-4`}>
@@ -1076,6 +1085,7 @@ export const ControlPanelTransportBar: React.FC<{
             : <Play size={12} strokeWidth={1.5} className="mg-stopped-blink" aria-hidden="true" />}
         </button>
         <span className="flex-1" />
+        {stream && <TransportStreamStripIndicator stream={stream} />}
         <ChevronUp size={12} strokeWidth={1.5} className="shrink-0 text-white/40" aria-hidden="true" />
       </div>
     );
@@ -1127,7 +1137,10 @@ export const ControlPanelTransportBar: React.FC<{
     >
       <RotateCcw size={15} strokeWidth={1.5} aria-hidden="true" />
     </button>
-    <MacroStrip config={config} isPublicLibrary={isPublicLibrary} updateConfig={updateConfig} />
+    {stream?.expanded
+      ? <TransportStreamRow stream={stream} onCopyObsUrl={onCopyStream} />
+      : <MacroStrip config={config} isPublicLibrary={isPublicLibrary} updateConfig={updateConfig} />}
+    {stream && <TransportStreamToggle stream={stream} />}
     <button
       type="button"
       {...sheetTriggerFx}
@@ -1148,28 +1161,31 @@ export const ControlPanelTransportBar: React.FC<{
 
 /**
  * RIGHT edge — the preset shelf as its own collapsible side panel
- * (~320px when open): header, the scrollable shelf (search, category
- * chips, tag chips, preset cards with pins), and the export cluster
- * (Save Image / Copy PNG / Transparent BG / Resolution — the deck
- * footer) pinned at the panel bottom, with the Live Canvas Stream
- * section (STREAM-WIDGET-SHELF, 2026-12-10) directly under it.
- * Collapsed it is a slim handle strip on the right edge, which also
- * carries the recording indicator (red dot + elapsed) while a
- * stream recording is in progress. On small screens the open panel
- * becomes a near-full-width overlay drawer (styles.css).
- * (#304-3 composition: UI prototype stage 3 / H's move of the export
- * cluster into the sheet is not taken — see ControlPanel.tsx.)
+ * (~320px when open): header and the scrollable shelf (search,
+ * category chips, tag chips, preset cards with pins). Collapsed it
+ * is a slim handle strip on the right edge. On small screens the
+ * open panel becomes a near-full-width overlay drawer (styles.css).
+ * (EXPORT-TAB-RELOCATE, #311: the export cluster — Save Image /
+ * Copy PNG / Transparent BG / Resolution, the deck footer — that
+ * was pinned at the panel bottom moved into the sheet's Export
+ * tab (UI prototype stage 3 / H), reversing the #304-3 composition
+ * decision that had not taken the move. The footer definition
+ * stays in this file; the sheet renders it — see ControlPanel.tsx.)
+ * (STREAM-RELOCATE-TO-BAND, #310: the Live Canvas Stream section
+ * that STREAM-WIDGET-SHELF (2026-12-10) had placed directly under
+ * the export cluster, and the recording indicator the handle strip
+ * carried, moved to the transport band — the recorder is owned by
+ * TransportStreamHost, mounted by the layout root, and the shelf
+ * holds no stream state and receives no renderer ref.)
  */
 export const ControlPanelShelf: React.FC<{
   activePresetId: string | null;
-  config: ParticleConfig;
   faded: boolean;
   fx: EdgeFxProps;
   glossBoost: number;
   isPublicLibrary: boolean;
   onLoadPreset: (presetId: string) => void;
   onLoadGeneratedPreset?: (presetId: string) => Promise<boolean>;
-  onSave: () => void;
   /** UI prototype stage 1 / K: open, close and pin are separate. */
   onOpen: () => void;
   onClose: () => void;
@@ -1185,24 +1201,20 @@ export const ControlPanelShelf: React.FC<{
   /** D-06 idea 2: re-apply targets for the favorites tab. */
   onApplyMode: (mode: 'perspective' | 'orthographic') => void;
   onApplyMacro: (macroId: string, position: number) => void;
-  updateConfig: UpdateConfig;
-  /** STREAM-WIDGET-SHELF (2026-12-10): the scene renderer ref.
-   *  The shelf owns the canvas stream state (the section in the
-   *  export cluster below renders it, and the stowed handle shows
-   *  the recording indicator), so the hook lives here, above the
-   *  open/stowed branch — recording continues while the shelf is
-   *  stowed. */
-  rendererRef: React.RefObject<THREE.WebGLRenderer | null>;
+  /** UI prototype stage 9 / item 2: Save Image sits beside the tabs
+   *  (moved from the export view); the existing onSave wiring. */
+  onSave: () => void;
+  /** STREAM-RELOCATE-TO-BAND (#310): no renderer ref — the shelf
+   *  no longer owns the canvas stream state (TransportStreamHost
+   *  does), retiring the STREAM-WIDGET-SHELF (2026-12-10) prop. */
 }> = ({
   activePresetId,
-  config,
   faded,
   fx,
   glossBoost,
   isPublicLibrary,
   onLoadPreset,
   onLoadGeneratedPreset,
-  onSave,
   onOpen,
   onClose,
   onTogglePin,
@@ -1213,33 +1225,28 @@ export const ControlPanelShelf: React.FC<{
   formatPresetDate,
   onApplyMode,
   onApplyMacro,
-  rendererRef,
-  updateConfig,
+  onSave,
 }) => {
-  const t = useT();
-  // STREAM-WIDGET-SHELF: the canvas stream state (recording engine
-  // is lib/useCanvasStream.ts, unchanged). Called unconditionally
-  // above the open/stowed branch so a recording in progress keeps
-  // its timer — and its handle indicator — while the shelf is
-  // stowed.
-  const stream = useCanvasStream(rendererRef);
-  // STREAM-WIDGET-SHELF download fix (2026-12-12): the finished
-  // recording's automatic download fires here — beside the stream
-  // state, which this shelf owns and which survives stowing — so
-  // it fires exactly once per recording, when downloadUrl first
-  // appears. It used to live in <CanvasStreamWidget>, but that
-  // section unmounts every time the shelf is stowed, so its
-  // effect re-fired the same .webm download on every reopen.
-  // The widget keeps only the manual "Download Again" button.
+  // UI prototype stage 9 / item 2: Save Image is disabled while a PT
+  // export runs, as it was in the export view (same progress event).
+  // Same state shape and name as ControlPanelFooter's (only `active`
+  // is needed here).
+  const [pbrProgress, setPbrProgress] = React.useState<{ active: boolean }>({ active: false });
   React.useEffect(() => {
-    if (!stream.downloadUrl || !stream.downloadName) return;
-    const anchor = document.createElement('a');
-    anchor.href = stream.downloadUrl;
-    anchor.download = stream.downloadName;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-  }, [stream.downloadUrl, stream.downloadName]);
+    const onProgress = (event: Event) => {
+      setPbrProgress({ active: (event as CustomEvent<{ active?: boolean }>).detail?.active === true });
+    };
+    window.addEventListener(PBR_EXPORT_PROGRESS_EVENT, onProgress);
+    return () => window.removeEventListener(PBR_EXPORT_PROGRESS_EVENT, onProgress);
+  }, []);
+  const t = useT();
+  // STREAM-RELOCATE-TO-BAND (#310): the shelf no longer owns the
+  // canvas stream state. TransportStreamHost (mounted by the
+  // layout root) owns it and fires the automatic download beside
+  // it; the transport band renders the stream row and the
+  // recording indicator. The STREAM-WIDGET-SHELF (2026-12-10)
+  // ownership that used to sit here — and the 2026-12-12 download
+  // fix that moved the firing to the owner — moved with the state.
   // UI shell stage 3a: the shelf panel's contents are reorganized
   // into tabs — favorites (D-06: pins + recent, the head group) /
   // presets (the classic shelf) / user (user presets). The
@@ -1298,12 +1305,6 @@ export const ControlPanelShelf: React.FC<{
         <ChevronLeft size={14} />
         <Library size={15} className="mg-stowed-hide" />
         <span className="text-[9px] uppercase tracking-[0.2em] [writing-mode:vertical-rl]">Shelf</span>
-        {stream.isRecording && (
-          <span data-testid="shelf-rec-indicator" className="flex flex-col items-center gap-1.5 text-red-300">
-            <Circle size={8} className="fill-red-400 text-red-400 animate-pulse" />
-            <span className="font-mono text-[9px] [writing-mode:vertical-rl]">{formatElapsed(stream.elapsed)}</span>
-          </span>
-        )}
       </button>
     );
   }
@@ -1349,6 +1350,23 @@ export const ControlPanelShelf: React.FC<{
             {tab.label}
           </button>
         ))}
+        <span className="flex-1" />
+        {/* UI prototype stage 9 / item 2: Save Image, moved here from the
+            export view. Same monochrome thin-line form (icon + label,
+            1px underline); vertical padding trimmed (py-2 -> py-0.5) so the
+            tab row keeps its height, icon gap / side padding trimmed
+            (gap-2 -> gap-1.5, px-1 -> px-0.5) so the Japanese tab labels
+            stay on one line. */}
+        <button
+          type="button"
+          onClick={onSave}
+          data-testid="deck-save"
+          disabled={pbrProgress.active}
+          className="mg-save-btn flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border-b border-white/40 px-0.5 py-0.5 text-[13px] font-semibold tracking-wider text-white transition-colors hover:border-white disabled:cursor-not-allowed disabled:opacity-40"
+          title={t('export.saveImage')}
+        >
+          <Download size={16} strokeWidth={1.5} aria-hidden="true" /> {t('export.saveImage')}
+        </button>
       </div>
       {shelfTab === 'presets' && (
         <div className="shrink-0 px-4 pt-3">
@@ -1384,8 +1402,10 @@ export const ControlPanelShelf: React.FC<{
           )
         )}
       </div>
-      <ControlPanelFooter config={config} isPublicLibrary={isPublicLibrary} onSave={onSave} updateConfig={updateConfig} />
-      <CanvasStreamWidget stream={stream} />
+      {/* EXPORT-TAB-RELOCATE (#311): the export cluster
+          (ControlPanelFooter) is no longer pinned to the shelf
+          bottom; it lives in the sheet's "Export" tab
+          (ControlPanel.tsx). The definition stays below. */}
     </div>
   );
 };
@@ -1393,9 +1413,8 @@ export const ControlPanelShelf: React.FC<{
 export const ControlPanelFooter: React.FC<{
   config: ParticleConfig;
   isPublicLibrary: boolean;
-  onSave: () => void;
   updateConfig: <K extends keyof ParticleConfig>(key: K, value: ParticleConfig[K]) => void;
-}> = ({ config, isPublicLibrary, onSave, updateConfig }) => {
+}> = ({ config, isPublicLibrary, updateConfig }) => {
   const t = useT();
   // Copy PNG (tech batch): rendered only where ClipboardItem PNG writes
   // exist. The capture itself runs inside the R3F ScreenshotManager, which
@@ -1482,23 +1501,9 @@ export const ControlPanelFooter: React.FC<{
   return (
   <div className="mg-footer px-5 py-4 sm:px-6" data-testid="deck-export-view">
     <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-      {/* UI prototype stage 8 / item 1: the stage-3 G box exception is
-          retired here too — Save Image is drawn in the same monochrome
-          thin-line form as the bar (no white fill, no frame): a
-          thin-line icon plus its label at full white, semibold, with a
-          1px underline bar that brightens on hover. It stays the most
-          prominent control of the view by weight and size, not by a
-          fill. The label stays text: it is an action name, not an
-          open / close caption. */}
-      <button
-        onClick={onSave}
-        data-testid="deck-save"
-        disabled={pbrProgress.active}
-        className="mg-save-btn flex items-center justify-center gap-2 border-b border-white/40 px-1 py-2 text-[13px] font-semibold tracking-wider text-white transition-colors hover:border-white disabled:cursor-not-allowed disabled:opacity-40"
-        title={t('export.saveImage')}
-      >
-        <Download size={16} strokeWidth={1.5} aria-hidden="true" /> {t('export.saveImage')}
-      </button>
+      {/* UI prototype stage 9 / item 2: Save Image moved to the shelf's
+          tab row (ControlPanelShelf, same data-testid and form); the
+          export view keeps the copy / format controls. */}
       {copySupported && (
         <span className="flex items-center gap-3">
           <button

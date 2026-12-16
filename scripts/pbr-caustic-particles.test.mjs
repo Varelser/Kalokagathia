@@ -13,12 +13,12 @@ const ok = (cond, label) => { console.log((cond ? 'PASS' : 'FAIL') + ' ' + label
 
 // Registry: exactly one new key against the unit K lineage.
 const reg = JSON.parse(read('lib/keyRegistry/key_registry.json'));
-ok(reg.keyCount === 2020, 'registry keyCount 2020 (landing base 2019 + 1)'); // re-pinned for the #231 landing base (2026-12-14): 2011 -> 2018 // re-pinned for the #204 landing base (2026-12-15): 2018 -> 2019 // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys
+ok(reg.keyCount === 2022, 'registry keyCount 2020 (landing base 2019 + 1)'); // re-pinned for the #231 landing base (2026-12-14): 2011 -> 2018 // re-pinned for the #204 landing base (2026-12-15): 2018 -> 2019 // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys
 const key = reg.keys.find((e) => e.key === 'gpgpuPbrCausticParticles');
 ok(!!key, 'gpgpuPbrCausticParticles registered');
 const ki = reg.keys.findIndex((e) => e.key === 'gpgpuPbrBvhMaterials');
 ok(reg.keys[ki + 1] && reg.keys[ki + 1].key === 'gpgpuPbrCausticParticles', 'new key sits right after gpgpuPbrBvhMaterials');
-ok(reg.legacyFingerprint.value === 'c11ce0f6efb035c9eec950bdf764c06f93a52b4015959b9773bb09b92fe6cfe2', 'registry fingerprint value is the unit I value'); // re-pinned for the #231 landing base (2026-12-14): 6f8b4fde -> 275c17f3 // re-pinned for the #204 landing base (2026-12-15): 275c17f3 -> 2b57cb2c // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): fingerprint 2b57cb2c… -> c11ce0f6…
+ok(reg.legacyFingerprint.value === 'abf5a1ded544b1cc2d20055d93ece2096ac32269c2b727e6891189a73b8f0fce', 'registry fingerprint value is the unit I value'); // re-pinned for the #231 landing base (2026-12-14): 6f8b4fde -> 275c17f3 // re-pinned for the #204 landing base (2026-12-15): 275c17f3 -> 2b57cb2c // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): fingerprint 2b57cb2c… -> c11ce0f6… // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): fingerprint c11ce0f6… -> abf5a1de…
 
 // Host wiring.
 const types = read('types/configGpgpu.ts');

@@ -93,7 +93,7 @@ export const PlayTabContent: React.FC<ControlPanelContentProps> = (props) => (
     <Ki11BridgeSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
     <EventRulesSection isPublicLibrary={props.isPublicLibrary} />
     <ModulationSection isPublicLibrary={props.isPublicLibrary} config={props.config} updateConfig={props.updateConfig} />
-    <PerformanceSection config={props.config} onApplyConfig={props.onApplyConfig} />
+    <PerformanceSection config={props.config} onApplyConfig={props.onApplyConfig} onApplyConfigSilent={props.onApplyConfigSilent} />
     <ExportSection captureRef={props.pointCloudCaptureRef} config={props.config} updateConfig={props.updateConfig} />
     <CsgSection config={props.config} updateConfig={props.updateConfig} />
     <HistorySection
