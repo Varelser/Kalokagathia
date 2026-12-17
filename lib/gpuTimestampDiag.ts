@@ -53,9 +53,28 @@
  * one section per step in pipeline order. Every section
  * still lands samples (at 1/9 of the step rate), the bracket
  * still lands on its own steps, and passes outside the
- * current target receive a timestampWrites object with no
- * indices, which writes nothing. The per-step envelope is
- * the span of the target measured on that step.
+ * current target receive valid writes into a dedicated
+ * scratch slot pair, which sample nothing. The per-step
+ * envelope is the span of the target measured on that
+ * step.
+ *
+ * Scratch writes (unit FIX-XP524-OVERFLOW-COUNTERS, #433):
+ * the rotation originally handed non-target passes a
+ * timestampWrites object with no indices. That object is
+ * invalid in Dawn (both write indices undefined), and the
+ * validation error invalidated the step's whole command
+ * buffer: in the measured scene the DEM passes sharing the
+ * step never executed, so their overflow counters were
+ * never produced even though the readback cycle stayed
+ * alive (#433 identification, A/B-verified). The 2026-12-11
+ * rejudgment had reserved the all-passes-valid-writes form
+ * (candidate (ii) of the #220 tradeoff) for the moment the
+ * instrument noise became an actual measurement obstacle;
+ * the 2026-12-16 rejudgment for #433 adopted it. Dropping
+ * the writes for non-target passes instead (candidate (i))
+ * stays rejected: it re-lost the device 3/3 in the same
+ * environment, and the device-loss pin in the dedicated
+ * test stays load-bearing.
  *
  * GPU timestamps are quantised by the platform (see the note in
  * lib/verificationSuite.ts); treat the numbers as relative
@@ -105,6 +124,24 @@ export const GPU_TIMESTAMP_SECTIONS: readonly GpuTimestampSectionDef[] = [
 const SECTION_COUNT = GPU_TIMESTAMP_SECTIONS.length;
 
 const SLOT_COUNT = SECTION_COUNT * 2;
+
+/** Dedicated scratch slot pair past the section slots
+ *  (indices 16 and 17). Writes outside the rotation
+ *  target land here so every pass carries a valid
+ *  timestampWrites object (candidate (ii) of the #220
+ *  tradeoff, adopted for #433) without sampling
+ *  anything: the pair is outside the resolve range and
+ *  is never read. Two slots, not one: Dawn also rejects
+ *  a writes object whose begin and end indices are equal
+ *  (measured in the #433 rehearsal). Exported for the
+ *  dedicated tests' pins. */
+export const GPU_TIMESTAMP_SCRATCH_BEGIN_SLOT = SLOT_COUNT;
+
+export const GPU_TIMESTAMP_SCRATCH_END_SLOT = SLOT_COUNT + 1;
+
+/** Queries in the set: the 16 section slots plus the
+ *  scratch pair. */
+const QUERY_COUNT = SLOT_COUNT + 2;
 
 /** Total timestamp bytes resolved per step (16 u64 slots). */
 const RESOLVE_BYTES = SLOT_COUNT * 8;
@@ -341,11 +378,12 @@ const STAGING_RING = 3;
  *
  * Sampling rotation: only the current rotation target's
  * writes are live (see the module header). `sectionWrites`
- * and its begin/end variants return a no-index writes object
- * for every non-target section, so a step encodes at most
- * two timestamp samples — the target section's pair, or the
- * bracket pair (velocity begin on the velocity pass,
- * position end on the position pass). The target advances
+ * and its begin/end variants return scratch writes for
+ * every non-target section, so a step encodes at most
+ * two measured timestamp samples — the target section's
+ * pair, or the bracket pair (velocity begin on the
+ * velocity pass, position end on the position pass). The
+ * target advances
  * once per `resolveInto` call, whether or not that step
  * issued anything, so a section whose passes never run
  * cannot stall the cycle.
@@ -370,7 +408,7 @@ export class GpuStepTimer {
   private bracketEndIssued = false;
 
   constructor(device: GPUDevice) {
-    this.querySet = device.createQuerySet({ type: 'timestamp', count: SLOT_COUNT });
+    this.querySet = device.createQuerySet({ type: 'timestamp', count: QUERY_COUNT });
     this.resolveBuf = device.createBuffer({
       size: RESOLVE_BYTES,
       usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
@@ -406,12 +444,27 @@ export class GpuStepTimer {
     return t.kind === 'bracket' ? 'bracket' : GPU_TIMESTAMP_SECTIONS[t.index].id;
   }
 
-  /** A writes object that samples nothing (no indices). Handed
-   *  to passes outside the current rotation target so the
-   *  wiring shape stays identical while the step's encoded
-   *  timestamp samples stay capped at two. */
+  /** Valid writes that sample nothing: the two edges land
+   *  in the dedicated scratch slot pair, which is never
+   *  resolved and never read. Handed to passes outside
+   *  the current rotation target so the wiring shape
+   *  stays identical while the step's measured samples
+   *  stay capped at the target's two. An index-free
+   *  writes object is NOT used here: with both indices
+   *  undefined it is invalid in Dawn, and the validation
+   *  error invalidates the step's whole command buffer —
+   *  in the #433 scene the DEM passes sharing the step
+   *  never ran, so the overflow counters were never
+   *  produced. (A single scratch slot with both edges on
+   *  it is equally invalid in Dawn: equal begin/end
+   *  indices are rejected, measured in the same
+   *  rehearsal — hence the pair.) */
   private idleWrites(): GPUComputePassTimestampWrites {
-    return { querySet: this.querySet };
+    return {
+      querySet: this.querySet,
+      beginningOfPassWriteIndex: GPU_TIMESTAMP_SCRATCH_BEGIN_SLOT,
+      endOfPassWriteIndex: GPU_TIMESTAMP_SCRATCH_END_SLOT,
+    };
   }
 
   private isTargetSection(i: number): boolean {

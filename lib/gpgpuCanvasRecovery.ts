@@ -333,6 +333,7 @@ export function createCanvasRecoveryMachine(
     deps.clearTimer ??
     ((handle: unknown) =>
       clearTimeout(handle as ReturnType<typeof setTimeout>));
+  const now = deps.now ?? (() => Date.now());
 
   let disposed = false;
   let phase: CanvasRecoveryPhase = 'idle';
@@ -368,6 +369,16 @@ export function createCanvasRecoveryMachine(
   let watchFrames = 0;
   let watchTimer: unknown = null;
   let watchCapTimer: unknown = null;
+  /** The watch's clock reading at its arming and at
+   * each frame it counted (second gate, #302
+   * follow-up): the silence between two counted
+   * frames is itself the evidence the watch exists
+   * for. A timer cannot run while the main thread is
+   * blocked — and the block is what causes the
+   * silence — so the evidence is also evaluated
+   * where it lands: at the counted frame that ends
+   * the silence, and at the cap. */
+  let watchLastFrameAtMs: number | null = null;
 
   const listeners = new Set<() => void>();
   let snapshot: CanvasRecoverySnapshot = buildSnapshot();
@@ -497,12 +508,17 @@ export function createCanvasRecoveryMachine(
   const disarmWatch = (): void => {
     watchArmed = false;
     watchSpent = true;
+    watchLastFrameAtMs = null;
     cancelWatchTimers();
   };
 
-  const onWatchWindowExpired = (): void => {
-    watchTimer = null;
-    if (disposed || !watchArmed) return;
+  /** The watch's stall evaluation, shared by every
+   * path that can reach it: the window's expiry, a
+   * counted frame that ends a full window of silence,
+   * and the cap's expiry when such a silence is
+   * already in evidence. The outcome depends on the
+   * evidence alone, never on which path ran first. */
+  const evaluateWatchStall = (): void => {
     if (phase !== 'idle') {
       disarmWatch();
       return;
@@ -542,6 +558,12 @@ export function createCanvasRecoveryMachine(
     deps.onRemountRequest?.(generation);
   };
 
+  const onWatchWindowExpired = (): void => {
+    watchTimer = null;
+    if (disposed || !watchArmed) return;
+    evaluateWatchStall();
+  };
+
   const armWatchWindow = (): void => {
     if (watchTimer !== null) clearTimer(watchTimer);
     watchTimer = setTimer(
@@ -554,10 +576,26 @@ export function createCanvasRecoveryMachine(
     if (watchSpent || watchArmed) return;
     watchArmed = true;
     watchFrames = 0;
+    watchLastFrameAtMs = now();
     armWatchWindow();
     watchCapTimer = setTimer(() => {
       watchCapTimer = null;
       if (disposed || !watchArmed) return;
+      // The cap ends the watch's span. If a full
+      // observation window of silence is already in
+      // evidence at the cap, the stall is declared on
+      // that evidence rather than stood down unseen:
+      // after a long block, which of the watch's
+      // timers runs first is a scheduling accident,
+      // not a property of the recovery.
+      if (
+        watchLastFrameAtMs !== null &&
+        now() - watchLastFrameAtMs >=
+          CANVAS_RECOVERY_OBSERVATION_WINDOW_MS
+      ) {
+        evaluateWatchStall();
+        return;
+      }
       disarmWatch();
     }, CANVAS_RECOVERY_CONTINUATION_WATCH_CAP_MS);
   };
@@ -693,11 +731,31 @@ export function createCanvasRecoveryMachine(
       // the window, and the frame that reaches the
       // watch's count ends the watch as satisfied.
       if (watchArmed && phase === 'idle') {
-        watchFrames += 1;
-        if (watchFrames >= CANVAS_RECOVERY_CONTINUATION_WATCH_FRAMES) {
-          disarmWatch();
+        // Second gate (#302 follow-up): a counted frame
+        // that ends a full observation window of silence
+        // is evaluated on that silence directly. The
+        // window's timer cannot run while the main
+        // thread is blocked — and the block is what
+        // caused the silence — so after a long block
+        // the declaration otherwise depends on the
+        // overdue timers' scheduling order when the
+        // thread frees. (In the #302 confirmation frame
+        // the declaration followed the completing frame
+        // by tens of ms for exactly this reason.)
+        if (
+          watchLastFrameAtMs !== null &&
+          now() - watchLastFrameAtMs >=
+            CANVAS_RECOVERY_OBSERVATION_WINDOW_MS
+        ) {
+          evaluateWatchStall();
         } else {
-          armWatchWindow();
+          watchLastFrameAtMs = now();
+          watchFrames += 1;
+          if (watchFrames >= CANVAS_RECOVERY_CONTINUATION_WATCH_FRAMES) {
+            disarmWatch();
+          } else {
+            armWatchWindow();
+          }
         }
       }
       if (phase !== 'rebuilding-frames') return;

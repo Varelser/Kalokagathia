@@ -112,7 +112,7 @@ export function getExecutionHybridKind(resolvedEngine: string, reason: string, p
 function getLayerCapabilityFlags(config: ParticleConfig, layer: LayerRoutingInput, resolvedEngine: string, pathId: string): ProjectCapabilityFlag[] {
   const proceduralSystemId = getProceduralSystemId(layer.mode);
   const postStackId = inferPostFxStackBundleId(config);
-  const hasHeavyPost = postStackId === 'dream-smear' || postStackId === 'retro-feedback';
+  const hasHeavyPost = postStackId === 'post-stack-dream-smear' || postStackId === 'post-stack-retro-feedback';
   const renderPrimitive = getDepictionArchitecture(layer.mode).renderPrimitive;
   const hasHeavySurface = proceduralSystemId === 'volume-fog'
     || proceduralSystemId === 'crystal-aggregate'
@@ -200,7 +200,7 @@ function buildLayerExecutionRouting(config: ParticleConfig, layerIndex: 2 | 3): 
 function buildLayer1ExecutionRouting(config: ParticleConfig): ProjectExecutionRoutingSnapshot {
   const capabilityFlags = uniqueFlags([
     'webgl-stable',
-    config.layer1Count > 1800 || inferPostFxStackBundleId(config) === 'dream-smear' ? 'mobile-risky' : null,
+    config.layer1Count > 1800 || inferPostFxStackBundleId(config) === 'post-stack-dream-smear' ? 'mobile-risky' : null,
   ]);
   return {
     key: 'layer1',

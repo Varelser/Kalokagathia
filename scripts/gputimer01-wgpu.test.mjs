@@ -141,12 +141,18 @@ test('createGpuStepTimer: null without the feature', () => {
   assert.equal(diag.createGpuStepTimer(device), null);
 });
 
-test('constructor: 16-slot query set, 128B resolve, 3 staging buffers', () => {
+test('constructor: 18-query set (16 section slots + scratch pair), 128B resolve, 3 staging buffers', () => {
   const { device, buffers, querySets } = makeFakeDevice();
   const timer = diag.createGpuStepTimer(device);
   assert.ok(timer);
   assert.equal(querySets.length, 1);
-  assert.equal(querySets[0].__desc.count, 16);
+  // 16 section slots plus the dedicated scratch pair past
+  // them (#433: non-target writes land in the scratch
+  // pair so every pass carries valid writes). The resolve
+  // still covers the 16 section slots only (128B below).
+  assert.equal(diag.GPU_TIMESTAMP_SCRATCH_BEGIN_SLOT, 16);
+  assert.equal(diag.GPU_TIMESTAMP_SCRATCH_END_SLOT, 17);
+  assert.equal(querySets[0].__desc.count, 18);
   assert.equal(querySets[0].__desc.type, 'timestamp');
   assert.equal(buffers.length, 4); // 1 resolve + 3 staging
   const resolve = buffers.filter((b) => (b.__desc.usage & 0x0200) !== 0);
@@ -215,13 +221,19 @@ test('full cycle: every target lands in rotation; bracket and envelope derived',
   assert.equal(landings[4].ms, 1.0);
 });
 
-test('rotation: one target per step, non-target writes carry no indices', () => {
+test('rotation: one target per step, non-target writes carry the scratch pair', () => {
   diag.resetGpuTimestampDiag();
   const { device } = makeFakeDevice();
   const timer = diag.createGpuStepTimer(device);
+  const SCRATCH_B = diag.GPU_TIMESTAMP_SCRATCH_BEGIN_SLOT;
+  const SCRATCH_E = diag.GPU_TIMESTAMP_SCRATCH_END_SLOT;
+  assert.equal(SCRATCH_B, 16);
+  assert.equal(SCRATCH_E, 17);
   // Bracket step: the velocity / position calls carry one
-  // edge each; every other section's writes are index-free,
-  // so the step encodes at most two timestamp samples.
+  // edge each; every other section's writes land in the
+  // scratch pair (valid writes that sample nothing), so
+  // the step's measured samples stay capped at the
+  // bracket's two edges.
   assert.equal(timer.activeTimingTarget(), 'bracket');
   const vw = timer.sectionWrites('velocity');
   assert.equal(vw.beginningOfPassWriteIndex, 8);
@@ -230,17 +242,50 @@ test('rotation: one target per step, non-target writes carry no indices', () => 
   assert.equal(pw.beginningOfPassWriteIndex, undefined);
   assert.equal(pw.endOfPassWriteIndex, 11);
   const fw = timer.sectionWrites('fluid');
-  assert.equal(fw.beginningOfPassWriteIndex, undefined);
-  assert.equal(fw.endOfPassWriteIndex, undefined);
+  assert.equal(fw.beginningOfPassWriteIndex, SCRATCH_B);
+  assert.equal(fw.endOfPassWriteIndex, SCRATCH_E);
   assert.equal(timer.resolveInto(makeEncoder()), true);
-  // Next step targets fluid with both edges; velocity idles.
+  // Next step targets fluid with both edges; velocity
+  // writes into the scratch pair.
   assert.equal(timer.activeTimingTarget(), 'fluid');
   const fw2 = timer.sectionWrites('fluid');
   assert.equal(fw2.beginningOfPassWriteIndex, 0);
   assert.equal(fw2.endOfPassWriteIndex, 1);
   const vw2 = timer.sectionWrites('velocity');
-  assert.equal(vw2.beginningOfPassWriteIndex, undefined);
-  assert.equal(vw2.endOfPassWriteIndex, undefined);
+  assert.equal(vw2.beginningOfPassWriteIndex, SCRATCH_B);
+  assert.equal(vw2.endOfPassWriteIndex, SCRATCH_E);
+});
+
+test('full wiring shape: every section called every step, only the target lands', async () => {
+  diag.resetGpuTimestampDiag();
+  const { device, scripted } = makeFakeDevice();
+  const timer = diag.createGpuStepTimer(device);
+  const durations = [0.10, 0.20, 0.05, 0.05, 1.00, 0.50, 0.30, 0.40];
+  for (let k = 0; k < 9; k++) scripted.push(frameFromDurations(durations));
+  // The real wiring calls EVERY section's helpers on every
+  // step (webgpuCompute's ts*Desc helpers); non-target
+  // calls return scratch writes. Over a full rotation
+  // cycle each section must still land exactly its own
+  // sample, the bracket must land on its step, and the
+  // scratch writes must not register as issued, sampled
+  // or dropped for any section.
+  const ids = ['fluid', 'flip', 'replica', 'fx', 'velocity', 'position', 'dem', 'mpm'];
+  for (let step = 0; step < 9; step++) {
+    for (const id of ids) issueSection(timer, id);
+    assert.equal(timer.resolveInto(makeEncoder()), true, `step ${step}`);
+    timer.poll();
+    await flush();
+  }
+  const st = diag.getGpuTimestampDiagState();
+  ids.forEach((id, i) => {
+    assert.equal(st.sections[id].n, 1, id);
+    assert.equal(st.sections[id].avgMs, durations[i], id);
+    assert.equal(st.sections[id].dropped, 0, id);
+  });
+  assert.equal(st.step.n, 1);
+  assert.equal(st.step.avgMs, 1.5);
+  assert.equal(st.dropped, 0);
+  assert.equal(diag.getGpuTimestampLandings().length, 8);
 });
 
 test('absent section: not sampled, not dropped; bracket still derived', async () => {
@@ -358,36 +403,54 @@ test('invalid delta: section dropped, no phantom sample', async () => {
   assert.equal(st.dropped, 1); // the failed bracket is counted
 });
 
-test('device-loss pin (#220): non-target writes are index-free objects, never undefined', () => {
+test('valid-writes pin (#220/#433): every pass holds valid writes, never undefined, never index-free', () => {
   diag.resetGpuTimestampDiag();
   const { device, querySets } = makeFakeDevice();
   const timer = diag.createGpuStepTimer(device);
   const single = ['fluid', 'replica', 'fx', 'velocity', 'position'];
   const multi = ['flip', 'dem', 'mpm'];
-  // The load-bearing shape behind the #220 device-survival
-  // result: on every step, EVERY section's writes call
-  // returns a timestampWrites object carrying the timer's
-  // query set; sections outside the rotation target get NO
-  // indices (the object writes nothing), and the step
-  // encodes exactly the target's two indexed edges. The
-  // reverted correction dropped the writes for non-target
-  // passes (undefined instead) and re-lost the device —
-  // this pin fails if that shape changes.
+  const SCRATCH_B = diag.GPU_TIMESTAMP_SCRATCH_BEGIN_SLOT;
+  const SCRATCH_E = diag.GPU_TIMESTAMP_SCRATCH_END_SLOT;
+  assert.equal(SCRATCH_B, 16);
+  assert.equal(SCRATCH_E, 17);
+  // The pin's invariant, as re-judged for #433
+  // (showcase-stage1/judgment-220-tradeoff-rejudgment-433-
+  // 20261216.md §2-2): on every step, EVERY section's
+  // writes call returns a timestampWrites object carrying
+  // the timer's query set AND valid indices — never
+  // undefined, never index-free. Two histories meet here:
+  // - #220 (load-bearing, unchanged): dropping the writes
+  //   for non-target passes (undefined, candidate (i))
+  //   re-lost the device 3/3 in this environment. The
+  //   never-undefined half of this pin is that result.
+  // - #433 (the superseded half): the index-free object
+  //   the original #220 pin required for non-target
+  //   passes is invalid in Dawn and invalidated the
+  //   step's whole command buffer, silently stopping the
+  //   DEM passes sharing the step (their overflow
+  //   counters never moved). The 2026-12-16 rejudgment
+  //   adopted candidate (ii): non-target writes carry
+  //   both indices, pointing at the dedicated scratch
+  //   slot pair, which is never resolved and never read.
+  // The step's MEASURED edges stay exactly the target's
+  // two (scratch edges are not measured edges).
   for (let step = 0; step < 9; step++) {
     const target = timer.activeTimingTarget();
-    let indexed = 0;
+    let measured = 0;
     const check = (w, edges) => {
       assert.ok(w !== undefined && w !== null && typeof w === 'object',
         `step ${step}: writes must be an object, never undefined`);
       assert.equal(w.querySet, querySets[0], `step ${step}: writes carry the timer query set`);
       const hasB = 'beginningOfPassWriteIndex' in w;
       const hasE = 'endOfPassWriteIndex' in w;
-      if (edges === 'none') {
-        assert.equal(hasB, false, `step ${step}: non-target write must have no begin index`);
-        assert.equal(hasE, false, `step ${step}: non-target write must have no end index`);
+      assert.ok(hasB || hasE, `step ${step}: writes must carry at least one index (never index-free)`);
+      if (edges === 'scratch') {
+        assert.ok(hasB && hasE, `step ${step}: scratch write carries both indices`);
+        assert.equal(w.beginningOfPassWriteIndex, SCRATCH_B, `step ${step}: scratch begin index`);
+        assert.equal(w.endOfPassWriteIndex, SCRATCH_E, `step ${step}: scratch end index`);
       }
-      if (hasB) indexed += 1;
-      if (hasE) indexed += 1;
+      if (hasB && w.beginningOfPassWriteIndex !== SCRATCH_B) measured += 1;
+      if (hasE && w.endOfPassWriteIndex !== SCRATCH_E) measured += 1;
       return { hasB, hasE };
     };
     for (const id of single) {
@@ -402,7 +465,7 @@ test('device-loss pin (#220): non-target writes are index-free objects, never un
         const r = check(w);
         assert.ok(r.hasB && r.hasE, 'target section carries both edges');
       } else {
-        check(w, 'none');
+        check(w, 'scratch');
       }
     }
     for (const id of multi) {
@@ -414,11 +477,11 @@ test('device-loss pin (#220): non-target writes are index-free objects, never un
         const re = check(we);
         assert.ok(!re.hasB && re.hasE, 'target multi-pass section: end write carries the end edge');
       } else {
-        check(wb, 'none');
-        check(we, 'none');
+        check(wb, 'scratch');
+        check(we, 'scratch');
       }
     }
-    assert.equal(indexed, 2, `step ${step}: exactly two indexed edges (the measured target)`);
+    assert.equal(measured, 2, `step ${step}: exactly two measured edges (the target)`);
     timer.resolveInto(makeEncoder());
   }
 });
