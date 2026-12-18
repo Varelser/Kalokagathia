@@ -99,7 +99,42 @@ export interface VellumTetGpuSupply {
   adjTexHeight: number;
 }
 
+// S2-15: failure latch. The supply is a pure function of
+// (config, texSize) and its signature is the scene-side
+// rebuild key, so a build that failed for one signature
+// fails identically until the inputs actually change.
+// Failed signatures are latched (rotating, 8 entries) and
+// the builder returns null at once instead of re-running
+// the failing build on every frame.
+const FAILED_SUPPLY_SIGNATURE_LIMIT = 8;
+const failedSupplySignatures: string[] = [];
+
+function noteFailedSupplySignature(signature: string): void {
+  if (!signature || failedSupplySignatures.includes(signature)) return;
+  failedSupplySignatures.push(signature);
+  while (failedSupplySignatures.length > FAILED_SUPPLY_SIGNATURE_LIMIT) {
+    failedSupplySignatures.shift();
+  }
+}
+
 export function buildVellumTetGpuSupply(
+  config: ParticleConfig,
+  texSize: number,
+): VellumTetGpuSupply | null {
+  const signature = vellumTetSupplySignature(config, texSize);
+  if (signature && failedSupplySignatures.includes(signature)) return null;
+  let supply: VellumTetGpuSupply | null;
+  try {
+    supply = buildVellumTetGpuSupplyInner(config, texSize);
+  } catch {
+    noteFailedSupplySignature(signature);
+    return null;
+  }
+  if (!supply) noteFailedSupplySignature(signature);
+  return supply;
+}
+
+function buildVellumTetGpuSupplyInner(
   config: ParticleConfig,
   texSize: number,
 ): VellumTetGpuSupply | null {

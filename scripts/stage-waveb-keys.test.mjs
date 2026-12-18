@@ -113,5 +113,24 @@ M.clearLastAttrBakeExt();
 check('ext can be cleared on its own (ext effect teardown)', M.getLastAttrBake() !== null && M.getLastAttrBakeExt() === null);
 M.clearLastAttrBake();
 
+// --- 5. Bridge extension: the published slot names are a copy ---
+// setLastAttrBakeExt stores a defensive copy of the caller's
+// slot-name array (PERFECT-TS-GPGPUGROUPBRIDGE, #432): writes the
+// caller makes to its own array after the set must not leak into
+// the published bake.
+{
+  const callerNames = ['extA', 'extB', 'extC', 'extD'];
+  M.setLastAttrBakeExt(extData, callerNames);
+  callerNames[0] = 'tampered';
+  callerNames.push('extra');
+  const held = M.getLastAttrBakeExt();
+  check('ext slot names are frozen at set time (caller writes do not leak)',
+    held !== null && held.slotNames.join(',') === 'extA,extB,extC,extD',
+    held ? held.slotNames.join(',') : 'null');
+  check('ext slot names are held as a copy, not the caller array',
+    held !== null && held.slotNames !== callerNames && held.slotNames.length === 4);
+  M.clearLastAttrBakeExt();
+}
+
 console.log(failures === 0 ? '\nALL PASS (stage-waveb-keys)' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

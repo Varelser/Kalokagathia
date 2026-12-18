@@ -17,9 +17,26 @@
 // load (normalizeConfig merges the defaults back), so the stored format —
 // a raw array of {id, name, config, ...} records — is unchanged and the
 // compaction is lossless. The starter library compacts to ~366K characters.
+//
+// R3-PERSIST H1 (2026-12-17): "lossless" used to hold only while
+// DEFAULT_CONFIG stayed unchanged — compaction dropped keys equal to the
+// LIVE default and readers re-filled them from the (possibly newer) live
+// default, so changing a default silently changed every saved preset.
+// Compaction and expansion now both use the FROZEN baseline in
+// lib/presetCompactBaseline.json (a snapshot of DEFAULT_CONFIG taken when
+// this fix landed). Rules:
+//   - NEVER regenerate or edit that file: it is part of the stored format.
+//     Changing it changes the meaning of every already-saved preset.
+//   - A key is omitted on save only if it equals the baseline value; on
+//     load every reader calls expandPresetConfig (baseline first, stored
+//     keys on top) before normalizeConfig fills keys newer than the
+//     baseline from the live default.
+//   - Keys that are not in the baseline are always stored explicitly.
+// Records saved before this fix were compacted against the live default of
+// their day, which is not recoverable; they load exactly as before.
 
-import { DEFAULT_CONFIG } from './appStateConfig';
-import { getHydratedPayload, writePayloadVerified } from './storageDb';
+import { getHydratedPayload, LS_MIRROR_MAX_CHARS, writePayloadVerified } from './storageDb';
+import PRESET_COMPACT_BASELINE_JSON from './presetCompactBaseline.json';
 import type { ParticleConfig, PresetRecord } from '../types';
 
 export interface PresetStorageLike {
@@ -40,20 +57,44 @@ export type PresetPersistResult =
   | { ok: false; reason: PresetPersistFailureReason };
 
 // Must stay readable: lib/appStateLibrary.ts ignores payloads above this.
-export const MAX_PRESET_PAYLOAD_CHARS = 4_000_000;
+// R3-PERSIST H3: single source of truth is storageDb.LS_MIRROR_MAX_CHARS
+// (the readers in appStateLibrary / userPresetStore / projectStateStorage
+// import the same constant instead of keeping their own copies).
+export const MAX_PRESET_PAYLOAD_CHARS = LS_MIRROR_MAX_CHARS;
 
-const DEFAULT_CONFIG_RECORD = DEFAULT_CONFIG as unknown as Record<string, unknown>;
+/** Frozen snapshot of DEFAULT_CONFIG — see the H1 note in the header. */
+export const PRESET_COMPACT_BASELINE = PRESET_COMPACT_BASELINE_JSON as unknown as Record<string, unknown>;
 
-export function compactPresetConfig(config: ParticleConfig): Partial<ParticleConfig> {
+export function compactPresetConfig(
+  config: ParticleConfig,
+  baseline: Record<string, unknown> = PRESET_COMPACT_BASELINE,
+): Partial<ParticleConfig> {
   const source = config as unknown as Record<string, unknown>;
   const compacted: Record<string, unknown> = {};
   for (const [configKey, value] of Object.entries(source)) {
-    if (!(configKey in DEFAULT_CONFIG_RECORD)
-      || JSON.stringify(value) !== JSON.stringify(DEFAULT_CONFIG_RECORD[configKey])) {
+    if (!(configKey in baseline)
+      || JSON.stringify(value) !== JSON.stringify(baseline[configKey])) {
       compacted[configKey] = value;
     }
   }
   return compacted as Partial<ParticleConfig>;
+}
+
+/**
+ * Inverse of compactPresetConfig for a STORED config: baseline values
+ * first, the stored keys on top. Callers still pass the result through
+ * normalizeConfig (which fills keys newer than the baseline from the live
+ * default). Non-object input is returned untouched so the caller's own
+ * handling of garbage stays exactly as before.
+ */
+export function expandPresetConfig(
+  stored: unknown,
+  baseline: Record<string, unknown> = PRESET_COMPACT_BASELINE,
+): Partial<ParticleConfig> {
+  if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) {
+    return stored as Partial<ParticleConfig>;
+  }
+  return { ...baseline, ...(stored as Record<string, unknown>) } as Partial<ParticleConfig>;
 }
 
 export function compactPresetRecord(record: PresetRecord): PresetRecord {

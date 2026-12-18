@@ -15,6 +15,7 @@
 import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import { oceanActive, resolveOceanParams } from './gpgpuOcean';
+import { getPyroGridSupport } from './pyroGridSupport';
 
 let oceanTexture: THREE.DataTexture | null = null;
 let displayHeights: Float32Array | null = null;
@@ -39,8 +40,17 @@ export function registerOceanSupply(data: Float32Array, heights: Float32Array, s
   }
   if (oceanTexture) oceanTexture.dispose();
   const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.FloatType);
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
+  // S2-6: float linear filtering is not universal. The GPU
+  // diagnostics (the pyro grid's support probe) decide: only
+  // when they have landed AND report the capability absent
+  // does the supply fall back to nearest sampling. While the
+  // diagnostics are undecided the legacy linear path stands.
+  const floatLinearAbsent = (() => {
+    const s = getPyroGridSupport();
+    return s.status === 'ready' && !s.floatLinearFiltering;
+  })();
+  tex.minFilter = floatLinearAbsent ? THREE.NearestFilter : THREE.LinearFilter;
+  tex.magFilter = floatLinearAbsent ? THREE.NearestFilter : THREE.LinearFilter;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.needsUpdate = true;

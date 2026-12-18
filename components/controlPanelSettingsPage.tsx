@@ -77,8 +77,10 @@ import {
   type SettingsPageTab,
   type SettingsSearchResult,
 } from '../lib/settingsIndex';
+import { ENV_ROW_BY_ANCHOR, type EnvGroupId as DeclaredEnvGroupId } from '../lib/settingsDeclarations';
 import { catalogDescription, catalogLabel, useT, useUiLanguage, type UiStringId } from '../lib/i18n';
 import { publishHud } from '../lib/hudState';
+import { TransportStreamCaptureSettings, useTransportStreamState } from './transportStream';
 
 const SETTINGS_TAB_STRING: Record<SettingsPageTab, UiStringId> = {
   env: 'settings.tabEnv',
@@ -132,6 +134,10 @@ export interface ControlPanelSettingsPageProps {
   onRevealCatalogEntry: (entry: ParameterCatalogEntry) => void;
   onRevealKey: (key: string, tab: ControlPanelTab, label: string) => void;
   onRevealSection: (tab: ControlPanelTab, label: string) => void;
+  /** U2: a request to open the page at a 環境 row (e.g. the band's
+   *  stream-settings link → `env-stream`). `nonce` changes per
+   *  request so a repeated request on an open page jumps again. */
+  jumpRequest?: { anchor: string; nonce: number } | null;
 }
 
 /** Text-only selector (branch-4 decided form: no boxes, selection is
@@ -174,7 +180,7 @@ const TextOptions = <T extends string>({
  * groups (S1 / S2 / S3 / B4 / B5 / B6 / 拡張) become its sub-entries
  * in the nav, each shown as its own pane (System-Settings form)
  * instead of an accordion. Group ids are the stage-5 ids. */
-type EnvGroupId = 's1' | 's2' | 's3' | 'b4' | 'b5' | 'b6' | 'b7';
+type EnvGroupId = DeclaredEnvGroupId;
 const ENV_GROUP_IDS: EnvGroupId[] = ['s1', 's2', 's3', 'b4', 'b5', 'b6', 'b7'];
 const ENV_GROUP_TITLE: Record<EnvGroupId, UiStringId> = {
   s1: 'settings.s1Title',
@@ -189,15 +195,7 @@ const ENV_GROUP_TITLE: Record<EnvGroupId, UiStringId> = {
 /** Which 環境 group carries a page anchor (the stage-5 jump mapping,
  *  unchanged). */
 const envGroupForAnchor = (anchor: string): EnvGroupId =>
-  anchor.startsWith('env-gpgpuExtensions')
-    ? 'b7'
-    : anchor.startsWith('env-export')
-      ? 's2'
-      : anchor.startsWith('env-gpgpuDeterministic') || anchor.startsWith('env-deterministic')
-        ? 's3'
-        : anchor.startsWith('env-renderQuality')
-          ? 'b4'
-          : 's1';
+  ENV_ROW_BY_ANCHOR.get(anchor)?.group ?? 's1';
 
 const NavItem: React.FC<{
   active: boolean;
@@ -335,6 +333,20 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
     [60, 240, 600].forEach((ms) => window.setTimeout(tryFind, ms));
   }, []);
 
+  // U2: open-at-row requests from outside the page (the transport
+  // band's stream-settings link) use the same in-page jump as search.
+  const jumpRequestNonce = props.jumpRequest?.nonce;
+  const jumpRequestAnchor = props.jumpRequest?.anchor;
+  React.useEffect(() => {
+    if (jumpRequestNonce === undefined || !jumpRequestAnchor) return;
+    jumpInsidePage('env', jumpRequestAnchor);
+  }, [jumpRequestNonce, jumpRequestAnchor, jumpInsidePage]);
+
+  // U2: the stream recorder's state (owned by TransportStreamHost,
+  // mounted by the layout root) — the capture settings row reads and
+  // writes it through the same external store the band subscribes to.
+  const streamState = useTransportStreamState();
+
   const runSearchResult = React.useCallback((result: SettingsSearchResult) => {
     if (result.kind === 'page-row') {
       jumpInsidePage(result.pageTab, result.anchor);
@@ -409,7 +421,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
       case 's1':
         return (
           <>
-            <div>
+            <div data-settings-anchor="env-deckMode">
               <TextOptions
                 label={t('settings.deckModeLabel')}
                 value={props.deckMode}
@@ -420,7 +432,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
                 onChange={props.onDeckModeChange}
               />
             </div>
-            <div className="mb-4">
+            <div className="mb-4" data-settings-anchor="env-edgePins">
               <div className="mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('settings.edgePinsHeading')}</div>
               <p className="mb-1.5 text-[11px] text-white/50">
                 {t('settings.edgePinsCurrent', { list: pinnedList || t('settings.none') })}
@@ -434,7 +446,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
                 {t('settings.unpinAll')}
               </button>
             </div>
-            <div className="mb-4">
+            <div className="mb-4" data-settings-anchor="env-sheetHeight">
               <div className="mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('settings.sheetHeightHeading')}</div>
               <button
                 type="button"
@@ -444,7 +456,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
                 {t('settings.resetDefault')}
               </button>
             </div>
-            <div>
+            <div data-settings-anchor="env-font">
               <TextOptions
                 label={t('settings.fontLabel')}
                 value={appearance.font ?? 'noto-sans-jp'}
@@ -452,7 +464,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
                 onChange={appearance.onFontChange}
               />
             </div>
-            <div>
+            <div data-settings-anchor="env-monochrome">
               <TextOptions
                 label={t('settings.monoLabel')}
                 value={appearance.monochrome}
@@ -467,7 +479,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
                 {t('settings.monoNote')}
               </p>
             </div>
-            <div>
+            <div data-settings-anchor="env-language">
               <TextOptions
                 label={t('settings.languageLabel')}
                 value={appearance.language}
@@ -481,7 +493,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
                 {t('settings.languageNote')}
               </p>
             </div>
-            <div>
+            <div data-settings-anchor="env-density">
               <TextOptions
                 label={t('settings.densityLabel')}
                 value={appearance.visualDensity}
@@ -495,7 +507,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
                 {t('settings.densityNote')}
               </p>
             </div>
-            <div className="mg-settings-span">
+            <div className="mg-settings-span" data-settings-anchor="env-workspaces">
               <div className="mb-1.5 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('settings.workspacesHeading')}</div>
               <p className="mb-2 text-[11px] leading-relaxed text-white/50">
                 {t('settings.workspacesNote')}
@@ -597,7 +609,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
                 onChange={(value) => updateConfig('exportTransparent', value)}
               />
             </div>
-            <div className={lockedClass}>
+            <div data-settings-anchor="env-videoFps" className={lockedClass}>
               <Slider
                 label={t('settings.videoFpsLabel')}
                 value={props.videoFps}
@@ -607,7 +619,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
                 onChange={props.onVideoFpsChange}
               />
             </div>
-            <div className={lockedClass}>
+            <div data-settings-anchor="env-videoDuration" className={lockedClass}>
               <Slider
                 label={t('settings.videoDurationLabel')}
                 value={props.videoDurationSeconds}
@@ -617,7 +629,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
                 onChange={props.onVideoDurationSecondsChange}
               />
             </div>
-            <div className={lockedClass}>
+            <div data-settings-anchor="env-videoTarget" className={lockedClass}>
               <Toggle
                 label={t('settings.videoTargetLabel')}
                 value={props.videoExportMode}
@@ -629,6 +641,11 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
               />
             </div>
             <p className="mg-settings-span text-[10px] leading-relaxed text-white/40">{t('settings.s2Note')}</p>
+            <div data-settings-anchor="env-stream" className="mg-settings-span mt-2 border-t border-white/5 pt-3">
+              <div className="mb-2 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('settings.streamTitle')}</div>
+              <TransportStreamCaptureSettings stream={streamState} />
+              <p className="text-[10px] leading-relaxed text-white/40">{t('settings.streamNote')}</p>
+            </div>
           </>
         );
       case 's3':
@@ -684,7 +701,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
                 onChange={(value) => updateConfig('renderQuality', value)}
               />
             </div>
-            <div>
+            <div data-settings-anchor="env-perfPresets">
               <div className="mb-2 text-[10px] uppercase tracking-widest font-medium text-white/65">{t('settings.perfPresetsHeading')}</div>
               <div className={`flex flex-wrap gap-3 ${lockedClass}`}>
                 {([
@@ -735,7 +752,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
         );
       case 'b6':
         return (
-          <div className="mg-settings-span">
+          <div className="mg-settings-span" data-settings-anchor="env-userParameters">
             <p className="mb-2 text-[11px] leading-relaxed text-white/50">
               {t('settings.b6Body')}
             </p>

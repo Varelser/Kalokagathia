@@ -72,7 +72,7 @@ check('クエリ形 レイヤー0', JSON.stringify(M.settingsSearchQueryForms('�
 check('クエリ形 通常', JSON.stringify(M.settingsSearchQueryForms('abc')) === '["abc"]');
 check('検索の既定上限は 40', M.searchSettingsIndex('gpgpu').length === 40);
 check('検索 xpbd は日本語説明の英字に当たる', M.searchSettingsIndex('xpbd').some((r) => r.id === 'reveal:gpgpuStrandStretch'));
-check('検索 extensions は拡張セクションに当たる', M.searchSettingsIndex('extensions').some((r) => r.id === 'page:extensions'));
+check('検索 extensions は拡張セクションに当たる', M.searchSettingsIndex('extensions').some((r) => r.id === 'env:gpgpuExtensionsEnabled'));
 
 console.log(`perfect-ts-settings-index: ${checks - failures}/${checks} checks passed`);
 if (failures > 0) { console.error('FAILURES: ' + failures); process.exit(1); }

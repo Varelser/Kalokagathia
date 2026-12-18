@@ -1,5 +1,6 @@
 import React from 'react';
 import { PIPELINE_WINDOW_MODE_VALUE } from '../lib/pipelineGraphWindow';
+import { NODE_GRAPH_WINDOW_MODE_VALUE } from '../lib/nodeGraphWindow';
 import { PYRO_SOURCE_WINDOW_MODE_VALUE } from '../lib/pyroSourceWindow';
 import { CURVE_ASSET_WINDOW_MODE_VALUE } from '../lib/curveAssetWindow';
 import { NODE_COLOR_WINDOW_MODE_VALUE } from '../lib/nodeColorWindow';
@@ -81,6 +82,9 @@ const StandaloneSynthWindow = lazyWindow('Standalone Synth', () =>
 const PipelineGraphWindow = lazyWindow('Pipeline Graph', () =>
   import('./PipelineGraphWindow').then((m) => ({ default: m.PipelineGraphWindow })),
 );
+const NodeGraphWindow = lazyWindow('Node Graph', () =>
+  import('./NodeGraphWindow').then((m) => ({ default: m.NodeGraphWindow })),
+);
 const PyroSourcesWindow = lazyWindow('Pyro Sources', () =>
   import('./PyroSourcesWindow').then((m) => ({ default: m.PyroSourcesWindow })),
 );
@@ -126,6 +130,13 @@ export const AppModeGate: React.FC<AppModeGateProps> = ({ appModeParam, appModeV
     return (
       <React.Suspense fallback={null}>
         <PipelineGraphWindow />
+      </React.Suspense>
+    );
+  }
+  if (appMode === NODE_GRAPH_WINDOW_MODE_VALUE) {
+    return (
+      <React.Suspense fallback={null}>
+        <NodeGraphWindow />
       </React.Suspense>
     );
   }

@@ -22,7 +22,8 @@ import {
 import { buildProjectManifest, buildProjectManifestAsync, normalizeProjectManifest } from './projectStateManifest';
 import { createChunkBudget, createYieldOnlyChunkBudget } from './projectAutosaveAsync';
 import { buildProjectSerializationSnapshot, normalizeProjectSerializationSnapshot } from './projectSerializationSnapshot';
-import { getHydratedPayload, isIndexedDbAvailable, isStorageHydrationSettled, putStoragePayload } from './storageDb';
+import { getHydratedPayload, isIndexedDbAvailable, isStorageHydrationSettled, LS_MIRROR_MAX_CHARS, putStoragePayload } from './storageDb';
+import { expandPresetConfig } from './presetLibraryPersist';
 import { getWorkspaceBundleForExport } from './workspaces';
 import { getExtensionRecords } from './gpgpuExtensionStore';
 import { buildExtensionProjectBlock, parseExtensionProjectBlock } from './gpgpuExtensionProject';
@@ -31,7 +32,7 @@ import { getPresetReuseUnitsBundleForExport, parsePresetReuseUnitsBundle } from 
 
 const PRESET_STORAGE_KEY = 'monosphere-presets-v1';
 const PRESET_SEQUENCE_STORAGE_KEY = 'monosphere-preset-sequence-v1';
-const MAX_LOCAL_STORAGE_PAYLOAD_CHARS = 4_000_000;
+const MAX_LOCAL_STORAGE_PAYLOAD_CHARS = LS_MIRROR_MAX_CHARS;
 
 function safelySetLocalStorageItem(key: string, value: unknown): boolean {
   if (typeof window === 'undefined') return false;
@@ -157,7 +158,7 @@ function loadPersistedPresetRecords(): PresetRecord[] {
   return dedupePresetRecords(
     parsed
       .filter((item): item is Partial<PresetRecord> & { id: string; name: string } => Boolean(item && typeof item === 'object' && typeof item.id === 'string' && typeof item.name === 'string'))
-      .map(normalizePresetRecord),
+      .map((item) => normalizePresetRecord({ ...item, config: expandPresetConfig(item.config) as PresetRecord['config'] })),
   );
 }
 

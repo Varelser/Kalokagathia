@@ -1640,13 +1640,22 @@ const DRAW_FRAG_SHADOWMAP_APPLY = /* glsl */ `    // True shadow map (Phase 23, 
     // this multiply is then a bit-exact identity.
     col *= mix(1.0, vShadowMapMul, uShadowMapStrength);
 `;
-const DRAW_FRAG_TAIL = /* glsl */ `    // 3D light (Phase T): brightness from the light object, computed
+// FIX-R2-PBR-DOUBLELIGHT: the stock tail is split into the
+// leading light block and the rest, so the PBR variant can
+// take the tail without the light block. The PBR apply chunk
+// already applied the direct light once (the PBR core shades
+// with the product light's own uniforms), so running the
+// tail's vLightMul multiply on top of it counted the same
+// direct light twice. The concatenation below is the stock
+// tail byte-for-byte, so the non-PBR fragment is unchanged.
+const DRAW_FRAG_TAIL_LIGHT = /* glsl */ `    // 3D light (Phase T): brightness from the light object, computed
     // per-particle in the vertex shader from the world position.
     // vLightMul is exactly 1.0 while the light is disabled (or the
     // particle sits outside its radius), so this multiply is a
     // bit-exact identity on the legacy path.
     col *= vLightMul;
-    // Occlusion-map shadow (Phase Z): exactly 1.0 while the
+`;
+const DRAW_FRAG_TAIL_REST = /* glsl */ `    // Occlusion-map shadow (Phase Z): exactly 1.0 while the
     // shadow is disabled or strength is 0, so this multiply is a
     // bit-exact identity on the legacy path.
     col *= vShadowMul;
@@ -1729,6 +1738,13 @@ const DRAW_FRAG_TAIL = /* glsl */ `    // 3D light (Phase T): brightness from th
     gl_FragColor = vec4(col, shapeAlpha * uOpacity * opacityMul * vPhaseMix * vDensityMul);
   }
 `;
+const DRAW_FRAG_TAIL = DRAW_FRAG_TAIL_LIGHT + DRAW_FRAG_TAIL_REST;
+const DRAW_FRAG_TAIL_PBR = /* glsl */ `    // PBR: the direct light was already applied once by the
+    // apply chunk above (the PBR core shades with the product
+    // light's own uniforms), so the stock tail's light
+    // multiplier is omitted here — applying it again would
+    // count the same direct light twice.
+` + DRAW_FRAG_TAIL_REST;
 
 // ── Phase 19 gate fix: string-level shader variants ──
 // On the target GPU, ANY code-text change in these shaders
@@ -1816,7 +1832,7 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
     + (crack ? DRAW_FRAG_CRACK_DARKEN : '')
     + (shadowMap ? DRAW_FRAG_SHADOWMAP_APPLY : '')
     + (pbr ? (layerMat ? (gm ? gmRewritePbrChunk(PBR_POINTS_APPLY_LAYERMAT_GLSL) : PBR_POINTS_APPLY_LAYERMAT_GLSL) : PBR_POINTS_APPLY_GLSL) : '')
-    + DRAW_FRAG_TAIL;
+    + (pbr ? DRAW_FRAG_TAIL_PBR : DRAW_FRAG_TAIL);
   // Age free curve (B4): the opacity target's evaluation
   // swaps to the free curve while the variant stands. The
   // replace target is the stock call, verbatim, occurring

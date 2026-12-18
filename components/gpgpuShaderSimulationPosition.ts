@@ -1011,10 +1011,32 @@ const POS_FRAG_PARTICLE_RULES_LIVE_PINNED_SEGMENT = /* glsl */ `
 // configuration the gate leaves open. In a scene without
 // parked particles the test never fires and the output is
 // the stock computation.
+//
+// Overlap with the spawn gate (FIX-R2-GS-PARKED, review 2
+// GS-2): the two guards are NOT disjoint. The gate itself
+// parks an unreleased particle on this same sentinel, so on
+// the single frame the release threshold crosses its hash
+// the loaded position is the sentinel AND the gate has set
+// spawnActivating — an unconditional hold would capture
+// that frame, the shared respawn block would never be
+// reached, and from the next frame on the gate no longer
+// parks the particle while the hold keeps returning the
+// sentinel: it could never activate. The hold therefore
+// yields while spawnActivating stands, and the release
+// frame falls through to exactly the stock trajectory
+// (advection / projection / tail on the sentinel, then the
+// respawn block's wholesale placement). While burst = 1
+// the gate never stands and spawnActivating stays false,
+// so the hold's coverage of that configuration is
+// unchanged; a state-cache parked texel below the gate's
+// thresholds is not activating and stays held.
 const POS_FRAG_PARKED_HOLD_SEGMENT = /* glsl */ `
     // Parked hold (GS-06 plan A, item 2): the sentinel
-    // position is written back verbatim, age frozen.
-    if (pos == vec3(0.0, -99999.0, 0.0)) {
+    // position is written back verbatim, age frozen. The
+    // spawn gate's release frame is exempt (FIX-R2-GS-
+    // PARKED): while spawnActivating stands, the particle
+    // falls through to the shared respawn block instead.
+    if (!spawnActivating && pos == vec3(0.0, -99999.0, 0.0)) {
       gl_FragColor = vec4(0.0, -99999.0, 0.0, age);
       return;
     }

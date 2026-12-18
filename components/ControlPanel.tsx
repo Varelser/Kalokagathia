@@ -21,6 +21,7 @@ import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { ControlPanelProps } from './controlPanelTypes';
 import type { ShellEdgeState, ShellHoverEdge } from './AppRootLayout';
 import { useControlPanelState } from './useControlPanelState';
+import { NodeGraphWindowHostContext, useNodeGraphWindowHost } from './useNodeGraphWindowHost';
 import { toggleFullscreen } from '../lib/platformFeatures';
 import { encodeConfigPayload } from '../lib/shareLink';
 import { getUserParameters } from '../lib/userParameters';
@@ -52,6 +53,8 @@ import {
   type UiVisualDensity,
 } from '../lib/uiAppearance';
 import { setUiLanguageNow, t as tShell } from '../lib/i18n';
+import { OPEN_SETTINGS_EVENT, type OpenSettingsEventDetail } from './transportStream';
+import { shouldRaiseEdgeOnFocus, useFocusHandoff } from '../lib/edgeFocus';
 import {
   loadWorkspaces,
   saveWorkspaces,
@@ -432,6 +435,16 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     setConfig,
   });
 
+  // Unit U3: host side of the node graph's separate window.
+  // Kept here (not in the Play tab) so the bridge survives
+  // tab switches and a folded sheet while the window is open.
+  const nodeGraphWindowHost = useNodeGraphWindowHost({
+    config,
+    isPublicLibrary,
+    updateConfig,
+    updateMotionArray,
+  });
+
   const selectTier = (tier: PanelTier) => {
     setPanelTier(tier);
     if (!getTabsForTier(tier).some((tab) => tab.id === activeTab)) {
@@ -498,6 +511,24 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // setSettingsOpen.)
   const settingsOpen = props.shell.settingsOpen;
   const setSettingsOpen = props.shell.onSettingsOpenChange;
+  // U2: open the settings page at a row from outside the deck (the
+  // transport band's stream-settings link dispatches
+  // OPEN_SETTINGS_EVENT; same window-event pattern as open-palette).
+  const [settingsJump, setSettingsJump] = React.useState<{ anchor: string; nonce: number } | null>(null);
+  React.useEffect(() => {
+    const onOpenSettings = (event: Event) => {
+      const detail = (event as CustomEvent<OpenSettingsEventDetail>).detail;
+      if (detail?.anchor) setSettingsJump({ anchor: detail.anchor, nonce: Date.now() });
+      setSettingsOpen(true);
+    };
+    window.addEventListener(OPEN_SETTINGS_EVENT, onOpenSettings);
+    return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpenSettings);
+  }, [setSettingsOpen]);
+  // A jump request belongs to one opening: once the page closes (by
+  // any path), an ordinary reopen starts at its default pane again.
+  React.useEffect(() => {
+    if (!settingsOpen) setSettingsJump(null);
+  }, [settingsOpen]);
   const baselineRef = React.useRef<{ id: string | null; snap: Record<string, unknown> } | null>(null);
   const baselineTransRef = React.useRef(false);
   React.useEffect(() => {
@@ -936,7 +967,12 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
       props.shell.onEdgeHoverChange(edge, false);
     },
     onPointerDown: () => { if (hoverCapable()) setDeckHover(true); },
-    onFocusCapture: () => { setDeckFocus(true); props.shell.onEdgeHoverChange(edge, true); },
+    onFocusCapture: (e) => {
+      setDeckFocus(true);
+      // R6 F-01: focus on a stowed strip must not open the edge (that would
+      // unmount the focused button); Enter/Space opens it via onOpen.
+      if (shouldRaiseEdgeOnFocus(edge, e.target as Element)) props.shell.onEdgeHoverChange(edge, true);
+    },
     onBlurCapture: (e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) { setDeckFocus(false); props.shell.onEdgeHoverChange(edge, false); } },
   });
   // B-11 completion (same unmount gap as the mouse-leave note
@@ -972,6 +1008,12 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // UI prototype stage 1 / A: the sheet renders while effectively open
   // (pinned isOpen OR hovered / transiently opened, root-computed).
   const sheetVisible = sheetOpen;
+  // R6 F-02: hand focus to a stable control when the focused one unmounts.
+  useFocusHandoff(edges.header, '[data-mg-edge="header"]', 'top-collapse', 'top-expand');
+  useFocusHandoff(edges.rail, '[data-mg-edge="rail"]', 'rail-collapse', 'rail-expand');
+  useFocusHandoff(edges.shelf, '[data-mg-edge="shelf"]', 'shelf-close', 'shelf-open');
+  useFocusHandoff(sheetVisible, '[data-mg-edge="sheet"]', null, 'sheet-toggle');
+  useFocusHandoff(settingsOpen, '[data-testid="settings-page"]', null, 'top-settings');
   // The 詳細 control in the transport reports hover for the sheet edge,
   // so resting on it opens the sheet (desktop; the root ignores hover
   // below 641px). It carries its own data-mg-edge so the root's
@@ -1117,6 +1159,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   }, [sheetOpen, sheetHeightVh, activeTab, deckMode, reportSheetAutoHeight]);
 
   return (
+    <NodeGraphWindowHostContext.Provider value={nodeGraphWindowHost}>
     <div
       data-font={uiFont ?? undefined}
       data-density={uiDensity}
@@ -1458,6 +1501,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         isPlaying={props.isPlaying}
         isPublicLibrary={isPublicLibrary}
         onCopyStream={() => { void handleCopyStream(); }}
+        onOpen={() => props.shell.onOpenEdge('transport', 'pointer')}
         onRandomize={props.onRandomize}
         onReset={props.onReset}
         onToggleExpanded={() => (sheetOpen ? closeSheet() : openSheet())}
@@ -1516,8 +1560,10 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
           onRevealCatalogEntry={handleSettingsRevealEntry}
           onRevealKey={handleSettingsRevealKey}
           onRevealSection={handleSettingsRevealSection}
+          jumpRequest={settingsJump}
         />
       )}
     </div>
+    </NodeGraphWindowHostContext.Provider>
   );
 };

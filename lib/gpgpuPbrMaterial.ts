@@ -343,7 +343,7 @@ export function pbrEnvSharp(d: V3, sunDir: V3): V3 {
   const sun = vScale([1, 0.95, 0.88], Math.pow(sd, 900) * 22 + Math.pow(sd, 90) * 1.6 + Math.pow(sd, 7) * 0.28);
   const strip1 = Math.pow(Math.max(vDot(d, vNorm([-0.45, 0.75, 0.35])), 0), 24) * 2.4;
   const strip2 = Math.pow(Math.max(vDot(d, vNorm([0.8, 0.15, -0.4])), 0), 90) * 3.6;
-  const az = Math.atan2(d[2], d[0]);
+  const az = (d[0] === 0 && d[2] === 0) ? 0 : Math.atan2(d[2], d[0]);
   const cl = pbrEnvNoise(az * 2.2 + 3, d[1] * 7) * pbrEnvNoise(az * 5 - 1, d[1] * 13 + 2);
   const cloudBand = smoothstep(0.05, 0.35, d[1]) * (1 - smoothstep(0.45, 0.8, d[1]));
   base = vAdd(base, vScale([0.16, 0.16, 0.17], cl * cloudBand));
@@ -499,6 +499,10 @@ vec3 kaloPbrSunDir() {
   float l = length(uPbrLightPos);
   return l > 0.001 ? uPbrLightPos / l : vec3(0.0, 1.0, 0.0);
 }
+vec3 kaloPbrSafeNorm(vec3 v) {
+  float l = length(v);
+  return l > 1e-6 ? v / l : vec3(0.0, 1.0, 0.0);
+}
 vec3 kaloPbrEnvSharp(vec3 d) {
   float up = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
   vec3 base = mix(vec3(0.02, 0.02, 0.022), vec3(0.50, 0.53, 0.60), pow(up, 1.8));
@@ -506,7 +510,7 @@ vec3 kaloPbrEnvSharp(vec3 d) {
   vec3 sun = vec3(1.0, 0.95, 0.88) * (pow(sd, 900.0) * 22.0 + pow(sd, 90.0) * 1.6 + pow(sd, 7.0) * 0.28);
   float strip1 = pow(max(dot(d, normalize(vec3(-0.45, 0.75, 0.35))), 0.0), 24.0) * 2.4;
   float strip2 = pow(max(dot(d, normalize(vec3(0.8, 0.15, -0.4))), 0.0), 90.0) * 3.6;
-  float az = atan(d.z, d.x);
+  float az = (d.x == 0.0 && d.z == 0.0) ? 0.0 : atan(d.z, d.x);
   float cl = kaloPbrEnvNoise(vec2(az * 2.2 + 3.0, d.y * 7.0)) * kaloPbrEnvNoise(vec2(az * 5.0 - 1.0, d.y * 13.0 + 2.0));
   float cloudBand = smoothstep(0.05, 0.35, d.y) * (1.0 - smoothstep(0.45, 0.8, d.y));
   base += vec3(0.16, 0.16, 0.17) * cl * cloudBand;
@@ -604,7 +608,7 @@ float kaloPbrLightFalloff(float dist, float radius) {
 // kernel does the same at its shade site). Every other
 // uniform is read directly, exactly as before.
 vec3 kaloPbrShadeM(vec3 N, vec3 worldPos, vec3 lmBaseColor, float lmMetallic, float lmRoughness, float lmEnvIntensity) {
-  vec3 V = normalize(cameraPosition - worldPos);
+  vec3 V = kaloPbrSafeNorm(cameraPosition - worldPos);
   vec3 toLight = uPbrLightPos - worldPos;
   float dist = length(toLight);
   vec3 L = dist > 0.0001 ? toLight / dist : vec3(0.0, 1.0, 0.0);
@@ -614,7 +618,7 @@ vec3 kaloPbrShadeM(vec3 N, vec3 worldPos, vec3 lmBaseColor, float lmMetallic, fl
   vec3 col = vec3(0.0);
   float ndl = dot(N, L);
   if (ndl > 0.0 && atten > 0.0) {
-    vec3 H = normalize(L + V);
+    vec3 H = kaloPbrSafeNorm(L + V);
     float ndv = max(dot(N, V), 0.0001);
     float ndh = max(dot(N, H), 0.0);
     float vdh = max(dot(V, H), 0.0);
@@ -670,7 +674,7 @@ export const PBR_POINTS_APPLY_GLSL = /* glsl */ `    { // PBR material (PBR-1): 
       pbrVm[0][0], pbrVm[1][0], pbrVm[2][0],
       pbrVm[0][1], pbrVm[1][1], pbrVm[2][1],
       pbrVm[0][2], pbrVm[1][2], pbrVm[2][2]);
-    vec3 pbrN = normalize(pbrWorldFromView * pbrNView);
+    vec3 pbrN = kaloPbrSafeNorm(pbrWorldFromView * pbrNView);
     col = kaloPbrShade(pbrN, vWorldPos);
     }
 `;
@@ -691,7 +695,7 @@ export const PBR_POINTS_APPLY_LAYERMAT_GLSL = /* glsl */ `    { // PBR material 
       pbrVm[0][0], pbrVm[1][0], pbrVm[2][0],
       pbrVm[0][1], pbrVm[1][1], pbrVm[2][1],
       pbrVm[0][2], pbrVm[1][2], pbrVm[2][2]);
-    vec3 pbrN = normalize(pbrWorldFromView * pbrNView);
+    vec3 pbrN = kaloPbrSafeNorm(pbrWorldFromView * pbrNView);
     vec3 lmBase = vLayerMatOn > 0.5 ? vLayerBaseColor : uPbrBaseColor;
     float lmMetal = vLayerMatOn > 0.5 ? vLayerScalars.x : uPbrMetallic;
     float lmRough = vLayerMatOn > 0.5 ? vLayerScalars.y : uPbrRoughness;
@@ -705,7 +709,7 @@ export const PBR_GEOM_APPLY_GLSL = /* glsl */ `    // PBR material (PBR-1): the 
     // shaded by the Principled BSDF core, replacing the stock
     // colour sum; the crack / shadow-map / opacity stages below
     // still apply on top of the result.
-    col = kaloPbrShade(normalize(vWorldNormal), vWorldPos);
+    col = kaloPbrShade(kaloPbrSafeNorm(vWorldNormal), vWorldPos);
 `;
 
 // ── WGSL chunk (WebGPU route; consumed by PBR-2) ────────────
@@ -751,6 +755,11 @@ fn kaloPbrSunDir(p: KaloPbrParams) -> vec3f {
   if (l > 0.001) { return p.lightPos / l; }
   return vec3f(0.0, 1.0, 0.0);
 }
+fn kaloPbrSafeNorm(v: vec3f) -> vec3f {
+  let l = length(v);
+  if (l > 1e-6) { return v / l; }
+  return vec3f(0.0, 1.0, 0.0);
+}
 fn kaloPbrEnvSharp(d: vec3f, sunDir: vec3f) -> vec3f {
   let up = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
   var base = mix(vec3f(0.02, 0.02, 0.022), vec3f(0.50, 0.53, 0.60), pow(up, 1.8));
@@ -758,7 +767,8 @@ fn kaloPbrEnvSharp(d: vec3f, sunDir: vec3f) -> vec3f {
   let sun = vec3f(1.0, 0.95, 0.88) * (pow(sd, 900.0) * 22.0 + pow(sd, 90.0) * 1.6 + pow(sd, 7.0) * 0.28);
   let strip1 = pow(max(dot(d, normalize(vec3f(-0.45, 0.75, 0.35))), 0.0), 24.0) * 2.4;
   let strip2 = pow(max(dot(d, normalize(vec3f(0.8, 0.15, -0.4))), 0.0), 90.0) * 3.6;
-  let az = atan2(d.z, d.x);
+  var az = 0.0;
+  if (d.x != 0.0 || d.z != 0.0) { az = atan2(d.z, d.x); }
   let cl = kaloPbrEnvNoise(vec2f(az * 2.2 + 3.0, d.y * 7.0)) * kaloPbrEnvNoise(vec2f(az * 5.0 - 1.0, d.y * 13.0 + 2.0));
   let cloudBand = smoothstep(0.05, 0.35, d.y) * (1.0 - smoothstep(0.45, 0.8, d.y));
   base += vec3f(0.16, 0.16, 0.17) * cl * cloudBand;
@@ -851,7 +861,7 @@ fn kaloPbrLightFalloff(dist: f32, radius: f32) -> f32 {
   return x * x;
 }
 fn kaloPbrShade(p: KaloPbrParams, N: vec3f, worldPos: vec3f, camPos: vec3f) -> vec3f {
-  let V = normalize(camPos - worldPos);
+  let V = kaloPbrSafeNorm(camPos - worldPos);
   let toLight = p.lightPos - worldPos;
   let dist = length(toLight);
   var L = vec3f(0.0, 1.0, 0.0);
@@ -862,7 +872,7 @@ fn kaloPbrShade(p: KaloPbrParams, N: vec3f, worldPos: vec3f, camPos: vec3f) -> v
   var col = vec3f(0.0);
   let ndl = dot(N, L);
   if (ndl > 0.0 && atten > 0.0) {
-    let H = normalize(L + V);
+    let H = kaloPbrSafeNorm(L + V);
     let ndv = max(dot(N, V), 0.0001);
     let ndh = max(dot(N, H), 0.0);
     let vdh = max(dot(V, H), 0.0);

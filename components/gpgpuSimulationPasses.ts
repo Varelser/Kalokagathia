@@ -153,6 +153,18 @@ function clearMeshSdfMultiUniforms(uniforms: Record<string, { value: unknown }>)
 
 // Particle Life matrix cache: the flat uniform array only changes when
 // preset / species / seed change, so avoid reallocating it every frame.
+let neutralWhiteTexture: THREE.DataTexture | null = null;
+function getNeutralWhiteTexture(): THREE.DataTexture {
+  if (!neutralWhiteTexture) {
+    neutralWhiteTexture = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+    neutralWhiteTexture.minFilter = THREE.NearestFilter;
+    neutralWhiteTexture.magFilter = THREE.NearestFilter;
+    neutralWhiteTexture.generateMipmaps = false;
+    neutralWhiteTexture.needsUpdate = true;
+  }
+  return neutralWhiteTexture;
+}
+
 let plMatrixCacheKey = '';
 let plMatrixCacheValue: Float32Array | null = null;
 function resolveParticleLifeMatrix(config: ParticleConfig): Float32Array {
@@ -2147,11 +2159,15 @@ export function runSimulationPasses(args: {
     // the handover runs exactly on the step the drive
     // handed a supply over.
     if (velSimMat.uniforms.uSpawnKinBirthVelTex) velSimMat.uniforms.uSpawnKinBirthVelTex.value = args.spawnKinBirthVelTex ?? null;
-    if (velSimMat.uniforms.uSpawnKinBirthEnabled) velSimMat.uniforms.uSpawnKinBirthEnabled.value = !!args.spawnKinBirthVelTex && spawnKinActive(config);
+    if (velSimMat.uniforms.uSpawnKinBirthEnabled) velSimMat.uniforms.uSpawnKinBirthEnabled.value = !!args.spawnKinBirthVelTex && spawnKinActive(config) && !vellum.active && !rigidActive && !args.suppressGroupKill;
     if (velSimMat.uniforms.uOrcaSupplyTex) velSimMat.uniforms.uOrcaSupplyTex.value = args.orcaSupplyTex ?? null;
     if (velSimMat.uniforms.uOrcaSupplyEnabled) velSimMat.uniforms.uOrcaSupplyEnabled.value = !!args.orcaSupplyTex && resolveCrowdOrca(config).active;
-    // CROWD-BEHAVIOR stage 2: the multiplier bake.
-    if (velSimMat.uniforms.uCrowdBehaviorTex) velSimMat.uniforms.uCrowdBehaviorTex.value = args.crowdBehaviorTex ?? null;
+    // CROWD-BEHAVIOR stage 2: the multiplier bake. S2-24:
+    // the variant reads the texture unconditionally, so
+    // before the bake supplies one the read must be neutral
+    // (white = multiplier 1, no modulation), not black
+    // (multiplier 0). A shared 1x1 white texture stands in.
+    if (velSimMat.uniforms.uCrowdBehaviorTex) velSimMat.uniforms.uCrowdBehaviorTex.value = args.crowdBehaviorTex ?? getNeutralWhiteTexture();
     // Rule velocity effects (action vocabulary expansion,
     // GPU consumption stage): the carrier texture + enable,
     // resolved like the live pair — the tail's block runs
@@ -2890,7 +2906,7 @@ export function runSimulationPasses(args: {
     // the respawn override runs exactly on the step the
     // drive handed a supply over.
     if (posSimMat.uniforms.uSpawnKinBirthTex) posSimMat.uniforms.uSpawnKinBirthTex.value = args.spawnKinBirthPosTex ?? null;
-    if (posSimMat.uniforms.uSpawnKinBirthEnabled) posSimMat.uniforms.uSpawnKinBirthEnabled.value = !!args.spawnKinBirthPosTex && spawnKinActive(config);
+    if (posSimMat.uniforms.uSpawnKinBirthEnabled) posSimMat.uniforms.uSpawnKinBirthEnabled.value = !!args.spawnKinBirthPosTex && spawnKinActive(config) && !vellum.active && !rigidActive && !args.suppressGroupKill;
     if (posSimMat.uniforms.uRuleLiveTex) posSimMat.uniforms.uRuleLiveTex.value = args.ruleLiveTex ?? null;
     // Merged supply (stage 2 texture-unit follow-up): the
     // live reads' y scale while the bound REP texture is the

@@ -1,6 +1,7 @@
 import React from 'react';
 import type * as THREE from 'three';
 import { AppScene } from './AppScene';
+import { AppErrorBoundary } from './AppErrorBoundary';
 import { CpuFallbackScene } from './CpuFallbackScene';
 import { setCpuFallbackSetting, useCpuFallback } from '../lib/cpuFallback';
 import { bootSafeMode, resetSafeMode, useSafeMode } from '../lib/safeMode';
@@ -445,6 +446,22 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     document.addEventListener('pointermove', onPointerMove, { passive: true });
     return () => document.removeEventListener('pointermove', onPointerMove);
   }, [handleEdgeHoverChange]);
+  // TOUCH-TRANSPORT-FIX (unit 4): a transport bar opened by a tap
+  // (≥641px on a touch device: a phone in landscape, a tablet) has no
+  // reliable mouseleave to fold it. A touch / pen press outside the
+  // transport and the sheet folds it through the usual 320ms delayed
+  // close — the same path a mouse leave takes. Mouse input is ignored
+  // here, so the desktop hover behaviour is unchanged.
+  React.useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse' || !edgeHoverRef.current.transport) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('[data-mg-edge="transport"], [data-mg-edge="sheet"]')) return;
+      handleEdgeHoverChange('transport', false);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [handleEdgeHoverChange]);
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -832,6 +849,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
         className="mg-scene-freeze"
         style={frozenSceneSize ? { width: frozenSceneSize.width, height: frozenSceneSize.height } : undefined}
       >
+      <AppErrorBoundary label="scene">
       {cpuFallback.active || safeMode.step.fallback ? (
         <CpuFallbackScene
           config={displayConfig}
@@ -856,6 +874,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
           pointCloudCaptureRef={pointCloudCaptureRef}
         />
       )}
+      </AppErrorBoundary>
       <AppComparePreview
         audioRef={audioRef}
         compareConfig={compareConfig}
@@ -874,6 +893,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
       <ControlPanelHud />
     </div>
     {panelReady && (
+      <AppErrorBoundary label="deck" placement="bottom">
       <React.Suspense fallback={null}>
         <ControlPanel
           {...controlPanelProps}
@@ -901,6 +921,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
           }}
         />
       </React.Suspense>
+      </AppErrorBoundary>
     )}
     {/* UI prototype stage 1 / C: the transport stream host renders
         nothing; it owns the canvas recorder and publishes its

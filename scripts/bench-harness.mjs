@@ -80,15 +80,16 @@ const round4 = (n) => Math.round(n * 10000) / 10000;
 
 export function computeStats(samples, warmupOptions = {}) {
   const { samples: kept, warmup } = applyWarmupDiscard(samples, warmupOptions);
-  const clean = kept.filter((n) => typeof n === 'number' && Number.isFinite(n));
+  const clean = kept.filter((n) => typeof n === 'number' && Number.isFinite(n) && n > 0);
   if (clean.length === 0) {
-    throw new Error('no finite numeric samples');
+    throw new Error('no positive finite numeric samples');
   }
   // Dropped samples are reported, not silently swallowed: count is
   // the number actually measured, inputCount what was handed in.
-  // dropped counts only the non-finite samples inside the measured
-  // interval (after the warmup discard); a non-finite sample inside
-  // the discarded head is accounted in warmup.discardedFrames, so
+  // dropped counts only the non-finite / non-positive samples
+  // inside the measured interval (after the warmup discard); a
+  // non-finite or non-positive sample inside the discarded head is
+  // accounted in warmup.discardedFrames, so
   // the identity inputCount = count + dropped +
   // warmup.discardedFrames holds. With no warmup requested the
   // values are exactly the pre-warmup ones.
@@ -362,7 +363,7 @@ export function main(argv = process.argv.slice(2)) {
   }
 
   if (record.samples.dropped > 0) {
-    console.error(`bench-harness: warning: dropped ${record.samples.dropped} of ${record.samples.inputCount} samples (non-finite or non-numeric)`);
+    console.error(`bench-harness: warning: dropped ${record.samples.dropped} of ${record.samples.inputCount} samples (non-finite, non-numeric or non-positive)`);
   }
 
   const text = `${JSON.stringify(record, null, 2)}\n`;

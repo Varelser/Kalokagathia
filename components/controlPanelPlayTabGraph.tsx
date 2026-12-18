@@ -52,6 +52,7 @@ import { importMeshFileToObjText, MESH_OBJ_TEXT_MAX_CHARS } from '../lib/csgMesh
 import { checkWatertightGate } from '../lib/csgGate';
 import { CsgFreeformEditor } from './csgFreeformEditor';
 import { ShapeAuthorHostRow } from './ShapeAuthorHostRow';
+import { useNodeGraphWindowHostContext } from './useNodeGraphWindowHost';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { DeterministicRenderControls } from './controlPanelPlayTabRender';
 import { SectionTitle } from './controlPanelPlayTabShared';
@@ -143,8 +144,18 @@ export const GraphSection: React.FC<{
   updateConfig: ControlPanelContentProps['updateConfig'];
   updateMotionArray?: ControlPanelContentProps['updateMotionArray'];
   isPublicLibrary: boolean;
-}> = ({ config, updateConfig, updateMotionArray, isPublicLibrary }) => {
+  /** Canvas height in px (the panel keeps 668; the separate
+   *  window grows it with the window). */
+  canvasHeight?: number;
+  /** Rendered inside NodeGraphWindow: no pop-out controls. */
+  embeddedInGraphWindow?: boolean;
+}> = ({ config, updateConfig, updateMotionArray, isPublicLibrary, canvasHeight = 668, embeddedInGraphWindow = false }) => {
   const t = useT();
+  // Separate window (unit U3). The host bridge lives in
+  // ControlPanel (it must outlive this tab); here we only
+  // read its state. Absent (null) outside ControlPanel.
+  const windowHostFromContext = useNodeGraphWindowHostContext();
+  const windowHost = embeddedInGraphWindow ? null : windowHostFromContext;
   const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
   const [layout, setLayout] = React.useState(() =>
     loadGraphLayout(typeof window !== 'undefined' ? window.localStorage : undefined),
@@ -189,6 +200,9 @@ export const GraphSection: React.FC<{
     setLayout({ ...DEFAULT_GRAPH_LAYOUT });
     saveGraphLayout(window.localStorage, { ...DEFAULT_GRAPH_LAYOUT });
   };
+
+  const windowButtonClass =
+    'px-3 py-1 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30';
 
   const selectClass =
     'w-full bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40';
@@ -646,11 +660,36 @@ export const GraphSection: React.FC<{
       <p className="text-[11px] leading-relaxed text-white/45 mb-4">
         {t('play.graph.nodeGraphDescription')}
       </p>
+      {windowHost && (
+        <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
+          {windowHost.notice === 'blocked' && !windowHost.open && (
+            <span className="flex-1 text-[10px] leading-relaxed text-amber-200/80">{t('graph.nodeWindow.popupBlocked')}</span>
+          )}
+          {!windowHost.open && (
+            <button onClick={windowHost.openWindow} className={windowButtonClass}>
+              {t('graph.nodeWindow.openWindow')}
+            </button>
+          )}
+        </div>
+      )}
+      {windowHost?.open ? (
+        <div className="rounded border border-white/20 bg-white/5 px-4 py-3">
+          <p className="text-[12px] font-bold text-white/90">{t('graph.nodeWindow.windowOpenTitle')}</p>
+          <p className="mt-1 text-[11px] leading-relaxed text-white/55">
+            {t('graph.nodeWindow.windowOpenNote')}
+          </p>
+          <div className="mt-2 flex gap-2">
+            <button onClick={windowHost.focusWindow} className={windowButtonClass}>{t('graph.nodeWindow.focusWindow')}</button>
+            <button onClick={windowHost.closeWindow} className={windowButtonClass}>{t('graph.nodeWindow.closeWindow')}</button>
+          </div>
+        </div>
+      ) : (
+      <>
       <div
         ref={canvasRef}
         className="relative w-full overflow-hidden rounded-2xl border border-white/10"
         style={{
-          height: 668,
+          height: canvasHeight,
           backgroundImage: 'radial-gradient(circle, rgba(255,255,255,0.13) 1px, transparent 1px)',
           backgroundSize: '22px 22px',
           backgroundColor: 'rgba(255,255,255,0.02)',
@@ -744,6 +783,8 @@ export const GraphSection: React.FC<{
           {t('play.graph.resetLayout')}
         </button>
       </div>
+      </>
+      )}
       {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">{t('play.graph.publicLibraryNote')}</p>}
     </section>
   );

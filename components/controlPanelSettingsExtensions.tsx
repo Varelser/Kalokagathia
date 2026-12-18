@@ -5,6 +5,7 @@ import { Toggle } from './controlPanelPartsInputs';
 import { useT, useUiLanguage } from '../lib/i18n';
 import { DEFAULT_CONFIG } from '../lib/appStateConfigDefaults';
 import {
+  EXTENSION_PERSIST_FAILED_MESSAGE,
   registerExtensionPackage,
   removeExtension,
   setExtensionEnabled,
@@ -107,7 +108,7 @@ export const SettingsExtensionsSection: React.FC<{
               <div className="mt-1.5 flex flex-wrap gap-4">
                 <button
                   type="button"
-                  onClick={() => setExtensionEnabled(record.manifest.id, !record.enabled)}
+                  onClick={() => setLoadErrors(setExtensionEnabled(record.manifest.id, !record.enabled) ? [] : [EXTENSION_PERSIST_FAILED_MESSAGE])}
                   className="text-xs text-white/70 underline-offset-4 hover:text-white"
                 >
                   {record.enabled ? t('settings.extDisable') : t('settings.extEnable')}
@@ -121,7 +122,7 @@ export const SettingsExtensionsSection: React.FC<{
                 </button>
                 <button
                   type="button"
-                  onClick={() => removeExtension(record.manifest.id)}
+                  onClick={() => setLoadErrors(removeExtension(record.manifest.id) ? [] : [EXTENSION_PERSIST_FAILED_MESSAGE])}
                   className="text-xs text-white/70 underline-offset-4 hover:text-white"
                 >
                   {t('settings.extRemove')}

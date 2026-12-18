@@ -167,6 +167,75 @@ export const TransportStreamStripIndicator: React.FC<{ stream: TransportStreamSt
     </span>
   ) : null;
 
+/* U2 (2026-12-17, isolated copy): the capture settings (FPS /
+ * Bitrate) are values chosen occasionally before a recording, not a
+ * performance operation, so they move from the band's stream row to
+ * the settings page (環境 › S2 export defaults, anchor `env-stream`,
+ * reached by the settings search). The selectors stay defined in this
+ * module, beside the state they write (the host's external store);
+ * the settings page renders them. The band row keeps the record
+ * actions and shows the current values as a link that opens the
+ * settings page at that row through the window event below (the same
+ * kalokagathia:* event pattern the chrome uses for the palette and
+ * cinema mode). Nothing is persisted: FPS / Bitrate remain the
+ * hook's session state, so no new storage key is added. */
+export const STREAM_SETTINGS_ANCHOR = 'env-stream';
+export const OPEN_SETTINGS_EVENT = 'kalokagathia:open-settings';
+export interface OpenSettingsEventDetail { anchor: string }
+
+export const openStreamSettings = () => {
+  window.dispatchEvent(new CustomEvent<OpenSettingsEventDetail>(OPEN_SETTINGS_EVENT, { detail: { anchor: STREAM_SETTINGS_ANCHOR } }));
+};
+
+/** The capture settings selectors (FPS / Bitrate), rendered by the
+ *  settings page. Locked while recording (the band never offered
+ *  them mid-recording either: the recorder reads them at start). */
+export const TransportStreamCaptureSettings: React.FC<{ stream: TransportStreamState | null }> = ({ stream }) => {
+  if (!stream) return null;
+  if (!stream.canRecord) {
+    return (
+      <p className="text-[11px] tracking-wider text-yellow-400/80">
+        MediaRecorder not supported in this browser. Try Chrome or Firefox.
+      </p>
+    );
+  }
+  const locked = stream.isRecording;
+  return (
+    <div data-testid="settings-stream-capture" className={locked ? 'pointer-events-none opacity-50' : ''} aria-disabled={locked || undefined}>
+      <div className="mb-3 flex flex-wrap items-center gap-x-1 gap-y-1">
+        <span className="mr-1.5 w-16 text-[10px] uppercase tracking-widest font-medium text-white/65">FPS</span>
+        {([24, 30, 60] as const).map((fps) => (
+          <button
+            key={fps}
+            type="button"
+            data-testid={`settings-stream-fps-${fps}`}
+            disabled={locked}
+            onClick={() => stream.setStreamFps(fps)}
+            className={textOption(stream.streamFps === fps)}
+          >
+            {fps}
+          </button>
+        ))}
+      </div>
+      <div className="mb-3 flex flex-wrap items-center gap-x-1 gap-y-1">
+        <span className="mr-1.5 w-16 text-[10px] uppercase tracking-widest font-medium text-white/65">Bitrate</span>
+        {([4, 8, 16] as const).map((mb) => (
+          <button
+            key={mb}
+            type="button"
+            data-testid={`settings-stream-bitrate-${mb}`}
+            disabled={locked}
+            onClick={() => stream.setBitrate(mb)}
+            className={textOption(stream.bitrate === mb)}
+          >
+            {mb} Mb
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 /** The inline stream controls that replace the macro strip while expanded. */
 export const TransportStreamRow: React.FC<{ stream: TransportStreamState; onCopyObsUrl: () => void }> = ({ stream, onCopyObsUrl }) => {
   if (!stream.canRecord) {
@@ -179,24 +248,17 @@ export const TransportStreamRow: React.FC<{ stream: TransportStreamState; onCopy
   return (
     <div data-testid="transport-stream-row" className="mg-macro-scroll flex min-w-0 flex-1 items-center gap-4 overflow-x-auto px-1">
       {!stream.isRecording && (
-        <>
-          <div className="flex shrink-0 items-center gap-1">
-            <span className="mr-0.5 text-[9px] uppercase tracking-[0.14em] text-white/35">FPS</span>
-            {([24, 30, 60] as const).map((fps) => (
-              <button key={fps} type="button" onClick={() => stream.setStreamFps(fps)} className={textOption(stream.streamFps === fps)}>
-                {fps}
-              </button>
-            ))}
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <span className="mr-0.5 text-[9px] uppercase tracking-[0.14em] text-white/35">Bitrate</span>
-            {([4, 8, 16] as const).map((mb) => (
-              <button key={mb} type="button" onClick={() => stream.setBitrate(mb)} className={textOption(stream.bitrate === mb)}>
-                {mb} Mb
-              </button>
-            ))}
-          </div>
-        </>
+        // U2: the current capture settings as a link into the settings
+        // page (the selectors live there now) — the path stays one click.
+        <button
+          type="button"
+          data-testid="transport-stream-settings"
+          onClick={openStreamSettings}
+          className={textOption(false)}
+          title="Capture settings (FPS / Bitrate) — Settings › S2"
+        >
+          {stream.streamFps} fps · {stream.bitrate} Mb
+        </button>
       )}
       {!stream.isRecording ? (
         <button

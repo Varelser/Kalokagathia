@@ -9,7 +9,8 @@ import {
   normalizeSequenceDriveStrengthOverride,
   normalizeSequenceTransitionEasing,
 } from './appStateConfig';
-import { getHydratedPayload } from './storageDb';
+import { getHydratedPayload, LS_MIRROR_MAX_CHARS } from './storageDb';
+import { expandPresetConfig } from './presetLibraryPersist';
 import { sanitizeUserParameters } from './userParameters';
 
 declare const __LIBRARY_SCOPE__: string | undefined;
@@ -22,7 +23,8 @@ export const QUERY_LIBRARY_SCOPE = typeof window !== 'undefined'
   : undefined;
 export const LIBRARY_SCOPE = (QUERY_LIBRARY_SCOPE ?? __LIBRARY_SCOPE__) === 'public' ? 'public' : 'private';
 
-const MAX_LOCAL_STORAGE_PAYLOAD_CHARS = 4_000_000;
+// R3-PERSIST H3: shared with the writers (storageDb / presetLibraryPersist).
+const MAX_LOCAL_STORAGE_PAYLOAD_CHARS = LS_MIRROR_MAX_CHARS;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -67,7 +69,7 @@ function normalizePersistedPreset(item: Partial<PresetRecord> & { id: string; na
   const record: PresetRecord = {
     id: item.id,
     name: item.name,
-    config: normalizeConfig(item.config),
+    config: normalizeConfig(expandPresetConfig(item.config)),
     createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
     updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : new Date().toISOString(),
   };

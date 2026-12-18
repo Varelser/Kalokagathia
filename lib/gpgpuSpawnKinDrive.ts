@@ -54,7 +54,7 @@ import { LIVE_RULE_SPAWN_BIT } from './gpgpuParticleRulesLive';
 import { spawnCollideQualifies, type SpawnCollideColliderSlice } from './gpgpuSpawnCollide';
 
 export type SpawnKinDriveConfigSlice = Pick<ParticleConfig,
-  'gpgpuSpawnKinEnabled' | 'gpgpuSpawnKinMaxTotal' | 'gpgpuSpawnKinPerTrigger' | 'gpgpuSpawnKinMaxGeneration' | 'gpgpuSpawnKinOnDeath' | 'gpgpuSpawnKinOnCollision' | 'gpgpuBounceRadius' | 'gpgpuSdfEnabled' | 'gpgpuSdfShape' | 'gpgpuSdfX' | 'gpgpuSdfY' | 'gpgpuSdfZ' | 'gpgpuSdfSize' | 'gpgpuSeed'>;
+  'gpgpuSpawnKinEnabled' | 'gpgpuSpawnKinMaxTotal' | 'gpgpuSpawnKinPerTrigger' | 'gpgpuSpawnKinMaxGeneration' | 'gpgpuSpawnKinOnDeath' | 'gpgpuSpawnKinOnCollision' | 'gpgpuBounceRadius' | 'gpgpuSdfEnabled' | 'gpgpuSdfShape' | 'gpgpuSdfX' | 'gpgpuSdfY' | 'gpgpuSdfZ' | 'gpgpuSdfSize' | 'gpgpuSeed' | 'gpgpuAgeMax'>;
 
 /** Frames between two drive cycles while the drive stands.
  *  The readbacks are the cost being throttled; the value is
@@ -64,6 +64,18 @@ export const SPAWN_KIN_DRIVE_CADENCE = 4;
 /** An age drop larger than this (seconds of age) between
  *  two cycles reads as a death + respawn, not as ageing. */
 export const SPAWN_KIN_DEATH_AGE_DROP = 0.5;
+
+/** S2-22: the death threshold scales with the age span —
+ *  a quarter of it, capped at the legacy constant. At the
+ *  default span (8) the cap binds and the behaviour is
+ *  exactly the legacy one; below a span of 2 the scaled
+ *  threshold keeps the detection reachable at all. A
+ *  non-positive or non-finite span falls back to the
+ *  legacy constant. */
+export function spawnKinDeathAgeDrop(ageMax: number): number {
+  if (!Number.isFinite(ageMax) || ageMax <= 0) return SPAWN_KIN_DEATH_AGE_DROP;
+  return Math.min(SPAWN_KIN_DEATH_AGE_DROP, ageMax / 4);
+}
 
 export interface SpawnKinDriveState {
   readonly capacity: number;
@@ -171,7 +183,7 @@ export function runSpawnKinDriveCycle(
   for (let i = 0; i < capacity; i++) {
     const age = pos[i * 4 + 3];
     const prev = state.prevAges[i];
-    if (prev >= 0 && !state.justBorn.has(i) && age < prev - SPAWN_KIN_DEATH_AGE_DROP) {
+    if (prev >= 0 && !state.justBorn.has(i) && age < prev - spawnKinDeathAgeDrop(config.gpgpuAgeMax)) {
       deaths.push(i);
     }
   }

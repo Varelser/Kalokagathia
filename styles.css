@@ -207,22 +207,24 @@
    stays 24px tall for the hit area (the old one was 18px). Desktop
    only: the <=640px block keeps its 28px touch thumb for every range.
    The selectors carry the extra class, so they win over the shared
-   .mg-deck input[type="range"] rules without !important. */
+   .mg-deck input[type="range"] rules without !important.
+   Unit 5 (slider refinement): the macro keeps its tick form but now
+   reads the shared slider tokens (--_rest / --_fill / --_ring, set per
+   state on the input by the shared slider block below), so its line
+   greys, hover / focus / disabled steps and the dotted focus outline
+   are the same as every other deck slider. The fill still comes from
+   --mg-fill (inline), so the value read-out is unchanged. The shared
+   thumb's border-image line is switched off here (the track draws it). */
 @media (min-width: 641px) {
   .mg-deck input[type="range"].mg-macro-range {
     height: 24px;
-    background: transparent;
     cursor: ew-resize;
-    outline: none;
   }
+  .mg-deck input[type="range"].mg-macro-range:disabled { cursor: not-allowed; }
   .mg-deck input[type="range"].mg-macro-range::-webkit-slider-runnable-track {
     height: 1px;
     border-radius: 0;
-    background: linear-gradient(to right, rgba(255, 255, 255, 0.85) var(--mg-fill, 0%), rgba(255, 255, 255, 0.18) var(--mg-fill, 0%));
-  }
-  .mg-deck input[type="range"].mg-macro-range:hover::-webkit-slider-runnable-track,
-  .mg-deck input[type="range"].mg-macro-range:focus-visible::-webkit-slider-runnable-track {
-    background: linear-gradient(to right, rgba(255, 255, 255, 1) var(--mg-fill, 0%), rgba(255, 255, 255, 0.32) var(--mg-fill, 0%));
+    background: linear-gradient(to right, var(--_fill) var(--mg-fill, 0%), var(--_rest) var(--mg-fill, 0%));
   }
   .mg-deck input[type="range"].mg-macro-range::-webkit-slider-thumb {
     -webkit-appearance: none;
@@ -230,46 +232,48 @@
     width: 2px;
     height: 12px;
     margin-top: -5.5px;
-    border-radius: 0;
-    background: #ffffff;
     border: 0;
+    border-radius: 0;
+    border-image-source: none;
+    background: var(--_ring);
     box-shadow: none;
-    transition: height 120ms ease, margin-top 120ms ease;
+    transition: height 120ms ease, margin-top 120ms ease, background-color 120ms ease;
   }
-  .mg-deck input[type="range"].mg-macro-range:hover::-webkit-slider-thumb,
-  .mg-deck input[type="range"].mg-macro-range:active::-webkit-slider-thumb,
+  .mg-deck input[type="range"].mg-macro-range:hover:not(:disabled)::-webkit-slider-thumb,
+  .mg-deck input[type="range"].mg-macro-range:active:not(:disabled)::-webkit-slider-thumb,
   .mg-deck input[type="range"].mg-macro-range:focus-visible::-webkit-slider-thumb {
     height: 16px;
     margin-top: -7.5px;
   }
-  .mg-deck input[type="range"].mg-macro-range:focus-visible {
-    outline: 1px dotted rgba(255, 255, 255, 0.6);
-    outline-offset: 2px;
-  }
   .mg-deck input[type="range"].mg-macro-range::-moz-range-track {
     height: 1px;
     border-radius: 0;
-    background: rgba(255, 255, 255, 0.18);
+    background: var(--_rest);
   }
   .mg-deck input[type="range"].mg-macro-range::-moz-range-progress {
     height: 1px;
-    background: rgba(255, 255, 255, 0.85);
+    background: var(--_fill);
   }
   .mg-deck input[type="range"].mg-macro-range::-moz-range-thumb {
     width: 2px;
     height: 12px;
-    border-radius: 0;
-    background: #ffffff;
     border: 0;
+    border-radius: 0;
+    border-image-source: none;
+    background: var(--_ring);
+    box-shadow: none;
+  }
+  /* Binary mono: pure white fill over a 35% rest line, as before. */
+  .mg-deck[data-mono="binary"] input[type="range"].mg-macro-range::-webkit-slider-runnable-track {
+    background: linear-gradient(to right, #ffffff var(--mg-fill, 0%), rgba(255, 255, 255, 0.35) var(--mg-fill, 0%));
   }
 }
-.mg-deck[data-mono="binary"] input[type="range"].mg-macro-range::-webkit-slider-runnable-track {
-  background: linear-gradient(to right, #ffffff var(--mg-fill, 0%), rgba(255, 255, 255, 0.35) var(--mg-fill, 0%));
-}
-.mg-deck[data-mono="binary"] input[type="range"].mg-macro-range::-webkit-slider-thumb {
-  width: 2px; height: 12px; margin-top: -5.5px;
-  background: #ffffff; border: 0;
-}
+/* TOUCH-TRANSPORT-FIX (unit 4): every width. A touch that starts on a
+   macro slider belongs to the slider (MacroStrip drives it by pointer
+   events), so the browser must not claim it as a pan of the overflow-x
+   row and cancel the pointer stream. A pan starting on a label or gap
+   still scrolls the row. No effect on mouse input. */
+.mg-deck input[type="range"].mg-macro-range { touch-action: none; }
 
 @keyframes mg-stopped-blink {
   0%, 100% { opacity: 1; }
@@ -316,51 +320,167 @@
    hover #262626) + 14px white round thumb, border 0. The mobile block at
    the end of this file owns small screens (28px touch thumb), so this
    block is min-width:641px only. WebKit + Mozilla selectors cover Chrome
-   and Safari (WebKit) and Firefox. */
-@media (min-width: 641px) {
-  .mg-deck input[type="range"] {
-    -webkit-appearance: none;
-    appearance: none;
-    height: 18px;
-    background: transparent;
-    opacity: 1;
-    cursor: pointer;
-  }
-  .mg-deck input[type="range"]::-webkit-slider-runnable-track {
-    height: 4px;
-    border-radius: 9999px;
-    background: #171717;
-  }
-  .mg-deck input[type="range"]:hover::-webkit-slider-runnable-track,
-  .mg-deck input[type="range"]:focus-visible::-webkit-slider-runnable-track {
-    background: #262626;
-  }
-  .mg-deck input[type="range"]::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 14px;
-    height: 14px;
-    margin-top: -5px;
-    border-radius: 9999px;
-    background: #ffffff;
-    border: 0;
-  }
-  .mg-deck input[type="range"]::-moz-range-track {
-    height: 4px;
-    border-radius: 9999px;
-    background: #171717;
-  }
-  .mg-deck input[type="range"]:hover::-moz-range-track,
-  .mg-deck input[type="range"]:focus-visible::-moz-range-track {
-    background: #262626;
-  }
-  .mg-deck input[type="range"]::-moz-range-thumb {
-    width: 14px;
-    height: 14px;
-    border-radius: 9999px;
-    background: #ffffff;
-    border: 0;
-  }
+   and Safari (WebKit) and Firefox.
+   Superseded by Unit 5 (2026-12-17): the shared slider block that
+   follows now covers every width; the anatomy above is history only. */
+/* Unit 5 (slider refinement, E variant "dot trail"): one slider family
+   for every deck range input, replacing the 4px pill track + solid 14px
+   knob of Phase 2.
+   - Anatomy: the rail is a row of small dots (3.2px across, 8px pitch,
+     drawn on the track from its left edge, so the dots never move while
+     dragging) and the thumb is a solid white dot larger than the rail
+     dots (rest 9.5px, hover / focus 11.8px, drag 9.5px + 1px halo ring).
+     Dots left of the thumb are bright white; dots right of it are
+     greyed. Both halves come from the same white dot row: the thumb's
+     border-image (outset 100vw each side, clipped by the input's
+     overflow) lays a black veil of --_dim alpha over the right half, so
+     every slider shows its filled part without any markup, inline style
+     or script. The left half of the veil is transparent.
+   - Sizes are unchanged: input 18px tall, thumb box 14px (the small-
+     screen block below raises both via --mg-range-h / --mg-range-k to
+     32px / 28px, as before), so the hit area and the grab box are kept.
+     The dots themselves stay 3.2px / 8px on small screens; only the
+     thumb dot scales with the thumb box (--_kr).
+   - States step through greys only: hover / keyboard focus lift the
+     dots to full white and enlarge the thumb dot, dragging (:active)
+     adds a halo ring around the thumb dot, keyboard focus adds a 1px
+     dotted outline (replacing the browser's blue ring), disabled drops
+     the dots and thumb to 8-28% white with a not-allowed cursor.
+   - Tokens live on .mg-deck (binary mono overrides them further down);
+     the per-state values are handed to the pseudo-elements through
+     --_dot / --_dim / --_pin / --_halo / --_sep / --_kr on the input.
+     --_rest / --_fill / --_ring stay defined because the macro sliders
+     (.mg-macro-range, above) still read them: they are not part of E.
+   - opacity stays 1 so per-site utilities (opacity-50 / opacity-70)
+     keep being neutralised as before; every site looks the same. */
+.mg-deck {
+  --mg-range-rest: rgba(255, 255, 255, 0.18);
+  --mg-range-rest-hover: rgba(255, 255, 255, 0.30);
+  --mg-range-rest-disabled: rgba(255, 255, 255, 0.08);
+  --mg-range-fill: rgba(255, 255, 255, 0.80);
+  --mg-range-fill-hover: #ffffff;
+  --mg-range-fill-disabled: rgba(255, 255, 255, 0.26);
+  --mg-range-ring: rgba(255, 255, 255, 0.85);
+  --mg-range-ring-hover: #ffffff;
+  --mg-range-ring-disabled: rgba(255, 255, 255, 0.28);
+  --mg-range-focus: rgba(255, 255, 255, 0.55);
+  /* E: dot row colour, black-veil alpha over the unfilled half (the
+     greyed dot = dot colour x (1 - dim)), thumb dot colour, halo ring
+     colour, separation ring colour (binary mono only). */
+  --mg-dot: rgba(255, 255, 255, 0.90);
+  --mg-dot-hover: #ffffff;
+  --mg-dot-disabled: rgba(255, 255, 255, 0.26);
+  --mg-dim: 0.66;
+  --mg-dim-hover: 0.55;
+  --mg-dim-disabled: 0.69;
+  --mg-pin: #ffffff;
+  --mg-pin-disabled: rgba(255, 255, 255, 0.28);
+  --mg-halo: rgba(255, 255, 255, 0.45);
+  --mg-sep: transparent;
+}
+.mg-deck input[type="range"] {
+  --mg-range-h: 18px;
+  --mg-range-k: 14px;
+  --_rest: var(--mg-range-rest);
+  --_fill: var(--mg-range-fill);
+  --_ring: var(--mg-range-ring);
+  --_dot: var(--mg-dot);
+  --_dim: var(--mg-dim);
+  --_pin: var(--mg-pin);
+  --_halo: transparent;
+  --_sep: var(--mg-sep);
+  --_kr: calc(var(--mg-range-k) * 0.34);
+  -webkit-appearance: none;
+  appearance: none;
+  height: var(--mg-range-h);
+  background: transparent;
+  border-radius: 0; /* per-site rounded-lg would round only the focus outline */
+  opacity: 1;
+  cursor: pointer;
+  overflow: hidden;
+  outline: none;
+}
+.mg-deck input[type="range"]:hover,
+.mg-deck input[type="range"]:focus-visible {
+  --_rest: var(--mg-range-rest-hover);
+  --_fill: var(--mg-range-fill-hover);
+  --_ring: var(--mg-range-ring-hover);
+  --_dot: var(--mg-dot-hover);
+  --_dim: var(--mg-dim-hover);
+  --_kr: calc(var(--mg-range-k) * 0.42);
+}
+.mg-deck input[type="range"]:active {
+  --_rest: var(--mg-range-rest-hover);
+  --_fill: var(--mg-range-fill-hover);
+  --_ring: var(--mg-range-ring-hover);
+  --_dot: var(--mg-dot-hover);
+  --_dim: var(--mg-dim-hover);
+  --_halo: var(--mg-halo);
+  --_kr: calc(var(--mg-range-k) * 0.34);
+}
+.mg-deck input[type="range"]:focus-visible {
+  outline: 1px dotted var(--mg-range-focus);
+  outline-offset: 2px;
+}
+.mg-deck input[type="range"]:disabled {
+  --_rest: var(--mg-range-rest-disabled);
+  --_fill: var(--mg-range-fill-disabled);
+  --_ring: var(--mg-range-ring-disabled);
+  --_dot: var(--mg-dot-disabled);
+  --_dim: var(--mg-dim-disabled);
+  --_pin: var(--mg-pin-disabled);
+  --_halo: transparent;
+  --_kr: calc(var(--mg-range-k) * 0.34);
+  cursor: not-allowed;
+}
+/* The dot row: one white dot per 8px tile, anchored at the track's left
+   edge (first dot centre 4px in; the thumb centre travels from 7px). */
+.mg-deck input[type="range"]::-webkit-slider-runnable-track {
+  height: var(--mg-range-k);
+  border: 0;
+  border-radius: 0;
+  background: radial-gradient(circle at 4px 50%, var(--_dot) 1.5px, transparent 1.7px) 0 0 / 8px 100% repeat-x;
+}
+/* The thumb box is transparent; its background paints the thumb dot
+   (plus the optional separation and halo rings) and its border-image
+   paints the veil over the unfilled half. */
+.mg-deck input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: var(--mg-range-k);
+  height: var(--mg-range-k);
+  margin-top: 0;
+  border: 0 solid transparent;
+  border-radius: 0;
+  background:
+    radial-gradient(circle at 50% 50%, var(--_pin) var(--_kr), transparent calc(var(--_kr) + 0.7px)),
+    radial-gradient(circle at 50% 50%, var(--_sep) calc(var(--_kr) + 1px), transparent calc(var(--_kr) + 1.5px)),
+    radial-gradient(circle at 50% 50%, transparent calc(var(--_kr) + 1.2px), var(--_halo) calc(var(--_kr) + 1.7px), var(--_halo) calc(var(--_kr) + 2.1px), transparent calc(var(--_kr) + 2.5px));
+  box-shadow: none;
+  border-image: linear-gradient(90deg, transparent 50%, rgba(0, 0, 0, var(--_dim)) 0) 0 1 / 0 100vw / 0 100vw;
+}
+.mg-deck input[type="range"]::-moz-range-track {
+  height: var(--mg-range-k);
+  border: 0;
+  border-radius: 0;
+  background: radial-gradient(circle at 4px 50%, var(--_dot) 1.5px, transparent 1.7px) 0 0 / 8px 100% repeat-x;
+}
+.mg-deck input[type="range"]::-moz-range-progress {
+  background: transparent;
+}
+.mg-deck input[type="range"]::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--mg-range-k);
+  height: var(--mg-range-k);
+  border: 0 solid transparent;
+  border-radius: 0;
+  background:
+    radial-gradient(circle at 50% 50%, var(--_pin) var(--_kr), transparent calc(var(--_kr) + 0.7px)),
+    radial-gradient(circle at 50% 50%, var(--_sep) calc(var(--_kr) + 1px), transparent calc(var(--_kr) + 1.5px)),
+    radial-gradient(circle at 50% 50%, transparent calc(var(--_kr) + 1.2px), var(--_halo) calc(var(--_kr) + 1.7px), var(--_halo) calc(var(--_kr) + 2.1px), transparent calc(var(--_kr) + 2.5px));
+  box-shadow: none;
+  border-image: linear-gradient(90deg, transparent 50%, rgba(0, 0, 0, var(--_dim)) 0) 0 1 / 0 100vw / 0 100vw;
 }
 
 /* Phase 2: View Transitions, deck-scoped. The root — including the
@@ -953,39 +1073,13 @@
   /* Sliders: enlarge the effective hit area and thumb without changing
      desktop density (this block is small-screen only). The track stays
      visually thin via the runnable-track rules. */
+  /* Unit 5: the same slider family as desktop (1px split line + ring
+     thumb, see the shared slider block); only the sizes change here —
+     32px input and 28px thumb box, as before. */
   .mg-deck input[type="range"] {
-    height: 32px;
+    --mg-range-h: 32px;
+    --mg-range-k: 28px;
     min-height: 32px;
-    cursor: pointer;
-  }
-  .mg-deck input[type="range"]::-webkit-slider-runnable-track {
-    height: 4px;
-    border-radius: 9999px;
-    background: rgba(255, 255, 255, 0.25);
-  }
-  .mg-deck input[type="range"]::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 28px;
-    height: 28px;
-    margin-top: -12px;
-    border-radius: 9999px;
-    background: #fff;
-    border: 1px solid rgba(0, 0, 0, 0.35);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
-  }
-  .mg-deck input[type="range"]::-moz-range-track {
-    height: 4px;
-    border-radius: 9999px;
-    background: rgba(255, 255, 255, 0.25);
-  }
-  .mg-deck input[type="range"]::-moz-range-thumb {
-    width: 28px;
-    height: 28px;
-    border-radius: 9999px;
-    background: #fff;
-    border: 1px solid rgba(0, 0, 0, 0.35);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
   }
 
   /* --- 3. Overlays outside the deck move clear of the sheet -------------
@@ -1170,19 +1264,32 @@
   [class~="border-white/40"], [class~="border-white/45"], [class~="border-white/50"],
   [class~="border-white/60"], [class~="border-white/70"], [class~="border-white/85"]
 ) { border-color: #ffffff; }
-.mg-deck[data-mono="binary"] input[type="range"]::-webkit-slider-runnable-track { background: #ffffff; }
-.mg-deck[data-mono="binary"] input[type="range"]:hover::-webkit-slider-runnable-track,
-.mg-deck[data-mono="binary"] input[type="range"]:focus-visible::-webkit-slider-runnable-track { background: #ffffff; }
-.mg-deck[data-mono="binary"] input[type="range"]::-webkit-slider-thumb {
-  width: 10px; height: 10px; margin-top: -3px;
-  background: #000000; border: 2px solid #ffffff;
-}
-.mg-deck[data-mono="binary"] input[type="range"]::-moz-range-track { background: #ffffff; }
-.mg-deck[data-mono="binary"] input[type="range"]:hover::-moz-range-track,
-.mg-deck[data-mono="binary"] input[type="range"]:focus-visible::-moz-range-track { background: #ffffff; }
-.mg-deck[data-mono="binary"] input[type="range"]::-moz-range-thumb {
-  width: 10px; height: 10px;
-  background: #000000; border: 2px solid #ffffff;
+/* Unit 5 (E): binary mono snaps the slider tokens to pure black / white —
+   white dots on both sides of the thumb (no veil, so no grey), a white
+   thumb dot set off from the dots by a black ring, and a white halo
+   ring while dragging. Disabled cannot step down in grey here, so it
+   keeps the same look and shows the not-allowed cursor only. */
+.mg-deck[data-mono="binary"] {
+  --mg-range-rest: #ffffff;
+  --mg-range-rest-hover: #ffffff;
+  --mg-range-rest-disabled: #ffffff;
+  --mg-range-fill: #ffffff;
+  --mg-range-fill-hover: #ffffff;
+  --mg-range-fill-disabled: #ffffff;
+  --mg-range-ring: #ffffff;
+  --mg-range-ring-hover: #ffffff;
+  --mg-range-ring-disabled: #ffffff;
+  --mg-range-focus: #ffffff;
+  --mg-dot: #ffffff;
+  --mg-dot-hover: #ffffff;
+  --mg-dot-disabled: #ffffff;
+  --mg-dim: 0;
+  --mg-dim-hover: 0;
+  --mg-dim-disabled: 0;
+  --mg-pin: #ffffff;
+  --mg-pin-disabled: #ffffff;
+  --mg-halo: #ffffff;
+  --mg-sep: #000000;
 }
 
 /* --- HUD on bright scenes (stage 4 handover) ------------------------------
@@ -1253,6 +1360,21 @@
     height: 16px;
     margin: 4px 12px 6px;
     border-top-color: rgba(255, 255, 255, 0.14);
+  }
+  /* TOUCH-STRIP-TARGET (cause-fix finding 2): on a touch-primary device
+     (>=641px, no hover) the 16px stowed strip is too thin to aim at, so a
+     transparent 44px-tall tap face extends up from the strip. It is a
+     pseudo-element of the strip, so a tap on it is a click on the strip
+     (the pointer-type-gated onClick opens the bar). Mouse input
+     (hover: hover and pointer: fine) never matches. */
+  @media (pointer: coarse), (hover: none) {
+    .mg-deck .mg-transportbar.mg-edge-stowed { position: relative; }
+    .mg-deck .mg-transportbar.mg-edge-stowed::before {
+      content: "";
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      height: 44px;
+    }
   }
 }
 

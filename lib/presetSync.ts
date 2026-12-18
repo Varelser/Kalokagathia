@@ -32,7 +32,7 @@
 // deletions since the last sync, and are sent as tombstones.
 
 import { normalizeConfig } from './appStateConfig';
-import { compactPresetRecord } from './presetLibraryPersist';
+import { compactPresetRecord, expandPresetConfig } from './presetLibraryPersist';
 import type { PresetRecord } from '../types';
 
 export const SYNC_STORAGE_KEY = 'kalokagathia.sync.v1';
@@ -174,7 +174,7 @@ export function mergePulledPresets(
     const normalized: PresetRecord = {
       id: rec.id,
       name: rec.name,
-      config: normalizeConfig(rec.config),
+      config: normalizeConfig(expandPresetConfig(rec.config)),
       createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : remoteUpdatedAt,
       updatedAt: remoteUpdatedAt,
     };

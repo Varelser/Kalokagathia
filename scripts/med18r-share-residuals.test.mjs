@@ -76,6 +76,7 @@ const extractBody = (src, startIdx) => {
       'rec', 'cancelled', 'shareHandledHashRef', 'sharePendingRef', 'shareHash',
       'setPresets', 'applyConfigMorph', 'presetBlendDuration', 'applyPresetDeclarations',
       'isSharedView', 'shareSceneEdited', 'requestSceneAutoRotationReset',
+      'safeApplySharedConfig', 'notifyShareFailure',
       body,
     );
     fn(
@@ -87,6 +88,8 @@ const extractBody = (src, startIdx) => {
       () => opts.shared !== false,
       () => opts.edited === true,
       () => { state.resets += 1; },
+      (config, apply) => { apply(config); return true; },
+      () => {},
     );
     return state;
   };
@@ -105,7 +108,7 @@ const extractBody = (src, startIdx) => {
 
   // The retry vehicle: the share effect re-runs when `presets` changes.
   check('share effect still re-runs on presets changes (the retry path)',
-    app.includes('presets, setPresets, shareHash]'));
+    app.includes('presets, setLibraryNotice, setPresets, shareHash]'));
 
   // -------------------------------------------------------------------------
   // Part D (2026-12-14 fix): the late-application guards, as behaviour.
@@ -185,12 +188,12 @@ const extractBody = (src, startIdx) => {
   check('the pending record captures the scene when the wait begins',
     app.includes('sharePendingRef.current = { hash: shareHash, scene: latestConfigRef.current }'));
   const localIdx = app.indexOf('const local = presets.find');
-  const localMorphIdx = app.indexOf('applyConfigMorph(local.config', localIdx);
+  const localMorphIdx = app.indexOf('safeApplySharedConfig(local.config', localIdx);
   const localGuardIdx = app.indexOf('if (shareSceneEdited())', localIdx);
   check('the local-library apply site honours the edit guard before morphing',
     localIdx >= 0 && localGuardIdx > localIdx && localGuardIdx < localMorphIdx);
   const starterIdx = app.indexOf('const hit = starter.presets.find');
-  const starterMorphIdx = app.indexOf('applyConfigMorph(hit.config', starterIdx);
+  const starterMorphIdx = app.indexOf('safeApplySharedConfig(hit.config', starterIdx);
   const starterGuardIdx = app.indexOf('!isSharedView() || shareSceneEdited()', starterIdx);
   check('the starter-library apply site honours both guards before morphing',
     starterIdx >= 0 && starterGuardIdx > starterIdx && starterGuardIdx < starterMorphIdx);

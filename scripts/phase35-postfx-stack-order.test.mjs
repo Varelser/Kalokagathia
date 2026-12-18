@@ -36,7 +36,7 @@ await build({
   stdin: {
     contents: `
       export { getPostFxProfileOrder, normalizePostFxStackOrder, resolvePostFxStackOrder, serializePostFxStackOrder, isProfilePostFxStackOrder, getActivePostFxStageIds, getOrderedActivePostFxStageIds } from './lib/postFxStack.ts';
-      export { POST_FX_STAGE_META } from './lib/postFxStageMeta.ts';
+      export { POST_FX_STAGE_META, postFxStageMeta } from './lib/postFxStageMeta.ts';
       export { DEFAULT_CONFIG } from './lib/appStateConfigDefaults.ts';
     `,
     resolveDir: ROOT, loader: 'ts',
@@ -46,7 +46,7 @@ await build({
 const {
   getPostFxProfileOrder, normalizePostFxStackOrder, resolvePostFxStackOrder,
   serializePostFxStackOrder, isProfilePostFxStackOrder, getActivePostFxStageIds,
-  getOrderedActivePostFxStageIds, POST_FX_STAGE_META, DEFAULT_CONFIG,
+  getOrderedActivePostFxStageIds, POST_FX_STAGE_META, postFxStageMeta, DEFAULT_CONFIG,
 } = await import(pathToFileURL(BUNDLE).href);
 unlinkSync(BUNDLE);
 
@@ -63,6 +63,24 @@ check('profile orders are 31-stage permutations of one set',
 check('meta covers exactly the 31 stages',
   POST_FX_STAGE_META.length === 31
   && POST_FX_STAGE_META.map((m) => m.id).sort().join(',') === [...MANUAL].sort().join(','));
+
+// --- lookup function (PERFECT-TS-POSTFXSTAGEMETA, #431) -------------------
+// The table checks above never call postFxStageMeta(id): a Map
+// built on the wrong key would leave the table intact while the
+// lookup returned undefined for every id. Pin the round-trip:
+// every declared id resolves to the entry itself, and the stages
+// with an order note carry it through the lookup.
+check('lookup returns the entry itself for every stage id',
+  POST_FX_STAGE_META.every((m) => postFxStageMeta(m.id) === m));
+check('lookup returns the declared label for every stage id',
+  POST_FX_STAGE_META.every((m) => postFxStageMeta(m.id)?.label === m.label));
+{
+  const noted = POST_FX_STAGE_META.filter((m) => m.orderNote !== undefined);
+  check('lookup carries the order note for the 5 noted stages',
+    noted.length === 5
+    && noted.every((m) => postFxStageMeta(m.id)?.orderNote === m.orderNote),
+    noted.map((m) => m.id).join(','));
+}
 
 // --- identity with the key unset ----------------------------------------
 check('default config: postFxStackOrder is empty and resolves to the profile order',

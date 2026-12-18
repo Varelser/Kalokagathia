@@ -149,7 +149,7 @@ for (const token of ['struct KaloPbrParams', 'fn kaloPbrDGGX(', 'fn kaloPbrGSchl
   check(`WGSL chunk carries ${token}`, M.PBR_MATERIAL_WGSL.includes(token));
 }
 check('points apply shades the sphere normal', M.PBR_POINTS_APPLY_GLSL.includes('col = kaloPbrShade(pbrN, vWorldPos);'));
-check('geometry apply shades the surface normal', M.PBR_GEOM_APPLY_GLSL.includes('col = kaloPbrShade(normalize(vWorldNormal), vWorldPos);'));
+check('geometry apply shades the surface normal', M.PBR_GEOM_APPLY_GLSL.includes('col = kaloPbrShade(kaloPbrSafeNorm(vWorldNormal), vWorldPos);'));
 
 // ── builder invariance + splice positions ───────────────────
 const stockFrag = M.buildDrawFrag();
@@ -172,7 +172,7 @@ check('geometry: the stock fragment carries no PBR code', !stockGeom.includes('k
 check('geometry: empty options assemble the stock fragment', M.buildGeomFragShader({}) === stockGeom);
 {
   const pbrGeom = M.buildGeomFragShader({ pbr: true });
-  const applyAt = pbrGeom.indexOf('col = kaloPbrShade(normalize(vWorldNormal), vWorldPos);');
+  const applyAt = pbrGeom.indexOf('col = kaloPbrShade(kaloPbrSafeNorm(vWorldNormal), vWorldPos);');
   const outAt = pbrGeom.indexOf('gl_FragColor = vec4(col, uOpacity * vDensityMul);');
   check('geometry: the pbr variant splices the chunk and applies before the output line',
     pbrGeom.includes('uniform vec3 uPbrBaseColor;') && applyAt > 0 && outAt > applyAt,

@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three';
 import { AppBodyScene } from './components/AppBodyScene';
 import { AppModeGate } from './components/AppModeGate';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
+import { safeApplySharedConfig } from './lib/safeApplySharedConfig';
 
 // Phase DK step C: the mode players are split out of the initial bundle.
 // Only the player for the active mode is ever rendered (early returns
@@ -262,6 +264,9 @@ const AppBody: React.FC = () => {
       sharePendingRef.current = null;
     }
     let cancelled = false;
+    const notifyShareFailure = (reason: string) => {
+      setLibraryNotice({ tone: 'error', message: `共有リンクの設定を適用できませんでした（${reason}）` });
+    };
     enterSharedView();
     if (parsed.kind === 'config') {
       decodeConfigPayload(parsed.payload).then((data) => {
@@ -269,7 +274,7 @@ const AppBody: React.FC = () => {
         shareHandledHashRef.current = shareHash;
         if (data?.config) {
           requestSceneAutoRotationReset();
-          applyConfigMorph(data.config as unknown as ParticleConfig, presetBlendDuration, null);
+          safeApplySharedConfig(data.config, (c) => applyConfigMorph(c, presetBlendDuration, null), notifyShareFailure);
         }
         // Phase 18 stage 5: bundled declarations become the
         // session-only overlay (never localStorage); exitSharedView
@@ -317,7 +322,7 @@ const AppBody: React.FC = () => {
         return;
       }
       requestSceneAutoRotationReset();
-      applyConfigMorph(local.config, presetBlendDuration, local.id);
+      safeApplySharedConfig(local.config, (c) => applyConfigMorph(c, presetBlendDuration, local.id), notifyShareFailure);
       applyPresetDeclarations(local);
       shareHandledHashRef.current = shareHash;
       sharePendingRef.current = null;
@@ -344,7 +349,7 @@ const AppBody: React.FC = () => {
             }
             setPresets((prev) => (prev.some((preset) => preset.id === hit.id) ? prev : [...prev, hit]));
             requestSceneAutoRotationReset();
-            applyConfigMorph(hit.config, presetBlendDuration, hit.id);
+            safeApplySharedConfig(hit.config, (c) => applyConfigMorph(c, presetBlendDuration, hit.id), notifyShareFailure);
             applyPresetDeclarations(hit);
             shareHandledHashRef.current = shareHash;
             sharePendingRef.current = null;
@@ -373,7 +378,7 @@ const AppBody: React.FC = () => {
             sharePendingRef.current = null;
             setPresets((prev) => (prev.some((preset) => preset.id === rec.id) ? prev : [...prev, rec]));
             requestSceneAutoRotationReset();
-            applyConfigMorph(rec.config, presetBlendDuration, rec.id);
+            safeApplySharedConfig(rec.config, (c) => applyConfigMorph(c, presetBlendDuration, rec.id), notifyShareFailure);
             applyPresetDeclarations(rec);
           }
           // MED-18R: a catalog miss does not settle the hash. The
@@ -385,7 +390,7 @@ const AppBody: React.FC = () => {
         .catch(() => { /* unknown preset id: keep the default scene */ });
     })();
     return () => { cancelled = true; };
-  }, [applyConfigMorph, isPublicLibraryMode, presetBlendDuration, presets, setPresets, shareHash]);
+  }, [applyConfigMorph, isPublicLibraryMode, presetBlendDuration, presets, setLibraryNotice, setPresets, shareHash]);
 
   if (initialPresetSequenceRef.current === null) {
     initialPresetSequenceRef.current = isPublicLibraryMode
@@ -1020,8 +1025,10 @@ const AppBody: React.FC = () => {
 
 export default function App() {
   return (
-    <AppModeGate appModeParam={AUDIO_BRIDGE_MODE_PARAM} appModeValue={AUDIO_BRIDGE_MODE_VALUE}>
-      <AppBody />
-    </AppModeGate>
+    <AppErrorBoundary label="app" fullscreen>
+      <AppModeGate appModeParam={AUDIO_BRIDGE_MODE_PARAM} appModeValue={AUDIO_BRIDGE_MODE_VALUE}>
+        <AppBody />
+      </AppModeGate>
+    </AppErrorBoundary>
   );
 }

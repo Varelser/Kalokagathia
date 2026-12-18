@@ -908,10 +908,43 @@ export const ControlPanelRail: React.FC<{
 };
 
 /**
+ * TOUCH-TRANSPORT-FIX (unit 4): the rendered thumb width of a
+ * .mg-macro-range, mirroring styles.css — the ≥641px thin-line form
+ * draws a 2px tick, the ≤640px block a 28px touch thumb. A native
+ * range maps its value onto the track minus the thumb, so the touch
+ * mapping below uses the same travel and a tap lands where the thumb
+ * is drawn.
+ */
+const macroThumbPx = (): number => (
+  typeof window !== 'undefined' && window.matchMedia('(min-width: 641px)').matches ? 2 : 28
+);
+/** Touch / pen x → macro position (0..1, the input's 0.01 step). */
+const macroPositionFromClientX = (input: HTMLInputElement, clientX: number): number => {
+  const rect = input.getBoundingClientRect();
+  const thumb = macroThumbPx();
+  const travel = Math.max(1, rect.width - thumb);
+  const raw = (clientX - rect.left - thumb / 2) / travel;
+  return Math.min(1, Math.max(0, Math.round(raw * 100) / 100));
+};
+
+/**
  * The macro mini-sliders for the bottom transport bar: the same eight
  * perceptual macros that used to head the Play tab (lib/macroControls
  * definitions, derived positions, writes through updateConfig), as
  * compact labelled range inputs in one horizontally scrolling row.
+ *
+ * TOUCH-TRANSPORT-FIX (unit 4): on touch / pen the sliders are driven
+ * by pointer events instead of the native range. Native touch handling
+ * left them unusable on phones: at ≥641px (a phone in landscape, a
+ * tablet) the thumb is the 2px × 12px tick, WebKit on iOS only drags a
+ * range from its thumb and ignores taps on the track, and a horizontal
+ * pan that does not start on the thumb scrolls this overflow-x row
+ * instead. Here a tap jumps to the tapped position and a drag follows
+ * the finger (pointer capture), and the native touch default is
+ * cancelled (non-passive touchstart) so the two never fight. Mouse and
+ * keyboard keep the native range untouched (pointerType 'mouse' is
+ * ignored; touchstart never fires for a mouse). A pan that starts on
+ * a label or gap still scrolls the row.
  */
 const MacroStrip: React.FC<{
   config: ParticleConfig;
@@ -943,8 +976,24 @@ const MacroStrip: React.FC<{
     },
     [updateConfig],
   );
+  // TOUCH-TRANSPORT-FIX: the pointer id of the touch / pen drag in
+  // progress (null when none), and the row element for the
+  // non-passive touchstart listener (React registers touchstart as
+  // passive, so its preventDefault would be ignored).
+  const touchDragRef = React.useRef<number | null>(null);
+  const rowRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const row = rowRef.current;
+    if (!row) return undefined;
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.target instanceof Element && event.target.closest('input.mg-macro-range')) event.preventDefault();
+    };
+    row.addEventListener('touchstart', onTouchStart, { passive: false });
+    return () => row.removeEventListener('touchstart', onTouchStart);
+  }, []);
   return (
     <div
+      ref={rowRef}
       data-testid="transport-macros"
       className={`mg-macro-scroll flex min-w-0 flex-1 items-center gap-4 overflow-x-auto px-1 ${isPublicLibrary ? 'pointer-events-none opacity-50' : ''}`}
       title={t('chrome.macroTitle')}
@@ -977,7 +1026,22 @@ const MacroStrip: React.FC<{
               aria-label={`${definition.label} · ${definition.gloss}`}
               aria-valuetext={`${Math.round(position * 100)}%`}
               onChange={(event) => applyMacro(definition.id, Number(event.target.value))}
-              onPointerDown={() => publishHud({ kind: 'value', label: definition.label, value: `${Math.round(position * 100)}%` })}
+              onPointerDown={(event) => {
+                publishHud({ kind: 'value', label: definition.label, value: `${Math.round(position * 100)}%` });
+                // TOUCH-TRANSPORT-FIX: touch / pen only (see MacroStrip).
+                if (event.pointerType === 'mouse') return;
+                const input = event.currentTarget;
+                touchDragRef.current = event.pointerId;
+                try { input.setPointerCapture(event.pointerId); } catch { /* capture is best-effort */ }
+                applyMacro(definition.id, macroPositionFromClientX(input, event.clientX));
+              }}
+              onPointerMove={(event) => {
+                if (touchDragRef.current !== event.pointerId) return;
+                applyMacro(definition.id, macroPositionFromClientX(event.currentTarget, event.clientX));
+              }}
+              onPointerUp={(event) => { if (touchDragRef.current === event.pointerId) touchDragRef.current = null; }}
+              onPointerCancel={(event) => { if (touchDragRef.current === event.pointerId) touchDragRef.current = null; }}
+              onLostPointerCapture={(event) => { if (touchDragRef.current === event.pointerId) touchDragRef.current = null; }}
               onKeyDown={(event) => {
                 if (!event.shiftKey || (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft' && event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
                 event.preventDefault();
@@ -1025,6 +1089,12 @@ export const ControlPanelTransportBar: React.FC<{
    *  (Not taken in #304-3 — the stream relocation was split off as
    *  unit #310, STREAM-RELOCATE-TO-BAND, which takes it here.) */
   onCopyStream: () => void;
+  /** TOUCH-TRANSPORT-FIX (unit 4): explicit open for a touch / pen tap
+   *  on the stowed strip (the root's openEdge('transport')). Hover-open
+   *  relied on the mouseenter a browser may or may not synthesize for a
+   *  tap; this is the deterministic tap path. Mouse clicks are ignored
+   *  here, so the desktop hover behaviour is unchanged. */
+  onOpen?: () => void;
   onRandomize: () => void;
   onReset: () => void;
   onToggleExpanded: () => void;
@@ -1044,6 +1114,7 @@ export const ControlPanelTransportBar: React.FC<{
   isPublicLibrary,
   open,
   onCopyStream,
+  onOpen,
   onRandomize,
   onReset,
   onToggleExpanded,
@@ -1059,9 +1130,25 @@ export const ControlPanelTransportBar: React.FC<{
   // #304-3 did not take the stream row and split the relocation off
   // as this unit.)
   const stream = useTransportStreamState();
+  // TOUCH-TRANSPORT-FIX: the pointer type of the last press on the
+  // stowed strip, so its click opens the bar for touch / pen only.
+  const stripPointerType = React.useRef<string>('mouse');
   if (!open) {
     return (
-      <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-transportbar ${MG_EDGE_PANEL_CLASS} ${MG_EDGE_STOWED_CLASS} ${mgFadeClass(faded)} flex h-[18px] shrink-0 items-center gap-2 px-3 sm:px-4`}>
+      <div {...fx} style={mgGlassStyle(glossBoost)} className={`mg-edge mg-transportbar ${MG_EDGE_PANEL_CLASS} ${MG_EDGE_STOWED_CLASS} ${mgFadeClass(faded)} flex h-[18px] shrink-0 items-center gap-2 px-3 sm:px-4`}
+        // TOUCH-TRANSPORT-FIX: placed after the spread so this wins
+        // over fx.onPointerDown, which it still calls.
+        onPointerDown={(event) => {
+          stripPointerType.current = event.pointerType;
+          fx.onPointerDown();
+        }}
+        onClick={(event) => {
+          // The strip's own play toggle keeps its single job.
+          if (event.target instanceof Element && event.target.closest('button')) return;
+          if (stripPointerType.current === 'mouse') return;
+          onOpen?.();
+        }}
+      >
         <button
           type="button"
           onClick={togglePlay}

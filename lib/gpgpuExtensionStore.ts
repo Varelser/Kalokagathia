@@ -241,21 +241,33 @@ function readRaw(): string | null {
   }
 }
 
-function writeRaw(raw: string): void {
+/** true = persisted (or there is no storage at all, e.g. Node/SSR, where the
+ *  store is memory-only by design). false = storage exists but the write
+ *  threw (quota exceeded / blocked) — the caller must roll back and report. */
+function writeRaw(raw: string): boolean {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (typeof window === 'undefined' || !window.localStorage) return true;
     window.localStorage.setItem(EXTENSIONS_STORAGE_KEY, raw);
+    return true;
   } catch {
-    /* storage full/blocked: the in-memory list still stands */
+    return false;
   }
 }
+
+export const EXTENSION_PERSIST_FAILED_MESSAGE =
+  'could not save extensions to browser storage (quota exceeded or storage blocked); the change was not applied';
 
 let records: ExtensionRecord[] = parseExtensionRecords(readRaw());
 const listeners = new Set<() => void>();
 
-function emit(): void {
-  writeRaw(serializeExtensionRecords(records));
+/** Apply `next` only if it can be persisted. On a write failure the
+ *  in-memory list is left exactly as it was (memory never diverges from
+ *  storage) and false is returned; listeners are notified only on success. */
+function commit(next: ExtensionRecord[]): boolean {
+  if (!writeRaw(serializeExtensionRecords(next))) return false;
+  records = next;
   for (const l of listeners) l();
+  return true;
 }
 
 export function getExtensionRecords(): readonly ExtensionRecord[] {
@@ -271,11 +283,10 @@ export function getExtensionRecord(id: string): ExtensionRecord | undefined {
  * replaces the record (design D4: versions do not coexist) and
  * always lands disabled — enabling is a separate explicit act.
  */
-export function registerExtension(pkg: ExtensionPackage, contentHash: string): ExtensionRecord {
+export function registerExtension(pkg: ExtensionPackage, contentHash: string): ExtensionRecord | null {
   const record: ExtensionRecord = { manifest: pkg.manifest, items: pkg.items, contentHash, enabled: false };
-  records = [...records.filter((r) => r.manifest.id !== pkg.manifest.id), record];
-  emit();
-  return record;
+  const ok = commit([...records.filter((r) => r.manifest.id !== pkg.manifest.id), record]);
+  return ok ? record : null;
 }
 
 /** Validate then register. On failure nothing is stored and the
@@ -283,23 +294,21 @@ export function registerExtension(pkg: ExtensionPackage, contentHash: string): E
 export function registerExtensionPackage(input: unknown, knownKeys: ReadonlySet<string>): ExtensionValidation & { record?: ExtensionRecord } {
   const v = validateExtensionPackage(input, knownKeys);
   if (!v.ok) return v;
-  return { ...v, record: registerExtension(v.pkg, v.contentHash) };
+  const record = registerExtension(v.pkg, v.contentHash);
+  if (!record) return { ok: false, errors: [EXTENSION_PERSIST_FAILED_MESSAGE] };
+  return { ...v, record };
 }
 
 export function removeExtension(id: string): boolean {
   const next = records.filter((r) => r.manifest.id !== id);
   if (next.length === records.length) return false;
-  records = next;
-  emit();
-  return true;
+  return commit(next);
 }
 
 export function setExtensionEnabled(id: string, enabled: boolean): boolean {
   const idx = records.findIndex((r) => r.manifest.id === id);
   if (idx < 0) return false;
-  records = records.map((r, i) => (i === idx ? { ...r, enabled } : r));
-  emit();
-  return true;
+  return commit(records.map((r, i) => (i === idx ? { ...r, enabled } : r)));
 }
 
 /**

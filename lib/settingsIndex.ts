@@ -35,7 +35,8 @@ import { BASIC_PRIMARY_KEYS } from './basicPrimaryParameters';
 import { DEFAULT_CONFIG } from './appStateConfigDefaults';
 import { AI_PARAM_SPECS } from './aiControlCatalog';
 import { PANEL_TOGGLES } from './panelToggleEntries';
-import { catalogLabel, catalogMatchesSearch, getUiLanguageNow, t as i18nT, type UiLanguage } from './i18n';
+import { catalogLabel, catalogMatchesSearch, getUiLanguageNow, t as i18nT, translate as i18nTranslate, type UiLanguage } from './i18n';
+import { ENV_ROWS, PLAY_SECTION_ENTRIES } from './settingsDeclarations';
 import type { ControlPanelTab } from '../components/controlPanelParts';
 
 export type SettingsPageTab = 'env' | 'global' | 'layer1' | 'layer2' | 'layer3' | 'audio';
@@ -95,15 +96,9 @@ export const catalogRowsForTab = (tab: ControlPanelTab): ParameterCatalogEntry[]
 /** A key the page carries natively on the 環境 tab (S2/S3/B4 rows
  *  that are also catalog rows would double-list; none of the S keys
  *  are catalog rows today, but keep the guard). */
-export const ENV_NATIVE_KEYS = new Set<string>([
-  'exportScale',
-  'exportTransparent',
-  'gpgpuDeterministicMode',
-  'gpgpuDeterministicFps',
-  'deterministicBackgroundMode',
-  'renderQuality',
-  'gpgpuExtensionsEnabled',
-]);
+export const ENV_NATIVE_KEYS = new Set<string>(
+  ENV_ROWS.flatMap((row) => (row.configKey ? [row.configKey] : [])),
+);
 
 /** Owning panel tab guess for a non-catalog key (prefix heuristic;
  *  the reveal lands on the tab and the panel's own reveal pass then
@@ -191,18 +186,28 @@ export const searchSettingsIndex = (
     }));
   const results: SettingsSearchResult[] = [];
 
-  // S-group native keys live on the page itself (環境 tab), even
-  // though they have no catalog row.
-  for (const key of ENV_NATIVE_KEYS) {
-    if (changedOnlyKeys && !changedOnlyKeys.has(key)) continue;
-    if (!hitLower(key)) continue;
+  // Every native row of the 環境 tab (lib/settingsDeclarations ENV_ROWS —
+  // the same table the page renders its anchors from): findable by the
+  // label in either language, an alias, or the config key. The title
+  // is the localized label, never the raw key. Rows that are not config
+  // values (props / localStorage / store state) have no changed-only
+  // state, so the changed-only filter hides them.
+  for (const row of ENV_ROWS) {
+    if (changedOnlyKeys && (!row.configKey || !changedOnlyKeys.has(row.configKey))) continue;
+    const hay = [
+      i18nTranslate('ja', row.labelId),
+      i18nTranslate('en', row.labelId),
+      ...row.aliases,
+      row.configKey ?? '',
+    ].join('\n');
+    if (!hitLower(hay)) continue;
     results.push({
       kind: 'page-row',
-      id: `env:${key}`,
-      title: key,
+      id: row.configKey ? `env:${row.configKey}` : `env:${row.anchor}`,
+      title: i18nT(row.labelId),
       hint: i18nT('settings.hintEnvNative'),
       pageTab: 'env',
-      anchor: `env-${key}`,
+      anchor: row.anchor,
     });
     if (results.length >= limit) return results;
   }
@@ -295,21 +300,7 @@ export const searchSettingsIndex = (
     if (results.length >= limit) return results;
   }
 
-  // The Extensions section lives on this page itself (env tab):
-  // word searches land on its master row (EXT-2).
-  {
-    const words = ['拡張', 'extension', 'プラグイン', 'plugin'];
-    if (hitWords(words)) {
-      results.push({
-        kind: 'page-row',
-        id: 'page:extensions',
-        title: i18nT('settings.extTitle'),
-        hint: i18nT('settings.hintPageRow', { key: 'gpgpuExtensionsEnabled' }),
-        pageTab: 'env',
-        anchor: 'env-gpgpuExtensionsEnabled',
-      });
-    }
-  }
+  // The Extensions master row (env tab, EXT-2) is the b7 row of ENV_ROWS above.
 
   const sectionEntries: { title: string; label: string; tab: ControlPanelTab; words: string[] }[] = [
     { title: i18nT('settings.paramLayersSectionTitle'), label: 'Curves', tab: 'global', words: ['レイヤー', '重ね合わせ', 'ドープシート', 'layer', 'layering', 'dopesheet', 'キーフレーム', 'keyframe', 'トラック', 'track'] },
@@ -329,6 +320,28 @@ export const searchSettingsIndex = (
         label: section.label,
       });
     }
+  }
+
+  // Panel sections with no config key of their own (declared in
+  // lib/settingsDeclarations PLAY_SECTION_ENTRIES). Matched one-way
+  // (the query must be contained in a title / label / word) so short
+  // words do not produce reverse-containment false hits.
+  for (const section of PLAY_SECTION_ENTRIES) {
+    const hay = [
+      i18nTranslate('ja', section.titleId),
+      i18nTranslate('en', section.titleId),
+      section.label,
+      ...section.words,
+    ].join('\n');
+    if (!hitLower(hay)) continue;
+    results.push({
+      kind: 'reveal-section',
+      id: `section:${section.label}`,
+      title: i18nT(section.titleId),
+      hint: i18nT('settings.hintPlaySection'),
+      tab: section.tab,
+      label: section.label,
+    });
   }
 
   return results.slice(0, limit);

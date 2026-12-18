@@ -1285,7 +1285,21 @@ export function buildPbrRenderUniformData(
   // the padW2A slot, free in both struct declarations).
   f[120] = m.sheen; f[121] = m.sheenRoughness;
   f[122] = m.anisotropy; f[123] = m.anisotropyRotation;
-  f[124] = m.iridescence; f[125] = m.iridescenceIor;
+  f[124] = m.iridescence;
+  // #277 (FIX-PBR-IOR-OUTSIDE-CHOKEPOINT): guard the
+  // iridescence IOR at its f32 write, in the same form as
+  // the #196 guard for f[32] (u.ior): judge the value AS
+  // STORED in f32 (Math.fround) and fall back to the
+  // material default 1.3 when it is not finite and
+  // positive. The authoring path clamps this value to
+  // [1, 3] (gpgpuPbrMaterial), but a directly built scene
+  // bypasses that clamp, and the shader-side
+  // max(u.iridescenceIor, 1.0) cannot repair Infinity
+  // (a finite f64 such as 1e39 overflows f32) or NaN.
+  // This unit's claim is limited to u.iridescenceIor as
+  // written into f[125].
+  const iridIorF32 = Math.fround(m.iridescenceIor);
+  f[125] = (Number.isFinite(iridIorF32) && iridIorF32 > 0) ? m.iridescenceIor : 1.3;
   f[126] = m.iridescenceThickness; f[127] = ext.restirTemporal ? 1 : 0;
   // PBR-W2 bundle B block (bytes 528..543): the hair material
   // from the scene, in struct order. Floats 128..131 stay zero

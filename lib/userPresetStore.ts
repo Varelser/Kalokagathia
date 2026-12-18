@@ -1,6 +1,6 @@
 import type { PresetRecord } from '../types';
 import { parsePersistedPresetRecords } from './appStateLibrary';
-import { getHydratedPayload, USER_PRESETS_PAYLOAD_KEY } from './storageDb';
+import { getHydratedPayload, LS_MIRROR_MAX_CHARS, USER_PRESETS_PAYLOAD_KEY } from './storageDb';
 
 /**
  * User presets ("My Presets") — the store for records a visitor saved
@@ -45,7 +45,7 @@ export function checkUserPresetCapacity(records: readonly PresetRecord[]): UserP
     : { ok: true };
 }
 
-const MAX_LOCAL_STORAGE_PAYLOAD_CHARS = 4_000_000;
+const MAX_LOCAL_STORAGE_PAYLOAD_CHARS = LS_MIRROR_MAX_CHARS;
 
 function readLocalStorageRaw(key: string): string | null {
   if (typeof window === 'undefined') return null;

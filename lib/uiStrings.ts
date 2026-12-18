@@ -336,6 +336,11 @@ const UI_STRINGS_SETTINGS = {
   'settings.videoTargetLabel': { ja: '動画の対象', en: 'Video target' },
   'settings.videoTargetCurrent': { ja: '現在の場面', en: 'Current scene' },
   'settings.videoTargetSequence': { ja: 'シーケンス', en: 'Sequence' },
+  'settings.streamTitle': { ja: 'ライブ配信・録画（Live Canvas Stream）', en: 'Live Canvas Stream' },
+  'settings.streamNote': {
+    ja: '録画の開始・停止と OBS URL のコピーは下部の帯（配信アイコン）で行います。ここは録画の FPS とビットレートです。録画中は変更できません。',
+    en: 'Start / stop recording and Copy OBS URL stay in the bottom band (stream icon). This sets the recording FPS and bitrate; locked while recording.',
+  },
   'settings.s2Note': {
     ja: '書き出しの実行そのものは Home タブの書き出し節で行います。ここは既定値だけです。',
     en: 'Exports themselves run from the export section of the Home tab. This is defaults only.',
@@ -3579,6 +3584,32 @@ const UI_STRINGS_GRAPH = {
     en: 'This window is opened from “Open in separate window” in the “Wiring Canvas” on the main screen. Opened on its own it does not link with the main app, so editing is not possible. Close this window and open it again from the main screen.',
   },
   'graph.window.receiving': { ja: 'メイン画面からの構成を受け取っています…', en: 'Receiving the configuration from the main screen…' },
+/* ---- graph: node graph window (NodeGraphWindow / GraphSection, unit U3) ---- */
+  'graph.nodeWindow.documentTitle': { ja: 'Kalokagathia — ノードグラフ', en: 'Kalokagathia — Node Graph' },
+  'graph.nodeWindow.title': { ja: 'Node Graph · ノードグラフ（別ウィンドウ）', en: 'Node Graph (separate window)' },
+  'graph.nodeWindow.notOpened': { ja: 'メイン画面から開かれていません', en: 'Not opened from the main screen' },
+  'graph.nodeWindow.linked': {
+    ja: 'メイン画面と連動中 — こちらの編集は本体へ、その場で反映されます',
+    en: 'Linked with the main screen — edits here are reflected into the main app immediately',
+  },
+  'graph.nodeWindow.connecting': { ja: 'メイン画面と接続しています…', en: 'Connecting to the main screen…' },
+  'graph.nodeWindow.notOpenedNote': {
+    ja: 'このウィンドウは、メイン画面の Play タブ「ノードグラフ」にある「別ウィンドウで開く」から開くものです。単独で開いても本体と連動しないため、編集はできません。このウィンドウを閉じて、メイン画面から開き直してください。',
+    en: 'This window is opened from “Open in separate window” in the Play tab’s “Node Graph” on the main screen. Opened on its own it does not link with the main app, so editing is not possible. Close this window and open it again from the main screen.',
+  },
+  'graph.nodeWindow.receiving': { ja: 'メイン画面からの構成を受け取っています…', en: 'Receiving the configuration from the main screen…' },
+  'graph.nodeWindow.openWindow': { ja: '別ウィンドウで開く', en: 'Open in separate window' },
+  'graph.nodeWindow.popupBlocked': {
+    ja: 'ポップアップがブロックされました。ブラウザのアドレスバー付近でこのサイトのポップアップを許可してから、「別ウィンドウで開く」をもう一度押してください。',
+    en: 'The popup was blocked. Allow popups for this site near the browser address bar, then press “Open in separate window” again.',
+  },
+  'graph.nodeWindow.windowOpenTitle': { ja: 'ノードグラフは別ウィンドウで開いています', en: 'The node graph is open in a separate window' },
+  'graph.nodeWindow.windowOpenNote': {
+    ja: '二重に開かないよう、このパネルでの表示と編集は止めています。別ウィンドウでの編集は本体の構成へその場で反映され、本体側の変更（プリセットの読み込みや他のタブでの編集など）も別ウィンドウへ反映されます。別ウィンドウを閉じると、ここに元の表示が戻ります。',
+    en: 'To avoid opening it twice, display and editing in this panel are paused. Edits in the separate window are reflected into the main configuration immediately, and changes on the main side (such as loading a preset or editing in other tabs) are reflected into the separate window too. Closing the separate window brings the graph back here.',
+  },
+  'graph.nodeWindow.focusWindow': { ja: '別ウィンドウを前面に出す', en: 'Bring the separate window to the front' },
+  'graph.nodeWindow.closeWindow': { ja: '別ウィンドウを閉じる', en: 'Close the separate window' },
 /* ---- graph: csg (csgFreeformEditor) ---- */
   'graph.csg.undoPoint': { ja: '点を1つ戻す', en: 'Undo one point' },
   'graph.csg.closeAndNext': { ja: '図形を閉じて次へ', en: 'Close shape and start next' },
