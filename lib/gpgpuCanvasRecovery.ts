@@ -68,6 +68,36 @@
 //     zero. The bridge clock (frame / substep counts)
 //     restarts with the mount as it always does; only the
 //     sim time is carried.
+//   - the creation retry (#445, FIX-REMOUNT-CONTEXT-
+//     CREATION): the remount's fresh context can be
+//     refused at creation — the rebuilt tree dies before
+//     any C08 part can run, so without a retry the
+//     success path is abandoned at its first link and
+//     the episode falls to the third stage on a scene
+//     that may well have rebuilt seconds later (#444's
+//     identification: one creation attempt 74 ms after
+//     the old context's loss, then no further attempt).
+//     A creation failure reported for the rebuilding
+//     generation is answered inside the same C08
+//     observation window, on the fixed ladder
+//     CANVAS_RECOVERY_CREATION_RETRY_DELAYS_MS: each
+//     retry bumps the snapshot's mountAttempt, which the
+//     layout folds into the scene subtree's key, so the
+//     mount — and with it the creation — is attempted
+//     again for the same generation. The window's own
+//     timer is never re-armed and a retry whose turn
+//     would come at or after the window's deadline is
+//     never scheduled, so when every attempt is refused
+//     the failure determination lands at the window's
+//     original deadline exactly as before the retry
+//     existed. The refusal's browser-internal reason
+//     (the old context's release still pending, or the
+//     GPU process side) could not be separated by
+//     #444's materials; the ladder's span serves both —
+//     a release completes shortly after the old tree is
+//     gone, a process-side refusal can take seconds to
+//     clear — so the fix does not depend on the
+//     separation.
 //
 // What the layer does NOT own: the live config and the
 // preset libraries (they live outside the Canvas and
@@ -100,6 +130,27 @@ import { reportWebglContextRestored } from './gpuDeviceHealth';
  * measure initialisation itself; V1a (#266) may re-fix the
  * value. */
 export const CANVAS_RECOVERY_OBSERVATION_WINDOW_MS = 6000;
+
+/** Delays (ms, each measured from the creation failure it
+ * answers) of the remount creation retries (#445): after
+ * a rebuild's creation is refused, at most this many
+ * re-mounts are asked for, each strictly inside the C08
+ * observation window — a retry whose turn would come at
+ * or after the window's deadline is never scheduled, and
+ * the window's failure determination stays the decider.
+ * With a failure reported at once (the measured refusal
+ * came 74 ms after the old context's loss, #444) the
+ * retries fire at roughly 0.5 / 1.7 / 4.1 s into the
+ * 6 s window: the ladder spans the window because the
+ * refusal's two candidate causes clear on different
+ * scales — the old context's release completes shortly
+ * after its tree is gone, a GPU-process-side refusal can
+ * take seconds. The initial creation is not counted
+ * here: one rebuild makes at most 1 + this many creation
+ * attempts, never an unbounded loop. */
+export const CANVAS_RECOVERY_CREATION_RETRY_DELAYS_MS: readonly number[] = [
+  400, 1_200, 2_400,
+];
 
 /** The recovery deadline (ms from the loss detection) the
  * fixation design fixes as authoritative
@@ -167,6 +218,15 @@ export interface CanvasRecoverySnapshot {
   /** Current scene generation. The layout keys the main
    * scene by this value, so a bump remounts the Canvas. */
   generation: number;
+  /** Mount attempt of the current generation's scene
+   * subtree (#445): 0 for a rebuild's first mount,
+   * bumped by each creation retry. The layout folds it
+   * into the scene subtree's key, so a bump remounts the
+   * subtree — resetting the scene error boundary that
+   * caught the refusal — for a fresh creation attempt of
+   * the same generation. Stays 0 for a generation whose
+   * creation was never refused. */
+  mountAttempt: number;
   /** Loss-episode counter (1-based once the first loss
    * opens). A loss after a *recovered* episode opens a
    * new episode with a fresh attempt; a loss while the
@@ -225,6 +285,12 @@ export interface CanvasRecoveryMachineDeps {
    * generation (the singleton drives this through the
    * snapshot: the generation bump is the request). */
   onRemountRequest?: (generation: number) => void;
+  /** A creation retry re-asks the layout for the mount
+   * (#445): the generation is unchanged; the attempt
+   * distinguishes the new mount from the refused one.
+   * (The singleton drives this through the snapshot's
+   * mountAttempt, like onRemountRequest.) */
+  onRemountRetry?: (generation: number, mountAttempt: number) => void;
   /** The episode closed as recovered: either the first
    * stage restored the current generation while the episode
    * was open, or the rebuild reached C11. */
@@ -300,6 +366,18 @@ export interface CanvasRecoveryMachine {
   noteFrame(generation: number, evidence?: CanvasRecoveryFrameEvidence): void;
   /** The rebuild path itself errored (failure form (a)). */
   noteError(generation: number, message: string): void;
+  /** The rebuilding generation's context creation was
+   * refused (#445): the fresh Canvas died before any C08
+   * part could run. While the C08 observation window
+   * stands, the machine answers on the creation-retry
+   * ladder (each retry bumps mountAttempt, re-asking the
+   * layout for the mount); the window itself is never
+   * extended, and a retry whose turn would come at or
+   * after the window's deadline is never scheduled.
+   * Notes for a retired generation, notes outside the
+   * C08 wait, and a note while a retry is already
+   * pending are ignored. */
+  noteContextCreationFailed(generation: number, message?: string): void;
   /** Register the sim clock owner's own port for a
    * generation (U2c, #262). When the port of the
    * generation a rebuild built registers while a frozen
@@ -346,6 +424,15 @@ export function createCanvasRecoveryMachine(
   let c10Reached = false;
   let failure: CanvasRecoveryFailure | null = null;
   let timer: unknown = null;
+  /** Creation retry (#445): the current rebuild's mount
+   * attempt and spent retries, the pending retry's timer,
+   * and the C08 window's deadline on the machine's clock
+   * (recorded where a rebuild's window is armed; a retry
+   * is scheduled only strictly before it). */
+  let mountAttempt = 0;
+  let creationRetriesUsed = 0;
+  let creationRetryTimer: unknown = null;
+  let c08WindowDeadlineAtMs: number | null = null;
   /** The sim clock owner's registered port (U2c) and the
    * frozen value read through it at the episode's start. */
   let simTimePort: {
@@ -387,6 +474,7 @@ export function createCanvasRecoveryMachine(
     return {
       phase,
       generation,
+      mountAttempt,
       episode,
       canRequestRebuild: phase === 'lost',
       rebuilding: phase === 'rebuilding-c08' || phase === 'rebuilding-frames',
@@ -407,6 +495,28 @@ export function createCanvasRecoveryMachine(
       clearTimer(timer);
       timer = null;
     }
+  };
+
+  /** Creation retry (#445): drop a pending retry. Called
+   * on every exit from the C08 wait (failure determined,
+   * C08 reached, dispose) so a spent rebuild's retry can
+   * never fire into a later state. */
+  const cancelCreationRetry = (): void => {
+    if (creationRetryTimer !== null) {
+      clearTimer(creationRetryTimer);
+      creationRetryTimer = null;
+    }
+  };
+
+  /** Creation retry (#445): a fresh rebuild's ladder —
+   * no retries spent, first mount, and the C08 window's
+   * deadline recorded from the machine's clock. Called
+   * at each rebuild start, beside the window's arming. */
+  const resetCreationRetry = (): void => {
+    cancelCreationRetry();
+    creationRetriesUsed = 0;
+    mountAttempt = 0;
+    c08WindowDeadlineAtMs = now() + CANVAS_RECOVERY_OBSERVATION_WINDOW_MS;
   };
 
   /** The first stage's deadline timer (U1), kept apart
@@ -439,6 +549,7 @@ export function createCanvasRecoveryMachine(
   const fail = (kind: CanvasRecoveryFailureKind, message?: string): void => {
     cancelTimer();
     cancelDeadline();
+    cancelCreationRetry();
     phase = 'failed';
     failure = { kind, generation, episode, message };
     emit();
@@ -461,6 +572,9 @@ export function createCanvasRecoveryMachine(
     if (marks[key]) return;
     marks = { ...marks, [key]: true };
     if (marks.seed && marks.liveHooks && marks.applier) {
+      // C08 reached: the creation demonstrably succeeded,
+      // so a still-pending creation retry is moot (#445).
+      cancelCreationRetry();
       phase = 'rebuilding-frames';
       c10Evidence = null;
       startWindow(() => {
@@ -484,6 +598,7 @@ export function createCanvasRecoveryMachine(
     c10Evidence = null;
     c10Reached = false;
     phase = 'rebuilding-c08';
+    resetCreationRetry();
     startWindow(() => {
       if (phase === 'rebuilding-c08') fail('c08-timeout');
     });
@@ -551,6 +666,7 @@ export function createCanvasRecoveryMachine(
     c10Evidence = null;
     c10Reached = false;
     phase = 'rebuilding-c08';
+    resetCreationRetry();
     startWindow(() => {
       if (phase === 'rebuilding-c08') fail('c08-timeout');
     });
@@ -694,6 +810,7 @@ export function createCanvasRecoveryMachine(
       frozenAppliedPort = null;
       continuationAdopted = true;
       phase = 'rebuilding-c08';
+      resetCreationRetry();
       startWindow(() => {
         if (phase === 'rebuilding-c08') fail('c08-timeout');
       });
@@ -806,6 +923,47 @@ export function createCanvasRecoveryMachine(
       if (phase !== 'rebuilding-c08' && phase !== 'rebuilding-frames') return;
       fail('rebuild-error', message);
     },
+    noteContextCreationFailed(gen: number, _message?: string): void {
+      if (disposed) return;
+      if (gen !== generation) return;
+      if (phase !== 'rebuilding-c08') return;
+      // One pending retry at a time: a second refusal
+      // note for the same mount (the boundary and the
+      // console can both report one refusal) does not
+      // stack another rung.
+      if (creationRetryTimer !== null) return;
+      if (
+        creationRetriesUsed >=
+        CANVAS_RECOVERY_CREATION_RETRY_DELAYS_MS.length
+      ) {
+        // The ladder is spent. Nothing is scheduled and
+        // nothing is extended: the window's own timer
+        // determines the failure at its original
+        // deadline, exactly as a rebuild without the
+        // retry.
+        return;
+      }
+      const delay =
+        CANVAS_RECOVERY_CREATION_RETRY_DELAYS_MS[creationRetriesUsed];
+      if (
+        c08WindowDeadlineAtMs !== null &&
+        now() + delay >= c08WindowDeadlineAtMs
+      ) {
+        // The retry's turn would come at or after the
+        // window's deadline: never scheduled, for the
+        // same reason as the spent ladder above.
+        return;
+      }
+      creationRetryTimer = setTimer(() => {
+        creationRetryTimer = null;
+        if (disposed) return;
+        if (phase !== 'rebuilding-c08') return;
+        creationRetriesUsed += 1;
+        mountAttempt += 1;
+        emit();
+        deps.onRemountRetry?.(generation, mountAttempt);
+      }, delay);
+    },
     registerSimTimePort(
       gen: number,
       port: CanvasRecoverySimTimePort,
@@ -856,6 +1014,7 @@ export function createCanvasRecoveryMachine(
       disposed = true;
       cancelTimer();
       cancelDeadline();
+      cancelCreationRetry();
       cancelWatchTimers();
     },
   };
@@ -957,6 +1116,21 @@ export function noteCanvasRecoveryFrame(
 
 export function noteCanvasRecoveryError(generation: number, message: string): void {
   canvasRecoveryMachine.noteError(generation, message);
+}
+
+/** The rebuilding generation's context creation was
+ * refused (#445): the singleton answers inside the C08
+ * window on the creation-retry ladder. Called by the
+ * layout, which listens for the scene canvas's
+ * webglcontextcreationerror event — the refusal's own
+ * signal, and the only one that reaches product code
+ * (the renderer constructor's throw is caught by the
+ * scene error boundary above the dead subtree). */
+export function noteCanvasRecoveryContextCreationFailed(
+  generation: number,
+  message?: string,
+): void {
+  canvasRecoveryMachine.noteContextCreationFailed(generation, message);
 }
 
 /** Re-application gate for lib/gpgpuInitialState.ts and

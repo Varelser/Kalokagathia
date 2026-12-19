@@ -6,7 +6,7 @@ import { CpuFallbackScene } from './CpuFallbackScene';
 import { setCpuFallbackSetting, useCpuFallback } from '../lib/cpuFallback';
 import { bootSafeMode, resetSafeMode, useSafeMode } from '../lib/safeMode';
 import { dismissGpuDeviceNotice, gpuDeviceNoticeVisible, useGpuDeviceHealth } from '../lib/gpuDeviceHealth';
-import { requestCanvasRebuild, useCanvasRecovery } from '../lib/gpgpuCanvasRecovery';
+import { getCanvasRecoverySnapshot, noteCanvasRecoveryContextCreationFailed, requestCanvasRebuild, useCanvasRecovery } from '../lib/gpgpuCanvasRecovery';
 import { requestRecoveryManualReload, useRecoveryStage3 } from '../lib/gpgpuRecoveryStage3';
 import { useT } from '../lib/i18n';
 import { FLIP3D_GRAINS_DOWNGRADE_NOTICE, useFlip3dGrainsDowngrade } from '../lib/flip3dAtlasDowngrade';
@@ -578,6 +578,44 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     const timer = window.setTimeout(() => setFrozenSceneSize(null), 280);
     return () => window.clearTimeout(timer);
   }, [layoutSignature]);
+  // #445 (FIX-REMOUNT-CONTEXT-CREATION): a WebGL context
+  // creation refusal on the main scene's canvas is
+  // reported to the recovery layer. The refusal's own
+  // signal is the canvas's webglcontextcreationerror
+  // event — the renderer constructor's throw is caught
+  // by the scene error boundary (or unmounts the Canvas
+  // under it), and nothing else in the product hears
+  // about it: in #444's identification the episode then
+  // sat out the whole 6 s observation window on that
+  // single attempt. The listener sits on the document in
+  // the capture phase and scopes itself, at event time,
+  // to canvases inside the scene wrapper (the compare
+  // preview's canvases live outside it), so it survives
+  // the wrapper's key-driven remounts below. Only a
+  // rebuild's C08 wait acts on it; the layer's in-window
+  // creation retry then re-asks for the mount, and the
+  // wrapper's key (generation + mountAttempt) remounts
+  // the wrapper — boundary included — for the fresh
+  // attempt.
+  React.useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const onCreationError = (event: Event): void => {
+      const host = sceneFreezeRef.current;
+      if (!host) return;
+      if (!(event.target instanceof Node)) return;
+      if (!host.contains(event.target)) return;
+      const snapshot = getCanvasRecoverySnapshot();
+      if (snapshot.phase !== 'rebuilding-c08') return;
+      noteCanvasRecoveryContextCreationFailed(
+        snapshot.generation,
+        (event as WebGLContextEvent).statusMessage || 'webglcontextcreationerror',
+      );
+    };
+    document.addEventListener('webglcontextcreationerror', onCreationError, true);
+    return () => {
+      document.removeEventListener('webglcontextcreationerror', onCreationError, true);
+    };
+  }, []);
   // Grid track sizes (styles.css, stage-1 block). Open edges take their
   // full geometry (root pad 12 + panel + gap 8); closed edges take a
   // track sized to their collapsed strip plus its margins, so the
@@ -845,6 +883,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     )}
     <div className="mg-scene-cell">
       <div
+        key={`${canvasRecovery.generation}:${canvasRecovery.mountAttempt}`}
         ref={sceneFreezeRef}
         className="mg-scene-freeze"
         style={frozenSceneSize ? { width: frozenSceneSize.width, height: frozenSceneSize.height } : undefined}

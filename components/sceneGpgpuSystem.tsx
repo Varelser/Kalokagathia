@@ -69,7 +69,7 @@ import {
 import { readbackWebGPUPositions } from '../lib/webgpuCompute';
 import {
   getCpuReadbackCounts,
-  noteCpuReadback,
+  installCpuReadbackWrap,
   resetCpuReadbackCounts,
   setCpuReadbackCounterEnabled,
 } from '../lib/gpgpuReadbackCounter';
@@ -543,16 +543,16 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     // single method every WebGL readback in the app goes
     // through — so the count covers the simulation's own
     // readbacks and this hook's alike; the WebGPU route's
-    // readback helpers note themselves. The wrap is restored
+    // readback helpers note themselves. The wrap is
+    // installed through installCpuReadbackWrap, whose
+    // installed flag keeps a second hook mounting over the
+    // same renderer from wrapping the wrap (which would
+    // count every readback twice). The wrap is restored
     // and the counter disabled in the cleanup below, and a
     // non-diag run never reaches any of this.
     setCpuReadbackCounterEnabled(true);
     resetCpuReadbackCounts();
-    const originalReadRenderTargetPixels = gl.readRenderTargetPixels.bind(gl);
-    gl.readRenderTargetPixels = ((...args: Parameters<typeof originalReadRenderTargetPixels>) => {
-      noteCpuReadback('webgl');
-      return originalReadRenderTargetPixels(...args);
-    }) as typeof originalReadRenderTargetPixels;
+    const restoreReadbackWrap = installCpuReadbackWrap(gl);
     let aov: DiagnosticAovRenderer | null = null;
     let aovTexSize = 0;
     // Gate measurement support (2026-11-27 re-gate): last fresh
@@ -2682,9 +2682,9 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     return () => {
       delete (window as unknown as { __kaloDiag?: typeof hook }).__kaloDiag;
       // GS-03 S1 readback counter: restore the renderer's
-      // original readRenderTargetPixels (the bound reference
-      // captured at install time) and disable counting.
-      gl.readRenderTargetPixels = originalReadRenderTargetPixels;
+      // original readRenderTargetPixels (through the wrap
+      // install's restore) and disable counting.
+      restoreReadbackWrap();
       setCpuReadbackCounterEnabled(false);
       aov?.dispose();
       hashGrid?.dispose();

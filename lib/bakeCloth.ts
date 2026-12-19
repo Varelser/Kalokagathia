@@ -136,9 +136,148 @@ export interface ClothBakeOptions {
   /** Tangential relative-velocity damping at contacts in
    *  the velocity pass (0..1, 1 = full stop). */
   contactFriction?: number;
+  /** Opt-in read-only outlet for the stepper's contact
+   *  pairs (see createClothContactOutlet). Observation
+   *  only: the solver never reads it back, and bake output
+   *  is byte-identical with or without it. */
+  contactOutlet?: ClothContactOutlet;
 }
 
 interface Contact { i: number; j: number; nx: number; ny: number; nz: number }
+
+/** One contact pair as published by the contact outlet:
+ *  vertex `i` against vertex `j`, or against the floor
+ *  when `j` is -1, with the contact normal (unit vector
+ *  from `i` toward `j`; (0, 1, 0) for the floor). Same
+ *  shape as the stepper's internal Contact. */
+export interface ClothContactPair {
+  i: number;
+  j: number;
+  nx: number;
+  ny: number;
+  nz: number;
+}
+
+/** The contact list of one substep, as consumed by the
+ *  contact velocity pass of that substep. `frame` is the
+ *  frame index handed to the stepper (or its internal
+ *  call counter when the caller passes none). */
+export interface ClothContactObservation {
+  frame: number;
+  substep: number;
+  contacts: ClothContactPair[];
+}
+
+/** One maximal run of consecutive frames in which a pair
+ *  was observed in at least one substep. Frames are
+ *  inclusive at both ends; a pair that separates and
+ *  later reappears opens a new span. */
+export interface ClothContactPairSpan {
+  startFrame: number;
+  endFrame: number;
+}
+
+/** Per-pair aggregate over everything an outlet has
+ *  recorded: the pair's identity, its contact spans
+ *  (formation / continuation / separation are readable
+ *  from the span boundaries), the total number of
+ *  substep observations, and the most recent normal. */
+export interface ClothContactPairRecord {
+  i: number;
+  j: number;
+  firstFrame: number;
+  lastFrame: number;
+  observations: number;
+  spans: ClothContactPairSpan[];
+  lastNormal: { nx: number; ny: number; nz: number };
+}
+
+/** Read-only contact outlet for the cloth bake stepper
+ *  (registration #452, the observation surface #448
+ *  builds on). Attach one through
+ *  `ClothBakeOptions.contactOutlet`; the stepper then
+ *  records, per substep, a copy of the exact contact
+ *  list its velocity pass is about to consume — the
+ *  most recent projection's list, or the per-pair union
+ *  under `lateCollision`. Recording never feeds back
+ *  into the solve. */
+export interface ClothContactOutlet {
+  /** Called by the stepper once per substep. The
+   *  contacts are copied; later substeps never mutate
+   *  what was recorded. */
+  record(frame: number, substep: number, contacts: readonly ClothContactPair[]): void;
+  /** Every recorded observation, in order. Returns
+   *  fresh copies; mutating them does not affect the
+   *  outlet. */
+  observations(): ClothContactObservation[];
+  /** Per-pair aggregates, sorted by (i, j). */
+  pairs(): ClothContactPairRecord[];
+  /** Drop all recorded observations. */
+  reset(): void;
+}
+
+export function createClothContactOutlet(): ClothContactOutlet {
+  const log: ClothContactObservation[] = [];
+  return {
+    record(frame, substep, contacts) {
+      log.push({
+        frame,
+        substep,
+        contacts: contacts.map((c) => ({ i: c.i, j: c.j, nx: c.nx, ny: c.ny, nz: c.nz })),
+      });
+    },
+    observations() {
+      return log.map((o) => ({
+        frame: o.frame,
+        substep: o.substep,
+        contacts: o.contacts.map((c) => ({ ...c })),
+      }));
+    },
+    pairs() {
+      const byPair = new Map<string, {
+        i: number; j: number; frames: Set<number>; observations: number;
+        lastNormal: { nx: number; ny: number; nz: number };
+      }>();
+      for (const o of log) {
+        for (const c of o.contacts) {
+          const key = `${c.i},${c.j}`;
+          let rec = byPair.get(key);
+          if (!rec) {
+            rec = { i: c.i, j: c.j, frames: new Set(), observations: 0, lastNormal: { nx: c.nx, ny: c.ny, nz: c.nz } };
+            byPair.set(key, rec);
+          }
+          rec.frames.add(o.frame);
+          rec.observations++;
+          rec.lastNormal = { nx: c.nx, ny: c.ny, nz: c.nz };
+        }
+      }
+      const out: ClothContactPairRecord[] = [];
+      for (const rec of byPair.values()) {
+        const frames = [...rec.frames].sort((a, b) => a - b);
+        const spans: ClothContactPairSpan[] = [];
+        for (const f of frames) {
+          const last = spans[spans.length - 1];
+          if (last && f === last.endFrame + 1) last.endFrame = f;
+          else spans.push({ startFrame: f, endFrame: f });
+        }
+        out.push({
+          i: rec.i,
+          j: rec.j,
+          firstFrame: frames[0],
+          lastFrame: frames[frames.length - 1],
+          observations: rec.observations,
+          spans,
+          lastNormal: rec.lastNormal,
+        });
+      }
+      out.sort((a, b) => (a.i - b.i) || (a.j - b.j));
+      return out;
+    },
+    reset() {
+      log.length = 0;
+    },
+  };
+}
 
 export function createClothBakeStepper(sheet: ClothSheet, opts: ClothBakeOptions): BakeStepper {
   // Input defenses (MED-05, review S2 #15): fps, substeps
@@ -165,9 +304,13 @@ export function createClothBakeStepper(sheet: ClothSheet, opts: ClothBakeOptions
   const selfCollision = opts.selfCollision ?? true;
   const damping = opts.damping ?? 0;
   const contactFriction = opts.contactFriction ?? 0.5;
+  const contactOutlet = opts.contactOutlet;
   const links = sheet.links;
+  let stepCalls = 0;
 
-  return (state: BakeParticleState) => {
+  return (state: BakeParticleState, frameIndex?: number) => {
+    const frameNo = frameIndex !== undefined && Number.isFinite(frameIndex) ? frameIndex : stepCalls;
+    stepCalls++;
     const h = dt / opts.substeps;
     const p = state.positions;
     const v = state.velocities;
@@ -327,6 +470,11 @@ export function createClothBakeStepper(sheet: ClothSheet, opts: ClothBakeOptions
         contacts.length = 0;
         for (const c of union.values()) contacts.push(c);
       }
+      // Contact outlet (#452): publish the contact list
+      // exactly as the velocity pass below consumes it.
+      // Observation only — the list is copied by the
+      // outlet and nothing here reads it back.
+      if (contactOutlet) contactOutlet.record(frameNo, sub, contacts);
       // Contact velocity pass: kill the approaching normal
       // component, damp the tangential relative velocity.
       for (const c of contacts) {

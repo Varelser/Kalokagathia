@@ -280,7 +280,16 @@ export function analyzeConservationDrift(
   if (samples.length === 0) {
     throw new Error('conservation drift analysis needs at least one sample');
   }
-  const trendTolerance = options.trendTolerance ?? 1e-6;
+  // Guard the tolerance itself (REVIEW2B-S8 residual #1, cut
+  // out as #426): a non-finite tolerance would poison the flat
+  // band — every comparison against NaN is false, so a changing
+  // series would read as 'constant' — and a negative one would
+  // invert the band. Non-finite falls back to the default; a
+  // negative value is floored to 0 (any change counts).
+  const requestedTrendTolerance = options.trendTolerance ?? 1e-6;
+  const trendTolerance = Number.isFinite(requestedTrendTolerance)
+    ? Math.max(0, requestedTrendTolerance)
+    : 1e-6;
   const duration = samples.length > 1 ? samples[samples.length - 1].time - samples[0].time : 0;
   const entries: ConservationDriftEntry[] = CONSERVATION_QUANTITIES.map((quantity) => {
     const values = samples.map((s) => conservationQuantityValue(s.snapshot, quantity.id));

@@ -307,6 +307,7 @@ export const searchSettingsIndex = (
     { title: i18nT('settings.midiSectionTitle'), label: 'MIDI Control', tab: 'play', words: ['midi', 'ミディ'] },
     { title: i18nT('settings.oscSectionTitle'), label: 'OSC Control', tab: 'play', words: ['osc'] },
     { title: i18nT('settings.groupDisplaySectionTitle'), label: 'Named Groups', tab: 'global', words: ['表示ルール', 'グループ表示', 'group display', 'display rule'] },
+    { title: i18nT('settings.shapeAssetsSectionTitle'), label: 'Shape Graph Assets', tab: 'play', words: ['形状資産', '形状グラフ', '登録簿', 'shape graph', 'shape asset', 'registry'] },
     { title: i18nT('settings.pbrLightsSectionTitle'), label: 'PBR Lights', tab: 'global', words: ['ライト', 'light', '照明', 'pbr lights'] },
   ];
   for (const section of sectionEntries) {

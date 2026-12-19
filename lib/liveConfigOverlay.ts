@@ -268,3 +268,81 @@ export function diffConfigPatch(
   }
   return patch;
 }
+
+/**
+ * Field-wise identity of two channel patches (the same Object.is
+ * comparison diffConfigPatch uses to build a patch). Two patches
+ * are equal when they carry the same key set with identical values.
+ */
+export function livePatchesEqual(a: Patch, b: Patch): boolean {
+  const aKeys = Object.keys(a);
+  if (aKeys.length !== Object.keys(b).length) return false;
+  for (const key of aKeys) {
+    if (!Object.is(a[key], b[key])) return false;
+  }
+  return true;
+}
+
+/**
+ * FIX #443 (FIX-RENDER-PHASE-PUBLISH): a channel publish staged
+ * during a render pass and flushed after commit.
+ *
+ * The owner hook evaluates synchronously in its render pass (the
+ * legacy useMemo shape), but publishing from there — the store
+ * write, the structural-version advance and the synchronous
+ * subscriber notification — is what re-entered subscribers
+ * mid-render (EXP185: in the modulation state 432 of 459 version
+ * advances originated in the render-pass evaluation, and removing
+ * only the render-phase publish made both the advances and the
+ * React render-phase warning disappear). The evaluation therefore
+ * stages its patch here during render, and the hook flushes it
+ * from a layout effect (commit phase, before paint):
+ *
+ * - flush publishes at most once, and only when the staged patch
+ *   differs from the channel's currently published patch — a
+ *   re-evaluation with an identical result advances nothing and
+ *   notifies nobody (design condition 2);
+ * - the flush runs after every commit, so a final evaluation that
+ *   no tick will ever re-run (e.g. the last boundary crossing
+ *   before input stops) is still delivered (design condition 3);
+ * - the staged patch stays readable until the flush, so the
+ *   rendering pass can read the value-identical preview of the
+ *   composed config it would have published (design condition 1).
+ *
+ * Framework-free on purpose (the preset morph driver precedent):
+ * the hook wires stage/flush to its render pass / layout effect,
+ * and the delivery semantics are unit-testable without a DOM.
+ */
+export class DeferredLivePublish {
+  private staged: Patch | null = null;
+
+  constructor(
+    private readonly store: LiveConfigStore,
+    private readonly channel: LiveConfigChannel,
+  ) {}
+
+  /** Stage the patch a render-pass evaluation produced. Never touches the store. */
+  stage(patch: Patch): void {
+    this.staged = patch;
+  }
+
+  /** The staged patch, or null when nothing awaits the commit-phase flush. */
+  get stagedPatch(): Patch | null {
+    return this.staged;
+  }
+
+  /**
+   * Publish the staged patch if it differs from the channel's
+   * current patch. Returns true when a publish happened. Clears
+   * the stage either way, so a staged patch is delivered at most
+   * once.
+   */
+  flush(): boolean {
+    const patch = this.staged;
+    this.staged = null;
+    if (patch === null) return false;
+    if (livePatchesEqual(patch, this.store.getChannelPatch(this.channel))) return false;
+    this.store.setChannelPatch(this.channel, patch);
+    return true;
+  }
+}

@@ -55,6 +55,7 @@ import {
   savePipelineWindowPreset,
   type PipelineWindowPreset,
 } from '../lib/pipelineGraphWindow';
+import { ShapeGraphAssetsRow } from './controlPanelShapeGraphAssetsRow';
 import {
   addPipelineNode,
   applyPipelineConversionForWire,
@@ -776,6 +777,10 @@ export const PipelineCanvasSection: React.FC<{
           </>
         )}
       </div>
+
+      {!embeddedInGraphWindow && !graphWindowOpen && (
+        <ShapeGraphAssetsRow config={config} updateConfig={updateConfig} />
+      )}
 
       {graphWindowOpen ? (
         <div className="rounded border border-white/20 bg-white/5 px-4 py-3">

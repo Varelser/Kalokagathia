@@ -8017,6 +8017,7 @@ export async function captureWebGPUDiagSnapshotOnDemand(
     enc.copyBufferToBuffer(velBuf, 0, stagingVel, 0, N * 16);
     state.device.queue.submit([enc.finish()]);
     const read = async (buf: GPUBuffer): Promise<Float32Array> => {
+      noteCpuReadback('webgpu-diag-snapshot-ondemand');
       await buf.mapAsync(GPUMapMode.READ, 0, N * 16);
       const out = new Float32Array(buf.getMappedRange(0, N * 16).slice(0));
       buf.unmap();
@@ -8224,6 +8225,7 @@ export async function writeWebGPUParticlePlacement(
       const enc = state.device.createCommandEncoder();
       enc.copyBufferToBuffer(buf, byteOffset, staging, 0, count * 16);
       state.device.queue.submit([enc.finish()]);
+      noteCpuReadback('webgpu-placement-readback');
       await staging.mapAsync(GPUMapMode.READ, 0, count * 16);
       const out = new Float32Array(staging.getMappedRange(0, count * 16).slice(0));
       staging.unmap();
@@ -8698,6 +8700,7 @@ export async function readbackWebGPUClumpPositions(
   state.device.queue.submit([enc.finish()]);
   let quats: Float32Array;
   try {
+    noteCpuReadback('webgpu-clump-quats');
     await staging.mapAsync(GPUMapMode.READ, 0, N * 16);
     quats = new Float32Array(staging.getMappedRange(0, N * 16).slice(0));
     staging.unmap();

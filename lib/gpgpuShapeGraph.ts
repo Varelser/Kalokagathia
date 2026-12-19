@@ -101,6 +101,207 @@ export function serializeShapeGraphAssets(defs: readonly ShapeGraphAssetDef[]): 
   return JSON.stringify(defs.slice(0, SHAPE_GRAPH_ASSET_MAX));
 }
 
+// ---------------------------------------------------------------------------
+// Writer + diagnostics (SHAPE-REGISTRY-A): the asset store above
+// had readers and consumers but no product writer. These are the
+// pure operations the management window (components/
+// ShapeGraphAssetsWindow.tsx) drives. Every refusal carries a
+// reason code so the surface can say what was dropped and why —
+// nothing is discarded silently (acceptance rule 3).
+// ---------------------------------------------------------------------------
+
+export function isValidShapeGraphAssetName(name: unknown): name is string {
+  return typeof name === 'string' && NAME_RE.test(name);
+}
+
+export type ShapeGraphAssetIssueReason =
+  | 'not-an-object'
+  | 'invalid-name'
+  | 'missing-fields'
+  | 'duplicate-name'
+  | 'over-limit'
+  | 'broken-json'
+  | 'not-a-list'
+  | 'graph-invalid';
+
+export interface ShapeGraphAssetIssue {
+  /** Index into the stored list (-1 when the whole document is at fault). */
+  index: number;
+  name: string | null;
+  reason: ShapeGraphAssetIssueReason;
+  /** True when the entry survives parsing (a warning, not a drop). */
+  kept: boolean;
+}
+
+/**
+ * Parse with reasons: the returned assets are exactly what
+ * parseShapeGraphAssets returns; the issues list names every
+ * entry the parser dropped (and why), plus a kept-warning for
+ * assets whose stored graph document no longer validates.
+ */
+export function diagnoseShapeGraphAssets(
+  data: string | null | undefined,
+): { assets: ShapeGraphAssetDef[]; issues: ShapeGraphAssetIssue[] } {
+  const assets = parseShapeGraphAssets(data);
+  const issues: ShapeGraphAssetIssue[] = [];
+  if (!data) return { assets, issues };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(data);
+  } catch {
+    issues.push({ index: -1, name: null, reason: 'broken-json', kept: false });
+    return { assets, issues };
+  }
+  if (!Array.isArray(raw)) {
+    issues.push({ index: -1, name: null, reason: 'not-a-list', kept: false });
+    return { assets, issues };
+  }
+  const seen = new Set<string>();
+  let keptCount = 0;
+  raw.forEach((entry, index) => {
+    if (!entry || typeof entry !== 'object') {
+      issues.push({ index, name: null, reason: 'not-an-object', kept: false });
+      return;
+    }
+    const e = entry as Record<string, unknown>;
+    const name = typeof e.name === 'string' ? e.name : null;
+    if (!isValidShapeGraphAssetName(e.name)) {
+      issues.push({ index, name, reason: 'invalid-name', kept: false });
+      return;
+    }
+    if (typeof e.graph !== 'string' || typeof e.outputNodeId !== 'string') {
+      issues.push({ index, name, reason: 'missing-fields', kept: false });
+      return;
+    }
+    if (seen.has(e.name)) {
+      issues.push({ index, name, reason: 'duplicate-name', kept: false });
+      return;
+    }
+    if (keptCount >= SHAPE_GRAPH_ASSET_MAX) {
+      issues.push({ index, name, reason: 'over-limit', kept: false });
+      return;
+    }
+    seen.add(e.name);
+    keptCount += 1;
+    let graphOk = false;
+    try {
+      graphOk = validatePipelineGraph(JSON.parse(e.graph)).ok;
+    } catch {
+      graphOk = false;
+    }
+    if (!graphOk) issues.push({ index, name, reason: 'graph-invalid', kept: true });
+  });
+  return { assets, issues };
+}
+
+export type ShapeGraphAssetWriteReason =
+  | 'invalid-name'
+  | 'duplicate-name'
+  | 'over-limit'
+  | 'graph-invalid'
+  | 'output-node-missing'
+  | 'output-node-not-shape-output'
+  | 'not-found';
+
+export type ShapeGraphAssetWriteResult =
+  | { ok: true; assets: ShapeGraphAssetDef[] }
+  | { ok: false; reason: ShapeGraphAssetWriteReason };
+
+/** The shape-output nodes of a serialized pipeline graph, for
+ *  the writer's output picker. Null when the document does not
+ *  validate as a pipeline graph. */
+export function shapeGraphOutputNodes(
+  graphText: string | null | undefined,
+): { id: string; label: string; name: string }[] | null {
+  if (!graphText) return null;
+  let rawGraph: unknown;
+  try {
+    rawGraph = JSON.parse(graphText);
+  } catch {
+    return null;
+  }
+  const validation = validatePipelineGraph(rawGraph);
+  if (!validation.ok) return null;
+  return validation.graph.nodes
+    .filter((n) => n.kind === 'shape-output')
+    .map((n) => ({
+      id: n.id,
+      label: n.label,
+      name: typeof (n.params ?? {}).name === 'string' ? ((n.params ?? {}).name as string) : '',
+    }));
+}
+
+/** Register the current graph as a named asset (manual
+ *  registration only — nothing registers automatically). */
+export function registerShapeGraphAsset(
+  assets: readonly ShapeGraphAssetDef[],
+  name: string,
+  graphText: string,
+  outputNodeId: string,
+): ShapeGraphAssetWriteResult {
+  if (!isValidShapeGraphAssetName(name)) return { ok: false, reason: 'invalid-name' };
+  if (assets.some((a) => a.name === name)) return { ok: false, reason: 'duplicate-name' };
+  if (assets.length >= SHAPE_GRAPH_ASSET_MAX) return { ok: false, reason: 'over-limit' };
+  let rawGraph: unknown;
+  try {
+    rawGraph = JSON.parse(graphText);
+  } catch {
+    return { ok: false, reason: 'graph-invalid' };
+  }
+  const validation = validatePipelineGraph(rawGraph);
+  if (!validation.ok) return { ok: false, reason: 'graph-invalid' };
+  const node = validation.graph.nodes.find((n) => n.id === outputNodeId);
+  if (!node) return { ok: false, reason: 'output-node-missing' };
+  if (node.kind !== 'shape-output') return { ok: false, reason: 'output-node-not-shape-output' };
+  return { ok: true, assets: [...assets, { name, graph: graphText, outputNodeId }] };
+}
+
+export function renameShapeGraphAsset(
+  assets: readonly ShapeGraphAssetDef[],
+  currentName: string,
+  nextName: string,
+): ShapeGraphAssetWriteResult {
+  if (!assets.some((a) => a.name === currentName)) return { ok: false, reason: 'not-found' };
+  if (!isValidShapeGraphAssetName(nextName)) return { ok: false, reason: 'invalid-name' };
+  if (nextName !== currentName && assets.some((a) => a.name === nextName)) {
+    return { ok: false, reason: 'duplicate-name' };
+  }
+  return {
+    ok: true,
+    assets: assets.map((a) => (a.name === currentName ? { ...a, name: nextName } : a)),
+  };
+}
+
+export function removeShapeGraphAsset(
+  assets: readonly ShapeGraphAssetDef[],
+  name: string,
+): ShapeGraphAssetWriteResult {
+  if (!assets.some((a) => a.name === name)) return { ok: false, reason: 'not-found' };
+  return { ok: true, assets: assets.filter((a) => a.name !== name) };
+}
+
+export function duplicateShapeGraphAsset(
+  assets: readonly ShapeGraphAssetDef[],
+  name: string,
+): ShapeGraphAssetWriteResult {
+  const source = assets.find((a) => a.name === name);
+  if (!source) return { ok: false, reason: 'not-found' };
+  if (assets.length >= SHAPE_GRAPH_ASSET_MAX) return { ok: false, reason: 'over-limit' };
+  const taken = new Set(assets.map((a) => a.name));
+  let candidate = '';
+  for (let n = 1; n <= SHAPE_GRAPH_ASSET_MAX; n += 1) {
+    const suffix = n === 1 ? ' copy' : ` copy ${n}`;
+    const stem = name.slice(0, Math.max(1, 64 - suffix.length));
+    const trial = `${stem}${suffix}`;
+    if (isValidShapeGraphAssetName(trial) && !taken.has(trial)) {
+      candidate = trial;
+      break;
+    }
+  }
+  if (!candidate) return { ok: false, reason: 'invalid-name' };
+  return { ok: true, assets: [...assets, { ...source, name: candidate }] };
+}
+
 type Vec3 = { x: number; y: number; z: number };
 
 const num = (v: unknown, fallback: number): number =>

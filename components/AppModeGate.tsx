@@ -3,6 +3,7 @@ import { PIPELINE_WINDOW_MODE_VALUE } from '../lib/pipelineGraphWindow';
 import { NODE_GRAPH_WINDOW_MODE_VALUE } from '../lib/nodeGraphWindow';
 import { PYRO_SOURCE_WINDOW_MODE_VALUE } from '../lib/pyroSourceWindow';
 import { CURVE_ASSET_WINDOW_MODE_VALUE } from '../lib/curveAssetWindow';
+import { SHAPE_GRAPH_ASSET_WINDOW_MODE_VALUE } from '../lib/shapeGraphAssetWindow';
 import { NODE_COLOR_WINDOW_MODE_VALUE } from '../lib/nodeColorWindow';
 import { SCRIPT_BAKE_WINDOW_MODE_VALUE } from '../lib/scriptBakeWindow';
 import { SHAPE_AUTHOR_WINDOW_MODE_VALUE } from '../lib/shapeAuthorWindow';
@@ -91,6 +92,9 @@ const PyroSourcesWindow = lazyWindow('Pyro Sources', () =>
 const CurveAssetsWindow = lazyWindow('Curve Assets', () =>
   import('./CurveAssetsWindow').then((m) => ({ default: m.CurveAssetsWindow })),
 );
+const ShapeGraphAssetsWindow = lazyWindow('Shape Graph Assets', () =>
+  import('./ShapeGraphAssetsWindow').then((m) => ({ default: m.ShapeGraphAssetsWindow })),
+);
 const NodeColorWindow = lazyWindow('Node Color', () =>
   import('./NodeColorWindow').then((m) => ({ default: m.NodeColorWindow })),
 );
@@ -151,6 +155,13 @@ export const AppModeGate: React.FC<AppModeGateProps> = ({ appModeParam, appModeV
     return (
       <React.Suspense fallback={null}>
         <CurveAssetsWindow />
+      </React.Suspense>
+    );
+  }
+  if (appMode === SHAPE_GRAPH_ASSET_WINDOW_MODE_VALUE) {
+    return (
+      <React.Suspense fallback={null}>
+        <ShapeGraphAssetsWindow />
       </React.Suspense>
     );
   }

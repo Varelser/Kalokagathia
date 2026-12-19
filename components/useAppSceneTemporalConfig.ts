@@ -9,7 +9,7 @@ import {
   subscribeSequenceClock,
   useResolvedSequenceTracks,
 } from '../lib/sequenceTracks';
-import { diffConfigPatch, getLiveConfigStore } from '../lib/liveConfigOverlay';
+import { DeferredLivePublish, diffConfigPatch, getLiveConfigStore, livePatchesEqual } from '../lib/liveConfigOverlay';
 import type { AudioLevels } from '../lib/audioControllerTypes';
 
 /**
@@ -26,7 +26,14 @@ import type { AudioLevels } from '../lib/audioControllerTypes';
  *   the store's structural version, which is what re-renders.
  * - input changes (a new base config, playback toggles, setup
  *   changes) re-evaluate synchronously in the render pass, exactly
- *   like the legacy useMemo did.
+ *   like the legacy useMemo did — but the render-pass evaluation
+ *   only *stages* its patch (FIX #443): the publish itself is
+ *   flushed from a layout effect after commit, so no store write,
+ *   version advance or subscriber notification ever starts inside
+ *   a render. The rendering pass reads a value-identical preview
+ *   of the staged composition, so what renders are unchanged;
+ *   only the publish's position moved (see DeferredLivePublish in
+ *   lib/liveConfigOverlay.ts).
  *
  * With nothing active the overlay holds no patch and the composed
  * config is the base config object itself — the legacy identity.
@@ -97,13 +104,14 @@ export function useAppSceneTemporalConfig(
     sequenceTracks,
   };
 
-  // One evaluation of the legacy three-stage chain, published as a
+  // One evaluation of the legacy three-stage chain, as a
   // temporal-channel patch. The evaluation base is the app-state
   // config with the morph channel applied (during a morph the app
   // state holds the morph's `from`, and the legacy chain ran on the
   // morph's intermediate config — base ⊕ morph patch is exactly
-  // that intermediate).
-  const evaluate = React.useCallback(() => {
+  // that intermediate). The computation is unchanged by FIX #443;
+  // only who publishes the result, and when, differs by caller.
+  const computeTemporalPatch = React.useCallback((): Record<string, unknown> => {
     const inp = inputsRef.current;
     const morphPatch = store.getChannelPatch('morph');
     const base = Object.keys(morphPatch).length === 0
@@ -120,11 +128,31 @@ export function useAppSceneTemporalConfig(
     if (inp.sequenceTracksActive) {
       effective = applySequenceTracks(effective, inp.sequenceTracks, getSequenceClockTime());
     }
-    store.setChannelPatch('temporal', diffConfigPatch(base, effective));
+    return diffConfigPatch(base, effective);
   }, [store, audioRef]);
+
+  // Tick / clock / morph-driven evaluations publish immediately,
+  // exactly as before FIX #443 — those paths never run inside a
+  // render pass.
+  const evaluate = React.useCallback(() => {
+    store.setChannelPatch('temporal', computeTemporalPatch());
+  }, [store, computeTemporalPatch]);
+
+  // FIX #443: the render-pass evaluation stages its patch here;
+  // the layout effect below flushes it after commit.
+  const deferredPublishRef = React.useRef<DeferredLivePublish | null>(null);
+  if (deferredPublishRef.current === null) {
+    deferredPublishRef.current = new DeferredLivePublish(store, 'temporal');
+  }
+  const deferredPublish = deferredPublishRef.current;
 
   // Render pass: keep the store's base current and re-evaluate
   // synchronously when an input changed, like the legacy useMemo.
+  // FIX #443: the evaluation still runs here (the render reads its
+  // result below), but it only stages the patch — the publish is
+  // deferred to the commit-phase flush under this block, so the
+  // store write / structural-version advance / synchronous
+  // notification no longer start inside the render.
   const lastInputsRef = React.useRef<typeof inputsRef.current | null>(null);
   const prev = lastInputsRef.current;
   if (
@@ -139,8 +167,18 @@ export function useAppSceneTemporalConfig(
   ) {
     lastInputsRef.current = inputsRef.current;
     store.setBaseConfig(config);
-    evaluate();
+    deferredPublish.stage(computeTemporalPatch());
   }
+
+  // Commit phase (before paint): deliver the render-pass
+  // evaluation. Runs after every commit; flushes at most one
+  // publish, and only when the staged result differs from the
+  // last published one — so the final evaluation before input
+  // stops is delivered even when no tick ever re-evaluates, and
+  // an identical re-evaluation advances nothing.
+  React.useLayoutEffect(() => {
+    deferredPublish.flush();
+  });
 
   // Structural changes are the only store events that re-render.
   React.useSyncExternalStore(store.subscribe, store.getStructuralVersion, store.getStructuralVersion);
@@ -197,6 +235,25 @@ export function useAppSceneTemporalConfig(
   React.useEffect(() => () => {
     store.setChannelPatch('temporal', {});
   }, [store]);
+
+  // While a render-pass patch awaits its commit-phase flush, read
+  // the value-identical preview of the composition it will publish
+  // (base ⊕ morph ⊕ staged temporal — the store's composition
+  // order), so this render sees exactly the evaluation result the
+  // legacy render-pass publish would have delivered. With an empty
+  // staged patch over an empty morph patch the composition is the
+  // base object itself, as in the store.
+  const stagedPatch = deferredPublish.stagedPatch;
+  if (stagedPatch !== null && !livePatchesEqual(stagedPatch, store.getChannelPatch('temporal'))) {
+    const morphPatch = store.getChannelPatch('morph');
+    if (Object.keys(morphPatch).length === 0 && Object.keys(stagedPatch).length === 0) {
+      return config;
+    }
+    const base = Object.keys(morphPatch).length === 0
+      ? config
+      : ({ ...config, ...morphPatch } as ParticleConfig);
+    return { ...base, ...stagedPatch } as ParticleConfig;
+  }
 
   return store.getComposedConfig() ?? config;
 }

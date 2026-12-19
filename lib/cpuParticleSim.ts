@@ -462,6 +462,22 @@ export function cpuShapeSignature(config: ParticleConfig): string {
       cpuArrayHash(config.gpgpuMaskMap),
     ].join(',')}`;
   }
+  // Voronoi fracture (Phase AG; residual of FIX-S1-E3, cut
+  // out as #425): the fracture keys are bake inputs of
+  // buildCpuMorphData (fractureOptionFromConfig reads them
+  // and the shared bake applies them), but the signature
+  // never carried them, so changing the fracture settings
+  // alone left the baked shape stale (no rebuild). The
+  // family joins as its own suffix block, gated on fracture
+  // being enabled, in the same convention as the terrain /
+  // scatter / mask blocks above -- fracture-off configs
+  // keep the legacy signature string untouched.
+  if (isCpuMorphActive(config) && config.gpgpuMorphFractureEnabled) {
+    sig += `|fracture:${[
+      config.gpgpuMorphFractureCells, config.gpgpuMorphFractureSeed,
+      config.gpgpuMorphFractureGap,
+    ].join(',')}`;
+  }
   // Age lifecycle (Phase X2): the initial age scatter is part of the
   // population state, so the age inputs join the signature — but only
   // while the age system is live, keeping the legacy string (and thus

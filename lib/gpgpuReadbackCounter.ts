@@ -12,10 +12,24 @@
 //   app goes through that one method — and notes kind
 //   'webgl' per call.
 // - WebGPU route: the readback helpers in lib/webgpuCompute.ts
-//   (positions / velocities / diag snapshot / DEM stats) note
-//   their own kinds at the point a mapAsync is actually
+//   note their own kinds at the point a mapAsync is actually
 //   issued; an early-return fallback performs no readback and
-//   is not counted.
+//   is not counted. The counted kinds are: 'webgpu-positions',
+//   'webgpu-velocities', 'webgpu-fx-carrier',
+//   'webgpu-dem-stats', 'webgpu-mpm-stats',
+//   'webgpu-sph-grid-stats', 'webgpu-sph-judge-counters',
+//   'webgpu-diag-snapshot', 'webgpu-diag-snapshot-ondemand',
+//   'webgpu-placement-readback' and 'webgpu-clump-quats'
+//   (GS-03R incorporation, unit #427: the on-demand snapshot,
+//   the placement readback and the clump quaternion readback
+//   were the last uninstrumented mapAsync paths in that file).
+//   Readbacks issued by separate diagnostic instruments
+//   outside the simulation readback surface — the GPU
+//   timestamp diag (lib/gpuTimestampDiag.ts), the PBR
+//   renderer's own readback (lib/gpgpuPbrRender.ts) and the
+//   perf kit (lib/perfKit/perf-kit.ts) — are outside this
+//   counter's scope: they are not simulation-state readbacks
+//   and each carries its own accounting.
 //
 // Isolation contract: the counter is inert unless the diag
 // hook enables it — setCpuReadbackCounterEnabled(true) is
@@ -69,5 +83,48 @@ export function getCpuReadbackCounts(): CpuReadbackCounts {
     enabled: counterEnabled,
     total: totalCount,
     byKind: { ...kindCounts },
+  };
+}
+
+/** Renderers whose readRenderTargetPixels is already
+ *  wrapped by installCpuReadbackWrap. This set is the
+ *  installed flag behind the remount guard: a second
+ *  install on the same renderer — a second diag hook
+ *  mounting over the first one's wrap before its cleanup
+ *  ran — must not wrap the wrapper, or every readback
+ *  would be noted twice and the second install's cleanup
+ *  would restore the wrapper instead of the true
+ *  original. */
+const wrappedRenderers = new WeakSet<object>();
+
+/** Wrap a renderer's readRenderTargetPixels so each call
+ *  notes kind 'webgl' and delegates to the original
+ *  method (the WebGL counting route; see the header).
+ *  Returns the restore function for the installing
+ *  hook's cleanup: it puts the original method back and
+ *  releases the guard. When the renderer is already
+ *  wrapped, this returns a no-op restore and leaves the
+ *  existing wrap — and its owner's restore — untouched. */
+export function installCpuReadbackWrap(
+  renderer: { readRenderTargetPixels: (...args: never[]) => unknown },
+): () => void {
+  if (wrappedRenderers.has(renderer)) {
+    return () => {};
+  }
+  const original = renderer.readRenderTargetPixels;
+  const wrapped = (...args: never[]): unknown => {
+    noteCpuReadback('webgl');
+    return original.apply(renderer, args);
+  };
+  renderer.readRenderTargetPixels = wrapped;
+  wrappedRenderers.add(renderer);
+  let restored = false;
+  return () => {
+    if (restored) return;
+    restored = true;
+    wrappedRenderers.delete(renderer);
+    if (renderer.readRenderTargetPixels === wrapped) {
+      renderer.readRenderTargetPixels = original;
+    }
   };
 }
