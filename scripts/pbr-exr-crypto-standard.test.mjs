@@ -179,7 +179,7 @@ const bitsOf = (f) => {
   const names = reg.keys.map((e) => e.key);
   const fp = createHash('sha256').update([...names].sort().join('\n') + '\n', 'utf8').digest('hex');
   check('registry: key count and fingerprint unchanged by this unit',
-    reg.keyCount === names.length && fp.startsWith('3de82e3a'), // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): fingerprint c11ce0f6… -> abf5a1de… // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): fingerprint abf5a1de… -> 3de82e3a…
+    reg.keyCount === names.length && fp.startsWith('d4d6a189'), // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): fingerprint c11ce0f6… -> abf5a1de… // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): fingerprint abf5a1de… -> 3de82e3a… // re-pinned by U1-5 sprite-smoke-shading (landing, 2026-12-20): fingerprint 3de82e3a… -> e023dca5… // re-pinned by U1-2 ue5-12-depth-collision (landing, 2026-12-20): 2,027 -> 2,031 keys, fingerprint e023dca5… -> d4d6a189…
     `${reg.keyCount} ${fp.slice(0, 8)}`);
 }
 

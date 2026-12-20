@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "3de82e3a83be8fce05e1db093ea32ce0042ee3d3256fec78589581b1535396bc",
-  "keyCount": 2023,
+  "fingerprint": "d4d6a189d998825bf6139eebaa32c89d55cefaaab06c5dc7eb60156724c7ab3f",
+  "keyCount": 2031,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -273,6 +273,10 @@
     "gpgpuDensityRepelEnabled",
     "gpgpuDensityRepelRadius",
     "gpgpuDensityRepelStrength",
+    "gpgpuDepthCollisionBounce",
+    "gpgpuDepthCollisionEnabled",
+    "gpgpuDepthCollisionFriction",
+    "gpgpuDepthCollisionMargin",
     "gpgpuDepthOcclusion",
     "gpgpuDeterministicFps",
     "gpgpuDeterministicMode",
@@ -1027,6 +1031,10 @@
     "gpgpuSpriteRotInitial",
     "gpgpuSpriteRotRandom",
     "gpgpuSpriteRotSpeed",
+    "gpgpuSpriteShadeEnabled",
+    "gpgpuSpriteShadeLightX",
+    "gpgpuSpriteShadeLightY",
+    "gpgpuSpriteShadeStrength",
     "gpgpuSpriteSheetCols",
     "gpgpuSpriteSheetRows",
     "gpgpuSteerAvoid",
@@ -2028,5 +2036,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-12-20T05:00:54.974Z"
+  "recordedAt": "2026-12-20T11:33:55.389Z"
 }

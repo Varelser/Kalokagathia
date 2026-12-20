@@ -1857,6 +1857,12 @@ const POS_FRAG_NBODY_PHYSICS_UNIFORMS = /* glsl */ `
 export interface PositionFragmentVariantOptions {
   grainsProjection?: boolean;
   grainsCellSort?: boolean;
+  // Scene depth collider (UE5 #12): the depth segment
+  // (uniform set + surface function) and the tail's
+  // push-out segment, spliced in only while the depth
+  // collider key is on (lib/gpgpuDepthCollision.ts). The
+  // default string stays byte-identical.
+  depthCollision?: boolean;
   // G10 stage 1: particle-rule kill segment, spliced in only
   // while an effective rule list exists.
   particleRules?: boolean;
@@ -2053,6 +2059,85 @@ const POS_FRAG_PARTICLE_RULES_LIVE_TRUE_KILL_SEGMENT_MERGED = scaleLiveRead(POS_
 const POS_FRAG_PARTICLE_RULES_LIVE_PINNED_SEGMENT_MERGED = scaleLiveRead(POS_FRAG_PARTICLE_RULES_LIVE_PINNED_SEGMENT);
 const POS_FRAG_SPAWN_RULE_GATE_SEGMENT_MERGED = scaleLiveRead(POS_FRAG_SPAWN_RULE_GATE_SEGMENT);
 
+const POS_FRAG_DEPTH_COLLISION_SEGMENT = /* glsl */ `  // Scene depth collider (UE5 #12, unit
+  // ue5-12-depth-collision): the captured scene depth and
+  // its camera pair (lib/sceneDepth.ts), read by the tail's
+  // push-out segment below. Spliced in only while the depth
+  // collider key is on — the default string stays
+  // byte-identical and no sampler is spent.
+  uniform sampler2D uDepthTex;
+  uniform mat4      uDepthViewProjection;
+  uniform mat4      uDepthInvViewProjection;
+  uniform vec3      uDepthCameraPosition;
+  uniform vec2      uDepthTexSize;
+  uniform bool      uDepthCollisionLive;
+  uniform float     uDepthCollisionBounce;
+  uniform float     uDepthCollisionFriction;
+  uniform float     uDepthCollisionMargin;
+  // World-space surface point from a depth texel — the
+  // twin of depthSurfacePoint in lib/gpgpuDepthCollision.ts
+  // (and of kaloTemporalWorldFromDepth before it).
+  vec3 kaloDepthWorldFromDepth(vec2 uv, float depth01, mat4 invViewProjection) {
+    vec4 clip = vec4(uv * 2.0 - 1.0, depth01 * 2.0 - 1.0, 1.0);
+    vec4 world = invViewProjection * clip;
+    float invW = abs(world.w) > 1e-8 ? 1.0 / world.w : 0.0;
+    return world.xyz * invW;
+  }
+
+`;
+const POS_FRAG_POINTER_PAINT_ANCHOR = /* glsl */ `    // Pointer paint (B3): gated particles are re-emitted at the brush
+`;
+const POS_FRAG_DEPTH_COLLISION_PUSH_OUT = /* glsl */ `    // Scene depth collider (UE5 #12, unit
+    // ue5-12-depth-collision): push-out against the surface
+    // reconstructed from the captured scene depth — the
+    // last of the collider sequence, after the terrain
+    // clamp; the velocity pass owns the response. The law
+    // is depthCollisionQuery / depthCollisionPushOut in
+    // lib/gpgpuDepthCollision.ts: behind the camera,
+    // outside the frustum, or over a far texel (depth 1.0
+    // = no geometry) nothing happens; a particle behind
+    // the surface (pen < 0) moves out to the surface plus
+    // the margin along the surface normal.
+    if (uDepthCollisionLive) {
+      vec4 depthClip = uDepthViewProjection * vec4(pos, 1.0);
+      if (depthClip.w > 0.0) {
+        vec3 depthNdc = depthClip.xyz / depthClip.w;
+        vec2 depthUv = depthNdc.xy * 0.5 + 0.5;
+        if (depthUv.x >= 0.0 && depthUv.x <= 1.0 && depthUv.y >= 0.0 && depthUv.y <= 1.0 && depthNdc.z <= 1.0) {
+          float depthCenter = texture2D(uDepthTex, depthUv).r;
+          if (depthCenter < 1.0) {
+            vec3 depthSurf = kaloDepthWorldFromDepth(depthUv, depthCenter, uDepthInvViewProjection);
+            vec2 depthTexel = 1.0 / max(uDepthTexSize, vec2(1.0));
+            vec2 depthUvX = vec2(min(depthUv.x + depthTexel.x, 1.0), depthUv.y);
+            vec2 depthUvY = vec2(depthUv.x, min(depthUv.y + depthTexel.y, 1.0));
+            float depthX = texture2D(uDepthTex, depthUvX).r;
+            float depthY = texture2D(uDepthTex, depthUvY).r;
+            vec3 depthNormal = vec3(0.0, 1.0, 0.0);
+            bool depthNormalSet = false;
+            if (depthX < 1.0 && depthY < 1.0) {
+              vec3 depthSx = kaloDepthWorldFromDepth(depthUvX, depthX, uDepthInvViewProjection);
+              vec3 depthSy = kaloDepthWorldFromDepth(depthUvY, depthY, uDepthInvViewProjection);
+              vec3 depthCross = cross(depthSx - depthSurf, depthSy - depthSurf);
+              if (length(depthCross) > 1e-12) {
+                depthNormal = normalize(depthCross);
+                depthNormalSet = true;
+              }
+            }
+            if (!depthNormalSet) {
+              vec3 depthView = uDepthCameraPosition - depthSurf;
+              if (length(depthView) > 1e-12) depthNormal = normalize(depthView);
+            }
+            if (dot(depthNormal, uDepthCameraPosition - depthSurf) < 0.0) depthNormal = -depthNormal;
+            float depthPen = dot(pos - depthSurf, depthNormal);
+            if (depthPen < 0.0) {
+              pos = pos - depthNormal * depthPen + depthNormal * uDepthCollisionMargin;
+            }
+          }
+        }
+      }
+    }
+
+`;
 export function buildPositionFragment(options?: PositionFragmentVariantOptions): string {
   const projection = !!options?.grainsProjection;
   const cell = projection && !!options?.grainsCellSort;
@@ -2083,6 +2168,13 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
   // the default TAIL is the shipped string.
   if (options?.ageJitter) {
     tail = tail.replace(POS_FRAG_AGE_TEST_LEGACY, POS_FRAG_AGE_TEST_JITTER);
+  }
+  // Scene depth collider (UE5 #12): the push-out segment
+  // lands at the end of the collider sequence, right
+  // before the pointer paint block. Only in this variant
+  // — the default TAIL is the shipped string.
+  if (options?.depthCollision) {
+    tail = tail.replace(POS_FRAG_POINTER_PAINT_ANCHOR, POS_FRAG_DEPTH_COLLISION_PUSH_OUT + POS_FRAG_POINTER_PAINT_ANCHOR);
   }
   // Local time (Layer 1 WP9, phase D): the factor segment
   // lands before the first age advance and both advance
@@ -2294,6 +2386,12 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
   // stock helper they rely on (hash1). Only in this variant.
   if (options?.ageJitter) {
     mid = mid.replace(POS_FRAG_MAIN_ANCHOR, POS_FRAG_AGE_JITTER_SEGMENT + POS_FRAG_MAIN_ANCHOR);
+  }
+  // Scene depth collider (UE5 #12): the uniform set +
+  // surface function land right before main(), after every
+  // stock helper. Only in this variant.
+  if (options?.depthCollision) {
+    mid = mid.replace(POS_FRAG_MAIN_ANCHOR, POS_FRAG_DEPTH_COLLISION_SEGMENT + POS_FRAG_MAIN_ANCHOR);
   }
   // Local time (Layer 1 WP9, phase D): the factor helper
   // lands right before main(), after kaloAttrChannel /

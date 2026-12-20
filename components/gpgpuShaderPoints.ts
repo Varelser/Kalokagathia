@@ -860,6 +860,14 @@ export interface DrawShaderVariantOptions {
    *  merged form of the compute applies while the merged
    *  supply stands. */
   spriteFrameChannel?: boolean;
+  /** Sprite shading (unit sprite-smoke-shading, candidate
+   *  A): splices the shading uniforms + wrap-diffuse helper
+   *  into the fragment and replaces the tail's stock shape
+   *  block with the shading form (pseudo-normal from the
+   *  shape's own height field). Off (the default) assembles
+   *  the stock strings byte-identically — no uSpriteShade
+   *  uniform appears. */
+  spriteShading?: boolean;
   /** Age free curve, size (Grammar 2.0 stage 2, B4): splices
    *  the size target's free-curve uniform set + evaluation
    *  function into the vertex and replaces the 5-point size
@@ -1451,6 +1459,92 @@ const DRAW_FRAG_SPRITE_FRAME_VARYING = /* glsl */ `  // Sprite frame channel (Li
 // untouched.
 const DRAW_FRAG_SPRITE_FRAME_CALL = /* glsl */ `float spriteFrame = kaloSpriteFrame(uSpriteSheetCols, uSpriteSheetRows, uSpriteSheetMode, uSpriteSheetFps, uSpriteSheetLoop, vNormAge, uGradTime, vSeed);`;
 const DRAW_FRAG_SPRITE_FRAME_CALL_CHANNEL = /* glsl */ `float spriteFrame = vSpriteFrame;`;
+
+const DRAW_FRAG_SPRITE_SHADE_DECL = /* glsl */ `uniform float uSpriteShadeStrength;
+uniform vec2 uSpriteShadeLightDir;
+uniform vec2 uSpriteShadeTexSize;
+
+// Sprite shading (unit sprite-smoke-shading, candidate A):
+// wrap diffuse of a pseudo-normal against the configured 2D
+// light direction; the light's z is fixed at 0.7, the layer
+// point shader's SDF ball lighting form (uSdfLight). The
+// wrap (0.5) keeps the terminator soft, the way volume
+// sprites shade in DCC tools; the factor never exceeds 1
+// and strength 0 returns exactly 1.
+float kaloSpriteShadeMul(vec3 spriteN) {
+  vec3 spriteL = normalize(vec3(uSpriteShadeLightDir, 0.7));
+  float spriteDiff = clamp((dot(spriteN, spriteL) + 0.5) / 1.5, 0.0, 1.0);
+  return mix(1.0, 0.3 + 0.7 * spriteDiff, clamp(uSpriteShadeStrength, 0.0, 1.0));
+}
+`;
+const DRAW_FRAG_SHAPE_BLOCK = /* glsl */ `    // Point shape: a ready sprite image (Phase U) takes priority —
+    // its baked luminance IS the shape. Otherwise 0 keeps the legacy
+    // soft disc exactly; kinds 1..11 use the shared shape masks
+    // (Kinetix integration B1b), the same set the layer point shader
+    // exposes through sdfShape.
+    float shapeAlpha;
+    if (uSpriteImageReady) {
+      // gl_PointCoord y grows downward; the sprite texture holds the
+      // image top at v=1, so v = 1 - y draws the image upright.
+      // Phase AD: the sheet remap generalises that UV — at 1x1 it
+      // is exactly the legacy expression (frame 0, (0+x)/1,
+      // 1-(0+y)/1), so single-image sprites are bit-identical.
+      float spriteFrame = kaloSpriteFrame(uSpriteSheetCols, uSpriteSheetRows, uSpriteSheetMode, uSpriteSheetFps, uSpriteSheetLoop, vNormAge, uGradTime, vSeed);
+      shapeAlpha = texture2D(uSpriteImageTex, kaloSpriteSheetUv(pc + 0.5, uSpriteSheetCols, uSpriteSheetRows, spriteFrame)).r;
+      if (shapeAlpha < 0.01) discard;
+    } else if (uPointShape == 0) {
+      shapeAlpha = smoothstep(0.5, 0.12, d);
+    } else {
+      vec2 pq = pc * 2.0;
+      pq.y = -pq.y;
+      shapeAlpha = particleShapeMask(uPointShape, pq, vSeed);
+      if (shapeAlpha < 0.01) discard;
+    }
+`;
+const DRAW_FRAG_SHAPE_BLOCK_SPRITE_SHADE = /* glsl */ `    // Point shape: a ready sprite image (Phase U) takes priority —
+    // its baked luminance IS the shape. Otherwise 0 keeps the legacy
+    // soft disc exactly; kinds 1..11 use the shared shape masks
+    // (Kinetix integration B1b), the same set the layer point shader
+    // exposes through sdfShape.
+    // Sprite shading variant (unit sprite-smoke-shading,
+    // candidate A): while this block stands, the shape's own
+    // height field also yields a pseudo-normal — the sprite
+    // image's baked luminance by two extra taps on the same
+    // sampler, the soft disc analytically, the shape masks
+    // by finite differences — and col is multiplied by the
+    // wrap diffuse factor (kaloSpriteShadeMul). The alpha
+    // shape is untouched; only the colour is shaded.
+    float shapeAlpha;
+    float spriteShadeMul = 1.0;
+    if (uSpriteImageReady) {
+      // gl_PointCoord y grows downward; the sprite texture holds the
+      // image top at v=1, so v = 1 - y draws the image upright.
+      // Phase AD: the sheet remap generalises that UV — at 1x1 it
+      // is exactly the legacy expression (frame 0, (0+x)/1,
+      // 1-(0+y)/1), so single-image sprites are bit-identical.
+      float spriteFrame = kaloSpriteFrame(uSpriteSheetCols, uSpriteSheetRows, uSpriteSheetMode, uSpriteSheetFps, uSpriteSheetLoop, vNormAge, uGradTime, vSeed);
+      vec2 spriteUv = kaloSpriteSheetUv(pc + 0.5, uSpriteSheetCols, uSpriteSheetRows, spriteFrame);
+      shapeAlpha = texture2D(uSpriteImageTex, spriteUv).r;
+      if (shapeAlpha < 0.01) discard;
+      vec2 spriteTexel = 1.0 / max(uSpriteShadeTexSize, vec2(1.0));
+      float spriteHx = texture2D(uSpriteImageTex, spriteUv + vec2(spriteTexel.x, 0.0)).r;
+      float spriteHy = texture2D(uSpriteImageTex, spriteUv + vec2(0.0, spriteTexel.y)).r;
+      spriteShadeMul = kaloSpriteShadeMul(normalize(vec3(-(spriteHx - shapeAlpha) * 4.0, -(spriteHy - shapeAlpha) * 4.0, 1.0)));
+    } else if (uPointShape == 0) {
+      shapeAlpha = smoothstep(0.5, 0.12, d);
+      vec2 spriteNp = pc * 2.0;
+      spriteShadeMul = kaloSpriteShadeMul(normalize(vec3(spriteNp.x, -spriteNp.y, max(0.001, sqrt(max(0.0, 1.0 - dot(spriteNp, spriteNp)))))));
+    } else {
+      vec2 pq = pc * 2.0;
+      pq.y = -pq.y;
+      shapeAlpha = particleShapeMask(uPointShape, pq, vSeed);
+      if (shapeAlpha < 0.01) discard;
+      float spriteMaskEps = 0.05;
+      float spriteMx = particleShapeMask(uPointShape, pq + vec2(spriteMaskEps, 0.0), vSeed);
+      float spriteMy = particleShapeMask(uPointShape, pq + vec2(0.0, spriteMaskEps), vSeed);
+      spriteShadeMul = kaloSpriteShadeMul(normalize(vec3(-(spriteMx - shapeAlpha) / spriteMaskEps * 0.3, -(spriteMy - shapeAlpha) / spriteMaskEps * 0.3, 1.0)));
+    }
+    col *= spriteShadeMul;`;
 const DRAW_FRAG_CRACK_VARYING = /* glsl */ `  varying float vCrack;
 `;
 const DRAW_VERT_LAYERMAT_UNIFORMS = /* glsl */ `  // Layer materials (mask unit 3): evaluated per-particle
@@ -1794,6 +1888,7 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   const spinChannel = !!options?.spinChannel;
   const rulePose = !!options?.rulePose;
   const spriteFrameChannel = !!options?.spriteFrameChannel;
+  const spriteShading = !!options?.spriteShading;
   const ageFreeOpacity = !!options?.ageFreeOpacity;
   const noSeedVarying = !!options?.noSeedVarying;
   const noLightShadowVaryings = !!options?.noLightShadowVaryings;
@@ -1824,6 +1919,7 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
     + (ageFreeOpacity ? ageFreeEvalGlsl('opacity') : '')
     + (nodeColorGlsl ? `\n${nodeColorGlsl}\n` : '')
     + (pbr ? (gm ? gmRewritePbrChunk(PBR_MATERIAL_GLSL) : PBR_MATERIAL_GLSL) : '')
+    + (spriteShading ? DRAW_FRAG_SPRITE_SHADE_DECL : '')
     + midA
     + (cluster ? DRAW_FRAG_CLUSTER_ASSIGN : '')
     + (gm ? '/*__GM_ASSIGN__*/' : '')
@@ -1847,6 +1943,13 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   // vertex-decided varying while the variant stands. The
   // replace target is the stock call, verbatim, occurring
   // exactly once in the assembled fragment.
+  // Sprite shading (unit sprite-smoke-shading, candidate A):
+  // the tail's stock shape block swaps for the shading form
+  // while the variant stands. The replace target is the stock
+  // block, verbatim, occurring exactly once in the assembled
+  // fragment. Runs before the sprite frame channel swap so
+  // that swap still finds its stock call inside the block.
+  if (spriteShading) out = out.replace(DRAW_FRAG_SHAPE_BLOCK, DRAW_FRAG_SHAPE_BLOCK_SPRITE_SHADE);
   if (spriteFrameChannel) out = out.replace(DRAW_FRAG_SPRITE_FRAME_CALL, DRAW_FRAG_SPRITE_FRAME_CALL_CHANNEL);
   // Field generation: the generated function splices right
   // after the noise chunk it builds on, and the gradient

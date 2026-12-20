@@ -1,7 +1,7 @@
 import React from 'react';
-import { Camera, Database, Film, Gamepad2, Grid3x3, History, Search } from 'lucide-react';
+import { Camera, Database, Film, Gamepad2, Grid3x3, History } from 'lucide-react';
 import type { ParticleConfig } from '../types';
-import { PARAMETER_CATALOG, searchParameters, type ParameterCatalogEntry } from '../lib/parameterCatalog';
+import { PARAMETER_CATALOG, type ParameterCatalogEntry } from '../lib/parameterCatalog';
 import { formatUiTime, useT } from '../lib/i18n';
 import { buildDataLumaMap, buildSampleDataPoints, getDataSourceUpdates, parseDataPoints, type ParsedData } from '../lib/dataSource';
 import { parseDataTable, setDataTable, useDataTable } from '../lib/dataTable';
@@ -126,74 +126,6 @@ function downloadBakeV21FileSet(
   }
 }
 
-export const ParameterSearchSection: React.FC<{
-  config: ParticleConfig;
-  updateConfig: ControlPanelContentProps['updateConfig'];
-  onJumpToTab?: ControlPanelContentProps['onJumpToTab'];
-}> = ({ config, updateConfig, onJumpToTab }) => {
-  const t = useT();
-  const [query, setQuery] = React.useState('');
-  const results = React.useMemo(() => searchParameters(query, 30), [query]);
-  const write = updateConfig as (key: keyof ParticleConfig, value: number) => void;
-
-  return (
-    <section>
-      <SectionTitle icon={<Search size={12} />}>{t('play.tools.parameterSearchTitle')}</SectionTitle>
-      <p className="text-[11px] leading-relaxed text-white/45 mb-4">
-        {t('play.tools.parameterSearchDescription', { count: PARAMETER_CATALOG.length })}
-      </p>
-      <input
-        type="text"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        placeholder={t('play.tools.parameterSearchPlaceholder')}
-        className="w-full bg-white/5 border border-white/10 rounded px-3 py-2 text-xs tracking-wide outline-none focus:border-white/40 mb-3"
-      />
-      {query.trim() && results.length === 0 && (
-        <p className="text-[11px] text-white/40">{t('play.tools.noMatchingParameters')}</p>
-      )}
-      <div className="space-y-3">
-        {results.map((entry) => {
-          const raw = config[entry.key];
-          const value = typeof raw === 'number' && Number.isFinite(raw) ? raw : entry.min;
-          return (
-            <div key={`${entry.tab}:${entry.key}`} className="rounded-xl border border-white/10 bg-white/5 px-3 py-2.5">
-              <div className="flex items-center justify-between gap-2 mb-1.5">
-                <span className="text-[11px] font-medium tracking-wide truncate">
-                  {entry.label} <span className="text-white/30 font-mono text-[9px]">{entry.key}</span>
-                </span>
-                <button
-                  onClick={() => onJumpToTab?.(entry.tab)}
-                  className="shrink-0 px-2 py-0.5 rounded-full border border-white/20 text-[9px] uppercase tracking-wider text-white/60 hover:bg-white/10 hover:text-white"
-                >
-                  {t('play.tools.goToTab', { tab: TAB_SHORT_LABELS[entry.tab] ?? entry.tab })}
-                </button>
-              </div>
-              {entry.description && (
-                <p className="text-[10px] leading-relaxed text-white/45 mb-1.5">{entry.description}</p>
-              )}
-              <div className="flex items-center gap-3">
-                <input
-                  type="range"
-                  min={entry.min}
-                  max={entry.max}
-                  step={entry.step}
-                  value={Math.min(entry.max, Math.max(entry.min, value))}
-                  onChange={(event) => write(entry.key, parseFloat(event.target.value))}
-                  className="flex-1 h-1 bg-current rounded-lg appearance-none cursor-pointer opacity-50 hover:opacity-100 transition-opacity"
-                  style={{ accentColor: 'currentColor' }}
-                />
-                <span className="font-mono text-[10px] text-white/60 w-16 text-right">
-                  {value.toFixed(entry.step < 0.1 ? 3 : 1)}
-                </span>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </section>
-  );
-};
 
 export const XyPadSection: React.FC<{
   config: ParticleConfig;

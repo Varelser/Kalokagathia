@@ -1,7 +1,8 @@
 import React from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
-import { setSceneDepthSource, withSceneDepthParticleWrite } from '../lib/sceneDepth';
+import { setSceneDepthCameraSnapshot, setSceneDepthSource, withSceneDepthParticleWrite } from '../lib/sceneDepth';
+import { isDeterministicJobActive } from '../lib/sceneRotationDeterminism';
 
 // Scene depth capture (Phase 16 stage 1): renders the scene once
 // per frame into a WebGLRenderTarget carrying a DepthTexture and
@@ -78,9 +79,31 @@ export const SceneDepthCapture: React.FC = () => {
       near: typeof cam.near === 'number' ? cam.near : 0.1,
       far: typeof cam.far === 'number' ? cam.far : 10000,
     });
+    // Camera snapshot (UE5 #12, unit ue5-12-depth-collision):
+    // published back to back with the source above, as its
+    // pair from the same capture pass — the matrices describe
+    // the camera this frame's depth was rendered with, so the
+    // depth collider can reconstruct world-space surfaces
+    // from the texture (lib/sceneDepth.ts). While a
+    // deterministic capture job is active the snapshot is
+    // held null (the lib/prevCameraMatrix.ts discipline), so
+    // the collider never fires inside a deterministic job.
+    if (isDeterministicJobActive()) {
+      setSceneDepthCameraSnapshot(null);
+    } else {
+      camera.updateMatrixWorld();
+      const view = new THREE.Matrix4().copy(camera.matrixWorld).invert();
+      const viewProjection = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, view);
+      setSceneDepthCameraSnapshot({
+        viewProjection,
+        inverseViewProjection: new THREE.Matrix4().copy(viewProjection).invert(),
+        cameraPosition: camera.getWorldPosition(new THREE.Vector3()),
+      });
+    }
   });
 
   React.useEffect(() => () => {
+    setSceneDepthCameraSnapshot(null);
     setSceneDepthSource(null);
     rtRef.current?.depthTexture?.dispose();
     rtRef.current?.dispose();

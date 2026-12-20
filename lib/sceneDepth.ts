@@ -117,6 +117,50 @@ export function useSceneDepthSource(): SceneDepthSource | null {
 }
 
 // ---------------------------------------------------------------------------
+// Camera snapshot store (UE5 #12, unit ue5-12-depth-collision):
+// the capture publishes, alongside the depth source, the
+// camera matrices the depth was captured with, so a consumer
+// can reconstruct world-space surface points from the depth
+// texture. The two halves are published back to back from the
+// same capture pass, as a pair from the same frame: the depth
+// collider (lib/gpgpuDepthCollision.ts) reads them together
+// and never mixes a texture with another frame's matrices —
+// if the capture mounts later than a consumer in the frame
+// order, the pair the consumer reads is simply the previous
+// frame's pair, still internally consistent. While a
+// deterministic capture job is active the capture holds this
+// store null (the lib/prevCameraMatrix.ts discipline), so
+// the depth collider never fires inside a deterministic job.
+// The store shares the source store's listener set; the
+// existing source consumers are unaffected (their value's
+// identity rules are unchanged).
+
+export interface SceneDepthCameraSnapshot {
+  /** projection * view of the capture camera. */
+  viewProjection: THREE.Matrix4;
+  /** Inverse of viewProjection (world reconstruction). */
+  inverseViewProjection: THREE.Matrix4;
+  /** World-space position of the capture camera. */
+  cameraPosition: THREE.Vector3;
+}
+
+let currentCameraSnapshot: SceneDepthCameraSnapshot | null = null;
+
+export function setSceneDepthCameraSnapshot(next: SceneDepthCameraSnapshot | null): void {
+  if (currentCameraSnapshot === next) return;
+  currentCameraSnapshot = next;
+  for (const listener of listeners) listener();
+}
+
+export function getSceneDepthCameraSnapshot(): SceneDepthCameraSnapshot | null {
+  return currentCameraSnapshot;
+}
+
+export function useSceneDepthCameraSnapshot(): SceneDepthCameraSnapshot | null {
+  return React.useSyncExternalStore(subscribeSceneDepthSource, getSceneDepthCameraSnapshot, getSceneDepthCameraSnapshot);
+}
+
+// ---------------------------------------------------------------------------
 // Particle depth supply (TAA-SPLAT-DEPTH-FIX): the capture's
 // re-render only records surfaces whose materials write depth,
 // and every particle draw material is depthWrite:false for the

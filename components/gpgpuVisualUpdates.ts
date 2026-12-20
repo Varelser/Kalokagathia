@@ -25,7 +25,7 @@ import { getGradImageTexture } from '../lib/gradImageTexture';
 import { resolveMapSourceTexture } from '../lib/terrainDerivedMaps';
 import { resolveMapSource } from '../lib/layerMask';
 import { getSpriteImageTexture } from '../lib/spriteImageTexture';
-import { normalizeSpriteFrameChannel, normalizeSpriteFrameFps, normalizeSpriteFrameRange, normalizeSpriteFrameSlot, normalizeSpriteSheetDimension, resolveSpriteFrameDrive, spriteFrameChannelActive, spriteFrameChannelIndex, spriteFrameModeIndex } from '../lib/spriteSheet';
+import { normalizeSpriteFrameChannel, normalizeSpriteFrameFps, normalizeSpriteFrameRange, normalizeSpriteFrameSlot, normalizeSpriteSheetDimension, resolveSpriteFrameDrive, spriteFrameChannelActive, spriteFrameChannelIndex, spriteFrameModeIndex, normalizeSpriteShadeStrength, normalizeSpriteShadeLightComponent } from '../lib/spriteSheet';
 import { normalizeAgeCurvePoints } from '../lib/ageCurve';
 import { ageCurveTargetSuppressed, resolveAgeFreeCurve } from '../lib/gpgpuAgeFreeCurves';
 import { normalizeLightDir } from '../lib/gpgpuLight';
@@ -951,6 +951,16 @@ export function syncVisualUniforms(args: {
     if (drawMat.uniforms.uSpriteSheetMode) drawMat.uniforms.uSpriteSheetMode.value = spriteFrameModeIndex(config.gpgpuSpriteFrameMode);
     if (drawMat.uniforms.uSpriteSheetFps) drawMat.uniforms.uSpriteSheetFps.value = normalizeSpriteFrameFps(config.gpgpuSpriteFrameFps);
     if (drawMat.uniforms.uSpriteSheetLoop) drawMat.uniforms.uSpriteSheetLoop.value = config.gpgpuSpriteLoop;
+    // Sprite shading (unit sprite-smoke-shading, candidate A):
+    // the variant's uniforms follow the keys every frame; the
+    // tex size tracks the decoded sprite texture so the
+    // gradient step is one texel at any sheet resolution.
+    if (drawMat.uniforms.uSpriteShadeStrength) drawMat.uniforms.uSpriteShadeStrength.value = normalizeSpriteShadeStrength(config.gpgpuSpriteShadeStrength);
+    if (drawMat.uniforms.uSpriteShadeLightDir) drawMat.uniforms.uSpriteShadeLightDir.value.set(normalizeSpriteShadeLightComponent(config.gpgpuSpriteShadeLightX, 0.5), normalizeSpriteShadeLightComponent(config.gpgpuSpriteShadeLightY, 0.7));
+    if (drawMat.uniforms.uSpriteShadeTexSize && spriteState.texture) {
+      const spriteImage = spriteState.texture.image as { width?: number; height?: number } | undefined;
+      if (spriteImage?.width && spriteImage?.height) drawMat.uniforms.uSpriteShadeTexSize.value.set(spriteImage.width, spriteImage.height);
+    }
     // Sprite frame channel (Limit plan stage 4, S3): the
     // channel drive uniforms exist in the shader only in the
     // channel variant string; the guarded writes keep the

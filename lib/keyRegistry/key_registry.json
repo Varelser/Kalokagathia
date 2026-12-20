@@ -3,16 +3,16 @@
   "productVersion": "2.51.0",
   "generatedFrom": "/home/hatch/workspace/monosphere-audit/project",
   "generatedAt": "2026-11-30T05:35:34.852Z",
-  "keyCount": 2023,
+  "keyCount": 2031,
   "legacyFingerprint": {
     "algorithm": "sha256(sorted keys joined by newline)",
-    "value": "3de82e3a83be8fce05e1db093ea32ce0042ee3d3256fec78589581b1535396bc",
+    "value": "d4d6a189d998825bf6139eebaa32c89d55cefaaab06c5dc7eb60156724c7ab3f",
     "expected": "070276b5010e62393d1d5cc4cb6fe6645a4d134a706b826327209afd9e0974c1",
     "match": true
   },
   "counts": {
-    "inDefaults": 2005,
-    "inTypes": 2005,
+    "inDefaults": 2013,
+    "inTypes": 2013,
     "inArrayKeys": 62,
     "tier1Candidates": 199,
     "solverKeys": 201
@@ -15883,6 +15883,213 @@
       "reviewPriority": "P2",
       "defaultSource": "static_literal",
       "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuDepthCollisionEnabled",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "boolean",
+      "tsType": "boolean",
+      "default": false,
+      "defaultRaw": "false",
+      "defaultKind": "boolean",
+      "unit": null,
+      "range": null,
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "toggle",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": null,
+        "label": null,
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal"
+    },
+    {
+      "key": "gpgpuDepthCollisionBounce",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 0.4,
+      "defaultRaw": "0.4",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Depth Collision Bounce",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "components/controlPanelGlobalDisplayGpgpuForcesMorph.tsx (Scene Depth Collider sliders); clamp in lib/gpgpuDepthCollision.ts resolveDepthCollision"
+    },
+    {
+      "key": "gpgpuDepthCollisionFriction",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 0.1,
+      "defaultRaw": "0.1",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0,
+        "max": 1,
+        "step": 0.05
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Depth Collision Friction",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "components/controlPanelGlobalDisplayGpgpuForcesMorph.tsx (Scene Depth Collider sliders); clamp in lib/gpgpuDepthCollision.ts resolveDepthCollision"
+    },
+    {
+      "key": "gpgpuDepthCollisionMargin",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 0.05,
+      "defaultRaw": "0.05",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0,
+        "max": 0.5,
+        "step": 0.01
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Depth Collision Margin",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "components/controlPanelGlobalDisplayGpgpuForcesMorph.tsx (Scene Depth Collider sliders); clamp in lib/gpgpuDepthCollision.ts resolveDepthCollision"
     },
     {
       "key": "gpgpuDeterministicFps",
@@ -50671,6 +50878,213 @@
       "reviewPriority": "P2",
       "defaultSource": "static_literal",
       "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuSpriteShadeEnabled",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "boolean",
+      "tsType": "boolean",
+      "default": false,
+      "defaultRaw": "false",
+      "defaultKind": "boolean",
+      "unit": null,
+      "range": null,
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "toggle",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": null,
+        "label": null,
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal"
+    },
+    {
+      "key": "gpgpuSpriteShadeStrength",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 1,
+      "defaultRaw": "1",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0,
+        "max": 1,
+        "step": 0.01
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Sprite Shading Strength",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "components/controlPanelGlobalDisplayGpgpuAdvancedRender.tsx (Sprite Shading Slider :355); shading mix rate (0..1, lib/spriteSheet.ts normalizeSpriteShadeStrength)"
+    },
+    {
+      "key": "gpgpuSpriteShadeLightX",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 0.5,
+      "defaultRaw": "0.5",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": -1,
+        "max": 1,
+        "step": 0.01
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Sprite Shading Light X",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "components/controlPanelGlobalDisplayGpgpuAdvancedRender.tsx (Sprite Shading Slider :356); light direction x (-1..1, lib/spriteSheet.ts normalizeSpriteShadeLightComponent)"
+    },
+    {
+      "key": "gpgpuSpriteShadeLightY",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 0.7,
+      "defaultRaw": "0.7",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": -1,
+        "max": 1,
+        "step": 0.01
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Sprite Shading Light Y",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "components/controlPanelGlobalDisplayGpgpuAdvancedRender.tsx (Sprite Shading Slider :357); light direction y (-1..1, lib/spriteSheet.ts normalizeSpriteShadeLightComponent)"
     },
     {
       "key": "gpgpuSpriteRotSpeed",

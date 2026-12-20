@@ -1887,6 +1887,19 @@ export interface ParticleConfigGpgpu {
   gpgpuSdfZ: number;
   gpgpuSdfSize: number;
   gpgpuSdfBounce: number;
+  // Scene Depth Collider (UE5 #12): the captured scene depth
+  // (lib/sceneDepth.ts) as a collision source — the position
+  // pass pushes particles out of the depth-reconstructed
+  // surface, the velocity pass answers with restitution /
+  // friction (the mesh SDF response shape). The enable key
+  // joins the SceneDepthCapture mount set, so at the default
+  // off the capture never mounts for this feature and the
+  // render is unchanged. Resolution lives in
+  // lib/gpgpuDepthCollision.ts. Disabled by default.
+  gpgpuDepthCollisionEnabled: boolean;
+  gpgpuDepthCollisionBounce: number;
+  gpgpuDepthCollisionFriction: number;
+  gpgpuDepthCollisionMargin: number;
   // Mesh SDF Collider (Phase BY): the imported OBJ mesh (the SAME
   // gpgpuMorphObjSource the morph target reads) baked into a
   // signed distance grid on the CPU and sampled as a 3D texture
@@ -2653,6 +2666,20 @@ export interface ParticleConfigGpgpu {
   gpgpuSpriteRotSpeed: number;
   gpgpuSpriteRotDamping: number;
   gpgpuSpriteRotRandom: number;
+  // Sprite shading (unit sprite-smoke-shading, candidate A):
+  // the point sprite's own shape becomes a height field whose
+  // pseudo-normal shades the colour by a wrap diffuse (the
+  // sprite image's baked luminance gradient, the soft disc
+  // analytically, the shape masks by finite differences). The
+  // defaults (off / strength 1 / light 0.5, 0.7 — the layer
+  // SDF ball light's default direction, z fixed at 0.7) keep
+  // the legacy draw byte-identical: the fragment variant
+  // stands only while the enable key is on. Alpha is never
+  // touched — only the colour is shaded.
+  gpgpuSpriteShadeEnabled: boolean;
+  gpgpuSpriteShadeStrength: number;
+  gpgpuSpriteShadeLightX: number;
+  gpgpuSpriteShadeLightY: number;
   // Point material blending (Kinetix integration B2): 'additive' is the
   // legacy default; 'normal' is the Kinetix Normal blend. The sort-based
   // transparency path still forces Normal while sorting is on.

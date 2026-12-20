@@ -2,14 +2,12 @@ import React from 'react';
 import { PartialApplySection } from './controlPanelPartialApply';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { BreedingSection, ExpressionMap } from './controlPanelPlayTabGeneration';
-import { CsgSection, ExportSection, GraphSection, KeyboardShortcutsSection, PromptDraftSection } from './controlPanelPlayTabGraph';
+import { CsgSection, ExportSection, GraphSection, PromptDraftSection } from './controlPanelPlayTabGraph';
 import { Ki11BridgeSection, MidiSection, OscSection } from './controlPanelPlayTabIo';
-import { EventRulesSection } from './controlPanelEventRules';
 import { PerformanceSection, SimilaritySection, SourceEditorSection } from './controlPanelPlayTabRender';
-import { CleanOutputSection, GpuDiagnosticsSection, ModulationSection, StageSection } from './controlPanelPlayTabStage';
-import { DataSourceSection, HistorySection, ParameterSearchSection, PointCacheSection, StateCacheSection, TexturePackSection, XyPadSection } from './controlPanelPlayTabTools';
+import { CleanOutputSection, ModulationSection, StageSection } from './controlPanelPlayTabStage';
+import { DataSourceSection, HistorySection, PointCacheSection, StateCacheSection, TexturePackSection, XyPadSection } from './controlPanelPlayTabTools';
 import { WedgeSection } from './controlPanelPlayTabWedge';
-import { DesignerSection } from './controlPanelDesignerSection';
 import { PipelineCanvasSection } from './controlPanelPipelineCanvasSection';
 export { PresetShelf, ShelfFavorites } from './controlPanelPlayTabShelf';
 /**
@@ -61,16 +59,19 @@ export const PlayTabContent: React.FC<ControlPanelContentProps> = (props) => (
         the Play tab keeps the remaining sections. */}
     <StageSection config={props.config} presets={props.presets} isPublicLibrary={props.isPublicLibrary} onApplyConfig={props.onApplyConfig} />
     <CleanOutputSection />
-    <GpuDiagnosticsSection config={props.config} updateConfig={props.updateConfig} />
+    {/* UI-RELOC-1 (2026-12-20): GPU Diagnostics moved to the settings
+        page's 環境 B8 pane (components/controlPanelSettingsGpuDiagnostics.tsx). */}
     <DeferredMount>
-    <ParameterSearchSection config={props.config} updateConfig={props.updateConfig} onJumpToTab={props.onJumpToTab} />
+    {/* UI-RELOC-2 (2026-12-20): Parameter Search removed — the settings
+        page's single-index search covers every catalog entry it reached. */}
     <XyPadSection config={props.config} updateConfig={props.updateConfig} />
     <SourceEditorSection config={props.config} updateConfig={props.updateConfig} />
     <DataSourceSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
     <PointCacheSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
     <StateCacheSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
     <WedgeSection config={props.config} onApplyConfig={props.onApplyConfig} />
-    <DesignerSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
+    {/* UI-RELOC-3 (2026-12-20): Designer moved to the settings
+        page's 環境 B10 pane (components/controlPanelDesignerSection.tsx). */}
     <PipelineCanvasSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
     <TexturePackSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
     <MidiSection
@@ -91,7 +92,8 @@ export const PlayTabContent: React.FC<ControlPanelContentProps> = (props) => (
     />
     <OscSection updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
     <Ki11BridgeSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
-    <EventRulesSection isPublicLibrary={props.isPublicLibrary} />
+    {/* UI-RELOC-4 (2026-12-20): Event Rules moved to the settings
+        page's 環境 B11 pane (components/controlPanelEventRules.tsx). */}
     <ModulationSection isPublicLibrary={props.isPublicLibrary} config={props.config} updateConfig={props.updateConfig} />
     <PerformanceSection config={props.config} onApplyConfig={props.onApplyConfig} onApplyConfigSilent={props.onApplyConfigSilent} />
     <ExportSection captureRef={props.pointCloudCaptureRef} config={props.config} updateConfig={props.updateConfig} />
@@ -123,7 +125,8 @@ export const PlayTabContent: React.FC<ControlPanelContentProps> = (props) => (
       onApplyConfig={props.onApplyConfig}
       onSaveBredPreset={props.onSaveBredPreset}
     />
-    <KeyboardShortcutsSection />
+    {/* UI-RELOC-2 (2026-12-20): Keyboard Shortcuts moved to the settings
+        page's 環境 B9 pane (components/controlPanelSettingsKeyboardShortcuts.tsx). */}
     <GraphSection config={props.config} updateConfig={props.updateConfig} updateMotionArray={props.updateMotionArray} isPublicLibrary={props.isPublicLibrary} />
     <SimilaritySection presets={props.presets} activePresetId={props.activePresetId} onLoadPreset={props.onLoadPreset} />
     <ExpressionMap config={props.config} presets={props.presets} isPublicLibrary={props.isPublicLibrary} onSaveBredPreset={props.onSaveBredPreset} />

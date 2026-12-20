@@ -806,6 +806,22 @@ const VEL_FRAG_PREAMBLE_WIND_MASS = /* glsl */ `  // Wind mass / size link (XP �
   // the default preamble stays byte-identical.
   uniform int   uWindMassSlot;
 `;
+const VEL_FRAG_PREAMBLE_DEPTH_COLLISION = /* glsl */ `  // Scene depth collider (UE5 #12, unit
+  // ue5-12-depth-collision): the captured scene depth and
+  // its camera pair (lib/sceneDepth.ts), read by the tail's
+  // depth response block. Spliced in only behind this
+  // option — the default preamble stays byte-identical and
+  // no sampler is spent.
+  uniform sampler2D uDepthTex;
+  uniform mat4      uDepthViewProjection;
+  uniform mat4      uDepthInvViewProjection;
+  uniform vec3      uDepthCameraPosition;
+  uniform vec2      uDepthTexSize;
+  uniform bool      uDepthCollisionLive;
+  uniform float     uDepthCollisionBounce;
+  uniform float     uDepthCollisionFriction;
+  uniform float     uDepthCollisionMargin;
+`;
 const VEL_FRAG_PREAMBLE_TARGET_SPEED = /* glsl */ `  // Target speed (Grammar 2.0 stage 2, B3): the tail's
   // final magnitude setting — the target (velocity units),
   // the per-step approach blend (1 = hard set) and the
@@ -1143,6 +1159,10 @@ export interface VelocityPreambleVariantOptions {
   // XP §3 (unit xp3-wind-mass): the wind mass/size uniform,
   // gated identically (only while a mass slot is set).
   windMass?: boolean;
+  // UE5 #12 (unit ue5-12-depth-collision): the scene depth
+  // collider uniform set, gated identically (only while
+  // the depth collider key is on).
+  depthCollision?: boolean;
   // Grammar 2.0 stage 2 (slice B3): the target-speed
   // uniform set, gated identically (only while the target
   // speed key is above zero).
@@ -1678,6 +1698,7 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
     + (options?.pathFollow ? VEL_FRAG_PREAMBLE_PATH_FOLLOW : '')
     + (options?.relDrag ? VEL_FRAG_PREAMBLE_REL_DRAG : '')
     + (options?.windMass ? VEL_FRAG_PREAMBLE_WIND_MASS : '')
+    + (options?.depthCollision ? VEL_FRAG_PREAMBLE_DEPTH_COLLISION : '')
     + (options?.targetSpeed ? VEL_FRAG_PREAMBLE_TARGET_SPEED : '')
     + (options?.ageFreeVelocity ? VEL_FRAG_PREAMBLE_AGE_FREE_VELOCITY : '')
     + (options?.ageFreeForce ? VEL_FRAG_PREAMBLE_AGE_FREE_FORCE : '')

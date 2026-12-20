@@ -135,7 +135,7 @@ function pearson(a, b) {
   const registry = JSON.parse(read('lib/keyRegistry/key_registry.json'));
   const record = JSON.parse(read('scripts/validate-keys.fingerprint.json'));
   check('registry holds the key at 2,019 with a matching fingerprint record',
-    registry.keyCount === 2023 && registry.keys.some((k) => k.key === 'gpgpuPbrPcgSampler') && record.keyCount === 2023, // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 2,022 -> 2,023 keys
+    registry.keyCount === 2031 && registry.keys.some((k) => k.key === 'gpgpuPbrPcgSampler') && record.keyCount === 2031, // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 2,022 -> 2,023 keys // re-pinned by U1-5 sprite-smoke-shading (landing, 2026-12-20): 2,023 -> 2,027 keys // re-pinned by U1-2 ue5-12-depth-collision (landing, 2026-12-20): 2,027 -> 2,031 keys, fingerprint e023dca5… -> d4d6a189…
     `${registry.keyCount}/${record.keyCount}`);
 }
 

@@ -65,7 +65,7 @@ check('(1-1) declared anchors are unique', declared.size === M.ENV_ROWS.length);
 // group placement: anchor must sit in its declared `case 'sN':` block
 const renderStart = page.indexOf('const renderEnvGroup');
 const caseAt = (id) => page.indexOf(`case '${id}':`, renderStart);
-const bounds = ['s1', 's2', 's3', 'b4', 'b5', 'b6'].map((id) => [id, caseAt(id)]);
+const bounds = ['s1', 's2', 's3', 'b4', 'b8', 'b9', 'b10', 'b11', 'b5', 'b6'].map((id) => [id, caseAt(id)]);
 const defaultAt = page.indexOf('default:', bounds[bounds.length - 1][1]);
 bounds.push(['b7', defaultAt]);
 const groupOfPos = (pos) => {
@@ -82,8 +82,8 @@ for (const row of M.ENV_ROWS) {
 
 // ---- 1-1 / 2-1 dynamic ------------------------------------------------
 const NON_CONFIG = M.ENV_ROWS.filter((r) => !r.configKey);
-check('(1-1) 14 non-config env rows are declared (S1 8 + S2 video 3 + S2 stream 1 + B4 1 + B6 1)',
-  NON_CONFIG.length === 14, `count=${NON_CONFIG.length}`);
+check('(1-1) 18 non-config env rows are declared (S1 8 + S2 video 3 + S2 stream 1 + B4 1 + B6 1 + B8 1 + B9 1 + B10 1 + B11 1; B8 added by UI-RELOC-1, B9 by UI-RELOC-2, B10 by UI-RELOC-3, B11 by UI-RELOC-4, 2026-12-20)',
+  NON_CONFIG.length === 18, `count=${NON_CONFIG.length}`);
 const ANCHOR_QUERIES = {
   'env-deckMode': ['表示モード', 'Display mode'],
   'env-edgePins': ['辺のピン留め', 'Edge pinning'],
@@ -98,6 +98,10 @@ const ANCHOR_QUERIES = {
   'env-videoTarget': ['動画の対象', 'Video target'],
   'env-perfPresets': ['パフォーマンスプリセット', 'Performance presets'],
   'env-userParameters': ['ユーザーパラメータ', 'User parameter'],
+  'env-gpuDiagnostics': ['GPU診断', 'GPU Diagnostics'],
+  'env-keyboardShortcuts': ['ショートカット', 'Keyboard Shortcuts'],
+  'env-designer': ['ブロック構成', 'Block Composition'],
+  'env-eventRules': ['イベントルール', 'Event Rules'],
 };
 
 for (const lang of ['ja', 'en']) {
@@ -149,7 +153,7 @@ check('(1-1) changed-only keeps changed config row, hides non-config rows',
 // ---- 4-1: section entries ---------------------------------------------
 const compSrc = new Map();
 const comp = (f) => compSrc.get(f) ?? (compSrc.set(f, readFileSync(join(ROOT, 'components', f), 'utf8')), compSrc.get(f));
-check('(4-1) 24 play-section entries declared', M.PLAY_SECTION_ENTRIES.length === 24, `count=${M.PLAY_SECTION_ENTRIES.length}`);
+check('(4-1) 21 play-section entries declared (Parameter Search removed by UI-RELOC-2: covered by the settings search; Designer removed by UI-RELOC-3, 2026-12-20: moved to the settings page env B10 pane; Event Rules removed by UI-RELOC-4, 2026-12-20: moved to the settings page env B11 pane)', M.PLAY_SECTION_ENTRIES.length === 21, `count=${M.PLAY_SECTION_ENTRIES.length}`);
 check('(4-1) section labels are unique',
   new Set(M.PLAY_SECTION_ENTRIES.map((e) => e.label)).size === M.PLAY_SECTION_ENTRIES.length);
 for (const e of M.PLAY_SECTION_ENTRIES) {

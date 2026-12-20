@@ -253,3 +253,33 @@ export function resolveSpriteFrameDrive(config: SpriteFrameDriveConfigLike): Res
     range: normalizeSpriteFrameRange(config.gpgpuSpriteFrameRange ?? 1),
   };
 }
+
+// ── Sprite shading (unit sprite-smoke-shading, candidate A) ──
+
+export interface SpriteShadeConfigLike {
+  gpgpuSpriteShadeEnabled?: boolean;
+  gpgpuSpriteShadeStrength?: number;
+  gpgpuSpriteShadeLightX?: number;
+  gpgpuSpriteShadeLightY?: number;
+}
+
+/** The shading variant stands only while the enable key is on;
+ *  at the default (off) the draw keeps its stock strings. */
+export function spriteShadingActive(config: SpriteShadeConfigLike): boolean {
+  return config.gpgpuSpriteShadeEnabled === true;
+}
+
+/** Strength is the shade mix factor: 0 = unshaded, 1 = the
+ *  full wrap diffuse. Non-finite resolves to the default 1. */
+export function normalizeSpriteShadeStrength(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  return Math.min(1, Math.max(0, value));
+}
+
+/** One light-direction component, clamped to [-1, 1];
+ *  non-finite resolves to the caller's fallback (the key
+ *  defaults are 0.5 for X and 0.7 for Y). */
+export function normalizeSpriteShadeLightComponent(value: number | undefined, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(1, Math.max(-1, value));
+}

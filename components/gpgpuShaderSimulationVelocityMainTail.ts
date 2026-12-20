@@ -540,6 +540,11 @@ export interface VelocityTailVariantOptions {
   // uPyroGridBaseTex) is stubbed out, matching the
   // preamble give-back of the same name.
   pyroGridSamplerReturned?: boolean;
+  // UE5 #12 (unit ue5-12-depth-collision): the scene depth
+  // response block, spliced into the tail head after the
+  // terrain response — only while the depth collider key
+  // is on.
+  depthCollision?: boolean;
   // Ocean live supply (OCEAN stage 2): the buoyancy /
   // surface-flow block, spliced before the final write.
   ocean?: boolean;
@@ -771,6 +776,61 @@ const VEL_FRAG_TAIL_DOMAIN_FLOOR_SEGMENT = /* glsl */ `    // Domain floor stop 
 
 `;
 
+const VEL_FRAG_TAIL_MOUSE_FORCE_ANCHOR = /* glsl */ `    // Mouse Force
+`;
+const VEL_FRAG_TAIL_DEPTH_COLLISION_BLOCK = /* glsl */ `    // Scene depth collider (UE5 #12, unit
+    // ue5-12-depth-collision): velocity response on the
+    // surface reconstructed from the captured scene
+    // depth — the mesh SDF response shape (reflect the
+    // normal component with restitution, damp the
+    // tangential component with friction), applied after
+    // the terrain response; the position pass owns the
+    // exact push-out. The law is depthCollisionQuery /
+    // depthCollisionReflectVelocity in
+    // lib/gpgpuDepthCollision.ts (response band 0.5).
+    if (uDepthCollisionLive) {
+      vec4 depthClip = uDepthViewProjection * vec4(pos, 1.0);
+      if (depthClip.w > 0.0) {
+        vec3 depthNdc = depthClip.xyz / depthClip.w;
+        vec2 depthUv = depthNdc.xy * 0.5 + 0.5;
+        if (depthUv.x >= 0.0 && depthUv.x <= 1.0 && depthUv.y >= 0.0 && depthUv.y <= 1.0 && depthNdc.z <= 1.0) {
+          float depthCenter = texture2D(uDepthTex, depthUv).r;
+          if (depthCenter < 1.0) {
+            vec3 depthSurf = kaloDepthWorldFromDepth(depthUv, depthCenter, uDepthInvViewProjection);
+            vec2 depthTexel = 1.0 / max(uDepthTexSize, vec2(1.0));
+            vec2 depthUvX = vec2(min(depthUv.x + depthTexel.x, 1.0), depthUv.y);
+            vec2 depthUvY = vec2(depthUv.x, min(depthUv.y + depthTexel.y, 1.0));
+            float depthX = texture2D(uDepthTex, depthUvX).r;
+            float depthY = texture2D(uDepthTex, depthUvY).r;
+            vec3 depthNormal = vec3(0.0, 1.0, 0.0);
+            bool depthNormalSet = false;
+            if (depthX < 1.0 && depthY < 1.0) {
+              vec3 depthSx = kaloDepthWorldFromDepth(depthUvX, depthX, uDepthInvViewProjection);
+              vec3 depthSy = kaloDepthWorldFromDepth(depthUvY, depthY, uDepthInvViewProjection);
+              vec3 depthCross = cross(depthSx - depthSurf, depthSy - depthSurf);
+              if (length(depthCross) > 1e-12) {
+                depthNormal = normalize(depthCross);
+                depthNormalSet = true;
+              }
+            }
+            if (!depthNormalSet) {
+              vec3 depthView = uDepthCameraPosition - depthSurf;
+              if (length(depthView) > 1e-12) depthNormal = normalize(depthView);
+            }
+            if (dot(depthNormal, uDepthCameraPosition - depthSurf) < 0.0) depthNormal = -depthNormal;
+            float depthPen = dot(pos - depthSurf, depthNormal);
+            float depthVn = dot(vel, depthNormal);
+            if (depthPen < 0.5 && depthVn < 0.0) {
+              vec3 depthVN = depthNormal * depthVn;
+              vec3 depthVT = vel - depthVN;
+              vel = depthVT * (1.0 - uDepthCollisionFriction) - depthVN * uDepthCollisionBounce;
+            }
+          }
+        }
+      }
+    }
+
+`;
 export function buildVelocityTail(options?: VelocityTailVariantOptions): string {
   let rest = options?.particleRulesLive
     ? VEL_FRAG_TAIL_REST.replace(VEL_FRAG_TAIL_DRAG_BLOCK, VEL_FRAG_TAIL_DRAG_BLOCK_LIVE)
@@ -822,7 +882,10 @@ export function buildVelocityTail(options?: VelocityTailVariantOptions): string 
   const head = options?.fluidSamplerReturned
     ? headWithPyro.replace(VEL_FRAG_TAIL_FLUID_BLOCK, VEL_FRAG_TAIL_FLUID_BLOCK_RETURNED)
     : headWithPyro;
-  return head
+  const headWithDepth = options?.depthCollision
+    ? head.replace(VEL_FRAG_TAIL_MOUSE_FORCE_ANCHOR, VEL_FRAG_TAIL_DEPTH_COLLISION_BLOCK + VEL_FRAG_TAIL_MOUSE_FORCE_ANCHOR)
+    : head;
+  return headWithDepth
     + (options?.flip3dCouple ? VEL_FRAG_TAIL_FLIP3D_COUPLE : '')
     + rest;
 }

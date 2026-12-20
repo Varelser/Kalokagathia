@@ -62,7 +62,7 @@ check('convAt body is the wave-2 form', wgsl.includes('acc += srcA[cbase + u32(y
 
 // ---- key wiring -------------------------------------------------
 const registry = JSON.parse(readFileSync('lib/keyRegistry/key_registry.json', 'utf8'));
-check('registry total is 2,020 in this tree', registry.keyCount === 2023, String(registry.keyCount)); // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 2,022 -> 2,023 keys
+check('registry total is 2,020 in this tree', registry.keyCount === 2031, String(registry.keyCount)); // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 2,022 -> 2,023 keys // re-pinned by U1-5 sprite-smoke-shading (landing, 2026-12-20): 2,023 -> 2,027 keys // re-pinned by U1-2 ue5-12-depth-collision (landing, 2026-12-20): 2,027 -> 2,031 keys, fingerprint e023dca5… -> d4d6a189…
 const rec = registry.keys.find((k) => k.key === 'gpgpuPbrRenderDenoiseModel');
 check('denoise model key registered', !!rec);
 check('registry default is svgf', rec && rec.default === 'svgf');
@@ -74,7 +74,7 @@ check('types declare the enum', types.includes("gpgpuPbrRenderDenoiseModel: 'svg
 const catalog = readFileSync('lib/aiControlCatalog.ts', 'utf8');
 check('AI catalog enum values match the registry union', catalog.includes("{ key: 'gpgpuPbrRenderDenoiseModel'") && catalog.includes("values: ['svgf', 'oidn']"));
 const finger = JSON.parse(readFileSync('scripts/validate-keys.fingerprint.json', 'utf8'));
-check('fingerprint record matches the registry', finger.keyCount === 2023 && finger.fingerprint === registry.legacyFingerprint.value && finger.fingerprint.startsWith('3de82e3a'), String(finger.fingerprint)); // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 2,022 -> 2,023 keys // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): fingerprint c11ce0f6… -> abf5a1de… // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): fingerprint abf5a1de… -> 3de82e3a…
+check('fingerprint record matches the registry', finger.keyCount === 2031 && finger.fingerprint === registry.legacyFingerprint.value && finger.fingerprint.startsWith('d4d6a189'), String(finger.fingerprint)); // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 2,022 -> 2,023 keys // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): fingerprint c11ce0f6… -> abf5a1de… // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): fingerprint abf5a1de… -> 3de82e3a… // re-pinned by U1-5 sprite-smoke-shading (landing, 2026-12-20): 2,023 -> 2,027 keys, fingerprint 3de82e3a… -> e023dca5… // re-pinned by U1-2 ue5-12-depth-collision (landing, 2026-12-20): 2,027 -> 2,031 keys, fingerprint e023dca5… -> d4d6a189…
 
 // ---- renderer wiring --------------------------------------------
 const renderer = readFileSync('lib/gpgpuPbrRender.ts', 'utf8');

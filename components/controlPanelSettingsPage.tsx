@@ -17,7 +17,24 @@
  *    quality profile detail), B5 (MIDI / OSC setting values —
  *    summary + panel entries; connection state stays panel-side),
  *    B6 (user parameter declarations, the existing section embedded;
- *    the Global-tab entrance also remains).
+ *    the Global-tab entrance also remains), B8 (GPU diagnostics —
+ *    UI-RELOC-1, 2026-12-20: the Play tab's GPU Diagnostics section
+ *    itself moved here under the approved Home→Settings relocation),
+ *    B9 (keyboard shortcuts — UI-RELOC-2, 2026-12-20: the Play tab's
+ *    Keyboard Shortcuts reference section moved here the same way.
+ *    The Play tab's Parameter Search section was removed in the same
+ *    unit: this page's single-index search already covers every
+ *    catalog entry that section reached, so nothing was taken over),
+ *    B10 (designer — UI-RELOC-3, 2026-12-20: the Play tab's Designer
+ *    section (read-only block composition diagram + named save / load /
+ *    delete of compositions into their own storage key) moved here the
+ *    same way; the section file is unchanged and its isPublicLibrary
+ *    disabling is passed through as before),
+ *    B11 (event rules — UI-RELOC-4, 2026-12-20: the Play tab's Event
+ *    Rules section (condition -> action rule editor; rules persist to
+ *    localStorage under their own storage key, read by the drawing-side
+ *    evaluators) moved here the same way; the section file is unchanged
+ *    and its isPublicLibrary prop is passed through as before).
  *  - 共通 tab: B1 solver entries (summary + reveal into the panel;
  *    enable toggles and major amounts stay panel-canonical, deep
  *    rows are reached by search).
@@ -29,7 +46,10 @@
  * reveal path CommandPalette uses (single index — lib/settingsIndex
  * extends the one catalog, no private second index). All config
  * writes go through the existing updateConfig + normalization only;
- * no panel section is removed by this page.
+ * no panel section is removed by this page — with the approved
+ * UI-RELOC-1 / UI-RELOC-2 / UI-RELOC-3 / UI-RELOC-4 exceptions above
+ * (GPU Diagnostics, Keyboard Shortcuts, Designer and Event Rules,
+ * 2026-12-20, approved change to this stage-5 design).
  *
  * No long scroll: groups are folded with summary headings, tabs
  * split the catalog, and search jumps directly to a row.
@@ -56,6 +76,10 @@ import type { ShellEdgeState } from './AppRootLayout';
 import { Slider, Toggle } from './controlPanelPartsInputs';
 import { UserParametersSection } from './controlPanelUserParameters';
 import { SettingsExtensionsSection } from './controlPanelSettingsExtensions';
+import { DesignerSection } from './controlPanelDesignerSection';
+import { EventRulesSection } from './controlPanelEventRules';
+import { GpuDiagnosticsSection } from './controlPanelSettingsGpuDiagnostics';
+import { KeyboardShortcutsSection } from './controlPanelSettingsKeyboardShortcuts';
 import { useUserParameters } from '../lib/userParameters';
 import { loadMidiAssignments } from '../lib/midiControl';
 import { loadOscAssignments, DEFAULT_OSC_BRIDGE_URL } from '../lib/oscControl';
@@ -182,12 +206,16 @@ const TextOptions = <T extends string>({
  * in the nav, each shown as its own pane (System-Settings form)
  * instead of an accordion. Group ids are the stage-5 ids. */
 type EnvGroupId = DeclaredEnvGroupId;
-const ENV_GROUP_IDS: EnvGroupId[] = ['s1', 's2', 's3', 'b4', 'b5', 'b6', 'b7'];
+const ENV_GROUP_IDS: EnvGroupId[] = ['s1', 's2', 's3', 'b4', 'b8', 'b9', 'b10', 'b11', 'b5', 'b6', 'b7'];
 const ENV_GROUP_TITLE: Record<EnvGroupId, UiStringId> = {
   s1: 'settings.s1Title',
   s2: 'settings.s2Title',
   s3: 'settings.s3Title',
   b4: 'settings.b4Title',
+  b8: 'settings.b8Title',
+  b9: 'settings.b9Title',
+  b10: 'settings.b10Title',
+  b11: 'settings.b11Title',
   b5: 'settings.b5Title',
   b6: 'settings.b6Title',
   b7: 'settings.extTitle',
@@ -431,6 +459,14 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
         });
       case 'b4':
         return t('settings.b4Summary', { quality: config.renderQuality });
+      case 'b8':
+        return t('settings.b8Summary');
+      case 'b9':
+        return t('settings.b9Summary');
+      case 'b10':
+        return t('settings.b10Summary');
+      case 'b11':
+        return t('settings.b11Summary');
       case 'b5':
         return t('settings.b5Summary', { midi: midiOscSummary.midiCount, osc: midiOscSummary.oscCount });
       case 'b6':
@@ -750,6 +786,30 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
               {t('settings.b4Note')}
             </p>
           </>
+        );
+      case 'b8':
+        return (
+          <div className="mg-settings-span" data-settings-anchor="env-gpuDiagnostics">
+            <GpuDiagnosticsSection config={config} updateConfig={updateConfig} />
+          </div>
+        );
+      case 'b9':
+        return (
+          <div className="mg-settings-span" data-settings-anchor="env-keyboardShortcuts">
+            <KeyboardShortcutsSection />
+          </div>
+        );
+      case 'b10':
+        return (
+          <div className="mg-settings-span" data-settings-anchor="env-designer">
+            <DesignerSection config={config} updateConfig={updateConfig} isPublicLibrary={isPublicLibrary} />
+          </div>
+        );
+      case 'b11':
+        return (
+          <div className="mg-settings-span" data-settings-anchor="env-eventRules">
+            <EventRulesSection isPublicLibrary={isPublicLibrary} />
+          </div>
         );
       case 'b5':
         return (

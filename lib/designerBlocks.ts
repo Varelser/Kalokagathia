@@ -71,6 +71,7 @@ import {
   type GpgpuGroupDef,
 } from './gpgpuGroups';
 import {
+  emitterElementToAuthoredRecord,
   parseEmitterList,
   serializeEmitterList,
   type GpgpuEmitterListElement,
@@ -207,7 +208,14 @@ function buildDesignerSourceParams(
     const elements = typeof attachments.emitters === 'string'
       ? parseEmitterList(attachments.emitters)
       : parseEmitterList(serializeEmitterList(attachments.emitters));
-    if (elements.length > 0) params[DESIGNER_SOURCE_PARAM_EMITTERS] = elements;
+    // U3-6-0: store the authored form (plain JSON), not the
+    // normalised element — the presence record lives in a
+    // WeakMap and would not survive the model's JSON, and a
+    // full-field record would read back as "everything
+    // authored" and cut the hierarchy's inheritance.
+    if (elements.length > 0) {
+      params[DESIGNER_SOURCE_PARAM_EMITTERS] = elements.map(emitterElementToAuthoredRecord);
+    }
   }
 
   if (attachments.namedLists !== undefined) {

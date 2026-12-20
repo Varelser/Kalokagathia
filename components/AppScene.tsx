@@ -7,6 +7,7 @@ import { ScreenOverlay, ScreenshotManager } from './scenePrimitives';
 import { DeterministicRenderManager } from './DeterministicRenderManager';
 import { noteSceneGenerationMounted, useSceneGeneration } from '../lib/sceneGeneration';
 import { useSafeMode } from '../lib/safeMode';
+import { getDynResSessionDpr, subscribeDynResSessionDpr } from '../lib/dynres';
 import { installBenchSurface, pushBenchFrame, uninstallBenchSurface } from '../lib/benchPack';
 import { armGpuTimestampDiag, disarmGpuTimestampDiag } from '../lib/gpuTimestampDiag';
 import { armGpuStateAccounting, disarmGpuStateAccounting } from '../lib/gpuStateAccounting';
@@ -268,6 +269,15 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
     if (safeMode.step.pixCap >= 1) return range;
     return [range[0], Math.max(0.5, range[1] * safeMode.step.pixCap)] as [number, number];
   }, [effectiveConfig, safeMode.step.pixCap]);
+  // Flicker fix, Plan B (lib/dynres.ts): once the DynRes
+  // controller has determined the session DPR it publishes it, and
+  // the Canvas dpr prop below carries that exact value — an R3F
+  // prop re-application on config-driven re-renders then sets the
+  // value already applied instead of stomping it back to the
+  // range maximum (the 1.5 <-> settled oscillation). Before the
+  // first publication, and in scenes without the controller, the
+  // prop is the adaptive range exactly as before.
+  const sessionDpr = React.useSyncExternalStore(subscribeDynResSessionDpr, getDynResSessionDpr, () => null);
   const antialias = React.useMemo(() => shouldUseAntialias(effectiveConfig), [effectiveConfig]);
   // Perf stage 5: PostFx mounts only after the first frames have rendered
   // without it (see StartupFrameSignals).
@@ -295,7 +305,7 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
   return (
     <Canvas
       gl={{ preserveDrawingBuffer: true, antialias, alpha: transparentBackground, powerPreference: 'high-performance' }}
-      dpr={adaptiveDpr}
+      dpr={(dynResEnabled ? sessionDpr : null) ?? adaptiveDpr}
       onCreated={({ gl }) => {
         if (transparentBackground) {
           gl.setClearColor(0x000000, 0);
@@ -328,8 +338,12 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
           Next-term plan 2 (TAA track): the TAA key mounts it
           too — the stage reads the depth for reprojection and
           its disocclusion rejection; at the default off the
-          mount set is unchanged. */}
-      {(effectiveConfig.gpgpuDepthOcclusion > 0 || effectiveConfig.gpgpuLightVolumeDepthIntersect > 0 || effectiveConfig.gpgpuOitEnabled || svgfOn(effectiveConfig) || taaOn(effectiveConfig)) && <SceneDepthCapture />}
+          mount set is unchanged. UE5 #12: the depth collider
+          key mounts it too — the capture publishes the camera
+          snapshot the collider reconstructs its surfaces
+          with; at the default off the mount set is
+          unchanged. */}
+      {(effectiveConfig.gpgpuDepthOcclusion > 0 || effectiveConfig.gpgpuLightVolumeDepthIntersect > 0 || effectiveConfig.gpgpuOitEnabled || svgfOn(effectiveConfig) || taaOn(effectiveConfig) || effectiveConfig.gpgpuDepthCollisionEnabled) && <SceneDepthCapture />}
       {/* Weighted Blended OIT accumulation base (Wave C, item 6
           stage 1): mounted only while the OIT key stands; at the
           default off nothing is allocated, the composite store

@@ -11,7 +11,7 @@
 
 import type { UiStringId } from './uiStrings';
 
-export type EnvGroupId = 's1' | 's2' | 's3' | 'b4' | 'b5' | 'b6' | 'b7';
+export type EnvGroupId = 's1' | 's2' | 's3' | 'b4' | 'b5' | 'b6' | 'b7' | 'b8' | 'b9' | 'b10' | 'b11';
 
 export interface EnvRowDef {
   /** data-settings-anchor on the page; also the search result anchor */
@@ -55,6 +55,21 @@ export const ENV_ROWS: EnvRowDef[] = [
   { anchor: 'env-userParameters', group: 'b6', labelId: 'settings.b6Title', aliases: ['ユーザーパラメータ', 'user parameter', 'ユーザーパラメーター', '宣言'], configKey: null },
   // B7 — extensions master row (also reached by the word entry in settingsIndex)
   { anchor: 'env-gpgpuExtensionsEnabled', group: 'b7', labelId: 'settings.extTitle', aliases: ['拡張', 'extension', 'プラグイン', 'plugin'], configKey: 'gpgpuExtensionsEnabled' },
+  // B8 — GPU diagnostics (UI-RELOC-1, 2026-12-20: the Play tab's GPU
+  // Diagnostics section moved into this pane; its state is the gpuTier /
+  // cpuFallback stores, not config keys, so the row is non-config)
+  { anchor: 'env-gpuDiagnostics', group: 'b8', labelId: 'play.stage.diagTitle', aliases: ['gpu', '診断', 'diagnostics', 'tier', 'ティア', 'renderer', 'webgl', 'webgpu', 'cpu fallback', 'フォールバック'], configKey: null },
+  { anchor: 'env-keyboardShortcuts', group: 'b9', labelId: 'play.graph.shortcutsTitle', aliases: ['keyboard', 'キーボード', 'ショートカット', 'shortcut', 'shortcuts', 'キー'], configKey: null },
+  // B10 — designer (UI-RELOC-3, 2026-12-20: the Play tab's Designer
+  // section moved into this pane; its compositions live in their own
+  // storage key and apply writes go through updateConfig, not a single
+  // config key, so the row is non-config)
+  { anchor: 'env-designer', group: 'b10', labelId: 'design.heading', aliases: ['designer', 'デザイナー', 'ブロック構成', 'block composition', 'composition', '構成', 'template', '雛形'], configKey: null },
+  // B11 — event rules (UI-RELOC-4, 2026-12-20: the Play tab's Event
+  // Rules section moved into this pane; rules persist to localStorage
+  // under their own storage key and are read by the drawing-side
+  // evaluators, not a single config key, so the row is non-config)
+  { anchor: 'env-eventRules', group: 'b11', labelId: 'event.heading', aliases: ['event', 'イベント', 'ルール', 'rules', 'rule', '条件', 'condition'], configKey: null },
 ];
 
 export const ENV_ROW_BY_ANCHOR: Map<string, EnvRowDef> = new Map(ENV_ROWS.map((row) => [row.anchor, row]));
@@ -63,7 +78,7 @@ export const ENV_ROW_BY_ANCHOR: Map<string, EnvRowDef> = new Map(ENV_ROWS.map((r
  * Panel sections that have a heading but no config key of their own
  * (finding 4-1). `label` is the heading's English head: the panel's
  * reveal pass finds the heading by exact / startsWith match on the
- * visible text ("Parameter Search · パラメータ検索" starts with it).
+ * visible text ("XY Pad · 演奏パッド" starts with it).
  * `component` names the file that renders `titleId`; the test greps
  * it, so a renamed or removed heading fails instead of going stale.
  */
@@ -76,7 +91,6 @@ export interface SectionEntryDef {
 }
 
 export const PLAY_SECTION_ENTRIES: SectionEntryDef[] = [
-  { label: 'Parameter Search', titleId: 'play.tools.parameterSearchTitle', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['パラメータ検索'] },
   { label: 'XY Pad', titleId: 'play.tools.xyPadTitle', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['演奏パッド', 'xy'] },
   { label: 'History', titleId: 'play.tools.historyTitle', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['履歴', 'undo', 'redo'] },
   { label: 'Data Source', titleId: 'play.tools.dataSourceTitle', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['データ発生源', 'データ'] },
@@ -97,7 +111,5 @@ export const PLAY_SECTION_ENTRIES: SectionEntryDef[] = [
   { label: 'MIDI Output', titleId: 'play.io.midiOutputTitle', tab: 'play', component: 'controlPanelPlayTabIo.tsx', words: ['midi'] },
   { label: 'Live Bridge', titleId: 'play.io.ki11Title', tab: 'play', component: 'controlPanelPlayTabIo.tsx', words: ['ライブ橋', 'bridge'] },
   { label: 'Pipeline Canvas', titleId: 'graph.pipeline.title', tab: 'play', component: 'controlPanelPipelineCanvasSection.tsx', words: ['配線', 'ノードグラフ', 'node graph'] },
-  { label: 'Event Rules', titleId: 'event.heading', tab: 'play', component: 'controlPanelEventRules.tsx', words: ['イベント'] },
-  { label: 'Designer', titleId: 'design.heading', tab: 'play', component: 'controlPanelDesignerSection.tsx', words: ['ブロック構成'] },
   { label: 'Partial Apply', titleId: 'preset.partialApply.heading', tab: 'play', component: 'controlPanelPartialApply.tsx', words: ['部分適用', 'ブレンド', 'blend'] },
 ];

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, FileDown, Keyboard, Network, Sparkles } from 'lucide-react';
+import { Box, FileDown, Network, Sparkles } from 'lucide-react';
 import type { Layer2Type, MotionDagNode, MotionGraphStep, ParticleConfig, PresetRecord } from '../types';
 import { MOTION_GROUPS } from '../lib/motionGrouping';
 import { formatUiDateTime, useT, type UiStringId } from '../lib/i18n';
@@ -1804,22 +1804,3 @@ export const CsgSection: React.FC<{
     </section>
   );
 };
-
-export const KeyboardShortcutsSection: React.FC = () => {
-  const t = useT();
-  return (
-  <section>
-    <SectionTitle icon={<Keyboard size={12} />}>{t('play.graph.shortcutsTitle')}</SectionTitle>
-    <ul className="space-y-1.5 text-[11px] leading-relaxed text-white/55">
-      <li><span className="font-mono text-white/85">Space</span> — {t('play.graph.shortcutPlayPause')}</li>
-      <li><span className="font-mono text-white/85">[</span> / <span className="font-mono text-white/85">]</span> — {t('play.graph.shortcutPrevNext')}</li>
-      <li><span className="font-mono text-white/85">F</span> — {t('play.graph.shortcutFullscreen')}</li>
-      <li><span className="font-mono text-white/85">B</span> — {t('play.graph.shortcutSheet')}</li>
-    </ul>
-    <p className="mt-3 text-[11px] leading-relaxed text-white/45">
-      {t('play.graph.shortcutNote')}
-    </p>
-  </section>
-  );
-};
-

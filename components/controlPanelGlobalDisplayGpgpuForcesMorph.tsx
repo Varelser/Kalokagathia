@@ -1158,6 +1158,19 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
       )}
     </div>
 
+    {/* Scene Depth Collider (UE5 #12) */}
+    <div className="mt-4 border-t border-white/10 pt-4">
+      <Toggle label={t('global.gpgpuForcesMorph.depthCollider')} value={config.gpgpuDepthCollisionEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuDepthCollisionEnabled', v)} />
+      {config.gpgpuDepthCollisionEnabled && (
+        <>
+          <Slider label={t('global.gpgpuForcesMorph.bounce')} value={config.gpgpuDepthCollisionBounce} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuDepthCollisionBounce', v)} />
+          <Slider label={t('global.gpgpuForcesMorph.friction')} value={config.gpgpuDepthCollisionFriction} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuDepthCollisionFriction', v)} />
+          <Slider label={t('global.gpgpuForcesMorph.depthCollisionMargin')} value={config.gpgpuDepthCollisionMargin} min={0} max={0.5} step={0.01} onChange={(v) => updateConfig('gpgpuDepthCollisionMargin', v)} />
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">{t('global.gpgpuForcesMorph.depthCollisionNote')}</div>
+        </>
+      )}
+    </div>
+
     {/* Mesh SDF Collider (Phase BY) */}
     <div className="mt-4 border-t border-white/10 pt-4">
       <Toggle label={t('global.gpgpuForcesMorph.meshSDFCollider')} value={config.gpgpuMeshSdfEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuMeshSdfEnabled', v)} />

@@ -365,11 +365,76 @@ export function parseEmitterList(data: string | undefined): GpgpuEmitterListElem
   return out;
 }
 
+/**
+ * One element as a plain JSON record in its AUTHORED form
+ * (U3-6-0): an element with a presence record writes only
+ * the keys the record holds, with the normalised values
+ * (clamps applied) — so a re-parse reads back the same
+ * authored set and the hierarchy's inheritance is not cut
+ * by keys that were only ever defaults. `shape` (parse
+ * requires it) and a valid `id` / `parentId` are always
+ * written. An element with no presence record (built in
+ * code, e.g. emitterDefToListElement) is read as fully
+ * authored, so it is written with every field — the
+ * current meaning. Vectors are copied, so the result is
+ * detached from the element.
+ */
+export function emitterElementToAuthoredRecord(el: GpgpuEmitterListElement): Record<string, unknown> {
+  const authored = authoredFieldsByElement.get(el);
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(el)) {
+    if (value === undefined) continue;
+    if (authored !== undefined
+      && key !== 'shape' && key !== 'id' && key !== 'parentId'
+      && !authored.has(key)) continue;
+    out[key] = Array.isArray(value) ? [...value] : value;
+  }
+  return out;
+}
+
+/**
+ * A new element equal to `el` with `field` set to `value`
+ * and counted as authored (U3-6-0). The presence record is
+ * keyed by the element object, so an edit that spreads
+ * the element would silently drop it; this carries the old
+ * record plus the field to the new object. An element with
+ * no record is already read as fully authored and stays
+ * that way. The value is stored as given — the caller
+ * passes it normalised (the parse clamps).
+ */
+export function withAuthoredField<K extends keyof GpgpuEmitterListElement>(
+  el: GpgpuEmitterListElement,
+  field: K,
+  value: GpgpuEmitterListElement[K],
+): GpgpuEmitterListElement {
+  const next: GpgpuEmitterListElement = { ...el, [field]: value };
+  if (Array.isArray(value)) (next as unknown as Record<string, unknown>)[field] = [...value];
+  const authored = authoredFieldsByElement.get(el);
+  if (authored !== undefined) {
+    const set = new Set(authored);
+    set.add(field as string);
+    authoredFieldsByElement.set(next, set);
+  }
+  return next;
+}
+
 /** Serialise elements back into the config key ('' when
- *  empty — the serializeFieldInstances precedent). */
+ *  empty — the serializeFieldInstances precedent).
+ *
+ *  Only an element that carries a `parentId` is written in
+ *  its authored form (emitterElementToAuthoredRecord): the
+ *  presence record matters to the inheriting side, and an
+ *  intermediate ancestor — always a parentId carrier —
+ *  must not turn its unauthored defaults into "authored"
+ *  values that shadow the ancestors above it. Every other
+ *  element (a root, where the inheritance walk ends) is
+ *  written in the full-field form it always had, so a list
+ *  without any parentId serialises byte for byte as before. */
 export function serializeEmitterList(elements: ReadonlyArray<GpgpuEmitterListElement>): string {
   if (elements.length === 0) return '';
-  return JSON.stringify(elements);
+  return JSON.stringify(elements.map((el) => (
+    el.parentId !== undefined ? emitterElementToAuthoredRecord(el) : el
+  )));
 }
 
 /** One element's placement law (the GpgpuEmitterDef form

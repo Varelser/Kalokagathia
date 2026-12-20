@@ -348,6 +348,20 @@ const SpriteImageBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, u
         </div>
       </div>
       <div className="mt-2 border-t border-white/10 pt-2">
+        <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuAdvancedRender.spriteShadeHeading')}</div>
+        <Toggle label="Sprite Shading" value={config.gpgpuSpriteShadeEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuSpriteShadeEnabled', v)} />
+        {config.gpgpuSpriteShadeEnabled && (
+          <>
+            <Slider label={t('global.gpgpuAdvancedRender.spriteShadeStrength')} value={config.gpgpuSpriteShadeStrength} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuSpriteShadeStrength', v)} />
+            <Slider label={t('global.gpgpuAdvancedRender.spriteShadeLightX')} value={config.gpgpuSpriteShadeLightX} min={-1} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuSpriteShadeLightX', v)} />
+            <Slider label={t('global.gpgpuAdvancedRender.spriteShadeLightY')} value={config.gpgpuSpriteShadeLightY} min={-1} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuSpriteShadeLightY', v)} />
+          </>
+        )}
+        <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+          {t('global.gpgpuAdvancedRender.spriteShadeNote')}
+        </div>
+      </div>
+      <div className="mt-2 border-t border-white/10 pt-2">
         <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuAdvancedRender.oitHeading')}</div>
         <Toggle label="OIT Enabled" value={config.gpgpuOitEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuOitEnabled', v)} />
         {config.gpgpuOitEnabled && (

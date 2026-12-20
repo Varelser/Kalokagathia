@@ -72,8 +72,8 @@ for (const [q, id] of group13) check(`[fix] 1-1 「${q}」で ${id} に当たる
 // （BP-3: 宣言表ピンを ENV_ROWS 基準へ書き換え）。旧 ENV_PAGE_ROW_DECLS /
 // ENV_NATIVE_KEY_DECLS は着地形に存在しない。
 const envRows = safe(() => M.ENV_ROWS, []);
-check('[pin] 1-1 宣言表: ENV_ROWS 21 行（config 7 + 非 config 14）',
-  envRows.length === 21 && envRows.filter((r) => r.configKey).length === 7 && envRows.filter((r) => !r.configKey).length === 14,
+check('[pin] 1-1 宣言表: ENV_ROWS 25 行（config 7 + 非 config 18）',
+  envRows.length === 25 && envRows.filter((r) => r.configKey).length === 7 && envRows.filter((r) => !r.configKey).length === 18,
   `${envRows.length} rows`);
 check('[pin] 1-1 宣言表: 13 グループはすべて ENV_ROWS にある',
   ['env-deckMode', 'env-edgePins', 'env-sheetHeight', 'env-font', 'env-monochrome', 'env-language', 'env-density', 'env-workspaces', 'env-videoDuration', 'env-videoFps', 'env-videoTarget', 'env-perfPresets', 'env-userParameters']
@@ -137,7 +137,7 @@ const glossKeys = new Set(AI_PARAM_SPECS.map((s) => s.key));
 const nonCat = cfgKeys.filter((k) => !catKeys.has(k));
 const noGloss = nonCat.filter((k) => !glossKeys.has(k));
 console.log(`INFO  2-3 カタログ外 ${nonCat.length} 件 / gloss あり ${nonCat.length - noGloss.length} / なし ${noGloss.length}`);
-check('[pin] 2-3 gloss なしカタログ外キーは実測 522 件以下（増やさない）', noGloss.length <= 522, `${noGloss.length}`);
+check('[pin] 2-3 gloss なしカタログ外キーは実測 521 件以下（増やさない）', noGloss.length <= 521, `${noGloss.length}`); // re-pinned by U1-2 ue5-12-depth-collision (landing, 2026-12-20): 着地形の実測 521（AI カタログ吸収前は 525 = 土台 521 + U1-2 新規4キー gloss なし扱い。着地側の AI カタログ吸収で新規4キーが gloss あり（AI_PARAM_SPECS 収載）となり、実測は土台と同じ 521）
 
 // ---- 2-4 [fix] 表記ゆれ
 check('[fix] 2-4 全角英字「Ｅｘｐｏｒｔ」で exportScale に当たる', ids('Ｅｘｐｏｒｔ').includes('env:exportScale'));

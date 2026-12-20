@@ -1243,6 +1243,12 @@ f 8 1 105`,
   gpgpuSdfZ: 0.0,
   gpgpuSdfSize: 80.0,
   gpgpuSdfBounce: 0.5,
+  // Scene Depth Collider (UE5 #12): off by default (no depth
+  // capture mount, no shader variant, legacy path verbatim).
+  gpgpuDepthCollisionEnabled: false,
+  gpgpuDepthCollisionBounce: 0.4,
+  gpgpuDepthCollisionFriction: 0.1,
+  gpgpuDepthCollisionMargin: 0.05,
   // Mesh SDF Collider (Phase BY): off by default (no bake, no
   // texture, legacy path).
   gpgpuMeshSdfEnabled: false,
@@ -1655,6 +1661,16 @@ f 8 1 105`,
   gpgpuSpriteRotSpeed: 0,
   gpgpuSpriteRotDamping: 0,
   gpgpuSpriteRotRandom: 0,
+  // Sprite shading (unit sprite-smoke-shading, candidate A):
+  // off = the stock shape block, bit-identical. On stands the
+  // fragment variant that shades the shape by a pseudo-normal
+  // from its own height field with a wrap diffuse; strength 1
+  // is the full shade and the light (0.5, 0.7) is the layer
+  // SDF ball light's default direction.
+  gpgpuSpriteShadeEnabled: false,
+  gpgpuSpriteShadeStrength: 1,
+  gpgpuSpriteShadeLightX: 0.5,
+  gpgpuSpriteShadeLightY: 0.7,
   gpgpuBlendMode: 'additive' as const,
   // Foundation Ki-6 (Weighted Blended OIT): off = the current
   // sorted Normal/Additive composite, bit-identical. The

@@ -989,7 +989,21 @@ const VEL_FRAG_PATH_FOLLOW_FN = /* glsl */ `
   }
 `;
 
-export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emitterList?: boolean; particleRulesLive?: boolean; fieldInstances?: boolean; fieldExt?: boolean; fieldKindSplit?: boolean; pathAssets?: boolean; crowdPathAssets?: boolean; mergedSupply?: boolean; localTime?: boolean; flowForce?: boolean; ruleVelEffects?: boolean; pathFollow?: boolean; spawnKin?: boolean; crowdBehavior?: boolean; ocean?: boolean; meshSdfSamplerReturned?: boolean }): string {
+const VEL_FRAG_DEPTH_COLLISION_FNS = /* glsl */ `
+  // Scene depth collider (UE5 #12, unit
+  // ue5-12-depth-collision): world-space surface point
+  // from a depth texel — the twin of depthSurfacePoint in
+  // lib/gpgpuDepthCollision.ts (and of
+  // kaloTemporalWorldFromDepth before it). Appended only
+  // while the depth collider key is on.
+  vec3 kaloDepthWorldFromDepth(vec2 uv, float depth01, mat4 invViewProjection) {
+    vec4 clip = vec4(uv * 2.0 - 1.0, depth01 * 2.0 - 1.0, 1.0);
+    vec4 world = invViewProjection * clip;
+    float invW = abs(world.w) > 1e-8 ? 1.0 / world.w : 0.0;
+    return world.xyz * invW;
+  }
+`;
+export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emitterList?: boolean; particleRulesLive?: boolean; fieldInstances?: boolean; fieldExt?: boolean; fieldKindSplit?: boolean; pathAssets?: boolean; crowdPathAssets?: boolean; mergedSupply?: boolean; localTime?: boolean; flowForce?: boolean; ruleVelEffects?: boolean; pathFollow?: boolean; spawnKin?: boolean; crowdBehavior?: boolean; ocean?: boolean; meshSdfSamplerReturned?: boolean; depthCollision?: boolean }): string {
   // B1: the field variant derives the gate value exactly
   // like the live variant (its preamble dropped the order
   // sampler for the column texture — see the preamble note).
@@ -1046,5 +1060,6 @@ export function buildVelocityHelpers(options?: { emitterVelocity?: boolean; emit
       : options?.fieldInstances
         ? (options?.fieldKindSplit ? VEL_FRAG_FIELD_FN_KIND : VEL_FRAG_FIELD_FN)
         : '')
-    + (options?.localTime ? VEL_FRAG_LOCAL_TIME_FN : '');
+    + (options?.localTime ? VEL_FRAG_LOCAL_TIME_FN : '')
+    + (options?.depthCollision ? VEL_FRAG_DEPTH_COLLISION_FNS : '');
 }

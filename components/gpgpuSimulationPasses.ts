@@ -35,6 +35,8 @@ import { meanderStandaloneActive } from '../lib/gpgpuMeander';
 import { COLUMN_TEX_WIDTH, FIELD_COLUMN_LAYOUT, fieldGroupGateActive, fieldInstancesExtended, fieldLayerSlotAttrActive } from '../lib/gpgpuFieldInstances';
 import { b3SlotAttrActive, resolveRelDrag, resolveTargetSpeed, targetSpeedActive } from '../lib/gpgpuSpeedDragSpin';
 import { resolveWindMass, windMassActive } from '../lib/gpgpuWindMass';
+import { resolveDepthCollision } from '../lib/gpgpuDepthCollision';
+import { getSceneDepthCameraSnapshot, getSceneDepthSource } from '../lib/sceneDepth';
 import { getColumnSupply, resolvePathAsset, steerPathAssetSlotAttrStands } from '../lib/gpgpuPathAssets';
 import { resolvePathFollow } from '../lib/gpgpuPathFollow';
 import { getFlowFieldTexture, resolveNoiseFieldDomainRadius } from '../lib/mapSourceSupply';
@@ -164,6 +166,39 @@ function getNeutralWhiteTexture(): THREE.DataTexture {
     neutralWhiteTexture.needsUpdate = true;
   }
   return neutralWhiteTexture;
+}
+
+// Scene depth collider (UE5 #12, unit ue5-12-depth-collision):
+// fill one sim material's depth uniforms from the published
+// depth pair (lib/sceneDepth.ts). The collider is live only
+// while the resolved key stands AND both halves of the pair
+// are published; the camera snapshot is held null during
+// deterministic jobs, so the collider never fires there.
+// While not live the texture entry falls back to the neutral
+// white texture (its .r reads 1.0 = far = no surface), so
+// the sampler is never bound to null; the shader block is
+// gated off by uDepthCollisionLive anyway.
+function applyDepthCollisionUniforms(
+  uniforms: Record<string, { value: unknown }>,
+  config: ParticleConfig,
+): void {
+  if (!uniforms.uDepthTex) return;
+  const resolved = resolveDepthCollision(config);
+  const source = resolved.enabled ? getSceneDepthSource() : null;
+  const snapshot = resolved.enabled ? getSceneDepthCameraSnapshot() : null;
+  const live = !!(source && snapshot);
+  if (uniforms.uDepthCollisionLive) uniforms.uDepthCollisionLive.value = live;
+  if (uniforms.uDepthTex) uniforms.uDepthTex.value = live && source ? source.texture : getNeutralWhiteTexture();
+  if (uniforms.uDepthViewProjection && snapshot) (uniforms.uDepthViewProjection.value as THREE.Matrix4).copy(snapshot.viewProjection);
+  if (uniforms.uDepthInvViewProjection && snapshot) (uniforms.uDepthInvViewProjection.value as THREE.Matrix4).copy(snapshot.inverseViewProjection);
+  if (uniforms.uDepthCameraPosition && snapshot) (uniforms.uDepthCameraPosition.value as THREE.Vector3).copy(snapshot.cameraPosition);
+  if (uniforms.uDepthTexSize && source) {
+    const image = source.texture.image as { width?: number; height?: number } | undefined;
+    (uniforms.uDepthTexSize.value as THREE.Vector2).set(image?.width ?? 1, image?.height ?? 1);
+  }
+  if (uniforms.uDepthCollisionBounce) uniforms.uDepthCollisionBounce.value = resolved.bounce;
+  if (uniforms.uDepthCollisionFriction) uniforms.uDepthCollisionFriction.value = resolved.friction;
+  if (uniforms.uDepthCollisionMargin) uniforms.uDepthCollisionMargin.value = resolved.margin;
 }
 
 let plMatrixCacheKey = '';
@@ -2135,6 +2170,10 @@ export function runSimulationPasses(args: {
     if (velSimMat.uniforms.uMeshSdfBounce) velSimMat.uniforms.uMeshSdfBounce.value = Math.max(0, Math.min(1, exprSdfVel ? (config.gpgpuSdfExprBounce ?? 0.5) : (config.gpgpuMeshSdfBounce ?? 0.5)));
     if (velSimMat.uniforms.uMeshSdfFriction) velSimMat.uniforms.uMeshSdfFriction.value = Math.max(0, Math.min(1, exprSdfVel ? (config.gpgpuSdfExprFriction ?? 0.25) : (config.gpgpuMeshSdfFriction ?? 0.25)));
   }
+  // Scene depth collider (UE5 #12): same resolution shape
+  // as the mesh SDF above — no published pair keeps the
+  // exact legacy path.
+  applyDepthCollisionUniforms(velSimMat.uniforms, config);
   // Named attributes (Phase AK): resolved CPU-side like the
   // terrain collider — the velocity consumers (force drive /
   // group gate) engage only when the attribute texture exists,
@@ -2666,6 +2705,9 @@ export function runSimulationPasses(args: {
     if (posSimMat.uniforms.uMeshSdfScale) posSimMat.uniforms.uMeshSdfScale.value = singleSdfPos ? meshSdfWorldPos : 0;
     if (posSimMat.uniforms.uMeshSdfVoxelWorld) posSimMat.uniforms.uMeshSdfVoxelWorld.value = singleSdfPos ? singleSdfPos.grid.voxelNorm * meshSdfWorldPos : 0;
   }
+  // Scene depth collider (UE5 #12): same resolution as
+  // the velocity pass above.
+  applyDepthCollisionUniforms(posSimMat.uniforms, config);
   posSimMat.uniforms.uMouseEnabled.value = config.gpgpuMouseEnabled;
   posSimMat.uniforms.uMousePos.value.copy(mouseWorld);
   posSimMat.uniforms.uMouseRadius.value = config.gpgpuMouseRadius;
