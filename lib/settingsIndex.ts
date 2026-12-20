@@ -35,9 +35,13 @@ import { BASIC_PRIMARY_KEYS } from './basicPrimaryParameters';
 import { DEFAULT_CONFIG } from './appStateConfigDefaults';
 import { AI_PARAM_SPECS } from './aiControlCatalog';
 import { PANEL_TOGGLES } from './panelToggleEntries';
-import { catalogLabel, catalogMatchesSearch, getUiLanguageNow, t as i18nT, translate as i18nTranslate, type UiLanguage } from './i18n';
-import { ENV_ROWS, PLAY_SECTION_ENTRIES } from './settingsDeclarations';
+import { catalogDescription, catalogLabel, catalogMatchesSearch, getUiLanguageNow, t as i18nT, translate as i18nTranslate, type UiLanguage } from './i18n';
 import type { ControlPanelTab } from '../components/controlPanelParts';
+import { ENV_ROWS, PLAY_SECTION_ENTRIES } from './settingsDeclarations';
+import {
+  EXT_OPERATION_DECLS,
+  PANEL_OWNER_TAB_RULES,
+} from './settingsIndexDeclarations';
 
 export type SettingsPageTab = 'env' | 'global' | 'layer1' | 'layer2' | 'layer3' | 'audio';
 
@@ -103,14 +107,8 @@ export const ENV_NATIVE_KEYS = new Set<string>(
 /** Owning panel tab guess for a non-catalog key (prefix heuristic;
  *  the reveal lands on the tab and the panel's own reveal pass then
  *  looks for the row by name). */
-export const guessPanelTab = (key: string): ControlPanelTab => {
-  if (key.startsWith('layer2')) return 'layer2';
-  if (key.startsWith('layer3')) return 'layer3';
-  if (key.startsWith('layer1') || key === 'baseSize' || key === 'sphereRadius') return 'layer1';
-  if (key.startsWith('audio') || key.startsWith('synth')) return 'audio';
-  if (key.startsWith('ambient')) return 'ambient';
-  return 'global';
-};
+export const guessPanelTab = (key: string): ControlPanelTab =>
+  PANEL_OWNER_TAB_RULES.find((rule) => rule.test(key))?.tab ?? 'global';
 
 export type SettingsSearchResult =
   | { kind: 'page-row'; id: string; title: string; hint: string; pageTab: SettingsPageTab; anchor: string }
@@ -156,194 +154,372 @@ export const settingsSearchQueryForms = (query: string): string[] => {
   const trimmed = query.trim();
   if (!trimmed) return [];
   const forms = [trimmed];
-  if (trimmed.includes('レイヤー')) {
+  if (trimmed.includes('レイヤ')) {
     const alias = trimmed
-      .replace(/レイヤー[ \u3000]?(?=[0-9])/g, 'Layer ')
-      .replace(/レイヤー/g, 'Layer');
+      .replace(/レイヤー?[ \u3000]?(?=[0-9])/g, 'Layer ')
+      .replace(/レイヤー?/g, 'Layer');
     if (alias !== trimmed) forms.push(alias);
   }
   return forms;
 };
 
-export const searchSettingsIndex = (
+
+/* ------------------------------------------------------------------ *
+ * R2: matching, scoring and result assembly
+ * ------------------------------------------------------------------ */
+
+/** 2-4 表記ゆれ: NFKC（全角英数→半角）・小文字・カタカナ→ひらがな・長音符の除去。
+ *  比較専用で、表示文字列は変えない。 */
+const normalizeCache = new Map<string, string>();
+export const normalizeSearchText = (text: string): string => {
+  const hit = normalizeCache.get(text);
+  if (hit !== undefined) return hit;
+  const folded = text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[ァ-ヶ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60))
+    .replace(/ー/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  normalizeCache.set(text, folded);
+  return folded;
+};
+
+const NON_ASCII = /\P{ASCII}/u;
+
+interface Field {
+  text: string;
+  weight: number;
+}
+
+interface QueryForm {
+  phrase: string;
+  tokens: string[];
+}
+
+const toQueryForms = (forms: string[]): QueryForm[] =>
+  forms.map((form) => {
+    const phrase = normalizeSearchText(form);
+    return { phrase, tokens: phrase.split(' ').filter(Boolean) };
+  });
+
+/** 0 = 不一致。完全一致 > 前方一致 > 語頭一致 > 部分一致。
+ *  フレーズ一致が無くても、複数語の query は「全語がどこかの欄に含まれる」(AND) で拾う。 */
+const scoreFields = (queryForms: QueryForm[], fields: Field[]): number => {
+  const hays = fields.map((field) => ({ hay: normalizeSearchText(field.text), weight: field.weight }));
+  let best = 0;
+  for (const form of queryForms) {
+    if (!form.phrase) continue;
+    for (const { hay, weight } of hays) {
+      const at = hay.indexOf(form.phrase);
+      if (at < 0) continue;
+      const quality = hay === form.phrase ? 100 : at === 0 ? 70 : /[ _\-/(（・]/.test(hay[at - 1] ?? '') || /[a-z][A-Z]/.test(hay.slice(at - 1, at + 1)) ? 50 : 30;
+      best = Math.max(best, quality * weight);
+    }
+    if (form.tokens.length > 1) {
+      const joined = hays.map((entry) => entry.hay).join('\n');
+      if (form.tokens.every((token) => joined.includes(token))) best = Math.max(best, 10);
+    }
+  }
+  return best;
+};
+
+/** 2-6 語境界照合（拡張・節の語）。双方向 includes をやめ、
+ *  英数字の語は語頭一致、非 ASCII の語は部分一致。
+ *  query が語より長い逆向き（query ⊃ 語）は、3 文字以上の非 ASCII 語に限る。
+ *  複数語の query は全語が何かの語に当たったときだけ一致（AND）。 */
+const wordHit = (word: string, token: string): boolean => {
+  if (word === token) return true;
+  if (NON_ASCII.test(word)) {
+    return word.includes(token) || (word.length >= 3 && token.includes(word));
+  }
+  return word.split(' ').some((part) => part.startsWith(token)) || word.startsWith(token);
+};
+const scoreWords = (queryForms: QueryForm[], words: string[]): number => {
+  const normalized = words.map(normalizeSearchText);
+  for (const form of queryForms) {
+    if (form.tokens.length === 0) continue;
+    if (normalized.some((word) => word === form.phrase)) return 60;
+    if (form.tokens.every((token) => normalized.some((word) => wordHit(word, token)))) return 40;
+  }
+  return 0;
+};
+
+export interface SettingsSearchOptions {
+  /** false: 旧挙動（走査順のまま。スコア整列・ページ内行の先頭固定をしない）。既定 true。 */
+  rank?: boolean;
+  /** true: changed-only でもソルバ・拡張・節を従来どおり常に出す。既定 false（変更判定できる分だけ絞る）。 */
+  legacyChangedOnly?: boolean;
+}
+
+export interface SettingsSearchOutcome {
+  results: SettingsSearchResult[];
+  /** limit で切る前の総件数 */
+  total: number;
+  /** limit で切り捨てた件数（「ほかN件」） */
+  hidden: number;
+}
+
+const TAB_HINT_ID = {
+  global: 'tab.global',
+  play: 'tab.play',
+} as const;
+
+/** パネル側の節への入口。表の書式は、ソース文字列を検査する既存テストが固定している。 */
+export const sectionEntries = (): { title: string; label: string; tab: ControlPanelTab; words: string[] }[] => [
+  { title: i18nT('settings.paramLayersSectionTitle'), label: 'Curves', tab: 'global', words: ['レイヤー', '重ね合わせ', 'ドープシート', 'layer', 'layering', 'dopesheet', 'キーフレーム', 'keyframe', 'トラック', 'track'] },
+  { title: i18nT('settings.midiSectionTitle'), label: 'MIDI Control', tab: 'play', words: ['midi', 'ミディ'] },
+  { title: i18nT('settings.oscSectionTitle'), label: 'OSC Control', tab: 'play', words: ['osc'] },
+  { title: i18nT('settings.groupDisplaySectionTitle'), label: 'Named Groups', tab: 'global', words: ['表示ルール', 'グループ表示', 'group display', 'display rule'] },
+  { title: i18nT('settings.shapeAssetsSectionTitle'), label: 'Shape Graph Assets', tab: 'play', words: ['形状資産', '形状グラフ', '登録簿', 'shape graph', 'shape asset', 'registry'] },
+  { title: i18nT('settings.pbrLightsSectionTitle'), label: 'PBR Lights', tab: 'global', words: ['ライト', 'light', '照明', 'pbr lights'] },
+];
+
+const TOGGLE_BY_KEY = new Map(PANEL_TOGGLES.map((toggle) => [toggle.key, toggle]));
+
+/** 検索を実走して、切り捨て件数も返す。 */
+export const searchSettingsIndexDetailed = (
   query: string,
   limit = 40,
   changedOnlyKeys: Set<string> | null = null,
-): SettingsSearchResult[] => {
+  options: SettingsSearchOptions = {},
+): SettingsSearchOutcome => {
   const forms = settingsSearchQueryForms(query);
-  if (forms.length === 0) return [];
-  const needles = forms.map((form) => form.toLowerCase());
-  /** UI prototype stage 7: every haystack (keys, English and Japanese
-   *  text, toggle words, AI gloss) is compared case-insensitively.
-   *  Only the comparison folds case; titles and hints are built from
-   *  the items' own text, unchanged. */
-  const hitLower = (hay: string): boolean => needles.some((needle) => hay.toLowerCase().includes(needle));
-  /** word lists that match in both directions (extensions, sections) */
-  const hitWords = (words: string[]): boolean =>
-    needles.some((needle) => words.some((word) => {
-      const w = word.toLowerCase();
-      return w.includes(needle) || needle.includes(w);
-    }));
-  const results: SettingsSearchResult[] = [];
+  if (forms.length === 0) return { results: [], total: 0, hidden: 0 };
+  const queryForms = toQueryForms(forms);
+  const language = getUiLanguageNow();
+  const rank = options.rank !== false;
+  const hideUnkeyed = Boolean(changedOnlyKeys) && !options.legacyChangedOnly;
+  const scored: { result: SettingsSearchResult; score: number }[] = [];
+  const push = (result: SettingsSearchResult, score: number): void => {
+    if (score > 0) scored.push({ result, score });
+  };
+  const changedHasPrefix = (prefix: string): boolean => {
+    if (!changedOnlyKeys) return true;
+    for (const key of changedOnlyKeys) if (key.startsWith(prefix)) return true;
+    return false;
+  };
 
-  // Every native row of the 環境 tab (lib/settingsDeclarations ENV_ROWS —
-  // the same table the page renders its anchors from): findable by the
-  // label in either language, an alias, or the config key. The title
-  // is the localized label, never the raw key. Rows that are not config
-  // values (props / localStorage / store state) have no changed-only
-  // state, so the changed-only filter hides them.
+  // 環境タブのネイティブ行（宣言表 lib/settingsDeclarations の ENV_ROWS —
+  // ページが data-settings-anchor を描く同じ表）。config 行は表示名
+  // （両言語）・別名・キー名で当たり、タイトルは表示名。非 config 行は
+  // 変更状態を持たないため、changed-only では 2-7 の整理（hideUnkeyed）
+  // に従って隠す。拡張の主開閉行は下の拡張行で扱う。
   for (const row of ENV_ROWS) {
-    if (changedOnlyKeys && (!row.configKey || !changedOnlyKeys.has(row.configKey))) continue;
-    const hay = [
-      i18nTranslate('ja', row.labelId),
-      i18nTranslate('en', row.labelId),
-      ...row.aliases,
-      row.configKey ?? '',
-    ].join('\n');
-    if (!hitLower(hay)) continue;
-    results.push({
+    if (changedOnlyKeys) {
+      if (row.configKey) {
+        if (!changedOnlyKeys.has(row.configKey)) continue;
+      } else if (hideUnkeyed) {
+        continue;
+      }
+    }
+    push({
       kind: 'page-row',
       id: row.configKey ? `env:${row.configKey}` : `env:${row.anchor}`,
       title: i18nT(row.labelId),
       hint: i18nT('settings.hintEnvNative'),
       pageTab: 'env',
       anchor: row.anchor,
-    });
-    if (results.length >= limit) return results;
+    }, scoreFields(queryForms, [
+      { text: i18nTranslate('ja', row.labelId), weight: 1 }, { text: i18nTranslate('en', row.labelId), weight: 1 },
+      ...(row.configKey ? [{ text: row.configKey, weight: 0.8 }] : []),
+      ...row.aliases.map((text) => ({ text, weight: 0.8 })),
+    ]));
   }
 
-  // Panel toggles (generated index, lib/panelToggleEntries.ts):
-  // toggles whose key has no catalog row were findable only by
-  // exact key name, and the reveal pass — which matches rows by
-  // their visible label — could not land on them. The result
-  // title is the panel label itself, for both surfaces. The
-  // table is generated from the components by
-  // scripts/generate-panel-toggle-index.mjs.
+  // 1-3: 拡張パッケージの操作行（宣言は lib/settingsIndexDeclarations）。
+  // 行そのものは拡張節の中にあり、着地は節の先頭アンカー（主開閉）に統一する。
+  if (!hideUnkeyed) {
+    for (const decl of EXT_OPERATION_DECLS) {
+      push({
+        kind: 'page-row',
+        id: `envrow:${decl.id}`,
+        title: language === 'en' ? decl.en : decl.ja,
+        hint: i18nT('settings.hintEnvNative'),
+        pageTab: 'env',
+        anchor: decl.anchor,
+      }, scoreFields(queryForms, [
+        { text: decl.ja, weight: 1 }, { text: decl.en, weight: 1 },
+        ...decl.aliases.map((text) => ({ text, weight: 0.8 })),
+      ]));
+    }
+  }
+
+  // パネルのトグル（生成表）
   const emittedToggleKeys = new Set<string>();
   for (const toggle of PANEL_TOGGLES) {
     if (changedOnlyKeys && !changedOnlyKeys.has(toggle.key)) continue;
-    const hay = [toggle.label, toggle.key, ...(toggle.words ?? [])].join('\n');
-    if (!hitLower(hay)) continue;
-    results.push({
+    const score = scoreFields(queryForms, [
+      { text: toggle.label, weight: 1 }, { text: toggle.key, weight: 0.8 },
+      ...(toggle.words ?? []).map((text) => ({ text, weight: 0.8 })),
+    ]);
+    push({
       kind: 'reveal-key',
       id: `key:${toggle.key}`,
       title: toggle.label,
       hint: i18nT('settings.hintReveal', { key: toggle.key }),
       key: toggle.key,
       tab: guessPanelTab(toggle.key),
-    });
+    }, score);
+    // 1-4: ヒットの有無に関わらず、表に載るキーはカタログ側の二重出力から外す
     emittedToggleKeys.add(toggle.key);
-    if (results.length >= limit) return results;
   }
 
+  // カタログ（1-4: ページ行を持たず、トグル表にも載るキーは二重に出さない）
   for (const entry of PARAMETER_CATALOG) {
-    const gloss = AI_GLOSS_BY_KEY.get(entry.key as string);
-    const hit =
-      forms.some((form) => catalogMatchesSearch(entry.key as string, entry.label, form, { foldCase: true }))
-      || hitLower(gloss ?? '');
-    if (!hit) continue;
-    if (changedOnlyKeys && !changedOnlyKeys.has(entry.key as string)) continue;
+    const key = entry.key as string;
+    if (changedOnlyKeys && !changedOnlyKeys.has(key)) continue;
     const page = pageAnchorForCatalogEntry(entry);
+    if (!page && emittedToggleKeys.has(key)) continue;
+    const gloss = AI_GLOSS_BY_KEY.get(key);
+    const jaLabel = catalogLabel(key, entry.label, 'ja');
+    const enLabel = catalogLabel(key, entry.label, 'en');
+    const descJa = catalogDescription(key, 'ja');
+    const descEn = catalogDescription(key, 'en');
+    let score = scoreFields(queryForms, [
+      { text: entry.label, weight: 1 }, { text: jaLabel, weight: 1 }, { text: enLabel, weight: 1 },
+      { text: key, weight: 0.8 },
+      { text: descJa ?? '', weight: 0.5 }, { text: descEn ?? '', weight: 0.5 },
+      { text: gloss ?? '', weight: 0.5 },
+    ]);
+    // 旧判定（catalogMatchesSearch）でだけ当たる場合も落とさない
+    if (score === 0 && forms.some((form) => catalogMatchesSearch(key, entry.label, form, { foldCase: true }))) score = 5;
+    if (score === 0) continue;
     if (page) {
-      results.push({
+      push({
         kind: 'page-row',
-        id: `page:${entry.key as string}`,
-        title: catalogLabel(entry.key as string, entry.label, getUiLanguageNow()),
-        hint: i18nT('settings.hintPageRow', { key: entry.key as string }),
+        id: `page:${key}`,
+        title: catalogLabel(key, entry.label, language),
+        hint: i18nT('settings.hintPageRow', { key }),
         pageTab: page.pageTab,
         anchor: page.anchor,
-      });
+      }, score);
     } else {
-      results.push({
+      push({
         kind: 'reveal-catalog',
-        id: `reveal:${entry.key as string}`,
-        title: catalogLabel(entry.key as string, entry.label, getUiLanguageNow()),
-        hint: i18nT('settings.hintReveal', { key: entry.key as string }),
+        id: `reveal:${key}`,
+        title: catalogLabel(key, entry.label, language),
+        hint: i18nT('settings.hintReveal', { key }),
         entry,
-      });
+      }, score);
     }
-    if (results.length >= limit) return results;
   }
 
+  // カタログ外キー（キー名・gloss）
   for (const key of NON_CATALOG_KEYS) {
     if (ENV_NATIVE_KEYS.has(key)) continue;
     if (emittedToggleKeys.has(key)) continue;
     if (changedOnlyKeys && !changedOnlyKeys.has(key)) continue;
     const gloss = AI_GLOSS_BY_KEY.get(key);
-    if (!hitLower(key) && !hitLower(gloss ?? '')) continue;
-    results.push({
+    push({
       kind: 'reveal-key',
       id: `key:${key}`,
       title: gloss ?? key,
       hint: i18nT('settings.hintReveal', { key }),
       key,
       tab: guessPanelTab(key),
-    });
-    if (results.length >= limit) return results;
+    }, scoreFields(queryForms, [{ text: key, weight: 0.8 }, { text: gloss ?? '', weight: 0.5 }]));
   }
 
+  // ソルバ入口（2-7: changed-only では、その prefix のキーが 1 つでも変更されている入口だけ）
   for (const solver of SOLVER_ENTRIES) {
-    if (
-      hitLower(solver.name)
-      || hitLower(solver.nameEn)
-      || hitLower(solver.prefix)
-    ) {
-      results.push({
-        kind: 'page-row',
-        id: `solver:${solver.prefix}`,
-        title: solverDisplayName(solver, getUiLanguageNow()),
-        hint: i18nT('settings.hintSolver'),
-        pageTab: 'global',
-        anchor: `solver-${solver.prefix}`,
-      });
-    }
-    if (results.length >= limit) return results;
+    if (changedOnlyKeys && !options.legacyChangedOnly && !changedHasPrefix(solver.prefix)) continue;
+    push({
+      kind: 'page-row',
+      id: `solver:${solver.prefix}`,
+      title: solverDisplayName(solver, language),
+      hint: i18nT('settings.hintSolver'),
+      pageTab: 'global',
+      anchor: `solver-${solver.prefix}`,
+    }, scoreFields(queryForms, [
+      { text: solver.name, weight: 1 }, { text: solver.nameEn, weight: 1 }, { text: solver.prefix, weight: 0.8 },
+    ]));
   }
 
-  // The Extensions master row (env tab, EXT-2) is the b7 row of ENV_ROWS above.
-
-  const sectionEntries: { title: string; label: string; tab: ControlPanelTab; words: string[] }[] = [
-    { title: i18nT('settings.paramLayersSectionTitle'), label: 'Curves', tab: 'global', words: ['レイヤー', '重ね合わせ', 'ドープシート', 'layer', 'layering', 'dopesheet', 'キーフレーム', 'keyframe', 'トラック', 'track'] },
-    { title: i18nT('settings.midiSectionTitle'), label: 'MIDI Control', tab: 'play', words: ['midi', 'ミディ'] },
-    { title: i18nT('settings.oscSectionTitle'), label: 'OSC Control', tab: 'play', words: ['osc'] },
-    { title: i18nT('settings.groupDisplaySectionTitle'), label: 'Named Groups', tab: 'global', words: ['表示ルール', 'グループ表示', 'group display', 'display rule'] },
-    { title: i18nT('settings.shapeAssetsSectionTitle'), label: 'Shape Graph Assets', tab: 'play', words: ['形状資産', '形状グラフ', '登録簿', 'shape graph', 'shape asset', 'registry'] },
-    { title: i18nT('settings.pbrLightsSectionTitle'), label: 'PBR Lights', tab: 'global', words: ['ライト', 'light', '照明', 'pbr lights'] },
-  ];
-  for (const section of sectionEntries) {
-    if (hitWords(section.words)) {
-      results.push({
+  // 節（2-7: 変更判定を持てないため changed-only では隠す。3-4: ヒントは実際の着地タブ名）
+  if (!hideUnkeyed) {
+    for (const section of sectionEntries()) {
+      push({
         kind: 'reveal-section',
         id: `section:${section.label}`,
         title: section.title,
-        hint: i18nT('settings.hintPlaySection'),
+        hint: i18nT('settings.hintSectionLanding', { tab: i18nT(TAB_HINT_ID[section.tab as 'global' | 'play']) }),
         tab: section.tab,
         label: section.label,
-      });
+      }, scoreWords(queryForms, section.words));
     }
   }
 
-  // Panel sections with no config key of their own (declared in
-  // lib/settingsDeclarations PLAY_SECTION_ENTRIES). Matched one-way
-  // (the query must be contained in a title / label / word) so short
-  // words do not produce reverse-containment false hits.
+  // パネル節のうち config キーを持たない節（宣言表 lib/settingsDeclarations
+  // の PLAY_SECTION_ENTRIES、4-1）。タイトル（両言語）・ラベル・語への
+  // 部分一致で当てる。
   for (const section of PLAY_SECTION_ENTRIES) {
-    const hay = [
-      i18nTranslate('ja', section.titleId),
-      i18nTranslate('en', section.titleId),
-      section.label,
-      ...section.words,
-    ].join('\n');
-    if (!hitLower(hay)) continue;
-    results.push({
+    push({
       kind: 'reveal-section',
       id: `section:${section.label}`,
       title: i18nT(section.titleId),
       hint: i18nT('settings.hintPlaySection'),
       tab: section.tab,
       label: section.label,
-    });
+    }, scoreFields(queryForms, [
+      { text: i18nTranslate('ja', section.titleId), weight: 1 }, { text: i18nTranslate('en', section.titleId), weight: 1 },
+      { text: section.label, weight: 1 },
+      ...section.words.map((text) => ({ text, weight: 0.8 })),
+    ]));
   }
 
-  return results.slice(0, limit);
+  let ordered = scored;
+  if (rank) {
+    // 2-5: ページ内行を先頭に固定し、各群をスコア降順（同点は走査順）に整列してから切る
+    const indexed = scored.map((item, index) => ({ ...item, index }));
+    indexed.sort((a, b) => {
+      const pa = a.result.kind === 'page-row' ? 1 : 0;
+      const pb = b.result.kind === 'page-row' ? 1 : 0;
+      if (pa !== pb) return pb - pa;
+      if (a.score !== b.score) return b.score - a.score;
+      return a.index - b.index;
+    });
+    ordered = indexed;
+  }
+  const total = ordered.length;
+  const results = ordered.slice(0, limit).map((item) => item.result);
+  return { results, total, hidden: total - results.length };
+};
+
+export const searchSettingsIndex = (
+  query: string,
+  limit = 40,
+  changedOnlyKeys: Set<string> | null = null,
+  options: SettingsSearchOptions = {},
+): SettingsSearchResult[] => searchSettingsIndexDetailed(query, limit, changedOnlyKeys, options).results;
+
+/* ------------------------------------------------------------------ *
+ * R2: solver entry helpers (1-2)
+ * ------------------------------------------------------------------ */
+
+/** prefix に属するカタログ外キー（カタログ行を持たないキー）。 */
+export const solverNonCatalogKeys = (prefix: string): string[] =>
+  NON_CATALOG_KEYS.filter((key) => key.startsWith(prefix));
+
+/** ソルバ入口の「深部 N件」: カタログ行 + カタログ外キー。 */
+export const solverDeepCount = (prefix: string): number =>
+  solverCatalogRows(prefix).length + solverNonCatalogKeys(prefix).length;
+
+/** 「パネルで開く」の着地: カタログ行があればその先頭行、無ければ
+ *  有効化キー → カタログ外キー先頭の順で reveal-key に落とす。
+ *  （旧: `name.split(' ').pop()` のラベル推測で節を探していた）。 */
+export type SolverRevealTarget =
+  | { kind: 'catalog'; entry: ParameterCatalogEntry }
+  | { kind: 'key'; key: string; title: string };
+
+export const solverRevealTarget = (solver: SolverEntryDef): SolverRevealTarget | null => {
+  const first = solverCatalogRows(solver.prefix)[0];
+  if (first) return { kind: 'catalog', entry: first };
+  const candidates = [
+    ...(solver.enableKey ? [solver.enableKey as string] : []),
+    ...solverNonCatalogKeys(solver.prefix),
+  ];
+  const key = candidates[0];
+  if (!key) return null;
+  return { kind: 'key', key, title: TOGGLE_BY_KEY.get(key)?.label ?? AI_GLOSS_BY_KEY.get(key) ?? key };
 };

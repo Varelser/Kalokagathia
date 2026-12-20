@@ -1,8 +1,10 @@
 // quantumMeasurement.ts · 追262 · isolated proposal, not a product integration.
 // Complex fields on a periodic #299 grid, ħ=m=1. A displayed position is
 // a same-time sample, not a path of a particle. No renderer or persistence.
-export interface MeasurementGrid { size: number; length: number; origin?: number }
-export interface Wave { re: Float64Array; im: Float64Array }
+import { philoxUniform } from './quantumCore.ts';
+import type { QuantumGrid, Wave } from './quantumCore.ts';
+export type { Wave } from './quantumCore.ts';
+export type MeasurementGrid = QuantumGrid;
 export interface Branch<R extends string | number = string | number> {
   outcome: R;
   p: number;
@@ -345,30 +347,11 @@ export function createRandomStreams(seed: number): RandomStreams {
   checkedStreams(s);
   return s;
 }
-
-/** Stateless Philox2x32-10 block, counter=(lo,hi|domain), key=seed.
- * Integer products for the high word use 16-bit limbs exactly. One block
- * yields one 53-bit uniform [0,1), not a cryptographic random source. */
-function measurementUniform(seed: number, index: number, display: boolean): number {
-  let x = index >>> 0;
-  let y = Math.floor(index / 4294967296) + (display ? 0x80000000 : 0);
-  let key = seed;
-  for (let round = 0; round < 10; ++round) {
-    const u = x >>> 16, v = x & 0xffff;
-    const middle = u * 0xd193 + v * 0xd256 + Math.floor(v * 0xd193 / 65536);
-    const high = u * 0xd256 + Math.floor(middle / 65536);
-    const lo = Math.imul(x,0xd256d193);
-    x = (high ^ y ^ key) >>> 0;
-    y = lo >>> 0;
-    key = (key + 0x9e3779b9) >>> 0;
-  }
-  return ((x >>> 5) * 67108864 + (y >>> 6)) / 9007199254740992;
-}
 function streamDraw(s: RandomStreams, channel: "measurement"|"display") {
   checkedStreams(s);
   const index = s[channel];
   if (index >= Number.MAX_SAFE_INTEGER) throw new RangeError("random stream exhausted");
-  return { value: measurementUniform(s.seed,index,channel==="display"),
+  return { value: philoxUniform(s.seed,index,channel==="display"),
     streams: { ...s, [channel]: index+1 } as RandomStreams };
 }
 export function nextMeasurement(streams: RandomStreams) {
@@ -451,7 +434,7 @@ export function sampleBornDisplay(
   const cdf = measurementCDF(p.length,j=>p[j]!);
   const indices = new Uint32Array(count);
   for (let j=0;j<count;j++)
-    indices[j] = measurementIndex(cdf,measurementUniform(streams.seed,streams.display+j,true));
+    indices[j] = measurementIndex(cdf,philoxUniform(streams.seed,streams.display+j,true));
   return {indices, streams:{...streams,display:streams.display+count}};
 }
 

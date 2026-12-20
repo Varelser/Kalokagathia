@@ -169,6 +169,24 @@ const UI_STRINGS_SHELL = {
   'chrome.shelfHeading': { ja: 'Preset Shelf · プリセット棚', en: 'Preset Shelf' },
   'chrome.catalogTitle': { ja: '生成プリセットのカタログ（ギャラリー）を新しいタブで開く', en: 'Open the generated-preset catalog (gallery) in a new tab' },
   'chrome.shelfTabsAria': { ja: '棚のタブ', en: 'Shelf tabs' },
+  /* R6 a11y pass */
+  'chrome.collapseHeader': { ja: 'ヘッダーをたたむ', en: 'Collapse the header' },
+  'chrome.collapseRail': { ja: 'レールをたたむ', en: 'Collapse the rail' },
+  'chrome.collapseShelf': { ja: 'プリセット棚をたたむ', en: 'Collapse the preset shelf' },
+  'chrome.collapseSheet': { ja: '詳細パネルを閉じる', en: 'Close the detail panel' },
+  'chrome.pinnedState': { ja: 'ピン留め中', en: 'Pinned' },
+  'chrome.opensInNewTab': { ja: '（新しいタブで開く）', en: '(opens in a new tab)' },
+  'chrome.wakeLockLabel': { ja: '画面スリープ防止', en: 'Keep screen awake' },
+  'chrome.landmarkHeader': { ja: 'ヘッダーバー', en: 'Header bar' },
+  'chrome.landmarkRail': { ja: 'ツールレール', en: 'Tool rail' },
+  'chrome.landmarkShelf': { ja: 'プリセット棚', en: 'Preset shelf' },
+  'chrome.landmarkSheet': { ja: '詳細シート', en: 'Detail sheet' },
+  'chrome.landmarkTransport': { ja: '再生バー', en: 'Transport bar' },
+  'chrome.pbrProgressAria': { ja: '書き出しの進捗', en: 'Export progress' },
+  'chrome.groupExportFormat': { ja: '書き出し形式', en: 'Export options' },
+  'chrome.sheetResizeValue': { ja: 'シートの高さ {vh}%', en: 'Sheet height {vh}%' },
+  'transport.play': { ja: '再生', en: 'Play' },
+  'transport.pause': { ja: '一時停止', en: 'Pause' },
   'chrome.shelfFavorites': { ja: 'よく使う', en: 'Frequent' },
   'chrome.shelfPresets': { ja: 'プリセット', en: 'Presets' },
   'chrome.shelfUser': { ja: 'ユーザー', en: 'User' },
@@ -249,6 +267,9 @@ const UI_STRINGS_SETTINGS = {
   'settings.hintReveal': { ja: 'パネルで開く · {key}', en: 'Open in panel · {key}' },
   'settings.hintSolver': { ja: '設定ページの入口 · 共通タブ', en: 'Entry on the settings page · Global tab' },
   'settings.hintPlaySection': { ja: 'パネルで開く · Home タブ', en: 'Open in panel · Home tab' },
+  'settings.hintSectionLanding': { ja: 'パネルで開く · {tab} タブ', en: 'Open in panel · {tab} tab' },
+  'settings.resultMore': { ja: 'ほか {count} 件（検索語を絞ると出ます）', en: '{count} more (narrow the query to see them)' },
+  'settings.jumpMissing': { ja: '行が見つかりませんでした。表示を切り替えてからもう一度お試しください。', en: 'The row could not be found. Switch the view and try again.' },
   'settings.midiSectionTitle': { ja: 'MIDI 接続・割り当て', en: 'MIDI connections & assignments' },
   'settings.groupDisplaySectionTitle': { ja: 'グループ表示ルール（名前付きグループ）', en: 'Group display rules (named groups)' },
   'settings.shapeAssetsSectionTitle': { ja: '形状グラフ資産（登録簿）', en: 'Shape graph assets (registry)' },
@@ -399,6 +420,7 @@ const UI_STRINGS_SETTINGS = {
   'settings.extMasterOffNote': { ja: '主開閉がオフのため参照されません', en: 'not referenced while the master switch is off' },
   'settings.extEnable': { ja: '有効化', en: 'Enable' },
   'settings.extDisable': { ja: '無効化', en: 'Disable' },
+  'settings.extEnableHashMismatch': { ja: '内容が登録時のハッシュと一致しないため、有効化できませんでした。変更は適用されていません。', en: 'Could not enable: the contents no longer match the hash recorded at registration. No change was applied.' },
   'settings.extView': { ja: '中身を見る', en: 'View' },
   'settings.extRemove': { ja: '削除', en: 'Remove' },
   'settings.extWindowTitle': { ja: '拡張の中身', en: 'Extension contents' },
@@ -452,6 +474,11 @@ const UI_STRINGS_SETTINGS = {
     en: 'Started in safe mode (step {level}/3: {step})',
   },
   'app.returnToNormal': { ja: '通常モードに戻す', en: 'Return to normal mode' },
+  'app.panelLoadFailed': {
+    ja: '操作パネルを読み込めませんでした。描画はそのまま動いています。',
+    en: 'The control panel could not be loaded. The scene keeps running.',
+  },
+  'app.panelLoadReload': { ja: '再読み込み', en: 'Reload' },
   'app.gpuDeviceLost': {
     ja: 'GPUデバイスが失われました。シミュレーションを再初期化しました。解消しない場合はページを再読み込みしてください。',
     en: 'The GPU device was lost. The simulation has been reinitialised; reload the page if this persists.',
@@ -4073,6 +4100,10 @@ const UI_STRINGS_PRESET = {
     ja: '同期コードの形式が正しくありません（英数字のコードを入力してください）。',
     en: 'The sync code format is not valid (enter the alphanumeric code).',
   },
+  'preset.sync.saveFailedNotice': {
+    ja: '同期設定をこの端末に保存できませんでした（保存領域の不足またはブロック）。再読み込みで設定が戻る場合があります。',
+    en: 'Could not save the sync settings on this device (storage full or blocked). They may revert after a reload.',
+  },
   'preset.sync.connectedNotice': {
     ja: '同期コードで接続しました。「ダウンロードして統合」で他の端末のプリセットを取り込めます。',
     en: 'Connected with the sync code. Use "Download & merge" to import presets from other devices.',
@@ -4622,6 +4653,15 @@ const UI_STRINGS_SURFACE = {
   'chrome.macroRangeTitle': {
     ja: '{label} · {gloss}（{low} → {high}）',
     en: '{label} · {gloss} ({low} → {high})',
+  },
+  // U1 findings 9/19 (custom position) and 10 (playback running).
+  'chrome.macroCustomNote': {
+    ja: 'カスタム（個別に編集された値を含む。動かすと全対象を上書き）',
+    en: 'custom (includes individually edited values; moving overwrites all targets)',
+  },
+  'chrome.macroPlaybackNote': {
+    ja: 'プリセット遷移／シーケンス再生中は再生側の書き込みと競合します',
+    en: 'while a preset transition / sequence plays, playback writes compete with this',
   },
   'chrome.generatedHoverNote': {
     ja: 'このプリセットは読み込む時に取得するため、ホバーだけでは描画できません',

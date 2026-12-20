@@ -4,24 +4,32 @@ import { AppBodyScene } from './components/AppBodyScene';
 import { AppModeGate } from './components/AppModeGate';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { safeApplySharedConfig } from './lib/safeApplySharedConfig';
+import { LazyChunkBoundary } from './components/LazyChunkBoundary';
+import { importWithRetry } from './lib/lazyImportRetry';
 
 // Phase DK step C: the mode players are split out of the initial bundle.
 // Only the player for the active mode is ever rendered (early returns
 // below), so each becomes a lazy chunk fetched on demand for that mode.
+// R1 M-1: transient import() failures are retried; a final failure is caught by
+// LazyChunkBoundary at the render site below.
 const AppEmbedPlayer = React.lazy(() =>
-  import('./components/AppEmbedPlayer').then((m) => ({ default: m.AppEmbedPlayer })),
+  importWithRetry(() => import('./components/AppEmbedPlayer')).then((m) => ({ default: m.AppEmbedPlayer })),
 );
+// R1 M-1: transient import() failures are retried; a final failure is caught by
+// LazyChunkBoundary at the render site below.
 const AppKioskPlayer = React.lazy(() =>
-  import('./components/AppKioskPlayer').then((m) => ({ default: m.AppKioskPlayer })),
+  importWithRetry(() => import('./components/AppKioskPlayer')).then((m) => ({ default: m.AppKioskPlayer })),
 );
+// R1 M-1: transient import() failures are retried; a final failure is caught by
+// LazyChunkBoundary at the render site below.
 const AppStreamPlayer = React.lazy(() =>
-  import('./components/AppStreamPlayer').then((m) => ({ default: m.AppStreamPlayer })),
+  importWithRetry(() => import('./components/AppStreamPlayer')).then((m) => ({ default: m.AppStreamPlayer })),
 );
 import { isEmbedMode } from './lib/embedMode';
 import { isKioskMode } from './lib/kioskMode';
 import { getStreamBackground, isStreamMode } from './lib/streamMode';
 import { useKioskMode } from './lib/useKioskMode';
-import type { ParticleConfig, PresetRecord, PresetSequenceItem } from './types';
+import type { ParticleConfig, PresetLibraryData, PresetRecord, PresetSequenceItem } from './types';
 import {
   getInterLayerContactAmount,
   hasPersistedPresetRecords,
@@ -33,9 +41,21 @@ import {
   presetSequenceEquals,
   PUBLIC_PRESET_LIBRARY,
 } from './lib/appState';
-import { loadStarterPresetLibrary, useStarterPresetLibrary } from './lib/lazyStarterLibrary';
-import { useStorageHydrated } from './lib/storageDb';
-import { hasPersistedProjectPayload, loadProjectData } from './lib/projectState';
+import { loadStarterPresetLibrary, useStarterPresetLibraryState } from './lib/lazyStarterLibrary';
+import { getHydratedPayload, useStorageHydrated } from './lib/storageDb';
+import { hasPersistedProjectPayload, isRecoveredProject, loadProjectData } from './lib/projectState';
+import { PROJECT_STORAGE_KEY } from './lib/projectStateShared';
+import { quarantineRawPayload, restoreFailureMessage, tryRun } from './lib/bootRestoreGuard';
+import { loadGeneratedPresetGuarded } from './lib/guardedGeneratedLoad';
+import {
+  SHARE_APPLY_FAILED_MESSAGE,
+  SHARE_DECODE_FAILED_MESSAGE,
+  SHARE_FETCH_FAILED_MESSAGE,
+  recordShareFetchFailure,
+  runShareApply,
+  type ShareFailureCounter,
+} from './lib/shareApplyGuard';
+import { useStableCallbacks } from './lib/useStableCallbacks';
 import { useAppControlPanelBridge } from './lib/useAppControlPanelBridge';
 import { useAppLayerPreview } from './lib/useAppLayerPreview';
 import { useAppPresetActions } from './lib/useAppPresetActions';
@@ -58,7 +78,7 @@ import { decodeConfigPayload, enterSharedView, fetchCatalogPreset, isSharedView,
 import { setSessionUserParameters } from './lib/userParameters';
 import { maybeWarnHeavyPreset } from './lib/gpuTierWarnings';
 import { initGpuTier } from './lib/gpuTier';
-import { requestPersistentStorageOnce } from './lib/platformFeatures';
+import { PERSIST_NOTICE_MESSAGE, requestPersistentStorageOnce, shouldShowPersistNotice } from './lib/platformFeatures';
 import { useGpuTierFeatureWarnings } from './lib/useGpuTierFeatureWarnings';
 import { GpuTierWarningHost } from './components/GpuTierWarningHost';
 import { FirstRunTutorial } from './components/FirstRunTutorial';
@@ -96,7 +116,7 @@ const AppBody: React.FC = () => {
   // never downloads it. In private mode the initial config/sequence start
   // from persisted state or a placeholder and are filled in on arrival by
   // the effect further below (presets/active fill lives in usePresetLibrary).
-  const starterLibrary = useStarterPresetLibrary(!isPublicLibraryMode);
+  const { library: starterLibrary, error: starterLibraryError } = useStarterPresetLibraryState(!isPublicLibraryMode);
   const initialConfigRef = useRef<ParticleConfig | null>(null);
   if (initialConfigRef.current === null) {
     initialConfigRef.current = config;
@@ -138,9 +158,6 @@ const AppBody: React.FC = () => {
   useEffect(() => {
     try { localStorage.setItem('kalokagathia.visited.v1', '1'); } catch { /* storage unavailable */ }
   }, []);
-  // Ask the browser to keep this origin's storage persistent so the
-  // IndexedDB payloads survive storage-pressure eviction (console-only).
-  useEffect(() => { requestPersistentStorageOnce(); }, []);
   useGpuTierFeatureWarnings(config);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const pointCloudCaptureRef = useRef<PointCloudCaptureState>(createPointCloudCaptureState());
@@ -177,7 +194,34 @@ const AppBody: React.FC = () => {
   // added or removed (REVIEW2 S5/B-6), so it reads the ids from here
   // instead of listing them as a dependency.
   const validPresetIdsRef = useRef(validPresetIds);
-  validPresetIdsRef.current = validPresetIds;
+  // R1 L-4: assigned in an effect, not during render. It is declared before
+  // the starter fill-in effect, so within a commit it runs first and the
+  // fill-in still reads the latest ids.
+  useEffect(() => {
+    validPresetIdsRef.current = validPresetIds;
+  }, [validPresetIds]);
+
+  // L-6: a failed starter-library load used to be console-only.
+  useEffect(() => {
+    if (!starterLibraryError) return;
+    setLibraryNotice({
+      tone: 'error',
+      message: 'スターターライブラリを読み込めませんでした。通信状態を確認して再読み込みしてください。',
+    });
+  }, [starterLibraryError, setLibraryNotice]);
+
+  // Ask the browser to keep this origin's storage persistent so the
+  // IndexedDB payloads survive storage-pressure eviction. R1 L-7: the
+  // outcome used to be console-only; an opt-in, once-only note now exists
+  // (localStorage key kalokagathia.persistNotice = '1').
+  useEffect(() => {
+    requestPersistentStorageOnce((result) => {
+      const storage = tryRun(() => window.localStorage);
+      if (shouldShowPersistNotice(result, storage.ok ? storage.value : null)) {
+        setLibraryNotice({ tone: 'error', message: PERSIST_NOTICE_MESSAGE });
+      }
+    });
+  }, [setLibraryNotice]);
 
   const {
     applyConfigInstant,
@@ -230,6 +274,8 @@ const AppBody: React.FC = () => {
   // retry is bounded by actual library changes, and the miss path
   // itself changes no state, so it cannot re-trigger itself.
   const sharePendingRef = useRef<{ hash: string; scene: ParticleConfig } | null>(null);
+  // R1 L-2: network failures of the catalog fetch per link (a miss is not a failure).
+  const shareFetchFailureRef = useRef<ShareFailureCounter>({ hash: null, count: 0 });
   const [shareHash, setShareHash] = useState(() => window.location.hash);
   useEffect(() => {
     const onHashChange = () => setShareHash(window.location.hash);
@@ -267,24 +313,37 @@ const AppBody: React.FC = () => {
     const notifyShareFailure = (reason: string) => {
       setLibraryNotice({ tone: 'error', message: `共有リンクの設定を適用できませんでした（${reason}）` });
     };
+    // R1 M-5: apply failures are reported as such (they used to be folded into
+    // the "malformed payload" / "starter load failed" catches and vanish).
+    // The hash is always settled by the callers, so a failing link cannot loop.
+    const reportShareApplyFailure = (error: unknown) => {
+      console.warn('[kalokagathia] share link could not be applied:', error);
+      setLibraryNotice({ tone: 'error', message: SHARE_APPLY_FAILED_MESSAGE });
+    };
     enterSharedView();
     if (parsed.kind === 'config') {
       decodeConfigPayload(parsed.payload).then((data) => {
         if (cancelled) return;
         shareHandledHashRef.current = shareHash;
-        if (data?.config) {
-          requestSceneAutoRotationReset();
-          safeApplySharedConfig(data.config, (c) => applyConfigMorph(c, presetBlendDuration, null), notifyShareFailure);
-        }
-        // Phase 18 stage 5: bundled declarations become the
-        // session-only overlay (never localStorage); exitSharedView
-        // discards them.
-        if (data?.userParameters && data.userParameters.length > 0) setSessionUserParameters(data.userParameters);
-      }).catch(() => {
+        runShareApply(() => {
+          if (data?.config) {
+            requestSceneAutoRotationReset();
+            safeApplySharedConfig(data.config, (c) => applyConfigMorph(c, presetBlendDuration, null), notifyShareFailure);
+          }
+          // Phase 18 stage 5: bundled declarations become the
+          // session-only overlay (never localStorage); exitSharedView
+          // discards them.
+          if (data?.userParameters && data.userParameters.length > 0) setSessionUserParameters(data.userParameters);
+        }, reportShareApplyFailure);
+      }).catch((error) => {
         // Malformed payload: keep the default scene. The hash still
         // counts as handled — otherwise every later effect re-run
-        // would retry the same broken payload.
-        if (!cancelled) shareHandledHashRef.current = shareHash;
+        // would retry the same broken payload. (Apply errors no longer
+        // land here: they are caught by runShareApply above.)
+        if (cancelled) return;
+        shareHandledHashRef.current = shareHash;
+        console.warn('[kalokagathia] share link payload could not be decoded:', error);
+        setLibraryNotice({ tone: 'error', message: SHARE_DECODE_FAILED_MESSAGE });
       });
       return () => { cancelled = true; };
     }
@@ -321,9 +380,13 @@ const AppBody: React.FC = () => {
         sharePendingRef.current = null;
         return;
       }
-      requestSceneAutoRotationReset();
-      safeApplySharedConfig(local.config, (c) => applyConfigMorph(c, presetBlendDuration, local.id), notifyShareFailure);
-      applyPresetDeclarations(local);
+      runShareApply(() => {
+        requestSceneAutoRotationReset();
+        safeApplySharedConfig(local.config, (c) => applyConfigMorph(c, presetBlendDuration, local.id), notifyShareFailure);
+        applyPresetDeclarations(local);
+      }, reportShareApplyFailure);
+      // Settled whether or not the apply threw: a throw here used to escape
+      // the effect (whole-app crash) and, unsettled, re-run on every reload.
       shareHandledHashRef.current = shareHash;
       sharePendingRef.current = null;
       return;
@@ -335,9 +398,17 @@ const AppBody: React.FC = () => {
     // closes the same race that existed with the old immediate load.
     void (async () => {
       if (!isPublicLibraryMode) {
+        // R1 M-5: the try covers ONLY the library load. It used to wrap the
+        // apply as well, so an apply failure was misread as "starter load
+        // failed" and fell through to a second, unrelated fetch.
+        let starter: PresetLibraryData | null = null;
         try {
-          const starter = await loadStarterPresetLibrary();
-          if (cancelled) return;
+          starter = await loadStarterPresetLibrary();
+        } catch {
+          /* starter load failed: fall through to the catalog fetch */
+        }
+        if (cancelled) return;
+        if (starter) {
           const hit = starter.presets.find((preset) => preset.id === parsed.id);
           if (hit) {
             if (!isSharedView() || shareSceneEdited()) {
@@ -347,16 +418,16 @@ const AppBody: React.FC = () => {
               sharePendingRef.current = null;
               return;
             }
-            setPresets((prev) => (prev.some((preset) => preset.id === hit.id) ? prev : [...prev, hit]));
-            requestSceneAutoRotationReset();
-            safeApplySharedConfig(hit.config, (c) => applyConfigMorph(c, presetBlendDuration, hit.id), notifyShareFailure);
-            applyPresetDeclarations(hit);
+            runShareApply(() => {
+              setPresets((prev) => (prev.some((preset) => preset.id === hit.id) ? prev : [...prev, hit]));
+              requestSceneAutoRotationReset();
+              safeApplySharedConfig(hit.config, (c) => applyConfigMorph(c, presetBlendDuration, hit.id), notifyShareFailure);
+              applyPresetDeclarations(hit);
+            }, reportShareApplyFailure);
             shareHandledHashRef.current = shareHash;
             sharePendingRef.current = null;
             return;
           }
-        } catch {
-          /* starter load failed: fall through to the catalog fetch */
         }
       }
       if (cancelled) return;
@@ -386,16 +457,45 @@ const AppBody: React.FC = () => {
           // later pass can still land the link if the preset appears
           // in the local library afterwards (this effect re-runs
           // when `presets` changes).
+        }, (error) => {
+          // R1 L-2 / M-5: the catalog fetch itself failed (offline, 5xx, bad
+          // JSON). It used to vanish silently and, with the hash unsettled,
+          // re-fetch on every `presets` change. A small retry budget keeps
+          // the "wait for a late preset" design; once it is spent the link
+          // is settled and the visitor is told.
+          if (cancelled) return;
+          console.warn('[kalokagathia] share link preset fetch failed:', error);
+          if (recordShareFetchFailure(shareFetchFailureRef.current, shareHash)) {
+            shareHandledHashRef.current = shareHash;
+            sharePendingRef.current = null;
+            setLibraryNotice({ tone: 'error', message: SHARE_FETCH_FAILED_MESSAGE });
+          }
         })
-        .catch(() => { /* unknown preset id: keep the default scene */ });
-    })();
+        .catch((error) => {
+          // Errors thrown by the .then handler above (the apply). The
+          // handler settles the hash before applying, so no retry loop.
+          if (!cancelled) reportShareApplyFailure(error);
+        });
+    })().catch((error) => {
+      // R1 L-5: the IIFE body itself (e.g. a synchronous throw from
+      // fetchCatalogPreset) used to become an unhandled rejection.
+      if (cancelled) return;
+      console.warn('[kalokagathia] share link resolution failed:', error);
+      shareHandledHashRef.current = shareHash;
+      sharePendingRef.current = null;
+      setLibraryNotice({ tone: 'error', message: SHARE_FETCH_FAILED_MESSAGE });
+    });
     return () => { cancelled = true; };
-  }, [applyConfigMorph, isPublicLibraryMode, presetBlendDuration, presets, setLibraryNotice, setPresets, shareHash]);
+  }, [applyConfigMorph, isPublicLibraryMode, latestConfigRef, presetBlendDuration, presets, setLibraryNotice, setPresets, shareHash]);
 
   if (initialPresetSequenceRef.current === null) {
-    initialPresetSequenceRef.current = isPublicLibraryMode
-      ? PUBLIC_PRESET_LIBRARY.presetSequence
-      : loadPresetSequence(validPresetIds);
+    // R1 L-4: render-time load; a throw degrades to an empty sequence
+    // (the starter fill-in below then supplies the default) instead of
+    // failing the render.
+    const loadedSequence = isPublicLibraryMode
+      ? { ok: true as const, value: PUBLIC_PRESET_LIBRARY.presetSequence }
+      : tryRun(() => loadPresetSequence(validPresetIds));
+    initialPresetSequenceRef.current = loadedSequence.ok ? loadedSequence.value : [];
   }
 
   const interLayerContactAmount = useMemo(() => getInterLayerContactAmount(config), [config]);
@@ -537,12 +637,15 @@ const AppBody: React.FC = () => {
     if (isPublicLibraryMode || !starterLibrary) {
       return;
     }
-    setConfig((prev) => {
-      if (prev !== initialConfigRef.current) return prev;
-      const filled = loadInitialPrivateConfig(starterLibrary);
-      starterConfigRef.current = filled;
-      return filled;
-    });
+    // R1 L-3: the filled config is created and recorded ONCE, outside the
+    // updater. The updater used to assign the ref itself; React (StrictMode)
+    // may run an updater twice and keep the first result, leaving the ref
+    // pointing at a different object than the adopted state. The updater
+    // now only returns the already-recorded object, so a repeat is harmless.
+    if (starterConfigRef.current === null) {
+      starterConfigRef.current = loadInitialPrivateConfig(starterLibrary);
+    }
+    setConfig((prev) => (prev === initialConfigRef.current ? starterConfigRef.current! : prev));
     if (!hadPersistedSequenceRef.current) {
       // Old fallback semantics: the starter sequence filtered by the valid
       // preset ids — the starter ids themselves when presets also came from
@@ -581,17 +684,41 @@ const AppBody: React.FC = () => {
     if (parseShareHash(window.location.hash)) return;
     if (!hasPersistedProjectPayload()) return;
     const saved = loadProjectData();
-    // A payload that exists but no longer parses makes
-    // loadProjectData fall back to a synthesized "Recovered
-    // Project" with a default config; never let that replace
-    // the starter scene.
-    if (!saved || saved.name === 'Recovered Project') return;
+    // R1 M-9: copy the raw payload aside (never overwrites an earlier copy)
+    // before anything can replace it — the next autosave writes the starter
+    // scene over the unreadable data.
+    const quarantineRaw = (): boolean => {
+      const raw = tryRun(() => getHydratedPayload(PROJECT_STORAGE_KEY) ?? window.localStorage.getItem(PROJECT_STORAGE_KEY));
+      return raw.ok && quarantineRawPayload(raw.value, window.localStorage);
+    };
+    if (!saved) return;
+    // A payload that exists but no longer parses makes loadProjectData fall
+    // back to a synthesized "Recovered Project" with a default config; never
+    // let that replace the starter scene. R1 M-9: decided by the identity
+    // flag (isRecoveredProject), not by the name — a real project the visitor
+    // named "Recovered Project" is restored — and the visitor is told.
+    if (isRecoveredProject(saved)) {
+      const quarantined = quarantineRaw();
+      setLibraryNotice({ tone: 'error', message: restoreFailureMessage('unreadable', quarantined) });
+      return;
+    }
+    // R1 M-3: normalizeConfig used to run inside the setConfig updater, i.e.
+    // during render; a throw failed the whole render and — the data living in
+    // IndexedDB — every following load. Computed here, guarded.
+    const restored = tryRun(() => normalizeConfig(saved.currentConfig));
+    if (!restored.ok) {
+      console.warn('[kalokagathia] autosaved config could not be normalized:', restored.error);
+      const quarantined = quarantineRaw();
+      setLibraryNotice({ tone: 'error', message: restoreFailureMessage('broken-config', quarantined) });
+      return;
+    }
+    const restoredConfig = restored.value;
     setConfig((prev) => (
       prev === initialConfigRef.current || prev === starterConfigRef.current
-        ? normalizeConfig(saved.currentConfig)
+        ? restoredConfig
         : prev
     ));
-  }, [isPublicLibraryMode, storageHydrated, setConfig]);
+  }, [isPublicLibraryMode, storageHydrated, setConfig, setLibraryNotice]);
 
   const {
     dismissFrameNotice,
@@ -746,23 +873,69 @@ const AppBody: React.FC = () => {
   // instant is what every other shelf card does. The share-link flow
   // itself is unchanged (cold morph at load). Resolves false when the
   // record cannot be fetched (the shelf shows a quiet note).
+  const isSequencePlayingRef = useRef(isSequencePlaying);
+  const isPresetTransitioningRef = useRef(ui.isPresetTransitioning);
+  useEffect(() => {
+    isSequencePlayingRef.current = isSequencePlaying;
+    isPresetTransitioningRef.current = ui.isPresetTransitioning;
+  }, [isSequencePlaying, ui.isPresetTransitioning]);
   const handleLoadGeneratedPreset = useCallback(
-    async (presetId: string): Promise<boolean> => {
-      if (presets.some((preset) => preset.id === presetId)) {
-        handleLoadPreset(presetId);
-        return true;
-      }
-      const rec = await fetchCatalogPreset(presetId);
-      if (!rec) return false;
-      stopSequencePlayback();
-      maybeWarnHeavyPreset(rec);
-      setPresets((prev) => (prev.some((preset) => preset.id === rec.id) ? prev : [...prev, rec]));
-      requestSceneAutoRotationReset();
-      applyConfigInstant(rec.config, rec.id);
-      return true;
-    },
-    [applyConfigInstant, handleLoadPreset, presets, setPresets, stopSequencePlayback],
+    // R1 M-4: failures are contained and a result that arrives after the
+    // visitor started editing no longer overwrites their scene (see
+    // lib/guardedGeneratedLoad). While a sequence plays or a morph runs the
+    // config is rewritten by the app itself, so the edit guard is off then.
+    (presetId: string): Promise<boolean> => loadGeneratedPresetGuarded({
+      presetId,
+      hasPreset: (id) => presets.some((preset) => preset.id === id),
+      loadExisting: handleLoadPreset,
+      fetchPreset: fetchCatalogPreset,
+      getConfig: () => latestConfigRef.current,
+      guardEdits: !isSequencePlayingRef.current && !isPresetTransitioningRef.current,
+      stopSequencePlayback,
+      warnHeavy: maybeWarnHeavyPreset,
+      addToLibrary: (rec) => setPresets((prev) => (prev.some((preset) => preset.id === rec.id) ? prev : [...prev, rec])),
+      applyInstant: (rec) => {
+        requestSceneAutoRotationReset();
+        applyConfigInstant(rec.config, rec.id);
+      },
+      notify: setLibraryNotice,
+    }),
+    [applyConfigInstant, handleLoadPreset, latestConfigRef, presets, setLibraryNotice, setPresets, stopSequencePlayback],
   );
+
+  // R1 M-7: these five handlers used to be rebuilt inline on every render and
+  // handed to ControlPanel, whose take-playback effect lists onApplyConfig and
+  // onApplyConfigSilent as dependencies — each tick's config write re-rendered
+  // App and re-armed the playback interval. useStableCallbacks keeps one
+  // identity per handler and always calls the latest closure.
+  const stableHandlers = useStableCallbacks({
+    onApplyConfig: (nextConfig: ParticleConfig) => {
+      requestSceneAutoRotationReset();
+      applyConfigInstant(nextConfig, null);
+    },
+    // #293: the take-playback ticks' entry — the same instant
+    // apply WITHOUT the reset request. A playback tick is the
+    // continuation of one performance, not a new config document,
+    // so the take's own rotation speeds keep accumulating across
+    // the whole playback. Playback start / loop base applies and
+    // scrub keep using onApplyConfig above.
+    onApplyConfigSilent: (nextConfig: ParticleConfig) => {
+      applyConfigInstant(nextConfig, null);
+    },
+    onSaveBredPreset: (bredConfig: ParticleConfig, name: string) => {
+      const record = handleSaveBredPreset(bredConfig, name);
+      if (record) {
+        requestSceneAutoRotationReset();
+        applyConfigInstant(record.config, record.id);
+      }
+    },
+    onSyncApplyPresets: (nextPresets: PresetRecord[]) => {
+      setPresets(nextPresets);
+    },
+    onSyncNotice: (notice: { tone: 'success' | 'error'; message: string }) => {
+      setLibraryNotice(notice);
+    },
+  });
 
   const controlPanelProps = useAppControlPanelBridge({
     activePresetId,
@@ -793,19 +966,7 @@ const AppBody: React.FC = () => {
     libraryNotice,
     libraryScope: LIBRARY_SCOPE,
     onAddPresetToSequence: handleAddPresetToSequence,
-    onApplyConfig: (nextConfig: ParticleConfig) => {
-      requestSceneAutoRotationReset();
-      applyConfigInstant(nextConfig, null);
-    },
-    // #293: the take-playback ticks' entry — the same instant
-    // apply WITHOUT the reset request. A playback tick is the
-    // continuation of one performance, not a new config document,
-    // so the take's own rotation speeds keep accumulating across
-    // the whole playback. Playback start / loop base applies and
-    // scrub keep using onApplyConfig above.
-    onApplyConfigSilent: (nextConfig: ParticleConfig) => {
-      applyConfigInstant(nextConfig, null);
-    },
+    ...stableHandlers,
     userPresets,
     configHistoryEntries,
     onClearConfigHistory: clearConfigHistory,
@@ -851,19 +1012,6 @@ const AppBody: React.FC = () => {
     onRandomize: handleRandomize,
     onRemoveSequenceItem: handleRemoveSequenceItem,
     onRenamePreset: handleRenamePreset,
-    onSaveBredPreset: (bredConfig: ParticleConfig, name: string) => {
-      const record = handleSaveBredPreset(bredConfig, name);
-      if (record) {
-        requestSceneAutoRotationReset();
-        applyConfigInstant(record.config, record.id);
-      }
-    },
-    onSyncApplyPresets: (nextPresets: PresetRecord[]) => {
-      setPresets(nextPresets);
-    },
-    onSyncNotice: (notice: { tone: 'success' | 'error'; message: string }) => {
-      setLibraryNotice(notice);
-    },
     onRenameSequenceItem: handleRenameSequenceItem,
     onRenameSnapshot: handleRenameSnapshot,
     onReorderSequenceItem: handleReorderSequenceItem,
@@ -921,6 +1069,7 @@ const AppBody: React.FC = () => {
 
   if (kioskMode) {
     return (
+      <LazyChunkBoundary mode="auto">
       <React.Suspense fallback={null}>
       <AppKioskPlayer
         audioRef={audioRef}
@@ -936,11 +1085,13 @@ const AppBody: React.FC = () => {
         pointCloudCaptureRef={pointCloudCaptureRef}
       />
       </React.Suspense>
+      </LazyChunkBoundary>
     );
   }
 
   if (streamMode) {
     return (
+      <LazyChunkBoundary mode="auto">
       <React.Suspense fallback={null}>
       <AppStreamPlayer
         audioRef={audioRef}
@@ -954,11 +1105,13 @@ const AppBody: React.FC = () => {
         pointCloudCaptureRef={pointCloudCaptureRef}
       />
       </React.Suspense>
+      </LazyChunkBoundary>
     );
   }
 
   if (embedMode) {
     return (
+      <LazyChunkBoundary mode="manual">
       <React.Suspense fallback={null}>
       <AppEmbedPlayer
         audioRef={audioRef}
@@ -966,7 +1119,7 @@ const AppBody: React.FC = () => {
         displayConfig={displayConfig}
         isPlaying={ui.isPlaying}
         isSequencePlaying={isSequencePlaying}
-        onTogglePlay={() => ui.setIsPlaying(!ui.isPlaying)}
+        onTogglePlay={() => ui.setIsPlaying((playing) => !playing)}
         rendererRef={rendererRef}
         saveTrigger={ui.saveTrigger}
         sequenceStepProgress={sequenceStepProgress}
@@ -992,6 +1145,7 @@ const AppBody: React.FC = () => {
         }}
       />
       </React.Suspense>
+      </LazyChunkBoundary>
     );
   }
 

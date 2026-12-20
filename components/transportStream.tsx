@@ -26,6 +26,25 @@ import type * as THREE from 'three';
 import { Circle, Radio, Square } from 'lucide-react';
 import { formatElapsed, useCanvasStream, type StreamBitrate } from '../lib/useCanvasStream';
 
+/**
+ * U1 finding 16: starting a recording can fail (no renderer yet,
+ * captureStream / MediaRecorder throwing) and used to leave no trace in
+ * the band. Runs `start` and returns an error message, or null on success.
+ */
+export function startRecordingGuarded(
+  hasRenderer: boolean,
+  start: () => void,
+): string | null {
+  if (!hasRenderer) return 'Canvas is not ready — cannot start recording yet.';
+  try {
+    start();
+    return null;
+  } catch (error) {
+    const detail = error instanceof Error && error.message ? error.message : String(error);
+    return `Could not start recording: ${detail}`;
+  }
+}
+
 export interface TransportStreamState {
   /** Whether the transport shows the stream row instead of the macros. */
   expanded: boolean;
@@ -41,6 +60,8 @@ export interface TransportStreamState {
   canRecord: boolean;
   hasDownload: boolean;
   downloadAgain: () => void;
+  /** U1 finding 16: last start failure (null when none). */
+  error: string | null;
 }
 
 const triggerDownload = (url: string, name: string) => {
@@ -58,6 +79,11 @@ export function useTransportStream(
 ): TransportStreamState {
   const [expanded, setExpanded] = React.useState(false);
   const stream = useCanvasStream(rendererRef);
+  const [error, setError] = React.useState<string | null>(null);
+  const { startRecording: rawStart } = stream;
+  const startRecording = React.useCallback(() => {
+    setError(startRecordingGuarded(Boolean(rendererRef.current), rawStart));
+  }, [rendererRef, rawStart]);
   const { downloadUrl, downloadName } = stream;
   // Auto-trigger download when the blob URL is ready (widget parity).
   React.useEffect(() => {
@@ -76,11 +102,12 @@ export function useTransportStream(
     bitrate: stream.bitrate,
     setStreamFps: stream.setStreamFps,
     setBitrate: stream.setBitrate,
-    startRecording: stream.startRecording,
+    startRecording,
     stopRecording: stream.stopRecording,
     canRecord: stream.canRecord,
     hasDownload: Boolean(downloadUrl && downloadName),
     downloadAgain,
+    error,
   };
 }
 
@@ -106,7 +133,7 @@ export const TransportStreamHost: React.FC<{
     // Every field of the state, so the snapshot identity changes only
     // when something the band shows has changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state.expanded, state.isRecording, state.elapsed, state.streamFps, state.bitrate, state.canRecord, state.hasDownload,
+    [state.expanded, state.isRecording, state.elapsed, state.streamFps, state.bitrate, state.canRecord, state.hasDownload, state.error,
       state.toggleExpanded, state.setStreamFps, state.setBitrate, state.startRecording, state.stopRecording, state.downloadAgain],
   );
   React.useEffect(() => {
@@ -150,8 +177,15 @@ export const TransportStreamToggle: React.FC<{ stream: TransportStreamState }> =
           ? 'border-white/70 text-white'
           : 'border-transparent text-white/55 hover:text-white'
     }`}
-    title="Live Canvas Stream"
-    aria-label="Live Canvas Stream"
+    // U1 finding 12: while recording, the settings the row hides are
+    // reported here (FPS / bitrate / elapsed) so the band still says
+    // what is being recorded.
+    title={stream.isRecording
+      ? `Live Canvas Stream — recording ${stream.streamFps} fps / ${stream.bitrate} Mb (${formatElapsed(stream.elapsed)})`
+      : 'Live Canvas Stream'}
+    aria-label={stream.isRecording
+      ? `Live Canvas Stream, recording ${stream.streamFps} fps ${stream.bitrate} megabits`
+      : 'Live Canvas Stream'}
   >
     {stream.isRecording && <Circle size={7} className="animate-pulse fill-red-400 text-red-400" />}
     {stream.isRecording ? formatElapsed(stream.elapsed) : <Radio size={15} strokeWidth={1.5} aria-hidden="true" />}
@@ -161,7 +195,7 @@ export const TransportStreamToggle: React.FC<{ stream: TransportStreamState }> =
 /** Recording indicator for the stowed strip (display only). */
 export const TransportStreamStripIndicator: React.FC<{ stream: TransportStreamState }> = ({ stream }) =>
   stream.isRecording ? (
-    <span data-testid="transport-stream-rec" className="flex shrink-0 items-center gap-1 text-[10px] uppercase tracking-wider text-red-300">
+    <span data-testid="transport-stream-rec" title={`Recording ${stream.streamFps} fps / ${stream.bitrate} Mb`} className="flex shrink-0 items-center gap-1 text-[10px] uppercase tracking-wider text-red-300">
       <Circle size={6} className="animate-pulse fill-red-400 text-red-400" />
       {formatElapsed(stream.elapsed)}
     </span>
@@ -209,6 +243,7 @@ export const TransportStreamCaptureSettings: React.FC<{ stream: TransportStreamS
             key={fps}
             type="button"
             data-testid={`settings-stream-fps-${fps}`}
+            aria-pressed={stream.streamFps === fps}
             disabled={locked}
             onClick={() => stream.setStreamFps(fps)}
             className={textOption(stream.streamFps === fps)}
@@ -224,6 +259,7 @@ export const TransportStreamCaptureSettings: React.FC<{ stream: TransportStreamS
             key={mb}
             type="button"
             data-testid={`settings-stream-bitrate-${mb}`}
+            aria-pressed={stream.bitrate === mb}
             disabled={locked}
             onClick={() => stream.setBitrate(mb)}
             className={textOption(stream.bitrate === mb)}
@@ -295,6 +331,10 @@ export const TransportStreamRow: React.FC<{ stream: TransportStreamState; onCopy
       >
         Copy OBS URL
       </button>
+      {/* U1 finding 16: a failed start is shown in the row. */}
+      {stream.error && (
+        <span data-testid="transport-stream-error" role="alert" className="shrink-0 text-[11px] tracking-wider text-yellow-400/90">{stream.error}</span>
+      )}
     </div>
   );
 };

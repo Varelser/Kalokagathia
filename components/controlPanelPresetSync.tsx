@@ -36,10 +36,17 @@ export const PresetSyncSection: React.FC<PresetSyncSectionProps> = ({ presets, o
   const [connectInput, setConnectInput] = React.useState('');
   const [busy, setBusy] = React.useState<'push' | 'pull' | null>(null);
   const [lastResult, setLastResult] = React.useState('');
+  const onNoticeRef = React.useRef(onNotice);
+  onNoticeRef.current = onNotice;
+  const tRef = React.useRef(t);
+  tRef.current = t;
 
   const update = React.useCallback((next: SyncState) => {
     setState(next);
-    if (typeof window !== 'undefined') saveSyncState(window.localStorage, next);
+    if (typeof window !== 'undefined' && !saveSyncState(window.localStorage, next)) {
+      // R3 M8: a failed settings write used to vanish silently.
+      onNoticeRef.current({ tone: 'error', message: tRef.current('preset.sync.saveFailedNotice') });
+    }
   }, []);
 
   const presetsRef = React.useRef(presets);

@@ -134,8 +134,12 @@ for (const lang of ['ja', 'en']) {
   }
 }
 M.setUiLanguageNow('ja');
-check('(2-1) extensions yields exactly one result per anchor',
-  M.searchSettingsIndex('拡張').filter((r) => r.anchor === 'env-gpgpuExtensionsEnabled').length === 1);
+// BP-1 (b) (CC-3 R2): the anchor env-gpgpuExtensionsEnabled is shared by the
+// master row and the 4 extension operation rows (CC-3 R2), so the count is
+// taken by line identity (result id) instead of by anchor — the master row
+// itself must still yield exactly one result.
+check('(2-1) extensions master row yields exactly one result (line identity)',
+  M.searchSettingsIndex('拡張').filter((r) => r.id === 'env:gpgpuExtensionsEnabled').length === 1);
 
 // changed-only: config rows filtered by key, non-config rows hidden
 const onlyScale = M.searchSettingsIndex('書き出し', 40, new Set(['exportScale']));

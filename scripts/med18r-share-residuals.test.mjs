@@ -238,7 +238,9 @@ const extractBody = (src, startIdx) => {
   const allGuarded = callSites.every((mm) => {
     const before = panel.slice(Math.max(0, mm.index - 200), mm.index);
     const after = panel.slice(mm.index, mm.index + 80);
-    return before.includes('beginShareAction()') && after.includes('if (!isCurrentAction()) return;');
+    // U1 finding 7: the OBS-URL copy site takes the guard with an explicit
+    // { sceneBound: false } option (latest-action-only), so match the call, not the empty arg list.
+    return before.includes('beginShareAction(') && after.includes('if (!isCurrentAction()) return;');
   });
   check('every call site takes the guard first and checks it right after resolving', allGuarded);
 }

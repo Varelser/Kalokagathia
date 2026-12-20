@@ -43,6 +43,13 @@ ok(start > 0 && end > start, 'MacroStrip body located');
 // so the check bans local state / layout effects outright and
 // requires every effect body in the strip to be free of config
 // writes (updateConfig / applyMacro / write calls / state setters).
+// Follow-up adjustment at the CC-3 U1 landing (2026-12-20, judgment
+// BP-1 (a), the same substantification as R1's pin): U1 adds one
+// display-only local state to MacroStrip (the `operating` indicator,
+// set only from pointer / keyboard event handlers). The blanket
+// useState ban is therefore substantified to the finding's substance:
+// no useLayoutEffect, no effect body writes back to config, and no
+// state setter is invoked from inside an effect body.
 const effectBodies = [];
 {
   const re = /useEffect\(\s*\(\)\s*=>\s*\{/g;
@@ -62,7 +69,9 @@ const effectBodies = [];
   }
 }
 const effectWrites = effectBodies.some((b) => /updateConfig|applyMacro|setConfig|\bset[A-Z][A-Za-z]*\s*\(|\bwrite\s*\(/.test(b));
-ok(!/useLayoutEffect|useState/.test(body) && !effectWrites, 'MacroStrip has no useState/useLayoutEffect and no effect writes back to config (no write-back path)');
+const stateSetters = [...body.matchAll(/const \[[^\]]*,\s*([A-Za-z_$][\w$]*)\] = (?:React\.)?useState/g)].map((mm) => mm[1]);
+const stateSetFromEffect = effectBodies.some((b) => stateSetters.some((setter) => b.includes(setter + '(')));
+ok(!/useLayoutEffect/.test(body) && !effectWrites && !stateSetFromEffect, 'MacroStrip has no useLayoutEffect, no effect writes back to config, and no state setter runs inside an effect (no write-back path; BP-1 (a) substantified pin)');
 ok(/onChange=\{\(event\) => applyMacro/.test(body), 'MacroStrip writes only from onChange');
 
 // updateConfig writes functionally (no stale closure) and does not clamp macro keys

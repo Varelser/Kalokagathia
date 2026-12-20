@@ -2,8 +2,14 @@
 // 1D periodic fields in ħ = m = 1 units. No renderer, storage, RNG or external solver.
 // All high-level operations leave their inputs untouched. Only fftInPlace writes
 // caller-owned work arrays; signed FFT mode order is [0,...,G/2−1,−G/2,...,−1].
-export interface ScatteringGrid { size: number; length: number; origin?: number }
-export interface ScatteringWave { re: Float64Array; im: Float64Array }
+import { fftInPlace, norm2, validateGrid, validateWave, waveNumber } from './quantumCore.ts';
+import type { QuantumGrid, Wave } from './quantumCore.ts';
+export { ballisticBoundaryTime, fftInPlace, momentumAverageTransmission, norm2, readScattering, selectReadWindow, validateGrid, validateWave } from './quantumCore.ts';
+/** Cuts in physical coordinates. Enclose both slabs AND the cavity for a double
+ * barrier; for a Gaussian, fix the tail convention before the run. */
+export type { ReadWindowOptions, ScatteringCuts, ScatteringRead, ScatteringWindow, TransmissionAverage } from './quantumCore.ts';
+export type ScatteringGrid = QuantumGrid;
+export type ScatteringWave = Wave;
 export interface ScatteringState {
   wave: ScatteringWave;
   time: number;
@@ -18,98 +24,6 @@ export type ScatteringBarrier =
   | { kind: 'gaussian'; center: number; sigma: number; height: number }
   | { kind: 'double'; center: number; width: number; gap: number; height: number };
 export interface ScatteringPacket { center: number; sigma: number; k: number }
-
-/** x_j = (origin ?? 0) + j Δx, j = 0,...,size-1. No duplicated endpoint. */
-export function validateGrid(grid: ScatteringGrid): number {
-  const { size, length, origin = 0 } = grid;
-  if (!Number.isSafeInteger(size) || size < 2 || size > 0x40000000 ||
-      (size & (size - 1)) !== 0)
-    throw new RangeError("grid.size must be a radix-2 length in [2, 2^30]");
-  const dx = length / size, end = origin + length;
-  if (!(dx > 0) || !Number.isFinite(length) || !Number.isFinite(origin) ||
-      !Number.isFinite(end) || origin + dx === origin || end - dx === end)
-    throw new RangeError("grid length, origin or spacing not representable");
-  return dx;
-}
-
-/** Zero is a valid field (e.g. full absorption); it is not a normalizable input. */
-export function validateWave(grid: ScatteringGrid, wave: ScatteringWave): void {
-  validateGrid(grid);
-  const { re, im } = wave;
-  if (!(re instanceof Float64Array) || !(im instanceof Float64Array) ||
-      re.length !== grid.size || im.length !== grid.size)
-    throw new RangeError("expected one real and imaginary sample per grid point");
-  for (let j = 0; j < grid.size; j++)
-    if (!Number.isFinite(re[j]) || !Number.isFinite(im[j]))
-      throw new RangeError("non-finite wave sample");
-}
-
-/** Discrete ∫|ψ|² dx. Compensated summation, without a hidden renormalization. */
-export function norm2(grid: ScatteringGrid, wave: ScatteringWave): number {
-  validateWave(grid, wave);
-  let sum = 0, carry = 0;
-  for (let j = 0; j < grid.size; j++) {
-    const a = wave.re[j]!, b = wave.im[j]!;
-    const y = a * a + b * b - carry, next = sum + y;
-    carry = (next - sum) - y;
-    sum = next;
-  }
-  const mass = sum * (grid.length / grid.size);
-  if (!Number.isFinite(mass)) throw new RangeError("wave mass overflow");
-  return mass;
-}
-
-/**
- * Low-level radix-2 transform on caller-owned, non-overlapping work buffers.
- * Forward: sum_j f[j] exp(-2πi j n/G). Inverse: opposite sign, divided by G.
- * Only this explicitly named scratch primitive mutates its arguments.
- */
-export function fftInPlace(re: Float64Array, im: Float64Array, inverse = false): void {
-  const n = re.length;
-  if (!(re instanceof Float64Array) || !(im instanceof Float64Array) ||
-      n !== im.length || !n || !Number.isInteger(Math.log2(n)) ||
-      typeof inverse !== 'boolean') {
-    throw new RangeError('FFT requires equal, nonempty radix-2 Float64Array buffers and a boolean direction');
-  }
-  if (re.buffer === im.buffer && Math.abs(re.byteOffset - im.byteOffset) < re.byteLength) {
-    throw new RangeError('FFT work buffers overlap');
-  }
-  for (let i = 0; i < n; i++) {
-    if (!Number.isFinite(re[i]) || !Number.isFinite(im[i])) throw new RangeError('non-finite FFT input');
-  }
-  // Arithmetic bit reversal avoids signed 32-bit shifts on the length.
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n / 2;
-    while (j >= bit) {
-      j -= bit;
-      bit /= 2;
-    }
-    j += bit;
-    if (i < j) {
-      const r = re[i]!, u = im[i]!;
-      re[i] = re[j]!; im[i] = im[j]!;
-      re[j] = r; im[j] = u;
-    }
-  }
-  for (let width = 2; width <= n; width *= 2) {
-    const half = width / 2;
-    const step = (inverse ? 2 : -2) * Math.PI / width;
-    for (let j = 0; j < half; j++) {
-      const c = Math.cos(step * j), s = Math.sin(step * j);
-      for (let a = j; a < n; a += width) {
-        const b = a + half;
-        const tr = c * re[b]! - s * im[b]!, ti = s * re[b]! + c * im[b]!;
-        const ar = re[a]!, ai = im[a]!;
-        re[a] = ar + tr; im[a] = ai + ti;
-        re[b] = ar - tr; im[b] = ai - ti;
-      }
-    }
-  }
-  for (let i = 0; i < n; i++) {
-    if (inverse) { re[i] = re[i]! / n; im[i] = im[i]! / n; }
-    if (!Number.isFinite(re[i]) || !Number.isFinite(im[i])) throw new RangeError('FFT overflow');
-  }
-}
 
 /**
  * Left-incident exp[−(x−center)²/(4σ²)+ikx], normalized on the actual grid.
@@ -231,7 +145,7 @@ export function advanceScattering(
     if (!(Number.isFinite(wl) && wl >= 0 && Number.isFinite(wr) && wr >= 0) ||
         (sawRight && wl > 0)) throw new RangeError('invalid, reversed or overlapping CAP profiles');
     const halfPhase = -0.5 * potential[j]! * dt;
-    const k = 2 * Math.PI * (j < n / 2 ? j : j - n) / grid.length;
+    const k = waveNumber(grid, j);
     const freePhase = -0.5 * dt * k * k, opacity = (wl + wr) * dt;
     if (!(Number.isFinite(halfPhase) && Number.isFinite(freePhase) && Number.isFinite(opacity)))
       throw new RangeError('non-finite split operator');
@@ -337,50 +251,6 @@ export function doubleBarrierTransmission(
   return scatteringFromLogMismatch(m.logB + m.logScale + Math.LN2 + Math.log(Math.abs(halfTrace)));
 }
 
-export interface TransmissionAverage {
-  total: number;
-  conditionalForward: number | null;
-  forwardMass: number;
-  backwardMass: number;
-  zeroMass: number;
-  nyquistMass: number;
-}
-
-/** Average the stationary transmission over the ACTUAL incident spectrum.
- * total has all initial mass in its denominator, not just forward mass.
- * conditionalForward is separately normalized. Zero, negative and ambiguous
- * Nyquist bins never call the stationary solver. No velocity weighting.
- */
-export function momentumAverageTransmission(
-  g: ScatteringGrid, w: ScatteringWave, transmission: (energy: number) => number,
-): TransmissionAverage {
-  validateWave(g, w);
-  const re = w.re.slice(), im = w.im.slice(), n = g.size;
-  fftInPlace(re, im);
-  let scale = 0;
-  for (let i = 0; i < n; i++) scale = Math.max(scale, Math.abs(re[i]!), Math.abs(im[i]!));
-  if (!(scale > 0) || !Number.isFinite(scale)) throw new RangeError("invalid incident spectrum");
-  let f = 0, b = 0, zero = 0, ny = 0, weighted = 0;
-  for (let i = 0; i < n; i++) {
-    const weight = (re[i]! / scale) ** 2 + (im[i]! / scale) ** 2;
-    if (i === 0) zero = weight;
-    else if (i === n / 2) ny = weight;
-    else if (i > n / 2) b += weight;
-    else if (weight > 0) {
-      const k = (2 * Math.PI * i) / g.length;
-      const energy = 0.5 * k * k;
-      if (!(energy > 0) || !Number.isFinite(energy)) throw new RangeError("invalid spectral energy");
-      const t = transmission(energy);
-      if (!Number.isFinite(t) || t < 0 || t > 1) throw new RangeError("invalid reference transmission");
-      weighted += weight * t;
-      f += weight;
-    }
-  }
-  const sum = f + b + zero + ny;
-  return { total: weighted / sum, conditionalForward: f > 0 ? weighted / f : null,
-    forwardMass: f / sum, backwardMass: b / sum, zeroMass: zero / sum, nyquistMass: ny / sum };
-}
-
 export interface ResonancePeak {
   index: number;
   energy: number;
@@ -424,164 +294,6 @@ export function resonancePeak(
   const left = crossing(-1), right = crossing(1);
   return { index, energy: energies[index]!, transmission: peak,
     halfMaximumWidth: left === null || right === null || right <= left ? null : right - left };
-}
-
-/** Cuts in physical coordinates. Enclose both slabs AND the cavity for a double
- * barrier; for a Gaussian, fix the tail convention before the run. */
-export interface ScatteringCuts { left: number; right: number; guardWidth: number }
-export interface ScatteringRead {
-  time: number;
-  R: number; T: number; U: number; A: number;
-  Aleft: number; Aright: number;
-  closure: number; residual: number;
-  leftGuard: number; rightGuard: number;
-}
-
-/**
- * Before separation, R and T are just left and right regional probabilities:
- * the incident packet also contributes to R. U is the middle-region mass.
- * All terms use the original norm. The guards are subsets, not extra mass.
- * No inferred loss, conditioning on exits, or division by the surviving norm.
- */
-export function readScattering(
-  g: ScatteringGrid, state: ScatteringState, cuts: ScatteringCuts,
-): ScatteringRead {
-  const dx = validateGrid(g), x0 = g.origin ?? 0, x1 = x0 + g.length;
-  const { wave, time, initialNorm, absorbedLeft, absorbedRight } = state;
-  const { left, right, guardWidth } = cuts;
-  validateWave(g, wave);
-  if (![left, right, guardWidth].every(Number.isFinite) ||
-      !(guardWidth >= dx && x0 + guardWidth <= left && left < right && right <= x1 - guardWidth))
-    throw new RangeError('cuts must leave room for both edge guards');
-  if (![time, initialNorm, absorbedLeft, absorbedRight].every(Number.isFinite) ||
-      !(time >= 0 && initialNorm > 0 && absorbedLeft >= 0 && absorbedRight >= 0))
-    throw new RangeError('invalid clock, initial norm or CAP ledger');
-  const sums = new Float64Array(5), carry = new Float64Array(5);
-  function add(bin: number, val: number): void {
-    const y = val - carry[bin]!, s = sums[bin]! + y;
-    carry[bin] = (s - sums[bin]!) - y;
-    sums[bin] = s;
-  }
-  let sawMiddle = false, sawLeftGuard = false, sawRightGuard = false;
-  for (let j = 0; j < g.size; j++) {
-    const x = x0 + j * dx, re = wave.re[j]!, im = wave.im[j]!;
-    const density = re * re + im * im;
-    if (x < left) add(0, density);
-    else if (x < right) { add(1, density); sawMiddle = true; }
-    else add(2, density);
-    if (x < x0 + guardWidth) { add(3, density); sawLeftGuard = true; }
-    if (x >= x1 - guardWidth) { add(4, density); sawRightGuard = true; }
-  }
-  if (!sawMiddle || !sawLeftGuard || !sawRightGuard)
-    throw new RangeError('unresolved central region or edge guard');
-  const fraction = (i: number) => sums[i]! * dx / initialNorm;
-  const R = fraction(0), U = fraction(1), T = fraction(2);
-  const Aleft = absorbedLeft / initialNorm, Aright = absorbedRight / initialNorm;
-  const A = Aleft + Aright, closure = R + T + U + A;
-  const leftGuard = fraction(3), rightGuard = fraction(4);
-  if (![closure, leftGuard, rightGuard].every(Number.isFinite))
-    throw new RangeError('non-finite scattering measurement');
-  return {time, R, T, U, A, Aleft, Aright, closure, residual: 1 - closure, leftGuard, rightGuard};
-}
-
-/**
- * Purely ballistic estimate of the first possible entrance into EITHER guard
- * from a caller-declared effective initial interval and speed bound. In these
- * units group speed is |k|. Neither a Gaussian nor a Schrödinger evolution has
- * a strict finite-speed support bound. Record the excluded tails separately.
- */
-export function ballisticBoundaryTime(
-  g: ScatteringGrid,
-  {leftmost, rightmost, maxSpeed, guardWidth}: {
-    leftmost: number; rightmost: number; maxSpeed: number; guardWidth: number;
-  },
-): number {
-  const dx = validateGrid(g), lo = g.origin ?? 0, hi = lo + g.length;
-  if (![leftmost, rightmost, maxSpeed, guardWidth].every(Number.isFinite) ||
-      !(lo <= leftmost && leftmost <= rightmost && rightmost < hi &&
-        maxSpeed > 0 && guardWidth >= dx && guardWidth < g.length / 2))
-    throw new RangeError('invalid initial extent, speed or guards');
-  const distance = Math.min(leftmost - (lo + guardWidth), hi - guardWidth - rightmost);
-  const time = Math.max(0, distance) / maxSpeed;
-  if (!Number.isFinite(time)) throw new RangeError('non-finite arrival estimate');
-  return time;
-}
-
-export interface ReadWindowOptions {
-  /** Strictly positive clearance time from an independent matched free arm. */
-  notBefore: number;
-  maxU: number;
-  /** Maximum allowed on EACH side separately. */
-  maxGuard: number;
-  maxA: number;
-  maxResidual: number;
-  holdTime: number;
-  maxSampleGap: number;
-  /** Optional external cutoff in the same clock, never used to reopen a window. */
-  boundaryArrivalTime?: number;
-}
-export interface ScatteringWindow {
-  status: 'ready' | 'unavailable';
-  startTime: number | null; endTime: number | null;
-  boundaryTime: number | null;
-  reason: string | null;
-}
-
-/**
- * First eligible observed interval, ending as soon as holdTime is covered.
- * Scan one unchanged run, starting at t=0. A guard crossing permanently closes
- * that run, even when the guard clears later. boundaryTime is the earlier of the
- * first observed over-limit sample and the optional external cutoff; null means
- * unknown, not infinity. A missing span cannot certify absence of a wrap.
- * This is a sampling diagnostic only: test denser sampling and a larger domain.
- */
-export function selectReadWindow(
-  rows: ReadonlyArray<ScatteringRead>, opts: ReadWindowOptions,
-): ScatteringWindow {
-  const {notBefore, maxU, maxGuard, maxA, maxResidual, holdTime, maxSampleGap} = opts;
-  let boundaryTime = opts.boundaryArrivalTime ?? null;
-  if (![notBefore, maxU, maxGuard, maxA, maxResidual, holdTime, maxSampleGap].every(Number.isFinite) ||
-      !(notBefore > 0 && maxU >= 0 && maxGuard >= 0 && maxA >= 0 &&
-        maxResidual >= 0 && holdTime >= 0 && maxSampleGap > 0) ||
-      (boundaryTime !== null && !(Number.isFinite(boundaryTime) && boundaryTime >= 0)))
-    throw new RangeError('invalid read-window conditions');
-  const unavailable = (reason: string): ScatteringWindow =>
-    ({status:'unavailable', startTime:null, endTime:null, boundaryTime, reason});
-  if (rows.length === 0) return unavailable('empty_trace');
-  if (rows[0]!.time !== 0) return unavailable('missing_initial_sample');
-  let prev: ScatteringRead | undefined;
-  for (const r of rows) {
-    if (![r.time,r.R,r.T,r.U,r.A,r.Aleft,r.Aright,r.closure,r.leftGuard,r.rightGuard]
-          .every(v => Number.isFinite(v) && v >= 0) || !Number.isFinite(r.residual))
-      return unavailable('invalid_sample');
-    if (prev && !(r.time > prev.time)) return unavailable('unordered_trace');
-    if (prev && (r.Aleft < prev.Aleft || r.Aright < prev.Aright))
-      return unavailable('inconsistent_absorption_history');
-    if ((r.leftGuard > maxGuard || r.rightGuard > maxGuard) &&
-        (boundaryTime === null || r.time < boundaryTime)) boundaryTime = r.time;
-    prev = r;
-  }
-  let start: number | null = null;
-  let reason = 'incident_not_cleared';
-  prev = undefined;
-  for (const r of rows) {
-    if (boundaryTime !== null && r.time >= boundaryTime) return unavailable('boundary_cutoff');
-    if (prev && r.time - prev.time > maxSampleGap) return unavailable('sampling_gap');
-    prev = r;
-    if (r.A > maxA) return unavailable('absorption_limit');
-    if (Math.abs(r.residual) > maxResidual || Math.abs(1 - r.closure) > maxResidual ||
-        Math.abs(1 - (r.R + r.T + r.U + r.A)) > maxResidual ||
-        Math.abs(r.A - (r.Aleft + r.Aright)) > maxResidual)
-      return unavailable('probability_ledger');
-    if (r.time < notBefore) continue;
-    if (r.U > maxU) { start = null; reason = 'unseparated'; continue; }
-    if (start === null) start = r.time;
-    if (r.time - start >= holdTime) return {
-      status:'ready', startTime:start, endTime:r.time, boundaryTime, reason:null,
-    };
-    reason = 'insufficient_hold';
-  }
-  return unavailable(reason);
 }
 
 /**

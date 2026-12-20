@@ -8,6 +8,8 @@ import {
   runGradientPulse, spinAxisProbabilities, spinBranchMoments, spinNorm2, stepSpin,
   type SpinGrid, type Spinor, type SpinVector, type Wave
 } from './quantumSpin.ts';
+import { createQuantumRecorder, validateQuantumTolerances } from './quantumTestKit.ts';
+import type { QuantumCheckRecord } from './quantumTestKit.ts';
 
 const metrics = [
   "wave", "norm", "density", "probability", "polarization", "frequency",
@@ -15,12 +17,7 @@ const metrics = [
 ] as const;
 export type SpinMetric = typeof metrics[number];
 export interface SpinTestOptions { tolerances?: Partial<Record<SpinMetric, number>> }
-export interface SpinCheck {
-  name: string; metric: SpinMetric | "structure";
-  actual: number | boolean | null; expected: number | boolean;
-  error: number | null; tolerance: number | null;
-  status: "unrated" | "pass" | "fail" | "unavailable"; reason: string | null;
-}
+export type SpinCheck = QuantumCheckRecord<SpinMetric>;
 export interface SpinTestReport { checks: SpinCheck[]; diagnostics: Record<string, unknown> }
 
 const pi = Math.PI;
@@ -94,23 +91,13 @@ function eigenSignal(g: SpinGrid, s: Spinor, k:number, nx:number, ny:number) {
 
 export function runQuantumSpinTests(options:SpinTestOptions={}): SpinTestReport {
   const t = options.tolerances ?? {};
-  for (const [key,val] of Object.entries(t))
-    if (!metrics.includes(key as SpinMetric) || !(Number.isFinite(val) && val >= 0))
-      throw new RangeError("Expected a known metric and finite nonnegative tolerance: "+key);
-  const checks:SpinCheck[]=[], diagnostics:Record<string,unknown>={};
-  function eq(name:string, metric:SpinMetric, actual:number|null|undefined, expected:number,
-              reason="missing or nonfinite observation") {
-    const tol=t[metric]??null;
-    const value=actual!=null && Number.isFinite(actual) ? actual : null;
-    const error=value===null ? null : Math.abs(value-expected);
-    checks.push({name,metric,actual:value,expected,error,tolerance:tol,
-      status:error===null?"unavailable":tol===null?"unrated":error<=tol?"pass":"fail",
-      reason:error===null?reason:null});
-  }
-  function structural(name:string, actual:boolean) {
-    checks.push({name,metric:"structure",actual,expected:true,error:null,tolerance:null,
-      status:actual?"pass":"fail",reason:null});
-  }
+  validateQuantumTolerances(metrics, t,
+    (key) => "Expected a known metric and finite nonnegative tolerance: "+key);
+  const recorder = createQuantumRecorder<SpinMetric>(t, {
+    defaultReason: "missing or nonfinite observation",
+  });
+  const checks = recorder.checks, diagnostics:Record<string,unknown>={};
+  const { measure: eq, invariant: structural } = recorder;
   function vector(id:string, actual:SpinVector, expected:SpinVector) {
     for (const j of [0,1,2] as const) eq(id+"."+"xyz"[j],"polarization",actual[j],expected[j]);
   }

@@ -1394,3 +1394,31 @@
     flex-wrap: wrap;
   }
 }
+
+/* R6 F-17 / F-22 (a11y pass): keyboard focus indicator for the deck's
+   buttons, links, tabs, the sheet resize separator and selects (the
+   range inputs keep their own focus-visible rules above), and a
+   higher-contrast text tier for OS "increase contrast". Both are
+   additive: the default look is unchanged. */
+.mg-deck :is(button, a, summary, select, [role="tab"], [role="separator"]):focus-visible {
+  outline: 1px solid rgba(255, 255, 255, 0.9);
+  outline-offset: 2px;
+}
+.mg-deck .mg-sheet:focus,
+.mg-deck .mg-sheet:focus-visible {
+  outline: none;
+}
+@media (prefers-contrast: more) {
+  .mg-deck .text-white\/35:not(:hover),
+  .mg-deck .text-white\/40:not(:hover),
+  .mg-deck .text-white\/45:not(:hover),
+  .mg-deck .text-white\/50:not(:hover) {
+    color: rgba(255, 255, 255, 0.78);
+  }
+}
+
+/* U1 finding 9/19: a macro whose targets disagree (individually edited /
+   out-of-range values) shows a dimmer fill — the label also carries a ~. */
+.mg-deck input[type="range"].mg-macro-range[data-macro-custom="true"]::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, rgba(255, 255, 255, 0.4) var(--mg-fill, 0%), rgba(255, 255, 255, 0.18) var(--mg-fill, 0%));
+}

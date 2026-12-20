@@ -25,6 +25,7 @@ export const LIBRARY_SCOPE = (QUERY_LIBRARY_SCOPE ?? __LIBRARY_SCOPE__) === 'pub
 
 // R3-PERSIST H3: shared with the writers (storageDb / presetLibraryPersist).
 const MAX_LOCAL_STORAGE_PAYLOAD_CHARS = LS_MIRROR_MAX_CHARS;
+export { MAX_LOCAL_STORAGE_PAYLOAD_CHARS };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

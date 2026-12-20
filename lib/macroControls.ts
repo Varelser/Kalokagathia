@@ -50,7 +50,7 @@ export const MACRO_DEFINITIONS: MacroDefinition[] = [
   {
     id: 'spread',
     label: 'Spread',
-    gloss: '拡散 ⇄ 凝集',
+    gloss: '凝集 ⇄ 拡散',
     lowLabel: 'compact',
     highLabel: 'wide',
     targets: [
@@ -136,7 +136,9 @@ export const MACRO_DEFINITIONS: MacroDefinition[] = [
 ];
 
 function interpolate(target: MacroTarget, position: number): number {
-  const t = Math.min(1, Math.max(0, position));
+  // R1 L-8: a NaN position used to survive Math.min/max and write NaN
+  // into the config; treat NaN as 0 (±Infinity still clamp to 0 / 1).
+  const t = Number.isNaN(position) ? 0 : Math.min(1, Math.max(0, position));
   let value: number;
   if (target.scale === 'log' && target.from > 0 && target.to > 0) {
     value = Math.exp(Math.log(target.from) + (Math.log(target.to) - Math.log(target.from)) * t);
@@ -179,4 +181,72 @@ export function getMacroUpdates(
     key: target.key,
     value: interpolate(target, position),
   }));
+}
+
+/**
+ * U1 finding 9/19: a macro position is the plain average of its targets,
+ * so it cannot tell "all targets sit on the macro line" from "individual
+ * parameters were edited elsewhere" (sheet, preset, project file). This
+ * reports both: the same derived position as getMacroValue, plus a
+ * `custom` flag that is true when the targets disagree (spread of the
+ * un-clamped positions above MACRO_CUSTOM_SPREAD), when a value lies
+ * outside its target range (beyond MACRO_CUSTOM_RANGE_TOLERANCE), or when
+ * a value is missing / not finite. Pure; getMacroValue is unchanged.
+ */
+export const MACRO_CUSTOM_SPREAD = 0.1;
+export const MACRO_CUSTOM_RANGE_TOLERANCE = 0.02;
+
+export function getMacroState(
+  config: ParticleConfig,
+  definition: MacroDefinition,
+): { position: number; custom: boolean } {
+  const position = getMacroValue(config, definition);
+  if (definition.targets.length === 0) return { position, custom: false };
+  let min = Infinity;
+  let max = -Infinity;
+  let custom = false;
+  for (const target of definition.targets) {
+    const raw = config[target.key];
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+      custom = true;
+      continue;
+    }
+    const t = invert(target, raw);
+    if (!Number.isFinite(t) || t < -MACRO_CUSTOM_RANGE_TOLERANCE || t > 1 + MACRO_CUSTOM_RANGE_TOLERANCE) {
+      custom = true;
+    }
+    const clamped = Math.min(1, Math.max(0, Number.isFinite(t) ? t : 0));
+    if (clamped < min) min = clamped;
+    if (clamped > max) max = clamped;
+  }
+  if (max - min > MACRO_CUSTOM_SPREAD) custom = true;
+  return { position, custom };
+}
+
+/**
+ * U1 finding 4/20: the macro move as ONE patch object instead of one
+ * write per target. `isKeyLocked` mirrors the per-key layer-lock check
+ * of updateConfig (a locked layer's targets are skipped, exactly as the
+ * individual writes would have been), so a patch writes the same keys
+ * the sequential writes did — only atomically.
+ */
+export function buildMacroPatch(
+  definition: MacroDefinition,
+  position: number,
+  isKeyLocked?: (key: keyof ParticleConfig) => boolean,
+): Partial<ParticleConfig> {
+  const patch: Record<string, number> = {};
+  for (const { key, value } of getMacroUpdates(definition, position)) {
+    if (isKeyLocked && isKeyLocked(key)) continue;
+    patch[key as string] = value;
+  }
+  return patch as Partial<ParticleConfig>;
+}
+
+/** U1 finding 11: compact particle count for the Density HUD (1.2k / 3.4M). */
+export function formatParticleCount(count: number): string {
+  if (!Number.isFinite(count) || count < 0) return '—';
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
+  if (count >= 1_000) return `${(count / 1_000).toFixed(count >= 10_000 ? 0 : 1)}k`;
+  return String(Math.round(count));
 }

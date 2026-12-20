@@ -6,6 +6,8 @@ import {
   resonancePeak, selectReadWindow, stationaryGridScattering, stepScattering,
 } from "./quantumScattering.ts";
 import type { ScatteringGrid, ScatteringWave, ScatteringRead } from "./quantumScattering.ts";
+import { createQuantumRecorder, validateQuantumTolerances } from "./quantumTestKit.ts";
+import type { QuantumCheckRecord } from "./quantumTestKit.ts";
 
 export type ScatteringMetric = "stationary" | "transmission" | "spectrum" | "probability"
   | "residual" | "energy" | "width" | "potential" | "wave";
@@ -17,11 +19,7 @@ export interface ScatteringTestOptions {
     maxResidual:number; holdTime:number; maxSampleGap:number;
   };
 }
-export interface ScatteringCheck {
-  name:string; metric:ScatteringMetric|"structure"; actual:number|boolean|null;
-  expected:number|boolean; error:number|null; tolerance:number|null;
-  status:"pass"|"fail"|"unrated"|"unavailable"; reason:string|null;
-}
+export type ScatteringCheck = QuantumCheckRecord<ScatteringMetric>;
 
 const pi = Math.PI;
 const metrics: ScatteringMetric[] = [
@@ -70,29 +68,21 @@ function directAverage(g:ScatteringGrid,w:ScatteringWave,height:number,width:num
 export function runQuantumScatteringTests(
   {tolerances={},window}:ScatteringTestOptions={},
 ) {
-  for (const [key,value] of Object.entries(tolerances)) {
-    if (!metrics.includes(key as ScatteringMetric) || !Number.isFinite(value) || value<0)
-      throw new RangeError("invalid absolute tolerance: "+key);
-  }
+  validateQuantumTolerances(metrics, tolerances, (key) => "invalid absolute tolerance: " + key);
   if (window) {
     const {freeLeftMax,maxU,maxGuard,maxA,maxResidual,holdTime,maxSampleGap}=window;
     if (![freeLeftMax,maxU,maxGuard,maxA,maxResidual,holdTime,maxSampleGap].every(
       value=>Number.isFinite(value) && value>=0) || freeLeftMax>=1 || maxSampleGap===0)
       throw new RangeError("invalid observation conditions");
   }
-  const checks:ScatteringCheck[] = [];
-  function measure(name:string,metric:ScatteringMetric,actual:number|null,expected:number,reason="unresolved") {
-    if(!Number.isFinite(expected) || (actual!==null && !Number.isFinite(actual)))
-      throw new RangeError("non-finite test datum: "+name);
-    const error = actual===null ? null : Math.abs(actual-expected), tolerance=tolerances[metric]??null;
-    checks.push({name,metric,actual,expected,error,tolerance,
-      status:error===null?"unavailable":tolerance===null?"unrated":error<=tolerance?"pass":"fail",
-      reason:error===null?reason:tolerance===null?"tolerance not supplied":null});
-  }
-  function invariant(name:string,actual:boolean) {
-    checks.push({name,metric:"structure",actual,expected:true,error:null,tolerance:null,
-      status:actual?"pass":"fail",reason:null});
-  }
+  const recorder = createQuantumRecorder<ScatteringMetric>(tolerances, {
+    defaultReason: "unresolved",
+    unratedReason: "tolerance not supplied",
+    expectedError: (name) => "non-finite test datum: " + name,
+    actualError: (name) => "non-finite test datum: " + name,
+  });
+  const checks = recorder.checks;
+  const { measure, invariant } = recorder;
 
   // Single stationary barrier: thin/thick, below/at/above and limiting cases.
   for (const height of [1,3]) for (const width of [0.75,1.5]) {

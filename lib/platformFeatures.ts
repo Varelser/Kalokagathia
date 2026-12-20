@@ -109,25 +109,66 @@ export async function saveBlobFile(
 
 let persistRequested = false;
 
-/** Ask the browser to keep this origin's storage (IndexedDB) persistent. */
-export function requestPersistentStorageOnce(): void {
-  if (persistRequested) return;
-  persistRequested = true;
+export type PersistentStorageResult = 'persistent' | 'best-effort' | 'unsupported';
+
+/**
+ * R1 L-7: the request itself, reporting the outcome. Never throws; the
+ * outcome is delivered through onResult (previously console-only).
+ */
+export function requestPersistentStorage(
+  storage: (StorageManager & { persisted?: () => Promise<boolean>; persist?: () => Promise<boolean> }) | null | undefined,
+  onResult?: (result: PersistentStorageResult) => void,
+): void {
+  const report = (result: PersistentStorageResult) => {
+    try { onResult?.(result); } catch { /* observer must not break boot */ }
+  };
   try {
-    const storage = navigator.storage as StorageManager & {
-      persisted?: () => Promise<boolean>;
-      persist?: () => Promise<boolean>;
-    };
-    if (!storage || typeof storage.persist !== 'function' || typeof storage.persisted !== 'function') return;
+    if (!storage || typeof storage.persist !== 'function' || typeof storage.persisted !== 'function') {
+      report('unsupported');
+      return;
+    }
     storage.persisted()
       .then((already) => (already ? true : storage.persist!()))
       .then((granted) => {
         console.info(`[kalokagathia] storage.persist → ${granted ? 'persistent' : 'best-effort'}`);
+        report(granted ? 'persistent' : 'best-effort');
       })
-      .catch(() => { /* storage API unavailable: stay silent */ });
+      .catch(() => { report('unsupported'); });
   } catch {
-    /* storage API unavailable: stay silent */
+    report('unsupported');
   }
+}
+
+export const PERSIST_NOTICE_OPT_IN_KEY = 'kalokagathia.persistNotice';
+export const PERSIST_NOTICE_SHOWN_KEY = 'kalokagathia.persistNotice.shown.v1';
+export const PERSIST_NOTICE_MESSAGE =
+  'ブラウザが保存領域の永続化を許可していません。容量が逼迫すると、保存データが消去される可能性があります。書き出しでバックアップしてください。';
+
+/**
+ * Show the "storage may be evicted" note at most once, and only when the
+ * visitor opted in (best-effort is the normal state for many browsers, so
+ * an always-on notice would be noise on every first visit).
+ */
+export function shouldShowPersistNotice(
+  result: PersistentStorageResult,
+  storage: { getItem(key: string): string | null; setItem(key: string, value: string): void } | null | undefined,
+): boolean {
+  if (result !== 'best-effort' || !storage) return false;
+  try {
+    if (storage.getItem(PERSIST_NOTICE_OPT_IN_KEY) !== '1') return false;
+    if (storage.getItem(PERSIST_NOTICE_SHOWN_KEY) !== null) return false;
+    storage.setItem(PERSIST_NOTICE_SHOWN_KEY, '1');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Ask the browser to keep this origin's storage (IndexedDB) persistent. */
+export function requestPersistentStorageOnce(onResult?: (result: PersistentStorageResult) => void): void {
+  if (persistRequested) return;
+  persistRequested = true;
+  requestPersistentStorage(typeof navigator !== 'undefined' ? navigator.storage : undefined, onResult);
 }
 
 export function toggleFullscreen(): void {

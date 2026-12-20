@@ -8,7 +8,7 @@ import {
   EXTENSION_PERSIST_FAILED_MESSAGE,
   registerExtensionPackage,
   removeExtension,
-  setExtensionEnabled,
+  setExtensionEnabledDetailed,
 } from '../lib/gpgpuExtensionStore';
 import { useExtensionRecords } from '../lib/useExtensionHooks';
 import { buildExtensionWindowUrl, EXTENSION_WINDOW_NAME } from '../lib/extensionWindow';
@@ -108,7 +108,11 @@ export const SettingsExtensionsSection: React.FC<{
               <div className="mt-1.5 flex flex-wrap gap-4">
                 <button
                   type="button"
-                  onClick={() => setLoadErrors(setExtensionEnabled(record.manifest.id, !record.enabled) ? [] : [EXTENSION_PERSIST_FAILED_MESSAGE])}
+                  onClick={() => {
+                    const result = setExtensionEnabledDetailed(record.manifest.id, !record.enabled);
+                    if (result.ok) setLoadErrors([]);
+                    else setLoadErrors([result.reason === 'hash-mismatch' ? t('settings.extEnableHashMismatch') : EXTENSION_PERSIST_FAILED_MESSAGE]);
+                  }}
                   className="text-xs text-white/70 underline-offset-4 hover:text-white"
                 >
                   {record.enabled ? t('settings.extDisable') : t('settings.extEnable')}

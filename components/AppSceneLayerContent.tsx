@@ -3,12 +3,15 @@ import type { ParticleConfig } from '../types';
 import type { MetaballHoldFeed } from '../lib/gpgpuMetaballSkip';
 import { SceneGroup, ParticleSystem } from './scenePrimitives';
 import { getSceneGeneration, noteSceneComposition } from '../lib/sceneGeneration';
+import { importWithRetry } from '../lib/lazyImportRetry';
 // Perf (2026-11-14): the procedural / hybrid scene systems below are only
 // ever mounted when the active layer plan selects them, so they load on
 // demand instead of in the startup bundle. Layer 1 (ParticleSystem from
 // scenePrimitives) stays eager — it is the first thing on screen. While a
 // system chunk loads, its layer simply renders nothing for a few frames
 // (Suspense fallback below), mirroring the lazy starter library pattern.
+// R4 M-1: each layer family has its OWN Suspense boundary, so a chunk that
+// is still loading for one family never hides the others (Layer 1, ambient).
 // Props of a scene system component, inferred directly: React's own
 // ComponentProps / LazyExoticComponent constrain the component to
 // ComponentType<any>, which a precisely-typed component type cannot
@@ -28,7 +31,7 @@ function lazySystem<K extends string, C extends React.ComponentType<never>>(
   const lazyExact = React.lazy as unknown as (
     factory: () => Promise<{ default: C }>,
   ) => React.ExoticComponent<PropsOf<C>>;
-  return lazyExact(() => load().then((m) => ({ default: m[name] })));
+  return lazyExact(() => importWithRetry(load, { retries: 1, delayMs: 0 }).then((m) => ({ default: m[name] })));
 }
 
 const GpgpuSystem = lazySystem(() => import('./sceneGpgpuSystem'), 'GpgpuSystem');
@@ -64,7 +67,7 @@ const GlyphOutlineSystem = lazySystem(() => import('./sceneGlyphOutlineSystem'),
 // computes it inside the lazy module so getTexSizeForCount (and its WebGL
 // cap probe) stays out of the startup bundle too.
 const MetaballSystem = React.lazy(() =>
-  import('./sceneMetaballSystem').then((m) => ({
+  importWithRetry(() => import('./sceneMetaballSystem'), { retries: 1, delayMs: 0 }).then((m) => ({
     default: (props: Omit<React.ComponentProps<typeof m.MetaballSystem>, 'texSize'>) => (
       <m.MetaballSystem {...props} texSize={m.getTexSizeForCount(props.config.gpgpuCount)} />
     ),
@@ -119,9 +122,14 @@ export const AppSceneLayerContent: React.FC<LayerContentProps> = ({
   // sits at the identity and the render is the legacy one exactly.
   const parallaxFactors = resolveParallaxFactors(config);
 
+  // R4 M-5: composition is module-global state read by the deterministic
+  // renderer for the MAIN scene. Display-only preview scenes
+  // (stateCacheFrameProviderEnabled === false) must not write it.
+  const isMainScene = stateCacheFrameProviderEnabled !== false;
   React.useEffect(() => {
+    if (!isMainScene) return;
     noteSceneComposition(getSceneGeneration(), gpgpuPlan.core);
-  }, [gpgpuPlan.core]);
+  }, [gpgpuPlan.core, isMainScene]);
 
   return (
     <SceneGroup config={config} isPlaying={isPlaying}>
@@ -131,6 +139,8 @@ export const AppSceneLayerContent: React.FC<LayerContentProps> = ({
         <ParticleSystem config={config} layerIndex={1} audioRef={audioRef} isPlaying={isPlaying} contactAmount={interLayerContactAmount} />
       )}
       </ParallaxGroup>
+      </React.Suspense>
+      <React.Suspense fallback={null}>
       <ParallaxGroup config={config} factor={parallaxFactors.layer2}>
       {layer2Plan.particleCore && (
         <ParticleSystem config={config} layerIndex={2} audioRef={audioRef} isPlaying={isPlaying} contactAmount={interLayerContactAmount} />
@@ -214,6 +224,8 @@ export const AppSceneLayerContent: React.FC<LayerContentProps> = ({
         <ParticleSystem config={config} layerIndex={2} isAux={true} auxMode="spark" audioRef={audioRef} isPlaying={isPlaying} contactAmount={interLayerContactAmount} />
       )}
       </ParallaxGroup>
+      </React.Suspense>
+      <React.Suspense fallback={null}>
       <ParallaxGroup config={config} factor={parallaxFactors.layer3}>
       {layer3Plan.particleCore && (
         <ParticleSystem config={config} layerIndex={3} audioRef={audioRef} isPlaying={isPlaying} contactAmount={interLayerContactAmount} />
@@ -297,11 +309,15 @@ export const AppSceneLayerContent: React.FC<LayerContentProps> = ({
         <ParticleSystem config={config} layerIndex={3} isAux={true} auxMode="spark" audioRef={audioRef} isPlaying={isPlaying} contactAmount={interLayerContactAmount} />
       )}
       </ParallaxGroup>
+      </React.Suspense>
+      <React.Suspense fallback={null}>
       <ParallaxGroup config={config} factor={parallaxFactors.ambient}>
       {config.ambientEnabled && (
         <ParticleSystem config={config} layerIndex={4} audioRef={audioRef} isPlaying={isPlaying} contactAmount={interLayerContactAmount} />
       )}
       </ParallaxGroup>
+      </React.Suspense>
+      <React.Suspense fallback={null}>
       <ParallaxGroup config={config} factor={parallaxFactors.gpgpu}>
       {/* Lit-material fallback lights (Phase BR): the Smooth
           Tube / Metaball MeshStandardMaterials shade black in

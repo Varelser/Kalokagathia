@@ -88,6 +88,7 @@ export function useControlPanelState({
   return {
     activeTab: localState.activeTab,
     applyPerformancePreset: configHelpers.applyPerformancePreset,
+    applyConfigPatch: configHelpers.applyConfigPatch,
     applyScreenFxPreset: configHelpers.applyScreenFxPreset,
     audioActionLabel,
     draggingSequenceItemId: localState.draggingSequenceItemId,

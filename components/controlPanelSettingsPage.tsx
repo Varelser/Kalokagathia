@@ -71,9 +71,10 @@ import {
   SETTINGS_PAGE_TABS,
   SOLVER_ENTRIES,
   pageRowsForTab,
-  searchSettingsIndex,
-  solverCatalogRows,
+  searchSettingsIndexDetailed,
+  solverDeepCount,
   solverDisplayName,
+  solverRevealTarget,
   type SettingsPageTab,
   type SettingsSearchResult,
 } from '../lib/settingsIndex';
@@ -264,6 +265,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
   const [changedOnly, setChangedOnly] = React.useState(false);
   const [workspaceNameInput, setWorkspaceNameInput] = React.useState('');
   const [applyNote, setApplyNote] = React.useState<string | null>(null);
+  const [jumpNote, setJumpNote] = React.useState<string | null>(null);
   const rootRef = React.useRef<HTMLDivElement>(null);
   const searchRef = React.useRef<HTMLInputElement>(null);
   const paneRef = React.useRef<HTMLDivElement>(null);
@@ -311,27 +313,48 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
   const selectCategory = React.useCallback((tab: SettingsPageTab, group?: EnvGroupId) => {
     setActiveTab(tab);
     if (group) setEnvGroup(group);
+    setJumpNote(null);
     setQuery('');
     paneRef.current?.scrollTo({ top: 0 });
   }, []);
 
   /** Jump to a row/entry inside the corner: select its category (and
    *  環境 group), scroll and flash. */
+  const jumpTimersRef = React.useRef<number[]>([]);
+  const clearJumpTimers = React.useCallback(() => {
+    jumpTimersRef.current.forEach((id) => window.clearTimeout(id));
+    jumpTimersRef.current = [];
+  }, []);
+  React.useEffect(() => clearJumpTimers, [clearJumpTimers]);
+
   const jumpInsidePage = React.useCallback((pageTab: SettingsPageTab, anchor: string) => {
+    clearJumpTimers();
+    setJumpNote(null);
     setActiveTab(pageTab);
     setQuery('');
     if (pageTab === 'env') setEnvGroup(envGroupForAnchor(anchor));
-    const tryFind = () => {
+    // R2 3-1: three tries as before; when none finds the row the user is
+    // told (the jump used to end silently). All timers are cleared on a
+    // new jump and on unmount.
+    const tryFind = (): boolean => {
       const root = rootRef.current;
-      if (!root) return;
-      const el = root.querySelector(`[data-settings-anchor="${anchor}"]`);
-      if (!el) return;
+      const el = root?.querySelector(`[data-settings-anchor="${anchor}"]`);
+      if (!el) return false;
       el.scrollIntoView({ block: 'center', behavior: 'smooth' });
       el.classList.add('mg-flash');
-      window.setTimeout(() => el.classList.remove('mg-flash'), 1900);
+      jumpTimersRef.current.push(window.setTimeout(() => el.classList.remove('mg-flash'), 1900));
+      return true;
     };
-    [60, 240, 600].forEach((ms) => window.setTimeout(tryFind, ms));
-  }, []);
+    let found = false;
+    const delays = [60, 240, 600];
+    delays.forEach((ms, index) => {
+      jumpTimersRef.current.push(window.setTimeout(() => {
+        if (found) return;
+        found = tryFind();
+        if (!found && index === delays.length - 1) setJumpNote(t('settings.jumpMissing'));
+      }, ms));
+    });
+  }, [clearJumpTimers, t]);
 
   // U2: open-at-row requests from outside the page (the transport
   // band's stream-settings link) use the same in-page jump as search.
@@ -362,10 +385,13 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
   // The single index (lib/settingsIndex), called exactly as in stage 5:
   // same function, same limit, same changed-only filter. The corner
   // adds no private index.
-  const searchResults = React.useMemo(
-    () => (query.trim() ? searchSettingsIndex(query, 40, changedOnly ? changedSet : null) : []),
+  const searchOutcome = React.useMemo(
+    () => (query.trim()
+      ? searchSettingsIndexDetailed(query, 40, changedOnly ? changedSet : null)
+      : { results: [] as SettingsSearchResult[], total: 0, hidden: 0 }),
     [query, changedOnly, changedSet],
   );
+  const searchResults = searchOutcome.results;
   const searchOnPageCount = searchResults.filter((result) => result.kind === 'page-row').length;
 
   const pinnedList = [
@@ -879,11 +905,15 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
             results while a query is typed. */}
         <div ref={paneRef} className="mg-settings-scroll mg-settings-pane min-h-0 min-w-0 flex-1 overflow-y-auto px-4 sm:px-6" data-testid="settings-scroll">
           <div className="pb-10">
+            {jumpNote && !searching && (
+              <p role="status" data-testid="settings-jump-missing" className="px-1 pt-3 text-[11px] text-white/60">{jumpNote}</p>
+            )}
             {searching ? (
               <div className="py-3" data-testid="settings-results">
                 {searchResults.length > 0 && (
                   <p className="px-1 pb-2 text-[10px] tracking-wider text-white/40" data-testid="settings-results-count">
                     {searchResults.length} · {t('settings.resultOnPage')} {searchOnPageCount} / {t('settings.resultToPanel')} {searchResults.length - searchOnPageCount}
+                    {searchOutcome.hidden > 0 && ` · ${t('settings.resultMore', { count: searchOutcome.hidden })}`}
                   </p>
                 )}
                 {searchResults.length === 0 && (
@@ -929,7 +959,7 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
                   {t('settings.solversIntro')}
                 </p>
                 {SOLVER_ENTRIES.map((solver) => {
-                  const rows = solverCatalogRows(solver.prefix);
+                  const deepCount = solverDeepCount(solver.prefix);
                   const enabled = solver.enableKey ? Boolean(config[solver.enableKey]) : null;
                   return (
                     <div
@@ -940,14 +970,17 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
                       <span className="text-xs font-medium text-white/90">{solverDisplayName(solver, language)}</span>
                       <span className="text-[11px] text-white/45">
                         {enabled == null ? t('settings.solverEnabledPanel') : enabled ? t('settings.solverEnabled') : t('settings.solverDisabled')}
-                        {t('settings.solverDeepRows', { count: rows.length })}
+                        {t('settings.solverDeepRows', { count: deepCount })}
                       </span>
                       <button
                         type="button"
                         onClick={() => {
-                          const first = rows[0];
-                          if (first) props.onRevealCatalogEntry(first);
-                          else props.onRevealSection('global', solver.name.split(' ').pop() ?? solver.name);
+                          // R2 1-2: catalog row first; otherwise the enable key /
+                          // first non-catalog key through the key reveal (no more
+                          // label guessing from the display name).
+                          const target = solverRevealTarget(solver);
+                          if (target?.kind === 'catalog') props.onRevealCatalogEntry(target.entry);
+                          else if (target) props.onRevealKey(target.key, 'global', target.title);
                         }}
                         className="ml-auto text-xs text-white/70 underline-offset-4 hover:text-white"
                       >

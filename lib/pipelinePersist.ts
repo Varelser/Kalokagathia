@@ -232,6 +232,12 @@ export interface PipelineGraphSaveResult {
    *  assignment is also applied into the patch's
    *  attribute keys. */
   slots: PipelineSlotAssignmentResult | null;
+  /** R3 M2: true when the graph claimed attribute slots but the caller did
+   *  not pass `current.attrExprs`. The unclaimed slots' expressions in the
+   *  patch are then the empty defaults, NOT the config's hand-written ones —
+   *  applying such a patch erases them. Pass `current.attrExprs` (the UI
+   *  does) to keep the header's "unclaimed slots are preserved" promise. */
+  attrExprsAssumedEmpty?: boolean;
 }
 
 /**
@@ -296,7 +302,21 @@ export function savePipelineGraphToConfig(
       slots: null,
     };
   }
-  const compiled = compilePipelineGraph(valid, current);
+  // R3 L11: a compiler that throws must refuse the save like any other
+  // invalid input, not escape into the UI event handler.
+  let compiled: ReturnType<typeof compilePipelineGraph>;
+  try {
+    compiled = compilePipelineGraph(valid, current);
+  } catch {
+    return {
+      ok: false,
+      reason: 'compile-failed',
+      patch: null,
+      issues: [],
+      opaqueNodeIds: [],
+      slots: null,
+    };
+  }
   const patch: PipelineConfigPatch = {
     gpgpuPipelineGraph: serializePipelineGraph(valid),
     gpgpuParticleRulesLive: serializeLiveParticleRules(compiled.rules),
@@ -313,6 +333,7 @@ export function savePipelineGraphToConfig(
     issues: compiled.issues,
     opaqueNodeIds: compiled.opaqueNodeIds,
     slots: compiled.slots,
+    ...(attrPatch !== null && current?.attrExprs === undefined ? { attrExprsAssumedEmpty: true } : {}),
   };
 }
 
@@ -362,6 +383,10 @@ export interface PipelineLoadResult {
   source: PipelineCoreSource;
   /** Refusal reason when source is 'invalid-graph'. */
   reason?: string;
+  /** R3 M3: the stored graph text exactly as found, set only when source is
+   *  'invalid-graph'. `graph` is empty in that case, and a following save
+   *  overwrites the key; the caller can keep or back up this text first. */
+  rawGraph?: string;
 }
 
 /**
@@ -385,7 +410,7 @@ export function loadPipelineCore(config: PipelineConfigSlice): PipelineLoadResul
     } catch {
       reason = 'invalid-json';
     }
-    return { graph: EMPTY_PIPELINE_GRAPH, source: 'invalid-graph', reason };
+    return { graph: EMPTY_PIPELINE_GRAPH, source: 'invalid-graph', reason, rawGraph: graphText };
   }
   const graph = pipelineGraphFromRowList(
     config.gpgpuParticleRulesLive,
@@ -455,11 +480,24 @@ export function checkPipelineConfigConsistency(
       actualForceOrder,
     };
   }
-  const compiled = compilePipelineGraph(graph, {
-    ...current,
-    namedLists: current?.namedLists ?? parseNamedLists(config.gpgpuNamedLists ?? ''),
-    namedTrees: current?.namedTrees ?? parseNamedTrees(config.gpgpuNamedLists ?? ''),
-  });
+  let compiled: ReturnType<typeof compilePipelineGraph>;
+  try {
+    compiled = compilePipelineGraph(graph, {
+      ...current,
+      namedLists: current?.namedLists ?? parseNamedLists(config.gpgpuNamedLists ?? ''),
+      namedTrees: current?.namedTrees ?? parseNamedTrees(config.gpgpuNamedLists ?? ''),
+    });
+  } catch {
+    // R3 L11: a diagnostic must report, never throw.
+    return {
+      consistent: false,
+      graphPresent: true,
+      expectedLiveRules: '',
+      actualLiveRules,
+      expectedForceOrder: '',
+      actualForceOrder,
+    };
+  }
   const expectedLiveRules = serializeLiveParticleRules(compiled.rules);
   return {
     consistent: expectedLiveRules === actualLiveRules

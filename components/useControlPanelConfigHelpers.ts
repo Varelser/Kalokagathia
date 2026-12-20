@@ -78,6 +78,32 @@ export function useControlPanelConfigHelpers({
     });
   };
 
+  // U1 finding 4/20: one atomic write for a set of keys (macro moves).
+  // A single functional setConfig = one commit and one config object
+  // per move, instead of one per target. The public-library and
+  // per-layer lock guards are the same ones updateConfig applies,
+  // key by key, so the written key set is identical to the old
+  // sequential writes. None of the macro keys is special-cased in
+  // updateConfig (no enable / colour keys), so a plain merge is
+  // equivalent.
+  const applyConfigPatch = (patch: Partial<ParticleConfig>) => {
+    if (isPublicLibrary) {
+      return;
+    }
+    const allowed: Record<string, unknown> = {};
+    let count = 0;
+    for (const [key, value] of Object.entries(patch)) {
+      const lockedLayer = inferLockedLayer(key as keyof ParticleConfig);
+      if (lockedLayer && layerLockState[lockedLayer]) continue;
+      allowed[key] = value;
+      count += 1;
+    }
+    if (count === 0) {
+      return;
+    }
+    setConfig((prev) => ({ ...prev, ...allowed }) as ParticleConfig);
+  };
+
   const applyScreenFxPreset = (preset: ScreenFxPreset) => {
     if (isPublicLibrary) {
       return;
@@ -278,6 +304,7 @@ export function useControlPanelConfigHelpers({
 
   return {
     applyPerformancePreset,
+    applyConfigPatch,
     applyScreenFxPreset,
     formatPresetDate,
     lockedPanelClass,

@@ -7,6 +7,8 @@ import {
   weakPostselection, runWeakTrials,
 } from "./quantumMeasurement.ts";
 import type { Wave, MeasurementGrid, Branch } from "./quantumMeasurement.ts";
+import { createQuantumRecorder, maxAbsDiff, validateQuantumTolerances } from "./quantumTestKit.ts";
+import type { QuantumCheckRecord } from "./quantumTestKit.ts";
 
 export type MeasurementMetric = "probability" | "frequency" | "wave" | "density"
   | "mean" | "calibrated" | "uncertainty";
@@ -14,12 +16,7 @@ export interface MeasurementTestOptions {
   tolerances?: Partial<Record<MeasurementMetric,number>>;
   trials?: number;
 }
-export interface MeasurementCheck {
-  name: string; metric: MeasurementMetric | "structure";
-  actual: number | boolean | null; expected: number | boolean;
-  error: number | null; tolerance: number | null;
-  status: "pass" | "fail" | "unrated" | "unavailable"; reason: string | null;
-}
+export type MeasurementCheck = QuantumCheckRecord<MeasurementMetric>;
 const metrics: MeasurementMetric[] = [
   "probability", "frequency", "wave", "density", "mean", "calibrated", "uncertainty",
 ];
@@ -34,9 +31,7 @@ function needed(branch:Branch): Wave {
 }
 function maxError(a:ArrayLike<number>,b:ArrayLike<number>) {
   if(a.length!==b.length) throw new Error("diagnostic size mismatch");
-  let e=0;
-  for(let j=0;j<a.length;j++)e=Math.max(e,Math.abs(a[j]!-b[j]!));
-  return e;
+  return maxAbsDiff(a,b);
 }
 function fieldError(a:Wave,b:Wave) {
   return Math.max(maxError(a.re,b.re),maxError(a.im,b.im));
@@ -77,25 +72,15 @@ export function runQuantumMeasurementTests(
   {tolerances={},trials=4096}:MeasurementTestOptions={},
 ) {
   if(!Number.isSafeInteger(trials)||trials<1)throw new RangeError("trials must be a positive integer");
-  for(const [key,value] of Object.entries(tolerances)){
-    if(!metrics.includes(key as MeasurementMetric)||!Number.isFinite(value)||value<0)
-      throw new RangeError("invalid absolute tolerance: "+key);
-  }
-  const checks:MeasurementCheck[]=[];
-  function compare(name:string,metric:MeasurementMetric,actual:number|null,expected:number,
-                   reason="missing observation") {
-    if(!Number.isFinite(expected)||(actual!==null&&!Number.isFinite(actual)))
-      throw new RangeError("non-finite result: "+name);
-    const error=actual===null?null:Math.abs(actual-expected);
-    const tolerance=tolerances[metric]??null;
-    checks.push({name,metric,actual,expected,error,tolerance,
-      status:error===null?"unavailable":tolerance===null?"unrated":error<=tolerance?"pass":"fail",
-      reason:error===null?reason:tolerance===null?"tolerance not supplied":null});
-  }
-  function invariant(name:string,actual:boolean){
-    checks.push({name,metric:"structure",actual,expected:true,error:null,tolerance:null,
-      status:actual?"pass":"fail",reason:null});
-  }
+  validateQuantumTolerances(metrics,tolerances,(key)=>"invalid absolute tolerance: "+key);
+  const recorder=createQuantumRecorder<MeasurementMetric>(tolerances,{
+    defaultReason:"missing observation",
+    unratedReason:"tolerance not supplied",
+    expectedError:(name)=>"non-finite result: "+name,
+    actualError:(name)=>"non-finite result: "+name,
+  });
+  const checks=recorder.checks;
+  const {measure:compare,invariant}=recorder;
 
   const g={size:16,length:4,origin:0}, n=g.size, dx=g.length/n;
   const u=planeWave(g,0),v=planeWave(g,1);

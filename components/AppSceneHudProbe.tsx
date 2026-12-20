@@ -119,6 +119,20 @@ export const firstPublishHeld = (input: FirstPublishHoldInput): boolean => {
   return false;
 };
 
+/**
+ * R5-V1: whether a gesture has actually moved the zoom. OrbitControls'
+ * start / end fire for every gesture (rotate, pan, a plain click), so
+ * "a gesture is in flight" does not mean "the zoom is changing". The
+ * baseline is the percentage of the last idle frame (the value before
+ * the gesture); a gesture counts as a zoom gesture once the current
+ * percentage is one point or more away from it — the same one-point
+ * rule the probe already uses between publishes. With no baseline
+ * (the very first frames after mount) it answers false and the caller
+ * seeds the baseline from the first active frame.
+ */
+export const zoomGestureMoved = (baseline: number | null, percent: number): boolean =>
+  baseline !== null && Math.abs(percent - baseline) >= 1;
+
 export const HudCameraProbe: React.FC<{
   controlsRef: React.MutableRefObject<OrbitControlsImpl | null>;
 }> = ({ controlsRef }) => {
@@ -130,6 +144,13 @@ export const HudCameraProbe: React.FC<{
   const prevPercentRef = React.useRef<number | null>(null);
   const stableRunRef = React.useRef(0);
   const pendingPercentRef = React.useRef<number | null>(null);
+  // R5-V1: pre-gesture percentage (last idle frame) and the latch that
+  // is set once the gesture has really moved the zoom.
+  const baselinePercentRef = React.useRef<number | null>(null);
+  const zoomMovedRef = React.useRef(false);
+  // R5-F21: one scratch vector instead of a `new` per frame when the
+  // controls (and so their target) are not available.
+  const scratchTargetRef = React.useRef<THREE.Vector3 | null>(null);
   const lastWheelAtRef = React.useRef<number | null>(null);
   const wheelSeenRef = React.useRef(false);
   const attachedControlsRef = React.useRef<OrbitControlsImpl | null>(null);
@@ -178,6 +199,20 @@ export const HudCameraProbe: React.FC<{
       controls.addEventListener('end', handlers.end);
       attachedControlsRef.current = controls;
     }
+    const computePercent = (): number => {
+      let effectiveDistance: number;
+      if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
+        effectiveDistance = hudDistanceFromOrthoZoom((camera as THREE.OrthographicCamera).zoom);
+      } else {
+        let target = controls?.target;
+        if (!target) {
+          if (!scratchTargetRef.current) scratchTargetRef.current = new THREE.Vector3(0, 0, 0);
+          target = scratchTargetRef.current;
+        }
+        effectiveDistance = camera.position.distanceTo(target) - 200;
+      }
+      return hudZoomPercent(effectiveDistance);
+    };
     const active = interactingRef.current || performance.now() < gestureUntilRef.current;
     if (!active) {
       // Closing frame of a gesture: if its final value was never
@@ -196,16 +231,20 @@ export const HudCameraProbe: React.FC<{
       pendingPercentRef.current = null;
       lastWheelAtRef.current = null;
       wheelSeenRef.current = false;
+      zoomMovedRef.current = false;
+      // R5-V1: idle frames keep the pre-gesture baseline fresh.
+      baselinePercentRef.current = computePercent();
       return;
     }
-    let effectiveDistance: number;
-    if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
-      effectiveDistance = hudDistanceFromOrthoZoom((camera as THREE.OrthographicCamera).zoom);
-    } else {
-      const target = controls?.target ?? new THREE.Vector3(0, 0, 0);
-      effectiveDistance = camera.position.distanceTo(target) - 200;
+    const percent = computePercent();
+    if (baselinePercentRef.current === null) baselinePercentRef.current = percent;
+    // R5-V1: a rotate / pan / click gesture leaves the zoom where it
+    // was — nothing is published and nothing is left pending for the
+    // closing frame until the percentage has moved off the baseline.
+    if (!zoomMovedRef.current && zoomGestureMoved(baselinePercentRef.current, percent)) {
+      zoomMovedRef.current = true;
     }
-    const percent = hudZoomPercent(effectiveDistance);
+    if (!zoomMovedRef.current) return;
     pendingPercentRef.current = percent;
     if (prevPercentRef.current !== null && Math.abs(percent - prevPercentRef.current) < 1) {
       stableRunRef.current += 1;

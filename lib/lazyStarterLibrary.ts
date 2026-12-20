@@ -42,12 +42,42 @@ export function loadStarterPresetLibrary(): Promise<PresetLibraryData> {
 }
 
 /**
- * Returns the starter library once loaded, or null while it is in flight.
+ * R1 L-6: pure core of the idle-scheduled load, so the failure path can be
+ * pinned without a renderer. Resolves loaded / failed through callbacks;
+ * never throws.
+ */
+export function runStarterLoad(
+  load: () => Promise<PresetLibraryData>,
+  handlers: { isCancelled: () => boolean; onLoaded: (library: PresetLibraryData) => void; onError: (error: unknown) => void },
+): void {
+  if (handlers.isCancelled()) return;
+  let pending: Promise<PresetLibraryData>;
+  try {
+    pending = load();
+  } catch (error) {
+    handlers.onError(error);
+    return;
+  }
+  pending
+    .then((loaded) => {
+      if (!handlers.isCancelled()) handlers.onLoaded(loaded);
+    })
+    .catch((error) => {
+      console.warn('Failed to load starter preset library:', error);
+      if (!handlers.isCancelled()) handlers.onError(error);
+    });
+}
+
+/**
+ * Returns the starter library once loaded, or null while it is in flight,
+ * plus the load error (R1 L-6: the failure used to be console-only, so
+ * private mode silently stayed on the placeholder config).
  * Loading only starts when `enabled` is true (private library mode); public
  * mode never downloads the starter chunk.
  */
-export function useStarterPresetLibrary(enabled: boolean): PresetLibraryData | null {
+export function useStarterPresetLibraryState(enabled: boolean): { library: PresetLibraryData | null; error: unknown } {
   const [library, setLibrary] = useState<PresetLibraryData | null>(() => cachedStarterLibrary);
+  const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
     if (!enabled) {
@@ -55,16 +85,11 @@ export function useStarterPresetLibrary(enabled: boolean): PresetLibraryData | n
     }
     let cancelled = false;
     const start = () => {
-      if (cancelled) return;
-      loadStarterPresetLibrary()
-        .then((loaded) => {
-          if (!cancelled) {
-            setLibrary(loaded);
-          }
-        })
-        .catch((error) => {
-          console.warn('Failed to load starter preset library:', error);
-        });
+      runStarterLoad(loadStarterPresetLibrary, {
+        isCancelled: () => cancelled,
+        onLoaded: (loaded) => { setError(null); setLibrary(loaded); },
+        onError: (failure) => setError(failure ?? new Error('starter library load failed')),
+      });
     };
     // Perf stage 4: the starter chunk (~205KB of data) used to start
     // downloading and parsing in the same task burst as the initial
@@ -90,7 +115,12 @@ export function useStarterPresetLibrary(enabled: boolean): PresetLibraryData | n
     };
   }, [enabled]);
 
-  return library;
+  return { library, error };
+}
+
+/** Library only — the original signature, used by hooks that ignore the error. */
+export function useStarterPresetLibrary(enabled: boolean): PresetLibraryData | null {
+  return useStarterPresetLibraryState(enabled).library;
 }
 
 /** Exact copy of the previous static check in usePresetLibrary, parameterized by the loaded library. */

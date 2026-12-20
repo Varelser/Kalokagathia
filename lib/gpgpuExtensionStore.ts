@@ -203,9 +203,40 @@ export function validateExtensionPackage(input: unknown, knownKeys: ReadonlySet<
   return { ok: true, pkg, contentHash: extensionContentHash(pkg) };
 }
 
+/** True when the stored record's content still hashes to its recorded
+ *  contentHash. */
+function recordHashMatches(record: ExtensionRecord): boolean {
+  return record.contentHash === extensionContentHash({ manifest: record.manifest, items: record.items });
+}
+
+/** Structural check of a persisted manifest (R3 M6). Intake already
+ *  validated these fields; a hand-edited or corrupted store must not get
+ *  past that just because it is read back through a cast. */
+function isWellFormedStoredManifest(m: unknown): m is ExtensionManifest {
+  if (!isPlainObject(m)) return false;
+  return typeof m.id === 'string' && ID_PATTERN.test(m.id)
+    && typeof m.name === 'string'
+    && typeof m.nameEn === 'string'
+    && typeof m.version === 'string' && VERSION_PATTERN.test(m.version)
+    && typeof m.kind === 'string' && (EXTENSION_KINDS as readonly string[]).includes(m.kind)
+    && typeof m.apiMin === 'number' && typeof m.apiMax === 'number'
+    && Number.isFinite(m.apiMin) && Number.isFinite(m.apiMax) && m.apiMin <= m.apiMax;
+}
+
 /** Parse the persisted record list. Anything malformed is dropped
- *  entry by entry; a broken store never breaks the product. */
-export function parseExtensionRecords(raw: string | null): ExtensionRecord[] {
+ *  entry by entry; a broken store never breaks the product.
+ *
+ *  R3 M6: records are re-checked on load. Structurally invalid ones are
+ *  dropped. A record that was saved enabled but is no longer acceptable —
+ *  its API range excludes this product's EXT_API_VERSION, or its content
+ *  no longer matches its contentHash — is kept (it is the user's data)
+ *  but comes back DISABLED, so a stale or tampered store can never switch
+ *  an extension on by itself. The hash is only recomputed for records
+ *  saved enabled, to keep startup cheap, and only when `verifyHash` is set:
+ *  the store's own load path sets it, while the bare parser stays
+ *  hash-agnostic (scripts/ext1-extension-store.test.mjs case 5 pins
+ *  that a record with a placeholder hash round-trips as stored). */
+export function parseExtensionRecords(raw: string | null, options: { verifyHash?: boolean } = {}): ExtensionRecord[] {
   if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -213,14 +244,19 @@ export function parseExtensionRecords(raw: string | null): ExtensionRecord[] {
     const out: ExtensionRecord[] = [];
     for (const entry of parsed) {
       if (!isPlainObject(entry)) continue;
-      const manifest = entry.manifest as ExtensionManifest | undefined;
-      if (!manifest || typeof manifest.id !== 'string' || !Array.isArray(entry.items)) continue;
-      out.push({
-        manifest,
+      if (!isWellFormedStoredManifest(entry.manifest) || !Array.isArray(entry.items)) continue;
+      if (!entry.items.every((item) => isPlainObject(item) && typeof item.name === 'string' && 'data' in item)) continue;
+      const record: ExtensionRecord = {
+        manifest: entry.manifest,
         items: entry.items as ExtensionItem[],
         contentHash: typeof entry.contentHash === 'string' ? entry.contentHash : '',
         enabled: entry.enabled === true,
-      });
+      };
+      if (record.enabled) {
+        const inRange = EXT_API_VERSION >= record.manifest.apiMin && EXT_API_VERSION <= record.manifest.apiMax;
+        if (!inRange || (options.verifyHash === true && !recordHashMatches(record))) record.enabled = false;
+      }
+      out.push(record);
     }
     return out;
   } catch {
@@ -257,7 +293,7 @@ function writeRaw(raw: string): boolean {
 export const EXTENSION_PERSIST_FAILED_MESSAGE =
   'could not save extensions to browser storage (quota exceeded or storage blocked); the change was not applied';
 
-let records: ExtensionRecord[] = parseExtensionRecords(readRaw());
+let records: ExtensionRecord[] = parseExtensionRecords(readRaw(), { verifyHash: true });
 const listeners = new Set<() => void>();
 
 /** Apply `next` only if it can be persisted. On a write failure the
@@ -268,6 +304,22 @@ function commit(next: ExtensionRecord[]): boolean {
   records = next;
   for (const l of listeners) l();
   return true;
+}
+
+/** Re-read the list from storage and notify subscribers (R3 M5). Called on
+ *  the browser `storage` event, which fires in the OTHER tabs when one tab
+ *  writes. It deliberately does not write back, so tabs cannot ping-pong. */
+export function reloadExtensionRecordsFromStorage(raw: string | null = readRaw()): void {
+  records = parseExtensionRecords(raw, { verifyHash: true });
+  for (const l of listeners) l();
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event: StorageEvent) => {
+    // key === null is storage.clear() in another tab.
+    if (event.key !== null && event.key !== EXTENSIONS_STORAGE_KEY) return;
+    reloadExtensionRecordsFromStorage(event.key === null ? null : event.newValue);
+  });
 }
 
 export function getExtensionRecords(): readonly ExtensionRecord[] {
@@ -305,10 +357,23 @@ export function removeExtension(id: string): boolean {
   return commit(next);
 }
 
-export function setExtensionEnabled(id: string, enabled: boolean): boolean {
+export type SetExtensionEnabledResult =
+  | { ok: true }
+  | { ok: false; reason: 'not-found' | 'hash-mismatch' | 'persist-failed' };
+
+/** Same operation as setExtensionEnabled, but says WHY it failed so the UI can
+ *  tell a hash-mismatch refusal apart from a storage failure. */
+export function setExtensionEnabledDetailed(id: string, enabled: boolean): SetExtensionEnabledResult {
   const idx = records.findIndex((r) => r.manifest.id === id);
-  if (idx < 0) return false;
-  return commit(records.map((r, i) => (i === idx ? { ...r, enabled } : r)));
+  if (idx < 0) return { ok: false, reason: 'not-found' };
+  // R3 M6: never switch on a record whose content no longer matches its hash.
+  if (enabled && !recordHashMatches(records[idx])) return { ok: false, reason: 'hash-mismatch' };
+  if (!commit(records.map((r, i) => (i === idx ? { ...r, enabled } : r)))) return { ok: false, reason: 'persist-failed' };
+  return { ok: true };
+}
+
+export function setExtensionEnabled(id: string, enabled: boolean): boolean {
+  return setExtensionEnabledDetailed(id, enabled).ok;
 }
 
 /**

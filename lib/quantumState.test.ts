@@ -4,16 +4,13 @@
  * Values below set test inputs/sampling, not product defaults or decision lines.
  */
 import * as q from './quantumState.ts';
+import { createQuantumRecorder, validateQuantumTolerances } from './quantumTestKit.ts';
+import type { QuantumCheckRecord } from './quantumTestKit.ts';
 
 const metrics = ['energy','density','probability','centroid','variance','wave',
   'norm','transmission','residual','frequency','uncertainty','spectrum'] as const;
 export type QuantumMetric = typeof metrics[number];
-export interface QuantumCheck {
-  name: string; metric: QuantumMetric | 'structure';
-  actual: number | boolean | null; expected: number | boolean;
-  error: number | null; tolerance: number | null;
-  status: 'unavailable' | 'unrated' | 'pass' | 'fail'; reason: string | null;
-}
+export type QuantumCheck = QuantumCheckRecord<QuantumMetric>;
 export interface QuantumTestOptions {
   tolerances?: Partial<Record<QuantumMetric,number>>;
   window?: {freeLeftMax:number; maxU:number; maxGuard:number; maxA:number;
@@ -21,24 +18,14 @@ export interface QuantumTestOptions {
 }
 export function runQuantumStateTests(options: QuantumTestOptions = {}) {
   const limits = options.tolerances ?? {};
-  for (const [k,v] of Object.entries(limits))
-    if (!metrics.includes(k as QuantumMetric) || !Number.isFinite(v) || v < 0)
-      throw new RangeError('Unknown metric or invalid absolute tolerance: '+k);
-  const checks:QuantumCheck[] = [], diagnostics:Record<string,unknown> = {};
-  function measure(name:string, metric:QuantumMetric, actual:number|null, expected:number,
-                   reason='Missing or nonfinite observation') {
-    if (!Number.isFinite(expected)) throw new RangeError('Nonfinite reference: '+name);
-    const value = actual !== null && Number.isFinite(actual) ? actual : null;
-    const error = value === null ? null : Math.abs(value-expected);
-    const tolerance = limits[metric] ?? null;
-    checks.push({name,metric,actual:value,expected,error,tolerance,
-      status:error === null ? 'unavailable' : tolerance === null ? 'unrated' :
-        error <= tolerance ? 'pass' : 'fail', reason:error === null ? reason : null});
-  }
-  function invariant(name:string, actual:boolean) {
-    checks.push({name,metric:'structure',actual,expected:true,error:null,tolerance:null,
-      status:actual?'pass':'fail',reason:null});
-  }
+  validateQuantumTolerances(metrics, limits,
+    (k) => 'Unknown metric or invalid absolute tolerance: ' + k);
+  const recorder = createQuantumRecorder<QuantumMetric>(limits, {
+    defaultReason: 'Missing or nonfinite observation',
+    expectedError: (name) => 'Nonfinite reference: ' + name,
+  });
+  const checks = recorder.checks, diagnostics:Record<string,unknown> = {};
+  const { measure, invariant } = recorder;
 
   // 1–2. L is the physical width. The radix-2 grid covers the odd extension of length 2L.
   {

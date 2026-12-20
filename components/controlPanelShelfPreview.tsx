@@ -3,6 +3,12 @@ import type { ParticleConfig, PresetRecord } from '../types';
 import { AppScene } from './AppScene';
 import type { SceneAudioLevels } from './AppSceneTypes';
 import { getInterLayerContactAmount } from '../lib/appState';
+import {
+  configIdentityToken,
+  readShelfPreviewDebounceMs,
+  safeContactAmount,
+  truncateErrorMessage,
+} from '../lib/shelfPreviewGuard';
 
 /**
  * D-06 idea 4 (Sugi 2026-12-01): hover preview for the preset shelf.
@@ -29,13 +35,27 @@ const ZERO_LEVELS: SceneAudioLevels = {
 };
 
 class PreviewErrorBoundary extends React.Component<
-  { children: React.ReactNode },
+  { children: React.ReactNode; resetToken?: number },
   { error: string | null }
 > {
   override state: { error: string | null } = { error: null };
 
   static getDerivedStateFromError(error: unknown): { error: string } {
-    return { error: error instanceof Error ? error.message : String(error) };
+    return { error: truncateErrorMessage(error instanceof Error ? error.message : String(error)) };
+  }
+
+  // R1 L-1: the error used to vanish without a trace.
+  override componentDidCatch(error: unknown): void {
+    console.error('[kalokagathia] shelf preview failed to render:', error);
+  }
+
+  // R1 L-1: recover when the same preset id gets a new config (overwrite).
+  // resetToken is the config's identity token; the boundary's own key only
+  // changes with the preset id.
+  override componentDidUpdate(prev: { resetToken?: number }): void {
+    if (this.state.error !== null && prev.resetToken !== this.props.resetToken) {
+      this.setState({ error: null });
+    }
   }
 
   override render() {
@@ -50,6 +70,48 @@ class PreviewErrorBoundary extends React.Component<
   }
 }
 
+/**
+ * R1 M-2: lives INSIDE the boundary. JSX props written under
+ * <PreviewErrorBoundary> are still evaluated by ShelfPreviewFrame's own
+ * render, i.e. outside the boundary; a throwing contact-amount call
+ * therefore has to be evaluated by a child component.
+ */
+const PreviewScene: React.FC<{
+  config: ParticleConfig;
+  audioRef: React.MutableRefObject<SceneAudioLevels>;
+  rendererRef: React.MutableRefObject<null>;
+}> = ({ config, audioRef, rendererRef }) => (
+  <AppScene
+    audioRef={audioRef}
+    config={config}
+    deterministicRenderEnabled={false}
+    stateCacheFrameProviderEnabled={false}
+    interLayerContactAmount={safeContactAmount(config, getInterLayerContactAmount)}
+    isPlaying
+    isSequencePlaying={false}
+    rendererRef={rendererRef}
+    saveTrigger={0}
+    sequenceStepProgress={0}
+  />
+);
+
+/**
+ * R1 M-8: settle the hovered preset before mounting a scene for it (each
+ * mount is a separate WebGL context). 0 ms returns the preset directly.
+ */
+function useSettledPreset(preset: PresetRecord | null): PresetRecord | null {
+  const delayMs = React.useMemo(() => {
+    try { return readShelfPreviewDebounceMs(window.localStorage); } catch { return readShelfPreviewDebounceMs(null); }
+  }, []);
+  const [shown, setShown] = React.useState<PresetRecord | null>(preset);
+  React.useEffect(() => {
+    if (delayMs <= 0) return undefined;
+    const timer = window.setTimeout(() => setShown(preset), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [delayMs, preset]);
+  return delayMs <= 0 ? preset : shown;
+}
+
 export const ShelfPreviewFrame: React.FC<{
   /** Preset whose config the frame renders (hovered, else active). */
   preset: PresetRecord | null;
@@ -57,7 +119,8 @@ export const ShelfPreviewFrame: React.FC<{
    *  (e.g. a generated entry whose config is not local). */
   note?: string | null;
   noteTitle?: string | null;
-}> = ({ preset, note, noteTitle }) => {
+}> = ({ preset: requestedPreset, note, noteTitle }) => {
+  const preset = useSettledPreset(requestedPreset);
   const audioRef = React.useRef<SceneAudioLevels>({ ...ZERO_LEVELS });
   const rendererRef = React.useRef(null);
   const config: ParticleConfig | null = preset?.config ?? null;
@@ -73,20 +136,9 @@ export const ShelfPreviewFrame: React.FC<{
             <div className="text-[11px] leading-relaxed text-white/55">{note}</div>
           </div>
         ) : config ? (
-          <PreviewErrorBoundary key={preset?.id ?? 'none'}>
+          <PreviewErrorBoundary key={preset?.id ?? 'none'} resetToken={configIdentityToken(config)}>
             <div className="absolute inset-0" data-testid="shelf-preview-canvas">
-              <AppScene
-                audioRef={audioRef}
-                config={config}
-                deterministicRenderEnabled={false}
-                stateCacheFrameProviderEnabled={false}
-                interLayerContactAmount={getInterLayerContactAmount(config)}
-                isPlaying
-                isSequencePlaying={false}
-                rendererRef={rendererRef}
-                saveTrigger={0}
-                sequenceStepProgress={0}
-              />
+              <PreviewScene config={config} audioRef={audioRef} rendererRef={rendererRef} />
             </div>
           </PreviewErrorBoundary>
         ) : (

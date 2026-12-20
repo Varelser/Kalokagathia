@@ -82,13 +82,34 @@ export function loadShellPins(): ShellPinState {
   return migrated;
 }
 
-/** Merges `patch` into the unified pins and stores the result. */
+/**
+ * Merges `patch` into the unified pins and stores the result.
+ * R4 L-1: a key whose patch value is `undefined` means "leave as is"
+ * (a spread would overwrite the stored pin with undefined, which
+ * normalize() then turned into a silent unpin).
+ * R4 L-5: keys of the stored v2 object that this build does not know
+ * (written by a newer build) are carried through unchanged instead of
+ * being dropped by normalize().
+ */
 export function writeShellPins(patch: Partial<ShellPinState>): void {
   const storage = getStorage();
   if (!storage) return;
-  const next: ShellPinState = { ...loadShellPins(), ...patch };
+  const defined: Partial<ShellPinState> = {};
+  (Object.keys(patch) as Array<keyof ShellPinState>).forEach((key) => {
+    if (patch[key] !== undefined) defined[key] = patch[key];
+  });
+  const current = loadShellPins();
+  const stored = readObject(storage, SHELL_PINS_STORAGE_KEY);
+  const known: ReadonlySet<string> = new Set(Object.keys(allUnpinned()));
+  const extras: Record<string, unknown> = {};
+  if (stored) {
+    Object.keys(stored).forEach((key) => {
+      if (!known.has(key)) extras[key] = stored[key];
+    });
+  }
+  const next: ShellPinState = { ...current, ...defined };
   try {
-    storage.setItem(SHELL_PINS_STORAGE_KEY, JSON.stringify(normalize(next as unknown as Record<string, unknown>)));
+    storage.setItem(SHELL_PINS_STORAGE_KEY, JSON.stringify({ ...extras, ...normalize(next as unknown as Record<string, unknown>) }));
   } catch {
     /* storage unavailable */
   }

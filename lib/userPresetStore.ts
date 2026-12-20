@@ -58,6 +58,15 @@ function readLocalStorageRaw(key: string): string | null {
   }
 }
 
+function isWellFormedEmptyArray(raw: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length === 0;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Synchronous read of the persisted user presets: the hydrated
  * IndexedDB payload when hydration has settled, otherwise the
@@ -67,7 +76,14 @@ function readLocalStorageRaw(key: string): string | null {
 export function loadUserPresetRecords(): PresetRecord[] {
   const idbRaw = getHydratedPayload(USER_PRESETS_STORAGE_KEY);
   if (typeof idbRaw === 'string') {
-    return parsePersistedPresetRecords(idbRaw) ?? [];
+    const fromIdb = parsePersistedPresetRecords(idbRaw);
+    if (fromIdb) return fromIdb;
+    // R4 M-2: an IDB payload that is a well-formed empty array is the
+    // authoritative "no user presets" (e.g. after deleting them all), so
+    // the possibly stale mirror must not resurrect records. Only an
+    // unreadable payload (corrupt / not an array) falls through to the
+    // localStorage mirror instead of hiding it behind [].
+    if (isWellFormedEmptyArray(idbRaw)) return [];
   }
   const localRaw = readLocalStorageRaw(USER_PRESETS_STORAGE_KEY);
   if (localRaw !== null) {

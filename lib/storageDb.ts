@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { LOCAL_STORAGE_PAYLOAD_MAX_CHARS } from './persistLimits';
 
 /**
  * IndexedDB payload storage (Phase 1 renewal, 2026-11-13).
@@ -40,7 +41,7 @@ export const IDB_PAYLOAD_STORE = 'payloads';
 export const IDB_MIGRATION_FLAG_KEY = 'kalokagathia.idbMigrated.v1';
 
 /** Payloads at or below this size are still mirrored into localStorage. */
-export const LS_MIRROR_MAX_CHARS = 4_000_000;
+export const LS_MIRROR_MAX_CHARS = LOCAL_STORAGE_PAYLOAD_MAX_CHARS;
 
 export const PROJECT_PAYLOAD_KEY = 'monosphere-project-v3';
 export const PRESETS_PAYLOAD_KEY = 'monosphere-presets-v1';
@@ -360,15 +361,24 @@ export type VerifiedWriteOutcome = 'idb' | 'unavailable' | 'failed';
  * legacy localStorage path instead.
  */
 export async function writePayloadVerified(key: string, value: string): Promise<VerifiedWriteOutcome> {
+  const detail = await writePayloadVerifiedDetailed(key, value);
+  return detail === 'write-failed' || detail === 'readback-mismatch' ? 'failed' : detail;
+}
+
+/** Like VerifiedWriteOutcome, but 'failed' is split into the step that
+ *  failed (R3 L8): the put itself, or the read-back comparison. */
+export type VerifiedWriteDetail = 'idb' | 'unavailable' | 'write-failed' | 'readback-mismatch';
+
+export async function writePayloadVerifiedDetailed(key: string, value: string): Promise<VerifiedWriteDetail> {
   if (typeof window === 'undefined') return 'unavailable';
   const available = await ensureStorageHydration();
   if (!available) return 'unavailable';
   const db = await openDatabase();
   if (!db) return 'unavailable';
   const written = await idbPut(db, key, value);
-  if (!written) return 'failed';
+  if (!written) return 'write-failed';
   const readBack = await idbGet(db, key);
-  if (readBack !== value) return 'failed';
+  if (readBack !== value) return 'readback-mismatch';
   // Only a verified write may enter the cache: setting it before
   // the read-back comparison would let a failed write poison this
   // session's reads with a value IndexedDB does not hold.

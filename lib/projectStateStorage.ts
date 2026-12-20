@@ -412,6 +412,19 @@ export async function buildProjectDataAsync(input: {
   };
 }
 
+/**
+ * R1 M-9: projects synthesized by loadProjectData's fallback (the stored
+ * payload exists but does not parse). Tracked by object identity — the
+ * previous consumer test was the name string 'Recovered Project', which
+ * also matched a project the user had named that way. A WeakSet adds no
+ * field to ProjectData, so serialization and every deep-equal stay as is.
+ */
+const recoveredProjects = new WeakSet<object>();
+
+export function isRecoveredProject(project: ProjectData | null | undefined): boolean {
+  return !!project && recoveredProjects.has(project);
+}
+
 export function loadProjectData(): ProjectData | null {
   if (typeof window === 'undefined') return null;
 
@@ -441,7 +454,7 @@ export function loadProjectData(): ProjectData | null {
     const presets = loadPersistedPresetRecords();
     const presetIds = new Set(presets.map((preset) => preset.id));
     const presetSequence = loadPersistedPresetSequence(presetIds);
-    return buildProjectData({
+    const recovered = buildProjectData({
       name: 'Recovered Project',
       config: normalizeConfig({}),
       activePresetId: null,
@@ -451,6 +464,8 @@ export function loadProjectData(): ProjectData | null {
       presetSequence,
       ui: DEFAULT_PROJECT_UI,
     });
+    recoveredProjects.add(recovered);
+    return recovered;
   } catch (error) {
     console.warn('Failed to build legacy project snapshot:', error);
     return null;

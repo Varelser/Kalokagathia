@@ -8,6 +8,10 @@ import {
   relativePhaseAt, superpose,
 } from "./quantumPhase.ts";
 import type { PhaseGrid, Wave } from "./quantumPhase.ts";
+import {
+  createQuantumRecorder, maxAbsDiff, validateQuantumTolerances,
+} from "./quantumTestKit.ts";
+import type { QuantumCheckRecord } from "./quantumTestKit.ts";
 
 export type PhaseMetric =
   | "wave" | "norm" | "density" | "contrast" | "phaseRad"
@@ -17,24 +21,13 @@ export interface PhaseTestOptions {
   /** Floor of detected cosine amplitude, not a claim of physical significance. */
   minAmplitude?: number;
 }
-export interface PhaseCheck {
-  name: string;
-  metric: PhaseMetric | "structure";
-  actual: number | boolean | null;
-  expected: number | boolean;
-  error: number | null;
-  tolerance: number | null;
-  status: "pass" | "fail" | "unrated" | "unavailable";
-  reason: string | null;
-}
+export type PhaseCheck = QuantumCheckRecord<PhaseMetric>;
 
 const pi = Math.PI, tau = 2 * pi;
 const wrap = (p: number) => Math.atan2(Math.sin(p), Math.cos(p));
 function maxAbs(a: Float64Array, b: Float64Array): number {
   if (a.length !== b.length) throw new RangeError("incompatible diagnostic arrays");
-  let d = 0;
-  for (let j = 0; j < a.length; j++) d = Math.max(d, Math.abs(a[j]! - b[j]!));
-  return d;
+  return maxAbsDiff(a, b);
 }
 function fieldDifference(a: Wave, b: Wave): number {
   return Math.max(maxAbs(a.re, b.re), maxAbs(a.im, b.im));
@@ -51,28 +44,18 @@ export function runQuantumPhaseTests(
   { tolerances = {}, minAmplitude = 0 }: PhaseTestOptions = {},
 ) {
   if (!Number.isFinite(minAmplitude) || minAmplitude < 0) throw new RangeError("invalid amplitude floor");
-  for (const [key,value] of Object.entries(tolerances)) {
-    if (!metrics.includes(key as PhaseMetric) || !Number.isFinite(value) || value < 0)
-      throw new RangeError("invalid absolute tolerance: " + key);
-  }
-  const checks: PhaseCheck[] = [];
-  function observe(name: string, metric: PhaseMetric, actual: number | null, expected: number, reason = noPeak) {
-    if (!Number.isFinite(expected) || (actual !== null && !Number.isFinite(actual)))
-      throw new RangeError("non-finite diagnostic: " + name);
-    const delta = actual === null ? null : actual - expected;
-    const error = delta === null ? null : Math.abs(metric === "phaseRad" ? wrap(delta) : delta);
-    const tolerance = tolerances[metric] ?? null;
-    checks.push({
-      name, metric, actual, expected, error, tolerance,
-      status: error === null ? "unavailable" : tolerance === null ? "unrated" : error <= tolerance ? "pass" : "fail",
-      reason: error === null ? reason : tolerance === null ? "tolerance not supplied" : null,
-    });
-  }
-  function invariant(name: string, actual: boolean | null, reason = noPeak) {
-    checks.push({ name, metric:"structure", actual, expected:true, tolerance:null,
-      error:null, status: actual === null ? "unavailable" : actual ? "pass" : "fail",
-      reason: actual === null ? reason : null });
-  }
+  validateQuantumTolerances(metrics, tolerances, (key) => "invalid absolute tolerance: " + key);
+  const recorder = createQuantumRecorder<PhaseMetric>(tolerances, {
+    defaultReason: noPeak,
+    unratedReason: "tolerance not supplied",
+    expectedError: (name) => "non-finite diagnostic: " + name,
+    actualError: (name) => "non-finite diagnostic: " + name,
+    errorOf: (actual, expected, metric) =>
+      Math.abs(metric === "phaseRad" ? wrap(actual - expected) : actual - expected),
+    structureToleranceFirst: true,
+  });
+  const checks = recorder.checks;
+  const { measure: observe, invariant } = recorder;
 
   // A. Off-centre grid to expose origin errors; nondegenerate energies test propagation.
   const g = { size:1024, length:16, origin:-1.25 };

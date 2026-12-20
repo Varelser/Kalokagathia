@@ -61,22 +61,48 @@ export function normalizeFileHandleRecord(value: unknown): FileHandleRecord | nu
   return { key: candidate.key, handle, name: candidate.name, savedAt: candidate.savedAt };
 }
 
+/**
+ * Versioned upgrade step (R3 M11, file-handle DB). Runs from
+ * onupgradeneeded with the DB's previous version (0 = brand new). Each
+ * future schema change adds an `if (oldVersion < N)` block here instead of
+ * editing the v1 step, so existing databases are migrated, not recreated.
+ */
+export function upgradeFileHandleDb(
+  db: Pick<IDBDatabase, 'objectStoreNames' | 'createObjectStore'>,
+  oldVersion: number,
+): void {
+  if (oldVersion < 1 && !db.objectStoreNames.contains(FILE_HANDLE_STORE_NAME)) {
+    db.createObjectStore(FILE_HANDLE_STORE_NAME, { keyPath: 'key' });
+  }
+}
+
 function openHandleDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   return new Promise((resolve) => {
+    // R3 L4: once the promise has settled (e.g. via onblocked) a connection
+    // that is delivered later has no owner, so it must be closed here —
+    // otherwise it stays open and blocks the next version upgrade.
+    let settled = false;
+    const settle = (db: IDBDatabase | null) => {
+      if (settled) {
+        if (db) {
+          try { db.close(); } catch { /* already closed */ }
+        }
+        return;
+      }
+      settled = true;
+      resolve(db);
+    };
     try {
       const request = indexedDB.open(FILE_HANDLE_DB_NAME, FILE_HANDLE_DB_VERSION);
-      request.onupgradeneeded = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains(FILE_HANDLE_STORE_NAME)) {
-          db.createObjectStore(FILE_HANDLE_STORE_NAME, { keyPath: 'key' });
-        }
+      request.onupgradeneeded = (event) => {
+        upgradeFileHandleDb(request.result, (event as IDBVersionChangeEvent).oldVersion ?? 0);
       };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(null);
-      request.onblocked = () => resolve(null);
+      request.onsuccess = () => settle(request.result);
+      request.onerror = () => settle(null);
+      request.onblocked = () => settle(null);
     } catch {
-      resolve(null);
+      settle(null);
     }
   });
 }
@@ -88,27 +114,49 @@ function runHandleTransaction<T>(
   return openHandleDb().then((db) => {
     if (!db) return null;
     return new Promise<T | null>((resolve) => {
+      let done = false;
+      const finish = (value: T | null) => {
+        if (done) return;
+        done = true;
+        try { db.close(); } catch { /* already closed */ }
+        resolve(value);
+      };
       try {
         const tx = db.transaction(FILE_HANDLE_STORE_NAME, mode);
         const request = operation(tx.objectStore(FILE_HANDLE_STORE_NAME));
-        request.onsuccess = () => {
-          db.close();
-          resolve(request.result ?? null);
-        };
-        request.onerror = () => {
-          db.close();
-          resolve(null);
-        };
-        tx.onerror = () => {
-          db.close();
-          resolve(null);
-        };
+        // R3 M12: a write is only durable once its transaction commits, so a
+        // readwrite call resolves on tx.oncomplete (as deleteFileHandleRecord
+        // already did). A request success followed by a commit failure used
+        // to report true. Reads have nothing to commit and resolve on the
+        // request as before.
+        if (mode === 'readwrite') {
+          tx.oncomplete = () => finish(request.result ?? null);
+        } else {
+          request.onsuccess = () => finish(request.result ?? null);
+        }
+        request.onerror = () => finish(null);
+        tx.onerror = () => finish(null);
+        tx.onabort = () => finish(null);
       } catch {
-        db.close();
-        resolve(null);
+        finish(null);
       }
     });
   }).catch(() => null);
+}
+
+export type SaveFileHandleFailure = 'invalid-handle' | 'storage-failed';
+export type SaveFileHandleResult = { ok: true } | { ok: false; reason: SaveFileHandleFailure };
+
+/** Like saveFileHandleRecord, but says WHY a save failed (R3 L5): the
+ *  handle was unusable, or the browser storage refused / was unavailable. */
+export async function saveFileHandleRecordResult(
+  key: string,
+  handle: OpenFileHandleLike | null | undefined,
+): Promise<SaveFileHandleResult> {
+  const record = buildFileHandleRecord(key, handle);
+  if (!record) return { ok: false, reason: 'invalid-handle' };
+  const result = await runHandleTransaction<IDBValidKey>('readwrite', (store) => store.put(record));
+  return result !== null ? { ok: true } : { ok: false, reason: 'storage-failed' };
 }
 
 /** Persist a handle under the given key. Returns false on any failure. */
@@ -116,10 +164,7 @@ export async function saveFileHandleRecord(
   key: string,
   handle: OpenFileHandleLike | null | undefined,
 ): Promise<boolean> {
-  const record = buildFileHandleRecord(key, handle);
-  if (!record) return false;
-  const result = await runHandleTransaction<IDBValidKey>('readwrite', (store) => store.put(record));
-  return result !== null;
+  return (await saveFileHandleRecordResult(key, handle)).ok;
 }
 
 /** Load the record stored under the given key, or null when absent/unusable. */
@@ -163,4 +208,18 @@ export async function listFileHandleRecords(): Promise<FileHandleRecord[]> {
     if (record) records.push(record);
   }
   return records;
+}
+
+/**
+ * Delete records whose savedAt is older than `maxAgeMs` (R3 L5). Never
+ * called automatically: a stale handle is harmless, and when to expire one
+ * is a product decision. Returns how many records were removed.
+ */
+export async function pruneStaleFileHandleRecords(maxAgeMs: number, now: number = Date.now()): Promise<number> {
+  if (!Number.isFinite(maxAgeMs) || maxAgeMs <= 0) return 0;
+  let removed = 0;
+  for (const record of await listFileHandleRecords()) {
+    if (now - record.savedAt > maxAgeMs && await deleteFileHandleRecord(record.key)) removed += 1;
+  }
+  return removed;
 }

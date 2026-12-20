@@ -1,35 +1,13 @@
 // quantumPhase.ts · isolated proposal, dimensionless ħ = m = 1.
 // Pure grid operations: no renderer, persistent state, random source, or side effects.
 // A wave is a complex field on a half-open periodic grid, not a particle trajectory.
-export interface PhaseGrid { size: number; length: number; origin?: number }
-export interface Wave { re: Float64Array; im: Float64Array }
-export interface PacketSpec { center: number; sigma: number; k?: number }
+import { fftInPlace, norm2, sampleGaussianPacket, validateGrid, validateWave } from './quantumCore.ts';
+import type { PacketSpec, QuantumGrid, Wave } from './quantumCore.ts';
+export { fftInPlace, norm2, planeWave, validateGrid, validateWave } from './quantumCore.ts';
+export type { Wave } from './quantumCore.ts';
+export type PhaseGrid = QuantumGrid;
+export type { PacketSpec } from './quantumCore.ts';
 export interface PhaseRegion { start: number; end: number }
-
-/** x_j = (origin ?? 0) + j Δx, j = 0,...,size-1. No duplicated endpoint. */
-export function validateGrid(grid: PhaseGrid): number {
-  const { size, length, origin = 0 } = grid;
-  if (!Number.isSafeInteger(size) || size < 2 || size > 0x40000000 ||
-      (size & (size - 1)) !== 0)
-    throw new RangeError("grid.size must be a radix-2 length in [2, 2^30]");
-  const dx = length / size, end = origin + length;
-  if (!(dx > 0) || !Number.isFinite(length) || !Number.isFinite(origin) ||
-      !Number.isFinite(end) || origin + dx === origin || end - dx === end)
-    throw new RangeError("grid length, origin or spacing not representable");
-  return dx;
-}
-
-/** Zero is a valid field (e.g. a dark output); it is not a normalizable input. */
-export function validateWave(grid: PhaseGrid, wave: Wave): void {
-  validateGrid(grid);
-  const { re, im } = wave;
-  if (!(re instanceof Float64Array) || !(im instanceof Float64Array) ||
-      re.length !== grid.size || im.length !== grid.size)
-    throw new RangeError("expected one real and imaginary sample per grid point");
-  for (let j = 0; j < grid.size; j++)
-    if (!Number.isFinite(re[j]) || !Number.isFinite(im[j]))
-      throw new RangeError("non-finite wave sample");
-}
 
 /** Density, not bin mass. Never normalize a port or path independently. */
 export function density(grid: PhaseGrid, wave: Wave): Float64Array {
@@ -41,21 +19,6 @@ export function density(grid: PhaseGrid, wave: Wave): Float64Array {
     if (!Number.isFinite(rho[j])) throw new RangeError("density overflow");
   }
   return rho;
-}
-
-/** Discrete ∫|ψ|² dx. Compensated summation, without a hidden renormalization. */
-export function norm2(grid: PhaseGrid, wave: Wave): number {
-  validateWave(grid, wave);
-  let sum = 0, carry = 0;
-  for (let j = 0; j < grid.size; j++) {
-    const a = wave.re[j]!, b = wave.im[j]!;
-    const y = a * a + b * b - carry, next = sum + y;
-    carry = (next - sum) - y;
-    sum = next;
-  }
-  const mass = sum * (grid.length / grid.size);
-  if (!Number.isFinite(mass)) throw new RangeError("wave mass overflow");
-  return mass;
 }
 
 // The caller supplies a newly allocated field only. The optional scale is the
@@ -79,36 +42,7 @@ function phasePrepare(grid: PhaseGrid, out: Wave, scale = 0): Wave {
  * over images: check both boundary tails and spectral margins before free flight.
  */
 export function gaussianPacket(grid: PhaseGrid, spec: PacketSpec): Wave {
-  const dx = validateGrid(grid), x0 = grid.origin ?? 0;
-  const { center, sigma, k = 0 } = spec;
-  if (!(center >= x0 && center < x0 + grid.length) || !Number.isFinite(center) ||
-      !(sigma > 0) || !Number.isFinite(sigma) || !Number.isFinite(k) ||
-      Math.abs(k) * dx >= Math.PI)
-    throw new RangeError("invalid Gaussian center, width or unresolved carrier");
-  const re = new Float64Array(grid.size), im = new Float64Array(grid.size);
-  for (let j = 0; j < grid.size; j++) {
-    const x = x0 + j * dx, z = (x - center) / sigma, angle = k * x;
-    const env = Math.exp(-0.25 * z * z);
-    re[j] = env * Math.cos(angle);
-    im[j] = env * Math.sin(angle);
-  }
-  return phasePrepare(grid, { re, im });
-}
-
-/** Periodic e^(i 2π mode x/L)/√L. Excludes the ambiguous Nyquist mode. */
-export function planeWave(grid: PhaseGrid, mode: number): Wave {
-  validateGrid(grid);
-  if (!Number.isSafeInteger(mode) || Math.abs(mode) >= grid.size / 2)
-    throw new RangeError("mode outside the open Nyquist band");
-  const re = new Float64Array(grid.size), im = new Float64Array(grid.size);
-  const offset = ((grid.origin ?? 0) % grid.length) / grid.length;
-  const amplitude = 1 / Math.sqrt(grid.length);
-  for (let j = 0; j < grid.size; j++) {
-    const angle = 2 * Math.PI * mode * (offset + j / grid.size);
-    re[j] = amplitude * Math.cos(angle);
-    im[j] = amplitude * Math.sin(angle);
-  }
-  return { re, im };
+  return phasePrepare(grid, sampleGaussianPacket(grid, spec));
 }
 
 /** Rotate an entire arm, or one non-wrapping physical interval [start,end).
@@ -147,58 +81,6 @@ export function superpose(grid: PhaseGrid, a: Wave, b: Wave, phi: number): Wave 
   return phasePrepare(grid, out, scale);
 }
 
-
-/**
- * Low-level radix-2 transform on caller-owned, non-overlapping work buffers.
- * Forward: sum_j f[j] exp(-2πi j n/G). Inverse: opposite sign, divided by G.
- * Only this explicitly named scratch primitive mutates its arguments.
- */
-export function fftInPlace(re: Float64Array, im: Float64Array, inverse = false): void {
-  const n = re.length;
-  if (!(re instanceof Float64Array) || !(im instanceof Float64Array) ||
-      n !== im.length || !n || !Number.isInteger(Math.log2(n)) ||
-      typeof inverse !== 'boolean') {
-    throw new RangeError('FFT requires equal, nonempty radix-2 Float64Array buffers and a boolean direction');
-  }
-  if (re.buffer === im.buffer && Math.abs(re.byteOffset - im.byteOffset) < re.byteLength) {
-    throw new RangeError('FFT work buffers overlap');
-  }
-  for (let i = 0; i < n; i++) {
-    if (!Number.isFinite(re[i]) || !Number.isFinite(im[i])) throw new RangeError('non-finite FFT input');
-  }
-  // Arithmetic bit reversal avoids signed 32-bit shifts on the length.
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n / 2;
-    while (j >= bit) {
-      j -= bit;
-      bit /= 2;
-    }
-    j += bit;
-    if (i < j) {
-      const r = re[i]!, u = im[i]!;
-      re[i] = re[j]!; im[i] = im[j]!;
-      re[j] = r; im[j] = u;
-    }
-  }
-  for (let width = 2; width <= n; width *= 2) {
-    const half = width / 2;
-    const step = (inverse ? 2 : -2) * Math.PI / width;
-    for (let j = 0; j < half; j++) {
-      const c = Math.cos(step * j), s = Math.sin(step * j);
-      for (let a = j; a < n; a += width) {
-        const b = a + half;
-        const tr = c * re[b]! - s * im[b]!, ti = s * re[b]! + c * im[b]!;
-        const ar = re[a]!, ai = im[a]!;
-        re[a] = ar + tr; im[a] = ai + ti;
-        re[b] = ar - tr; im[b] = ai - ti;
-      }
-    }
-  }
-  for (let i = 0; i < n; i++) {
-    if (inverse) { re[i] = re[i]! / n; im[i] = im[i]! / n; }
-    if (!Number.isFinite(re[i]) || !Number.isFinite(im[i])) throw new RangeError('FFT overflow');
-  }
-}
 
 export interface PhaseKinetics {
   readonly hbar?: number;

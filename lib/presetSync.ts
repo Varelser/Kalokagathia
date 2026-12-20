@@ -67,25 +67,46 @@ export function loadSyncState(storage: SyncStorageLike): SyncState {
     const raw = storage.getItem(SYNC_STORAGE_KEY);
     if (!raw) return { ...EMPTY_SYNC_STATE };
     const parsed = JSON.parse(raw) as Partial<SyncState>;
+    // R3 L9: only string values are timestamps; anything else is dropped
+    // instead of being cast through (a number there made parseTime() 0 and
+    // a nested object leaked into the next save).
+    const syncedUpdatedAt: Record<string, string> = {};
+    if (parsed.syncedUpdatedAt && typeof parsed.syncedUpdatedAt === 'object' && !Array.isArray(parsed.syncedUpdatedAt)) {
+      for (const [id, value] of Object.entries(parsed.syncedUpdatedAt as Record<string, unknown>)) {
+        if (typeof value === 'string') syncedUpdatedAt[id] = value;
+      }
+    }
     return {
       enabled: parsed.enabled === true,
       code: typeof parsed.code === 'string' && parsed.code ? parsed.code : null,
       lastSyncAt: typeof parsed.lastSyncAt === 'string' ? parsed.lastSyncAt : null,
-      syncedUpdatedAt:
-        parsed.syncedUpdatedAt && typeof parsed.syncedUpdatedAt === 'object' && !Array.isArray(parsed.syncedUpdatedAt)
-          ? (parsed.syncedUpdatedAt as Record<string, string>)
-          : {},
+      syncedUpdatedAt,
     };
   } catch {
     return { ...EMPTY_SYNC_STATE };
   }
 }
 
-export function saveSyncState(storage: SyncStorageLike, state: SyncState): void {
+/**
+ * Persist the sync settings. Returns false when the write failed (R3 M8):
+ * the caller can tell the user instead of the settings silently reverting
+ * after a reload. Fields this version does not know (written by a newer
+ * version, R3 L9) are carried over from the stored object, not erased.
+ */
+export function saveSyncState(storage: SyncStorageLike, state: SyncState): boolean {
   try {
-    storage.setItem(SYNC_STORAGE_KEY, JSON.stringify(state));
+    let unknown: Record<string, unknown> = {};
+    try {
+      const raw = storage.getItem(SYNC_STORAGE_KEY);
+      const prior: unknown = raw ? JSON.parse(raw) : null;
+      if (prior && typeof prior === 'object' && !Array.isArray(prior)) unknown = prior as Record<string, unknown>;
+    } catch {
+      unknown = {};
+    }
+    storage.setItem(SYNC_STORAGE_KEY, JSON.stringify({ ...unknown, ...state }));
+    return true;
   } catch {
-    /* storage unavailable: sync simply will not persist its settings */
+    return false;
   }
 }
 
@@ -122,9 +143,23 @@ export function normalizeSyncCode(input: string): string {
   return String(input ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
-export function isValidSyncCode(input: string): boolean {
+/** Length of a generated code (24 base32 chars = 120 bits). */
+export const SYNC_CODE_GENERATED_LENGTH = 24;
+/** The relay accepts codes of 12..64 characters (public/_worker.js), so
+ *  12 stays the default minimum here. */
+const SYNC_CODE_RELAY_MIN_LENGTH = 12;
+
+/**
+ * Shape check for a typed-in code. `minLength` defaults to the relay's own
+ * minimum (12 chars, ~60 bits). R3 M7: pass SYNC_CODE_GENERATED_LENGTH to
+ * accept only codes as strong as the generated ones — a code is a bearer
+ * credential and a 12-char one is far easier to guess. The default is
+ * unchanged so existing short codes keep working; switching the UI to the
+ * strict form is a product decision (see the R3 report).
+ */
+export function isValidSyncCode(input: string, minLength: number = SYNC_CODE_RELAY_MIN_LENGTH): boolean {
   const raw = normalizeSyncCode(input);
-  return raw.length >= 12 && raw.length <= 64 && /^[A-Z2-7]+$/.test(raw);
+  return raw.length >= Math.max(minLength, 1) && raw.length <= 64 && /^[A-Z2-7]+$/.test(raw);
 }
 
 /** Canonical display form for a raw or loosely formatted code. */
@@ -170,11 +205,23 @@ export function mergePulledPresets(
   for (const entry of remote) {
     const rec = entry?.record;
     if (!rec || typeof rec.id !== 'string' || typeof rec.name !== 'string' || !rec.config) continue;
+    // R3 M13: a config that is not a plain object, or one normalizeConfig
+    // cannot digest, skips that record instead of failing the whole pull.
+    if (typeof rec.config !== 'object' || Array.isArray(rec.config)) continue;
+    let config: PresetRecord['config'];
+    try {
+      config = normalizeConfig(expandPresetConfig(rec.config));
+    } catch {
+      continue;
+    }
     const remoteUpdatedAt = new Date(parseTime(entry.updatedAt) || parseTime(rec.updatedAt) || Date.now()).toISOString();
+    // R3 M13: keep optional record fields (e.g. userParameters) instead of
+    // rebuilding the record from the five core fields only.
     const normalized: PresetRecord = {
+      ...rec,
       id: rec.id,
       name: rec.name,
-      config: normalizeConfig(expandPresetConfig(rec.config)),
+      config,
       createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : remoteUpdatedAt,
       updatedAt: remoteUpdatedAt,
     };
@@ -246,14 +293,14 @@ export interface SyncPullResult {
   tombstoneUpdatedAt: string | null;
 }
 
-async function syncFetch(path: string, payload: unknown): Promise<Record<string, unknown>> {
+async function syncFetch(path: string, payload: unknown, rawBody?: string): Promise<Record<string, unknown>> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), SYNC_FETCH_TIMEOUT_MS);
   try {
     const response = await fetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: rawBody ?? JSON.stringify(payload),
       signal: controller.signal,
     });
     const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -280,14 +327,16 @@ export async function pushPresets(
     throw new Error(`プリセットが上限（${SYNC_MAX_RECORDS}件）を超えています`);
   }
   const records = local.map(compactPresetRecord);
-  if (JSON.stringify(records).length > SYNC_MAX_PUSH_CHARS) {
+  // R3 L7: serialise the record list once; the size check and the request
+  // body share the same text. The relay's own cap is also in characters
+  // (SYNC_MAX_BODY_CHARS in public/_worker.js), so the character count is
+  // the right unit here.
+  const recordsJson = JSON.stringify(records);
+  if (recordsJson.length > SYNC_MAX_PUSH_CHARS) {
     throw new Error('ライブラリが大きすぎて同期できません（上限 約2MB）');
   }
-  const json = await syncFetch('/api/sync/push', {
-    code: normalizeSyncCode(code),
-    records,
-    deletedIds: [...deletedIds],
-  });
+  const body = `{"code":${JSON.stringify(normalizeSyncCode(code))},"records":${recordsJson},"deletedIds":${JSON.stringify([...deletedIds])}}`;
+  const json = await syncFetch('/api/sync/push', null, body);
   return {
     stored: typeof json.stored === 'number' ? json.stored : records.length,
     received: typeof json.received === 'number' ? json.received : records.length,

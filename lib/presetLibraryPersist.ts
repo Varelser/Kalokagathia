@@ -35,13 +35,15 @@
 // Records saved before this fix were compacted against the live default of
 // their day, which is not recoverable; they load exactly as before.
 
-import { getHydratedPayload, LS_MIRROR_MAX_CHARS, writePayloadVerified } from './storageDb';
+import { getHydratedPayload, LS_MIRROR_MAX_CHARS, writePayloadVerifiedDetailed } from './storageDb';
 import PRESET_COMPACT_BASELINE_JSON from './presetCompactBaseline.json';
 import type { ParticleConfig, PresetRecord } from '../types';
 
 export interface PresetStorageLike {
   getItem: (key: string) => string | null;
   setItem: (key: string, value: string) => void;
+  /** Optional: used to drop a broken value when there was nothing to restore. */
+  removeItem?: (key: string) => void;
 }
 
 export type PresetPersistFailureReason =
@@ -54,8 +56,11 @@ export type PresetPersistFailureReason =
 
 export type PresetPersistResult =
   | { ok: true }
-  | { ok: false; reason: PresetPersistFailureReason };
+  /** `restored` (R3 M1): the previous value was put back after a failed
+   *  read-back (true), or there was none and the broken value was removed. */
+  | { ok: false; reason: PresetPersistFailureReason; restored?: boolean };
 
+// Must stay readable: lib/appStateLibrary.ts ignores payloads above this.
 // Must stay readable: lib/appStateLibrary.ts ignores payloads above this.
 // R3-PERSIST H3: single source of truth is storageDb.LS_MIRROR_MAX_CHARS
 // (the readers in appStateLibrary / userPresetStore / projectStateStorage
@@ -116,48 +121,58 @@ export function persistPresetRecordsVerified(
     return { ok: false, reason: 'too-large' };
   }
 
+  // R3 M1: remember the last good value so a failed read-back can put it back
+  // instead of leaving a broken/mismatching payload as the only copy.
+  let previous: string | null = null;
+  try {
+    previous = storage.getItem(key);
+  } catch {
+    previous = null;
+  }
+
   try {
     storage.setItem(key, payload);
   } catch {
+    // setItem threw: the browser keeps the old value, nothing to restore.
     return { ok: false, reason: 'write' };
   }
+
+  const rollback = (reason: PresetPersistFailureReason): PresetPersistResult => {
+    let restored = false;
+    try {
+      if (previous !== null) {
+        storage.setItem(key, previous);
+        restored = true;
+      } else if (storage.removeItem) {
+        storage.removeItem(key);
+        restored = true;
+      }
+    } catch {
+      restored = false;
+    }
+    return { ok: false, reason, restored };
+  };
 
   let raw: string | null;
   try {
     raw = storage.getItem(key);
   } catch {
-    return { ok: false, reason: 'readback-missing' };
+    return rollback('readback-missing');
   }
   if (!raw) {
-    return { ok: false, reason: 'readback-missing' };
+    return rollback('readback-missing');
   }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { ok: false, reason: 'readback-invalid' };
-  }
-  if (!Array.isArray(parsed)) {
-    return { ok: false, reason: 'readback-invalid' };
-  }
-  if (parsed.length !== presets.length) {
-    return { ok: false, reason: 'readback-mismatch' };
-  }
-  const ids = new Set(
-    parsed.map((record) => (
-      record && typeof record === 'object' ? (record as { id?: unknown }).id : undefined
-    )),
-  );
-  for (const preset of presets) {
-    if (!ids.has(preset.id)) {
-      return { ok: false, reason: 'readback-mismatch' };
-    }
-  }
+  const verified = verifyPayloadContents(raw, presets);
+  if (!verified.ok) return rollback(verified.reason);
+  // R3 L1: ids and count matching is not enough — the stored text must be
+  // exactly what was written (the IndexedDB path already compares strings).
+  if (raw !== payload) return rollback('readback-mismatch');
   return { ok: true };
 }
 
-function verifyPayloadContents(payload: string, presets: readonly PresetRecord[]): PresetPersistResult {
+/** Parse a stored payload and check it holds every expected record id (single
+ *  implementation shared by the localStorage and IndexedDB paths, R3 L1). */
+export function verifyPayloadContents(payload: string, presets: readonly PresetRecord[]): PresetPersistResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(payload);
@@ -207,7 +222,7 @@ export function persistPresetRecordsVerifiedIdb(
       return { ok: false, reason: 'serialize' };
     }
 
-    const outcome = await writePayloadVerified(key, payload);
+    const outcome = await writePayloadVerifiedDetailed(key, payload);
     if (outcome === 'idb') {
       const readBack = getHydratedPayload(key);
       if (typeof readBack !== 'string') {
@@ -215,11 +230,10 @@ export function persistPresetRecordsVerifiedIdb(
       }
       return verifyPayloadContents(readBack, presets);
     }
-    if (outcome === 'failed') {
-      return getHydratedPayload(key) === payload
-        ? { ok: false, reason: 'write' }
-        : { ok: false, reason: 'readback-mismatch' };
-    }
+    // R3 L8: storageDb now says which step failed; the reason no longer
+    // depends on what the in-memory cache happens to hold.
+    if (outcome === 'write-failed') return { ok: false, reason: 'write' };
+    if (outcome === 'readback-mismatch') return { ok: false, reason: 'readback-mismatch' };
     // IndexedDB unavailable: legacy localStorage verified write.
     if (typeof window === 'undefined') {
       return { ok: false, reason: 'write' };

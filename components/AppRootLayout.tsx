@@ -31,6 +31,14 @@ const ControlPanel = React.lazy(() =>
 import type { PointCloudCaptureState } from '../lib/pointCloudExport';
 import type { AudioLevels } from '../lib/audioControllerTypes';
 import { loadShellPins, writeShellPins } from '../lib/shellPinStore';
+import {
+  focusVisibleWithin,
+  isTextEntryTarget,
+  shouldCloseAllEdgesOnEscape,
+  shouldFoldSheetOnPointer,
+  shouldToggleCinemaOnH,
+  singleKeyShortcutsEnabled,
+} from '../lib/a11yShell';
 
 /**
  * UI shell stage 1 (2026-11-30): the four-edge open/close state and the
@@ -84,6 +92,23 @@ const loadEdgePins = (): ShellEdgeState => {
 const PALETTE_STAGE_MAX_ROWS = 8;
 const PALETTE_ROW_PX = 48.5;
 const PALETTE_CHROME_PX = 84.5;
+
+/** R5-F10: the one desktop / touch boundary of this file. Every
+ *  runtime check is `matches` or `!matches` of this query, never a
+ *  second `(max-width: 640px)` query: at a fractional viewport width
+ *  (browser zoom, e.g. 640.5px) the min-641 and max-640 queries are
+ *  both false, so a paired form leaves such a width in neither state. */
+const DESKTOP_MEDIA_QUERY = '(min-width: 641px)';
+
+/** R5-F17: the all-closed hover record (the reset value when the
+ *  viewport leaves desktop width). */
+const NO_EDGE_HOVER: Record<ShellHoverEdge, boolean> = {
+  header: false,
+  rail: false,
+  shelf: false,
+  sheet: false,
+  transport: false,
+};
 
 const SHEET_HEIGHT_STORAGE_KEY = 'kalokagathia.sheetHeight.v1';
 const SHEET_HEIGHT_MIN_VH = 18;
@@ -195,9 +220,10 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // kalokagathia.edgePins.v2 via lib/shellPinStore.ts) and the transient hover state for all
   // edges; the effective open state handed to the deck and used
   // for the grid tracks is pinned OR hovered. The sheet's pin is the
-  // App-owned isOpen (controlPanelProps); its hover record is kept
-  // (the deck still reports it for the auto-fade) but, since
-  // BOTTOMBAR-STOW, it no longer opens the sheet. Plain setState on
+  // App-owned isOpen (controlPanelProps); its hover record (set by
+  // hover, or by openEdge('sheet') for a command / keyboard / click
+  // open) opens the sheet on desktop widths (sheetOpen below), and
+  // the deck also reports it for the auto-fade. Plain setState on
   // toggle — layout open/close does not run inside a View Transition
   // (stage-1 sheet decision 6); the grid track transition animates
   // instead.
@@ -285,7 +311,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     // Hover-open is a desktop behaviour: at ≤640px the deck is the
     // touch overlay and its edges stay click-driven, exactly as in
     // stage 1 (a tap has no reliable enter/leave pair).
-    if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 641px)').matches) return;
+    if (typeof window !== 'undefined' && !window.matchMedia(DESKTOP_MEDIA_QUERY).matches) return;
     if (hovering && edgeSuppressed.current[edge]) return;
     if (!hovering) edgeSuppressed.current[edge] = false;
     // Stage 4 / item 2: a keyboard-opened sheet ignores the hover
@@ -381,7 +407,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // canvas; only a pin keeps an edge open. Below 641px there is no
   // hover, so open/close keep the stage-1 click semantics (the pin /
   // the App-owned isOpen is the open state there).
-  const isDesktopNow = () => typeof window === 'undefined' || window.matchMedia('(min-width: 641px)').matches;
+  const isDesktopNow = () => typeof window === 'undefined' || window.matchMedia(DESKTOP_MEDIA_QUERY).matches;
   const openEdge = React.useCallback((edge: ShellHoverEdge, origin?: 'keyboard' | 'pointer') => {
     if (!isDesktopNow()) {
       if (edge === 'sheet') setSheetOpenRef.current(true);
@@ -439,6 +465,8 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
         && performance.now() >= sheetFoldGraceUntil.current
         && target?.closest('.mg-scene-cell')
         && !target.closest('[data-mg-edge]')
+        // R6 F-04: keyboard focus inside the sheet keeps it open.
+        && shouldFoldSheetOnPointer(focusVisibleWithin(document.querySelector('.mg-sheet')))
       ) {
         handleEdgeHoverChange('sheet', false);
       }
@@ -462,9 +490,12 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     document.addEventListener('pointerdown', onPointerDown, true);
     return () => document.removeEventListener('pointerdown', onPointerDown, true);
   }, [handleEdgeHoverChange]);
+  // R6 F-05: Esc context for the window-level handler (filled in once
+  // paletteOpen / cinema exist, below).
+  const escapeCtxRef = React.useRef({ paletteOpen: false, cinema: false });
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (!shouldCloseAllEdgesOnEscape(event, escapeCtxRef.current)) return;
       closeAllEdgesRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
@@ -480,6 +511,17 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     rail: edgePins.rail || edgeHover.rail,
     shelf: edgePins.shelf || edgeHover.shelf,
   };
+  // R5-V6: the top panel lives inside the header, so it ends with the
+  // header's open state. Without this the independent flag survived the
+  // header folding and brought the panel back (154px track) the next time
+  // the pointer merely touched the header. Only the open -> folded edge
+  // closes it: a command-palette toggle made while the header is stowed
+  // is left as it was.
+  const headerWasOpenRef = React.useRef(false);
+  React.useEffect(() => {
+    if (headerWasOpenRef.current && !edges.header) setTopPanelOpen(false);
+    headerWasOpenRef.current = edges.header;
+  }, [edges.header]);
   // BOTTOMBAR-STOW: the transport bar stows like the other edges.
   // Its open state is hover-only on desktop (no pin), and below the
   // desktop width it is forced open — the strip is never rendered
@@ -490,8 +532,23 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     () => typeof window === 'undefined' || window.matchMedia('(min-width: 641px)').matches,
   );
   React.useEffect(() => {
-    const mq = window.matchMedia('(min-width: 641px)');
-    const onChange = () => setDesktopWidth(mq.matches);
+    const mq = window.matchMedia(DESKTOP_MEDIA_QUERY);
+    const onChange = () => {
+      setDesktopWidth(mq.matches);
+      // R5-F17: hover is a desktop-only state. When the viewport leaves
+      // desktop width (resize, rotation) no leave event will ever
+      // arrive for an edge that was hover-open, and handleEdgeHoverChange
+      // returns early at this width, so the hover record is cleared here
+      // together with its pending close timers and K-suppressions.
+      if (!mq.matches) {
+        Object.values(edgeCloseTimers.current).forEach((timer) => {
+          if (timer) window.clearTimeout(timer);
+        });
+        edgeCloseTimers.current = {};
+        edgeSuppressed.current = {};
+        setEdgeHover((prev) => (Object.values(prev).some(Boolean) ? NO_EDGE_HOVER : prev));
+      }
+    };
     onChange();
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
@@ -511,6 +568,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // column at ≥641px (styles.css). (settingsOpen itself is declared
   // above with the other track states — SETTINGS-PAGE-TRACK.)
   const [cinema, setCinema] = React.useState(false);
+  escapeCtxRef.current = { paletteOpen, cinema };
   // #304-3 composition (landing judgment (a)): the cinema-linked
   // close of the settings track is NOT taken — the track width and
   // the root class key off settingsOpen directly (the product form
@@ -568,7 +626,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     // indefinitely).
     const release = () => { setFrozenSceneSize(null); };
     if (typeof window === 'undefined') { release(); return; }
-    if (!window.matchMedia('(min-width: 641px)').matches) { release(); return; }
+    if (!window.matchMedia(DESKTOP_MEDIA_QUERY).matches) { release(); return; }
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { release(); return; }
     const el = sceneFreezeRef.current;
     if (!el) { release(); return undefined; }
@@ -623,9 +681,10 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // cell (REVIEW2 S5/E-2, the same rule S2-E2-FIX applied to the
   // transport: an edge never overlaps the canvas, even stowed). The
   // closed sizes are margin + strip + margin from styles.css and
-  // controlPanelChrome: top 12 + 28 (h-7 strip) + 8 = 48px, rail
-  // 12 + 26 (w-[26px] strip) + 8 = 46px, shelf 8 + 30 (handle) + 12
-  // = 50px. The sheet track
+  // controlPanelChrome; the CURRENT values are the stage 1 / B ones
+  // listed below (R5-F12: 28px top, 26px rail, 26px shelf, 26px
+  // transport — the earlier 48 / 46 / 50 / 38 figures no longer
+  // apply). The sheet track
   // mirrors the panel height rule (min(--mg-sheet-h, 880px)) plus its
   // 8px top margin. The transport track was permanently 68px
   // (8 + 48 + 12), sheet open or closed (S2-E2-FIX, 2026-12-02): the
@@ -635,10 +694,9 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // the shipcheck measured a 48.0px overlap on the real GPU.
   // BOTTOMBAR-STOW keeps that rule and gives the transport the same
   // stowed form as the other edges: open it is 68px (8 + 48 + 12);
-  // stowed the track is sized to the strip plus its margins,
-  // 8 + 18 (h-[18px] strip) + 12 = 38px, so the strip sits inside
-  // its own track and the scene cell grows by 30px instead of being
-  // covered.
+  // stowed it was first 38px (8 + 18 strip + 12) and is now 26px
+  // (stage 1 / B below), so the strip sits inside its own track and
+  // the scene cell grows instead of being covered.
   // UI prototype stage 1 / B: the stowed strips lose their frame,
   // shadow and glass (styles.css .mg-edge-stowed, ≥641px) and shrink,
   // so the stowed tracks shrink with them — strip + margins:
@@ -658,8 +716,10 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     ? `${sheetHeightVh}dvh`
     : sheetAutoPx != null ? `${sheetAutoPx}px, 30dvh` : '30dvh';
   // UI prototype stage 2 / E: the settings corner column. It sits right
-  // of the shelf column and spans the scene + sheet rows; width
-  // clamp(560px, 46vw, 860px) + its 12px right margin.
+  // of the shelf column and spans the scene + sheet rows. (The
+  // prototype's width was clamp(560px, 46vw, 860px) + 12px; the
+  // product form below is clamp(400px, 40vw, 680px) —
+  // SETTINGS-PAGE-TRACK.)
   const shellTrackStyle = {
     // Stage 3c + UI prototype stage 1 / D: the top track grows by
     // the top panel's height when the panel is open; with row 2
@@ -671,7 +731,8 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     '--mg-track-rail': edges.rail ? '72px' : '26px',
     // UI prototype stage 9 / item 1: the open shelf track widened
     // 340px -> 440px (anchor 320 -> 420 + margins 8 / 12); the scene
-    // cell shrinks, the shelf does not overlay the canvas.
+    // cell shrinks, the shelf does not overlay the canvas. (The
+    // shelf's panel is the 420px anchor, not the earlier 320px.)
     '--mg-track-shelf': edges.shelf ? '440px' : '26px',
     '--mg-track-sheet': sheetOpen ? `calc(min(${sheetHeightExpr}, 880px) + 8px)` : '0px',
     '--mg-track-transport': transportOpen ? '68px' : '26px',
@@ -679,8 +740,8 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     // the shelf column) is 0px while the page is closed — the page
     // is not rendered then, so nothing overflows the scene cell.
     // Open, it takes clamp(400px, 40vw, 680px): wide enough for the
-    // index surface's label + control rows (the shelf's 320px panel
-    // is too narrow for them), capped so the scene keeps the
+    // index surface's label + control rows (the earlier 320px shelf
+    // panel was too narrow for them), capped so the scene keeps the
     // majority of wide viewports. The width is a transient layout
     // value held here, like the other track sizes — not persisted.
     // (#304-3 composition, landing judgment (a): the prototype's
@@ -688,7 +749,9 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     // cinema-linked close are not taken; the product form above is
     // the one settings-page-track pins.)
     '--mg-track-settings': settingsOpen ? 'clamp(400px, 40vw, 680px)' : '0px',
-    ...(config.backgroundHex ? { backgroundColor: config.backgroundHex } : {}),
+    // R5-F14: the root reads displayConfig like the scene does, so the
+    // two cannot disagree while config and displayConfig differ.
+    ...(displayConfig.backgroundHex ? { backgroundColor: displayConfig.backgroundHex } : {}),
   } as React.CSSProperties;
   // Safe mode (Phase 15, Abyssal B): boot the crash-flag ladder
   // once per page load (idempotent). A previous session that never
@@ -737,8 +800,10 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
       }
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      if (isTextEntryTarget(target)) return;
       if (event.key.toLowerCase() === 'h') {
+        // R6 F-11: no auto-repeat flip-flop, and WCAG 2.1.4 opt-out.
+        if (!shouldToggleCinemaOnH(event) || !singleKeyShortcutsEnabled()) return;
         if (!cinema) {
           flashHint();
           setCursorIdle(false);
@@ -791,94 +856,99 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     onClick={() => {
       // Tap-to-exit cinema on small screens only (desktop keeps H / Esc and
       // click-through orbiting exactly as before).
-      if (cinema && window.matchMedia('(max-width: 640px)').matches) setCinema(false);
+      if (cinema && !window.matchMedia(DESKTOP_MEDIA_QUERY).matches) setCinema(false);
     }}
     style={shellTrackStyle}
     data-sheet-open-origin={sheetOpenOrigin ?? undefined}
-    className={`mg-root relative w-full h-screen ${config.backgroundColor === 'white' ? 'bg-white' : 'bg-black'}${cinema ? ' mg-cinema' : ''}${cinema && cursorIdle ? ' cursor-none' : ''}${edges.header ? ' mg-header-open' : ''}${edges.rail ? ' mg-rail-open' : ''}${edges.shelf ? ' mg-shelf-open' : ''}${sheetOpen ? ' mg-sheet-open' : ''}${sheetDragging ? ' mg-shell-dragging' : ''}${settingsOpen ? ' mg-settings-open' : ''}`}>
-    {flip3dGrainsDowngrade.active && (
+    className={`mg-root relative w-full h-screen ${displayConfig.backgroundColor === 'white' ? 'bg-white' : 'bg-black'}${cinema ? ' mg-cinema' : ''}${cinema && cursorIdle ? ' cursor-none' : ''}${edges.header ? ' mg-header-open' : ''}${edges.rail ? ' mg-rail-open' : ''}${edges.shelf ? ' mg-shelf-open' : ''}${sheetOpen ? ' mg-sheet-open' : ''}${sheetDragging ? ' mg-shell-dragging' : ''}${settingsOpen ? ' mg-settings-open' : ''}`}>
+    {/* R5-V2 / R5-F15: the five status banners share one stack. The
+        stack is pointer-events-none so a banner can never swallow a
+        wheel, drag or click meant for the canvas / header beneath it;
+        only the two banners that carry buttons opt back in. It is a
+        flex column, so a banner whose text wraps pushes the next one
+        down instead of being overlapped (the previous per-banner
+        `top` was a hand-added 36px per banner). Order, colours and
+        actions are unchanged: safe mode, flip3d, velocity unit,
+        extension project, GPU device. */}
+    {(safeMode.level > 0 || flip3dGrainsDowngrade.active || velocityUnitDowngrade.active || extensionProjectNotice.active || gpuDeviceNoticeVisible(gpuHealth)) && (
       <div
-        className="absolute left-1/2 z-[999] flex -translate-x-1/2 items-center gap-3 rounded border border-sky-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-sky-200"
-        style={{ top: safeMode.level > 0 ? 44 : 8 }}
+        data-testid="shell-notice-stack"
+        className="pointer-events-none absolute left-1/2 top-2 z-[999] flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 flex-col items-center gap-1.5"
       >
-        <span>{FLIP3D_GRAINS_DOWNGRADE_NOTICE}</span>
-      </div>
-    )}
-    {velocityUnitDowngrade.active && (
-      <div
-        className="absolute left-1/2 z-[999] flex -translate-x-1/2 items-center gap-3 rounded border border-sky-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-sky-200"
-        style={{ top: (safeMode.level > 0 ? 44 : 8) + (flip3dGrainsDowngrade.active ? 36 : 0) }}
-      >
-        <span>{velocityUnitDowngradeNotice(velocityUnitDowngrade)}</span>
-      </div>
-    )}
-    {extensionProjectNotice.active && (
-      <div
-        className="absolute left-1/2 z-[999] flex -translate-x-1/2 items-center gap-3 rounded border border-amber-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-amber-200"
-        style={{ top: (safeMode.level > 0 ? 44 : 8) + (flip3dGrainsDowngrade.active ? 36 : 0) + (velocityUnitDowngrade.active ? 36 : 0) }}
-      >
-        <span>{extensionProjectNoticeText(extensionProjectNotice)}</span>
-      </div>
-    )}
-    {gpuDeviceNoticeVisible(gpuHealth) && (
-      <div
-        className="absolute left-1/2 z-[999] flex -translate-x-1/2 items-center gap-3 rounded border border-red-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-red-200"
-        style={{ top: (safeMode.level > 0 ? 44 : 8) + (flip3dGrainsDowngrade.active ? 36 : 0) + (velocityUnitDowngrade.active ? 36 : 0) + (extensionProjectNotice.active ? 36 : 0) }}
-      >
-        <span>
-          {gpuHealth.webglLost
-            ? canvasRecovery.rebuilding
-              ? t('app.webglRebuilding')
-              : canvasRecovery.phase === 'failed'
-                ? t('app.webglRebuildFailed')
-                : t('app.webglContextLost')
-            : gpuHealth.webgpuLost
-              ? t('app.gpuDeviceLost')
-              : t('app.gpuUncapturedError')}
-        </span>
-        {gpuHealth.webglLost && canvasRecovery.phase === 'failed' && recoveryStage3.mode === 'manual' && (
-          <button
-            type="button"
-            className="underline"
-            onClick={() => requestRecoveryManualReload()}
-          >
-            {t('app.webglManualReloadAction')}
-          </button>
+        {safeMode.level > 0 && (
+          <div role="status" className="pointer-events-auto flex max-w-full items-center gap-3 rounded border border-amber-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-amber-200">
+            <span>
+              {safeMode.crashedLastTime
+                ? `${t('app.safeModePrefix')}${t('app.safeModeBanner', { level: safeMode.level, step: safeMode.step.name })}`
+                : t('app.safeModeBannerPlain', { level: safeMode.level, step: safeMode.step.name })}
+            </span>
+            <button
+              type="button"
+              className="underline"
+              onClick={() => { resetSafeMode(); window.location.reload(); }}
+            >
+              {t('app.returnToNormal')}
+            </button>
+          </div>
         )}
-        {gpuHealth.webglLost && canvasRecovery.canRequestRebuild && (
-          <button
-            type="button"
-            className="underline"
-            onClick={() => requestCanvasRebuild()}
-          >
-            {t('app.webglRebuildAction')}
-          </button>
+        {flip3dGrainsDowngrade.active && (
+          <div role="status" className="flex max-w-full items-center gap-3 rounded border border-sky-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-sky-200">
+            <span>{FLIP3D_GRAINS_DOWNGRADE_NOTICE}</span>
+          </div>
         )}
-        {!gpuHealth.webglLost && (
-          <button
-            type="button"
-            className="underline"
-            onClick={() => dismissGpuDeviceNotice()}
-          >
-            {t('app.gpuNoticeDismiss')}
-          </button>
+        {velocityUnitDowngrade.active && (
+          <div role="status" className="flex max-w-full items-center gap-3 rounded border border-sky-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-sky-200">
+            <span>{velocityUnitDowngradeNotice(velocityUnitDowngrade)}</span>
+          </div>
         )}
-      </div>
-    )}
-    {safeMode.level > 0 && (
-      <div className="absolute left-1/2 top-2 z-[999] flex -translate-x-1/2 items-center gap-3 rounded border border-amber-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-amber-200">
-        <span>
-          {safeMode.crashedLastTime
-            ? `${t('app.safeModePrefix')}${t('app.safeModeBanner', { level: safeMode.level, step: safeMode.step.name })}`
-            : t('app.safeModeBannerPlain', { level: safeMode.level, step: safeMode.step.name })}
-        </span>
-        <button
-          type="button"
-          className="underline"
-          onClick={() => { resetSafeMode(); window.location.reload(); }}
-        >
-          {t('app.returnToNormal')}
-        </button>
+        {extensionProjectNotice.active && (
+          <div role="status" className="flex max-w-full items-center gap-3 rounded border border-amber-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-amber-200">
+            <span>{extensionProjectNoticeText(extensionProjectNotice)}</span>
+          </div>
+        )}
+        {gpuDeviceNoticeVisible(gpuHealth) && (
+          <div role="alert" className="pointer-events-auto flex max-w-full items-center gap-3 rounded border border-red-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-red-200">
+            <span>
+              {gpuHealth.webglLost
+                ? canvasRecovery.rebuilding
+                  ? t('app.webglRebuilding')
+                  : canvasRecovery.phase === 'failed'
+                    ? t('app.webglRebuildFailed')
+                    : t('app.webglContextLost')
+                : gpuHealth.webgpuLost
+                  ? t('app.gpuDeviceLost')
+                  : t('app.gpuUncapturedError')}
+            </span>
+            {gpuHealth.webglLost && canvasRecovery.phase === 'failed' && recoveryStage3.mode === 'manual' && (
+              <button
+                type="button"
+                className="underline"
+                onClick={() => requestRecoveryManualReload()}
+              >
+                {t('app.webglManualReloadAction')}
+              </button>
+            )}
+            {gpuHealth.webglLost && canvasRecovery.canRequestRebuild && (
+              <button
+                type="button"
+                className="underline"
+                onClick={() => requestCanvasRebuild()}
+              >
+                {t('app.webglRebuildAction')}
+              </button>
+            )}
+            {!gpuHealth.webglLost && (
+              <button
+                type="button"
+                className="underline"
+                onClick={() => dismissGpuDeviceNotice()}
+              >
+                {t('app.gpuNoticeDismiss')}
+              </button>
+            )}
+          </div>
+        )}
+
       </div>
     )}
     <div className="mg-scene-cell">
@@ -974,7 +1044,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     <TransportStreamHost rendererRef={rendererRef} />
     <AppExecutionDiagnosticsOverlay config={config} />
     {cinema && hint && (
-      <div className="mg-cinema-hint pointer-events-none absolute bottom-6 left-1/2 z-[90] -translate-x-1/2 rounded-full border border-white/20 bg-black/55 px-4 py-2 text-[11px] tracking-wider text-white/85 backdrop-blur-md">
+      <div role="status" className="mg-cinema-hint pointer-events-none absolute bottom-6 left-1/2 z-[90] -translate-x-1/2 rounded-full border border-white/20 bg-black/55 px-4 py-2 text-[11px] tracking-wider text-white/85 backdrop-blur-md">
         {t('app.viewingModeHint')}
       </div>
     )}

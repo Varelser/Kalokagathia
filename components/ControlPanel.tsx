@@ -32,7 +32,8 @@ import { normalizeConfig } from '../lib/appStateConfig';
 import type { ParticleConfig } from '../types';
 import { recordRecentItem } from '../lib/recentItems';
 import { publishHud } from '../lib/hudState';
-import { MACRO_DEFINITIONS, getMacroUpdates } from '../lib/macroControls';
+import { MACRO_DEFINITIONS, buildMacroPatch } from '../lib/macroControls';
+import { pickSceneCanvas } from '../lib/sceneCanvasPick';
 import { ControlPanelSettingsPage } from './controlPanelSettingsPage';
 import type { ControlPanelTab } from './controlPanelParts';
 import { PARAMETER_CATALOG, type ParameterCatalogEntry } from '../lib/parameterCatalog';
@@ -55,6 +56,15 @@ import {
 import { setUiLanguageNow, t as tShell } from '../lib/i18n';
 import { OPEN_SETTINGS_EVENT, type OpenSettingsEventDetail } from './transportStream';
 import { shouldRaiseEdgeOnFocus, useFocusHandoff } from '../lib/edgeFocus';
+import {
+  nextSheetHeightVh,
+  nextTabIndex,
+  shouldMoveFocusIntoOpenedPanel,
+  shouldReleaseEdgeOnBlur,
+  singleKeyShortcutsEnabled,
+  spaceBelongsToTarget,
+  isTextEntryTarget,
+} from '../lib/a11yShell';
 import {
   loadWorkspaces,
   saveWorkspaces,
@@ -309,6 +319,46 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
       /* storage unavailable */
     }
   }, []);
+  // R6 F-12: keyboard resize for the separator (arrows ±1vh, Shift ±5vh,
+  // Home / End = min / max, Enter / Delete = back to the default).
+  const handleSheetResizeKey = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Enter' || event.key === 'Delete') {
+      event.preventDefault();
+      handleSheetResizeReset();
+      return;
+    }
+    const panel = event.currentTarget.closest('.mg-sheet-panel');
+    const measured = panel && window.innerHeight > 0
+      ? (panel.getBoundingClientRect().height / window.innerHeight) * 100
+      : 30;
+    const next = nextSheetHeightVh(
+      event.key,
+      event.shiftKey,
+      clampSheetHeight(sheetHeightVh ?? measured),
+      SHEET_HEIGHT_MIN_VH,
+      SHEET_HEIGHT_MAX_VH,
+    );
+    if (next === null) return;
+    event.preventDefault();
+    setSheetHeightVh(next);
+    try {
+      localStorage.setItem(SHEET_HEIGHT_STORAGE_KEY, String(next));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [sheetHeightVh, handleSheetResizeReset, setSheetHeightVh]);
+  // R6 F-07: arrow / Home / End navigation across the sheet's tabs
+  // (automatic activation — focusing a tab selects it).
+  const handleSheetTablistKey = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    const from = tabs.indexOf(event.target as HTMLButtonElement);
+    if (from < 0) return;
+    const to = nextTabIndex(event.key, from, tabs.length);
+    if (to === null) return;
+    event.preventDefault();
+    tabs[to].focus();
+    tabs[to].click();
+  }, []);
   const [deckMode, setDeckMode] = React.useState<DeckMode>(loadDeckMode);
   const chooseDeckMode = React.useCallback((mode: DeckMode) => {
     setDeckMode(mode);
@@ -337,7 +387,10 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     let rafId: number | null = null;
     const sample = () => {
       try {
-        const canvas = document.querySelector('canvas') as HTMLCanvasElement | null;
+        // U1 finding 17: skip while the tab is hidden (nothing visible to
+        // adapt to) and sample the largest canvas, not just the first.
+        if (typeof document.hidden === 'boolean' && document.hidden) return;
+        const canvas = pickSceneCanvas(document.querySelectorAll('canvas'));
         if (!canvas || canvas.width === 0) return;
         rafId = requestAnimationFrame(() => {
           rafId = null;
@@ -390,6 +443,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   const {
     activeTab,
     applyPerformancePreset,
+    applyConfigPatch,
     applyScreenFxPreset,
     audioActionLabel,
     draggingSequenceItemId,
@@ -531,6 +585,13 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   }, [settingsOpen]);
   const baselineRef = React.useRef<{ id: string | null; snap: Record<string, unknown> } | null>(null);
   const baselineTransRef = React.useRef(false);
+  // U1 finding 8: the baseline lives in a ref (written in an effect), so
+  // changedKeys — memoised on [config] — kept comparing against the OLD
+  // baseline after a preset switch until the next config change. The
+  // version bumps whenever the baseline is replaced and joins the memo
+  // dependencies. The bump cannot loop: the replace condition is false
+  // on the re-run (id now matches, transition flag already recorded).
+  const [baselineVersion, setBaselineVersion] = React.useState(0);
   React.useEffect(() => {
     const wasTransitioning = baselineTransRef.current;
     baselineTransRef.current = props.isPresetTransitioning;
@@ -543,6 +604,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         id: props.activePresetId,
         snap: { ...(config as unknown as Record<string, unknown>) },
       };
+      setBaselineVersion((v) => v + 1);
     }
   }, [props.activePresetId, config, props.isPresetTransitioning]);
   const changedKeys = React.useMemo(() => {
@@ -550,7 +612,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     if (!base) return [] as string[];
     const cfg = config as unknown as Record<string, unknown>;
     return PARAMETER_CATALOG.filter((e) => cfg[e.key] !== base.snap[e.key]).map((e) => e.key);
-  }, [config]);
+  }, [config, baselineVersion]);
 
   const [uiFont, setUiFontState] = React.useState<UiFontId | null>(() => loadUiFont());
   const [uiMonochrome, setUiMonochromeState] = React.useState<UiMonochrome>(() => loadUiMonochrome());
@@ -726,9 +788,10 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   const handleApplyMacro = React.useCallback((macroId: string, position: number) => {
     const definition = MACRO_DEFINITIONS.find((entry) => entry.id === macroId);
     if (!definition) return;
-    const write = updateConfig as (key: keyof ParticleConfig, value: number) => void;
-    getMacroUpdates(definition, position).forEach(({ key, value }) => write(key, value));
-  }, [updateConfig]);
+    // U1 finding 4: one atomic patch (lock / public-library guards are
+    // applied per key inside applyConfigPatch).
+    applyConfigPatch(buildMacroPatch(definition, position));
+  }, [applyConfigPatch]);
 
   // Share (four-edge layout: the action lives in the top header now; the
   // logic is unchanged from the deck-header era). Builds the cleanest
@@ -747,13 +810,19 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   const shareSeqRef = React.useRef(0);
   const shareSceneRef = React.useRef({ activePresetId: props.activePresetId, config });
   shareSceneRef.current = { activePresetId: props.activePresetId, config };
-  const beginShareAction = (): (() => boolean) => {
+  // U1 finding 7: `sceneBound: false` is for actions whose result
+  // is built from a snapshot taken when the action started (the OBS URL
+  // copy): they only need to be the latest action, not an unchanged
+  // scene — otherwise copying while a macro is moving the config
+  // silently did nothing.
+  const beginShareAction = (options?: { sceneBound?: boolean }): (() => boolean) => {
     const seq = ++shareSeqRef.current;
     const presetId = props.activePresetId;
     const configSnapshot = config;
+    const sceneBound = options?.sceneBound !== false;
     return () => seq === shareSeqRef.current
-      && shareSceneRef.current.activePresetId === presetId
-      && shareSceneRef.current.config === configSnapshot;
+      && (!sceneBound || (shareSceneRef.current.activePresetId === presetId
+        && shareSceneRef.current.config === configSnapshot));
   };
   // REVIEW2-S5-CLEANUP (E-6): the note's auto-clear timer is
   // owned here — every write goes through these helpers, so a
@@ -910,7 +979,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // chroma-key variant is the same URL with &bg=key (noted in the
   // button's title text and the README's stream note).
   const handleCopyStream = async () => {
-    const isCurrentAction = beginShareAction();
+    const isCurrentAction = beginShareAction({ sceneBound: false });
     const resolved = await resolveSceneLink();
     if (!isCurrentAction()) return;
     if (!resolved) {
@@ -973,7 +1042,14 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
       // unmount the focused button); Enter/Space opens it via onOpen.
       if (shouldRaiseEdgeOnFocus(edge, e.target as Element)) props.shell.onEdgeHoverChange(edge, true);
     },
-    onBlurCapture: (e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) { setDeckFocus(false); props.shell.onEdgeHoverChange(edge, false); } },
+    onBlurCapture: (e) => {
+      // R6 F-04: Alt-Tab (window blur, relatedTarget null) is not the
+      // user leaving the edge; keep it open until focus really moves.
+      if (shouldReleaseEdgeOnBlur({
+        relatedTargetInsideEdge: e.currentTarget.contains(e.relatedTarget as Node),
+        documentHasFocus: typeof document === 'undefined' || document.hasFocus(),
+      })) { setDeckFocus(false); props.shell.onEdgeHoverChange(edge, false); }
+    },
   });
   // B-11 completion (same unmount gap as the mouse-leave note
   // above): when the raised control unmounts, no blur reaches the
@@ -1066,19 +1142,21 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
-      if (target) {
-        const tag = target.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return;
-      }
+      if (isTextEntryTarget(target)) return;
+      // R6 F-11 (WCAG 2.1.4): single-key shortcuts can be switched off.
+      if (!singleKeyShortcutsEnabled()) return;
       const state = shortcutStateRef.current;
       if (event.code === 'Space') {
         if (event.repeat) return;
-        if (target && target.tagName === 'BUTTON') return;
+        if (spaceBelongsToTarget(target)) return;
         event.preventDefault();
         state.togglePlay();
         return;
       }
       if (event.key === '[' || event.key === ']') {
+        // U1 finding 6: holding the key must not auto-repeat preset loads
+        // (Space and F/B already ignore repeats).
+        if (event.repeat) return;
         const list = state.presets;
         if (list.length === 0) return;
         const index = list.findIndex((preset) => preset.id === state.activePresetId);
@@ -1132,6 +1210,25 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
    * sections mount within it); folding sections afterwards does NOT
    * resize the sheet, so the canvas does not jump while working. */
   const sheetRef = React.useRef<HTMLDivElement>(null);
+  // R6 F-03: a keyboard user who opens the sheet (B, sheet-toggle, a rail
+  // tab) lands inside it — the sheet follows the transport in DOM order,
+  // so without this the next Tab walked away from the new panel. Only
+  // :focus-visible activations count; hover / pointer opens never steal
+  // focus. (CC-1's edgeFocus.ts handles the CLOSE direction; this is the
+  // OPEN direction and is self-contained.)
+  React.useEffect(() => {
+    if (!sheetVisible) return;
+    const sheet = sheetRef.current;
+    if (!sheet || typeof document === 'undefined') return;
+    const active = document.activeElement;
+    let activeIsFocusVisible = false;
+    try { activeIsFocusVisible = Boolean(active && active !== document.body && active.matches(':focus-visible')); } catch { activeIsFocusVisible = true; }
+    if (shouldMoveFocusIntoOpenedPanel({
+      activeIsFocusVisible,
+      activeInsideDeck: Boolean(active?.closest?.('.mg-deck, .mg-edge, .mg-sheet')),
+      alreadyInsidePanel: Boolean(active && sheet.contains(active)),
+    })) sheet.focus({ preventScroll: true });
+  }, [sheetVisible]);
   const reportSheetAutoHeight = props.shell.onSheetAutoHeightChange;
   React.useEffect(() => {
     if (!sheetOpen || sheetHeightVh != null) return undefined;
@@ -1254,7 +1351,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         />
       </div>
       {sheetVisible && (
-        <div {...sheetFx} className={`mg-sheet w-full shrink-0 ${mgFadeClass(deckFaded)}`} ref={sheetRef}>
+        <div {...sheetFx} className={`mg-sheet w-full shrink-0 ${mgFadeClass(deckFaded)}`} id="mg-sheet" role="region" aria-label={tShell('chrome.landmarkSheet')} tabIndex={-1} ref={sheetRef}>
           <div style={mgGlassStyle(glossBoost)} className={`mg-sheet-panel mg-panel-open ${MG_EDGE_PANEL_CLASS} flex w-full flex-col`}>
               <div
                 id="sheet-resize-handle"
@@ -1263,6 +1360,12 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                 role="separator"
                 aria-orientation="horizontal"
                 aria-label={tShell('chrome.sheetResizeAria')}
+                aria-valuemin={SHEET_HEIGHT_MIN_VH}
+                aria-valuemax={SHEET_HEIGHT_MAX_VH}
+                aria-valuenow={Math.round(clampSheetHeight(sheetHeightVh ?? 30))}
+                aria-valuetext={tShell('chrome.sheetResizeValue', { vh: Math.round(clampSheetHeight(sheetHeightVh ?? 30)) })}
+                tabIndex={0}
+                onKeyDown={handleSheetResizeKey}
                 title={tShell('chrome.sheetResizeTitle')}
                 onPointerDown={handleSheetResizeStart}
                 onPointerMove={handleSheetResizeMove}
@@ -1279,13 +1382,19 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                   same activeTab state, and the tier / Basic-Pro
                   filtering is unchanged. The sections themselves
                   are moved as-is; nothing inside them is touched. */}
-              <div className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-white/10 px-3 py-1" role="tablist" aria-label={tShell('tabs.sheetTabsAria')}>
+              <div className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-white/10 px-3 py-1">
+                {/* R6 F-07: only tabs inside the tablist (roving tabindex,
+                    arrows / Home / End); pin + close sit beside it. */}
+                <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5" role="tablist" aria-label={tShell('tabs.sheetTabsAria')} onKeyDown={handleSheetTablistKey}>
                 {getTabsForTier(panelTier).map((tab) => (
                   <button
                     key={tab.id}
                     type="button"
                     role="tab"
+                    id={`sheet-tab-btn-${tab.id}`}
                     aria-selected={!sheetExportView && activeTab === tab.id}
+                    aria-controls="mg-sheet-tabpanel"
+                    tabIndex={!sheetExportView && activeTab === tab.id ? 0 : -1}
                     data-testid={`sheet-tab-${tab.id}`}
                     onClick={() => handleSelectBarTab(tab.id)}
                     title={tab.description}
@@ -1305,7 +1414,10 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                 <button
                   type="button"
                   role="tab"
+                  id="sheet-tab-btn-export"
                   aria-selected={sheetExportView}
+                  aria-controls="mg-sheet-tabpanel"
+                  tabIndex={sheetExportView ? 0 : -1}
                   data-testid="sheet-tab-export"
                   onClick={() => {
                     if (!sheetOpen) openSheet();
@@ -1320,21 +1432,25 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
                 >
                   {tShell('export.tab')}
                 </button>
+                </div>
                 {/* UI prototype stage 1 / K: pin and close are separate
                     controls; the pin keeps the sheet open (App-owned
                     isOpen), close folds it and releases the pin. */}
                 <span className="flex-1" />
                 <EdgePinButton testid="sheet-pin" pinned={isOpen} onToggle={() => setIsOpen(!isOpen)} />
-                <EdgeCloseButton testid="sheet-close" direction="down" onClose={closeSheet} />
+                <EdgeCloseButton testid="sheet-close" direction="down" onClose={closeSheet} title={tShell('chrome.collapseSheet')} />
               </div>
               {sheetExportView && (
-                <div className="min-h-0 flex-1 overflow-y-auto">
+                <div className="min-h-0 flex-1 overflow-y-auto" role="tabpanel" id="mg-sheet-tabpanel" aria-labelledby="sheet-tab-btn-export">
                   <ControlPanelFooter config={config} isPublicLibrary={isPublicLibrary} updateConfig={updateConfig} />
                 </div>
               )}
               {/* Kept mounted (hidden) while the export view shows, so
                   the sections keep their local state across the switch. */}
-              <div className={sheetExportView ? 'hidden' : 'contents'}>
+              <div
+                className={sheetExportView ? 'hidden' : 'contents'}
+                {...(sheetExportView ? {} : { role: 'tabpanel', id: 'mg-sheet-tabpanel', 'aria-labelledby': `sheet-tab-btn-${activeTab}` })}
+              >
               <ControlPanelContent
                 activeTab={activeTab}
                 config={config}
@@ -1500,6 +1616,9 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         glossBoost={glossBoost}
         isPlaying={props.isPlaying}
         isPublicLibrary={isPublicLibrary}
+        applyConfigPatch={applyConfigPatch}
+        playbackBusy={props.isPresetTransitioning || props.isSequencePlaying}
+        streamNote={shareNote}
         onCopyStream={() => { void handleCopyStream(); }}
         onOpen={() => props.shell.onOpenEdge('transport', 'pointer')}
         onRandomize={props.onRandomize}
@@ -1507,7 +1626,6 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
         onToggleExpanded={() => (sheetOpen ? closeSheet() : openSheet())}
         sheetTriggerFx={sheetTriggerFx}
         togglePlay={props.togglePlay}
-        updateConfig={updateConfig}
       />
       {/* UI shell stage 5: the settings page (index surface).
           SETTINGS-PAGE-TRACK: at ≥641px the page is no longer an
