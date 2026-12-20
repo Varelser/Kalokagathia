@@ -798,6 +798,14 @@ const VEL_FRAG_PREAMBLE_REL_DRAG = /* glsl */ `  // Relative-velocity drag (Gram
   uniform float uRelDragRate;
   uniform int   uRelDragSlot;
 `;
+const VEL_FRAG_PREAMBLE_WIND_MASS = /* glsl */ `  // Wind mass / size link (XP §3, unit xp3-wind-mass): the
+  // attribute slot multiplying the wind's effect per particle
+  // (-1 = no modulation). One int uniform only — no sampler
+  // is spent, so the variant stays inside the 16-unit floor
+  // without a give-back. Spliced in only behind this option —
+  // the default preamble stays byte-identical.
+  uniform int   uWindMassSlot;
+`;
 const VEL_FRAG_PREAMBLE_TARGET_SPEED = /* glsl */ `  // Target speed (Grammar 2.0 stage 2, B3): the tail's
   // final magnitude setting — the target (velocity units),
   // the per-step approach blend (1 = hard set) and the
@@ -1132,6 +1140,9 @@ export interface VelocityPreambleVariantOptions {
   // uniform set, gated identically (only while the drag
   // rate key is above zero).
   relDrag?: boolean;
+  // XP §3 (unit xp3-wind-mass): the wind mass/size uniform,
+  // gated identically (only while a mass slot is set).
+  windMass?: boolean;
   // Grammar 2.0 stage 2 (slice B3): the target-speed
   // uniform set, gated identically (only while the target
   // speed key is above zero).
@@ -1666,6 +1677,7 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
     + (options?.pathAssets || options?.crowdPathAssets || options?.pathFollow ? VEL_FRAG_PREAMBLE_PATHS : '')
     + (options?.pathFollow ? VEL_FRAG_PREAMBLE_PATH_FOLLOW : '')
     + (options?.relDrag ? VEL_FRAG_PREAMBLE_REL_DRAG : '')
+    + (options?.windMass ? VEL_FRAG_PREAMBLE_WIND_MASS : '')
     + (options?.targetSpeed ? VEL_FRAG_PREAMBLE_TARGET_SPEED : '')
     + (options?.ageFreeVelocity ? VEL_FRAG_PREAMBLE_AGE_FREE_VELOCITY : '')
     + (options?.ageFreeForce ? VEL_FRAG_PREAMBLE_AGE_FREE_FORCE : '')

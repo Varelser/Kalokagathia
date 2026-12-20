@@ -295,8 +295,8 @@ const OFF = M.PBR_RENDER_EXTENSIONS_OFF;
   const names = registry.keys.map((k) => (typeof k === 'string' ? k : k.key)).sort();
   const fp = createHash('sha256').update(`${names.join('\n')}\n`).digest('hex');
   check('registry untouched by this unit (2020 keys, base fingerprint as measured at implementation)',
-    registry.keyCount === 2022 && registry.keys.length === 2022 // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys
-    && fp === 'abf5a1ded544b1cc2d20055d93ece2096ac32269c2b727e6891189a73b8f0fce', // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys, fingerprint 275c17f3… -> 2b57cb2c… // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): fingerprint 2b57cb2c… -> c11ce0f6… // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): fingerprint c11ce0f6… -> abf5a1de…
+    registry.keyCount === 2023 && registry.keys.length === 2023 // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 2,022 -> 2,023 keys
+    && fp === '3de82e3a83be8fce05e1db093ea32ce0042ee3d3256fec78589581b1535396bc', // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys, fingerprint 275c17f3… -> 2b57cb2c… // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): fingerprint 2b57cb2c… -> c11ce0f6… // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): fingerprint c11ce0f6… -> abf5a1de… // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): fingerprint abf5a1de… -> 3de82e3a…
     `count ${registry.keyCount}/${registry.keys.length} fp ${fp}`);
 }
 

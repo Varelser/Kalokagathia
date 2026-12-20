@@ -35,6 +35,7 @@ import { shaderSeedActive } from "../lib/gpgpuRandom";
 import { mergedSupplyActive, liveRepFragmentStands } from "../lib/gpgpuMergedSupply";
 import { ruleVelEffectsActive } from "../lib/gpgpuRuleVelEffects";
 import { relDragActive, targetSpeedActive } from "../lib/gpgpuSpeedDragSpin";
+import { windMassActive } from "../lib/gpgpuWindMass";
 import { meanderStandaloneActive } from "../lib/gpgpuMeander";
 import { ageFreeVariantOn } from "../lib/gpgpuAgeFreeCurves";
 import { flip3dActive, flip3dHalfExtent } from "../lib/flip3d";
@@ -337,6 +338,11 @@ function velocityVariantOptionsBase(config: ParticleConfig, texSize?: number): V
     // the relative-drag rate key is above zero (same
     // discipline).
     relDrag: relDragActive(config),
+    // XP §3 (unit xp3-wind-mass): the mass/size-linked
+    // forms of the 'wind' / 'wind-volume' chunks + their
+    // uniform exist in the built string only while a mass
+    // slot is set (same discipline).
+    windMass: windMassActive(config),
     // Grammar 2.0 stage 2 (slice B3): the tail's target-speed
     // block + its uniform set exist in the built string only
     // while the target speed key is above zero (same
@@ -627,6 +633,11 @@ export function createVelSimMaterial(texSize: number, config: ParticleConfig): T
       uRelDragWindVel:       { value: new THREE.Vector3(0, 0, 0) },
       uRelDragRate:          { value: 0 },
       uRelDragSlot:          { value: -1 },
+      // Wind mass/size link (XP §3, unit xp3-wind-mass):
+      // declared in the shader only in its variant string;
+      // the entry is inert otherwise. The passes fill it
+      // from lib/gpgpuWindMass per frame.
+      uWindMassSlot:         { value: -1 },
       uTargetSpeed:          { value: 0 },
       uTargetSpeedBlend:     { value: 1 },
       uTargetSpeedSlot:      { value: -1 },
@@ -2801,7 +2812,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       appliedForceCodeRef.current = appliedKey;
       setCustomForceStatus({ state: 'active' });
     });
-  }, [config.gpgpuCustomForceEnabled, config.gpgpuCustomForceCode, config.gpgpuCustomForceCtrlValues, config.gpgpuForceOrder, config.gpgpuGrainsNeighborhood, config.gpgpuGrainsPileEnabled, config.gpgpuGrainsXsphStrength, config.gpgpuFlipMode, config.gpgpuFlipEnabled, config.gpgpuFluidEnabled, config.gpgpuAttractor2Enabled, config.gpgpuAttractor3Enabled, config.gpgpuAttractor4Enabled, config.gpgpuAudioSwirl, config.gpgpuLifecycle, config.gpgpuParticleRules, config.gpgpuRuleSets, config.gpgpuParticleRulesLive, config.gpgpuSpawnRateAbsolute, config.gpgpuSpawnEnvelopeEnabled, config.gpgpuSpawnEventEnabled, config.gpgpuSpawnEventTime, config.gpgpuSpawnEventCount, config.gpgpuEmitterVelMode, config.gpgpuEmitters, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuSteerSeekEnabled, config.gpgpuSteerSeekMode, config.gpgpuCrowdEnabled, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuTargetSpeed, config.gpgpuRelDragRate, config.gpgpuAgeCurveVelocityEnabled, config.gpgpuAgeCurveVelocityFreeEnabled, config.gpgpuAgeCurveForceEnabled, config.gpgpuAgeCurveForceFreeEnabled, config.gpgpuMeanderEnabled, config.gpgpuParticleLifeMeanderAmount, config.gpgpuPredationEnabled, config.gpgpuPredationOutcome, config.gpgpuPredationBirth, config.gpgpuPredationStrike, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuGroupsData, config.gpgpuCrowdStates, config.gpgpuGroupRef, config.gpgpuLocalTimeGroups, config.gpgpuPipelineGraph, config.gpgpuSphEnabled, config.gpgpuSphSurfaceTensionAkinci, config.gpgpuSphSurfaceTensionAkinciMode, config.gpgpuSheeterStrength, config.gpgpuSheeterSurfaceThreshold, config.gpgpuSheeterRange, config.gpgpuFlipParkedHoldEnabled, config.gpgpuNBodyEnabled, config.gpgpuNBodyPhysicsMode, config.gpgpuFlowForceEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.glslSharedSnippets, config.gpgpuSpawnKinEnabled, config.gpgpuSpawnKinMaxTotal, config.gpgpuCrowdVariation, config.gpgpuOceanEnabled, config.gpgpuMeshSdfEnabled, config.gpgpuMorphObjSource, config.gpgpuMeshSdfMultiEnabled, config.gpgpuMeshSdfBody2ObjSource, config.gpgpuMeshSdfBody3ObjSource, config.gpgpuMeshSdfBody4ObjSource, gl, velSimMat]);
+  }, [config.gpgpuCustomForceEnabled, config.gpgpuCustomForceCode, config.gpgpuCustomForceCtrlValues, config.gpgpuForceOrder, config.gpgpuGrainsNeighborhood, config.gpgpuGrainsPileEnabled, config.gpgpuGrainsXsphStrength, config.gpgpuFlipMode, config.gpgpuFlipEnabled, config.gpgpuFluidEnabled, config.gpgpuAttractor2Enabled, config.gpgpuAttractor3Enabled, config.gpgpuAttractor4Enabled, config.gpgpuAudioSwirl, config.gpgpuLifecycle, config.gpgpuParticleRules, config.gpgpuRuleSets, config.gpgpuParticleRulesLive, config.gpgpuSpawnRateAbsolute, config.gpgpuSpawnEnvelopeEnabled, config.gpgpuSpawnEventEnabled, config.gpgpuSpawnEventTime, config.gpgpuSpawnEventCount, config.gpgpuEmitterVelMode, config.gpgpuEmitters, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuSteerSeekEnabled, config.gpgpuSteerSeekMode, config.gpgpuCrowdEnabled, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuTargetSpeed, config.gpgpuRelDragRate, config.gpgpuWindMassSlot, config.gpgpuAgeCurveVelocityEnabled, config.gpgpuAgeCurveVelocityFreeEnabled, config.gpgpuAgeCurveForceEnabled, config.gpgpuAgeCurveForceFreeEnabled, config.gpgpuMeanderEnabled, config.gpgpuParticleLifeMeanderAmount, config.gpgpuPredationEnabled, config.gpgpuPredationOutcome, config.gpgpuPredationBirth, config.gpgpuPredationStrike, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuGroupsData, config.gpgpuCrowdStates, config.gpgpuGroupRef, config.gpgpuLocalTimeGroups, config.gpgpuPipelineGraph, config.gpgpuSphEnabled, config.gpgpuSphSurfaceTensionAkinci, config.gpgpuSphSurfaceTensionAkinciMode, config.gpgpuSheeterStrength, config.gpgpuSheeterSurfaceThreshold, config.gpgpuSheeterRange, config.gpgpuFlipParkedHoldEnabled, config.gpgpuNBodyEnabled, config.gpgpuNBodyPhysicsMode, config.gpgpuFlowForceEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.glslSharedSnippets, config.gpgpuSpawnKinEnabled, config.gpgpuSpawnKinMaxTotal, config.gpgpuCrowdVariation, config.gpgpuOceanEnabled, config.gpgpuMeshSdfEnabled, config.gpgpuMorphObjSource, config.gpgpuMeshSdfMultiEnabled, config.gpgpuMeshSdfBody2ObjSource, config.gpgpuMeshSdfBody3ObjSource, config.gpgpuMeshSdfBody4ObjSource, gl, velSimMat]);
 
   // Phase 19 gate fix: the position material's string variant
   // follows the Grains projection activity (the same condition

@@ -233,7 +233,7 @@ ok('GLSL comment: spatial structural bias stated',
     ok(`key ${key} in panel UI`, files.ui.includes(`updateConfig('${key}', v)`));
   }
   const reg = JSON.parse(readFileSync(join(ROOT, 'lib/keyRegistry/key_registry.json'), 'utf8'));
-  ok('registry keyCount is 2022', reg.keyCount === 2022 && reg.keys.length === 2022);
+  ok('registry keyCount is 2022', reg.keyCount === 2023 && reg.keys.length === 2023); // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 2,022 -> 2,023 keys
   for (const key of ['gpgpuPbrRenderRestirTemporal', 'gpgpuPbrRenderRestirSpatial']) {
     const e = reg.keys.find((k) => k.key === key);
     ok(`registry entry ${key} (boolean, default false)`,

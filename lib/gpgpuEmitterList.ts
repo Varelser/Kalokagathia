@@ -89,6 +89,34 @@
  * the column pack and the bake's per-particle law (through
  * lib/gpgpuInitialData.ts GpgpuEmitOptions.emitterList).
  * The respawn / velocity-pass wiring is D2 / D3.
+ *
+ * Hierarchy (UE5 #04, unit ue5-04-emitter-hierarchy): an
+ * element may carry an `id` and a `parentId` naming another
+ * element of the same list — the gpgpuGroupsData parentId
+ * precedent (lib/gpgpuGroups.ts), riding the SAME
+ * gpgpuEmitters JSON: no new config key. Resolution folds
+ * the hierarchy in before any consumer sees the list:
+ *   - the law fields an element does not author itself are
+ *     inherited field by field from the nearest ancestor
+ *     that authors them (the effectiveGroupDisplay form);
+ *   - the transform COMPOSES: a child's world transform is
+ *     its parent's world transform applied outside its own
+ *     (parent pos + parent rot*scale x child pos, rotations
+ *     and uniform scales composed), folded into the single
+ *     {pos, rot, scale} shape at resolve time, so the
+ *     column record (7 texels) and every GPU consumer stay
+ *     unchanged;
+ *   - `weight` is NOT inherited: it is a share of the whole
+ *     pool, not a per-element law, so each element keeps
+ *     its own authored (or default) weight;
+ *   - `shape` is not inherited either: parse has always
+ *     required it, so every element authors its own.
+ * An element whose parentId names no element of the list
+ * resolves as a root (validateEmitterHierarchy reports the
+ * problem — reported, never silently repaired, the group
+ * discipline); a cycle cuts the walk at the revisit. While
+ * no element authors a parentId, every output of this
+ * module is identical to the pre-hierarchy behaviour.
  */
 
 import type { ParticleConfig } from '../types';
@@ -126,6 +154,17 @@ export const EMITTER_RECORD_TEXELS = 7;
 /** One authored emitter: the single-emitter definition's
  *  fields in list form, plus the list-only fields. */
 export interface GpgpuEmitterListElement {
+  /** Hierarchy id (UE5 #04): the name other elements'
+   *  parentId references. Absent = the element cannot be
+   *  referenced as a parent (every list authored before
+   *  the hierarchy existed reads this way). Rides the
+   *  gpgpuEmitters JSON like the group parentId rides
+   *  gpgpuGroupsData — no new config key. */
+  id?: string;
+  /** Parent element id (UE5 #04). Absent = a top-level
+   *  element — the backward-compatible reading for every
+   *  list written before the hierarchy existed. */
+  parentId?: string;
   shape: GpgpuEmitShape;
   respawnShape: GpgpuRespawnShape;
   /** Transform translation (the single key's PosX/Y/Z). */
@@ -247,6 +286,33 @@ function isEmitShape(value: unknown): value is GpgpuEmitShape {
   return typeof value === 'string' && (EMIT_SHAPES as readonly string[]).includes(value);
 }
 
+/** Hierarchy id shape (the GROUP_ID_RE form): a short
+ *  label of letters, digits, '.', '_' or '-'. */
+const EMITTER_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
+/**
+ * The fields each parsed element actually authored in its
+ * JSON object (key presence, before the per-field fallback
+ * filled the rest with defaults) — the presence record the
+ * hierarchy's field-by-field inheritance reads. Parse is
+ * the only producer: an element built any other way has no
+ * entry and is read as fully authored (nothing to inherit,
+ * the emitterDefToListElement migration form). Keyed by the
+ * element object itself, so a parse -> resolve flow keeps
+ * the record without widening the element's shape (and the
+ * serialised JSON never carries it).
+ */
+const authoredFieldsByElement = new WeakMap<GpgpuEmitterListElement, ReadonlySet<string>>();
+
+/** The JSON fields an element authored, or null when the
+ *  element did not come from parseEmitterList (read as
+ *  fully authored). */
+export function emitterElementAuthoredFields(
+  el: GpgpuEmitterListElement,
+): ReadonlySet<string> | null {
+  return authoredFieldsByElement.get(el) ?? null;
+}
+
 /**
  * Tolerant parse of the list key (the field-instances
  * discipline: non-objects and unknown shapes are skipped,
@@ -261,7 +327,7 @@ export function parseEmitterList(data: string | undefined): GpgpuEmitterListElem
     if (!item || typeof item !== 'object') continue;
     const d = item as Record<string, unknown>;
     if (!isEmitShape(d.shape)) continue;
-    out.push({
+    const el: GpgpuEmitterListElement = {
       shape: d.shape,
       respawnShape: d.respawnShape === 'auto' || isEmitShape(d.respawnShape) ? d.respawnShape : 'auto',
       pos: vec3Or(d.pos, [0, 0, 0]),
@@ -280,7 +346,21 @@ export function parseEmitterList(data: string | undefined): GpgpuEmitterListElem
       weight: Math.max(0, finiteOr(d.weight, 1)),
       lightUnit: clampLightUnitIndex(typeof d.lightUnit === 'number' ? d.lightUnit : undefined),
       weightFromLight: d.weightFromLight === true,
-    });
+    };
+    // Hierarchy (UE5 #04): an id / parent reference is kept
+    // only when it is a well-formed id, and a parent
+    // reference only when it names another element (the
+    // group parse discipline — parse stays permissive;
+    // unknown parents, cycles and the caps are
+    // validateEmitterHierarchy's to report).
+    if (typeof d.id === 'string' && EMITTER_ID_RE.test(d.id)) {
+      el.id = d.id;
+    }
+    if (typeof d.parentId === 'string' && EMITTER_ID_RE.test(d.parentId) && d.parentId !== el.id) {
+      el.parentId = d.parentId;
+    }
+    authoredFieldsByElement.set(el, new Set(Object.keys(d)));
+    out.push(el);
   }
   return out;
 }
@@ -347,6 +427,313 @@ export function emitterDefToListElement(config: EmitterListConfigSlice): GpgpuEm
   return base;
 }
 
+// ── Hierarchy (UE5 #04) ───────────────────────────────────
+//
+// The group tree's forms (lib/gpgpuGroups.ts WP28 stage 2)
+// carried onto the emitter list: same caps, same problem
+// kinds, same "reported, never silently repaired"
+// discipline. Elements are addressed by their authored id;
+// an element without an id simply cannot be a parent.
+
+/** Tree caps (the GPGPU_GROUP_TREE_* values): depth is
+ *  bounded so resolution stays cheap; with EMITTER_LIST_MAX
+ *  = 8 elements a real list can reach depth 7 and 7
+ *  children at most, so the caps state the contract rather
+ *  than bind in practice. */
+export const EMITTER_TREE_MAX_DEPTH = 8;
+export const EMITTER_TREE_MAX_CHILDREN = 16;
+
+export type EmitterHierarchyProblemKind =
+  | 'unknown-parent'
+  | 'cycle'
+  | 'depth-exceeded'
+  | 'children-exceeded';
+
+export interface EmitterHierarchyProblem {
+  /** Index of the element carrying the problem. */
+  index: number;
+  /** The element's id, when it authors one. */
+  id?: string;
+  kind: EmitterHierarchyProblemKind;
+}
+
+/** First-wins id -> index map (definition order, the group
+ *  byId form): a duplicated id resolves to its first
+ *  element. */
+function emitterIndexById(
+  elements: ReadonlyArray<GpgpuEmitterListElement>,
+): Map<string, number> {
+  const byId = new Map<string, number>();
+  elements.forEach((el, i) => {
+    if (el.id !== undefined && !byId.has(el.id)) byId.set(el.id, i);
+  });
+  return byId;
+}
+
+/** Direct children of an element id (definition order). */
+export function emitterChildrenOf(
+  elements: ReadonlyArray<GpgpuEmitterListElement>,
+  id: string,
+): GpgpuEmitterListElement[] {
+  return elements.filter((e) => e.parentId === id);
+}
+
+/** Top-level elements (no parent), in definition order. */
+export function emitterTreeRoots(
+  elements: ReadonlyArray<GpgpuEmitterListElement>,
+): GpgpuEmitterListElement[] {
+  return elements.filter((e) => e.parentId === undefined);
+}
+
+function emitterDepthOfIndex(
+  elements: ReadonlyArray<GpgpuEmitterListElement>,
+  byId: Map<string, number>,
+  index: number,
+): number {
+  let depth = 0;
+  let cur: GpgpuEmitterListElement | undefined = elements[index];
+  const seen = new Set<number>();
+  while (cur?.parentId !== undefined) {
+    if (seen.has(byId.get(cur.parentId) ?? -1)) return EMITTER_TREE_MAX_DEPTH + 1;
+    const parentIndex = byId.get(cur.parentId);
+    if (parentIndex === undefined) break;
+    seen.add(parentIndex);
+    depth += 1;
+    cur = elements[parentIndex];
+  }
+  return depth;
+}
+
+/** Depth of an element (top-level = 0), addressed by id.
+ *  Cycle-safe: a cycle yields the cap + 1 so validation can
+ *  flag it by depth as well. -1 when no element carries
+ *  the id. */
+export function emitterDepthOf(
+  elements: ReadonlyArray<GpgpuEmitterListElement>,
+  id: string,
+): number {
+  const byId = emitterIndexById(elements);
+  const index = byId.get(id);
+  if (index === undefined) return -1;
+  return emitterDepthOfIndex(elements, byId, index);
+}
+
+/** Validate the hierarchy: unknown parents, cycles and the
+ *  caps. Reported, never silently repaired — the authoring
+ *  surface decides what to do with a problem. */
+export function validateEmitterHierarchy(
+  elements: ReadonlyArray<GpgpuEmitterListElement>,
+): EmitterHierarchyProblem[] {
+  const problems: EmitterHierarchyProblem[] = [];
+  const byId = emitterIndexById(elements);
+  elements.forEach((el, index) => {
+    const at = (kind: EmitterHierarchyProblemKind): EmitterHierarchyProblem =>
+      el.id !== undefined ? { index, id: el.id, kind } : { index, kind };
+    if (el.parentId !== undefined && !byId.has(el.parentId)) {
+      problems.push(at('unknown-parent'));
+    }
+    // Cycle check: walk up; revisiting an element means a
+    // cycle.
+    const seen = new Set<number>([index]);
+    let cur: GpgpuEmitterListElement | undefined = el;
+    let cyclic = false;
+    while (cur?.parentId !== undefined) {
+      const parentIndex = byId.get(cur.parentId);
+      if (parentIndex === undefined) break;
+      if (seen.has(parentIndex)) {
+        cyclic = true;
+        break;
+      }
+      seen.add(parentIndex);
+      cur = elements[parentIndex];
+    }
+    if (cyclic) problems.push(at('cycle'));
+    if (emitterDepthOfIndex(elements, byId, index) > EMITTER_TREE_MAX_DEPTH) {
+      problems.push(at('depth-exceeded'));
+    }
+    if (el.id !== undefined
+      && emitterChildrenOf(elements, el.id).length > EMITTER_TREE_MAX_CHILDREN) {
+      problems.push(at('children-exceeded'));
+    }
+  });
+  return problems;
+}
+
+/** The law fields a child may inherit from an ancestor
+ *  (UE5 #04): everything placement-law-shaped except the
+ *  transform (composed, below), `shape` (parse requires
+ *  it, so every element authors its own) and `weight` (a
+ *  share of the whole pool, not a per-element law — each
+ *  element keeps its own). */
+const EMITTER_INHERITED_FIELDS = [
+  'respawnShape', 'srcKind', 'srcRef',
+  'velMode', 'velDir', 'velSpeed', 'velSpread',
+  'velConeAngle', 'velSpeedWidth',
+  'lightUnit', 'weightFromLight',
+] as const;
+
+/** Ancestor indices of an element, nearest first, cut at
+ *  an unknown parent or a revisit (the cycle-safe walk). */
+function emitterAncestorIndices(
+  elements: ReadonlyArray<GpgpuEmitterListElement>,
+  byId: Map<string, number>,
+  index: number,
+): number[] {
+  const out: number[] = [];
+  const seen = new Set<number>([index]);
+  let cur: GpgpuEmitterListElement | undefined = elements[index];
+  while (cur?.parentId !== undefined) {
+    const parentIndex = byId.get(cur.parentId);
+    if (parentIndex === undefined || seen.has(parentIndex)) break;
+    seen.add(parentIndex);
+    out.push(parentIndex);
+    cur = elements[parentIndex];
+  }
+  return out;
+}
+
+/** Row-major 3x3 of an element transform (emitterRotScale-
+ *  Elements is column-major; rows are [e0,e3,e6 / e1,e4,e7
+ *  / e2,e5,e8]). The scale is already folded in. */
+function emitterTransformMatrix(el: GpgpuEmitterListElement): number[] {
+  const e = emitterRotScaleElements({
+    posX: el.pos[0], posY: el.pos[1], posZ: el.pos[2],
+    rotX: el.rot[0], rotY: el.rot[1], rotZ: el.rot[2],
+    scale: el.scale,
+  });
+  return [e[0], e[3], e[6], e[1], e[4], e[7], e[2], e[5], e[8]];
+}
+
+function mat3Mul(a: number[], b: number[]): number[] {
+  const out = Array.from({ length: 9 }, () => 0);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      out[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+    }
+  }
+  return out;
+}
+
+function mat3Vec(a: number[], v: [number, number, number]): [number, number, number] {
+  return [
+    a[0] * v[0] + a[1] * v[1] + a[2] * v[2],
+    a[3] * v[0] + a[4] * v[1] + a[5] * v[2],
+    a[6] * v[0] + a[7] * v[1] + a[8] * v[2],
+  ];
+}
+
+/** Euler XYZ (degrees, the module's M = Rx * Ry * Rz
+ *  convention) of a pure rotation matrix (row-major). The
+ *  gimbal case (|sin Ry| = 1) folds Rz into Rx at Rz = 0,
+ *  the standard reading of this composition order. */
+function eulerFromRotationMatrix(m: number[]): [number, number, number] {
+  const sy = Math.max(-1, Math.min(1, m[2]));
+  const ry = Math.asin(sy);
+  let rx: number;
+  let rz: number;
+  if (Math.abs(Math.cos(ry)) > 1e-6) {
+    rx = Math.atan2(-m[5], m[8]);
+    rz = Math.atan2(-m[1], m[0]);
+  } else {
+    rz = 0;
+    rx = Math.atan2(Math.sign(sy) * m[3], -Math.sign(sy) * m[6]);
+  }
+  const deg = 180 / Math.PI;
+  return [rx * deg, ry * deg, rz * deg];
+}
+
+/**
+ * One element with the hierarchy folded in (UE5 #04):
+ * field-by-field inheritance from the nearest authoring
+ * ancestor for the law fields, and the transform composed
+ * root-to-leaf (the element's world transform: each
+ * ancestor's transform applied outside its own). The
+ * composition is folded back into the {pos, rot, scale}
+ * shape — a composition of uniform-scale rotations is a
+ * uniform-scale rotation, so the fold is exact (a zero
+ * total scale zeroes the matrix whatever the rotation, so
+ * it folds to scale 0 at rotation 0). id / parentId /
+ * shape / weight stay the element's own. An element with
+ * no (resolvable) parent folds to itself, value for value.
+ */
+export function effectiveEmitterElement(
+  elements: ReadonlyArray<GpgpuEmitterListElement>,
+  index: number,
+): GpgpuEmitterListElement {
+  const el = elements[index];
+  const byId = emitterIndexById(elements);
+  const ancestors = emitterAncestorIndices(elements, byId, index);
+  const out: GpgpuEmitterListElement = { ...el, pos: [...el.pos], rot: [...el.rot], velDir: [...el.velDir] };
+  if (ancestors.length === 0) return out;
+  // Field-by-field inheritance: the element's own authored
+  // fields win; each missing field comes from the nearest
+  // ancestor that authors it. An element with no presence
+  // record (not parse-produced) authors everything.
+  const own = emitterElementAuthoredFields(el);
+  for (const field of EMITTER_INHERITED_FIELDS) {
+    if (own === null || own.has(field)) continue;
+    for (const ai of ancestors) {
+      const ancestor = elements[ai];
+      const authored = emitterElementAuthoredFields(ancestor);
+      if (authored === null || authored.has(field)) {
+        if (field === 'velDir') out.velDir = [...ancestor.velDir];
+        else (out as unknown as Record<string, unknown>)[field] = ancestor[field];
+        break;
+      }
+    }
+  }
+  // Transform composition, root -> leaf: T = T_root ∘ ...
+  // ∘ T_leaf with (p1, M1) ∘ (p2, M2) = (p1 + M1 p2,
+  // M1 M2) — the parent's frame places the child. While
+  // every ancestor transform is the identity the fold is
+  // skipped outright, so an authored-but-identity parent
+  // leaves the child's transform bit-identical (the matrix
+  // round-trip would otherwise leave float dust in the
+  // Euler angles).
+  const ancestorsIdentity = ancestors.every((ai) => {
+    const a = elements[ai];
+    return a.pos[0] === 0 && a.pos[1] === 0 && a.pos[2] === 0
+      && a.rot[0] === 0 && a.rot[1] === 0 && a.rot[2] === 0
+      && a.scale === 1;
+  });
+  if (ancestorsIdentity) return out;
+  const chain = [...ancestors].reverse().concat(index);
+  let m: number[] | null = null;
+  let pos: [number, number, number] = [0, 0, 0];
+  let scaleTotal = 1;
+  for (const ci of chain) {
+    const cel = elements[ci];
+    const cm = emitterTransformMatrix(cel);
+    if (m === null) {
+      m = cm;
+      pos = [cel.pos[0], cel.pos[1], cel.pos[2]];
+    } else {
+      pos = mat3Vec(m, cel.pos).map((v, i) => v + pos[i]) as [number, number, number];
+      m = mat3Mul(m, cm);
+    }
+    scaleTotal *= cel.scale;
+  }
+  out.pos = pos;
+  if (m !== null && scaleTotal !== 0) {
+    const inv = 1 / scaleTotal;
+    out.rot = eulerFromRotationMatrix(m.map((v) => v * inv));
+    out.scale = scaleTotal;
+  } else {
+    out.rot = [0, 0, 0];
+    out.scale = 0;
+  }
+  return out;
+}
+
+/** Every element with the hierarchy folded in, in
+ *  definition order (indices stay aligned with the parsed
+ *  list — the emitter source supply's alignment contract). */
+export function effectiveEmitterElements(
+  elements: ReadonlyArray<GpgpuEmitterListElement>,
+): GpgpuEmitterListElement[] {
+  return elements.map((_, i) => effectiveEmitterElement(elements, i));
+}
+
 /** The directed base direction of one def, normalised by
  *  the resolveEmitterBaseDirection rule (the authored axis
  *  normalised, +Y for a zero / near-zero axis). */
@@ -387,7 +774,11 @@ function resolveOne(
  * whole pool onto element 0).
  */
 export function resolveEmitterList(config: EmitterListConfigSlice): EmitterListResolution {
-  const elements = parseEmitterList(config.gpgpuEmitters ?? '');
+  // UE5 #04: the hierarchy (parentId inheritance +
+  // transform composition) folds in here, at the single
+  // resolution every consumer shares, so no consumer ever
+  // sees an unfolded element.
+  const elements = effectiveEmitterElements(parseEmitterList(config.gpgpuEmitters ?? ''));
   if (elements.length === 0) {
     const single = resolveOne(
       resolveEmitterDef(config),

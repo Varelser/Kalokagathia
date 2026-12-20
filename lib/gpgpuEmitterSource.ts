@@ -42,7 +42,7 @@
 import type { ParticleConfig } from '../types';
 import { curveAssetPaths } from './gpgpuCurveAssets';
 import { buildBitmapEmissionCloud, buildPathArcTable, samplePathAt } from './gpgpuEmissionSource';
-import { emitterIndexForIndex, parseEmitterList, type EmitterListResolution, type GpgpuEmitterListElement } from './gpgpuEmitterList';
+import { effectiveEmitterElements, emitterIndexForIndex, parseEmitterList, type EmitterListResolution, type GpgpuEmitterListElement } from './gpgpuEmitterList';
 import { resolveGraphShapePoints } from './gpgpuShapeGraph';
 import { sampleObjPointCloud } from './objMorph';
 
@@ -209,7 +209,11 @@ export function buildEmitterSourceClouds(
   if (!resolution.listAuthored) return { clouds, issues };
   // The elements parse in the same order the resolution
   // resolved them (one parse, one map), so indices align.
-  const elements = parseEmitterList(config.gpgpuEmitters ?? '');
+  // UE5 #04: the hierarchy folds in (effectiveEmitter-
+  // Elements), so a srcKind / srcRef a child inherits from
+  // its parent supplies the child's cloud exactly as the
+  // resolution's folded transform places it.
+  const elements = effectiveEmitterElements(parseEmitterList(config.gpgpuEmitters ?? ''));
   elements.forEach((element, index) => {
     if (element.srcKind === 'shape' || index >= clouds.length) return;
     let cloud: Float32Array | null = null;

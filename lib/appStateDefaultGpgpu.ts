@@ -325,6 +325,8 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuWindVolumeZ: 0.0,
   gpgpuWindVolumeRadius: 60.0,
   gpgpuWindVolumeStrength: 1.0,
+  // XP §3 wind mass/size link (unit xp3-wind-mass): -1 = off.
+  gpgpuWindMassSlot: -1,
   // Field instances + layers (Grammar 2.0 stage 2, B1):
   // serialised JSON lists, empty = no instances (verbatim
   // legacy). See lib/gpgpuFieldInstances.ts.

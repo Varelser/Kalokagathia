@@ -7,6 +7,13 @@ import { toggleFullscreen } from '../lib/platformFeatures';
 import { buildFullAppUrl } from '../lib/embedMode';
 import { handleEmbedControlMessage, type EmbedControlHandlers } from '../lib/embedControl';
 import { UserParametersPublicSurface } from './controlPanelUserParameters';
+import { PipelinePublishedInputsSurface } from './controlPanelPipelinePublishedInputs';
+import {
+  applyPipelinePublishedInputValues,
+  collectPipelinePublishedInputs,
+} from '../lib/pipelineInputPublish';
+import { loadPipelineCore, savePipelineGraphToConfig } from '../lib/pipelinePersist';
+import { parseNamedLists, parseNamedTrees } from '../lib/gpgpuNamedLists';
 import { useUserParameters } from '../lib/userParameters';
 import { useT } from '../lib/i18n';
 import type { UpdateConfig } from './controlPanelTabsShared';
@@ -69,6 +76,44 @@ export const AppEmbedPlayer: React.FC<AppEmbedPlayerProps> = ({
   // Phase 18 stage 5: bundled declarations (session overlay) drive
   // the read-only generated surface; empty = nothing rendered.
   const userParameterDeclarations = useUserParameters();
+  // Unit gh-input-params: the graph definition's published
+  // inputs join the embed surface (the definition itself is
+  // never shown here — only its declared controls, the
+  // Remote Control Panel shape). The graph is read from the
+  // config slice; a change writes back through B-γ's pure
+  // apply + the graph save, applied key by key through the
+  // same script-API value path as the user parameters.
+  const pipelineGraph = React.useMemo(() => loadPipelineCore({
+    gpgpuPipelineGraph: config.gpgpuPipelineGraph,
+    gpgpuParticleRulesLive: config.gpgpuParticleRulesLive,
+    gpgpuForceOrder: config.gpgpuForceOrder,
+  }).graph, [config.gpgpuPipelineGraph, config.gpgpuParticleRulesLive, config.gpgpuForceOrder]);
+  const publishedInputs = React.useMemo(
+    () => collectPipelinePublishedInputs(pipelineGraph),
+    [pipelineGraph],
+  );
+  const handlePublishedValue = (name: string, value: number | boolean) => {
+    if (!embedControl) return;
+    const applied = applyPipelinePublishedInputValues(pipelineGraph, { [name]: value });
+    if (applied.applied.length === 0) return;
+    const saved = savePipelineGraphToConfig(applied.graph, {
+      attrNames: config.gpgpuAttrNames,
+      attrNames2: config.gpgpuAttrNames2,
+      attrExprs: config.gpgpuAttrExprs,
+      namedLists: parseNamedLists(config.gpgpuNamedLists),
+      namedTrees: parseNamedTrees(config.gpgpuNamedLists),
+    });
+    if (!saved.ok || !saved.patch) return;
+    const apply = embedControl.applyValue as (
+      key: keyof ParticleConfig,
+      v: ParticleConfig[keyof ParticleConfig],
+    ) => void;
+    apply('gpgpuPipelineGraph', saved.patch.gpgpuPipelineGraph);
+    apply('gpgpuParticleRulesLive', saved.patch.gpgpuParticleRulesLive);
+    apply('gpgpuForceOrder', saved.patch.gpgpuForceOrder);
+    if (saved.patch.gpgpuAttrNames) apply('gpgpuAttrNames', saved.patch.gpgpuAttrNames);
+    if (saved.patch.gpgpuAttrExprs) apply('gpgpuAttrExprs', saved.patch.gpgpuAttrExprs);
+  };
   React.useEffect(() => {
     if (!embedHandlersRef.current) return;
     const onMessage = (event: MessageEvent) => {
@@ -128,13 +173,25 @@ export const AppEmbedPlayer: React.FC<AppEmbedPlayerProps> = ({
           pointCloudCaptureRef={pointCloudCaptureRef}
         />
       </div>
-      {embedControl && userParameterDeclarations.length > 0 && (
-        <div className="absolute left-3 top-3 z-[90] max-h-[70vh] w-64 overflow-y-auto rounded-xl border border-white/10 bg-black/55 p-1 backdrop-blur-md [&>div]:mt-0">
-          <UserParametersPublicSurface
-            config={config}
-            updateConfig={((key: keyof ParticleConfig, value: ParticleConfig[typeof key]) =>
-              embedControl.applyValue(key, value as number | boolean | string)) as UpdateConfig}
-          />
+      {embedControl && (userParameterDeclarations.length > 0 || publishedInputs.inputs.length > 0) && (
+        <div className="absolute left-3 top-3 z-[90] flex max-h-[70vh] w-64 flex-col gap-2 overflow-y-auto">
+          {userParameterDeclarations.length > 0 && (
+            <div className="rounded-xl border border-white/10 bg-black/55 p-1 backdrop-blur-md [&>div]:mt-0">
+              <UserParametersPublicSurface
+                config={config}
+                updateConfig={((key: keyof ParticleConfig, value: ParticleConfig[typeof key]) =>
+                  embedControl.applyValue(key, value as number | boolean | string)) as UpdateConfig}
+              />
+            </div>
+          )}
+          {publishedInputs.inputs.length > 0 && (
+            <div className="rounded-xl border border-white/10 bg-black/55 px-3 py-2 backdrop-blur-md">
+              <PipelinePublishedInputsSurface
+                published={publishedInputs}
+                onChange={handlePublishedValue}
+              />
+            </div>
+          )}
         </div>
       )}
       <div className="absolute bottom-3 right-3 z-[90] flex items-center gap-1 rounded-full border border-white/15 bg-black/55 px-1.5 py-1 backdrop-blur-md">

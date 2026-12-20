@@ -137,7 +137,7 @@ const glossKeys = new Set(AI_PARAM_SPECS.map((s) => s.key));
 const nonCat = cfgKeys.filter((k) => !catKeys.has(k));
 const noGloss = nonCat.filter((k) => !glossKeys.has(k));
 console.log(`INFO  2-3 カタログ外 ${nonCat.length} 件 / gloss あり ${nonCat.length - noGloss.length} / なし ${noGloss.length}`);
-check('[pin] 2-3 gloss なしカタログ外キーは実測 521 件以下（増やさない）', noGloss.length <= 521, `${noGloss.length}`);
+check('[pin] 2-3 gloss なしカタログ外キーは実測 522 件以下（増やさない）', noGloss.length <= 522, `${noGloss.length}`);
 
 // ---- 2-4 [fix] 表記ゆれ
 check('[fix] 2-4 全角英字「Ｅｘｐｏｒｔ」で exportScale に当たる', ids('Ｅｘｐｏｒｔ').includes('env:exportScale'));

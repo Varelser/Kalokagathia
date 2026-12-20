@@ -71,6 +71,15 @@ interface PayloadRecord {
 }
 
 const payloadCache = new Map<string, string | null>();
+/**
+ * Keys whose payload IndexedDB provably holds: read back during
+ * hydration, migrated with a matching read-back, or written
+ * successfully since. The guarded startup prune
+ * (pruneOversizedMirroredPayloads) consults this set — never the cache
+ * alone — because the cache may serve a localStorage session fallback
+ * for a key IndexedDB does not hold (FIX-456 (c)).
+ */
+const idbHeldKeys = new Set<string>();
 let hydrationSettled = false;
 let idbAvailable = false;
 let hydrationPromise: Promise<boolean> | null = null;
@@ -167,20 +176,46 @@ function openDatabase(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-function idbGet(db: IDBDatabase, key: string): Promise<string | null> {
+export type IdbGetResult =
+  | { status: 'found'; value: string }
+  | { status: 'missing' }
+  | { status: 'error' };
+
+/**
+ * Reads one record, keeping "provably absent" ('missing') distinct
+ * from "could not be read" ('error'). The distinction matters wherever
+ * a null read used to be treated as proof of absence: a transient read
+ * failure must never authorise overwriting IndexedDB from the
+ * localStorage mirror (FIX-456 (a)).
+ */
+function idbGetDetailed(db: IDBDatabase, key: string): Promise<IdbGetResult> {
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(IDB_PAYLOAD_STORE, 'readonly');
       const request = tx.objectStore(IDB_PAYLOAD_STORE).get(key);
       request.onsuccess = () => {
         const record = request.result as PayloadRecord | undefined;
-        resolve(record && typeof record.value === 'string' ? record.value : null);
+        resolve(
+          record && typeof record.value === 'string'
+            ? { status: 'found', value: record.value }
+            : { status: 'missing' },
+        );
       };
-      request.onerror = () => resolve(null);
+      request.onerror = () => resolve({ status: 'error' });
     } catch {
-      resolve(null);
+      resolve({ status: 'error' });
     }
   });
+}
+
+function idbGet(db: IDBDatabase, key: string): Promise<string | null> {
+  // Collapses 'missing' and 'error' to null for callers that only need
+  // the value (read-back comparisons treat both as "not the value we
+  // wrote", which fails safe). Callers that decide whether IndexedDB
+  // may be overwritten must use idbGetDetailed instead.
+  return idbGetDetailed(db, key).then((result) =>
+    result.status === 'found' ? result.value : null,
+  );
 }
 
 function idbPut(db: IDBDatabase, key: string, value: string): Promise<boolean> {
@@ -226,19 +261,52 @@ export function ensureStorageHydration(): Promise<boolean> {
         const db = await openDatabase();
         if (db) {
           const migratedKeys: string[] = [];
+          const staged = new Map<string, string | null>();
+          let readFailed = false;
           for (const key of MIGRATED_PAYLOAD_KEYS) {
-            let value = await idbGet(db, key);
-            if (value === null) {
+            const read = await idbGetDetailed(db, key);
+            if (read.status === 'error') {
+              // A failed read proves nothing about what IndexedDB
+              // holds. Migrating on top of it could overwrite a newer
+              // IndexedDB payload with the stale localStorage mirror
+              // (FIX-456 (a)), so the whole attempt reports
+              // unavailable instead: nothing is staged into the cache,
+              // nothing is written, and the next
+              // ensureStorageHydration() call retries (MED-13 shape).
+              readFailed = true;
+              break;
+            }
+            let value: string | null = null;
+            if (read.status === 'found') {
+              value = read.value;
+              idbHeldKeys.add(key);
+            } else {
               const localValue = readLocalStorageRaw(key);
               if (localValue !== null) {
                 const written = await idbPut(db, key, localValue);
-                const readBack = written ? await idbGet(db, key) : null;
-                if (readBack === localValue) {
+                const readBack = written ? await idbGetDetailed(db, key) : null;
+                if (readBack && readBack.status === 'found' && readBack.value === localValue) {
                   value = localValue;
+                  idbHeldKeys.add(key);
                   migratedKeys.push(key);
+                } else {
+                  // The migration copy did not land. Serve the
+                  // localStorage value for this session instead of
+                  // caching null, which would have hidden an existing
+                  // payload behind a false "does not exist" for the
+                  // rest of the session. The key is NOT marked
+                  // migrated or IndexedDB-held, so the guarded prune
+                  // keeps the localStorage copy.
+                  value = localValue;
                 }
               }
             }
+            staged.set(key, value);
+          }
+          if (readFailed) {
+            throw new Error('storage hydration read failed');
+          }
+          for (const [key, value] of staged) {
             payloadCache.set(key, value);
           }
           available = true;
@@ -307,12 +375,19 @@ export function getHydratedPayload(key: string): string | null | undefined {
 // pre-hydration placeholder.
 let writeChain: Promise<void> = Promise.resolve();
 
-function enqueueWrite(task: () => Promise<void>): void {
-  writeChain = writeChain.then(task).catch(() => {
-    // Individual failures are handled inside each task; the chain itself
-    // must never stay rejected.
-  });
+function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+  const result = writeChain.then(task);
+  // Individual failures are handled inside each task; the chain itself
+  // must never stay rejected. The caller still receives the task's own
+  // promise, so write outcomes can be observed (FIX-456 (b)).
+  writeChain = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
 }
+
+export type PutStorageOutcome = 'idb' | 'unavailable' | 'failed';
 
 /**
  * Writes a payload to IndexedDB and (by default) mirrors it into
@@ -320,32 +395,52 @@ function enqueueWrite(task: () => Promise<void>): void {
  * cap are stored in IndexedDB only — that is the point of the migration.
  * When IndexedDB is unavailable, falls back to a direct localStorage
  * write with the legacy semantics of the former direct writers
- * (best-effort setItem, errors swallowed).
+ * (best-effort setItem, errors swallowed) and reports 'unavailable'.
+ *
+ * The returned promise reports the outcome (FIX-456 (b)): 'failed'
+ * means IndexedDB was usable but the write did not land. In that case
+ * the localStorage mirror is deliberately NOT updated — mirroring a
+ * value IndexedDB does not hold would leave a newer value where the
+ * read path (IndexedDB first) can never see it — and the cache keeps
+ * naming the previous durable value. Callers that ignore the promise
+ * keep the old fire-and-forget behaviour; the write order through the
+ * shared chain is unchanged.
  */
-export function putStoragePayload(key: string, value: string, options?: { mirror?: boolean }): void {
-  if (typeof window === 'undefined') return;
+export function putStoragePayload(
+  key: string,
+  value: string,
+  options?: { mirror?: boolean },
+): Promise<PutStorageOutcome> {
+  if (typeof window === 'undefined') return Promise.resolve('unavailable');
   const mirror = options?.mirror !== false;
-  enqueueWrite(async () => {
-    const available = await ensureStorageHydration();
-    if (available) {
-      const db = await openDatabase();
-      if (db) {
-        // The cache is the authoritative read path once hydration has
-        // settled, so it may only name values IndexedDB actually
-        // holds: update it after the write succeeds, never before.
-        // A failed write leaves the previous durable value cached
-        // instead of poisoning this session's reads with a value
-        // that was never stored.
-        const written = await idbPut(db, key, value);
-        if (written) {
-          payloadCache.set(key, value);
-        }
+  return enqueueWrite(async (): Promise<PutStorageOutcome> => {
+    try {
+      const available = await ensureStorageHydration();
+      if (!available) {
+        if (mirror) writeLocalStorageRaw(key, value);
+        return 'unavailable';
       }
+      const db = await openDatabase();
+      if (!db) {
+        if (mirror) writeLocalStorageRaw(key, value);
+        return 'unavailable';
+      }
+      // The cache is the authoritative read path once hydration has
+      // settled, so it may only name values IndexedDB actually
+      // holds: update it after the write succeeds, never before.
+      // A failed write leaves the previous durable value cached
+      // instead of poisoning this session's reads with a value
+      // that was never stored.
+      const written = await idbPut(db, key, value);
+      if (!written) return 'failed';
+      payloadCache.set(key, value);
+      idbHeldKeys.add(key);
       if (mirror && value.length <= LS_MIRROR_MAX_CHARS) {
         writeLocalStorageRaw(key, value);
       }
-    } else if (mirror) {
-      writeLocalStorageRaw(key, value);
+      return 'idb';
+    } catch {
+      return 'failed';
     }
   });
 }
@@ -383,10 +478,45 @@ export async function writePayloadVerifiedDetailed(key: string, value: string): 
   // the read-back comparison would let a failed write poison this
   // session's reads with a value IndexedDB does not hold.
   payloadCache.set(key, value);
+  idbHeldKeys.add(key);
   if (value.length <= LS_MIRROR_MAX_CHARS) {
     writeLocalStorageRaw(key, value);
   }
   return 'idb';
+}
+
+/**
+ * Removes oversized localStorage copies of migrated payloads — the
+ * startup prune index.tsx used to run unconditionally at module load.
+ * A localStorage copy may only be removed once IndexedDB provably
+ * holds that payload (hydration settled with IndexedDB available and
+ * the key is in idbHeldKeys): before migration, the localStorage copy
+ * can be the ONLY copy of a legitimate oversized payload, and deleting
+ * it would destroy the payload before it is ever migrated
+ * (FIX-456 (c)). Returns the number of copies removed.
+ */
+export function pruneOversizedMirroredPayloads(
+  keys: readonly string[],
+  maxChars: number = LOCAL_STORAGE_PAYLOAD_MAX_CHARS,
+): number {
+  if (typeof window === 'undefined' || !hydrationSettled || !idbAvailable) {
+    return 0;
+  }
+  let removed = 0;
+  for (const key of keys) {
+    if (!idbHeldKeys.has(key)) continue;
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (raw && raw.length > maxChars) {
+        console.warn(`Removing oversized localStorage payload for ${key}.`);
+        window.localStorage.removeItem(key);
+        removed += 1;
+      }
+    } catch (error) {
+      console.warn(`Failed to inspect ${key}:`, error);
+    }
+  }
+  return removed;
 }
 
 /**

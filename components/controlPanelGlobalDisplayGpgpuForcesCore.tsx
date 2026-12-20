@@ -865,6 +865,16 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
   updateConfig,
 }) => {
   const t = useT();
+  // XP §3 wind mass/size link (unit xp3-wind-mass): the slot
+  // picker for the wind section (same plain form as the
+  // Speed / Drag / Spin section's).
+  const windMassSlotOptions = [
+    { label: 'OFF', val: '-1' },
+    { label: 'Slot 1', val: '0' },
+    { label: 'Slot 2', val: '1' },
+    { label: 'Slot 3', val: '2' },
+    { label: 'Slot 4', val: '3' },
+  ];
   return (
   <>
     {/* N-Body */}
@@ -1422,6 +1432,9 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
             {t('global.gpgpuForcesCore.windVolumeNote')}
           </div>
         </>
+      )}
+      {(config.gpgpuWindEnabled || config.gpgpuWindVolumeEnabled) && (
+        <AttrSelect label={t('global.gpgpuForcesCore.windMassSlot')} value={String(config.gpgpuWindMassSlot)} options={windMassSlotOptions} onChange={(v) => updateConfig('gpgpuWindMassSlot', Number(v))} />
       )}
     </div>
 

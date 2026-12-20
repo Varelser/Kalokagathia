@@ -657,6 +657,89 @@ export function resolvePipelineInputListValue(
   return pipelineInputListValues(params)[resolvePipelineInputListIndex(params)];
 }
 
+// ---------------------------------------------------------------------------
+// Authoring defaults for input parameter nodes (unit
+// gh-input-params): the palette needs a valid starting shape
+// for the three input kinds — validation requires a name —
+// and the inspector edits the list choices as text.
+// ---------------------------------------------------------------------------
+
+/** Base names for freshly authored input nodes, per kind.
+ *  The name is an interface (it is what published inputs are
+ *  addressed by), so the base is kind-shaped and the numeric
+ *  suffix keeps it unique within the document. */
+const PIPELINE_INPUT_NAME_BASES: Readonly<Record<string, string>> = {
+  'input-number': 'inputNumber',
+  'input-toggle': 'inputToggle',
+  'input-list': 'inputList',
+};
+
+/** True for the three input parameter node kinds. */
+export function isPipelineInputNodeKind(kind: string): boolean {
+  return kind in PIPELINE_INPUT_NAME_BASES;
+}
+
+/**
+ * The initial params the palette passes when an input
+ * parameter node is added from the screen: a unique name
+ * (the kind's base, then base2, base3, ... against the names
+ * already used by input nodes in the graph) plus the kind's
+ * minimal valid shape — a number gets the unit range with
+ * default at its minimum, a toggle defaults to off, a list
+ * gets two choices with the first selected. Returns
+ * undefined for any other kind (the caller passes no params,
+ * as before). The result always passes validation; the
+ * author renames and retunes the node in the inspector.
+ */
+export function pipelineInputNodeDefaultParams(
+  graph: PipelineGraph,
+  kind: string,
+): Record<string, unknown> | undefined {
+  const base = PIPELINE_INPUT_NAME_BASES[kind];
+  if (!base) return undefined;
+  const taken = new Set<string>();
+  for (const node of graph.nodes) {
+    if (!isPipelineInputNodeKind(node.kind)) continue;
+    const name = node.params?.name;
+    if (typeof name === 'string') taken.add(name);
+  }
+  let name = base;
+  let n = 2;
+  while (taken.has(name)) {
+    name = `${base}${n}`;
+    n += 1;
+  }
+  if (kind === 'input-number') return { name, min: 0, max: 1, default: 0 };
+  if (kind === 'input-toggle') return { name, default: false };
+  return { name, values: [0, 1], default: 0 };
+}
+
+/**
+ * Parse the inspector's text form of an input-list node's
+ * choices: numbers separated by commas and/or whitespace.
+ * Returns null when the text holds no usable list (empty,
+ * a non-numeric token, or more than the validation cap) —
+ * the caller keeps the stored choices in that case.
+ */
+export function parsePipelineInputListValuesText(text: string): number[] | null {
+  const tokens = text.split(/[\s,]+/).filter((token) => token.length > 0);
+  if (tokens.length === 0 || tokens.length > 64) return null;
+  const values: number[] = [];
+  for (const token of tokens) {
+    const value = Number(token);
+    if (!Number.isFinite(value)) return null;
+    values.push(value);
+  }
+  return values;
+}
+
+/** The text form of an input-list node's choices. */
+export function formatPipelineInputListValuesText(
+  values: readonly number[],
+): string {
+  return values.join(', ');
+}
+
 export interface PipelineGraphMapperForm {
   /** Normalized free-curve knots (t in [0, 1], sorted, unique). */
   knots: readonly FreeCurvePoint[];

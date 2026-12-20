@@ -4,13 +4,20 @@ import type { ParticleConfig } from '../types';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { SectionTitle } from './controlPanelPlayTabShared';
 import {
+  formatPipelineInputListValuesText,
+  isPipelineInputNodeKind,
+  parsePipelineInputListValuesText,
+  pipelineInputListValues,
+  pipelineInputNodeDefaultParams,
   pipelineNodeDefinition,
   pipelineNodePorts,
+  resolvePipelineInputListIndex,
   PIPELINE_NODE_DEFINITIONS,
   type PipelineConversionProposal,
   type PipelineGraph,
   type PipelineGraphNode,
 } from '../lib/pipelineGraph';
+import { PipelinePublishedInputsSurface } from './controlPanelPipelinePublishedInputs';
 import { t, useT } from '../lib/i18n';
 import { GPGPU_FORCE_CHUNK_NAMES } from '../lib/gpgpuForceOrder';
 import {
@@ -526,7 +533,11 @@ export const PipelineCanvasSection: React.FC<{
       ? { chunk: GPGPU_FORCE_CHUNK_NAMES.find((name) => !graph.nodes.some((n) => n.params?.chunk === name)) ?? 'wind' }
       : paletteKind === 'expression'
         ? { expr: '' }
-        : undefined;
+        // Input parameter nodes (unit gh-input-params):
+        // validation requires a name, so the palette passes
+        // the kind's default params with a unique name —
+        // without them the add was refused outright.
+        : pipelineInputNodeDefaultParams(graph, paletteKind);
     const result = addPipelineNode(graph, paletteKind, params ? { params } : undefined);
     if (!result) {
       setStatus(t('graph.pipeline.nodeAddFailed'));
@@ -619,6 +630,53 @@ export const PipelineCanvasSection: React.FC<{
     setSelectedIds([]);
     setSelectedId(null);
     commit(next, t('graph.pipeline.exploded', { label }));
+  };
+
+  // -- input node authoring (unit gh-input-params) ----------------------------
+  // The inspector's editor for the three input kinds: every
+  // field writes the node's params through updatePipelineNode
+  // (validation refuses a bad name / range / choice list
+  // wholesale) and the one save path. A refused edit keeps
+  // the stored params and says so in the status line.
+  const handleInputParamsEdit = (patch: Record<string, unknown>, removeKeys: readonly string[] = []) => {
+    if (!selected) return;
+    const params: Record<string, unknown> = { ...selected.params, ...patch };
+    for (const key of removeKeys) delete params[key];
+    const next = updatePipelineNode(graph, selected.id, { params });
+    if (!next) {
+      setStatus(t('graph.pipeline.inputEditFailed'));
+      return;
+    }
+    commit(next, t('graph.pipeline.inputChanged'));
+  };
+
+  /** One numeric params field of the input inspector
+   *  (uncontrolled, committed on blur — the published
+   *  surface's number-field discipline). An emptied field
+   *  unsets the key, so resolution falls back as designed. */
+  const inputParamNumberField = (
+    node: PipelineGraphNode,
+    keyName: 'min' | 'max' | 'default' | 'value',
+    aria: string,
+  ) => {
+    const params = node.params ?? {};
+    return (
+      <input type="number" step="any"
+        key={`${node.id}:${keyName}:${String(params[keyName] ?? '')}`}
+        defaultValue={typeof params[keyName] === 'number' ? String(params[keyName] as number) : ''}
+        aria-label={aria} disabled={isPublicLibrary}
+        onBlur={(event) => {
+          const text = event.target.value.trim();
+          if (text === '') {
+            if (params[keyName] !== undefined) handleInputParamsEdit({}, [keyName]);
+            return;
+          }
+          const v = Number(text);
+          if (Number.isFinite(v) && v !== params[keyName]) handleInputParamsEdit({ [keyName]: v });
+        }}
+        className="w-20 rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40"
+      />
+    );
   };
 
   // -- published inputs (unit GRAPH-SURFACE, on B-γ's pure functions) --------
@@ -1071,61 +1129,18 @@ export const PipelineCanvasSection: React.FC<{
         </div>
       )}
 
-      {!graphWindowOpen && publishedInputs.inputs.length > 0 && (
+      {/* Published inputs stay reachable while the graph
+          window is open (unit gh-input-params): the window
+          edits the same graph through the bridge, and values
+          written here go through the one save path and echo
+          to the window as slices. */}
+      {publishedInputs.inputs.length > 0 && (
         <div className="mt-3 rounded border border-white/10 px-3 py-2">
-          <p className="text-[10px] uppercase tracking-widest text-white/40 mb-2">
-            {t('graph.pipeline.publishedHeading')}
-          </p>
-          <div className="flex flex-col gap-1.5">
-            {publishedInputs.inputs.map((input) => (
-              <div key={input.nodeId} className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] text-white/85">{input.name}</span>
-                <span className="text-[9px] text-white/30">{input.label}</span>
-                {input.group && <span className="text-[9px] text-white/30">{input.group}</span>}
-                {input.kind === 'number' && typeof input.min === 'number' && typeof input.max === 'number' && (
-                  <input type="range" min={input.min} max={input.max} step={input.integer ? 1 : 'any'}
-                    value={typeof input.value === 'number' ? input.value : 0}
-                    disabled={isPublicLibrary} aria-label={input.name}
-                    onChange={(event) => handlePublishedValue(input.name, Number(event.target.value))}
-                    className="w-32 accent-white"
-                  />
-                )}
-                {input.kind === 'number' && (
-                  <input type="number" min={input.min} max={input.max} step={input.integer ? 1 : 'any'}
-                    key={`${input.nodeId}:${String(input.value)}`}
-                    defaultValue={typeof input.value === 'number' ? input.value : 0}
-                    disabled={isPublicLibrary} aria-label={input.name}
-                    onBlur={(event) => {
-                      const v = Number(event.target.value);
-                      if (Number.isFinite(v) && v !== input.value) handlePublishedValue(input.name, v);
-                    }}
-                    className="w-24 rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40"
-                  />
-                )}
-                {input.kind === 'toggle' && (
-                  <input type="checkbox" checked={input.value === true}
-                    disabled={isPublicLibrary} aria-label={input.name}
-                    onChange={(event) => handlePublishedValue(input.name, event.target.checked)}
-                    className="h-3.5 w-3.5 accent-white"
-                  />
-                )}
-                {input.kind === 'list' && (
-                  <select value={String(input.value)} disabled={isPublicLibrary} aria-label={input.name}
-                    onChange={(event) => handlePublishedValue(input.name, Number(event.target.value))}
-                    className="rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80">
-                    {(input.values ?? []).map((choice) => (
-                      <option key={choice} value={String(choice)} className="bg-neutral-900">{choice}</option>
-                    ))}
-                  </select>
-                )}
-              </div>
-            ))}
-            {publishedInputs.problems.map((problem, i) => (
-              <p key={i} className="text-[10px] text-amber-200/70">
-                {t('graph.pipeline.publishedProblem', { name: problem.name ?? problem.nodeId ?? '', reason: problem.reason })}
-              </p>
-            ))}
-          </div>
+          <PipelinePublishedInputsSurface
+            published={publishedInputs}
+            disabled={isPublicLibrary}
+            onChange={handlePublishedValue}
+          />
         </div>
       )}
 
@@ -1185,6 +1200,122 @@ export const PipelineCanvasSection: React.FC<{
                 onBlur={() => commit(graph, t('graph.pipeline.panelTextChanged'))}
                 className="w-full bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40 disabled:opacity-40"
               />
+            )}
+            {isPipelineInputNodeKind(selected.kind) && (
+              <>
+                <input type="text"
+                  key={`${selected.id}:name:${String(selected.params?.name ?? '')}`}
+                  defaultValue={String(selected.params?.name ?? '')}
+                  aria-label={t('graph.pipeline.inputNameAria')}
+                  placeholder={t('graph.pipeline.inputNamePlaceholder')} disabled={isPublicLibrary}
+                  onBlur={(event) => {
+                    const name = event.target.value.trim();
+                    if (name !== '' && name !== selected.params?.name) handleInputParamsEdit({ name });
+                  }}
+                  className="w-36 rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40"
+                />
+                <label className="flex items-center gap-1 text-[10px] text-white/60">
+                  <input type="checkbox" checked={selected.params?.published === true}
+                    disabled={isPublicLibrary} aria-label={t('graph.pipeline.inputPublishedLabel')}
+                    onChange={(event) => handleInputParamsEdit({ published: event.target.checked })}
+                    className="h-3.5 w-3.5 accent-white" />
+                  {t('graph.pipeline.inputPublishedLabel')}
+                </label>
+                <input type="text"
+                  key={`${selected.id}:group:${String(selected.params?.group ?? '')}`}
+                  defaultValue={typeof selected.params?.group === 'string' ? selected.params.group : ''}
+                  aria-label={t('graph.pipeline.inputGroupAria')}
+                  placeholder={t('graph.pipeline.inputGroupPlaceholder')} disabled={isPublicLibrary}
+                  onBlur={(event) => {
+                    const group = event.target.value.trim();
+                    if (group === '') {
+                      if (selected.params?.group !== undefined) handleInputParamsEdit({}, ['group']);
+                      return;
+                    }
+                    if (group !== selected.params?.group) handleInputParamsEdit({ group });
+                  }}
+                  className="w-28 rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40"
+                />
+              </>
+            )}
+            {selected.kind === 'input-number' && (
+              <>
+                <span className="flex items-center gap-1">
+                  <span className="text-[9px] text-white/40">{t('graph.pipeline.inputMinAria')}</span>
+                  {inputParamNumberField(selected, 'min', t('graph.pipeline.inputMinAria'))}
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="text-[9px] text-white/40">{t('graph.pipeline.inputMaxAria')}</span>
+                  {inputParamNumberField(selected, 'max', t('graph.pipeline.inputMaxAria'))}
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="text-[9px] text-white/40">{t('graph.pipeline.inputDefaultAria')}</span>
+                  {inputParamNumberField(selected, 'default', t('graph.pipeline.inputDefaultAria'))}
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="text-[9px] text-white/40">{t('graph.pipeline.inputValueAria')}</span>
+                  {inputParamNumberField(selected, 'value', t('graph.pipeline.inputValueAria'))}
+                </span>
+                <label className="flex items-center gap-1 text-[10px] text-white/60">
+                  <input type="checkbox" checked={selected.params?.integer === true}
+                    disabled={isPublicLibrary} aria-label={t('graph.pipeline.inputIntegerLabel')}
+                    onChange={(event) => handleInputParamsEdit({ integer: event.target.checked })}
+                    className="h-3.5 w-3.5 accent-white" />
+                  {t('graph.pipeline.inputIntegerLabel')}
+                </label>
+              </>
+            )}
+            {selected.kind === 'input-toggle' && (
+              <>
+                <label className="flex items-center gap-1 text-[10px] text-white/60">
+                  <input type="checkbox" checked={selected.params?.default === true}
+                    disabled={isPublicLibrary} aria-label={t('graph.pipeline.inputDefaultAria')}
+                    onChange={(event) => handleInputParamsEdit({ default: event.target.checked })}
+                    className="h-3.5 w-3.5 accent-white" />
+                  {t('graph.pipeline.inputDefaultAria')}
+                </label>
+                <label className="flex items-center gap-1 text-[10px] text-white/60">
+                  <input type="checkbox" checked={selected.params?.value === true}
+                    disabled={isPublicLibrary} aria-label={t('graph.pipeline.inputValueAria')}
+                    onChange={(event) => handleInputParamsEdit({ value: event.target.checked })}
+                    className="h-3.5 w-3.5 accent-white" />
+                  {t('graph.pipeline.inputValueAria')}
+                </label>
+              </>
+            )}
+            {selected.kind === 'input-list' && (
+              <>
+                <input type="text"
+                  key={`${selected.id}:values:${formatPipelineInputListValuesText(pipelineInputListValues(selected.params))}`}
+                  defaultValue={formatPipelineInputListValuesText(pipelineInputListValues(selected.params))}
+                  aria-label={t('graph.pipeline.inputValuesAria')}
+                  placeholder={t('graph.pipeline.inputValuesPlaceholder')} disabled={isPublicLibrary}
+                  onBlur={(event) => {
+                    const values = parsePipelineInputListValuesText(event.target.value);
+                    if (!values) {
+                      setStatus(t('graph.pipeline.inputEditFailed'));
+                      return;
+                    }
+                    handleInputParamsEdit({ values });
+                  }}
+                  className="w-44 rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40"
+                />
+                <span className="flex items-center gap-1">
+                  <span className="text-[9px] text-white/40">{t('graph.pipeline.inputDefaultAria')}</span>
+                  {inputParamNumberField(selected, 'default', t('graph.pipeline.inputDefaultAria'))}
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="text-[9px] text-white/40">{t('graph.pipeline.inputValueAria')}</span>
+                  <select value={String(resolvePipelineInputListIndex(selected.params))}
+                    aria-label={t('graph.pipeline.inputValueAria')} disabled={isPublicLibrary}
+                    onChange={(event) => handleInputParamsEdit({ value: Number(event.target.value) })}
+                    className="rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80">
+                    {pipelineInputListValues(selected.params).map((choice, i) => (
+                      <option key={i} value={String(i)} className="bg-neutral-900">{choice}</option>
+                    ))}
+                  </select>
+                </span>
+              </>
             )}
             {selected.kind === 'rule-box' && !openBoxes.includes(selected.id) && (
               <button onClick={() => toggleBox(selected.id, true)} className={smallButtonClass}>{t('graph.pipeline.openBoxButton')}</button>

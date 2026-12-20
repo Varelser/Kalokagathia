@@ -34,6 +34,7 @@ import { resolveEmitLightPos } from '../lib/gpgpuLightUnits';
 import { meanderStandaloneActive } from '../lib/gpgpuMeander';
 import { COLUMN_TEX_WIDTH, FIELD_COLUMN_LAYOUT, fieldGroupGateActive, fieldInstancesExtended, fieldLayerSlotAttrActive } from '../lib/gpgpuFieldInstances';
 import { b3SlotAttrActive, resolveRelDrag, resolveTargetSpeed, targetSpeedActive } from '../lib/gpgpuSpeedDragSpin';
+import { resolveWindMass, windMassActive } from '../lib/gpgpuWindMass';
 import { getColumnSupply, resolvePathAsset, steerPathAssetSlotAttrStands } from '../lib/gpgpuPathAssets';
 import { resolvePathFollow } from '../lib/gpgpuPathFollow';
 import { getFlowFieldTexture, resolveNoiseFieldDomainRadius } from '../lib/mapSourceSupply';
@@ -2016,6 +2017,12 @@ export function runSimulationPasses(args: {
     if (fu.uRelDragWindVel) (fu.uRelDragWindVel.value as THREE.Vector3).set(relDrag.windVel.x, relDrag.windVel.y, relDrag.windVel.z);
     if (fu.uRelDragRate) fu.uRelDragRate.value = relDrag.rate;
     if (fu.uRelDragSlot) fu.uRelDragSlot.value = relDrag.slot;
+    // Wind mass/size link (XP §3, unit xp3-wind-mass): the
+    // resolved slot from lib/gpgpuWindMass. The uniform
+    // exists only in the variant string; the entry is inert
+    // otherwise.
+    const windMass = resolveWindMass(config);
+    if (fu.uWindMassSlot) fu.uWindMassSlot.value = windMass.slot;
     const targetSpeed = resolveTargetSpeed(config);
     if (fu.uTargetSpeed) fu.uTargetSpeed.value = targetSpeed.speed;
     if (fu.uTargetSpeedBlend) fu.uTargetSpeedBlend.value = targetSpeed.blend;
@@ -2189,7 +2196,7 @@ export function runSimulationPasses(args: {
     // chunks read it through attrData, so it is an
     // uAttrEnabled consumer of its own.
     const steerPathAssetAttrActive = steerPathAssetSlotAttrStands(config);
-    if (velSimMat.uniforms.uAttrEnabled) velSimMat.uniforms.uAttrEnabled.value = !!attrTex && (attrConsumers.forceActive || attrConsumers.groupActive || attrConsumers.steerStateActive || particleRulesActive || fieldLayerSlotAttrActive(config) || b3SlotAttrActive(config) || fieldGroupGateActive(config) || localTime.active || pathFollowAttachAttrActive || steerPathAssetAttrActive);
+    if (velSimMat.uniforms.uAttrEnabled) velSimMat.uniforms.uAttrEnabled.value = !!attrTex && (attrConsumers.forceActive || attrConsumers.groupActive || attrConsumers.steerStateActive || particleRulesActive || fieldLayerSlotAttrActive(config) || b3SlotAttrActive(config) || windMassActive(config) || fieldGroupGateActive(config) || localTime.active || pathFollowAttachAttrActive || steerPathAssetAttrActive);
     if (velSimMat.uniforms.uAttrForceEnabled) velSimMat.uniforms.uAttrForceEnabled.value = !!attrTex && attrConsumers.forceActive;
     if (velSimMat.uniforms.uAttrForceSlot) velSimMat.uniforms.uAttrForceSlot.value = normalizeAttrSlot(config.gpgpuAttrForceSlot);
     if (velSimMat.uniforms.uAttrForceAmount) velSimMat.uniforms.uAttrForceAmount.value = Math.max(0, Math.min(1, config.gpgpuAttrForceAmount ?? 1));

@@ -628,6 +628,16 @@ export interface ParticleConfigGpgpu {
   gpgpuWindVolumeZ: number;
   gpgpuWindVolumeRadius: number;
   gpgpuWindVolumeStrength: number;
+  // XP §3 wind mass/size link (unit xp3-wind-mass): the
+  // attribute slot whose per-particle value multiplies the
+  // wind's effect (the global wind and the wind volume).
+  // The named attributes carry the supply (a mass / size
+  // column, an expression, the radius source); the wind
+  // side is only the receiver, following the relative-drag
+  // slot discipline (lib/gpgpuWindMass.ts). -1 (the
+  // default) = no modulation: the velocity pass is
+  // verbatim legacy.
+  gpgpuWindMassSlot: number;
   // Field instances + layers (Grammar 2.0 stage 2, B1):
   // serialised JSON lists (lib/gpgpuFieldInstances.ts) — placed
   // vortex / well / wind instances with position, radius and

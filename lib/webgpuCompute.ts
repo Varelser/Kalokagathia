@@ -4635,8 +4635,23 @@ const VEL_UNIFORM_BYTES = 816;
 const POS_UNIFORM_BYTES = 128;
 
 // The device of the latest initWebGPUCompute call; only it
-// reports device-health events (audit fix 2).
+// reports device-health events (audit fix 2). Ownership
+// follows CALL order, not acquisition-completion order
+// (#458): init is async, so a superseded init can finish
+// acquiring its device after the init that replaced it.
+// Letting that late completion claim the slot would silence
+// the live device — the runtime adopts the latest-called
+// init's device, and the stale state is destroyed when it
+// lands, which then released this reference to null — so
+// the live device's lost / uncaptured-error handlers would
+// fail the identity check for the rest of the session.
 let latestWebgpuDevice: GPUDevice | null = null;
+// Entry sequence of the init call that currently owns
+// latestWebgpuDevice. The sequence is kept when the owner
+// is destroyed and the reference released, so an even older
+// init still in flight cannot claim the empty slot either.
+let latestWebgpuDeviceSeq = 0;
+let webgpuInitSeq = 0;
 
 /** The latest initialised device (null after it is destroyed).
  * Exposed for diagnostics and for the lazy-init unit's tests. */
@@ -4662,6 +4677,7 @@ export async function initWebGPUCompute(
   morphNormalData?: Float32Array | null,
 ): Promise<WebGPUComputeState | null> {
   webgpuInitCallCount++;
+  const initSeq = ++webgpuInitSeq;
   if (!navigator.gpu) return null;
   let adapter: GPUAdapter | null;
   try {
@@ -4743,7 +4759,13 @@ export async function initWebGPUCompute(
   // uncaptured GPU error must not fail silently. Only the
   // most recently initialised device reports — older devices
   // from previous seeds are expected to go away quietly.
-  latestWebgpuDevice = device;
+  // The claim is by call order (#458): a superseded init
+  // whose acquisition finishes late does not take the slot
+  // from the device the runtime adopted.
+  if (initSeq > latestWebgpuDeviceSeq) {
+    latestWebgpuDevice = device;
+    latestWebgpuDeviceSeq = initSeq;
+  }
   // Stage-2 audit C2: create the timestamp-query step timer now
   // that the device exists. Null on devices without the feature;
   // either way nothing is timed until the ?diag=1 surface arms it.

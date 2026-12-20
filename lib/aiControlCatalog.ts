@@ -391,6 +391,7 @@ const NUMS: NumDef[] = [
   ['gpgpuWindVolumeZ', '風ボリュームの中心Z'],
   ['gpgpuWindVolumeRadius', '風ボリュームの半径'],
   ['gpgpuWindVolumeStrength', '風ボリュームの強さ倍率'],
+  ['gpgpuWindMassSlot', '風の質量・サイズ連動の属性スロット（-1=なし。スロット値が全体風と風ボリュームの効きを粒子ごとに乗算、XP §3）'],
   ['gpgpuFieldInstances', '場インスタンス列（JSON: 位置・半径・強さを持つ渦／ウェル／風ボリュームの複数配置。空=無効で従来同一、文法2.0第2段B1）'],
   ['gpgpuFieldLayers', '場レイヤー列（JSON: 場インスタンスの集合＋重み＋属性スロット変調、文法2.0第2段B1）'],
   ['gpgpuTargetSpeed', '目標速度（速度パスの末尾で速さの絶対値をこの値へ寄せる。0=無効で従来同一、文法2.0第2段B3）'],

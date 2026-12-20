@@ -155,7 +155,7 @@ check('(3) AI_UNSOURCED_RANGE_KEYS is exactly the measured residual set (34)',
   JSON.stringify([...unsourced].sort()) === JSON.stringify(EXPECTED_UNSOURCED),
   `got ${unsourced.length}: ${[...unsourced].sort().slice(0, 5).join(', ')}`);
 check('(3) catalog size is unchanged (no spec dropped)',
-  M.AI_PARAM_SPECS.length === 1357, `length=${M.AI_PARAM_SPECS.length}`);
+  M.AI_PARAM_SPECS.length === 1358, `length=${M.AI_PARAM_SPECS.length}`); // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 1,357 -> 1,358 specs (AI catalog absorption of gpgpuWindMassSlot)
 {
   const v = M.validateAiPatch({ gpgpuLight2Radius: 5 }, { gpgpuLight2Radius: 0 });
   check('(3) validateAiPatch rejects a numeric patch for an unsourced key',

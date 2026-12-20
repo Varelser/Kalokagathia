@@ -10,6 +10,7 @@ import { parseAttrPointCloudBin } from '../lib/attrPointCloudBin';
 import { buildSplatColumns, setSplatColumns, useSplatColumns } from '../lib/gpgpuSplatColumns';
 import { classifySplatSpzFailure, parseGaussianSplatFileAsync, SPLAT_INGEST_MAX_SPLATS } from '../lib/gaussianSplatIngest';
 import { destroyStreamedSplatSession, startStreamedSplatSession } from '../lib/gaussianSplatStream';
+import { splatLoadGate } from '../lib/splatLoadGate';
 import {
   loadPointCacheFromFiles,
   setPointCache,
@@ -440,12 +441,30 @@ export const DataSourceSection: React.FC<{
   // monochrome SH path consumes. Binary content cannot ride
   // the text state, so registration happens here, at
   // file-pick time (the BIN dispatch's shape).
-  const registerSplatGaussian = async (buffer: ArrayBuffer, fileName: string) => {
+  const registerSplatGaussian = async (buffer: ArrayBuffer, fileName: string, requestToken: number) => {
     if (isPublicLibrary) {
       setStatus(t('play.tools.publicBuildUnavailable'));
       return;
     }
-    const columns = await parseGaussianSplatFileAsync(buffer, fileName);
+    // #457: the parse below completes at an uncontrolled
+    // time. While it runs, the user may start a stream, pick
+    // another file, or clear the store — each of those takes
+    // or invalidates the splat load gate's newest token. The
+    // completion (publish / stream destroy / failure display)
+    // applies only while this load is still the current
+    // request; a superseded completion drops silently
+    // instead of destroying the newer stream or republishing
+    // over the newer state.
+    let columns: Awaited<ReturnType<typeof parseGaussianSplatFileAsync>> = null;
+    try {
+      columns = await parseGaussianSplatFileAsync(buffer, fileName);
+    } catch {
+      // A rejecting parse (e.g. a codec throw) is a failed
+      // load, not an unhandled rejection: it lands in the
+      // same failure display as a null parse below.
+      columns = null;
+    }
+    if (!splatLoadGate.isCurrent(requestToken)) return;
     if (!columns) {
       // The positively identifiable failures get their own
       // messages (the Streamed SOG reason-code shape): an SPZ
@@ -453,7 +472,8 @@ export const DataSourceSection: React.FC<{
       // file of a newer form, not a corrupt file, and a
       // version 4 file in a browser that cannot run its codec
       // is a browser limitation, not a bad file either.
-      const spzFailure = /\.spz$/i.test(fileName) ? await classifySplatSpzFailure(buffer) : null;
+      const spzFailure = /\.spz$/i.test(fileName) ? await classifySplatSpzFailure(buffer).catch(() => null) : null;
+      if (!splatLoadGate.isCurrent(requestToken)) return;
       if (spzFailure) {
         setStatus(spzFailure.reason === 'browser-unsupported'
           ? t('play.tools.dataSplatSpzV4BrowserUnsupported')
@@ -485,17 +505,29 @@ export const DataSourceSection: React.FC<{
     }
     const url = streamUrl.trim();
     if (!url) return;
+    // A stream start is the newest splat request (#457): a
+    // file load still parsing must not complete over it, and
+    // this session's own status callbacks stop applying once
+    // a newer request (a file load, another stream, a clear)
+    // supersedes it.
+    const requestToken = splatLoadGate.begin();
     const session = startStreamedSplatSession({
       url,
       budget: config.gpgpuSplatStreamBudget,
-      onPublish: (count) => setStatus(
-        t('play.tools.dataSplatStreamRegistered', { count: count.toLocaleString() }),
-      ),
-      onError: (reason) => setStatus(
-        reason === 'retained-cap'
-          ? t('play.tools.dataSplatStreamCapExceeded')
-          : t('play.tools.dataSplatStreamFailed'),
-      ),
+      onPublish: (count) => {
+        if (splatLoadGate.isCurrent(requestToken)) {
+          setStatus(t('play.tools.dataSplatStreamRegistered', { count: count.toLocaleString() }));
+        }
+      },
+      onError: (reason) => {
+        if (splatLoadGate.isCurrent(requestToken)) {
+          setStatus(
+            reason === 'retained-cap'
+              ? t('play.tools.dataSplatStreamCapExceeded')
+              : t('play.tools.dataSplatStreamFailed'),
+          );
+        }
+      },
     });
     void session.load();
   };
@@ -593,19 +625,34 @@ export const DataSourceSection: React.FC<{
           onChange={(event) => {
             const file = event.target.files?.[0];
             if (!file) return;
+            // #457: every read in this handler carries a
+            // .catch into the matching failure display — a
+            // rejected read used to vanish without a trace.
             if (/\.bin$/i.test(file.name)) {
-              void file.arrayBuffer().then((buffer) => registerAttrCloudBin(buffer));
+              void file.arrayBuffer().then((buffer) => registerAttrCloudBin(buffer)).catch(() => {
+                setStatus(t('play.tools.dataBinReadFailed'));
+              });
               event.target.value = '';
               return;
             }
             if (/\.(ply|glb|spz|sog)$/i.test(file.name)) {
-              void file.arrayBuffer().then((buffer) => void registerSplatGaussian(buffer, file.name));
+              // The request starts at pick time, so a read
+              // that lands after a newer action is already
+              // superseded when the registration begins.
+              const requestToken = splatLoadGate.begin();
+              void file.arrayBuffer().then((buffer) => void registerSplatGaussian(buffer, file.name, requestToken)).catch(() => {
+                if (splatLoadGate.isCurrent(requestToken)) {
+                  setStatus(t('play.tools.dataSplatReadFailed', { max: SPLAT_INGEST_MAX_SPLATS.toLocaleString() }));
+                }
+              });
               event.target.value = '';
               return;
             }
             void file.text().then((content) => {
               setText(content);
               analyze(content);
+            }).catch(() => {
+              setStatus(t('play.tools.dataReadFailed'));
             });
             event.target.value = '';
           }}
@@ -682,6 +729,10 @@ export const DataSourceSection: React.FC<{
         {registeredSplatColumns && (
           <button
             onClick={() => {
+              // A clear supersedes any load still in flight
+              // (#457): its late completion must not
+              // republish over the cleared store.
+              splatLoadGate.invalidate();
               destroyStreamedSplatSession();
               setSplatColumns(null);
               setStatus(t('play.tools.dataSplatColumnsCleared'));

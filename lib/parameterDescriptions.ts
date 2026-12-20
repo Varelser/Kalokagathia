@@ -265,6 +265,7 @@ const DESCRIPTIONS: Record<string, string> = {
   gpgpuWindVolumeZ: '風ボリュームの中心 Z',
   gpgpuWindVolumeRadius: '風ボリュームの半径（縁で滑らかにゼロへ）',
   gpgpuWindVolumeStrength: '風ボリュームの強さ倍率（中心で全体風×この値）',
+  gpgpuWindMassSlot: '風の質量・サイズ連動の属性スロット（-1=なし。スロット値が全体風と風ボリュームの効きを粒子ごとに乗算、XP §3）',
   gpgpuFieldInstances: '場インスタンス列（JSON: 渦／ウェル／風ボリュームを位置・半径・強さつきで複数配置し加算合成。空=無効で従来同一、文法2.0第2段B1）',
   gpgpuFieldLayers: '場レイヤー列（JSON: 場インスタンスの集合＋重み。slot指定で粒子ごとの属性値が重みを変調、文法2.0第2段B1）',
   gpgpuTargetSpeed: '目標速度（速度パスの末尾で速さの絶対値をこの値へ寄せる設定項。0=無効で従来同一、文法2.0第2段B3）',

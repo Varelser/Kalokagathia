@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "abf5a1ded544b1cc2d20055d93ece2096ac32269c2b727e6891189a73b8f0fce",
-  "keyCount": 2022,
+  "fingerprint": "3de82e3a83be8fce05e1db093ea32ce0042ee3d3256fec78589581b1535396bc",
+  "keyCount": 2023,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -1182,6 +1182,7 @@
     "gpgpuWhitewaterThreshold",
     "gpgpuWindEnabled",
     "gpgpuWindGust",
+    "gpgpuWindMassSlot",
     "gpgpuWindStrength",
     "gpgpuWindVolumeEnabled",
     "gpgpuWindVolumeRadius",
@@ -2027,5 +2028,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-12-15T18:46:56.035Z"
+  "recordedAt": "2026-12-20T05:00:54.974Z"
 }

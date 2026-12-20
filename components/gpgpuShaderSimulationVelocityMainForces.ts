@@ -674,6 +674,57 @@ export const VEL_FRAG_FORCE_WIND_VOLUME = /* glsl */ `
       }
     }
 `;
+export const VEL_FRAG_FORCE_WIND_MASS = /* glsl */ `
+    // Wind + mass/size link (XP §3, unit xp3-wind-mass): the
+    // legacy wind law with the per-particle multiplier from
+    // the attribute slot folded in (lib/gpgpuWindMass.ts is
+    // the resolution point; the CPU twin is windMassFactor).
+    // The slot carries the mass / size (or a derived wind
+    // susceptibility) the author placed in the named
+    // attributes; the value multiplies the whole wind
+    // contribution. While the attribute fetch is off the
+    // factor stays exactly 1.0 and the statement reduces to
+    // the legacy form. This variant string exists only while
+    // a slot is set — the stock chunk above stays
+    // byte-identical.
+    if (uWindEnabled) {
+      float windMassFactor = 1.0;
+      if (uAttrEnabled && uWindMassSlot >= 0) windMassFactor = max(kaloAttrChannel(attrData, uWindMassSlot), 0.0);
+      vec3 gust = vec3(
+        vnoise(pos * 0.01 + replicaSeed + vec3(replicaTime * 0.3, 0.0, 0.0)),
+        vnoise(pos * 0.01 + replicaSeed + vec3(1.7, replicaTime * 0.25, 0.0)),
+        vnoise(pos * 0.01 + replicaSeed + vec3(0.0, 3.1, replicaTime * 0.2))
+      ) * uWindGust;
+      vel += (normalize(vec3(uWindX, uWindY, uWindZ) + vec3(0.0001)) * uWindStrength + gust) * uDelta * 30.0 * grpWind * windMassFactor;
+    }
+`;
+export const VEL_FRAG_FORCE_WIND_VOLUME_MASS = /* glsl */ `
+    // Wind volume + mass/size link (XP §3, unit
+    // xp3-wind-mass): the legacy volume law with the same
+    // per-particle multiplier as the global wind variant
+    // above (the factor is read only inside the falloff,
+    // where the contribution is non-zero).
+    if (uWindVolumeEnabled) {
+      float wvDist = length(pos - uWindVolumePos);
+      float wvFall = 0.0;
+      if (uWindVolumeRadius > 0.0 && wvDist < uWindVolumeRadius) {
+        float wvQ = (wvDist / uWindVolumeRadius) * (wvDist / uWindVolumeRadius);
+        float wvX = 1.0 - wvQ;
+        wvFall = wvX * wvX;
+      }
+      if (wvFall > 0.0) {
+        float wvWindMassFactor = 1.0;
+        if (uAttrEnabled && uWindMassSlot >= 0) wvWindMassFactor = max(kaloAttrChannel(attrData, uWindMassSlot), 0.0);
+        vec3 wvGust = vec3(
+          vnoise(pos * 0.01 + replicaSeed + vec3(replicaTime * 0.3, 0.0, 0.0)),
+          vnoise(pos * 0.01 + replicaSeed + vec3(1.7, replicaTime * 0.25, 0.0)),
+          vnoise(pos * 0.01 + replicaSeed + vec3(0.0, 3.1, replicaTime * 0.2))
+        ) * uWindGust;
+        vel += (normalize(vec3(uWindX, uWindY, uWindZ) + vec3(0.0001)) * uWindStrength + wvGust)
+          * (wvFall * uWindVolumeStrength) * uDelta * 30.0 * grpWind * wvWindMassFactor;
+      }
+    }
+`;
 export const VEL_FRAG_FORCE_SLOPE = /* glsl */ `
     // Terrain slope flow (Phase AE): run downhill along the
     // terrain gradient, proportional to the local slope. The
@@ -1988,6 +2039,11 @@ export interface MainForcesVariantOptions {
   // spliced in only while the relative-drag rate key is
   // above zero.
   relDrag?: boolean;
+  // XP §3 (unit xp3-wind-mass): the 'wind' and 'wind-volume'
+  // names assemble their mass/size-linked variant chunks,
+  // spliced in only while a mass slot is set
+  // (lib/gpgpuWindMass.ts: windMassActive).
+  windMass?: boolean;
   // Grammar 2.0 stage 2 (slice B7): the 'meander' chunk,
   // spliced in only while the standalone enable stands
   // (lib/gpgpuMeander.ts: meanderStandaloneActive). While
@@ -2314,9 +2370,13 @@ export function buildMainForcesFragment(
               ? options?.particleRulesLive
                 ? VEL_FRAG_FORCE_FIELD_INSTANCES_EXT_LIVE
                 : VEL_FRAG_FORCE_FIELD_INSTANCES_EXT
-              : options?.particleRulesLive && VEL_FRAG_FORCE_CHUNKS_LIVE[name]
-                ? VEL_FRAG_FORCE_CHUNKS_LIVE[name]
-                : VEL_FRAG_FORCE_CHUNKS[name];
+              : name === 'wind' && options?.windMass
+                ? VEL_FRAG_FORCE_WIND_MASS
+                : name === 'wind-volume' && options?.windMass
+                  ? VEL_FRAG_FORCE_WIND_VOLUME_MASS
+                  : options?.particleRulesLive && VEL_FRAG_FORCE_CHUNKS_LIVE[name]
+                    ? VEL_FRAG_FORCE_CHUNKS_LIVE[name]
+                    : VEL_FRAG_FORCE_CHUNKS[name];
   }
   if (options?.crowdBehavior) {
     // CROWD-BEHAVIOR stage 2: the behaviour multipliers
