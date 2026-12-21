@@ -90,7 +90,7 @@ check('preamble Phase 27 adds exactly the five unit-2 declarations',
 
 // ── WGSL twin ───────────────────────────────────────────────────
 const wgsl = readFileSync(join(ROOT, 'lib/webgpuCompute.ts'), 'utf8');
-check('VEL uniform buffer 816 (736 through G10 stage 2; stage 3 appended the particle-rules field; VEL-EFFECTS-WGSL appended the fx flag at 192 -> 784)', wgsl.includes('const VEL_UNIFORM_BYTES = 816;'));
+check('VEL uniform buffer 832 (736 through G10 stage 2; stage 3 appended the particle-rules field; VEL-EFFECTS-WGSL appended the fx flag at 192 -> 784; re-pinned 2026-12-21 U1-7 — stick fields appended at the tail, indices 204-207 -> 832)', wgsl.includes('const VEL_UNIFORM_BYTES = 832;'));
 check('uniform struct appends attractor2 fields after steerPath',
   wgsl.indexOf('attractor2Enabled : f32') > wgsl.indexOf('steerPath : array<vec3f, 8>')
   && wgsl.includes('attractor2Type : i32') && wgsl.includes('attractor2Strength : f32') && wgsl.includes('attractor2Scale : f32'));

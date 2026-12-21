@@ -4,6 +4,7 @@ import type { ParticleConfig } from '../types';
 import { parseDataTable, type DataTable } from './dataTable';
 import { ATTR_COLOR_COLUMN_NAMES } from './attrPointCloud';
 import { colorMasterEnabled } from './appStateConfigNormalization';
+import { shRestBlockRows } from './gpgpuSplatSh';
 
 // ── Splat column data (Layer 1 WP7 Phase C3) ───────────────
 // The second input form of the Gaussian splat draw: an
@@ -120,6 +121,19 @@ export interface SplatColumns {
    *  ingest only). Gates the SH colour draw variant
    *  (splatSh1Active). */
   hasSh1: boolean;
+  /** Bands 2/3 SH payload (stage 2, U2-7): a
+   *  (texSize * 3) x (texSize * rows) grid with
+   *  rows = ceil(restPerChannel / 3) — texel t of a
+   *  splat's block (three texels per block row, the block
+   *  stacked `rows` high at the splat's grid cell) holds
+   *  coefficient j = t + 3 for (R, G, B, 0): the sh1Data
+   *  transpose over the shRest channel. Null when the
+   *  set carries no bands 2/3. */
+  shRestData: Float32Array | null;
+  /** The highest SH degree the set carries (0-3): 0 =
+   *  DC only, 1 = degree-1 coefficients, 2/3 = bands
+   *  2/3 in shRestData. */
+  shDegree: number;
   /** Bumped on every store write; texture / geometry
    *  signatures key off the object identity + this version. */
   version: number;
@@ -228,6 +242,22 @@ export function buildSplatColumns(table: DataTable, version = 0, rowCap = SPLAT_
       for (let i = 0; i < rows; i++) sh1Values[i * 9 + k] = colValues[i];
     }
   }
+  // Bands 2/3 ride the table the same way (stage 2,
+  // U2-7): the full shrest column set for one degree —
+  // all 36 (degree 3) or the first 15 (degree 2); a
+  // partial set is ignored, mirroring the sh1 rule.
+  let shRestValues: Float32Array | null = null;
+  for (const total of [36, 15] as const) {
+    const restCols = Array.from({ length: total }, (_, m) => find(`shrest_${m}`));
+    if (restCols.every((c) => c >= 0)) {
+      shRestValues = new Float32Array(rows * total);
+      for (let m = 0; m < total; m++) {
+        const colValues = fillColumn(table, restCols[m], rows, 0);
+        for (let i = 0; i < rows; i++) shRestValues[i * total + m] = colValues[i];
+      }
+      break;
+    }
+  }
 
   const payloads = fillSplatPayloads(rows, {
     xs: channelOf(xs), ys: channelOf(ys), zs: channelOf(zs),
@@ -236,7 +266,7 @@ export function buildSplatColumns(table: DataTable, version = 0, rowCap = SPLAT_
     opacities: channelOf(opacities),
     colorRs: channelOf(colorRs), colorGs: channelOf(colorGs), colorBs: channelOf(colorBs),
     shY: shYValues ? channelOf(shYValues) : null,
-  }, sh1Values);
+  }, sh1Values, shRestValues);
 
   return {
     table,
@@ -245,6 +275,7 @@ export function buildSplatColumns(table: DataTable, version = 0, rowCap = SPLAT_
     hasColor,
     hasShY: shYValues !== null,
     hasSh1: sh1Values !== null,
+    shDegree: shRestValues ? (shRestValues.length / rows === 36 ? 3 : 2) : sh1Values ? 1 : 0,
     version,
   };
 }
@@ -296,7 +327,7 @@ const readChannel = (ch: SplatPayloadChannel, i: number): number => ch.data[i * 
  * degenerate) — the table builder's rules, applied identically
  * to every input form.
  */
-function fillSplatPayloads(rows: number, ch: SplatPayloadChannels, sh1?: Float32Array | null) {
+function fillSplatPayloads(rows: number, ch: SplatPayloadChannels, sh1?: Float32Array | null, shRest?: Float32Array | null) {
   const texSize = splatColumnsTexSize(rows);
   const texels = texSize * texSize;
   const centerData = new Float32Array(texels * 4);
@@ -308,6 +339,13 @@ function fillSplatPayloads(rows: number, ch: SplatPayloadChannels, sh1?: Float32
   // which evaluates to the DC colour — harmless even if
   // a pad texel were ever sampled.
   const sh1Data = sh1 ? new Float32Array(texels * 12) : null;
+  // Bands 2/3 payload (stage 2, U2-7): the shRest channel
+  // transposed into blocks of three texels per row at the
+  // splat's grid cell (see the SplatColumns.shRestData
+  // layout). Pad texels and unused block texels stay zero.
+  const restPerChannel = shRest ? shRest.length / rows / 3 : 0;
+  const restRows = restPerChannel > 0 ? Math.ceil(restPerChannel / 3) : 0;
+  const shRestData = shRest ? new Float32Array(texSize * 3 * texSize * restRows * 4) : null;
   for (let i = 0; i < texels; i++) {
     if (i >= rows) {
       // Padding texel: invisible (opacity 0), identity
@@ -362,8 +400,19 @@ function fillSplatPayloads(rows: number, ch: SplatPayloadChannels, sh1?: Float32
         sh1Data[texel + 3] = 0;
       }
     }
+    if (shRestData && shRest) {
+      const blockX = (i % texSize) * 3;
+      const blockY = Math.floor(i / texSize) * restRows;
+      for (let t = 0; t < restPerChannel; t++) {
+        const texel = ((blockY + Math.floor(t / 3)) * texSize * 3 + blockX + (t % 3)) * 4;
+        shRestData[texel] = shRest[i * restPerChannel * 3 + t];
+        shRestData[texel + 1] = shRest[i * restPerChannel * 3 + restPerChannel + t];
+        shRestData[texel + 2] = shRest[i * restPerChannel * 3 + restPerChannel * 2 + t];
+        shRestData[texel + 3] = 0;
+      }
+    }
   }
-  return { texSize, centerData, paramData, rotData, colorData, sh1Data };
+  return { texSize, centerData, paramData, rotData, colorData, sh1Data, shRestData };
 }
 
 /** Typed-array channels for the sibling builder below. */
@@ -384,6 +433,10 @@ export interface SplatColumnsChannels {
   /** 9 per splat: the degree-1 SH coefficients in PLY
    *  f_rest order (colour bundle S5, stage 1). */
   sh1?: Float32Array | null;
+  /** Bands 2/3 coefficients in PLY f_rest order past the
+   *  degree-1 band: 15 per splat at degree 2, 36 at
+   *  degree 3 (stage 2, U2-7). */
+  shRest?: Float32Array | null;
   /** The retained source table (may be a lazy row view —
    *  the splat edit path consumes it row by row). */
   table: DataTable;
@@ -409,6 +462,7 @@ export function buildSplatColumnsFromChannels(
   if (input.colors != null && input.colors.length !== count * 3) return null;
   if (input.shY != null && input.shY.length !== count) return null;
   if (input.sh1 != null && input.sh1.length !== count * 9) return null;
+  if (input.shRest != null && input.shRest.length !== count * 15 && input.shRest.length !== count * 36) return null;
 
   const rotations = input.rotations ?? null;
   const colors = input.colors ?? null;
@@ -429,7 +483,7 @@ export function buildSplatColumnsFromChannels(
     colorGs: colors ? channelAt(colors, 3, 1) : CONSTANT_ONE,
     colorBs: colors ? channelAt(colors, 3, 2) : CONSTANT_ONE,
     shY: input.shY ? channelOf(input.shY) : null,
-  }, input.sh1 ?? null);
+  }, input.sh1 ?? null, input.shRest ?? null);
 
   return {
     table: input.table,
@@ -438,6 +492,7 @@ export function buildSplatColumnsFromChannels(
     hasColor: colors != null,
     hasShY: input.shY != null,
     hasSh1: input.sh1 != null,
+    shDegree: input.shRest ? (input.shRest.length === count * 36 ? 3 : 2) : input.sh1 ? 1 : 0,
     version,
   };
 }
@@ -457,6 +512,10 @@ export interface SplatColumnsTextures {
   /** Degree-1 SH payload texture, (texSize * 3) × texSize;
    *  null when the set carries no degree-1 coefficients. */
   sh1Tex: THREE.DataTexture | null;
+  /** Bands 2/3 SH payload texture, (texSize * 3) ×
+   *  (texSize * block rows); null when the set carries
+   *  no bands 2/3. */
+  shRestTex: THREE.DataTexture | null;
 }
 
 function makePayloadTexture(data: Float32Array, texSize: number): THREE.DataTexture {
@@ -475,6 +534,14 @@ function makeWidePayloadTexture(data: Float32Array, texSize: number): THREE.Data
   return tex;
 }
 
+function makeShRestTexture(data: Float32Array, texSize: number, blockRows: number): THREE.DataTexture {
+  const tex = new THREE.DataTexture(data, texSize * 3, texSize * blockRows, THREE.RGBAFormat, THREE.FloatType);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /** The payload DataTextures for a column set. */
 export function createSplatColumnsTextures(columns: SplatColumns): SplatColumnsTextures {
   return {
@@ -483,6 +550,9 @@ export function createSplatColumnsTextures(columns: SplatColumns): SplatColumnsT
     rotTex: makePayloadTexture(columns.rotData, columns.texSize),
     colorTex: makePayloadTexture(columns.colorData, columns.texSize),
     sh1Tex: columns.sh1Data ? makeWidePayloadTexture(columns.sh1Data, columns.texSize) : null,
+    shRestTex: columns.shRestData
+      ? makeShRestTexture(columns.shRestData, columns.texSize, shRestBlockRows(columns.shDegree))
+      : null,
   };
 }
 
@@ -600,7 +670,11 @@ export function splatColumnsShYActive(
  * enable key is on, and the colour master is on — the SH
  * colour is a colour feature, so master-off resolution
  * has already forced the key off; the explicit master
- * check mirrors the colour sibling above.
+ * check mirrors the colour sibling above. Stage 2 (U2-7)
+ * rides this same predicate: when the set also carries
+ * bands 2/3 (columns.shDegree >= 2) the variant evaluates
+ * them too; the key and the gating are stage 1's,
+ * unchanged.
  */
 export function splatSh1Active(
   config: ParticleConfig,

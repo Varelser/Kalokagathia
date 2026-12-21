@@ -15,6 +15,15 @@
 // the rigidCellSamplerReturned / rigidBodySamplerReturned bits,
 // appended at the tail after nbodyPhysics, so the all-off key is
 // 45 chars; every pre-existing position is unchanged.
+// Pin updated 2026-12-21 (unit U1-7, landing form): the builder
+// gained the stick bit, appended at the tail after the
+// groupForce bit (the U2-2 bit keeps its index), so the
+// all-off key is 48 chars; every pre-existing position is
+// unchanged.
+// Pin updated 2026-12-20 (unit U2-2): the builder gained the
+// groupForce bit, appended at the tail after
+// rigidBodySamplerReturned, so the all-off key is 47 chars; every
+// pre-existing position is unchanged.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -35,7 +44,7 @@ const keyOf = new Function('opts', `return \`${m[1]}\`;`);
 
 const base = {};
 const keyBase = keyOf(base);
-check('all-off key is 46 chars of 0 (38 legacy + 4 new + pyro bit + rigid pair + density-repel bit)', keyBase === '0'.repeat(46));
+check('all-off key is 48 chars of 0 (38 legacy + 4 new + pyro bit + rigid pair + density-repel bit + group-force bit + stick bit)', keyBase === '0'.repeat(48));
 for (const flag of ['spawnKin', 'crowdBehavior', 'ocean', 'nbodyPhysics']) {
   const on = { ...base, [flag]: true };
   check(`${flag} flips exactly its own tail position`, keyOf(on) !== keyBase && keyOf(on).slice(0, 34) === keyBase.slice(0, 34));
@@ -44,7 +53,7 @@ check('the four new flags occupy distinct positions', new Set([
   keyOf({ spawnKin: true }), keyOf({ crowdBehavior: true }), keyOf({ ocean: true }), keyOf({ nbodyPhysics: true }),
 ]).size === 4);
 // Legacy positions: a mid-string legacy flag keeps its index.
-check('legacy flag grainsFullScan stays at index 0', keyOf({ grainsFullScan: true })[0] === '1' && keyOf({ grainsFullScan: true }).slice(1) === '0'.repeat(45));
+check('legacy flag grainsFullScan stays at index 0', keyOf({ grainsFullScan: true })[0] === '1' && keyOf({ grainsFullScan: true }).slice(1) === '0'.repeat(47));
 check('legacy flag meshSdfSamplerReturned stays at index 33', keyOf({ meshSdfSamplerReturned: true })[33] === '1');
 
 // The swap effect must re-run when the driving keys change.

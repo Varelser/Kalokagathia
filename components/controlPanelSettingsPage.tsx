@@ -34,7 +34,34 @@
  *    Rules section (condition -> action rule editor; rules persist to
  *    localStorage under their own storage key, read by the drawing-side
  *    evaluators) moved here the same way; the section file is unchanged
- *    and its isPublicLibrary prop is passed through as before).
+ *    and its isPublicLibrary prop is passed through as before),
+ *    B12 (data source — UI-RELOC-5, 2026-12-20: the Play tab's Data
+ *    Source section (CSV / JSON and attribute point cloud intake;
+ *    registrations land in the in-memory dataSource / dataTable /
+ *    attrPointCloud / splat-columns stores and config writes go
+ *    through updateConfig) moved here the same way; the section was
+ *    extracted into its own file and its config / updateConfig /
+ *    isPublicLibrary props are passed through as before),
+ *    B13 (texture pack — UI-RELOC-6, 2026-12-21: the Play tab's
+ *    Texture Pack section (monochrome texture tiles generated
+ *    from lib/texturePack; the cloud-noise tile follows the
+ *    textureNoise* config parameters; applying a tile writes the
+ *    layer 2 / 3 luma map through getDataSourceUpdates and config
+ *    writes go through updateConfig) moved here the same way; the
+ *    section was extracted into its own file and its config /
+ *    updateConfig / isPublicLibrary props are passed through as
+ *    before),
+ *    B14 (point cache — UI-RELOC-7, 2026-12-21: the Play tab's
+ *    Point Cache section (a numbered binary-PLY sequence plus a
+ *    v2 manifest, imported as an animated attribute point cloud;
+ *    playback follows the shared sequence clock through the
+ *    lib/pointCache store, and the Retimer block validates its
+ *    configured range against the current source) moved here the
+ *    same way; the section was extracted into its own file and
+ *    its config / updateConfig / isPublicLibrary props are passed
+ *    through as before. The State Cache section stays on the
+ *    Play tab and keeps loading back onto the same point-cache
+ *    playback path).
  *  - 共通 tab: B1 solver entries (summary + reveal into the panel;
  *    enable toggles and major amounts stay panel-canonical, deep
  *    rows are reached by search).
@@ -47,8 +74,9 @@
  * extends the one catalog, no private second index). All config
  * writes go through the existing updateConfig + normalization only;
  * no panel section is removed by this page — with the approved
- * UI-RELOC-1 / UI-RELOC-2 / UI-RELOC-3 / UI-RELOC-4 exceptions above
- * (GPU Diagnostics, Keyboard Shortcuts, Designer and Event Rules,
+ * UI-RELOC-1 / UI-RELOC-2 / UI-RELOC-3 / UI-RELOC-4 / UI-RELOC-5 /
+ * UI-RELOC-6 exceptions above (GPU Diagnostics, Keyboard
+ * Shortcuts, Designer, Event Rules, Data Source and Texture Pack,
  * 2026-12-20, approved change to this stage-5 design).
  *
  * No long scroll: groups are folded with summary headings, tabs
@@ -78,6 +106,9 @@ import { UserParametersSection } from './controlPanelUserParameters';
 import { SettingsExtensionsSection } from './controlPanelSettingsExtensions';
 import { DesignerSection } from './controlPanelDesignerSection';
 import { EventRulesSection } from './controlPanelEventRules';
+import { DataSourceSection } from './controlPanelDataSourceSection';
+import { TexturePackSection } from './controlPanelTexturePackSection';
+import { PointCacheSection } from './controlPanelPointCacheSection';
 import { GpuDiagnosticsSection } from './controlPanelSettingsGpuDiagnostics';
 import { KeyboardShortcutsSection } from './controlPanelSettingsKeyboardShortcuts';
 import { useUserParameters } from '../lib/userParameters';
@@ -206,7 +237,7 @@ const TextOptions = <T extends string>({
  * in the nav, each shown as its own pane (System-Settings form)
  * instead of an accordion. Group ids are the stage-5 ids. */
 type EnvGroupId = DeclaredEnvGroupId;
-const ENV_GROUP_IDS: EnvGroupId[] = ['s1', 's2', 's3', 'b4', 'b8', 'b9', 'b10', 'b11', 'b5', 'b6', 'b7'];
+const ENV_GROUP_IDS: EnvGroupId[] = ['s1', 's2', 's3', 'b4', 'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b5', 'b6', 'b7'];
 const ENV_GROUP_TITLE: Record<EnvGroupId, UiStringId> = {
   s1: 'settings.s1Title',
   s2: 'settings.s2Title',
@@ -216,6 +247,9 @@ const ENV_GROUP_TITLE: Record<EnvGroupId, UiStringId> = {
   b9: 'settings.b9Title',
   b10: 'settings.b10Title',
   b11: 'settings.b11Title',
+  b12: 'settings.b12Title',
+  b13: 'settings.b13Title',
+  b14: 'settings.b14Title',
   b5: 'settings.b5Title',
   b6: 'settings.b6Title',
   b7: 'settings.extTitle',
@@ -467,6 +501,12 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
         return t('settings.b10Summary');
       case 'b11':
         return t('settings.b11Summary');
+      case 'b12':
+        return t('settings.b12Summary');
+      case 'b13':
+        return t('settings.b13Summary');
+      case 'b14':
+        return t('settings.b14Summary');
       case 'b5':
         return t('settings.b5Summary', { midi: midiOscSummary.midiCount, osc: midiOscSummary.oscCount });
       case 'b6':
@@ -809,6 +849,24 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
         return (
           <div className="mg-settings-span" data-settings-anchor="env-eventRules">
             <EventRulesSection isPublicLibrary={isPublicLibrary} />
+          </div>
+        );
+      case 'b12':
+        return (
+          <div className="mg-settings-span" data-settings-anchor="env-dataSource">
+            <DataSourceSection config={config} updateConfig={updateConfig} isPublicLibrary={isPublicLibrary} />
+          </div>
+        );
+      case 'b13':
+        return (
+          <div className="mg-settings-span" data-settings-anchor="env-texturePack">
+            <TexturePackSection config={config} updateConfig={updateConfig} isPublicLibrary={isPublicLibrary} />
+          </div>
+        );
+      case 'b14':
+        return (
+          <div className="mg-settings-span" data-settings-anchor="env-pointCache">
+            <PointCacheSection config={config} updateConfig={updateConfig} isPublicLibrary={isPublicLibrary} />
           </div>
         );
       case 'b5':

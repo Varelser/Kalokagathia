@@ -37,7 +37,9 @@ const check = (name, cond, detail = '') => {
 
 // ── (a) source pins ────────────────────────────────────────
 {
-  const tools = readFileSync(join(ROOT, 'components', 'controlPanelPlayTabTools.tsx'), 'utf8');
+  // UI-RELOC-5 (2026-12-20): the Data Source section moved into its own
+  // file; the pins below read the moved file, assertions unchanged.
+  const tools = readFileSync(join(ROOT, 'components', 'controlPanelDataSourceSection.tsx'), 'utf8');
   check('a tools: imports the columns builder + store port',
     tools.includes("import { buildSplatColumns, setSplatColumns, useSplatColumns } from '../lib/gpgpuSplatColumns';"));
   const handlerStart = tools.indexOf('const registerSplatColumns = () => {');

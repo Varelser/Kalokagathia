@@ -1,6 +1,6 @@
 import { SPLAT_CUTOFF_SIGMA } from "../lib/gpgpuSplat";
 import { SH_DEGREE_0_BASIS } from "../lib/gaussianSplattingExport";
-import { SH_DEGREE_1_BASIS } from "../lib/gpgpuSplatSh";
+import { SH_DEGREE_1_BASIS, SH_DEGREE_2_BASIS, SH_DEGREE_3_BASIS, shRestBlockRows } from "../lib/gpgpuSplatSh";
 import { OIT_ACCUM_UNIFORMS_GLSL, OIT_WEIGHT_GLSL } from "../lib/oitComposite";
 import { SCENE_DEPTH_GLSL } from "../lib/sceneDepth";
 
@@ -332,6 +332,66 @@ const SPLAT_VERT_BODY_COLOR_SH1_BLOCK = /* glsl */ `    vec3 splatColor = uColor
     }
 `;
 
+// Bands 2/3 (stage 2, U2-7): the rest payload's uniforms,
+// declared only in the extended SH variant below.
+const SPLAT_VERT_SHREST_UNIFORMS = /* glsl */ `  uniform sampler2D uSplatShRestTex;
+  uniform float uSplatShRestTexSize;
+`;
+
+// The rest texels' fetch lines for one splat: block texel
+// t (three per block row, at the splat's grid cell in the
+// (texSize * 3) x (texSize * rows) payload) holds
+// coefficient t + 3 for (R, G, B). Generated per degree
+// because the texel count and the block height are
+// variant constants.
+function splatShRestFetchLines(degree: number): string {
+  const rows = shRestBlockRows(degree);
+  const perChannel = degree >= 3 ? 12 : 5;
+  let out = `      float shRestRowBase = floor(particleUv.y * uSplatShRestTexSize) * ${rows}.0;\n`;
+  for (let t = 0; t < perChannel; t++) {
+    const fx = ((t % 3) + 0.5).toFixed(1);
+    const fy = (Math.floor(t / 3) + 0.5).toFixed(1);
+    out += `      vec3 shR${t + 3} = texture2D(uSplatShRestTex, vec2((shTexelX + ${fx}) / (uSplatShRestTexSize * 3.0), (shRestRowBase + ${fy}) / (uSplatShRestTexSize * ${rows}.0))).rgb;\n`;
+  }
+  return out;
+}
+
+// The extended SH colour block (stage 2): the degree-1
+// block plus the bands 2/3 terms over the rest payload,
+// term for term with evaluateSplatShExtendedColor in
+// lib/gpgpuSplatSh.ts, including the clamp at zero. The
+// degree-1 block above stays byte-identical for sets
+// whose data stops at degree 1.
+function splatShExtendedBlock(degree: number): string {
+  const band2 = `${SH_DEGREE_2_BASIS[0]} * (shDir.x * shDir.y) * shR3
+        + ${SH_DEGREE_2_BASIS[1]} * (shDir.y * shDir.z) * shR4
+        + ${SH_DEGREE_2_BASIS[2]} * (2.0 * shDir.z * shDir.z - shDir.x * shDir.x - shDir.y * shDir.y) * shR5
+        + ${SH_DEGREE_2_BASIS[3]} * (shDir.x * shDir.z) * shR6
+        + ${SH_DEGREE_2_BASIS[4]} * (shDir.x * shDir.x - shDir.y * shDir.y) * shR7`;
+  const band3 = `${SH_DEGREE_3_BASIS[0]} * (shDir.y * (3.0 * shDir.x * shDir.x - shDir.y * shDir.y)) * shR8
+        + ${SH_DEGREE_3_BASIS[1]} * (shDir.x * shDir.y * shDir.z) * shR9
+        + ${SH_DEGREE_3_BASIS[2]} * (shDir.y * (4.0 * shDir.z * shDir.z - shDir.x * shDir.x - shDir.y * shDir.y)) * shR10
+        + ${SH_DEGREE_3_BASIS[3]} * (shDir.z * (2.0 * shDir.z * shDir.z - 3.0 * shDir.x * shDir.x - 3.0 * shDir.y * shDir.y)) * shR11
+        + ${SH_DEGREE_3_BASIS[4]} * (shDir.x * (4.0 * shDir.z * shDir.z - shDir.x * shDir.x - shDir.y * shDir.y)) * shR12
+        + ${SH_DEGREE_3_BASIS[5]} * (shDir.z * (shDir.x * shDir.x - shDir.y * shDir.y)) * shR13
+        + ${SH_DEGREE_3_BASIS[6]} * (shDir.x * (shDir.x * shDir.x - 3.0 * shDir.y * shDir.y)) * shR14`;
+  return `    vec3 splatColor = uColor;
+    if (uSplatColorEnabled) {
+      vec3 dcColor = texture2D(uSplatColorTex, particleUv).rgb;
+      vec3 shDir = normalize((modelMatrix * vec4(center, 1.0)).xyz - cameraPosition);
+      float shTexelX = floor(particleUv.x * uSplatSh1TexSize) * 3.0;
+      float shRowY = (floor(particleUv.y * uSplatSh1TexSize) + 0.5) / uSplatSh1TexSize;
+      vec3 shC0 = texture2D(uSplatSh1Tex, vec2((shTexelX + 0.5) / (uSplatSh1TexSize * 3.0), shRowY)).rgb;
+      vec3 shC1 = texture2D(uSplatSh1Tex, vec2((shTexelX + 1.5) / (uSplatSh1TexSize * 3.0), shRowY)).rgb;
+      vec3 shC2 = texture2D(uSplatSh1Tex, vec2((shTexelX + 2.5) / (uSplatSh1TexSize * 3.0), shRowY)).rgb;
+${splatShRestFetchLines(degree)}      vec3 shColor = max(dcColor + ${SH_DEGREE_1_BASIS} * (-shDir.y * shC0 + shDir.z * shC1 - shDir.x * shC2)
+        + ${band2}${degree >= 3 ? `
+        + ${band3}` : ''}, vec3(0.0));
+      splatColor *= shColor;
+    }
+`;
+}
+
 const SPLAT_VERT_BODY = SPLAT_VERT_BODY_MAIN + SPLAT_VERT_BODY_COLOR;
 
 const SPLAT_VERT_BODY_FAST = SPLAT_VERT_BODY_MAIN + SPLAT_VERT_BODY_FAST_TAIL;
@@ -482,6 +542,15 @@ export interface SplatShaderOptions {
    */
   sh1Path?: boolean;
   /**
+   * The SH degree the sh1Path variant evaluates through
+   * (stage 2, U2-7): 2 or 3 extends the colour block with
+   * the bands 2/3 terms over the rest payload (the degree
+   * is a variant constant, like the payload's block
+   * height). Only meaningful with sh1Path; 0/1 (the
+   * default) assembles the stage-1 strings byte-identically.
+   */
+  shDegree?: number;
+  /**
    * Weighted Blended OIT view depth (Wave C, item 6, stage
    * 1 — K6-6): declares vViewDepth and writes -mvCenter.z
    * after the clip line. Off (the default) assembles the
@@ -587,12 +656,14 @@ export function buildSplatVert(options?: SplatShaderOptions): string {
   let out = head;
   if (!normalCapture && options?.sh1Path && !fastPath && !shYPath) {
     out += SPLAT_VERT_SH1_UNIFORMS;
+    const shDegree = options?.shDegree ?? 1;
+    if (shDegree >= 2) out += SPLAT_VERT_SHREST_UNIFORMS;
     body = body.replace(
       '    vec3 splatColor = uColor;\n'
       + '    if (uSplatColorEnabled) {\n'
       + '      splatColor *= texture2D(uSplatColorTex, particleUv).rgb;\n'
       + '    }\n',
-      SPLAT_VERT_BODY_COLOR_SH1_BLOCK,
+      shDegree >= 2 ? splatShExtendedBlock(shDegree) : SPLAT_VERT_BODY_COLOR_SH1_BLOCK,
     );
   }
   if (!normalCapture && options?.colorRamp && !fastPath && !shYPath) {

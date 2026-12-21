@@ -151,8 +151,9 @@ check('plan clamps a negative strength to 0',
   resolveDensityRepelPlan({ ...DEFAULT_CONFIG, gpgpuDensityRepelStrength: -3 }, 16).strength === 0);
 
 // --- Force order + chunk meta -----------------------------
-check("'density-repel' is the last force chunk name",
-  GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 1] === 'density-repel');
+check("'group-force' is appended after 'density-repel' as the last force chunk name (unit U2-2)",
+  GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 1] === 'group-force'
+  && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 2] === 'density-repel');
 check('normalisation keeps density-repel in the permutation',
   normalizeGpgpuForceOrder('density-repel,boids')[0] === 'density-repel'
   && normalizeGpgpuForceOrder('').includes('density-repel'));
@@ -182,8 +183,8 @@ check('chunk kernel form matches the twin',
 const wgsl = readFileSync('lib/webgpuCompute.ts', 'utf8');
 check('WGSL twin block stands behind its enable uniform',
   wgsl.includes('u.densityRepelEnabled > 0.5') && wgsl.includes('drAcc / drLen'));
-check('WGSL uniform total is 816 bytes',
-  wgsl.includes('const VEL_UNIFORM_BYTES = 816;'));
+check('WGSL uniform total is 832 bytes (re-pinned 2026-12-21 U1-7 — stick fields appended at the tail, indices 204-207)',
+  wgsl.includes('const VEL_UNIFORM_BYTES = 832;'));
 check('WGSL packing writes indices 196-202',
   wgsl.includes('velU[196] = f && f.densityRepelEnabled ? 1 : 0;')
   && wgsl.includes('velU[202] = f?.densityRepelPlan?.restDensity ?? 2;'));

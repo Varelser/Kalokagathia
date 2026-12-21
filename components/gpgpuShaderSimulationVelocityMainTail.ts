@@ -555,6 +555,10 @@ export interface VelocityTailVariantOptions {
   // on). Assumes the main-forces rigidFree splice declared
   // the rigidFree flag earlier in main().
   rigidFree?: boolean;
+  // U1-7 (unit u1-7-stick): the hold override segment,
+  // spliced in in the same manner — only while the stick
+  // key is on.
+  stick?: boolean;
   // Grammar 2.0 stage 1 (slice 1C): the global drag block is
   // spliced in its live-gated form — the rate is multiplied
   // by grpDrag, the gate local the main-forces live segment
@@ -591,6 +595,23 @@ export interface VelocityTailVariantOptions {
   localTime?: boolean;
 }
 
+// SDF stick (U1-7): the hold override. Spliced in only
+// behind the stick option, right before the tail's final
+// write (in the Phase 19 manner — the stock tail string
+// stays byte-identical). The state pass owns the countdown;
+// this block only consumes the state the previous step left:
+// a held particle's velocity is zeroed as the tail's last
+// word on velocity. TS twin: stickVelocityOverride in
+// lib/gpgpuStick.ts.
+const VEL_FRAG_TAIL_STICK_HOLD = /* glsl */ `    // SDF stick (U1-7): a held particle does not move —
+    // its velocity is zeroed here, after every force and
+    // response above has had its say.
+    if (uStickEnabled) {
+      vec4 stickState = texture2D(uStickTex, vUv);
+      if (stickState.a > 0.0) vel = vec3(0.0);
+    }
+
+`;
 const VEL_FRAG_TAIL_FINAL_WRITE = '    gl_FragColor = vec4(vel, phaseState);';
 
 const VEL_FRAG_TAIL_AGE_CURVE5_FORCE_CALL = /* glsl */ `kaloEvalCurve5(ageNorm, uAgeCurveForce[0], uAgeCurveForce[1], uAgeCurveForce[2], uAgeCurveForce[3], uAgeCurveForce[4])`;
@@ -837,6 +858,9 @@ export function buildVelocityTail(options?: VelocityTailVariantOptions): string 
     : VEL_FRAG_TAIL_REST;
   if (options?.rigidFree) {
     rest = rest.replace(VEL_FRAG_TAIL_FINAL_WRITE, VEL_FRAG_TAIL_RIGID_FREE + VEL_FRAG_TAIL_FINAL_WRITE);
+  }
+  if (options?.stick) {
+    rest = rest.replace(VEL_FRAG_TAIL_FINAL_WRITE, VEL_FRAG_TAIL_STICK_HOLD + VEL_FRAG_TAIL_FINAL_WRITE);
   }
   if (options?.targetSpeed || options?.ruleVelEffects) {
     rest = rest.replace(

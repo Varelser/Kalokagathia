@@ -13,10 +13,11 @@
 // opacity-weighted mean of the members, its covariance is
 // the weighted mean of the members' covariances plus the
 // spread of their centres (so the parent covers the
-// children's extent), its colour / shY / degree-1
-// coefficients are the weighted means (the mixed colour is
-// inherited), and its opacity is the members' combined
-// coverage 1 - prod(1 - a_i).
+// children's extent), its colour / shY / SH coefficients
+// (degree 1 and bands 2/3 alike — the evaluation is
+// linear in the coefficients) are the weighted means
+// (the mixed colour is inherited), and its opacity is
+// the members' combined coverage 1 - prod(1 - a_i).
 
 import * as React from 'react';
 import {
@@ -24,6 +25,7 @@ import {
   type SplatColumns,
   type SplatColumnsChannels,
 } from './gpgpuSplatColumns';
+import { shRestCoefficientsPerSplat } from './gpgpuSplatSh';
 
 /** Target members per chunk (the grid resolution derives
  *  from the set size and this target). */
@@ -63,6 +65,7 @@ export interface SplatLodSet {
     colors: Float32Array | null;
     shY: Float32Array | null;
     sh1: Float32Array | null;
+    shRest: Float32Array | null;
   };
   sourceCount: number;
 }
@@ -79,6 +82,10 @@ export function splatChannelsFromColumns(columns: SplatColumns): SplatColumnsCha
   const colors = columns.hasColor ? new Float32Array(n * 3) : null;
   const shY = columns.hasShY ? new Float32Array(n) : null;
   const sh1 = columns.hasSh1 && columns.sh1Data ? new Float32Array(n * 9) : null;
+  const restPerChannel = shRestCoefficientsPerSplat(columns.shDegree) / 3;
+  const shRest = restPerChannel > 0 && columns.shRestData
+    ? new Float32Array(n * restPerChannel * 3)
+    : null;
   for (let i = 0; i < n; i++) {
     positions[i * 3] = columns.centerData[i * 4];
     positions[i * 3 + 1] = columns.centerData[i * 4 + 1];
@@ -107,8 +114,23 @@ export function splatChannelsFromColumns(columns: SplatColumns): SplatColumnsCha
         sh1[i * 9 + 6 + k] = columns.sh1Data[texel + 2];
       }
     }
+    if (shRest && columns.shRestData) {
+      // The inverse of the payload's block transpose:
+      // block texel t (three per block row) holds
+      // coefficient t + 3's RGB.
+      const rowsPerSplat = Math.ceil(restPerChannel / 3);
+      const texSize = columns.texSize;
+      for (let t = 0; t < restPerChannel; t++) {
+        const x = (i % texSize) * 3 + (t % 3);
+        const y = Math.floor(i / texSize) * rowsPerSplat + Math.floor(t / 3);
+        const texel = (y * texSize * 3 + x) * 4;
+        shRest[i * restPerChannel * 3 + t] = columns.shRestData[texel];
+        shRest[i * restPerChannel * 3 + restPerChannel + t] = columns.shRestData[texel + 1];
+        shRest[i * restPerChannel * 3 + restPerChannel * 2 + t] = columns.shRestData[texel + 2];
+      }
+    }
   }
-  return { positions, scales, rotations, opacities, colors, shY, sh1, table: columns.table };
+  return { positions, scales, rotations, opacities, colors, shY, sh1, shRest, table: columns.table };
 }
 
 /** Covariance matrix (row-major 3x3) of one splat from its
@@ -267,6 +289,7 @@ export function buildSplatLod(columns: SplatColumns): SplatLodSet | null {
     colors: ch.colors ? new Float32Array(chunkCount * 3) : null,
     shY: ch.shY ? new Float32Array(chunkCount) : null,
     sh1: ch.sh1 ? new Float32Array(chunkCount * 9) : null,
+    shRest: ch.shRest ? new Float32Array(chunkCount * (ch.shRest.length / n)) : null,
   };
   const chunks: SplatLodChunk[] = [];
   const cov = new Float64Array(9);
@@ -300,6 +323,7 @@ export function buildSplatLod(columns: SplatColumns): SplatLodSet | null {
     acc.fill(0);
     let cr = 0, cg = 0, cb = 0, shy = 0;
     const sh1Acc = new Float64Array(9);
+    const shRestAcc = ch.shRest ? new Float64Array(ch.shRest.length / n) : null;
     for (let j = 0; j < run.count; j++) {
       const i = order[run.start + j];
       const w = wOf(i) / wTotal;
@@ -314,6 +338,9 @@ export function buildSplatLod(columns: SplatColumns): SplatLodSet | null {
       if (ch.colors) { cr += w * ch.colors[i * 3]; cg += w * ch.colors[i * 3 + 1]; cb += w * ch.colors[i * 3 + 2]; }
       if (ch.shY) shy += w * ch.shY[i];
       if (ch.sh1) for (let k = 0; k < 9; k++) sh1Acc[k] += w * ch.sh1[i * 9 + k];
+      if (ch.shRest && shRestAcc) {
+        for (let k = 0; k < shRestAcc.length; k++) shRestAcc[k] += w * ch.shRest[i * shRestAcc.length + k];
+      }
     }
     acc[3] = acc[1]; acc[6] = acc[2]; acc[7] = acc[5];
     const { scale, quat } = covarianceToScaleQuat(acc);
@@ -325,6 +352,9 @@ export function buildSplatLod(columns: SplatColumns): SplatLodSet | null {
     if (coarse.colors) { coarse.colors[ci * 3] = cr; coarse.colors[ci * 3 + 1] = cg; coarse.colors[ci * 3 + 2] = cb; }
     if (coarse.shY) coarse.shY[ci] = shy;
     if (coarse.sh1) for (let k = 0; k < 9; k++) coarse.sh1[ci * 9 + k] = sh1Acc[k];
+    if (coarse.shRest && shRestAcc) {
+      for (let k = 0; k < shRestAcc.length; k++) coarse.shRest[ci * shRestAcc.length + k] = shRestAcc[k];
+    }
 
     // Chunk spatial record: bounds centre of the members
     // and the covering radius.
@@ -406,10 +436,13 @@ export function buildSplatLodDisplay(
   const colors = src.colors ? new Float32Array(total * 3) : null;
   const shY = src.shY ? new Float32Array(total) : null;
   const sh1 = src.sh1 ? new Float32Array(total * 9) : null;
+  const shRestPer = src.shRest ? src.shRest.length / columns.count : 0;
+  const shRest = src.shRest ? new Float32Array(total * shRestPer) : null;
   let dst = 0;
   const put = (
     pos: ArrayLike<number>, scl: ArrayLike<number>, rot: ArrayLike<number>, opa: number,
     col: ArrayLike<number> | null, sy: number | null, s1: ArrayLike<number> | null,
+    sRest: ArrayLike<number> | null,
   ) => {
     positions[dst * 3] = pos[0]; positions[dst * 3 + 1] = pos[1]; positions[dst * 3 + 2] = pos[2];
     scales[dst * 3] = scl[0]; scales[dst * 3 + 1] = scl[1]; scales[dst * 3 + 2] = scl[2];
@@ -418,6 +451,7 @@ export function buildSplatLodDisplay(
     if (colors && col) { colors[dst * 3] = col[0]; colors[dst * 3 + 1] = col[1]; colors[dst * 3 + 2] = col[2]; }
     if (shY && sy !== null) shY[dst] = sy;
     if (sh1 && s1) for (let k = 0; k < 9; k++) sh1[dst * 9 + k] = s1[k];
+    if (shRest && sRest) for (let k = 0; k < shRestPer; k++) shRest[dst * shRestPer + k] = sRest[k];
     dst++;
   };
   for (let i = 0; i < lod.chunks.length; i++) {
@@ -432,6 +466,7 @@ export function buildSplatLodDisplay(
         lod.coarse.colors ? lod.coarse.colors.subarray(ci * 3, ci * 3 + 3) : null,
         lod.coarse.shY ? lod.coarse.shY[ci] : null,
         lod.coarse.sh1 ? lod.coarse.sh1.subarray(ci * 9, ci * 9 + 9) : null,
+        lod.coarse.shRest ? lod.coarse.shRest.subarray(ci * shRestPer, ci * shRestPer + shRestPer) : null,
       );
     } else {
       for (let j = 0; j < chunk.fineCount; j++) {
@@ -444,12 +479,13 @@ export function buildSplatLodDisplay(
           src.colors ? src.colors.subarray(s * 3, s * 3 + 3) : null,
           src.shY ? src.shY[s] : null,
           src.sh1 ? src.sh1.subarray(s * 9, s * 9 + 9) : null,
+          src.shRest ? src.shRest.subarray(s * shRestPer, s * shRestPer + shRestPer) : null,
         );
       }
     }
   }
   return buildSplatColumnsFromChannels({
-    positions, scales, rotations, opacities, colors, shY, sh1, table: columns.table,
+    positions, scales, rotations, opacities, colors, shY, sh1, shRest, table: columns.table,
   }, columns.version);
 }
 

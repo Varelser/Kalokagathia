@@ -457,10 +457,14 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   // (JSON, lib/pyroSources.ts). '' = inactive: the legacy single
   // source runs, bit-identical.
   gpgpuPyroSources: '',
+  gpgpuPyroShapes: '',
   // WP23 V5: radiative cooling of the grid temperature field
   // (Stefan-Boltzmann shape, twin in lib/pyroGrid.ts).
   // 0 = off, bit-identical output.
   gpgpuPyroRadiativeCooling: 0,
+  // U2-3: V3 species combustion wiring (second scalar atlas).
+  // false = the shipped fuel-only reaction, bit-identical.
+  gpgpuPyroSpeciesEnabled: false,
   gpgpuPyroVolumeRender: 'fog' as const,
   gpgpuPyroVolumeSteps: 0,
   gpgpuPyroVolumeDensity: 1.0,
@@ -853,6 +857,12 @@ f 8 1 105`,
   gpgpuParticleLifeRadius: 60,
   gpgpuParticleLifeFriction: 0.85,
   gpgpuParticleLifeSeed: 1,
+  // Group force house (unit U2-2): off by default — no
+  // declared pair is fed, no variant stands.
+  gpgpuGroupForceEnabled: false,
+  gpgpuGroupForceStrength: 1.0,
+  gpgpuGroupForceRadius: 60,
+  gpgpuGroupForceCollideStrength: 1.0,
   // Behaviour semantics (Phase AA1): all behaviour terms off /
   // uncapped by default — the matrix-only legacy behaviour.
   gpgpuParticleLifePursue: 0,
@@ -1243,6 +1253,11 @@ f 8 1 105`,
   gpgpuSdfZ: 0.0,
   gpgpuSdfSize: 80.0,
   gpgpuSdfBounce: 0.5,
+  // SDF Stick (U1-7): off by default (no state pass, no
+  // shader variant, legacy path verbatim).
+  gpgpuSdfStickEnabled: false,
+  gpgpuSdfStickHoldSeconds: 2.0,
+  gpgpuSdfStickCaptureDistance: 0.5,
   // Scene Depth Collider (UE5 #12): off by default (no depth
   // capture mount, no shader variant, legacy path verbatim).
   gpgpuDepthCollisionEnabled: false,

@@ -219,7 +219,7 @@ try {
   check('fingerprint record carries the six splat keys (1899 total)',
     ['gpgpuSplatEnabled', 'gpgpuSplatScale', 'gpgpuSplatOpacity', 'gpgpuSplatColor',
       'gpgpuSplatScaleAttr', 'gpgpuSplatOpacityAttr']
-      .every((k) => record.keys.includes(k)) && record.keyCount === 2031, // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 2,022 -> 2,023 keys // re-pinned by U1-5 sprite-smoke-shading (landing, 2026-12-20): 2,023 -> 2,027 keys // re-pinned by U1-2 ue5-12-depth-collision (landing, 2026-12-20): 2,027 -> 2,031 keys, fingerprint e023dca5… -> d4d6a189…
+      .every((k) => record.keys.includes(k)) && record.keyCount === 2040, // re-pinned by PBR-EMISSIVE-D (#225 landing, 2026-12-14): 2,011 -> 2,014 keys // re-pinned by PBR-FOGGRID-G: 2,014 -> 2,015 keys // re-pinned by PBR-MANYLIGHTS-E (#228): 2,015 -> 2,016 keys // re-pinned by PBR-MESH-K (#229): 2,016 -> 2,017 keys // re-pinned by PBR-CAUSTICS-I (#231): 2,017 -> 2,018 keys // re-pinned by PBR-PCGA (#204 landing, 2026-12-15): 2,018 -> 2,019 keys // re-pinned by PBR-OIDNH (#205 landing, 2026-12-15): 2,019 -> 2,020 keys // re-pinned by PBR-RESTIR-F rev2 (#285, 2026-12-16): 2,020 -> 2,022 keys // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 2,022 -> 2,023 keys // re-pinned by U1-5 sprite-smoke-shading (landing, 2026-12-20): 2,023 -> 2,027 keys // re-pinned by U1-2 ue5-12-depth-collision (landing, 2026-12-20): 2,027 -> 2,031 keys, fingerprint e023dca5… -> d4d6a189… // re-pinned by U2-2 u2-2-force-house (landing, 2026-12-21): 2,031 -> 2,035 keys, fingerprint d4d6a189… -> 0c587a8f… // re-pinned by U2-3+U2-4+U2-5 bundle (landing, 2026-12-21): 2,035 -> 2,037 keys, fingerprint 0c587a8f… -> 361faba4… // re-pinned by U1-7 u1-7-stick (landing, 2026-12-21): 2,037 -> 2,040 keys, fingerprint 361faba4… -> 3b8507db…
     `keyCount=${record.keyCount}`);
 
   // ── (f) plan wiring ────────────────────────────────────
@@ -279,9 +279,12 @@ try {
   // Pin updated 2026-12-01 (COLOR-SH integration): the splat
   // variant call gained the sh1Path option (SH stage 1);
   // the wiring this check pins is unchanged.
+  // Pin updated 2026-12-20 (U2-7, SH stage 2): the call
+  // gained the shDegree option (the column set's highest
+  // SH degree; 0/1 assembles the stage-1 strings).
   check('draw assets build the splat geometry and material',
     drawAssetsSrc.includes('splatGeo') && drawAssetsSrc.includes('splatMat')
-      && drawAssetsSrc.includes('buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig), shYPath: splatFastPathEligible(drawConfig) && splatColumnsShYActive(drawConfig, splatColumns), colorRamp: splatColorRampVariantOn(drawConfig), sh1Path: splatSh1Active(drawConfig, splatColumns) })') && drawAssetsSrc.includes('buildSplatParamData')
+      && drawAssetsSrc.includes('buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig), shYPath: splatFastPathEligible(drawConfig) && splatColumnsShYActive(drawConfig, splatColumns), colorRamp: splatColorRampVariantOn(drawConfig), sh1Path: splatSh1Active(drawConfig, splatColumns), shDegree: splatColumns?.shDegree ?? 0 })') && drawAssetsSrc.includes('buildSplatParamData')
       && drawAssetsSrc.includes('THREE.NormalBlending'));
   const outputsSrc = readFileSync(join(ROOT, 'components', 'gpgpuRenderOutputs.tsx'), 'utf8');
   check('render outputs mount on plan.splats',

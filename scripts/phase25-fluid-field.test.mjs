@@ -69,7 +69,7 @@ check('VEL_WGSL coupling uv law', velWgsl.includes('pos.xz / (u.bounceRadius * f
 check('VEL_WGSL coupling x300, field.y -> vel.z',
   velWgsl.includes('vel.x += fieldVel.x * fu.influence * u.delta * 300.0;') &&
   velWgsl.includes('vel.z += fieldVel.y * fu.influence * u.delta * 300.0;'));
-check('VEL uniform buffer 816 (736 through G10 stage 2; stage 3 appended the particle-rules field at index 184; VEL-EFFECTS-WGSL appended the fx flag at 192 -> 784)', src.includes('const VEL_UNIFORM_BYTES = 816;'));
+check('VEL uniform buffer 832 (736 through G10 stage 2; stage 3 appended the particle-rules field at index 184; VEL-EFFECTS-WGSL appended the fx flag at 192 -> 784; re-pinned 2026-12-21 U1-7 — stick fields appended at the tail, indices 204-207 -> 832)', src.includes('const VEL_UNIFORM_BYTES = 832;'));
 
 // The WebGL side must stay byte-identical in law: the GLSL
 // advection source still carries its original expressions.

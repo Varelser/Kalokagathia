@@ -356,6 +356,16 @@ struct Uniforms {
   densityRepelSampleScale : f32,
   densityRepelRestDensity : f32,
   densityRepelPad0 : f32,
+  // SDF stick (U1-7): index 204, appended at the tail like
+  // every earlier addition (205-207 are the alignment pads,
+  // left 0). The total grows to 832 bytes. While the enable
+  // is set, the velocity pass zeroes a held particle's
+  // velocity at its tail (the stick state texture at
+  // binding 20, written by the stick step below).
+  stickEnabled : f32,
+  stickPad0 : f32,
+  stickPad1 : f32,
+  stickPad2 : f32,
 };
 
 @group(0) @binding(0) var<uniform> u : Uniforms;
@@ -450,6 +460,10 @@ struct Flip3dUniforms {
 // data never reads it (the all-zero texture would read
 // all-liquid anyway).
 @group(0) @binding(19) var demKindTex : texture_2d<f32>;
+// SDF stick (U1-7): the stick state texture (anchor +
+// remaining hold). A 1x1 placeholder is bound while no stick
+// state stands (the enable is then 0 and it is never loaded).
+@group(0) @binding(20) var stickTex : texture_2d<f32>;
 // The rand step's direction: the WGSL twin of the WebGL
 // velocity preamble's kaloRuleRandDirection (the hash
 // components mapped to [-1, 1), normalised, with the same
@@ -1726,6 +1740,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       if (fxNl > 0.0) { vel = (fxN / fxNl) * fxSpd; }
     }
   }
+  // SDF stick (U1-7): a held particle does not move — its
+  // velocity is zeroed as the pass's last word (the state
+  // read is the previous step's: the stick step runs after
+  // this pass). TS twin: stickVelocityOverride in
+  // lib/gpgpuStick.ts.
+  if (u.stickEnabled > 0.5) {
+    let stickState = textureLoad(stickTex, vec2i(i32(idx % texSizeU), i32(idx / texSizeU)), 0);
+    if (stickState.a > 0.0) { vel = vec3f(0.0); }
+  }
+
   velOut[idx] = vec4f(vel, phaseState);
 }
 `;
@@ -1789,6 +1813,11 @@ struct Uniforms {
 // binding 14. A 1x1 placeholder is bound while no REP exists
 // (the live flag word is then 0 and it is never loaded).
 @group(0) @binding(6) var liveTex : texture_2d<f32>;
+// SDF stick (U1-7): the stick state texture (anchor +
+// remaining hold), consumed under bit 3 of the position
+// flag word. A 1x1 placeholder is bound while no stick
+// state stands (the bit is then 0 and it is never loaded).
+@group(0) @binding(7) var stickTex : texture_2d<f32>;
 
 
 fn hash1(p: vec2f) -> f32 {
@@ -1942,6 +1971,18 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       ) - 0.5;
       pos = vec3f(u.mousePosX, u.mousePosY, u.mousePosZ) + paintOffset * u.mouseRadius * 0.7;
     }
+  }
+
+  // SDF stick (U1-7): a held particle is pinned to its
+  // capture anchor — after the integration, clamps,
+  // push-out and paint above, before the lifecycle blocks
+  // below, so an age respawn / rule kill on this very step
+  // still rewrites the position (the WebGL pass's doRespawn
+  // exemption, in structural form). TS twin:
+  // stickPositionPin in lib/gpgpuStick.ts.
+  if ((u32(u.particleRuleLiveFlags + 0.5) & 8u) != 0u) {
+    let stickState = textureLoad(stickTex, vec2i(i32(idx % texSizeU), i32(idx / texSizeU)), 0);
+    if (stickState.a > 0.0) { pos = stickState.xyz; }
   }
 
   // Age lifecycle (Phase 15, UE5 #18): advance + wrap respawn,
@@ -4285,6 +4326,10 @@ export type WebGPUComputeState = {
    * bindings while no grid exists (never loaded: couple is 0). */
   flipDummyTex: GPUTexture;
   flipGrid: Flip3dGridState | null;
+  /** SDF stick (U1-7): the lazily built stick state (two
+   *  state textures + kernel pipeline + uniform block), or
+   *  null until the first stick-enabled step. */
+  stick: WebGPUStickState | null;
   /** Named-attribute bake mirror (Phase 28, 9-5): rgba32float,
    * texSize x texSize; zeros until the first bake upload. */
   attrTexture: GPUTexture;
@@ -4630,7 +4675,7 @@ const LIVE_REP_UNIFORM_BYTES = 48;
 
 // Vel uniform buffer: 164 f32 slots (see the WGSL Uniforms struct
 // field order; int fields are written through an Int32Array view).
-const VEL_UNIFORM_BYTES = 816;
+const VEL_UNIFORM_BYTES = 832;
 // Pos uniform buffer: 21 f32 slots.
 const POS_UNIFORM_BYTES = 128;
 
@@ -4898,6 +4943,7 @@ export async function initWebGPUCompute(
       { binding: 14, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
       { binding: 18, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
       { binding: 19, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+      { binding: 20, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
     ],
   };
   const posBGLDesc: GPUBindGroupLayoutDescriptor = {
@@ -4909,6 +4955,7 @@ export async function initWebGPUCompute(
       { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
       { binding: 5, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
       { binding: 6, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+      { binding: 7, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
     ],
   };
 
@@ -5069,6 +5116,7 @@ export async function initWebGPUCompute(
     liveRep: null,
     liveFx: null,
     flipGrid: null,
+    stick: null,
     dem: null,
     mpm: null,
     freeList: null,
@@ -5711,6 +5759,10 @@ export interface WebGPUForceParams {
   vFieldEnabled: boolean; vFieldType: number; vFieldStrength: number; vFieldScale: number;
   springEnabled: boolean; springStrength: number;
   sdfEnabled: boolean; sdfShape: number; sdfX: number; sdfY: number; sdfZ: number; sdfSize: number; sdfBounce: number;
+  // SDF stick (U1-7): the resolved stick plan (optional —
+  // the pass layer sets the three together while the plan
+  // stands; lib/gpgpuStick.ts resolveSdfStick).
+  stickEnabled?: boolean; stickHoldSeconds?: number; stickCaptureDistance?: number;
   floorEnabled: boolean; floorY: number; floorBounce: number;
   mouseEnabled: boolean; mousePos: { x: number; y: number; z: number }; mouseStrength: number; mouseRadius: number; mouseMode: number; mousePaintRate: number;
   verletEnabled: boolean;
@@ -6238,6 +6290,193 @@ function destroyLiveFxState(fx: LiveFxState): void {
   unregisterGpuState('wgpu:liveFx');
 }
 
+
+// ---------------------------------------------------------------------
+// SDF stick (U1-7): the WGSL half of the stick twin (the law
+// lives in lib/gpgpuStick.ts; the WebGL half is
+// components/gpgpuStickPass.ts). A dedicated kernel owns the
+// per-particle state (anchor + remaining hold) in two
+// rgba32float textures swapped per step, because the
+// velocity / position data rides storage buffers whose
+// binding budget is already full — the state instead travels
+// as textures (sampled by the two consumer kernels, written
+// only here). The kernel runs after the velocity pass (it
+// reads the frame-start positions and the fresh velOut) and
+// before the position pass (which pins from the state this
+// step writes) — the same order as the WebGL route.
+
+export interface WebGPUStickState {
+  texA: GPUTexture;
+  texB: GPUTexture;
+  /** The texture holding the latest step's state. */
+  current: GPUTexture;
+  pipeline: GPUComputePipeline;
+  uBuf: GPUBuffer;
+  uData: Float32Array<ArrayBuffer>;
+  uDataI: Int32Array;
+  texSize: number;
+  /** The next dispatch restarts the state (first dispatch,
+   *  or the first after the twin stood down). */
+  fresh: boolean;
+}
+
+const STICK_WGSL = /* wgsl */ `
+struct StickUniforms {
+  delta : f32,
+  holdSeconds : f32,
+  captureDistance : f32,
+  reset : f32,
+  sdfEnabled : f32,
+  sdfShape : i32,
+  sdfX : f32,
+  sdfY : f32,
+  sdfZ : f32,
+  sdfSize : f32,
+  texSize : u32,
+  pad0 : f32,
+};
+@group(0) @binding(0) var<uniform> su : StickUniforms;
+@group(0) @binding(1) var<storage, read> sPosIn : array<vec4f>;
+@group(0) @binding(2) var<storage, read> sVelIn : array<vec4f>;
+@group(0) @binding(3) var stickInTex : texture_2d<f32>;
+@group(0) @binding(4) var stickOutTex : texture_storage_2d<rgba32float, write>;
+
+fn stickGyroidField(p: vec3f, sc: vec3f, size: f32) -> f32 {
+  let q = (p - sc) * (3.14159265 / max(size, 1.0));
+  return sin(q.x) * cos(q.y) + sin(q.y) * cos(q.z) + sin(q.z) * cos(q.x);
+}
+fn stickGyroidNormal(p: vec3f, sc: vec3f, size: f32) -> vec3f {
+  let q = (p - sc) * (3.14159265 / max(size, 1.0));
+  let g = vec3f(
+    cos(q.x) * cos(q.y) - sin(q.z) * sin(q.x),
+    cos(q.y) * cos(q.z) - sin(q.x) * sin(q.y),
+    cos(q.z) * sin(q.x) - sin(q.y) * sin(q.z)
+  );
+  return normalize(g + vec3f(0.0001));
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let idx = gid.x;
+  if (idx >= su.texSize * su.texSize) { return; }
+  let coords = vec2i(i32(idx % su.texSize), i32(idx / su.texSize));
+  var prev = textureLoad(stickInTex, coords, 0);
+  if (su.reset > 0.5) { prev = vec4f(0.0); }
+  let pos = sPosIn[idx].xyz;
+  let vel = sVelIn[idx].xyz;
+  var remaining = prev.a;
+  var held = remaining > 0.0;
+  // Hold break (STICK_BREAK_EPSILON in lib/gpgpuStick.ts,
+  // mirrored as a literal): the particle is no longer where
+  // the pin left it — something else moved it.
+  if (held && length(pos - prev.xyz) > 0.001) { held = false; }
+  var outState = vec4f(0.0);
+  if (held) {
+    remaining -= su.delta;
+    if (remaining > 0.0) { outState = vec4f(prev.xyz, remaining); }
+  } else if (su.sdfEnabled > 0.5) {
+    // The analytic SDF block, branch-identical to the
+    // velocity / position kernels' (and the GLSL passes').
+    let sc = vec3f(su.sdfX, su.sdfY, su.sdfZ);
+    var sd = 0.0;
+    var sn = vec3f(0.0, 1.0, 0.0);
+    if (su.sdfShape == 0) {
+      sd = length(pos - sc) - su.sdfSize;
+      sn = normalize(pos - sc + vec3f(0.0001));
+    } else if (su.sdfShape == 1) {
+      let q = abs(pos - sc) - vec3f(su.sdfSize);
+      sd = length(max(q, vec3f(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+      let dq = pos - sc; let dd = abs(dq) - vec3f(su.sdfSize);
+      if (max(dd.x, max(dd.y, dd.z)) > 0.0) { sn = normalize(max(dd, vec3f(0.0)) * sign(dq)); }
+      else if (dd.x > dd.y && dd.x > dd.z) { sn = vec3f(sign(dq.x), 0.0, 0.0); }
+      else if (dd.y > dd.z) { sn = vec3f(0.0, sign(dq.y), 0.0); }
+      else { sn = vec3f(0.0, 0.0, sign(dq.z)); }
+    } else if (su.sdfShape == 2) {
+      let lp = pos - sc; let r2 = su.sdfSize * 0.35;
+      let ringD = length(lp.xz) - su.sdfSize;
+      sd = length(vec2f(ringD, lp.y)) - r2;
+      let lxz = length(lp.xz) + 0.001;
+      sn = normalize(vec3f(lp.x / lxz * ringD, lp.y, lp.z / lxz * ringD));
+    } else if (su.sdfShape == 4) {
+      sd = stickGyroidField(pos, sc, su.sdfSize) * su.sdfSize * 0.227;
+      sn = stickGyroidNormal(pos, sc, su.sdfSize);
+    } else {
+      let yc = clamp(pos.y - sc.y, -su.sdfSize, su.sdfSize);
+      let dp = vec3f(pos.x - sc.x, pos.y - sc.y - yc, pos.z - sc.z);
+      sd = length(dp) - su.sdfSize * 0.4;
+      sn = normalize(dp + vec3f(0.0001));
+    }
+    if (sd <= su.captureDistance) {
+      let vn = dot(vel, sn);
+      if (vn <= 0.0) { outState = vec4f(pos - sn * sd, su.holdSeconds); }
+    }
+  }
+  textureStore(stickOutTex, coords, outState);
+}
+`;
+
+function ensureWebGPUStickState(state: WebGPUComputeState): WebGPUStickState | null {
+  if (state.stick && state.stick.texSize === state.texSize) return state.stick;
+  try {
+    const { device, texSize } = state;
+    if (state.stick) {
+      state.stick.texA.destroy();
+      state.stick.texB.destroy();
+      state.stick.uBuf.destroy();
+    }
+    // 0x04 | 0x08 | 0x02 = TEXTURE_BINDING |
+    // STORAGE_BINDING | COPY_DST (the numeric form is
+    // the codebase idiom where the @webgpu/types member
+    // is possibly-undefined; see RESTIR_TEX_USAGE).
+    const usage = 0x04 | 0x08 | 0x02;
+    const texA = device.createTexture({ size: [texSize, texSize, 1], format: 'rgba32float', usage });
+    const texB = device.createTexture({ size: [texSize, texSize, 1], format: 'rgba32float', usage });
+    // Deterministic start: both targets zeroed (a = 0 = no
+    // holds) through a one-off copy from a zeroed buffer
+    // (a mapped-at-creation range starts zeroed).
+    const zeroBuf = device.createBuffer({
+      size: texSize * texSize * 16,
+      usage: GPUBufferUsage.COPY_SRC,
+      mappedAtCreation: true,
+    });
+    zeroBuf.getMappedRange();
+    zeroBuf.unmap();
+    const initEnc = device.createCommandEncoder();
+    const zeroSrc = { buffer: zeroBuf, bytesPerRow: texSize * 16, rowsPerImage: texSize };
+    initEnc.copyBufferToTexture(zeroSrc, { texture: texA }, [texSize, texSize, 1]);
+    initEnc.copyBufferToTexture(zeroSrc, { texture: texB }, [texSize, texSize, 1]);
+    device.queue.submit([initEnc.finish()]);
+    zeroBuf.destroy();
+    // Built here, not at module level: the lib reads the
+    // WebGPU globals at call time (velBGLDesc /
+    // posBGLDesc follow the same rule).
+    const stickBglDesc: GPUBindGroupLayoutDescriptor = {
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+        { binding: 4, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: 'write-only', format: 'rgba32float', viewDimension: '2d' } },
+      ],
+    };
+    const pipeline = getOrCreateComputePipeline(device, {
+      code: STICK_WGSL, entryPoint: 'main',
+      layout: { kind: 'explicit', bindGroupLayoutDescriptors: [stickBglDesc] },
+    });
+    const uData = new Float32Array(12);
+    const uBuf = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    state.stick = {
+      texA, texB, current: texA, pipeline, uBuf,
+      uData, uDataI: new Int32Array(uData.buffer),
+      texSize, fresh: true,
+    };
+    return state.stick;
+  } catch {
+    state.stick = null;
+    return null;
+  }
+}
+
 export function stepWebGPUCompute(
   state: WebGPUComputeState,
   pingIsA: boolean,
@@ -6282,6 +6521,16 @@ export function stepWebGPUCompute(
   // be attributed to it as a pos+vel pair.
   state.diagFrameCounter += 1;
   const diagStepFrame = state.diagFrameCounter;
+
+  // SDF stick (U1-7): the twin stands while the pass layer's
+  // resolved plan says so, except while the DEM plan
+  // replaces the position pass (the WebGL suppression
+  // family's WebGPU member — no consumption then at all).
+  // While the twin is down an existing state is marked
+  // fresh, so a later re-enable restarts the holds instead
+  // of resuming stale anchors.
+  const stickOn = !!(forces && forces.stickEnabled) && !(dem && dem.active);
+  if (state.stick && !stickOn) state.stick.fresh = true;
 
   const posIn  = pingIsA ? posABuf : posBBuf;
   const posOut = pingIsA ? posBBuf : posABuf;
@@ -6472,6 +6721,8 @@ export function stepWebGPUCompute(
   velU[200] = f?.densityRepelPlan?.samples ?? 1;
   velU[201] = f?.densityRepelPlan?.sampleScale ?? 1;
   velU[202] = f?.densityRepelPlan?.restDensity ?? 2;
+  // SDF stick (U1-7): index 204 (205-207 are the pads).
+  velU[204] = stickOn ? 1 : 0;
   state.velUDataU32[0] = texSize; // texSizeはu32なのでUint32Arrayビューで書く
   device.queue.writeBuffer(velUBuf, 0, velU);
 
@@ -6520,8 +6771,9 @@ export function stepWebGPUCompute(
   // Live rules (Grammar 2.0 stage 1, WGSL slice): index 31 —
   // the repurposed G10 pad slot, packed as a flag word
   // (bit 0 = live kill, bit 1 = live true-kill, bit 2 = live
-  // pin) so the buffer stays 128 bytes.
-  posU[31] = ((f && f.liveRuleKillEnabled ? 1 : 0) | (f && f.liveRuleTrueKillEnabled ? 2 : 0) | (f && f.liveRulePinnedEnabled ? 4 : 0));
+  // pin, bit 3 = SDF stick (U1-7)) so the buffer stays
+  // 128 bytes.
+  posU[31] = ((f && f.liveRuleKillEnabled ? 1 : 0) | (f && f.liveRuleTrueKillEnabled ? 2 : 0) | (f && f.liveRulePinnedEnabled ? 4 : 0) | (stickOn ? 8 : 0));
   state.posUDataU32[0] = texSize;
   device.queue.writeBuffer(posUBuf, 0, posU);
 
@@ -7147,6 +7399,7 @@ export function stepWebGPUCompute(
     { binding: 14, resource: (state.liveRep?.tex ?? state.liveDummyTex).createView() },
     { binding: 18, resource: (state.liveFx?.tex ?? state.liveDummyTex).createView() },
     { binding: 19, resource: state.demKindTex.createView() },
+    { binding: 20, resource: (state.stick ? state.stick.current : state.flipDummyTex).createView() },
   ];
   let activeVelPipeline = velPipeline;
   let sphGridSupplied = false;
@@ -7238,6 +7491,11 @@ export function stepWebGPUCompute(
   // is unconditional), so DEM ownership is unaffected.
   // Otherwise it runs at its legacy point below, after the
   // DEM / MPM groups, exactly as before.
+  // SDF stick (U1-7): the position pass binds the stick
+  // state texture the stick step below produces (the dummy
+  // while no state stands — bit 3 of the flag word is then
+  // 0 and it is never loaded).
+  let stickPosTex: GPUTexture = state.flipDummyTex;
   let posPassRan = false;
   const runPositionPass = () => {
     const posBG = device.createBindGroup({
@@ -7250,6 +7508,7 @@ export function stepWebGPUCompute(
         { binding: 4, resource: { buffer: prevPosBuf } },
         { binding: 5, resource: state.attrTexture.createView() },
         { binding: 6, resource: (state.liveRep?.tex ?? state.liveDummyTex).createView() },
+        { binding: 7, resource: stickPosTex.createView() },
       ],
     });
     const posPass = enc.beginComputePass(tsSectionDesc('position'));
@@ -7259,6 +7518,55 @@ export function stepWebGPUCompute(
     posPass.end();
     posPassRan = true;
   };
+  // SDF stick (U1-7): the stick state step — after the
+  // velocity pass (it reads the frame-start positions and
+  // the fresh velOut) and before the position pass (which
+  // pins from the state this step writes), the WGSL half of
+  // the twin in lib/gpgpuStick.ts. While the twin is down
+  // nothing dispatches and both kernel gates stay off.
+  if (stickOn) {
+    const stick = ensureWebGPUStickState(state);
+    if (stick) {
+      const su = stick.uData;
+      const suI = stick.uDataI;
+      su[0] = delta;
+      su[1] = f && typeof f.stickHoldSeconds === 'number' ? f.stickHoldSeconds : 2.0;
+      su[2] = f && typeof f.stickCaptureDistance === 'number' ? f.stickCaptureDistance : 0.5;
+      su[3] = stick.fresh ? 1 : 0;
+      su[4] = f && f.sdfEnabled ? 1 : 0;
+      suI[5] = f ? f.sdfShape : 0;
+      su[6] = f ? f.sdfX : 0;
+      su[7] = f ? f.sdfY : 0;
+      su[8] = f ? f.sdfZ : 0;
+      su[9] = f ? f.sdfSize : 0;
+      suI[10] = texSize;
+      device.queue.writeBuffer(stick.uBuf, 0, su);
+      const stickInTex = stick.current;
+      const stickOutTex = stick.current === stick.texA ? stick.texB : stick.texA;
+      const stickBG = device.createBindGroup({
+        layout: stick.pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: stick.uBuf } },
+          { binding: 1, resource: { buffer: posIn } },
+          { binding: 2, resource: { buffer: velOut } },
+          { binding: 3, resource: stickInTex.createView() },
+          { binding: 4, resource: stickOutTex.createView() },
+        ],
+      });
+      // No timestamp section of its own: the sections
+      // are a fixed set of eight with fixed slots
+      // (lib/gpuTimestampDiag.ts).
+      const stickPassEnc = enc.beginComputePass();
+      stickPassEnc.setPipeline(stick.pipeline);
+      stickPassEnc.setBindGroup(0, stickBG);
+      stickPassEnc.dispatchWorkgroups(Math.ceil(N / 64));
+      stickPassEnc.end();
+      stick.current = stickOutTex;
+      stick.fresh = false;
+      stickPosTex = stickOutTex;
+    }
+  }
+
   if (demFlipGridSide) runPositionPass();
 
   // Grains DEM (stage 2-1): while the DEM plan is active and

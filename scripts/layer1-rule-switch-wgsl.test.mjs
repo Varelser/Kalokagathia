@@ -117,8 +117,8 @@ check('POS_WGSL holds a pinned particle where it was loaded (flag bit 2, mask bi
   computeSrc.includes('if ((u32(u.particleRuleLiveFlags + 0.5) & 4u) != 0u) {')
   && computeSrc.includes('if ((liveMaskPin & 32768u) != 0u) {')
   && computeSrc.includes('posOut[idx] = vec4f(pos, age);'));
-check('the step packs the pin into bit 2 of the live flag word',
-  computeSrc.includes('posU[31] = ((f && f.liveRuleKillEnabled ? 1 : 0) | (f && f.liveRuleTrueKillEnabled ? 2 : 0) | (f && f.liveRulePinnedEnabled ? 4 : 0));'));
+check('the step packs the pin into bit 2 of the live flag word (U1-7 appended the stick flag at bit 3 of the same word)',
+  computeSrc.includes('posU[31] = ((f && f.liveRuleKillEnabled ? 1 : 0) | (f && f.liveRuleTrueKillEnabled ? 2 : 0) | (f && f.liveRulePinnedEnabled ? 4 : 0) | (stickOn ? 8 : 0));'));
 check('the pass layer derives the pin flag from a live switch action',
   passesSrc.includes("liveRulePinnedEnabled: liveWgsl !== null")
   && passesSrc.includes("&& liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'switch') && !args.suppressGroupKill,"));

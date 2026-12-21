@@ -77,7 +77,7 @@ check('b11 case renders EventRulesSection', b11Block.includes('<EventRulesSectio
 check('b11 case passes isPublicLibrary through',
   b11Block.includes('isPublicLibrary={isPublicLibrary}'));
 check("nav lists 'b11' between 'b10' and 'b5'",
-  /ENV_GROUP_IDS[^;]*'b8', 'b9', 'b10', 'b11', 'b5'/.test(settingsPage));
+  /ENV_GROUP_IDS[^;]*'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b5'/.test(settingsPage));
 check('settings page summary and title wire b11 strings',
   settingsPage.includes("t('settings.b11Summary')") && settingsPage.includes("b11: 'settings.b11Title'"));
 

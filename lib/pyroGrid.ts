@@ -127,8 +127,14 @@ export function pyroGridCellUv(
 // Phase CB: vorticity confinement (sub-phase 7) inserts two more
 // passes (curl + confinement force) ahead of the projection, but
 // only on steps where epsilon > 0 — the count follows the step.
-export function pyroGridPassCount(jacobiIterations: number, vorticity = false): number {
-  return 6 + Math.max(0, Math.floor(jacobiIterations)) + (vorticity ? 2 : 0);
+// U2-3: the species pair (advect species + species update)
+// inserts two more passes around the scalar update, but only on
+// steps where the species key is on — the count follows the step.
+// U2-5: the velocity shaping pass inserts one more pass after
+// the forces, but only on steps where the shaping list is
+// active — the count follows the step.
+export function pyroGridPassCount(jacobiIterations: number, vorticity = false, species = false, shaping = false): number {
+  return 6 + Math.max(0, Math.floor(jacobiIterations)) + (vorticity ? 2 : 0) + (species ? 2 : 0) + (shaping ? 1 : 0);
 }
 
 export const PYRO_GRID_JACOBI_DEFAULT = 16;
@@ -149,6 +155,7 @@ export const PYRO_GRID_BUOY_ACCEL = 250.0; // cells/s^2 per unit (alpha * T)
 export const PYRO_GRID_TEMP_COOL_RATE = 0.22; // 1/s at cooling key 1.0
 export const PYRO_GRID_DENSITY_DECAY_RATE = 0.03; // 1/s
 export const PYRO_GRID_SCALAR_DIFFUSE = 0.05; // explicit, per step (stable <= 1/6)
+export const PYRO_GRID_TEMP_DIFFUSE = 0.05; // temperature channel only (V4 heat conduction), per step (stable <= 1/6)
 export const PYRO_GRID_EMIT_DENSITY = 80.0; // density/s at falloff 1
 export const PYRO_GRID_EMIT_TEMP_RATE = 8.0; // 1/s relaxation toward emit temp
 export const PYRO_GRID_SOURCE_Y = 2.0; // cells above the floor
@@ -290,6 +297,29 @@ export function pyroGridSmoothstep(edge0: number, edge1: number, x: number): num
 // identical to the absolute form.
 export const PYRO_GRID_TEMP_AMBIENT = 0.0; // implicit ambient of the shipped model
 
+// Heat conduction (V4): the scalar update diffuses the
+// temperature channel (g) with its own coefficient
+// PYRO_GRID_TEMP_DIFFUSE; density / fuel / spare keep the
+// shared PYRO_GRID_SCALAR_DIFFUSE. The shipped default makes
+// the two coefficients equal, so the shipped diffusion is
+// unchanged until the temperature coefficient is calibrated
+// on its own. The GLSL twin is the per-channel coefficient
+// vector in PYRO_GRID_SCALAR_UPDATE_FRAG; the species update
+// keeps the shared coefficient (species are not temperature).
+export function pyroGridScalarDiffuseCoefficients(): {
+  density: number;
+  temperature: number;
+  fuel: number;
+  spare: number;
+} {
+  return {
+    density: PYRO_GRID_SCALAR_DIFFUSE,
+    temperature: PYRO_GRID_TEMP_DIFFUSE,
+    fuel: PYRO_GRID_SCALAR_DIFFUSE,
+    spare: PYRO_GRID_SCALAR_DIFFUSE,
+  };
+}
+
 // Buoyant acceleration in cells/s^2 (before the dt integration) —
 // the exact twin of the forces-pass term. densityWeight defaults
 // to the shipped 0, where the density term vanishes.
@@ -409,10 +439,11 @@ export function pyroGridCoolTemperatureCombined(
 //   fuel + stoich * oxidizer -> productYield * product  (+ heat)
 // The authoring shape follows the gpgpuPyro* convention: scalar
 // rates scaled by key-like parameters (fuelRate is the
-// gpgpuPyroFuelRate value). The species have no atlas channel yet
-// — the shipped fuel rides the scalar atlas's b channel; oxidizer
-// and product exist here as the lib-side grammar definition, and
-// the GPU connection is out of scope for this phase.
+// gpgpuPyroFuelRate value). The shipped fuel rides the scalar
+// atlas's b channel; the oxidizer and product channels live on
+// the second scalar atlas specified at the end of this file
+// (U2-3), which wires this model into the GLSL reaction path
+// behind the gpgpuPyroSpeciesEnabled key (default off).
 
 // Ignition factor of a temperature — the scalar-update pass's
 // smoothstep window as a lib twin.
@@ -520,4 +551,78 @@ export function pyroCombustionStep(
     }
   }
   return { fuel, oxidizer, product, temperature };
+}
+
+// ---------------------------------------------------------------------------
+// U2-3 (86-row plan phase 2): the species atlas — a SECOND scalar
+// atlas that gives the V3 species their GPU channels — and the
+// bookkeeping twin of the species-update pass. Design, fixed at
+// implementation time against the shipped code:
+//
+// - Why a second atlas: the scalar atlas is fully assigned —
+//   r = density, g = temperature, b = fuel, a = spare (kept zero
+//   by construction). The two species (oxidizer, product) do not
+//   fit into the one spare channel, so they get their own atlas.
+// - Layout: the species atlas reuses the scalar atlas's tiling
+//   verbatim (the same PYRO_GRID_LAYOUTS entry and the same atlas
+//   size via pyroGridAtlasSize). The layout section at the top of
+//   this file is NOT extended or modified, so the FLIP consumers
+//   of the layouts are unaffected; the two atlases are
+//   cell-aligned (a cell reads the same uv in both).
+// - Channels: r = oxidizer, g = product; b / a are spare (zero
+//   by construction — reserved for a future second fuel or a
+//   product split).
+// - Initial state: the oxidizer starts at the ambient level
+//   (PYRO_GRID_OXIDIZER_AMBIENT) everywhere and the product at 0.
+//   The targets are initialised with that fill, not with zeros
+//   (pyroGridSpeciesInitialValue is the fill's single home).
+// - Wiring (components/gpgpuPyroGridPasses.ts): the species
+//   field is advected by the same semi-Lagrangian pass as the
+//   scalars; the scalar update's combustion then reads the
+//   advected oxidizer, caps the burn by oxidizer / stoich (the
+//   starvation rule of pyroCombustionStep) and publishes the
+//   burn in the scalar atlas's spare a channel; a species-update
+//   pass applies exactly that burn to the species field
+//   (diffusion, consumption, production, replenishment). All of
+//   it is gated on gpgpuPyroSpeciesEnabled (default off): off,
+//   no species pass runs and the scalar update's arithmetic is
+//   the shipped fuel-only form, bit-for-bit.
+// ---------------------------------------------------------------------------
+
+export const PYRO_GRID_SPECIES_OXIDIZER_CHANNEL = 0; // species atlas r
+export const PYRO_GRID_SPECIES_PRODUCT_CHANNEL = 1; // species atlas g
+
+// The species atlas's initial field values: oxidizer at the
+// ambient level, product zero (the targets' fill — b / a stay 0).
+export function pyroGridSpeciesInitialValue(): { oxidizer: number; product: number } {
+  return { oxidizer: PYRO_GRID_OXIDIZER_AMBIENT, product: 0 };
+}
+
+// Bookkeeping twin of the species-update pass: given the burn
+// the scalar update computed for a cell (already oxidizer-capped
+// there), apply the species side of pyroCombustionStep — consume
+// stoich * burn of oxidizer (floored at 0), produce
+// productYield * burn of product, then relax the oxidizer
+// toward the ambient level at the replenish rate. With the
+// shipped replenish 0 the last step is the identity, exactly as
+// in pyroCombustionStep. The test suite pins this twin against
+// pyroCombustionStep's own species outputs.
+export function pyroGridSpeciesApplyBurn(
+  oxidizer: number,
+  product: number,
+  burn: number,
+  dt: number,
+  params: PyroCombustionParams = PYRO_GRID_COMBUSTION_DEFAULTS,
+): { oxidizer: number; product: number } {
+  let ox = Math.max(0, oxidizer);
+  let prod = Math.max(0, product);
+  const b = Math.max(0, burn);
+  if (b > 0) {
+    ox = Math.max(0, ox - b * params.stoich);
+    prod += b * params.productYield;
+  }
+  if (params.oxidizerReplenish > 0 && dt > 0 && ox < PYRO_GRID_OXIDIZER_AMBIENT) {
+    ox += (PYRO_GRID_OXIDIZER_AMBIENT - ox) * Math.min(1, params.oxidizerReplenish * dt);
+  }
+  return { oxidizer: ox, product: prod };
 }

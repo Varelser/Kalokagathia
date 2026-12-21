@@ -55,10 +55,11 @@
  * multiplied by (1, −1, −1), and per-band SH sign tables
  * (splat-types.h coordinateConverter). The flips are
  * applied here, at decode time, so the channels below are
- * already in the PLY frame. Only the degree-1 band is
- * carried out (in PLY f_rest order), mirroring the PLY
- * reader, which likewise retains degree 1 only; higher
- * bands are decoded for size validation and dropped.
+ * already in the PLY frame. The degree-1 band is carried
+ * out as sh1 and bands 2/3 as shRest (both in PLY f_rest
+ * order; stage 2, U2-7), mirroring the PLY reader; a
+ * degree-4 file's band 4 is size-validated and dropped,
+ * as before.
  *
  * Rejection posture (the ingest discipline): anything
  * structurally off — bad magic, an unsupported version, a
@@ -85,6 +86,12 @@ export interface SpzDecodedChannels {
   /** 9 per splat (PLY f_rest order, PLY frame) when the
    *  file's SH degree is 1 or more; otherwise null. */
   sh1: Float32Array | null;
+  /** Bands 2/3 coefficients (PLY f_rest order past the
+   *  degree-1 band: 15 per splat at degree 2, 36 at
+   *  degree 3 — a degree-4 file contributes its bands
+   *  2/3 and drops band 4) when the file's SH degree is
+   *  2 or more; otherwise null. */
+  shRest: Float32Array | null;
 }
 
 const SPZ_COLOR_SCALE = 0.15;
@@ -147,6 +154,8 @@ export function decodeSpzPacked(bytes: Uint8Array): SpzDecodedChannels | null {
   const alphaBytes = new Uint8Array(count);
   const colorCoefs = new Float32Array(count * 3);
   const sh1 = shDim >= 3 ? new Float32Array(count * 9) : null;
+  const shRestPerChannel = shDim > 3 ? Math.min(shDim, 15) - 3 : 0;
+  const shRest = shRestPerChannel > 0 ? new Float32Array(count * shRestPerChannel * 3) : null;
 
   let off = 16;
 
@@ -225,9 +234,14 @@ export function decodeSpzPacked(bytes: Uint8Array): SpzDecodedChannels | null {
   }
   off += count * rotationStride;
 
-  // Spherical harmonics: only the degree-1 band is carried
-  // (PLY f_rest order: channel-major), with the RUB→RDF
-  // band-1 sign table (y, z, x) = (−1, −1, +1) applied.
+  // Spherical harmonics (PLY f_rest order: channel-major),
+  // with the RUB→RDF per-band sign tables applied. Each
+  // table entry is the (y, z) parity of the band's basis
+  // polynomial under the 180° X rotation — the product of
+  // the parities of its y and z factors: band 1 is
+  // (−1, −1, +1) as before; band 2 is (−1, +1, +1, −1, +1)
+  // and band 3 is (−1, +1, −1, −1, +1, −1, +1) by the
+  // same rule.
   if (sh1) {
     const FLIP1 = [-1, -1, 1] as const;
     for (let i = 0; i < count; i++) {
@@ -240,8 +254,22 @@ export function decodeSpzPacked(bytes: Uint8Array): SpzDecodedChannels | null {
       }
     }
   }
+  if (shRest) {
+    const FLIP2 = [-1, 1, 1, -1, 1] as const;
+    const FLIP3 = [-1, 1, -1, -1, 1, -1, 1] as const;
+    for (let i = 0; i < count; i++) {
+      const base = off + i * shDim * 3;
+      for (let j = 3; j < 3 + shRestPerChannel; j++) {
+        const f = j < 8 ? FLIP2[j - 3] : FLIP3[j - 8];
+        const dst = i * shRestPerChannel * 3 + (j - 3);
+        shRest[dst] = (bytes[base + j * 3] - 128) / 128 * f;
+        shRest[dst + shRestPerChannel] = (bytes[base + j * 3 + 1] - 128) / 128 * f;
+        shRest[dst + shRestPerChannel * 2] = (bytes[base + j * 3 + 2] - 128) / 128 * f;
+      }
+    }
+  }
 
-  return { count, positions, logScales, rotations, alphaBytes, colorCoefs, sh1 };
+  return { count, positions, logScales, rotations, alphaBytes, colorCoefs, sh1, shRest };
 }
 
 /**

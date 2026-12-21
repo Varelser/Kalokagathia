@@ -88,7 +88,7 @@ const stringTyped = (t) => t === 'string' || t === 'string[]';
 const contaminated = M.AI_PARAM_SPECS
   .filter((s) => s.kind === 'number' && stringTyped(byKey.get(s.key)?.type))
   .map((s) => s.key);
-const CONTAMINATION_BASELINE = 59;
+const CONTAMINATION_BASELINE = 60; // re-pinned by U2-3+U2-4+U2-5 bundle (landing, 2026-12-21): 59 -> 60 (commander re-disposition 2026-12-21: AiParamKind has no 'string' kind, so a string key without discrete values can only be catalogued as a number spec; the +1 is fully attributed to the bundle's new string key gpgpuPyroShapes, absorbed in the same form as the 59 pre-existing cases)
 check(`(4b) string-typed keys catalogued as numbers do not grow (baseline ${CONTAMINATION_BASELINE}, now ${contaminated.length})`,
   contaminated.length <= CONTAMINATION_BASELINE, `count is ${contaminated.length}`);
 check('(4b) postCompositeSource is not among the string-contaminated number specs',

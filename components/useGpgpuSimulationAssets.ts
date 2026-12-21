@@ -37,6 +37,8 @@ import { ruleVelEffectsActive } from "../lib/gpgpuRuleVelEffects";
 import { relDragActive, targetSpeedActive } from "../lib/gpgpuSpeedDragSpin";
 import { windMassActive } from "../lib/gpgpuWindMass";
 import { depthCollisionActive } from "../lib/gpgpuDepthCollision";
+import { groupForceActive } from "../lib/gpgpuGroupForce";
+import { sdfStickKeyOn } from "../lib/gpgpuStick";
 import { meanderStandaloneActive } from "../lib/gpgpuMeander";
 import { ageFreeVariantOn } from "../lib/gpgpuAgeFreeCurves";
 import { flip3dActive, flip3dHalfExtent } from "../lib/flip3d";
@@ -81,6 +83,8 @@ import {
   PYRO_GRID_FORCES_VEL_FRAG,
   PYRO_GRID_JACOBI_FRAG,
   PYRO_GRID_SCALAR_UPDATE_FRAG,
+  PYRO_GRID_SHAPE_VEL_FRAG,
+  PYRO_GRID_SPECIES_UPDATE_FRAG,
   PYRO_GRID_SUBTRACT_FRAG,
   PYRO_GRID_VORTICITY_FORCE_FRAG,
 } from "./gpgpuShaderPyroGrid";
@@ -348,6 +352,16 @@ function velocityVariantOptionsBase(config: ParticleConfig, texSize?: number): V
     // depth collider forms stand only while the depth
     // collider key is on (lib/gpgpuDepthCollision.ts).
     depthCollision: depthCollisionActive(config),
+    // Unit U2-2: the group force house's uniform set +
+    // 'group-force' chunk exist in the built string only
+    // while the house resolves active (enable key on + at
+    // least one declared pair reaches the tables; same
+    // discipline).
+    groupForce: groupForceActive(config),
+    // U1-7 (unit u1-7-stick): the stick forms (preamble
+    // uniform set + the tail's hold override) stand only
+    // while the stick key is on (lib/gpgpuStick.ts).
+    stick: sdfStickKeyOn(config),
     // Grammar 2.0 stage 2 (slice B3): the tail's target-speed
     // block + its uniform set exist in the built string only
     // while the target speed key is above zero (same
@@ -643,6 +657,16 @@ export function createVelSimMaterial(texSize: number, config: ParticleConfig): T
       // the entry is inert otherwise. The passes fill it
       // from lib/gpgpuWindMass per frame.
       uWindMassSlot:         { value: -1 },
+      // Group force house (unit U2-2): declared in the
+      // shader only in the groupForce variant string; the
+      // entries are inert otherwise. The passes fill them
+      // from lib/gpgpuGroupForce per frame.
+      uGroupForceEnabled:         { value: 0 },
+      uGroupForceStrength:        { value: 1 },
+      uGroupForceRadius:          { value: 60 },
+      uGroupForceCollideStrength: { value: 1 },
+      uGroupForceMatrix:          { value: new Float32Array(36) },
+      uGroupForceCollide:         { value: new Float32Array(36) },
       uTargetSpeed:          { value: 0 },
       uTargetSpeedBlend:     { value: 1 },
       uTargetSpeedSlot:      { value: -1 },
@@ -883,6 +907,11 @@ export function createVelSimMaterial(texSize: number, config: ParticleConfig): T
       uDepthCollisionBounce:   { value: 0.4 },
       uDepthCollisionFriction: { value: 0.1 },
       uDepthCollisionMargin:   { value: 0.05 },
+      // SDF stick (U1-7): declared in the shader only in
+      // its variant string; the entries are inert
+      // otherwise. The passes fill them per frame.
+      uStickTex:               { value: null },
+      uStickEnabled:           { value: false },
       uFloorEnabled:    { value: false },
       uFloorY:          { value: -110.0 },
       uFloorBounce:     { value: 0.62 },
@@ -1054,6 +1083,11 @@ export function createPosSimMaterial(texSize: number, config: ParticleConfig): T
       uDepthCollisionBounce:   { value: 0.4 },
       uDepthCollisionFriction: { value: 0.1 },
       uDepthCollisionMargin:   { value: 0.05 },
+      // SDF stick (U1-7): declared in the shader only in
+      // its variant string; the entries are inert
+      // otherwise. The passes fill them per frame.
+      uStickTex:               { value: null },
+      uStickEnabled:           { value: false },
       // Floor bounce + pointer paint (B3)
       uTime:          { value: 0 },
       uFloorEnabled:  { value: false },
@@ -1213,7 +1247,7 @@ export function createPosSimMaterial(texSize: number, config: ParticleConfig): T
       uGroupHigh:    { value: 0.75 },
       uGroupInvert:  { value: false },
     },
-    vertexShader: SIM_VERT, fragmentShader: buildPositionFragment({ grainsProjection: grainsProjectionActive(config), grainsCellSort: resolveGrainsCellSortActive(config, getMaxTextureImageUnits()), particleRules: hasEffectiveRulesWithSets(config.gpgpuParticleRules ?? '', config.gpgpuRuleSets ?? ''), particleRulesLive: liveRulesPresent(config), particleRulesLiveMerged: mergedSupplyActive(config, texSize), emitterShape: emitterRespawnShapeActive(config), emitterTransform: emitterTransformActive(config), spawnAlloc: spawnAllocVariantActive(config), spawnEventDemand: spawnEventDemandVariantActive(config, texSize), ageJitter: ageJitterVariantActive(config), spawnRuleGate: spawnRuleGateKeyOn(config) && liveSpawnPresent(config), spawnKin: spawnKinActive(config), pathAssets: steeringPathAssetActive(config), crowdPathAssets: steeringCrowdPathAssetActive(config), flowForce: !!config.gpgpuFlowForceEnabled, ruleVelEffects: ruleVelEffectsActive(config), pathFollow: pathFollowActive(config), crowdBehavior: crowdBehaviorSupplyStands(config), ocean: oceanActive(config), emitterCloud: emissionCloudActive(config), emitterPath: emissionPathActive(config) && !emissionPathAssetActive(config), emitterPathAsset: emissionPathAssetActive(config), emitterList: emitterListActive(config), emitterRefCloud: emitterRefSourceStands(config), emitterMask: emissionMaskVariantActive(config), fieldInstances: fieldInstancesActive(config), emitDistribution: distributionActive(config), emitDeform: deformVariantActive(config), emitDeformFfd: deformColumnActive(config), localTime: localTimeVariantActive(config), shaderSeed: shaderSeedActive(config), rigidFree: !!config.gpgpuRigidFreeEnabled, parkedHold: !!config.gpgpuFlipParkedHoldEnabled, boundaryClamp: (config.gpgpuBoundaryClampRadius ?? 0) > 0, domainFloor: flip3dActive(config), nbodyPhysics: nbodyPhysicsActive(config, texSize), depthCollision: depthCollisionActive(config) }),
+    vertexShader: SIM_VERT, fragmentShader: buildPositionFragment({ grainsProjection: grainsProjectionActive(config), grainsCellSort: resolveGrainsCellSortActive(config, getMaxTextureImageUnits()), particleRules: hasEffectiveRulesWithSets(config.gpgpuParticleRules ?? '', config.gpgpuRuleSets ?? ''), particleRulesLive: liveRulesPresent(config), particleRulesLiveMerged: mergedSupplyActive(config, texSize), emitterShape: emitterRespawnShapeActive(config), emitterTransform: emitterTransformActive(config), spawnAlloc: spawnAllocVariantActive(config), spawnEventDemand: spawnEventDemandVariantActive(config, texSize), ageJitter: ageJitterVariantActive(config), spawnRuleGate: spawnRuleGateKeyOn(config) && liveSpawnPresent(config), spawnKin: spawnKinActive(config), pathAssets: steeringPathAssetActive(config), crowdPathAssets: steeringCrowdPathAssetActive(config), flowForce: !!config.gpgpuFlowForceEnabled, ruleVelEffects: ruleVelEffectsActive(config), pathFollow: pathFollowActive(config), crowdBehavior: crowdBehaviorSupplyStands(config), ocean: oceanActive(config), emitterCloud: emissionCloudActive(config), emitterPath: emissionPathActive(config) && !emissionPathAssetActive(config), emitterPathAsset: emissionPathAssetActive(config), emitterList: emitterListActive(config), emitterRefCloud: emitterRefSourceStands(config), emitterMask: emissionMaskVariantActive(config), fieldInstances: fieldInstancesActive(config), emitDistribution: distributionActive(config), emitDeform: deformVariantActive(config), emitDeformFfd: deformColumnActive(config), localTime: localTimeVariantActive(config), shaderSeed: shaderSeedActive(config), rigidFree: !!config.gpgpuRigidFreeEnabled, parkedHold: !!config.gpgpuFlipParkedHoldEnabled, boundaryClamp: (config.gpgpuBoundaryClampRadius ?? 0) > 0, domainFloor: flip3dActive(config), nbodyPhysics: nbodyPhysicsActive(config, texSize), depthCollision: depthCollisionActive(config), stick: sdfStickKeyOn(config) }),
   });
 }
 
@@ -2225,6 +2259,21 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     uAtlasTiles: { value: new THREE.Vector2(1, 1) },
     uManualTrilinear: { value: false },
   });
+  // Shaping grammar (U2-5): the shaping uniform set shared by
+  // the two shaping consumers (scalar update, velocity shaping).
+  // The pass runner fills the arrays every step from the
+  // authored list; count 0 keeps the loops inert.
+  const pyroShapeUniforms = () => ({
+    uShapeCenter: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+    uShapeGeom: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+    uShapeCurve: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+    uShapeCurve2: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+    uShapeParams: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+    uShapeRates: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+    uShapeVel: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+    uShapeAxis: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+    uShapeCount: { value: 0 },
+  });
   const pyroAdvectVelMat = useMemo(() => new THREE.ShaderMaterial({
     uniforms: {
       ...pyroCommonUniforms(),
@@ -2262,6 +2311,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uScalarIn: { value: null },
       uDelta: { value: 0.016 },
       uDiffuse: { value: 0.05 },
+      uTempDiffuse: { value: 0.05 },
       uCooling: { value: 1 },
       uTempCoolRate: { value: 0.22 },
       uRadiativeCooling: { value: 0 },
@@ -2282,8 +2332,56 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uIgniteLo: { value: 0.15 },
       uIgniteHi: { value: 0.35 },
       uTempMax: { value: 4 },
+      // Species wiring (U2-3): the runner binds the advected
+      // species field and the flag every step; at flag 0 the
+      // combustion block is the shipped arithmetic.
+      uSpeciesIn: { value: null },
+      uSpeciesEnabled: { value: 0 },
+      uCombustionStoich: { value: 1 },
+      // Shaping grammar (U2-5): filled by the runner every step.
+      ...pyroShapeUniforms(),
     },
     vertexShader: SIM_VERT, fragmentShader: PYRO_GRID_SCALAR_UPDATE_FRAG,
+  }), []);
+  // Species wiring (U2-3): the advect shader's second instance
+  // for the species field (same semi-Lagrangian pass, its own
+  // uniforms) and the species-update material (diffusion +
+  // burn application — oxidizer consumption, product
+  // generation, replenishment).
+  const pyroAdvectSpeciesMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      ...pyroCommonUniforms(),
+      uScalarIn: { value: null },
+      uVelIn: { value: null },
+      uDelta: { value: 0.016 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: PYRO_GRID_ADVECT_SCALAR_FRAG,
+  }), []);
+  const pyroSpeciesUpdateMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      ...pyroCommonUniforms(),
+      uSpeciesIn: { value: null },
+      uScalarIn: { value: null },
+      uDelta: { value: 0.016 },
+      uDiffuse: { value: 0.05 },
+      uCombustionStoich: { value: 1 },
+      uProductYield: { value: 2 },
+      uOxidizerAmbient: { value: 1 },
+      uOxidizerReplenish: { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: PYRO_GRID_SPECIES_UPDATE_FRAG,
+  }), []);
+  // Shaping grammar (U2-5): the velocity shaping pass (the
+  // authored primitives' drive + swirl on the velocity field).
+  const pyroShapeVelMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      ...pyroCommonUniforms(),
+      uVelIn: { value: null },
+      uDelta: { value: 0.016 },
+      uMaxSpeed: { value: 128 },
+      ...pyroShapeUniforms(),
+    },
+    vertexShader: SIM_VERT, fragmentShader: PYRO_GRID_SHAPE_VEL_FRAG,
   }), []);
   const pyroDivergenceMat = useMemo(() => new THREE.ShaderMaterial({
     uniforms: {
@@ -2777,7 +2875,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
   // config's variant), so a variant-only change swaps the shader
   // through this same path and the mount behaviour is unchanged.
   const variantKeyOf = (opts: VelocityFragmentVariantOptions) =>
-    `${opts.grainsFullScan ? 1 : 0}${opts.flip3dCouple ? 1 : 0}${opts.steeringSeek ? 1 : 0}${opts.sphAkinci ? 1 : 0}${opts.attractor2 ? 1 : 0}${opts.attractor3 ? 1 : 0}${opts.attractor4 ? 1 : 0}${opts.grainsPileXsph ? 1 : 0}${opts.crowd ? 1 : 0}${opts.particleRules ? 1 : 0}${opts.particleRulesLive ? 1 : 0}${opts.spawnAlloc ? 1 : 0}${opts.spawnEventDemand ? 1 : 0}${opts.emitterVelocity ? 1 : 0}${opts.fieldInstances ? 1 : 0}${opts.pathAssets ? 1 : 0}${opts.crowdPathAssets ? 1 : 0}${opts.relDrag ? 1 : 0}${opts.targetSpeed ? 1 : 0}${opts.ageFreeVelocity ? 1 : 0}${opts.ageFreeForce ? 1 : 0}${opts.meanderStandalone ? 1 : 0}${opts.mergedSupply ? 1 : 0}${opts.emitterList ? 1 : 0}${opts.fieldExt ? 1 : 0}${opts.surfaceTension ? 1 : 0}${opts.localTime ? 1 : 0}${opts.rigidFree ? 1 : 0}${opts.audioSwirl ? 1 : 0}${opts.parkedHold ? 1 : 0}${opts.flowForce ? 1 : 0}${opts.ruleVelEffects ? 1 : 0}${opts.pathFollow ? 1 : 0}${opts.meshSdfSamplerReturned ? 1 : 0}${opts.sheeter ? 1 : 0}${opts.densityRepel ? 1 : 0}${opts.spawnKin ? 1 : 0}${opts.crowdBehavior ? 1 : 0}${opts.ocean ? 1 : 0}${opts.fluidSamplerReturned ? 1 : 0}${opts.flipBaseSamplerReturned ? 1 : 0}${opts.pyroGridSamplerReturned ? 1 : 0}${opts.liveSamplerReturned ? 1 : 0}${opts.nbodyPhysics ? 1 : 0}${opts.rigidCellSamplerReturned ? 1 : 0}${opts.rigidBodySamplerReturned ? 1 : 0}`;
+    `${opts.grainsFullScan ? 1 : 0}${opts.flip3dCouple ? 1 : 0}${opts.steeringSeek ? 1 : 0}${opts.sphAkinci ? 1 : 0}${opts.attractor2 ? 1 : 0}${opts.attractor3 ? 1 : 0}${opts.attractor4 ? 1 : 0}${opts.grainsPileXsph ? 1 : 0}${opts.crowd ? 1 : 0}${opts.particleRules ? 1 : 0}${opts.particleRulesLive ? 1 : 0}${opts.spawnAlloc ? 1 : 0}${opts.spawnEventDemand ? 1 : 0}${opts.emitterVelocity ? 1 : 0}${opts.fieldInstances ? 1 : 0}${opts.pathAssets ? 1 : 0}${opts.crowdPathAssets ? 1 : 0}${opts.relDrag ? 1 : 0}${opts.targetSpeed ? 1 : 0}${opts.ageFreeVelocity ? 1 : 0}${opts.ageFreeForce ? 1 : 0}${opts.meanderStandalone ? 1 : 0}${opts.mergedSupply ? 1 : 0}${opts.emitterList ? 1 : 0}${opts.fieldExt ? 1 : 0}${opts.surfaceTension ? 1 : 0}${opts.localTime ? 1 : 0}${opts.rigidFree ? 1 : 0}${opts.audioSwirl ? 1 : 0}${opts.parkedHold ? 1 : 0}${opts.flowForce ? 1 : 0}${opts.ruleVelEffects ? 1 : 0}${opts.pathFollow ? 1 : 0}${opts.meshSdfSamplerReturned ? 1 : 0}${opts.sheeter ? 1 : 0}${opts.densityRepel ? 1 : 0}${opts.spawnKin ? 1 : 0}${opts.crowdBehavior ? 1 : 0}${opts.ocean ? 1 : 0}${opts.fluidSamplerReturned ? 1 : 0}${opts.flipBaseSamplerReturned ? 1 : 0}${opts.pyroGridSamplerReturned ? 1 : 0}${opts.liveSamplerReturned ? 1 : 0}${opts.nbodyPhysics ? 1 : 0}${opts.rigidCellSamplerReturned ? 1 : 0}${opts.rigidBodySamplerReturned ? 1 : 0}${opts.groupForce ? 1 : 0}${opts.stick ? 1 : 0}`;
   const appliedForceCodeRef = useRef<string | null>(
     `\n\n${variantKeyOf(velocityVariantOptions(config, texSize))}`,
   );
@@ -2843,7 +2941,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       appliedForceCodeRef.current = appliedKey;
       setCustomForceStatus({ state: 'active' });
     });
-  }, [config.gpgpuCustomForceEnabled, config.gpgpuCustomForceCode, config.gpgpuCustomForceCtrlValues, config.gpgpuForceOrder, config.gpgpuGrainsNeighborhood, config.gpgpuGrainsPileEnabled, config.gpgpuGrainsXsphStrength, config.gpgpuFlipMode, config.gpgpuFlipEnabled, config.gpgpuFluidEnabled, config.gpgpuAttractor2Enabled, config.gpgpuAttractor3Enabled, config.gpgpuAttractor4Enabled, config.gpgpuAudioSwirl, config.gpgpuLifecycle, config.gpgpuParticleRules, config.gpgpuRuleSets, config.gpgpuParticleRulesLive, config.gpgpuSpawnRateAbsolute, config.gpgpuSpawnEnvelopeEnabled, config.gpgpuSpawnEventEnabled, config.gpgpuSpawnEventTime, config.gpgpuSpawnEventCount, config.gpgpuEmitterVelMode, config.gpgpuEmitters, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuSteerSeekEnabled, config.gpgpuSteerSeekMode, config.gpgpuCrowdEnabled, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuTargetSpeed, config.gpgpuRelDragRate, config.gpgpuWindMassSlot, config.gpgpuDepthCollisionEnabled, config.gpgpuAgeCurveVelocityEnabled, config.gpgpuAgeCurveVelocityFreeEnabled, config.gpgpuAgeCurveForceEnabled, config.gpgpuAgeCurveForceFreeEnabled, config.gpgpuMeanderEnabled, config.gpgpuParticleLifeMeanderAmount, config.gpgpuPredationEnabled, config.gpgpuPredationOutcome, config.gpgpuPredationBirth, config.gpgpuPredationStrike, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuGroupsData, config.gpgpuCrowdStates, config.gpgpuGroupRef, config.gpgpuLocalTimeGroups, config.gpgpuPipelineGraph, config.gpgpuSphEnabled, config.gpgpuSphSurfaceTensionAkinci, config.gpgpuSphSurfaceTensionAkinciMode, config.gpgpuSheeterStrength, config.gpgpuSheeterSurfaceThreshold, config.gpgpuSheeterRange, config.gpgpuFlipParkedHoldEnabled, config.gpgpuNBodyEnabled, config.gpgpuNBodyPhysicsMode, config.gpgpuFlowForceEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.glslSharedSnippets, config.gpgpuSpawnKinEnabled, config.gpgpuSpawnKinMaxTotal, config.gpgpuCrowdVariation, config.gpgpuOceanEnabled, config.gpgpuMeshSdfEnabled, config.gpgpuMorphObjSource, config.gpgpuMeshSdfMultiEnabled, config.gpgpuMeshSdfBody2ObjSource, config.gpgpuMeshSdfBody3ObjSource, config.gpgpuMeshSdfBody4ObjSource, gl, velSimMat]);
+  }, [config.gpgpuCustomForceEnabled, config.gpgpuCustomForceCode, config.gpgpuCustomForceCtrlValues, config.gpgpuForceOrder, config.gpgpuGrainsNeighborhood, config.gpgpuGrainsPileEnabled, config.gpgpuGrainsXsphStrength, config.gpgpuFlipMode, config.gpgpuFlipEnabled, config.gpgpuFluidEnabled, config.gpgpuAttractor2Enabled, config.gpgpuAttractor3Enabled, config.gpgpuAttractor4Enabled, config.gpgpuAudioSwirl, config.gpgpuLifecycle, config.gpgpuParticleRules, config.gpgpuRuleSets, config.gpgpuParticleRulesLive, config.gpgpuSpawnRateAbsolute, config.gpgpuSpawnEnvelopeEnabled, config.gpgpuSpawnEventEnabled, config.gpgpuSpawnEventTime, config.gpgpuSpawnEventCount, config.gpgpuEmitterVelMode, config.gpgpuEmitters, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuSteerSeekEnabled, config.gpgpuSteerSeekMode, config.gpgpuCrowdEnabled, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuTargetSpeed, config.gpgpuRelDragRate, config.gpgpuWindMassSlot, config.gpgpuDepthCollisionEnabled, config.gpgpuAgeCurveVelocityEnabled, config.gpgpuAgeCurveVelocityFreeEnabled, config.gpgpuAgeCurveForceEnabled, config.gpgpuAgeCurveForceFreeEnabled, config.gpgpuMeanderEnabled, config.gpgpuParticleLifeMeanderAmount, config.gpgpuPredationEnabled, config.gpgpuPredationOutcome, config.gpgpuPredationBirth, config.gpgpuPredationStrike, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuGroupsData, config.gpgpuCrowdStates, config.gpgpuGroupRelations, config.gpgpuGroupForceEnabled, config.gpgpuGroupForceStrength, config.gpgpuGroupForceRadius, config.gpgpuGroupForceCollideStrength, config.gpgpuGroupRef, config.gpgpuLocalTimeGroups, config.gpgpuPipelineGraph, config.gpgpuSphEnabled, config.gpgpuSphSurfaceTensionAkinci, config.gpgpuSphSurfaceTensionAkinciMode, config.gpgpuSheeterStrength, config.gpgpuSheeterSurfaceThreshold, config.gpgpuSheeterRange, config.gpgpuFlipParkedHoldEnabled, config.gpgpuNBodyEnabled, config.gpgpuNBodyPhysicsMode, config.gpgpuFlowForceEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.glslSharedSnippets, config.gpgpuSpawnKinEnabled, config.gpgpuSpawnKinMaxTotal, config.gpgpuCrowdVariation, config.gpgpuOceanEnabled, config.gpgpuMeshSdfEnabled, config.gpgpuMorphObjSource, config.gpgpuMeshSdfMultiEnabled, config.gpgpuMeshSdfBody2ObjSource, config.gpgpuMeshSdfBody3ObjSource, config.gpgpuMeshSdfBody4ObjSource, gl, velSimMat]);
 
   // Phase 19 gate fix: the position material's string variant
   // follows the Grains projection activity (the same condition
@@ -2864,7 +2962,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
   // A lone toggle of any of them must re-run this effect,
   // or the position string keeps the stale variant while
   // the velocity pass rebuilds (the G3-4 mismatch class).
-  const posVariantKey = (c: ParticleConfig) => `${grainsProjectionActive(c)}:${resolveGrainsCellSortActive(c, getMaxTextureImageUnits())}:${hasEffectiveRulesWithSets(c.gpgpuParticleRules ?? '', c.gpgpuRuleSets ?? '')}:${liveRulesPresent(c)}:${mergedSupplyActive(c, texSize)}:${emitterRespawnShapeActive(c)}:${emitterTransformActive(c)}:${spawnAllocVariantActive(c)}:${spawnEventDemandVariantActive(c, texSize)}:${ageJitterVariantActive(c)}:${spawnRuleGateKeyOn(c) && liveSpawnPresent(c)}:${spawnKinActive(c)}:${emissionCloudActive(c)}:${emissionPathActive(c)}:${emissionPathAssetActive(c)}:${emissionMaskVariantActive(c)}:${fieldInstancesActive(c)}:${distributionActive(c)}:${deformVariantActive(c)}:${deformColumnActive(c)}:${localTimeVariantActive(c)}:${shaderSeedActive(c)}:${emitterListActive(c)}:${emitterRefSourceStands(c)}:${steeringPathAssetActive(c)}:${steeringCrowdPathAssetActive(c)}:${!!c.gpgpuFlowForceEnabled}:${ruleVelEffectsActive(c)}:${pathFollowActive(c)}:${crowdBehaviorSupplyStands(c)}:${oceanActive(c)}:${!!c.gpgpuRigidFreeEnabled}:${!!c.gpgpuFlipParkedHoldEnabled}:${(c.gpgpuBoundaryClampRadius ?? 0) > 0}:${flip3dActive(c)}:${nbodyPhysicsActive(c, texSize)}:${depthCollisionActive(c)}`;
+  const posVariantKey = (c: ParticleConfig) => `${grainsProjectionActive(c)}:${resolveGrainsCellSortActive(c, getMaxTextureImageUnits())}:${hasEffectiveRulesWithSets(c.gpgpuParticleRules ?? '', c.gpgpuRuleSets ?? '')}:${liveRulesPresent(c)}:${mergedSupplyActive(c, texSize)}:${emitterRespawnShapeActive(c)}:${emitterTransformActive(c)}:${spawnAllocVariantActive(c)}:${spawnEventDemandVariantActive(c, texSize)}:${ageJitterVariantActive(c)}:${spawnRuleGateKeyOn(c) && liveSpawnPresent(c)}:${spawnKinActive(c)}:${emissionCloudActive(c)}:${emissionPathActive(c)}:${emissionPathAssetActive(c)}:${emissionMaskVariantActive(c)}:${fieldInstancesActive(c)}:${distributionActive(c)}:${deformVariantActive(c)}:${deformColumnActive(c)}:${localTimeVariantActive(c)}:${shaderSeedActive(c)}:${emitterListActive(c)}:${emitterRefSourceStands(c)}:${steeringPathAssetActive(c)}:${steeringCrowdPathAssetActive(c)}:${!!c.gpgpuFlowForceEnabled}:${ruleVelEffectsActive(c)}:${pathFollowActive(c)}:${crowdBehaviorSupplyStands(c)}:${oceanActive(c)}:${!!c.gpgpuRigidFreeEnabled}:${!!c.gpgpuFlipParkedHoldEnabled}:${(c.gpgpuBoundaryClampRadius ?? 0) > 0}:${flip3dActive(c)}:${nbodyPhysicsActive(c, texSize)}:${depthCollisionActive(c)}:${sdfStickKeyOn(c)}`;
   const posProjectionRef = useRef(posVariantKey(config));
   useEffect(() => {
     const key = posVariantKey(config);
@@ -2908,9 +3006,10 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       domainFloor: flip3dActive(config),
       nbodyPhysics: nbodyPhysicsActive(config, texSize),
       depthCollision: depthCollisionActive(config),
+      stick: sdfStickKeyOn(config),
     });
     posSimMat.needsUpdate = true;
-  }, [config.gpgpuGrainsEnabled, config.gpgpuGrainsProjection, config.gpgpuGrainsNeighborhood, config.gpgpuParticleRules, config.gpgpuParticleRulesLive, config.gpgpuLifecycle, config.gpgpuRigidFreeEnabled, config.gpgpuRespawnShape, config.gpgpuEmitterPosX, config.gpgpuEmitterPosY, config.gpgpuEmitterPosZ, config.gpgpuEmitterRotX, config.gpgpuEmitterRotY, config.gpgpuEmitterRotZ, config.gpgpuEmitterScale, config.gpgpuSpawnRateAbsolute, config.gpgpuSpawnEnvelopeEnabled, config.gpgpuSpawnEventEnabled, config.gpgpuSpawnEventTime, config.gpgpuSpawnEventCount, config.gpgpuAgeMaxJitter, config.gpgpuSpawnRuleGateEnabled, config.gpgpuSpawnKinEnabled, config.gpgpuSpawnKinMaxTotal, config.gpgpuPredationEnabled, config.gpgpuPredationBirth, config.gpgpuEmitSource, config.gpgpuEmitMaskEnabled, config.gpgpuMaskSource, config.gpgpuSteerSeekPath, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuPredationOutcome, config.gpgpuPredationStrike, config.gpgpuGroupsData, config.gpgpuGroupRef, config.gpgpuLocalTimeGroups, config.gpgpuEmitDistribution, config.gpgpuEmitDeform, config.gpgpuShaderSeed, config.gpgpuFlowForceEnabled, config.gpgpuOceanEnabled, config.gpgpuDepthCollisionEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCrowdEnabled, config.gpgpuCrowdVariation, config.gpgpuCrowdStates, config.gpgpuSteerSeekEnabled, config.gpgpuSteerSeekMode, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.gpgpuPipelineGraph, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuRuleSets, config.gpgpuEmitters, config.gpgpuFlipParkedHoldEnabled, config.gpgpuBoundaryClampRadius, config.gpgpuFlipMode, config.gpgpuFlipEnabled, config.gpgpuFluidEnabled, config.gpgpuNBodyEnabled, config.gpgpuNBodyPhysicsMode, posSimMat]);
+  }, [config.gpgpuGrainsEnabled, config.gpgpuGrainsProjection, config.gpgpuGrainsNeighborhood, config.gpgpuParticleRules, config.gpgpuParticleRulesLive, config.gpgpuLifecycle, config.gpgpuRigidFreeEnabled, config.gpgpuRespawnShape, config.gpgpuEmitterPosX, config.gpgpuEmitterPosY, config.gpgpuEmitterPosZ, config.gpgpuEmitterRotX, config.gpgpuEmitterRotY, config.gpgpuEmitterRotZ, config.gpgpuEmitterScale, config.gpgpuSpawnRateAbsolute, config.gpgpuSpawnEnvelopeEnabled, config.gpgpuSpawnEventEnabled, config.gpgpuSpawnEventTime, config.gpgpuSpawnEventCount, config.gpgpuAgeMaxJitter, config.gpgpuSpawnRuleGateEnabled, config.gpgpuSpawnKinEnabled, config.gpgpuSpawnKinMaxTotal, config.gpgpuPredationEnabled, config.gpgpuPredationBirth, config.gpgpuEmitSource, config.gpgpuEmitMaskEnabled, config.gpgpuMaskSource, config.gpgpuSteerSeekPath, config.gpgpuSteerSeekPaths, config.gpgpuSteerSeekPathSvg, config.gpgpuFieldInstances, config.gpgpuFieldLayers, config.gpgpuPredationOutcome, config.gpgpuPredationStrike, config.gpgpuGroupsData, config.gpgpuGroupRef, config.gpgpuLocalTimeGroups, config.gpgpuEmitDistribution, config.gpgpuEmitDeform, config.gpgpuShaderSeed, config.gpgpuFlowForceEnabled, config.gpgpuOceanEnabled, config.gpgpuDepthCollisionEnabled, config.gpgpuSdfStickEnabled, config.gpgpuPathFollowEnabled, config.gpgpuPathFollowAttachEnabled, config.gpgpuCrowdEnabled, config.gpgpuCrowdVariation, config.gpgpuCrowdStates, config.gpgpuSteerSeekEnabled, config.gpgpuSteerSeekMode, config.gpgpuCurveAssets, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.gpgpuPipelineGraph, config.gpgpuPredationStrikeFrames, config.gpgpuPredationGraceSeconds, config.gpgpuRuleSets, config.gpgpuEmitters, config.gpgpuFlipParkedHoldEnabled, config.gpgpuBoundaryClampRadius, config.gpgpuFlipMode, config.gpgpuFlipEnabled, config.gpgpuFluidEnabled, config.gpgpuNBodyEnabled, config.gpgpuNBodyPhysicsMode, posSimMat]);
 
   // Phase 20 stage 4 (UE5 #22): the Aux pair's string variant
   // follows the SDF-splash activity (SDF collider on + bounceSplash
@@ -3061,6 +3160,9 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     pyroAdvectScalarMat,
     pyroForcesVelMat,
     pyroScalarUpdateMat,
+    pyroAdvectSpeciesMat,
+    pyroSpeciesUpdateMat,
+    pyroShapeVelMat,
     pyroDivergenceMat,
     pyroJacobiMat,
     pyroSubtractMat,

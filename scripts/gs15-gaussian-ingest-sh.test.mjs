@@ -55,7 +55,7 @@ const relNear = (a, b, eps = 2e-5) => Math.abs(a - b) <= eps * Math.max(1, Math.
 await build({
   stdin: {
     contents: `
-      export { parseGaussianSplatPly, parseGaussianSplatGlb, parseGaussianSplatFile, SPLAT_INGEST_MAX_SPLATS, GAUSSIAN_SPLAT_TABLE_COLUMNS, GAUSSIAN_SPLAT_TABLE_SH1_COLUMNS } from './lib/gaussianSplatIngest.ts';
+      export { parseGaussianSplatPly, parseGaussianSplatGlb, parseGaussianSplatFile, SPLAT_INGEST_MAX_SPLATS, GAUSSIAN_SPLAT_TABLE_COLUMNS, GAUSSIAN_SPLAT_TABLE_SH1_COLUMNS, GAUSSIAN_SPLAT_TABLE_SHREST_COLUMNS } from './lib/gaussianSplatIngest.ts';
       export { buildSplatColumns, parseSplatColumns, SPLAT_COLUMNS_MAX_ROWS, splatColumnsShYActive, splatColumnsColorActive, resolveSplatInputForm } from './lib/gpgpuSplatColumns.ts';
       export { buildGaussianSplattingGlb, SH_DEGREE_0_BASIS } from './lib/gaussianSplattingExport.ts';
       export { buildSplatVert, buildSplatFrag } from './components/gpgpuShaderSplats.ts';
@@ -69,7 +69,7 @@ const lib = await import(pathToFileURL(BUNDLE).href);
 unlinkSync(BUNDLE);
 const {
   parseGaussianSplatPly, parseGaussianSplatGlb, parseGaussianSplatFile,
-  SPLAT_INGEST_MAX_SPLATS, GAUSSIAN_SPLAT_TABLE_COLUMNS, GAUSSIAN_SPLAT_TABLE_SH1_COLUMNS,
+  SPLAT_INGEST_MAX_SPLATS, GAUSSIAN_SPLAT_TABLE_COLUMNS, GAUSSIAN_SPLAT_TABLE_SH1_COLUMNS, GAUSSIAN_SPLAT_TABLE_SHREST_COLUMNS,
   parseSplatColumns, SPLAT_COLUMNS_MAX_ROWS,
   splatColumnsShYActive, splatColumnsColorActive, resolveSplatInputForm,
   buildGaussianSplattingGlb, SH_DEGREE_0_BASIS,
@@ -209,9 +209,14 @@ function verifyAgainstSource(columns, splats, { eps = 2e-5 } = {}) {
     // retained table now appends the sh1 coefficient
     // columns when the file carried them (this fixture
     // does), so an edit rebuild can carry sh1.
-    check('table: columns are the module names + shY + sh1 coefficients',
+    // PIN RE-RECORDED 2026-12-20 (U2-7, SH stage 2): the
+    // table further appends the bands 2/3 coefficient
+    // columns (shrest_0..35) when the file carried them
+    // (this fixture carries the full 45), so an edit
+    // rebuild can carry degrees 2/3.
+    check('table: columns are the module names + shY + sh1 + shrest coefficients',
       JSON.stringify(columns.table.columns)
-        === JSON.stringify([...GAUSSIAN_SPLAT_TABLE_COLUMNS, ...GAUSSIAN_SPLAT_TABLE_SH1_COLUMNS]),
+        === JSON.stringify([...GAUSSIAN_SPLAT_TABLE_COLUMNS, ...GAUSSIAN_SPLAT_TABLE_SH1_COLUMNS, ...GAUSSIAN_SPLAT_TABLE_SHREST_COLUMNS]),
       columns.table.columns.join(','));
     check('table: rows length is the splat count', columns.table.rows.length === 300);
     const row7 = columns.table.rows[7];

@@ -35,9 +35,11 @@
  *     24-bit palette index per gaussian, shN_centroids
  *     holds 64 entries per row with one pixel per
  *     coefficient, each channel a codebook index into the
- *     shared shN codebook. Only the degree-1 band is
- *     carried out (in PLY f_rest order), mirroring the PLY
- *     reader; higher bands are validated and dropped.
+ *     shared shN codebook. The degree-1 band is carried
+ *     out as sh1 and bands 2/3 as shRest (both in PLY
+ *     f_rest order; stage 2, U2-7), mirroring the PLY
+ *     reader; a 4-band palette's band 4 is validated and
+ *     dropped, as before.
  *   - The frame is the PLY frame (the spec stores
  *     gaussians exactly as trained), so no coordinate
  *     conversion applies here — unlike SPZ.
@@ -77,6 +79,11 @@ export interface SogDecodedChannels {
   /** 9 per splat (PLY f_rest order) when a palette with at
    *  least one band is present; otherwise null. */
   sh1: Float32Array | null;
+  /** Bands 2/3 coefficients (PLY f_rest order past the
+   *  degree-1 band: 15 per splat at 2 bands, 36 at 3 or
+   *  4 bands — band 4 is dropped) when a palette with at
+   *  least two bands is present; otherwise null. */
+  shRest: Float32Array | null;
 }
 
 interface SogMeta {
@@ -215,6 +222,8 @@ export function decodeSogPixels(
   const opacities = new Float32Array(count);
   const colorCoefs = new Float32Array(count * 3);
   const sh1 = meta.shN ? new Float32Array(count * 9) : null;
+  const shRestPerChannel = coeffsPerChannel > 3 ? Math.min(coeffsPerChannel, 15) - 3 : 0;
+  const shRest = shRestPerChannel > 0 ? new Float32Array(count * shRestPerChannel * 3) : null;
 
   const mins = meta.meansMins;
   const maxs = meta.meansMaxs;
@@ -251,9 +260,18 @@ export function decodeSogPixels(
         sh1[i * 9 + 3 + j] = meta.shN.codebook[centroidsImg.data[cpx + 1]];
         sh1[i * 9 + 6 + j] = meta.shN.codebook[centroidsImg.data[cpx + 2]];
       }
+      if (shRest) {
+        for (let j = 3; j < 3 + shRestPerChannel; j++) {
+          const cpx = (rowY * centroidsImg.width + baseU + j) * 4;
+          const dst = i * shRestPerChannel * 3 + (j - 3);
+          shRest[dst] = meta.shN.codebook[centroidsImg.data[cpx]];
+          shRest[dst + shRestPerChannel] = meta.shN.codebook[centroidsImg.data[cpx + 1]];
+          shRest[dst + shRestPerChannel * 2] = meta.shN.codebook[centroidsImg.data[cpx + 2]];
+        }
+      }
     }
   }
-  return { count, positions, scales, rotations, opacities, colorCoefs, sh1 };
+  return { count, positions, scales, rotations, opacities, colorCoefs, sh1, shRest };
 }
 
 /* ---------------- bundled form (ZIP) ---------------- */

@@ -35,6 +35,7 @@
  */
 
 import { groupMembership, type AttrGroupMode } from './gpgpuAttributes';
+import { PARTICLE_LIFE_MAX_SPECIES } from './gpgpuParticleLife';
 
 export interface GpgpuGroupPredicate {
   slot: number;
@@ -78,6 +79,12 @@ export interface GpgpuGroupDef {
    *  Absent = no assignment. Rides gpgpuGroupsData like
    *  parentId. */
   materialId?: string;
+  /** Group force house (unit U2-2): the Particle Life
+   *  species index this group acts as in the species-pair
+   *  force tables (lib/gpgpuGroupForce.ts). Absent = the
+   *  group takes no part in force relations. Rides
+   *  gpgpuGroupsData like parentId. */
+  particleLifeSpecies?: number;
   /** Group display rules (family 7 remainder): this group's
    *  visibility / colour opinions for its members, resolved
    *  per particle by lib/gpgpuGroupDisplay.ts (hierarchy
@@ -208,6 +215,14 @@ function parseGpgpuGroupsUncached(data: string): GpgpuGroupDef[] {
     }
     if (typeof d.materialId === 'string' && GROUP_ID_RE.test(d.materialId)) {
       def.materialId = d.materialId;
+    }
+    // Unit U2-2: the species assignment is kept only as an
+    // integer inside the Particle Life species range —
+    // anything else assigns nothing, like the rest of this
+    // key's lenient repairs.
+    if (typeof d.particleLifeSpecies === 'number' && Number.isInteger(d.particleLifeSpecies)
+      && d.particleLifeSpecies >= 0 && d.particleLifeSpecies < PARTICLE_LIFE_MAX_SPECIES) {
+      def.particleLifeSpecies = d.particleLifeSpecies;
     }
     // Group display rules: kept field by field, only in the
     // authored shapes (a boolean visibility opinion, a

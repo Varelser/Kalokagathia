@@ -66,8 +66,8 @@ const posWgsl = src.slice(src.indexOf('const POS_WGSL'), src.indexOf('export typ
   check('1 meander uniform fields appended after the G10 pads',
     tail.includes('meanderAmount : f32') && tail.includes('meanderScale : f32')
     && tail.includes('meanderStandaloneEnabled : f32') && tail.includes('meanderPad0 : f32'));
-  check('1 velocity uniform buffer is 816 bytes (768 at the meander append; re-pinned 2026-12-07 VEL-EFFECTS-WGSL)',
-    src.includes('const VEL_UNIFORM_BYTES = 816;'));
+  check('1 velocity uniform buffer is 832 bytes (768 at the meander append; re-pinned 2026-12-07 VEL-EFFECTS-WGSL; re-pinned 2026-12-21 U1-7 — stick fields appended at the tail, indices 204-207)',
+    src.includes('const VEL_UNIFORM_BYTES = 832;'));
 }
 
 // ── 2. velU supply indices ──────────────────────────────────
@@ -177,8 +177,8 @@ const posWgsl = src.slice(src.indexOf('const POS_WGSL'), src.indexOf('export typ
   // dSleep binding and the sleep mask; POS_WGSL itself is
   // byte-identical. Record:
   // kalokagathia-pro/WAVEC_KI10_DEM_SLEEP_RECORD.md.
-  check('8 POS_WGSL sha256 pin unchanged (re-pinned 2026-12-06 RULE-SWITCH-WGSL — the pin-hold segment was added inside POS_WGSL; re-pinned 2026-12-07 WC-KI10 DEM sleep mask — the DEM lifecycle / integrate passes below POS_WGSL gained the dSleep binding and the sleep mask, POS_WGSL itself byte-identical; re-pinned 2026-12-07 WC-KI1-DEM-FLIP-WIRING — the DEM passes below POS_WGSL gained the read-only dKind binding and the kind mask, and the DEM boundary pass was added below them (POS_WGSL itself byte-identical); re-pinned 2026-12-08 HOTSPOT-03 — the MPM pass code below POS_WGSL was sparsified (sparse stamp/list buffers + indirect dispatch; POS_WGSL itself byte-identical); re-pinned 2026-12-13 FIX-R2-MED-CURVATURE (#166) — the FLIP surface normal inside POS_WGSL gained its centre clamp (MED-10: flipNormalAt reads its taps and spans from the clamped centre))',
-    sha(posWgsl) === 'a4248fe52747909d92b6ad33eed9f81ba6198cf6381c9c4c367e08645aedf8b7', sha(posWgsl));
+  check('8 POS_WGSL sha256 pin unchanged (re-pinned 2026-12-06 RULE-SWITCH-WGSL — the pin-hold segment was added inside POS_WGSL; re-pinned 2026-12-07 WC-KI10 DEM sleep mask — the DEM lifecycle / integrate passes below POS_WGSL gained the dSleep binding and the sleep mask, POS_WGSL itself byte-identical; re-pinned 2026-12-07 WC-KI1-DEM-FLIP-WIRING — the DEM passes below POS_WGSL gained the read-only dKind binding and the kind mask, and the DEM boundary pass was added below them (POS_WGSL itself byte-identical); re-pinned 2026-12-08 HOTSPOT-03 — the MPM pass code below POS_WGSL was sparsified (sparse stamp/list buffers + indirect dispatch; POS_WGSL itself byte-identical); re-pinned 2026-12-13 FIX-R2-MED-CURVATURE (#166) — the FLIP surface normal inside POS_WGSL gained its centre clamp (MED-10: flipNormalAt reads its taps and spans from the clamped centre; re-pinned 2026-12-21 U1-7 — the stick texture binding (7) and the anchor pin segment were added inside POS_WGSL, inert while the stick flag bit is 0))',
+    sha(posWgsl) === '32c14ae4a41fe122934630f0c43d859ce5f50ee8ad066978092b77876326c7bc', sha(posWgsl));
 }
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);

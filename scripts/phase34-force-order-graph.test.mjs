@@ -42,12 +42,12 @@ unlinkSync(BUNDLE);
 const DEFAULTS = [...GPGPU_FORCE_CHUNK_NAMES];
 
 // --- metadata coverage ------------------------------------------------
-check('meta covers exactly the 32 chunks, in default order',
-  GPGPU_FORCE_CHUNK_META.length === 32
+check('meta covers exactly the 33 chunks, in default order',
+  GPGPU_FORCE_CHUNK_META.length === 33
   && GPGPU_FORCE_CHUNK_META.map((m) => m.name).join(',') === DEFAULTS.join(','));
-check('variant-gated set is audio-swirl + attractor-2/3/4 + steer-seek + field-instances + rel-drag + meander + surface-tension + flow + path-follow + sheeter + density-repel',
+check('variant-gated set is audio-swirl + attractor-2/3/4 + steer-seek + field-instances + rel-drag + meander + surface-tension + flow + path-follow + sheeter + density-repel + group-force',
   GPGPU_FORCE_CHUNK_META.filter((m) => m.variantGated).map((m) => m.name).join(',')
-  === 'audio-swirl,attractor-2,attractor-3,attractor-4,steer-seek,field-instances,rel-drag,meander,surface-tension,flow,path-follow,sheeter,density-repel');
+  === 'audio-swirl,attractor-2,attractor-3,attractor-4,steer-seek,field-instances,rel-drag,meander,surface-tension,flow,path-follow,sheeter,density-repel,group-force');
 
 // --- serialize / normalize round-trip ---------------------------------
 check('default order serialises to empty string', serializeGpgpuForceOrder(DEFAULTS) === '');

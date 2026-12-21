@@ -142,6 +142,16 @@ export const GPGPU_FORCE_CHUNK_NAMES = [
   // byte-identical. Appended last (the append-only
   // discipline again).
   'density-repel',
+  // Unit U2-2: the group force house — declared attract /
+  // repel / collide relations between named groups over
+  // the Particle Life species identity
+  // (lib/gpgpuGroupForce.ts). Variant-gated identically:
+  // spliced in only while the house resolves active
+  // (enable key on + at least one declared pair), so the
+  // default-order assembly without the variant stays
+  // byte-identical. Appended last (the append-only
+  // discipline again).
+  'group-force',
 ] as const;
 
 export type GpgpuForceChunkName = (typeof GPGPU_FORCE_CHUNK_NAMES)[number];

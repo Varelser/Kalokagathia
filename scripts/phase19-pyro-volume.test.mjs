@@ -73,7 +73,19 @@ const {
   // append only — buoyancy/cooling twins, radiative cooling and the
   // combustion species model; existing functions untouched.
   // Record: ~/workspace/kalokagathia-pro/LAYER1_WP6_IMPL_RECORD.md
-  pin('lib/pyroGrid.ts', 'aa26ea404656da13b06cf33754548439dc89624ee6a01ebeca0a8c4c6d22c29c');
+  // Pin updated 2026-12-20 (U2-3 V3 combustion wiring): additive
+  // species section (second atlas design + apply-burn twin) and
+  // the pass count's optional species term; existing functions'
+  // arithmetic untouched, layout section untouched.
+  // Pin updated 2026-12-20 (U2-4 V4 heat conduction): additive
+  // PYRO_GRID_TEMP_DIFFUSE constant and the scalar diffuse
+  // coefficient twin; at the shipped default the temperature
+  // coefficient equals the shared one, so solver arithmetic is
+  // unchanged; layout section untouched.
+  // Pin updated 2026-12-20 (U2-5 V6 shaping grammar): the pass
+  // count gains the optional shaping term; existing functions'
+  // arithmetic untouched, layout section untouched.
+  pin('lib/pyroGrid.ts', '7074031f3a374a7819256cb4749f430d7304204d867698562636b2b88dd0f21f');
   // Pins updated 2026-12-01 (WP23 V5 radiative cooling wiring):
   // the scalar-update chunk gains the guarded radiative step and
   // the passes runner supplies its two uniforms; volume rendering
@@ -84,8 +96,25 @@ const {
   // and the passes runner supplies the list (or the legacy single
   // source); volume rendering math untouched. Record:
   // ~/workspace/kalokagathia-pro/PIN_RERECORD_20261201_SMOKE3.md
-  pin('components/gpgpuShaderPyroGrid.ts', 'c9b9b0a76d6ca773ef960d0e508bf7a33b79fd85ee66c6033b050144f7dc7b69');
-  pin('components/gpgpuPyroGridPasses.ts', 'f29787e9d543fe333c0b5569e1558018dae8f5c3cb20ca3093daef7288aea377');
+  // Pins updated 2026-12-20 (U2-3 V3 combustion wiring): the
+  // scalar update gains the guarded species block (oxidizer cap
+  // + burn publication, inert at flag 0) and the species-update
+  // shader; the passes runner gains the two species passes
+  // behind gpgpuPyroSpeciesEnabled; volume rendering math
+  // untouched.
+  // Pin updated 2026-12-20 (U2-4 V4 heat conduction): the scalar
+  // update's diffusion becomes a per-channel coefficient vector
+  // (temperature channel = uTempDiffuse, the rest = uDiffuse);
+  // at the shipped default the two are equal, so the step is
+  // term-for-term the shipped diffusion; species update and
+  // volume rendering math untouched.
+  // Pins updated 2026-12-20 (U2-5 V6 shaping grammar): the
+  // scalar update gains the shaping loop (count 0 = zero
+  // iterations, inert) and the velocity shaping fragment is
+  // added; the passes runner gains the velocity shaping step
+  // behind the authored list; volume rendering math untouched.
+  pin('components/gpgpuShaderPyroGrid.ts', 'b8bd5ed650e399551ceda058b42a1dc7b9ade464643c75b94328c6052e48845f');
+  pin('components/gpgpuPyroGridPasses.ts', '4926c9e3872564b897a4804348b4f8baf1e7731a770827f8ea84afc938e4ce26');
 }
 
 // --- ray x box interval ----------------------------------------------

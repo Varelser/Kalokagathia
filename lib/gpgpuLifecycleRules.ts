@@ -24,9 +24,35 @@
  * density / radius — the live condition variables age /
  * vel / den / rad), a direction and a threshold, translated
  * to a kill rule whose condition is the comparison. A
- * daemon kill is an ordinary kill, so the death route
- * (respawn discipline, spawn-on-death downstream) is the
- * shared one.
+ * daemon kill is an ordinary kill by default, so the
+ * death route (respawn discipline, spawn-on-death
+ * downstream) is the shared one; since unit U2-1 a daemon
+ * row may instead select the true-kill (see the kill-kind
+ * selection below — the stage actions already carried the
+ * full live vocabulary, the daemons were the fixed ones).
+ *
+ * The splits (also U2-1) are the composition convention
+ * for division: one authored row with one condition,
+ * translated into a PAIR of live rules under reserved
+ * ids — a true-kill rule (lifecycle-split-<n>) and a
+ * spawn rule (lifecycle-split-<n>-spawn) sharing the
+ * condition. In one evaluation the parent's REP mask
+ * therefore carries the true-kill latch (bit 6) and the
+ * spawn pulse (bit 13) together; the Aux level-1
+ * ruleSpawn mode consumes the pulse and births children
+ * at the parent's pre-update position, and the Aux
+ * inheritance write records the parent's attribute slots
+ * and species for them — the inherit leg of the
+ * composition needs no extra wiring. How MANY children a
+ * split births is the Aux side's decision (the slot scan
+ * and the intensity-capped hash gate), exactly the
+ * ruleSpawn division of labour: the split row carries no
+ * count, and an exact per-parent count is not something
+ * the current Aux gate offers. The true-kill leg acts
+ * whether or not the Aux chain is in ruleSpawn mode; the
+ * spawn leg births only while it is. Downstream
+ * (U3-6's spawn.mode 'split') refers to a composition by
+ * its primary id, lifecycle-split-<n>.
  *
  * Failure discipline mirrors the other serialised
  * documents: broken stages and daemon rows drop
@@ -61,6 +87,29 @@ export interface LifecycleDaemonDef {
   kind: LifecycleDaemonKind;
   mode: 'above' | 'below';
   threshold: number;
+  /** Kill kind (unit U2-1); documents written before U2-1
+   *  carry no such field and parse as 'ordinary'. */
+  kill: LifecycleKillKind;
+}
+
+/** The kill a daemon performs (unit U2-1): 'ordinary' is
+ *  the shared death route (kill, then the respawn
+ *  discipline); 'true' is the true-kill — the particle is
+ *  parked and never respawns. The stage actions select
+ *  between the two through the live action vocabulary
+ *  itself ('kill' / 'true-kill'). */
+export type LifecycleKillKind = 'ordinary' | 'true';
+
+/** One split row of the composition convention (unit
+ *  U2-1): when the condition matches, the parent is
+ *  true-killed and the spawn pulse fires in the same
+ *  evaluation, so the Aux ruleSpawn births inheriting
+ *  children at the parent's position. The row is the
+ *  whole authoring surface — the pair of live rules it
+ *  becomes is derived, never authored separately. */
+export interface LifecycleSplitDef {
+  /** Live condition expression; '' = always true. */
+  condition: string;
 }
 
 export interface GpgpuLifecycleDef {
@@ -68,9 +117,11 @@ export interface GpgpuLifecycleDef {
   life: LifecycleStageDef | null;
   death: LifecycleStageDef | null;
   daemons: readonly LifecycleDaemonDef[];
+  splits: readonly LifecycleSplitDef[];
 }
 
 export const LIFECYCLE_MAX_DAEMONS = 16;
+export const LIFECYCLE_MAX_SPLITS = 16;
 export const LIFECYCLE_STAGE_NAMES: readonly LifecycleStageName[] = ['birth', 'life', 'death'];
 export const LIFECYCLE_DAEMON_KINDS: readonly LifecycleDaemonKind[] = ['age', 'speed', 'density', 'radius'];
 
@@ -90,6 +141,17 @@ export const LIFECYCLE_RULE_IDS: Readonly<Record<LifecycleStageName, string>> = 
 
 export function lifecycleDaemonRuleId(index: number): string {
   return `lifecycle-daemon-${index}`;
+}
+
+/** The primary (true-kill) id of a split composition —
+ *  the identifier downstream refers to the split by. */
+export function lifecycleSplitRuleId(index: number): string {
+  return `lifecycle-split-${index}`;
+}
+
+/** The spawn half of a split composition. */
+export function lifecycleSplitSpawnRuleId(index: number): string {
+  return `lifecycle-split-${index}-spawn`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -120,7 +182,22 @@ function parseDaemon(raw: unknown): LifecycleDaemonDef | null {
     kind: raw.kind as LifecycleDaemonKind,
     mode: raw.mode,
     threshold: raw.threshold,
+    kill: raw.kill === 'true' ? 'true' : 'ordinary',
   };
+}
+
+function parseSplit(raw: unknown, index: number): LifecycleSplitDef | null {
+  if (!isRecord(raw)) return null;
+  const condition = typeof raw.condition === 'string' ? raw.condition : '';
+  const probe = validateLiveParticleRule({
+    id: lifecycleSplitRuleId(index),
+    enabled: true,
+    target: { type: 'all' },
+    condition,
+    action: { type: 'true-kill' },
+  });
+  if (!probe) return null;
+  return { condition: probe.condition };
 }
 
 /** Parse the entity key. Null = no definition (empty,
@@ -144,18 +221,26 @@ export function parseLifecycle(data: string | null | undefined): GpgpuLifecycleD
         .filter((d): d is LifecycleDaemonDef => d !== null)
         .slice(0, LIFECYCLE_MAX_DAEMONS)
       : [],
+    splits: Array.isArray(parsed.splits)
+      ? parsed.splits
+        .map((raw, index) => parseSplit(raw, index))
+        .filter((s): s is LifecycleSplitDef => s !== null)
+        .slice(0, LIFECYCLE_MAX_SPLITS)
+      : [],
   };
-  return def.birth || def.life || def.death || def.daemons.length > 0 ? def : null;
+  return def.birth || def.life || def.death || def.daemons.length > 0 || def.splits.length > 0 ? def : null;
 }
 
 export function serializeLifecycle(def: GpgpuLifecycleDef | null | undefined): string {
   if (!def) return '';
-  if (!def.birth && !def.life && !def.death && def.daemons.length === 0) return '';
+  const splits = def.splits ?? [];
+  if (!def.birth && !def.life && !def.death && def.daemons.length === 0 && splits.length === 0) return '';
   return JSON.stringify({
     birth: def.birth,
     life: def.life,
     death: def.death,
     daemons: def.daemons,
+    splits,
   });
 }
 
@@ -167,7 +252,8 @@ export function lifecycleDaemonCondition(daemon: LifecycleDaemonDef): string {
 }
 
 /** Translate a definition into ordinary live rules
- *  (stages in birth / life / death order, then daemons). */
+ *  (stages in birth / life / death order, then daemons,
+ *  then the split pairs). */
 export function buildLifecycleRules(def: GpgpuLifecycleDef | null | undefined): LiveParticleRule[] {
   if (!def) return [];
   const out: LiveParticleRule[] = [];
@@ -189,9 +275,27 @@ export function buildLifecycleRules(def: GpgpuLifecycleDef | null | undefined): 
       enabled: true,
       target: { type: 'all' },
       condition: lifecycleDaemonCondition(daemon),
-      action: { type: 'kill' },
+      action: daemon.kill === 'true' ? { type: 'true-kill' } : { type: 'kill' },
     });
     if (rule) out.push(rule);
+  });
+  (def.splits ?? []).forEach((split, index) => {
+    const killHalf = validateLiveParticleRule({
+      id: lifecycleSplitRuleId(index),
+      enabled: true,
+      target: { type: 'all' },
+      condition: split.condition,
+      action: { type: 'true-kill' },
+    });
+    if (killHalf) out.push(killHalf);
+    const spawnHalf = validateLiveParticleRule({
+      id: lifecycleSplitSpawnRuleId(index),
+      enabled: true,
+      target: { type: 'all' },
+      condition: split.condition,
+      action: { type: 'spawn' },
+    });
+    if (spawnHalf) out.push(spawnHalf);
   });
   return out;
 }

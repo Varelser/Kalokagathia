@@ -952,7 +952,15 @@ export interface ParticleConfigGpgpu {
   gpgpuPyroVorticityEpsilon: number;
   gpgpuPyroFuelRate: number;
   gpgpuPyroSources: string;
+  gpgpuPyroShapes: string;
   gpgpuPyroRadiativeCooling: number;
+  // U2-3: V3 species combustion wiring. false (default) = the
+  // shipped fuel-only reaction — the species atlas is not read
+  // and no species pass runs. true = the reaction also consumes
+  // the oxidizer field on the second scalar atlas (the burn
+  // starves where the oxidizer is exhausted) and generates the
+  // product species there.
+  gpgpuPyroSpeciesEnabled: boolean;
   // Phase 19 stage 4: Pyro volume raymarch render path. The
   // render selector defaults to 'fog' — the legacy fog-feed
   // rendering, bit-identical, and the new box-march system
@@ -1060,6 +1068,18 @@ export interface ParticleConfigGpgpu {
   gpgpuParticleLifeMaxSpeed: number;
   gpgpuParticleLifeMeanderAmount: number;
   gpgpuParticleLifeMeanderScale: number;
+  // Group force house (unit U2-2, lib/gpgpuGroupForce.ts):
+  // declared attract / repel / collide relations between
+  // named groups, folded into species-pair force tables
+  // over the Particle Life species identity above. Every
+  // default (off / 1 / 60 / 1) leaves the legacy paths
+  // bit-identical; the shader side is variant-gated on
+  // the house resolving active (enable key on + at least
+  // one declared pair).
+  gpgpuGroupForceEnabled: boolean;
+  gpgpuGroupForceStrength: number;
+  gpgpuGroupForceRadius: number;
+  gpgpuGroupForceCollideStrength: number;
   // Meander promotion (Grammar 2.0 stage 2, slice B7,
   // lib/gpgpuMeander.ts): the wander term's standalone
   // enable. While on (and Amount > 0) the term runs as its
@@ -1887,6 +1907,18 @@ export interface ParticleConfigGpgpu {
   gpgpuSdfZ: number;
   gpgpuSdfSize: number;
   gpgpuSdfBounce: number;
+  // SDF Stick (U1-7): adhesion on the ANALYTIC SDF collider —
+  // a particle that reaches the surface while moving toward
+  // it (or resting on it) is captured, held at the capture
+  // anchor for the authored hold time, then released back
+  // into normal motion (J-6 section 3-6; the law lives in
+  // lib/gpgpuStick.ts). The analytic SDF only: the lattice
+  // colliders (mesh SDF / SDF expression), terrain and depth
+  // never capture. Disabled by default (no state pass, no
+  // shader variant, legacy path verbatim).
+  gpgpuSdfStickEnabled: boolean;
+  gpgpuSdfStickHoldSeconds: number;
+  gpgpuSdfStickCaptureDistance: number;
   // Scene Depth Collider (UE5 #12): the captured scene depth
   // (lib/sceneDepth.ts) as a collision source — the position
   // pass pushes particles out of the depth-reconstructed

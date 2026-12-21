@@ -78,7 +78,7 @@ check('outside texels flagged from slice index', src.includes('select(0.0, 1.0, 
 check('twelve pipelines created (WC-KI1 wiring added the DEM deposit pipeline)', (src.match(/makeFlipPipeline\(FLIP3D_/g) || []).length === 12);
 check('grid lazily created (null at init)', src.includes('flipGrid: null,') && src.includes('function ensureFlip3dGrid'));
 check('grid recreated on resolution change', src.includes('state.flipGrid.resolution === resolution') && src.includes('destroyFlip3dGrid(state.flipGrid)'));
-check('VEL uniform buffer 816 (736 through G10 stage 2; stage 3 appended the particle-rules field; VEL-EFFECTS-WGSL appended the fx flag at 192 -> 784)', src.includes('const VEL_UNIFORM_BYTES = 816;'));
+check('VEL uniform buffer 832 (736 through G10 stage 2; stage 3 appended the particle-rules field; VEL-EFFECTS-WGSL appended the fx flag at 192 -> 784; re-pinned 2026-12-21 U1-7 — stick fields appended at the tail, indices 204-207 -> 832)', src.includes('const VEL_UNIFORM_BYTES = 832;'));
 check('velocity bindings 10/11 are textures, 12 is uniform', velWgsl.includes('@binding(10) var flipVelTex : texture_2d<f32>;') && velWgsl.includes('@binding(11) var flipBaseTex : texture_2d<f32>;') && velWgsl.includes('@binding(12) var<uniform>'));
 check('velocity stage storage buffers stay within the default limit of 8', (velWgsl.match(/var<storage/g) || []).length === 8, `count ${(velWgsl.match(/var<storage/g) || []).length}`);
 check('couple pair published via copyBufferToTexture', stepSrc.includes('enc.copyBufferToTexture(') && stepSrc.includes('{ texture: f3Grid.coupleVelTex }') && stepSrc.includes('{ texture: f3Grid.coupleBaseTex }'));

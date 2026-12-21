@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import { buildGpgpuInitialData } from '../lib/gpgpuInitialData';
 import { t } from '../lib/i18n';
-import { registerStateCacheInitialStateApplier } from '../lib/gpgpuInitialState';
+import { getHeldStateCache, registerStateCacheInitialStateApplier } from '../lib/gpgpuInitialState';
 import { getCheckpointLiveHooks } from '../lib/gpgpuCheckpointBridge';
 import { orientChannelActive, resolveOrient } from '../lib/gpgpuOrient';
 import { resolveSpriteFrameDrive, spriteFrameChannelActive } from '../lib/spriteSheet';
@@ -111,6 +111,7 @@ import {
   PYRO_GRID_LAYOUTS,
   pyroGridAtlasSize,
   pyroGridMergedLayout,
+  pyroGridSpeciesInitialValue,
   resolvePyroGridResolution,
 } from '../lib/pyroGrid';
 import {
@@ -262,6 +263,8 @@ function makePyroScalarRT(width: number, height: number): THREE.WebGLRenderTarge
 // aux-pool DataTexture copy path). Zero state matters: the first
 // Jacobi solve starts from the cleared pressure targets and the
 // fields must read as empty, not as uninitialised GPU memory.
+// Exception (U2-3): the species targets start at the ambient
+// oxidizer fill, not at zero (see below).
 function createPyroGridTargets(
   gl: THREE.WebGLRenderer,
   resolution: number,
@@ -279,6 +282,8 @@ function createPyroGridTargets(
     presB: makePyroScalarRT(size.width, size.height),
     div: makePyroScalarRT(size.width, size.height),
     curl: makePyroFieldRT(size.width, size.height, floatLinear),
+    speciesA: makePyroFieldRT(size.width, size.height, floatLinear),
+    speciesB: makePyroFieldRT(size.width, size.height, floatLinear),
     baseVelTexture: null,
     resolution,
     atlasWidth: size.width,
@@ -303,8 +308,27 @@ function createPyroGridTargets(
     gl.setRenderTarget(rt);
     gl.render(copyScene, copyCam);
   }
+  // Species targets (U2-3): NOT zero-initialised — the oxidizer
+  // starts at the ambient level everywhere (the lib model's
+  // initial state), the product at 0. Same DataTexture copy
+  // path, with the species fill.
+  const speciesInit = pyroGridSpeciesInitialValue();
+  const speciesData = new Float32Array(size.width * size.height * 4);
+  for (let i = 0; i < size.width * size.height; i++) {
+    speciesData[i * 4] = speciesInit.oxidizer;
+    speciesData[i * 4 + 1] = speciesInit.product;
+  }
+  const speciesTex = new THREE.DataTexture(speciesData, size.width, size.height, THREE.RGBAFormat, THREE.FloatType);
+  speciesTex.needsUpdate = true;
+  copyMat.map = speciesTex;
+  copyMat.needsUpdate = true;
+  for (const rt of [targets.speciesA, targets.speciesB]) {
+    gl.setRenderTarget(rt);
+    gl.render(copyScene, copyCam);
+  }
   gl.setRenderTarget(null);
   zeroTex.dispose();
+  speciesTex.dispose();
   copyMat.dispose();
   copyGeo.dispose();
   // CAND43-PREMISE-ACCOUNTING (M1): declare the set's state bytes.
@@ -318,6 +342,8 @@ function createPyroGridTargets(
   registerGpuState('pyro:presB', 'grid', renderTargetBytes(targets.presB));
   registerGpuState('pyro:div', 'grid', renderTargetBytes(targets.div));
   registerGpuState('pyro:curl', 'field', renderTargetBytes(targets.curl));
+  registerGpuState('pyro:speciesA', 'field', renderTargetBytes(targets.speciesA));
+  registerGpuState('pyro:speciesB', 'field', renderTargetBytes(targets.speciesB));
   return targets;
 }
 
@@ -417,6 +443,8 @@ function unregisterPyroGridAccounting(): void {
   unregisterGpuState('pyro:presB');
   unregisterGpuState('pyro:div');
   unregisterGpuState('pyro:curl');
+  unregisterGpuState('pyro:speciesA');
+  unregisterGpuState('pyro:speciesB');
 }
 
 function unregisterFlip3dAccounting(): void {
@@ -1437,6 +1465,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
           objText: config.gpgpuMorphObjSource,
           curveData: config.gpgpuCurveAssets,
           shapeGraphData: config.gpgpuShapeGraphAssets,
+          trailCache: getHeldStateCache()?.cache ?? null,
           lumaMap: {
             data: config.layer2MediaLumaMap,
             width: config.layer2MediaMapWidth,

@@ -108,6 +108,7 @@ import {
 } from './pathGeometry';
 import { layoutTextExtrudeContours } from './textExtrude';
 import { resolveGraphShapePoints } from './gpgpuShapeGraph';
+import type { StateCacheData } from './gpgpuStateCache';
 import type { VectorContour } from './vectorBoolean';
 import {
   applyDeformOps,
@@ -193,6 +194,11 @@ export interface ShapeStackSupply {
   /** The curve asset document the graph recipes may draw
    *  on, for the graph source. */
   curveAssets?: string | null;
+  /** The held state cache a graph source's trail node
+   *  consumes (the playback panel's held store, supplied
+   *  the same session way as the font); null / absent = a
+   *  trail node inside the graph cannot resolve. */
+  trailCache?: StateCacheData | null;
 }
 
 /** The resolved point set, in the bake lanes' conventions. */
@@ -520,7 +526,7 @@ export function resolveShapeStackPoints(
     // (session material, like the font); the recipe's
     // point set cycles to the requested count and its
     // normals ride along.
-    const set = resolveGraphShapePoints(src.graphName, supply.shapeGraphAssets, supply.curveAssets);
+    const set = resolveGraphShapePoints(src.graphName, supply.shapeGraphAssets, supply.curveAssets, supply.trailCache);
     if (!set || set.positions.length < 3) return null;
     const setCount = Math.floor(set.positions.length / 3);
     const positions = new Float32Array(count * 3);

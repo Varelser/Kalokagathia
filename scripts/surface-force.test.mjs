@@ -103,7 +103,7 @@ check('plan defaults', (() => { const p = resolveSheeterPlan({}); return p.stren
 check('active gate', sheeterActive({ gpgpuSheeterStrength: 0 }) === false && sheeterActive({ gpgpuSheeterStrength: 0.5 }) === true);
 
 // ── Chunk gating / byte identity ──
-check('order ends with density-repel (XP208-DENSITY-REPEL appended last, 2026-12-07; sheeter keeps the place it appended to)', GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 1] === 'density-repel' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 2] === 'sheeter');
+check('order ends with group-force (unit U2-2 appended last, 2026-12-20; density-repel and sheeter keep the places they appended to)', GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 1] === 'group-force' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 2] === 'density-repel' && GPGPU_FORCE_CHUNK_NAMES[GPGPU_FORCE_CHUNK_NAMES.length - 3] === 'sheeter');
 const stock = buildMainForcesFragment(undefined, {});
 check('default assembly has no sheeter uniforms', !stock.includes('uSheeter'));
 const withSheeter = buildMainForcesFragment(undefined, { sheeter: true });

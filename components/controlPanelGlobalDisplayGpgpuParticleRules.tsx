@@ -14,6 +14,7 @@ import {
 import { parseGpgpuGroups } from '../lib/gpgpuGroups';
 import {
   LIFECYCLE_MAX_DAEMONS,
+  LIFECYCLE_MAX_SPLITS,
   parseLifecycle,
   serializeLifecycle,
   type GpgpuLifecycleDef,
@@ -126,6 +127,7 @@ const RuleNumField: React.FC<{
 
 const LIFECYCLE_ACTION_OPTIONS = [
   { label: '消す（キル）', val: 'kill' },
+  { label: '完全に消す（リスポーンなし）', val: 'true-kill' },
   { label: '状態を変える', val: 'set-state' },
   { label: 'フォースを許可', val: 'force-gate' },
   { label: '色を付ける', val: 'color' },
@@ -140,6 +142,7 @@ const LIFECYCLE_ACTION_OPTIONS = [
 
 function defaultLifecycleAction(type: string): LiveParticleRuleAction {
   switch (type) {
+    case 'true-kill': return { type: 'true-kill' };
     case 'set-state': return { type: 'set-state', state: 1 };
     case 'force-gate': return { type: 'force-gate', force: 'all' };
     case 'color': return { type: 'color', color: [1, 0.3, 0.1] };
@@ -169,7 +172,7 @@ const LIFECYCLE_STAGE_LABELS: Record<LifecycleStageName, string> = {
 const LifecycleSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
   const [open, setOpen] = React.useState(false);
   const def = React.useMemo(() => parseLifecycle(config.gpgpuLifecycle ?? ''), [config.gpgpuLifecycle]);
-  const base: GpgpuLifecycleDef = def ?? { birth: null, life: null, death: null, daemons: [] };
+  const base: GpgpuLifecycleDef = def ?? { birth: null, life: null, death: null, daemons: [], splits: [] };
   const commit = (next: GpgpuLifecycleDef) => updateConfig('gpgpuLifecycle', serializeLifecycle(next));
   const stageCount = (['birth', 'life', 'death'] as const).filter((n) => base[n]).length;
 
@@ -198,7 +201,7 @@ const LifecycleSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, u
       >
         <span className="text-[9px] uppercase tracking-widest opacity-60">Lifecycle / Daemon （ライフサイクル）</span>
         <span className="text-[9px] text-white/50">
-          {def ? `段階 ${stageCount}/3・デーモン ${base.daemons.length} 件` : '未設定'} {open ? '▲' : '▼'}
+          {def ? `段階 ${stageCount}/3・デーモン ${base.daemons.length} 件・分割 ${base.splits.length} 件` : '未設定'} {open ? '▲' : '▼'}
         </span>
       </button>
       {open && (
@@ -274,6 +277,14 @@ const LifecycleSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, u
                 ]}
                 onChange={(v) => commit({ ...base, daemons: base.daemons.map((d, j) => (j === i ? { ...d, mode: v as LifecycleDaemonDef['mode'] } : d)) })}
               />
+              <RuleSelect
+                value={daemon.kill ?? 'ordinary'}
+                options={[
+                  { label: '消す（リスポーン）', val: 'ordinary' },
+                  { label: '完全に消す', val: 'true' },
+                ]}
+                onChange={(v) => commit({ ...base, daemons: base.daemons.map((d, j) => (j === i ? { ...d, kill: v as LifecycleDaemonDef['kill'] } : d)) })}
+              />
               <input
                 type="number"
                 value={daemon.threshold}
@@ -293,13 +304,39 @@ const LifecycleSection: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, u
           <button
             type="button"
             disabled={base.daemons.length >= LIFECYCLE_MAX_DAEMONS}
-            onClick={() => commit({ ...base, daemons: [...base.daemons, { kind: 'age', mode: 'above', threshold: 0.9 }] })}
+            onClick={() => commit({ ...base, daemons: [...base.daemons, { kind: 'age', mode: 'above', threshold: 0.9, kill: 'ordinary' }] })}
             className="mt-1 rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10 disabled:opacity-40"
           >
             デーモンを追加
           </button>
+          <div className="mb-1 mt-3 text-[10px] font-bold text-white/80">分割（親を完全に消して子を出す）</div>
+          {base.splits.map((split, i) => (
+            <div key={i} className="mb-1 flex flex-wrap items-center gap-2">
+              <input
+                value={split.condition}
+                onChange={(e) => commit({ ...base, splits: base.splits.map((s, j) => (j === i ? { condition: e.target.value } : s)) })}
+                placeholder="条件（ライブルールの式、空＝常に）"
+                className="w-64 rounded bg-black/40 border border-white/15 px-1.5 py-1 font-mono text-[10px] outline-none focus:border-white/40"
+              />
+              <button
+                type="button"
+                onClick={() => commit({ ...base, splits: base.splits.filter((_, j) => j !== i) })}
+                className="rounded border border-white/25 px-2 py-1 text-[9px] uppercase tracking-widest text-white/70 hover:bg-white/10"
+              >
+                削除
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            disabled={base.splits.length >= LIFECYCLE_MAX_SPLITS}
+            onClick={() => commit({ ...base, splits: [...base.splits, { condition: '' }] })}
+            className="mt-1 rounded border border-white/25 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-white/80 transition-colors hover:bg-white/10 disabled:opacity-40"
+          >
+            分割を追加
+          </button>
           <p className="mt-2 text-[9px] leading-relaxed text-white/40">
-            定義は通常のライブルールへ変換され、ライブ評価に合流します（設定キー gpgpuLifecycle）。段階の条件はライブルールの式で書き、デーモンは量が閾値を超えた（または下回った）粒を消します。Phase AB のスポーンタイミング（lib/gpgpuLifecycle）とは別の文法です。
+            定義は通常のライブルールへ変換され、ライブ評価に合流します（設定キー gpgpuLifecycle）。段階の条件はライブルールの式で書き、デーモンは量が閾値を超えた（または下回った）粒を消します。分割は条件に合った粒を完全に消し（リスポーンなし）、同じ評価で子を出す合図を立てます。子が実際に生まれるには Aux レベル1のモードが ruleSpawn である必要があり、子の数と継承は Aux 側（intensity と継承の書き込み）で決まります。Phase AB のスポーンタイミング（lib/gpgpuLifecycle）とは別の文法です。
           </p>
         </div>
       )}

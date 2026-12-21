@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "d4d6a189d998825bf6139eebaa32c89d55cefaaab06c5dc7eb60156724c7ab3f",
-  "keyCount": 2031,
+  "fingerprint": "3b8507db0471288ac1f14bbdc287ca4852644c511d335e828869cf31e2463fae",
+  "keyCount": 2040,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -426,6 +426,10 @@
     "gpgpuGravity",
     "gpgpuGroupColorEnabled",
     "gpgpuGroupEnabled",
+    "gpgpuGroupForceCollideStrength",
+    "gpgpuGroupForceEnabled",
+    "gpgpuGroupForceRadius",
+    "gpgpuGroupForceStrength",
     "gpgpuGroupHigh",
     "gpgpuGroupInvert",
     "gpgpuGroupKillEnabled",
@@ -853,7 +857,9 @@
     "gpgpuPyroGridResolution",
     "gpgpuPyroGridTransfer",
     "gpgpuPyroRadiativeCooling",
+    "gpgpuPyroShapes",
     "gpgpuPyroSources",
+    "gpgpuPyroSpeciesEnabled",
     "gpgpuPyroTemperature",
     "gpgpuPyroVolumeDensity",
     "gpgpuPyroVolumeMultiScatter",
@@ -918,6 +924,9 @@
     "gpgpuSdfExprSource",
     "gpgpuSdfShape",
     "gpgpuSdfSize",
+    "gpgpuSdfStickCaptureDistance",
+    "gpgpuSdfStickEnabled",
+    "gpgpuSdfStickHoldSeconds",
     "gpgpuSdfX",
     "gpgpuSdfY",
     "gpgpuSdfZ",
@@ -2036,5 +2045,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-12-20T11:33:55.389Z"
+  "recordedAt": "2026-12-21T14:36:32.642Z"
 }

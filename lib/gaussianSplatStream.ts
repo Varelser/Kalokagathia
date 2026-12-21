@@ -324,6 +324,7 @@ export interface StreamedChunkChannels {
   colors: Float32Array;
   shY: Float32Array;
   sh1: Float32Array | null;
+  shRest: Float32Array | null;
 }
 
 /**
@@ -393,6 +394,7 @@ export async function decodeStreamedChunk(
     colors,
     shY,
     sh1: decoded.sh1,
+    shRest: decoded.shRest,
   };
 }
 
@@ -407,6 +409,7 @@ function appendRun(
   offset: number,
   count: number,
   keepSh1: boolean,
+  keepShRest: boolean,
 ): void {
   for (const key of Object.keys(STRIDES) as (keyof typeof STRIDES)[]) {
     if (key === 'sh1') continue;
@@ -418,6 +421,10 @@ function appendRun(
   }
   if (keepSh1 && dst.sh1 && src.sh1) {
     dst.sh1.set(src.sh1.subarray(offset * 9, (offset + count) * 9), dstOffset * 9);
+  }
+  if (keepShRest && dst.shRest && src.shRest) {
+    const per = dst.shRest.length / dst.count;
+    dst.shRest.set(src.shRest.subarray(offset * per, (offset + count) * per), dstOffset * per);
   }
 }
 
@@ -444,9 +451,12 @@ export interface StreamedDisplay {
  * `budget`, the farthest displayed leaf that can still go
  * coarser (to an arrived held level) is demoted one step;
  * when no leaf can demote, the farthest displayed leaf is
- * dropped (it stays retained, just undrawn). Degree-1 SH
+ *  dropped (it stays retained, just undrawn). Degree-1 SH
  * is kept only when every contributing chunk carries it
- * (the ingest concatenation rule). Environment splats are
+ * (the ingest concatenation rule); bands 2/3 follow the
+ * same rule and additionally require one per-splat length
+ * across the contributors (one degree per set).
+ * Environment splats are
  * always drawn and count against the budget last (they are
  * never demoted or dropped; if the environment alone
  * exceeded the budget it is still shown).
@@ -560,6 +570,27 @@ export function buildStreamedDisplayChannels(
     if (!chunks[index.leaves[i].runs[l]!.file]!.sh1) keepSh1 = false;
   }
 
+  // Bands 2/3 survive under the same rule, plus one
+  // per-splat length across the contributors.
+  let keepShRest = true;
+  let restPer = -1;
+  const considerRest = (ch: StreamedChunkChannels): void => {
+    if (!ch.shRest) {
+      keepShRest = false;
+      return;
+    }
+    const per = ch.shRest.length / ch.count;
+    if (restPer < 0) restPer = per;
+    else if (per !== restPer) keepShRest = false;
+  };
+  if (environment) considerRest(environment);
+  for (let i = 0; i < leafCount; i++) {
+    const l = levelsUsed[i];
+    if (l < 0) continue;
+    considerRest(chunks[index.leaves[i].runs[l]!.file]!);
+  }
+  if (restPer < 0) keepShRest = false;
+
   const out: StreamedChunkChannels = {
     count,
     positions: new Float32Array(count * 3),
@@ -569,17 +600,18 @@ export function buildStreamedDisplayChannels(
     colors: new Float32Array(count * 3),
     shY: new Float32Array(count),
     sh1: keepSh1 ? new Float32Array(count * 9) : null,
+    shRest: keepShRest ? new Float32Array(count * restPer) : null,
   };
   let cursor = 0;
   if (environment) {
-    appendRun(out, cursor, environment, 0, environment.count, keepSh1);
+    appendRun(out, cursor, environment, 0, environment.count, keepSh1, keepShRest);
     cursor += environment.count;
   }
   for (let i = 0; i < leafCount; i++) {
     const l = levelsUsed[i];
     if (l < 0) continue;
     const run = index.leaves[i].runs[l]!;
-    appendRun(out, cursor, chunks[run.file]!, run.offset, run.count, keepSh1);
+    appendRun(out, cursor, chunks[run.file]!, run.offset, run.count, keepSh1, keepShRest);
     cursor += run.count;
   }
   return {
@@ -591,6 +623,7 @@ export function buildStreamedDisplayChannels(
       colors: out.colors,
       shY: out.shY,
       sh1: out.sh1,
+      shRest: out.shRest,
     },
     count,
     levelsUsed,

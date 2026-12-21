@@ -45,6 +45,7 @@ import { buildBitmapEmissionCloud, buildPathArcTable, samplePathAt } from './gpg
 import { effectiveEmitterElements, emitterIndexForIndex, parseEmitterList, type EmitterListResolution, type GpgpuEmitterListElement } from './gpgpuEmitterList';
 import { resolveGraphShapePoints } from './gpgpuShapeGraph';
 import { sampleObjPointCloud } from './objMorph';
+import type { StateCacheData } from './gpgpuStateCache';
 
 /** The asset systems a reference can draw on, as the bake
  *  caller supplies them (all from the config / runtime). */
@@ -56,6 +57,11 @@ export interface EmitterSourceAssets {
   /** The shape graph asset document
    *  (gpgpuShapeGraphAssets; GEOMETRY-REGION stage 2). */
   shapeGraphData?: string | null;
+  /** The held state cache a shape graph's trail node
+   *  consumes (the playback panel's held store, read by
+   *  the caller); null / absent = a trail node inside
+   *  the graph cannot resolve. */
+  trailCache?: StateCacheData | null;
   /** The image density grid (the layer-2 media luma map). */
   lumaMap?: { data: ArrayLike<number> | undefined; width: number; height: number } | null;
 }
@@ -177,7 +183,7 @@ function sampleGraphCloud(
   assets: EmitterSourceAssets,
   options: EmitterSourceSamplingOptions,
 ): { cloud: Float32Array | null; reason?: string } {
-  const set = resolveGraphShapePoints(element.srcRef, assets.shapeGraphData, assets.curveData);
+  const set = resolveGraphShapePoints(element.srcRef, assets.shapeGraphData, assets.curveData, assets.trailCache);
   if (!set || set.positions.length < 3) {
     return {
       cloud: null,

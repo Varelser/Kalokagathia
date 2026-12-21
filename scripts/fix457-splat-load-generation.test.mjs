@@ -23,7 +23,9 @@
 // mocks through a flow model that mirrors the component's
 // registerSplatGaussian / registerSplatStream / clear
 // decision points one-to-one. Part B pins the component
-// wiring in components/controlPanelPlayTabTools.tsx (the
+// wiring in components/controlPanelDataSourceSection.tsx
+// (the Data Source section's own file since UI-RELOC-5,
+// 2026-12-20; formerly in controlPanelPlayTabTools.tsx; the
 // React surface cannot be mounted in the node harness; the
 // pins follow the audit-fix3 precedent).
 import { build } from 'esbuild';
@@ -249,7 +251,9 @@ if (gateLib) {
 
 /* ---------- Part B: component wiring pins ---------- */
 
-const tools = readFileSync(join(ROOT, 'components/controlPanelPlayTabTools.tsx'), 'utf8');
+// UI-RELOC-5 (2026-12-20): the Data Source section moved into its own
+// file; the wiring pins below read the moved file, assertions unchanged.
+const tools = readFileSync(join(ROOT, 'components/controlPanelDataSourceSection.tsx'), 'utf8');
 const segment = (src, signature, maxLen = 4000) => {
   const i = src.indexOf(signature);
   return i < 0 ? '' : src.slice(i, i + maxLen);

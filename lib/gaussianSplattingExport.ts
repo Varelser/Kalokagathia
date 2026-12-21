@@ -104,9 +104,16 @@ export interface ReadSplats {
   colors: Float32Array;
   /** SH degree-1 coefficients in PLY f_rest order (channel-major,
    *  9 per splat) when every splat primitive defines degree 1,
-   *  else null. Degrees 2/3 are validated for completeness by
-   *  the reader and dropped (the product keeps degree 1). */
+   *  else null. */
   sh1: Float32Array | null;
+  /** Bands 2/3 coefficients in PLY f_rest order past the
+   *  degree-1 band (15 per splat at degree 2, 36 at degree 3)
+   *  when every splat primitive defines the same degree 2 or
+   *  3, else null (stage 2, U2-7: degrees 2/3 are kept, not
+   *  dropped; completeness is still validated). */
+  shRest: Float32Array | null;
+  /** The highest SH degree every primitive defines (0-3). */
+  shDegree: number;
   kernel: string;
   colorSpace: string;
   primitiveIndex: number;
@@ -608,6 +615,8 @@ interface SplatPrimitiveRead {
   opacities: Float32Array;
   shDegree0: Float32Array;
   sh1: Float32Array | null;
+  shRest: Float32Array | null;
+  shDegree: number;
 }
 
 /** Read and validate one splat primitive's attributes. */
@@ -653,10 +662,12 @@ function readSplatPrimitive(json: GltfDocumentJson, bin: Uint8Array, primitive: 
       throw new Error(`splat attribute ${name} has ${arr.length} elements for ${count} splats (expected ${count * per})`);
     }
   }
-  // Higher SH degrees: degree 1 is kept (repacked into the
-  // PLY f_rest order the product uses: channel-major, the
-  // coefficient order m = -1, 0, 1 matching COEF_0..2);
-  // degrees 2/3 are validated for completeness and dropped.
+  // Higher SH degrees: kept and repacked into the PLY
+  // f_rest order the product uses (channel-major, the
+  // coefficient order m = -1, 0, 1 matching COEF_0..2) —
+  // degree 1 into sh1, bands 2/3 into shRest (stage 2,
+  // U2-7). Completeness of each degree is validated by
+  // readShDegreeCoefs, as before.
   const d1 = readShDegreeCoefs(json, bin, attrs, 1, count);
   const d2 = readShDegreeCoefs(json, bin, attrs, 2, count);
   const d3 = readShDegreeCoefs(json, bin, attrs, 3, count);
@@ -674,7 +685,25 @@ function readSplatPrimitive(json: GltfDocumentJson, bin: Uint8Array, primitive: 
       }
     }
   }
-  return { count, positions, rotations, scales, opacities, shDegree0, sh1 };
+  let shRest: Float32Array | null = null;
+  const shDegree = d3 ? 3 : d2 ? 2 : d1 ? 1 : 0;
+  if (d2) {
+    const restPerChannel = d3 ? 12 : 5;
+    shRest = new Float32Array(count * restPerChannel * 3);
+    for (let i = 0; i < count; i++) {
+      for (let c = 0; c < 3; c++) {
+        for (let k = 0; k < 5; k++) {
+          shRest[i * restPerChannel * 3 + c * restPerChannel + k] = d2[k][i * 3 + c];
+        }
+        if (d3) {
+          for (let k = 0; k < 7; k++) {
+            shRest[i * restPerChannel * 3 + c * restPerChannel + 5 + k] = d3[k][i * 3 + c];
+          }
+        }
+      }
+    }
+  }
+  return { count, positions, rotations, scales, opacities, shDegree0, sh1, shRest, shDegree };
 }
 
 function concatFloat(parts: Float32Array[]): Float32Array {
@@ -693,8 +722,10 @@ function concatFloat(parts: Float32Array[]): Float32Array {
  * carrying KHR_gaussian_splatting is read and the sets are
  * concatenated in file order (the spec puts no single-
  * primitive limit on a file); all of them must agree on
- * kernel and colorSpace, and either all define SH degree 1
- * or none does. Each primitive requires mode POINTS and
+ * kernel and colorSpace, either all define SH degree 1
+ * or none does, and all must define the same highest
+ * degree (a mixed-degree file's bands 2/3 could not be
+ * concatenated into one channel). Each primitive requires mode POINTS and
  * all five required attributes, and reconstructs diffuse
  * colours from the SH degree-0 coefficients. The COLOR_0
  * attribute, when present, is a fallback for renderers
@@ -731,6 +762,13 @@ export function readSplats(json: GltfDocumentJson, bin: Uint8Array): ReadSplats 
   } else if (sh1Parts.some((p) => p !== null)) {
     throw new Error('only some splat primitives define SH degree 1');
   }
+  const degrees = parts.map((p) => p.shDegree);
+  if (!degrees.every((d) => d === degrees[0])) {
+    throw new Error('splat primitives disagree on SH degree');
+  }
+  const shRest = degrees[0] >= 2
+    ? concatFloat(parts.map((p) => p.shRest as Float32Array))
+    : null;
   const shDegree0 = concatFloat(parts.map((p) => p.shDegree0));
   return {
     count: parts.reduce((n, p) => n + p.count, 0),
@@ -741,6 +779,8 @@ export function readSplats(json: GltfDocumentJson, bin: Uint8Array): ReadSplats 
     shDegree0,
     colors: colorsFromShDegree0(shDegree0),
     sh1,
+    shRest,
+    shDegree: degrees[0],
     kernel,
     colorSpace,
     primitiveIndex: found[0].index,

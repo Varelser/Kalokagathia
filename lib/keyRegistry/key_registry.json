@@ -3,16 +3,16 @@
   "productVersion": "2.51.0",
   "generatedFrom": "/home/hatch/workspace/monosphere-audit/project",
   "generatedAt": "2026-11-30T05:35:34.852Z",
-  "keyCount": 2031,
+  "keyCount": 2040,
   "legacyFingerprint": {
     "algorithm": "sha256(sorted keys joined by newline)",
-    "value": "d4d6a189d998825bf6139eebaa32c89d55cefaaab06c5dc7eb60156724c7ab3f",
+    "value": "3b8507db0471288ac1f14bbdc287ca4852644c511d335e828869cf31e2463fae",
     "expected": "070276b5010e62393d1d5cc4cb6fe6645a4d134a706b826327209afd9e0974c1",
     "match": true
   },
   "counts": {
-    "inDefaults": 2013,
-    "inTypes": 2013,
+    "inDefaults": 2022,
+    "inTypes": 2022,
     "inArrayKeys": 62,
     "tier1Candidates": 199,
     "solverKeys": 201
@@ -24558,6 +24558,213 @@
       "rangeSource": "lib/aiControlCatalog.ts AI_PARAM_SPECS"
     },
     {
+      "key": "gpgpuGroupForceEnabled",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "boolean",
+      "tsType": "boolean",
+      "default": false,
+      "defaultRaw": "false",
+      "defaultKind": "boolean",
+      "unit": null,
+      "range": null,
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "toggle",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": null,
+        "label": null,
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal"
+    },
+    {
+      "key": "gpgpuGroupForceStrength",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 1,
+      "defaultRaw": "1.0",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0,
+        "max": 3,
+        "step": 0.05
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Group Force Strength",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "components/controlPanelGlobalDisplayGpgpuForcesCore.tsx (Group Force sliders); law in lib/gpgpuGroupForce.ts"
+    },
+    {
+      "key": "gpgpuGroupForceRadius",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 60,
+      "defaultRaw": "60",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 10,
+        "max": 160,
+        "step": 5
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Group Force Radius",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "components/controlPanelGlobalDisplayGpgpuForcesCore.tsx (Group Force sliders); law in lib/gpgpuGroupForce.ts"
+    },
+    {
+      "key": "gpgpuGroupForceCollideStrength",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 1,
+      "defaultRaw": "1.0",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0,
+        "max": 3,
+        "step": 0.05
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Group Force Collide Strength",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "components/controlPanelGlobalDisplayGpgpuForcesCore.tsx (Group Force sliders); law in lib/gpgpuGroupForce.ts"
+    },
+    {
       "key": "gpgpuGroupHigh",
       "canonicalPath": null,
       "inLegacyFingerprint": true,
@@ -41779,6 +41986,116 @@
       "defaultSource": "static_literal"
     },
     {
+      "key": "gpgpuPyroSpeciesEnabled",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "boolean",
+      "tsType": "boolean",
+      "default": false,
+      "defaultRaw": "false",
+      "defaultKind": "boolean",
+      "unit": null,
+      "range": {
+        "min": 0,
+        "max": 1,
+        "step": 0.01
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [
+        "solver:pyro"
+      ],
+      "ui": {
+        "control": "toggle",
+        "disclosureTier": 1,
+        "disclosureTierConfidence": "reviewed-rule-v3",
+        "tab": null,
+        "label": "Pyroソルバ（粒子側の温度・浮力・攪拌。Off で従来同一）",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P1-tier1",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/aiControlCatalog.ts AI_PARAM_SPECS",
+      "attribution": {
+        "method": "stage2 reverse lookup: key family + direct config reads in solver files",
+        "confidence": "determined-single",
+        "evidenceFiles": [
+          "components/gpgpuSimulationPasses.ts"
+        ]
+      }
+    },
+    {
+      "key": "gpgpuPyroShapes",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "string",
+      "tsType": "string",
+      "default": "",
+      "defaultRaw": "''",
+      "defaultKind": "string",
+      "unit": null,
+      "range": null,
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": true,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": null,
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": null,
+        "label": null,
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal"
+    },
+    {
       "key": "gpgpuPyroGridBlend",
       "canonicalPath": null,
       "inLegacyFingerprint": true,
@@ -45367,6 +45684,160 @@
       "reviewPriority": "P2",
       "defaultSource": "static_literal",
       "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuSdfStickEnabled",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "boolean",
+      "tsType": "boolean",
+      "default": false,
+      "defaultRaw": "false",
+      "defaultKind": "boolean",
+      "unit": null,
+      "range": null,
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "toggle",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": null,
+        "label": null,
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal"
+    },
+    {
+      "key": "gpgpuSdfStickHoldSeconds",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 2.0,
+      "defaultRaw": "2.0",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0.1,
+        "max": 30,
+        "step": 0.1
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "SDF Stick Hold Seconds",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "components/controlPanelGlobalDisplayGpgpuForcesMorph.tsx (SDF Stick sliders); clamp in lib/gpgpuStick.ts resolveSdfStick"
+    },
+    {
+      "key": "gpgpuSdfStickCaptureDistance",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 0.5,
+      "defaultRaw": "0.5",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0,
+        "max": 5,
+        "step": 0.05
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "SDF Stick Capture Distance",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "components/controlPanelGlobalDisplayGpgpuForcesMorph.tsx (SDF Stick sliders); clamp in lib/gpgpuStick.ts resolveSdfStick"
     },
     {
       "key": "gpgpuSeed",

@@ -1666,6 +1666,51 @@ export const VEL_FRAG_FORCE_DENSITY_REPEL = /* glsl */ `
       }
     }
 `;
+export const VEL_FRAG_FORCE_GROUP_FORCE = /* glsl */ `
+    // Group force house (unit U2-2): declared relations between
+    // named groups, folded by lib/gpgpuGroupForce.ts into a
+    // species-pair table over the Particle Life species identity
+    // (plSpecies). The law is the Particle Life law (beta = 0.3:
+    // universal repulsion inside beta, triangular weight band
+    // above it) restricted to declared pairs — a pair with no
+    // weight and no collide flag feels nothing here, not even
+    // the universal repulsion. Collide adds a short-range
+    // exclusion inside the beta band, scaled by
+    // uGroupForceCollideStrength. Spliced in only behind the
+    // groupForce variant (the house active); the stock assembly
+    // never contains this chunk.
+    if (uGroupForceEnabled > 0.5) {
+      int gfSelfSpecies = plSpecies(vUv);
+      vec3 gfForce = vec3(0.0);
+      float gfStride = uTexSizeF / 64.0;
+      float gfRadius = max(uGroupForceRadius, 1.0);
+      const float gfBeta = 0.3;
+      for (int i = 0; i < 64; i++) {
+        float si = float(i) * gfStride;
+${NEIGHBOR_SUV_GLSL}${NEIGHBOR_SELF_SKIP_GLSL}        vec3 oPos = texture2D(uPosTex, sUv).xyz;
+        vec3 diff = oPos - pos;
+        float d = length(diff);
+        if (d < gfRadius && d > 0.001) {
+          int gfOtherSpecies = plSpecies(sUv);
+          float gfWeight = uGroupForceMatrix[gfSelfSpecies * 6 + gfOtherSpecies];
+          float gfCollide = uGroupForceCollide[gfSelfSpecies * 6 + gfOtherSpecies];
+          if (gfWeight != 0.0 || gfCollide > 0.5) {
+            vec3 dir = diff / d;
+            float r = d / gfRadius;
+            if (r < gfBeta) {
+              float gfPush = r / gfBeta - 1.0;
+              if (gfCollide > 0.5) gfPush -= (1.0 - r / gfBeta) * uGroupForceCollideStrength;
+              gfForce += dir * gfPush;
+            } else {
+              float band = 1.0 - abs(2.0 * r - 1.0 - gfBeta) / (1.0 - gfBeta);
+              gfForce += dir * gfWeight * band;
+            }
+          }
+        }
+      }
+      vel += gfForce * uGroupForceStrength * uDelta * 45.0;
+    }
+`;
 export const VEL_FRAG_FORCE_CHUNKS: Record<string, string> = {
   'pyro-buoyancy': VEL_FRAG_FORCE_PYRO_BUOYANCY,
   'turbulence': VEL_FRAG_FORCE_TURBULENCE,
@@ -1697,6 +1742,7 @@ export const VEL_FRAG_FORCE_CHUNKS: Record<string, string> = {
   'surface-tension': VEL_FRAG_FORCE_SURFACE_TENSION,
   'sheeter': VEL_FRAG_FORCE_SHEETER,
   'density-repel': VEL_FRAG_FORCE_DENSITY_REPEL,
+  'group-force': VEL_FRAG_FORCE_GROUP_FORCE,
   'flow': VEL_FRAG_FORCE_FLOW,
   'path-follow': VEL_FRAG_FORCE_PATH_FOLLOW,
 };
@@ -1946,6 +1992,10 @@ export interface MainForcesVariantOptions {
   // CROWD-BEHAVIOR stage 2: the behaviour multiplier
   // supply stands (lib/gpgpuCrowdBehavior.ts).
   crowdBehavior?: boolean;
+  // Unit U2-2: the 'group-force' chunk, spliced in only
+  // while the group force house resolves active
+  // (lib/gpgpuGroupForce.ts: groupForceActive).
+  groupForce?: boolean;
   // G10 stage 1: the particle-rule mask segment above is
   // spliced in only while an effective rule list exists.
   particleRules?: boolean;
@@ -2346,6 +2396,7 @@ export function buildMainForcesFragment(
     if (name === 'surface-tension' && !options?.surfaceTension) continue;
     if (name === 'sheeter' && !options?.sheeter) continue;
     if (name === 'density-repel' && !options?.densityRepel) continue;
+    if (name === 'group-force' && !options?.groupForce) continue;
     // Slice 1C: in the live variant the extension forces run
     // their gated chunk variants (the gate locals are
     // declared by the live segment spliced in above).

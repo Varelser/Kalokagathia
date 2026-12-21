@@ -6,7 +6,7 @@ import { CsgSection, ExportSection, GraphSection, PromptDraftSection } from './c
 import { Ki11BridgeSection, MidiSection, OscSection } from './controlPanelPlayTabIo';
 import { PerformanceSection, SimilaritySection, SourceEditorSection } from './controlPanelPlayTabRender';
 import { CleanOutputSection, ModulationSection, StageSection } from './controlPanelPlayTabStage';
-import { DataSourceSection, HistorySection, PointCacheSection, StateCacheSection, TexturePackSection, XyPadSection } from './controlPanelPlayTabTools';
+import { HistorySection, StateCacheSection, XyPadSection } from './controlPanelPlayTabTools';
 import { WedgeSection } from './controlPanelPlayTabWedge';
 import { PipelineCanvasSection } from './controlPanelPipelineCanvasSection';
 export { PresetShelf, ShelfFavorites } from './controlPanelPlayTabShelf';
@@ -66,14 +66,17 @@ export const PlayTabContent: React.FC<ControlPanelContentProps> = (props) => (
         page's single-index search covers every catalog entry it reached. */}
     <XyPadSection config={props.config} updateConfig={props.updateConfig} />
     <SourceEditorSection config={props.config} updateConfig={props.updateConfig} />
-    <DataSourceSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
-    <PointCacheSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
+    {/* UI-RELOC-5 (2026-12-20): Data Source moved to the settings
+        page's 環境 B12 pane (components/controlPanelDataSourceSection.tsx). */}
+    {/* UI-RELOC-7 (2026-12-21): Point Cache moved to the settings
+        page's 環境 B14 pane (components/controlPanelPointCacheSection.tsx). */}
     <StateCacheSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
     <WedgeSection config={props.config} onApplyConfig={props.onApplyConfig} />
     {/* UI-RELOC-3 (2026-12-20): Designer moved to the settings
         page's 環境 B10 pane (components/controlPanelDesignerSection.tsx). */}
     <PipelineCanvasSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
-    <TexturePackSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
+    {/* UI-RELOC-6 (2026-12-21): Texture Pack moved to the settings
+        page's 環境 B13 pane (components/controlPanelTexturePackSection.tsx). */}
     <MidiSection
       config={props.config}
       updateConfig={props.updateConfig}

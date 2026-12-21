@@ -36,7 +36,9 @@ import { COLUMN_TEX_WIDTH, FIELD_COLUMN_LAYOUT, fieldGroupGateActive, fieldInsta
 import { b3SlotAttrActive, resolveRelDrag, resolveTargetSpeed, targetSpeedActive } from '../lib/gpgpuSpeedDragSpin';
 import { resolveWindMass, windMassActive } from '../lib/gpgpuWindMass';
 import { resolveDepthCollision } from '../lib/gpgpuDepthCollision';
+import { resolveSdfStick } from '../lib/gpgpuStick';
 import { getSceneDepthCameraSnapshot, getSceneDepthSource } from '../lib/sceneDepth';
+import { flattenGroupForceCollide, resolveGroupForce, resolveGroupForceTables } from '../lib/gpgpuGroupForce';
 import { getColumnSupply, resolvePathAsset, steerPathAssetSlotAttrStands } from '../lib/gpgpuPathAssets';
 import { resolvePathFollow } from '../lib/gpgpuPathFollow';
 import { getFlowFieldTexture, resolveNoiseFieldDomainRadius } from '../lib/mapSourceSupply';
@@ -101,6 +103,7 @@ import {
   type Flip3dTargets,
 } from './gpgpuFlip3dPasses';
 import { contactReplayEnabled, type GpgpuContactBindings, type GpgpuContactPass } from './gpgpuContactPass';
+import type { GpgpuStickBindings, GpgpuStickPass } from './gpgpuStickPass';
 import { LIQUID_SPACING_PER_SUPPORT, liquidSolverActive, planLiquidSubsteps, planLiquidSubstepsCfl, resolveLiquid } from '../lib/gpgpuLiquid';
 import { LIQUID_STAGE_ORDER } from './gpgpuLiquidPass';
 import type { GpgpuLiquidPass, LiquidSortSupply, LiquidStageId } from './gpgpuLiquidPass';
@@ -214,6 +217,20 @@ function resolveParticleLifeMatrix(config: ParticleConfig): Float32Array {
     );
   }
   return plMatrixCacheValue;
+}
+
+let gfTablesCacheKey = '';
+let gfTablesCacheValue: { weights: Float32Array; collide: Float32Array; pairs: number } | null = null;
+function resolveGroupForceUniforms(config: ParticleConfig): { weights: Float32Array; collide: Float32Array; pairs: number } {
+  const groupsData = config.gpgpuGroupsData ?? '';
+  const relationsData = config.gpgpuGroupRelations ?? '';
+  const key = `${groupsData.length}:${groupsData}|${relationsData.length}:${relationsData}`;
+  if (key !== gfTablesCacheKey || !gfTablesCacheValue) {
+    const tables = resolveGroupForceTables(groupsData, relationsData);
+    gfTablesCacheKey = key;
+    gfTablesCacheValue = { weights: tables.weights, collide: flattenGroupForceCollide(tables), pairs: tables.pairs };
+  }
+  return gfTablesCacheValue;
 }
 import type { WebGPUComputeState } from '../lib/webgpuCompute';
 import { AUX_TEX_SIZE, buildAuxTickProbeFrag } from './gpgpuShaderAux';
@@ -703,6 +720,19 @@ const contactBindingsScratch: GpgpuContactBindings = {
   terrain: null,
 };
 
+// SDF stick (U1-7): held scratch for the stick pass
+// bindings, same discipline as the contact scratch above
+// (GpgpuStickPass.run reads every field synchronously).
+const stickSdfScratch = { enabled: false, shape: 0, x: 0, y: 0, z: 0, size: 0 };
+const stickBindingsScratch: GpgpuStickBindings = {
+  posTex: null as unknown as THREE.Texture,
+  velTex: null as unknown as THREE.Texture,
+  delta: 0,
+  holdSeconds: 0,
+  captureDistance: 0,
+  sdf: stickSdfScratch,
+};
+
 // RENDER-SPEED-S1: the velocity and position main passes render a
 // fullscreen quad whose fragment shaders write every texel of their
 // targets unconditionally - the built-in chunk set of neither main
@@ -793,6 +823,12 @@ export function runSimulationPasses(args: {
   // runner passes none, so stacks never drive it (the scene
   // suppresses it there instead).
   contactPass?: GpgpuContactPass | null;
+  // SDF stick (U1-7): the stick state pass, driven between
+  // the velocity render and the position render while the
+  // resolved plan stands (the contact pass's slot and
+  // suppression family). The replica-stack runner passes
+  // none, like the contact pass.
+  stickPass?: GpgpuStickPass | null;
   morphTex: THREE.Texture | null;
   // Emission cloud (stage 2, E3): the runtime's published
   // emission-source cloud texture (the morph cloud reused as
@@ -1108,6 +1144,10 @@ export function runSimulationPasses(args: {
     const liveFxSignature = liveFxWgsl
       ? `fxw|${liveFxWgsl.signature}|${resolveAttrDynInterval(config.gpgpuRuleEvalInterval)}|${webgpuState.texSize}`
       : '';
+    // SDF stick (U1-7): the resolved plan rides the force
+    // set into the WGSL twin (the stick kernel and the two
+    // kernel gates in lib/webgpuCompute.ts).
+    const stickPlanWgpu = resolveSdfStick(config);
     stepWebGPUCompute(
       webgpuState,
       webgpuPingIsARef.current,
@@ -1283,6 +1323,9 @@ export function runSimulationPasses(args: {
         sdfZ: config.gpgpuSdfZ,
         sdfSize: config.gpgpuSdfSize,
         sdfBounce: config.gpgpuSdfBounce,
+        stickEnabled: stickPlanWgpu.active,
+        stickHoldSeconds: stickPlanWgpu.holdSeconds,
+        stickCaptureDistance: stickPlanWgpu.captureDistance,
         floorEnabled: config.gpgpuFloorEnabled,
         floorY: config.gpgpuFloorY,
         floorBounce: config.gpgpuFloorBounce,
@@ -1819,6 +1862,22 @@ export function runSimulationPasses(args: {
   velSimMat.uniforms.uParticleLifeFriction.value = config.gpgpuParticleLifeFriction;
   velSimMat.uniforms.uParticleLifeSpecies.value = Math.max(2, Math.min(6, Math.round(config.gpgpuParticleLifeSpecies)));
   velSimMat.uniforms.uParticleLifeMatrix.value = resolveParticleLifeMatrix(config);
+  // Group force house (unit U2-2): the uniforms exist in
+  // the material from creation; the shader declares them
+  // only in the groupForce variant, which
+  // velocityVariantOptions selects from the same resolved
+  // active flag (enable key on + at least one declared
+  // pair in the tables).
+  if (velSimMat.uniforms.uGroupForceEnabled) {
+    const gf = resolveGroupForce(config);
+    const gfUniforms = resolveGroupForceUniforms(config);
+    velSimMat.uniforms.uGroupForceEnabled.value = config.gpgpuGroupForceEnabled === true && gfUniforms.pairs > 0 ? 1 : 0;
+    velSimMat.uniforms.uGroupForceStrength.value = gf.strength;
+    velSimMat.uniforms.uGroupForceRadius.value = gf.radius;
+    velSimMat.uniforms.uGroupForceCollideStrength.value = gf.collideStrength;
+    velSimMat.uniforms.uGroupForceMatrix.value = gfUniforms.weights;
+    velSimMat.uniforms.uGroupForceCollide.value = gfUniforms.collide;
+  }
   if (velSimMat.uniforms.uParticleLifePursue) velSimMat.uniforms.uParticleLifePursue.value = config.gpgpuParticleLifePursue;
   if (velSimMat.uniforms.uParticleLifeEvade) velSimMat.uniforms.uParticleLifeEvade.value = config.gpgpuParticleLifeEvade;
   if (velSimMat.uniforms.uParticleLifeVisionRange) velSimMat.uniforms.uParticleLifeVisionRange.value = config.gpgpuParticleLifeVisionRange;
@@ -2174,6 +2233,12 @@ export function runSimulationPasses(args: {
   // as the mesh SDF above — no published pair keeps the
   // exact legacy path.
   applyDepthCollisionUniforms(velSimMat.uniforms, config);
+  // SDF stick (U1-7): the velocity variant reads the state
+  // the previous step left (the state pass runs after this
+  // render). While suppressed the pass's texture getter
+  // returns the zero state, so the enable can stand.
+  if (velSimMat.uniforms.uStickTex) velSimMat.uniforms.uStickTex.value = args.stickPass ? args.stickPass.texture : null;
+  if (velSimMat.uniforms.uStickEnabled) velSimMat.uniforms.uStickEnabled.value = !!(args.stickPass && resolveSdfStick(config).active);
   // Named attributes (Phase AK): resolved CPU-side like the
   // terrain collider — the velocity consumers (force drive /
   // group gate) engage only when the attribute texture exists,
@@ -2708,6 +2773,10 @@ export function runSimulationPasses(args: {
   // Scene depth collider (UE5 #12): same resolution as
   // the velocity pass above.
   applyDepthCollisionUniforms(posSimMat.uniforms, config);
+  // SDF stick (U1-7): the enable mirrors the velocity
+  // side's; the texture itself is bound by the stick drive
+  // below (the state this step's pass writes).
+  if (posSimMat.uniforms.uStickEnabled) posSimMat.uniforms.uStickEnabled.value = !!(args.stickPass && resolveSdfStick(config).active);
   posSimMat.uniforms.uMouseEnabled.value = config.gpgpuMouseEnabled;
   posSimMat.uniforms.uMousePos.value.copy(mouseWorld);
   posSimMat.uniforms.uMouseRadius.value = config.gpgpuMouseRadius;
@@ -3046,6 +3115,43 @@ export function runSimulationPasses(args: {
       args.contactPass.run(gl, cb);
     } else {
       args.contactPass.suppress();
+    }
+  }
+  // SDF stick (U1-7): advance the stick state from the
+  // frame-start positions and the fresh velocity, in the
+  // same slot and under the same suppression family as the
+  // contact pass above (plus the plan's own liveness: the
+  // stick key on AND the analytic SDF on). While suppressed
+  // (or the plan down) the pass does not run and the
+  // position material binds the zero state — no holds. The
+  // position material binds the state this step wrote
+  // (run returns it); the velocity material already read
+  // the previous step's state above.
+  if (args.stickPass) {
+    const stickPlan = resolveSdfStick(config);
+    if (stickPlan.active && !liquidIntegrate && contactReplayEnabled({
+      verletEnabled: config.gpgpuVerletEnabled,
+      grainsProjection: grainsProjectionActive(config),
+      vellum: vellum.active,
+      rigid: rigidActive,
+    })) {
+      const sb = stickBindingsScratch;
+      sb.posTex = posIn.texture;
+      sb.velTex = velOut.texture;
+      sb.delta = dt;
+      sb.holdSeconds = stickPlan.holdSeconds;
+      sb.captureDistance = stickPlan.captureDistance;
+      stickSdfScratch.enabled = config.gpgpuSdfEnabled;
+      stickSdfScratch.shape = SDF_SHAPE_IDS[config.gpgpuSdfShape] ?? 0;
+      stickSdfScratch.x = config.gpgpuSdfX;
+      stickSdfScratch.y = config.gpgpuSdfY;
+      stickSdfScratch.z = config.gpgpuSdfZ;
+      stickSdfScratch.size = config.gpgpuSdfSize;
+      const stickTex = args.stickPass.run(gl, sb);
+      if (posSimMat.uniforms.uStickTex) posSimMat.uniforms.uStickTex.value = stickTex;
+    } else {
+      args.stickPass.suppress();
+      if (posSimMat.uniforms.uStickTex) posSimMat.uniforms.uStickTex.value = args.stickPass.texture;
     }
   }
   simMesh.material = posSimMat;

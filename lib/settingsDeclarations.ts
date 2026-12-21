@@ -11,7 +11,7 @@
 
 import type { UiStringId } from './uiStrings';
 
-export type EnvGroupId = 's1' | 's2' | 's3' | 'b4' | 'b5' | 'b6' | 'b7' | 'b8' | 'b9' | 'b10' | 'b11';
+export type EnvGroupId = 's1' | 's2' | 's3' | 'b4' | 'b5' | 'b6' | 'b7' | 'b8' | 'b9' | 'b10' | 'b11' | 'b12' | 'b13' | 'b14';
 
 export interface EnvRowDef {
   /** data-settings-anchor on the page; also the search result anchor */
@@ -70,6 +70,24 @@ export const ENV_ROWS: EnvRowDef[] = [
   // under their own storage key and are read by the drawing-side
   // evaluators, not a single config key, so the row is non-config)
   { anchor: 'env-eventRules', group: 'b11', labelId: 'event.heading', aliases: ['event', 'イベント', 'ルール', 'rules', 'rule', '条件', 'condition'], configKey: null },
+  // B12 — data source (UI-RELOC-5, 2026-12-20: the Play tab's Data
+  // Source section moved into this pane; registrations land in the
+  // in-memory dataSource / dataTable / attrPointCloud / splat-columns
+  // stores and config writes go through updateConfig, not a single
+  // config key, so the row is non-config)
+  { anchor: 'env-dataSource', group: 'b12', labelId: 'play.tools.dataSourceTitle', aliases: ['data source', 'データ発生源', 'データ', 'csv', 'json', 'splat', 'スプラット', '点群'], configKey: null },
+  // B13 — texture pack (UI-RELOC-6, 2026-12-21: the Play tab's
+  // Texture Pack section moved into this pane; tiles are generated
+  // from lib/texturePack and applying one writes the layer 2 / 3
+  // luma map through getDataSourceUpdates and updateConfig, not a
+  // single config key, so the row is non-config)
+  { anchor: 'env-texturePack', group: 'b13', labelId: 'play.tools.texturePackTitle', aliases: ['texture pack', '質感パック', '質感', 'texture', 'テクスチャ', 'noise', 'ノイズ'], configKey: null },
+  // B14 — point cache (UI-RELOC-7, 2026-12-21: the Play tab's
+  // Point Cache section moved into this pane; the import port and
+  // playback write the lib/pointCache store and the section's
+  // switches write several pointCache* keys through updateConfig,
+  // not a single config key, so the row is non-config)
+  { anchor: 'env-pointCache', group: 'b14', labelId: 'play.tools.pointCacheTitle', aliases: ['point cache', 'ポイントキャッシュ', 'キャッシュ', 'cache', 'ply', 'retimer', 'リタイマー'], configKey: null },
 ];
 
 export const ENV_ROW_BY_ANCHOR: Map<string, EnvRowDef> = new Map(ENV_ROWS.map((row) => [row.anchor, row]));
@@ -93,8 +111,6 @@ export interface SectionEntryDef {
 export const PLAY_SECTION_ENTRIES: SectionEntryDef[] = [
   { label: 'XY Pad', titleId: 'play.tools.xyPadTitle', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['演奏パッド', 'xy'] },
   { label: 'History', titleId: 'play.tools.historyTitle', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['履歴', 'undo', 'redo'] },
-  { label: 'Data Source', titleId: 'play.tools.dataSourceTitle', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['データ発生源', 'データ'] },
-  { label: 'Point Cache', titleId: 'play.tools.pointCacheTitle', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['ポイントキャッシュ'] },
   { label: 'State Cache', titleId: 'play.tools.stateCacheTitle', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['状態キャッシュ', 'cache'] },
   { label: 'Initial State', titleId: 'play.tools.initialStateTitle', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['初期状態'] },
   { label: 'Initial State (v2)', titleId: 'play.tools.initialStateV2Title', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['初期状態', '姿勢'] },
@@ -105,7 +121,6 @@ export const PLAY_SECTION_ENTRIES: SectionEntryDef[] = [
   { label: 'Mesh Series', titleId: 'play.tools.meshSeriesTitle', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['時系列メッシュ'] },
   { label: 'Skinning', titleId: 'play.tools.skinningTitle', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['等値面'] },
   { label: 'Trail Geometry', titleId: 'play.tools.trailTitle', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['トレイル'] },
-  { label: 'Texture Pack', titleId: 'play.tools.texturePackTitle', tab: 'play', component: 'controlPanelPlayTabTools.tsx', words: ['質感パック'] },
   { label: 'Note Actions', titleId: 'play.io.noteActionsTitle', tab: 'play', component: 'controlPanelPlayTabIo.tsx', words: ['ノート割り当て', 'midi'] },
   { label: 'Sequence Sync', titleId: 'play.io.sequenceSyncTitle', tab: 'play', component: 'controlPanelPlayTabIo.tsx', words: ['シーケンス同期', 'midi'] },
   { label: 'MIDI Output', titleId: 'play.io.midiOutputTitle', tab: 'play', component: 'controlPanelPlayTabIo.tsx', words: ['midi'] },

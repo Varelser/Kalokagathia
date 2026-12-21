@@ -34,7 +34,7 @@ async function load(rel) {
 const M = await load('lib/aiControlCatalog.ts');
 const D = await load('lib/appStateConfigDefaults.ts');
 
-check('仕様件数', M.AI_PARAM_SPECS.length === 1366); // re-pinned by U1-2 ue5-12-depth-collision (landing, 2026-12-20): 1,362 -> 1,366 specs (AI catalog absorption of the 4 depth collision keys) // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 1,357 -> 1,358 specs (AI catalog absorption of gpgpuWindMassSlot) // re-pinned by U1-5 sprite-smoke-shading (landing, 2026-12-20): 1,358 -> 1,362 specs (AI catalog absorption of the 4 sprite shade keys)
+check('仕様件数', M.AI_PARAM_SPECS.length === 1375); // re-pinned by U1-2 ue5-12-depth-collision (landing, 2026-12-20): 1,362 -> 1,375 specs (AI catalog absorption of the 4 depth collision keys) // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 1,357 -> 1,358 specs (AI catalog absorption of gpgpuWindMassSlot) // re-pinned by U1-5 sprite-smoke-shading (landing, 2026-12-20): 1,358 -> 1,362 specs (AI catalog absorption of the 4 sprite shade keys) // re-pinned by U2-2 u2-2-force-house (landing, 2026-12-21): 1,366 -> 1,375 specs (AI catalog absorption of the 4 group force keys) // re-pinned by U2-3+U2-4+U2-5 bundle (landing, 2026-12-21): 1,370 -> 1,375 specs (AI catalog absorption of gpgpuPyroSpeciesEnabled + gpgpuPyroShapes) // re-pinned by U1-7 u1-7-stick (landing, 2026-12-21): 1,372 -> 1,375 specs (AI catalog absorption of the 3 SDF stick keys)
 check('パッチ上限', M.AI_MAX_PATCH_KEYS === 40);
 check('視差説明', M.AI_SPEC_BY_KEY.get('parallaxLayer1').gloss.includes('Layer 1')
   && M.AI_SPEC_BY_KEY.get('parallaxLayer2').gloss.includes('Layer 2')

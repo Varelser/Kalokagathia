@@ -1130,6 +1130,14 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
           <Slider label="Center X" value={config.gpgpuSdfX} min={-300} max={300} step={5} onChange={(v) => updateConfig('gpgpuSdfX', v)} />
           <Slider label="Center Y" value={config.gpgpuSdfY} min={-300} max={300} step={5} onChange={(v) => updateConfig('gpgpuSdfY', v)} />
           <Slider label="Center Z" value={config.gpgpuSdfZ} min={-300} max={300} step={5} onChange={(v) => updateConfig('gpgpuSdfZ', v)} />
+          <Toggle label={t('global.gpgpuForcesMorph.sdfStick')} value={config.gpgpuSdfStickEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuSdfStickEnabled', v)} />
+          {config.gpgpuSdfStickEnabled && (
+            <>
+              <Slider label={t('global.gpgpuForcesMorph.sdfStickHold')} value={config.gpgpuSdfStickHoldSeconds} min={0.1} max={30} step={0.1} onChange={(v) => updateConfig('gpgpuSdfStickHoldSeconds', v)} />
+              <Slider label={t('global.gpgpuForcesMorph.sdfStickCapture')} value={config.gpgpuSdfStickCaptureDistance} min={0} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuSdfStickCaptureDistance', v)} />
+              <div className="mt-1 text-[9px] leading-relaxed text-white/40">{t('global.gpgpuForcesMorph.sdfStickNote')}</div>
+            </>
+          )}
         </>
       )}
     </div>

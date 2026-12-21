@@ -102,8 +102,8 @@ const near3 = (a, b, eps = 1e-6) => near(a[0], b[0], eps) && near(a[1], b[1], ep
 
 // ── 1. Default invariance & compatibility alias ──────────────
 {
-  check('default chunk list stays at 32 entries with field-instances intact',
-    M.GPGPU_FORCE_CHUNK_NAMES.length === 32
+  check('default chunk list stays at 33 entries with field-instances intact',
+    M.GPGPU_FORCE_CHUNK_NAMES.length === 33
     && M.GPGPU_FORCE_CHUNK_NAMES.includes('field-instances')
     && !M.GPGPU_FORCE_CHUNK_NAMES.includes('field-vortex')
     && !M.GPGPU_FORCE_CHUNK_NAMES.includes('custom-force'));
@@ -143,7 +143,7 @@ const near3 = (a, b, eps = 1e-6) => near(a[0], b[0], eps) && near(a[1], b[1], ep
   // Partial split: user places field-vortex before curl, field-wind after curl.
   const ord = M.normalizeGpgpuForceOrder('field-vortex,curl,field-wind');
   check('partial split expands remaining kinds and drops combined field-instances',
-    ord.length === 36
+    ord.length === 37
     && !ord.includes('field-instances')
     && M.GPGPU_FIELD_KIND_CHUNK_NAMES.every((k) => ord.filter((x) => x === k).length === 1)
     && ord.indexOf('field-vortex') < ord.indexOf('curl')
@@ -159,7 +159,7 @@ const near3 = (a, b, eps = 1e-6) => near(a[0], b[0], eps) && near(a[1], b[1], ep
   // Alias mixed with split: field-instances before curl, field-vortex after curl.
   const mixed = M.normalizeGpgpuForceOrder('field-instances,curl,field-vortex');
   check('mixed alias + split expands field-instances in-place for remaining kinds only',
-    mixed.length === 36
+    mixed.length === 37
     && !mixed.includes('field-instances')
     && mixed.indexOf('field-well') < mixed.indexOf('curl')
     && mixed.indexOf('field-wind') < mixed.indexOf('curl')
@@ -326,8 +326,8 @@ const near3 = (a, b, eps = 1e-6) => near(a[0], b[0], eps) && near(a[1], b[1], ep
 
 // ── 6. Metadata, activity readout, pipelineGraph support ────
 {
-  check('default meta list stays at 32 entries; extended meta covers the 6 opt-in chunks',
-    M.GPGPU_FORCE_CHUNK_META.length === 32 && M.GPGPU_EXTENDED_FORCE_CHUNK_META.length === 6);
+  check('default meta list stays at 33 entries; extended meta covers the 6 opt-in chunks',
+    M.GPGPU_FORCE_CHUNK_META.length === 33 && M.GPGPU_EXTENDED_FORCE_CHUNK_META.length === 6);
   for (const name of [...M.GPGPU_FIELD_KIND_CHUNK_NAMES, M.GPGPU_CUSTOM_FORCE_CHUNK_NAME]) {
     const meta = M.gpgpuForceChunkMeta(name);
     check(`meta registered for ${name}`, Boolean(meta && meta.name === name && meta.variantGated));

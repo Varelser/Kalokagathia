@@ -822,6 +822,30 @@ const VEL_FRAG_PREAMBLE_DEPTH_COLLISION = /* glsl */ `  // Scene depth collider 
   uniform float     uDepthCollisionFriction;
   uniform float     uDepthCollisionMargin;
 `;
+const VEL_FRAG_PREAMBLE_GROUP_FORCE = /* glsl */ `  // Group force house (unit U2-2): the declared
+  // group-relation forces over the Particle Life species
+  // identity — the enable flag, the strength / radius /
+  // collide-strength scalars and the two stride-6 pair
+  // tables (weights and collide flags). Floats and float
+  // arrays only — no sampler is spent, so the variant
+  // stays inside the 16-unit floor without a give-back.
+  // Spliced in only behind this option — the default
+  // preamble stays byte-identical.
+  uniform float uGroupForceEnabled;
+  uniform float uGroupForceStrength;
+  uniform float uGroupForceRadius;
+  uniform float uGroupForceCollideStrength;
+  uniform float uGroupForceMatrix[36];
+  uniform float uGroupForceCollide[36];
+`;
+const VEL_FRAG_PREAMBLE_STICK = /* glsl */ `  // SDF stick (U1-7, unit u1-7-stick): the stick state
+  // texture (anchor + remaining hold, lib/gpgpuStick.ts),
+  // read by the tail's hold override. Spliced in only
+  // behind this option — the default preamble stays
+  // byte-identical and no sampler is spent.
+  uniform sampler2D uStickTex;
+  uniform bool      uStickEnabled;
+`;
 const VEL_FRAG_PREAMBLE_TARGET_SPEED = /* glsl */ `  // Target speed (Grammar 2.0 stage 2, B3): the tail's
   // final magnitude setting — the target (velocity units),
   // the per-step approach blend (1 = hard set) and the
@@ -1163,6 +1187,13 @@ export interface VelocityPreambleVariantOptions {
   // collider uniform set, gated identically (only while
   // the depth collider key is on).
   depthCollision?: boolean;
+  // Unit U2-2: the group force house's uniform set, gated
+  // identically (only while the house resolves active:
+  // enable key on + at least one declared pair).
+  groupForce?: boolean;
+  // U1-7 (unit u1-7-stick): the stick state uniform set,
+  // gated identically (only while the stick key is on).
+  stick?: boolean;
   // Grammar 2.0 stage 2 (slice B3): the target-speed
   // uniform set, gated identically (only while the target
   // speed key is above zero).
@@ -1699,6 +1730,8 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
     + (options?.relDrag ? VEL_FRAG_PREAMBLE_REL_DRAG : '')
     + (options?.windMass ? VEL_FRAG_PREAMBLE_WIND_MASS : '')
     + (options?.depthCollision ? VEL_FRAG_PREAMBLE_DEPTH_COLLISION : '')
+    + (options?.groupForce ? VEL_FRAG_PREAMBLE_GROUP_FORCE : '')
+    + (options?.stick ? VEL_FRAG_PREAMBLE_STICK : '')
     + (options?.targetSpeed ? VEL_FRAG_PREAMBLE_TARGET_SPEED : '')
     + (options?.ageFreeVelocity ? VEL_FRAG_PREAMBLE_AGE_FREE_VELOCITY : '')
     + (options?.ageFreeForce ? VEL_FRAG_PREAMBLE_AGE_FREE_FORCE : '')

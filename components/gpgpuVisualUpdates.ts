@@ -1164,6 +1164,8 @@ export function syncVisualUniforms(args: {
       if (splatMat.uniforms.uSplatColorTex) splatMat.uniforms.uSplatColorTex.value = splatColumnsTextures.colorTex;
       if (splatMat.uniforms.uSplatSh1Tex) splatMat.uniforms.uSplatSh1Tex.value = splatColumnsTextures.sh1Tex;
       if (splatMat.uniforms.uSplatSh1TexSize) splatMat.uniforms.uSplatSh1TexSize.value = splatColumnsTextures.colorTex.image.width;
+      if (splatMat.uniforms.uSplatShRestTex) splatMat.uniforms.uSplatShRestTex.value = splatColumnsTextures.shRestTex;
+      if (splatMat.uniforms.uSplatShRestTexSize) splatMat.uniforms.uSplatShRestTexSize.value = splatColumnsTextures.colorTex.image.width;
       // The DC colour is a colour feature: the predicate
       // reads the colour master (this config is the resolved
       // one; the master key survives resolution), so master

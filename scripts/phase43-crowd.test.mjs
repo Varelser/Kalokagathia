@@ -145,7 +145,7 @@ check('GLSL: default velocity fragment is the stock string', lib.buildVelocityFr
 
 // ── WGSL (M1) ─────────────────────────────────────────────────
 const wgsl = readFileSync(join(ROOT, 'lib/webgpuCompute.ts'), 'utf8');
-check('WGSL: uniform buffer is 816 bytes (736 through G10 stage 2; stage 3 appended the particle-rules field; VEL-EFFECTS-WGSL appended the fx flag at 192 -> 784)', wgsl.includes('const VEL_UNIFORM_BYTES = 816;'));
+check('WGSL: uniform buffer is 832 bytes (736 through G10 stage 2; stage 3 appended the particle-rules field; VEL-EFFECTS-WGSL appended the fx flag at 192 -> 784; re-pinned 2026-12-21 U1-7 — stick fields appended at the tail, indices 204-207 -> 832)', wgsl.includes('const VEL_UNIFORM_BYTES = 832;'));
 check('WGSL: struct tail carries the crowd + avoid fields',
   wgsl.includes('crowdLaneLookAheadScale : f32,') && wgsl.includes('steerAvoid : f32,') && wgsl.includes('lifeAvoid : f32,'));
 check('WGSL: SDF query twins exist (kaloSdfDistance / kaloSdfNormal)',

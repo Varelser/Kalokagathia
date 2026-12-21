@@ -151,7 +151,7 @@ check('state: NaN obstacle is invisible to the machine',
 // ── WGSL (untouched route) ────────────────────────────────────
 {
   const wgsl = readFileSync(join(ROOT, 'lib/webgpuCompute.ts'), 'utf8');
-  check('WGSL: uniform buffer is 816 bytes (768 through the meander tail; VEL-EFFECTS-WGSL appended the fx flag at index 192)', wgsl.includes('const VEL_UNIFORM_BYTES = 816;'));
+  check('WGSL: uniform buffer is 832 bytes (768 through the meander tail; VEL-EFFECTS-WGSL appended the fx flag at index 192; re-pinned 2026-12-21 U1-7 — stick fields appended at the tail, indices 204-207)', wgsl.includes('const VEL_UNIFORM_BYTES = 832;'));
   check('WGSL: crowd params carry the flag for parity (documented unused)',
     wgsl.includes('multiObstacleEnabled: boolean;'));
 }

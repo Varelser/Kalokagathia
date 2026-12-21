@@ -135,6 +135,9 @@ const GROUP_RELATION_LABELS: Record<GroupRelationKind, string> = {
   pursue: '追跡',
   evade: '回避',
   exclude: '排他',
+  attract: '引力',
+  repel: '斥力',
+  collide: '衝突',
 };
 
 /**
@@ -142,8 +145,8 @@ const GROUP_RELATION_LABELS: Record<GroupRelationKind, string> = {
  * declared relations between named groups, stored in the
  * gpgpuGroupRelations key. The declarations resolve
  * through lib/gpgpuGroupRelations.ts toward the houses
- * that own each kind (predation / crowd behaviour); the
- * physics stays in those houses.
+ * that own each kind (predation / crowd behaviour /
+ * group force); the physics stays in those houses.
  */
 const GroupRelationsSection: React.FC<{
   config: GlobalDisplayEffectsSharedProps['config'];
@@ -176,7 +179,7 @@ const GroupRelationsSection: React.FC<{
             <div key={i} className="mb-1 flex items-center gap-2">
               <span className="flex-1 truncate text-[11px] text-white/85">
                 {relation.fromName} → {relation.toName}
-                <span className="text-white/50"> — {GROUP_RELATION_LABELS[relation.kind]}（解決先: {relation.house === 'predation' ? '捕食の家' : relation.house === 'crowd' ? '群集行動の家' : 'なし（宣言のみ）'}{relation.house === 'crowd' && relation.fromState && relation.toState ? `、状態 ${relation.fromState} → ${relation.toState}` : ''}）</span>
+                <span className="text-white/50"> — {GROUP_RELATION_LABELS[relation.kind]}（解決先: {relation.house === 'predation' ? '捕食の家' : relation.house === 'crowd' ? '群集行動の家' : relation.house === 'force' ? '力の家' : 'なし（宣言のみ）'}{relation.house === 'crowd' && relation.fromState && relation.toState ? `、状態 ${relation.fromState} → ${relation.toState}` : ''}{relation.house === 'force' ? (relation.fromSpecies !== null && relation.toSpecies !== null ? `、種 ${relation.fromSpecies} → ${relation.toSpecies}` : '、種の割り当てなし（力は供給されません）') : ''}）</span>
               </span>
               <button type="button" onClick={() => save(relations.filter((_, j) => j !== i))} className="rounded border border-white/25 px-2 py-1 text-[9px] uppercase tracking-widest text-white/70 hover:bg-white/10">削除</button>
             </div>
@@ -206,7 +209,7 @@ const GroupRelationsSection: React.FC<{
             </button>
           </div>
           <p className="mt-1 text-[9px] leading-relaxed text-white/40">
-            関係は宣言と解決の口だけを持ち、物理は各家（捕食・群集行動）に残ります（設定キー gpgpuGroupRelations）。
+            関係は宣言と解決の口だけを持ち、物理は各家（捕食・群集行動・力）に残ります（設定キー gpgpuGroupRelations）。
           </p>
         </div>
       )}
@@ -1321,6 +1324,23 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
       </div>
     </div>
 
+    {/* Group Force house (unit U2-2): declared attract / repel /
+        collide relations between named groups, resolved over the
+        Particle Life species identity (lib/gpgpuGroupForce.ts) */}
+    <div className="mt-4 border-t border-white/10 pt-4">
+      <Toggle label="Group Force （グループ間の力）" value={config.gpgpuGroupForceEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuGroupForceEnabled', v)} />
+      {config.gpgpuGroupForceEnabled && (
+        <>
+          <Slider label="Strength" value={config.gpgpuGroupForceStrength} min={0} max={3} step={0.05} onChange={(v) => updateConfig('gpgpuGroupForceStrength', v)} />
+          <Slider label="Radius" value={config.gpgpuGroupForceRadius} min={10} max={160} step={5} onChange={(v) => updateConfig('gpgpuGroupForceRadius', v)} />
+          <Slider label="Collide Strength" value={config.gpgpuGroupForceCollideStrength} min={0} max={3} step={0.05} onChange={(v) => updateConfig('gpgpuGroupForceCollideStrength', v)} />
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+            力の関係（引力・斥力・衝突）は Group Relations の宣言と、グループ定義の Particle Life 種の割り当てから解決されます。
+          </div>
+        </>
+      )}
+    </div>
+
     {/* Crowd Steering (Phase 20 stage 2): lib/steering.ts GPU wiring */}
     <div className="mt-4 border-t border-white/10 pt-4">
       <Toggle label={t('global.gpgpuForcesCore.steerSeekLabel')} value={config.gpgpuSteerSeekEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuSteerSeekEnabled', v)} />
@@ -1618,6 +1638,7 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
           <Slider label={t('global.gpgpuForcesCore.pyroVorticity')} value={config.gpgpuPyroVorticityEpsilon} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuPyroVorticityEpsilon', v)} />
           <Slider label={t('global.gpgpuForcesCore.pyroFuelRate')} value={config.gpgpuPyroFuelRate} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuPyroFuelRate', v)} />
           <Slider label={t('global.gpgpuForcesCore.pyroRadiativeCooling')} value={config.gpgpuPyroRadiativeCooling} min={0} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuPyroRadiativeCooling', v)} />
+          <Toggle label={t('global.gpgpuForcesCore.pyroSpecies')} value={config.gpgpuPyroSpeciesEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuPyroSpeciesEnabled', v)} />
           <PyroSourcesRow config={config} updateConfig={updateConfig} />
           <Toggle
             label={t('global.gpgpuForcesCore.pyroVolumeRender')}

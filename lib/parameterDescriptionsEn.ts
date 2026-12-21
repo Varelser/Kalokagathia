@@ -979,6 +979,7 @@ const DESCRIPTIONS_EN: Record<string, string> = {
   "gpgpuPyroGridTransfer": "Transfer rate of the Pyro grid coupling (the ratio pulling particle velocity toward the coupling target; 1 = full transfer)",
   "gpgpuPyroVorticityEpsilon": "Vorticity confinement strength ε of the Pyro grid (at 0 the vorticity pass itself does not exist = unchanged; around 1 it compensates vortex decay)",
   "gpgpuPyroFuelRate": "Fuel rate of Pyro grid combustion (at 0 there is no fuel emission or combustion = unchanged; raising it makes fuel burn at heat sources and the temperature rise)",
+  "gpgpuPyroSpeciesEnabled": "Species combustion of the Pyro grid (connects the oxidizer / product fields on the second atlas to the reaction; default OFF = identical to the shipped fuel-only reaction; ON starves the burn where the oxidizer is exhausted)",
   "gpgpuPyroVolumeRender": "Rendering method of the Pyro grid density field (fog = the conventional fog feed path, unchanged / raymarch = a new path integrating the domain box along the view ray. Works only while the grid solver is enabled)",
   "gpgpuPyroVolumeSteps": "Raymarch step count of the Pyro volume (0 = the performance-tier default entry16/standard24/high・flagship32, manual 8–64. Independent of the grid resolution)",
   "gpgpuPyroVolumeDensity": "Extinction scale of the Pyro volume (at 1, a density-1 field traversed for the domain width gives optical depth 1. Larger packs the smoke denser)",

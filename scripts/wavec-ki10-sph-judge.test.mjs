@@ -313,8 +313,8 @@ function mockEncoder() {
   const end = computeSrc.indexOf('`;', start + marker.length);
   const stockVel = computeSrc.slice(start + marker.length, end);
   const sha = createHash('sha256').update(stockVel, 'utf8').digest('hex');
-  check('stock VEL_WGSL sha256 pin unchanged by stage 2 (re-pinned 2026-12-06 RULE-SWITCH-WGSL plan B — the pin branch was added inside VEL_WGSL, inert while no switch latch stands; re-pinned 2026-12-07 XP208-DENSITY-REPEL — the density-repel twin block was added inside VEL_WGSL, inert while densityRepelEnabled is 0; re-pinned 2026-12-07 WC-KI1-DEM-FLIP-WIRING — the DEM-kind texture binding (19) and the couple skip for DEM-owned particles were added inside VEL_WGSL, inert while the couple flag is 0 / 1 (the value 2 is written only while the DEM-FLIP pair stands))',
-    sha === '57d815d5e949591d303b06954aa69de0705c3659e091e4ccf274cb6cfc8fe8d2', sha);
+  check('stock VEL_WGSL sha256 pin unchanged by stage 2 (re-pinned 2026-12-06 RULE-SWITCH-WGSL plan B — the pin branch was added inside VEL_WGSL, inert while no switch latch stands; re-pinned 2026-12-07 XP208-DENSITY-REPEL — the density-repel twin block was added inside VEL_WGSL, inert while densityRepelEnabled is 0; re-pinned 2026-12-07 WC-KI1-DEM-FLIP-WIRING — the DEM-kind texture binding (19) and the couple skip for DEM-owned particles were added inside VEL_WGSL, inert while the couple flag is 0 / 1 (the value 2 is written only while the DEM-FLIP pair stands; re-pinned 2026-12-21 U1-7 — the stick texture binding (20), the stick uniform tail fields and the hold override were added inside VEL_WGSL, inert while stickEnabled is 0))',
+    sha === '7d79d9fd1756ff3b5a11e6937ee711dbc0f3bf9c096f6558a740fcb53f824dd4', sha);
 }
 
 // ── Mechanism twin: grid judge = full-search judge ──────

@@ -233,7 +233,7 @@ ok('GLSL comment: spatial structural bias stated',
     ok(`key ${key} in panel UI`, files.ui.includes(`updateConfig('${key}', v)`));
   }
   const reg = JSON.parse(readFileSync(join(ROOT, 'lib/keyRegistry/key_registry.json'), 'utf8'));
-  ok('registry keyCount is 2022', reg.keyCount === 2031 && reg.keys.length === 2031); // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 2,022 -> 2,023 keys // re-pinned by U1-5 sprite-smoke-shading (landing, 2026-12-20): 2,023 -> 2,027 keys // re-pinned by U1-2 ue5-12-depth-collision (landing, 2026-12-20): 2,027 -> 2,031 keys, fingerprint e023dca5… -> d4d6a189…
+  ok('registry keyCount is 2022', reg.keyCount === 2040 && reg.keys.length === 2040); // re-pinned by xp3-wind-mass (U1-3 landing, 2026-12-20): 2,022 -> 2,023 keys // re-pinned by U1-5 sprite-smoke-shading (landing, 2026-12-20): 2,023 -> 2,027 keys // re-pinned by U1-2 ue5-12-depth-collision (landing, 2026-12-20): 2,027 -> 2,031 keys, fingerprint e023dca5… -> d4d6a189… // re-pinned by U2-2 u2-2-force-house (landing, 2026-12-21): 2,031 -> 2,035 keys, fingerprint d4d6a189… -> 0c587a8f… // re-pinned by U2-3+U2-4+U2-5 bundle (landing, 2026-12-21): 2,035 -> 2,037 keys, fingerprint 0c587a8f… -> 361faba4… // re-pinned by U1-7 u1-7-stick (landing, 2026-12-21): 2,037 -> 2,040 keys, fingerprint 361faba4… -> 3b8507db…
   for (const key of ['gpgpuPbrRenderRestirTemporal', 'gpgpuPbrRenderRestirSpatial']) {
     const e = reg.keys.find((k) => k.key === key);
     ok(`registry entry ${key} (boolean, default false)`,

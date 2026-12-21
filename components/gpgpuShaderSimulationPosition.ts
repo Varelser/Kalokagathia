@@ -1863,6 +1863,10 @@ export interface PositionFragmentVariantOptions {
   // collider key is on (lib/gpgpuDepthCollision.ts). The
   // default string stays byte-identical.
   depthCollision?: boolean;
+  // SDF stick (U1-7): the stick state uniform set + the
+  // tail's pin segment, spliced in in the same manner —
+  // only while the stick key is on.
+  stick?: boolean;
   // G10 stage 1: particle-rule kill segment, spliced in only
   // while an effective rule list exists.
   particleRules?: boolean;
@@ -2085,6 +2089,31 @@ const POS_FRAG_DEPTH_COLLISION_SEGMENT = /* glsl */ `  // Scene depth collider (
   }
 
 `;
+const POS_FRAG_STICK_SEGMENT = /* glsl */ `  // SDF stick (U1-7, unit u1-7-stick): the stick state
+  // texture (anchor + remaining hold, lib/gpgpuStick.ts),
+  // read by the tail's pin segment below. Spliced in only
+  // while the stick key is on — the default string stays
+  // byte-identical and no sampler is spent.
+  uniform sampler2D uStickTex;
+  uniform bool      uStickEnabled;
+
+`;
+const POS_FRAG_FINAL_WRITE_ANCHOR = '    gl_FragColor = vec4(pos, age);\n  }\n';
+const POS_FRAG_STICK_PIN_SEGMENT = /* glsl */ `    // SDF stick (U1-7): a held particle is pinned to its
+    // capture anchor as the position pass's last word —
+    // the state pass owns the countdown; this block only
+    // consumes the state it wrote this step. A particle
+    // that respawned on this very step is exempt
+    // (doRespawn): its rebirth stands, and the state
+    // pass's distance test clears the stale hold on the
+    // next step. TS twin: stickPositionPin in
+    // lib/gpgpuStick.ts.
+    if (uStickEnabled && !doRespawn) {
+      vec4 stickState = texture2D(uStickTex, vUv);
+      if (stickState.a > 0.0) pos = stickState.xyz;
+    }
+
+`;
 const POS_FRAG_POINTER_PAINT_ANCHOR = /* glsl */ `    // Pointer paint (B3): gated particles are re-emitted at the brush
 `;
 const POS_FRAG_DEPTH_COLLISION_PUSH_OUT = /* glsl */ `    // Scene depth collider (UE5 #12, unit
@@ -2175,6 +2204,13 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
   // — the default TAIL is the shipped string.
   if (options?.depthCollision) {
     tail = tail.replace(POS_FRAG_POINTER_PAINT_ANCHOR, POS_FRAG_DEPTH_COLLISION_PUSH_OUT + POS_FRAG_POINTER_PAINT_ANCHOR);
+  }
+  // SDF stick (U1-7): the pin segment lands at the very
+  // end of the tail, right before the final write — after
+  // every collider, clamp and respawn above. Only in this
+  // variant — the default TAIL is the shipped string.
+  if (options?.stick) {
+    tail = tail.replace(POS_FRAG_FINAL_WRITE_ANCHOR, POS_FRAG_STICK_PIN_SEGMENT + POS_FRAG_FINAL_WRITE_ANCHOR);
   }
   // Local time (Layer 1 WP9, phase D): the factor segment
   // lands before the first age advance and both advance
@@ -2392,6 +2428,11 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
   // stock helper. Only in this variant.
   if (options?.depthCollision) {
     mid = mid.replace(POS_FRAG_MAIN_ANCHOR, POS_FRAG_DEPTH_COLLISION_SEGMENT + POS_FRAG_MAIN_ANCHOR);
+  }
+  // SDF stick (U1-7): the uniform set lands right before
+  // main(), after every stock helper. Only in this variant.
+  if (options?.stick) {
+    mid = mid.replace(POS_FRAG_MAIN_ANCHOR, POS_FRAG_STICK_SEGMENT + POS_FRAG_MAIN_ANCHOR);
   }
   // Local time (Layer 1 WP9, phase D): the factor helper
   // lands right before main(), after kaloAttrChannel /

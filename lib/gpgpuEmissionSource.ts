@@ -47,6 +47,7 @@ import type { Vec3Like } from './steering';
 import { pathAssetExtended, resolvePathAsset } from './gpgpuPathAssets';
 import { parseShapeStack, resolveShapeStackPoints, shapeStackToCloudRgba } from './gpgpuShapeStack';
 import { getTextExtrudeSessionFont } from './textExtrude';
+import { getHeldStateCache } from './gpgpuInitialState';
 import { parsePlacementSpec, resolvePlacementPoints } from './gpgpuPlacement';
 
 export type GpgpuEmissionSourceKind = 'shape' | 'morph' | 'bitmap' | 'path' | 'stack' | 'placement';
@@ -412,8 +413,10 @@ export function resolveMorphTextFont(config: Pick<ParticleConfig, 'gpgpuMorphTex
  * authored stack description (config.gpgpuShapeStack) into
  * the emission cloud. The session font comes from the text
  * pipeline's session store, exactly as the stack supply
- * contract names it; the graph and curve documents ride the
- * config. Returns a reason when the cloud cannot be built —
+ * contract names it; the held state cache (the material a
+ * graph source's trail node consumes) rides the same way
+ * from the initial-state held store; the graph and curve
+ * documents ride the config. Returns a reason when the cloud cannot be built —
  * the initial-data layer treats a null cloud as the legacy
  * law, and the respawn texture publisher logs the reason
  * instead of publishing a fabricated cloud.
@@ -433,11 +436,12 @@ export function buildStackEmissionCloud(
     font: getTextExtrudeSessionFont()?.font ?? null,
     shapeGraphAssets: config.gpgpuShapeGraphAssets ?? '',
     curveAssets: config.gpgpuCurveAssets ?? '',
+    trailCache: getHeldStateCache()?.cache ?? null,
   });
   if (!points) {
     return {
       cloud: null,
-      reason: 'the shape stack source could not be resolved (a text source needs its session font loaded; a graph source needs a named graph asset)',
+      reason: 'the shape stack source could not be resolved (a text source needs its session font loaded; a graph source needs a named graph asset; a trail node inside the graph needs a held state cache)',
     };
   }
   return { cloud: shapeStackToCloudRgba(points) };

@@ -114,6 +114,85 @@ vec3 pyroApplyWalls(vec3 vel, vec3 cell) {
 }
 `;
 
+
+// Shaping grammar (U2-5, V6): the shared shaping block of the
+// authored primitives in lib/pyroShapes.ts — the weight law
+// (signed distance + smoothstep falloff band, the texture kind
+// modulated by its procedural value noise) used by both shaping
+// consumers (the scalar update and the velocity shaping pass).
+// The arithmetic is the GLSL twin of lib/pyroShapes.ts; the
+// test-suite pins the pair. Requires PYRO_GRID_COMMON in scope
+// (uGridN). At uShapeCount 0 every loop over these uniforms
+// runs zero times.
+export const PYRO_GRID_SHAPING_GLSL = /* glsl */ `uniform vec4 uShapeCenter[8];
+uniform vec4 uShapeGeom[8];
+uniform vec4 uShapeCurve[8];
+uniform vec4 uShapeCurve2[8];
+uniform vec4 uShapeParams[8];
+uniform vec4 uShapeRates[8];
+uniform vec4 uShapeVel[8];
+uniform vec4 uShapeAxis[8];
+uniform int uShapeCount;
+
+float pyroShapeHash(vec3 lat, float seed) {
+  return mod(lat.x * 157.0 + lat.y * 311.0 + lat.z * 379.0 + seed * 743.0, 1024.0) / 1024.0;
+}
+
+float pyroShapeNoise(vec3 cell, float freq, float seed) {
+  vec3 q = cell / max(uGridN - 1.0, 1.0) * freq;
+  vec3 b = floor(q);
+  vec3 f = q - b;
+  vec3 s = f * f * (3.0 - 2.0 * f);
+  float v000 = pyroShapeHash(b, seed);
+  float v100 = pyroShapeHash(b + vec3(1.0, 0.0, 0.0), seed);
+  float v010 = pyroShapeHash(b + vec3(0.0, 1.0, 0.0), seed);
+  float v110 = pyroShapeHash(b + vec3(1.0, 1.0, 0.0), seed);
+  float v001 = pyroShapeHash(b + vec3(0.0, 0.0, 1.0), seed);
+  float v101 = pyroShapeHash(b + vec3(1.0, 0.0, 1.0), seed);
+  float v011 = pyroShapeHash(b + vec3(0.0, 1.0, 1.0), seed);
+  float v111 = pyroShapeHash(b + vec3(1.0, 1.0, 1.0), seed);
+  return mix(mix(mix(v000, v100, s.x), mix(v010, v110, s.x), s.y),
+             mix(mix(v001, v101, s.x), mix(v011, v111, s.x), s.y), s.z);
+}
+
+float pyroSegDist(vec3 p, vec3 a, vec3 b) {
+  vec3 pa = p - a;
+  vec3 ba = b - a;
+  float denom = dot(ba, ba);
+  float h = denom > 1e-6 ? clamp(dot(pa, ba) / denom, 0.0, 1.0) : 0.0;
+  return length(pa - ba * h);
+}
+
+float pyroShapeDist(int i, vec3 cell) {
+  float kind = uShapeParams[i].x;
+  vec3 c = uShapeCenter[i].xyz;
+  float r = uShapeCenter[i].w;
+  if (kind < 0.5) {
+    return length(cell - c) - r;
+  }
+  if (kind < 1.5) {
+    vec3 q = abs(cell - c) - uShapeGeom[i].xyz;
+    return length(max(q, vec3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+  }
+  if (kind < 2.5) {
+    float d = pyroSegDist(cell, c, uShapeGeom[i].xyz);
+    d = min(d, pyroSegDist(cell, uShapeGeom[i].xyz, uShapeCurve[i].xyz));
+    d = min(d, pyroSegDist(cell, uShapeCurve[i].xyz, uShapeCurve2[i].xyz));
+    return d - r;
+  }
+  return length(cell - c) - r;
+}
+
+float pyroShapeWeight(int i, vec3 cell) {
+  float f = max(uShapeParams[i].y, 0.001);
+  float w = 1.0 - smoothstep(-f, f, pyroShapeDist(i, cell));
+  if (uShapeParams[i].x > 2.5) {
+    w *= pyroShapeNoise(cell, uShapeVel[i].w, uShapeAxis[i].w);
+  }
+  return w;
+}
+`;
+
 export const PYRO_GRID_ADVECT_VEL_FRAG = /* glsl */ `
 ${PYRO_GRID_COMMON}
 uniform sampler2D uVelIn;
@@ -170,9 +249,11 @@ void main() {
 
 export const PYRO_GRID_SCALAR_UPDATE_FRAG = /* glsl */ `
 ${PYRO_GRID_COMMON}
+${PYRO_GRID_SHAPING_GLSL}
 uniform sampler2D uScalarIn;
 uniform float uDelta;
 uniform float uDiffuse;
+uniform float uTempDiffuse;
 uniform float uCooling;
 uniform float uTempCoolRate;
 uniform float uRadiativeCooling;
@@ -189,6 +270,9 @@ uniform float uFuelHeat;
 uniform float uIgniteLo;
 uniform float uIgniteHi;
 uniform float uTempMax;
+uniform sampler2D uSpeciesIn;
+uniform float uSpeciesEnabled;
+uniform float uCombustionStoich;
 void main() {
   vec3 cell = pyroCellOf(vUv);
   if (cell.z >= uGridN) { gl_FragColor = vec4(0.0); return; }
@@ -201,7 +285,12 @@ void main() {
            + pyroFetch(uScalarIn, cell + vec3(0.0, 0.0, 1.0))
            + pyroFetch(uScalarIn, cell - vec3(0.0, 0.0, 1.0))
            - 6.0 * s;
-  s += uDiffuse * lap;
+  // Heat conduction (V4): the temperature channel (g) conducts
+  // with its own coefficient uTempDiffuse; density / fuel /
+  // spare keep the shared uDiffuse. At the shipped default the
+  // two coefficients are equal, so this is term-for-term the
+  // shipped diffusion.
+  s += vec4(uDiffuse, uTempDiffuse, uDiffuse, uDiffuse) * lap;
   // Radiative cooling (WP23 V5): the Stefan-Boltzmann step of
   // the combined cooling grammar (lib/pyroGrid.ts,
   // pyroGridCoolTemperatureCombined) runs first — at ambient 0
@@ -225,11 +314,29 @@ void main() {
   // emission, so fresh fuel starts burning next step. At fuel
   // rate 0 the burn is exactly 0 and no fuel is emitted below:
   // the channel stays zero by construction.
+  float burn = 0.0;
   if (uFuelRate > 0.0 && s.b > 0.0) {
     float ignite = smoothstep(uIgniteLo, uIgniteHi, s.g);
-    float burn = min(s.b, uFuelRate * uFuelReactionK * ignite * s.b * uDelta);
+    burn = min(s.b, uFuelRate * uFuelReactionK * ignite * s.b * uDelta);
+    // Species wiring (U2-3): with the species atlas live, the
+    // burn is also capped by the oxidizer present (burn <=
+    // oxidizer / stoich — the lib model's starvation rule).
+    if (uSpeciesEnabled > 0.0 && uCombustionStoich > 0.0) {
+      float oxidizer = pyroFetch(uSpeciesIn, cell).r;
+      burn = min(burn, oxidizer / uCombustionStoich);
+    }
     s.b -= burn;
     s.g = min(s.g + burn * uFuelHeat, uTempMax);
+  }
+  // Species wiring (U2-3): the burn is published in the spare a
+  // channel for the species-update pass, which applies the same
+  // burn to the species field. The write is unconditional on
+  // species steps — a cell that did not burn publishes exactly
+  // 0, so no stale burn can survive advection / diffusion into
+  // the species update. At uSpeciesEnabled 0 the channel is
+  // never written and this pass is the shipped arithmetic.
+  if (uSpeciesEnabled > 0.0) {
+    s.a = burn;
   }
   // Sources (WP23 smoke rows): the authored source list
   // (lib/pyroSources.ts) supplies up to 8 spheres — centre and
@@ -250,11 +357,83 @@ void main() {
       s.b += uFuelRate * uFuelEmit * rates.z * w * uDelta;
     }
   }
-  // Density / temperature never go negative; the spare channels
-  // stay zero by construction (diffusion of zeros).
+  // --- shaping grammar (U2-5) begin
+  // Shaping grammar (U2-5, V6): the authored primitives
+  // (lib/pyroShapes.ts) act on the scalars after emission —
+  // signed density / fuel rates (a negative rate removes) and
+  // a temperature relaxation toward the authored target. The
+  // a channel is not touched here (it is the species burn
+  // hand-off). At uShapeCount 0 the loop body never runs and
+  // this pass is the shipped arithmetic.
+  for (int i = 0; i < 8; i++) {
+    if (i >= uShapeCount) break;
+    float w = pyroShapeWeight(i, cell);
+    if (w > 0.0) {
+      vec4 rates = uShapeRates[i];
+      s.r += rates.x * w * uDelta;
+      s.g += (rates.z - s.g) * min(1.0, w * rates.y * uDelta);
+      s.b = max(s.b + rates.w * w * uDelta, 0.0);
+    }
+  }
+  // --- shaping grammar (U2-5) end
+  // Density / temperature never go negative; the spare b
+  // channel holds the fuel. The spare a channel stays zero by
+  // construction (diffusion of zeros) — except on species steps
+  // (U2-3), where the combustion block above rewrote it with
+  // this step's burn for the species-update pass; it is read
+  // only by that pass and rewritten every species step.
   s.r = max(s.r, 0.0);
   s.g = max(s.g, 0.0);
   gl_FragColor = s;
+}
+`;
+
+// Species update (U2-3): the species atlas's own update pass —
+// the partner of the scalar update's species block. It reads
+// the advected species field and the post-update scalar field
+// (whose spare a channel carries this step's burn, computed
+// once by the scalar update with the oxidizer cap applied) and
+// applies exactly that burn to the species bookkeeping:
+// oxidizer -= stoich * burn (floored at 0), product +=
+// productYield * burn, then the oxidizer relaxes toward the
+// ambient level at the replenish rate (rate 0 = closed cell,
+// the shipped default). The species diffuse with the scalar
+// coefficient first, mirroring the scalar update's order
+// (diffuse, then react). The lib twin is
+// pyroGridSpeciesApplyBurn in lib/pyroGrid.ts; the test suite
+// pins the pair. Runs only on steps where the species key is
+// on.
+export const PYRO_GRID_SPECIES_UPDATE_FRAG = /* glsl */ `
+${PYRO_GRID_COMMON}
+uniform sampler2D uSpeciesIn;
+uniform sampler2D uScalarIn;
+uniform float uDelta;
+uniform float uDiffuse;
+uniform float uCombustionStoich;
+uniform float uProductYield;
+uniform float uOxidizerAmbient;
+uniform float uOxidizerReplenish;
+void main() {
+  vec3 cell = pyroCellOf(vUv);
+  if (cell.z >= uGridN) { gl_FragColor = vec4(0.0); return; }
+  vec4 sp = pyroFetch(uSpeciesIn, cell);
+  // Explicit diffusion, the scalar update's coefficient and form.
+  vec4 lap = pyroFetch(uSpeciesIn, cell + vec3(1.0, 0.0, 0.0))
+           + pyroFetch(uSpeciesIn, cell - vec3(1.0, 0.0, 0.0))
+           + pyroFetch(uSpeciesIn, cell + vec3(0.0, 1.0, 0.0))
+           + pyroFetch(uSpeciesIn, cell - vec3(0.0, 1.0, 0.0))
+           + pyroFetch(uSpeciesIn, cell + vec3(0.0, 0.0, 1.0))
+           + pyroFetch(uSpeciesIn, cell - vec3(0.0, 0.0, 1.0))
+           - 6.0 * sp;
+  sp += uDiffuse * lap;
+  float burn = pyroFetch(uScalarIn, cell).a;
+  float oxidizer = max(sp.r - burn * uCombustionStoich, 0.0);
+  float product = sp.g + burn * uProductYield;
+  if (uOxidizerReplenish > 0.0 && oxidizer < uOxidizerAmbient) {
+    oxidizer += (uOxidizerAmbient - oxidizer) * min(1.0, uOxidizerReplenish * uDelta);
+  }
+  // Spare channels stay zero by construction (diffusion of zeros).
+  gl_FragColor = vec4(oxidizer, product, 0.0, 0.0);
 }
 `;
 
@@ -361,6 +540,36 @@ void main() {
   if (etaLen > 1e-6) {
     vec3 w = pyroFetch(uCurlIn, cell).xyz;
     vel += uEpsilon * cross(eta / etaLen, w) * uDelta;
+  }
+  vel = pyroApplyWalls(vel, cell);
+  gl_FragColor = vec4(clamp(vel, vec3(-uMaxSpeed), vec3(uMaxSpeed)), 1.0);
+}
+`;
+
+// Velocity shaping (U2-5, V6): the authored primitives relax
+// the velocity toward their targets — the directional drive
+// plus the solid-body swirl term — inside their falloff
+// weight. Runs as its own pass after the forces, only on steps
+// where the shaping list is active. Same wall treatment and
+// speed clamp as the other velocity writers.
+export const PYRO_GRID_SHAPE_VEL_FRAG = /* glsl */ `
+${PYRO_GRID_COMMON}
+uniform sampler2D uVelIn;
+uniform float uDelta;
+uniform float uMaxSpeed;
+${PYRO_GRID_SHAPING_GLSL}
+void main() {
+  vec3 cell = pyroCellOf(vUv);
+  if (cell.z >= uGridN) { gl_FragColor = vec4(0.0); return; }
+  vec3 vel = pyroFetch(uVelIn, cell).xyz;
+  for (int i = 0; i < 8; i++) {
+    if (i >= uShapeCount) break;
+    float w = pyroShapeWeight(i, cell);
+    if (w > 0.0) {
+      vec3 target = uShapeVel[i].xyz + uShapeParams[i].w * cross(uShapeAxis[i].xyz, cell - uShapeCenter[i].xyz);
+      float k = min(1.0, w * uShapeParams[i].z * uDelta);
+      vel += (target - vel) * k;
+    }
   }
   vel = pyroApplyWalls(vel, cell);
   gl_FragColor = vec4(clamp(vel, vec3(-uMaxSpeed), vec3(uMaxSpeed)), 1.0);

@@ -87,7 +87,8 @@ import {
  * the CONVERTED values under the columns module's own names
  * (x / y / z, scaleX.., quatX.., opacity, colorR.., shY —
  * plus sh1_0..8 when the file carried degree-1
- * coefficients), so the splat edit path reads it exactly
+ * coefficients, and shrest_0.. when it carried bands
+ * 2/3), so the splat edit path reads it exactly
  * like a table-built set's table and an edit rebuild
  * carries the SH channels instead of dropping them.
  *
@@ -134,6 +135,23 @@ export const GAUSSIAN_SPLAT_TABLE_SH1_COLUMNS: readonly string[] = [
   'sh1_5', 'sh1_6', 'sh1_7', 'sh1_8',
 ];
 
+/** Bands 2/3 SH coefficient columns (stage 2, U2-7),
+ *  appended after the sh1 columns when the source carried
+ *  bands 2/3: the shRest channel's indices in f_rest
+ *  order (channel-major past the degree-1 band). A
+ *  degree-2 set carries the first 15, a degree-3 set all
+ *  36. */
+export const GAUSSIAN_SPLAT_TABLE_SHREST_COLUMNS: readonly string[] = [
+  'shrest_0', 'shrest_1', 'shrest_2', 'shrest_3', 'shrest_4',
+  'shrest_5', 'shrest_6', 'shrest_7', 'shrest_8', 'shrest_9',
+  'shrest_10', 'shrest_11', 'shrest_12', 'shrest_13', 'shrest_14',
+  'shrest_15', 'shrest_16', 'shrest_17', 'shrest_18', 'shrest_19',
+  'shrest_20', 'shrest_21', 'shrest_22', 'shrest_23', 'shrest_24',
+  'shrest_25', 'shrest_26', 'shrest_27', 'shrest_28', 'shrest_29',
+  'shrest_30', 'shrest_31', 'shrest_32', 'shrest_33', 'shrest_34',
+  'shrest_35',
+];
+
 const REC709 = [0.2126, 0.7152, 0.0722] as const;
 
 function sigmoid(v: number): number {
@@ -158,10 +176,12 @@ function rowIndex(prop: string | symbol, count: number): number {
  * are filled in place from the payloads at the same moment
  * (fillTableStats).
  */
-function makeIngestedTable(count: number, holder: { built: SplatColumns | null }, hasSh1 = false): DataTable {
-  const columns = hasSh1
-    ? [...GAUSSIAN_SPLAT_TABLE_COLUMNS, ...GAUSSIAN_SPLAT_TABLE_SH1_COLUMNS]
-    : [...GAUSSIAN_SPLAT_TABLE_COLUMNS];
+function makeIngestedTable(count: number, holder: { built: SplatColumns | null }, hasSh1 = false, shRestPerSplat = 0): DataTable {
+  const columns = [
+    ...GAUSSIAN_SPLAT_TABLE_COLUMNS,
+    ...(hasSh1 ? GAUSSIAN_SPLAT_TABLE_SH1_COLUMNS : []),
+    ...GAUSSIAN_SPLAT_TABLE_SHREST_COLUMNS.slice(0, shRestPerSplat),
+  ];
   const backing: (number[] | undefined)[] = Array.from({ length: count });
   const rows = new Proxy(backing, {
     get(target, prop, receiver) {
@@ -188,6 +208,23 @@ function makeIngestedTable(count: number, holder: { built: SplatColumns | null }
           const sh1 = b.sh1Data;
           for (let j = 0; j < 9; j++) {
             row.push(sh1 ? sh1[(i * 3 + (j % 3)) * 4 + Math.floor(j / 3)] : null);
+          }
+        }
+        if (shRestPerSplat > 0) {
+          // Undo the shRest payload's block transpose:
+          // rest index m = c * restPerChannel + t sits at
+          // block texel t (three texels per block row),
+          // component c (see lib/gpgpuSplatColumns.ts).
+          const rest = b.shRestData;
+          const restPerChannel = shRestPerSplat / 3;
+          const rowsPerSplat = Math.ceil(restPerChannel / 3);
+          const texSize = b.texSize;
+          for (let m = 0; m < shRestPerSplat; m++) {
+            const c = Math.floor(m / restPerChannel);
+            const t = m % restPerChannel;
+            const x = (i % texSize) * 3 + (t % 3);
+            const y = Math.floor(i / texSize) * rowsPerSplat + Math.floor(t / 3);
+            row.push(rest ? rest[(y * texSize * 3 + x) * 4 + c] : null);
           }
         }
         return row;
@@ -252,6 +289,11 @@ export interface IngestChannels {
    *  order); null when the source carries none (colour
    *  bundle S5, stage 1 — PLY only, GLB passes null). */
   sh1: Float32Array | null;
+  /** Bands 2/3 SH coefficients (PLY f_rest order past
+   *  the degree-1 band: 15 per splat at degree 2, 36 at
+   *  degree 3); null when the source carries none
+   *  (stage 2, U2-7). */
+  shRest: Float32Array | null;
 }
 
 /** Assemble the column set from converted channels. */
@@ -271,6 +313,7 @@ function buildFromChannels(channels: IngestChannels, version: number): SplatColu
     channels.positions, channels.scales, channels.rotations,
     channels.opacities, channels.colors, channels.shY,
     ...(channels.sh1 ? [channels.sh1] : []),
+    ...(channels.shRest ? [channels.shRest] : []),
   ]) {
     for (let i = 0; i < arr.length; i++) {
       if (!Number.isFinite(arr[i])) return null;
@@ -278,7 +321,10 @@ function buildFromChannels(channels: IngestChannels, version: number): SplatColu
   }
   const count = channels.opacities.length;
   const holder: { built: SplatColumns | null } = { built: null };
-  const table = makeIngestedTable(count, holder, channels.sh1 != null);
+  const table = makeIngestedTable(
+    count, holder, channels.sh1 != null,
+    channels.shRest ? channels.shRest.length / count : 0,
+  );
   const built = buildSplatColumnsFromChannels({ ...channels, table }, version);
   if (!built) return null;
   holder.built = built;
@@ -489,34 +535,37 @@ export function parseGaussianSplatPly(buffer: ArrayBuffer, version = 0): SplatCo
   const numProps = vertex.properties.length;
   const raw = new Float64Array(count * PLY_REQUIRED_PROPS.length);
   const requiredIdx = PLY_REQUIRED_PROPS.map((name) => propIndex.get(name) as number);
-  // Degree-1 SH (colour bundle S5, stage 1): the first
-  // three coefficients of each channel, read only when
-  // the file's f_rest set is complete for a known degree.
-  // The PLY layout is channel-major over ALL of a
-  // channel's coefficients: degree 1 stores 3 per channel
-  // (f_rest_0..8 in R,G,B order), degree 2 stores 8 per
-  // channel (24 total), degree 3 stores 15 per channel
-  // (45 total) — so a higher-degree file's G/B degree-1
-  // coefficients sit at the channel stride, NOT at
-  // f_rest_3..8 (FIX-S3-SHREAD: reading 0..8 verbatim
-  // mixed R's higher coefficients into G/B). A file with
-  // a partial or unknown-degree set, or any non-finite
-  // value, is treated as DC-only rather than rejected
-  // (f_rest is optional data — the required set above
-  // already passed).
+  // SH coefficients past DC (colour bundle S5: stage 1
+  // read the degree-1 band; stage 2, U2-7, keeps bands
+  // 2/3 as well): read only when the file's f_rest set is
+  // complete for a known degree. The PLY layout is
+  // channel-major over ALL of a channel's coefficients:
+  // degree 1 stores 3 per channel (f_rest_0..8 in R,G,B
+  // order), degree 2 stores 8 per channel (24 total),
+  // degree 3 stores 15 per channel (45 total) — so a
+  // higher-degree file's G/B degree-1 coefficients sit at
+  // the channel stride, NOT at f_rest_3..8 (FIX-S3-SHREAD:
+  // reading 0..8 verbatim mixed R's higher coefficients
+  // into G/B). The full set is read in channel-major
+  // order and split below: the first three coefficients
+  // of each channel form sh1, the rest form shRest. A
+  // file with a partial or unknown-degree set, or any
+  // non-finite value in the set, is treated as DC-only
+  // rather than rejected (f_rest is optional data — the
+  // required set above already passed).
   let restCount = 0;
   while (propIndex.get(`f_rest_${restCount}`) !== undefined) restCount++;
   const restPerChannel = restCount === 9 ? 3 : restCount === 24 ? 8 : restCount === 45 ? 15 : 0;
   const restIdx: number[] = [];
   if (restPerChannel > 0) {
     for (let c = 0; c < 3; c++) {
-      for (let k = 0; k < 3; k++) {
+      for (let k = 0; k < restPerChannel; k++) {
         restIdx.push(propIndex.get(`f_rest_${c * restPerChannel + k}`) as number);
       }
     }
   }
-  const hasRest = restIdx.length === 9;
-  const rawRest = hasRest ? new Float64Array(count * 9) : null;
+  const restTotal = restPerChannel * 3;
+  const rawRest = restTotal > 0 ? new Float64Array(count * restTotal) : null;
 
   if (isBinaryLe) {
     const rowSize = (el: PlyElement) => el.properties.reduce((sum, p) => sum + PLY_TYPE_SIZES[p.type], 0);
@@ -541,7 +590,7 @@ export function parseGaussianSplatPly(buffer: ArrayBuffer, version = 0): SplatCo
           raw[i * PLY_REQUIRED_PROPS.length + r] = floats[i * numProps + requiredIdx[r]];
         }
         if (rawRest) {
-          for (let k = 0; k < 9; k++) rawRest[i * 9 + k] = floats[i * numProps + restIdx[k]];
+          for (let k = 0; k < restTotal; k++) rawRest[i * restTotal + k] = floats[i * numProps + restIdx[k]];
         }
       }
     } else {
@@ -553,9 +602,9 @@ export function parseGaussianSplatPly(buffer: ArrayBuffer, version = 0): SplatCo
           raw[i * PLY_REQUIRED_PROPS.length + r] = readPlyScalar(view, rowStart + propOffsets[requiredIdx[r]], p.type);
         }
         if (rawRest) {
-          for (let k = 0; k < 9; k++) {
+          for (let k = 0; k < restTotal; k++) {
             const p = vertex.properties[restIdx[k]];
-            rawRest[i * 9 + k] = readPlyScalar(view, rowStart + propOffsets[restIdx[k]], p.type);
+            rawRest[i * restTotal + k] = readPlyScalar(view, rowStart + propOffsets[restIdx[k]], p.type);
           }
         }
       }
@@ -606,7 +655,7 @@ export function parseGaussianSplatPly(buffer: ArrayBuffer, version = 0): SplatCo
         raw[i * PLY_REQUIRED_PROPS.length + r] = rowValues[requiredIdx[r]];
       }
       if (rawRest) {
-        for (let k = 0; k < 9; k++) rawRest[i * 9 + k] = rowValues[restIdx[k]];
+        for (let k = 0; k < restTotal; k++) rawRest[i * restTotal + k] = rowValues[restIdx[k]];
       }
     }
   }
@@ -645,17 +694,37 @@ export function parseGaussianSplatPly(buffer: ArrayBuffer, version = 0): SplatCo
     rotations[i * 4 + 3] = raw[base + 10];
   }
 
-  // Degree-1 coefficients: any non-finite value drops
-  // the whole set to DC-only (never a partial read).
+  // SH coefficients: any non-finite value in the set
+  // drops the whole set to DC-only (never a partial
+  // read). The split is by channel stride: sh1 takes
+  // each channel's first three coefficients, shRest the
+  // remaining (restPerChannel - 3) per channel.
   let sh1: Float32Array | null = null;
+  let shRest: Float32Array | null = null;
   if (rawRest) {
     let finite = true;
     for (let i = 0; i < rawRest.length; i++) {
       if (!Number.isFinite(rawRest[i])) { finite = false; break; }
     }
-    if (finite) sh1 = new Float32Array(rawRest);
+    if (finite) {
+      sh1 = new Float32Array(count * 9);
+      const restPer = restPerChannel - 3;
+      if (restPer > 0) shRest = new Float32Array(count * restPer * 3);
+      for (let i = 0; i < count; i++) {
+        for (let c = 0; c < 3; c++) {
+          for (let k = 0; k < 3; k++) {
+            sh1[i * 9 + c * 3 + k] = rawRest[i * restTotal + c * restPerChannel + k];
+          }
+          if (shRest) {
+            for (let k = 0; k < restPer; k++) {
+              shRest[i * restPer * 3 + c * restPer + k] = rawRest[i * restTotal + c * restPerChannel + 3 + k];
+            }
+          }
+        }
+      }
+    }
   }
-  return buildFromChannels({ positions, scales, rotations, opacities, colors, shY, sh1 }, version);
+  return buildFromChannels({ positions, scales, rotations, opacities, colors, shY, sh1, shRest }, version);
 }
 
 /* ---------------- GLB (KHR_gaussian_splatting) ---------------- */
@@ -674,8 +743,8 @@ function isSpzStream(bytes: Uint8Array): boolean {
  * rules (linear scale, normalised opacity, SH degree-0
  * coefficients read directly); shY is the Rec.709-weighted
  * sum of the degree-0 coefficients, as in the PLY path,
- * and SH degree 1 passes through (degrees 2/3 are
- * validated by the reader and dropped). When the file's
+ * and the SH coefficients pass through (degree 1 as
+ * sh1, bands 2/3 as shRest). When the file's
  * primitives carry the SPZ-compression child extension,
  * each blob is decoded through the SPZ path instead; the
  * synchronous path accepts raw SPZ streams only — a
@@ -731,6 +800,11 @@ export function parseGaussianSplatGlb(buffer: ArrayBuffer, version = 0): SplatCo
       if (!Number.isFinite(read.sh1[i])) return null;
     }
   }
+  if (read.shRest) {
+    for (let i = 0; i < read.shRest.length; i++) {
+      if (!Number.isFinite(read.shRest[i])) return null;
+    }
+  }
   return buildFromChannels({
     positions: read.positions,
     scales: read.scales,
@@ -739,6 +813,7 @@ export function parseGaussianSplatGlb(buffer: ArrayBuffer, version = 0): SplatCo
     colors: read.colors,
     shY,
     sh1: read.sh1,
+    shRest: read.shRest,
   }, version);
 }
 
@@ -989,6 +1064,7 @@ function spzChannelsFromDecoded(decoded: SpzDecodedChannels): IngestChannels | n
     colors,
     shY,
     sh1: decoded.sh1,
+    shRest: decoded.shRest,
   };
 }
 
@@ -996,7 +1072,9 @@ function spzChannelsFromDecoded(decoded: SpzDecodedChannels): IngestChannels | n
  * Concatenate per-primitive channel sets into one set
  * (the GLB paths read every splat primitive in a file).
  * The point cap applies to the total; SH degree 1 must
- * be carried by every part or by none.
+ * be carried by every part or by none. Bands 2/3 follow
+ * the same rule, and every part must carry the same
+ * per-splat rest length (one degree per set).
  */
 function concatSplatChannels(parts: IngestChannels[]): IngestChannels | null {
   if (parts.length === 0) return null;
@@ -1017,6 +1095,17 @@ function concatSplatChannels(parts: IngestChannels[]): IngestChannels | null {
   // primitives.
   const sh1Flags = parts.map((p) => p.sh1 !== null);
   if (sh1Flags.some((f) => f) && !sh1Flags.every((f) => f)) return null;
+  const restFlags = parts.map((p) => p.shRest !== null);
+  if (restFlags.some((f) => f) && !restFlags.every((f) => f)) return null;
+  let shRest: Float32Array | null = null;
+  if (restFlags[0]) {
+    const perSplat = (p: IngestChannels) => (p.shRest as Float32Array).length / (p.positions.length / 3);
+    const per = perSplat(parts[0]);
+    for (const p of parts) {
+      if (perSplat(p) !== per) return null;
+    }
+    shRest = join((p) => p.shRest as Float32Array);
+  }
   return {
     positions: join((p) => p.positions),
     scales: join((p) => p.scales),
@@ -1025,6 +1114,7 @@ function concatSplatChannels(parts: IngestChannels[]): IngestChannels | null {
     colors: join((p) => p.colors),
     shY: join((p) => p.shY),
     sh1: sh1Flags[0] ? join((p) => p.sh1 as Float32Array) : null,
+    shRest,
   };
 }
 
@@ -1229,6 +1319,7 @@ export async function parseGaussianSplatSogSet(
     colors,
     shY,
     sh1: decoded.sh1,
+    shRest: decoded.shRest,
   }, version);
 }
 

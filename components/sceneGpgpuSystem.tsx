@@ -161,6 +161,8 @@ import { GpgpuAttrDensityPass } from './gpgpuAttrDensityPass';
 import { GpgpuRuleEvalPass } from './gpgpuRuleEvalPass';
 import { GpgpuRuleVelEffectsPass } from './gpgpuRuleVelEffectsPass';
 import { GpgpuContactPass } from './gpgpuContactPass';
+import { GpgpuStickPass } from './gpgpuStickPass';
+import { sdfStickKeyOn } from '../lib/gpgpuStick';
 import { GpgpuPredationHoldPass } from './gpgpuPredationHoldPass';
 import {
   buildAuxRuleEvalFragment,
@@ -3175,6 +3177,9 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     pyroAdvectScalarMat,
     pyroForcesVelMat,
     pyroScalarUpdateMat,
+    pyroAdvectSpeciesMat,
+    pyroSpeciesUpdateMat,
+    pyroShapeVelMat,
     pyroDivergenceMat,
     pyroJacobiMat,
     pyroSubtractMat,
@@ -4233,6 +4238,8 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   const ruleFractureReadbackRef = useRef<Float32Array | null>(null);
   const contactSignature = ruleLiveUsesContact ? `contact|${texSize}` : '';
   const contactPassRef = useRef<GpgpuContactPass | null>(null);
+  const stickPassRef = useRef<GpgpuStickPass | null>(null);
+  const stickSignatureRef = useRef('');
   const contactSignatureRef = useRef('');
   // Predation hold supply (stage 2 B6 follow-up): the
   // fragment contains the `simPredHold` local exactly when a
@@ -4317,6 +4324,9 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     ruleVelFxPassRef.current = null;
     contactPassRef.current?.dispose();
     contactPassRef.current = null;
+    stickPassRef.current?.dispose();
+    stickPassRef.current = null;
+    stickSignatureRef.current = '';
     predHoldPassRef.current?.dispose();
     predHoldPassRef.current = null;
     setParticleDensitySource(null);
@@ -5233,6 +5243,23 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         contactPassRef.current = null;
         contactSignatureRef.current = '';
       }
+      // Stick supply lifecycle (U1-7): the pass is built
+      // only while the stick key is on (its signature is
+      // the texture size), and reset whenever it is
+      // rebuilt. The runner drives it later in this frame;
+      // the sim materials bind its latest texture.
+      if (sdfStickKeyOn(config)) {
+        if (stickSignatureRef.current !== String(texSize) || !stickPassRef.current) {
+          stickSignatureRef.current = String(texSize);
+          stickPassRef.current?.dispose();
+          stickPassRef.current = new GpgpuStickPass(texSize);
+          stickPassRef.current.reset(glCtx);
+        }
+      } else if (stickPassRef.current) {
+        stickPassRef.current.dispose();
+        stickPassRef.current = null;
+        stickSignatureRef.current = '';
+      }
       // Hold supply lifecycle, tied to the REP's like the
       // contact pass's: built only while the fragment reads
       // predhold, reset whenever the REP itself is rebuilt.
@@ -5433,6 +5460,9 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       contactPassRef.current?.dispose();
       contactPassRef.current = null;
       contactSignatureRef.current = '';
+      stickPassRef.current?.dispose();
+      stickPassRef.current = null;
+      stickSignatureRef.current = '';
       predHoldPassRef.current?.dispose();
       predHoldPassRef.current = null;
       predHoldSignatureRef.current = '';
@@ -5685,6 +5715,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       // 0 while stacks own the pool, like the live kill's
       // stack suppression.
       contactPassRef.current?.suppress();
+      // Replica stacks never drive the stick pass either:
+      // suppress it so no holds read while stacks own the
+      // pool (the contact pass's discipline above).
+      stickPassRef.current?.suppress();
       beginWebGL2Span('webgl2.aux');
       runReplicaStackPasses({
         config: simConfig,
@@ -5926,6 +5960,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         orcaSupplyTex: crowdOrcaSupplyRef.current?.tex ?? null,
         ruleVelFxTex: ruleVelFxTexture,
         contactPass: contactPassRef.current,
+        stickPass: stickPassRef.current,
         morphTex: morphTexRef.current,
         emitCloudTex: emitCloudTexRef.current,
         emitRefCloudTex: emitRefCloudTexRef.current,
@@ -6327,6 +6362,9 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           pyroAdvectScalarMat,
           pyroForcesVelMat,
           pyroScalarUpdateMat,
+          pyroAdvectSpeciesMat,
+          pyroSpeciesUpdateMat,
+          pyroShapeVelMat,
           pyroDivergenceMat,
           pyroJacobiMat,
           pyroSubtractMat,

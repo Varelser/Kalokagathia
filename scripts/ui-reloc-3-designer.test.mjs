@@ -83,8 +83,8 @@ check('b10 case renders DesignerSection', b10Block.includes('<DesignerSection'))
 check('b10 case passes config / updateConfig / isPublicLibrary through',
   b10Block.includes('config={config}') && b10Block.includes('updateConfig={updateConfig}') && b10Block.includes('isPublicLibrary={isPublicLibrary}'));
 check("nav lists 'b10' between 'b9' and 'b5'",
-  // UI-RELOC-4 (2026-12-20): 'b11' now sits between 'b10' and 'b5'.
-  /ENV_GROUP_IDS[^;]*'b8', 'b9', 'b10', 'b11', 'b5'/.test(settingsPage));
+  // UI-RELOC-6 (2026-12-21): 'b13' now sits between 'b12' and 'b5'.
+  /ENV_GROUP_IDS[^;]*'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b5'/.test(settingsPage));
 check('settings page summary and title wire b10 strings',
   settingsPage.includes("t('settings.b10Summary')") && settingsPage.includes("b10: 'settings.b10Title'"));
 

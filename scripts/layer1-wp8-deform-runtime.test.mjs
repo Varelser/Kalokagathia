@@ -348,9 +348,12 @@ function glslApplyPacked(p0, packed, count, colData, ffdBase) {
   // gained the colorRamp option; the wiring this check pins is unchanged.
   // Pin updated 2026-12-01 (COLOR-SH integration): the calls further gained
   // the sh1Path option (SH stage 1); the wiring pinned here is unchanged.
+  // Pin updated 2026-12-20 (U2-7, SH stage 2): the calls further gained
+  // the shDegree option (the column set's highest SH degree);
+  // the wiring pinned here is unchanged.
   check('g draw assets build the splat variant from the channel and swap it on flips',
-    assets.includes('buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig), shYPath: splatFastPathEligible(drawConfig) && splatColumnsShYActive(drawConfig, splatColumns), colorRamp: splatColorRampVariantOn(drawConfig), sh1Path: splatSh1Active(drawConfig, splatColumns) })')
-    && assets.includes('splatMat.vertexShader = buildSplatVert({ spinChannel, monochromeFastPath: fastPath, shYPath, colorRamp, sh1Path })'));
+    assets.includes('buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig), shYPath: splatFastPathEligible(drawConfig) && splatColumnsShYActive(drawConfig, splatColumns), colorRamp: splatColorRampVariantOn(drawConfig), sh1Path: splatSh1Active(drawConfig, splatColumns), shDegree: splatColumns?.shDegree ?? 0 })')
+    && assets.includes('splatMat.vertexShader = buildSplatVert({ spinChannel, monochromeFastPath: fastPath, shYPath, colorRamp, sh1Path, shDegree })'));
   const updates = read('components/gpgpuVisualUpdates.ts');
   check('g visual updates bind the spin texture on the splat material (guarded)',
     updates.includes('if (splatMat.uniforms.uSpinTex) splatMat.uniforms.uSpinTex.value = args.spinTexture ?? null;'));

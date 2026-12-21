@@ -21,6 +21,13 @@
  *    the resolution mouth returns the state pair.
  *  - 'exclude' has no house today: declaration and
  *    resolution only.
+ *  - 'attract' / 'repel' / 'collide' resolve toward the
+ *    group force house (lib/gpgpuGroupForce.ts, unit
+ *    U2-2). A group reaches that house through the
+ *    Particle Life species it assigns
+ *    (GpgpuGroupDef.particleLifeSpecies), so the
+ *    resolution mouth returns the species pair for
+ *    every relation.
  *
  * Relations naming unknown groups, self-relations, and
  * exact duplicates drop at resolution.
@@ -28,7 +35,7 @@
 
 import type { GpgpuGroupDef } from './gpgpuGroups';
 
-export type GroupRelationKind = 'predation' | 'pursue' | 'evade' | 'exclude';
+export type GroupRelationKind = 'predation' | 'pursue' | 'evade' | 'exclude' | 'attract' | 'repel' | 'collide';
 
 export interface GroupRelationDef {
   /** Source group id (the actor side: predator / pursuer). */
@@ -36,13 +43,18 @@ export interface GroupRelationDef {
   /** Target group id. */
   to: string;
   kind: GroupRelationKind;
+  /** Force-house terms (unit U2-2): the declared strength
+   *  of an attract / repel relation, in the Particle Life
+   *  matrix range [-1, 1]. Absent = full strength (1).
+   *  Ignored by the other kinds. */
+  weight?: number;
 }
 
-export const GROUP_RELATION_KINDS: readonly GroupRelationKind[] = ['predation', 'pursue', 'evade', 'exclude'];
+export const GROUP_RELATION_KINDS: readonly GroupRelationKind[] = ['predation', 'pursue', 'evade', 'exclude', 'attract', 'repel', 'collide'];
 export const GROUP_RELATIONS_MAX = 64;
 export const GROUP_RELATIONS_MAX_CHARS = 100_000;
 
-export type GroupRelationHouse = 'predation' | 'crowd' | 'none';
+export type GroupRelationHouse = 'predation' | 'crowd' | 'force' | 'none';
 
 /** The house each kind resolves toward. */
 export const GROUP_RELATION_HOUSES: Readonly<Record<GroupRelationKind, GroupRelationHouse>> = {
@@ -50,6 +62,9 @@ export const GROUP_RELATION_HOUSES: Readonly<Record<GroupRelationKind, GroupRela
   pursue: 'crowd',
   evade: 'crowd',
   exclude: 'none',
+  attract: 'force',
+  repel: 'force',
+  collide: 'force',
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -72,7 +87,11 @@ export function parseGroupRelations(data: string | null | undefined): GroupRelat
     if (!isRecord(raw)) continue;
     if (typeof raw.from !== 'string' || typeof raw.to !== 'string') continue;
     if (!GROUP_RELATION_KINDS.includes(raw.kind as GroupRelationKind)) continue;
-    out.push({ from: raw.from, to: raw.to, kind: raw.kind as GroupRelationKind });
+    const entry: GroupRelationDef = { from: raw.from, to: raw.to, kind: raw.kind as GroupRelationKind };
+    if (typeof raw.weight === 'number' && Number.isFinite(raw.weight)) {
+      entry.weight = Math.max(-1, Math.min(1, raw.weight));
+    }
+    out.push(entry);
   }
   return out;
 }
@@ -94,6 +113,13 @@ export interface ResolvedGroupRelation extends GroupRelationDef {
    *  house and both groups assign one. Null otherwise. */
   fromState: string | null;
   toState: string | null;
+  /** Force-house terms (unit U2-2): the Particle Life
+   *  species the two groups assign, reported for every
+   *  relation (the force house consumes the pair; the
+   *  other houses ignore it). Null when a group assigns
+   *  no species. */
+  fromSpecies: number | null;
+  toSpecies: number | null;
 }
 
 /**
@@ -125,6 +151,8 @@ export function resolveGroupRelations(
       house,
       fromState: house === 'crowd' ? (from.behaviorState ?? null) : null,
       toState: house === 'crowd' ? (to.behaviorState ?? null) : null,
+      fromSpecies: from.particleLifeSpecies ?? null,
+      toSpecies: to.particleLifeSpecies ?? null,
     });
   }
   return out;

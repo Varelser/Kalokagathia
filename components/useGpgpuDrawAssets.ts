@@ -1124,6 +1124,12 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
         // by the sh1 variant.
         uSplatSh1Tex:       { value: null },
         uSplatSh1TexSize:   { value: 1 },
+        // Bands 2/3 SH colour (stage 2, U2-7): bound per
+        // frame by gpgpuVisualUpdates while the columns
+        // form holds a degree 2/3 payload; read only by
+        // the extended sh1 variant.
+        uSplatShRestTex:    { value: null },
+        uSplatShRestTexSize: { value: 1 },
         // Spin channel (Layer 1 WP8, phase D): bound per
         // frame by gpgpuVisualUpdates while the channel
         // stands; read only by the spin variant below.
@@ -1168,7 +1174,7 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
         uOitResolution:     { value: new THREE.Vector2(1, 1) },
         uOitDepthSoftness:  { value: 0.1 },
       },
-      vertexShader: buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig), shYPath: splatFastPathEligible(drawConfig) && splatColumnsShYActive(drawConfig, splatColumns), colorRamp: splatColorRampVariantOn(drawConfig), sh1Path: splatSh1Active(drawConfig, splatColumns) }), fragmentShader: buildSplatFrag({ analyticAa: splatFastPathEligible(drawConfig) && drawConfig.gpgpuSplatAaEnabled === true }),
+      vertexShader: buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig), shYPath: splatFastPathEligible(drawConfig) && splatColumnsShYActive(drawConfig, splatColumns), colorRamp: splatColorRampVariantOn(drawConfig), sh1Path: splatSh1Active(drawConfig, splatColumns), shDegree: splatColumns?.shDegree ?? 0 }), fragmentShader: buildSplatFrag({ analyticAa: splatFastPathEligible(drawConfig) && drawConfig.gpgpuSplatAaEnabled === true }),
       transparent: true, depthWrite: false, blending: THREE.NormalBlending,
     });
     // The baked parameter textures, kept on the material so
@@ -1188,7 +1194,7 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
   // through the variant effect below.
   const oitSplatMat = useMemo(() => new THREE.ShaderMaterial({
     uniforms: splatMat.uniforms,
-    vertexShader: buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig), shYPath: splatFastPathEligible(drawConfig) && splatColumnsShYActive(drawConfig, splatColumns), colorRamp: splatColorRampVariantOn(drawConfig), sh1Path: splatSh1Active(drawConfig, splatColumns), oitAccum: true }),
+    vertexShader: buildSplatVert({ spinChannel: spinChannelVariantOn(drawConfig), monochromeFastPath: splatFastPathEligible(drawConfig), shYPath: splatFastPathEligible(drawConfig) && splatColumnsShYActive(drawConfig, splatColumns), colorRamp: splatColorRampVariantOn(drawConfig), sh1Path: splatSh1Active(drawConfig, splatColumns), shDegree: splatColumns?.shDegree ?? 0, oitAccum: true }),
     fragmentShader: buildSplatFrag({ analyticAa: splatFastPathEligible(drawConfig) && drawConfig.gpgpuSplatAaEnabled === true, oitAccum: true }),
     transparent: true, depthWrite: false,
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1242,6 +1248,7 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
     shYPath: splatFastPathEligible(drawConfig) && splatColumnsShYActive(drawConfig, splatColumns),
     colorRamp: splatColorRampVariantOn(drawConfig),
     sh1Path: splatSh1Active(drawConfig, splatColumns),
+    shDegree: splatColumns?.shDegree ?? 0,
   });
   useEffect(() => {
     const spinChannel = spinChannelVariantOn(drawConfig);
@@ -1250,21 +1257,23 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
     const shYPath = fastPath && splatColumnsShYActive(drawConfig, splatColumns);
     const colorRamp = splatColorRampVariantOn(drawConfig);
     const sh1Path = splatSh1Active(drawConfig, splatColumns);
+    const shDegree = splatColumns?.shDegree ?? 0;
     if (splatVariantRef.current.spinChannel === spinChannel
       && splatVariantRef.current.fastPath === fastPath
       && splatVariantRef.current.aa === aa
       && splatVariantRef.current.shYPath === shYPath
       && splatVariantRef.current.colorRamp === colorRamp
-      && splatVariantRef.current.sh1Path === sh1Path) return;
-    splatVariantRef.current = { spinChannel, fastPath, aa, shYPath, colorRamp, sh1Path };
-    splatMat.vertexShader = buildSplatVert({ spinChannel, monochromeFastPath: fastPath, shYPath, colorRamp, sh1Path });
+      && splatVariantRef.current.sh1Path === sh1Path
+      && splatVariantRef.current.shDegree === shDegree) return;
+    splatVariantRef.current = { spinChannel, fastPath, aa, shYPath, colorRamp, sh1Path, shDegree };
+    splatMat.vertexShader = buildSplatVert({ spinChannel, monochromeFastPath: fastPath, shYPath, colorRamp, sh1Path, shDegree });
     // Analytic AA (Area 3, Phase 3B) rides the fast-path
     // axis plus its own opt-in key (default off).
     splatMat.fragmentShader = buildSplatFrag({ analyticAa: aa });
     splatMat.needsUpdate = true;
     // OIT accumulation variant (stage 2): same axes plus
     // oitAccum, rebuilt in lockstep.
-    oitSplatMat.vertexShader = buildSplatVert({ spinChannel, monochromeFastPath: fastPath, shYPath, colorRamp, sh1Path, oitAccum: true });
+    oitSplatMat.vertexShader = buildSplatVert({ spinChannel, monochromeFastPath: fastPath, shYPath, colorRamp, sh1Path, shDegree, oitAccum: true });
     oitSplatMat.fragmentShader = buildSplatFrag({ analyticAa: aa, oitAccum: true });
     oitSplatMat.needsUpdate = true;
     // Splat normal variant (WC-KI9P2 SVGF2): follows the

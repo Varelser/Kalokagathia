@@ -23,6 +23,7 @@ import { genericSurfaceTensionActive } from './gpgpuLifecycle';
 import { pathFollowActive } from './gpgpuPathFollow';
 import { sheeterActive } from './gpgpuSheeter';
 import { densityRepelActive } from './gpgpuDensityRepel';
+import { groupForceActive } from './gpgpuGroupForce';
 
 export type ForceChunkActivity = 'active' | 'inactive' | 'derived';
 
@@ -89,11 +90,16 @@ export const GPGPU_FORCE_CHUNK_META: readonly GpgpuForceChunkMeta[] = [
   // the gpgpuDensityRepelEnabled key (appended last,
   // like every variant-gated chunk before it).
   { name: 'density-repel', label: 'Density Repulsion', variantGated: true },
+  // Unit U2-2: the group force house, gated by the
+  // gpgpuGroupForceEnabled key + at least one declared
+  // pair reaching the tables (appended last, like every
+  // variant-gated chunk before it).
+  { name: 'group-force', label: 'Group Force', variantGated: true },
 ];
 
 /** Opt-in composable chunk metadata (XP §4-17: per-kind field splits
  *  + custom-force). Kept separate from GPGPU_FORCE_CHUNK_META so the
- *  default 32-entry table stays unchanged while Force Order Graph can
+ *  default 33-entry table stays unchanged while Force Order Graph can
  *  display and inspect orders that opt into these chunks. */
 export const GPGPU_EXTENDED_FORCE_CHUNK_META: readonly GpgpuForceChunkMeta<GpgpuExtendedForceChunkName>[] = [
   { name: 'field-vortex', label: 'Field: Vortex', variantGated: true },
@@ -161,6 +167,7 @@ export function resolveForceChunkActive(name: GpgpuExtendedForceChunkName, confi
     case 'path-follow': return on(pathFollowActive(config));
     case 'sheeter': return on(sheeterActive(config));
     case 'density-repel': return on(densityRepelActive(config));
+    case 'group-force': return on(groupForceActive(config));
     case 'field-vortex': return on(fieldKindActive(config, 'vortex'));
     case 'field-well': return on(fieldKindActive(config, 'well'));
     case 'field-wind': return on(fieldKindActive(config, 'wind'));

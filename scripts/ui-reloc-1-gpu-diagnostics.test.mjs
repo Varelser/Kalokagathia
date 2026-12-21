@@ -68,8 +68,8 @@ check('b8 case renders GpuDiagnosticsSection', b8Block.includes('<GpuDiagnostics
 check("nav lists 'b8' right after 'b4'",
   // UI-RELOC-2 (2026-12-20): 'b9' now sits between 'b8' and 'b5'.
   // UI-RELOC-3 (2026-12-20): 'b10' now sits between 'b9' and 'b5'.
-  // UI-RELOC-4 (2026-12-20): 'b11' now sits between 'b10' and 'b5'.
-  /ENV_GROUP_IDS[^;]*'b4', 'b8', 'b9', 'b10', 'b11', 'b5'/.test(settingsPage));
+  // UI-RELOC-6 (2026-12-21): 'b13' now sits between 'b12' and 'b5'.
+  /ENV_GROUP_IDS[^;]*'b4', 'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b5'/.test(settingsPage));
 
 // ---- Index: declared row + search reachability ----------------------
 await build({

@@ -394,7 +394,7 @@ const flipParams = {
 const step = () => stepWebGPUCompute(state, true, 1 / 60, 0, 1, 0, 50, 0, 1, null, null, null, flipParams, demParams, null);
 const lifeBg = () => device.bindGroupLog.find((bufs) => bufs.length === 11 && bufs.includes(state.dem.sleepDummyBuf));
 const lifeIdx = () => device.bindGroupLog.findIndex((bufs) => bufs.length === 11 && bufs.includes(state.dem.sleepDummyBuf));
-const posIdx = () => device.bindGroupLog.findIndex((bufs) => bufs.length === 7 && bufs[0] === state.posUBuf && bufs[3] === state.posBBuf);
+const posIdx = () => device.bindGroupLog.findIndex((bufs) => bufs.length === 8 && bufs[0] === state.posUBuf && bufs[3] === state.posBBuf);
 const demFlags = () => new Uint32Array(lifeBg()[0]._data)[7];
 
 // Step A: no designation — the coupling never engages.
