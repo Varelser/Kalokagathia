@@ -97,6 +97,7 @@ import {
   resolveEmitterList,
 } from '../lib/gpgpuEmitterList';
 import { armAuxPassLandingProbe, getAuxPassDiagState } from '../lib/auxPassDiag';
+import { getPbfDensityPassDiagState } from '../lib/pbfDensityPassDiag';
 import { beginWebGL2Span, beginWebGL2SpanFrame, buildPassTimingSnapshot, endWebGL2Span } from '../lib/perfKit/perf-kit';
 import { getAuxTrailAbDiagState, requestAuxTrailAbStage } from '../lib/auxTrailAbDiag';
 import {
@@ -132,6 +133,7 @@ import {
   runFluidAdvectionPass,
   runReplicaStackPasses,
   runWhitewaterSimulationPasses,
+  runWhitewaterSeparationPasses,
   runSimulationPasses,
   getWebGPUFxBridgeTexture,
   updateMouseWorldPosition,
@@ -234,7 +236,7 @@ import {
 } from '../lib/gpgpuAttributes';
 import { evaluateGpgpuGroup, parseGpgpuGroups, resolveGroupGate } from '../lib/gpgpuGroups';
 import { SIM_VERT } from './gpgpuShaders';
-import { clampAuxDepth, resolveAuxChainLevels, resolveAuxLevelColor } from '../lib/auxChain';
+import { auxEffectiveDepth, auxLevel1, auxLevelMode, resolveAuxLevelColor, resolveAuxLevelPlan } from '../lib/auxChain';
 import { advanceSpawnEnvelopeClock, resolveSpawnEnvelope } from '../lib/gpgpuSpawnAllocator';
 import { spawnKinActive } from '../lib/gpgpuSpawnKin';
 import { grainsProjectionActive } from '../lib/gpgpuGrains';
@@ -1986,6 +1988,14 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           simTick: ctx ? ctx.simTick : null,
         };
       },
+      // #463 (D233): the PBF density pass's run / blocked
+      // counters and, for the most recent blocked frame,
+      // the guard prerequisites that were missing
+      // (lib/pbfDensityPassDiag.ts). The pass used to be
+      // skipped silently when the shared lambda target
+      // was not allocated; this is where the reason now
+      // surfaces. Read-only, diag-only.
+      capturePbfDensityPassStats: () => getPbfDensityPassDiagState(),
       // Gate measurement support (stage-4 gate fix round 7,
       // G4-5 triage, diagnosis M stage 1): the GPU-side
       // uniform values of the LIVE level-1 Aux materials,
@@ -2973,7 +2983,9 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       getSaveContext: () => {
         const cfg = checkpointConfigRef.current;
         const unextractableAttributes = [...checkpointAttrNamesRef.current];
-        if (clampAuxDepth(cfg.gpgpuAuxDepth) >= 2) {
+        // U3-6a: auxEffectiveDepth = spawn plan level count on the
+        // spawn path, legacy clampAuxDepth(gpgpuAuxDepth) otherwise.
+        if (auxEffectiveDepth(cfg) >= 2) {
           unextractableAttributes.push(t('runtime.gpgpu.attrAuxPool'));
         }
         return {
@@ -3154,6 +3166,8 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     wwVelMat,
     wwPosMat,
     wwDrawMat,
+    wwsDrawMat,
+    wwmDrawMat,
     aux2DrawMat,
     aux3DrawMat,
     blitMat,
@@ -3225,6 +3239,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     flip3dReseedCopyMat,
     ww3VelMat,
     ww3PosMat,
+    wwsVelMat,
+    wwsPosMat,
+    wwmVelMat,
+    wwmPosMat,
     drawGeo,
     streakGeo,
     auxDrawGeo,
@@ -4379,6 +4397,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     auxPingIsA,
     wwRtRef,
     wwPingIsA,
+    wwSplashRtRef,
+    wwSplashPingIsA,
+    wwMistRtRef,
+    wwMistPingIsA,
     aux2RtRef,
     aux2PingIsA,
     aux3RtRef,
@@ -6540,6 +6562,69 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       }
     }
 
+    // Whitewater separation (#465, WebGL path only, 3D mode
+    // only): the splash and mist pools step against the same
+    // FLIP3D grid / phi the foam 3D branch just read. Gated on
+    // the separation key; each population's own enable key
+    // decides whether its bundle is passed at all. With the
+    // separation off, nothing here runs and the foam system
+    // above is the whole whitewater story, as before.
+    if (!routing.useWebGPU && config.gpgpuWhitewaterEnabled && config.gpgpuWhitewaterSeparationEnabled && config.gpgpuFluidEnabled && config.gpgpuFlipEnabled && config.gpgpuFlipMode === '3d' && flip3dRef.current && flip3dRef.current.framesStepped > 0 && flip3dRef.current.phiTexture && simMeshRef.current) {
+      const splashTargets = config.gpgpuWhitewaterSplashEnabled && wwSplashRtRef.current
+        ? resolvePingPongTargets(wwSplashRtRef.current, wwSplashPingIsA.current)
+        : null;
+      const mistTargets = config.gpgpuWhitewaterMistEnabled && wwMistRtRef.current
+        ? resolvePingPongTargets(wwMistRtRef.current, wwMistPingIsA.current)
+        : null;
+      if (splashTargets || mistTargets) {
+        beginWebGL2Span('webgl2.aux');
+        runWhitewaterSeparationPasses({
+          config: simConfig,
+          dt,
+          time: timeRef.current,
+          simMesh: simMeshRef.current,
+          gl: glCtx,
+          simScene,
+          simCamera,
+          flip3dTargets: flip3dRef.current,
+          splash: splashTargets ? {
+            posIn: splashTargets.posIn,
+            posOut: splashTargets.posOut,
+            velIn: splashTargets.velIn,
+            velOut: splashTargets.velOut,
+            velMat: wwsVelMat,
+            posMat: wwsPosMat,
+          } : null,
+          mist: mistTargets ? {
+            posIn: mistTargets.posIn,
+            posOut: mistTargets.posOut,
+            velIn: mistTargets.velIn,
+            velOut: mistTargets.velOut,
+            velMat: wwmVelMat,
+            posMat: wwmPosMat,
+          } : null,
+        });
+        endWebGL2Span();
+        if (splashTargets) {
+          wwSplashPingIsA.current = !wwSplashPingIsA.current;
+          wwsDrawMat.uniforms.uWwPosTex.value = splashTargets.posOut.texture;
+          wwsDrawMat.uniforms.uWwVelTex.value = splashTargets.velOut.texture;
+          wwsDrawMat.uniforms.uOpacity.value = config.gpgpuOpacity;
+          wwsDrawMat.uniforms.uWwSize.value = config.gpgpuWhitewaterSplashSize;
+          wwsDrawMat.blending = config.gpgpuBlendMode === 'normal' ? THREE.NormalBlending : THREE.AdditiveBlending;
+        }
+        if (mistTargets) {
+          wwMistPingIsA.current = !wwMistPingIsA.current;
+          wwmDrawMat.uniforms.uWwPosTex.value = mistTargets.posOut.texture;
+          wwmDrawMat.uniforms.uWwVelTex.value = mistTargets.velOut.texture;
+          // Mist is faint by design: 60% of the scene opacity.
+          wwmDrawMat.uniforms.uOpacity.value = config.gpgpuOpacity * 0.6;
+          wwmDrawMat.uniforms.uWwSize.value = config.gpgpuWhitewaterMistSize;
+          wwmDrawMat.blending = config.gpgpuBlendMode === 'normal' ? THREE.NormalBlending : THREE.AdditiveBlending;
+        }
+      }
+    }
+
     // Aux event emission (B3, WebGL path only — the WebGPU compute
     // backend has no aux pool, and its draw material simply never
     // activates). Reads the main pool's frame-start textures so death
@@ -6548,7 +6633,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     // while the Aux-type trail drives the pool at
     // gpgpuAuxMode 'none' (trailAuxActive), and the draw
     // material sync below follows the same condition.
-    if (!routing.useWebGPU && (config.gpgpuAuxMode !== 'none' || trailAuxActive(config)) && auxRtRef.current && simMeshRef.current) {
+    if (!routing.useWebGPU && (auxLevelMode(config, 1) !== 'none' || trailAuxActive(config)) && auxRtRef.current && simMeshRef.current) {
       const auxTargets = resolvePingPongTargets(auxRtRef.current, auxPingIsA.current);
       beginWebGL2Span('webgl2.aux');
       runAuxSimulationPasses({
@@ -6606,7 +6691,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         auxInheritRtRef.current?.texture ?? auxRepZeroTexture(),
         auxTargets.posOut.texture,
         auxTargets.velOut.texture,
-        trailAuxActive(simConfig) ? resolveTrailAuxLifeSeconds(simConfig) : simConfig.gpgpuAuxLife,
+        trailAuxActive(simConfig) ? resolveTrailAuxLifeSeconds(simConfig) : auxLevel1(simConfig).life,
       );
       auxDrawMat.uniforms.uAuxPosTex.value = auxTargets.posOut.texture;
       auxDrawMat.uniforms.uAuxVelTex.value = auxTargets.velOut.texture;
@@ -6633,9 +6718,13 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       // Child colour (Phase Q): an explicit child colour wins; the
       // empty default inherits the parent (main pool) colour exactly
       // as before.
-      auxDrawMat.uniforms.uColor.value.setStyle(config.gpgpuAuxColor ? config.gpgpuAuxColor : config.gpgpuColor);
+      // U3-6a: level-1 colour / size from the plan's level 1; with no
+      // plan level 1 (trail-driven at mode 'none') auxLevel1 yields the
+      // legacy gpgpuAuxColor / gpgpuAuxSize, exactly as before.
+      const auxLevel1View = auxLevel1(config);
+      auxDrawMat.uniforms.uColor.value.setStyle(auxLevel1View.color ? auxLevel1View.color : config.gpgpuColor);
       auxDrawMat.uniforms.uOpacity.value = config.gpgpuOpacity;
-      auxDrawMat.uniforms.uAuxSize.value = config.gpgpuAuxSize;
+      auxDrawMat.uniforms.uAuxSize.value = auxLevel1View.size;
       auxDrawMat.blending = config.gpgpuBlendMode === 'normal' ? THREE.NormalBlending : THREE.AdditiveBlending;
       syncAuxShadowMapUniforms(auxDrawMat, config);
       auxDrawGeo.setDrawRange(0, Math.max(0, Math.min(16384, Math.round(config.gpgpuAuxCount))));
@@ -6646,7 +6735,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       // its events where they happened this frame. Level params and
       // gating come from lib/auxChain.ts; a level whose pool is not
       // allocated (depth lowered mid-session) is simply skipped.
-      const chainLevels = resolveAuxChainLevels(simConfig);
+      const chainLevels = resolveAuxLevelPlan(simConfig).levels;
       const chainSrcCount = Math.max(0, Math.min(16384, Math.round(config.gpgpuAuxCount)));
       const level2 = chainLevels.find((l) => l.level === 2);
       if (level2 && aux2RtRef.current && simMeshRef.current) {

@@ -61,6 +61,7 @@ import { auxRuleSpawnLevel1Active } from "../lib/auxRuleSpawn";
 import { trailAuxActive } from "../lib/trailAux";
 import { WW_POS_FRAG, WW_VEL_FRAG } from "./gpgpuShaderWhitewater";
 import { WW3_POS_FRAG, WW3_VEL_FRAG } from "./gpgpuShaderWhitewater3d";
+import { WWM_POS_FRAG, WWM_VEL_FRAG, WWS_POS_FRAG, WWS_VEL_FRAG } from "./gpgpuShaderWhitewaterSeparation";
 import {
   FLIP3D_ATLAS_COPY_FRAG,
   FLIP3D_COMPOSITE_FRAG,
@@ -2845,6 +2846,66 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     vertexShader: SIM_VERT, fragmentShader: WW3_POS_FRAG,
   }), []);
 
+  // Whitewater separation materials (#465): the splash and
+  // mist pools' two passes each. The shared grid uniforms are
+  // the ww3 set (the separation shader's common chunk declares
+  // the same names); runWhitewaterSeparationPasses fills them
+  // per frame, and only while the separation key is on and the
+  // FLIP mode is '3d' — otherwise these materials never render.
+  const wwsVelMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      ...ww3CommonUniforms(),
+      uWwPosTex:     { value: null },
+      uWwVelTex:     { value: null },
+      uWwsThreshold: { value: 1.2 },
+      uWwsAmount:    { value: 1.0 },
+      uWwsLife:      { value: 1.1 },
+      uGravity:      { value: 1.0 },
+      uDelta:        { value: 0.016 },
+      uTime:         { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: WWS_VEL_FRAG,
+  }), []);
+  const wwsPosMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      ...ww3CommonUniforms(),
+      uWwPosTex:     { value: null },
+      uWwVelTex:     { value: null },
+      uWwVelOutTex:  { value: null },
+      uWwsThreshold: { value: 1.2 },
+      uWwsAmount:    { value: 1.0 },
+      uDelta:        { value: 0.016 },
+      uTime:         { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: WWS_POS_FRAG,
+  }), []);
+  const wwmVelMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      ...ww3CommonUniforms(),
+      uWwPosTex:     { value: null },
+      uWwVelTex:     { value: null },
+      uWwmThreshold: { value: 2.2 },
+      uWwmAmount:    { value: 1.0 },
+      uWwmLife:      { value: 4.0 },
+      uDelta:        { value: 0.016 },
+      uTime:         { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: WWM_VEL_FRAG,
+  }), []);
+  const wwmPosMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      ...ww3CommonUniforms(),
+      uWwPosTex:     { value: null },
+      uWwVelTex:     { value: null },
+      uWwVelOutTex:  { value: null },
+      uWwmThreshold: { value: 2.2 },
+      uWwmAmount:    { value: 1.0 },
+      uDelta:        { value: 0.016 },
+      uTime:         { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: WWM_POS_FRAG,
+  }), []);
+
   const simMeshRef = useRef<THREE.Mesh | null>(null);
   useEffect(() => {
     const mesh = new THREE.Mesh(simGeo, velSimMat);
@@ -3046,7 +3107,9 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     const inheritVelScale = auxInheritVelScaleActive(config);
     // Child emitter (1D-2): the emit variant follows the
     // level's mode — level 1 reads gpgpuAuxMode, the chain
-    // pair reads the shared gpgpuAux2Mode.
+    // pair reads the shared gpgpuAux2Mode. U3-6a: while a spawn
+    // element exists the modes come from the spawn level plan
+    // (lib/auxChain.ts), hence gpgpuEmitters in the deps below.
     const emit = auxEmitLevel1Active(config);
     const chainEmit = auxEmitChainActive(config);
     // Grammar connection (1D-3): the ruleSpawn variant is a
@@ -3100,7 +3163,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     // (only on an actual stage change — config-driven
     // rebuilds preserve the stage silently).
     if (trailAbChanged) noteAuxTrailAbApplied(trailAb);
-  }, [config.gpgpuSdfEnabled, config.gpgpuAuxMode, config.gpgpuAux2Mode, config.gpgpuAuxInheritSlots, config.gpgpuAuxInheritVelScale, config.gpgpuTrailEnabled, config.gpgpuTrailMode, auxTrailAbStage, auxVelMat, auxPosMat, auxChainVelMat, auxChainPosMat, auxInheritMat, auxChainInheritMat, auxLineageMat, auxChainLineageMat, auxRepSeedMat, auxChainRepSeedMat]);
+  }, [config.gpgpuSdfEnabled, config.gpgpuAuxMode, config.gpgpuAux2Mode, config.gpgpuEmitters, config.gpgpuAuxInheritSlots, config.gpgpuAuxInheritVelScale, config.gpgpuTrailEnabled, config.gpgpuTrailMode, auxTrailAbStage, auxVelMat, auxPosMat, auxChainVelMat, auxChainPosMat, auxInheritMat, auxChainInheritMat, auxLineageMat, auxChainLineageMat, auxRepSeedMat, auxChainRepSeedMat]);
 
   return {
     simMeshRef,
@@ -3208,5 +3271,9 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     flip3dReseedCopyMat,
     ww3VelMat,
     ww3PosMat,
+    wwsVelMat,
+    wwsPosMat,
+    wwmVelMat,
+    wwmPosMat,
   };
 }

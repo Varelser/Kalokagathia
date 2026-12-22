@@ -42,6 +42,7 @@
 
 import type { ParticleConfig } from '../types';
 import { LIVE_RULE_SPAWN_BIT } from './gpgpuParticleRulesLive';
+import { auxLevelMode } from './auxChain';
 
 /** The ruleSpawn mode id in AUX_MODE_IDS. */
 export const AUX_RULE_SPAWN_MODE_ID = 4;
@@ -54,9 +55,10 @@ export const AUX_RULE_SPAWN_MODE_ID = 4;
  * stock strings. There is deliberately no chain counterpart.
  */
 export function auxRuleSpawnLevel1Active(
-  config: Pick<ParticleConfig, 'gpgpuAuxMode'>,
+  config: Partial<Pick<ParticleConfig, 'gpgpuAuxMode' | 'gpgpuEmitters'>>,
 ): boolean {
-  return config.gpgpuAuxMode === 'ruleSpawn';
+  // U3-6a: level 1's mode through the plan (spawn element or legacy key).
+  return auxLevelMode(config, 1) === 'ruleSpawn';
 }
 
 /**

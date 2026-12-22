@@ -18,7 +18,7 @@ import { resolveSheeterPlan } from '../lib/gpgpuSheeter';
 import { densityRepelActive, resolveDensityRepelPlan } from '../lib/gpgpuDensityRepel';
 import { clampVellumStripRows, resolveVellum } from '../lib/gpgpuVellum';
 import { XPBD_JACOBI_RELAXATION, xpbdAlphaTilde } from '../lib/xpbdConstraints';
-import { resolvePbfDensityPlan } from '../lib/gpgpuPbfDensity';
+import { missingPbfDensityPrerequisites, resolvePbfDensityPlan } from '../lib/gpgpuPbfDensity';
 import { effectiveGrainsFriction, grainsCellGrid, grainsDemConfigEpochValue, grainsNeighborhoodMode, grainsProjectionActive, resolveGrainsDemGrid, resolveGrainsDemPlan, resolveGrainsPilePlan, resolveGrainsProjection, GRAINS_VELOCITY_DENSE_DAMP, GRAINS_VELOCITY_DENSE_HI, GRAINS_VELOCITY_DENSE_LO, type GrainsCellGrid } from '../lib/gpgpuGrains';
 import { planMpmSubsteps, resolveMpm } from '../lib/gpgpuMpm';
 import { resolveGrainsCellSortActive, resolveGrainsNeighborhoodMode } from '../lib/flip3dAtlasDowngrade';
@@ -64,6 +64,7 @@ import {
   noteAuxPassRender,
   AUX_PASS_LANDING_TEXELS,
 } from '../lib/auxPassDiag';
+import { notePbfDensityPassBlocked, notePbfDensityPassRun } from '../lib/pbfDensityPassDiag';
 import {
   auxTickProbeArmedSide,
   noteAuxTickProbeSample,
@@ -234,7 +235,7 @@ function resolveGroupForceUniforms(config: ParticleConfig): { weights: Float32Ar
 }
 import type { WebGPUComputeState } from '../lib/webgpuCompute';
 import { AUX_TEX_SIZE, buildAuxTickProbeFrag } from './gpgpuShaderAux';
-import type { AuxLevelParams } from '../lib/auxChain';
+import { auxLevel1, type AuxLevelParams } from '../lib/auxChain';
 import { AUX_EMIT_SHAPE_IDS } from '../lib/auxEmit';
 import { resolvePingPongTargets } from './gpgpuExecutionRouting';
 import { replicaAgeBase, replicaSeedOffset, replicaTimeOffset } from '../lib/replicaIndependent';
@@ -3236,6 +3237,7 @@ export function runSimulationPasses(args: {
   // the position pass's own grains projection segment (no
   // velocity reconstruction in this unit).
   if (pbfPlan.active && args.pbfDensityLambdaMat && args.pbfDensityDeltaMat && args.grainsLambdaRT && args.grainsPileSpareRT && args.blitMat) {
+    notePbfDensityPassRun();
     const lamU = args.pbfDensityLambdaMat.uniforms;
     const delU = args.pbfDensityDeltaMat.uniforms;
     for (const u of [lamU, delU]) {
@@ -3263,6 +3265,18 @@ export function runSimulationPasses(args: {
     simMesh.material = args.blitMat;
     gl.setRenderTarget(posOut);
     gl.render(simScene, simCamera);
+  } else if (pbfPlan.active) {
+    // #463 (D233): an active plan that cannot run must not
+    // be skipped silently — record which guard
+    // prerequisites were missing, so the ?diag=1 surface
+    // (capturePbfDensityPassStats) can name the reason.
+    notePbfDensityPassBlocked(missingPbfDensityPrerequisites(pbfPlan, {
+      lambdaMaterial: !!args.pbfDensityLambdaMat,
+      deltaMaterial: !!args.pbfDensityDeltaMat,
+      lambdaTarget: !!args.grainsLambdaRT,
+      spareTarget: !!args.grainsPileSpareRT,
+      blitMaterial: !!args.blitMat,
+    }));
   }
 
   // Grains velocity update (Stage C follow-up, 案E): while the
@@ -4190,11 +4204,17 @@ export function runAuxSimulationPasses(args: {
   // 'none' — the trail IS the level-1 emitter then — and the
   // event mode is the trail mode (id 6), taking precedence
   // over the configured Aux mode for this level.
+  // U3-6a: level 1's mode and parameters come from the spawn
+  // level plan (lib/auxChain.ts auxLevel1): the spawn element on
+  // the spawn path, the legacy gpgpuAux* keys otherwise (and the
+  // legacy values when the plan has no level 1 but the trail
+  // drives the pool).
+  const level1 = auxLevel1(config);
   const trailDriven = trailAuxActive(config);
-  if (config.gpgpuAuxMode === 'none' && !trailDriven) return;
-  const modeId = trailDriven || config.gpgpuAuxMode === 'none'
+  if (level1.mode === 'none' && !trailDriven) return;
+  const modeId = trailDriven || level1.mode === 'none'
     ? TRAIL_AUX_MODE_ID
-    : (AUX_MODE_IDS[config.gpgpuAuxMode] ?? 0);
+    : (AUX_MODE_IDS[level1.mode] ?? 0);
   const mainRuleTex = args.mainRuleTex ?? null;
   const auxCount = Math.max(0, Math.min(16384, Math.round(config.gpgpuAuxCount)));
 
@@ -4209,23 +4229,23 @@ export function runAuxSimulationPasses(args: {
   velU.uMainTexSizeF.value = texSize;
   velU.uAuxCount.value = auxCount;
   velU.uAuxMode.value = modeId;
-  velU.uAuxIntensity.value = config.gpgpuAuxIntensity;
-  velU.uAuxSpeed.value = config.gpgpuAuxSpeed;
+  velU.uAuxIntensity.value = level1.intensity;
+  velU.uAuxSpeed.value = level1.speed;
   // Trail mechanism (stage 4, S6): while the trail drives
   // the pool, the spawn life is the resolved trail life
   // (explicit gpgpuTrailAuxLife, else derived from
   // gpgpuTrailLength); every other configuration keeps the
   // configured Aux life untouched.
-  velU.uAuxLife.value = trailDriven ? resolveTrailAuxLifeSeconds(config) : config.gpgpuAuxLife;
-  velU.uAuxGravityScale.value = config.gpgpuAuxGravityScale;
-  velU.uAuxDrag.value = config.gpgpuAuxDrag;
-  velU.uAuxCurl.value = config.gpgpuAuxCurl;
+  velU.uAuxLife.value = trailDriven ? resolveTrailAuxLifeSeconds(config) : level1.life;
+  velU.uAuxGravityScale.value = level1.gravityScale;
+  velU.uAuxDrag.value = level1.drag;
+  velU.uAuxCurl.value = level1.curl;
   // Child emitter (slice 1D-2): declared in the shader only in
   // the emit variant; the passes fill them per frame.
   if (velU.uAuxEmitRate) {
-    velU.uAuxEmitRate.value = config.gpgpuAuxEmitRate;
-    velU.uAuxEmitShape.value = AUX_EMIT_SHAPE_IDS[config.gpgpuAuxEmitShape] ?? 0;
-    velU.uAuxEmitSpread.value = config.gpgpuAuxEmitSpread;
+    velU.uAuxEmitRate.value = level1.emitRate;
+    velU.uAuxEmitShape.value = AUX_EMIT_SHAPE_IDS[level1.emitShape] ?? 0;
+    velU.uAuxEmitSpread.value = level1.emitSpread;
   }
   // Trail mechanism (stage 4, S6): declared in the shader
   // only in the trail variant; filled per frame.
@@ -4284,12 +4304,12 @@ export function runAuxSimulationPasses(args: {
     inhU.uMainTexSizeF.value = texSize;
     inhU.uAuxCount.value = auxCount;
     inhU.uAuxMode.value = modeId;
-    inhU.uAuxIntensity.value = config.gpgpuAuxIntensity;
-    inhU.uAuxSpeed.value = config.gpgpuAuxSpeed;
+    inhU.uAuxIntensity.value = level1.intensity;
+    inhU.uAuxSpeed.value = level1.speed;
     if (inhU.uAuxEmitRate) {
-      inhU.uAuxEmitRate.value = config.gpgpuAuxEmitRate;
-      inhU.uAuxEmitShape.value = AUX_EMIT_SHAPE_IDS[config.gpgpuAuxEmitShape] ?? 0;
-      inhU.uAuxEmitSpread.value = config.gpgpuAuxEmitSpread;
+      inhU.uAuxEmitRate.value = level1.emitRate;
+      inhU.uAuxEmitShape.value = AUX_EMIT_SHAPE_IDS[level1.emitShape] ?? 0;
+      inhU.uAuxEmitSpread.value = level1.emitSpread;
     }
     // Trail mechanism (stage 4, S6): the inheritance write
     // re-evaluates the same trail decision.
@@ -4348,12 +4368,12 @@ export function runAuxSimulationPasses(args: {
     linU.uMainTexSizeF.value = texSize;
     linU.uAuxCount.value = auxCount;
     linU.uAuxMode.value = modeId;
-    linU.uAuxIntensity.value = config.gpgpuAuxIntensity;
-    linU.uAuxSpeed.value = config.gpgpuAuxSpeed;
+    linU.uAuxIntensity.value = level1.intensity;
+    linU.uAuxSpeed.value = level1.speed;
     if (linU.uAuxEmitRate) {
-      linU.uAuxEmitRate.value = config.gpgpuAuxEmitRate;
-      linU.uAuxEmitShape.value = AUX_EMIT_SHAPE_IDS[config.gpgpuAuxEmitShape] ?? 0;
-      linU.uAuxEmitSpread.value = config.gpgpuAuxEmitSpread;
+      linU.uAuxEmitRate.value = level1.emitRate;
+      linU.uAuxEmitShape.value = AUX_EMIT_SHAPE_IDS[level1.emitShape] ?? 0;
+      linU.uAuxEmitSpread.value = level1.emitSpread;
     }
     if (linU.uTrailEmitInterval) {
       linU.uTrailEmitInterval.value = resolveTrailEmitInterval(config.gpgpuTrailEmitInterval);
@@ -4401,12 +4421,12 @@ export function runAuxSimulationPasses(args: {
     seedU.uMainTexSizeF.value = texSize;
     seedU.uAuxCount.value = auxCount;
     seedU.uAuxMode.value = modeId;
-    seedU.uAuxIntensity.value = config.gpgpuAuxIntensity;
-    seedU.uAuxSpeed.value = config.gpgpuAuxSpeed;
+    seedU.uAuxIntensity.value = level1.intensity;
+    seedU.uAuxSpeed.value = level1.speed;
     if (seedU.uAuxEmitRate) {
-      seedU.uAuxEmitRate.value = config.gpgpuAuxEmitRate;
-      seedU.uAuxEmitShape.value = AUX_EMIT_SHAPE_IDS[config.gpgpuAuxEmitShape] ?? 0;
-      seedU.uAuxEmitSpread.value = config.gpgpuAuxEmitSpread;
+      seedU.uAuxEmitRate.value = level1.emitRate;
+      seedU.uAuxEmitShape.value = AUX_EMIT_SHAPE_IDS[level1.emitShape] ?? 0;
+      seedU.uAuxEmitSpread.value = level1.emitSpread;
     }
     if (seedU.uTrailEmitInterval) {
       seedU.uTrailEmitInterval.value = resolveTrailEmitInterval(config.gpgpuTrailEmitInterval);
@@ -4446,12 +4466,12 @@ export function runAuxSimulationPasses(args: {
   posU.uMainTexSizeF.value = texSize;
   posU.uAuxCount.value = auxCount;
   posU.uAuxMode.value = modeId;
-  posU.uAuxIntensity.value = config.gpgpuAuxIntensity;
-  posU.uAuxSpeed.value = config.gpgpuAuxSpeed;
+  posU.uAuxIntensity.value = level1.intensity;
+  posU.uAuxSpeed.value = level1.speed;
   if (posU.uAuxEmitRate) {
-    posU.uAuxEmitRate.value = config.gpgpuAuxEmitRate;
-    posU.uAuxEmitShape.value = AUX_EMIT_SHAPE_IDS[config.gpgpuAuxEmitShape] ?? 0;
-    posU.uAuxEmitSpread.value = config.gpgpuAuxEmitSpread;
+    posU.uAuxEmitRate.value = level1.emitRate;
+    posU.uAuxEmitShape.value = AUX_EMIT_SHAPE_IDS[level1.emitShape] ?? 0;
+    posU.uAuxEmitSpread.value = level1.emitSpread;
   }
   // Trail mechanism (stage 4, S6): see the velocity pass.
   if (posU.uTrailEmitInterval) {
@@ -4661,6 +4681,113 @@ export function runWhitewaterSimulationPasses(args: {
   simMesh.material = wwPosMat;
   gl.setRenderTarget(wwPosOut);
   gl.render(simScene, simCamera);
+}
+
+// Whitewater separation passes (#465): the splash and mist
+// pools, run only while the separation key is on and the 3D
+// branch of runWhitewaterSimulationPasses above is active
+// (the caller gates on both). Each population is a full pool
+// of its own — own targets, own materials, own parameter
+// keys — and a null bundle skips that population entirely
+// (its enable key off). Foam's passes above are untouched:
+// with the separation off this function is never called and
+// the foam system is byte-identical.
+export function runWhitewaterSeparationPasses(args: {
+  config: ParticleConfig;
+  dt: number;
+  time: number;
+  simMesh: THREE.Mesh;
+  gl: THREE.WebGLRenderer;
+  simScene: THREE.Scene;
+  simCamera: THREE.Camera;
+  flip3dTargets: Flip3dTargets;
+  splash?: {
+    posIn: THREE.WebGLRenderTarget;
+    posOut: THREE.WebGLRenderTarget;
+    velIn: THREE.WebGLRenderTarget;
+    velOut: THREE.WebGLRenderTarget;
+    velMat: THREE.ShaderMaterial;
+    posMat: THREE.ShaderMaterial;
+  } | null;
+  mist?: {
+    posIn: THREE.WebGLRenderTarget;
+    posOut: THREE.WebGLRenderTarget;
+    velIn: THREE.WebGLRenderTarget;
+    velOut: THREE.WebGLRenderTarget;
+    velMat: THREE.ShaderMaterial;
+    posMat: THREE.ShaderMaterial;
+  } | null;
+}): void {
+  const { config, dt, time, simMesh, gl, simScene, simCamera, flip3dTargets: t } = args;
+  const setSepCommon = (mat: THREE.ShaderMaterial) => {
+    const u = mat.uniforms;
+    u.uWw3VelTex.value = flip3dCurrentVelTexture(t);
+    u.uWw3PhiTex.value = t.phiTexture;
+    u.uWw3GridN.value = t.resolution;
+    (u.uWw3AtlasSize.value as THREE.Vector2).set(t.atlasWidth, t.atlasHeight);
+    (u.uWw3AtlasTiles.value as THREE.Vector2).set(t.tilesX, t.tilesY);
+    u.uWw3ManualTrilinear.value = !t.floatLinear;
+    u.uBounceRadius.value = config.gpgpuBounceRadius;
+    u.uFluidScale.value = config.gpgpuFluidScale;
+    u.uWw3VelScale.value = pyroGridVelScale(flip3dHalfExtent(config), t.resolution);
+  };
+  const runPool = (
+    pool: NonNullable<typeof args.splash>,
+    threshold: number,
+    amount: number,
+    life: number,
+    thresholdUniform: string,
+    amountUniform: string,
+    lifeUniform: string,
+    gravity: number | null,
+  ) => {
+    const velU = pool.velMat.uniforms;
+    setSepCommon(pool.velMat);
+    velU.uWwPosTex.value = pool.posIn.texture;
+    velU.uWwVelTex.value = pool.velIn.texture;
+    velU[thresholdUniform].value = threshold;
+    velU[amountUniform].value = amount;
+    velU[lifeUniform].value = life;
+    if (gravity !== null) velU.uGravity.value = gravity;
+    velU.uDelta.value = dt;
+    velU.uTime.value = time;
+    simMesh.material = pool.velMat;
+    gl.setRenderTarget(pool.velOut);
+    gl.render(simScene, simCamera);
+
+    const posU = pool.posMat.uniforms;
+    setSepCommon(pool.posMat);
+    posU.uWwPosTex.value = pool.posIn.texture;
+    posU.uWwVelTex.value = pool.velIn.texture;
+    posU.uWwVelOutTex.value = pool.velOut.texture;
+    posU[thresholdUniform].value = threshold;
+    posU[amountUniform].value = amount;
+    posU.uDelta.value = dt;
+    posU.uTime.value = time;
+    simMesh.material = pool.posMat;
+    gl.setRenderTarget(pool.posOut);
+    gl.render(simScene, simCamera);
+  };
+  if (args.splash) {
+    runPool(
+      args.splash,
+      config.gpgpuWhitewaterSplashThreshold,
+      config.gpgpuWhitewaterSplashAmount,
+      config.gpgpuWhitewaterSplashLife,
+      'uWwsThreshold', 'uWwsAmount', 'uWwsLife',
+      config.gpgpuGravity,
+    );
+  }
+  if (args.mist) {
+    runPool(
+      args.mist,
+      config.gpgpuWhitewaterMistThreshold,
+      config.gpgpuWhitewaterMistAmount,
+      config.gpgpuWhitewaterMistLife,
+      'uWwmThreshold', 'uWwmAmount', 'uWwmLife',
+      null,
+    );
+  }
 }
 
 // Aux chain passes (Phase W1): one chain level (2 or 3) against the

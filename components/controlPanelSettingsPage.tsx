@@ -61,7 +61,37 @@
  *    its config / updateConfig / isPublicLibrary props are passed
  *    through as before. The State Cache section stays on the
  *    Play tab and keeps loading back onto the same point-cache
- *    playback path).
+ *    playback path),
+ *    B15 (live bridge setting values — UI-RELOC-8, 2026-12-21:
+ *    the Play tab's Live Bridge section is split — the bridge
+ *    address and the channel assignment editor (its setting
+ *    values) moved here, while the connection state, per-channel
+ *    status, bridge events and mesh sending stay on the Play tab
+ *    as the operation surface, the B5 doctrine applied to this
+ *    section. Both surfaces share the single stores in
+ *    lib/ki11Bridge: the session-scoped address store and the
+ *    localStorage-backed assignment table),
+ *    B16 (state cache export defaults — UI-RELOC-9, 2026-12-21:
+ *    the Play tab's State Cache section is split the same way —
+ *    only the export-default parameter editors (the
+ *    stateCacheSkinning* / stateCacheTrail* config keys) moved
+ *    here, while capture / save / load, the initial-state and
+ *    checkpoint blocks, the dedicated playback and every export
+ *    action stay on the Play tab as the operation surface. The
+ *    config keys themselves are the single store: the Play-side
+ *    export handlers resolve the parameters from the same
+ *    config at export time),
+ *    B17 (modulation — UI-RELOC-10, 2026-12-22: the Play tab's
+ *    Modulation section (modulation sources — LFO / audio / noise
+ *    / value noise / envelope / expression / data / user
+ *    parameters — routed onto parameters, with the CHOP chain
+ *    editor) moved here the same way; the section was extracted
+ *    into its own file and its config / updateConfig /
+ *    isPublicLibrary props are passed through as before. The
+ *    config keys stay the single store: every edit writes the
+ *    modulationSetup key, the carry row moves setups into the
+ *    modulationGraph key, and the runtime resolves both from the
+ *    same config).
  *  - 共通 tab: B1 solver entries (summary + reveal into the panel;
  *    enable toggles and major amounts stay panel-canonical, deep
  *    rows are reached by search).
@@ -77,7 +107,8 @@
  * UI-RELOC-1 / UI-RELOC-2 / UI-RELOC-3 / UI-RELOC-4 / UI-RELOC-5 /
  * UI-RELOC-6 exceptions above (GPU Diagnostics, Keyboard
  * Shortcuts, Designer, Event Rules, Data Source and Texture Pack,
- * 2026-12-20, approved change to this stage-5 design).
+ * 2026-12-20) and the UI-RELOC-10 exception above (Modulation,
+ * 2026-12-22), approved changes to this stage-5 design.
  *
  * No long scroll: groups are folded with summary headings, tabs
  * split the catalog, and search jumps directly to a row.
@@ -109,6 +140,9 @@ import { EventRulesSection } from './controlPanelEventRules';
 import { DataSourceSection } from './controlPanelDataSourceSection';
 import { TexturePackSection } from './controlPanelTexturePackSection';
 import { PointCacheSection } from './controlPanelPointCacheSection';
+import { LiveBridgeSettingsSection } from './controlPanelSettingsLiveBridge';
+import { StateCacheExportSettingsSection } from './controlPanelSettingsStateCacheExport';
+import { ModulationSettingsSection } from './controlPanelSettingsModulation';
 import { GpuDiagnosticsSection } from './controlPanelSettingsGpuDiagnostics';
 import { KeyboardShortcutsSection } from './controlPanelSettingsKeyboardShortcuts';
 import { useUserParameters } from '../lib/userParameters';
@@ -237,7 +271,7 @@ const TextOptions = <T extends string>({
  * in the nav, each shown as its own pane (System-Settings form)
  * instead of an accordion. Group ids are the stage-5 ids. */
 type EnvGroupId = DeclaredEnvGroupId;
-const ENV_GROUP_IDS: EnvGroupId[] = ['s1', 's2', 's3', 'b4', 'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b5', 'b6', 'b7'];
+const ENV_GROUP_IDS: EnvGroupId[] = ['s1', 's2', 's3', 'b4', 'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b15', 'b16', 'b17', 'b5', 'b6', 'b7'];
 const ENV_GROUP_TITLE: Record<EnvGroupId, UiStringId> = {
   s1: 'settings.s1Title',
   s2: 'settings.s2Title',
@@ -250,6 +284,9 @@ const ENV_GROUP_TITLE: Record<EnvGroupId, UiStringId> = {
   b12: 'settings.b12Title',
   b13: 'settings.b13Title',
   b14: 'settings.b14Title',
+  b15: 'settings.b15Title',
+  b16: 'settings.b16Title',
+  b17: 'settings.b17Title',
   b5: 'settings.b5Title',
   b6: 'settings.b6Title',
   b7: 'settings.extTitle',
@@ -507,6 +544,12 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
         return t('settings.b13Summary');
       case 'b14':
         return t('settings.b14Summary');
+      case 'b15':
+        return t('settings.b15Summary');
+      case 'b16':
+        return t('settings.b16Summary');
+      case 'b17':
+        return t('settings.b17Summary');
       case 'b5':
         return t('settings.b5Summary', { midi: midiOscSummary.midiCount, osc: midiOscSummary.oscCount });
       case 'b6':
@@ -867,6 +910,24 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
         return (
           <div className="mg-settings-span" data-settings-anchor="env-pointCache">
             <PointCacheSection config={config} updateConfig={updateConfig} isPublicLibrary={isPublicLibrary} />
+          </div>
+        );
+      case 'b15':
+        return (
+          <div className="mg-settings-span" data-settings-anchor="env-liveBridge">
+            <LiveBridgeSettingsSection isPublicLibrary={isPublicLibrary} />
+          </div>
+        );
+      case 'b16':
+        return (
+          <div className="mg-settings-span" data-settings-anchor="env-stateCacheExport">
+            <StateCacheExportSettingsSection config={config} updateConfig={updateConfig} />
+          </div>
+        );
+      case 'b17':
+        return (
+          <div className="mg-settings-span" data-settings-anchor="env-modulation">
+            <ModulationSettingsSection config={config} updateConfig={updateConfig} isPublicLibrary={isPublicLibrary} />
           </div>
         );
       case 'b5':

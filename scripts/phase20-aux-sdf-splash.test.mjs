@@ -203,7 +203,7 @@ const baseline = JSON.parse(readFileSync(join(ROOT, 'scripts', 'phase18-shader-h
   check('assets swap the Aux pair when the gate flips',
     assets.includes('setAuxVelMat(rebuildAuxMaterial(auxVelMat, buildAuxVelFrag({ sdfSplash, inheritVelScale, emit, ruleSpawn, trail, trailAb })));')
     && assets.includes('setAuxPosMat(rebuildAuxMaterial(auxPosMat, buildAuxPosFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb })));')
-    && assets.includes('[config.gpgpuSdfEnabled, config.gpgpuAuxMode, config.gpgpuAux2Mode, config.gpgpuAuxInheritSlots, config.gpgpuAuxInheritVelScale, config.gpgpuTrailEnabled, config.gpgpuTrailMode, auxTrailAbStage, auxVelMat, auxPosMat, auxChainVelMat, auxChainPosMat, auxInheritMat, auxChainInheritMat, auxLineageMat, auxChainLineageMat, auxRepSeedMat, auxChainRepSeedMat]'));
+    && assets.includes('[config.gpgpuSdfEnabled, config.gpgpuAuxMode, config.gpgpuAux2Mode, config.gpgpuEmitters, config.gpgpuAuxInheritSlots, config.gpgpuAuxInheritVelScale, config.gpgpuTrailEnabled, config.gpgpuTrailMode, auxTrailAbStage, auxVelMat, auxPosMat, auxChainVelMat, auxChainPosMat, auxInheritMat, auxChainInheritMat, auxLineageMat, auxChainLineageMat, auxRepSeedMat, auxChainRepSeedMat]'));
   const passes = readFileSync(join(ROOT, 'components', 'gpgpuSimulationPasses.ts'), 'utf8');
   check('passes fill the SDF uniforms (guarded) for both Aux passes',
     passes.includes('if (velU.uSdfEnabled) {')

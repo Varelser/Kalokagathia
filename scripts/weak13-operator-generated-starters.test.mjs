@@ -65,18 +65,26 @@ const digest = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex
 // 2026-12-21 に再記録（U1-7: 新規キー3件 gpgpuSdfStickEnabled 既定 false／
 // gpgpuSdfStickHoldSeconds 既定 2.0／gpgpuSdfStickCaptureDistance 既定 0.5 が
 // 全プリセットの config へ入ったため。件数と SEQUENCES 側は不変）。
+// 2026-12-22 に再記録（#465 着地窓: 新規キー11件 gpgpuWhitewaterSeparationEnabled 既定 false／
+// gpgpuWhitewaterSplashEnabled 既定 true／gpgpuWhitewaterSplashAmount 既定 1.0／
+// gpgpuWhitewaterSplashThreshold 既定 1.2／gpgpuWhitewaterSplashLife 既定 1.1／
+// gpgpuWhitewaterSplashSize 既定 1.3／gpgpuWhitewaterMistEnabled 既定 true／
+// gpgpuWhitewaterMistAmount 既定 1.0／gpgpuWhitewaterMistThreshold 既定 2.2／
+// gpgpuWhitewaterMistLife 既定 4.0／gpgpuWhitewaterMistSize 既定 3.4 が
+// 全プリセットの config へ入ったため。件数と SEQUENCES 側は不変。再実測は
+// 着地窓の組成形で本テストと同じ読み込み方式のプローブによる）。
 const EXPECTED = {
-  OPERATOR_STARTER_PRESETS: [160, '6a4c8a68e0d8065d0e1860f79b4a8c615945bf977e8c1dbdbf87d72e615715c7'],
+  OPERATOR_STARTER_PRESETS: [160, '89b577dccd53007f5d96cf93cd241c01510ec66a522d3d5f6e0205e68bf56975'],
   OPERATOR_STARTER_SEQUENCES: [160, '2b065fbd9b16b70a1f36b376f9f501bcc864b6b6c15bbc6237b902010bbee698'],
-  OPERATOR_COMBO_PRESETS: [5, '4b0eed50a4a3b9f4c53d4b8c9b209652b73a2ef87b9329a04982b8e927376146'],
+  OPERATOR_COMBO_PRESETS: [5, '72480a0cf0b6e585c5b9b7cf4c76ae5e1cf0b87f2a25f76c0a35f0094e403297'],
   OPERATOR_COMBO_SEQUENCES: [5, 'eac1a7c5c43242648be47a2c849c890ebe06d082d34c656b5404369b195adfd1'],
-  OPERATOR_DEDICATED_AXIS_PRESETS: [6, '792145ae5f92e019e23c2053d9d8d8daa35e7b8ea222a618994417abdc67cfad'],
+  OPERATOR_DEDICATED_AXIS_PRESETS: [6, '14853efecfc88c89ac094f2623548ff723d7d9b030061e614e9720807961e36a'],
   OPERATOR_DEDICATED_AXIS_SEQUENCES: [6, '8cfd110a717fd835e82a7c595ffcfeae51e8e89d74a905a72824a0b3fb170a7c'],
-  OPERATOR_DEDICATED_SUBAXIS_PRESETS: [12, '2cb8f0ebfcf4d8ac547f03d5397a2d2db5b8c43b87ddf52e6ab08b796d8f0281'],
+  OPERATOR_DEDICATED_SUBAXIS_PRESETS: [12, '1903a3b78ff9ab0287d6e8701ce331d511915e007aac86ec23cc5d20edee12dd'],
   OPERATOR_DEDICATED_SUBAXIS_SEQUENCES: [12, '58628c7174590d3642fe40c27a6e6cb8a4210e85329f0cb6cfd690fa6c690960'],
-  OPERATOR_COLLISION_REVIEW_PRESETS: [6, 'f6ccf918ccd9fa352b69da23d7b765d088fecf499861748b14dac7bf8a1fc081'],
+  OPERATOR_COLLISION_REVIEW_PRESETS: [6, 'efca7abc3ee0ab33ee574304e4bb76de0b060dddb9f9c8560853500aeeea49e6'],
   OPERATOR_COLLISION_REVIEW_SEQUENCES: [6, '43d027f791e13c73ed4aa801f08dc0b13f88c715b2168b2eaeeb216ec01f037c'],
-  OPERATOR_ATLAS_STACK_PRESETS: [12, 'e3710ec4dc75ac7a1d87e852d4273b8eef6bcd1b590ada2f032d15972ede29b3'],
+  OPERATOR_ATLAS_STACK_PRESETS: [12, '1d7b07a37da24edac6ae8cfd6b3b82512bb97f270513995feb3dc14433a502ee'],
   OPERATOR_ATLAS_STACK_SEQUENCES: [12, '1f2eba6351b3ef76822822d8a91dfb5c5819b0ed41fcfde189c16b1e1842cfcf'],
 };
 

@@ -439,9 +439,10 @@ export function buildFractureCellData(
  * byte-identical to buildFractureCellData's.
  *
  * The assignment must be compacted: length === count, every
- * entry an integer in 0..bodyCount-1 and every body in that
- * span non-empty (exactly the form parseFragmentCollection
- * validates). Anything else returns null.
+ * entry an integer in 0..bodyCount-1, every body in that
+ * span non-empty, and the span within the rigid body budget
+ * (exactly the form parseFragmentCollection validates).
+ * Anything else returns null.
  */
 export function buildFractureCellDataFromAssignment(
   data: Float32Array,
@@ -455,6 +456,16 @@ export function buildFractureCellDataFromAssignment(
   let bodyCount = 0;
   for (let i = 0; i < n; i++) if (assignment[i] + 1 > bodyCount) bodyCount = assignment[i] + 1;
   if (bodyCount === 0) return null;
+  // The rigid body budget (RIGID_BODY_MAX in lib/rigidBodies.ts,
+  // kept literal here for the same module-cycle reason as
+  // clampFractureCells above): an assignment spanning more
+  // bodies than the body texture holds is not a usable
+  // division — the solver would truncate to 256 bodies while
+  // the cell texture kept the higher indices, whose GLSL
+  // body-texture reference (index + 0.5) / 256.0 exceeds 1.0
+  // (#467). parseFragmentCollection already refuses such a
+  // payload; this is the same gate at the builder itself.
+  if (bodyCount > 256) return null;
   const compactAssignment = Int32Array.from(assignment as ArrayLike<number>);
   const seen = new Int32Array(bodyCount);
   for (let i = 0; i < n; i++) seen[compactAssignment[i]] += 1;

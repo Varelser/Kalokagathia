@@ -11,7 +11,7 @@
 
 import type { UiStringId } from './uiStrings';
 
-export type EnvGroupId = 's1' | 's2' | 's3' | 'b4' | 'b5' | 'b6' | 'b7' | 'b8' | 'b9' | 'b10' | 'b11' | 'b12' | 'b13' | 'b14';
+export type EnvGroupId = 's1' | 's2' | 's3' | 'b4' | 'b5' | 'b6' | 'b7' | 'b8' | 'b9' | 'b10' | 'b11' | 'b12' | 'b13' | 'b14' | 'b15' | 'b16' | 'b17';
 
 export interface EnvRowDef {
   /** data-settings-anchor on the page; also the search result anchor */
@@ -88,6 +88,24 @@ export const ENV_ROWS: EnvRowDef[] = [
   // switches write several pointCache* keys through updateConfig,
   // not a single config key, so the row is non-config)
   { anchor: 'env-pointCache', group: 'b14', labelId: 'play.tools.pointCacheTitle', aliases: ['point cache', 'ポイントキャッシュ', 'キャッシュ', 'cache', 'ply', 'retimer', 'リタイマー'], configKey: null },
+  { anchor: 'env-liveBridge', group: 'b15', labelId: 'play.io.ki11Title', aliases: ['ライブ橋', 'bridge', 'ki11', 'アドレス', 'address', 'チャンネル', 'channel'], configKey: null },
+  // B16 — state cache export defaults (UI-RELOC-9, 2026-12-21:
+  // the Play tab's State Cache section stays on the Play tab;
+  // only its export-default parameter editors — the
+  // stateCacheSkinning* / stateCacheTrail* config keys — moved
+  // into this pane. The keys themselves stay the single store,
+  // read by the export resolvers in lib/stateCacheSkinning /
+  // lib/stateCacheTrailGeometry at export time, and the pane
+  // edits several keys, so the row is non-config)
+  { anchor: 'env-stateCacheExport', group: 'b16', labelId: 'play.tools.stateCacheTitle', aliases: ['state cache', '状態キャッシュ', '書き出し', 'export', 'skinning', 'スキニング', 'trail', 'トレイル'], configKey: null },
+  // B17 — modulation (UI-RELOC-10, 2026-12-22: the Play tab's
+  // Modulation section moved into this pane in full. The keys
+  // themselves stay the single store — every edit writes the
+  // modulationSetup key and the carry row moves setups into the
+  // modulationGraph key, both resolved from the same config by
+  // the runtime (components/useAppSceneTemporalConfig.ts) — and
+  // the pane edits several keys, so the row is non-config)
+  { anchor: 'env-modulation', group: 'b17', labelId: 'play.stage.modTitle', aliases: ['modulation', 'モジュレーション', 'LFO', 'ルーティング'], configKey: null },
 ];
 
 export const ENV_ROW_BY_ANCHOR: Map<string, EnvRowDef> = new Map(ENV_ROWS.map((row) => [row.anchor, row]));

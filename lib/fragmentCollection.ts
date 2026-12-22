@@ -297,8 +297,9 @@ function parseSignature(raw: unknown): FragmentCollectionSignature | null {
  * Parse + fully validate the serialised key. Anything malformed
  * returns null (the config must never crash the app): the
  * assignment must decode to exactly particleCount entries, the
- * per-body counts recomputed from it must equal cellCounts, and
- * the clusters must partition the bodies exactly.
+ * per-body counts recomputed from it must equal cellCounts, the
+ * clusters must partition the bodies exactly, and the body
+ * count must fit the rigid solver's body budget (see below).
  */
 export function parseFragmentCollection(json: string): FragmentCollection | null {
   if (!json) return null;
@@ -316,6 +317,16 @@ export function parseFragmentCollection(json: string): FragmentCollection | null
   if (!signature) return null;
   if (!isFiniteNumber(c.bodyCount) || Math.round(c.bodyCount) !== c.bodyCount || c.bodyCount <= 0) return null;
   const bodyCount = c.bodyCount;
+  // The rigid body budget (RIGID_BODY_MAX in lib/rigidBodies.ts,
+  // kept literal here to avoid a module cycle — the same mirror
+  // as clampFractureCells in lib/voronoiFracture.ts): a
+  // collection naming more bodies than the solver's body
+  // texture can hold is not a usable division. Without this
+  // gate a crafted payload passed parse with bodyCount > 256
+  // while the solver truncated to 256 bodies, leaving body
+  // indices in the cell texture whose GLSL body-texture
+  // reference (index + 0.5) / 256.0 exceeds 1.0 (#467).
+  if (bodyCount > 256) return null;
   if (!Array.isArray(c.cellCounts) || c.cellCounts.length !== bodyCount) return null;
   const cellCounts: number[] = [];
   for (const v of c.cellCounts) {

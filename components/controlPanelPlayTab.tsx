@@ -5,7 +5,7 @@ import { BreedingSection, ExpressionMap } from './controlPanelPlayTabGeneration'
 import { CsgSection, ExportSection, GraphSection, PromptDraftSection } from './controlPanelPlayTabGraph';
 import { Ki11BridgeSection, MidiSection, OscSection } from './controlPanelPlayTabIo';
 import { PerformanceSection, SimilaritySection, SourceEditorSection } from './controlPanelPlayTabRender';
-import { CleanOutputSection, ModulationSection, StageSection } from './controlPanelPlayTabStage';
+import { CleanOutputSection, StageSection } from './controlPanelPlayTabStage';
 import { HistorySection, StateCacheSection, XyPadSection } from './controlPanelPlayTabTools';
 import { WedgeSection } from './controlPanelPlayTabWedge';
 import { PipelineCanvasSection } from './controlPanelPipelineCanvasSection';
@@ -70,7 +70,11 @@ export const PlayTabContent: React.FC<ControlPanelContentProps> = (props) => (
         page's 環境 B12 pane (components/controlPanelDataSourceSection.tsx). */}
     {/* UI-RELOC-7 (2026-12-21): Point Cache moved to the settings
         page's 環境 B14 pane (components/controlPanelPointCacheSection.tsx). */}
-    <StateCacheSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
+    {/* UI-RELOC-9 (2026-12-21): State Cache stays here; only its
+        export-default parameter editors (the skinning / trail
+        config keys) moved to the settings page's 環境 B16 pane
+        (components/controlPanelSettingsStateCacheExport.tsx). */}
+    <StateCacheSection config={props.config} isPublicLibrary={props.isPublicLibrary} />
     <WedgeSection config={props.config} onApplyConfig={props.onApplyConfig} />
     {/* UI-RELOC-3 (2026-12-20): Designer moved to the settings
         page's 環境 B10 pane (components/controlPanelDesignerSection.tsx). */}
@@ -97,7 +101,8 @@ export const PlayTabContent: React.FC<ControlPanelContentProps> = (props) => (
     <Ki11BridgeSection config={props.config} updateConfig={props.updateConfig} isPublicLibrary={props.isPublicLibrary} />
     {/* UI-RELOC-4 (2026-12-20): Event Rules moved to the settings
         page's 環境 B11 pane (components/controlPanelEventRules.tsx). */}
-    <ModulationSection isPublicLibrary={props.isPublicLibrary} config={props.config} updateConfig={props.updateConfig} />
+    {/* UI-RELOC-10 (2026-12-22): Modulation moved to the settings
+        page's 環境 B17 pane (components/controlPanelSettingsModulation.tsx). */}
     <PerformanceSection config={props.config} onApplyConfig={props.onApplyConfig} onApplyConfigSilent={props.onApplyConfigSilent} />
     <ExportSection captureRef={props.pointCloudCaptureRef} config={props.config} updateConfig={props.updateConfig} />
     <CsgSection config={props.config} updateConfig={props.updateConfig} />

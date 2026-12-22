@@ -65,7 +65,7 @@ check('(1-1) declared anchors are unique', declared.size === M.ENV_ROWS.length);
 // group placement: anchor must sit in its declared `case 'sN':` block
 const renderStart = page.indexOf('const renderEnvGroup');
 const caseAt = (id) => page.indexOf(`case '${id}':`, renderStart);
-const bounds = ['s1', 's2', 's3', 'b4', 'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b5', 'b6'].map((id) => [id, caseAt(id)]);
+const bounds = ['s1', 's2', 's3', 'b4', 'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b15', 'b16', 'b17', 'b5', 'b6'].map((id) => [id, caseAt(id)]);
 const defaultAt = page.indexOf('default:', bounds[bounds.length - 1][1]);
 bounds.push(['b7', defaultAt]);
 const groupOfPos = (pos) => {
@@ -82,8 +82,8 @@ for (const row of M.ENV_ROWS) {
 
 // ---- 1-1 / 2-1 dynamic ------------------------------------------------
 const NON_CONFIG = M.ENV_ROWS.filter((r) => !r.configKey);
-check('(1-1) 21 non-config env rows are declared (S1 8 + S2 video 3 + S2 stream 1 + B4 1 + B6 1 + B8 1 + B9 1 + B10 1 + B11 1 + B12 1 + B13 1 + B14 1; B8 added by UI-RELOC-1, B9 by UI-RELOC-2, B10 by UI-RELOC-3, B11 by UI-RELOC-4, B12 by UI-RELOC-5, B13 by UI-RELOC-6, B14 by UI-RELOC-7, 2026-12-21)',
-  NON_CONFIG.length === 21, `count=${NON_CONFIG.length}`);
+check('(1-1) 24 non-config env rows are declared (S1 8 + S2 video 3 + S2 stream 1 + B4 1 + B6 1 + B8 1 + B9 1 + B10 1 + B11 1 + B12 1 + B13 1 + B14 1 + B15 1 + B16 1 + B17 1; B8 added by UI-RELOC-1, B9 by UI-RELOC-2, B10 by UI-RELOC-3, B11 by UI-RELOC-4, B12 by UI-RELOC-5, B13 by UI-RELOC-6, B14 by UI-RELOC-7, B15 by UI-RELOC-8, B16 by UI-RELOC-9, B17 by UI-RELOC-10, 2026-12-22)',
+  NON_CONFIG.length === 24, `count=${NON_CONFIG.length}`);
 const ANCHOR_QUERIES = {
   'env-deckMode': ['表示モード', 'Display mode'],
   'env-edgePins': ['辺のピン留め', 'Edge pinning'],
@@ -105,6 +105,9 @@ const ANCHOR_QUERIES = {
   'env-dataSource': ['データ発生源', 'Data Source'],
   'env-texturePack': ['質感パック', 'Texture Pack'],
   'env-pointCache': ['ポイントキャッシュ', 'Point Cache'],
+  'env-liveBridge': ['ライブ橋', 'Live Bridge'],
+  'env-stateCacheExport': ['状態キャッシュ', 'State Cache'],
+  'env-modulation': ['モジュレーション', 'Modulation'],
 };
 
 for (const lang of ['ja', 'en']) {

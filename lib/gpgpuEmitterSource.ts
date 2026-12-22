@@ -42,7 +42,7 @@
 import type { ParticleConfig } from '../types';
 import { curveAssetPaths } from './gpgpuCurveAssets';
 import { buildBitmapEmissionCloud, buildPathArcTable, samplePathAt } from './gpgpuEmissionSource';
-import { effectiveEmitterElements, emitterIndexForIndex, parseEmitterList, type EmitterListResolution, type GpgpuEmitterListElement } from './gpgpuEmitterList';
+import { birthEmitterElements, effectiveEmitterElements, emitterIndexForIndex, type EmitterListResolution, type GpgpuEmitterListElement } from './gpgpuEmitterList';
 import { resolveGraphShapePoints } from './gpgpuShapeGraph';
 import { sampleObjPointCloud } from './objMorph';
 import type { StateCacheData } from './gpgpuStateCache';
@@ -219,7 +219,8 @@ export function buildEmitterSourceClouds(
   // Elements), so a srcKind / srcRef a child inherits from
   // its parent supplies the child's cloud exactly as the
   // resolution's folded transform places it.
-  const elements = effectiveEmitterElements(parseEmitterList(config.gpgpuEmitters ?? ''));
+  // U3-6a: spawn elements are not birth emitters (resolveEmitterList).
+  const elements = effectiveEmitterElements(birthEmitterElements(config.gpgpuEmitters));
   elements.forEach((element, index) => {
     if (element.srcKind === 'shape' || index >= clouds.length) return;
     let cloud: Float32Array | null = null;

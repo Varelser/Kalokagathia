@@ -97,7 +97,7 @@ import type { WebGPUComputeState } from '../lib/webgpuCompute';
 import { FLUID_SIZE } from './gpgpuShaders';
 import { AUX_TEX_SIZE } from './gpgpuShaderAux';
 import { WW_TEX_SIZE } from './gpgpuShaderWhitewater';
-import { clampAuxDepth } from '../lib/auxChain';
+import { auxEffectiveDepth } from '../lib/auxChain';
 import { auxInheritAttrBakeStands, auxInheritSlotsEnabled, auxLineageEnabled } from '../lib/auxInherit';
 import { resolveAuxRulesLineage } from '../lib/appStateConfigNormalization';
 import {
@@ -175,6 +175,7 @@ import {
 import { liquidSolverActive } from '../lib/gpgpuLiquid';
 import { resolveGrainsCellSortActive } from '../lib/flip3dAtlasDowngrade';
 import { grainsPileActive } from '../lib/gpgpuGrains';
+import { pbfDensityEnabled } from '../lib/gpgpuPbfDensity';
 import { getMaxTextureImageUnits } from '../lib/gpuDiagnostics';
 import { clearLastAttrBakeExt, getLastAttrBake, getLastAttrBakeExt, setLastAttrBake, setLastAttrBakeExt } from '../lib/gpgpuGroupBridge';
 
@@ -760,6 +761,24 @@ export type GpgpuRuntimeRefs = {
     velB: THREE.WebGLRenderTarget;
   } | null>;
   wwPingIsA: MutableRefObject<boolean>;
+  // Whitewater separation (#465): the splash and mist pools'
+  // ping-pong pairs (fixed 64x64, same seeding as the foam
+  // pool). Allocated with the other pools; their passes run
+  // only while the separation key is on in 3D mode.
+  wwSplashRtRef: MutableRefObject<{
+    posA: THREE.WebGLRenderTarget;
+    posB: THREE.WebGLRenderTarget;
+    velA: THREE.WebGLRenderTarget;
+    velB: THREE.WebGLRenderTarget;
+  } | null>;
+  wwSplashPingIsA: MutableRefObject<boolean>;
+  wwMistRtRef: MutableRefObject<{
+    posA: THREE.WebGLRenderTarget;
+    posB: THREE.WebGLRenderTarget;
+    velA: THREE.WebGLRenderTarget;
+    velB: THREE.WebGLRenderTarget;
+  } | null>;
+  wwMistPingIsA: MutableRefObject<boolean>;
   aux2RtRef: MutableRefObject<AuxPoolTargets | null>;
   aux2PingIsA: MutableRefObject<boolean>;
   aux3RtRef: MutableRefObject<AuxPoolTargets | null>;
@@ -1220,6 +1239,20 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     velB: THREE.WebGLRenderTarget;
   } | null>(null);
   const wwPingIsA = useRef(true);
+  const wwSplashRtRef = useRef<{
+    posA: THREE.WebGLRenderTarget;
+    posB: THREE.WebGLRenderTarget;
+    velA: THREE.WebGLRenderTarget;
+    velB: THREE.WebGLRenderTarget;
+  } | null>(null);
+  const wwSplashPingIsA = useRef(true);
+  const wwMistRtRef = useRef<{
+    posA: THREE.WebGLRenderTarget;
+    posB: THREE.WebGLRenderTarget;
+    velA: THREE.WebGLRenderTarget;
+    velB: THREE.WebGLRenderTarget;
+  } | null>(null);
+  const wwMistPingIsA = useRef(true);
   const aux2RtRef = useRef<AuxPoolTargets | null>(null);
   const aux2PingIsA = useRef(true);
   const pyroGridRef = useRef<PyroGridTargets | null>(null);
@@ -1787,6 +1820,67 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       wwVelTex.dispose();
     }
 
+    // Whitewater separation pools (#465): the splash and mist
+    // pools — the same fixed 64x64 ping-pong shape and the
+    // same inactive seeding as the foam pool above, factored
+    // into a helper so the two pools cannot drift apart. Their
+    // passes run only while the separation key is on in 3D
+    // mode, so unused pools cost just the small targets.
+    const makeSeededWwPool = () => {
+      const posA = makeRT(WW_TEX_SIZE);
+      const posB = makeRT(WW_TEX_SIZE);
+      const velA = makeRT(WW_TEX_SIZE);
+      const velB = makeRT(WW_TEX_SIZE);
+      const count = WW_TEX_SIZE * WW_TEX_SIZE;
+      const posData = new Float32Array(count * 4);
+      const velData = new Float32Array(count * 4);
+      for (let i = 0; i < count; i++) {
+        posData[i * 4 + 3] = 10; // age: starts past any life → inactive
+        velData[i * 4 + 3] = 0; // life: 0 → inactive
+      }
+      const posTex = new THREE.DataTexture(posData, WW_TEX_SIZE, WW_TEX_SIZE, THREE.RGBAFormat, THREE.FloatType);
+      const velTex = new THREE.DataTexture(velData, WW_TEX_SIZE, WW_TEX_SIZE, THREE.RGBAFormat, THREE.FloatType);
+      posTex.needsUpdate = true;
+      velTex.needsUpdate = true;
+      const copyMat = new THREE.MeshBasicMaterial({ map: posTex });
+      // NoBlending for the same FIX13 reason as the foam pool.
+      copyMat.blending = THREE.NoBlending;
+      const copyMesh = new THREE.Mesh(copyGeo, copyMat);
+      copyScene.add(copyMesh);
+      gl.setRenderTarget(posA);
+      gl.render(copyScene, copyCam);
+      gl.setRenderTarget(posB);
+      gl.render(copyScene, copyCam);
+      copyMat.map = velTex;
+      copyMat.needsUpdate = true;
+      gl.setRenderTarget(velA);
+      gl.render(copyScene, copyCam);
+      gl.setRenderTarget(velB);
+      gl.render(copyScene, copyCam);
+      gl.setRenderTarget(null);
+      copyScene.remove(copyMesh);
+      copyMat.dispose();
+      posTex.dispose();
+      velTex.dispose();
+      return { posA, posB, velA, velB };
+    };
+    if (wwSplashRtRef.current) {
+      wwSplashRtRef.current.posA.dispose();
+      wwSplashRtRef.current.posB.dispose();
+      wwSplashRtRef.current.velA.dispose();
+      wwSplashRtRef.current.velB.dispose();
+    }
+    wwSplashRtRef.current = makeSeededWwPool();
+    wwSplashPingIsA.current = true;
+    if (wwMistRtRef.current) {
+      wwMistRtRef.current.posA.dispose();
+      wwMistRtRef.current.posB.dispose();
+      wwMistRtRef.current.velA.dispose();
+      wwMistRtRef.current.velB.dispose();
+    }
+    wwMistRtRef.current = makeSeededWwPool();
+    wwMistPingIsA.current = true;
+
     fluidRTARef.current?.dispose();
     fluidRTBRef.current?.dispose();
     fluidRTARef.current = makeFluidRT(FLUID_SIZE);
@@ -1820,6 +1914,18 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     registerGpuState('ww:posB', 'position', renderTargetBytes(wwPosB));
     registerGpuState('ww:velA', 'velocity', renderTargetBytes(wwVelA));
     registerGpuState('ww:velB', 'velocity', renderTargetBytes(wwVelB));
+    if (wwSplashRtRef.current) {
+      registerGpuState('wws:posA', 'position', renderTargetBytes(wwSplashRtRef.current.posA));
+      registerGpuState('wws:posB', 'position', renderTargetBytes(wwSplashRtRef.current.posB));
+      registerGpuState('wws:velA', 'velocity', renderTargetBytes(wwSplashRtRef.current.velA));
+      registerGpuState('wws:velB', 'velocity', renderTargetBytes(wwSplashRtRef.current.velB));
+    }
+    if (wwMistRtRef.current) {
+      registerGpuState('wwm:posA', 'position', renderTargetBytes(wwMistRtRef.current.posA));
+      registerGpuState('wwm:posB', 'position', renderTargetBytes(wwMistRtRef.current.posB));
+      registerGpuState('wwm:velA', 'velocity', renderTargetBytes(wwMistRtRef.current.velA));
+      registerGpuState('wwm:velB', 'velocity', renderTargetBytes(wwMistRtRef.current.velB));
+    }
     if (fluidRTARef.current) registerGpuState('fluid:a', 'field', renderTargetBytes(fluidRTARef.current));
     if (fluidRTBRef.current) registerGpuState('fluid:b', 'field', renderTargetBytes(fluidRTBRef.current));
     if (flipTransferRTRef.current) registerGpuState('flip:transfer', 'grid', renderTargetBytes(flipTransferRTRef.current));
@@ -1971,6 +2077,24 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       unregisterGpuState('ww:posB');
       unregisterGpuState('ww:velA');
       unregisterGpuState('ww:velB');
+      wwSplashRtRef.current?.posA.dispose();
+      wwSplashRtRef.current?.posB.dispose();
+      wwSplashRtRef.current?.velA.dispose();
+      wwSplashRtRef.current?.velB.dispose();
+      wwSplashRtRef.current = null;
+      unregisterGpuState('wws:posA');
+      unregisterGpuState('wws:posB');
+      unregisterGpuState('wws:velA');
+      unregisterGpuState('wws:velB');
+      wwMistRtRef.current?.posA.dispose();
+      wwMistRtRef.current?.posB.dispose();
+      wwMistRtRef.current?.velA.dispose();
+      wwMistRtRef.current?.velB.dispose();
+      wwMistRtRef.current = null;
+      unregisterGpuState('wwm:posA');
+      unregisterGpuState('wwm:posB');
+      unregisterGpuState('wwm:velA');
+      unregisterGpuState('wwm:velB');
       fluidRTARef.current?.dispose();
       fluidRTARef.current = null;
       fluidRTBRef.current?.dispose();
@@ -2427,7 +2551,10 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
   // nothing, depth 2 adds one pool, depth 3 two. Kept out of the
   // main runtime effect so raising the depth never reseeds the main
   // pool; a fresh chain pool simply starts fully inactive.
-  const auxDepth = clampAuxDepth(config.gpgpuAuxDepth);
+  // U3-6a: the spawn plan's level count on the spawn path; the
+  // legacy clampAuxDepth(gpgpuAuxDepth) (allocated by depth, whatever
+  // the modes) otherwise — lib/auxChain.ts auxEffectiveDepth.
+  const auxDepth = auxEffectiveDepth(config);
   useEffect(() => {
     disposeAuxPool(aux2RtRef.current, 'aux2');
     disposeAuxPool(aux3RtRef.current, 'aux3');
@@ -2622,6 +2749,13 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
   // them; the grid is then built with cell size = support
   // radius h (see grainsCellGrid's support argument).
   const grainsPileOn = grainsPileActive(config);
+  // PBF density constraint (#463 / D233): the density pass
+  // consumes the same cell sort and the shared lambda
+  // target, so its enable key is an allocation condition
+  // for both — with the pile off, PBF alone must still
+  // stand them up (previously neither was allocated for
+  // PBF, and the pass was skipped silently).
+  const pbfDensityOn = pbfDensityEnabled(config);
   // Liquid solver (stage 6, L1-2): the DFSPH neighbour
   // search has no scan fallback, so while the solver is
   // enabled the sort pool must stand even when neither the
@@ -2630,7 +2764,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
   // targets and skips the solve. With the solver off this
   // condition is the pre-stage-6 one verbatim.
   const liquidOn = liquidSolverActive(config);
-  const grainsCellOn = resolveGrainsCellSortActive(config, getMaxTextureImageUnits()) || grainsPileOn || liquidOn;
+  const grainsCellOn = resolveGrainsCellSortActive(config, getMaxTextureImageUnits()) || grainsPileOn || liquidOn || pbfDensityOn;
   useEffect(() => {
     grainsSortRTARef.current?.dispose();
     grainsSortRTARef.current = null;
@@ -2656,9 +2790,13 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
 
   // Grains pile targets (Stage C): the lambda target of the
   // density solve and the pile-start position snapshot the
-  // friction term prices vel_now against. Allocated only while
-  // the pile plan is active, in the same dedicated-effect
-  // discipline as the sort pool above.
+  // friction term prices vel_now against. The snapshot is
+  // the pile's alone, but the lambda target is shared with
+  // the PBF density pass, so it stands while either plan
+  // is active (#463 / D233); the snapshot still stands
+  // only while the pile plan is active. Same
+  // dedicated-effect discipline as the sort pool above.
+  const grainsLambdaOn = grainsPileOn || pbfDensityOn;
   useEffect(() => {
     grainsLambdaRTRef.current?.dispose();
     grainsLambdaRTRef.current = null;
@@ -2666,13 +2804,15 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     grainsPileBaseRTRef.current = null;
     unregisterGpuState('grains:lambda');
     unregisterGpuState('grains:pileBase');
-    if (!grainsPileOn) return;
+    if (!grainsLambdaOn) return;
     grainsLambdaRTRef.current = makeRT(texSize);
-    grainsPileBaseRTRef.current = makeRT(texSize);
     // CAND43-PREMISE-ACCOUNTING (M1): the pile solve's lambda
     // target and pile-start snapshot.
     registerGpuState('grains:lambda', 'solver-state', renderTargetBytes(grainsLambdaRTRef.current));
-    registerGpuState('grains:pileBase', 'solver-state', renderTargetBytes(grainsPileBaseRTRef.current));
+    if (grainsPileOn) {
+      grainsPileBaseRTRef.current = makeRT(texSize);
+      registerGpuState('grains:pileBase', 'solver-state', renderTargetBytes(grainsPileBaseRTRef.current));
+    }
     return () => {
       grainsLambdaRTRef.current?.dispose();
       grainsLambdaRTRef.current = null;
@@ -2681,7 +2821,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       unregisterGpuState('grains:lambda');
       unregisterGpuState('grains:pileBase');
     };
-  }, [gl, texSize, grainsPileOn]);
+  }, [gl, texSize, grainsPileOn, grainsLambdaOn]);
 
   // Vellum tear state pool (Phase AR): a texSize ping-pong pair
   // holding link survival (.r = right link, .g = up link) and,
@@ -4376,6 +4516,10 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     auxPingIsA,
     wwRtRef,
     wwPingIsA,
+    wwSplashRtRef,
+    wwSplashPingIsA,
+    wwMistRtRef,
+    wwMistPingIsA,
     aux2RtRef,
     aux2PingIsA,
     aux3RtRef,

@@ -8,8 +8,8 @@ import { MIDI_CLOCK_DIVISIONS, MidiClockTracker, SEQUENCE_SYNC_SOURCES, loadMidi
 import { INITIAL_LINK_STATE, LinkSyncClient, type LinkBridgeState } from '../lib/linkSync';
 import { MidiOutputEngine, loadMidiOutputSettings, saveMidiOutputSettings, type MidiOutputPortLike, type MidiOutputSettings } from '../lib/midiOutput';
 import { DEFAULT_OSC_BRIDGE_URL, describeOscTarget, isValidOscAddress, loadOscAssignments, oscValueToRatio, resolveOscAssignment, saveOscAssignments, scaleOscValue, type OscAssignment, type OscTarget } from '../lib/oscControl';
-import { isValidBridgeChannel, type BridgeAssignment, type BridgeSinkKind } from '../lib/bridgeProtocol';
-import { DEFAULT_KI11_BRIDGE_URL, Ki11BridgeClient, loadKi11Assignments, meshConfigKeyForTarget, saveKi11Assignments, validateKi11Assignments, type Ki11BridgeState } from '../lib/ki11Bridge';
+import { type BridgeAssignment } from '../lib/bridgeProtocol';
+import { Ki11BridgeClient, getKi11AssignmentsState, getKi11BridgeUrl, meshConfigKeyForTarget, subscribeKi11Assignments, subscribeKi11BridgeUrl, type Ki11BridgeState } from '../lib/ki11Bridge';
 import { MESH_OBJ_TEXT_MAX_CHARS } from '../lib/csgMeshImport';
 import type { PyroSeedOptions } from '../lib/stateCacheGridPackage';
 import { noteModulationMidiTrigger } from '../lib/modulation';
@@ -939,9 +939,6 @@ const KI11_PYRO_SEED_OPTIONS: PyroSeedOptions = {
   temperatureScale: 300,
 };
 
-const KI11_MESH_TARGETS = ['operand-a', 'operand-b'] as const;
-const KI11_GRID_TARGET_OPTIONS = ['density', 'pyro'] as const;
-
 export const Ki11BridgeSection: React.FC<{
   config: ControlPanelContentProps['config'];
   updateConfig: ControlPanelContentProps['updateConfig'];
@@ -949,15 +946,15 @@ export const Ki11BridgeSection: React.FC<{
 }> = ({ config, updateConfig, isPublicLibrary }) => {
   const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
   const t = useT();
-  const [bridgeUrl, setBridgeUrl] = React.useState(DEFAULT_KI11_BRIDGE_URL);
+  // UI-RELOC-8 (2026-12-21): the bridge address and the channel
+  // assignments are this section's setting values and moved to the
+  // settings page (env B15 pane). They live in the single stores in
+  // lib/ki11Bridge, and this section — the operation surface —
+  // reads the same stores: connection, per-channel status, bridge
+  // events and mesh sending stay here, unchanged.
+  const bridgeUrl = React.useSyncExternalStore(subscribeKi11BridgeUrl, getKi11BridgeUrl, getKi11BridgeUrl);
+  const assignments = React.useSyncExternalStore(subscribeKi11Assignments, getKi11AssignmentsState, getKi11AssignmentsState).table;
   const [snapshot, setSnapshot] = React.useState<Ki11BridgeState | null>(null);
-  const [initialLoad] = React.useState(() =>
-    loadKi11Assignments(typeof window !== 'undefined' ? window.localStorage : undefined),
-  );
-  const [assignments, setAssignments] = React.useState<BridgeAssignment[]>(initialLoad.table);
-  const [channelInput, setChannelInput] = React.useState('/csg/operand-a');
-  const [sinkKind, setSinkKind] = React.useState<BridgeSinkKind>('csg-mesh');
-  const [sinkTarget, setSinkTarget] = React.useState<string>('operand-a');
   const [error, setError] = React.useState('');
 
   const writeRef = React.useRef(write);
@@ -975,9 +972,16 @@ export const Ki11BridgeSection: React.FC<{
         writeRef.current(configKey, objText.slice(0, MESH_OBJ_TEXT_MAX_CHARS));
       },
     };
-    client.setAssignments(initialLoad.table);
+    client.setAssignments(getKi11AssignmentsState().table);
     clientRef.current = client;
   }
+
+  // Assignment edits made on the settings page reach the live
+  // client through the same single store (the section's own
+  // applyAssignments used to push them from here).
+  React.useEffect(() => {
+    clientRef.current?.setAssignments(assignments);
+  }, [assignments]);
 
   React.useEffect(
     () => () => {
@@ -1004,30 +1008,6 @@ export const Ki11BridgeSection: React.FC<{
     clientRef.current?.stop();
   };
 
-  const applyAssignments = (next: BridgeAssignment[]) => {
-    const validated = validateKi11Assignments(next);
-    setAssignments(validated.table);
-    saveKi11Assignments(window.localStorage, validated.table);
-    clientRef.current?.setAssignments(validated.table);
-  };
-
-  const addAssignment = () => {
-    if (!isValidBridgeChannel(channelInput)) {
-      setError(t('play.io.ki11InvalidChannel'));
-      return;
-    }
-    if (assignments.some((a) => a.channel === channelInput)) {
-      setError(t('play.io.ki11DuplicateChannel'));
-      return;
-    }
-    setError('');
-    applyAssignments([...assignments, { channel: channelInput, sink: { kind: sinkKind, target: sinkTarget } }]);
-  };
-
-  const removeAssignment = (index: number) => {
-    applyAssignments(assignments.filter((_, i) => i !== index));
-  };
-
   const sendMesh = (row: BridgeAssignment) => {
     const key = meshConfigKeyForTarget(row.sink.target);
     const text = key ? String(configRef.current[key] ?? '') : '';
@@ -1039,9 +1019,6 @@ export const Ki11BridgeSection: React.FC<{
     if (result && !result.ok) setError(result.error ?? '');
   };
 
-  const selectClass =
-    'w-full bg-white/5 border border-white/10 rounded px-2 py-2 text-xs outline-none focus:border-white/40';
-  const targetOptions = sinkKind === 'csg-mesh' ? KI11_MESH_TARGETS : KI11_GRID_TARGET_OPTIONS;
   const recentEvents = (snapshot?.events ?? []).slice(-8).reverse();
 
   return (
@@ -1053,12 +1030,7 @@ export const Ki11BridgeSection: React.FC<{
       {!connected && (
         <div className="space-y-2">
           <div className="grid grid-cols-[1fr_auto] gap-2">
-            <input
-              value={bridgeUrl}
-              onChange={(event) => setBridgeUrl(event.target.value)}
-              className={selectClass}
-              aria-label={t('play.io.ki11BridgeUrlLabel')}
-            />
+            <p className="font-mono text-xs text-white/60 px-2 py-2">{bridgeUrl}</p>
             <button
               onClick={connect}
               className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors"
@@ -1083,50 +1055,6 @@ export const Ki11BridgeSection: React.FC<{
       {error && connected && <p className="text-[11px] text-red-300/80 mb-2">{error}</p>}
 
       <div className="space-y-3">
-        <div className="grid grid-cols-[1fr_auto] gap-2">
-          <input
-            value={channelInput}
-            onChange={(event) => setChannelInput(event.target.value)}
-            className={selectClass}
-            aria-label={t('play.io.ki11ChannelLabel')}
-            placeholder="/csg/operand-a"
-          />
-          <button
-            onClick={addAssignment}
-            disabled={isPublicLibrary}
-            className="px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors disabled:opacity-40"
-          >
-            {t('play.io.ki11AddAssignment')}
-          </button>
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          <select
-            value={sinkKind}
-            onChange={(event) => {
-              const kind = event.target.value as BridgeSinkKind;
-              setSinkKind(kind);
-              setSinkTarget(kind === 'csg-mesh' ? 'operand-a' : 'density');
-            }}
-            className={selectClass}
-          >
-            <option value="csg-mesh" className="bg-neutral-900">{t('play.io.ki11SinkKindMesh')}</option>
-            <option value="grid-package" className="bg-neutral-900">{t('play.io.ki11SinkKindGrid')}</option>
-          </select>
-          <select value={sinkTarget} onChange={(event) => setSinkTarget(event.target.value)} className={selectClass}>
-            {targetOptions.map((target) => (
-              <option key={target} value={target} className="bg-neutral-900">
-                {target}
-              </option>
-            ))}
-          </select>
-        </div>
-        {initialLoad.dropped.length > 0 && (
-          <p className="text-[11px] text-amber-200/70">
-            {t('play.io.ki11DroppedRows', {
-              rows: initialLoad.dropped.map((d) => d.reason).join(', '),
-            })}
-          </p>
-        )}
         {assignments.length > 0 && (
           <ul className="space-y-1.5">
             {assignments.map((row, index) => {
@@ -1153,13 +1081,6 @@ export const Ki11BridgeSection: React.FC<{
                           {t('play.io.ki11SendMesh')}
                         </button>
                       )}
-                      <button
-                        onClick={() => removeAssignment(index)}
-                        disabled={isPublicLibrary}
-                        className="text-white/35 hover:text-white/80 text-[10px] uppercase tracking-widest disabled:opacity-40"
-                      >
-                        {t('settings.delete')}
-                      </button>
                     </span>
                   </div>
                   {status && (
@@ -1206,7 +1127,6 @@ export const Ki11BridgeSection: React.FC<{
             </ul>
           </div>
         )}
-        {isPublicLibrary && <p className="text-[11px] text-white/35">{t('play.io.publicBuildNoAssignments')}</p>}
       </div>
     </section>
   );

@@ -244,7 +244,10 @@ check('4: applyModulation returns the config itself when disabled or routeless',
 // ---- (+) editor wiring (source pins) ---------------------------------------
 {
   const tracksPanel = readFileSync(join(ROOT, 'components/controlPanelSequenceTracks.tsx'), 'utf8');
-  const playStage = readFileSync(join(ROOT, 'components/controlPanelPlayTabStage.tsx'), 'utf8');
+  // UI-RELOC-10 (2026-12-22): the modulation editor moved to
+  // the settings page's env B17 pane file; the wiring pins below
+  // read it there (same assertions, new home).
+  const playStage = readFileSync(join(ROOT, 'components/controlPanelSettingsModulation.tsx'), 'utf8');
   const custom = readFileSync(join(ROOT, 'components/controlPanelGlobalDisplayGpgpuForcesCustom.tsx'), 'utf8');
   check('wiring: tracks panel writes the config key and never the store setter',
     tracksPanel.includes("updateConfig('sequenceTracks', serializeSequenceTracks") && !tracksPanel.includes('setSequenceTracks('));

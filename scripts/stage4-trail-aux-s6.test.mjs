@@ -218,16 +218,16 @@ check('history recording and uniform sync skip an empty ring',
   && visualSrc.includes('if (config.gpgpuTubeEnabled && trailRTs.length > 0)'));
 const passesSrc = read('components/gpgpuSimulationPasses.ts');
 check('passes run at auxMode none while trail-driven, with mode id 6 and the resolved trail life',
-  passesSrc.includes("if (config.gpgpuAuxMode === 'none' && !trailDriven) return;")
-  && passesSrc.includes("? TRAIL_AUX_MODE_ID\n    : (AUX_MODE_IDS[config.gpgpuAuxMode] ?? 0);")
-  && passesSrc.includes('velU.uAuxLife.value = trailDriven ? resolveTrailAuxLifeSeconds(config) : config.gpgpuAuxLife;')
+  passesSrc.includes("if (level1.mode === 'none' && !trailDriven) return;")
+  && passesSrc.includes("? TRAIL_AUX_MODE_ID\n    : (AUX_MODE_IDS[level1.mode] ?? 0);")
+  && passesSrc.includes('velU.uAuxLife.value = trailDriven ? resolveTrailAuxLifeSeconds(config) : level1.life;')
   && passesSrc.includes('velU.uTrailEmitInterval.value = resolveTrailEmitInterval(config.gpgpuTrailEmitInterval);'));
 const sceneSrc = read('components/sceneGpgpuSystem.tsx');
 check('scene runs the Aux block while trail-driven at auxMode none',
-  sceneSrc.includes("(config.gpgpuAuxMode !== 'none' || trailAuxActive(config)) && auxRtRef.current"));
+  sceneSrc.includes("(auxLevelMode(config, 1) !== 'none' || trailAuxActive(config)) && auxRtRef.current"));
 const outputsSrc = read('components/gpgpuRenderOutputs.tsx');
 check('the Aux pool point draw mounts while trail-driven (the trail draw)',
-  outputsSrc.includes("(config.gpgpuAuxMode !== 'none' || trailAuxActive(config)) && ("));
+  outputsSrc.includes("(auxLevelMode(config, 1) !== 'none' || trailAuxActive(config)) && ("));
 const assetsSrc = read('components/useGpgpuSimulationAssets.ts');
 check('simulation assets follow the trail variant and own the emit uniforms',
   assetsSrc.includes('trail: trailAuxActive(config)')

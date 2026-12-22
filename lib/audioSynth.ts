@@ -2,10 +2,13 @@ import type { ParticleConfig } from '../types';
 import { normalizeSynthPattern, resolveSynthSemitoneOffset } from './appState';
 import type { SynthEngine } from './audioControllerTypes';
 import {
+  applyEventRuleParameterAction,
+  createEventRuleEvaluationLog,
   dispatchEventRuleActions,
   evaluateEventRules,
   evaluatePredicateTransitions,
   loadEventRules,
+  sharedEventRuleState,
   type SynthNoteAction,
 } from './eventRules';
 
@@ -142,9 +145,16 @@ function fireEventRulesAtStepBoundary(
       step: stepIndex,
       beat: stepIndex,
     };
+    // #466: one evaluation log per step boundary, so competing
+    // set-parameter writes are rejected step-wide (beat /
+    // pattern-boundary / predicate share the log).
+    const evalLog = createEventRuleEvaluationLog();
     const fire = (type: 'beat' | 'pattern-boundary') => {
-      dispatchEventRuleActions(evaluateEventRules(rules, { type, step: stepIndex }, ctx), {
+      dispatchEventRuleActions(evaluateEventRules(rules, { type, step: stepIndex }, ctx, sharedEventRuleState, evalLog), {
         synthNote: (action) => { performSynthNoteAction(synth, nextConfig, action); },
+        // #466: this site owns no config setter; set-parameter
+        // routes through the sink the audio controller registers.
+        setParameter: (action) => { applyEventRuleParameterAction(action); },
       });
     };
     fire('beat');
@@ -153,12 +163,16 @@ function fireEventRulesAtStepBoundary(
     // boundary and fire on the rising edge of their condition only.
     // With no predicate rules the transition map stays empty and
     // nothing fires — the legacy behaviour.
-    const transitions = evaluatePredicateTransitions(rules, ctx, predicateTruthState);
+    const transitions = evaluatePredicateTransitions(rules, ctx, predicateTruthState, sharedEventRuleState, evalLog);
     predicateTruthState = transitions.next;
     if (transitions.actions.length > 0) {
       dispatchEventRuleActions(transitions.actions, {
         synthNote: (action) => { performSynthNoteAction(synth, nextConfig, action); },
+        setParameter: (action) => { applyEventRuleParameterAction(action); },
       });
+    }
+    for (const d of evalLog.diagnostics) {
+      console.warn(`[eventRules] rejected competing set-parameter write to ${d.key} from rule ${d.ruleId} (first write in this step stands)`);
     }
   } catch {
     // Rules are an add-on: a storage / evaluation failure must

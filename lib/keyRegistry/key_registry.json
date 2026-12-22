@@ -3,16 +3,16 @@
   "productVersion": "2.51.0",
   "generatedFrom": "/home/hatch/workspace/monosphere-audit/project",
   "generatedAt": "2026-11-30T05:35:34.852Z",
-  "keyCount": 2040,
+  "keyCount": 2051,
   "legacyFingerprint": {
     "algorithm": "sha256(sorted keys joined by newline)",
-    "value": "3b8507db0471288ac1f14bbdc287ca4852644c511d335e828869cf31e2463fae",
+    "value": "c4e369dfacbc769f3b4181ab5e1e1f0e1cd4c4a82d1d5867ca3c3bff768eead5",
     "expected": "070276b5010e62393d1d5cc4cb6fe6645a4d134a706b826327209afd9e0974c1",
     "match": true
   },
   "counts": {
-    "inDefaults": 2022,
-    "inTypes": 2022,
+    "inDefaults": 2033,
+    "inTypes": 2033,
     "inArrayKeys": 62,
     "tier1Candidates": 199,
     "solverKeys": 201
@@ -59024,6 +59024,314 @@
       "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
     },
     {
+      "key": "gpgpuWhitewaterMistAmount",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 1.0,
+      "defaultRaw": "1.0",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0,
+        "max": 2,
+        "step": 0.05
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Whitewater Mist Amount",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuWhitewaterMistEnabled",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "boolean",
+      "tsType": "boolean",
+      "default": true,
+      "defaultRaw": "true",
+      "defaultKind": "boolean",
+      "unit": null,
+      "range": null,
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "toggle",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": null,
+        "label": null,
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal"
+    },
+    {
+      "key": "gpgpuWhitewaterMistLife",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 4.0,
+      "defaultRaw": "4.0",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0.1,
+        "max": 10,
+        "step": 0.1
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Whitewater Mist Life",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuWhitewaterMistSize",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 3.4,
+      "defaultRaw": "3.4",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0.4,
+        "max": 8,
+        "step": 0.1
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Whitewater Mist Size",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuWhitewaterMistThreshold",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 2.2,
+      "defaultRaw": "2.2",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0.02,
+        "max": 6,
+        "step": 0.01
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Whitewater Mist Threshold",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuWhitewaterSeparationEnabled",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "boolean",
+      "tsType": "boolean",
+      "default": false,
+      "defaultRaw": "false",
+      "defaultKind": "boolean",
+      "unit": null,
+      "range": null,
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "toggle",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": null,
+        "label": null,
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal"
+    },
+    {
       "key": "gpgpuWhitewaterSize",
       "canonicalPath": null,
       "inLegacyFingerprint": true,
@@ -59056,6 +59364,266 @@
         "disclosureTierConfidence": "heuristic",
         "tab": "global",
         "label": "Whitewater Size",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuWhitewaterSplashAmount",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 1.0,
+      "defaultRaw": "1.0",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0,
+        "max": 2,
+        "step": 0.05
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Whitewater Splash Amount",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuWhitewaterSplashEnabled",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "boolean",
+      "tsType": "boolean",
+      "default": true,
+      "defaultRaw": "true",
+      "defaultKind": "boolean",
+      "unit": null,
+      "range": null,
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "toggle",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": null,
+        "label": null,
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal"
+    },
+    {
+      "key": "gpgpuWhitewaterSplashLife",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 1.1,
+      "defaultRaw": "1.1",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0.1,
+        "max": 3,
+        "step": 0.05
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Whitewater Splash Life",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuWhitewaterSplashSize",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 1.3,
+      "defaultRaw": "1.3",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0.4,
+        "max": 4,
+        "step": 0.1
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Whitewater Splash Size",
+        "aliases": [],
+        "keywords": []
+      },
+      "lifecycle": {
+        "addedIn": null,
+        "deprecatedIn": null,
+        "replacedBy": null,
+        "transform": null
+      },
+      "sources": {
+        "defaultsFile": "appStateDefaultGpgpu.ts",
+        "typesFile": "configGpgpu.ts",
+        "inDefaults": true,
+        "inTypes": true,
+        "inArrayKeys": false
+      },
+      "reviewPriority": "P2",
+      "defaultSource": "static_literal",
+      "rangeSource": "lib/parameterCatalog.ts PARAMETER_CATALOG (製品のパネル用カタログ)"
+    },
+    {
+      "key": "gpgpuWhitewaterSplashThreshold",
+      "canonicalPath": null,
+      "inLegacyFingerprint": true,
+      "tier": "unclassified",
+      "module": "gpgpu",
+      "moduleConfidence": "heuristic",
+      "type": "number",
+      "tsType": "number",
+      "default": 1.2,
+      "defaultRaw": "1.2",
+      "defaultKind": "number",
+      "unit": null,
+      "range": {
+        "min": 0.02,
+        "max": 4,
+        "step": 0.01
+      },
+      "persistence": {
+        "storageType": "scalar",
+        "legacyStringEmptyDefault": false,
+        "policy": "config_first_ls_fallback",
+        "emptySentinel": null,
+        "emptySentinelConfirmed": false
+      },
+      "gpu": null,
+      "affects": [],
+      "ui": {
+        "control": "slider",
+        "disclosureTier": 2,
+        "disclosureTierConfidence": "heuristic",
+        "tab": "global",
+        "label": "Whitewater Splash Threshold",
         "aliases": [],
         "keywords": []
       },

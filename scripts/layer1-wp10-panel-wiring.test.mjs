@@ -3,7 +3,8 @@
 // the phase-A / phase-B grammars wired into the existing
 // panels.
 //
-// (1) Modulation (components/controlPanelPlayTabStage.tsx):
+// (1) Modulation (components/controlPanelSettingsModulation.tsx,
+//     moved from controlPanelPlayTabStage.tsx in UI-RELOC-10):
 //     the 'uparam' source kind is selectable in the route
 //     source list and in an expression's wrapped-input list,
 //     its select value round-trips through parseSource /
@@ -74,7 +75,7 @@ const U = await load('lib/presetReuseUnits.ts');
 const C = await load('lib/appStateConfig.ts');
 
 // ---- (1) modulation panel wiring -------------------------------
-const stage = read('components/controlPanelPlayTabStage.tsx');
+const stage = read('components/controlPanelSettingsModulation.tsx');
 
 check('modulation panel reads the declarations store',
   stage.includes("from '../lib/userParameters'")

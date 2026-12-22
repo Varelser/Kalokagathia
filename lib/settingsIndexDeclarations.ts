@@ -47,12 +47,15 @@ export const EXTENSION_WORDS: string[] = ['拡張', 'extension', 'プラグイ�
  */
 export const PENDING_SOLVER_PREFIXES: string[] = ['gpgpuMpm'];
 
-/** ソルバではないと実測で確認した、10 キー以上の prefix（2026-12-18、DEFAULT_CONFIG 実測）。 */
+/** ソルバではないと実測で確認した、10 キー以上の prefix（2026-12-18、DEFAULT_CONFIG 実測）。
+ * 'gpgpuWhitewater' は #465（2026-12-21、二次要素の分離）で splash／mist の
+ * 分離キー 11 件が加わり 16 キーに達したため追加した。whitewater は
+ * ソルバ入口を持たない描画系の集団であり、ソルバではない。 */
 export const CONFIRMED_NON_SOLVER_PREFIXES: string[] = [
   'gpgpuAge', 'gpgpuAttr', 'gpgpuAux', 'gpgpuAux2', 'gpgpuCrowd', 'gpgpuEmit', 'gpgpuEmitter',
   'gpgpuGeom', 'gpgpuGrad', 'gpgpuGroup', 'gpgpuLight', 'gpgpuMask', 'gpgpuMetaball',
   'gpgpuMorph', 'gpgpuObj', 'gpgpuParticle', 'gpgpuPbr', 'gpgpuSdf', 'gpgpuShadow',
-  'gpgpuSmooth', 'gpgpuSplat', 'gpgpuSprite', 'gpgpuSpawn', 'gpgpuStrand', 'gpgpuTerrain', 'gpgpuWind',
+  'gpgpuSmooth', 'gpgpuSplat', 'gpgpuSprite', 'gpgpuSpawn', 'gpgpuStrand', 'gpgpuTerrain', 'gpgpuWhitewater', 'gpgpuWind',
 ];
 
 /** 分類が必要な prefix のキー数しきい値。 */

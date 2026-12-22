@@ -80,7 +80,7 @@ check('A3 b9 case renders KeyboardShortcutsSection', b9Block.includes('<Keyboard
 check("A3 nav lists 'b9' right after 'b8'",
   // UI-RELOC-3 (2026-12-20): 'b10' now sits between 'b9' and 'b5'.
   // UI-RELOC-6 (2026-12-21): 'b13' now sits between 'b12' and 'b5'.
-  /ENV_GROUP_IDS[^;]*'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b5'/.test(settingsPage));
+  /ENV_GROUP_IDS[^;]*'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b15', 'b16', 'b17', 'b5'/.test(settingsPage));
 check('A3 settings page summary and title wire b9 strings',
   settingsPage.includes("t('settings.b9Summary')") && settingsPage.includes("b9: 'settings.b9Title'"));
 

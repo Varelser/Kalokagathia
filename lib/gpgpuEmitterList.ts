@@ -205,6 +205,45 @@ export interface GpgpuEmitterListElement {
   /** True: the effective weight is weight x the light
    *  unit's intensity. */
   weightFromLight: boolean;
+  /** Spawn level definition (U3-6a). Present only when a
+   *  valid spawn object was authored. An element with a
+   *  spawn is an Aux-chain LEVEL, not a birth emitter: it
+   *  is excluded from the birth band entirely
+   *  (resolveEmitterList) and serialised with weight 0. */
+  spawn?: GpgpuEmitterSpawnDef;
+}
+
+/** Spawn level mode (U3-6a): the ParticleConfig gpgpuAuxMode
+ *  union as authored, 'none' included. A spawn whose mode is
+ *  'none' (or an unknown string, sanitised to 'none' by
+ *  parse) is an INACTIVE level — skipped at plan resolution,
+ *  no issue reported. */
+export type GpgpuEmitterSpawnMode = ParticleConfig['gpgpuAuxMode'];
+
+/** Spawn emission shape (the AuxEmitShape union, defined
+ *  locally so this module never imports lib/auxChain —
+ *  auxChain imports this module). */
+export type GpgpuEmitterSpawnEmitShape = ParticleConfig['gpgpuAuxEmitShape'];
+
+/** One spawn level's parameters: AuxLevelParams minus
+ *  level / salt, plus the `from` source reference. */
+export interface GpgpuEmitterSpawnDef {
+  /** Id of the element this level spawns from. Absent =
+   *  level 1 (watches the main pool). */
+  from?: string;
+  mode: GpgpuEmitterSpawnMode;
+  intensity: number;
+  life: number;
+  speed: number;
+  size: number;
+  gravityScale: number;
+  drag: number;
+  curl: number;
+  emitRate: number;
+  emitShape: GpgpuEmitterSpawnEmitShape;
+  emitSpread: number;
+  /** '' = inherit (see AuxLevelParams.color). */
+  color: string;
 }
 
 /** A resolved emitter: the placement law plus the band and
@@ -286,6 +325,44 @@ function isEmitShape(value: unknown): value is GpgpuEmitShape {
   return typeof value === 'string' && (EMIT_SHAPES as readonly string[]).includes(value);
 }
 
+const SPAWN_MODES: readonly GpgpuEmitterSpawnMode[] = [
+  'none', 'deathBurst', 'bounceSplash', 'sparkTrail', 'birthBurst', 'ruleSpawn', 'emit',
+];
+const SPAWN_EMIT_SHAPES: readonly GpgpuEmitterSpawnEmitShape[] = ['sphere', 'cone', 'disc', 'point'];
+
+/**
+ * Defensive parse of one spawn object (U3-6a). Never throws.
+ * Numbers fall back to the appStateDefaultGpgpu level-1 Aux
+ * defaults (intensity 1, life 0.75, speed 26, size 1.1,
+ * gravityScale 1, drag 0, curl 0, emitRate 30, emitSpread
+ * 0.5); an unknown / non-string mode is sanitised to 'none'
+ * (an inactive level — no new issue kind), an unknown
+ * emitShape to 'sphere', a non-string colour to ''. `from`
+ * is kept only when it is a string.
+ */
+function parseSpawnDef(d: Record<string, unknown>): GpgpuEmitterSpawnDef {
+  const spawn: GpgpuEmitterSpawnDef = {
+    mode: typeof d.mode === 'string' && (SPAWN_MODES as readonly string[]).includes(d.mode)
+      ? d.mode as GpgpuEmitterSpawnMode
+      : 'none',
+    intensity: finiteOr(d.intensity, 1),
+    life: finiteOr(d.life, 0.75),
+    speed: finiteOr(d.speed, 26),
+    size: finiteOr(d.size, 1.1),
+    gravityScale: finiteOr(d.gravityScale, 1),
+    drag: finiteOr(d.drag, 0),
+    curl: finiteOr(d.curl, 0),
+    emitRate: finiteOr(d.emitRate, 30),
+    emitShape: typeof d.emitShape === 'string' && (SPAWN_EMIT_SHAPES as readonly string[]).includes(d.emitShape)
+      ? d.emitShape as GpgpuEmitterSpawnEmitShape
+      : 'sphere',
+    emitSpread: finiteOr(d.emitSpread, 0.5),
+    color: typeof d.color === 'string' ? d.color : '',
+  };
+  if (typeof d.from === 'string') spawn.from = d.from;
+  return spawn;
+}
+
 /** Hierarchy id shape (the GROUP_ID_RE form): a short
  *  label of letters, digits, '.', '_' or '-'. */
 const EMITTER_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
@@ -359,6 +436,15 @@ export function parseEmitterList(data: string | undefined): GpgpuEmitterListElem
     if (typeof d.parentId === 'string' && EMITTER_ID_RE.test(d.parentId) && d.parentId !== el.id) {
       el.parentId = d.parentId;
     }
+    // Spawn (U3-6a): attached only when a plain object was
+    // authored, so JSON of spawn-less elements is unchanged.
+    // A non-object spawn (null / array / scalar) is invalid:
+    // the element carries NO spawn property (it stays a
+    // birth emitter), while the presence record below still
+    // lists the authored 'spawn' key (Object.keys(d)).
+    if (d.spawn !== null && typeof d.spawn === 'object' && !Array.isArray(d.spawn)) {
+      el.spawn = parseSpawnDef(d.spawn as Record<string, unknown>);
+    }
     authoredFieldsByElement.set(el, new Set(Object.keys(d)));
     out.push(el);
   }
@@ -388,6 +474,13 @@ export function emitterElementToAuthoredRecord(el: GpgpuEmitterListElement): Rec
       && key !== 'shape' && key !== 'id' && key !== 'parentId'
       && !authored.has(key)) continue;
     out[key] = Array.isArray(value) ? [...value] : value;
+  }
+  // Spawn (U3-6a): the spawn object is copied (detached) and
+  // a spawn element is always written with weight 0 — it is
+  // an Aux level, never part of the birth band.
+  if (el.spawn !== undefined) {
+    out.spawn = { ...el.spawn };
+    out.weight = 0;
   }
   return out;
 }
@@ -432,9 +525,16 @@ export function withAuthoredField<K extends keyof GpgpuEmitterListElement>(
  *  without any parentId serialises byte for byte as before. */
 export function serializeEmitterList(elements: ReadonlyArray<GpgpuEmitterListElement>): string {
   if (elements.length === 0) return '';
-  return JSON.stringify(elements.map((el) => (
-    el.parentId !== undefined ? emitterElementToAuthoredRecord(el) : el
-  )));
+  return JSON.stringify(elements.map((el) => {
+    // Spawn (U3-6a): a spawn element is written with weight 0
+    // in both forms (the authored record applies the rule
+    // itself; the full-field form overrides it in place, so
+    // the key order is unchanged).
+    if (el.parentId !== undefined || el.spawn !== undefined) {
+      return el.parentId !== undefined ? emitterElementToAuthoredRecord(el) : { ...el, weight: 0 };
+    }
+    return el;
+  }));
 }
 
 /** One element's placement law (the GpgpuEmitterDef form
@@ -622,6 +722,140 @@ export function validateEmitterHierarchy(
     }
   });
   return problems;
+}
+
+// ── Spawn levels (U3-6a) ──────────────────────────────────
+//
+// An element carrying `spawn` is an Aux-chain level, not a
+// birth emitter. The chain is SERIAL: level 1 = the spawn
+// element with no `from`; level k+1 = the spawn element whose
+// `from` names level k's id. Up to SPAWN_LEVEL_MAX levels.
+// Validation reports, never repairs and never mutates; every
+// reported element is INACTIVE in resolution.
+
+export const SPAWN_LEVEL_MAX = 3;
+
+export type EmitterSpawnIssueKind =
+  | 'unknown-spawn-source'
+  | 'spawn-cycle'
+  | 'spawn-depth-exceeded'
+  | 'spawn-levels-exceeded'
+  | 'spawn-topology-unsupported'
+  | 'spawn-from-element-unsupported'
+  /** ruleSpawn on a level >= 2 (design: "ruleSpawn の非レベル1"). */
+  | 'spawn-rulespawn-not-level1';
+
+/** Same shape as EmitterHierarchyProblem (index / id / kind). */
+export interface EmitterSpawnIssue {
+  index: number;
+  id?: string;
+  kind: EmitterSpawnIssueKind;
+}
+
+/** The parsed list without its spawn elements (the birth
+ *  elements), in definition order. */
+export function birthEmitterElements(data: string | undefined): GpgpuEmitterListElement[] {
+  return parseEmitterList(data ?? '').filter((el) => el.spawn === undefined);
+}
+
+/** Whether any element of the authored list carries a valid
+ *  spawn object (presence, not validity of the plan). */
+export function emitterListHasSpawn(data: string | undefined): boolean {
+  if (!data) return false;
+  return parseEmitterList(data).some((el) => el.spawn !== undefined);
+}
+
+export interface EmitterSpawnChain {
+  issues: EmitterSpawnIssue[];
+  /** Indices (into the parsed list) of the ACTIVE chain,
+   *  level 1 first. Stops at the first mode-'none' level
+   *  (a level is active only while every level above it is,
+   *  the legacy rule) and at the first invalid element. */
+  chain: number[];
+}
+
+export function resolveEmitterSpawnChain(
+  elements: ReadonlyArray<GpgpuEmitterListElement>,
+): EmitterSpawnChain {
+  const issues: EmitterSpawnIssue[] = [];
+  const byId = emitterIndexById(elements);
+  const spawnIdx: number[] = [];
+  elements.forEach((el, i) => { if (el.spawn !== undefined) spawnIdx.push(i); });
+  const at = (index: number, kind: EmitterSpawnIssueKind): EmitterSpawnIssue => {
+    const id = elements[index].id;
+    return id !== undefined ? { index, id, kind } : { index, kind };
+  };
+  const invalid = new Set<number>();
+  const report = (index: number, kind: EmitterSpawnIssueKind) => {
+    issues.push(at(index, kind));
+    invalid.add(index);
+  };
+  // Resolved source index per spawn element (undefined = level 1 / invalid).
+  const sourceOf = new Map<number, number>();
+  for (const i of spawnIdx) {
+    const from = elements[i].spawn!.from;
+    if (from === undefined) continue;
+    const target = byId.get(from);
+    if (target === undefined) { report(i, 'unknown-spawn-source'); continue; }
+    if (elements[target].spawn === undefined) { report(i, 'spawn-from-element-unsupported'); continue; }
+    sourceOf.set(i, target);
+  }
+  // Cycles: every element ON a from-cycle is reported.
+  const cyclic = new Set<number>();
+  for (const i of spawnIdx) {
+    if (!sourceOf.has(i)) continue;
+    const seen = new Set<number>([i]);
+    let cur = sourceOf.get(i);
+    while (cur !== undefined) {
+      if (cur === i) { cyclic.add(i); break; }
+      if (seen.has(cur)) break;
+      seen.add(cur);
+      cur = sourceOf.get(cur);
+    }
+  }
+  for (const i of spawnIdx) if (cyclic.has(i)) report(i, 'spawn-cycle');
+  // Topology: one level-1, one child per source (first in list order wins).
+  let root: number | undefined;
+  const childOf = new Map<number, number>();
+  for (const i of spawnIdx) {
+    if (invalid.has(i)) continue;
+    const src = sourceOf.get(i);
+    if (src === undefined) {
+      if (root === undefined) root = i;
+      else report(i, 'spawn-topology-unsupported');
+    } else if (childOf.has(src)) {
+      report(i, 'spawn-topology-unsupported');
+    } else {
+      childOf.set(src, i);
+    }
+  }
+  // Walk the serial chain from level 1.
+  const chain: number[] = [];
+  let cur = root;
+  let depth = 0;
+  let activeCount = 0;
+  while (cur !== undefined && !invalid.has(cur)) {
+    depth += 1;
+    const mode = elements[cur].spawn!.mode;
+    if (mode === 'none') break;
+    if (depth > SPAWN_LEVEL_MAX) report(cur, 'spawn-depth-exceeded');
+    activeCount += 1;
+    if (activeCount > SPAWN_LEVEL_MAX) report(cur, 'spawn-levels-exceeded');
+    if (invalid.has(cur)) { cur = childOf.get(cur); continue; }
+    if (depth >= 2 && mode === 'ruleSpawn') { report(cur, 'spawn-rulespawn-not-level1'); break; }
+    chain.push(cur);
+    cur = childOf.get(cur);
+  }
+  issues.sort((a, b) => a.index - b.index);
+  return { issues, chain };
+}
+
+/** Spawn-plan issues for a parsed list (never mutates; every
+ *  reported element is inactive in plan resolution). */
+export function validateEmitterSpawnPlan(
+  elements: ReadonlyArray<GpgpuEmitterListElement>,
+): EmitterSpawnIssue[] {
+  return resolveEmitterSpawnChain(elements).issues;
 }
 
 /** The law fields a child may inherit from an ancestor
@@ -843,7 +1077,13 @@ export function resolveEmitterList(config: EmitterListConfigSlice): EmitterListR
   // transform composition) folds in here, at the single
   // resolution every consumer shares, so no consumer ever
   // sees an unfolded element.
-  const elements = effectiveEmitterElements(parseEmitterList(config.gpgpuEmitters ?? ''));
+  // U3-6a: spawn elements are Aux levels, not birth emitters —
+  // they are removed BEFORE the fold, so the band, the shares
+  // and the column packing are those of the list with the
+  // spawn elements deleted (an element parented to a removed
+  // spawn element reads as a root). Zero remaining elements
+  // fall back to the legacy single emitter.
+  const elements = effectiveEmitterElements(birthEmitterElements(config.gpgpuEmitters));
   if (elements.length === 0) {
     const single = resolveOne(
       resolveEmitterDef(config),
@@ -874,7 +1114,7 @@ export function resolveEmitterList(config: EmitterListConfigSlice): EmitterListR
  *  authored. While false, no consumer builds a list variant
  *  and every output is the legacy single-emitter one. */
 export function emitterListActive(config: Pick<ParticleConfig, 'gpgpuEmitters'>): boolean {
-  return parseEmitterList(config.gpgpuEmitters ?? '').length > 0;
+  return birthEmitterElements(config.gpgpuEmitters).length > 0;
 }
 
 /** EMIT-REF stage 2: the respawn reference-supply predicate
@@ -885,7 +1125,7 @@ export function emitterListActive(config: Pick<ParticleConfig, 'gpgpuEmitters'>)
  *  cloud's per-particle flag carries it), so the variant
  *  stands on authorship and the passes resolve the rest. */
 export function emitterRefSourceStands(config: Pick<ParticleConfig, 'gpgpuEmitters'>): boolean {
-  return parseEmitterList(config.gpgpuEmitters ?? '').some((e) => e.srcKind !== 'shape');
+  return birthEmitterElements(config.gpgpuEmitters).some((e) => e.srcKind !== 'shape');
 }
 
 // ── Assignment (dedicated hash, weight bands) ───────────────

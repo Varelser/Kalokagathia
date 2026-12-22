@@ -6,7 +6,7 @@ import { CpuFallbackScene } from './CpuFallbackScene';
 import { setCpuFallbackSetting, useCpuFallback } from '../lib/cpuFallback';
 import { bootSafeMode, resetSafeMode, useSafeMode } from '../lib/safeMode';
 import { dismissGpuDeviceNotice, gpuDeviceNoticeVisible, useGpuDeviceHealth } from '../lib/gpuDeviceHealth';
-import { getCanvasRecoverySnapshot, noteCanvasRecoveryContextCreationFailed, requestCanvasRebuild, useCanvasRecovery } from '../lib/gpgpuCanvasRecovery';
+import { getCanvasRecoverySnapshot, installCreationJournalSurface, noteCanvasRecoveryContextCreationFailed, noteCanvasRecoverySceneSubtreeReplaced, requestCanvasRebuild, uninstallCreationJournalSurface, useCanvasRecovery } from '../lib/gpgpuCanvasRecovery';
 import { requestRecoveryManualReload, useRecoveryStage3 } from '../lib/gpgpuRecoveryStage3';
 import { useT } from '../lib/i18n';
 import { FLIP3D_GRAINS_DOWNGRADE_NOTICE, useFlip3dGrainsDowngrade } from '../lib/flip3dAtlasDowngrade';
@@ -664,9 +664,18 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
       if (!host.contains(event.target)) return;
       const snapshot = getCanvasRecoverySnapshot();
       if (snapshot.phase !== 'rebuilding-c08') return;
+      // #470 stage 1 (FIX-470-CREATION-JOURNAL): the
+      // refused canvas element's own size rides along
+      // as journal detail — which size was asked for
+      // is part of separating a refusal's circumstances.
+      const refusedCanvas = event.target as Partial<HTMLCanvasElement>;
       noteCanvasRecoveryContextCreationFailed(
         snapshot.generation,
         (event as WebGLContextEvent).statusMessage || 'webglcontextcreationerror',
+        {
+          canvasWidth: typeof refusedCanvas.width === 'number' ? refusedCanvas.width : undefined,
+          canvasHeight: typeof refusedCanvas.height === 'number' ? refusedCanvas.height : undefined,
+        },
       );
     };
     document.addEventListener('webglcontextcreationerror', onCreationError, true);
@@ -768,6 +777,42 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
   // Canvas (and only the main scene — the compare preview
   // below is not keyed).
   const canvasRecovery = useCanvasRecovery();
+  // #470 stage 1 (FIX-470-CREATION-JOURNAL): the
+  // layout's own observation for the creation journal.
+  // When the scene subtree's key below changes, the
+  // previous subtree unmounts in the same commit; the
+  // journal records when that commit landed, as the
+  // product-side proxy for the old tree's release stage
+  // (the browser's internal release completion is not
+  // observable from product code). Observation only —
+  // the note changes no recovery behaviour.
+  const sceneSubtreeKey = `${canvasRecovery.generation}:${canvasRecovery.mountAttempt}`;
+  const prevSceneSubtreeKeyRef = React.useRef(sceneSubtreeKey);
+  React.useEffect(() => {
+    if (prevSceneSubtreeKeyRef.current === sceneSubtreeKey) return;
+    prevSceneSubtreeKeyRef.current = sceneSubtreeKey;
+    noteCanvasRecoverySceneSubtreeReplaced(canvasRecovery.generation, canvasRecovery.mountAttempt);
+  }, [sceneSubtreeKey, canvasRecovery.generation, canvasRecovery.mountAttempt]);
+  // #470 supplement (FIX-470-CREATION-JOURNAL-DIAG-EXPOSURE):
+  // the creation journal's read-only window surface,
+  // installed only under ?diag=1 (the same gate as the
+  // __kaloDiag hook and __kaloBench) so the real-GPU
+  // confirmation kit can read an episode's journal. The
+  // layout outlives the remounted scene subtree — the
+  // __kaloDiag hook's home — so the surface stays
+  // readable across a rebuild, including while a refused
+  // creation leaves the scene unmounted. The surface is
+  // a single reader and offers no write path; it is
+  // removed on unmount. A non-diag run never reaches any
+  // of this.
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (new URLSearchParams(window.location.search).get('diag') !== '1') return;
+    installCreationJournalSurface();
+    return () => {
+      uninstallCreationJournalSurface();
+    };
+  }, []);
   const recoveryStage3 = useRecoveryStage3();
   // (cinema state is declared above, next to the settings corner
   // state — UI prototype stage 2 / E.)
@@ -953,7 +998,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     )}
     <div className="mg-scene-cell">
       <div
-        key={`${canvasRecovery.generation}:${canvasRecovery.mountAttempt}`}
+        key={sceneSubtreeKey}
         ref={sceneFreezeRef}
         className="mg-scene-freeze"
         style={frozenSceneSize ? { width: frozenSceneSize.width, height: frozenSceneSize.height } : undefined}

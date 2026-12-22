@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import type { PresetRecord } from '../types';
 import { maybeWarnHeavyPreset } from './gpuTierWarnings';
 import { requestSceneAutoRotationReset } from './sceneAutoRotationReset';
+import { fireEventRulesLive } from './eventRules';
 
 type UseAppPresetActionsArgs = {
   applyConfigInstant: (nextConfig: PresetRecord['config'], nextPresetId?: string | null) => boolean;
@@ -42,14 +43,22 @@ export function useAppPresetActions({
     stopSequencePlayback();
     const preset = presets.find((entry) => entry.id === presetId);
     if (preset) maybeWarnHeavyPreset(preset);
-    applyPresetInstant(presetId);
+    if (applyPresetInstant(presetId)) {
+      // #466: typed internal event — scene rules matching
+      // 'preset-applied' fire through the live path.
+      fireEventRulesLive({ type: 'scene', sceneEvent: 'preset-applied' });
+    }
   }, [applyPresetInstant, presets, stopSequencePlayback]);
 
   const handleTransitionToPreset = useCallback((presetId: string) => {
     stopSequencePlayback();
     const preset = presets.find((entry) => entry.id === presetId);
     if (preset) maybeWarnHeavyPreset(preset);
-    applyPresetMorph(presetId);
+    if (applyPresetMorph(presetId)) {
+      // #466: typed internal event — scene rules matching
+      // 'preset-applied' fire through the live path.
+      fireEventRulesLive({ type: 'scene', sceneEvent: 'preset-applied' });
+    }
   }, [applyPresetMorph, presets, stopSequencePlayback]);
 
   return {

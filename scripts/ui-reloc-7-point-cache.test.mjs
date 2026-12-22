@@ -80,7 +80,12 @@ check('tools file no longer imports lib/cacheRetimer or lib/freeCurve',
 check('tools file no longer imports FreeCurveEditor or the Film icon',
   !tools.includes('FreeCurveEditor') && !tools.includes('Film'));
 check('tools file drops the Toggle import (only the section used it)',
-  !tools.includes('Toggle') && tools.includes("import { Slider } from './controlPanelParts';"));
+  // UI-RELOC-9 (2026-12-21): the Slider import whose presence used
+  // to prove this removal was surgical is itself gone now — the
+  // State Cache parameter editors were its last Tools-side user
+  // and they moved to the settings page's env B16 pane, so the
+  // Tools file carries neither control any more.
+  !tools.includes('Toggle') && !tools.includes('Slider'));
 
 // ================= Section file: unchanged surface =================
 check('section file exports PointCacheSection with the Play-tab props',
@@ -123,7 +128,7 @@ check('b14 case passes config / updateConfig / isPublicLibrary through',
   b14Block.includes('config={config}') && b14Block.includes('updateConfig={updateConfig}')
   && b14Block.includes('isPublicLibrary={isPublicLibrary}'));
 check("nav lists 'b14' between 'b13' and 'b5'",
-  /ENV_GROUP_IDS[^;]*'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b5'/.test(settingsPage));
+  /ENV_GROUP_IDS[^;]*'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b15', 'b16', 'b17', 'b5'/.test(settingsPage));
 check('settings page summary and title wire b14 strings',
   settingsPage.includes("t('settings.b14Summary')") && settingsPage.includes("b14: 'settings.b14Title'"));
 

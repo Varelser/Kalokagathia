@@ -69,8 +69,8 @@ const CONSUMERS = [
   ['aux simulation passes', 'runAuxSimulationPasses({\n        config: simConfig,'],
   ['aux chain passes (level 2)', 'runAuxChainSimulationPasses({\n          config: simConfig,'],
   ['aux chain passes (level 3)', 'runAuxChainSimulationPasses({\n            config: simConfig,'],
-  ['aux chain levels', 'resolveAuxChainLevels(simConfig)'],
-  ['aux REP life supply', 'resolveTrailAuxLifeSeconds(simConfig) : simConfig.gpgpuAuxLife'],
+  ['aux chain levels', 'resolveAuxLevelPlan(simConfig).levels'],
+  ['aux REP life supply', 'resolveTrailAuxLifeSeconds(simConfig) : auxLevel1(simConfig).life'],
   ['spawn-kin drive cycle', 'runSpawnKinDriveCycle(sk.state, simConfig,'],
   ['diag liquid mirror', 'const liquidResolved = resolveLiquid(simConfig);'],
 ];

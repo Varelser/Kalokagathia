@@ -319,6 +319,92 @@ export interface CanvasRecoveryMachineDeps {
   clearTimer?: (handle: unknown) => void;
 }
 
+/** Detail the layout can attach to a creation-failure
+ * note (#470 stage 1, FIX-470-CREATION-JOURNAL): the
+ * refused canvas element's own size, when the event's
+ * target carries one. Diagnostic only. */
+export interface CanvasRecoveryCreationNoteDetail {
+  canvasWidth?: number;
+  canvasHeight?: number;
+}
+
+/** One entry of the creation journal (#470 stage 1,
+ * FIX-470-CREATION-JOURNAL): the recovery layer's own
+ * diagnostic record of an episode's creation attempts,
+ * kept so a refusal's circumstances can be separated
+ * after the fact — when the episode opened, when the
+ * rebuild started, when each refusal arrived and what
+ * the layer did with the note, when the layout
+ * committed the replacement subtree, when creation
+ * succeeded, and how the episode ended. The refusal's
+ * statusMessage is kept verbatim: it is the only
+ * browser-authored evidence the refusal carries. (The
+ * browser's internal release bookkeeping is not
+ * observable from product code; the journal separates
+ * what the layer and the layout did, and when, so a
+ * capture of an episode can be read against the
+ * environment's own records.)
+ * Diagnostic only: the journal is append-only side
+ * data. Writing an entry never arms or clears a timer,
+ * never moves a phase, and never changes a retry's
+ * delay or count; it is not part of the snapshot (whose
+ * shape is the layout's contract) — readers use
+ * getCreationJournal(). Entries belong to the current
+ * episode: a fresh episode starts a fresh journal, and
+ * a closed episode's journal stays readable until the
+ * next episode opens. The list is capped (the notes an
+ * episode produces are bounded by its mounts, so the
+ * cap only guards a pathological event source; entries
+ * past the cap are dropped). */
+export type CanvasRecoveryCreationJournalKind =
+  | 'episode-opened'
+  | 'rebuild-started'
+  | 'creation-refused'
+  | 'creation-retry-fired'
+  | 'subtree-replaced'
+  | 'creation-succeeded'
+  | 'failure-determined'
+  | 'episode-closed';
+
+export interface CanvasRecoveryCreationJournalEntry {
+  kind: CanvasRecoveryCreationJournalKind;
+  /** The machine clock's reading when the entry was written. */
+  atMs: number;
+  episode: number;
+  generation: number;
+  /** The mount attempt the entry concerns, where one applies. */
+  mountAttempt?: number;
+  /** ms from the episode's opening (the loss detection). */
+  sinceEpisodeOpenMs?: number;
+  /** ms from the current rebuild's start. */
+  sinceRebuildStartMs?: number;
+  /** A refusal's statusMessage, verbatim (creation-refused only). */
+  message?: string;
+  /** What the layer did with a refusal note
+   * (creation-refused only): a retry was scheduled on
+   * the ladder, the note was a duplicate while a retry
+   * was already pending, the ladder was spent, or the
+   * retry's turn would have come at/after the window's
+   * deadline. */
+  refusalDisposition?:
+    | 'retry-scheduled'
+    | 'duplicate-pending'
+    | 'ladder-spent'
+    | 'past-window-deadline';
+  /** The scheduled retry's delay (retry-scheduled only). */
+  retryDelayMs?: number;
+  /** The refused canvas element's size (creation-refused, when reported). */
+  canvasWidth?: number;
+  canvasHeight?: number;
+  /** The determined failure's kind (failure-determined only). */
+  failureKind?: CanvasRecoveryFailureKind;
+  /** Refusals recorded in this episode up to this entry
+   * (failure-determined only). */
+  refusalCount?: number;
+  /** How the episode closed (episode-closed only). */
+  closeReason?: 'restored' | 'recovered';
+}
+
 export interface CanvasRecoveryMachine {
   /** The main scene's context was lost. A loss of the
    * current generation while a rebuild waits for C11 is
@@ -377,7 +463,15 @@ export interface CanvasRecoveryMachine {
    * Notes for a retired generation, notes outside the
    * C08 wait, and a note while a retry is already
    * pending are ignored. */
-  noteContextCreationFailed(generation: number, message?: string): void;
+  noteContextCreationFailed(generation: number, message?: string, detail?: CanvasRecoveryCreationNoteDetail): void;
+  /** #470 stage 1: the layout reports that the scene
+   * subtree's key changed — the previous subtree
+   * unmounted in the same commit. Journaled only; no
+   * behaviour hangs on it. */
+  noteSceneSubtreeReplaced(generation: number, mountAttempt: number): void;
+  /** #470 stage 1: the creation journal of the current
+   * (or most recently closed) episode. */
+  getCreationJournal(): readonly CanvasRecoveryCreationJournalEntry[];
   /** Register the sim clock owner's own port for a
    * generation (U2c, #262). When the port of the
    * generation a rebuild built registers while a frozen
@@ -433,6 +527,60 @@ export function createCanvasRecoveryMachine(
   let creationRetriesUsed = 0;
   let creationRetryTimer: unknown = null;
   let c08WindowDeadlineAtMs: number | null = null;
+  /** Creation journal (#470 stage 1,
+   * FIX-470-CREATION-JOURNAL): diagnostic side data —
+   * see the entry type's doc. The two readings feed the
+   * entries' relative stamps and nothing else; no
+   * behaviour reads the journal. */
+  let journal: CanvasRecoveryCreationJournalEntry[] = [];
+  let journalOpenedAtMs: number | null = null;
+  let journalRebuildAtMs: number | null = null;
+  let journalRefusals = 0;
+  const JOURNAL_CAP = 512;
+  const journalPush = (
+    entry: CanvasRecoveryCreationJournalEntry,
+  ): void => {
+    if (journal.length >= JOURNAL_CAP) return;
+    journal.push(entry);
+  };
+  const journalStamp = (): {
+    atMs: number;
+    sinceEpisodeOpenMs?: number;
+    sinceRebuildStartMs?: number;
+  } => {
+    const t = now();
+    return {
+      atMs: t,
+      ...(journalOpenedAtMs !== null
+        ? { sinceEpisodeOpenMs: t - journalOpenedAtMs }
+        : {}),
+      ...(journalRebuildAtMs !== null
+        ? { sinceRebuildStartMs: t - journalRebuildAtMs }
+        : {}),
+    };
+  };
+  const journalOpenEpisode = (): void => {
+    journal = [];
+    journalRefusals = 0;
+    journalRebuildAtMs = null;
+    journalOpenedAtMs = now();
+    journalPush({
+      kind: 'episode-opened',
+      ...journalStamp(),
+      episode,
+      generation,
+    });
+  };
+  const journalNoteRebuildStart = (): void => {
+    journalRebuildAtMs = now();
+    journalPush({
+      kind: 'rebuild-started',
+      ...journalStamp(),
+      episode,
+      generation,
+      mountAttempt,
+    });
+  };
   /** The sim clock owner's registered port (U2c) and the
    * frozen value read through it at the episode's start. */
   let simTimePort: {
@@ -517,6 +665,7 @@ export function createCanvasRecoveryMachine(
     creationRetriesUsed = 0;
     mountAttempt = 0;
     c08WindowDeadlineAtMs = now() + CANVAS_RECOVERY_OBSERVATION_WINDOW_MS;
+    journalNoteRebuildStart();
   };
 
   /** The first stage's deadline timer (U1), kept apart
@@ -551,6 +700,15 @@ export function createCanvasRecoveryMachine(
     cancelDeadline();
     cancelCreationRetry();
     phase = 'failed';
+    journalPush({
+      kind: 'failure-determined',
+      ...journalStamp(),
+      episode,
+      generation,
+      mountAttempt,
+      failureKind: kind,
+      refusalCount: journalRefusals,
+    });
     failure = { kind, generation, episode, message };
     emit();
     deps.onFailed?.(failure);
@@ -576,6 +734,13 @@ export function createCanvasRecoveryMachine(
       // so a still-pending creation retry is moot (#445).
       cancelCreationRetry();
       phase = 'rebuilding-frames';
+      journalPush({
+        kind: 'creation-succeeded',
+        ...journalStamp(),
+        episode,
+        generation,
+        mountAttempt,
+      });
       c10Evidence = null;
       startWindow(() => {
         if (phase === 'rebuilding-frames') fail('frames-timeout');
@@ -661,6 +826,7 @@ export function createCanvasRecoveryMachine(
     frozenFromGeneration = generation;
     frozenAppliedPort = null;
     episode += 1;
+    journalOpenEpisode();
     generation += 1;
     marks = { seed: false, liveHooks: false, applier: false };
     c10Evidence = null;
@@ -743,6 +909,7 @@ export function createCanvasRecoveryMachine(
       // episode lands here, because the recovery returned
       // the phase to idle.
       episode += 1;
+      journalOpenEpisode();
       phase = 'lost';
       // U2c: the frozen value is the owner's value read at
       // the start of the episode (addendum 6), through the
@@ -773,6 +940,13 @@ export function createCanvasRecoveryMachine(
         frozenSimTimeSec = null;
         frozenAppliedPort = null;
         cancelDeadline();
+        journalPush({
+          kind: 'episode-closed',
+          ...journalStamp(),
+          episode,
+          generation,
+          closeReason: 'restored',
+        });
         emit();
         deps.onRecovered?.(gen);
       }
@@ -801,6 +975,7 @@ export function createCanvasRecoveryMachine(
       // failure form (d), a silent mount is form (b) —
       // both already handled by the phases entered here.
       episode += 1;
+      journalOpenEpisode();
       marks = { seed: false, liveHooks: false, applier: false };
       c10Evidence = null;
       c10Reached = false;
@@ -910,6 +1085,13 @@ export function createCanvasRecoveryMachine(
       phase = 'idle';
       frozenSimTimeSec = null;
       frozenAppliedPort = null;
+      journalPush({
+        kind: 'episode-closed',
+        ...journalStamp(),
+        episode,
+        generation,
+        closeReason: 'recovered',
+      });
       emit();
       deps.onRecovered?.(gen);
       // Post-continuation stability watch (#336):
@@ -923,15 +1105,41 @@ export function createCanvasRecoveryMachine(
       if (phase !== 'rebuilding-c08' && phase !== 'rebuilding-frames') return;
       fail('rebuild-error', message);
     },
-    noteContextCreationFailed(gen: number, _message?: string): void {
+    noteContextCreationFailed(gen: number, message?: string, detail?: CanvasRecoveryCreationNoteDetail): void {
       if (disposed) return;
       if (gen !== generation) return;
       if (phase !== 'rebuilding-c08') return;
+      // #470 stage 1 (FIX-470-CREATION-JOURNAL): every
+      // refusal note that reaches the layer's guards is
+      // journaled with the browser's statusMessage
+      // verbatim and the disposition the layer takes,
+      // before the disposition runs. The journal write
+      // is side data only — the guards, the ladder, the
+      // deadline comparison and the timer below are the
+      // #445 behaviour, unchanged.
+      const refusedBase = {
+        kind: 'creation-refused' as const,
+        ...journalStamp(),
+        episode,
+        generation,
+        mountAttempt,
+        ...(message !== undefined ? { message } : {}),
+        ...(detail?.canvasWidth !== undefined
+          ? { canvasWidth: detail.canvasWidth }
+          : {}),
+        ...(detail?.canvasHeight !== undefined
+          ? { canvasHeight: detail.canvasHeight }
+          : {}),
+      };
       // One pending retry at a time: a second refusal
       // note for the same mount (the boundary and the
       // console can both report one refusal) does not
       // stack another rung.
-      if (creationRetryTimer !== null) return;
+      if (creationRetryTimer !== null) {
+        journalRefusals += 1;
+        journalPush({ ...refusedBase, refusalDisposition: 'duplicate-pending' });
+        return;
+      }
       if (
         creationRetriesUsed >=
         CANVAS_RECOVERY_CREATION_RETRY_DELAYS_MS.length
@@ -941,6 +1149,8 @@ export function createCanvasRecoveryMachine(
         // determines the failure at its original
         // deadline, exactly as a rebuild without the
         // retry.
+        journalRefusals += 1;
+        journalPush({ ...refusedBase, refusalDisposition: 'ladder-spent' });
         return;
       }
       const delay =
@@ -952,17 +1162,43 @@ export function createCanvasRecoveryMachine(
         // The retry's turn would come at or after the
         // window's deadline: never scheduled, for the
         // same reason as the spent ladder above.
+        journalRefusals += 1;
+        journalPush({ ...refusedBase, refusalDisposition: 'past-window-deadline' });
         return;
       }
+      journalRefusals += 1;
+      journalPush({ ...refusedBase, refusalDisposition: 'retry-scheduled', retryDelayMs: delay });
       creationRetryTimer = setTimer(() => {
         creationRetryTimer = null;
         if (disposed) return;
         if (phase !== 'rebuilding-c08') return;
         creationRetriesUsed += 1;
         mountAttempt += 1;
+        journalPush({
+          kind: 'creation-retry-fired',
+          ...journalStamp(),
+          episode,
+          generation,
+          mountAttempt,
+        });
         emit();
         deps.onRemountRetry?.(generation, mountAttempt);
       }, delay);
+    },
+    noteSceneSubtreeReplaced(gen: number, attempt: number): void {
+      if (disposed) return;
+      if (gen !== generation) return;
+      if (phase !== 'rebuilding-c08' && phase !== 'rebuilding-frames') return;
+      journalPush({
+        kind: 'subtree-replaced',
+        ...journalStamp(),
+        episode,
+        generation,
+        mountAttempt: attempt,
+      });
+    },
+    getCreationJournal(): readonly CanvasRecoveryCreationJournalEntry[] {
+      return journal.slice();
     },
     registerSimTimePort(
       gen: number,
@@ -1129,8 +1365,60 @@ export function noteCanvasRecoveryError(generation: number, message: string): vo
 export function noteCanvasRecoveryContextCreationFailed(
   generation: number,
   message?: string,
+  detail?: CanvasRecoveryCreationNoteDetail,
 ): void {
-  canvasRecoveryMachine.noteContextCreationFailed(generation, message);
+  canvasRecoveryMachine.noteContextCreationFailed(generation, message, detail);
+}
+
+/** #470 stage 1: the layout reports that the scene
+ * subtree's key changed (the previous subtree unmounted
+ * in the same commit). Journaled only. */
+export function noteCanvasRecoverySceneSubtreeReplaced(
+  generation: number,
+  mountAttempt: number,
+): void {
+  canvasRecoveryMachine.noteSceneSubtreeReplaced(generation, mountAttempt);
+}
+
+/** #470 stage 1: the creation journal of the current (or
+ * most recently closed) episode. See the entry type's
+ * doc in this module. */
+export function getCanvasRecoveryCreationJournal(): readonly CanvasRecoveryCreationJournalEntry[] {
+  return canvasRecoveryMachine.getCreationJournal();
+}
+
+/** #470 supplement (FIX-470-CREATION-JOURNAL-DIAG-EXPOSURE):
+ * the creation journal's read-only window surface for the
+ * ?diag=1 diagnostic family — window.__kaloCreationJournal,
+ * a single reader installed and removed through these two
+ * functions, following the lib/benchPack.ts discipline for
+ * __kaloBench (the lib owns install/uninstall; the ?diag=1
+ * gate itself is applied by the caller, the layout effect
+ * in components/AppRootLayout.tsx). The surface exists so
+ * the real-GPU confirmation kit can read an episode's
+ * journal even while the scene subtree — the __kaloDiag
+ * hook's home — is unmounted after a refused creation.
+ * Each call returns a fresh snapshot (a new array of entry
+ * copies): reading can never mutate the machine's journal,
+ * and the surface offers no write path into the machine.
+ * Install is idempotent; uninstall removes only the
+ * window surface and leaves the journal itself as is. */
+export function installCreationJournalSurface(): void {
+  if (typeof window === 'undefined') return;
+  const w = window as unknown as {
+    __kaloCreationJournal?: () => readonly CanvasRecoveryCreationJournalEntry[];
+  };
+  if (w.__kaloCreationJournal) return;
+  w.__kaloCreationJournal = () =>
+    canvasRecoveryMachine.getCreationJournal().map((entry) => ({ ...entry }));
+}
+
+export function uninstallCreationJournalSurface(): void {
+  if (typeof window === 'undefined') return;
+  const w = window as unknown as {
+    __kaloCreationJournal?: () => readonly CanvasRecoveryCreationJournalEntry[];
+  };
+  delete w.__kaloCreationJournal;
 }
 
 /** Re-application gate for lib/gpgpuInitialState.ts and

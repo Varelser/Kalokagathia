@@ -5,7 +5,7 @@ import type { ParticleConfig } from '../types';
 import { getGpgpuRenderOutputPlan } from '../lib/sceneRenderRouting';
 import { SHADOW_CASTER_POINTS_USERDATA } from '../lib/lightShadowMap';
 import { SCENE_DEPTH_PARTICLE_USERDATA } from '../lib/sceneDepth';
-import { resolveAuxChainLevels } from '../lib/auxChain';
+import { auxLevelMode, resolveAuxLevelPlan } from '../lib/auxChain';
 import { trailAuxActive } from '../lib/trailAux';
 import { OIT_COMPOSITE_FRAG_GLSL, OIT_COMPOSITE_VERT_GLSL, useOitCompositeSource } from '../lib/oitComposite';
 import { MAX_TRAIL } from './gpgpuShaderConstants';
@@ -49,6 +49,8 @@ export const GpgpuRenderOutputs: FC<GpgpuRenderOutputsProps> = React.memo(({ con
     aux3DrawMat,
     wwDrawGeo,
     wwDrawMat,
+    wwsDrawMat,
+    wwmDrawMat,
     splatGeo,
     splatMat,
     splatColumnsGeo,
@@ -56,7 +58,7 @@ export const GpgpuRenderOutputs: FC<GpgpuRenderOutputsProps> = React.memo(({ con
     pointCloudAtlasAssets,
   } = assets;
   const plan = getGpgpuRenderOutputPlan(config);
-  const chainLevels = resolveAuxChainLevels(config);
+  const chainLevels = resolveAuxLevelPlan(config).levels;
 
   // Weighted Blended OIT (Wave C, item 6, stage 2 — K6-1 /
   // K6-8): while the accumulation capture publishes a source
@@ -125,7 +127,7 @@ export const GpgpuRenderOutputs: FC<GpgpuRenderOutputsProps> = React.memo(({ con
           draw also mounts while the Aux-type trail drives the
           pool at gpgpuAuxMode 'none' — that draw IS the trail
           (design step (i): the trail as a series of points). */}
-      {(config.gpgpuAuxMode !== 'none' || trailAuxActive(config)) && (
+      {(auxLevelMode(config, 1) !== 'none' || trailAuxActive(config)) && (
         <points geometry={auxDrawGeo} material={auxDrawMat} />
       )}
       {chainLevels.some((l) => l.level === 2) && (
@@ -136,6 +138,17 @@ export const GpgpuRenderOutputs: FC<GpgpuRenderOutputsProps> = React.memo(({ con
       )}
       {config.gpgpuWhitewaterEnabled && config.gpgpuFluidEnabled && config.gpgpuFlipEnabled && (
         <points geometry={wwDrawGeo} material={wwDrawMat} />
+      )}
+      {/* Whitewater separation (#465): the splash and mist
+          pools share the foam geometry (same 64x64 texcoords)
+          with their own draw materials. 3D only — the pools
+          have no 2D counterpart, so nothing mounts in 2D mode
+          and the default mount set is unchanged. */}
+      {config.gpgpuWhitewaterEnabled && config.gpgpuWhitewaterSeparationEnabled && config.gpgpuWhitewaterSplashEnabled && config.gpgpuFluidEnabled && config.gpgpuFlipEnabled && config.gpgpuFlipMode === '3d' && (
+        <points geometry={wwDrawGeo} material={wwsDrawMat} />
+      )}
+      {config.gpgpuWhitewaterEnabled && config.gpgpuWhitewaterSeparationEnabled && config.gpgpuWhitewaterMistEnabled && config.gpgpuFluidEnabled && config.gpgpuFlipEnabled && config.gpgpuFlipMode === '3d' && (
+        <points geometry={wwDrawGeo} material={wwmDrawMat} />
       )}
       {plan.instancedSolids && speciesMeshes
         ? speciesMeshes.map((mesh, i) => (

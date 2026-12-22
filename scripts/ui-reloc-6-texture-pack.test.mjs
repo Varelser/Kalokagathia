@@ -116,7 +116,7 @@ check('b13 case passes config / updateConfig / isPublicLibrary through',
   b13Block.includes('config={config}') && b13Block.includes('updateConfig={updateConfig}')
   && b13Block.includes('isPublicLibrary={isPublicLibrary}'));
 check("nav lists 'b13' between 'b12' and 'b5'",
-  /ENV_GROUP_IDS[^;]*'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b5'/.test(settingsPage));
+  /ENV_GROUP_IDS[^;]*'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b15', 'b16', 'b17', 'b5'/.test(settingsPage));
 check('settings page summary and title wire b13 strings',
   settingsPage.includes("t('settings.b13Summary')") && settingsPage.includes("b13: 'settings.b13Title'"));
 

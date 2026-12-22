@@ -29,6 +29,7 @@
 
 import type { ParticleConfig } from '../types';
 import { attrSpeciesValue } from './gpgpuAttributes';
+import { auxLevelMode } from './auxChain';
 
 export type AuxInheritConfig = Pick<
   ParticleConfig,
@@ -226,8 +227,8 @@ export function auxInheritColorActive(
 
 export type AuxInheritAttrBakeConfig = Pick<
   ParticleConfig,
-  'gpgpuAuxInheritSlots' | 'gpgpuAuxInheritColor' | 'gpgpuAuxMode'
->;
+  'gpgpuAuxInheritSlots' | 'gpgpuAuxInheritColor'
+> & Partial<Pick<ParticleConfig, 'gpgpuAuxMode' | 'gpgpuEmitters'>>;
 
 /**
  * Whether spawn inheritance consumes the main attribute
@@ -262,7 +263,8 @@ export type AuxInheritAttrBakeConfig = Pick<
  * slots (real-GPU gate finding, C4).
  */
 export function auxInheritAttrBakeStands(config: AuxInheritAttrBakeConfig): boolean {
-  return auxInheritColorActive(config) && config.gpgpuAuxMode !== 'none';
+  // U3-6a: level 1 exists (spawn element or legacy mode) via the plan.
+  return auxInheritColorActive(config) && auxLevelMode(config, 1) !== 'none';
 }
 
 /** One inheritance texel: slots 0/1/2 raw + species in .a. */

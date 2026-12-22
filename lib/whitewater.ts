@@ -375,3 +375,357 @@ export function whitewater3dExpectedSpawns(args: {
   }
   return sum;
 }
+
+// ── Whitewater populations: splash / mist separation (#465) ──
+// The separation layer on top of the 3D foam above (RealFlow
+// §4's foam / splash / mist distinction). The foam population
+// is the system above, re-anchored as-is: its spawn gate, its
+// grid-carried motion and its parameters are unchanged, and
+// with the separation key off nothing in this section runs.
+// Splash and mist are SEPARATE pools (their own ping-pong
+// targets, passes and parameters in
+// components/gpgpuShaderWhitewaterSeparation.ts), each with
+// its own spawn condition and its own motion:
+//
+//   splash — droplets that DETACH from the free surface: the
+//     candidate cell must sit in the surface band on the
+//     liquid side (like foam) AND the agitation source must
+//     pass splash's own, higher threshold. Birth velocity is
+//     the grid velocity plus a strong normal pop, and the
+//     flight is ballistic: gravity only, no grid carry. A
+//     droplet dies at its life end or when it falls back into
+//     the liquid (phi < 0 at its cell), whichever comes first.
+//   mist — fine droplets born of breakup in the MOST agitated
+//     part of the band: the candidate cell must sit in the
+//     surface band (either side — mist is the airborne
+//     fraction, so no liquid-side requirement) AND the source
+//     must pass mist's own, highest threshold. Motion is a
+//     slow drift: velocity relaxes toward a fraction of the
+//     grid velocity, a gentle buoyancy lifts it, and a hashed
+//     diffusion jitter spreads it. It dies by age only, with
+//     the longest life of the three populations.
+//
+// 3D only, honestly: the 2D sheet has no free surface (no
+// phi), so the detachment and airborne conditions have no 2D
+// counterpart to carry over unchanged; the 2D path keeps the
+// single foam population exactly as before. Still one-way:
+// neither pool writes back into the grid.
+
+export type Whitewater3dPopulation = 'foam' | 'splash' | 'mist';
+
+/** Splash birth pop speed along the surface normal (foam's
+ *  WHITEWATER_POP_SPEED is 5.0; splash must LEAVE the surface,
+ *  so its pop is well above foam's). */
+export const WHITEWATER3D_SPLASH_POP_SPEED = 13.0;
+/** Mist drift: the fraction of the grid velocity the mist
+ *  velocity relaxes toward. */
+export const WHITEWATER3D_MIST_DRIFT = 0.3;
+/** Mist carry rate (1/s; foam's grid carry is 4.0 — mist is
+ *  dragged far more weakly, so it lingers). */
+export const WHITEWATER3D_MIST_CARRY_RATE = 1.5;
+/** Mist buoyancy (pool velocity units per second added to
+ *  vy before the carry relax bounds it). */
+export const WHITEWATER3D_MIST_BUOYANCY = 2.2;
+/** Mist diffusion: hashed per-tick position jitter scale
+ *  (world units per second of random walk). */
+export const WHITEWATER3D_MIST_DIFFUSION = 0.35;
+
+/** vec3 hash in [-0.5, 0.5)^3 (mirrors ww3Hash3 in the foam
+ *  shader and wwpHash3 in the separation shader). */
+export function whitewater3dHash3(n: number): { x: number; y: number; z: number } {
+  return {
+    x: whitewaterHash(n + 0.13) - 0.5,
+    y: whitewaterHash(n + 17.71) - 0.5,
+    z: whitewaterHash(n + 41.37) - 0.5,
+  };
+}
+
+/** The candidate cell a SPLASH slot probes on a tick — its
+ *  own hash salts, independent of foam's and mist's, so the
+ *  three pools never probe in lockstep (mirrors
+ *  findWwsSpawn). */
+export function whitewater3dSplashCandidateCell(wwIdx: number, tick: number, n: number): { i: number; j: number; k: number } {
+  return {
+    i: Math.floor(whitewaterHash(wwIdx * 17.71 + tick * 7.13) * n),
+    j: Math.floor(whitewaterHash(wwIdx * 5.39 + tick * 19.77) * n),
+    k: Math.floor(whitewaterHash(wwIdx * 11.93 + tick * 3.61) * n),
+  };
+}
+
+/** The candidate cell a MIST slot probes on a tick — its own
+ *  hash salts again (mirrors findWwmSpawn). */
+export function whitewater3dMistCandidateCell(wwIdx: number, tick: number, n: number): { i: number; j: number; k: number } {
+  return {
+    i: Math.floor(whitewaterHash(wwIdx * 7.31 + tick * 11.77) * n),
+    j: Math.floor(whitewaterHash(wwIdx * 19.13 + tick * 5.93) * n),
+    k: Math.floor(whitewaterHash(wwIdx * 3.97 + tick * 17.31) * n),
+  };
+}
+
+export interface Whitewater3dPopulationSpawn extends Whitewater3dSpawn {
+  /** The agitation source at the candidate cell (0 when the
+   *  cell is outside the population's band rule). */
+  source: number;
+}
+
+const populationBirth = (
+  phi: Float32Array, n: number, i: number, j: number, k: number, halfExtent: number,
+): { x: number; y: number; z: number; nx: number; ny: number; nz: number } => {
+  const phiHere = phi[idx3(n, i, j, k)];
+  const normal = whitewater3dNormal(phi, n, i, j, k);
+  const cellWorld = (2 * halfExtent) / n;
+  return {
+    x: ((i + 0.5) / n - 0.5) * 2 * halfExtent - normal.x * phiHere * cellWorld,
+    y: ((j + 0.5) / n - 0.5) * 2 * halfExtent - normal.y * phiHere * cellWorld,
+    z: ((k + 0.5) / n - 0.5) * 2 * halfExtent - normal.z * phiHere * cellWorld,
+    nx: normal.x,
+    ny: normal.y,
+    nz: normal.z,
+  };
+};
+
+/** The full SPLASH spawn decision for one slot on one tick,
+ *  mirroring findWwsSpawn minus the in-cell jitter / spread.
+ *  Distinct from foam's decision in condition (own candidate
+ *  salts, own threshold, own gate salt) and in birth velocity
+ *  (the detachment pop). */
+export function whitewater3dSplashSpawnDecision(args: {
+  vel: Float32Array;
+  phi: Float32Array;
+  chi: Float32Array;
+  n: number;
+  wwIdx: number;
+  tick: number;
+  threshold: number;
+  amount: number;
+  halfExtent: number;
+  velScale: number;
+}): Whitewater3dPopulationSpawn {
+  const { vel, phi, chi, n, wwIdx, tick, threshold, amount, halfExtent, velScale } = args;
+  const { i, j, k } = whitewater3dSplashCandidateCell(wwIdx, tick, n);
+  const idx = idx3(n, i, j, k);
+  const inBand = Math.abs(phi[idx]) <= WHITEWATER3D_SURFACE_BAND && chi[idx] >= 0.5;
+  const source = inBand ? whitewater3dSource(vel, n, i, j, k) : 0;
+  const factor = inBand ? whitewaterFoamFactor(source, threshold) : 0;
+  const gate = whitewaterHash(wwIdx * 23.17 + tick * 9.71);
+  const spawned = gate < Math.min(1, Math.max(0, factor * amount));
+  const b = populationBirth(phi, n, i, j, k, halfExtent);
+  const gv = whitewater3dFieldAt(vel, n, i, j, k);
+  const pop = (0.6 + 0.8 * whitewaterHash(wwIdx * 13.97 + tick)) * WHITEWATER3D_SPLASH_POP_SPEED;
+  return {
+    spawned,
+    cellI: i,
+    cellJ: j,
+    cellK: k,
+    factor,
+    source,
+    x: b.x,
+    y: b.y,
+    z: b.z,
+    vx: gv.x * velScale + b.nx * pop,
+    vy: gv.y * velScale + b.ny * pop,
+    vz: gv.z * velScale + b.nz * pop,
+  };
+}
+
+/** Splash life variation at spawn (mirrors the splash
+ *  passes): the key's life scaled into [0.6, 1.4) by the
+ *  splash pool's own (slot, tick) hash. */
+export function whitewater3dSplashSpawnLife(wwIdx: number, tick: number, baseLife: number): number {
+  return baseLife * (0.6 + 0.8 * whitewaterHash(wwIdx * 19.7 + tick * 1.3));
+}
+
+/** The full MIST spawn decision for one slot on one tick,
+ *  mirroring findWwmSpawn minus the in-cell jitter / spread.
+ *  Distinct from foam and splash in condition (band on EITHER
+ *  side — no liquid-side requirement — and its own highest
+ *  threshold) and in birth velocity (a slow drift, not a
+ *  pop). */
+export function whitewater3dMistSpawnDecision(args: {
+  vel: Float32Array;
+  phi: Float32Array;
+  chi: Float32Array;
+  n: number;
+  wwIdx: number;
+  tick: number;
+  threshold: number;
+  amount: number;
+  halfExtent: number;
+  velScale: number;
+}): Whitewater3dPopulationSpawn {
+  const { vel, phi, n, wwIdx, tick, threshold, amount, halfExtent, velScale } = args;
+  const { i, j, k } = whitewater3dMistCandidateCell(wwIdx, tick, n);
+  const idx = idx3(n, i, j, k);
+  const inBand = Math.abs(phi[idx]) <= WHITEWATER3D_SURFACE_BAND;
+  const source = inBand ? whitewater3dSource(vel, n, i, j, k) : 0;
+  const factor = inBand ? whitewaterFoamFactor(source, threshold) : 0;
+  const gate = whitewaterHash(wwIdx * 29.31 + tick * 13.71);
+  const spawned = gate < Math.min(1, Math.max(0, factor * amount));
+  const b = populationBirth(phi, n, i, j, k, halfExtent);
+  const gv = whitewater3dFieldAt(vel, n, i, j, k);
+  const lift = 0.3 + 0.5 * whitewaterHash(wwIdx * 7.77 + tick);
+  return {
+    spawned,
+    cellI: i,
+    cellJ: j,
+    cellK: k,
+    factor,
+    source,
+    x: b.x,
+    y: b.y,
+    z: b.z,
+    vx: gv.x * velScale * WHITEWATER3D_MIST_DRIFT + b.nx * lift,
+    vy: gv.y * velScale * WHITEWATER3D_MIST_DRIFT + b.ny * lift,
+    vz: gv.z * velScale * WHITEWATER3D_MIST_DRIFT + b.nz * lift,
+  };
+}
+
+/** Mist life variation at spawn (mirrors the mist passes):
+ *  the key's life scaled into [0.75, 1.25) by the mist pool's
+ *  own (slot, tick) hash — a narrower, longer-lived spread
+ *  than foam's or splash's. */
+export function whitewater3dMistSpawnLife(wwIdx: number, tick: number, baseLife: number): number {
+  return baseLife * (0.75 + 0.5 * whitewaterHash(wwIdx * 27.3 + tick * 1.7));
+}
+
+/** Expected splash spawn count over the splash pool for one
+ *  tick (per-slot probabilities summed, amount folded in). */
+export function whitewater3dSplashExpectedSpawns(args: {
+  vel: Float32Array;
+  phi: Float32Array;
+  chi: Float32Array;
+  n: number;
+  tick: number;
+  threshold: number;
+  amount: number;
+  slots?: number;
+}): number {
+  const slots = args.slots ?? WHITEWATER_TEX_SIZE * WHITEWATER_TEX_SIZE;
+  let sum = 0;
+  for (let s = 0; s < slots; s++) {
+    const { i, j, k } = whitewater3dSplashCandidateCell(s, args.tick, args.n);
+    const idx = idx3(args.n, i, j, k);
+    if (Math.abs(args.phi[idx]) > WHITEWATER3D_SURFACE_BAND || args.chi[idx] < 0.5) continue;
+    const factor = whitewaterFoamFactor(whitewater3dSource(args.vel, args.n, i, j, k), args.threshold);
+    sum += Math.min(1, Math.max(0, factor * args.amount));
+  }
+  return sum;
+}
+
+/** Expected mist spawn count over the mist pool for one tick.
+ *  The band rule has no liquid-side requirement, so air-side
+ *  band cells contribute here (and only here). */
+export function whitewater3dMistExpectedSpawns(args: {
+  vel: Float32Array;
+  phi: Float32Array;
+  chi: Float32Array;
+  n: number;
+  tick: number;
+  threshold: number;
+  amount: number;
+  slots?: number;
+}): number {
+  const slots = args.slots ?? WHITEWATER_TEX_SIZE * WHITEWATER_TEX_SIZE;
+  let sum = 0;
+  for (let s = 0; s < slots; s++) {
+    const { i, j, k } = whitewater3dMistCandidateCell(s, args.tick, args.n);
+    const idx = idx3(args.n, i, j, k);
+    if (Math.abs(args.phi[idx]) > WHITEWATER3D_SURFACE_BAND) continue;
+    const factor = whitewaterFoamFactor(whitewater3dSource(args.vel, args.n, i, j, k), args.threshold);
+    sum += Math.min(1, Math.max(0, factor * args.amount));
+  }
+  return sum;
+}
+
+export interface Whitewater3dParticleState {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  life: number;
+}
+
+/** The grid cell containing a world position (the inverse of
+ *  the spawn mapping), edge-clamped. */
+const worldToCell3 = (v: number, halfExtent: number, n: number): number =>
+  clampCell3(Math.floor((v / (2 * halfExtent) + 0.5) * n), n);
+
+const clampSpeed3 = (s: Whitewater3dParticleState): void => {
+  const spd = Math.hypot(s.vx, s.vy, s.vz);
+  if (spd > 350) {
+    const f = 350 / spd;
+    s.vx *= f;
+    s.vy *= f;
+    s.vz *= f;
+  }
+};
+
+/** One SPLASH step (the twin of the splash velocity +
+ *  position passes combined): gravity only — no grid carry,
+ *  that absence IS the ballistic character. The droplet dies
+ *  when its age reaches its life, or when the position it
+ *  lands in is back inside the liquid (phi < 0): the position
+ *  pass writes age = life, the pool's death encoding. */
+export function whitewater3dSplashStep(args: {
+  state: Whitewater3dParticleState;
+  phi: Float32Array;
+  n: number;
+  halfExtent: number;
+  dt: number;
+  /** Scene gravity scale (gpgpuGravity; the passes apply it
+   *  as gravity * 9.8, the main pool's form). */
+  gravity: number;
+}): Whitewater3dParticleState {
+  const { state, phi, n, halfExtent, dt, gravity } = args;
+  const s: Whitewater3dParticleState = { ...state };
+  s.vy -= gravity * 9.8 * dt;
+  clampSpeed3(s);
+  s.x = Math.max(-halfExtent, Math.min(halfExtent, s.x + s.vx * dt * 60));
+  s.y = Math.max(-halfExtent, Math.min(halfExtent, s.y + s.vy * dt * 60));
+  s.z = Math.max(-halfExtent, Math.min(halfExtent, s.z + s.vz * dt * 60));
+  s.age += dt;
+  const ci = worldToCell3(s.x, halfExtent, n);
+  const cj = worldToCell3(s.y, halfExtent, n);
+  const ck = worldToCell3(s.z, halfExtent, n);
+  if (phi[idx3(n, ci, cj, ck)] < 0 && s.age < s.life) s.age = s.life;
+  return s;
+}
+
+/** One MIST step (the twin of the mist velocity + position
+ *  passes combined): the velocity relaxes toward the drift
+ *  fraction of the grid velocity at the particle's own cell,
+ *  buoyancy lifts it gently against that relax, and a hashed
+ *  diffusion jitter spreads the position. No surface death —
+ *  mist fades by age alone. */
+export function whitewater3dMistStep(args: {
+  state: Whitewater3dParticleState;
+  vel: Float32Array;
+  n: number;
+  halfExtent: number;
+  dt: number;
+  velScale: number;
+  wwIdx: number;
+  tick: number;
+}): Whitewater3dParticleState {
+  const { state, vel, n, halfExtent, dt, velScale, wwIdx, tick } = args;
+  const s: Whitewater3dParticleState = { ...state };
+  const ci = worldToCell3(s.x, halfExtent, n);
+  const cj = worldToCell3(s.y, halfExtent, n);
+  const ck = worldToCell3(s.z, halfExtent, n);
+  const gv = whitewater3dFieldAt(vel, n, ci, cj, ck);
+  const relax = Math.min(1, Math.max(0, dt * WHITEWATER3D_MIST_CARRY_RATE));
+  s.vx += (gv.x * velScale * WHITEWATER3D_MIST_DRIFT - s.vx) * relax;
+  s.vy += (gv.y * velScale * WHITEWATER3D_MIST_DRIFT - s.vy) * relax;
+  s.vz += (gv.z * velScale * WHITEWATER3D_MIST_DRIFT - s.vz) * relax;
+  s.vy += WHITEWATER3D_MIST_BUOYANCY * dt;
+  clampSpeed3(s);
+  const jit = whitewater3dHash3(wwIdx * 3.3 + tick);
+  s.x = Math.max(-halfExtent, Math.min(halfExtent, s.x + s.vx * dt * 60 + jit.x * WHITEWATER3D_MIST_DIFFUSION * dt * 60));
+  s.y = Math.max(-halfExtent, Math.min(halfExtent, s.y + s.vy * dt * 60 + jit.y * WHITEWATER3D_MIST_DIFFUSION * dt * 60));
+  s.z = Math.max(-halfExtent, Math.min(halfExtent, s.z + s.vz * dt * 60 + jit.z * WHITEWATER3D_MIST_DIFFUSION * dt * 60));
+  s.age += dt;
+  return s;
+}

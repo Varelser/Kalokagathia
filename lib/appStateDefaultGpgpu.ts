@@ -1850,6 +1850,21 @@ f 8 1 105`,
   gpgpuWhitewaterThreshold: 0.3,
   gpgpuWhitewaterLife: 0.7,
   gpgpuWhitewaterSize: 1.6,
+  // Whitewater separation (#465): off by default — identity.
+  // The per-population enables default on so that turning the
+  // separation on brings both populations up; each stays
+  // inert while the separation (or whitewater itself) is off.
+  gpgpuWhitewaterSeparationEnabled: false,
+  gpgpuWhitewaterSplashEnabled: true,
+  gpgpuWhitewaterSplashAmount: 1.0,
+  gpgpuWhitewaterSplashThreshold: 1.2,
+  gpgpuWhitewaterSplashLife: 1.1,
+  gpgpuWhitewaterSplashSize: 1.3,
+  gpgpuWhitewaterMistEnabled: true,
+  gpgpuWhitewaterMistAmount: 1.0,
+  gpgpuWhitewaterMistThreshold: 2.2,
+  gpgpuWhitewaterMistLife: 4.0,
+  gpgpuWhitewaterMistSize: 3.4,
   // Rigid bodies (Phase AU): off by default — identity.
   gpgpuRigidEnabled: false,
   gpgpuRigidRestitution: 0.2,

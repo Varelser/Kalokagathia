@@ -5,6 +5,7 @@ import {
   resolveAttrExtConsumers,
 } from './gpgpuAttributes';
 import { flip3dMode } from './flip3d';
+import { configHasSpawnElements } from './auxChain';
 import { GRAINS_DEM_FEATURE, resolveGrainsDemPlan } from './gpgpuGrains';
 import { MPM_FEATURE, mpmActive } from './gpgpuMpm';
 import { hasEffectiveParticleRules } from './gpgpuParticleRules';
@@ -195,7 +196,9 @@ function getRequestedGpgpuFeatures(config: ParticleConfig): string[] {
   if (config.gpgpuLevyEnabled) features.push('levy');
   if (config.gpgpuFloorEnabled) features.push('floor');
   if (config.gpgpuCustomForceEnabled && (config.gpgpuCustomForceCode || '').trim().length > 0) features.push('custom-force');
-  if (config.gpgpuAuxMode !== 'none') features.push('aux');
+  // U3-6a: a spawn element (presence, not validity) also needs the
+  // Aux pools, which exist only on the WebGL path.
+  if (config.gpgpuAuxMode !== 'none' || configHasSpawnElements(config)) features.push('aux');
   // Phase AB lifecycle grammar: the spawn gate, the kill
   // conditions, the global drag / max speed and the two new force
   // terms live in the WebGL passes only. They are requested here

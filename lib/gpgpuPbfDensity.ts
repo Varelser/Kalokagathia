@@ -310,11 +310,67 @@ export function resolvePbfDensityPlan(
     ? config.gpgpuPbfDensityCompliance
     : 0;
   return {
-    active: !!config.gpgpuPbfDensityEnabled,
+    active: pbfDensityEnabled(config),
     h,
     restDensity: pbfRestDensityForH(h),
     alpha: Math.min(1, Math.max(0, alphaRaw)),
     relaxation: PBF_DENSITY_DEFAULTS.relaxation,
     sCorrK: PBF_DENSITY_DEFAULTS.sCorrK,
   };
+}
+
+/**
+ * The enable predicate the plan's `active` is built from,
+ * exported so the runtime's allocation conditions
+ * (components/useGpgpuRuntime.ts) read the same single
+ * definition instead of re-deriving it (#463 / D233).
+ */
+export function pbfDensityEnabled(
+  config: { gpgpuPbfDensityEnabled?: boolean },
+): boolean {
+  return !!config.gpgpuPbfDensityEnabled;
+}
+
+// ── #463 (D233): guard diagnosis ────────────────────────
+
+/**
+ * The prerequisites the GPU pass's guard names, as plain
+ * booleans — the shape components/gpgpuSimulationPasses
+ * can supply from its args without this module knowing
+ * about render targets or materials.
+ */
+export interface PbfDensityGuardInputs {
+  /** args.pbfDensityLambdaMat was supplied. */
+  lambdaMaterial: boolean;
+  /** args.pbfDensityDeltaMat was supplied. */
+  deltaMaterial: boolean;
+  /** args.grainsLambdaRT was supplied (allocated). */
+  lambdaTarget: boolean;
+  /** args.grainsPileSpareRT was supplied. */
+  spareTarget: boolean;
+  /** args.blitMat was supplied. */
+  blitMaterial: boolean;
+}
+
+/**
+ * Why an active plan would not run: the names of the
+ * guard inputs that are missing, in guard order. An
+ * inactive plan is never "blocked" (the pass was not
+ * requested), so it reports []. #463 (D233): the pass
+ * used to be skipped silently when the lambda target was
+ * not allocated; the runner now records this diagnosis
+ * (lib/pbfDensityPassDiag.ts) whenever it is non-empty.
+ */
+export function missingPbfDensityPrerequisites(
+  plan: PbfDensityPlan,
+  inputs: PbfDensityGuardInputs,
+): string[] {
+  if (!plan.active) return [];
+  const missing: string[] = [];
+  if (!inputs.lambdaMaterial) missing.push('pbfDensityLambdaMat');
+  if (!inputs.deltaMaterial) missing.push('pbfDensityDeltaMat');
+  if (!inputs.lambdaTarget) missing.push('grainsLambdaRT');
+  if (!inputs.spareTarget) missing.push('grainsPileSpareRT');
+  if (!inputs.blitMaterial) missing.push('blitMat');
+  return missing;
 }

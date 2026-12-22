@@ -7,7 +7,13 @@ import {
   isAudioBridgeHostMessage,
 } from './audioBridge';
 import { applySynthSettings, performSynthNoteAction, restartSynthSequencer } from './audioSynth';
-import { dispatchEventRuleActions, setEventRuleActionPerformer } from './eventRules';
+import {
+  applySetParameterToConfig,
+  dispatchEventRuleActions,
+  fireEventRulesLive,
+  setEventRuleActionPerformer,
+  setEventRuleParameterSink,
+} from './eventRules';
 import { ZERO_AUDIO_LEVELS } from './audioControllerTypes';
 import type { AnalyzerLike, AudioLevels, Notice, SynthEngine } from './audioControllerTypes';
 import { startSelectedAudioSource, stopAudioResources } from './audioSourceManager';
@@ -54,10 +60,34 @@ export function useAudioController({ config, latestConfigRef, setConfig }: UseAu
     setEventRuleActionPerformer((actions) => {
       dispatchEventRuleActions(actions, {
         synthNote: (action) => { performSynthNoteAction(synthEngineRef.current, latestConfigRef.current, action); },
+        // #466: set-parameter writes through React state, so the
+        // value lands in the config the next frame / step reads.
+        setParameter: (action) => { setConfig((prev) => applySetParameterToConfig(prev, action)); },
       });
     });
-    return () => setEventRuleActionPerformer(null);
-  }, [latestConfigRef]);
+    // #466: the sequencer step boundary (lib/audioSynth.ts) owns
+    // no config setter; it routes its set-parameter actions
+    // through this sink instead.
+    setEventRuleParameterSink((action) => { setConfig((prev) => applySetParameterToConfig(prev, action)); });
+    return () => { setEventRuleActionPerformer(null); setEventRuleParameterSink(null); };
+  }, [latestConfigRef, setConfig]);
+
+  // #466: timer rules are driven from here — a one-second tick
+  // fed through the same live path as MIDI / contact events.
+  // With no timer rules stored the live call evaluates to
+  // nothing, so the tick is inert in the legacy setup.
+  useEffect(() => {
+    let tick = 0;
+    const startedAt = Date.now();
+    const id = window.setInterval(() => {
+      tick += 1;
+      fireEventRulesLive(
+        { type: 'timer', tick, step: tick },
+        { t: (Date.now() - startedAt) / 1000, step: tick, beat: tick },
+      );
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const postToStandaloneSynthWindow = useCallback((message: unknown) => {
     if (typeof window === 'undefined') {

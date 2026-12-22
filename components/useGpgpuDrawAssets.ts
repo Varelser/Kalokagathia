@@ -1056,6 +1056,40 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
     return geo;
   }, []);
 
+  // Whitewater separation draws (#465): the splash and mist
+  // pools draw through the foam draw shaders (same points
+  // idiom, same 64x64 texcoord geometry — wwDrawGeo is shared)
+  // with their own colours and size keys. Splash is a bright
+  // near-white (detached droplets catch the light); mist is a
+  // pale grey, drawn larger and fainter (its opacity is scaled
+  // in the scene loop's uniform sync). Both materials stay
+  // unbound until the separation passes run.
+  const wwsDrawMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      uWwPosTex: { value: null },
+      uWwVelTex: { value: null },
+      uColor:    { value: new THREE.Color('#f7fdff') },
+      uOpacity:  { value: config.gpgpuOpacity },
+      uWwSize:   { value: config.gpgpuWhitewaterSplashSize },
+    },
+    vertexShader: WW_DRAW_VERT, fragmentShader: WW_DRAW_FRAG,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), []);
+
+  const wwmDrawMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      uWwPosTex: { value: null },
+      uWwVelTex: { value: null },
+      uColor:    { value: new THREE.Color('#dfe7ea') },
+      uOpacity:  { value: config.gpgpuOpacity },
+      uWwSize:   { value: config.gpgpuWhitewaterMistSize },
+    },
+    vertexShader: WW_DRAW_VERT, fragmentShader: WW_DRAW_FRAG,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), []);
+
   // Gaussian splat draw (Layer 1 WP7 Phase C1): an independent
   // instanced-quad primitive alongside the points draw. The
   // geometry mirrors the volumetric quad's construction
@@ -1499,6 +1533,8 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
     auxDrawGeo,
     wwDrawMat,
     wwDrawGeo,
+    wwsDrawMat,
+    wwmDrawMat,
     splatGeo,
     splatMat,
     splatColumns,

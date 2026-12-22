@@ -3021,6 +3021,27 @@ export interface ParticleConfigGpgpu {
   gpgpuWhitewaterThreshold: number;
   gpgpuWhitewaterLife: number;
   gpgpuWhitewaterSize: number;
+  // Whitewater separation (#465): splash / mist split off
+  // from the 3D foam population into their own pools with
+  // their own parameters. All keys are inert unless
+  // gpgpuWhitewaterSeparationEnabled is on (and the 3D FLIP
+  // mode supplies the free surface); the default (off) keeps
+  // the foam system above byte-identical. Splash detaches
+  // from the surface band past its own threshold and flies
+  // ballistically; mist is born airborne in the most agitated
+  // part of the band and lingers. The 2D path has no free
+  // surface, so the separation is 3D-only.
+  gpgpuWhitewaterSeparationEnabled: boolean;
+  gpgpuWhitewaterSplashEnabled: boolean;
+  gpgpuWhitewaterSplashAmount: number;
+  gpgpuWhitewaterSplashThreshold: number;
+  gpgpuWhitewaterSplashLife: number;
+  gpgpuWhitewaterSplashSize: number;
+  gpgpuWhitewaterMistEnabled: boolean;
+  gpgpuWhitewaterMistAmount: number;
+  gpgpuWhitewaterMistThreshold: number;
+  gpgpuWhitewaterMistLife: number;
+  gpgpuWhitewaterMistSize: number;
   // Rigid body solver (Phase AU): CPU solver (≤64 bodies from
   // the fracture bake's cell assignment) + small texture supply
   // + position-pass consumption. All keys are inert unless

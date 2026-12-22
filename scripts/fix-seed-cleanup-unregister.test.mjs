@@ -70,16 +70,18 @@ const EXPECTED_IDS = [
   'sort:a', 'sort:b',
   'aux:posA', 'aux:posB', 'aux:velA', 'aux:velB',
   'ww:posA', 'ww:posB', 'ww:velA', 'ww:velB',
+  'wws:posA', 'wws:posB', 'wws:velA', 'wws:velB',
+  'wwm:posA', 'wwm:posB', 'wwm:velA', 'wwm:velB',
   'fluid:a', 'fluid:b', 'flip:transfer', 'flip:pressure',
 ];
-eq('seed registers exactly 19 roles', registered.length, 19);
+eq('seed registers exactly 27 roles', registered.length, 27); // 27 = 19 + 8 (#465 whitewater separation pools wws/wwm, 2026-12-21)
 check(
   'registered ids are the expected 19',
   EXPECTED_IDS.every((id) => registered.some((r) => r.id === id)),
 );
 const catCount = (c) => registered.filter((r) => r.category === c).length;
-eq('position roles', catCount('position'), 7);
-eq('velocity roles', catCount('velocity'), 6);
+eq('position roles', catCount('position'), 11);
+eq('velocity roles', catCount('velocity'), 10);
 eq('sort roles', catCount('sort'), 2);
 eq('field roles', catCount('field'), 2);
 eq('grid roles', catCount('grid'), 2);
@@ -93,7 +95,7 @@ check('seed effect dependency list found', cleanupEnd > cleanupStart);
 const cleanup = src.slice(cleanupStart, cleanupEnd);
 const unregistered = [...cleanup.matchAll(/unregisterGpuState\('([^']+)'\)/g)].map((m) => m[1]);
 
-eq('cleanup unregisters exactly 19 roles', unregistered.length, 19);
+eq('cleanup unregisters exactly 27 roles', unregistered.length, 27);
 check(
   'cleanup unregisters every registered role',
   EXPECTED_IDS.every((id) => unregistered.includes(id)),
@@ -147,11 +149,11 @@ const seedCleanupAll = () => {
 resetGpuStateAccounting();
 seedRegisterAll();
 let snap = getGpuStateAccountingSnapshot();
-eq('mounted: entries', snap.entries, 19);
-eq('mounted: totalBytes', snap.totalBytes, 63176704);
-eq('mounted: evolvingBytes', snap.evolvingBytes, 63176704);
-eq('mounted: position bytes', snap.byCategory.position, 7 * TEX_BYTES);
-eq('mounted: velocity bytes', snap.byCategory.velocity, 6 * TEX_BYTES);
+eq('mounted: entries', snap.entries, 27);
+eq('mounted: totalBytes', snap.totalBytes, 96731136);
+eq('mounted: evolvingBytes', snap.evolvingBytes, 96731136);
+eq('mounted: position bytes', snap.byCategory.position, 11 * TEX_BYTES);
+eq('mounted: velocity bytes', snap.byCategory.velocity, 10 * TEX_BYTES);
 eq('mounted: sort bytes', snap.byCategory.sort, 2 * TEX_BYTES);
 eq('mounted: field bytes', snap.byCategory.field, 2 * GRID_BYTES);
 eq('mounted: grid bytes', snap.byCategory.grid, 2 * GRID_BYTES);
@@ -163,8 +165,8 @@ eq('after unmount cleanup: totalBytes (no ghost)', snap.totalBytes, 0);
 
 seedRegisterAll();
 snap = getGpuStateAccountingSnapshot();
-eq('re-seeded: entries', snap.entries, 19);
-eq('re-seeded: totalBytes', snap.totalBytes, 63176704);
+eq('re-seeded: entries', snap.entries, 27);
+eq('re-seeded: totalBytes', snap.totalBytes, 96731136);
 
 seedCleanupAll();
 snap = getGpuStateAccountingSnapshot();

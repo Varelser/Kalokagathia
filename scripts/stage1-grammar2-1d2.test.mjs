@@ -311,10 +311,10 @@ check('7f stock strings carry no emit text',
   check('9a runner maps emit to mode id 5',
     passes.includes('emit: 5,'));
   check('9b runner feeds the level-1 emit uniforms from config',
-    passes.includes('velU.uAuxEmitRate.value = config.gpgpuAuxEmitRate')
-    && passes.includes('posU.uAuxEmitRate.value = config.gpgpuAuxEmitRate')
-    && passes.includes('inhU.uAuxEmitRate.value = config.gpgpuAuxEmitRate')
-    && passes.includes('AUX_EMIT_SHAPE_IDS[config.gpgpuAuxEmitShape]'));
+    passes.includes('velU.uAuxEmitRate.value = level1.emitRate')
+    && passes.includes('posU.uAuxEmitRate.value = level1.emitRate')
+    && passes.includes('inhU.uAuxEmitRate.value = level1.emitRate')
+    && passes.includes('AUX_EMIT_SHAPE_IDS[level1.emitShape]'));
   check('9c runner feeds the chain emit uniforms from the level params',
     passes.includes('velU.uAuxEmitRate.value = level.emitRate')
     && passes.includes('posU.uAuxEmitRate.value = level.emitRate')

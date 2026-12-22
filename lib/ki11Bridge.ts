@@ -142,6 +142,70 @@ export function saveKi11Assignments(
   }
 }
 
+// ------------------------------------------------------------ 設定値ストア
+
+/**
+ * Single stores for the bridge's setting values (UI-RELOC-8,
+ * 2026-12-21). The settings page's B15 pane edits them; the Play
+ * tab's Live Bridge section reads them for connection and status.
+ * Until UI-RELOC-8 both values lived in that section's own state,
+ * so each had exactly one owner; the stores keep that property
+ * after the split. The URL stays session-scoped (it was never
+ * persisted), and the assignment table stays backed by the one
+ * localStorage key through load/saveKi11Assignments above.
+ */
+let bridgeUrlState: string = DEFAULT_KI11_BRIDGE_URL;
+const bridgeUrlListeners = new Set<() => void>();
+
+export function getKi11BridgeUrl(): string {
+  return bridgeUrlState;
+}
+
+export function setKi11BridgeUrl(next: string): void {
+  if (next === bridgeUrlState) return;
+  bridgeUrlState = next;
+  for (const listener of [...bridgeUrlListeners]) listener();
+}
+
+export function subscribeKi11BridgeUrl(listener: () => void): () => void {
+  bridgeUrlListeners.add(listener);
+  return () => {
+    bridgeUrlListeners.delete(listener);
+  };
+}
+
+export interface Ki11AssignmentsState {
+  table: BridgeAssignment[];
+  /** rows the initial load's validation dropped (shown in the editor) */
+  dropped: { entry: unknown; reason: string }[];
+}
+
+let assignmentsState: Ki11AssignmentsState | null = null;
+const assignmentsListeners = new Set<() => void>();
+
+export function getKi11AssignmentsState(): Ki11AssignmentsState {
+  if (assignmentsState === null) {
+    assignmentsState = loadKi11Assignments(
+      typeof window !== 'undefined' ? window.localStorage : undefined,
+    );
+  }
+  return assignmentsState;
+}
+
+export function setKi11Assignments(next: BridgeAssignment[]): void {
+  const validated = validateKi11Assignments(next);
+  assignmentsState = { table: validated.table, dropped: getKi11AssignmentsState().dropped };
+  if (typeof window !== 'undefined') saveKi11Assignments(window.localStorage, validated.table);
+  for (const listener of [...assignmentsListeners]) listener();
+}
+
+export function subscribeKi11Assignments(listener: () => void): () => void {
+  assignmentsListeners.add(listener);
+  return () => {
+    assignmentsListeners.delete(listener);
+  };
+}
+
 // ------------------------------------------------------------ base64
 
 export function bytesToBase64(bytes: Uint8Array): string {

@@ -80,7 +80,6 @@ import {
   resolveStateCacheTrailFromConfig,
   type TrailGeometryFormat,
 } from '../lib/stateCacheTrailGeometry';
-import { Slider } from './controlPanelParts';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { SectionTitle, TAB_SHORT_LABELS } from './controlPanelPlayTabShared';
 
@@ -291,8 +290,11 @@ export const HistorySection: React.FC<{
 // SPH kernel — no density field exists as GPU-side data —
 // through lib/stateCacheSkinning.ts) and download as one
 // ZIP, a derived artefact under the same edition gate.
-// Its parameters are config keys, so this section takes
-// config / updateConfig like the Point Cache section.
+// Its parameters are config keys; their editors moved to
+// the settings page's env B16 pane in UI-RELOC-9
+// (2026-12-21), so this section now keeps config read-only
+// (the export handlers resolve the parameters from it)
+// and no longer takes updateConfig.
 // The Trail Geometry block at the very bottom is slice
 // S7: each particle's trajectory is reconstructed from
 // the held cache's frame sequence (the drawing trails'
@@ -315,10 +317,8 @@ const BAKE_V21_OPFS_BAKE_ID = 'monosphere-state-cache-v21';
 
 export const StateCacheSection: React.FC<{
   config: ParticleConfig;
-  updateConfig: ControlPanelContentProps['updateConfig'];
   isPublicLibrary: boolean;
-}> = ({ config, updateConfig, isPublicLibrary }) => {
-  const write = updateConfig as (key: keyof ParticleConfig, value: ParticleConfig[keyof ParticleConfig]) => void;
+}> = ({ config, isPublicLibrary }) => {
   const t = useT();
   const [fps, setFps] = React.useState(30);
   const [frames, setFrames] = React.useState(60);
@@ -399,7 +399,8 @@ export const StateCacheSection: React.FC<{
   // CPU from the cached positions, lib/stateCacheSkinning
   // .ts) and download as one ZIP. The parameters live in
   // config keys (stateCacheSkinning* + the SPH / bounds
-  // keys), edited below like the retimer's keys.
+  // keys); their editors live on the settings page's env
+  // B16 pane since UI-RELOC-9 (2026-12-21).
   const [skinFormat, setSkinFormat] = React.useState<SkinningFormat>('obj');
   const [skinStatus, setSkinStatus] = React.useState('');
   // Trail geometry (stage 3, slice S7): each particle's
@@ -407,8 +408,9 @@ export const StateCacheSection: React.FC<{
   // frame sequence and swept into a tube, one document
   // per particle in one ZIP (lib/stateCacheTrailGeometry
   // .ts). The parameters live in config keys
-  // (stateCacheTrail*), edited below like the skinning
-  // keys.
+  // (stateCacheTrail*); their editors live with the
+  // skinning editors on the settings page's env B16 pane
+  // since UI-RELOC-9 (2026-12-21).
   const [trailFormat, setTrailFormat] = React.useState<TrailGeometryFormat>('obj');
   const [trailStatus, setTrailStatus] = React.useState('');
   // Checkpoint (RealFlow option 4): the complete resume
@@ -1417,30 +1419,13 @@ export const StateCacheSection: React.FC<{
         <p className="text-[11px] leading-relaxed text-white/45 mb-3">
           {t('play.tools.skinningDescription')}
         </p>
-        <Slider
-          label={t('play.tools.skinningResolutionLabel')}
-          value={config.stateCacheSkinningResolution}
-          min={8}
-          max={96}
-          step={1}
-          onChange={(v) => write('stateCacheSkinningResolution', v)}
-        />
-        <Slider
-          label={t('play.tools.skinningIsoLevelLabel')}
-          value={config.stateCacheSkinningIsoLevel}
-          min={0.05}
-          max={2}
-          step={0.05}
-          onChange={(v) => write('stateCacheSkinningIsoLevel', v)}
-        />
-        <div className="flex flex-wrap items-center gap-2 mb-3">
-          <label className="flex items-center gap-1 text-[10px] text-white/50">
-            {t('play.tools.maxParticlesLabel')}
-            <input type="number" min={1} step={1} value={config.stateCacheSkinningMaxParticles}
-              onChange={(event) => write('stateCacheSkinningMaxParticles', Number(event.target.value))}
-              className="w-24 bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40" />
-          </label>
-        </div>
+        {/* UI-RELOC-9 (2026-12-21): the skinning parameter editors
+            (resolution / iso level / particle cap — the
+            stateCacheSkinning* config keys) moved to the settings
+            page's env B16 pane
+            (components/controlPanelSettingsStateCacheExport.tsx).
+            The keys stay in config; the export below resolves
+            them from it at export time. */}
         {held && !resolveStateCacheSkinningFromConfig(config).ok && (
           <p className="text-[11px] text-red-300/90 mb-3">
             {t('play.tools.skinningApplyError', { error: (resolveStateCacheSkinningFromConfig(config) as { error: string }).error })}
@@ -1476,36 +1461,12 @@ export const StateCacheSection: React.FC<{
         <p className="text-[11px] leading-relaxed text-white/45 mb-3">
           {t('play.tools.trailDescription')}
         </p>
-        <Slider
-          label={t('play.tools.trailRadiusLabel')}
-          value={config.stateCacheTrailRadius}
-          min={0.1}
-          max={20}
-          step={0.1}
-          onChange={(v) => write('stateCacheTrailRadius', v)}
-        />
-        <Slider
-          label={t('play.tools.trailRadialSegmentsLabel')}
-          value={config.stateCacheTrailRadialSegments}
-          min={3}
-          max={32}
-          step={1}
-          onChange={(v) => write('stateCacheTrailRadialSegments', v)}
-        />
-        <div className="flex flex-wrap items-center gap-2 mb-3">
-          <label className="flex items-center gap-1 text-[10px] text-white/50">
-            {t('play.tools.maxParticlesLabel')}
-            <input type="number" min={1} step={1} value={config.stateCacheTrailMaxParticles}
-              onChange={(event) => write('stateCacheTrailMaxParticles', Number(event.target.value))}
-              className="w-24 bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40" />
-          </label>
-          <label className="flex items-center gap-1 text-[10px] text-white/50">
-            {t('play.tools.trailMaxFramesLabel')}
-            <input type="number" min={2} step={1} value={config.stateCacheTrailMaxFrames}
-              onChange={(event) => write('stateCacheTrailMaxFrames', Number(event.target.value))}
-              className="w-24 bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40" />
-          </label>
-        </div>
+        {/* UI-RELOC-9 (2026-12-21): the trail parameter editors
+            (radius / radial segments / particle cap / frame cap
+            — the stateCacheTrail* config keys) moved with the
+            skinning editors to the settings page's env B16 pane.
+            The keys stay in config; the export below resolves
+            them from it at export time. */}
         {held && !resolveStateCacheTrailFromConfig(config).ok && (
           <p className="text-[11px] text-red-300/90 mb-3">
             {t('play.tools.trailApplyError', { error: (resolveStateCacheTrailFromConfig(config) as { error: string }).error })}

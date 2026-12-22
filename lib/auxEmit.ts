@@ -31,6 +31,7 @@
 // event chunks) and mirrors the twin below term for term.
 
 import type { ParticleConfig } from '../types';
+import { auxChainEmitMode, auxLevelMode } from './auxChain';
 
 export type AuxEmitShape = ParticleConfig['gpgpuAuxEmitShape'];
 
@@ -52,18 +53,20 @@ export const AUX_EMIT_MODE_ID = 5;
  * discipline). Every other mode assembles the stock strings.
  */
 export function auxEmitLevel1Active(
-  config: Pick<ParticleConfig, 'gpgpuAuxMode'>,
+  config: Partial<Pick<ParticleConfig, 'gpgpuAuxMode' | 'gpgpuEmitters'>>,
 ): boolean {
-  return config.gpgpuAuxMode === 'emit';
+  // U3-6a: level 1's mode through the plan (spawn element or legacy key).
+  return auxLevelMode(config, 1) === 'emit';
 }
 
 /** The chain shaders carry the emit variant while the shared
  *  Aux2 mode is 'emit' (levels 2 and 3 share the parameter
  *  set, so one flag serves both). */
 export function auxEmitChainActive(
-  config: Pick<ParticleConfig, 'gpgpuAux2Mode'>,
+  config: Partial<Pick<ParticleConfig, 'gpgpuAux2Mode' | 'gpgpuEmitters'>>,
 ): boolean {
-  return config.gpgpuAux2Mode === 'emit';
+  // U3-6a: any chain level in 'emit' on the spawn path, else gpgpuAux2Mode.
+  return auxChainEmitMode(config);
 }
 
 /**
