@@ -36,6 +36,9 @@ const SWEEP_SETTLE_MS = Number(process.env.SWEEP_SETTLE_MS || 1500);
 const SWEEP_START = Number(process.env.SWEEP_START || 0);
 // Same idea for the preset tour: skip the first N tour picks.
 const TOUR_START = Number(process.env.TOUR_START || 0);
+// U3-1 gate G1 (opt-in): G1_MRT_PROBE=1 loads
+// scripts/g1-mrt-probe.html instead of touring the app.
+const G1_MRT_PROBE = process.env.G1_MRT_PROBE === '1';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -111,6 +114,36 @@ const main = async () => {
   page.on('response', (r) => { if (r.status() >= 400) resourceFailures.push(`${r.status()} ${r.url()}`); });
   page.on('requestfailed', (r) => resourceFailures.push(`failed ${r.url()}`));
   await page.addInitScript(auditInitScript);
+
+  if (G1_MRT_PROBE) {
+    // U3-1 gate G1 (opt-in): the rigidFreeCapture velocity
+    // variant drawn into a three two-output target, with the
+    // same compile / link counting as the tour below.
+    const probeUrl = new URL('scripts/g1-mrt-probe.html', APP_URL);
+    if (process.env.G1_CASES) probeUrl.searchParams.set('cases', process.env.G1_CASES);
+    page.on('console', (m) => { if (m.text().startsWith('[g1]')) console.log(m.text()); });
+    await page.goto(probeUrl.href, { waitUntil: 'commit', timeout: 60000 });
+    await page.waitForFunction(() => window.__g1Done === true, null, { timeout: Number(process.env.G1_TIMEOUT_MS || 100000), polling: 500 });
+    const g1 = await page.evaluate(() => window.__g1);
+    const audit = await page.evaluate(() => window.__shaderAudit);
+    await browser.close();
+    for (const r of g1.results) {
+      console.log(`[${r.ok ? 'PASS' : 'FAIL'}] ${r.name}`);
+      for (const n of r.notes) console.log(`    ${n}`);
+    }
+    const hardConsoleErrors = consoleErrors.filter((e) => !e.startsWith('Failed to load resource'));
+    console.log(`compiles ok: ${audit.compiles} | links ok: ${audit.links} | failures: ${audit.fails.length} | console errors: ${hardConsoleErrors.length} | resource warnings: ${resourceFailures.length}`);
+    resourceFailures.forEach((w) => console.log('resource warning:', w));
+    for (const fail of audit.fails) {
+      console.log(`--- ${fail.kind} failure ---`);
+      console.log('log:', fail.log.replace(/\s+/g, ' '));
+      if (fail.srcHead) console.log('src:', fail.srcHead);
+    }
+    hardConsoleErrors.slice(0, 5).forEach((e) => console.log('console error:', e.replace(/\s+/g, ' ').slice(0, 300)));
+    const pass = g1.ok && audit.fails.length === 0 && hardConsoleErrors.length === 0;
+    console.log(`verify:shaders (G1 MRT probe) — ${pass ? 'PASS' : 'FAIL'}`);
+    process.exit(pass ? 0 : 1);
+  }
 
   await page.goto(APP_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.getByRole('button', { name: 'Main', exact: true }).first().waitFor({ timeout: 60000 });

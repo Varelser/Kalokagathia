@@ -21,6 +21,7 @@ import { clampFractureCells } from '../lib/voronoiFracture';
 import { useT, type UiStringId } from '../lib/i18n';
 import { parseXpbdGoals } from '../lib/xpbdGoals';
 import { parseBindConstraints } from '../lib/gpgpuBindConstraints';
+import { useRigidFreeReactionRefusal } from '../lib/rigidFreeReactionStatus';
 import {
   SPECIES_BASE_MODES,
   SPECIES_ENTRY_MODES,
@@ -1102,6 +1103,9 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
           {config.gpgpuRigidFreeEnabled && (
             <Slider label={t('global.gpgpuForcesMorph.freeFraction')} value={config.gpgpuRigidFreeFraction} min={0} max={0.95} step={0.05} onChange={(v) => updateConfig('gpgpuRigidFreeFraction', v)} />
           )}
+          {config.gpgpuRigidFreeEnabled && (
+            <RigidFreeReactionRow value={config.gpgpuRigidFreeReaction === true} onChange={(v) => updateConfig('gpgpuRigidFreeReaction', v)} />
+          )}
           <Toggle label={t('global.gpgpuForcesMorph.jointAnchor')} value={config.gpgpuRigidJointAnchorEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuRigidJointAnchorEnabled', v)} />
           {config.gpgpuRigidJointAnchorEnabled && (
             <Slider label={t('global.gpgpuForcesMorph.jointAngleLimit')} value={config.gpgpuRigidJointAngleLimitDeg} min={0} max={180} step={1} onChange={(v) => updateConfig('gpgpuRigidJointAngleLimitDeg', Math.round(v))} />
@@ -1302,3 +1306,23 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
   </>
   );
 };
+
+// U3-1 (rigid ⇄ free two-way): the reaction toggle and, while the
+// key is on but the runtime refuses it (WebGPU route / replica
+// stacks — D-9 / U-4), the explicit refusal notice the runtime
+// publishes (U-5). Never shows success on a refused route.
+function RigidFreeReactionRow({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+  const t = useT();
+  const refused = useRigidFreeReactionRefusal();
+  return (
+    <>
+      <Toggle label={t('global.gpgpuForcesMorph.freeReaction')} value={value} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={onChange} />
+      {value && refused === 'webgpu' && (
+        <div className="mt-1 text-[9px] leading-relaxed text-amber-300/80">{t('global.gpgpuForcesMorph.freeReactionRefusedWebgpu')}</div>
+      )}
+      {value && refused === 'replica-stacks' && (
+        <div className="mt-1 text-[9px] leading-relaxed text-amber-300/80">{t('global.gpgpuForcesMorph.freeReactionRefusedStacks')}</div>
+      )}
+    </>
+  );
+}

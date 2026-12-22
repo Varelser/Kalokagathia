@@ -1898,6 +1898,7 @@ f 8 1 105`,
   gpgpuRigidForceWakeThreshold: 0,
   gpgpuRigidFreeEnabled: false,
   gpgpuRigidFreeFraction: 0.25,
+  gpgpuRigidFreeReaction: false,
   // Cluster colouring (Phase 20 stage 1): off = legacy draw.
   gpgpuRigidClusterColorEnabled: false,
   // WebGPU Compute Backend

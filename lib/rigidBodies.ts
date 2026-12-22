@@ -233,7 +233,8 @@ export interface RigidSolverState {
   accumulator: number;
   /** Total simulated seconds since creation (diagnostics / tests). */
   time: number;
-  /** Contact keys (a·65+b, floor = a·65+64) touching at the end of
+  /** Contact keys (a·(RIGID_BODY_MAX+1)+b = a·257+b, environment
+   *  — floor / static boxes — = a·257+256) touching at the end of
    *  the last substep — the rising-edge memory for contact events
    *  (Phase 21 stage 3). */
   contactKeys: Set<number>;
@@ -509,6 +510,41 @@ export interface RigidStepOptions {
    *  substep, so the force integrates it in that same substep.
    *  0 / absent = stage 1 behaviour (force never wakes). */
   externalWakeThreshold?: number;
+  /** Free-particle reaction impulse (U3-1, rigid ⇄ free two-way):
+   *  3 floats per body in state.bodies order, holding S_b — the
+   *  summed velocity increment the stage 2 reflection gave the
+   *  free particles against body b, in PARTICLE velocity units
+   *  with the particle's sign (m = 1 per particle; built by
+   *  lib/rigidParticleReaction.ts). Applied ONCE per call, at the
+   *  start of the FIRST substep only, as
+   *    J_b = −S_b ; vel_b += RIGID_PARTICLE_CONTACT_SCALE · J_b / mass_b
+   *  (the registry's calibration.scale, the single place the ×60
+   *  conversion happens). A sleeping body with a strictly non-zero
+   *  J_b wakes first (externalWakeThreshold is not consulted); a
+   *  zero J_b neither wakes nor changes the body. No angular
+   *  impulse: a sphere contact's lever is parallel to the normal.
+   *  A call that runs 0 substeps applies nothing (the caller keeps
+   *  the impulse pending). Absent / null keeps the legacy path
+   *  verbatim. */
+  externalImpulse?: Float32Array | null;
+  /** U3-1 T8 (c2) instrument (diagnostics only — passed solely by
+   *  the ?diag=1 reaction trace): when present, every key touching
+   *  at the end of EVERY substep (a·(RIGID_BODY_MAX+1)+b, the
+   *  environment as b = RIGID_BODY_MAX) is added to this set, so
+   *  the trace sees contacts that began and ended between two
+   *  step ends. Write-only from the solver's side: no physics
+   *  reads it. Absent / null keeps the legacy path verbatim. */
+  diagContactUnion?: Set<number> | null;
+  /** U3-1 T8 (c2) 案1' instrument (diagnostics only — passed solely
+   *  by the ?diag=1 reaction trace): when present, every body the
+   *  containment sphere clamps in ANY substep is recorded — key i
+   *  when its position was put back on the sphere, key
+   *  RIGID_BODY_MAX + i when its outward normal velocity was also
+   *  removed (vn > 0, the velocity response). The containment
+   *  response adds no contact key, so diagContactUnion cannot see
+   *  it. Write-only from the solver's side: no physics reads it.
+   *  Absent / null keeps the legacy path verbatim. */
+  diagBounce?: Set<number> | null;
 }
 
 /** Per-axis inverse inertia of a fitted box (Round 84 gap 6). */
@@ -794,6 +830,42 @@ export function propagateRigidBondBreaks(state: RigidSolverState, propagationRat
 }
 
 /**
+ * Particle → rigid velocity conversion of the rigid ⇄ free-particle
+ * reaction (U3-1), taken ONCE from the coupling registry (pair
+ * 'rigid-particle-contact', calibration.scale = 60): particles
+ * integrate pos += vel · uDelta · uSpeed · 60 while bodies integrate
+ * pos += vel · h, so particle velocity 1 is rigid velocity 60. This
+ * is the only place the conversion is applied (the exchange twin,
+ * the aggregate and the ledger stay in particle units).
+ */
+export const RIGID_PARTICLE_CONTACT_SCALE = couplingCalibrationScale('rigid-particle-contact');
+
+/**
+ * Apply the free-particle reaction impulse (RigidStepOptions.
+ * externalImpulse) once, ahead of the first substep's integrator.
+ * Per body: J = −S; a strictly non-zero J wakes a sleeping body and
+ * adds SCALE · J / mass to its linear velocity. Angular velocity is
+ * never touched. Bodies beyond the array (or with a non-finite
+ * entry) are left alone.
+ */
+function applyExternalImpulse(state: RigidSolverState, impulse: Float32Array): void {
+  const bodies = state.bodies;
+  const n = Math.min(bodies.length, Math.floor(impulse.length / 3));
+  for (let bi = 0; bi < n; bi++) {
+    const jx = -impulse[bi * 3];
+    const jy = -impulse[bi * 3 + 1];
+    const jz = -impulse[bi * 3 + 2];
+    if (!Number.isFinite(jx) || !Number.isFinite(jy) || !Number.isFinite(jz)) continue;
+    if (jx === 0 && jy === 0 && jz === 0) continue;
+    const body = bodies[bi];
+    wakeBody(state, bi);
+    body.vel[0] += (RIGID_PARTICLE_CONTACT_SCALE * jx) / body.mass;
+    body.vel[1] += (RIGID_PARTICLE_CONTACT_SCALE * jy) / body.mass;
+    body.vel[2] += (RIGID_PARTICLE_CONTACT_SCALE * jz) / body.mass;
+  }
+}
+
+/**
  * Advance the solver by dt seconds of scene time. dt is consumed
  * through the fixed-substep accumulator; the caller passes the
  * frame's processed dt (clamped, time-scale locked), so a
@@ -808,7 +880,11 @@ export function stepRigidBodies(
   if (!Number.isFinite(dt) || dt <= 0 || state.bodies.length === 0) return 0;
   state.accumulator = Math.min(state.accumulator + dt, RIGID_SUBSTEP * RIGID_SUBSTEP_MAX_PER_FRAME);
   let steps = 0;
+  // U3-1: the reaction impulse rides on the FIRST substep only, so
+  // a frame applies it exactly once however many substeps it runs.
+  const impulse = options.externalImpulse ?? null;
   while (state.accumulator >= RIGID_SUBSTEP - 1e-9 && steps < RIGID_SUBSTEP_MAX_PER_FRAME) {
+    if (impulse && steps === 0) applyExternalImpulse(state, impulse);
     substep(state, RIGID_SUBSTEP, options);
     state.accumulator -= RIGID_SUBSTEP;
     state.time += RIGID_SUBSTEP;
@@ -1083,6 +1159,10 @@ function substep(state: RigidSolverState, h: number, options: RigidStepOptions):
       const nx = body.pos[0] / d; const ny = body.pos[1] / d; const nz = body.pos[2] / d;
       body.pos[0] = nx * limit; body.pos[1] = ny * limit; body.pos[2] = nz * limit;
       const vn = body.vel[0] * nx + body.vel[1] * ny + body.vel[2] * nz;
+      if (options.diagBounce) {
+        options.diagBounce.add(i);
+        if (vn > 0) options.diagBounce.add(RIGID_BODY_MAX + i);
+      }
       if (vn > 0) {
         const rest = vn < 1 ? 0 : options.restitution;
         body.vel[0] -= nx * vn * (1 + rest);
@@ -1400,6 +1480,7 @@ function substep(state: RigidSolverState, h: number, options: RigidStepOptions):
     }
   }
   state.contactKeys = touching;
+  if (options.diagContactUnion) for (const key of touching) options.diagContactUnion.add(key);
 
   // 5. Sleep bookkeeping + support-loss waking.
   updateSleep(state, h, options);
@@ -2094,6 +2175,11 @@ export interface RigidResolved {
   freeEnabled: boolean;
   /** Free subset fraction (0..0.95) for stage 2. */
   freeFraction: number;
+  /** U3-1 (rigid ⇄ free two-way): the reaction key
+   *  (gpgpuRigidFreeReaction === true). The effective state
+   *  (route refusals, solver bound) is resolved by
+   *  resolveRigidFreeReaction in lib/rigidParticleReaction. */
+  freeReaction: boolean;
 }
 
 /**
@@ -2134,6 +2220,9 @@ export function resolveRigid(config: ParticleConfig): RigidResolved {
     forceWakeThreshold: Number.isFinite(config.gpgpuRigidForceWakeThreshold) ? Math.max(0, Math.min(4000, config.gpgpuRigidForceWakeThreshold as number)) : 0,
     freeEnabled: !!config.gpgpuRigidFreeEnabled,
     freeFraction: Number.isFinite(config.gpgpuRigidFreeFraction) ? Math.max(0, Math.min(0.95, config.gpgpuRigidFreeFraction as number)) : 0.25,
+    // U3-1: strictly true only (unset / any non-true value is
+    // OFF), the same reading resolveRigidFreeReaction applies.
+    freeReaction: config.gpgpuRigidFreeReaction === true,
   };
 }
 

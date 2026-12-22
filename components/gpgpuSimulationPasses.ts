@@ -241,6 +241,7 @@ import { resolvePingPongTargets } from './gpgpuExecutionRouting';
 import { replicaAgeBase, replicaSeedOffset, replicaTimeOffset } from '../lib/replicaIndependent';
 import { velocitySlopeSamplerReturned } from './gpgpuShaderSimulationVelocityPreamble';
 import { velocityVariantOptions } from './useGpgpuSimulationAssets';
+import { GpgpuRigidReactionPass, rigidReactionProfileMark, rigidReactionProfiler } from './gpgpuRigidReactionPass';
 
 export function updateMouseWorldPosition(args: {
   mouseNDC: THREE.Vector2;
@@ -1068,6 +1069,12 @@ export function runSimulationPasses(args: {
    *  texture is RIGID_BODY_MAX wide; only this many entries are
    *  real bodies for the free-particle collider loops). */
   rigidBodyCount?: number;
+  /** U3-1 (rigid ⇄ free two-way): the reaction pass, supplied by
+   *  the scene only while resolveRigidFreeReaction resolves the
+   *  reaction active (WebGL route, no replica stacks, solver
+   *  bound, the three keys on). Absent / null keeps the velocity
+   *  render and every path after it verbatim. */
+  rigidReactionPass?: GpgpuRigidReactionPass | null;
   webgpuState: WebGPUComputeState | null;
   webgpuPosTex: THREE.DataTexture | null;
   webgpuPingIsARef: MutableRefObject<boolean>;
@@ -2541,10 +2548,63 @@ export function runSimulationPasses(args: {
     if (velSimMat.uniforms.uNBodyPhysicsActive) velSimMat.uniforms.uNBodyPhysicsActive.value = true;
     if (velSimMat.uniforms.uNBodyPhysicsFirstStep) velSimMat.uniforms.uNBodyPhysicsFirstStep.value = nbodyPhysicsPass.isFirstStep;
   }
-  simMesh.material = velSimMat;
-  gl.setRenderTarget(velOut);
-  if (mainPassClearSuppressionSafe) renderMainSimPassUncleared(gl, simScene, simCamera);
-  else gl.render(simScene, simCamera);
+  // U3-1 (rigid ⇄ free two-way), new parts 1 and 2: while the
+  // reaction stands AND the velocity string in use carries the
+  // capture output (the variant swap can lag a key change by a
+  // frame, and the custom-force path swaps after its debounced
+  // compile check), the velocity pass renders into the
+  // two-output capture target; output 0 is copied verbatim into
+  // velOut (velOut stays single-output, so its later overwrites
+  // by single-output materials never leave an undefined second
+  // output) and the per-sphere aggregate runs on output 1 with
+  // the same posIn / body table / restitution the pass used.
+  // Placed before the liquid solve, so every consumer below sees
+  // velOut exactly as the plain render would have left it.
+  const reactionPass = args.rigidReactionPass ?? null;
+  const reactionCapture = !!reactionPass && rigidActive && rigid.freeEnabled && !!args.blitMat
+    && reactionPass.texSize === texSize
+    && velSimMat.fragmentShader.indexOf('kaloRigidCapture') >= 0;
+  const reactionProfile = rigidReactionProfiler.enabled;
+  if (reactionCapture && reactionPass && args.blitMat) {
+    // The capture render and the copy keep the renderer's
+    // automatic clear: RENDER-SPEED-S1's uncleared form stays
+    // limited to the two historical main-pass renders below
+    // (the plain velocity render and the position render).
+    let tMark = 0;
+    if (reactionProfile) {
+      const tf = rigidReactionProfileMark(gl);
+      tMark = rigidReactionProfileMark(gl);
+      rigidReactionProfiler.last.fenceMs = tMark - tf;
+    }
+    simMesh.material = velSimMat;
+    gl.setRenderTarget(reactionPass.captureTarget);
+    gl.render(simScene, simCamera);
+    if (reactionProfile) {
+      const t = rigidReactionProfileMark(gl);
+      rigidReactionProfiler.last.captureMs = t - tMark;
+      tMark = t;
+    }
+    args.blitMat.uniforms.uTex.value = reactionPass.velocityTexture;
+    simMesh.material = args.blitMat;
+    gl.setRenderTarget(velOut);
+    gl.render(simScene, simCamera);
+    simMesh.material = velSimMat;
+    if (reactionProfile) rigidReactionProfiler.last.copyMs = rigidReactionProfileMark(gl) - tMark;
+    reactionPass.aggregate(gl, posIn.texture, args.rigidBodyTex as THREE.Texture, args.rigidBodyCount ?? 0, rigid.restitution);
+    gl.setRenderTarget(velOut);
+  } else {
+    let tMark = 0;
+    if (reactionProfile) {
+      const tf = rigidReactionProfileMark(gl);
+      tMark = rigidReactionProfileMark(gl);
+      rigidReactionProfiler.last.fenceMs = tMark - tf;
+    }
+    simMesh.material = velSimMat;
+    gl.setRenderTarget(velOut);
+    if (mainPassClearSuppressionSafe) renderMainSimPassUncleared(gl, simScene, simCamera);
+    else gl.render(simScene, simCamera);
+    if (reactionProfile) rigidReactionProfiler.last.velocityPlainMs = rigidReactionProfileMark(gl) - tMark;
+  }
 
   // Liquid solver (stage 6, L3 integration connection):
   // the DFSPH correction runs HERE — directly on the

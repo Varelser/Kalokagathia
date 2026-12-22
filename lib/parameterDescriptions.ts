@@ -766,6 +766,7 @@ const DESCRIPTIONS: Record<string, string> = {
   gpgpuRigidForceWakeThreshold: '力による覚醒のしきい値（サンプルした加速度の大きさがこの値以上なら、眠った体を起こしてその場で力を入れる。0 では第1段どおり力は体を起こさない）',
   gpgpuRigidFreeEnabled: '剛体モードへの自由粒子の混在のON/OFF（On では粒子プールの一部が体に所属せず、自由粒子として剛体の球に衝突して跳ね返る。所属の割当ては決定的なハッシュで決まる。Off では従来と完全同一）',
   gpgpuRigidFreeFraction: '自由粒子の割合（混在が On のとき、プールのうち自由粒子になる割合。残りは従来どおり体に所属する）',
+  gpgpuRigidFreeReaction: '自由粒子の接触の反作用（二方向連成）のON/OFF（On では自由粒子が剛体の球に当たった時の速度変化と等大逆符号の並進撃力を、次の剛体ステップで一度だけ剛体へ加える。角撃力は加えない。WebGL 経路だけで働き、WebGPU 経路とレプリカスタックでは明示的に非対応になる。Off では従来と完全同一）',
   gpgpuRigidClusterColorEnabled: '剛体クラスタ色分けのON/OFF（On かつ剛体ソルバ On のとき、点描画の基礎色が破片の所属クラスタ（ベイク時点の接着連結成分）ごとの決定的な色になる。年齢色・速度色・グラデーションが有効な場合はそちらが優先される。Off では従来の描画のまま）',
   gpgpuVFieldStrength: 'ベクトル場（流れ場）の強さ',
   gpgpuVFieldScale: 'ベクトル場の細かさ',

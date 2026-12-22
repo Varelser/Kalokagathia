@@ -1919,6 +1919,7 @@
  "gpgpuRigidForceWakeThreshold": 0,
  "gpgpuRigidFreeEnabled": false,
  "gpgpuRigidFreeFraction": 0.25,
+ "gpgpuRigidFreeReaction": false,
  "gpgpuRigidClusterColorEnabled": false,
  "gpgpuWebGPUEnabled": false,
  "gpgpuExecutionPreference": "auto",

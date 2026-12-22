@@ -209,14 +209,20 @@ export function productPairsAsRegistered(): CouplingPairRegistration[] {
       direction: 'two-way',
       exchanged: [
         { kind: 'impulse', to: 'particle', hasReaction: true },
+        // 注記（U3-1、司令塔の確定 2026-12-21「注記を足す」）: この torque-impulse の宣言は
+        // 既存の用途（twin の collideParticleWithBodiesTwin が記録する接触点の角インパルス）のために
+        // 意図的に残している。U3-1 の製品配線は剛体へ並進撃力だけを返し、トルクの反作用は
+        // 意図的に生まない（確定 D-4: 球接触では接触法線が球の中心を通るので角撃力は 0）。
+        // 宣言と製品配線の受け渡しが食い違って見えるが、直すべきずれではない。
+        // 偏心した子球（単一剛体に複数の子球）を扱う時は、配線と試験を同時に足して見直すこと。
         { kind: 'torque-impulse', to: 'rigid', hasReaction: true },
       ],
       dtPolicy: { mode: 'shared', dt: 1 / 60 },
       stageOrder: 2,
       enabled: true,
       calibration: {
-        scale: 1,
-        note: '本 twin の形: stage 2 の接触量から剛体へ逆符号インパルス＋接触点トルクを返す',
+        scale: 60,
+        note: '製品配線（U3-1）: 自由粒子が剛体の球に当たった時の速度変化（m=1）と等大逆符号の並進撃力を、次の剛体ステップで一度だけ剛体へ加える（scale は solver で一度だけ掛ける。角撃力は加えない。反作用キー gpgpuRigidFreeReaction が ON・WebGL 経路のときだけ）。twin（collideParticleWithBodiesTwin）は接触点の角インパルスも記録するが、製品配線は返さない',
       },
     },
     // 第2対（DEM⇄FLIP）: 配線単位で製品配線が成立したため収載。
@@ -258,7 +264,7 @@ export function couplingCalibrationScale(id: string): number {
 
 /**
  * 1回の接触で受け渡された運動量の共通レコード。
- * 不変条件: impulseOnB = -impulseOnA（生成関数 applyRigidParticleContact が保証）。
+ * 不変条件: impulseOnB = -impulseOnA（生成関数 collideParticleWithBodiesTwin が保証）。
  * 力でなくインパルスで記録するため、dt の解釈は記録側に閉じる。
  */
 export interface MomentumExchange {

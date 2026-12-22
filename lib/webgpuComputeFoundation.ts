@@ -28,6 +28,7 @@ import { distributionActive } from './gpgpuDistribution';
 import { predationActive } from './gpgpuPredation';
 import { meanderStandaloneActive } from './gpgpuMeander';
 import { shaderSeedActive } from './gpgpuRandom';
+import { isSdfExpressionRequested } from './sdfExpressionCollider';
 
 export const WEBGPU_COMPUTE_SUPPORTED_FEATURES = [
   'particles',
@@ -245,6 +246,22 @@ function getRequestedGpgpuFeatures(config: ParticleConfig): string[] {
   // not implement — declaring it routes the session to WebGL.
   if (config.gpgpuTerrainColliderEnabled) features.push('terrain-collider');
   if (config.gpgpuMeshSdfEnabled || config.gpgpuMeshSdfMultiEnabled) features.push('mesh-sdf-collider');
+  // SDF expression collider (Forma phase 1): the expression
+  // bakes into the same MeshSdfGrid contract and fills the
+  // single-body mesh SDF slot in the WebGL passes only — the
+  // WGSL passes carry no grid supply at all. This request was
+  // missing (#468): an expression-only config (every other
+  // feature WebGPU-covered) routed to WebGPU, where the
+  // collider does not exist, and the collision silently
+  // vanished. Declaring it (deliberately NOT added to the
+  // supported list) routes those configs to WebGL, exactly
+  // like 'mesh-sdf-collider' above. While a mesh SDF is also
+  // requested, that declaration already routes the config;
+  // this one covers the expression-only combination. The
+  // request reads the consumption side's single definition
+  // (isSdfExpressionRequested: enable key on AND a non-blank
+  // source text).
+  if (isSdfExpressionRequested(config)) features.push('sdf-expr-collider');
   // Emission curve (Phase AJ): the respawn gate lives in the
   // WebGL position pass only — declaring it routes to WebGL.
   if (config.gpgpuEmissionCurveEnabled) features.push('emission-curve');

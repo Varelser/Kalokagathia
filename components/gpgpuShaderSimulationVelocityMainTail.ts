@@ -512,6 +512,30 @@ const VEL_FRAG_TAIL_RIGID_FREE = /* glsl */ `    if (rigidFree) {
     }
 
 `;
+// U3-1 (rigid ⇄ free two-way), new part 1: the capture form
+// of the reflection segment. Spliced in instead of the
+// segment above only behind the rigidFreeCapture option
+// (rigidFree && reaction key on). The reflection itself is
+// character-for-character the segment above; the only
+// addition is the capture of the loop-entry velocity v0 and
+// the reach mark into the second output (declared and
+// zero-initialised by the main-forces capture variant).
+const VEL_FRAG_TAIL_RIGID_FREE_CAPTURE = /* glsl */ `    if (rigidFree) {
+      kaloRigidCapture = vec4(vel, 1.0);
+      for (int b = 0; b < 256; b++) {
+        if (float(b) >= uRigidBodyCount) break;
+        vec4 bp = texture2D(uRigidBodyTex, vec2((float(b) + 0.5) / 256.0, 0.125));
+        vec3 d = pos - bp.xyz;
+        float dist = length(d);
+        if (dist < bp.w && dist > 0.000001) {
+          vec3 n = d / dist;
+          float vn = dot(vel, n);
+          if (vn < 0.0) vel -= n * vn * (1.0 + uRigidFreeBounce);
+        }
+      }
+    }
+
+`;
 
 // ── Phase 19 gate fix: string-level shader variants ──
 // On the target GPU, ANY code-text change in these shaders
@@ -593,6 +617,11 @@ export interface VelocityTailVariantOptions {
   // right before the Phase AC force block. Only in this
   // variant; the stock tail string is byte-identical.
   localTime?: boolean;
+  // U3-1 new part 1: the reflection segment takes its capture
+  // form (v0 + reach mark into output 1). Only meaningful with
+  // rigidFree; the main-forces builder must be given the same
+  // option so the output is declared.
+  rigidFreeCapture?: boolean;
 }
 
 // SDF stick (U1-7): the hold override. Spliced in only
@@ -857,7 +886,10 @@ export function buildVelocityTail(options?: VelocityTailVariantOptions): string 
     ? VEL_FRAG_TAIL_REST.replace(VEL_FRAG_TAIL_DRAG_BLOCK, VEL_FRAG_TAIL_DRAG_BLOCK_LIVE)
     : VEL_FRAG_TAIL_REST;
   if (options?.rigidFree) {
-    rest = rest.replace(VEL_FRAG_TAIL_FINAL_WRITE, VEL_FRAG_TAIL_RIGID_FREE + VEL_FRAG_TAIL_FINAL_WRITE);
+    rest = rest.replace(
+      VEL_FRAG_TAIL_FINAL_WRITE,
+      (options?.rigidFreeCapture ? VEL_FRAG_TAIL_RIGID_FREE_CAPTURE : VEL_FRAG_TAIL_RIGID_FREE) + VEL_FRAG_TAIL_FINAL_WRITE,
+    );
   }
   if (options?.stick) {
     rest = rest.replace(VEL_FRAG_TAIL_FINAL_WRITE, VEL_FRAG_TAIL_STICK_HOLD + VEL_FRAG_TAIL_FINAL_WRITE);

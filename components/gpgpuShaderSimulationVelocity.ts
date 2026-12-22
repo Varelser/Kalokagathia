@@ -112,6 +112,14 @@ export interface VelocityFragmentVariantOptions {
   // reflection segment), spliced in in the same manner — only
   // while the free-particles key is on.
   rigidFree?: boolean;
+  // U3-1 (rigid ⇄ free two-way), new part 1: the capture form
+  // of the free-particle reflection (second output carrying
+  // the loop-entry velocity v0 and the reach mark). Meaningful
+  // only together with rigidFree (the variant gate above is
+  // stood by rigidFree); resolved in velocityVariantOptions as
+  // rigidFree && the reaction key on. Absent / false keeps
+  // every built string byte-identical.
+  rigidFreeCapture?: boolean;
   // Golden Showcase GS-06 (plan A, item 2): parked hold
   // (main-forces hold segment keyed on the parked sentinel
   // position), spliced in in the same manner — only while

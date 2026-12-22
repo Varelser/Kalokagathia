@@ -25,6 +25,7 @@ import {
 } from '../lib/gpgpuForceOrder';
 import { NEIGHBOR_SELF_SKIP_GLSL, NEIGHBOR_STRIDE_OPEN_GLSL, NEIGHBOR_SUV_GLSL } from '../lib/gpgpuNeighborLoop';
 import { velocitySlopeSamplerReturned } from './gpgpuShaderSimulationVelocityPreamble';
+import { spliceRigidFreeIntHash } from '../lib/rigidFreeHash';
 export const VEL_FRAG_MAIN_FORCES_HEAD = /* glsl */ `  void main() {
     vec4 posData = texture2D(uPosTex, vUv);
     vec4 velData = texture2D(uVelTex, vUv);
@@ -2113,6 +2114,13 @@ export interface MainForcesVariantOptions {
   // guard, gated identically (only while the free-particles
   // key is on).
   rigidFree?: boolean;
+  // U3-1 new part 1: the second render output (v0 + reach
+  // mark) is declared ahead of main() and zero-initialised
+  // as main()'s first statement, so the early returns (rigid
+  // attached, unreleased, parked) leave the invalid mark 0.
+  // Only meaningful with rigidFree; the tail builder must be
+  // given the same option so the output is written.
+  rigidFreeCapture?: boolean;
   // B-REM-7 rigid pair (2026-12-04): while the rigid
   // solver is not requested, the head's rigid block (the
   // only reader of uRigidCellTex) is stubbed out,
@@ -2448,6 +2456,28 @@ export function buildMainForcesFragment(
       const insertAt = anchorAt + anchor.length;
       out = out.slice(0, insertAt) + '\n  vec3 crowdMult = texture2D(uCrowdBehaviorTex, vUv).rgb;' + out.slice(insertAt);
     }
+  }
+  if (options?.rigidFreeCapture) {
+    // U3-1 new part 1: the capture output. Declared at
+    // global scope right before main() (three r187 under
+    // WebGL2 maps gl_FragColor to its own location-0
+    // output), zero-initialised as main()'s first statement.
+    const anchor = 'void main() {';
+    const anchorAt = out.indexOf(anchor);
+    if (anchorAt >= 0) {
+      const insertAt = anchorAt + anchor.length;
+      out = out.slice(0, anchorAt)
+        + 'layout(location = 1) out highp vec4 kaloRigidCapture;\n  '
+        + anchor
+        + '\n    kaloRigidCapture = vec4(0.0);'
+        + out.slice(insertAt);
+    }
+    // U3-1 β1 (2026-12-21 judgment): with the capture (= the
+    // reaction ledger on), the free gate is the integer hash shared
+    // verbatim with the position pass (lib/rigidFreeHash), so the
+    // CPU reproduces the GPU set bit for bit on every device and
+    // the two passes agree. Without the capture nothing changes.
+    if (options?.rigidFree) out = spliceRigidFreeIntHash(out);
   }
   return out;
 }

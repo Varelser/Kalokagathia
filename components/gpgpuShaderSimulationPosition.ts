@@ -2,6 +2,7 @@ import { EMIT_SHAPE_GLSL } from '../lib/gpgpuEmitShapes';
 import { velocitySpawnOrderSamplerReturned } from './gpgpuShaderSimulationVelocityPreamble';
 import { NEIGHBOR_SELF_SKIP_GLSL, NEIGHBOR_SUV_GLSL } from '../lib/gpgpuNeighborLoop';
 import { DM_HASH11_GLSL_INDENTED } from '../lib/gpgpuRandom';
+import { spliceRigidFreeIntHash } from '../lib/rigidFreeHash';
 import { DIST_GLSL, DIST_MAX_OPS } from '../lib/gpgpuDistribution';
 import { deformGlsl, DEFORM_UNIFORM_VEC4S } from '../lib/gpgpuDeformStack';
 import { localTimeFactorGlsl, localTimeUniformsGlsl } from '../lib/gpgpuLocalTime';
@@ -1874,6 +1875,11 @@ export interface PositionFragmentVariantOptions {
   // gated identically (only while the free-particles key is
   // on).
   rigidFree?: boolean;
+  // U3-1 β1 (2026-12-21 judgment): with rigidFree, the free gate
+  // becomes the integer hash (lib/rigidFreeHash) — set only while
+  // the reaction ledger is on (rigidFreeCaptureVariantActive), the
+  // same predicate as the velocity pass's capture variant.
+  rigidFreeIntHash?: boolean;
   // Golden Showcase GS-06 (plan A, item 2): the parked-hold
   // segment, spliced in only while the FLIP reseeding key is
   // on (the measurement configuration that parks the surplus
@@ -2446,7 +2452,7 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
   if (options?.emitterList) {
     mid = mid.replace(POS_FRAG_MAIN_ANCHOR, POS_FRAG_EMITTER_LIST_SEGMENT + POS_FRAG_MAIN_ANCHOR);
   }
-  return POS_FRAG_HEAD
+  const built = POS_FRAG_HEAD
     + (options?.particleRules ? POS_FRAG_PARTICLE_RULES_UNIFORMS : '')
     + (options?.rigidFree ? POS_FRAG_RIGID_FREE_UNIFORMS : '')
     + (options?.particleRulesLive || options?.spawnRuleGate ? (options?.particleRulesLiveMerged ? POS_FRAG_PARTICLE_RULES_LIVE_UNIFORMS_MERGED : POS_FRAG_PARTICLE_RULES_LIVE_UNIFORMS) : '')
@@ -2477,6 +2483,10 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
     + mid
     + (projection ? (cell ? POS_FRAG_PROJECTION_SEGMENT_CELL : POS_FRAG_PROJECTION_SEGMENT) : '')
     + tail;
+  // U3-1 β1: while the reaction ledger is on, the free-subset gate
+  // is the integer hash shared verbatim with the velocity pass
+  // (lib/rigidFreeHash). Off / unset, the built string is untouched.
+  return options?.rigidFree && options?.rigidFreeIntHash ? spliceRigidFreeIntHash(built) : built;
 }
 
 export const SIM_POS_FRAG = buildPositionFragment();

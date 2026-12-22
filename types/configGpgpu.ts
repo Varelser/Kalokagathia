@@ -3111,6 +3111,14 @@ export interface ParticleConfigGpgpu {
   // Off (default) is bit-identical to before.
   gpgpuRigidFreeEnabled: boolean;
   gpgpuRigidFreeFraction: number;
+  // U3-1 (rigid ⇄ free two-way): the free particles' contact
+  // reaction on the bodies (equal and opposite translational
+  // impulse, applied once in the next rigid step). Off
+  // (default) and unset build no reaction input and keep the
+  // legacy one-way path verbatim. WebGL route only — on the
+  // WebGPU route or while replica stacks own the pool the
+  // feature is refused explicitly (never a silent fallback).
+  gpgpuRigidFreeReaction: boolean;
   // Cluster colouring (Phase 20 stage 1): while on (AND the
   // rigid solver is on AND a cell texture exists), the points
   // draw takes each particle's base colour from its body's

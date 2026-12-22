@@ -1243,6 +1243,7 @@ const BOOLS: BoolDef[] = [
   ['gpgpuRigidForceEnabled', '剛体へのフォース場連成（Curl→外部加速度）のON/OFF（OFFで従来同一）'],
   ['gpgpuRigidForceTorque', '剛体連成のトルク（表面点サンプルの r×F）のON/OFF（OFFで第1段と同一）'],
   ['gpgpuRigidFreeEnabled', '剛体モードへの自由粒子混在（体球コライダ）のON/OFF（OFFで従来同一）'],
+  ['gpgpuRigidFreeReaction', '自由粒子の接触の反作用（剛体への等大逆符号の並進撃力、二方向連成）のON/OFF（WebGL のみ、OFFで従来同一）'],
   ['gpgpuRigidClusterColorEnabled', '剛体クラスタ色分け（点描画の基礎色をベイク時点のクラスタ色にする）のON/OFF（剛体ONが前提、OFFで従来同一）'],
   ['gpgpuPyroEnabled', 'Phloxソルバ（粒子側の温度・浮力・攪拌）のON/OFF（OFFで従来同一）'],
   ['gpgpuVellumEnabled', '拘束ソルバ（PBD 系距離拘束、プールを格子ベイクして布／殻として解く）のON/OFF（OFFで従来同一。有効時は年齢／キル／スポーン／モーフ／レプリカ／ペイントが無効化される）'],

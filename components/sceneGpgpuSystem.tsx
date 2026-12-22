@@ -202,6 +202,10 @@ import { resolveSpin, spinChannelActive } from '../lib/gpgpuSpeedDragSpin';
 import { GpgpuOrientPass, computeVelocityAlignStats, getActiveOrientPass } from './gpgpuOrientPass';
 import { GpgpuLiquidPass, getActiveLiquidPass } from './gpgpuLiquidPass';
 import { GpgpuNBodyPhysicsPass } from './gpgpuNBodyPhysicsPass';
+import { GpgpuRigidReactionPass, rigidReactionProfileMark, rigidReactionProfiler } from './gpgpuRigidReactionPass';
+import { REACTION_MAX_MERGED_SOURCES, commitReactionTake, createReactionLedger, expireReactionLedger, pushReactionRecord, reactionLedgerStats, resolveRigidFreeReaction, takeReactionImpulse, type ReactionExpireReason, type ReactionLedger, type RigidFreeReactionState } from '../lib/rigidParticleReaction';
+import { setRigidFreeReactionRefusal } from '../lib/rigidFreeReactionStatus';
+import { couplingCalibrationScale } from '../lib/coupling';
 import { liquidSolverActive, planLiquidSubsteps, resolveLiquid } from '../lib/gpgpuLiquid';
 import { nbodyPhysicsActive } from '../lib/gpgpuNBodyPhysics';
 import {
@@ -441,6 +445,31 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // the hook is registered (URL parameter), and the ref itself is
   // three assignments per frame.
   const diagFrameRef = useRef<DiagnosticFrameContext | null>(null);
+  // U3-1 (rigid ⇄ free two-way), design §4-3 / §4-4 / #7: the
+  // reaction pass (new parts 1–3, built only while the reaction
+  // resolves active on this route; lifecycle mirrors the N-Body
+  // pass), the consumption ledger (one per scene; records are
+  // keyed by the solver identity, so a rebuilt or released
+  // solver expires its records at the next take), the frame's
+  // resolved state (read by the diag hook) and the diag-only
+  // trace / profile buffers (inert unless the ?diag=1 hook arms
+  // them).
+  const rigidReactionPassRef = useRef<GpgpuRigidReactionPass | null>(null);
+  const rigidReactionLedgerRef = useRef<ReactionLedger | null>(null);
+  // U-3 wiring (2026-12-21 judgment): the decided cap 3,600 is
+  // handed to the scene's ledger (it was created without options,
+  // i.e. uncapped).
+  if (rigidReactionLedgerRef.current === null) rigidReactionLedgerRef.current = createReactionLedger({ maxMergedSources: REACTION_MAX_MERGED_SOURCES });
+  const rigidReactionStateRef = useRef<RigidFreeReactionState>({ active: false, refused: null });
+  const rigidReactionDiagRef = useRef<{
+    traceFramesLeft: number;
+    trace: Record<string, unknown>[];
+    profileFramesLeft: number;
+    profileMode: 'fenced' | 'plain';
+    profile: Record<string, unknown>[];
+    readbackCallMs: number[];
+    frame: number;
+  }>({ traceFramesLeft: 0, trace: [], profileFramesLeft: 0, profileMode: 'plain', profile: [], readbackCallMs: [], frame: 0 });
   // Layer 1 WP12 phase C: the liquid solver's resolved
   // scalars for the ?diag=1 hook's adaptive report, published
   // alongside the frame context below (plain assignments,
@@ -2689,6 +2718,63 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         clock: getCheckpointClock(),
         hasHeldBytes: heldCheckpointBytes !== null,
       }),
+      // U3-1 (rigid ⇄ free two-way): read-only state of the
+      // reaction — the frame's resolution, the ledger counts
+      // (generated = consumed + expired + pending), the pass's
+      // aggregate / readback counters and the unprofiled
+      // readback-call times (the sync wait, U-2).
+      rigidReaction: () => {
+        const ledger = rigidReactionLedgerRef.current;
+        const pass = rigidReactionPassRef.current;
+        const d = rigidReactionDiagRef.current;
+        return {
+          state: { ...rigidReactionStateRef.current },
+          frame: d.frame,
+          ledger: ledger ? reactionLedgerStats(ledger) : null,
+          // U-3 wiring: the cap the scene's ledger was created with.
+          ledgerCap: ledger ? (ledger.options.maxMergedSources ?? null) : null,
+          pass: pass ? { texSize: pass.texSize, aggregates: pass.aggregates, readbacks: pass.readbacks } : null,
+          readbackCallMs: d.readbackCallMs.slice(),
+          traceFramesLeft: d.traceFramesLeft,
+          profileFramesLeft: d.profileFramesLeft,
+        };
+      },
+      // Arm the per-frame trace for the next `frames` records
+      // (each record carries the frame's capture inputs; each
+      // step entry carries the pre/post velocities and a shadow
+      // step without the impulse). Heavy — small pools only.
+      armRigidReactionTrace: (frames: number) => {
+        const d = rigidReactionDiagRef.current;
+        d.trace = [];
+        d.traceFramesLeft = Math.max(0, Math.min(120, Math.floor(frames)));
+        return d.traceFramesLeft;
+      },
+      takeRigidReactionTrace: () => {
+        const d = rigidReactionDiagRef.current;
+        const out = d.trace;
+        d.trace = [];
+        return out;
+      },
+      // U-2: 'fenced' = a GL finish around each stage (capture,
+      // copy, gather, reduce, readback) — the breakdown; 'plain'
+      // = a finish around the whole sim core only — the OFF / ON
+      // comparison of the same input.
+      armRigidReactionProfile: (frames: number, mode: 'fenced' | 'plain') => {
+        const d = rigidReactionDiagRef.current;
+        d.profile = [];
+        d.profileMode = mode === 'fenced' ? 'fenced' : 'plain';
+        d.profileFramesLeft = Math.max(0, Math.min(600, Math.floor(frames)));
+        return d.profileFramesLeft;
+      },
+      takeRigidReactionProfile: () => {
+        const d = rigidReactionDiagRef.current;
+        const out = d.profile;
+        d.profile = [];
+        return out;
+      },
+      clearRigidReactionReadbackTimes: () => {
+        rigidReactionDiagRef.current.readbackCallMs = [];
+      },
     };
     (window as unknown as { __kaloDiag?: typeof hook }).__kaloDiag = hook;
     return () => {
@@ -2979,6 +3065,11 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       getSimTimeSec: () => timeRef.current,
       setSimTimeSec: (value) => {
         timeRef.current = value;
+        // U3-1 (U-7): the bridge calls this only on a successful
+        // restore (a refused / rolled-back restore returns before
+        // it), including a same-time restore — so the reaction
+        // records of the pre-restore run expire here.
+        if (rigidReactionLedgerRef.current) expireReactionLedger(rigidReactionLedgerRef.current, 'checkpoint-restore');
       },
       getSaveContext: () => {
         const cfg = checkpointConfigRef.current;
@@ -3022,6 +3113,9 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           read: () => timeRef.current,
           write: (value) => {
             timeRef.current = value;
+            // U3-1: a clock write-back is a time reset for the
+            // reaction records (counted under 'time-reset').
+            if (rigidReactionLedgerRef.current) expireReactionLedger(rigidReactionLedgerRef.current, 'time-reset');
           },
         })
       : null;
@@ -4345,6 +4439,11 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     stickPassRef.current?.dispose();
     stickPassRef.current = null;
     stickSignatureRef.current = '';
+    // U3-1: the reaction pass and the published refusal go with
+    // the scene (a remounted scene starts a fresh ledger).
+    rigidReactionPassRef.current?.dispose();
+    rigidReactionPassRef.current = null;
+    setRigidFreeReactionRefusal(null);
     predHoldPassRef.current?.dispose();
     predHoldPassRef.current = null;
     setParticleDensitySource(null);
@@ -4763,6 +4862,46 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       posReadbackRef,
     });
     routingSnapshotRef.current = createGpgpuFrameDiagnosticSnapshot(routing);
+
+    // U3-1 (rigid ⇄ free two-way), D-6 / D-9 / U-4: resolve the
+    // reaction against THIS frame's route. Not active → no
+    // capture, no aggregate, no readback, externalImpulse absent
+    // (the legacy path verbatim); pending records expire with the
+    // reason (a refused route / a key off / the solver released),
+    // counted, never dropped silently. The refusal is published
+    // for the panel (U-5). Active → the pass stands for this pool
+    // width (rebuilt on a texSize change, like the N-Body pass).
+    {
+      const reactionLedger = rigidReactionLedgerRef.current as ReactionLedger;
+      const reactionKeys = resolveRigid(simConfig);
+      const reactionSolverBound = !!rigidSolverRef.current && !!rigidBodyTexRef.current
+        && !!rigidCellTexRef.current && !!rigidBodyDataRef.current;
+      const reactionState = resolveRigidFreeReaction(reactionKeys, {
+        useWebGPU: routing.useWebGPU,
+        stacksActive,
+        solverBound: reactionSolverBound,
+      });
+      rigidReactionStateRef.current = reactionState;
+      setRigidFreeReactionRefusal(reactionState.refused);
+      if (!reactionState.active) {
+        if (reactionLedger.pending.length > 0) {
+          const keysOn = reactionKeys.active && reactionKeys.freeEnabled && reactionKeys.freeReaction;
+          const reason: ReactionExpireReason = reactionState.refused ?? (keysOn ? 'solver' : 'key-off');
+          expireReactionLedger(reactionLedger, reason);
+        }
+        if (rigidReactionPassRef.current) {
+          rigidReactionPassRef.current.dispose();
+          rigidReactionPassRef.current = null;
+        }
+      } else if (!rigidReactionPassRef.current || rigidReactionPassRef.current.texSize !== texSize) {
+        rigidReactionPassRef.current?.dispose();
+        rigidReactionPassRef.current = new GpgpuRigidReactionPass(texSize);
+      }
+      const reactionDiag = rigidReactionDiagRef.current;
+      reactionDiag.frame += 1;
+      rigidReactionProfiler.enabled = reactionDiag.profileFramesLeft > 0 && reactionDiag.profileMode === 'fenced';
+      rigidReactionProfiler.last = {};
+    }
 
     // Phase BO: run the stage-2 attribute pass here — after the
     // deterministic guard, before every consumer. On frame
@@ -5813,7 +5952,20 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
             );
           }
         }
-        stepRigidBodies(rigidSolver, dt * Math.max(0, simConfig.gpgpuSpeed), {
+        // U3-1 (rigid ⇄ free two-way), D-3 / §4-4: while the
+        // reaction stands, the pending records of THIS solver
+        // generation (and body count) are summed into the step's
+        // externalImpulse; the step applies them in its first
+        // substep only, and the records are consumed only when
+        // the step ran ≥ 1 substep (0 substeps → they stay
+        // pending). Not active → no take: the options carry no
+        // externalImpulse at all (the legacy path verbatim).
+        const reactionLedger = rigidReactionLedgerRef.current as ReactionLedger;
+        const reactionTake = rigidReactionStateRef.current.active
+          ? takeReactionImpulse(reactionLedger, rigidSolver, rigidSolver.bodies.length)
+          : null;
+        const rigidStepDt = dt * Math.max(0, simConfig.gpgpuSpeed);
+        const rigidStepOptions: Parameters<typeof stepRigidBodies>[2] = {
           // Particle gravity: vel.y -= gravity · dt · 9.8 in the
           // velocity pass, and positions integrate vel · dt · 60,
           // so the world-space acceleration is gravity · 9.8 · 60.
@@ -5850,7 +6002,127 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           externalAngAccel,
           // Stage 1b wake-by-force: inert at the default 0.
           externalWakeThreshold: rigid.forceWakeThreshold,
-        });
+        };
+        // Diag only (?diag=1 trace armed): the pre-step state and
+        // a shadow copy of the solver, stepped below with the same
+        // options minus the impulse, so the trace can attribute
+        // the velocity change to the impulse alone.
+        const reactionDiag = rigidReactionDiagRef.current;
+        const traceStep = reactionDiag.traceFramesLeft > 0 && !!reactionTake;
+        let shadowSolver: typeof rigidSolver | null = null;
+        let replaySolver: typeof rigidSolver | null = null;
+        let velBefore: number[] | null = null;
+        let sleepingBefore: number[] | null = null;
+        if (traceStep) {
+          velBefore = rigidSolver.bodies.flatMap((bd) => [bd.vel[0], bd.vel[1], bd.vel[2]]);
+          sleepingBefore = rigidSolver.bodies.map((bd) => (bd.sleeping ? 1 : 0));
+          try {
+            shadowSolver = structuredClone(rigidSolver);
+            replaySolver = structuredClone(rigidSolver);
+          } catch {
+            shadowSolver = null;
+            replaySolver = null;
+          }
+        }
+        // U3-1 T8 (c2) instrument: on a traced step only, collect the
+        // union of the contacts touching at the end of EVERY substep
+        // (real and shadow). Untraced steps pass the options exactly
+        // as before.
+        const contactUnionReal: Set<number> | null = traceStep ? new Set() : null;
+        const contactUnionShadow: Set<number> | null = traceStep && shadowSolver ? new Set() : null;
+        // U3-1 T8 (c2) 案1': on a traced step only, also record the
+        // bodies the containment sphere clamps in any substep (real
+        // and shadow) — that response adds no contact key.
+        const bounceReal: Set<number> | null = traceStep ? new Set() : null;
+        const bounceShadow: Set<number> | null = traceStep && shadowSolver ? new Set() : null;
+        const withDiagContactUnion = <T extends object>(o: T, u: Set<number> | null, bnc: Set<number> | null = null): T => (u ? { ...o, diagContactUnion: u, diagBounce: bnc } : o);
+        const rigidStepsRun = stepRigidBodies(
+          rigidSolver,
+          rigidStepDt,
+          withDiagContactUnion(
+            reactionTake && reactionTake.impulse ? { ...rigidStepOptions, externalImpulse: reactionTake.impulse } : rigidStepOptions,
+            contactUnionReal,
+            bounceReal,
+          ),
+        );
+        if (reactionTake) commitReactionTake(reactionLedger, reactionTake, rigidStepsRun);
+        if (traceStep && reactionTake) {
+          let velShadow: number[] | null = null;
+          if (shadowSolver) {
+            stepRigidBodies(shadowSolver, rigidStepDt, withDiagContactUnion(rigidStepOptions, contactUnionShadow, bounceShadow));
+            velShadow = shadowSolver.bodies.flatMap((bd) => [bd.vel[0], bd.vel[1], bd.vel[2]]);
+          }
+          // Replay: the impulse restated by hand (J = −S, woken
+          // when non-zero, vel += scale·J / mass) on a clone BEFORE
+          // an impulse-free step — bit-identical to the real step
+          // iff the product applied it exactly once ahead of the
+          // first substep (meaningful only when ≥ 1 substep ran).
+          let replayDiffBodies: number | null = null;
+          if (replaySolver && reactionTake.impulse) {
+            const imp = reactionTake.impulse;
+            const replayScale = couplingCalibrationScale('rigid-particle-contact');
+            for (let bi = 0; bi < replaySolver.bodies.length && bi * 3 + 2 < imp.length; bi++) {
+              const jx = -imp[bi * 3];
+              const jy = -imp[bi * 3 + 1];
+              const jz = -imp[bi * 3 + 2];
+              if (jx === 0 && jy === 0 && jz === 0) continue;
+              const bd = replaySolver.bodies[bi];
+              if (bd.sleeping) {
+                bd.sleeping = false;
+                bd.sleepTimer = 0;
+              }
+              bd.vel[0] += (replayScale * jx) / bd.mass;
+              bd.vel[1] += (replayScale * jy) / bd.mass;
+              bd.vel[2] += (replayScale * jz) / bd.mass;
+            }
+            stepRigidBodies(replaySolver, rigidStepDt, rigidStepOptions);
+            replayDiffBodies = 0;
+            for (let bi = 0; bi < rigidSolver.bodies.length; bi++) {
+              const a = rigidSolver.bodies[bi];
+              const r = replaySolver.bodies[bi];
+              const same = [0, 1, 2].every((c) => Object.is(a.pos[c], r.pos[c]) && Object.is(a.vel[c], r.vel[c]) && Object.is(a.angVel[c], r.angVel[c]))
+                && [0, 1, 2, 3].every((c) => Object.is(a.quat[c], r.quat[c]))
+                && a.sleeping === r.sleeping;
+              if (!same) replayDiffBodies += 1;
+            }
+          }
+          reactionDiag.trace.push({
+            kind: 'step',
+            frame: reactionDiag.frame,
+            stepsRun: rigidStepsRun,
+            bodyCount: rigidSolver.bodies.length,
+            takeSources: reactionTake.boxes.reduce((n, bx) => n + bx.sourceCount, 0),
+            takeSeqs: reactionTake.boxes.map((bx) => [bx.seqFirst, bx.seqLast]),
+            impulse: reactionTake.impulse ? Array.from(reactionTake.impulse) : null,
+            mass: rigidSolver.bodies.map((bd) => bd.mass),
+            velBefore,
+            velAfter: rigidSolver.bodies.flatMap((bd) => [bd.vel[0], bd.vel[1], bd.vel[2]]),
+            velShadow,
+            angVelAfter: rigidSolver.bodies.flatMap((bd) => [bd.angVel[0], bd.angVel[1], bd.angVel[2]]),
+            angVelShadow: shadowSolver ? shadowSolver.bodies.flatMap((bd) => [bd.angVel[0], bd.angVel[1], bd.angVel[2]]) : null,
+            sleepingBefore,
+            sleepingAfter: rigidSolver.bodies.map((bd) => (bd.sleeping ? 1 : 0)),
+            replayDiffBodies,
+            contactsAfter: Array.from(rigidSolver.contactKeys),
+            contactsShadow: shadowSolver ? Array.from(shadowSolver.contactKeys) : null,
+            // Union over every substep of this step (see above); keys
+            // a·contactStride+b, environment b = contactStride − 1.
+            contactsUnion: contactUnionReal ? Array.from(contactUnionReal) : null,
+            contactsUnionShadow: contactUnionShadow ? Array.from(contactUnionShadow) : null,
+            contactStride: RIGID_BODY_MAX + 1,
+            // 案1': containment-sphere clamps over every substep —
+            // key i = position put back on the sphere, key
+            // bounceStride + i = outward normal velocity removed.
+            bounceReal: bounceReal ? Array.from(bounceReal) : null,
+            bounceShadow: bounceShadow ? Array.from(bounceShadow) : null,
+            bounceStride: RIGID_BODY_MAX,
+            bounceRadius: rigidStepOptions.bounceRadius,
+            radius: rigidSolver.bodies.map((bd) => bd.radius),
+            posAfter: rigidSolver.bodies.flatMap((bd) => [bd.pos[0], bd.pos[1], bd.pos[2]]),
+            posShadow: shadowSolver ? shadowSolver.bodies.flatMap((bd) => [bd.pos[0], bd.pos[1], bd.pos[2]]) : null,
+            ledger: reactionLedgerStats(reactionLedger),
+          });
+        }
         // HOTSPOT-21: upload only on change frames. The pack
         // bit-compares against the backing array's previous
         // contents, so a fully sleeping / static frame (contents
@@ -5954,6 +6226,14 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       // supply above is the placement precedent; no pending
       // pair (or demand off) makes this a no-op.
       flushMediaFlowField(config);
+      // U3-1 U-2 (diag only, 'plain' profile armed): fence the
+      // sim core (1 × 1 synchronous readbacks — gl.finish() did
+      // not wait on Chrome / SwiftShader) so its wall time is
+      // comparable between the reaction OFF and ON runs of the
+      // same input.
+      const reactionDiagCore = rigidReactionDiagRef.current;
+      const reactionPlainProfile = reactionDiagCore.profileFramesLeft > 0 && reactionDiagCore.profileMode === 'plain';
+      const reactionCoreT0 = reactionPlainProfile ? rigidReactionProfileMark(glCtx) : 0;
       beginWebGL2Span('webgl2.sim-core');
       runSimulationPasses({
         useWebGPU: routing.useWebGPU,
@@ -6055,11 +6335,94 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         rigidCellTex: rigidCellTexRef.current,
         rigidBodyTex: rigidBodyTexRef.current,
         rigidBodyCount: rigidSolverRef.current ? rigidSolverRef.current.bodies.length : 0,
+        // U3-1: the reaction pass only while the reaction stands.
+        rigidReactionPass: rigidReactionStateRef.current.active ? rigidReactionPassRef.current : null,
         webgpuState: webgpuStateRef.current,
         webgpuPosTex: webgpuPosTexRef.current,
         webgpuPingIsARef,
       });
       endWebGL2Span();
+      // U3-1 (rigid ⇄ free two-way), new part 3 + D-3: the B × 1
+      // aggregate the passes rendered this frame is read back
+      // synchronously (≤ 4 KB) and recorded in the ledger as ONE
+      // record of this frame's contact update, against the solver
+      // generation it was computed for. It is consumed by the
+      // next rigid step that runs ≥ 1 substep (the accepted
+      // one-frame lag).
+      {
+        const reactionPass = rigidReactionPassRef.current;
+        const reactionSolver = rigidSolverRef.current;
+        const reactionDiag = rigidReactionDiagRef.current;
+        if (reactionPass && reactionPass.hasPending && reactionSolver) {
+          const rb = reactionPass.readback(glCtx);
+          if (rb) {
+            const reactionLedger = rigidReactionLedgerRef.current as ReactionLedger;
+            const seq = pushReactionRecord(reactionLedger, {
+              solver: reactionSolver,
+              bodyCount: rb.bodyCount,
+              sum: rb.sum,
+              count: rb.count,
+            });
+            if (!rigidReactionProfiler.enabled) {
+              reactionDiag.readbackCallMs.push(reactionPass.lastReadbackCallMs);
+              if (reactionDiag.readbackCallMs.length > 600) reactionDiag.readbackCallMs.shift();
+            }
+            // Diag only (?diag=1 trace armed): the same frame's
+            // inputs of the aggregate — output 1 of the capture
+            // target, the frame-start positions, the body table
+            // row 0 and the restitution — so the hook's caller can
+            // recompute the expected sums from the capture itself.
+            if (reactionDiag.traceFramesLeft > 0) {
+              const T = reactionPass.texSize;
+              const capture = new Float32Array(T * T * 4);
+              reactionPass.readCaptureOutput(glCtx, 1, capture);
+              const velOut0 = new Float32Array(T * T * 4);
+              reactionPass.readCaptureOutput(glCtx, 0, velOut0);
+              const posInData = new Float32Array(T * T * 4);
+              glCtx.readRenderTargetPixels(posIn, 0, 0, T, T, posInData);
+              const velOutData = new Float32Array(T * T * 4);
+              glCtx.readRenderTargetPixels(velOut, 0, 0, T, T, velOutData);
+              const bodyRow = rigidBodyDataRef.current
+                ? Array.from(rigidBodyDataRef.current.subarray(0, rb.bodyCount * 4))
+                : null;
+              reactionDiag.trace.push({
+                kind: 'record',
+                frame: reactionDiag.frame,
+                seq,
+                texSize: T,
+                bodyCount: rb.bodyCount,
+                bounce: resolveRigid(simConfig).restitution,
+                sum: Array.from(rb.sum),
+                count: Array.from(rb.count),
+                capture: Array.from(capture),
+                posIn: Array.from(posInData),
+                // Output 0 of the capture target and velOut after
+                // the whole runner (later passes may rewrite velOut,
+                // so the pair is informational, not an identity).
+                captureOut0: Array.from(velOut0),
+                velOutAfterRunner: Array.from(velOutData),
+                bodyRow,
+                ledger: reactionLedgerStats(reactionLedger),
+              });
+              reactionDiag.traceFramesLeft -= 1;
+            }
+          }
+        }
+        if (reactionDiag.profileFramesLeft > 0) {
+          // the sim core's last target (velOut / posOut chain) is
+          // the bound one here; the fence drains the core.
+          const coreMs = reactionPlainProfile ? rigidReactionProfileMark(glCtx) - reactionCoreT0 : null;
+          reactionDiag.profile.push({
+            frame: reactionDiag.frame,
+            mode: reactionDiag.profileMode,
+            active: rigidReactionStateRef.current.active,
+            coreMs,
+            ...rigidReactionProfiler.last,
+          });
+          reactionDiag.profileFramesLeft -= 1;
+          if (reactionDiag.profileFramesLeft === 0) rigidReactionProfiler.enabled = false;
+        }
+      }
       // Same-system spawn (SPAWN stage 2): the step above
       // consumed any standing supply — clear it so a birth
       // can never apply twice. Then run the frame drive on
