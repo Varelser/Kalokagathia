@@ -14,7 +14,7 @@ import type { ParticleConfig } from '../types';
 import { PARAMETER_CATALOG } from './parameterCatalog';
 import { KEY_REGISTRY } from './keyRegistry/index';
 
-export type AiParamKind = 'number' | 'boolean' | 'enum';
+export type AiParamKind = 'number' | 'boolean' | 'enum' | 'string';
 
 export interface AiParamSpec {
   key: keyof ParticleConfig;
@@ -28,6 +28,7 @@ export interface AiParamSpec {
 
 type NumDef = [keyof ParticleConfig, string];
 type BoolDef = [keyof ParticleConfig, string];
+type StrDef = [keyof ParticleConfig, string];
 
 const NUMS: NumDef[] = [
   // Global / Layer 1 (emitter)
@@ -965,6 +966,9 @@ const NUMS: NumDef[] = [
   ['gpgpuGroupForceCollideStrength', 'グループ間の力の衝突（短距離の排除）の強さ'],
   ['gpgpuSdfStickHoldSeconds', 'SDF 付着の保持時間（秒）'],
   ['gpgpuSdfStickCaptureDistance', 'SDF 付着の捕捉距離'],
+  ['gpgpuShapeCollisionRestitution', '形状衝突の反発係数'],
+  ['gpgpuShapeCollisionFriction', '形状衝突の摩擦係数（Coulombキャップ）'],
+  ['gpgpuShapeCollisionProjection', '形状衝突の位置補正の強さ（貫入の半分ずつ×この係数）'],
   ['gpgpuGeomSpinSpeed', 'GPGPUジオメトリ粒子の自転速度'],
   ['gpgpuGeomSpinRandom', 'GPGPUジオメトリ自転のランダム範囲（粒子ごとの速度倍率の広がり、0で等速＝従来同一）'],
   ['gpgpuGeomStretch', 'GPGPUジオメトリ粒子の速度ストレッチ量'],
@@ -1010,7 +1014,6 @@ const NUMS: NumDef[] = [
   ['gpgpuPyroGridBlend', 'Phloxグリッドの粒子結合ブレンド（0=PIC、1=FLIP。0では結合自体が働かず従来同一）'],
   ['gpgpuPyroGridTransfer', 'Phloxグリッドの粒子結合の移転率（0〜1）'],
   ['gpgpuPyroSources', 'Phloxグリッドの放出源リスト（JSON: 位置・半径・密度率・放出温度・燃料係数を持つ源を最大8件。空＝従来の単一源で従来同一、WP23）'],
-  ['gpgpuPyroShapes', 'Pyroグリッドのシェイピングプリミティブリスト（JSON文字列。スフィア／ボックス／カーブ／テクスチャの領域が、スカラー場への注入・除去と速度場への駆動・渦を与える著述文法。最大8件。位置は正規化ドメイン座標。空＝無効で従来同一、U2-5）'],
   ['gpgpuPyroVorticityEpsilon', 'Phloxグリッドの渦度閉じ込めε（0でパス無し・従来同一、推奨0.5〜1.0）'],
   ['gpgpuPyroFuelRate', 'Phloxグリッドの燃焼燃料率（0で燃料も燃焼も無し・従来同一）'],
   ['gpgpuPyroRadiativeCooling', 'Pyroグリッドの放射冷却（熱いセルほど T⁴ で速く冷える。0でオフ・従来同一）'],
@@ -1269,6 +1272,7 @@ const BOOLS: BoolDef[] = [
   ['gpgpuGroupEnabled', '属性グループのON/OFF（属性条件でフォースの効きを粒子ごとに切替。OFFで従来同一）'],
   ['gpgpuGroupForceEnabled', 'グループ間の力（力の家）のON/OFF（グループ間関係の引力・斥力・衝突が、グループに割り当てたParticle Lifeの種のペアの力になる。OFFで従来同一、U2-2）'],
   ['gpgpuSdfStickEnabled', 'SDF 付着の有効化（解析 SDF の表面へ向かう・接する粒子を捕捉し、保持時間の間その場に留める。解析 SDF に対してのみ働く。既定OFFで従来同一、U1-7）'],
+  ['gpgpuShapeCollisionEnabled', '形状衝突（球・カプセル形状を持つ粒子同士の接触判定と応答）のON/OFF（点粒子とは接触しない。既定OFFで従来同一、U3-5）'],
   ['gpgpuGroupInvert', 'グループ条件の反転'],
   ['gpgpuGroupKillEnabled', 'グループキル（非メンバーを消滅→リスポーン）'],
   ['gpgpuGroupColorEnabled', 'グループ色駆動（属性色をメンバーだけに適用）'],
@@ -1469,6 +1473,23 @@ const ENUMS: { key: keyof ParticleConfig; gloss: string; values: readonly string
   { key: 'gpgpuSpriteFrameChannel', gloss: 'フレーム駆動チャンネル（ageRatio/speed/attr/state/rule、channel モード時）', values: ['ageRatio', 'speed', 'attr', 'state', 'rule'] },
 ];
 
+// Free-form string keys (registry type 'string'): the value is text
+// (a JSON document), not a number, a flag, or one of a fixed set of
+// choices, so none of the three sections above can type it honestly.
+// Until 2026-12-23 the two keys below sat in NUMS and were published
+// as range-less number specs — the (4b) contamination pinned in
+// scripts/ai-control-catalog.test.mjs — which made validateAiPatch
+// reject their legitimate string values ('数値でない') AND any number
+// ('範囲未定義'), leaving them unsettable through the AI path while
+// the catalog displayed a type the config does not have. The 'string'
+// kind (added 2026-12-23, commander disposition 案A for the (4b)
+// finding) types them as what they are: validateAiPatch accepts any
+// string value and rejects non-strings.
+const STRINGS: StrDef[] = [
+  ['gpgpuShapeCollisionData', '形状衝突の形状定義リスト（JSON文字列。球／カプセルの {shape, radius, halfLength, axis, share}、最大8件。shareの累積帯で粒子ごとに形状を引く。空＝無効で従来同一、U3-5）'],
+  ['gpgpuPyroShapes', 'Pyroグリッドのシェイピングプリミティブリスト（JSON文字列。スフィア／ボックス／カーブ／テクスチャの領域が、スカラー場への注入・除去と速度場への駆動・渦を与える著述文法。最大8件。位置は正規化ドメイン座標。空＝無効で従来同一、U2-5）'],
+];
+
 // Ranges for numeric keys the panel does not expose as sliders.
 const RANGE_OVERRIDES: Partial<Record<keyof ParticleConfig, { min: number; max: number; step: number }>> = {
   gpgpuDeterministicFps: { min: 1, max: 240, step: 1 },
@@ -1562,6 +1583,7 @@ export const AI_PARAM_SPECS: AiParamSpec[] = [
   }),
   ...BOOLS.map(([key, gloss]): AiParamSpec => ({ key, kind: 'boolean', gloss })),
   ...ENUMS.map((e): AiParamSpec => ({ key: e.key, kind: 'enum', gloss: e.gloss, values: e.values })),
+  ...STRINGS.map(([key, gloss]): AiParamSpec => ({ key, kind: 'string', gloss })),
 ];
 
 export const AI_SPEC_BY_KEY = new Map<string, AiParamSpec>(
@@ -1577,8 +1599,15 @@ export const AI_MAX_PATCH_KEYS = 40;
  * host pages can pin against a known schema. Bump only on a
  * breaking change to the spec shapes (keys added/removed follow
  * the app version, not this constant).
+ *
+ * v2 (2026-12-23): the 'string' kind was added to AiParamKind.
+ * Adding a kind changes the set of shapes a spec can take, which a
+ * consumer branching exhaustively on kind observes as a shape
+ * change, so the version is bumped (commander disposition for the
+ * (4b) fix; the two free-form string keys gpgpuShapeCollisionData
+ * and gpgpuPyroShapes are the first 'string' specs).
  */
-export const AI_CONTROL_CATALOG_VERSION = 1;
+export const AI_CONTROL_CATALOG_VERSION = 2;
 
 function fmtVal(v: unknown): string {
   if (typeof v === 'number') return String(Math.round(v * 1000) / 1000);
@@ -1594,6 +1623,7 @@ export function buildAiContext(config: ParticleConfig): string {
       ? `${s.key} (範囲未定義)=${cur} ${s.gloss}`
       : `${s.key} (${s.min}..${s.max})=${cur} ${s.gloss}`);
     else if (s.kind === 'boolean') lines.push(`${s.key} (T/F)=${cur} ${s.gloss}`);
+    else if (s.kind === 'string') lines.push(`${s.key} (文字列)=${cur} ${s.gloss}`);
     else lines.push(`${s.key} (${(s.values ?? []).join('|')})=${cur} ${s.gloss}`);
   }
   return lines.join('\n');
@@ -1654,6 +1684,9 @@ export function validateAiPatch(raw: unknown, config: ParticleConfig): AiValidat
       if (to !== from) applied.push({ key: spec.key, from, to });
     } else if (spec.kind === 'boolean') {
       if (typeof value !== 'boolean') { rejected.push(`${key}: 真偽値でない`); continue; }
+      if (value !== from) applied.push({ key: spec.key, from, to: value });
+    } else if (spec.kind === 'string') {
+      if (typeof value !== 'string') { rejected.push(`${key}: 文字列でない`); continue; }
       if (value !== from) applied.push({ key: spec.key, from, to: value });
     } else {
       if (typeof value !== 'string' || !(spec.values ?? []).includes(value)) { rejected.push(`${key}: 選択肢にない値`); continue; }

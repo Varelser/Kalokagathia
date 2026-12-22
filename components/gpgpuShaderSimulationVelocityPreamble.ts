@@ -846,6 +846,120 @@ const VEL_FRAG_PREAMBLE_STICK = /* glsl */ `  // SDF stick (U1-7, unit u1-7-stic
   uniform sampler2D uStickTex;
   uniform bool      uStickEnabled;
 `;
+const VEL_FRAG_PREAMBLE_SHAPE_COLLISION = /* glsl */ `  // Shape collision (unit U3-5, lib/gpgpuShapeCollision.ts):
+  // shaped particles (sphere / capsule) collide with each
+  // other — the enable flag, the restitution / friction
+  // scalars, the shape count and the two 8-entry shape
+  // tables (params = kind / radius / halfLength / bandEnd,
+  // axes = the definition's local axis). Floats and float
+  // arrays only — no sampler is spent (the candidate walk
+  // reuses the Grains cell sort's sampler and helpers,
+  // spliced alongside this set). Spliced in only behind
+  // this option — the default preamble stays byte-identical.
+  uniform float uShapeCollisionEnabled;
+  uniform float uShapeCollisionRestitution;
+  uniform float uShapeCollisionFriction;
+  uniform float uShapeCollisionCount;
+  uniform vec4 uShapeCollisionShapes[8];
+  uniform vec4 uShapeCollisionAxes[8];
+  float scHash11(float n) {
+    vec3 p3 = fract(vec3(n) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yxz + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+  // The shape draw (dedicated channel 5.13 / 91.7; the
+  // species channels 3.71 / 17.17 are NOT used here).
+  // Returns the shape slot or -1 (a point particle).
+  int scShapeIndex(float idx) {
+    float h = scHash11(idx * 5.13 + 91.7);
+    for (int i = 0; i < 8; i++) {
+      if (float(i) >= uShapeCollisionCount) break;
+      if (h < uShapeCollisionShapes[i].w) return i;
+    }
+    return -1;
+  }
+  // The deterministic birth basis (channels 7.77 / 31.3 and
+  // 9.31 / 57.57), formula-for-formula with the CPU twin
+  // (shapeCollisionBasis in lib/gpgpuShapeCollision.ts).
+  mat3 scBasis(float idx) {
+    float h1 = scHash11(idx * 7.77 + 31.3);
+    float h2 = scHash11(idx * 9.31 + 57.57);
+    float th = h1 * 6.28318530718;
+    float z = h2 * 2.0 - 1.0;
+    float r = sqrt(max(0.0, 1.0 - z * z));
+    vec3 a = vec3(r * cos(th), r * sin(th), z);
+    vec3 helper = abs(a.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 b = normalize(cross(a, helper));
+    vec3 c = cross(b, a);
+    return mat3(a, b, c);
+  }
+  vec3 scWorldAxis(float idx, int slot) {
+    return scBasis(idx) * uShapeCollisionAxes[slot].xyz;
+  }
+  float scSupport(int slot) {
+    vec4 p = uShapeCollisionShapes[slot];
+    return p.y + (p.x > 0.5 ? p.z : 0.0);
+  }
+  // Closest points between two segments (the CPU twin's
+  // clamped formulation; degenerate segments are points).
+  void scClosestSegSeg(vec3 p1, vec3 q1, vec3 p2, vec3 q2, out vec3 c1, out vec3 c2) {
+    vec3 d1 = q1 - p1;
+    vec3 d2 = q2 - p2;
+    vec3 r = p1 - p2;
+    float a = dot(d1, d1);
+    float e = dot(d2, d2);
+    float f = dot(d2, r);
+    float s = 0.0;
+    float t = 0.0;
+    if (a <= 0.000000000001 && e <= 0.000000000001) {
+      s = 0.0; t = 0.0;
+    } else if (a <= 0.000000000001) {
+      s = 0.0; t = clamp(f / e, 0.0, 1.0);
+    } else {
+      float c = dot(d1, r);
+      if (e <= 0.000000000001) {
+        t = 0.0; s = clamp(-c / a, 0.0, 1.0);
+      } else {
+        float b = dot(d1, d2);
+        float denom = a * e - b * b;
+        s = denom > 0.000000000001 ? clamp((b * f - c * e) / denom, 0.0, 1.0) : 0.0;
+        t = (b * s + f) / e;
+        if (t < 0.0) { t = 0.0; s = clamp(-c / a, 0.0, 1.0); }
+        else if (t > 1.0) { t = 1.0; s = clamp((b - c) / a, 0.0, 1.0); }
+      }
+    }
+    c1 = p1 + d1 * s;
+    c2 = p2 + d2 * t;
+  }
+  // The geometry contract for one pair (A = self): writes
+  // the A->B unit normal and the penetration depth and
+  // returns true while the surfaces overlap. Degenerate
+  // centres take A's axis, or +Y when that is zero too.
+  bool scContact(vec3 cA, int sA, float idxA, vec3 cB, int sB, float idxB, out vec3 nrm, out float pen) {
+    vec3 axA = scWorldAxis(idxA, sA);
+    vec3 axB = scWorldAxis(idxB, sB);
+    vec4 pA = uShapeCollisionShapes[sA];
+    vec4 pB = uShapeCollisionShapes[sB];
+    vec3 a1 = pA.x > 0.5 ? cA - axA * pA.z : cA;
+    vec3 a2 = pA.x > 0.5 ? cA + axA * pA.z : cA;
+    vec3 b1 = pB.x > 0.5 ? cB - axB * pB.z : cB;
+    vec3 b2 = pB.x > 0.5 ? cB + axB * pB.z : cB;
+    vec3 c1; vec3 c2;
+    scClosestSegSeg(a1, a2, b1, b2, c1, c2);
+    vec3 d = c2 - c1;
+    float len = length(d);
+    if (len > 0.000000001) {
+      nrm = d / len;
+    } else if (dot(abs(axA), vec3(1.0)) > 0.000000001) {
+      nrm = normalize(axA);
+    } else {
+      nrm = vec3(0.0, 1.0, 0.0);
+    }
+    float dist = len - (pA.y + pB.y);
+    pen = max(0.0, -dist);
+    return dist < 0.0;
+  }
+`;
 const VEL_FRAG_PREAMBLE_TARGET_SPEED = /* glsl */ `  // Target speed (Grammar 2.0 stage 2, B3): the tail's
   // final magnitude setting — the target (velocity units),
   // the per-step approach blend (1 = hard set) and the
@@ -1194,6 +1308,13 @@ export interface VelocityPreambleVariantOptions {
   // U1-7 (unit u1-7-stick): the stick state uniform set,
   // gated identically (only while the stick key is on).
   stick?: boolean;
+  // Unit U3-5: the shape collision uniform set + geometry
+  // functions, gated identically (only while the plan
+  // resolves active: enable key on + at least one valid
+  // shape). While this variant stands without
+  // grainsFullScan, the Grains cell helpers are spliced
+  // alongside (the shape walk consumes the same sort).
+  shapeCollision?: boolean;
   // Grammar 2.0 stage 2 (slice B3): the target-speed
   // uniform set, gated identically (only while the target
   // speed key is above zero).
@@ -1732,6 +1853,8 @@ export function buildVelocityPreamble(options?: VelocityPreambleVariantOptions):
     + (options?.depthCollision ? VEL_FRAG_PREAMBLE_DEPTH_COLLISION : '')
     + (options?.groupForce ? VEL_FRAG_PREAMBLE_GROUP_FORCE : '')
     + (options?.stick ? VEL_FRAG_PREAMBLE_STICK : '')
+    + (options?.shapeCollision ? VEL_FRAG_PREAMBLE_SHAPE_COLLISION : '')
+    + (options?.shapeCollision && !options?.grainsFullScan ? VEL_FRAG_PREAMBLE_GRAINS_CELL : '')
     + (options?.targetSpeed ? VEL_FRAG_PREAMBLE_TARGET_SPEED : '')
     + (options?.ageFreeVelocity ? VEL_FRAG_PREAMBLE_AGE_FREE_VELOCITY : '')
     + (options?.ageFreeForce ? VEL_FRAG_PREAMBLE_AGE_FREE_FORCE : '')

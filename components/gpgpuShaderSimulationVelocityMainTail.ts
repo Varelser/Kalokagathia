@@ -497,6 +497,70 @@ const VEL_FRAG_TAIL_REST = /* glsl */ `    // __CUSTOM_FORCE__
 // Uses the frame-start position, the same snapshot discipline
 // as the grains projection. TS twin:
 // collideFreeParticleWithBodies in lib/rigidBodies.ts.
+const VEL_FRAG_TAIL_SHAPE_COLLISION = /* glsl */ `    // Shape collision (unit U3-5): the velocity response,
+    // AFTER the rigid reflection segment above (design D8:
+    // the U3-1 twin's v0 stays free of this unit's change).
+    // Jacobi: every read is the step-start snapshot (uPosTex
+    // / uVelTex), impulses accumulate and apply once at the
+    // end. The candidate walk consumes the Grains cell sort
+    // only — there is NO stride-loop fallback (design D9);
+    // while the sort did not run this frame the passes
+    // resolve uShapeCollisionEnabled 0 and this block is
+    // inert. TS twin: shapeCollisionStep in
+    // lib/gpgpuShapeCollision.ts.
+    if (uShapeCollisionEnabled > 0.5 && uGrainsCellSort) {
+      float scSelfIdx = floor(vUv.y * uTexSizeF) * uTexSizeF + floor(vUv.x * uTexSizeF);
+      int scSelf = scShapeIndex(scSelfIdx);
+      if (scSelf >= 0) {
+        vec3 scSelfPos = pos;
+        vec3 scSelfVel = texture2D(uVelTex, vUv).xyz;
+        float scMaxExt = 0.0;
+        for (int si = 0; si < 8; si++) {
+          if (float(si) >= uShapeCollisionCount) break;
+          scMaxExt = max(scMaxExt, scSupport(si));
+        }
+        float scExt = scSupport(scSelf) + scMaxExt;
+        vec3 scLoCell = grainsCellOf(scSelfPos - vec3(scExt));
+        vec3 scHiCell = grainsCellOf(scSelfPos + vec3(scExt));
+        vec3 scDelta = vec3(0.0);
+        for (int gz = int(scLoCell.z); gz <= int(scHiCell.z); gz++)
+        for (int gy = int(scLoCell.y); gy <= int(scHiCell.y); gy++)
+        for (int gx = int(scLoCell.x); gx <= int(scHiCell.x); gx++) {
+          float cellKey = grainsCellKeyOf(vec3(float(gx), float(gy), float(gz)));
+          float start = grainsCellLowerBound(cellKey);
+          float total = uTexSizeF * uTexSizeF;
+          for (float k = start; k < total; k += 1.0) {
+            vec4 entry = texture2D(uGrainsSortTex, (vec2(mod(k, uTexSizeF), floor(k / uTexSizeF)) + 0.5) / uTexSizeF);
+            if (entry.z < cellKey) break;
+            vec2 sUv = entry.xy;
+            float oIdx = floor(sUv.y * uTexSizeF) * uTexSizeF + floor(sUv.x * uTexSizeF);
+            if (oIdx == scSelfIdx) continue;
+            int scOther = scShapeIndex(oIdx);
+            if (scOther < 0) continue;
+            vec3 oPos = texture2D(uPosTex, sUv).xyz;
+            vec3 oVel = texture2D(uVelTex, sUv).xyz;
+            vec3 scN; float scPen;
+            if (scContact(scSelfPos, scSelf, scSelfIdx, oPos, scOther, oIdx, scN, scPen)) {
+              vec3 rv = oVel - scSelfVel;
+              float vn = dot(rv, scN);
+              if (vn < 0.0) {
+                float delta = -(1.0 + uShapeCollisionRestitution) * vn * 0.5;
+                scDelta -= scN * delta;
+                vec3 tv = rv - scN * vn;
+                float tl = length(tv);
+                if (tl > 0.000000001) {
+                  float f = min(tl * 0.5, uShapeCollisionFriction * delta) / tl;
+                  scDelta += tv * f;
+                }
+              }
+            }
+          }
+        }
+        vel += scDelta;
+      }
+    }
+
+`;
 const VEL_FRAG_TAIL_RIGID_FREE = /* glsl */ `    if (rigidFree) {
       for (int b = 0; b < 256; b++) {
         if (float(b) >= uRigidBodyCount) break;
@@ -583,6 +647,11 @@ export interface VelocityTailVariantOptions {
   // spliced in in the same manner — only while the stick
   // key is on.
   stick?: boolean;
+  // Unit U3-5: the shape collision response segment,
+  // spliced in right after the rigid reflection segment
+  // (design D8) — only while the plan resolves active
+  // (lib/gpgpuShapeCollision.ts: shapeCollisionActive).
+  shapeCollision?: boolean;
   // Grammar 2.0 stage 1 (slice 1C): the global drag block is
   // spliced in its live-gated form — the rate is multiplied
   // by grpDrag, the gate local the main-forces live segment
@@ -890,6 +959,9 @@ export function buildVelocityTail(options?: VelocityTailVariantOptions): string 
       VEL_FRAG_TAIL_FINAL_WRITE,
       (options?.rigidFreeCapture ? VEL_FRAG_TAIL_RIGID_FREE_CAPTURE : VEL_FRAG_TAIL_RIGID_FREE) + VEL_FRAG_TAIL_FINAL_WRITE,
     );
+  }
+  if (options?.shapeCollision) {
+    rest = rest.replace(VEL_FRAG_TAIL_FINAL_WRITE, VEL_FRAG_TAIL_SHAPE_COLLISION + VEL_FRAG_TAIL_FINAL_WRITE);
   }
   if (options?.stick) {
     rest = rest.replace(VEL_FRAG_TAIL_FINAL_WRITE, VEL_FRAG_TAIL_STICK_HOLD + VEL_FRAG_TAIL_FINAL_WRITE);

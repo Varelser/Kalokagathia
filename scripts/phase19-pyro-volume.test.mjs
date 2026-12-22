@@ -85,7 +85,14 @@ const {
   // Pin updated 2026-12-20 (U2-5 V6 shaping grammar): the pass
   // count gains the optional shaping term; existing functions'
   // arithmetic untouched, layout section untouched.
-  pin('lib/pyroGrid.ts', '7074031f3a374a7819256cb4749f430d7304204d867698562636b2b88dd0f21f');
+  // Pin updated 2026-12-21 (U4-1p pyroGrid 128 pre-unit):
+  // additive only — the PYRO_GRID_LAYOUTS table gains the 128
+  // entry (L1 single atlas 16x8, gate G1 measured); the entry is
+  // not in PYRO_GRID_RESOLUTIONS, so no solver path can select
+  // it; existing functions' arithmetic untouched, all other
+  // layout entries byte-identical. Record:
+  // expanded-ruler/record-u4-1p-pyrogrid-pre-implementation-20261221.md
+  pin('lib/pyroGrid.ts', 'c81237e445464b6dd281b824763a23160153eaf91e9ba8a39d95f00cc8dc5afa');
   // Pins updated 2026-12-01 (WP23 V5 radiative cooling wiring):
   // the scalar-update chunk gains the guarded radiative step and
   // the passes runner supplies its two uniforms; volume rendering

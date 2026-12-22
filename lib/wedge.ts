@@ -2,7 +2,7 @@
 //
 // 製品側の既存資産の形式に合わせた純ロジックのみ:
 //   - 軸の正本は lib/aiControlCatalog.ts の AiParamSpec
-//     ({ key, kind: 'number'|'boolean'|'enum', gloss, min?, max?, step?, values? })
+//     ({ key, kind: 'number'|'boolean'|'enum'|'string', gloss, min?, max?, step?, values? })
 //     および lib/parameterCatalog.ts の PARAMETER_CATALOG。本モジュールは
 //     製品を import せず、同じ形の lookup を注入で受ける (隔離のため)。
 //   - 数値の検証は validateAiPatch の流儀 (範囲クランプ + step 吸着 + 1e-4 丸め)。
@@ -17,7 +17,7 @@
 
 // ---------------------------------------------------------------- types
 
-export type WedgeParamKind = 'number' | 'boolean' | 'enum';
+export type WedgeParamKind = 'number' | 'boolean' | 'enum' | 'string';
 
 /** AiParamSpec と同形 (製品型を import しないための鏡像)。 */
 export interface WedgeParamSpec {
@@ -128,6 +128,10 @@ function validateValue(spec: WedgeParamSpec | undefined, key: string, value: unk
   }
   if (spec.kind === 'boolean') {
     if (typeof value !== 'boolean') throw new Error(`${key}: 真偽値でない値が軸に指定された`);
+    return value;
+  }
+  if (spec.kind === 'string') {
+    if (typeof value !== 'string') throw new Error(`${key}: 文字列でない値が軸に指定された`);
     return value;
   }
   if (typeof value !== 'string' || !(spec.values ?? []).includes(value)) {

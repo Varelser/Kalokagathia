@@ -34,8 +34,10 @@
 import {
   PYRO_GRID_LAYOUTS,
   PYRO_GRID_RESOLUTIONS,
+  PYRO_GRID_TIER_DEFAULTS,
   pyroGridAtlasSize,
   pyroGridCellUv,
+  pyroGridMergedLayout,
   resolvePyroGridResolution,
 } from './pyroGrid';
 import type { GpuTier } from './gpuTier';
@@ -58,6 +60,189 @@ export function flip3dCellUv(
  *  FLIP name so callers never reach across solvers. */
 export function resolveFlip3dResolution(tier: GpuTier, override: number): number {
   return resolvePyroGridResolution(tier, override);
+}
+
+// ---------------------------------------------------------------------------
+// U4-1p: the resolution decision record (design §4-4). ONE pure
+// function decides the FLIP 3D grid resolution and returns the
+// full record (requested / resolved / route / reason / assets).
+// The two existing call sites still call resolveFlip3dResolution
+// directly in this unit; rewiring them to this function (and the
+// §4-5 budget guard) is U4-3a's work.
+//
+// The pure part is behaviour-identical to the current rule for
+// every legacy input BY CONSTRUCTION: the legacy domain
+// (override 0, the old candidates {32, 48, 64, 96} and unknown
+// values) delegates to resolveFlip3dResolution untouched; only
+// the reason label is derived alongside. Resolutions above 96
+// are reachable only through the extended branch, which the S3
+// switch below closes with a product-unreachable constant
+// (design §4-7): while it is false, a >96 request falls back to
+// the tier default with reason 'extended-disabled' — the same
+// resolved value the current rule produces for 128 today (the
+// shared rule's fallback, because the 2048px atlas exceeds every
+// tier cap). U4-3a promotes the switch to a config key (S2).
+export const FLIP3D_EXTENDED_RESOLUTION_ENABLED = false;
+
+export type Flip3dResolutionRoute = 'webgl' | 'webgpu';
+
+export type Flip3dResolutionReason =
+  | ''
+  | 'inactive'
+  | 'unsupported-float'
+  | 'auto-tier-default'
+  | 'unknown-override'
+  | 'over-tier-cap'
+  | 'over-device-limit'
+  | 'over-budget'
+  | 'extended-disabled';
+
+export type Flip3dResolutionAsset = {
+  role: string;
+  width: number;
+  height: number;
+  bytes: number;
+};
+
+export type Flip3dResolutionDecision = {
+  requested: number;
+  resolved: number;
+  route: Flip3dResolutionRoute;
+  reason: Flip3dResolutionReason;
+  assets: Flip3dResolutionAsset[];
+};
+
+// RGBA Float32 throughout the FLIP 3D target set (design §3-5:
+// 16 B per pixel). The affine pair is sized by the particle
+// texture, not the grid resolution, so it is not part of the
+// per-resolution asset list (it is accounted separately, §3-3).
+const FLIP3D_ASSET_BYTES_PER_PIXEL = 16;
+const FLIP3D_SINGLE_FACE_ROLES: readonly string[] = [
+  'velA', 'velB', 'presA', 'presB', 'transfer', 'phiA', 'phiB', 'scratch', 'curv',
+];
+
+/** The grid assets a resolved resolution allocates: the nine
+ *  single-atlas faces plus the merged velocity / base face
+ *  (atlasVelBase, twice the single height). Empty when nothing
+ *  is allocated (resolved 0 or no layout for the value). */
+export function flip3dResolutionAssets(resolved: number): Flip3dResolutionAsset[] {
+  if (!resolved || resolved <= 0) return [];
+  const single = pyroGridAtlasSize(resolved);
+  const merged = pyroGridMergedLayout(resolved);
+  if (!single || !merged) return [];
+  const assets: Flip3dResolutionAsset[] = FLIP3D_SINGLE_FACE_ROLES.map((role) => ({
+    role,
+    width: single.width,
+    height: single.height,
+    bytes: single.width * single.height * FLIP3D_ASSET_BYTES_PER_PIXEL,
+  }));
+  assets.push({
+    role: 'atlasVelBase',
+    width: merged.mergedWidth,
+    height: merged.mergedHeight,
+    bytes: merged.mergedWidth * merged.mergedHeight * FLIP3D_ASSET_BYTES_PER_PIXEL,
+  });
+  return assets;
+}
+
+export type Flip3dResolutionDecisionInput = {
+  config: {
+    gpgpuFlipMode?: string;
+    gpgpuFlipEnabled?: boolean;
+    gpgpuFluidEnabled?: boolean;
+    gpgpuFlip3dResolution?: number;
+  };
+  tier: GpuTier;
+  route: Flip3dResolutionRoute;
+  /** WebGL allocation gate (the useGpgpuRuntime call site
+   *  checks it today; the WebGPU call site does not — design
+   *  §3-2). Consulted only on the webgl route when provided. */
+  support?: { ready: boolean; colorBufferFloat: boolean };
+  /** Device 2D texture limit of the route (WebGL
+   *  MAX_TEXTURE_SIZE / WebGPU maxTextureDimension2D). null =
+   *  not measured; the device gate then does not fire. Only the
+   *  extended branch consults it (design §4-5). */
+  deviceLimits?: { maxTexture2D: number | null };
+  /** The §4-7 switch. Defaults to the S3 constant
+   *  (FLIP3D_EXTENDED_RESOLUTION_ENABLED). */
+  extendedEnabled?: boolean;
+  /** Tier budget for the quantity gate (design §4-5 gate 2),
+   *  compared against the summed asset bytes of the requested
+   *  resolution. The budget NUMBERS are U4-3a's to set; the pure
+   *  function only applies a budget it is handed. */
+  budget?: { totalBytes: number };
+};
+
+export function decideFlip3dResolution(
+  input: Flip3dResolutionDecisionInput,
+): Flip3dResolutionDecision {
+  const { config, tier, route } = input;
+  const requested = config.gpgpuFlip3dResolution ?? 0;
+  const none = (reason: Flip3dResolutionReason): Flip3dResolutionDecision => ({
+    requested,
+    resolved: 0,
+    route,
+    reason,
+    assets: [],
+  });
+
+  if (!flip3dActive(config)) return none('inactive');
+  if (route === 'webgl' && input.support) {
+    if (!input.support.ready) return none('inactive');
+    if (!input.support.colorBufferFloat) return none('unsupported-float');
+  }
+
+  const fallback = PYRO_GRID_TIER_DEFAULTS[tier];
+  const extendedLayout = requested > 96 && Boolean(PYRO_GRID_LAYOUTS[requested]);
+
+  if (!extendedLayout) {
+    // Legacy domain: the shared rule decides (bit-identical by
+    // construction); only the reason label is derived here.
+    const resolved = resolveFlip3dResolution(tier, requested);
+    let reason: Flip3dResolutionReason = '';
+    if (!requested) reason = 'auto-tier-default';
+    else if (!PYRO_GRID_LAYOUTS[requested]) reason = 'unknown-override';
+    else if (resolved !== requested) reason = 'over-tier-cap';
+    return { requested, resolved, route, reason, assets: flip3dResolutionAssets(resolved) };
+  }
+
+  // Extended branch (>96 with a layout — 128 today). Closed by
+  // the S3 switch in the product; the gates below are the pure
+  // form U4-3a will wire (design §4-5).
+  const extended = input.extendedEnabled ?? FLIP3D_EXTENDED_RESOLUTION_ENABLED;
+  if (!extended) {
+    return {
+      requested,
+      resolved: fallback,
+      route,
+      reason: 'extended-disabled',
+      assets: flip3dResolutionAssets(fallback),
+    };
+  }
+  const assets = flip3dResolutionAssets(requested);
+  const maxTexture2D = input.deviceLimits?.maxTexture2D ?? null;
+  if (
+    maxTexture2D !== null
+    && assets.some((a) => a.width > maxTexture2D || a.height > maxTexture2D)
+  ) {
+    return {
+      requested,
+      resolved: fallback,
+      route,
+      reason: 'over-device-limit',
+      assets: flip3dResolutionAssets(fallback),
+    };
+  }
+  if (input.budget && assets.reduce((sum, a) => sum + a.bytes, 0) > input.budget.totalBytes) {
+    return {
+      requested,
+      resolved: fallback,
+      route,
+      reason: 'over-budget',
+      assets: flip3dResolutionAssets(fallback),
+    };
+  }
+  return { requested, resolved: requested, route, reason: '', assets };
 }
 
 /** Mode resolution: anything but the literal '3d' is the legacy

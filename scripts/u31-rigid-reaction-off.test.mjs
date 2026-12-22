@@ -308,6 +308,12 @@ const ORIG2 = process.env.U31_ORIG_STAGE2 ?? join(homedir(), 'cc-u31-impl/stage2
   // one β1 insertion must give the pre-stage-2 line verbatim, and the
   // insertion must stand exactly once. The OFF built strings are
   // pinned byte-identical in u31-rigid-free-set (T5 (4)).
+  // Follow-up (2026-12-23, commander disposition): U3-5
+  // (u3-5-shape-collision, landed 2026-12-23) appended the
+  // shapeProjection option to the factory line — the same-line change
+  // declared in the U3-5 integration record §6 (a). The factory-line
+  // check below therefore strips that one U3-5 segment as well (and
+  // requires it to stand exactly once) before the byte comparison.
   const assets = src('components/useGpgpuSimulationAssets.ts');
   const assetsOrig = readFileSync(join(ORIG2, 'components/useGpgpuSimulationAssets.ts'), 'utf8');
   const posKey = (t) => (t.match(/const posVariantKey = \(c: ParticleConfig\) => `[^\n]*`;/) || [''])[0];
@@ -315,7 +321,8 @@ const ORIG2 = process.env.U31_ORIG_STAGE2 ?? join(homedir(), 'cc-u31-impl/stage2
   check('T7 position pass: the position variant key is byte-identical to before stage 2 except the one β1 suffix (present only while the reaction ledger is on)', posKey(assets) !== '' && posKey(assets).split(B1_KEY).length === 2 && posKey(assets).replace(B1_KEY, '') === posKey(assetsOrig));
   const posFactory = (t) => (t.match(/fragmentShader: buildPositionFragment\(\{[^\n]*\}\),/) || [''])[0];
   const B1_OPT = 'rigidFreeIntHash: rigidFreeCaptureVariantActive(config), ';
-  check('T7 position pass: the position material factory line is byte-identical to before stage 2 except the one β1 option', posFactory(assets) !== '' && posFactory(assets).split(B1_OPT).length === 2 && posFactory(assets).replace(B1_OPT, '') === posFactory(assetsOrig));
+  const U35_OPT = ', shapeProjection: shapeCollisionActive(config)';
+  check('T7 position pass: the position material factory line is byte-identical to before stage 2 except the one β1 option and the one U3-5 shapeProjection option', posFactory(assets) !== '' && posFactory(assets).split(B1_OPT).length === 2 && posFactory(assets).split(U35_OPT).length === 2 && posFactory(assets).replace(B1_OPT, '').replace(U35_OPT, '') === posFactory(assetsOrig));
   check('T7 position shader module: no capture / reaction reference', !src('components/gpgpuShaderSimulationPosition.ts').includes('kaloRigidCapture') && !src('components/gpgpuShaderSimulationPosition.ts').includes('RigidFreeReaction'));
 }
 

@@ -1,7 +1,7 @@
 import { EMIT_SHAPE_GLSL } from '../lib/gpgpuEmitShapes';
 import { velocitySpawnOrderSamplerReturned } from './gpgpuShaderSimulationVelocityPreamble';
 import { NEIGHBOR_SELF_SKIP_GLSL, NEIGHBOR_SUV_GLSL } from '../lib/gpgpuNeighborLoop';
-import { DM_HASH11_GLSL_INDENTED } from '../lib/gpgpuRandom';
+import { DM_HASH11_GLSL, DM_HASH11_GLSL_INDENTED } from '../lib/gpgpuRandom';
 import { spliceRigidFreeIntHash } from '../lib/rigidFreeHash';
 import { DIST_GLSL, DIST_MAX_OPS } from '../lib/gpgpuDistribution';
 import { deformGlsl, DEFORM_UNIFORM_VEC4S } from '../lib/gpgpuDeformStack';
@@ -52,6 +52,106 @@ const POS_FRAG_PROJECTION_UNIFORMS = /* glsl */ `  // Grains projection (Phase 1
   uniform float uGrainsProjection;
   uniform int   uGrainsNeighborhood;
   uniform int   uGrainsSamples;
+`;
+const POS_FRAG_SHAPE_UNIFORMS = /* glsl */ `  // Shape collision projection (unit U3-5,
+  // lib/gpgpuShapeCollision.ts): the position half of the
+  // shape response — overlapping shaped pairs are pushed
+  // apart in position, half the penetration per member x
+  // uShapeProjProjection, the total capped at
+  // uShapeProjMaxExtent. The shape functions are the
+  // velocity pass's copies verbatim in formulation (the
+  // terrain collider's two-pass copy precedent), over this
+  // pass's own uniform names. Spliced in only behind the
+  // shapeProjection option — the default string stays
+  // byte-identical and no sampler is spent (the walk reuses
+  // the cell sort's sampler from POS_FRAG_PROJECTION_CELL).
+  uniform float uShapeProjEnabled;
+  uniform float uShapeProjProjection;
+  uniform float uShapeProjMaxExtent;
+  uniform float uShapeProjCount;
+  uniform vec4 uShapeProjShapes[8];
+  uniform vec4 uShapeProjAxes[8];
+  ${DM_HASH11_GLSL.replace('float dmHash11(', 'float scHash11(')}
+  int scShapeIndex(float idx) {
+    float h = scHash11(idx * 5.13 + 91.7);
+    for (int i = 0; i < 8; i++) {
+      if (float(i) >= uShapeProjCount) break;
+      if (h < uShapeProjShapes[i].w) return i;
+    }
+    return -1;
+  }
+  mat3 scBasis(float idx) {
+    float h1 = scHash11(idx * 7.77 + 31.3);
+    float h2 = scHash11(idx * 9.31 + 57.57);
+    float th = h1 * 6.28318530718;
+    float z = h2 * 2.0 - 1.0;
+    float r = sqrt(max(0.0, 1.0 - z * z));
+    vec3 a = vec3(r * cos(th), r * sin(th), z);
+    vec3 helper = abs(a.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 b = normalize(cross(a, helper));
+    vec3 c = cross(b, a);
+    return mat3(a, b, c);
+  }
+  vec3 scWorldAxis(float idx, int slot) {
+    return scBasis(idx) * uShapeProjAxes[slot].xyz;
+  }
+  float scSupport(int slot) {
+    vec4 p = uShapeProjShapes[slot];
+    return p.y + (p.x > 0.5 ? p.z : 0.0);
+  }
+  void scClosestSegSeg(vec3 p1, vec3 q1, vec3 p2, vec3 q2, out vec3 c1, out vec3 c2) {
+    vec3 d1 = q1 - p1;
+    vec3 d2 = q2 - p2;
+    vec3 r = p1 - p2;
+    float a = dot(d1, d1);
+    float e = dot(d2, d2);
+    float f = dot(d2, r);
+    float s = 0.0;
+    float t = 0.0;
+    if (a <= 0.000000000001 && e <= 0.000000000001) {
+      s = 0.0; t = 0.0;
+    } else if (a <= 0.000000000001) {
+      s = 0.0; t = clamp(f / e, 0.0, 1.0);
+    } else {
+      float c = dot(d1, r);
+      if (e <= 0.000000000001) {
+        t = 0.0; s = clamp(-c / a, 0.0, 1.0);
+      } else {
+        float b = dot(d1, d2);
+        float denom = a * e - b * b;
+        s = denom > 0.000000000001 ? clamp((b * f - c * e) / denom, 0.0, 1.0) : 0.0;
+        t = (b * s + f) / e;
+        if (t < 0.0) { t = 0.0; s = clamp(-c / a, 0.0, 1.0); }
+        else if (t > 1.0) { t = 1.0; s = clamp((b - c) / a, 0.0, 1.0); }
+      }
+    }
+    c1 = p1 + d1 * s;
+    c2 = p2 + d2 * t;
+  }
+  bool scContact(vec3 cA, int sA, float idxA, vec3 cB, int sB, float idxB, out vec3 nrm, out float pen) {
+    vec3 axA = scWorldAxis(idxA, sA);
+    vec3 axB = scWorldAxis(idxB, sB);
+    vec4 pA = uShapeProjShapes[sA];
+    vec4 pB = uShapeProjShapes[sB];
+    vec3 a1 = pA.x > 0.5 ? cA - axA * pA.z : cA;
+    vec3 a2 = pA.x > 0.5 ? cA + axA * pA.z : cA;
+    vec3 b1 = pB.x > 0.5 ? cB - axB * pB.z : cB;
+    vec3 b2 = pB.x > 0.5 ? cB + axB * pB.z : cB;
+    vec3 c1; vec3 c2;
+    scClosestSegSeg(a1, a2, b1, b2, c1, c2);
+    vec3 d = c2 - c1;
+    float len = length(d);
+    if (len > 0.000000001) {
+      nrm = d / len;
+    } else if (dot(abs(axA), vec3(1.0)) > 0.000000001) {
+      nrm = normalize(axA);
+    } else {
+      nrm = vec3(0.0, 1.0, 0.0);
+    }
+    float dist = len - (pA.y + pB.y);
+    pen = max(0.0, -dist);
+    return dist < 0.0;
+  }
 `;
 const POS_FRAG_MID = /* glsl */ `  // Rigid bodies (Phase AU): while the CPU rigid body solver is
   // bound, this pass composes every particle's world position
@@ -554,6 +654,60 @@ const POS_FRAG_PROJECTION_SEGMENT_B = /* glsl */ `      corr *= uGrainsProjectio
       float corrLen = length(corr);
       if (corrLen > gd) corr *= gd / corrLen;
       pos += corr;
+    }
+
+`;
+const POS_FRAG_SHAPE_SEGMENT = /* glsl */ `    // Shape collision projection (unit U3-5): Jacobi-style
+    // — every correction is computed from the frame-start
+    // positions (posData, the same snapshot the velocity
+    // pass read), so both members of a pair derive mirrored
+    // corrections. Half the penetration per member x the
+    // projection factor, summed over the cell walk, the
+    // total clamped to the shapes' max extent. The walk
+    // consumes the Grains cell sort only — there is NO
+    // stride-loop fallback (design D9); while the sort did
+    // not run this frame the passes resolve
+    // uShapeProjEnabled 0 and this block is inert. TS twin:
+    // shapeCollisionStep in lib/gpgpuShapeCollision.ts.
+    if (uShapeProjEnabled > 0.5 && uGrainsCellSort) {
+      float scSelfIdx = floor(vUv.y * uTexSizeF) * uTexSizeF + floor(vUv.x * uTexSizeF);
+      int scSelf = scShapeIndex(scSelfIdx);
+      if (scSelf >= 0) {
+        vec3 scSelfPos = posData.xyz;
+        float scMaxExt = 0.0;
+        for (int si = 0; si < 8; si++) {
+          if (float(si) >= uShapeProjCount) break;
+          scMaxExt = max(scMaxExt, scSupport(si));
+        }
+        float scExt = scSupport(scSelf) + scMaxExt;
+        vec3 scLoCell = grainsCellOf(scSelfPos - vec3(scExt));
+        vec3 scHiCell = grainsCellOf(scSelfPos + vec3(scExt));
+        vec3 scCorr = vec3(0.0);
+        for (int gz = int(scLoCell.z); gz <= int(scHiCell.z); gz++)
+        for (int gy = int(scLoCell.y); gy <= int(scHiCell.y); gy++)
+        for (int gx = int(scLoCell.x); gx <= int(scHiCell.x); gx++) {
+          float cellKey = grainsCellKeyOf(vec3(float(gx), float(gy), float(gz)));
+          float start = grainsCellLowerBound(cellKey);
+          float total = uTexSizeF * uTexSizeF;
+          for (float k = start; k < total; k += 1.0) {
+            vec4 entry = texture2D(uGrainsSortTex, (vec2(mod(k, uTexSizeF), floor(k / uTexSizeF)) + 0.5) / uTexSizeF);
+            if (entry.z < cellKey) break;
+            vec2 sUv = entry.xy;
+            float oIdx = floor(sUv.y * uTexSizeF) * uTexSizeF + floor(sUv.x * uTexSizeF);
+            if (oIdx == scSelfIdx) continue;
+            int scOther = scShapeIndex(oIdx);
+            if (scOther < 0) continue;
+            vec3 oPos = texture2D(uPosTex, sUv).xyz;
+            vec3 scN; float scPen;
+            if (scContact(scSelfPos, scSelf, scSelfIdx, oPos, scOther, oIdx, scN, scPen)) {
+              scCorr -= scN * (scPen * 0.5 * uShapeProjProjection);
+            }
+          }
+        }
+        float scLen = length(scCorr);
+        if (scLen > uShapeProjMaxExtent) scCorr *= uShapeProjMaxExtent / scLen;
+        pos += scCorr;
+      }
     }
 
 `;
@@ -1858,6 +2012,14 @@ const POS_FRAG_NBODY_PHYSICS_UNIFORMS = /* glsl */ `
 export interface PositionFragmentVariantOptions {
   grainsProjection?: boolean;
   grainsCellSort?: boolean;
+  // Unit U3-5: the shape collision projection segment
+  // (uniform set + geometry functions + the segment after
+  // the Grains projection segment), spliced in only while
+  // the plan resolves active (lib/gpgpuShapeCollision.ts:
+  // shapeCollisionActive). While it stands, the cell-sort
+  // helpers (POS_FRAG_PROJECTION_CELL) stand with
+  // grainsCellSort even without the Grains projection.
+  shapeProjection?: boolean;
   // Scene depth collider (UE5 #12): the depth segment
   // (uniform set + surface function) and the tail's
   // push-out segment, spliced in only while the depth
@@ -2175,7 +2337,7 @@ const POS_FRAG_DEPTH_COLLISION_PUSH_OUT = /* glsl */ `    // Scene depth collide
 `;
 export function buildPositionFragment(options?: PositionFragmentVariantOptions): string {
   const projection = !!options?.grainsProjection;
-  const cell = projection && !!options?.grainsCellSort;
+  const cell = (projection || !!options?.shapeProjection) && !!options?.grainsCellSort;
   let tail = options?.particleRules || options?.particleRulesLive || options?.spawnRuleGate || options?.spawnKin
     ? POS_FRAG_TAIL.replace(
         POS_FRAG_GROUP_KILL_BLOCK,
@@ -2479,9 +2641,11 @@ export function buildPositionFragment(options?: PositionFragmentVariantOptions):
     + (options?.localTime ? POS_FRAG_LOCAL_TIME_UNIFORMS : '')
     + (options?.shaderSeed ? POS_FRAG_SEED_UNIFORMS : '')
     + (projection ? POS_FRAG_PROJECTION_UNIFORMS : '')
+    + (options?.shapeProjection ? POS_FRAG_SHAPE_UNIFORMS : '')
     + (cell ? POS_FRAG_PROJECTION_CELL : '')
     + mid
     + (projection ? (cell ? POS_FRAG_PROJECTION_SEGMENT_CELL : POS_FRAG_PROJECTION_SEGMENT) : '')
+    + (options?.shapeProjection ? POS_FRAG_SHAPE_SEGMENT : '')
     + tail;
   // U3-1 β1: while the reaction ledger is on, the free-subset gate
   // is the integer hash shared verbatim with the velocity pass

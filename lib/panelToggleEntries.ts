@@ -221,6 +221,7 @@ export const PANEL_TOGGLES: PanelToggleEntry[] = [
   { key: 'gpgpuShadowMapCastParticles', label: 'Cast Particles （粒子が影を落とす・自己影、第4段S4）', words: ['粒子が影を落とす・自己影、第4段S4', '粒子自身がシャドウマップへ影を落とすか（自己影、第4段S4。Strength > 0 のときのみ有効、既定 false で従来同一）'] },
   { key: 'gpgpuShadowSourceObj', label: 'Source: OBJ (OBJ を遮蔽源)', words: ['GPGPU シャドウの遮蔽源に OBJ メッシュ（外接球近似）を使う'] },
   { key: 'gpgpuShadowSourceTerrain', label: 'Source: Terrain (地形を遮蔽源)', words: ['GPGPU シャドウの遮蔽源に地形メッシュを使う'] },
+  { key: 'gpgpuShapeCollisionEnabled', label: 'Shape Collision （形状衝突）', words: ['形状衝突', '形状衝突（球・カプセル形状を持つ粒子同士の接触判定と応答）のON/OFF（点粒子とは接触しない。既定OFFで従来同一、U3-5）'] },
   { key: 'gpgpuSlopeForceEnabled', label: 'Slope Force （斜面を流れる）', words: ['地形の勾配フォース（斜面の下り方向への流れ、地形メッシュ有効・平面モード時のみ）', '斜面を流れる'] },
   { key: 'gpgpuSmoothTubeEnabled', label: 'Smooth Tube Trail' },
   { key: 'gpgpuSmoothTubeSectionShape', label: 'Section Shape （断面形状）', words: ['Smooth Tube の断面形状（circle=従来同一 / polygon / star / custom=自由曲線プロファイル、Phase AF2 / AM）', '断面形状'] },

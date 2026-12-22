@@ -1080,6 +1080,21 @@ export interface ParticleConfigGpgpu {
   gpgpuGroupForceStrength: number;
   gpgpuGroupForceRadius: number;
   gpgpuGroupForceCollideStrength: number;
+  // Shape collision (unit U3-5, lib/gpgpuShapeCollision.ts):
+  // shaped particles (sphere / capsule, drawn per texel
+  // from a dedicated hash channel over the data key's share
+  // bands) collide with each other through the shared
+  // Grains cell sort. Point particles do not collide with
+  // shapes (scope note in the lib doc). Every default
+  // (off / '' / 0.2 / 0.4 / 1) leaves the legacy paths
+  // bit-identical; the shader side is variant-gated on the
+  // plan resolving active (enable key on + at least one
+  // valid shape).
+  gpgpuShapeCollisionEnabled: boolean;
+  gpgpuShapeCollisionData: string;
+  gpgpuShapeCollisionRestitution: number;
+  gpgpuShapeCollisionFriction: number;
+  gpgpuShapeCollisionProjection: number;
   // Meander promotion (Grammar 2.0 stage 2, slice B7,
   // lib/gpgpuMeander.ts): the wander term's standalone
   // enable. While on (and Amount > 0) the term runs as its

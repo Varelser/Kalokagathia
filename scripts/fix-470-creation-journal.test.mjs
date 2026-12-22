@@ -171,7 +171,7 @@ ok('S singleton journal accessor is exported', typeof M.getCanvasRecoveryCreatio
   j = h.machine.getCreationJournal();
   const closed = j[j.length - 1];
   ok('b episode closes as recovered', h.machine.getSnapshot().phase === 'idle' && closed.kind === 'episode-closed' && closed.closeReason === 'recovered');
-  ok('b journal stays readable after the close', j.length === 6 && kinds(j).join(',') === 'episode-opened,rebuild-started,creation-refused,creation-retry-fired,creation-succeeded,episode-closed');
+  ok('b journal stays readable after the close', j.length === 7 && kinds(j).join(',') === 'episode-opened,rebuild-started,creation-refused,creation-retry-fired,creation-succeeded,frames-standing,episode-closed');
 }
 
 // --- (c) first-stage restore closes as restored ---

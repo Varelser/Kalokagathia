@@ -29,6 +29,7 @@ import { predationActive } from './gpgpuPredation';
 import { meanderStandaloneActive } from './gpgpuMeander';
 import { shaderSeedActive } from './gpgpuRandom';
 import { isSdfExpressionRequested } from './sdfExpressionCollider';
+import { shapeCollisionActive } from './gpgpuShapeCollision';
 
 export const WEBGPU_COMPUTE_SUPPORTED_FEATURES = [
   'particles',
@@ -231,6 +232,14 @@ function getRequestedGpgpuFeatures(config: ParticleConfig): string[] {
   // modulation and applies on every path already.
   if (config.gpgpuAgeCurveVelocityEnabled || config.gpgpuAgeCurveForceEnabled) features.push('age-curve-sim');
   if (config.gpgpuCurlEnabled && Math.abs((config.gpgpuCurlSpeed ?? 1) - 1) > 1e-9) features.push('curl-speed');
+  // Shape collision (unit U3-5, design D1=(b)): the shaped
+  // particle response lives in the WebGL passes only — the
+  // WGSL velocity / position passes carry no shape terms.
+  // Declaring it here (deliberately NOT added to
+  // WEBGPU_COMPUTE_SUPPORTED_FEATURES) routes a config that
+  // resolves the plan active to WebGL instead of silently
+  // losing the effect — the #468 declaration-layer form.
+  if (shapeCollisionActive(config)) features.push('shape-collision');
   // Phase AE terrain slope force: the downhill flow samples the
   // derived gradient bake in the WebGL velocity pass only. The
   // derived-map SUPPLY (Layer Maps / mask sources) needs no

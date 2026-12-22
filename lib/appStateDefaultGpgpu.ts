@@ -863,6 +863,13 @@ f 8 1 105`,
   gpgpuGroupForceStrength: 1.0,
   gpgpuGroupForceRadius: 60,
   gpgpuGroupForceCollideStrength: 1.0,
+  // Shape collision (unit U3-5): off by default — no shape
+  // is drawn, no variant stands.
+  gpgpuShapeCollisionEnabled: false,
+  gpgpuShapeCollisionData: '',
+  gpgpuShapeCollisionRestitution: 0.2,
+  gpgpuShapeCollisionFriction: 0.4,
+  gpgpuShapeCollisionProjection: 1.0,
   // Behaviour semantics (Phase AA1): all behaviour terms off /
   // uncapped by default — the matrix-only legacy behaviour.
   gpgpuParticleLifePursue: 0,

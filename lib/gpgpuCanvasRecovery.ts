@@ -99,6 +99,53 @@
 //     clear — so the fix does not depend on the
 //     separation.
 //
+// The creation-refusal signature (#470 body,
+// FIX-470-REFUSAL-SIGNATURE): the first stage's
+// journal captures (two capture rounds on the real
+// GPU; cumulative 8 episodes, 32 creation attempts,
+// 64 refusal entries) showed every refusal carrying
+// one decisive signature — the browser's fixed
+// statusMessage for a page-side blocked creation,
+// the refused canvas at its just-created default size
+// (300x150), the note being the remount's own
+// create-error — and no attempt inside the window
+// ever succeeding (D2's determination: within one
+// document's lifecycle a creation refusal does not
+// recover; the block is a state the page / renderer
+// side holds). A refusal note carrying the signature
+// is therefore determined at the refusal itself, as
+// failure form (e): the ladder is not spent, the
+// record hands the episode to the third stage, and
+// the designed main route to a creation that passes
+// is the handover into the successor document. The
+// determination is by the signature (an event), never
+// by an elapsed time (D3): the ladder and the window
+// stay as the structural cap for refusals that do
+// not carry the signature, and neither the window's
+// deadline nor the third stage's own form or timing
+// changes. The three paths stay separate (fixation
+// point 3): only a creation refusal is determined
+// this way — a rebuild error and a re-loss keep
+// their own forms.
+//
+// The verification form (fixation point 4) is
+// composed of this layer's journal and the third
+// stage's handover record: the journal records the
+// new generation's creation (creation-succeeded),
+// C10's standing (frames-standing, with the frame
+// evidence), the recovery's completion at C11
+// (episode-closed as recovered) and the frozen
+// value's write-back (frozen-write-back) as
+// independent entries, and an adopted continuation's
+// journal opens by naming the handover it continues
+// (episode-opened, carrying the frozen value the
+// record held); the handover record carries the
+// determination's side (the failure kind, the frozen
+// value, the viewpoint, the reload count). Creation
+// and retention are thus recorded as separate
+// outcomes: a generation can stand while its carried
+// state fails to land, and the record shows which.
+//
 // What the layer does NOT own: the live config and the
 // preset libraries (they live outside the Canvas and
 // survive the remount — the new generation's seed/applier
@@ -152,6 +199,31 @@ export const CANVAS_RECOVERY_CREATION_RETRY_DELAYS_MS: readonly number[] = [
   400, 1_200, 2_400,
 ];
 
+/** The creation-refusal signature (#470 body,
+ * FIX-470-REFUSAL-SIGNATURE): the three marks a
+ * refusal note must carry together for the layer to
+ * determine the refusal at once, without spending
+ * the ladder. Measured by the first stage's journal
+ * captures (cumulative 8 episodes / 32 attempts /
+ * 64 refusal entries, every entry identical): the
+ * browser's fixed statusMessage for a page-side
+ * blocked creation, and the refused canvas at its
+ * just-created default size. The third mark — the
+ * note being the remount's own create-error — is
+ * structural: a note reaches the determination only
+ * through this handler, inside the C08 wait, for the
+ * rebuilding generation. A note missing any mark
+ * (another message, another size, no size reported)
+ * is not determined by signature and keeps the
+ * ladder's answer. The wording is the capturing
+ * browser's own; if a browser's wording differs, its
+ * refusals simply never carry the signature and the
+ * ladder decides, exactly as before this unit. */
+export const CANVAS_RECOVERY_CREATION_REFUSAL_SIGNATURE_MESSAGE =
+  'Web page caused context loss and was blocked';
+export const CANVAS_RECOVERY_CREATION_REFUSAL_SIGNATURE_CANVAS_WIDTH = 300;
+export const CANVAS_RECOVERY_CREATION_REFUSAL_SIGNATURE_CANVAS_HEIGHT = 150;
+
 /** The recovery deadline (ms from the loss detection) the
  * fixation design fixes as authoritative
  * (FIX-GS16-RECOVERY-U1-DEADLINE; fixation addendum 2
@@ -203,7 +275,12 @@ export type CanvasRecoveryFailureKind =
   /** (c) C10 / C11 did not arrive inside the window after C08. */
   | 'frames-timeout'
   /** (d) The new generation lost its context before C11. */
-  | 'relost';
+  | 'relost'
+  /** (e) The creation refusal carried the #470
+   * signature: determined at the refusal itself,
+   * without spending the ladder
+   * (FIX-470-REFUSAL-SIGNATURE). */
+  | 'creation-refused';
 
 export interface CanvasRecoveryFailure {
   kind: CanvasRecoveryFailureKind;
@@ -363,6 +440,8 @@ export type CanvasRecoveryCreationJournalKind =
   | 'creation-retry-fired'
   | 'subtree-replaced'
   | 'creation-succeeded'
+  | 'frames-standing'
+  | 'frozen-write-back'
   | 'failure-determined'
   | 'episode-closed';
 
@@ -381,12 +460,14 @@ export interface CanvasRecoveryCreationJournalEntry {
   /** A refusal's statusMessage, verbatim (creation-refused only). */
   message?: string;
   /** What the layer did with a refusal note
-   * (creation-refused only): a retry was scheduled on
-   * the ladder, the note was a duplicate while a retry
-   * was already pending, the ladder was spent, or the
-   * retry's turn would have come at/after the window's
-   * deadline. */
+   * (creation-refused only): the refusal carried the
+   * #470 signature and was determined at once, a retry
+   * was scheduled on the ladder, the note was a
+   * duplicate while a retry was already pending, the
+   * ladder was spent, or the retry's turn would have
+   * come at/after the window's deadline. */
   refusalDisposition?:
+    | 'signature-determined'
     | 'retry-scheduled'
     | 'duplicate-pending'
     | 'ladder-spent'
@@ -403,6 +484,20 @@ export interface CanvasRecoveryCreationJournalEntry {
   refusalCount?: number;
   /** How the episode closed (episode-closed only). */
   closeReason?: 'restored' | 'recovered';
+  /** The frame evidence read at the C10 frame
+   * (frames-standing only): the baseline C11 must
+   * advance past. */
+  frameEvidence?: CanvasRecoveryFrameEvidence;
+  /** The frozen sim time this entry concerns
+   * (frozen-write-back: the value written back into
+   * the new generation; episode-opened of an adopted
+   * continuation: the value the handover record
+   * carried). */
+  frozenSimTimeSec?: number;
+  /** The episode was opened by adopting the third
+   * stage's reload continuation (episode-opened
+   * only). */
+  adoptedContinuation?: boolean;
 }
 
 export interface CanvasRecoveryMachine {
@@ -460,9 +555,14 @@ export interface CanvasRecoveryMachine {
    * layout for the mount); the window itself is never
    * extended, and a retry whose turn would come at or
    * after the window's deadline is never scheduled.
-   * Notes for a retired generation, notes outside the
-   * C08 wait, and a note while a retry is already
-   * pending are ignored. */
+   * A note carrying the #470 signature (the fixed
+   * statusMessage and the just-created default canvas
+   * size, together) is answered before the ladder: the
+   * refusal is determined at once as 'creation-refused'
+   * and the episode hands over to the third stage
+   * (FIX-470-REFUSAL-SIGNATURE). Notes for a retired
+   * generation and notes outside the C08 wait are
+   * ignored. */
   noteContextCreationFailed(generation: number, message?: string, detail?: CanvasRecoveryCreationNoteDetail): void;
   /** #470 stage 1: the layout reports that the scene
    * subtree's key changed — the previous subtree
@@ -559,7 +659,10 @@ export function createCanvasRecoveryMachine(
         : {}),
     };
   };
-  const journalOpenEpisode = (): void => {
+  const journalOpenEpisode = (provenance?: {
+    adoptedContinuation?: boolean;
+    frozenSimTimeSec?: number;
+  }): void => {
     journal = [];
     journalRefusals = 0;
     journalRebuildAtMs = null;
@@ -569,6 +672,12 @@ export function createCanvasRecoveryMachine(
       ...journalStamp(),
       episode,
       generation,
+      ...(provenance?.adoptedContinuation
+        ? { adoptedContinuation: true }
+        : {}),
+      ...(provenance?.frozenSimTimeSec !== undefined
+        ? { frozenSimTimeSec: provenance.frozenSimTimeSec }
+        : {}),
     });
   };
   const journalNoteRebuildStart = (): void => {
@@ -579,6 +688,21 @@ export function createCanvasRecoveryMachine(
       episode,
       generation,
       mountAttempt,
+    });
+  };
+  /** The verification form's retention entry (#470
+   * body): the frozen value was written back through
+   * the new generation's own port. Journaled only
+   * where a write actually happens; the write itself
+   * is U2c's behaviour, unchanged. */
+  const journalNoteFrozenWriteBack = (value: number): void => {
+    journalPush({
+      kind: 'frozen-write-back',
+      ...journalStamp(),
+      episode,
+      generation,
+      mountAttempt,
+      frozenSimTimeSec: value,
     });
   };
   /** The sim clock owner's registered port (U2c) and the
@@ -975,12 +1099,21 @@ export function createCanvasRecoveryMachine(
       // failure form (d), a silent mount is form (b) —
       // both already handled by the phases entered here.
       episode += 1;
-      journalOpenEpisode();
+      frozenSimTimeSec = frozen;
+      // #470 body: the continuation's journal opens by
+      // naming the handover it continues and the
+      // frozen value the record carried, so the
+      // successor document's own journal composes with
+      // the third stage's record into the verification
+      // form.
+      journalOpenEpisode({
+        adoptedContinuation: true,
+        ...(frozen !== null ? { frozenSimTimeSec: frozen } : {}),
+      });
       marks = { seed: false, liveHooks: false, applier: false };
       c10Evidence = null;
       c10Reached = false;
       failure = null;
-      frozenSimTimeSec = frozen;
       frozenFromGeneration = -1;
       frozenAppliedPort = null;
       continuationAdopted = true;
@@ -1002,6 +1135,7 @@ export function createCanvasRecoveryMachine(
       ) {
         simTimePort.port.write(frozenSimTimeSec);
         frozenAppliedPort = simTimePort.port;
+        journalNoteFrozenWriteBack(frozenSimTimeSec);
       }
       return true;
     },
@@ -1057,6 +1191,19 @@ export function createCanvasRecoveryMachine(
         // baseline C11 must advance past.
         c10Reached = true;
         c10Evidence = evidence ?? null;
+        // #470 body: the verification form records
+        // C10's standing as its own journal entry, so
+        // the drawing's return is readable separately
+        // from the creation before it and the C11
+        // completion after it.
+        journalPush({
+          kind: 'frames-standing',
+          ...journalStamp(),
+          episode,
+          generation,
+          mountAttempt,
+          ...(evidence ? { frameEvidence: { ...evidence } } : {}),
+        });
         emit();
         return;
       }
@@ -1131,6 +1278,31 @@ export function createCanvasRecoveryMachine(
           ? { canvasHeight: detail.canvasHeight }
           : {}),
       };
+      // #470 body (FIX-470-REFUSAL-SIGNATURE): a
+      // refusal carrying the signature is determined
+      // at once, before any ladder bookkeeping — the
+      // pending retry (if an earlier, unsigned refusal
+      // scheduled one) is cancelled by the
+      // determination itself, and no rung is spent on
+      // a refusal the measurements show never clears
+      // inside this document. The determination is by
+      // the signature, an event; no elapsed time is
+      // consulted (D3).
+      if (
+        message === CANVAS_RECOVERY_CREATION_REFUSAL_SIGNATURE_MESSAGE &&
+        detail?.canvasWidth ===
+          CANVAS_RECOVERY_CREATION_REFUSAL_SIGNATURE_CANVAS_WIDTH &&
+        detail?.canvasHeight ===
+          CANVAS_RECOVERY_CREATION_REFUSAL_SIGNATURE_CANVAS_HEIGHT
+      ) {
+        journalRefusals += 1;
+        journalPush({
+          ...refusedBase,
+          refusalDisposition: 'signature-determined',
+        });
+        fail('creation-refused', message);
+        return;
+      }
       // One pending retry at a time: a second refusal
       // note for the same mount (the boundary and the
       // console can both report one refusal) does not
@@ -1222,6 +1394,7 @@ export function createCanvasRecoveryMachine(
       ) {
         port.write(frozenSimTimeSec);
         frozenAppliedPort = port;
+        journalNoteFrozenWriteBack(frozenSimTimeSec);
       }
       return () => {
         if (
@@ -1356,7 +1529,9 @@ export function noteCanvasRecoveryError(generation: number, message: string): vo
 
 /** The rebuilding generation's context creation was
  * refused (#445): the singleton answers inside the C08
- * window on the creation-retry ladder. Called by the
+ * window on the creation-retry ladder, except a note
+ * carrying the #470 signature, which is determined at
+ * once (FIX-470-REFUSAL-SIGNATURE). Called by the
  * layout, which listens for the scene canvas's
  * webglcontextcreationerror event — the refusal's own
  * signal, and the only one that reaches product code

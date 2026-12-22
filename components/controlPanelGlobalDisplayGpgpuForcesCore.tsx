@@ -1341,6 +1341,24 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
       )}
     </div>
 
+    {/* Shape Collision (unit U3-5): shaped particles (sphere /
+        capsule) collide with each other (lib/gpgpuShapeCollision.ts).
+        The shape definitions themselves are authored through the
+        gpgpuShapeCollisionData JSON / presets. */}
+    <div className="mt-4 border-t border-white/10 pt-4">
+      <Toggle label="Shape Collision （形状衝突）" value={config.gpgpuShapeCollisionEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuShapeCollisionEnabled', v)} />
+      {config.gpgpuShapeCollisionEnabled && (
+        <>
+          <Slider label="Restitution" value={config.gpgpuShapeCollisionRestitution} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuShapeCollisionRestitution', v)} />
+          <Slider label="Friction" value={config.gpgpuShapeCollisionFriction} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuShapeCollisionFriction', v)} />
+          <Slider label="Projection" value={config.gpgpuShapeCollisionProjection} min={0} max={1} step={0.05} onChange={(v) => updateConfig('gpgpuShapeCollisionProjection', v)} />
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+            形状定義は gpgpuShapeCollisionData のJSON（プリセット経由）で与えます。形状を持つ粒子同士だけが接触し、点粒子とは接触しません。WebGPU経路では WebGL へ振り分けられます。
+          </div>
+        </>
+      )}
+    </div>
+
     {/* Crowd Steering (Phase 20 stage 2): lib/steering.ts GPU wiring */}
     <div className="mt-4 border-t border-white/10 pt-4">
       <Toggle label={t('global.gpgpuForcesCore.steerSeekLabel')} value={config.gpgpuSteerSeekEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuSteerSeekEnabled', v)} />

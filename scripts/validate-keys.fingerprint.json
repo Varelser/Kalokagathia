@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "f1b90d7fb311000017cd3f2abbfb8fe9bddb79046cdf480089627349236ffb8e",
-  "keyCount": 2052,
+  "fingerprint": "87710b3093794b08bec1bbdb5201bf8642179433e7f6593d78dcc2ba3fa1dd41",
+  "keyCount": 2057,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -950,6 +950,11 @@
     "gpgpuShadowSourceTerrain",
     "gpgpuShadowStrength",
     "gpgpuShapeAuthoring",
+    "gpgpuShapeCollisionData",
+    "gpgpuShapeCollisionEnabled",
+    "gpgpuShapeCollisionFriction",
+    "gpgpuShapeCollisionProjection",
+    "gpgpuShapeCollisionRestitution",
     "gpgpuShapeGraphAssets",
     "gpgpuShapeStack",
     "gpgpuSheeterRange",
@@ -2057,5 +2062,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-12-22T07:45:38.752Z"
+  "recordedAt": "2026-12-22T13:42:48.150Z"
 }

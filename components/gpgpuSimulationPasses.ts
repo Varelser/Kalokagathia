@@ -39,6 +39,7 @@ import { resolveDepthCollision } from '../lib/gpgpuDepthCollision';
 import { resolveSdfStick } from '../lib/gpgpuStick';
 import { getSceneDepthCameraSnapshot, getSceneDepthSource } from '../lib/sceneDepth';
 import { flattenGroupForceCollide, resolveGroupForce, resolveGroupForceTables } from '../lib/gpgpuGroupForce';
+import { flattenShapeCollisionTables, resolveShapeCollisionFrame, resolveShapeCollisionPlan, type ShapeCollisionPlan } from '../lib/gpgpuShapeCollision';
 import { getColumnSupply, resolvePathAsset, steerPathAssetSlotAttrStands } from '../lib/gpgpuPathAssets';
 import { resolvePathFollow } from '../lib/gpgpuPathFollow';
 import { getFlowFieldTexture, resolveNoiseFieldDomainRadius } from '../lib/mapSourceSupply';
@@ -232,6 +233,20 @@ function resolveGroupForceUniforms(config: ParticleConfig): { weights: Float32Ar
     gfTablesCacheValue = { weights: tables.weights, collide: flattenGroupForceCollide(tables), pairs: tables.pairs };
   }
   return gfTablesCacheValue;
+}
+
+let scTablesCacheKey = '';
+let scTablesCacheValue: { params: Float32Array; axes: Float32Array; count: number } | null = null;
+function resolveShapeCollisionUniforms(config: ParticleConfig): { params: Float32Array; axes: Float32Array; count: number } {
+  const data = config.gpgpuShapeCollisionData ?? '';
+  const key = `${data.length}:${data}`;
+  if (key !== scTablesCacheKey || !scTablesCacheValue) {
+    const plan = resolveShapeCollisionPlan(config);
+    const flat = flattenShapeCollisionTables(plan.shapes);
+    scTablesCacheKey = key;
+    scTablesCacheValue = { params: flat.params, axes: flat.axes, count: plan.shapes.length };
+  }
+  return scTablesCacheValue;
 }
 import type { WebGPUComputeState } from '../lib/webgpuCompute';
 import { AUX_TEX_SIZE, buildAuxTickProbeFrag } from './gpgpuShaderAux';
@@ -1617,14 +1632,23 @@ export function runSimulationPasses(args: {
   // 27-cell windows complete. With the solver off both
   // expressions are the pre-stage-6 ones verbatim.
   const liquidSortActive = liquidSolverActive(config);
-  const grainsGridSupport = pilePlan.active
+  const grainsGridSupportBase = pilePlan.active
     ? (liquidSortActive ? Math.max(pilePlan.supportRadius, Math.max(0.001, config.gpgpuSphRadius || 0)) : pilePlan.supportRadius)
     : (liquidSortActive ? Math.max(0.001, config.gpgpuSphRadius || 0) : undefined);
+  // Shape collision (unit U3-5): while the plan stands, the
+  // shared grid's support rises to the shapes' maximum
+  // extent so the AABB cell walk stays complete (design
+  // D9). While the plan is inactive the expression above
+  // is used verbatim — same value, same grid.
+  const shapePlan: ShapeCollisionPlan = resolveShapeCollisionPlan(config);
+  const grainsGridSupport = shapePlan.active
+    ? Math.max(grainsGridSupportBase ?? 0, shapePlan.maxExtent)
+    : grainsGridSupportBase;
   const grainsGrid = grainsCellGrid(config.gpgpuBounceRadius, Math.max(0.001, config.gpgpuGrainsSize || 0), grainsGridSupport);
   // PBF density (step 3): h is this grid's cell size, so the
   // plan resolves against the same grid the sort uses.
   const pbfPlan = resolvePbfDensityPlan(config, grainsGrid.cellSize);
-  const sortWanted = (resolveGrainsCellSortActive(config, getMaxTextureImageUnits()) || pilePlan.active || liquidSortActive || pbfPlan.active) && args.grainsCellKeyMat && args.grainsBitonicMat && args.grainsSortRTA && args.grainsSortRTB;
+  const sortWanted = (resolveGrainsCellSortActive(config, getMaxTextureImageUnits()) || pilePlan.active || liquidSortActive || pbfPlan.active || shapePlan.active) && args.grainsCellKeyMat && args.grainsBitonicMat && args.grainsSortRTA && args.grainsSortRTB;
   // Design A, stage 1: while the reuse key stands, particle
   // life is off (respawns teleport — outside the displacement
   // bound) and no blast fires this frame, the previous frame's
@@ -1678,7 +1702,7 @@ export function runSimulationPasses(args: {
   // only, so the premise is named once, here, and shared
   // by the decision input and the note site.
   const sortReuseEnabled = !!config.gpgpuLiquidSortReuseXFrame && !config.gpgpuParticleLifeEnabled && !(blast > 0)
-    && !config.gpgpuVerletEnabled && !targetSpeedActive(config);
+    && !config.gpgpuVerletEnabled && !targetSpeedActive(config) && !shapePlan.active;
   const sortDecision = sortWanted && sortReuseState
     ? decideSortReuse(sortReuseState, {
       enabled: sortReuseEnabled,
@@ -1885,6 +1909,25 @@ export function runSimulationPasses(args: {
     velSimMat.uniforms.uGroupForceCollideStrength.value = gf.collideStrength;
     velSimMat.uniforms.uGroupForceMatrix.value = gfUniforms.weights;
     velSimMat.uniforms.uGroupForceCollide.value = gfUniforms.collide;
+  }
+  // Shape collision (unit U3-5): the uniforms exist in the
+  // material from creation; the shader declares them only
+  // in the shapeCollision variant, which
+  // velocityVariantOptions selects from the same resolved
+  // active flag. The enable stands only on frames where
+  // the frame resolution stands — plan active AND the cell
+  // sort actually ran (grainsCellTex): where the sort
+  // cannot run the response refuses explicitly (design D9)
+  // instead of degrading to a sampled loop.
+  if (velSimMat.uniforms.uShapeCollisionEnabled) {
+    const scFrame = resolveShapeCollisionFrame(config, !!grainsCellTex);
+    const scUniforms = resolveShapeCollisionUniforms(config);
+    velSimMat.uniforms.uShapeCollisionEnabled.value = scFrame.active ? 1 : 0;
+    velSimMat.uniforms.uShapeCollisionRestitution.value = scFrame.plan.restitution;
+    velSimMat.uniforms.uShapeCollisionFriction.value = scFrame.plan.friction;
+    velSimMat.uniforms.uShapeCollisionCount.value = scUniforms.count;
+    velSimMat.uniforms.uShapeCollisionShapes.value = scUniforms.params;
+    velSimMat.uniforms.uShapeCollisionAxes.value = scUniforms.axes;
   }
   if (velSimMat.uniforms.uParticleLifePursue) velSimMat.uniforms.uParticleLifePursue.value = config.gpgpuParticleLifePursue;
   if (velSimMat.uniforms.uParticleLifeEvade) velSimMat.uniforms.uParticleLifeEvade.value = config.gpgpuParticleLifeEvade;
@@ -2737,6 +2780,32 @@ export function runSimulationPasses(args: {
     // Cell sort (Phase 19 fix2): the projection segment
     // consumes the same sorted index the velocity pass used
     // this frame (built once, before both passes).
+    if (posSimMat.uniforms.uGrainsCellSort) {
+      posSimMat.uniforms.uGrainsCellSort.value = !!grainsCellTex;
+      if (posSimMat.uniforms.uGrainsSortTex) posSimMat.uniforms.uGrainsSortTex.value = grainsCellTex;
+      if (posSimMat.uniforms.uGrainsCellOrigin) posSimMat.uniforms.uGrainsCellOrigin.value = grainsGrid.origin;
+      if (posSimMat.uniforms.uGrainsCellSize) posSimMat.uniforms.uGrainsCellSize.value = grainsGrid.cellSize;
+      if (posSimMat.uniforms.uGrainsCellDims) {
+        (posSimMat.uniforms.uGrainsCellDims.value as THREE.Vector3).set(grainsGrid.dimX, grainsGrid.dimY, grainsGrid.dimZ);
+      }
+    }
+  }
+  // Shape collision projection (unit U3-5): a separate
+  // block from the Grains projection supply above, so the
+  // cell uniforms are written from here too — the shape
+  // segment must stand on frames where the Grains
+  // projection itself is off. The enable follows the same
+  // frame resolution as the velocity side (plan active AND
+  // the sort actually ran this frame).
+  if (posSimMat.uniforms.uShapeProjEnabled) {
+    const scFrame = resolveShapeCollisionFrame(config, !!grainsCellTex);
+    const scUniforms = resolveShapeCollisionUniforms(config);
+    posSimMat.uniforms.uShapeProjEnabled.value = scFrame.active ? 1 : 0;
+    posSimMat.uniforms.uShapeProjProjection.value = scFrame.plan.projection;
+    posSimMat.uniforms.uShapeProjMaxExtent.value = scFrame.plan.maxExtent;
+    posSimMat.uniforms.uShapeProjCount.value = scUniforms.count;
+    posSimMat.uniforms.uShapeProjShapes.value = scUniforms.params;
+    posSimMat.uniforms.uShapeProjAxes.value = scUniforms.axes;
     if (posSimMat.uniforms.uGrainsCellSort) {
       posSimMat.uniforms.uGrainsCellSort.value = !!grainsCellTex;
       if (posSimMat.uniforms.uGrainsSortTex) posSimMat.uniforms.uGrainsSortTex.value = grainsCellTex;

@@ -29,6 +29,18 @@ export const PYRO_GRID_LAYOUTS: Readonly<Record<number, { cols: number; rows: nu
   48: { cols: 8, rows: 6 },
   64: { cols: 8, rows: 8 },
   96: { cols: 10, rows: 10 },
+  // U4-1p (design §4-3, layout L1): the 128 single atlas, 16x8 =
+  // 128 tiles (no unused tiles); single face 2048x1024, merged
+  // face 2048x2048. Gate G1 measured both allocatable and
+  // renderable as RGBA32F on the target machine
+  // (MAX_TEXTURE_SIZE 16384). LAYOUT ONLY: 128 is deliberately
+  // NOT in PYRO_GRID_RESOLUTIONS, so neither solver's resolution
+  // rule can select it (its 2048px width also exceeds every tier
+  // cap) and the Phlox state cache keeps rejecting it. The entry
+  // exists so the layout contract (cell <-> uv round trip,
+  // adjacency, merged face) is pinned by tests before any
+  // product path can request it; U4-3a wires the switch.
+  128: { cols: 16, rows: 8 },
 };
 
 export const PYRO_GRID_RESOLUTIONS: readonly number[] = [32, 48, 64, 96];
