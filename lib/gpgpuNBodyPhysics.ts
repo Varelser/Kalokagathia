@@ -43,3 +43,18 @@ export function nbodyPhysicsOverCap(
     && !!config.gpgpuNBodyPhysicsMode
     && texSize * texSize > NBODY_PHYSICS_MAX_PARTICLES;
 }
+
+/** U6-1 (tree half): the tree variant of the physics
+ *  mode stands — the physics mode itself stands (same
+ *  cap, so the over-cap behaviour is exactly the
+ *  physics mode's own) AND the tree opt-in key is on.
+ *  While it stands, the acceleration pass evaluates
+ *  the Barnes–Hut tree walk (lib/gpgpuNBodyTree.ts)
+ *  instead of the all-pairs sum; the integration and
+ *  the all-pairs path are untouched. */
+export function nbodyTreeActive(
+  config: Pick<ParticleConfig, 'gpgpuNBodyEnabled' | 'gpgpuNBodyPhysicsMode' | 'gpgpuNBodyTreeMode'>,
+  texSize: number,
+): boolean {
+  return nbodyPhysicsActive(config, texSize) && !!config.gpgpuNBodyTreeMode;
+}

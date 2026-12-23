@@ -22,7 +22,7 @@ import { fieldInstancesActive } from './gpgpuFieldInstances';
 import { pathAssetExtended, steeringPathAssetActive, steeringCrowdPathAssetActive } from './gpgpuPathAssets';
 import { relDragActive, spinChannelActive, targetSpeedActive } from './gpgpuSpeedDragSpin';
 import { orientChannelActive } from './gpgpuOrient';
-import { liquidSolverActive } from './gpgpuLiquid';
+import { liquidSolverActive, resolveLiquid } from './gpgpuLiquid';
 import { ageFreeCurvesActive } from './gpgpuAgeFreeCurves';
 import { distributionActive } from './gpgpuDistribution';
 import { predationActive } from './gpgpuPredation';
@@ -114,6 +114,15 @@ export const WEBGPU_COMPUTE_SUPPORTED_FEATURES = [
   // are somehow active). Requested only while the plan
   // resolves active — see the request logic below.
   'mpm',
+  // DFSPH liquid solver (#479, U4-4 stage 1): the WGSL
+  // solver in lib/webgpuLiquidDfsph.ts, stepped by
+  // stepWebGPUCompute between the velocity and position
+  // passes. Only the fixed-plan form is covered: the
+  // combinations the first form does not implement (CFL,
+  // adaptive, DEM, MPM, Verlet alongside the liquid)
+  // declare their own unsupported features below and keep
+  // routing to WebGL (determination D-8).
+  'liquid-solver',
   // Particle rules (G10 stage 3): the WGSL velocity pass now
   // multiplies the five forces by the baked permit mask (slot
   // 3 of the attribute texture, bits 0-4) and the WGSL position
@@ -342,14 +351,30 @@ function getRequestedGpgpuFeatures(config: ParticleConfig): string[] {
   // those configs to WebGL instead of silently dropping the
   // posture. Never requested at the default (channel off).
   if (orientChannelActive(config)) features.push('orient-channel');
-  // Liquid solver (Limit plan stage 6, L0): the DFSPH solver
-  // lives in dedicated WebGL state passes (liquidStateA/B)
-  // beside the main pool — no WGSL counterpart exists.
-  // Declaring the gap (deliberately NOT added to the
-  // supported list) routes those configs to WebGL instead of
-  // silently dropping the solver. Never requested at the
+  // Liquid solver (#479, U4-4 stage 1; determination D-8):
+  // the fixed-plan DFSPH form is implemented in WGSL
+  // (lib/webgpuLiquidDfsph.ts), so 'liquid-solver' itself is
+  // supported. The combinations the first form does NOT
+  // implement declare their own gaps here — deliberately
+  // NOT added to the supported list — so those configs keep
+  // routing to WebGL instead of silently losing the
+  // combination: CFL substepping, adaptive substepping, and
+  // DEM / MPM / Verlet standing alongside the liquid.
+  // Specification note (D-4/D-8): a liquid config that does
+  // stand on the WebGPU route is a configuration the
+  // checkpoint bridge cannot save (WebGPU-route saves are
+  // refused wholesale) — that is part of this
+  // specification, not an omission. Never requested at the
   // default (solver off).
-  if (liquidSolverActive(config)) features.push('liquid-solver');
+  if (liquidSolverActive(config)) {
+    features.push('liquid-solver');
+    const liquid = resolveLiquid(config);
+    if (liquid.cflEnabled) features.push('liquid-cfl');
+    if (liquid.adaptiveEnabled) features.push('liquid-adaptive');
+    if (resolveGrainsDemPlan(config).active) features.push('liquid-with-dem');
+    if (mpmActive(config)) features.push('liquid-with-mpm');
+    if (config.gpgpuVerletEnabled) features.push('liquid-with-verlet');
+  }
   // Age free curves (Grammar 2.0 stage 2, B4): a target's
   // free control-point curve over age is evaluated by the
   // WebGL shader variants only — the WGSL twins carry the

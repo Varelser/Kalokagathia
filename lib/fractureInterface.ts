@@ -447,6 +447,18 @@ export function buildFractureInterfaceDataFromAssignment(
     if (v + 1 > bodyCount) bodyCount = v + 1;
   }
   if (bodyCount === 0) return null;
+  // The rigid body budget (RIGID_BODY_MAX in lib/rigidBodies.ts,
+  // kept literal here for the same module-cycle reason as the
+  // twin gates): an assignment spanning more bodies than the
+  // body texture holds is not a usable division — the solver
+  // would truncate to 256 bodies while the cell texture kept
+  // the higher indices, whose GLSL body-texture reference
+  // (index + 0.5) / 256.0 exceeds 1.0 (#467).
+  // parseFragmentCollection and the cell-data twin
+  // (buildFractureCellDataFromAssignment) already refuse such
+  // a payload; this is the same gate at this builder itself,
+  // placed ahead of the sites derivation it protects (#471).
+  if (bodyCount > 256) return null;
   const given = Int32Array.from(assignment as ArrayLike<number>);
   const seen = new Int32Array(bodyCount);
   for (let i = 0; i < n; i++) seen[given[i]] += 1;

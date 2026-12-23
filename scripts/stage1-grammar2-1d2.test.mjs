@@ -326,10 +326,13 @@ check('7f stock strings carry no emit text',
   // Stage 4 slice S6: the level-1 vel call gained the trail
   // variant dimension (level-1-only). Assertions updated
   // minimally — see STAGE4_S6_TRAIL_AUX_IMPL_RECORD.md.
+  // Pin updated at U3-6b (full-emitter): the Aux builder calls gained the
+  // fullPlacement / fromFilter variant dimensions. Assertions updated
+  // minimally — see the U3-6b implementation record.
   check('9d assets build the initial emit variants from config',
-    assets.includes('buildAuxVelFrag({ sdfSplash: auxSdfSplashActive(config), inheritVelScale: auxInheritVelScaleActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config) })')
-    && assets.includes('buildAuxChainPosFrag({ emit: auxEmitChainActive(config) })')
-    && assets.includes('buildAuxInheritFrag({ chain: true, emit: auxEmitChainActive(config) })'));
+    assets.includes('buildAuxVelFrag({ sdfSplash: auxSdfSplashActive(config), inheritVelScale: auxInheritVelScaleActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config), fullPlacement: auxFullPlacementLevel1Active(config), fromFilter: auxFromFilterLevel1Active(config) })')
+    && assets.includes('buildAuxChainPosFrag({ emit: auxEmitChainActive(config), fullPlacement: auxFullPlacementChainActive(config) })')
+    && assets.includes('buildAuxInheritFrag({ chain: true, emit: auxEmitChainActive(config), fullPlacement: auxFullPlacementChainActive(config) })'));
   // Stage-4 gate fix round 2 (B2): the swap now REPLACES the
   // materials (rebuildAuxMaterial around the shared uniforms)
   // instead of rewriting fragmentShader in place — the builder
@@ -337,10 +340,13 @@ check('7f stock strings carry no emit text',
   // minimally — see STAGE4_FIX6_AUX_VARIANT_RECORD.md.
   // Pin updated at stage-4 gate fix round 6 (STAGE4_FIX11_AUX_AB_RECORD):
   // the swap now also carries the diag-only trail A/B stage (trailAb).
+  // Pin updated at U3-6b (full-emitter): the Aux builder calls gained the
+  // fullPlacement / fromFilter variant dimensions. Assertions updated
+  // minimally — see the U3-6b implementation record.
   check('9e assets swap the emit variants when the modes flip',
-    assets.includes('setAuxVelMat(rebuildAuxMaterial(auxVelMat, buildAuxVelFrag({ sdfSplash, inheritVelScale, emit, ruleSpawn, trail, trailAb })));')
-    && assets.includes('setAuxChainPosMat(rebuildAuxMaterial(auxChainPosMat, buildAuxChainPosFrag({ emit: chainEmit })));')
-    && assets.includes('setAuxChainInheritMat(rebuildAuxMaterial(auxChainInheritMat, buildAuxInheritFrag({ chain: true, emit: chainEmit })));'));
+    assets.includes('setAuxVelMat(rebuildAuxMaterial(auxVelMat, buildAuxVelFrag({ sdfSplash, inheritVelScale, emit, ruleSpawn, trail, trailAb, fullPlacement, fromFilter })));')
+    && assets.includes('setAuxChainPosMat(rebuildAuxMaterial(auxChainPosMat, buildAuxChainPosFrag({ emit: chainEmit, fullPlacement: chainFullPlacement })));')
+    && assets.includes('setAuxChainInheritMat(rebuildAuxMaterial(auxChainInheritMat, buildAuxInheritFrag({ chain: true, emit: chainEmit, fullPlacement: chainFullPlacement })));'));
 }
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`);

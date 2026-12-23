@@ -285,10 +285,13 @@ for (const stage of ['B1', 'B2', 'B3', 'B4', 'B5', 'B6']) {
   check('trailAb B6 reformulates the tick phase as a positive-safe double-mod',
     b6.includes('trailPhaseMod + trailInterval') && b6.includes('trailAlive') && b6.includes('clamp(uTrailEmitRate'));
 }
+  // Pin updated at U3-6b (full-emitter): the Aux builder calls gained the
+  // fullPlacement / fromFilter variant dimensions. Assertions updated
+  // minimally — see the U3-6b implementation record.
 check('trailAb wiring: assets register the applier and rebuild with the stage, scene exposes the diag switch',
   assetsSrc.includes('registerAuxTrailAbApplier')
   && assetsSrc.includes('noteAuxTrailAbApplied')
-  && assetsSrc.includes('trail, trailAb })')
+  && assetsSrc.includes('trail, trailAb, fullPlacement, fromFilter })')
   && sceneSrc.includes('setAuxTrailAbStage')
   && sceneSrc.includes('captureAuxTrailAbInfo')
   && sceneSrc.includes('requestAuxTrailAbStage'));

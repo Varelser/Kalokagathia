@@ -22,6 +22,7 @@ import { useT, type UiStringId } from '../lib/i18n';
 import { parseXpbdGoals } from '../lib/xpbdGoals';
 import { parseBindConstraints } from '../lib/gpgpuBindConstraints';
 import { useRigidFreeReactionRefusal } from '../lib/rigidFreeReactionStatus';
+import { normalizeRigidConvexMode } from '../lib/rigidBodies';
 import {
   SPECIES_BASE_MODES,
   SPECIES_ENTRY_MODES,
@@ -1087,7 +1088,7 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
             />
           </div>
           <Toggle label={t('global.gpgpuForcesMorph.clusterColors')} value={config.gpgpuRigidClusterColorEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuRigidClusterColorEnabled', v)} />
-          <Toggle label={t('global.gpgpuForcesMorph.convexCollision')} value={config.gpgpuRigidConvexEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuRigidConvexEnabled', v)} />
+          <Toggle label={t('global.gpgpuForcesMorph.convexCollision')} value={normalizeRigidConvexMode(config.gpgpuRigidConvexEnabled)} options={[{ label: 'Off', val: 'off' }, { label: 'OBB', val: 'obb' }, { label: 'Hull', val: 'hull' }]} onChange={(v) => updateConfig('gpgpuRigidConvexEnabled', v)} />
           <Toggle label={t('global.gpgpuForcesMorph.convexInertia')} value={config.gpgpuRigidConvexInertia} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuRigidConvexInertia', v)} />
           <Toggle label={t('global.gpgpuForcesMorph.fieldForce')} value={config.gpgpuRigidForceEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuRigidForceEnabled', v)} />
           {config.gpgpuRigidForceEnabled && (

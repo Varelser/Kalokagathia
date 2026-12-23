@@ -1694,7 +1694,7 @@ const UI_STRINGS_GLOBAL = {
   'global.gpgpuForcesMorph.floorMultiSample': { ja: 'Floor Multi-Sample （床の複数サンプル）', en: 'Floor Multi-Sample' },
   'global.gpgpuForcesMorph.staticBoxesPlaceholder': { ja: '[{"c":[0,5,0],"h":[30,5,30]}] のような JSON 配列（c=中心, h=半寸法, e=オイラー角・度、最大16件。空なら無し）', en: 'A JSON array like [{"c":[0,5,0],"h":[30,5,30]}] (c = centre, h = half size, e = Euler angles in degrees, up to 16 entries. Empty means none)' },
   'global.gpgpuForcesMorph.clusterColors': { ja: 'Cluster Colors （クラスタ色分け）', en: 'Cluster Colors' },
-  'global.gpgpuForcesMorph.convexCollision': { ja: 'Convex Collision （OBB形状衝突）', en: 'Convex Collision' },
+  'global.gpgpuForcesMorph.convexCollision': { ja: 'Convex Collision （形状衝突）', en: 'Convex Collision' },
   'global.gpgpuForcesMorph.convexInertia': { ja: 'Convex Inertia （OBB慣性）', en: 'Convex Inertia' },
   'global.gpgpuForcesMorph.fieldForce': { ja: 'Field Force （フォース場連成）', en: 'Field Force' },
   'global.gpgpuForcesMorph.forceScale': { ja: 'Force Scale （連成の強さ）', en: 'Force Scale' },
@@ -4341,6 +4341,21 @@ const UI_STRINGS_DESIGN = {
   'design.recordExtraCurves': { ja: ' · カーブ {count}', en: ' · {count} curves' },
   'design.recordExtraGroupAssets': { ja: ' · グループ資産 {count}', en: ' · {count} group assets' },
   'design.emptyRecords': { ja: '保存済みのブロック構成はまだありません。', en: 'No block compositions saved yet.' },
+  'design.sendToCanvasButton': { ja: 'キャンバスへ送る', en: 'Send to canvas' },
+  'design.importFromCanvasButton': { ja: 'キャンバスから取り込む', en: 'Import from canvas' },
+  'design.currentCompositionName': { ja: '現在の構成', en: 'the current composition' },
+  'design.canvasImportName': { ja: 'キャンバスから取り込んだ構成', en: 'Imported from canvas' },
+  'design.canvasSentStatus': {
+    ja: '「{name}」をパイプラインキャンバスへ送りました（ノード {nodes} 件・エッジ {edges} 件）。保存先は config の gpgpuPipelineGraph です。',
+    en: 'Sent "{name}" to the pipeline canvas ({nodes} nodes, {edges} edges). It is stored in the config key gpgpuPipelineGraph.',
+  },
+  'design.canvasSendFailed': { ja: 'キャンバスへ送れませんでした（{reason}）。', en: 'Could not send to the canvas ({reason}).' },
+  'design.canvasImportEmpty': { ja: 'キャンバス（config の gpgpuPipelineGraph）が空のため、取り込める構成がありません。', en: 'The canvas (config key gpgpuPipelineGraph) is empty, so there is nothing to import.' },
+  'design.canvasImportNotDesigner': { ja: 'キャンバスのグラフには Designer で表せないノードが含まれるため、取り込みませんでした。', en: 'The canvas graph contains nodes the Designer cannot represent, so nothing was imported.' },
+  'design.canvasImportedStatus': {
+    ja: 'キャンバスの構成を「{name}」として下書きに取り込みました（ルール {rules} 件・グループ {groups} 件）。',
+    en: 'Imported the canvas composition as the draft "{name}" ({rules} rules, {groups} groups).',
+  },
 };
 
 const UI_STRINGS_EVENT = {

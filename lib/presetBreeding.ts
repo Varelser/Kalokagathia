@@ -45,11 +45,28 @@ const INHERIT_ONLY_KEYS = new Set<string>([
   'layer3SourceParents',
 ]);
 
+/** Number fields that are identifiers, not quantities: the
+ *  MPM material preset number (U5-1 stage 2, hole 2-a). A
+ *  numeric blend of two material numbers would select a
+ *  third, unchosen material, so the child inherits the
+ *  number whole from one parent — the nearer parent by the
+ *  blend position (t < 0.5 → parent A), the same midpoint
+ *  rule as the preset transition
+ *  (lib/appStateInterpolation.ts). The choice consumes no
+ *  RNG, so every other field's crossover sequence is
+ *  unchanged. */
+const INHERIT_WHOLE_NUMBER_KEYS = new Set<string>([
+  'gpgpuMpmMaterialPreset',
+]);
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function crossoverValue(key: string, a: unknown, b: unknown, t: number, rng: Rng): unknown {
+  if (INHERIT_WHOLE_NUMBER_KEYS.has(key) && typeof a === 'number' && typeof b === 'number') {
+    return t < 0.5 ? a : b;
+  }
   if (typeof a === 'number' && typeof b === 'number') {
     return a + (b - a) * t;
   }

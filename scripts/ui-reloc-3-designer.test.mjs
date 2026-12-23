@@ -62,8 +62,15 @@ for (const key of ['gpgpuParticleRules', 'gpgpuGroupsData', 'gpgpuEmitters', 'gp
 }
 check('designer section keeps its save / apply / delete handlers',
   designer.includes('const handleSave') && designer.includes('const handleApply') && designer.includes('const handleDelete'));
-check('designer section keeps isPublicLibrary disabling (4 controls)',
-  (designer.match(/disabled=\{isPublicLibrary\}/g) ?? []).length === 4,
+check('designer section keeps isPublicLibrary disabling (7 controls)',
+  // #476 (2026-12-23) added three controls to the section —
+  // send live model to canvas, import from canvas, and
+  // per-record send to canvas — each carrying the same
+  // isPublicLibrary disabling, so the count moved 4 -> 7.
+  // The pin's purpose (every control disables in the public
+  // library) is unchanged; the dedicated #476 test pins the
+  // wiring itself.
+  (designer.match(/disabled=\{isPublicLibrary\}/g) ?? []).length === 7,
   `count=${(designer.match(/disabled=\{isPublicLibrary\}/g) ?? []).length}`);
 check('designer section keeps its heading and flow diagram',
   designer.includes("t('design.heading')") && designer.includes('FlowDiagram'));

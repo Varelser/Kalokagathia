@@ -54,6 +54,26 @@
  * (U3-6's spawn.mode 'split') refers to a composition by
  * its primary id, lifecycle-split-<n>.
  *
+ * Since unit U3-6c1 a split row may instead carry a fixed
+ * child count (`count`): the RESERVED form of the
+ * composition. The count lives on the rule side, as one
+ * fixed positive integer the row owns; rows written before
+ * U3-6c1 carry no count and stay the unreserved form above,
+ * behaviour unchanged. For a reserved split the pair's bits
+ * are the REQUEST, not the confirmation: the parent is
+ * true-killed only when the reservation junction
+ * (lib/auxSplitReservation.ts, the pure source of truth
+ * for the grant decision) secures all N child slots for
+ * that parent in the same tick, and exactly those N
+ * children are born — all-or-nothing. A parent whose
+ * reservation is refused is not killed by the split and
+ * births nothing through it; the refusal neither carries
+ * over to a later tick nor suppresses the parent's
+ * ordinary death. A count that is present but not a
+ * positive integer breaks the row: the row drops at parse
+ * (the daemon rows' discipline), so a broken count can
+ * never kill a parent.
+ *
  * Failure discipline mirrors the other serialised
  * documents: broken stages and daemon rows drop
  * individually; a stage whose rule fails validation drops
@@ -110,6 +130,13 @@ export type LifecycleKillKind = 'ordinary' | 'true';
 export interface LifecycleSplitDef {
   /** Live condition expression; '' = always true. */
   condition: string;
+  /** Fixed child count of the reserved form (unit
+   *  U3-6c1): the parent is replaced by exactly this many
+   *  children, and only when the reservation junction
+   *  secures all of them in one tick. Absent = the
+   *  unreserved U2-1 form (the Aux gate decides how many
+   *  children a split births). */
+  count?: number;
 }
 
 export interface GpgpuLifecycleDef {
@@ -197,7 +224,42 @@ function parseSplit(raw: unknown, index: number): LifecycleSplitDef | null {
     action: { type: 'true-kill' },
   });
   if (!probe) return null;
+  if (raw.count !== undefined) {
+    // The reserved form (unit U3-6c1): the count must be
+    // one fixed positive integer. Anything else breaks
+    // the row — it drops, like a broken daemon row, so a
+    // broken count can never kill a parent.
+    if (typeof raw.count !== 'number' || !Number.isInteger(raw.count) || raw.count <= 0) {
+      return null;
+    }
+    return { condition: probe.condition, count: raw.count };
+  }
   return { condition: probe.condition };
+}
+
+/** The reservation count of a split row (unit U3-6c1):
+ *  the fixed positive integer of the reserved form, or
+ *  null for the unreserved form. */
+export function lifecycleSplitReservationCount(split: LifecycleSplitDef): number | null {
+  return typeof split.count === 'number' && Number.isInteger(split.count) && split.count > 0
+    ? split.count
+    : null;
+}
+
+/** The reserved splits of a definition, in row order,
+ *  each with the primary id downstream refers to it by —
+ *  the rule side of the reservation junction
+ *  (lib/auxSplitReservation.ts). */
+export function reservedLifecycleSplits(
+  def: GpgpuLifecycleDef | null | undefined,
+): { index: number; id: string; count: number }[] {
+  if (!def) return [];
+  const out: { index: number; id: string; count: number }[] = [];
+  (def.splits ?? []).forEach((split, index) => {
+    const count = lifecycleSplitReservationCount(split);
+    if (count !== null) out.push({ index, id: lifecycleSplitRuleId(index), count });
+  });
+  return out;
 }
 
 /** Parse the entity key. Null = no definition (empty,
@@ -253,7 +315,12 @@ export function lifecycleDaemonCondition(daemon: LifecycleDaemonDef): string {
 
 /** Translate a definition into ordinary live rules
  *  (stages in birth / life / death order, then daemons,
- *  then the split pairs). */
+ *  then the split pairs). A reserved split (unit U3-6c1)
+ *  builds the same pair as an unreserved one: the pair is
+ *  the request surface, and the reservation junction
+ *  (lib/auxSplitReservation.ts) is what confirms a
+ *  reserved split's true-kill — the translation itself
+ *  does not decide it. */
 export function buildLifecycleRules(def: GpgpuLifecycleDef | null | undefined): LiveParticleRule[] {
   if (!def) return [];
   const out: LiveParticleRule[] = [];

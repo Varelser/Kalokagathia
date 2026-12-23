@@ -130,10 +130,12 @@ import {
   blitPreviousPositionPass,
   runAuxChainSimulationPasses,
   runAuxSimulationPasses,
+  runAuxBirthTagUpdate,
   runFluidAdvectionPass,
   runReplicaStackPasses,
   runWhitewaterSimulationPasses,
   runWhitewaterSeparationPasses,
+  runWhitewaterGroupsPasses,
   runSimulationPasses,
   getWebGPUFxBridgeTexture,
   updateMouseWorldPosition,
@@ -2843,6 +2845,12 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       if (ctx.route === 'webgpu') {
         const wg = ctx.webgpuState;
         if (!wg) return { error: 'no-webgpu-state' };
+        // #479 (determination D-4): while the liquid solver
+        // stands on this route, a served snapshot could not
+        // carry the liquidQ channel (the WGSL liquid state
+        // has no q readback in this stage) — refuse the
+        // capture outright rather than silently dropping q.
+        if (ctx.liquidActive) return { error: 'liquid-q-not-served-on-webgpu-route' };
         const pair = await readbackWebGPUDiagSnapshotPair(wg, 20000, ctx.webgpuPingIsA);
         if (!pair) return { error: 'webgpu-diag-readback-unavailable' };
         return {
@@ -3257,11 +3265,14 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     auxChainLineageMat,
     auxRepSeedMat,
     auxChainRepSeedMat,
+    auxBirthTagMat,
     wwVelMat,
     wwPosMat,
     wwDrawMat,
     wwsDrawMat,
     wwmDrawMat,
+    wwbDrawMat,
+    wwrDrawMat,
     aux2DrawMat,
     aux3DrawMat,
     blitMat,
@@ -3337,6 +3348,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     wwsPosMat,
     wwmVelMat,
     wwmPosMat,
+    wwbVelMat,
+    wwbPosMat,
+    wwrVelMat,
+    wwrPosMat,
     drawGeo,
     streakGeo,
     auxDrawGeo,
@@ -4494,12 +4509,18 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     grainsPileBaseRTRef,
     auxRtRef,
     auxPingIsA,
+    birthTagRtRef,
+    birthTagPingIsA,
     wwRtRef,
     wwPingIsA,
     wwSplashRtRef,
     wwSplashPingIsA,
     wwMistRtRef,
     wwMistPingIsA,
+    wwBubbleRtRef,
+    wwBubblePingIsA,
+    wwSprayRtRef,
+    wwSprayPingIsA,
     aux2RtRef,
     aux2PingIsA,
     aux3RtRef,
@@ -6988,6 +7009,70 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       }
     }
 
+    // Whitewater groups (unit U4-5): the bubble and spray
+    // pools that complete the three-group separation (Foam /
+    // Bubble / Spray). Same gate shape as the #465 separation
+    // block above, with the groups master key in place of the
+    // separation one; each group's Enabled key decides whether
+    // its bundle is passed at all. With the groups key off,
+    // nothing here runs and foam plus the #465 separation are
+    // the whole whitewater story, as before.
+    if (!routing.useWebGPU && config.gpgpuWhitewaterEnabled && config.gpgpuWhitewaterGroupsEnabled && config.gpgpuFluidEnabled && config.gpgpuFlipEnabled && config.gpgpuFlipMode === '3d' && flip3dRef.current && flip3dRef.current.framesStepped > 0 && flip3dRef.current.phiTexture && simMeshRef.current) {
+      const bubbleTargets = config.gpgpuWhitewaterBubbleEnabled && wwBubbleRtRef.current
+        ? resolvePingPongTargets(wwBubbleRtRef.current, wwBubblePingIsA.current)
+        : null;
+      const sprayTargets = config.gpgpuWhitewaterSprayEnabled && wwSprayRtRef.current
+        ? resolvePingPongTargets(wwSprayRtRef.current, wwSprayPingIsA.current)
+        : null;
+      if (bubbleTargets || sprayTargets) {
+        beginWebGL2Span('webgl2.aux');
+        runWhitewaterGroupsPasses({
+          config: simConfig,
+          dt,
+          time: timeRef.current,
+          simMesh: simMeshRef.current,
+          gl: glCtx,
+          simScene,
+          simCamera,
+          flip3dTargets: flip3dRef.current,
+          bubble: bubbleTargets ? {
+            posIn: bubbleTargets.posIn,
+            posOut: bubbleTargets.posOut,
+            velIn: bubbleTargets.velIn,
+            velOut: bubbleTargets.velOut,
+            velMat: wwbVelMat,
+            posMat: wwbPosMat,
+          } : null,
+          spray: sprayTargets ? {
+            posIn: sprayTargets.posIn,
+            posOut: sprayTargets.posOut,
+            velIn: sprayTargets.velIn,
+            velOut: sprayTargets.velOut,
+            velMat: wwrVelMat,
+            posMat: wwrPosMat,
+          } : null,
+        });
+        endWebGL2Span();
+        if (bubbleTargets) {
+          wwBubblePingIsA.current = !wwBubblePingIsA.current;
+          wwbDrawMat.uniforms.uWwPosTex.value = bubbleTargets.posOut.texture;
+          wwbDrawMat.uniforms.uWwVelTex.value = bubbleTargets.velOut.texture;
+          // Bubbles read through the liquid: 85% of the scene opacity.
+          wwbDrawMat.uniforms.uOpacity.value = config.gpgpuOpacity * 0.85;
+          wwbDrawMat.uniforms.uWwSize.value = config.gpgpuWhitewaterBubbleSize;
+          wwbDrawMat.blending = config.gpgpuBlendMode === 'normal' ? THREE.NormalBlending : THREE.AdditiveBlending;
+        }
+        if (sprayTargets) {
+          wwSprayPingIsA.current = !wwSprayPingIsA.current;
+          wwrDrawMat.uniforms.uWwPosTex.value = sprayTargets.posOut.texture;
+          wwrDrawMat.uniforms.uWwVelTex.value = sprayTargets.velOut.texture;
+          wwrDrawMat.uniforms.uOpacity.value = config.gpgpuOpacity;
+          wwrDrawMat.uniforms.uWwSize.value = config.gpgpuWhitewaterSpraySize;
+          wwrDrawMat.blending = config.gpgpuBlendMode === 'normal' ? THREE.NormalBlending : THREE.AdditiveBlending;
+        }
+      }
+    }
+
     // Aux event emission (B3, WebGL path only — the WebGPU compute
     // backend has no aux pool, and its draw material simply never
     // activates). Reads the main pool's frame-start textures so death
@@ -6999,6 +7084,32 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     if (!routing.useWebGPU && (auxLevelMode(config, 1) !== 'none' || trailAuxActive(config)) && auxRtRef.current && simMeshRef.current) {
       const auxTargets = resolvePingPongTargets(auxRtRef.current, auxPingIsA.current);
       beginWebGL2Span('webgl2.aux');
+      // Birth-assignment tag (U3-6b, D7): rewrite the tag
+      // from the frame-start main position texture (posIn —
+      // the same texture the Aux passes read below) BEFORE
+      // the Aux passes run, flip the tag ping-pong here, and
+      // hand the Aux passes the updated incarnation (the
+      // write side's texture) as mainBirthTagTex.
+      let mainBirthTagTex: THREE.Texture | null = null;
+      if (birthTagRtRef.current && spawnOrderTexRef.current) {
+        const tagIn = birthTagPingIsA.current ? birthTagRtRef.current.tagA : birthTagRtRef.current.tagB;
+        const tagOut = birthTagPingIsA.current ? birthTagRtRef.current.tagB : birthTagRtRef.current.tagA;
+        runAuxBirthTagUpdate({
+          gl: glCtx,
+          simMesh: simMeshRef.current,
+          simScene,
+          simCamera,
+          auxBirthTagMat,
+          tagOut,
+          prevBirthTagTex: tagIn.texture,
+          mainPosTex: posIn.texture,
+          spawnOrderTex: spawnOrderTexRef.current,
+          dt,
+          ageEnabled: simConfig.gpgpuAgeEnabled,
+        });
+        birthTagPingIsA.current = !birthTagPingIsA.current;
+        mainBirthTagTex = tagOut.texture;
+      }
       runAuxSimulationPasses({
         config: simConfig,
         texSize,
@@ -7010,6 +7121,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         simCamera,
         mainPosTex: posIn.texture,
         mainVelTex: velIn.texture,
+        mainBirthTagTex,
         auxPosIn: auxTargets.posIn,
         auxPosOut: auxTargets.posOut,
         auxVelIn: auxTargets.velIn,
@@ -7492,6 +7604,11 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       route: routing.useWebGPU ? 'webgpu' : 'webgl',
       webgpuState: routing.useWebGPU ? webgpuStateRef.current : null,
       webgpuPingIsA: routing.useWebGPU ? webgpuPingIsARef.current : undefined,
+      // #479 (D-4): publish whether the liquid solver stands
+      // in this frame's config, so the state-cache frame
+      // provider can refuse WebGPU-route captures it could
+      // not serve whole (see the provider's webgpu branch).
+      liquidActive: liquidSolverActive(simConfig),
       ruleLiveTarget: ruleEvalPassRef.current?.currentTarget ?? null,
       contactTarget: contactPassRef.current?.currentTarget ?? null,
       contactSuppressed: contactPassRef.current?.isSuppressed ?? false,

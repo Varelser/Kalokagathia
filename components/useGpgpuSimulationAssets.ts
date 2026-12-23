@@ -52,10 +52,11 @@ import { SIM_VELLUM_PROJ_FRAG, SIM_VELLUM_STATE_FRAG, SIM_VELLUM_VEL_FRAG, SIM_V
 import { SIM_VELLUM_MESH_APPLY_FRAG, SIM_VELLUM_MESH_COLLIDE_FRAG, SIM_VELLUM_MESH_LAMBDA_FRAG, SIM_VELLUM_MESH_SPLAT_FRAG, SIM_VELLUM_MESH_SPLAT_VERT, SIM_VELLUM_MESH_STATE_FRAG, SIM_VELLUM_MESH_VEL_FRAG } from "./gpgpuShaderVellumMesh";
 import { SIM_VELLUM_TET_APPLY_FRAG, SIM_VELLUM_TET_LAMBDA_FRAG, SIM_VELLUM_TET_RELAX_FRAG } from "./gpgpuShaderVellumTet";
 import { SIM_XPBD_GOALS_APPLY_FRAG, SIM_XPBD_GOALS_LAMBDA_FRAG } from "./gpgpuShaderXpbdGoals";
-import { buildAuxChainPosFrag, buildAuxChainVelFrag, buildAuxInheritFrag, buildAuxLineageFrag, buildAuxPosFrag, buildAuxRepSeedFrag, buildAuxVelFrag } from "./gpgpuShaderAux";
+import { AUX_BIRTH_TAG_FRAG, buildAuxChainPosFrag, buildAuxChainVelFrag, buildAuxInheritFrag, buildAuxLineageFrag, buildAuxPosFrag, buildAuxRepSeedFrag, buildAuxVelFrag } from "./gpgpuShaderAux";
 import type { AuxTrailAbStage } from "./gpgpuShaderAux";
 import { noteAuxTrailAbApplied, registerAuxTrailAbApplier } from "../lib/auxTrailAbDiag";
 import { auxSdfSplashActive } from "../lib/auxChain";
+import { auxFromFilterLevel1Active, auxFullPlacementChainActive, auxFullPlacementLevel1Active } from "../lib/auxFullPlacement";
 import { auxInheritVelScaleActive } from "../lib/auxInherit";
 import { auxEmitChainActive, auxEmitLevel1Active } from "../lib/auxEmit";
 import { auxRuleSpawnLevel1Active } from "../lib/auxRuleSpawn";
@@ -63,6 +64,7 @@ import { trailAuxActive } from "../lib/trailAux";
 import { WW_POS_FRAG, WW_VEL_FRAG } from "./gpgpuShaderWhitewater";
 import { WW3_POS_FRAG, WW3_VEL_FRAG } from "./gpgpuShaderWhitewater3d";
 import { WWM_POS_FRAG, WWM_VEL_FRAG, WWS_POS_FRAG, WWS_VEL_FRAG } from "./gpgpuShaderWhitewaterSeparation";
+import { WWB_POS_FRAG, WWB_VEL_FRAG, WWR_POS_FRAG, WWR_VEL_FRAG } from "./gpgpuShaderWhitewaterGroups";
 import {
   FLIP3D_ATLAS_COPY_FRAG,
   FLIP3D_COMPOSITE_FRAG,
@@ -1656,6 +1658,16 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       // per frame with the REP's latest output.
       uMainRuleTex:  { value: null },
       uMainTexSizeF: { value: texSize },
+      // U3-6b: declared in the shader only in the
+      // fullPlacement / fromFilter variants; the passes
+      // fill them per frame (guarded fills).
+      uMainBirthTagTex:  { value: null },
+      uAuxFromBirth:     { value: -1 },
+      uAuxPlaceShape:    { value: 0 },
+      uAuxPlacePos:      { value: new THREE.Vector3() },
+      uAuxPlaceRotScale: { value: new THREE.Matrix3() },
+      uAuxPlaceRadius:   { value: 150.0 },
+      uAuxPlaceLightPos: { value: new THREE.Vector3() },
       uAuxCount:     { value: 4096 },
       uAuxMode:      { value: 0 },
       uAuxIntensity: { value: 1.0 },
@@ -1697,7 +1709,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uSdfZ:         { value: 0 },
       uSdfSize:      { value: 0 },
     },
-    vertexShader: SIM_VERT, fragmentShader: buildAuxVelFrag({ sdfSplash: auxSdfSplashActive(config), inheritVelScale: auxInheritVelScaleActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config) }),
+    vertexShader: SIM_VERT, fragmentShader: buildAuxVelFrag({ sdfSplash: auxSdfSplashActive(config), inheritVelScale: auxInheritVelScaleActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config), fullPlacement: auxFullPlacementLevel1Active(config), fromFilter: auxFromFilterLevel1Active(config) }),
   }));
 
   const [auxPosMat, setAuxPosMat] = useState(() => new THREE.ShaderMaterial({
@@ -1710,6 +1722,16 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       // Grammar connection (1D-3): see auxVelMat above.
       uMainRuleTex:  { value: null },
       uMainTexSizeF: { value: texSize },
+      // U3-6b: declared in the shader only in the
+      // fullPlacement / fromFilter variants; the passes
+      // fill them per frame (guarded fills).
+      uMainBirthTagTex:  { value: null },
+      uAuxFromBirth:     { value: -1 },
+      uAuxPlaceShape:    { value: 0 },
+      uAuxPlacePos:      { value: new THREE.Vector3() },
+      uAuxPlaceRotScale: { value: new THREE.Matrix3() },
+      uAuxPlaceRadius:   { value: 150.0 },
+      uAuxPlaceLightPos: { value: new THREE.Vector3() },
       uAuxCount:     { value: 4096 },
       uAuxMode:      { value: 0 },
       uAuxIntensity: { value: 1.0 },
@@ -1738,7 +1760,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uSdfZ:         { value: 0 },
       uSdfSize:      { value: 0 },
     },
-    vertexShader: SIM_VERT, fragmentShader: buildAuxPosFrag({ sdfSplash: auxSdfSplashActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config) }),
+    vertexShader: SIM_VERT, fragmentShader: buildAuxPosFrag({ sdfSplash: auxSdfSplashActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config), fullPlacement: auxFullPlacementLevel1Active(config), fromFilter: auxFromFilterLevel1Active(config) }),
   }));
 
   // Aux chain materials (Phase W1): one shared pair for levels 2
@@ -1752,6 +1774,14 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uMainPosTex:   { value: null },
       uMainVelTex:   { value: null },
       uMainTexSizeF: { value: 128 },
+      // U3-6b: declared in the shader only in the chain
+      // fullPlacement variant; the passes fill them per
+      // frame (guarded fills).
+      uAuxPlaceShape:    { value: 0 },
+      uAuxPlacePos:      { value: new THREE.Vector3() },
+      uAuxPlaceRotScale: { value: new THREE.Matrix3() },
+      uAuxPlaceRadius:   { value: 150.0 },
+      uAuxPlaceLightPos: { value: new THREE.Vector3() },
       uSrcCount:     { value: 4096 },
       uAuxCount:     { value: 4096 },
       uAuxMode:      { value: 0 },
@@ -1777,7 +1807,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uDelta:        { value: 0.016 },
       uTime:         { value: 0 },
     },
-    vertexShader: SIM_VERT, fragmentShader: buildAuxChainVelFrag({ inheritVelScale: auxInheritVelScaleActive(config), emit: auxEmitChainActive(config) }),
+    vertexShader: SIM_VERT, fragmentShader: buildAuxChainVelFrag({ inheritVelScale: auxInheritVelScaleActive(config), emit: auxEmitChainActive(config), fullPlacement: auxFullPlacementChainActive(config) }),
   }));
 
   const [auxChainPosMat, setAuxChainPosMat] = useState(() => new THREE.ShaderMaterial({
@@ -1788,6 +1818,14 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uMainPosTex:   { value: null },
       uMainVelTex:   { value: null },
       uMainTexSizeF: { value: 128 },
+      // U3-6b: declared in the shader only in the chain
+      // fullPlacement variant; the passes fill them per
+      // frame (guarded fills).
+      uAuxPlaceShape:    { value: 0 },
+      uAuxPlacePos:      { value: new THREE.Vector3() },
+      uAuxPlaceRotScale: { value: new THREE.Matrix3() },
+      uAuxPlaceRadius:   { value: 150.0 },
+      uAuxPlaceLightPos: { value: new THREE.Vector3() },
       uSrcCount:     { value: 4096 },
       uAuxCount:     { value: 4096 },
       uAuxMode:      { value: 0 },
@@ -1804,7 +1842,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uDelta:        { value: 0.016 },
       uTime:         { value: 0 },
     },
-    vertexShader: SIM_VERT, fragmentShader: buildAuxChainPosFrag({ emit: auxEmitChainActive(config) }),
+    vertexShader: SIM_VERT, fragmentShader: buildAuxChainPosFrag({ emit: auxEmitChainActive(config), fullPlacement: auxFullPlacementChainActive(config) }),
   }));
 
   // Spawn inheritance write materials (Grammar 2.0 stage 1,
@@ -1827,6 +1865,16 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       // decision, so it binds the REP texture too.
       uMainRuleTex:  { value: null },
       uMainTexSizeF: { value: texSize },
+      // U3-6b: declared in the shader only in the
+      // fullPlacement / fromFilter variants; the passes
+      // fill them per frame (guarded fills).
+      uMainBirthTagTex:  { value: null },
+      uAuxFromBirth:     { value: -1 },
+      uAuxPlaceShape:    { value: 0 },
+      uAuxPlacePos:      { value: new THREE.Vector3() },
+      uAuxPlaceRotScale: { value: new THREE.Matrix3() },
+      uAuxPlaceRadius:   { value: 150.0 },
+      uAuxPlaceLightPos: { value: new THREE.Vector3() },
       uAuxCount:     { value: 4096 },
       uAuxMode:      { value: 0 },
       uAuxIntensity: { value: 1.0 },
@@ -1858,7 +1906,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uSdfZ:         { value: 0 },
       uSdfSize:      { value: 0 },
     },
-    vertexShader: SIM_VERT, fragmentShader: buildAuxInheritFrag({ sdfSplash: auxSdfSplashActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config) }),
+    vertexShader: SIM_VERT, fragmentShader: buildAuxInheritFrag({ sdfSplash: auxSdfSplashActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config), fullPlacement: auxFullPlacementLevel1Active(config), fromFilter: auxFromFilterLevel1Active(config) }),
   }));
 
   const [auxChainInheritMat, setAuxChainInheritMat] = useState(() => new THREE.ShaderMaterial({
@@ -1868,6 +1916,14 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uMainPosTex:   { value: null },
       uMainVelTex:   { value: null },
       uMainTexSizeF: { value: 128 },
+      // U3-6b: declared in the shader only in the chain
+      // fullPlacement variant; the passes fill them per
+      // frame (guarded fills).
+      uAuxPlaceShape:    { value: 0 },
+      uAuxPlacePos:      { value: new THREE.Vector3() },
+      uAuxPlaceRotScale: { value: new THREE.Matrix3() },
+      uAuxPlaceRadius:   { value: 150.0 },
+      uAuxPlaceLightPos: { value: new THREE.Vector3() },
       uSrcCount:     { value: 4096 },
       uAuxCount:     { value: 4096 },
       uAuxMode:      { value: 0 },
@@ -1885,7 +1941,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uDelta:        { value: 0.016 },
       uTime:         { value: 0 },
     },
-    vertexShader: SIM_VERT, fragmentShader: buildAuxInheritFrag({ chain: true, emit: auxEmitChainActive(config) }),
+    vertexShader: SIM_VERT, fragmentShader: buildAuxInheritFrag({ chain: true, emit: auxEmitChainActive(config), fullPlacement: auxFullPlacementChainActive(config) }),
   }));
 
   // Lineage write materials (GS-03 gap 1, stage A): the
@@ -1913,6 +1969,16 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uMainRuleTex:  { value: null },
       uMainRepTex:   { value: null },
       uMainTexSizeF: { value: texSize },
+      // U3-6b: declared in the shader only in the
+      // fullPlacement / fromFilter variants; the passes
+      // fill them per frame (guarded fills).
+      uMainBirthTagTex:  { value: null },
+      uAuxFromBirth:     { value: -1 },
+      uAuxPlaceShape:    { value: 0 },
+      uAuxPlacePos:      { value: new THREE.Vector3() },
+      uAuxPlaceRotScale: { value: new THREE.Matrix3() },
+      uAuxPlaceRadius:   { value: 150.0 },
+      uAuxPlaceLightPos: { value: new THREE.Vector3() },
       uAuxCount:     { value: 4096 },
       uAuxMode:      { value: 0 },
       uAuxIntensity: { value: 1.0 },
@@ -1936,7 +2002,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uSdfZ:         { value: 0 },
       uSdfSize:      { value: 0 },
     },
-    vertexShader: SIM_VERT, fragmentShader: buildAuxLineageFrag({ sdfSplash: auxSdfSplashActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config) }),
+    vertexShader: SIM_VERT, fragmentShader: buildAuxLineageFrag({ sdfSplash: auxSdfSplashActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config), fullPlacement: auxFullPlacementLevel1Active(config), fromFilter: auxFromFilterLevel1Active(config) }),
   }));
 
   const [auxChainLineageMat, setAuxChainLineageMat] = useState(() => new THREE.ShaderMaterial({
@@ -1946,6 +2012,14 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uMainPosTex:   { value: null },
       uMainVelTex:   { value: null },
       uMainTexSizeF: { value: 128 },
+      // U3-6b: declared in the shader only in the chain
+      // fullPlacement variant; the passes fill them per
+      // frame (guarded fills).
+      uAuxPlaceShape:    { value: 0 },
+      uAuxPlacePos:      { value: new THREE.Vector3() },
+      uAuxPlaceRotScale: { value: new THREE.Matrix3() },
+      uAuxPlaceRadius:   { value: 150.0 },
+      uAuxPlaceLightPos: { value: new THREE.Vector3() },
       uSrcCount:     { value: 4096 },
       uAuxCount:     { value: 4096 },
       uAuxMode:      { value: 0 },
@@ -1962,7 +2036,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uDelta:        { value: 0.016 },
       uTime:         { value: 0 },
     },
-    vertexShader: SIM_VERT, fragmentShader: buildAuxLineageFrag({ chain: true, emit: auxEmitChainActive(config) }),
+    vertexShader: SIM_VERT, fragmentShader: buildAuxLineageFrag({ chain: true, emit: auxEmitChainActive(config), fullPlacement: auxFullPlacementChainActive(config) }),
   }));
 
   // Aux REP seed materials (GS-03 gap 1, stage B): the
@@ -1983,6 +2057,16 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uMainRuleTex:  { value: null },
       uMainRepTex:   { value: null },
       uMainTexSizeF: { value: texSize },
+      // U3-6b: declared in the shader only in the
+      // fullPlacement / fromFilter variants; the passes
+      // fill them per frame (guarded fills).
+      uMainBirthTagTex:  { value: null },
+      uAuxFromBirth:     { value: -1 },
+      uAuxPlaceShape:    { value: 0 },
+      uAuxPlacePos:      { value: new THREE.Vector3() },
+      uAuxPlaceRotScale: { value: new THREE.Matrix3() },
+      uAuxPlaceRadius:   { value: 150.0 },
+      uAuxPlaceLightPos: { value: new THREE.Vector3() },
       uAuxCount:     { value: 4096 },
       uAuxMode:      { value: 0 },
       uAuxIntensity: { value: 1.0 },
@@ -2006,7 +2090,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uSdfZ:         { value: 0 },
       uSdfSize:      { value: 0 },
     },
-    vertexShader: SIM_VERT, fragmentShader: buildAuxRepSeedFrag({ sdfSplash: auxSdfSplashActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config) }),
+    vertexShader: SIM_VERT, fragmentShader: buildAuxRepSeedFrag({ sdfSplash: auxSdfSplashActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config), fullPlacement: auxFullPlacementLevel1Active(config), fromFilter: auxFromFilterLevel1Active(config) }),
   }));
 
   const [auxChainRepSeedMat, setAuxChainRepSeedMat] = useState(() => new THREE.ShaderMaterial({
@@ -2016,6 +2100,14 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uMainPosTex:   { value: null },
       uMainVelTex:   { value: null },
       uMainTexSizeF: { value: 128 },
+      // U3-6b: declared in the shader only in the chain
+      // fullPlacement variant; the passes fill them per
+      // frame (guarded fills).
+      uAuxPlaceShape:    { value: 0 },
+      uAuxPlacePos:      { value: new THREE.Vector3() },
+      uAuxPlaceRotScale: { value: new THREE.Matrix3() },
+      uAuxPlaceRadius:   { value: 150.0 },
+      uAuxPlaceLightPos: { value: new THREE.Vector3() },
       uSrcCount:     { value: 4096 },
       uAuxCount:     { value: 4096 },
       uAuxMode:      { value: 0 },
@@ -2032,7 +2124,23 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
       uDelta:        { value: 0.016 },
       uTime:         { value: 0 },
     },
-    vertexShader: SIM_VERT, fragmentShader: buildAuxRepSeedFrag({ chain: true, emit: auxEmitChainActive(config) }),
+    vertexShader: SIM_VERT, fragmentShader: buildAuxRepSeedFrag({ chain: true, emit: auxEmitChainActive(config), fullPlacement: auxFullPlacementChainActive(config) }),
+  }));
+
+  // Birth-assignment tag material (U3-6b): the ping-pong
+  // update pass's material — a fixed fragment (no variants),
+  // built from AUX_BIRTH_TAG_FRAG with the same SIM_VERT
+  // vertex shader as the other sim materials; the passes
+  // (runAuxBirthTagUpdate) fill its five uniforms per frame.
+  const [auxBirthTagMat] = useState(() => new THREE.ShaderMaterial({
+    uniforms: {
+      uMainPosTex:      { value: null },
+      uSpawnOrderTex:   { value: null },
+      uPrevBirthTagTex: { value: null },
+      uDelta:           { value: 0.016 },
+      uAgeEnabled:      { value: false },
+    },
+    vertexShader: SIM_VERT, fragmentShader: AUX_BIRTH_TAG_FRAG,
   }));
 
   // Stage-4 gate fix round 2 (B2): publish the current Aux
@@ -2939,6 +3047,64 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     },
     vertexShader: SIM_VERT, fragmentShader: WWM_POS_FRAG,
   }), []);
+  // Whitewater groups (U4-5): bubble and spray pass materials —
+  // the same pass-material form as the #465 pools, with their
+  // own uniform names (uWwb* / uWwr*). The spray velocity
+  // material takes the scene gravity; the bubble one does not
+  // (buoyancy is its story, not weight).
+  const wwbVelMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      ...ww3CommonUniforms(),
+      uWwPosTex:     { value: null },
+      uWwVelTex:     { value: null },
+      uWwbThreshold: { value: 0.9 },
+      uWwbAmount:    { value: 1.0 },
+      uWwbLife:      { value: 1.6 },
+      uDelta:        { value: 0.016 },
+      uTime:         { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: WWB_VEL_FRAG,
+  }), []);
+  const wwbPosMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      ...ww3CommonUniforms(),
+      uWwPosTex:     { value: null },
+      uWwVelTex:     { value: null },
+      uWwVelOutTex:  { value: null },
+      uWwbThreshold: { value: 0.9 },
+      uWwbAmount:    { value: 1.0 },
+      uDelta:        { value: 0.016 },
+      uTime:         { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: WWB_POS_FRAG,
+  }), []);
+  const wwrVelMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      ...ww3CommonUniforms(),
+      uWwPosTex:     { value: null },
+      uWwVelTex:     { value: null },
+      uWwrThreshold: { value: 1.6 },
+      uWwrAmount:    { value: 1.0 },
+      uWwrLife:      { value: 0.9 },
+      uGravity:      { value: 1.0 },
+      uDelta:        { value: 0.016 },
+      uTime:         { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: WWR_VEL_FRAG,
+  }), []);
+  const wwrPosMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      ...ww3CommonUniforms(),
+      uWwPosTex:     { value: null },
+      uWwVelTex:     { value: null },
+      uWwVelOutTex:  { value: null },
+      uWwrThreshold: { value: 1.6 },
+      uWwrAmount:    { value: 1.0 },
+      uDelta:        { value: 0.016 },
+      uTime:         { value: 0 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: WWR_POS_FRAG,
+  }), []);
 
   const simMeshRef = useRef<THREE.Mesh | null>(null);
   useEffect(() => {
@@ -3149,6 +3315,13 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     // Trail A/B stage (fix round 6): a LEVEL-1 dimension
     // like trail; 'A' is the stock branch.
     trailAb: 'A' as AuxTrailAbStage,
+    // U3-6b: the fullPlacement / fromFilter variant
+    // dimensions (level 1 and chain predicates), so a
+    // config change that flips either rebuilds the
+    // materials in step with the other dimensions.
+    fullPlacement: auxFullPlacementLevel1Active(config),
+    chainFullPlacement: auxFullPlacementChainActive(config),
+    fromFilter: auxFromFilterLevel1Active(config),
   });
   useEffect(() => {
     const sdfSplash = auxSdfSplashActive(config);
@@ -3172,15 +3345,22 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     // product use it stays 'A' and this effect's behaviour
     // is unchanged.
     const trailAb = auxTrailAbStage;
+    // U3-6b: the fullPlacement / fromFilter dimensions.
+    const fullPlacement = auxFullPlacementLevel1Active(config);
+    const chainFullPlacement = auxFullPlacementChainActive(config);
+    const fromFilter = auxFromFilterLevel1Active(config);
     if (auxVariantRef.current.sdfSplash === sdfSplash
       && auxVariantRef.current.inheritVelScale === inheritVelScale
       && auxVariantRef.current.emit === emit
       && auxVariantRef.current.chainEmit === chainEmit
       && auxVariantRef.current.ruleSpawn === ruleSpawn
       && auxVariantRef.current.trail === trail
-      && auxVariantRef.current.trailAb === trailAb) return;
+      && auxVariantRef.current.trailAb === trailAb
+      && auxVariantRef.current.fullPlacement === fullPlacement
+      && auxVariantRef.current.chainFullPlacement === chainFullPlacement
+      && auxVariantRef.current.fromFilter === fromFilter) return;
     const trailAbChanged = auxVariantRef.current.trailAb !== trailAb;
-    auxVariantRef.current = { sdfSplash, inheritVelScale, emit, chainEmit, ruleSpawn, trail, trailAb };
+    auxVariantRef.current = { sdfSplash, inheritVelScale, emit, chainEmit, ruleSpawn, trail, trailAb, fullPlacement, chainFullPlacement, fromFilter };
     // Stage-4 gate fix round 2 (B2): the swap REPLACES the
     // six materials (fresh ShaderMaterial around the shared
     // uniforms object, replaced instance disposed) instead of
@@ -3190,22 +3370,22 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     // change, so the setters below run only on a flip; the
     // re-render they cause re-enters this effect with the key
     // already applied and returns at the guard.
-    setAuxVelMat(rebuildAuxMaterial(auxVelMat, buildAuxVelFrag({ sdfSplash, inheritVelScale, emit, ruleSpawn, trail, trailAb })));
-    setAuxPosMat(rebuildAuxMaterial(auxPosMat, buildAuxPosFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb })));
-    setAuxChainVelMat(rebuildAuxMaterial(auxChainVelMat, buildAuxChainVelFrag({ inheritVelScale, emit: chainEmit })));
-    setAuxChainPosMat(rebuildAuxMaterial(auxChainPosMat, buildAuxChainPosFrag({ emit: chainEmit })));
-    setAuxInheritMat(rebuildAuxMaterial(auxInheritMat, buildAuxInheritFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb })));
-    setAuxChainInheritMat(rebuildAuxMaterial(auxChainInheritMat, buildAuxInheritFrag({ chain: true, emit: chainEmit })));
+    setAuxVelMat(rebuildAuxMaterial(auxVelMat, buildAuxVelFrag({ sdfSplash, inheritVelScale, emit, ruleSpawn, trail, trailAb, fullPlacement, fromFilter })));
+    setAuxPosMat(rebuildAuxMaterial(auxPosMat, buildAuxPosFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb, fullPlacement, fromFilter })));
+    setAuxChainVelMat(rebuildAuxMaterial(auxChainVelMat, buildAuxChainVelFrag({ inheritVelScale, emit: chainEmit, fullPlacement: chainFullPlacement })));
+    setAuxChainPosMat(rebuildAuxMaterial(auxChainPosMat, buildAuxChainPosFrag({ emit: chainEmit, fullPlacement: chainFullPlacement })));
+    setAuxInheritMat(rebuildAuxMaterial(auxInheritMat, buildAuxInheritFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb, fullPlacement, fromFilter })));
+    setAuxChainInheritMat(rebuildAuxMaterial(auxChainInheritMat, buildAuxInheritFrag({ chain: true, emit: chainEmit, fullPlacement: chainFullPlacement })));
     // Lineage write (GS-03 gap 1, stage A): the lineage pair
     // re-evaluates the same event chunks, so it rebuilds in
     // step with the inheritance pair.
-    setAuxLineageMat(rebuildAuxMaterial(auxLineageMat, buildAuxLineageFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb })));
-    setAuxChainLineageMat(rebuildAuxMaterial(auxChainLineageMat, buildAuxLineageFrag({ chain: true, emit: chainEmit })));
+    setAuxLineageMat(rebuildAuxMaterial(auxLineageMat, buildAuxLineageFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb, fullPlacement, fromFilter })));
+    setAuxChainLineageMat(rebuildAuxMaterial(auxChainLineageMat, buildAuxLineageFrag({ chain: true, emit: chainEmit, fullPlacement: chainFullPlacement })));
     // Aux REP seed write (GS-03 unit 2, stage B): the seed
     // pair re-evaluates the same event chunks as the lineage
     // pair, so it rebuilds in step with them.
-    setAuxRepSeedMat(rebuildAuxMaterial(auxRepSeedMat, buildAuxRepSeedFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb })));
-    setAuxChainRepSeedMat(rebuildAuxMaterial(auxChainRepSeedMat, buildAuxRepSeedFrag({ chain: true, emit: chainEmit })));
+    setAuxRepSeedMat(rebuildAuxMaterial(auxRepSeedMat, buildAuxRepSeedFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb, fullPlacement, fromFilter })));
+    setAuxChainRepSeedMat(rebuildAuxMaterial(auxChainRepSeedMat, buildAuxRepSeedFrag({ chain: true, emit: chainEmit, fullPlacement: chainFullPlacement })));
     // Report the A/B stage this rebuild carried, so the
     // diag hook can separate "requested" from "applied"
     // (only on an actual stage change — config-driven
@@ -3248,6 +3428,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     auxChainLineageMat,
     auxRepSeedMat,
     auxChainRepSeedMat,
+    auxBirthTagMat,
     wwVelMat,
     wwPosMat,
     blitMat,
@@ -3323,5 +3504,9 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     wwsPosMat,
     wwmVelMat,
     wwmPosMat,
+    wwbVelMat,
+    wwbPosMat,
+    wwrVelMat,
+    wwrPosMat,
   };
 }

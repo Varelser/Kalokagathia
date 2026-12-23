@@ -181,9 +181,12 @@ const baseline = JSON.parse(readFileSync(join(ROOT, 'scripts', 'phase18-shader-h
   // swap effect tracks the trail keys too). Assertions
   // updated minimally again — see
   // STAGE4_S6_TRAIL_AUX_IMPL_RECORD.md.
+  // Pin updated at U3-6b (full-emitter): the Aux builder calls gained the
+  // fullPlacement / fromFilter variant dimensions. Assertions updated
+  // minimally — see the U3-6b implementation record.
   check('assets build the initial Aux pair from the gate',
-    assets.includes('fragmentShader: buildAuxVelFrag({ sdfSplash: auxSdfSplashActive(config), inheritVelScale: auxInheritVelScaleActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config) })')
-    && assets.includes('fragmentShader: buildAuxPosFrag({ sdfSplash: auxSdfSplashActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config) })'));
+    assets.includes('fragmentShader: buildAuxVelFrag({ sdfSplash: auxSdfSplashActive(config), inheritVelScale: auxInheritVelScaleActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config), fullPlacement: auxFullPlacementLevel1Active(config), fromFilter: auxFromFilterLevel1Active(config) })')
+    && assets.includes('fragmentShader: buildAuxPosFrag({ sdfSplash: auxSdfSplashActive(config), emit: auxEmitLevel1Active(config), ruleSpawn: auxRuleSpawnLevel1Active(config), trail: trailAuxActive(config), fullPlacement: auxFullPlacementLevel1Active(config), fromFilter: auxFromFilterLevel1Active(config) })'));
   // Stage-4 gate fix round 2 (B2): the swap now REPLACES the
   // materials (rebuildAuxMaterial around the shared uniforms)
   // instead of rewriting fragmentShader in place — the builder
@@ -200,9 +203,12 @@ const baseline = JSON.parse(readFileSync(join(ROOT, 'scripts', 'phase18-shader-h
   // gained the Aux REP seed material pair (auxRepSeedMat /
   // auxChainRepSeedMat), which rebuild in step with the
   // lineage pair. Assertion updated minimally.
+  // Pin updated at U3-6b (full-emitter): the Aux builder calls gained the
+  // fullPlacement / fromFilter variant dimensions. Assertions updated
+  // minimally — see the U3-6b implementation record.
   check('assets swap the Aux pair when the gate flips',
-    assets.includes('setAuxVelMat(rebuildAuxMaterial(auxVelMat, buildAuxVelFrag({ sdfSplash, inheritVelScale, emit, ruleSpawn, trail, trailAb })));')
-    && assets.includes('setAuxPosMat(rebuildAuxMaterial(auxPosMat, buildAuxPosFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb })));')
+    assets.includes('setAuxVelMat(rebuildAuxMaterial(auxVelMat, buildAuxVelFrag({ sdfSplash, inheritVelScale, emit, ruleSpawn, trail, trailAb, fullPlacement, fromFilter })));')
+    && assets.includes('setAuxPosMat(rebuildAuxMaterial(auxPosMat, buildAuxPosFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb, fullPlacement, fromFilter })));')
     && assets.includes('[config.gpgpuSdfEnabled, config.gpgpuAuxMode, config.gpgpuAux2Mode, config.gpgpuEmitters, config.gpgpuAuxInheritSlots, config.gpgpuAuxInheritVelScale, config.gpgpuTrailEnabled, config.gpgpuTrailMode, auxTrailAbStage, auxVelMat, auxPosMat, auxChainVelMat, auxChainPosMat, auxInheritMat, auxChainInheritMat, auxLineageMat, auxChainLineageMat, auxRepSeedMat, auxChainRepSeedMat]'));
   const passes = readFileSync(join(ROOT, 'components', 'gpgpuSimulationPasses.ts'), 'utf8');
   check('passes fill the SDF uniforms (guarded) for both Aux passes',

@@ -127,8 +127,8 @@ const EXPR = { gpgpuSdfExprEnabled: true, gpgpuSdfExprSource: 'length(p) - 1.0' 
 {
   check('sdf-expr-collider is NOT in the supported list',
     !WEBGPU_COMPUTE_SUPPORTED_FEATURES.includes('sdf-expr-collider'));
-  check('the supported list still has its base length (36)',
-    WEBGPU_COMPUTE_SUPPORTED_FEATURES.length === 36,
+  check('the supported list still has its base length (37; #479 moved liquid-solver in, determination D-8)',
+    WEBGPU_COMPUTE_SUPPORTED_FEATURES.length === 37,
     `length=${WEBGPU_COMPUTE_SUPPORTED_FEATURES.length}`);
 }
 

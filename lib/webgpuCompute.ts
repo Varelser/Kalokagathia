@@ -70,6 +70,17 @@ import {
   type WebgpuSphGridState,
 } from './webgpuSphGrid';
 import {
+  consumeWebGPULiquidMeasureReadback,
+  createWebGPULiquidState,
+  destroyWebGPULiquidState,
+  encodeWebGPULiquidStep,
+  liquidGridPlanKey,
+  liquidWgpuSolveStands,
+  resolveLiquidGridPlan,
+  type WebGPULiquidParams,
+  type WebGPULiquidState,
+} from './webgpuLiquidDfsph';
+import {
   createSphGridReuseState,
   decideSphGridReuse,
   invalidateSphGridReuse,
@@ -4421,6 +4432,16 @@ export type WebGPUComputeState = {
    * automatic key is on and the manual key is off.
    * Null while no automatic frame has run. */
   sphGridAuto: SphGridAutoState | null;
+  /** DFSPH liquid solver (#479, U4-4 stage 1):
+   * lib/webgpuLiquidDfsph.ts, created lazily by the step
+   * the first time a frame actually solves the liquid on
+   * this route and recreated when the grid plan changes.
+   * Null while no liquid frame has run. */
+  liquid: WebGPULiquidState | null;
+  /** D-5 measurement arming for the liquid solver: starts
+   * false and only armWebGPULiquidMeasure turns it on, so
+   * an unarmed state encodes no measurement dispatches. */
+  liquidMeasureArmed: boolean;
 };
 
 type Flip3dPipelines = {
@@ -5127,6 +5148,8 @@ export async function initWebGPUCompute(
     sphVelPipeline: null,
     sphState: null,
     sphGridAuto: null,
+    liquid: null,
+    liquidMeasureArmed: false,
   };
 }
 
@@ -5377,8 +5400,9 @@ function destroyGrainsDemState(dem: GrainsDemState): void {
 }
 
 /** Create the MPM solver state on first use and recreate it
- * when its signature (pool size, grid dims, cell size)
- * changes — recreation is a full state-init trigger, as are
+ * when its signature (pool size, grid dims, cell size,
+ * material id and state-schema version) changes —
+ * recreation is a full state-init trigger, as are
  * state creation itself and an MPM off->on transition (both
  * set needsInit, which the next step's init dispatch
  * consumes). Buffers are WebGPU zero-initialised; the init
@@ -5391,6 +5415,7 @@ function ensureMpmState(
   const signature = [
     state.texSize, mpm.gridDimX, mpm.gridDimY, mpm.gridDimZ,
     mpm.dx.toFixed(6), mpm.domainMinX.toFixed(4), mpm.domainMinY.toFixed(4), mpm.domainMinZ.toFixed(4),
+    mpm.materialId ?? '', mpm.stateSchemaVersion ?? '',
   ].join('|');
   if (state.mpm && state.mpm.signature === signature) return state.mpm;
   if (state.mpm) destroyMpmState(state.mpm);
@@ -5475,6 +5500,46 @@ function ensureMpmState(
     );
   }
   return state.mpm;
+}
+
+/** Create the DFSPH liquid state on first use (#479) and
+ * recreate it when its signature (pool size, grid plan)
+ * changes. Creation failure leaves the state null, so the
+ * step simply does not engage the liquid group. */
+function ensureWebGPULiquidState(
+  state: WebGPUComputeState,
+  liquid: WebGPULiquidParams,
+): WebGPULiquidState | null {
+  const plan = resolveLiquidGridPlan(liquid.bounceRadius, liquid.grainsSize, liquid.radius);
+  const signature = `${state.texSize}|${liquidGridPlanKey(plan)}`;
+  if (state.liquid && state.liquid.signature === signature) return state.liquid;
+  if (state.liquid) destroyWebGPULiquidState(state.liquid);
+  try {
+    state.liquid = createWebGPULiquidState(state.device, state.texSize, plan);
+  } catch {
+    state.liquid = null;
+  }
+  return state.liquid;
+}
+
+/** Arm the DFSPH D-5 measurement form for this compute
+ * state. Arming is explicit and diagnostic-only; while it
+ * is off the liquid step encodes no residual dispatches. */
+export function armWebGPULiquidMeasure(state: WebGPUComputeState): void {
+  state.liquidMeasureArmed = true;
+}
+
+/** Disarm the DFSPH D-5 measurement form. */
+export function disarmWebGPULiquidMeasure(state: WebGPUComputeState): void {
+  state.liquidMeasureArmed = false;
+}
+
+/** The latest folded DFSPH measurement residuals, or null
+ * while no liquid state stands. */
+export function getWebGPULiquidMeasure(
+  state: WebGPUComputeState,
+): WebGPULiquidState['measureCache'] | null {
+  return state.liquid ? state.liquid.measureCache : null;
 }
 
 function destroyMpmState(mpm: MpmState): void {
@@ -5995,6 +6060,18 @@ export interface WebGPUMpmParams {
    * state was initialised re-initialises the solver state.
    * Optional: absent means the epoch rule never fires. */
   configEpoch?: number;
+  /** Material identity of the resolved plan (U5-1 stage 2,
+   * hole 3-a): the registry material id and the material's
+   * state-schema version. Both are part of the state
+   * signature in ensureMpmState, so switching the material
+   * (or a state-schema change under the same material)
+   * recreates the solver state and the new material starts
+   * from the initial state instead of reading the previous
+   * material's F / C / Jp under a different meaning.
+   * Optional: absent reads as empty, which still keys the
+   * state consistently for legacy callers. */
+  materialId?: string;
+  stateSchemaVersion?: string;
 }
 
 /** Live MPM statistics for diagnostics / gates: the cumulative
@@ -6493,6 +6570,7 @@ export function stepWebGPUCompute(
   flip3d?: WebGPUFlip3dParams | null,
   dem?: WebGPUGrainsDemParams | null,
   mpm?: WebGPUMpmParams | null,
+  liquid?: WebGPULiquidParams | null,
 ): void {
   const { device, velPipeline, posPipeline, posABuf, posBBuf, velABuf, velBBuf, morphBuf, morphNormalBuf, initPosBuf, prevPosBuf, particleLifeBuf, velUBuf, posUBuf, texSize } = state;
   const N = texSize * texSize;
@@ -7482,6 +7560,39 @@ export function stepWebGPUCompute(
     encodeSleepingAttrPublish(state.sleepingConsumer, enc);
   }
 
+  // DFSPH liquid (#479, U4-4 stage 1): after the velocity
+  // pass (and the gated consumption that rewrites its
+  // output) and before the position pass — the WebGL
+  // runner's order. The engagement judgment is D-6's
+  // shared liquidWgpuSolveStands, the same function the
+  // pass layer's position-gain site reads, so the two
+  // cannot drift. While the solve does not stand, an
+  // existing liquid state is destroyed (the product's
+  // disable-destroys-the-pass discipline); while it
+  // stands, the state is ensured lazily and the step is
+  // encoded into this step's encoder, correcting velOut
+  // in place for the position pass to integrate.
+  let liquidMeasureCopyQueued = false;
+  const liquidStands = liquidWgpuSolveStands(
+    liquid,
+    state.device.limits.maxStorageBuffersPerShaderStage,
+  );
+  if (!liquidStands && state.liquid) {
+    destroyWebGPULiquidState(state.liquid);
+    state.liquid = null;
+  }
+  if (liquidStands && liquid && delta > 0) {
+    const liquidState = ensureWebGPULiquidState(state, liquid);
+    if (liquidState) {
+      liquidMeasureCopyQueued = encodeWebGPULiquidStep(liquidState, enc, {
+        posIn,
+        vel: velOut,
+        params: liquid,
+        measure: state.liquidMeasureArmed,
+      });
+    }
+  }
+
   // The standard position pass, factored into a closure
   // because the WC-KI1 wiring runs it at two possible points:
   // while the pair's grid side stands it runs HERE, before
@@ -8005,6 +8116,14 @@ export function stepWebGPUCompute(
   if (sphJudgeCountersCopyQueued && state.sphState) {
     noteCpuReadback('webgpu-sph-judge-counters');
     consumeSphJudgeCountersReadback(state.sphState);
+  }
+  // DFSPH measurement (D-5): consume the queued residual
+  // readback into the liquid state's cache, where the
+  // diag surface reads it (getWebGPULiquidMeasure).
+  // Fire-and-forget like the stats above.
+  if (liquidMeasureCopyQueued && state.liquid) {
+    noteCpuReadback('webgpu-liquid-measure');
+    consumeWebGPULiquidMeasureReadback(state.liquid);
   }
   if (demQualityT0 > 0 && state.dem && dem && !state.dem.qualityMeasurePending) {
     const ds = state.dem;
@@ -9117,6 +9236,7 @@ export function destroyWebGPUCompute(state: WebGPUComputeState): void {
   if (state.sleeping) destroyWebgpuSleeping(state.sleeping);
   if (state.sphGrid) destroyWebgpuSphGrid(state.sphGrid);
   if (state.sphState) destroyWebgpuSphState(state.sphState);
+  if (state.liquid) destroyWebGPULiquidState(state.liquid);
   // WEBGPU-LAZY-INIT (lifecycle): the device itself is part of
   // the state's lifecycle. Until now the buffers and textures
   // were destroyed but the GPUDevice was left for the GC, and

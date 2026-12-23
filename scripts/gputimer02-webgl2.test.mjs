@@ -355,9 +355,9 @@ test('wiring source pins', () => {
   assert.equal(count(scene, "beginWebGL2Span('webgl2.sim-core')"), 1);
   assert.equal(count(scene, "beginWebGL2Span('webgl2.fluid-flip')"), 2);
   assert.equal(count(scene, "beginWebGL2Span('webgl2.pyro')"), 1);
-  assert.equal(count(scene, "beginWebGL2Span('webgl2.aux')"), 6); // 6 = 5 + 1 (#465 whitewater separation span, 2026-12-21)
+  assert.equal(count(scene, "beginWebGL2Span('webgl2.aux')"), 7); // 7 = 6 + 1 (U4-5 whitewater groups span, 2026-12-22); 6 = 5 + 1 (#465 whitewater separation span, 2026-12-21)
   assert.equal(count(scene, "beginWebGL2Span('webgl2.sort')"), 2);
-  assert.equal(count(scene, 'endWebGL2Span()'), 12); // 12 = 11 + 1 (#465, 2026-12-21)
+  assert.equal(count(scene, 'endWebGL2Span()'), 13); // 13 = 12 + 1 (U4-5, 2026-12-22); 12 = 11 + 1 (#465, 2026-12-21)
   // Every wrapped driver call is still present exactly once
   // (twice for the two depth-sort sites and the two aux-chain
   // levels).

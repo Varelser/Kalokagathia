@@ -750,6 +750,17 @@ export type GpgpuRuntimeRefs = {
     velB: THREE.WebGLRenderTarget;
   } | null>;
   auxPingIsA: MutableRefObject<boolean>;
+  // Birth-assignment tag (U3-6b, D2/D7): the main-pool-sized
+  // ping-pong pair carrying each texel's birth element as data
+  // (R channel = the emitterAssignmentValues rank). Seeded at
+  // the bake and on state-frame restore, rewritten per frame
+  // by runAuxBirthTagUpdate, and read by the level-1 `from`
+  // filter through mainBirthTagTex.
+  birthTagRtRef: MutableRefObject<{
+    tagA: THREE.WebGLRenderTarget;
+    tagB: THREE.WebGLRenderTarget;
+  } | null>;
+  birthTagPingIsA: MutableRefObject<boolean>;
   // Whitewater (Phase BC): the foam pool's ping-pong pair
   // (fixed 64x64), allocated with the other pools and initialised
   // to the same inactive state; the passes only run while the
@@ -779,6 +790,24 @@ export type GpgpuRuntimeRefs = {
     velB: THREE.WebGLRenderTarget;
   } | null>;
   wwMistPingIsA: MutableRefObject<boolean>;
+  // Whitewater groups (U4-5): the bubble and spray pools'
+  // ping-pong pairs (fixed 64x64, same seeding as the foam and
+  // #465 pools). Allocated with the other pools; their passes
+  // run only while the groups key is on in 3D mode.
+  wwBubbleRtRef: MutableRefObject<{
+    posA: THREE.WebGLRenderTarget;
+    posB: THREE.WebGLRenderTarget;
+    velA: THREE.WebGLRenderTarget;
+    velB: THREE.WebGLRenderTarget;
+  } | null>;
+  wwBubblePingIsA: MutableRefObject<boolean>;
+  wwSprayRtRef: MutableRefObject<{
+    posA: THREE.WebGLRenderTarget;
+    posB: THREE.WebGLRenderTarget;
+    velA: THREE.WebGLRenderTarget;
+    velB: THREE.WebGLRenderTarget;
+  } | null>;
+  wwSprayPingIsA: MutableRefObject<boolean>;
   aux2RtRef: MutableRefObject<AuxPoolTargets | null>;
   aux2PingIsA: MutableRefObject<boolean>;
   aux3RtRef: MutableRefObject<AuxPoolTargets | null>;
@@ -1232,6 +1261,11 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     velB: THREE.WebGLRenderTarget;
   } | null>(null);
   const auxPingIsA = useRef(true);
+  const birthTagRtRef = useRef<{
+    tagA: THREE.WebGLRenderTarget;
+    tagB: THREE.WebGLRenderTarget;
+  } | null>(null);
+  const birthTagPingIsA = useRef(true);
   const wwRtRef = useRef<{
     posA: THREE.WebGLRenderTarget;
     posB: THREE.WebGLRenderTarget;
@@ -1253,6 +1287,20 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     velB: THREE.WebGLRenderTarget;
   } | null>(null);
   const wwMistPingIsA = useRef(true);
+  const wwBubbleRtRef = useRef<{
+    posA: THREE.WebGLRenderTarget;
+    posB: THREE.WebGLRenderTarget;
+    velA: THREE.WebGLRenderTarget;
+    velB: THREE.WebGLRenderTarget;
+  } | null>(null);
+  const wwBubblePingIsA = useRef(true);
+  const wwSprayRtRef = useRef<{
+    posA: THREE.WebGLRenderTarget;
+    posB: THREE.WebGLRenderTarget;
+    velA: THREE.WebGLRenderTarget;
+    velB: THREE.WebGLRenderTarget;
+  } | null>(null);
+  const wwSprayPingIsA = useRef(true);
   const aux2RtRef = useRef<AuxPoolTargets | null>(null);
   const aux2PingIsA = useRef(true);
   const pyroGridRef = useRef<PyroGridTargets | null>(null);
@@ -1632,6 +1680,11 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     // from the same initial positions (near-first values in R;
     // the far-first mode inverts in the shader). Built always —
     // it is one O(N) pass — but only sampled in a distance mode.
+    // Birth-assignment tag (U3-6b, D2/D7): the seed texture
+    // built inside the order block below (kept in this scope
+    // so the copy path after the block can seed both tag
+    // targets from it).
+    let birthTagTex: THREE.DataTexture | null = null;
     spawnOrderTexRef.current?.dispose();
     {
       const distValues = buildSpawnDistanceValues(posData, false);
@@ -1654,6 +1707,22 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       const orderTex = new THREE.DataTexture(orderData, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
       orderTex.needsUpdate = true;
       spawnOrderTexRef.current = orderTex;
+      // Birth tag seed (U3-6b): R = the assignment values
+      // above (the order texture's G channel), other channels
+      // 0. The ping-pong targets stand at the main pool's
+      // size; the copy path below seeds both of them.
+      const birthTagData = new Float32Array(texSize * texSize * 4);
+      for (let i = 0; i < assignValues.length; i++) {
+        birthTagData[i * 4] = assignValues[i];
+      }
+      birthTagTex = new THREE.DataTexture(birthTagData, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+      birthTagTex.needsUpdate = true;
+      if (birthTagRtRef.current) {
+        birthTagRtRef.current.tagA.dispose();
+        birthTagRtRef.current.tagB.dispose();
+      }
+      birthTagRtRef.current = { tagA: makeRT(texSize), tagB: makeRT(texSize) };
+      birthTagPingIsA.current = true;
     }
     // EMIT-REF stage 2: publish the per-element reference
     // clouds combined into one pool-sized texture for the
@@ -1697,8 +1766,22 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     gl.setRenderTarget(velA);
     gl.render(copyScene, copyCam);
     gl.setRenderTarget(null);
+    // Birth tag seed (U3-6b): both ping-pong targets take
+    // the same seed through the same copy path, so the first
+    // per-frame tag update reads a fully seeded previous tag
+    // whichever side the ping-pong starts on.
+    if (birthTagTex && birthTagRtRef.current) {
+      copyMat.map = birthTagTex;
+      copyMat.needsUpdate = true;
+      gl.setRenderTarget(birthTagRtRef.current.tagA);
+      gl.render(copyScene, copyCam);
+      gl.setRenderTarget(birthTagRtRef.current.tagB);
+      gl.render(copyScene, copyCam);
+      gl.setRenderTarget(null);
+    }
     posTex.dispose();
     velTex.dispose();
+    birthTagTex?.dispose();
     copyMat.dispose();
     copyGeo.dispose();
 
@@ -1880,6 +1963,25 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     }
     wwMistRtRef.current = makeSeededWwPool();
     wwMistPingIsA.current = true;
+    // Whitewater groups pools (U4-5): the bubble and spray
+    // pools — the same helper, the same seeding. Their passes
+    // run only while the groups key is on in 3D mode.
+    if (wwBubbleRtRef.current) {
+      wwBubbleRtRef.current.posA.dispose();
+      wwBubbleRtRef.current.posB.dispose();
+      wwBubbleRtRef.current.velA.dispose();
+      wwBubbleRtRef.current.velB.dispose();
+    }
+    wwBubbleRtRef.current = makeSeededWwPool();
+    wwBubblePingIsA.current = true;
+    if (wwSprayRtRef.current) {
+      wwSprayRtRef.current.posA.dispose();
+      wwSprayRtRef.current.posB.dispose();
+      wwSprayRtRef.current.velA.dispose();
+      wwSprayRtRef.current.velB.dispose();
+    }
+    wwSprayRtRef.current = makeSeededWwPool();
+    wwSprayPingIsA.current = true;
 
     fluidRTARef.current?.dispose();
     fluidRTBRef.current?.dispose();
@@ -1925,6 +2027,18 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       registerGpuState('wwm:posB', 'position', renderTargetBytes(wwMistRtRef.current.posB));
       registerGpuState('wwm:velA', 'velocity', renderTargetBytes(wwMistRtRef.current.velA));
       registerGpuState('wwm:velB', 'velocity', renderTargetBytes(wwMistRtRef.current.velB));
+    }
+    if (wwBubbleRtRef.current) {
+      registerGpuState('wwb:posA', 'position', renderTargetBytes(wwBubbleRtRef.current.posA));
+      registerGpuState('wwb:posB', 'position', renderTargetBytes(wwBubbleRtRef.current.posB));
+      registerGpuState('wwb:velA', 'velocity', renderTargetBytes(wwBubbleRtRef.current.velA));
+      registerGpuState('wwb:velB', 'velocity', renderTargetBytes(wwBubbleRtRef.current.velB));
+    }
+    if (wwSprayRtRef.current) {
+      registerGpuState('wwr:posA', 'position', renderTargetBytes(wwSprayRtRef.current.posA));
+      registerGpuState('wwr:posB', 'position', renderTargetBytes(wwSprayRtRef.current.posB));
+      registerGpuState('wwr:velA', 'velocity', renderTargetBytes(wwSprayRtRef.current.velA));
+      registerGpuState('wwr:velB', 'velocity', renderTargetBytes(wwSprayRtRef.current.velB));
     }
     if (fluidRTARef.current) registerGpuState('fluid:a', 'field', renderTargetBytes(fluidRTARef.current));
     if (fluidRTBRef.current) registerGpuState('fluid:b', 'field', renderTargetBytes(fluidRTBRef.current));
@@ -2064,6 +2178,9 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       auxRtRef.current?.velA.dispose();
       auxRtRef.current?.velB.dispose();
       auxRtRef.current = null;
+      birthTagRtRef.current?.tagA.dispose();
+      birthTagRtRef.current?.tagB.dispose();
+      birthTagRtRef.current = null;
       unregisterGpuState('aux:posA');
       unregisterGpuState('aux:posB');
       unregisterGpuState('aux:velA');
@@ -2095,6 +2212,24 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       unregisterGpuState('wwm:posB');
       unregisterGpuState('wwm:velA');
       unregisterGpuState('wwm:velB');
+      wwBubbleRtRef.current?.posA.dispose();
+      wwBubbleRtRef.current?.posB.dispose();
+      wwBubbleRtRef.current?.velA.dispose();
+      wwBubbleRtRef.current?.velB.dispose();
+      wwBubbleRtRef.current = null;
+      unregisterGpuState('wwb:posA');
+      unregisterGpuState('wwb:posB');
+      unregisterGpuState('wwb:velA');
+      unregisterGpuState('wwb:velB');
+      wwSprayRtRef.current?.posA.dispose();
+      wwSprayRtRef.current?.posB.dispose();
+      wwSprayRtRef.current?.velA.dispose();
+      wwSprayRtRef.current?.velB.dispose();
+      wwSprayRtRef.current = null;
+      unregisterGpuState('wwr:posA');
+      unregisterGpuState('wwr:posB');
+      unregisterGpuState('wwr:velA');
+      unregisterGpuState('wwr:velB');
       fluidRTARef.current?.dispose();
       fluidRTARef.current = null;
       fluidRTBRef.current?.dispose();
@@ -2492,6 +2627,35 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     gl.setRenderTarget(velIn);
     gl.render(copyScene, copyCam);
     gl.setRenderTarget(null);
+    // Birth tag re-seed (U3-6b, D7): the restored frame's
+    // birth assignments are recomputed from the restored
+    // config's emitter list — the same assignment law the
+    // bake seeds from (emitterAssignmentValues over the
+    // resolved list) — and both tag targets take the seed
+    // through the same copy path, so the tag incarnation the
+    // Aux passes read matches the restored pool.
+    if (birthTagRtRef.current) {
+      const restoredAssign = emitterAssignmentValues(
+        emitterListActive(config) ? resolveEmitterList(config).emitters : null,
+        texSize * texSize,
+        texSize,
+      );
+      const birthTagData = new Float32Array(texSize * texSize * 4);
+      for (let i = 0; i < restoredAssign.length; i++) {
+        birthTagData[i * 4] = restoredAssign[i];
+      }
+      const restoredTagTex = new THREE.DataTexture(birthTagData, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+      restoredTagTex.needsUpdate = true;
+      copyMat.map = restoredTagTex;
+      copyMat.needsUpdate = true;
+      gl.setRenderTarget(birthTagRtRef.current.tagA);
+      gl.render(copyScene, copyCam);
+      gl.setRenderTarget(birthTagRtRef.current.tagB);
+      gl.render(copyScene, copyCam);
+      gl.setRenderTarget(null);
+      restoredTagTex.dispose();
+      birthTagPingIsA.current = true;
+    }
     posTex.dispose();
     velTex.dispose();
     copyMat.dispose();
@@ -3054,6 +3218,9 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
   const rigidJointEnabled = config.gpgpuRigidJointEnabled;
   const rigidJointCompliance = config.gpgpuRigidJointCompliance;
   const rigidJointBreakThreshold = config.gpgpuRigidJointBreakThreshold;
+  const rigidJointAnchorEnabled = config.gpgpuRigidJointAnchorEnabled;
+  const rigidJointAngleLimitDeg = config.gpgpuRigidJointAngleLimitDeg;
+  const rigidJointAuthored = config.gpgpuRigidJointAuthored;
   const rigidConvexEnabled = config.gpgpuRigidConvexEnabled;
   // Fragment restore + cluster colouring (Phase 20 stage 1):
   // both ride the bake (the restore assignment drives it; the
@@ -3646,7 +3813,14 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
         // verbatim.
         jointAnchors: resolved.jointAnchors,
         jointAngleLimitRad: resolved.jointAngleLimitRad,
+    jointAuthored: resolved.jointAuthored,
         convexEnabled: resolved.convexEnabled,
+        // U3-2 (U-05 / U-10 / U-12): the enumerated shape kind
+        // and the table's provenance ride the same resolve.
+        // The restore route is a REGENERATION source and is
+        // labelled apart from the generation routes.
+        convexShape: resolved.convexMode === 'hull' ? 'hull' : 'obb',
+        generationSource: fragmentRestoreApplied ? 'fragment-restore' : 'voronoi-sites',
       });
       const bodyData = new Float32Array(RIGID_BODY_TEX_WIDTH * RIGID_BODY_TEX_HEIGHT * 4);
       writeRigidBodyTexture(rigidSolverRef.current, bodyData);
@@ -3799,6 +3973,9 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     rigidJointEnabled,
     rigidJointCompliance,
     rigidJointBreakThreshold,
+    rigidJointAnchorEnabled,
+    rigidJointAngleLimitDeg,
+    rigidJointAuthored,
     rigidConvexEnabled,
     rigidClusterColorEnabled,
     fragmentRestoreEnabled,
@@ -4514,12 +4691,18 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     grainsPileBaseRTRef,
     auxRtRef,
     auxPingIsA,
+    birthTagRtRef,
+    birthTagPingIsA,
     wwRtRef,
     wwPingIsA,
     wwSplashRtRef,
     wwSplashPingIsA,
     wwMistRtRef,
     wwMistPingIsA,
+    wwBubbleRtRef,
+    wwBubblePingIsA,
+    wwSprayRtRef,
+    wwSprayPingIsA,
     aux2RtRef,
     aux2PingIsA,
     aux3RtRef,

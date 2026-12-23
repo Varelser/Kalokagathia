@@ -17,9 +17,14 @@
 //  (d) Fixed scenes: dam break 672 and static pool 780
 //      particles (the K1 CSV's measured counts), droplet 317,
 //      and scene generation is deterministic (hash-pinned).
-//  (e) Capability split: an enabled solver requests
-//      'liquid-solver' and it is reported unsupported (WebGL
-//      fallback); the defaults request nothing.
+//  (e) Capability split (#479, U4-4 stage 1; determination
+//      D-8 — supersedes the L0-era pin): an enabled solver
+//      requests 'liquid-solver' and it IS supported (the
+//      fixed-plan DFSPH form runs on the WebGPU route);
+//      the combinations the first form does not implement
+//      (CFL, adaptive, DEM / MPM / Verlet alongside) declare
+//      their own unsupported features and fall back to
+//      WebGL; the defaults request nothing.
 //  (f) Builder skeleton: at the defaults (flag off) the built
 //      velocity fragment is the stock string byte-for-byte and
 //      carries no uLiquid trace; the liquid-only variant
@@ -128,8 +133,23 @@ try {
   const supOff = getWebgpuComputeCapabilityReport(DEFAULT_CONFIG);
   check('(e) defaults request no liquid feature', !supOff.requestedFeatures.includes('liquid-solver') && supOff.canRunRequestedConfig);
   const supOn = getWebgpuComputeCapabilityReport(cfg({ gpgpuLiquidEnabled: true }));
-  check('(e) enabled solver requests liquid-solver and is unsupported (WebGL fallback)', supOn.requestedFeatures.includes('liquid-solver')
-    && supOn.unsupportedFeatures.includes('liquid-solver') && supOn.canRunRequestedConfig === false);
+  check('(e) enabled solver requests liquid-solver and it is supported (#479 D-8)', supOn.requestedFeatures.includes('liquid-solver')
+    && !supOn.unsupportedFeatures.includes('liquid-solver') && supOn.canRunRequestedConfig === true);
+  const supCfl = getWebgpuComputeCapabilityReport(cfg({ gpgpuLiquidEnabled: true, gpgpuLiquidCflEnabled: true }));
+  check('(e) CFL on declares liquid-cfl unsupported (WebGL fallback)', supCfl.unsupportedFeatures.includes('liquid-cfl')
+    && supCfl.canRunRequestedConfig === false);
+  const supAdaptive = getWebgpuComputeCapabilityReport(cfg({ gpgpuLiquidEnabled: true, gpgpuLiquidAdaptiveEnabled: true }));
+  check('(e) adaptive on declares liquid-adaptive unsupported (WebGL fallback)', supAdaptive.unsupportedFeatures.includes('liquid-adaptive')
+    && supAdaptive.canRunRequestedConfig === false);
+  const supVerlet = getWebgpuComputeCapabilityReport(cfg({ gpgpuLiquidEnabled: true, gpgpuVerletEnabled: true }));
+  check('(e) Verlet alongside declares liquid-with-verlet unsupported (WebGL fallback)', supVerlet.unsupportedFeatures.includes('liquid-with-verlet')
+    && supVerlet.canRunRequestedConfig === false);
+  const supDem = getWebgpuComputeCapabilityReport(cfg({ gpgpuLiquidEnabled: true, gpgpuGrainsEnabled: true, gpgpuGrainsDemEnabled: true }));
+  check('(e) DEM alongside declares liquid-with-dem unsupported (WebGL fallback)', supDem.unsupportedFeatures.includes('liquid-with-dem')
+    && supDem.canRunRequestedConfig === false);
+  const supMpm = getWebgpuComputeCapabilityReport(cfg({ gpgpuLiquidEnabled: true, gpgpuMpmEnabled: true }));
+  check('(e) MPM alongside declares liquid-with-mpm unsupported (WebGL fallback)', supMpm.unsupportedFeatures.includes('liquid-with-mpm')
+    && supMpm.canRunRequestedConfig === false);
 
   // ── (f) builder skeleton ───────────────────────────────
   const stockBuilt = buildVelocityFragment('');

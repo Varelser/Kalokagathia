@@ -887,6 +887,14 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
         <>
           <Toggle label="Physics Mode" value={config.gpgpuNBodyPhysicsMode} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuNBodyPhysicsMode', v)} />
           {config.gpgpuNBodyPhysicsMode && (
+            <Toggle label="Tree Mode (LBVH)" value={config.gpgpuNBodyTreeMode} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuNBodyTreeMode', v)} />
+          )}
+          {config.gpgpuNBodyPhysicsMode && config.gpgpuNBodyTreeMode && (
+            <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+              ツリーモード: 加速度を Barnes–Hut 木（Morton 符号＋LBVH）で近似評価します。積分（velocity Verlet）と粒子数の上限は物理モードと共通です。
+            </div>
+          )}
+          {config.gpgpuNBodyPhysicsMode && (
             <div className="mt-1 text-[9px] leading-relaxed text-white/40">
               物理モード: 全粒子同士の力を標本化なしで評価し、velocity Verlet で積分します（純粋な重力）。SampleCount と Repulsion Radius は物理モードでは効きません。
             </div>

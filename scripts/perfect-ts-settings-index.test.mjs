@@ -48,7 +48,7 @@ check('ページ行 layer1', (() => {
   const rows = M.pageRowsForTab('layer1');
   return rows.length === 8 && rows.every((e) => e.tab === 'layer1');
 })());
-check('目録行 global', M.catalogRowsForTab('global').length === 635 // 635 = 627 + 8 (#465 numeric keys, 2026-12-21)
+check('目録行 global', M.catalogRowsForTab('global').length === 643 // 643 = 635 + 8 (U4-5 numeric keys, 2026-12-22); 635 = 627 + 8 (#465 numeric keys, 2026-12-21)
   && M.catalogRowsForTab('global').every((e) => e.tab === 'global'));
 check('アンカー layer1 主要行', (() => {
   const entry = M.pageRowsForTab('layer1')[0];

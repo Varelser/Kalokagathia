@@ -134,7 +134,9 @@ check('hook has getReadbackCounts', count(scene, 'getReadbackCounts: () => getCp
 check('hook has resetReadbackCounts', count(scene, 'resetReadbackCounts: () => {') === 1);
 check('hook still gated on ?diag=1', scene.includes("new URLSearchParams(window.location.search).get('diag') !== '1') return;"));
 
-// (d) WebGPU counted scope: 11 kinds, each noted at its issuance point
+// (d) WebGPU counted scope: 12 kinds, each noted at its issuance point
+// (the 12th, webgpu-liquid-measure, arrived with #479's DFSPH
+// D-5 measurement readback — a deliberate, noted issuance).
 check('webgpuCompute imports the counter', webgpu.includes("import { noteCpuReadback } from './gpgpuReadbackCounter';"));
 const WEBGPU_KINDS = [
   'webgpu-positions',
@@ -148,11 +150,12 @@ const WEBGPU_KINDS = [
   'webgpu-diag-snapshot-ondemand',
   'webgpu-placement-readback',
   'webgpu-clump-quats',
+  'webgpu-liquid-measure',
 ];
 for (const kind of WEBGPU_KINDS) {
   check(`webgpuCompute notes ${kind}`, count(webgpu, `noteCpuReadback('${kind}');`) >= 1);
 }
-check('webgpuCompute has exactly 11 note call sites', count(webgpu, "noteCpuReadback('") === 11);
+check('webgpuCompute has exactly 12 note call sites', count(webgpu, "noteCpuReadback('") === 12);
 check('webgpuCompute has exactly 9 local mapAsync READ issuance sites', count(webgpu, '.mapAsync(GPUMapMode.READ') === 9);
 check('positions note precedes its mapAsync', idx(webgpu, "noteCpuReadback('webgpu-positions');") < idx(webgpu, 'state.stagingBuf.mapAsync(GPUMapMode.READ'));
 check('velocities note precedes its mapAsync', idx(webgpu, "noteCpuReadback('webgpu-velocities');") < idx(webgpu, 'state.velStagingBuf.mapAsync(GPUMapMode.READ'));

@@ -51,6 +51,8 @@ export const GpgpuRenderOutputs: FC<GpgpuRenderOutputsProps> = React.memo(({ con
     wwDrawMat,
     wwsDrawMat,
     wwmDrawMat,
+    wwbDrawMat,
+    wwrDrawMat,
     splatGeo,
     splatMat,
     splatColumnsGeo,
@@ -149,6 +151,16 @@ export const GpgpuRenderOutputs: FC<GpgpuRenderOutputsProps> = React.memo(({ con
       )}
       {config.gpgpuWhitewaterEnabled && config.gpgpuWhitewaterSeparationEnabled && config.gpgpuWhitewaterMistEnabled && config.gpgpuFluidEnabled && config.gpgpuFlipEnabled && config.gpgpuFlipMode === '3d' && (
         <points geometry={wwDrawGeo} material={wwmDrawMat} />
+      )}
+      {/* Whitewater groups (U4-5): the bubble and spray pools
+          share the foam geometry with their own draw
+          materials. 3D only, like the #465 pools above — with
+          the groups keys at their defaults nothing mounts. */}
+      {config.gpgpuWhitewaterEnabled && config.gpgpuWhitewaterGroupsEnabled && config.gpgpuWhitewaterBubbleEnabled && config.gpgpuFluidEnabled && config.gpgpuFlipEnabled && config.gpgpuFlipMode === '3d' && (
+        <points geometry={wwDrawGeo} material={wwbDrawMat} />
+      )}
+      {config.gpgpuWhitewaterEnabled && config.gpgpuWhitewaterGroupsEnabled && config.gpgpuWhitewaterSprayEnabled && config.gpgpuFluidEnabled && config.gpgpuFlipEnabled && config.gpgpuFlipMode === '3d' && (
+        <points geometry={wwDrawGeo} material={wwrDrawMat} />
       )}
       {plan.instancedSolids && speciesMeshes
         ? speciesMeshes.map((mesh, i) => (

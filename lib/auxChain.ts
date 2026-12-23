@@ -18,6 +18,10 @@ import {
   resolveEmitterSpawnChain,
   type EmitterSpawnIssue,
 } from './gpgpuEmitterList';
+import {
+  parseLifecycle,
+  reservedLifecycleSplits,
+} from './gpgpuLifecycleRules';
 
 // U3-6a: the level count / tree depth limits of the spawn plan.
 // AUX_CHAIN_MAX_DEPTH stays as the legacy name (alias).
@@ -176,13 +180,13 @@ export function auxSdfSplashActive(
  */
 export function resolveAuxLevelColor(
   config: Pick<ParticleConfig, 'gpgpuColor' | 'gpgpuAuxColor' | 'gpgpuAux2Color'>
-    & Partial<Pick<ParticleConfig, 'gpgpuEmitters'>>,
+    & Partial<Pick<ParticleConfig, 'gpgpuEmitters' | 'gpgpuLifecycle'>>,
   level: AuxChainLevel,
 ): string {
   // U3-6a spawn path: each plan level's colour, '' inheriting
   // the resolved colour one level up, level 1 the main colour.
   if (configHasSpawnElements({ gpgpuEmitters: config.gpgpuEmitters ?? '' })) {
-    const levels = spawnPlanFromList(config.gpgpuEmitters).levels;
+    const levels = spawnPlanFromList(config.gpgpuEmitters, config.gpgpuLifecycle).levels;
     let resolved = config.gpgpuColor;
     for (let i = 0; i < levels.length && i < level; i++) {
       if (levels[i].color) resolved = levels[i].color;
@@ -234,6 +238,25 @@ export interface AuxLevelSource {
   elementId: string;
   /** 0 = the main pool (level 1), else the previous level. */
   parentLevel: number;
+  /** U3-6b (E3): present ONLY on the level-1 source when its
+   *  spawn element's `from` names a birth element — the rank
+   *  of that birth element among the birth elements alone
+   *  (definition order; the value space of
+   *  emitterAssignmentValues / emitterIndexForIndex). The key
+   *  is never added in any other case. */
+  fromBirthIndex?: number;
+  /** U3-6c2: present ONLY on a split level's source — the
+   *  reserved lifecycle split the level binds to, by its
+   *  primary id, and the rule-side fixed child count the
+   *  reservation junction (lib/auxSplitReservation.ts)
+   *  grants against. The level's params mode is 'ruleSpawn'
+   *  (the split composition's spawn half is the bit-13
+   *  pulse the ruleSpawn variant consumes); the binding is
+   *  what marks the level as a reserved split, whose gate
+   *  is the junction rather than the hash gate. The keys
+   *  are never added in any other case. */
+  splitRuleId?: string;
+  splitCount?: number;
 }
 
 export interface AuxLevelPlan {
@@ -252,6 +275,7 @@ export interface AuxLevelPlan {
 export type AuxLevelPlanConfig = Pick<
   ParticleConfig,
   | 'gpgpuEmitters'
+  | 'gpgpuLifecycle'
   | 'gpgpuAuxMode'
   | 'gpgpuAuxIntensity'
   | 'gpgpuAuxLife'
@@ -299,9 +323,35 @@ export function configHasSpawnElements(config: Pick<ParticleConfig, 'gpgpuEmitte
   return parsedEmitters(config.gpgpuEmitters).some((el) => el.spawn !== undefined);
 }
 
-function spawnPlanFromList(data: string | undefined): AuxLevelPlan {
+function spawnPlanFromList(data: string | undefined, lifecycleData?: string): AuxLevelPlan {
   const elements = parsedEmitters(data);
-  const { issues, chain } = resolveEmitterSpawnChain(elements);
+  const { issues, chain, birthSourceOf } = resolveEmitterSpawnChain(elements);
+  // U3-6c2: a split level (always the chain head — split is
+  // level-1 only) stands only while its rule names a
+  // RESERVED split of the lifecycle document. An unbound
+  // head takes the whole chain down with it (a level is
+  // active only while every level above it is), reported
+  // as spawn-split-unknown-rule: without the binding the
+  // junction cannot confirm a single kill, so nothing may
+  // be born at the level either.
+  let splitBinding: { ruleId: string; count: number } | undefined;
+  const headIndex = chain[0];
+  if (headIndex !== undefined && elements[headIndex].spawn!.mode === 'split') {
+    const ruleId = elements[headIndex].spawn!.rule!;
+    const reserved = new Map(
+      reservedLifecycleSplits(parseLifecycle(lifecycleData ?? '')).map((s) => [s.id, s.count]),
+    );
+    const count = reserved.get(ruleId);
+    if (count === undefined) {
+      const headId = elements[headIndex].id;
+      issues.push(headId !== undefined
+        ? { index: headIndex, id: headId, kind: 'spawn-split-unknown-rule' }
+        : { index: headIndex, kind: 'spawn-split-unknown-rule' });
+      issues.sort((a, b) => a.index - b.index);
+      return { levels: [], sources: [], issues, fromSpawn: true };
+    }
+    splitBinding = { ruleId, count };
+  }
   const levels: AuxLevelParams[] = [];
   const sources: AuxLevelSource[] = [];
   chain.forEach((elementIndex, i) => {
@@ -310,8 +360,13 @@ function spawnPlanFromList(data: string | undefined): AuxLevelPlan {
     const level = (i + 1) as AuxChainLevel;
     levels.push({
       level,
-      // The chain holds only mode !== 'none' elements.
-      mode: sp.mode as AuxLevelParams['mode'],
+      // The chain holds only mode !== 'none' elements. A
+      // split level's params mode is 'ruleSpawn': its
+      // births ride the ruleSpawn surface (the bit-13
+      // pulse, the burst placement, the inheritance and
+      // lineage writes), with the junction as its gate —
+      // the binding on the source is what carries that.
+      mode: (sp.mode === 'split' ? 'ruleSpawn' : sp.mode) as AuxLevelParams['mode'],
       intensity: sp.intensity,
       life: sp.life,
       speed: sp.speed,
@@ -325,7 +380,22 @@ function spawnPlanFromList(data: string | undefined): AuxLevelPlan {
       color: sp.color,
       salt: auxChainSalt(level),
     });
-    sources.push({ level, elementIndex, elementId: el.id ?? '', parentLevel: i });
+    const source: AuxLevelSource = { level, elementIndex, elementId: el.id ?? '', parentLevel: i };
+    if (i === 0 && splitBinding !== undefined) {
+      source.splitRuleId = splitBinding.ruleId;
+      source.splitCount = splitBinding.count;
+    }
+    // U3-6b (E3): only the chain head (level 1) can carry a
+    // birth source; its rank counts birth elements only.
+    if (i === 0) {
+      const birthTarget = birthSourceOf.get(elementIndex);
+      if (birthTarget !== undefined) {
+        source.fromBirthIndex = elements
+          .slice(0, birthTarget)
+          .filter((e) => e.spawn === undefined).length;
+      }
+    }
+    sources.push(source);
   });
   return { levels, sources, issues, fromSpawn: true };
 }
@@ -339,7 +409,7 @@ function spawnPlanFromList(data: string | undefined): AuxLevelPlan {
  *   unread; all invalid / all mode 'none' => levels [].
  */
 export function resolveAuxLevelPlan(config: AuxLevelPlanConfig): AuxLevelPlan {
-  if (configHasSpawnElements(config)) return spawnPlanFromList(config.gpgpuEmitters);
+  if (configHasSpawnElements(config)) return spawnPlanFromList(config.gpgpuEmitters, config.gpgpuLifecycle);
   return { levels: resolveAuxChainLevels(config), sources: [], issues: [], fromSpawn: false };
 }
 
@@ -349,11 +419,11 @@ export function resolveAuxLevelPlan(config: AuxLevelPlanConfig): AuxLevelPlan {
  *  gpgpuAux2Mode — read verbatim, so a partial config behaves
  *  exactly as before). */
 export function auxLevelMode(
-  config: Partial<Pick<ParticleConfig, 'gpgpuEmitters' | 'gpgpuAuxMode' | 'gpgpuAux2Mode'>>,
+  config: Partial<Pick<ParticleConfig, 'gpgpuEmitters' | 'gpgpuLifecycle' | 'gpgpuAuxMode' | 'gpgpuAux2Mode'>>,
   level: 1 | 2,
 ): ParticleConfig['gpgpuAuxMode'] {
   if (configHasSpawnElements({ gpgpuEmitters: config.gpgpuEmitters ?? '' })) {
-    return spawnPlanFromList(config.gpgpuEmitters).levels[level - 1]?.mode ?? 'none';
+    return spawnPlanFromList(config.gpgpuEmitters, config.gpgpuLifecycle).levels[level - 1]?.mode ?? 'none';
   }
   return (level === 1 ? config.gpgpuAuxMode : config.gpgpuAux2Mode) as ParticleConfig['gpgpuAuxMode'];
 }
@@ -362,10 +432,10 @@ export function auxLevelMode(
  *  emit variant: any level >= 2 in 'emit' on the spawn path,
  *  else the legacy gpgpuAux2Mode === 'emit'. */
 export function auxChainEmitMode(
-  config: Partial<Pick<ParticleConfig, 'gpgpuEmitters' | 'gpgpuAux2Mode'>>,
+  config: Partial<Pick<ParticleConfig, 'gpgpuEmitters' | 'gpgpuLifecycle' | 'gpgpuAux2Mode'>>,
 ): boolean {
   if (configHasSpawnElements({ gpgpuEmitters: config.gpgpuEmitters ?? '' })) {
-    return spawnPlanFromList(config.gpgpuEmitters).levels.slice(1).some((l) => l.mode === 'emit');
+    return spawnPlanFromList(config.gpgpuEmitters, config.gpgpuLifecycle).levels.slice(1).some((l) => l.mode === 'emit');
   }
   return config.gpgpuAux2Mode === 'emit';
 }
@@ -403,7 +473,7 @@ export function auxLevel1(config: AuxLevelPlanConfig): AuxLevel1View {
  *  spawn plan's level count, or the legacy clampAuxDepth of
  *  gpgpuAuxDepth (allocated by depth regardless of modes). */
 export function auxEffectiveDepth(config: AuxLevelPlanConfig): number {
-  if (configHasSpawnElements(config)) return spawnPlanFromList(config.gpgpuEmitters).levels.length;
+  if (configHasSpawnElements(config)) return spawnPlanFromList(config.gpgpuEmitters, config.gpgpuLifecycle).levels.length;
   return clampAuxDepth(config.gpgpuAuxDepth);
 }
 

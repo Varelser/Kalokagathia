@@ -36,6 +36,7 @@
 // WGSL path's up to the f32/f64 arithmetic difference.
 
 import type { ParticleConfig } from '../types';
+import { mpmMaterialByPreset } from './gpgpuMpmMaterials';
 
 /** Feature name requested on the WebGPU compute route while the
  *  MPM plan is active (lib/webgpuComputeFoundation.ts). MPM is a
@@ -173,8 +174,15 @@ export interface ResolvedMpm {
   active: boolean;
   /** Why the solver is inactive (diagnostics; empty when active). */
   inactiveReason: string;
-  /** Material preset (0 = sand; the only value in W2 scope —
-   *  any other value resolves inactive, stopping point 9). */
+  /** Material preset (registry key; 0 = sand — see
+   *  lib/gpgpuMpmMaterials.ts). The target is the integers
+   *  0-999: an unregistered integer resolves inactive
+   *  (stopping point 9), and a negative value or a fraction
+   *  below 0.5 resolves inactive as an invalid value
+   *  (stage 2, hole 1-b) instead of rounding onto a
+   *  registered material. For an invalid value this field
+   *  carries the clamped diagnostic number only; `active`
+   *  is false. */
   materialPreset: number;
   /** Internal friction angle phi (degrees, key value clamped). */
   phiDeg: number;
@@ -248,7 +256,25 @@ export function resolveMpm(
   // panel catalog offers only 0 (sand), but a stored value
   // outside the scope must survive to the inactivity check
   // below instead of being clamped into scope.
-  const materialPreset = clampMpmInt(config.gpgpuMpmMaterialPreset ?? 0, 0, 999, 0);
+  const rawMaterialPreset = config.gpgpuMpmMaterialPreset ?? 0;
+  const materialPreset = clampMpmInt(rawMaterialPreset, 0, 999, 0);
+  // Hole 1-b (stage 2): the preset's target is the integers
+  // 0-999. A negative value, or a fraction below 0.5 (which
+  // the rounding above would drop onto the integer below —
+  // 0.4 onto sand), resolves INACTIVE with the invalid-value
+  // reason below instead of silently becoming the material
+  // below it. Fractions of 0.5 and above keep the legacy
+  // rounding: they land on an integer >= 1, which the
+  // registry check below resolves inactive as unregistered.
+  // Non-finite and non-number values are not judged here:
+  // upstream normalization already maps them to 0 for every
+  // key alike, and that shared rule is out of this unit's
+  // scope (the remainder recorded in the determination).
+  const rawPresetFraction = typeof rawMaterialPreset === 'number'
+    ? rawMaterialPreset - Math.floor(rawMaterialPreset)
+    : 0;
+  const materialPresetValueInvalid = Number.isFinite(rawMaterialPreset)
+    && (rawMaterialPreset < 0 || (rawPresetFraction > 0 && rawPresetFraction < 0.5));
   const phiDeg = clampMpm(config.gpgpuMpmPhi ?? MPM_PHI_DEFAULT, MPM_PHI_MIN, MPM_PHI_MAX, MPM_PHI_DEFAULT);
   const psiDeg = Math.max(0, phiDeg - 30);
   const E = clampMpm(config.gpgpuMpmYoungsModulus ?? MPM_E_DEFAULT, MPM_E_MIN, MPM_E_MAX, MPM_E_DEFAULT);
@@ -284,7 +310,8 @@ export function resolveMpm(
 
   let inactiveReason = '';
   if (!enabled) inactiveReason = 'enable key off';
-  else if (materialPreset !== 0) inactiveReason = 'material preset out of scope (sand only)';
+  else if (materialPresetValueInvalid) inactiveReason = 'material preset value invalid (integers 0-999 only)';
+  else if (!mpmMaterialByPreset(materialPreset)) inactiveReason = 'material preset out of scope (sand only)';
 
   return {
     active: inactiveReason === '',
@@ -327,6 +354,26 @@ export function resolveMpm(
  *  liquidSolverActive's single-verdict shape. */
 export function mpmActive(config: MpmConfigSlice): boolean {
   return resolveMpm(config).active;
+}
+
+/** The checkpoint record for a resolved plan (stage 2, item
+ *  2-C): the constitutive id and formula version a checkpoint
+ *  carrying this plan's MPM state records in its meta (the
+ *  optional mpmConstitutiveId / mpmFormulaVersion fields of
+ *  lib/bakeV21Checkpoint.ts), so stored state stays traceable
+ *  to the exact law and formula version that produced it.
+ *  Undefined when the plan does not resolve to a registered
+ *  material — an inactive plan produces no state to record. */
+export function mpmCheckpointConstitutiveRecord(
+  plan: ResolvedMpm,
+): { mpmConstitutiveId: string; mpmFormulaVersion: string } | undefined {
+  if (!plan.active) return undefined;
+  const material = mpmMaterialByPreset(plan.materialPreset);
+  if (!material) return undefined;
+  return {
+    mpmConstitutiveId: material.constitutiveId,
+    mpmFormulaVersion: material.formulaVersion,
+  };
 }
 
 // ── Substep plan (the CFL guard pair, stopping point 5) ─────

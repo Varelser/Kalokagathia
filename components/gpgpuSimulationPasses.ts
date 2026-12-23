@@ -8,6 +8,7 @@ import {
   readbackWebGPUFxCarrier,
 } from '../lib/webgpuCompute';
 import { particleLifeUniformArray } from '../lib/gpgpuParticleLife';
+import { nbodyTreeActive } from '../lib/gpgpuNBodyPhysics';
 import { EMIT_SHAPE_IDS } from '../lib/gpgpuEmitShapes';
 import { clampEmitterVelSpeed, clampEmitterVelSpread, emitterRotScaleElements, resolveEmitterBaseDirection, resolveEmitterTransform } from '../lib/gpgpuEmitter';
 import { resolveSpawnRateEff, spawnEventDemandFracAt } from '../lib/gpgpuSpawnAllocator';
@@ -21,6 +22,7 @@ import { XPBD_JACOBI_RELAXATION, xpbdAlphaTilde } from '../lib/xpbdConstraints';
 import { missingPbfDensityPrerequisites, resolvePbfDensityPlan } from '../lib/gpgpuPbfDensity';
 import { effectiveGrainsFriction, grainsCellGrid, grainsDemConfigEpochValue, grainsNeighborhoodMode, grainsProjectionActive, resolveGrainsDemGrid, resolveGrainsDemPlan, resolveGrainsPilePlan, resolveGrainsProjection, GRAINS_VELOCITY_DENSE_DAMP, GRAINS_VELOCITY_DENSE_HI, GRAINS_VELOCITY_DENSE_LO, type GrainsCellGrid } from '../lib/gpgpuGrains';
 import { planMpmSubsteps, resolveMpm } from '../lib/gpgpuMpm';
+import { mpmMaterialByPreset } from '../lib/gpgpuMpmMaterials';
 import { resolveGrainsCellSortActive, resolveGrainsNeighborhoodMode } from '../lib/flip3dAtlasDowngrade';
 import { getMaxTextureImageUnits } from '../lib/gpuDiagnostics';
 import { resolveRigid } from '../lib/rigidBodies';
@@ -107,6 +109,7 @@ import {
 import { contactReplayEnabled, type GpgpuContactBindings, type GpgpuContactPass } from './gpgpuContactPass';
 import type { GpgpuStickBindings, GpgpuStickPass } from './gpgpuStickPass';
 import { LIQUID_SPACING_PER_SUPPORT, liquidSolverActive, planLiquidSubsteps, planLiquidSubstepsCfl, resolveLiquid } from '../lib/gpgpuLiquid';
+import { liquidWgpuSolveStands, type WebGPULiquidParams } from '../lib/webgpuLiquidDfsph';
 import { LIQUID_STAGE_ORDER } from './gpgpuLiquidPass';
 import type { GpgpuLiquidPass, LiquidSortSupply, LiquidStageId } from './gpgpuLiquidPass';
 import type { GpgpuNBodyPhysicsPass } from './gpgpuNBodyPhysicsPass';
@@ -251,6 +254,7 @@ function resolveShapeCollisionUniforms(config: ParticleConfig): { params: Float3
 import type { WebGPUComputeState } from '../lib/webgpuCompute';
 import { AUX_TEX_SIZE, buildAuxTickProbeFrag } from './gpgpuShaderAux';
 import { auxLevel1, type AuxLevelParams } from '../lib/auxChain';
+import { auxLevel1FromBirth, auxLevelPlacement } from '../lib/auxFullPlacement';
 import { AUX_EMIT_SHAPE_IDS } from '../lib/auxEmit';
 import { resolvePingPongTargets } from './gpgpuExecutionRouting';
 import { replicaAgeBase, replicaSeedOffset, replicaTimeOffset } from '../lib/replicaIndependent';
@@ -1171,6 +1175,38 @@ export function runSimulationPasses(args: {
     // set into the WGSL twin (the stick kernel and the two
     // kernel gates in lib/webgpuCompute.ts).
     const stickPlanWgpu = resolveSdfStick(config);
+    // DFSPH liquid (#479, U4-4 stage 1; determination D-6):
+    // the params are resolved once here from the same single
+    // resolution points the WebGL runner uses (resolveLiquid +
+    // the fixed planLiquidSubsteps), and the position-pass
+    // speed below is resolved by the SAME standing test the
+    // step itself applies (liquidWgpuSolveStands), so the
+    // 1/60 gain lands exactly on the steps where the liquid
+    // actually solves on this route — the D-6 single point.
+    const liquidResolvedWgpu = resolveLiquid(config);
+    const liquidPlanWgpu = planLiquidSubsteps(dt, liquidResolvedWgpu);
+    const liquidParamsWgpu: WebGPULiquidParams | null = liquidSolverActive(config)
+      ? {
+          active: true,
+          substeps: liquidPlanWgpu.count,
+          subDt: liquidPlanWgpu.subDt,
+          densityIterations: liquidResolvedWgpu.densityIterations,
+          divergenceIterations: liquidResolvedWgpu.divergenceIterations,
+          radius: Math.max(0.001, config.gpgpuSphRadius || 0),
+          restDensity: config.gpgpuSphRestDensity ?? 2.0,
+          maxSpeed: liquidResolvedWgpu.maxSpeed,
+          ageEnabled: Boolean(config.gpgpuAgeEnabled),
+          frameDt: dt,
+          bounceRadius: config.gpgpuBounceRadius,
+          grainsSize: Math.max(0.001, config.gpgpuGrainsSize || 0),
+        }
+      : null;
+    const liquidSpeedWgpu = liquidWgpuSolveStands(
+      liquidParamsWgpu,
+      webgpuState.device.limits.maxStorageBuffersPerShaderStage,
+    )
+      ? 1 / 60
+      : config.gpgpuSpeed;
     stepWebGPUCompute(
       webgpuState,
       webgpuPingIsARef.current,
@@ -1180,7 +1216,7 @@ export function runSimulationPasses(args: {
       config.gpgpuTurbulence,
       config.gpgpuBounceRadius,
       config.gpgpuBounce,
-      config.gpgpuSpeed,
+      liquidSpeedWgpu,
       // Morph attraction (Phase R): enabled only when a baked morph
       // texture exists, mirroring the WebGL branch's uMorphEnabled.
       // Phase X3 adds the OBJ normal kick (Phase O): the speed is
@@ -1502,6 +1538,10 @@ export function runSimulationPasses(args: {
       (() => {
         const mpmPlan = resolveMpm(config);
         const mpmSteps = planMpmSubsteps(dt, mpmPlan);
+        // Stage 2, hole 3-a: the material identity rides
+        // along so the solver state is keyed by it (see
+        // WebGPUMpmParams.materialId).
+        const mpmMaterial = mpmMaterialByPreset(mpmPlan.materialPreset);
         return {
           active: mpmPlan.active,
           substeps: mpmSteps.count,
@@ -1524,8 +1564,16 @@ export function runSimulationPasses(args: {
           dx: mpmPlan.dx,
           floorNoslipLowest: mpmPlan.floorNoslipLowest,
           configEpoch: grainsDemConfigEpochValue(),
+          materialId: mpmMaterial?.id ?? '',
+          stateSchemaVersion: mpmMaterial?.stateSchemaVersion ?? '',
         };
       })(),
+      // DFSPH liquid (#479, U4-4 stage 1): the params
+      // resolved above the call (null while the solver is
+      // off; the step's own standing test — the same one the
+      // speed above was resolved with — decides whether the
+      // liquid group engages).
+      liquidParamsWgpu,
     );
     webgpuPingIsARef.current = !webgpuPingIsARef.current;
     if (webgpuPosTex) {
@@ -2585,7 +2633,7 @@ export function runSimulationPasses(args: {
   // chunk runs its legacy sampled form (replica stacks).
   const nbodyPhysicsPass = args.nbodyPhysicsPass ?? null;
   if (nbodyPhysicsPass) {
-    nbodyPhysicsPass.runAccel(gl, posIn.texture, config.gpgpuNBodySoftening);
+    nbodyPhysicsPass.runAccel(gl, posIn.texture, config.gpgpuNBodySoftening, nbodyTreeActive(config, texSize));
     if (velSimMat.uniforms.uNBodyAccelTex) velSimMat.uniforms.uNBodyAccelTex.value = nbodyPhysicsPass.texture;
     if (velSimMat.uniforms.uNBodyAccelCurSide) velSimMat.uniforms.uNBodyAccelCurSide.value = nbodyPhysicsPass.currentSide;
     if (velSimMat.uniforms.uNBodyPhysicsActive) velSimMat.uniforms.uNBodyPhysicsActive.value = true;
@@ -4245,6 +4293,91 @@ function getAuxTickProbeTarget(size: number): THREE.WebGLRenderTarget {
   return auxTickProbeTarget;
 }
 
+
+// ── Birth-assignment tag update (U3-6b, D2/D7) ──────────────
+//
+// The tag is DATA: a ping-pong pass over the main pool that
+// keeps each texel's previous tag, except on the birth frame
+// (frame-start age inside the sub-delta window) where it takes
+// the assignment value the spawn-order texture carries in its
+// G channel. The scene runs it at frame start — reading the
+// same mainPosTex the Aux passes read — BEFORE
+// runAuxSimulationPasses, flips the ping-pong, and hands the
+// write side's texture to the Aux passes as mainBirthTagTex.
+export function runAuxBirthTagUpdate(args: {
+  gl: THREE.WebGLRenderer;
+  simMesh: THREE.Mesh;
+  simScene: THREE.Scene;
+  simCamera: THREE.Camera;
+  auxBirthTagMat: THREE.ShaderMaterial;
+  tagOut: THREE.WebGLRenderTarget;
+  prevBirthTagTex: THREE.Texture;
+  mainPosTex: THREE.Texture;
+  spawnOrderTex: THREE.Texture | null;
+  dt: number;
+  ageEnabled: boolean;
+}): void {
+  const u = args.auxBirthTagMat.uniforms;
+  u.uMainPosTex.value = args.mainPosTex;
+  u.uSpawnOrderTex.value = args.spawnOrderTex;
+  u.uPrevBirthTagTex.value = args.prevBirthTagTex;
+  u.uDelta.value = args.dt;
+  u.uAgeEnabled.value = args.ageEnabled;
+  args.simMesh.material = args.auxBirthTagMat;
+  args.gl.setRenderTarget(args.tagOut);
+  args.gl.render(args.simScene, args.simCamera);
+}
+
+// Birth-element `from` filter fill (U3-6b): guarded — only a
+// material whose shader carries the filter variant declares
+// these uniforms, so a stock material is left untouched.
+function fillAuxBirthFilterUniforms(
+  u: Record<string, { value: unknown }>,
+  config: ParticleConfig,
+  mainBirthTagTex: THREE.Texture | null,
+): void {
+  if (u.uMainBirthTagTex) u.uMainBirthTagTex.value = mainBirthTagTex;
+  if (u.uAuxFromBirth) u.uAuxFromBirth.value = auxLevel1FromBirth(config);
+}
+
+// Full-emitter placement fill (U3-6b): guarded — only a
+// material whose shader carries the placement variant declares
+// these uniforms. The supply is the level spawn element's
+// effective form (auxLevelPlacement: shape / pos / rot*scale /
+// light position); the shape law's frame radius is the same
+// radius the bake resolves for every element —
+// buildGpgpuInitialData's bounceRadius argument, fed from
+// config.gpgpuBounceRadius (the respawn twin's uBounceRadius).
+function fillAuxPlacementUniforms(
+  u: Record<string, { value: unknown }>,
+  config: ParticleConfig,
+  level: 1 | 2 | 3,
+): void {
+  if (!u.uAuxPlaceShape) return;
+  const placement = auxLevelPlacement(config, level);
+  if (!placement) return;
+  u.uAuxPlaceShape.value = placement.shapeId;
+  const placePos = u.uAuxPlacePos.value as THREE.Vector3 | null;
+  if (placePos && typeof placePos.set === 'function') {
+    placePos.set(placement.pos[0], placement.pos[1], placement.pos[2]);
+  } else {
+    u.uAuxPlacePos.value = new THREE.Vector3(placement.pos[0], placement.pos[1], placement.pos[2]);
+  }
+  const rotScale = u.uAuxPlaceRotScale.value as THREE.Matrix3 | null;
+  const target = rotScale ?? new THREE.Matrix3();
+  // Matrix3.elements is a plain 9-element array (no .set):
+  // copy the column-major rot*scale in element by element.
+  for (let i = 0; i < 9; i++) target.elements[i] = placement.rotScale[i];
+  if (!rotScale) u.uAuxPlaceRotScale.value = target;
+  if (u.uAuxPlaceRadius) u.uAuxPlaceRadius.value = config.gpgpuBounceRadius;
+  const lightPos = u.uAuxPlaceLightPos.value as THREE.Vector3 | null;
+  if (lightPos && typeof lightPos.set === 'function') {
+    lightPos.set(placement.lightPos.x, placement.lightPos.y, placement.lightPos.z);
+  } else {
+    u.uAuxPlaceLightPos.value = new THREE.Vector3(placement.lightPos.x, placement.lightPos.y, placement.lightPos.z);
+  }
+}
+
 export function runAuxSimulationPasses(args: {
   config: ParticleConfig;
   texSize: number;
@@ -4256,6 +4389,11 @@ export function runAuxSimulationPasses(args: {
   simCamera: THREE.Camera;
   mainPosTex: THREE.Texture;
   mainVelTex: THREE.Texture;
+  // Birth-assignment tag (U3-6b): the current tag texture
+  // (this frame's runAuxBirthTagUpdate output), bound to the
+  // level-1 passes' filter uniform while a material declares
+  // it. Null while no tag targets stand.
+  mainBirthTagTex?: THREE.Texture | null;
   auxPosIn: THREE.WebGLRenderTarget;
   auxPosOut: THREE.WebGLRenderTarget;
   auxVelIn: THREE.WebGLRenderTarget;
@@ -4345,6 +4483,7 @@ export function runAuxSimulationPasses(args: {
     ? TRAIL_AUX_MODE_ID
     : (AUX_MODE_IDS[level1.mode] ?? 0);
   const mainRuleTex = args.mainRuleTex ?? null;
+  const mainBirthTagTex = args.mainBirthTagTex ?? null;
   const auxCount = Math.max(0, Math.min(16384, Math.round(config.gpgpuAuxCount)));
 
   const velU = auxVelMat.uniforms;
@@ -4355,6 +4494,10 @@ export function runAuxSimulationPasses(args: {
   // Grammar connection (slice 1D-3): declared in the shader
   // only in the ruleSpawn variant; filled whenever supplied.
   if (velU.uMainRuleTex) velU.uMainRuleTex.value = mainRuleTex;
+  // U3-6b: the from-filter + placement fills (guarded; stock
+  // materials declare neither uniform and stay untouched).
+  fillAuxBirthFilterUniforms(velU, config, mainBirthTagTex);
+  fillAuxPlacementUniforms(velU, config, 1);
   velU.uMainTexSizeF.value = texSize;
   velU.uAuxCount.value = auxCount;
   velU.uAuxMode.value = modeId;
@@ -4430,6 +4573,8 @@ export function runAuxSimulationPasses(args: {
     // re-evaluates the same ruleSpawn decision, so it binds
     // the same REP texture (variant materials only).
     if (inhU.uMainRuleTex) inhU.uMainRuleTex.value = mainRuleTex;
+    fillAuxBirthFilterUniforms(inhU, config, mainBirthTagTex);
+    fillAuxPlacementUniforms(inhU, config, 1);
     inhU.uMainTexSizeF.value = texSize;
     inhU.uAuxCount.value = auxCount;
     inhU.uAuxMode.value = modeId;
@@ -4493,6 +4638,8 @@ export function runAuxSimulationPasses(args: {
     linU.uMainPosTex.value = mainPosTex;
     linU.uMainVelTex.value = mainVelTex;
     if (linU.uMainRuleTex) linU.uMainRuleTex.value = mainRuleTex;
+    fillAuxBirthFilterUniforms(linU, config, mainBirthTagTex);
+    fillAuxPlacementUniforms(linU, config, 1);
     linU.uMainRepTex.value = lineage.mainRepTex;
     linU.uMainTexSizeF.value = texSize;
     linU.uAuxCount.value = auxCount;
@@ -4546,6 +4693,8 @@ export function runAuxSimulationPasses(args: {
     seedU.uMainPosTex.value = mainPosTex;
     seedU.uMainVelTex.value = mainVelTex;
     if (seedU.uMainRuleTex) seedU.uMainRuleTex.value = mainRuleTex;
+    fillAuxBirthFilterUniforms(seedU, config, mainBirthTagTex);
+    fillAuxPlacementUniforms(seedU, config, 1);
     seedU.uMainRepTex.value = repSeed.mainRepTex;
     seedU.uMainTexSizeF.value = texSize;
     seedU.uAuxCount.value = auxCount;
@@ -4592,6 +4741,8 @@ export function runAuxSimulationPasses(args: {
   posU.uMainVelTex.value = mainVelTex;
   // Grammar connection (slice 1D-3): see the velocity pass.
   if (posU.uMainRuleTex) posU.uMainRuleTex.value = mainRuleTex;
+  fillAuxBirthFilterUniforms(posU, config, mainBirthTagTex);
+  fillAuxPlacementUniforms(posU, config, 1);
   posU.uMainTexSizeF.value = texSize;
   posU.uAuxCount.value = auxCount;
   posU.uAuxMode.value = modeId;
@@ -4919,6 +5070,113 @@ export function runWhitewaterSeparationPasses(args: {
   }
 }
 
+// Whitewater groups passes (unit U4-5): the bubble and spray
+// pools that complete the U4-5 three-group separation (Foam /
+// Bubble / Spray) on top of the 3D foam pool and the #465
+// separation above. Each pool runs the same velocity-then-
+// position pair as the #465 pools, with its own material
+// uniforms (uWwb* / uWwr*). The bubble pool carries NO gravity
+// uniform (its story is buoyancy, not weight); the spray pool
+// takes the scene gravity for its ballistic flight. Both pools
+// read the FLIP3D grid / phi and never write back.
+export function runWhitewaterGroupsPasses(args: {
+  config: ParticleConfig;
+  dt: number;
+  time: number;
+  simMesh: THREE.Mesh;
+  gl: THREE.WebGLRenderer;
+  simScene: THREE.Scene;
+  simCamera: THREE.Camera;
+  flip3dTargets: Flip3dTargets;
+  bubble?: {
+    posIn: THREE.WebGLRenderTarget;
+    posOut: THREE.WebGLRenderTarget;
+    velIn: THREE.WebGLRenderTarget;
+    velOut: THREE.WebGLRenderTarget;
+    velMat: THREE.ShaderMaterial;
+    posMat: THREE.ShaderMaterial;
+  } | null;
+  spray?: {
+    posIn: THREE.WebGLRenderTarget;
+    posOut: THREE.WebGLRenderTarget;
+    velIn: THREE.WebGLRenderTarget;
+    velOut: THREE.WebGLRenderTarget;
+    velMat: THREE.ShaderMaterial;
+    posMat: THREE.ShaderMaterial;
+  } | null;
+}): void {
+  const { config, dt, time, simMesh, gl, simScene, simCamera, flip3dTargets: t } = args;
+  const setGroupsCommon = (mat: THREE.ShaderMaterial) => {
+    const u = mat.uniforms;
+    u.uWw3VelTex.value = flip3dCurrentVelTexture(t);
+    u.uWw3PhiTex.value = t.phiTexture;
+    u.uWw3GridN.value = t.resolution;
+    (u.uWw3AtlasSize.value as THREE.Vector2).set(t.atlasWidth, t.atlasHeight);
+    (u.uWw3AtlasTiles.value as THREE.Vector2).set(t.tilesX, t.tilesY);
+    u.uWw3ManualTrilinear.value = !t.floatLinear;
+    u.uBounceRadius.value = config.gpgpuBounceRadius;
+    u.uFluidScale.value = config.gpgpuFluidScale;
+    u.uWw3VelScale.value = pyroGridVelScale(flip3dHalfExtent(config), t.resolution);
+  };
+  const runPool = (
+    pool: NonNullable<typeof args.bubble>,
+    threshold: number,
+    amount: number,
+    life: number,
+    thresholdUniform: string,
+    amountUniform: string,
+    lifeUniform: string,
+    gravity: number | null,
+  ) => {
+    const velU = pool.velMat.uniforms;
+    setGroupsCommon(pool.velMat);
+    velU.uWwPosTex.value = pool.posIn.texture;
+    velU.uWwVelTex.value = pool.velIn.texture;
+    velU[thresholdUniform].value = threshold;
+    velU[amountUniform].value = amount;
+    velU[lifeUniform].value = life;
+    if (gravity !== null) velU.uGravity.value = gravity;
+    velU.uDelta.value = dt;
+    velU.uTime.value = time;
+    simMesh.material = pool.velMat;
+    gl.setRenderTarget(pool.velOut);
+    gl.render(simScene, simCamera);
+
+    const posU = pool.posMat.uniforms;
+    setGroupsCommon(pool.posMat);
+    posU.uWwPosTex.value = pool.posIn.texture;
+    posU.uWwVelTex.value = pool.velIn.texture;
+    posU.uWwVelOutTex.value = pool.velOut.texture;
+    posU[thresholdUniform].value = threshold;
+    posU[amountUniform].value = amount;
+    posU.uDelta.value = dt;
+    posU.uTime.value = time;
+    simMesh.material = pool.posMat;
+    gl.setRenderTarget(pool.posOut);
+    gl.render(simScene, simCamera);
+  };
+  if (args.bubble) {
+    runPool(
+      args.bubble,
+      config.gpgpuWhitewaterBubbleThreshold,
+      config.gpgpuWhitewaterBubbleAmount,
+      config.gpgpuWhitewaterBubbleLife,
+      'uWwbThreshold', 'uWwbAmount', 'uWwbLife',
+      null,
+    );
+  }
+  if (args.spray) {
+    runPool(
+      args.spray,
+      config.gpgpuWhitewaterSprayThreshold,
+      config.gpgpuWhitewaterSprayAmount,
+      config.gpgpuWhitewaterSprayLife,
+      'uWwrThreshold', 'uWwrAmount', 'uWwrLife',
+      config.gpgpuGravity,
+    );
+  }
+}
+
 // Aux chain passes (Phase W1): one chain level (2 or 3) against the
 // previous level's FRAME-START textures — the same pre-update state
 // level 1 reads from the main pool, so a death/bounce event is
@@ -5034,6 +5292,8 @@ export function runAuxChainSimulationPasses(args: {
   velU.uGravity.value = config.gpgpuGravity;
   velU.uDelta.value = dt;
   velU.uTime.value = time;
+  // U3-6b: the chain placement fill (guarded).
+  fillAuxPlacementUniforms(velU, config, level.level);
   simMesh.material = auxChainVelMat;
   gl.setRenderTarget(auxVelOut);
   gl.render(simScene, simCamera);
@@ -5065,6 +5325,7 @@ export function runAuxChainSimulationPasses(args: {
     inhU.uSrcInheritTex.value = inherit.srcInheritTex;
     inhU.uDelta.value = dt;
     inhU.uTime.value = time;
+    fillAuxPlacementUniforms(inhU, config, level.level);
     simMesh.material = inherit.mat;
     gl.setRenderTarget(inherit.target);
     // Sparse write, same discipline as the level-1 write
@@ -5105,6 +5366,7 @@ export function runAuxChainSimulationPasses(args: {
     linU.uSrcLineageTex.value = lineage.srcLineageTex;
     linU.uDelta.value = dt;
     linU.uTime.value = time;
+    fillAuxPlacementUniforms(linU, config, level.level);
     simMesh.material = lineage.mat;
     gl.setRenderTarget(lineage.target);
     // Sparse write, same discipline as above: autoClear off.
@@ -5143,6 +5405,7 @@ export function runAuxChainSimulationPasses(args: {
     seedU.uSrcLineageTex.value = repSeed.srcLineageTex;
     seedU.uDelta.value = dt;
     seedU.uTime.value = time;
+    fillAuxPlacementUniforms(seedU, config, level.level);
     simMesh.material = repSeed.mat;
     gl.setRenderTarget(repSeed.target);
     const prevRepSeedAutoClear = gl.autoClear;
@@ -5174,6 +5437,7 @@ export function runAuxChainSimulationPasses(args: {
   posU.uBounceRadius.value = config.gpgpuBounceRadius;
   posU.uDelta.value = dt;
   posU.uTime.value = time;
+  fillAuxPlacementUniforms(posU, config, level.level);
   simMesh.material = auxChainPosMat;
   gl.setRenderTarget(auxPosOut);
   gl.render(simScene, simCamera);

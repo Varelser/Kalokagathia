@@ -1,4 +1,5 @@
 import { LIGHT_SHADOW_GLSL } from '../lib/lightShadowMap';
+import { EMIT_SHAPE_GLSL } from '../lib/gpgpuEmitShapes';
 
 // Aux event emission shaders (Kinetix integration B3).
 //
@@ -93,6 +94,104 @@ const AUX_EVENT_HASH = /* glsl */ `
   float auxHash(float n) { vec3 p3 = fract(vec3(n) * vec3(0.1031, 0.1030, 0.0973)); p3 += dot(p3, p3.yxz + 33.33); return fract((p3.x + p3.y) * p3.z); }
   vec3 auxHash3(float n) {
     return vec3(auxHash(n + 0.13), auxHash(n + 17.71), auxHash(n + 41.37)) - 0.5;
+  }
+`;
+// ── Full-emitter placement (U3-6b) ──
+//
+// The placement variant applies the spawn element's shape /
+// pos / rot / scale in the parent's local frame (design D3):
+// the local sample comes from the shared shape law
+// (kaloEmitShapePos), the element transform (pos + rotScale)
+// is applied in emitter-local space, and the result is then
+// expressed in the parent basis — X = bv, Y = the parent's
+// velocity axis, Z = bu — and added to the parent position.
+// The parent basis falls back to the fixed world basis while
+// the parent velocity is at or below the 0.001 threshold (the
+// length test also drops a NaN velocity to the fallback).
+// Placement is a pure function of the birth frame's parent
+// state: it reads only the frame-start main textures, never
+// the Aux pool's own textures, and it never touches the
+// child's velocity law or any world-space force term.
+export const AUX_PLACE_UNIFORMS = /* glsl */ `  uniform int   uAuxPlaceShape;
+  uniform vec3  uAuxPlacePos;
+  uniform mat3  uAuxPlaceRotScale;
+  uniform float uAuxPlaceRadius;
+  uniform vec3  uAuxPlaceLightPos;
+`;
+export const AUX_PLACE_GLSL = /* glsl */ `
+  vec3 auxPlaceChild(vec3 parentPos, vec2 srcUv, float auxIdx, float tick, float s) {
+    vec3 parentVel = texture2D(uMainVelTex, srcUv).xyz;
+    vec4 d = vec4(
+      auxHash(auxIdx * 12.17 + tick * 3.31 + s * 7.13),
+      auxHash(auxIdx * 5.97 + tick * 1.91 + s * 11.31),
+      auxHash(auxIdx * 9.31 + tick * 0.71 + s * 13.71),
+      auxHash(auxIdx * 3.53 + tick * 2.17 + s * 17.37));
+    vec3 shapeSample = kaloEmitShapePos(uAuxPlaceShape, d, uAuxPlaceRadius, uAuxPlaceLightPos);
+    vec3 local = uAuxPlacePos + uAuxPlaceRotScale * shapeSample;
+    float pl = length(parentVel);
+    if (pl > 0.001) {
+      vec3 axis = parentVel / pl;
+      vec3 helper = abs(axis.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+      vec3 bu = normalize(cross(axis, helper));
+      vec3 bv = cross(axis, bu);
+      return parentPos + bv * local.x + axis * local.y + bu * local.z;
+    }
+    return parentPos + local;
+  }
+`;
+export const AUX_CHAIN_PLACE_GLSL = /* glsl */ `
+  vec3 auxChainPlaceChild(vec3 parentPos, vec2 srcUv, float auxIdx, float tick, float s) {
+    vec3 parentVel = texture2D(uMainVelTex, srcUv).xyz;
+    vec4 d = vec4(
+      auxChainHash(auxIdx * 12.17 + tick * 3.31 + s * 7.13),
+      auxChainHash(auxIdx * 5.97 + tick * 1.91 + s * 11.31),
+      auxChainHash(auxIdx * 9.31 + tick * 0.71 + s * 13.71),
+      auxChainHash(auxIdx * 3.53 + tick * 2.17 + s * 17.37));
+    vec3 shapeSample = kaloEmitShapePos(uAuxPlaceShape, d, uAuxPlaceRadius, uAuxPlaceLightPos);
+    vec3 local = uAuxPlacePos + uAuxPlaceRotScale * shapeSample;
+    float pl = length(parentVel);
+    if (pl > 0.001) {
+      vec3 axis = parentVel / pl;
+      vec3 helper = abs(axis.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+      vec3 bu = normalize(cross(axis, helper));
+      vec3 bv = cross(axis, bu);
+      return parentPos + bv * local.x + axis * local.y + bu * local.z;
+    }
+    return parentPos + local;
+  }
+`;
+// Birth-element `from` filter (U3-6b): the level-1 chunk's
+// extra uniforms while a spawn element names a birth element
+// through `from`. The filter reads the birth-assignment tag
+// texture (data snapshotted at birth by the tag update pass
+// below); it never re-evaluates an assignment on the GPU.
+const AUX_FROM_FILTER_UNIFORMS = /* glsl */ `  uniform sampler2D uMainBirthTagTex;
+  uniform float uAuxFromBirth;
+`;
+// Birth-assignment tag update (U3-6b): a ping-pong pass over
+// the main pool that carries each texel's birth element as
+// data. The previous tag is kept verbatim, except on the
+// birth frame — the frame-start position texture's age sits
+// inside the same sub-delta window the birthBurst event test
+// reads — where the texel is rewritten with the assignment
+// value the spawn-order texture carries in its G channel.
+export const AUX_BIRTH_TAG_FRAG = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uMainPosTex;
+  uniform sampler2D uSpawnOrderTex;
+  uniform sampler2D uPrevBirthTagTex;
+  uniform float uDelta;
+  uniform bool uAgeEnabled;
+  varying vec2 vUv;
+
+  void main() {
+    vec4 mPos = texture2D(uMainPosTex, vUv);
+    float age = mPos.w;
+    float tag = texture2D(uPrevBirthTagTex, vUv).r;
+    if (uAgeEnabled && age < uDelta * 0.75) {
+      tag = texture2D(uSpawnOrderTex, vUv).g;
+    }
+    gl_FragColor = vec4(tag, 0.0, 0.0, 1.0);
   }
 `;
 // Child emitter (slice 1D-2): the emit variant's extra uniforms
@@ -582,6 +681,23 @@ export interface AuxShaderVariantOptions {
   // it, and 'A' / absent reproduces the stock branch
   // byte-for-byte. Meaningful only together with `trail`.
   trailAb?: AuxTrailAbStage;
+  // Full-emitter placement (U3-6b): the placement text
+  // (AUX_PLACE_UNIFORMS + the shared shape law +
+  // AUX_PLACE_GLSL / AUX_CHAIN_PLACE_GLSL) is spliced into
+  // the event chunk and the event returns are rewritten to
+  // the placed form. Selected only while a spawn element
+  // of the level is not point-equivalent (see
+  // lib/auxFullPlacement.ts), so at the default the
+  // assembled strings stay byte-identical.
+  fullPlacement?: boolean;
+  // Birth-element `from` filter (U3-6b): LEVEL 1 ONLY —
+  // the candidate loop skips every candidate whose birth
+  // tag differs from uAuxFromBirth. Selected only while a
+  // level-1 spawn element names a birth element through
+  // `from`; the chain builders accept no fromFilter option
+  // (a chain level's parentage is its pool lineage, not a
+  // birth assignment).
+  fromFilter?: boolean;
 }
 
 export function buildAuxEventGlsl(options?: AuxShaderVariantOptions): string {
@@ -589,6 +705,8 @@ export function buildAuxEventGlsl(options?: AuxShaderVariantOptions): string {
   const emit = !!options?.emit;
   const ruleSpawn = !!options?.ruleSpawn;
   const trail = !!options?.trail;
+  const fullPlacement = !!options?.fullPlacement;
+  const fromFilter = !!options?.fromFilter;
   let bodyA = AUX_EVENT_BODY_A;
   if (emit) {
     bodyA = bodyA.replace(
@@ -608,10 +726,18 @@ export function buildAuxEventGlsl(options?: AuxShaderVariantOptions): string {
       () => auxTrailBranchForStage(options?.trailAb) + '      if (uAuxMode == 0) {',
     );
   }
-  return AUX_EVENT_UNIFORMS
+  if (fromFilter) {
+    bodyA = bodyA.replace(
+      '      vec4 mPos = texture2D(uMainPosTex, srcUv);',
+      () => '      vec4 mPos = texture2D(uMainPosTex, srcUv);\n      if (uAuxFromBirth > -0.5 && abs(texture2D(uMainBirthTagTex, srcUv).r - uAuxFromBirth) > 0.5) continue;',
+    );
+  }
+  let assembled = AUX_EVENT_UNIFORMS
+    + (fromFilter ? AUX_FROM_FILTER_UNIFORMS : '')
     + (sdf ? AUX_SDF_UNIFORMS : '')
     + (ruleSpawn ? AUX_RULE_SPAWN_UNIFORMS : '')
     + AUX_EVENT_HASH
+    + (fullPlacement ? AUX_PLACE_UNIFORMS + EMIT_SHAPE_GLSL + AUX_PLACE_GLSL : '')
     + (sdf ? AUX_SDF_EVAL_GLSL : '')
     + (emit ? AUX_EMIT_UNIFORMS + AUX_EMIT_VELOCITY_GLSL : '')
     + (trail ? AUX_TRAIL_UNIFORMS : '')
@@ -620,6 +746,14 @@ export function buildAuxEventGlsl(options?: AuxShaderVariantOptions): string {
     + AUX_EVENT_SPLASH_BODY
     + (sdf ? AUX_EVENT_SPLASH_VEL_SDF : AUX_EVENT_SPLASH_VEL)
     + AUX_EVENT_BODY_B;
+  if (fullPlacement) {
+    assembled = assembled
+      .split('return vec4(vec3(mPos.x, uFloorY + 0.3, mPos.z), 1.0);')
+      .join('return vec4(auxPlaceChild(vec3(mPos.x, uFloorY + 0.3, mPos.z), srcUv, auxIdx, tick, float(s)), 1.0);')
+      .split('return vec4(mPos.xyz, 1.0);')
+      .join('return vec4(auxPlaceChild(mPos.xyz, srcUv, auxIdx, tick, float(s)), 1.0);');
+  }
+  return assembled;
 }
 
 export const AUX_EVENT_GLSL = buildAuxEventGlsl();
@@ -733,13 +867,15 @@ function applyAuxInheritVelScale(frag: string): string {
 // material swap in useGpgpuSimulationAssets.
 export function buildAuxVelFrag(options?: AuxShaderVariantOptions): string {
   let frag = AUX_VEL_FRAG;
-  if (options?.sdfSplash || options?.emit || options?.ruleSpawn || options?.trail) {
+  if (options?.sdfSplash || options?.emit || options?.ruleSpawn || options?.trail || options?.fullPlacement || options?.fromFilter) {
     frag = frag.replace(AUX_EVENT_GLSL, () => buildAuxEventGlsl({
       sdfSplash: !!options?.sdfSplash,
       emit: !!options?.emit,
       ruleSpawn: !!options?.ruleSpawn,
       trail: !!options?.trail,
       trailAb: options?.trailAb,
+      fullPlacement: !!options?.fullPlacement,
+      fromFilter: !!options?.fromFilter,
     }));
   }
   if (options?.inheritVelScale) {
@@ -800,13 +936,15 @@ export const AUX_POS_FRAG = /* glsl */ `
 // (same chunk, same uniforms), so the two passes can never
 // disagree about an SDF splash either.
 export function buildAuxPosFrag(options?: AuxShaderVariantOptions): string {
-  if (!options?.sdfSplash && !options?.emit && !options?.ruleSpawn && !options?.trail) return AUX_POS_FRAG;
+  if (!options?.sdfSplash && !options?.emit && !options?.ruleSpawn && !options?.trail && !options?.fullPlacement && !options?.fromFilter) return AUX_POS_FRAG;
   return AUX_POS_FRAG.replace(AUX_EVENT_GLSL, () => buildAuxEventGlsl({
     sdfSplash: !!options?.sdfSplash,
     emit: !!options?.emit,
     ruleSpawn: !!options?.ruleSpawn,
     trail: !!options?.trail,
     trailAb: options?.trailAb,
+    fullPlacement: !!options?.fullPlacement,
+    fromFilter: !!options?.fromFilter,
   }));
 }
 export const AUX_POS_FRAG_PHASE20 = buildAuxPosFrag({ sdfSplash: true });
@@ -1002,20 +1140,34 @@ const AUX_CHAIN_EVENT_EMIT_BRANCH = /* glsl */ `      if (uAuxMode == 5) {
 `;
 
 export function buildAuxChainEventGlsl(options?: AuxShaderVariantOptions): string {
-  if (!options?.emit) return AUX_CHAIN_EVENT_GLSL;
-  return AUX_CHAIN_EVENT_GLSL
-    .replace(
-      '  uniform float uBounceRadius;\n',
-      () => '  uniform float uBounceRadius;\n' + AUX_EMIT_UNIFORMS,
-    )
-    .replace(
+  let assembled = AUX_CHAIN_EVENT_GLSL;
+  if (options?.emit) {
+    assembled = assembled
+      .replace(
+        '  uniform float uBounceRadius;\n',
+        () => '  uniform float uBounceRadius;\n' + AUX_EMIT_UNIFORMS,
+      )
+      .replace(
+        '  vec3 gAuxChainSpawnVel;',
+        () => AUX_CHAIN_EMIT_VELOCITY_GLSL + '\n  vec3 gAuxChainSpawnVel;',
+      )
+      .replace(
+        '      if (uAuxMode == 0) {',
+        () => AUX_CHAIN_EVENT_EMIT_BRANCH + '      if (uAuxMode == 0) {',
+      );
+  }
+  if (options?.fullPlacement) {
+    assembled = assembled.replace(
       '  vec3 gAuxChainSpawnVel;',
-      () => AUX_CHAIN_EMIT_VELOCITY_GLSL + '\n  vec3 gAuxChainSpawnVel;',
-    )
-    .replace(
-      '      if (uAuxMode == 0) {',
-      () => AUX_CHAIN_EVENT_EMIT_BRANCH + '      if (uAuxMode == 0) {',
+      () => AUX_PLACE_UNIFORMS + EMIT_SHAPE_GLSL + AUX_CHAIN_PLACE_GLSL + '  vec3 gAuxChainSpawnVel;',
     );
+    assembled = assembled
+      .split('return vec4(vec3(mPos.x, uFloorY + 0.3, mPos.z), 1.0);')
+      .join('return vec4(auxChainPlaceChild(vec3(mPos.x, uFloorY + 0.3, mPos.z), srcUv, auxIdx, tick, float(s)), 1.0);')
+      .split('return vec4(mPos.xyz, 1.0);')
+      .join('return vec4(auxChainPlaceChild(mPos.xyz, srcUv, auxIdx, tick, float(s)), 1.0);');
+  }
+  return assembled;
 }
 
 // ── Aux chain velocity pass ──
@@ -1137,8 +1289,8 @@ export const AUX_CHAIN_POS_FRAG = /* glsl */ `
 // variant of the chain event chunk.
 export function buildAuxChainVelFrag(options?: AuxShaderVariantOptions): string {
   let frag = AUX_CHAIN_VEL_FRAG;
-  if (options?.emit) {
-    frag = frag.replace(AUX_CHAIN_EVENT_GLSL, () => buildAuxChainEventGlsl({ emit: true }));
+  if (options?.emit || options?.fullPlacement) {
+    frag = frag.replace(AUX_CHAIN_EVENT_GLSL, () => buildAuxChainEventGlsl({ emit: !!options?.emit, fullPlacement: !!options?.fullPlacement }));
   }
   if (options?.inheritVelScale) {
     frag = applyAuxInheritVelScale(frag);
@@ -1150,8 +1302,8 @@ export function buildAuxChainVelFrag(options?: AuxShaderVariantOptions): string 
 // default; the emit variant re-evaluates the identical emit
 // event test as the chain velocity pass.
 export function buildAuxChainPosFrag(options?: AuxShaderVariantOptions): string {
-  if (!options?.emit) return AUX_CHAIN_POS_FRAG;
-  return AUX_CHAIN_POS_FRAG.replace(AUX_CHAIN_EVENT_GLSL, () => buildAuxChainEventGlsl({ emit: true }));
+  if (!options?.emit && !options?.fullPlacement) return AUX_CHAIN_POS_FRAG;
+  return AUX_CHAIN_POS_FRAG.replace(AUX_CHAIN_EVENT_GLSL, () => buildAuxChainEventGlsl({ emit: !!options?.emit, fullPlacement: !!options?.fullPlacement }));
 }
 
 // ── Spawn inheritance write pass (Grammar 2.0 stage 1, 1D-1) ──
@@ -1177,6 +1329,14 @@ export function buildAuxChainPosFrag(options?: AuxShaderVariantOptions): string 
 function auxEventWithSrcCapture(eventGlsl: string): string {
   return '  vec2 gAuxSpawnSrcUv;\n'
     + eventGlsl
+      .split('return vec4(auxPlaceChild(vec3(mPos.x, uFloorY + 0.3, mPos.z), srcUv, auxIdx, tick, float(s)), 1.0);')
+      .join('gAuxSpawnSrcUv = srcUv; return vec4(auxPlaceChild(vec3(mPos.x, uFloorY + 0.3, mPos.z), srcUv, auxIdx, tick, float(s)), 1.0);')
+      .split('return vec4(auxPlaceChild(mPos.xyz, srcUv, auxIdx, tick, float(s)), 1.0);')
+      .join('gAuxSpawnSrcUv = srcUv; return vec4(auxPlaceChild(mPos.xyz, srcUv, auxIdx, tick, float(s)), 1.0);')
+      .split('return vec4(auxChainPlaceChild(vec3(mPos.x, uFloorY + 0.3, mPos.z), srcUv, auxIdx, tick, float(s)), 1.0);')
+      .join('gAuxSpawnSrcUv = srcUv; return vec4(auxChainPlaceChild(vec3(mPos.x, uFloorY + 0.3, mPos.z), srcUv, auxIdx, tick, float(s)), 1.0);')
+      .split('return vec4(auxChainPlaceChild(mPos.xyz, srcUv, auxIdx, tick, float(s)), 1.0);')
+      .join('gAuxSpawnSrcUv = srcUv; return vec4(auxChainPlaceChild(mPos.xyz, srcUv, auxIdx, tick, float(s)), 1.0);')
       .split('return vec4(vec3(mPos.x, uFloorY + 0.3, mPos.z), 1.0);')
       .join('gAuxSpawnSrcUv = srcUv; return vec4(vec3(mPos.x, uFloorY + 0.3, mPos.z), 1.0);')
       .split('return vec4(mPos.xyz, 1.0);')
@@ -1296,16 +1456,24 @@ export interface AuxInheritShaderVariantOptions {
   // pair's). The chain form ignores this option, like
   // ruleSpawn / trail.
   trailAb?: AuxTrailAbStage;
+  // Full-emitter placement (U3-6b): follow the placement
+  // event variant of the level's chunk, exactly as the
+  // velocity / position pair does.
+  fullPlacement?: boolean;
+  // Birth-element `from` filter (U3-6b): LEVEL 1 ONLY —
+  // follow the filter event variant. The chain form
+  // ignores this option (no fromFilter on chain chunks).
+  fromFilter?: boolean;
 }
 
 export function buildAuxInheritFrag(options?: AuxInheritShaderVariantOptions): string {
   if (options?.chain) {
     return AUX_INHERIT_CHAIN_HEAD
-      + auxEventWithSrcCapture(buildAuxChainEventGlsl({ emit: !!options?.emit }))
+      + auxEventWithSrcCapture(buildAuxChainEventGlsl({ emit: !!options?.emit, fullPlacement: !!options?.fullPlacement }))
       + AUX_INHERIT_CHAIN_MAIN;
   }
   return AUX_INHERIT_HEAD
-    + auxEventWithSrcCapture(buildAuxEventGlsl({ sdfSplash: !!options?.sdfSplash, emit: !!options?.emit, ruleSpawn: !!options?.ruleSpawn, trail: !!options?.trail, trailAb: options?.trailAb }))
+    + auxEventWithSrcCapture(buildAuxEventGlsl({ sdfSplash: !!options?.sdfSplash, emit: !!options?.emit, ruleSpawn: !!options?.ruleSpawn, trail: !!options?.trail, trailAb: options?.trailAb, fullPlacement: !!options?.fullPlacement, fromFilter: !!options?.fromFilter }))
     + AUX_INHERIT_SPECIES_GLSL
     + AUX_INHERIT_MAIN;
 }
@@ -1413,16 +1581,22 @@ export interface AuxLineageShaderVariantOptions {
   ruleSpawn?: boolean;
   trail?: boolean;
   trailAb?: AuxTrailAbStage;
+  // Full-emitter placement (U3-6b): follow the placement
+  // event variant, as in the inheritance write.
+  fullPlacement?: boolean;
+  // Birth-element `from` filter (U3-6b): LEVEL 1 ONLY;
+  // the chain form ignores it.
+  fromFilter?: boolean;
 }
 
 export function buildAuxLineageFrag(options?: AuxLineageShaderVariantOptions): string {
   if (options?.chain) {
     return AUX_LINEAGE_CHAIN_HEAD
-      + auxEventWithSrcCapture(buildAuxChainEventGlsl({ emit: !!options?.emit }))
+      + auxEventWithSrcCapture(buildAuxChainEventGlsl({ emit: !!options?.emit, fullPlacement: !!options?.fullPlacement }))
       + AUX_LINEAGE_CHAIN_MAIN;
   }
   return AUX_LINEAGE_HEAD
-    + auxEventWithSrcCapture(buildAuxEventGlsl({ sdfSplash: !!options?.sdfSplash, emit: !!options?.emit, ruleSpawn: !!options?.ruleSpawn, trail: !!options?.trail, trailAb: options?.trailAb }))
+    + auxEventWithSrcCapture(buildAuxEventGlsl({ sdfSplash: !!options?.sdfSplash, emit: !!options?.emit, ruleSpawn: !!options?.ruleSpawn, trail: !!options?.trail, trailAb: options?.trailAb, fullPlacement: !!options?.fullPlacement, fromFilter: !!options?.fromFilter }))
     + AUX_LINEAGE_MAIN;
 }
 
@@ -1493,11 +1667,11 @@ const AUX_REP_SEED_CHAIN_MAIN = /* glsl */ `
 export function buildAuxRepSeedFrag(options?: AuxLineageShaderVariantOptions): string {
   if (options?.chain) {
     return AUX_LINEAGE_CHAIN_HEAD
-      + auxEventWithSrcCapture(buildAuxChainEventGlsl({ emit: !!options?.emit }))
+      + auxEventWithSrcCapture(buildAuxChainEventGlsl({ emit: !!options?.emit, fullPlacement: !!options?.fullPlacement }))
       + AUX_REP_SEED_CHAIN_MAIN;
   }
   return AUX_LINEAGE_HEAD
-    + auxEventWithSrcCapture(buildAuxEventGlsl({ sdfSplash: !!options?.sdfSplash, emit: !!options?.emit, ruleSpawn: !!options?.ruleSpawn, trail: !!options?.trail, trailAb: options?.trailAb }))
+    + auxEventWithSrcCapture(buildAuxEventGlsl({ sdfSplash: !!options?.sdfSplash, emit: !!options?.emit, ruleSpawn: !!options?.ruleSpawn, trail: !!options?.trail, trailAb: options?.trailAb, fullPlacement: !!options?.fullPlacement, fromFilter: !!options?.fromFilter }))
     + AUX_REP_SEED_MAIN;
 }
 

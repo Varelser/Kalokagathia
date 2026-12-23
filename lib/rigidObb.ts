@@ -587,3 +587,675 @@ export function sphereObbContact(center: Vec3, radius: number, obb: RigidObb): O
     ],
   };
 }
+
+// ── Convex hull shapes (U3-2, determination U-04 案 A-1) ─────
+//
+// The hull is the second arm of the shape union behind the
+// same window functions (build / place / support / SAT / floor
+// offset). The OBB arm above is untouched: `RigidObb` values
+// never carry a `kind` field, and the hull arm is recognised
+// by `kind: 'hull'` on the hull side only, so every existing
+// OBB consumer keeps its exact behaviour. The solver reads
+// shapes through the `shape*` dispatchers below; a body whose
+// hull cannot be built (degenerate cloud, construction
+// failure) gets null and the solver falls back to the sphere
+// path exactly as before (U-08 — the 追531 whole-rejection
+// hypothesis is NOT adopted on the hull side).
+//
+// Construction is a deterministic incremental beneath-beyond
+// hull over the DISTINCT source points (first-occurrence
+// order): a non-degenerate tetrahedron seed chosen by
+// farthest-point rules with first-maximum tie-breaks, then the
+// remaining points in input order; a point expands the hull
+// only when it lies strictly outside some face. No randomness,
+// no wall clock — identical input → identical hull, bit for
+// bit. Every finished hull is verified (every source point
+// inside or on every face plane); any failure returns null
+// instead of a wrong hull.
+//
+// Vertex cap (U-08, pre-registered in the implementation
+// record before any measurement): when the exact hull has
+// more than RIGID_HULL_VERTEX_CAP vertices, an inner
+// approximation is built instead — greedy farthest-point
+// sampling of the exact vertex set (追570's definition) down
+// to the cap, rebuilt as a hull, with the covering radius
+// recorded as `supportLossBound` ε: for every unit direction
+// u, 0 ≤ h_exact(u) − h_approx(u) ≤ ε. The approximation's
+// vertices are exact-hull vertices, so the approximated hull
+// lies INSIDE the exact hull: contacts can only be lost,
+// never invented, and the loss is bounded by ε and recorded
+// per body.
+
+/** Pre-registered vertex cap for hull shapes (U3-2). */
+export const RIGID_HULL_VERTEX_CAP = 32;
+
+export interface RigidHullFace {
+  /** Vertex indices (into `vertices`), wound counter-clockwise
+   *  seen from outside. Faces are triangles. */
+  verts: [number, number, number];
+  /** Outward unit normal, local frame. */
+  normal: Vec3;
+  /** Plane offset: normal · x = offset for x on the face. */
+  offset: number;
+}
+
+export interface RigidHull {
+  kind: 'hull';
+  /** Local centre: the source cloud's centroid (U-14 — the
+   *  cell point cloud's centroid is the origin of record). */
+  center: Vec3;
+  /** Local-frame vertices, relative to `center`. */
+  vertices: Vec3[];
+  faces: RigidHullFace[];
+  /** Unique undirected edges, [i, j] with i < j, in
+   *  first-occurrence order. */
+  edges: Array<[number, number]>;
+  /** Radius of the bounding sphere around `center` covering
+   *  every vertex (rotation invariant). */
+  boundingRadius: number;
+  /** The cap in force when this hull was built. */
+  vertexCap: number;
+  /** True when this is the capped inner approximation. */
+  approximate: boolean;
+  /** Support-loss bound ε (0 for exact hulls). */
+  supportLossBound: number;
+  /** Distinct source points the hull was built from. */
+  sourcePointCount: number;
+  /** The same cloud's OBB fit, kept for the inertia frame
+   *  (U-06: hull inertia reuses the OBB box inertia). */
+  inertiaObb: RigidObb;
+}
+
+/** The shape union behind the window (案 A-1). */
+export type RigidShape = RigidObb | RigidHull;
+
+export function isRigidHull(shape: RigidShape): shape is RigidHull {
+  return (shape as RigidHull).kind === 'hull';
+}
+
+/** The OBB that supplies a shape's inertia frame (U-06): the
+ *  shape itself for OBBs, the stored same-cloud fit for
+ *  hulls. */
+export function shapeInertiaFrame(shape: RigidShape): RigidObb {
+  return isRigidHull(shape) ? shape.inertiaObb : shape;
+}
+
+/** Bounding-sphere radius of a shape around its centre. */
+export function shapeBoundingRadius(shape: RigidShape): number {
+  if (isRigidHull(shape)) return shape.boundingRadius;
+  return Math.hypot(shape.halfExtents[0], shape.halfExtents[1], shape.halfExtents[2]);
+}
+
+type HullTri = [number, number, number];
+
+function triNormal(verts: Vec3[], t: HullTri): Vec3 | null {
+  const a = verts[t[0]];
+  const b = verts[t[1]];
+  const c = verts[t[2]];
+  const n = cross(
+    [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+    [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+  );
+  const len = Math.hypot(n[0], n[1], n[2]);
+  if (!(len > 1e-15)) return null;
+  return [n[0] / len, n[1] / len, n[2] / len];
+}
+
+interface HullCore {
+  vertices: Vec3[];
+  faces: RigidHullFace[];
+  edges: Array<[number, number]>;
+}
+
+/**
+ * The deterministic beneath-beyond core: build the exact hull
+ * of `points` (distinct, local frame). Returns null for
+ * degenerate clouds (fewer than 4 non-coplanar points) and on
+ * any construction / verification failure.
+ */
+function buildHullCore(points: Vec3[]): HullCore | null {
+  if (points.length < 4) return null;
+  const dist2 = (a: Vec3, b: Vec3): number => {
+    const dx = a[0] - b[0];
+    const dy = a[1] - b[1];
+    const dz = a[2] - b[2];
+    return dx * dx + dy * dy + dz * dz;
+  };
+  // Seed: p0 = first point; p1 = farthest from p0; p2 =
+  // farthest from the line p0p1; p3 = farthest from the plane
+  // p0p1p2. First maximum wins every tie (deterministic).
+  const i0 = 0;
+  let i1 = -1;
+  let best = 0;
+  for (let i = 1; i < points.length; i++) {
+    const d = dist2(points[i], points[i0]);
+    if (d > best) { best = d; i1 = i; }
+  }
+  if (i1 < 0 || best <= 0) return null;
+  let i2 = -1;
+  best = 0;
+  for (let i = 0; i < points.length; i++) {
+    if (i === i0 || i === i1) continue;
+    const cr = cross(
+      [points[i1][0] - points[i0][0], points[i1][1] - points[i0][1], points[i1][2] - points[i0][2]],
+      [points[i][0] - points[i0][0], points[i][1] - points[i0][1], points[i][2] - points[i0][2]],
+    );
+    const m = cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2];
+    if (m > best) { best = m; i2 = i; }
+  }
+  if (i2 < 0 || best <= 1e-24) return null;
+  const planeN = triNormal(points, [i0, i1, i2]);
+  if (!planeN) return null;
+  let i3 = -1;
+  best = 0;
+  for (let i = 0; i < points.length; i++) {
+    if (i === i0 || i === i1 || i === i2) continue;
+    const d = Math.abs(
+      planeN[0] * (points[i][0] - points[i0][0])
+      + planeN[1] * (points[i][1] - points[i0][1])
+      + planeN[2] * (points[i][2] - points[i0][2]),
+    );
+    if (d > best) { best = d; i3 = i; }
+  }
+  if (i3 < 0 || best <= 1e-12) return null;
+
+  const seedIdx = [i0, i1, i2, i3];
+  const verts: Vec3[] = seedIdx.map((i) => [...points[i]] as Vec3);
+  const centroid: Vec3 = [
+    (verts[0][0] + verts[1][0] + verts[2][0] + verts[3][0]) / 4,
+    (verts[0][1] + verts[1][1] + verts[2][1] + verts[3][1]) / 4,
+    (verts[0][2] + verts[1][2] + verts[2][2] + verts[3][2]) / 4,
+  ];
+  const orient = (t: HullTri): HullTri | null => {
+    const n = triNormal(verts, t);
+    if (!n) return null;
+    const a = verts[t[0]];
+    const inward = n[0] * (centroid[0] - a[0]) + n[1] * (centroid[1] - a[1]) + n[2] * (centroid[2] - a[2]);
+    return inward > 0 ? [t[0], t[2], t[1]] : t;
+  };
+  let faces: HullTri[] = [];
+  for (const t of [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]] as HullTri[]) {
+    const o = orient(t);
+    if (!o) return null;
+    faces.push(o);
+  }
+  const seedSet = new Set(seedIdx);
+
+  for (let pi = 0; pi < points.length; pi++) {
+    if (seedSet.has(pi)) continue;
+    const p = points[pi];
+    const visible: boolean[] = [];
+    let anyVisible = false;
+    for (const f of faces) {
+      const n = triNormal(verts, f);
+      if (!n) return null;
+      const a = verts[f[0]];
+      const vis = n[0] * p[0] + n[1] * p[1] + n[2] * p[2]
+        > n[0] * a[0] + n[1] * a[1] + n[2] * a[2] + 1e-12;
+      visible.push(vis);
+      if (vis) anyVisible = true;
+    }
+    if (!anyVisible) continue;
+    // Horizon: undirected edges used by exactly one visible
+    // face, with that face's directed traversal recorded.
+    const edgeUse = new Map<string, { count: number; from: number; to: number }>();
+    faces.forEach((f, fi) => {
+      if (!visible[fi]) return;
+      const directed: Array<[number, number]> = [[f[0], f[1]], [f[1], f[2]], [f[2], f[0]]];
+      for (const [u, v] of directed) {
+        const key = u < v ? `${u}_${v}` : `${v}_${u}`;
+        const rec = edgeUse.get(key);
+        if (rec) rec.count += 1;
+        else edgeUse.set(key, { count: 1, from: u, to: v });
+      }
+    });
+    const pIdx = verts.length;
+    verts.push([...p] as Vec3);
+    const next: HullTri[] = [];
+    faces.forEach((f, fi) => { if (!visible[fi]) next.push(f); });
+    for (const rec of edgeUse.values()) {
+      if (rec.count !== 1) continue;
+      // The new face keeps the visible face's traversal
+      // direction on the horizon edge — equivalently it
+      // traverses the edge opposite to the KEPT neighbour
+      // face, which is what a consistently wound closed mesh
+      // requires (verified on the cube case in the U3-2
+      // dedicated tests).
+      next.push([pIdx, rec.from, rec.to]);
+    }
+    faces = next;
+  }
+
+  // Final normals / offsets, with an orientation repair
+  // against the vertex centroid (the winding rules above
+  // already produce outward faces; this makes the invariant
+  // independent of them).
+  let cx = 0;
+  let cy = 0;
+  let cz = 0;
+  for (const v of verts) { cx += v[0]; cy += v[1]; cz += v[2]; }
+  const vc: Vec3 = [cx / verts.length, cy / verts.length, cz / verts.length];
+  const finalFaces: RigidHullFace[] = [];
+  for (const t of faces) {
+    let tri = t;
+    let n = triNormal(verts, tri);
+    if (!n) return null;
+    const a = verts[tri[0]];
+    if (n[0] * (a[0] - vc[0]) + n[1] * (a[1] - vc[1]) + n[2] * (a[2] - vc[2]) < 0) {
+      tri = [t[0], t[2], t[1]];
+      n = triNormal(verts, tri);
+      if (!n) return null;
+    }
+    const av = verts[tri[0]];
+    finalFaces.push({
+      verts: tri,
+      normal: n,
+      offset: n[0] * av[0] + n[1] * av[1] + n[2] * av[2],
+    });
+  }
+  // Verification: every source point inside or on every face.
+  for (const f of finalFaces) {
+    for (const p of points) {
+      if (f.normal[0] * p[0] + f.normal[1] * p[1] + f.normal[2] * p[2] > f.offset + 1e-9) {
+        return null;
+      }
+    }
+  }
+  // Compact to referenced vertices (first-occurrence order).
+  const remap = new Map<number, number>();
+  const outVerts: Vec3[] = [];
+  for (const f of finalFaces) {
+    for (const vi of f.verts) {
+      if (!remap.has(vi)) {
+        remap.set(vi, outVerts.length);
+        outVerts.push(verts[vi]);
+      }
+    }
+  }
+  const outFaces: RigidHullFace[] = finalFaces.map((f) => ({
+    verts: [
+      remap.get(f.verts[0]) as number,
+      remap.get(f.verts[1]) as number,
+      remap.get(f.verts[2]) as number,
+    ],
+    normal: f.normal,
+    offset: f.offset,
+  }));
+  const edgeSeen = new Set<string>();
+  const edges: Array<[number, number]> = [];
+  for (const f of outFaces) {
+    const pairs: Array<[number, number]> = [
+      [f.verts[0], f.verts[1]],
+      [f.verts[1], f.verts[2]],
+      [f.verts[2], f.verts[0]],
+    ];
+    for (const [u, v] of pairs) {
+      const key = u < v ? `${u}_${v}` : `${v}_${u}`;
+      if (edgeSeen.has(key)) continue;
+      edgeSeen.add(key);
+      edges.push(u < v ? [u, v] : [v, u]);
+    }
+  }
+  return { vertices: outVerts, faces: outFaces, edges };
+}
+
+/**
+ * Greedy farthest-point sampling of a vertex set (追570):
+ * start from the vertex farthest from the centroid, then
+ * repeatedly take the vertex whose distance to the chosen
+ * set is largest (first maximum wins ties). Returns the
+ * chosen indices in selection order and the covering radius
+ * r = max_v min_q ‖v − q‖ over the whole set.
+ */
+function farthestPointSubset(
+  verts: Vec3[],
+  cap: number,
+): { chosen: number[]; radius: number } {
+  const n = verts.length;
+  let cx = 0;
+  let cy = 0;
+  let cz = 0;
+  for (const v of verts) { cx += v[0]; cy += v[1]; cz += v[2]; }
+  const c: Vec3 = [cx / n, cy / n, cz / n];
+  const dist = (a: Vec3, b: Vec3): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  let first = 0;
+  let best = -1;
+  for (let i = 0; i < n; i++) {
+    const d = dist(verts[i], c);
+    if (d > best) { best = d; first = i; }
+  }
+  const chosen: number[] = [first];
+  const chosenSet = new Set(chosen);
+  const minDist = new Float64Array(n).fill(Infinity);
+  for (let i = 0; i < n; i++) minDist[i] = dist(verts[i], verts[first]);
+  while (chosen.length < Math.min(cap, n)) {
+    let pick = -1;
+    let pickDist = 0;
+    for (let i = 0; i < n; i++) {
+      if (chosenSet.has(i)) continue;
+      if (minDist[i] > pickDist) { pickDist = minDist[i]; pick = i; }
+    }
+    if (pick < 0 || pickDist <= 0) break;
+    chosen.push(pick);
+    chosenSet.add(pick);
+    for (let i = 0; i < n; i++) {
+      const d = dist(verts[i], verts[pick]);
+      if (d < minDist[i]) minDist[i] = d;
+    }
+  }
+  let radius = 0;
+  for (let i = 0; i < n; i++) if (minDist[i] > radius) radius = minDist[i];
+  return { chosen, radius };
+}
+
+/**
+ * Build the hull shape of a point cloud (flat xyz array,
+ * `count` points), under the vertex cap. Returns null for
+ * degenerate clouds and on construction failure — the caller
+ * keeps the sphere fallback.
+ */
+export function buildHullFromPoints(
+  points: ArrayLike<number>,
+  count: number,
+  cap: number = RIGID_HULL_VERTEX_CAP,
+): RigidHull | null {
+  const n = Math.max(0, Math.floor(count));
+  if (n === 0 || points.length < n * 3) return null;
+  // Cloud centroid (float64 accumulation, point order — the
+  // same convention as buildObbFromPoints; U-14: the centroid
+  // is the hull's local origin).
+  let mx = 0;
+  let my = 0;
+  let mz = 0;
+  for (let i = 0; i < n; i++) {
+    mx += points[i * 3]; my += points[i * 3 + 1]; mz += points[i * 3 + 2];
+  }
+  mx /= n; my /= n; mz /= n;
+  // Distinct points, first-occurrence order (exact equality —
+  // bake duplicates are exact copies).
+  const distinct: Vec3[] = [];
+  for (let i = 0; i < n; i++) {
+    const p: Vec3 = [points[i * 3], points[i * 3 + 1], points[i * 3 + 2]];
+    let dup = false;
+    for (const q of distinct) {
+      if (q[0] === p[0] && q[1] === p[1] && q[2] === p[2]) { dup = true; break; }
+    }
+    if (!dup) distinct.push(p);
+  }
+  if (distinct.length < 4) return null;
+  const local: Vec3[] = distinct.map((p) => [p[0] - mx, p[1] - my, p[2] - mz] as Vec3);
+  const exact = buildHullCore(local);
+  if (!exact) return null;
+  const inertiaObb = buildObbFromPoints(points, count);
+  if (!inertiaObb) return null;
+  let core = exact;
+  let approximate = false;
+  let supportLossBound = 0;
+  if (exact.vertices.length > cap) {
+    const { chosen, radius } = farthestPointSubset(exact.vertices, cap);
+    const subset = chosen.map((i) => exact.vertices[i]);
+    const rebuilt = buildHullCore(subset);
+    if (!rebuilt) return null;
+    core = rebuilt;
+    approximate = true;
+    supportLossBound = radius;
+  }
+  let boundingRadius = 0;
+  for (const v of core.vertices) {
+    const r = Math.hypot(v[0], v[1], v[2]);
+    if (r > boundingRadius) boundingRadius = r;
+  }
+  return {
+    kind: 'hull',
+    center: [mx, my, mz],
+    vertices: core.vertices,
+    faces: core.faces,
+    edges: core.edges,
+    boundingRadius,
+    vertexCap: cap,
+    approximate,
+    supportLossBound,
+    sourcePointCount: distinct.length,
+    inertiaObb,
+  };
+}
+
+/** Build one body's hull (its localOffsets, bake frame). */
+export function buildHullForCell(
+  cells: FractureCellData,
+  bodyIndex: number,
+  cap: number = RIGID_HULL_VERTEX_CAP,
+): RigidHull | null {
+  const n = cells.assignment.length;
+  const pts: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (cells.assignment[i] !== bodyIndex) continue;
+    pts.push(
+      cells.localOffsets[i * 3],
+      cells.localOffsets[i * 3 + 1],
+      cells.localOffsets[i * 3 + 2],
+    );
+  }
+  if (pts.length === 0) return null;
+  return buildHullFromPoints(pts, pts.length / 3, cap);
+}
+
+/** Build every body's hull (null entries for empty /
+ *  degenerate bodies). */
+export function buildHullsForCells(
+  cells: FractureCellData,
+  cap: number = RIGID_HULL_VERTEX_CAP,
+): Array<RigidHull | null> {
+  const out: Array<RigidHull | null> = [];
+  for (let b = 0; b < cells.bodyCount; b++) out.push(buildHullForCell(cells, b, cap));
+  return out;
+}
+
+/** Build every body's shape in the requested mode (U-05's
+ *  enumeration arm): 'obb' is the Phase 20 builder verbatim;
+ *  'hull' builds hulls (null = sphere fallback per body). */
+export function buildShapesForCells(
+  cells: FractureCellData,
+  mode: 'obb' | 'hull',
+): Array<RigidShape | null> {
+  return mode === 'hull' ? buildHullsForCells(cells) : buildObbsForCells(cells);
+}
+
+// ── Placed shapes ────────────────────────────────────────────
+
+export interface PlacedHull {
+  center: Vec3;
+  vertices: Vec3[];
+  faces: RigidHullFace[];
+  edges: Array<[number, number]>;
+  boundingRadius: number;
+}
+
+export type PlacedShape = RigidObb | PlacedHull;
+
+export function isPlacedHull(shape: PlacedShape): shape is PlacedHull {
+  return (shape as PlacedHull).vertices !== undefined;
+}
+
+/** Place a local hull into the world (centre + vertices
+ *  rotated by the body quaternion, translated by its
+ *  position; face normals rotate with it). */
+export function placeHull(
+  hull: RigidHull,
+  position: Vec3,
+  quat: [number, number, number, number],
+): PlacedHull {
+  const rc = obbQuatRotate(quat, hull.center);
+  const center: Vec3 = [position[0] + rc[0], position[1] + rc[1], position[2] + rc[2]];
+  const vertices: Vec3[] = hull.vertices.map((v) => {
+    const r = obbQuatRotate(quat, v);
+    return [center[0] + r[0], center[1] + r[1], center[2] + r[2]] as Vec3;
+  });
+  const faces: RigidHullFace[] = hull.faces.map((f) => {
+    const normal = obbQuatRotate(quat, f.normal);
+    const a = vertices[f.verts[0]];
+    return { verts: f.verts, normal, offset: normal[0] * a[0] + normal[1] * a[1] + normal[2] * a[2] };
+  });
+  return { center, vertices, faces, edges: hull.edges, boundingRadius: hull.boundingRadius };
+}
+
+/** Place either arm of the union. */
+export function placeShape(
+  shape: RigidShape,
+  position: Vec3,
+  quat: [number, number, number, number],
+): PlacedShape {
+  return isRigidHull(shape) ? placeHull(shape, position, quat) : placeObb(shape, position, quat);
+}
+
+/** Farthest vertex of a placed hull along `dir` (world). */
+export function hullSupportPoint(placed: PlacedHull, dir: Vec3): Vec3 {
+  let best = placed.vertices[0];
+  let bestD = best[0] * dir[0] + best[1] * dir[1] + best[2] * dir[2];
+  for (let i = 1; i < placed.vertices.length; i++) {
+    const v = placed.vertices[i];
+    const d = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];
+    if (d > bestD) { bestD = d; best = v; }
+  }
+  return best;
+}
+
+/** Support point of either arm (same convention as
+ *  obbSupportPoint). */
+export function shapeSupportPoint(shape: PlacedShape, dir: Vec3): Vec3 {
+  return isPlacedHull(shape) ? hullSupportPoint(shape, dir) : obbSupportPoint(shape, dir);
+}
+
+/** Floor support offset of either arm (same convention as
+ *  obbFloorSupportOffset: (support − centre) · floorNormal). */
+export function shapeFloorSupportOffset(shape: PlacedShape, floorNormal: Vec3): number {
+  if (!isPlacedHull(shape)) return obbFloorSupportOffset(shape, floorNormal);
+  const p = hullSupportPoint(shape, [-floorNormal[0], -floorNormal[1], -floorNormal[2]]);
+  return (
+    (p[0] - shape.center[0]) * floorNormal[0]
+    + (p[1] - shape.center[1]) * floorNormal[1]
+    + (p[2] - shape.center[2]) * floorNormal[2]
+  );
+}
+
+// ── Generic polytope SAT (hull arm) ──────────────────────────
+
+interface PolytopeView {
+  verts: Vec3[];
+  faceNormals: Vec3[];
+  edgeDirs: Vec3[];
+  center: Vec3;
+}
+
+function obbPolytopeView(o: RigidObb): PolytopeView {
+  const verts: Vec3[] = [];
+  for (let i = 0; i < 8; i++) {
+    const sx = (i & 1) === 0 ? -1 : 1;
+    const sy = (i & 2) === 0 ? -1 : 1;
+    const sz = (i & 4) === 0 ? -1 : 1;
+    verts.push([
+      o.center[0] + o.axes[0][0] * sx * o.halfExtents[0] + o.axes[1][0] * sy * o.halfExtents[1] + o.axes[2][0] * sz * o.halfExtents[2],
+      o.center[1] + o.axes[0][1] * sx * o.halfExtents[0] + o.axes[1][1] * sy * o.halfExtents[1] + o.axes[2][1] * sz * o.halfExtents[2],
+      o.center[2] + o.axes[0][2] * sx * o.halfExtents[0] + o.axes[1][2] * sy * o.halfExtents[1] + o.axes[2][2] * sz * o.halfExtents[2],
+    ]);
+  }
+  return { verts, faceNormals: [...o.axes], edgeDirs: [...o.axes], center: o.center };
+}
+
+function hullPolytopeView(h: PlacedHull): PolytopeView {
+  return {
+    verts: h.vertices,
+    faceNormals: h.faces.map((f) => f.normal),
+    edgeDirs: h.edges.map(([i, j]) => {
+      const a = h.vertices[i];
+      const b = h.vertices[j];
+      return [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as Vec3;
+    }),
+    center: h.center,
+  };
+}
+
+function supportOfVerts(verts: Vec3[], dir: Vec3): Vec3 {
+  let best = verts[0];
+  let bestD = best[0] * dir[0] + best[1] * dir[1] + best[2] * dir[2];
+  for (let i = 1; i < verts.length; i++) {
+    const v = verts[i];
+    const d = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];
+    if (d > bestD) { bestD = d; best = v; }
+  }
+  return best;
+}
+
+/**
+ * SAT between two convex polytopes given as vertex sets +
+ * face normals + edge directions: candidate axes are the face
+ * normals of both and every edge×edge cross product
+ * (directions deduplicated). The contact point is the
+ * midpoint of the two support points along the least-overlap
+ * axis — the obbSatContact convention.
+ */
+function satPolytopeViews(a: PolytopeView, b: PolytopeView): ObbContact {
+  const axes: Vec3[] = [];
+  const addAxis = (raw: Vec3): void => {
+    const len = Math.hypot(raw[0], raw[1], raw[2]);
+    if (!(len > 1e-12)) return;
+    const u: Vec3 = [raw[0] / len, raw[1] / len, raw[2] / len];
+    for (const e of axes) {
+      if (Math.abs(e[0] * u[0] + e[1] * u[1] + e[2] * u[2]) > 1 - 1e-9) return;
+    }
+    axes.push(u);
+  };
+  for (const n of a.faceNormals) addAxis(n);
+  for (const n of b.faceNormals) addAxis(n);
+  for (const ea of a.edgeDirs) {
+    for (const eb of b.edgeDirs) addAxis(cross(ea, eb));
+  }
+  const dc: Vec3 = [b.center[0] - a.center[0], b.center[1] - a.center[1], b.center[2] - a.center[2]];
+  let bestOverlap = Infinity;
+  let bestNormal: Vec3 = [0, 0, 0];
+  for (const axis of axes) {
+    let minA = Infinity;
+    let maxA = -Infinity;
+    let minB = Infinity;
+    let maxB = -Infinity;
+    for (const v of a.verts) {
+      const d = v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2];
+      if (d < minA) minA = d;
+      if (d > maxA) maxA = d;
+    }
+    for (const v of b.verts) {
+      const d = v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2];
+      if (d < minB) minB = d;
+      if (d > maxB) maxB = d;
+    }
+    const overlap = Math.min(maxA, maxB) - Math.max(minA, minB);
+    if (overlap < 0) return { ...SEPARATED };
+    if (overlap < bestOverlap) {
+      bestOverlap = overlap;
+      const s = axis[0] * dc[0] + axis[1] * dc[1] + axis[2] * dc[2] < 0 ? -1 : 1;
+      bestNormal = [axis[0] * s, axis[1] * s, axis[2] * s];
+    }
+  }
+  const pa = supportOfVerts(a.verts, bestNormal);
+  const pb = supportOfVerts(b.verts, [-bestNormal[0], -bestNormal[1], -bestNormal[2]]);
+  return {
+    hit: true,
+    normal: bestNormal,
+    depth: bestOverlap,
+    point: [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2],
+  };
+}
+
+/**
+ * SAT contact between either arm of the union. OBB×OBB
+ * delegates to obbSatContact verbatim (bit-identical legacy
+ * path); any pair involving a hull takes the generic
+ * polytope SAT.
+ */
+export function shapeSatContact(a: PlacedShape, b: PlacedShape): ObbContact {
+  if (!isPlacedHull(a) && !isPlacedHull(b)) return obbSatContact(a, b);
+  return satPolytopeViews(
+    isPlacedHull(a) ? hullPolytopeView(a) : obbPolytopeView(a),
+    isPlacedHull(b) ? hullPolytopeView(b) : obbPolytopeView(b),
+  );
+}

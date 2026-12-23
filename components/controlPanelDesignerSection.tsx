@@ -29,6 +29,12 @@ import {
   type DesignerBlockModel,
   type DesignerBlockRecord,
 } from '../lib/designerBlocks';
+import {
+  designerBlocksFromPipelineGraph,
+  parsePipelineGraph,
+  pipelineGraphFromDesignerBlocks,
+  serializePipelineGraph,
+} from '../lib/pipelineGraph';
 
 /**
  * Designer section (limit plan stage 4, slice S7, first
@@ -62,6 +68,23 @@ import {
  * when the composition speaks for them. With both keys at
  * their '' defaults the model, the saved form and the
  * write-back are exactly the pre-WP10 behaviour.
+ *
+ * #476 (Particular §6 Designer, J-1 determination 案A) wires
+ * the Designer ⇄ pipeline-canvas conversion into this
+ * section: the conversion functions in lib/pipelineGraph.ts
+ * (pipelineGraphFromDesignerBlocks /
+ * designerBlocksFromPipelineGraph) previously had no caller
+ * on any screen. The canonical store for the canvas form is
+ * the config key gpgpuPipelineGraph — sending a composition
+ * (the live model or a saved record) converts it and writes
+ * the serialised graph back to that key, where the pipeline
+ * canvas edits it. Importing reads the config graph back;
+ * a graph the designer model can represent lands here as a
+ * draft record in the localStorage store (the draft
+ * workspace), and one it cannot represent is refused with a
+ * status message instead of being dropped silently. No new
+ * config keys: gpgpuPipelineGraph is the only key the
+ * conversion writes.
  */
 
 const KIND_LABEL: Record<DesignerBlockModel['nodes'][number]['kind'], string> = {
@@ -201,6 +224,55 @@ export const DesignerSection: React.FC<{
     }
   };
 
+  // #476: send a composition (the live model or a saved
+  // record) to the pipeline canvas. The converted graph is
+  // written back to config gpgpuPipelineGraph — the
+  // canonical store for the canvas form.
+  const handleSendToCanvas = (source: DesignerBlockModel, label: string) => {
+    const converted = pipelineGraphFromDesignerBlocks(source);
+    if (!converted.ok) {
+      setStatus(t('design.canvasSendFailed', { reason: converted.reason }));
+      return;
+    }
+    write('gpgpuPipelineGraph', serializePipelineGraph(converted.graph));
+    setStatus(t('design.canvasSentStatus', {
+      name: label,
+      nodes: converted.graph.nodes.length,
+      edges: converted.graph.edges.length,
+    }));
+  };
+
+  // #476: import the canvas graph (config gpgpuPipelineGraph)
+  // back into this section as a draft record. A graph that
+  // is empty, unparsable or not designer-representable is
+  // refused with a status message; nothing is written to
+  // config by importing.
+  const handleImportFromCanvas = () => {
+    const graph = parsePipelineGraph(config.gpgpuPipelineGraph);
+    if (!graph) {
+      setStatus(t('design.canvasImportEmpty'));
+      return;
+    }
+    const imported = designerBlocksFromPipelineGraph(graph);
+    if (!imported) {
+      setStatus(t('design.canvasImportNotDesigner'));
+      return;
+    }
+    if (records.length >= DESIGNER_BLOCKS_MAX_RECORDS) {
+      setStatus(t('design.saveLimit', { max: DESIGNER_BLOCKS_MAX_RECORDS }));
+      return;
+    }
+    const record = createDesignerBlockRecord({ name: name || t('design.canvasImportName'), model: imported });
+    if (persist([record, ...records])) {
+      setName('');
+      setStatus(t('design.canvasImportedStatus', {
+        name: record.name,
+        rules: imported.nodes.filter((node) => node.kind === 'rule').length,
+        groups: imported.nodes.filter((node) => node.kind === 'group' && !node.dangling).length,
+      }));
+    }
+  };
+
   const handleApply = (record: DesignerBlockRecord) => {
     const updates = designerBlockModelToConfigUpdates(record.model);
     if (updates.gpgpuGroupsData === null) {
@@ -289,6 +361,20 @@ export const DesignerSection: React.FC<{
         >
           {t('design.saveButton')}
         </button>
+        <button
+          onClick={() => handleSendToCanvas(model, t('design.currentCompositionName'))}
+          disabled={isPublicLibrary}
+          className="px-4 py-2 rounded-full border border-white/20 text-[10px] font-bold uppercase tracking-widest text-white/80 disabled:opacity-30 hover:bg-white/10 transition-colors"
+        >
+          {t('design.sendToCanvasButton')}
+        </button>
+        <button
+          onClick={handleImportFromCanvas}
+          disabled={isPublicLibrary}
+          className="px-4 py-2 rounded-full border border-white/20 text-[10px] font-bold uppercase tracking-widest text-white/80 disabled:opacity-30 hover:bg-white/10 transition-colors"
+        >
+          {t('design.importFromCanvasButton')}
+        </button>
       </div>
       {records.length > 0 ? (
         <div className="flex flex-col gap-1 mb-3">
@@ -326,6 +412,13 @@ export const DesignerSection: React.FC<{
                   className="px-3 py-1 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
                 >
                   {t('settings.apply')}
+                </button>
+                <button
+                  onClick={() => handleSendToCanvas(record.model, record.name)}
+                  disabled={isPublicLibrary}
+                  className="px-3 py-1 rounded-full border border-white/20 text-[10px] uppercase tracking-widest text-white/70 hover:bg-white/10 disabled:opacity-30"
+                >
+                  {t('design.sendToCanvasButton')}
                 </button>
                 <button
                   onClick={() => handleDelete(record)}

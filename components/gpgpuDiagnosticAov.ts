@@ -112,6 +112,20 @@ export interface DiagnosticFrameContext {
    */
   webgpuPingIsA?: boolean;
   /**
+   * DFSPH liquid (#479, U4-4 stage 1; determination D-4):
+   * whether the liquid solver is active in this frame's
+   * config (liquidSolverActive(simConfig)), published every
+   * frame alongside the route. The state-cache frame
+   * provider reads it on the WebGPU route: while the liquid
+   * stands there, the provider cannot serve the solver's
+   * parked q (the WGSL state has no q readback channel in
+   * this stage), so it refuses the capture outright instead
+   * of silently serving a snapshot without the liquidQ
+   * channel. Absent on contexts built before the field
+   * existed — treated as inactive, the historical behaviour.
+   */
+  liquidActive?: boolean;
+  /**
    * Gate measurement support (2026-11-27 re-gate): the REP's
    * latest output target (.b = condBits), or null while no REP
    * stood this frame.

@@ -225,6 +225,13 @@ export interface ParticleConfigGpgpu {
   // byte-identical). While the mode stands, SampleCount
   // and Repulsion are inert (pure gravity, all pairs).
   gpgpuNBodyPhysicsMode: boolean;
+  // U6-1 (tree half): while the physics mode stands,
+  // evaluate the acceleration with the Barnes–Hut tree
+  // walk (Morton / LBVH) instead of the all-pairs sum.
+  // Opt-in, default off = the all-pairs form above,
+  // byte-identical. The cap and the over-cap refusal
+  // are the physics mode's own (unchanged).
+  gpgpuNBodyTreeMode: boolean;
   // Velocity color gradient
   gpgpuVelColorEnabled: boolean;
   gpgpuVelColorHueMin: number;
@@ -3057,6 +3064,29 @@ export interface ParticleConfigGpgpu {
   gpgpuWhitewaterMistThreshold: number;
   gpgpuWhitewaterMistLife: number;
   gpgpuWhitewaterMistSize: number;
+  // Whitewater groups (U4-5): bubble / spray complete the
+  // three-group separation (Foam / Bubble / Spray) the ledger
+  // row names. Bubble is entrained air inside the liquid
+  // (born on the band's deep side, carried by the liquid,
+  // buoyed back to the surface); spray is the airborne jet
+  // fraction above the surface (born from the band's air
+  // side, ballistic with air drag). Both are separate pools
+  // from foam AND from #465's splash / mist — the two systems
+  // are not folded into each other. All keys are inert unless
+  // gpgpuWhitewaterGroupsEnabled is on (3D mode only, like
+  // the #465 separation); the default (off) keeps the foam
+  // and #465 systems byte-identical.
+  gpgpuWhitewaterGroupsEnabled: boolean;
+  gpgpuWhitewaterBubbleEnabled: boolean;
+  gpgpuWhitewaterBubbleAmount: number;
+  gpgpuWhitewaterBubbleThreshold: number;
+  gpgpuWhitewaterBubbleLife: number;
+  gpgpuWhitewaterBubbleSize: number;
+  gpgpuWhitewaterSprayEnabled: boolean;
+  gpgpuWhitewaterSprayAmount: number;
+  gpgpuWhitewaterSprayThreshold: number;
+  gpgpuWhitewaterSprayLife: number;
+  gpgpuWhitewaterSpraySize: number;
   // Rigid body solver (Phase AU): CPU solver (≤64 bodies from
   // the fracture bake's cell assignment) + small texture supply
   // + position-pass consumption. All keys are inert unless
@@ -3095,13 +3125,26 @@ export interface ParticleConfigGpgpu {
   // distance joints verbatim.
   gpgpuRigidJointAnchorEnabled: boolean;
   gpgpuRigidJointAngleLimitDeg: number;
+  // Authored joints (U3-4 stage 1, α0): a JSON array of
+  // individually authored E1 joints, { a: {i,p,r}, b: {i,p,r},
+  // form } per entry — i is the body index, p the authoring-
+  // time centroid and r the bounding radius (the endpoint
+  // identity, see parseRigidJointAuthored in
+  // lib/rigidBodies.ts). '' (the default) authors none and
+  // keeps every build verbatim.
+  gpgpuRigidJointAuthored: string;
   gpgpuRigidStressBreakEnabled: boolean;
   gpgpuRigidStressPropagation: number;
-  // OBB shape collision (Phase 20 stage 1): while on, the
-  // pair narrow phase and the floor test use each body's
-  // fitted OBB (lib/rigidObb.ts) instead of its bounding
-  // sphere. The default (off) keeps the sphere paths verbatim.
-  gpgpuRigidConvexEnabled: boolean;
+  // Shape collision (Phase 20 stage 1; enumerated by U3-2,
+  // determination U-05): 'obb' uses each body's fitted OBB
+  // (lib/rigidObb.ts) in the pair narrow phase and the floor
+  // test instead of its bounding sphere; 'hull' uses the
+  // body's convex hull. Legacy boolean values stay readable
+  // (true = 'obb', false = off) through
+  // normalizeRigidConvexMode in lib/rigidBodies.ts — the
+  // single conversion point. The default ('off') keeps the
+  // sphere paths verbatim.
+  gpgpuRigidConvexEnabled: boolean | 'off' | 'obb' | 'hull';
   // OBB box inertia (Round 84 gap 6, stage 1): while on (AND
   // the Convex key is on), shaped bodies answer angular
   // responses with the box inertia tensor instead of the

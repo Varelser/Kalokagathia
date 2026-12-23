@@ -1,5 +1,11 @@
 /**
- * Rigid body solver (Phase AU) — CPU solver for ≤64 bodies.
+ * Rigid body solver (Phase AU) — CPU solver for up to
+ * RIGID_BODY_MAX bodies (256: the fixed CAPACITY layer of the
+ * U3-2 three-layer split. The practical-budget and
+ * scene-condition layers are separate layers and are never
+ * converted into the capacity — see lib/rigidBudget.ts. The
+ * original Phase AU build ran ≤64 bodies; that 64 survives
+ * only as history, not as a limit here.)
  *
  * Method B of the phase brief: the fracture bake's Voronoi cell
  * assignment (Phase AG) becomes the body material — every
@@ -8,7 +14,7 @@
  * (proportional to its point count) and a sphere-approximated
  * inertia. The solver integrates the bodies on the CPU in fixed
  * substeps; the per-frame body state is written into a small
- * DataTexture (64×4 RGBA float) and the position / velocity
+ * DataTexture (RIGID_BODY_MAX×4 RGBA float) and the position / velocity
  * passes compose every particle's world transform from it, so
  * every consumer of the position texture (points, geometry
  * instances, trails, replicas) follows with no extra wiring.
@@ -71,8 +77,12 @@
 import type { ParticleConfig } from '../types';
 import type { FractureCellData } from './voronoiFracture';
 import { xpbdAlphaTilde, xpbdBreakExceeded, xpbdDeltaLambda } from './xpbdConstraints';
-import { buildObbsForCells, obbBoxInertia, obbInertiaFactor, obbInertiaResponse, obbQuatRotate, obbSatContact, obbSupportPoint, placeObb, sphereObbContact } from './rigidObb';
-import type { RigidObb } from './rigidObb';
+import { buildShapesForCells, isRigidHull, obbBoxInertia, obbInertiaFactor, obbInertiaResponse, obbQuatRotate, placeShape, shapeInertiaFrame, shapeSatContact, shapeSupportPoint, sphereObbContact } from './rigidObb';
+import type { RigidObb, RigidShape } from './rigidObb';
+import { validateFractureCellData } from './rigidGeneration';
+import type { RigidTableSource } from './rigidGeneration';
+import { collateRigidBudget } from './rigidBudget';
+import type { RigidBudgetObservation, RigidShapeKind } from './rigidBudget';
 import { sampleCurlFieldFast } from './fieldGlyphSampling';
 import type { CurlFieldParams } from './fieldGlyphSampling';
 import { couplingCalibrationScale } from './coupling';
@@ -120,12 +130,16 @@ export interface RigidBody {
   sleepTimer: number;
   /** Largest velocity change any collision dealt this body in the current substep. */
   impactDeltaV: number;
-  /** OBB collision shape (Phase 20 stage 1): the box fitted to
-   *  the body's cell points in the bake frame, present ONLY
-   *  when the solver was built with the Convex key on (null
-   *  for an empty cell). Absent/null keeps every collision on
-   *  the legacy bounding-sphere paths. */
-  shape?: RigidObb | null;
+  /** Collision shape (Phase 20 stage 1; the union arm added
+   *  by U3-2): the OBB fitted to the body's cell points in the
+   *  bake frame, or — while the solver was built with the
+   *  Convex key in 'hull' mode — the body's convex hull.
+   *  Present ONLY when the solver was built with the Convex
+   *  key on (null for an empty cell, and null for a cell whose
+   *  hull could not be built: the sphere fallback). Absent/null
+   *  keeps every collision on the legacy bounding-sphere
+   *  paths. */
+  shape?: RigidShape | null;
   /** Per-axis inverse inertia of the fitted box (Round 84
    *  gap 6, stage 1), in the shape's axis frame: present only
    *  alongside `shape`. The step reads it ONLY while the
@@ -207,6 +221,106 @@ export interface RigidJoint {
    *  restRelQuat. 0 / absent = no limit. Read only alongside
    *  restRelQuat. */
   angleLimitRad?: number;
+  /** Hinge axis in body A's local frame (U3-4 stage 2):
+   *  present only on hinge joints, alongside the anchor
+   *  fields — which then carry the AUTHORED local attach
+   *  points, not the shared midpoint, with anchorRest 0. The
+   *  hinge binds the attach points to coincide (no component
+   *  of the offset is left free, the axis direction included)
+   *  and the two local axes to stay parallel, while rotation
+   *  about the common axis is left free. The axis contract is
+   *  the UNDIRECTED LINE: an authored axis and its negation
+   *  describe the same hinge, so alignment is judged by the
+   *  cross product, never by the sign of the dot product.
+   *  Stored normalised. restRelQuat / angleLimitRad stay
+   *  absent: an angle limit about the axis is a separate
+   *  contract (H4), not part of the hinge. */
+  hingeAxisA?: [number, number, number];
+  /** Hinge axis in body B's local frame (see hingeAxisA). */
+  hingeAxisB?: [number, number, number];
+  /** Accumulated vector λ of the hinge point constraint
+   *  (U3-4 stage 2): per-substep, reset alongside `lambda`. */
+  hingeLambda?: [number, number, number];
+  /** Accumulated λ of the hinge axis-alignment constraint
+   *  (U3-4 stage 2): per-substep, reset alongside `lambda`. */
+  hingeLambdaAngle?: number;
+}
+
+/** Tolerance for the authored-endpoint identity match (J-16):
+ *  build-time centroids and radii are exact doubles carried
+ *  through JSON, so an unchanged bake reproduces them exactly;
+ *  the epsilon only absorbs representation noise. */
+const RIGID_JOINT_ENDPOINT_EPS = 1e-6;
+
+/**
+ * One endpoint of an authored joint (U3-4 stage 1, α0): the
+ * body index PLUS the identity the body carried at authoring
+ * time — its build-time centroid and bounding radius. The
+ * index alone is not an identity: a re-bake under a different
+ * seed or cell count renumbers the bodies, so an index can
+ * come to name a different body (J-16). A reference therefore
+ * resolves ONLY against the body sitting at `index` whose
+ * centroid and radius still match; on any mismatch the
+ * reference is cut and the joint is not built. It is never
+ * re-resolved against another body.
+ */
+export interface RigidJointEndpointRef {
+  index: number;
+  centroid: [number, number, number];
+  radius: number;
+}
+
+/**
+ * An authored E1 joint definition (U3-4 stage 1, α0): one of
+ * the two existing forms — 'centre' (centre-distance) or
+ * 'anchor' (the shared-midpoint anchored form) — between two
+ * identified endpoints. Physical parameters (compliance,
+ * break threshold, angle limit) are NOT carried per joint in
+ * α0: authored joints take the shared joint keys, exactly as
+ * the adjacency-generated joints do.
+ *
+ * Stage 2 adds the third form, 'hinge' (J-06 / J-07): each
+ * endpoint then also carries an authored local attach point
+ * and a local axis (attachA / axisA for endpoint a, attachB /
+ * axisB for endpoint b), as values in the respective body's
+ * local frame. The four fields are present exactly when the
+ * form is 'hinge'; the parser drops a hinge entry that lacks
+ * any of them or carries a zero axis (a degenerate axis is
+ * never repaired by substituting a world axis or another
+ * body's axis).
+ */
+export interface RigidJointAuthoredSpec {
+  a: RigidJointEndpointRef;
+  b: RigidJointEndpointRef;
+  form: 'centre' | 'anchor' | 'hinge';
+  /** Hinge only: body A's local attach point. */
+  attachA?: [number, number, number];
+  /** Hinge only: body A's local hinge axis (any non-zero
+   *  length; normalised when the joint is built). */
+  axisA?: [number, number, number];
+  /** Hinge only: body B's local attach point. */
+  attachB?: [number, number, number];
+  /** Hinge only: body B's local hinge axis. */
+  axisB?: [number, number, number];
+}
+
+/** Unit-length copy of a 3-vector (the zero vector maps to
+ *  itself; callers gate on non-zero input). */
+function normalizeVec3(v: [number, number, number]): [number, number, number] {
+  const len = Math.hypot(v[0], v[1], v[2]);
+  if (!(len > 0)) return [v[0], v[1], v[2]];
+  return [v[0] / len, v[1] / len, v[2] / len];
+}
+
+/** The endpoint reference naming `body`: the index plus the
+ *  build-time identity an authoring tool records for one end
+ *  of an authored joint. */
+export function rigidJointEndpointRef(index: number, body: RigidBody): RigidJointEndpointRef {
+  return {
+    index,
+    centroid: [body.pos[0], body.pos[1], body.pos[2]],
+    radius: body.radius,
+  };
 }
 
 /**
@@ -228,7 +342,7 @@ export interface RigidSolverState {
   /** XPBD joints (Phase 20 stage 1): empty unless built with
    *  the Joint Enabled key on. */
   joints: RigidJoint[];
-  /** Per-pair rest distance (i·64+j): min(initial distance, ri + rj). */
+  /** Per-pair rest distance (i·RIGID_BODY_MAX+j): min(initial distance, ri + rj). */
   restDist: Float32Array;
   accumulator: number;
   /** Total simulated seconds since creation (diagnostics / tests). */
@@ -247,6 +361,11 @@ export interface RigidSolverState {
   /** New-contact events not yet drained by the caller. Capped;
    *  see RIGID_CONTACT_EVENT_CAP. */
   pendingContactEvents: RigidContactEvent[];
+  /** U3-2 stage 1: the three-layer budget collation of this
+   *  build (lib/rigidBudget.ts), present only when the solver
+   *  was built with a generationSource. Observation only —
+   *  no physics reads it. */
+  budgetObservation?: RigidBudgetObservation;
 }
 
 /** Cap on undrained contact events: a solver nobody drains (every
@@ -564,7 +683,7 @@ function tensorActive(body: RigidBody, options: RigidStepOptions): boolean {
 /** (r × n)ᵀ I⁻¹ (r × n) for the body's active inertia. */
 function inertiaFactor(body: RigidBody, options: RigidStepOptions, rn: [number, number, number]): number {
   if (tensorActive(body, options)) {
-    return obbInertiaFactor(body.shape as RigidObb, body.quat, body.invInertiaAxis as [number, number, number], rn);
+    return obbInertiaFactor(shapeInertiaFrame(body.shape as RigidShape), body.quat, body.invInertiaAxis as [number, number, number], rn);
   }
   return (rn[0] * rn[0] + rn[1] * rn[1] + rn[2] * rn[2]) * body.invInertia;
 }
@@ -641,19 +760,42 @@ export function createRigidSolver(
      *  orientation from its build-time value. 0 / absent =
      *  no limit. Read only while jointAnchors is true. */
     jointAngleLimitRad?: number;
+    /** Authored joints (U3-4 stage 1, α0): parsed definitions
+     *  from the gpgpuRigidJointAuthored key (via resolveRigid).
+     *  Each is built only while both endpoints still resolve —
+     *  the body at the recorded index whose centroid and radius
+     *  still match the recorded identity; a cut reference
+     *  builds nothing and is never re-resolved against another
+     *  body (J-16). Authored joints are built whenever the list
+     *  is non-empty — the authoring key is itself the opt-in —
+     *  independent of jointEnabled, which keeps governing the
+     *  adjacency-generated joints verbatim. Absent / empty
+     *  builds the legacy solver verbatim. */
+    jointAuthored?: RigidJointAuthoredSpec[];
     /** OBB shapes (Phase 20 stage 1): while true, each body
      *  carries the OBB fitted to its cell points. Absent/false
      *  builds no shapes at all (legacy state shape). */
     convexEnabled?: boolean;
+    /** Shape kind built while convexEnabled (U3-2, U-05's
+     *  enumeration arm): 'obb' (the default, Phase 20 verbatim)
+     *  or 'hull' (convex hulls; a body whose hull cannot be
+     *  built carries null and falls back to the sphere). */
+    convexShape?: 'obb' | 'hull';
+    /** Provenance of the cell table (U3-2 stage 1, U-10 /
+     *  U-12): when given, the build validates the table
+     *  against the FractureCellData contract and records the
+     *  three-layer budget collation on the state
+     *  (observation only — the build itself is unchanged). */
+    generationSource?: RigidTableSource;
   },
 ): RigidSolverState {
   const n = Math.min(cells.bodyCount, RIGID_BODY_MAX);
   const bodies: RigidBody[] = [];
-  // OBB fits (Phase 20 stage 1): computed once here, only while
-  // the Convex key is on — the fit is a pure function of the
-  // cell table (lib/rigidObb.ts), so a rebuild reproduces the
-  // same shapes bit for bit.
-  const obbs = options.convexEnabled ? buildObbsForCells(cells) : null;
+  // Shape fits (Phase 20 stage 1; hull arm U3-2): computed
+  // once here, only while the Convex key is on — the fit is a
+  // pure function of the cell table (lib/rigidObb.ts), so a
+  // rebuild reproduces the same shapes bit for bit.
+  const shapes = options.convexEnabled ? buildShapesForCells(cells, options.convexShape ?? 'obb') : null;
   for (let i = 0; i < n; i++) {
     const radius = Math.max(0.001, cells.radii[i] ?? 0.001);
     const mass = Math.max(1, cells.cellCounts[i] ?? 1);
@@ -670,11 +812,15 @@ export function createRigidSolver(
       sleeping: !!options.startSleeping,
       sleepTimer: 0,
       impactDeltaV: 0,
-      ...(obbs ? { shape: obbs[i] ?? null } : {}),
+      ...(shapes ? { shape: shapes[i] ?? null } : {}),
       // Box inertia (Round 84 gap 6, stage 1): derived from the
       // same fit, stored alongside the shape. Inert data until
-      // the Convex Inertia step option reads it.
-      ...(obbs && obbs[i] ? { invInertiaAxis: invAxisOf(obbs[i] as RigidObb, mass) } : {}),
+      // the Convex Inertia step option reads it. U3-2 (U-06):
+      // a hull body takes the SAME box inertia through its
+      // stored same-cloud OBB fit (shapeInertiaFrame) — for an
+      // OBB body the frame is the shape itself, so the legacy
+      // values are bit-identical.
+      ...(shapes && shapes[i] ? { invInertiaAxis: invAxisOf(shapeInertiaFrame(shapes[i] as RigidShape), mass) } : {}),
     });
   }
   const restDist = new Float32Array(RIGID_BODY_MAX * RIGID_BODY_MAX);
@@ -755,7 +901,113 @@ export function createRigidSolver(
       }
     }
   }
-  return { bodies, bonds, joints, restDist, accumulator: 0, time: 0, contactKeys: new Set(), pendingContactEvents: [], scratch: createRigidSolverScratch() };
+  // Authored joints (U3-4 stage 1, α0): the common path the
+  // two existing forms ride on. Each definition resolves its
+  // endpoints against THIS build's bodies — the index first,
+  // then the recorded identity (centroid + bounding radius).
+  // A body that moved, changed, or vanished cuts the
+  // reference: the joint is not built, and no other body is
+  // ever substituted (J-16: cut, never re-resolve). A pair
+  // already bound — by the adjacency generation above or by
+  // an earlier authored definition — is not bound twice.
+  // Physical parameters come from the shared joint options,
+  // exactly as for the generated joints (α0 carries no
+  // per-joint values).
+  if (options.jointAuthored && options.jointAuthored.length > 0) {
+    const boundPairs = new Set<number>();
+    for (const j of joints) boundPairs.add(j.a * RIGID_BODY_MAX + j.b);
+    const resolveEndpoint = (ref: RigidJointEndpointRef): number => {
+      if (ref.index >= n) return -1;
+      const body = bodies[ref.index];
+      if (Math.abs(body.pos[0] - ref.centroid[0]) > RIGID_JOINT_ENDPOINT_EPS
+        || Math.abs(body.pos[1] - ref.centroid[1]) > RIGID_JOINT_ENDPOINT_EPS
+        || Math.abs(body.pos[2] - ref.centroid[2]) > RIGID_JOINT_ENDPOINT_EPS
+        || Math.abs(body.radius - ref.radius) > RIGID_JOINT_ENDPOINT_EPS) return -1;
+      return ref.index;
+    };
+    for (const spec of options.jointAuthored) {
+      const a = resolveEndpoint(spec.a);
+      const b = resolveEndpoint(spec.b);
+      if (a < 0 || b < 0 || a === b) continue;
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      const pairKey = lo * RIGID_BODY_MAX + hi;
+      if (boundPairs.has(pairKey)) continue;
+      boundPairs.add(pairKey);
+      const bodyA = bodies[a];
+      const bodyB = bodies[b];
+      const dx = bodyB.pos[0] - bodyA.pos[0];
+      const dy = bodyB.pos[1] - bodyA.pos[1];
+      const dz = bodyB.pos[2] - bodyA.pos[2];
+      const d = Math.hypot(dx, dy, dz);
+      joints.push({
+        a,
+        b,
+        restLength: Math.max(d, 0.001),
+        compliance: Math.max(0, options.jointCompliance ?? 0),
+        breakThreshold: Math.max(0, options.jointBreakThreshold ?? 0),
+        lambda: 0,
+        alive: true,
+        // Anchored form: the same shared-midpoint construction
+        // as the generated anchored joints above.
+        ...(spec.form === 'anchor' ? {
+          anchorA: [dx / 2, dy / 2, dz / 2] as [number, number, number],
+          anchorB: [-dx / 2, -dy / 2, -dz / 2] as [number, number, number],
+          anchorRest: 0,
+          restRelQuat: [0, 0, 0, 1] as [number, number, number, number],
+          angleLimitRad: Math.max(0, options.jointAngleLimitRad ?? 0),
+        } : {}),
+        // Hinge form (U3-4 stage 2): the anchor fields carry
+        // the AUTHORED local attach points (not the shared
+        // midpoint) with rest 0 — the points are bound to
+        // coincide — and the local axes ride along,
+        // normalised. No restRelQuat / angleLimitRad: the
+        // hinge leaves rotation about the common axis free,
+        // and an angle limit about it is a separate contract.
+        ...(spec.form === 'hinge' ? {
+          anchorA: [...(spec.attachA as [number, number, number])] as [number, number, number],
+          anchorB: [...(spec.attachB as [number, number, number])] as [number, number, number],
+          anchorRest: 0,
+          hingeAxisA: normalizeVec3(spec.axisA as [number, number, number]),
+          hingeAxisB: normalizeVec3(spec.axisB as [number, number, number]),
+          hingeLambda: [0, 0, 0] as [number, number, number],
+          hingeLambdaAngle: 0,
+        } : {}),
+      });
+    }
+  }
+  const state: RigidSolverState = { bodies, bonds, joints, restDist, accumulator: 0, time: 0, contactKeys: new Set(), pendingContactEvents: [], scratch: createRigidSolverScratch() };
+  if (options.generationSource) {
+    // U3-2 stage 1 (U-10 / U-02): contract validation +
+    // three-layer budget collation, recorded on the state.
+    // Observation only: the verdict never feeds back into the
+    // build or the physics. A contract refusal is recorded in
+    // the notes rather than thrown — the builders' own gates
+    // remain the enforcement points.
+    const verdict = validateFractureCellData(cells);
+    const kinds = new Set<RigidShapeKind>();
+    let maxSupportLoss = 0;
+    for (const body of bodies) {
+      if (!body.shape) kinds.add('sphere');
+      else if (isRigidHull(body.shape)) {
+        kinds.add(body.shape.approximate ? 'hull-approx' : 'hull');
+        if (body.shape.supportLossBound > maxSupportLoss) maxSupportLoss = body.shape.supportLossBound;
+      } else kinds.add('obb');
+    }
+    const observation = collateRigidBudget({
+      operation: 'rigid-solver-build',
+      source: options.generationSource,
+      shapeKinds: [...kinds],
+      bodyCount: n,
+      maxSupportLoss,
+      countingRuleVersion: 'fracture-cell-table-v1',
+    });
+    if (!verdict.ok) {
+      observation.notes.push(`contract: ${verdict.reason} — ${verdict.detail}`);
+    }
+    state.budgetObservation = observation;
+  }
+  return state;
 }
 
 // ── Stepping ──
@@ -1122,8 +1374,8 @@ function substep(state: RigidSolverState, h: number, options: RigidStepOptions):
         const normal: [number, number, number] = hf
           ? rigidHeightfieldNormal(hf, body.pos[0], body.pos[2])
           : [0, 1, 0];
-        const placed = placeObb(body.shape, body.pos, body.quat);
-        const support = obbSupportPoint(placed, [-normal[0], -normal[1], -normal[2]]);
+        const placed = placeShape(body.shape, body.pos, body.quat);
+        const support = shapeSupportPoint(placed, [-normal[0], -normal[1], -normal[2]]);
         const floorDist = support[1] - groundY;
         if (floorDist < 0) {
           body.pos[1] -= floorDist;
@@ -1189,8 +1441,8 @@ function substep(state: RigidSolverState, h: number, options: RigidStepOptions):
       if (body.sleeping) continue;
       for (const box of statics) {
         if (options.convexEnabled && body.shape) {
-          const placed = placeObb(body.shape, body.pos, body.quat);
-          const contact = obbSatContact(placed, box);
+          const placed = placeShape(body.shape, body.pos, body.quat);
+          const contact = shapeSatContact(placed, box);
           if (!contact.hit) continue;
           // The SAT normal runs body -> box; the push-out is its
           // negation (the direction the body must move).
@@ -1206,7 +1458,7 @@ function substep(state: RigidSolverState, h: number, options: RigidStepOptions):
           // (measured in the phase49 diagnosis).
           applyContactImpulse(state, i, -1,
             [-contact.normal[0], -contact.normal[1], -contact.normal[2]] as [number, number, number],
-            obbSupportPoint(placed, contact.normal), options);
+            shapeSupportPoint(placed, contact.normal), options);
           touching.add(i * CONTACT_STRIDE + RIGID_BODY_MAX);
         } else {
           const contact = sphereObbContact(body.pos, body.radius, box);
@@ -1268,14 +1520,14 @@ function substep(state: RigidSolverState, h: number, options: RigidStepOptions):
         // bookkeeping / waking all ride the existing code).
         // Pairs where either body lacks a shape stay on the
         // sphere path below, deliberately: a null shape means
-        // the OBB fit failed for that cell (its point cloud
+        // the shape fit failed for that cell (its point cloud
         // always exists), and the sphere is its documented
         // fallback.
         const sphereSum = a.radius + b.radius;
         if (d2 === 0 || (d2 >= target * target && d2 >= sphereSum * sphereSum)) continue;
-        const contact = obbSatContact(
-          placeObb(a.shape, a.pos, a.quat),
-          placeObb(b.shape, b.pos, b.quat),
+        const contact = shapeSatContact(
+          placeShape(a.shape, a.pos, a.quat),
+          placeShape(b.shape, b.pos, b.quat),
         );
         if (!contact.hit) continue;
         const invSum = (a.sleeping ? 0 : a.invMass) + (b.sleeping ? 0 : b.invMass);
@@ -1437,7 +1689,15 @@ function substep(state: RigidSolverState, h: number, options: RigidStepOptions):
         wakeBody(state, joint.b);
       }
     }
-    for (const joint of state.joints) joint.lambda = 0;
+    for (const joint of state.joints) {
+      joint.lambda = 0;
+      // Hinge accumulators (U3-4 stage 2) share the per-substep
+      // reset; the fields are absent on every other joint form.
+      if (joint.hingeLambda) {
+        joint.hingeLambda[0] = 0; joint.hingeLambda[1] = 0; joint.hingeLambda[2] = 0;
+      }
+      if (joint.hingeLambdaAngle !== undefined) joint.hingeLambdaAngle = 0;
+    }
     for (let iter = 0; iter < 2; iter++) {
       for (const joint of state.joints) {
         if (!joint.alive) continue;
@@ -1617,7 +1877,7 @@ function applyImpulse(
   const ty = r[2] * jx - r[0] * jz;
   const tz = r[0] * jy - r[1] * jx;
   if (tensorActive(body, options)) {
-    const dw = obbInertiaResponse(body.shape as RigidObb, body.quat, body.invInertiaAxis as [number, number, number], [tx, ty, tz]);
+    const dw = obbInertiaResponse(shapeInertiaFrame(body.shape as RigidShape), body.quat, body.invInertiaAxis as [number, number, number], [tx, ty, tz]);
     body.angVel[0] += dw[0];
     body.angVel[1] += dw[1];
     body.angVel[2] += dw[2];
@@ -1688,6 +1948,13 @@ function solveBond(state: RigidSolverState, bond: RigidBond): void {
  * like the glue weld — velocities are not reconstructed.
  */
 function solveJoint(state: RigidSolverState, joint: RigidJoint, h: number, options: RigidStepOptions): void {
+  // Hinge joints (U3-4 stage 2) take the hinge path — they
+  // carry anchor fields too (the authored attach points), so
+  // this dispatch must come first.
+  if (joint.hingeAxisA && joint.hingeAxisB) {
+    solveJointHinge(state, joint, h, options);
+    return;
+  }
   // Anchored joints (UE5 #35 G-C) take the anchor-point path;
   // centre joints run the legacy body below verbatim.
   if (joint.anchorA && joint.anchorB) {
@@ -1725,7 +1992,7 @@ function angularResponse(
   v: [number, number, number],
 ): [number, number, number] {
   if (tensorActive(body, options)) {
-    return obbInertiaResponse(body.shape as RigidObb, body.quat, body.invInertiaAxis as [number, number, number], v);
+    return obbInertiaResponse(shapeInertiaFrame(body.shape as RigidShape), body.quat, body.invInertiaAxis as [number, number, number], v);
   }
   return [v[0] * body.invInertia, v[1] * body.invInertia, v[2] * body.invInertia];
 }
@@ -1740,7 +2007,7 @@ function rotationalWeight(
 ): number {
   if (body.sleeping) return 0;
   if (tensorActive(body, options)) {
-    return obbInertiaFactor(body.shape as RigidObb, body.quat, body.invInertiaAxis as [number, number, number], v);
+    return obbInertiaFactor(shapeInertiaFrame(body.shape as RigidShape), body.quat, body.invInertiaAxis as [number, number, number], v);
   }
   return (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * body.invInertia;
 }
@@ -1824,6 +2091,199 @@ function solveJointAnchored(state: RigidSolverState, joint: RigidJoint, h: numbe
   if (!b.sleeping) {
     const dw = angularResponse(b, options, rnB);
     applyRotationDelta(b, [dl * dw[0], dl * dw[1], dl * dw[2]]);
+  }
+}
+
+/** K_i(v) for one body of the hinge point constraint: the
+ *  generalised inverse mass applied to v,
+ *    K_i(v) = w_i · v + [r_i×] I_i⁻¹ [r_i×]ᵀ v
+ *           = w_i · v − r_i × I_i⁻¹ (r_i × v),
+ *  with w_i the inverse mass (0 while the body sleeps, when
+ *  the rotational term is skipped as well — a sleeping body
+ *  counts as infinite mass, the solveJointAnchored rule). */
+function hingePointK(
+  body: RigidBody,
+  invMass: number,
+  r: [number, number, number],
+  options: RigidStepOptions,
+  v: [number, number, number],
+): [number, number, number] {
+  const out: [number, number, number] = [invMass * v[0], invMass * v[1], invMass * v[2]];
+  if (body.sleeping) return out;
+  const rv: [number, number, number] = [
+    r[1] * v[2] - r[2] * v[1],
+    r[2] * v[0] - r[0] * v[2],
+    r[0] * v[1] - r[1] * v[0],
+  ];
+  const irv = angularResponse(body, options, rv);
+  out[0] -= r[1] * irv[2] - r[2] * irv[1];
+  out[1] -= r[2] * irv[0] - r[0] * irv[2];
+  out[2] -= r[0] * irv[1] - r[1] * irv[0];
+  return out;
+}
+
+/**
+ * One XPBD iteration for a HINGE joint (U3-4 stage 2 — the
+ * third authored form, beyond the two distance forms). Two
+ * constraints, both position-level like the other joint
+ * paths, both fed by Δλ from the shared xpbdDeltaLambda with
+ * α̃ from the joint's compliance (J-14):
+ *
+ * 1. The attach points coincide: C = pB − pA as a VECTOR
+ *    (p = pos + R · anchorLocal over the authored attach
+ *    points in anchorA/anchorB). Unlike the anchored distance
+ *    path, no component of the offset is left free — in
+ *    particular the points may not slide along the hinge
+ *    axis. Δλ is a vector, solved against the full 3×3
+ *    generalised inverse mass K = Σ_i K_i (built column by
+ *    column through angularResponse), with the accumulated
+ *    vector λ in hingeLambda — the vector form of the
+ *    anchored path's scalar solve. A singular K (no mobile
+ *    mass in some direction) skips the point part for this
+ *    iteration.
+ *
+ * 2. The local axes stay parallel: the world axes
+ *    uA = R_A · hingeAxisA and uB = R_B · hingeAxisB must
+ *    remain the same UNDIRECTED line (the declared hinge
+ *    contract), so the misalignment is the angle between the
+ *    lines, φ = atan2(|uA × uB|, |uA · uB|) ∈ [0, π/2], and
+ *    the correction turns both bodies about the error axis
+ *    m̂ = ±(uA × uB)/|uA × uB| (signed so it points from uA
+ *    toward uB's line), split by the rotational weights
+ *    about m̂ through Δλ — the solveJointAngleLimit split
+ *    rule in XPBD form, with the accumulated λ in
+ *    hingeLambdaAngle. Neither constraint has a component
+ *    along the common axis, so rotation about it stays
+ *    exactly free.
+ *
+ * Degenerate input is never repaired by substitution: a
+ * zero-length world axis (a hand-built joint carrying a
+ * degenerate local axis) skips the alignment part, and no
+ * world axis or other body is ever borrowed (H5).
+ */
+function solveJointHinge(state: RigidSolverState, joint: RigidJoint, h: number, options: RigidStepOptions): void {
+  const a = state.bodies[joint.a];
+  const b = state.bodies[joint.b];
+  const invA = a.sleeping ? 0 : a.invMass;
+  const invB = b.sleeping ? 0 : b.invMass;
+  const anchorA = joint.anchorA as [number, number, number];
+  const anchorB = joint.anchorB as [number, number, number];
+  const rA = quatRotate(a.quat, anchorA);
+  const rB = quatRotate(b.quat, anchorB);
+  const alphaTilde = xpbdAlphaTilde(joint.compliance, h);
+  const lambda = joint.hingeLambda ?? (joint.hingeLambda = [0, 0, 0]);
+
+  // ── 1. Attach points coincide (vector constraint) ──
+  const c: [number, number, number] = [
+    (b.pos[0] + rB[0]) - (a.pos[0] + rA[0]),
+    (b.pos[1] + rB[1]) - (a.pos[1] + rA[1]),
+    (b.pos[2] + rB[2]) - (a.pos[2] + rA[2]),
+  ];
+  if (c[0] !== 0 || c[1] !== 0 || c[2] !== 0) {
+    // K's columns: the operator applied to each basis vector.
+    const cols: [number, number, number][] = [];
+    let singular = false;
+    for (let k = 0; k < 3; k++) {
+      const e: [number, number, number] = [0, 0, 0];
+      e[k] = 1;
+      const ka = hingePointK(a, invA, rA, options, e);
+      const kb = hingePointK(b, invB, rB, options, e);
+      cols.push([ka[0] + kb[0], ka[1] + kb[1], ka[2] + kb[2]]);
+    }
+    // M = K + α̃·I; solve M·Δλ = −(C + α̃·λ) by Cramer's rule.
+    const m00 = cols[0][0] + alphaTilde; const m10 = cols[0][1]; const m20 = cols[0][2];
+    const m01 = cols[1][0]; const m11 = cols[1][1] + alphaTilde; const m21 = cols[1][2];
+    const m02 = cols[2][0]; const m12 = cols[2][1]; const m22 = cols[2][2] + alphaTilde;
+    const rhs: [number, number, number] = [
+      -(c[0] + alphaTilde * lambda[0]),
+      -(c[1] + alphaTilde * lambda[1]),
+      -(c[2] + alphaTilde * lambda[2]),
+    ];
+    const det = m00 * (m11 * m22 - m12 * m21)
+      - m01 * (m10 * m22 - m12 * m20)
+      + m02 * (m10 * m21 - m11 * m20);
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-12) singular = true;
+    if (!singular) {
+      const dl: [number, number, number] = [
+        (rhs[0] * (m11 * m22 - m12 * m21) - m01 * (rhs[1] * m22 - m12 * rhs[2]) + m02 * (rhs[1] * m21 - m11 * rhs[2])) / det,
+        (m00 * (rhs[1] * m22 - m12 * rhs[2]) - rhs[0] * (m10 * m22 - m12 * m20) + m02 * (m10 * rhs[2] - rhs[1] * m20)) / det,
+        (m00 * (m11 * rhs[2] - rhs[1] * m21) - m01 * (m10 * rhs[2] - rhs[1] * m20) + rhs[0] * (m10 * m21 - m11 * m20)) / det,
+      ];
+      if (Number.isFinite(dl[0]) && Number.isFinite(dl[1]) && Number.isFinite(dl[2])) {
+        lambda[0] += dl[0]; lambda[1] += dl[1]; lambda[2] += dl[2];
+        // Linear parts: Δx_a = −w_a · Δλ, Δx_b = +w_b · Δλ.
+        a.pos[0] -= invA * dl[0]; a.pos[1] -= invA * dl[1]; a.pos[2] -= invA * dl[2];
+        b.pos[0] += invB * dl[0]; b.pos[1] += invB * dl[1]; b.pos[2] += invB * dl[2];
+        // Rotational parts: Δθ_a = I⁻¹(−(rA × Δλ)),
+        // Δθ_b = I⁻¹(+(rB × Δλ)).
+        if (!a.sleeping) {
+          const cr: [number, number, number] = [
+            rA[1] * dl[2] - rA[2] * dl[1],
+            rA[2] * dl[0] - rA[0] * dl[2],
+            rA[0] * dl[1] - rA[1] * dl[0],
+          ];
+          const dw = angularResponse(a, options, [-cr[0], -cr[1], -cr[2]]);
+          applyRotationDelta(a, dw);
+        }
+        if (!b.sleeping) {
+          const cr: [number, number, number] = [
+            rB[1] * dl[2] - rB[2] * dl[1],
+            rB[2] * dl[0] - rB[0] * dl[2],
+            rB[0] * dl[1] - rB[1] * dl[0],
+          ];
+          const dw = angularResponse(b, options, cr);
+          applyRotationDelta(b, dw);
+        }
+      }
+    }
+  }
+
+  // ── 2. Local axes stay parallel (rotations only) ──
+  const uAraw = quatRotate(a.quat, joint.hingeAxisA as [number, number, number]);
+  const uBraw = quatRotate(b.quat, joint.hingeAxisB as [number, number, number]);
+  const lenA = Math.hypot(uAraw[0], uAraw[1], uAraw[2]);
+  const lenB = Math.hypot(uBraw[0], uBraw[1], uBraw[2]);
+  if (lenA > 1e-12 && lenB > 1e-12) {
+    const uA: [number, number, number] = [uAraw[0] / lenA, uAraw[1] / lenA, uAraw[2] / lenA];
+    const uB: [number, number, number] = [uBraw[0] / lenB, uBraw[1] / lenB, uBraw[2] / lenB];
+    const ex = uA[1] * uB[2] - uA[2] * uB[1];
+    const ey = uA[2] * uB[0] - uA[0] * uB[2];
+    const ez = uA[0] * uB[1] - uA[1] * uB[0];
+    const sinPhi = Math.hypot(ex, ey, ez);
+    if (sinPhi > 1e-9) {
+      const dot = uA[0] * uB[0] + uA[1] * uB[1] + uA[2] * uB[2];
+      const phi = Math.atan2(sinPhi, Math.abs(dot));
+      if (phi > 0) {
+        // The error axis, signed so that turning A about +m̂
+        // moves uA toward uB's LINE (toward −uB when the
+        // authored axes are antiparallel).
+        const s = dot < 0 ? -1 : 1;
+        const m: [number, number, number] = [
+          (s * ex) / sinPhi, (s * ey) / sinPhi, (s * ez) / sinPhi,
+        ];
+        const wA = rotationalWeight(a, options, m);
+        const wB = rotationalWeight(b, options, m);
+        const wSum = wA + wB;
+        if (wSum > 0) {
+          const lambdaAngle = joint.hingeLambdaAngle ?? 0;
+          const dl = xpbdDeltaLambda(phi, lambdaAngle, alphaTilde, wSum);
+          joint.hingeLambdaAngle = lambdaAngle + dl;
+          if (dl !== 0) {
+            // Δθ_a = Δλ · I⁻¹(−m̂), Δθ_b = Δλ · I⁻¹(+m̂):
+            // with Δλ < 0 for φ > 0, A turns toward B's axis
+            // line and B toward A's.
+            if (!a.sleeping) {
+              const dw = angularResponse(a, options, m);
+              applyRotationDelta(a, [-dl * dw[0], -dl * dw[1], -dl * dw[2]]);
+            }
+            if (!b.sleeping) {
+              const dw = angularResponse(b, options, m);
+              applyRotationDelta(b, [dl * dw[0], dl * dw[1], dl * dw[2]]);
+            }
+          }
+        }
+      }
+    }
   }
 }
 
@@ -2101,6 +2561,157 @@ function parseRigidStaticBoxesUncached(json: unknown): RigidObb[] {
   return out;
 }
 
+/** Max authored joints a scene may carry (U3-4 stage 1, α0;
+ *  the XPBD goals' 512 is the precedent for authored lists). */
+export const RIGID_JOINT_AUTHORED_MAX = 512;
+
+// Single-entry memo for parseRigidJointAuthored (the static
+// boxes' HOTSPOT-25 shape): the input is an immutable config
+// string, so caching by string value is exact. Callers treat
+// the result as read-only, so sharing the array across frames
+// changes no value.
+let authoredJointsCacheKey: string | null = null;
+let authoredJointsCacheValue: RigidJointAuthoredSpec[] = [];
+
+/**
+ * Parse the gpgpuRigidJointAuthored config string (U3-4 stage
+ * 1, α0): a JSON array of authored E1 joints, each
+ * `{ a: {i, p, r}, b: {i, p, r}, form? }` — `i` the body index,
+ * `p` the authoring-time centroid, `r` the bounding radius
+ * (together the endpoint identity, J-16), `form` 'centre'
+ * (the default) or 'anchor'. Sanitised in the established
+ * JSON-key style (the static boxes' shape): a non-string /
+ * empty / unparsable / non-array value yields [], and each
+ * entry is validated on its own — a bad endpoint, an unknown
+ * form, or a self pair drops that entry, never the whole
+ * list. A pair already listed (in either order) drops too:
+ * the first definition wins, so the parsed list never binds
+ * a pair twice.
+ *
+ * Stage 2: `form: 'hinge'` additionally requires the four
+ * hinge fields `attachA` / `axisA` / `attachB` / `axisB`
+ * (finite 3-vectors; the axes non-zero). A hinge entry
+ * missing any of them, or carrying a zero axis, drops like
+ * any other malformed entry — a degenerate axis is never
+ * repaired downstream.
+ */
+export function parseRigidJointAuthored(json: unknown): RigidJointAuthoredSpec[] {
+  if (typeof json === 'string' && json !== '' && json === authoredJointsCacheKey) {
+    return authoredJointsCacheValue;
+  }
+  const parsed = parseRigidJointAuthoredUncached(json);
+  if (typeof json === 'string' && json !== '') {
+    authoredJointsCacheKey = json;
+    authoredJointsCacheValue = parsed;
+  }
+  return parsed;
+}
+
+function parseRigidJointAuthoredUncached(json: unknown): RigidJointAuthoredSpec[] {
+  if (typeof json !== 'string' || json === '') return [];
+  let raw: unknown;
+  try { raw = JSON.parse(json); } catch { return []; }
+  if (!Array.isArray(raw)) return [];
+  const endpoint = (v: unknown): RigidJointEndpointRef | null => {
+    if (!v || typeof v !== 'object') return null;
+    const rec = v as Record<string, unknown>;
+    if (typeof rec.i !== 'number' || !Number.isInteger(rec.i) || rec.i < 0) return null;
+    if (!Array.isArray(rec.p) || rec.p.length !== 3
+      || !rec.p.every((x) => typeof x === 'number' && Number.isFinite(x))) return null;
+    if (typeof rec.r !== 'number' || !Number.isFinite(rec.r) || rec.r <= 0) return null;
+    return {
+      index: rec.i,
+      centroid: [rec.p[0] as number, rec.p[1] as number, rec.p[2] as number],
+      radius: rec.r,
+    };
+  };
+  const vec3 = (v: unknown): [number, number, number] | null => {
+    if (!Array.isArray(v) || v.length !== 3
+      || !v.every((x) => typeof x === 'number' && Number.isFinite(x))) return null;
+    return [v[0] as number, v[1] as number, v[2] as number];
+  };
+  const out: RigidJointAuthoredSpec[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (out.length >= RIGID_JOINT_AUTHORED_MAX) break;
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const a = endpoint(rec.a);
+    const b = endpoint(rec.b);
+    if (!a || !b) continue;
+    if (a.index === b.index) continue;
+    const form = rec.form === undefined ? 'centre' : rec.form;
+    if (form !== 'centre' && form !== 'anchor' && form !== 'hinge') continue;
+    const lo = Math.min(a.index, b.index);
+    const hi = Math.max(a.index, b.index);
+    const pairKey = `${lo}:${hi}`;
+    if (seen.has(pairKey)) continue;
+    if (form === 'hinge') {
+      // Hinge entries carry their attach points and axes; any
+      // missing field or a zero axis drops the entry (the
+      // solver never substitutes a world axis or another
+      // body's axis for a degenerate one).
+      const attachA = vec3(rec.attachA);
+      const axisA = vec3(rec.axisA);
+      const attachB = vec3(rec.attachB);
+      const axisB = vec3(rec.axisB);
+      if (!attachA || !axisA || !attachB || !axisB) continue;
+      if (axisA[0] === 0 && axisA[1] === 0 && axisA[2] === 0) continue;
+      if (axisB[0] === 0 && axisB[1] === 0 && axisB[2] === 0) continue;
+      seen.add(pairKey);
+      out.push({ a, b, form, attachA, axisA, attachB, axisB });
+      continue;
+    }
+    seen.add(pairKey);
+    out.push({ a, b, form: form as 'centre' | 'anchor' });
+  }
+  return out;
+}
+
+/**
+ * Serialise authored joints back to the config-string form
+ * (U3-4 stage 1, α0): fixed key order, so a parse/serialize
+ * round trip is byte-stable; an empty list serialises to the
+ * default '' (no authored joints).
+ */
+export function serializeRigidJointAuthored(specs: readonly RigidJointAuthoredSpec[]): string {
+  if (specs.length === 0) return '';
+  return JSON.stringify(specs.map((s) => ({
+    a: { i: s.a.index, p: [s.a.centroid[0], s.a.centroid[1], s.a.centroid[2]], r: s.a.radius },
+    b: { i: s.b.index, p: [s.b.centroid[0], s.b.centroid[1], s.b.centroid[2]], r: s.b.radius },
+    form: s.form,
+    // Hinge entries (U3-4 stage 2) carry their attach points
+    // and axes after the form, in the same fixed order.
+    ...(s.form === 'hinge' ? {
+      attachA: [...(s.attachA as [number, number, number])],
+      axisA: [...(s.axisA as [number, number, number])],
+      attachB: [...(s.attachB as [number, number, number])],
+      axisB: [...(s.axisB as [number, number, number])],
+    } : {}),
+  })));
+}
+
+/** The Convex key's enumerated value (U3-2, U-05). The stored
+ *  config value may be a legacy boolean (saved presets from
+ *  before the enumeration) or one of these strings. */
+export type RigidConvexMode = 'off' | 'obb' | 'hull';
+
+/**
+ * The single conversion from the stored Convex key value to
+ * the enumerated mode (U-05's compatibility conversion):
+ * legacy `true` → 'obb' (the only shape kind that existed
+ * when the value was written), 'obb' / 'hull' pass through,
+ * and everything else — false, 'off', undefined, unknown
+ * strings — is 'off'. The default stays the legacy behaviour:
+ * an untouched config resolves to 'off', and a legacy `true`
+ * keeps building OBBs exactly as before.
+ */
+export function normalizeRigidConvexMode(value: unknown): RigidConvexMode {
+  if (value === true || value === 'obb') return 'obb';
+  if (value === 'hull') return 'hull';
+  return 'off';
+}
+
 export interface RigidResolved {
   /** Master switch: the Enabled key. Everything else is inert while false. */
   active: boolean;
@@ -2137,6 +2748,11 @@ export interface RigidResolved {
   /** Angle limit for anchored joints, radians (UE5 #35 G-C):
    *  0 = no limit. */
   jointAngleLimitRad: number;
+  /** Authored joints (U3-4 stage 1, α0): the parsed
+   *  gpgpuRigidJointAuthored key. Empty = no authored joints
+   *  (the key itself is the opt-in; the default '' parses to
+   *  []). */
+  jointAuthored: RigidJointAuthoredSpec[];
   /** Stress break (Phase 20 stage 1): while true the step runs
    *  the stress / propagation breaking instead of the legacy
    *  strain / impact conditions. */
@@ -2146,6 +2762,12 @@ export interface RigidResolved {
   /** OBB shape collision (Phase 20 stage 1): bodies are built
    *  with fitted OBB shapes and the step uses them while true. */
   convexEnabled: boolean;
+  /** Shape kind behind convexEnabled (U3-2, U-05: the Convex
+   *  key enumerated). 'off' ⇔ convexEnabled false; 'obb' is
+   *  the legacy Phase 20 behaviour; 'hull' builds convex
+   *  hulls. The key's stored value may be a legacy boolean —
+   *  normalizeRigidConvexMode is the single conversion. */
+  convexMode: RigidConvexMode;
   /** OBB box inertia (Round 84 gap 6, stage 1): while true
    *  (AND convexEnabled), shaped bodies answer angular
    *  responses with the box inertia tensor. */
@@ -2209,9 +2831,11 @@ export function resolveRigid(config: ParticleConfig): RigidResolved {
     jointAngleLimitRad: (Number.isFinite(config.gpgpuRigidJointAngleLimitDeg)
       ? Math.max(0, Math.min(180, config.gpgpuRigidJointAngleLimitDeg as number))
       : 0) * (Math.PI / 180),
+    jointAuthored: parseRigidJointAuthored(config.gpgpuRigidJointAuthored),
     stressBreakEnabled: !!config.gpgpuRigidStressBreakEnabled,
     stressPropagation: Math.max(0, Math.min(1, config.gpgpuRigidStressPropagation ?? 0.5)),
-    convexEnabled: !!config.gpgpuRigidConvexEnabled,
+    convexEnabled: normalizeRigidConvexMode(config.gpgpuRigidConvexEnabled) !== 'off',
+    convexMode: normalizeRigidConvexMode(config.gpgpuRigidConvexEnabled),
     convexInertia: !!config.gpgpuRigidConvexInertia,
     forceEnabled: !!config.gpgpuRigidForceEnabled,
     forceSource: typeof config.gpgpuRigidForceSource === 'string' ? config.gpgpuRigidForceSource : 'curl',

@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "87710b3093794b08bec1bbdb5201bf8642179433e7f6593d78dcc2ba3fa1dd41",
-  "keyCount": 2057,
+  "fingerprint": "5379a084e1f01c4461326a98aed80ef540ec59b71e8c3416bbb52e58fafd9f3f",
+  "keyCount": 2070,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -700,6 +700,7 @@
     "gpgpuNBodySampleCount",
     "gpgpuNBodySoftening",
     "gpgpuNBodyStrength",
+    "gpgpuNBodyTreeMode",
     "gpgpuNamedLists",
     "gpgpuNeuralMaterialEnabled",
     "gpgpuNeuralMaterials",
@@ -896,6 +897,7 @@
     "gpgpuRigidGlueStrength",
     "gpgpuRigidJointAnchorEnabled",
     "gpgpuRigidJointAngleLimitDeg",
+    "gpgpuRigidJointAuthored",
     "gpgpuRigidJointBreakThreshold",
     "gpgpuRigidJointCompliance",
     "gpgpuRigidJointEnabled",
@@ -1199,7 +1201,13 @@
     "gpgpuWellSpread",
     "gpgpuWellStrength",
     "gpgpuWhitewaterAmount",
+    "gpgpuWhitewaterBubbleAmount",
+    "gpgpuWhitewaterBubbleEnabled",
+    "gpgpuWhitewaterBubbleLife",
+    "gpgpuWhitewaterBubbleSize",
+    "gpgpuWhitewaterBubbleThreshold",
     "gpgpuWhitewaterEnabled",
+    "gpgpuWhitewaterGroupsEnabled",
     "gpgpuWhitewaterLife",
     "gpgpuWhitewaterMistAmount",
     "gpgpuWhitewaterMistEnabled",
@@ -1213,6 +1221,11 @@
     "gpgpuWhitewaterSplashLife",
     "gpgpuWhitewaterSplashSize",
     "gpgpuWhitewaterSplashThreshold",
+    "gpgpuWhitewaterSprayAmount",
+    "gpgpuWhitewaterSprayEnabled",
+    "gpgpuWhitewaterSprayLife",
+    "gpgpuWhitewaterSpraySize",
+    "gpgpuWhitewaterSprayThreshold",
     "gpgpuWhitewaterThreshold",
     "gpgpuWindEnabled",
     "gpgpuWindGust",
@@ -2062,5 +2075,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-12-22T13:42:48.150Z"
+  "recordedAt": "2026-12-23T10:08:11.587Z"
 }

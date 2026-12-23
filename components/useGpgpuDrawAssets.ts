@@ -1090,6 +1090,38 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
 
+  // Whitewater groups draws (U4-5): the bubble and spray pools
+  // draw through the same foam draw shaders and the shared
+  // wwDrawGeo, with their own colours and size keys. Bubbles
+  // are a pale blue-grey read through the liquid; spray is the
+  // brightest white (an airborne jet catching the light). Both
+  // materials stay unbound until the groups passes run.
+  const wwbDrawMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      uWwPosTex: { value: null },
+      uWwVelTex: { value: null },
+      uColor:    { value: new THREE.Color('#b9d9e2') },
+      uOpacity:  { value: config.gpgpuOpacity },
+      uWwSize:   { value: config.gpgpuWhitewaterBubbleSize },
+    },
+    vertexShader: WW_DRAW_VERT, fragmentShader: WW_DRAW_FRAG,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), []);
+
+  const wwrDrawMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      uWwPosTex: { value: null },
+      uWwVelTex: { value: null },
+      uColor:    { value: new THREE.Color('#ffffff') },
+      uOpacity:  { value: config.gpgpuOpacity },
+      uWwSize:   { value: config.gpgpuWhitewaterSpraySize },
+    },
+    vertexShader: WW_DRAW_VERT, fragmentShader: WW_DRAW_FRAG,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), []);
+
   // Gaussian splat draw (Layer 1 WP7 Phase C1): an independent
   // instanced-quad primitive alongside the points draw. The
   // geometry mirrors the volumetric quad's construction
@@ -1535,6 +1567,8 @@ export function useGpgpuDrawAssets(config: ParticleConfig, texSize: number) {
     wwDrawGeo,
     wwsDrawMat,
     wwmDrawMat,
+    wwbDrawMat,
+    wwrDrawMat,
     splatGeo,
     splatMat,
     splatColumns,

@@ -67,6 +67,52 @@ paths = [
   "lib/ki11Bridge\\.ts",
 ]
 
+# Exception 3 (added 2026-12-23, ship-20261223-2, commander disposition (a)):
+#   lib/keyRegistry/key_registry.json:generic-api-key:{30412,30465,30566,
+#   30619,30672,30725,30778,30831,30932,30985,31038,31091,31144,31197,
+#   31298,31351,31404,31457}
+#   The flagged lines are
+#     "key": "gpgpuMeshSdfBody{2,3,4}{Bounce,Friction,OffsetX,OffsetY,
+#     OffsetZ,Scale}"
+#   i.e. registry key NAME constants in the generated key registry
+#   (lib/keyRegistry/key_registry.json). They are not credentials,
+#   tokens or API keys; the generic-api-key rule matched the
+#   identifier/value shape only. All 18 key names already exist with
+#   identical line content in HEAD 145814a, so they are not new in
+#   this shipment; they surfaced because the registry regeneration
+#   produced a large staged diff (460 added "key": lines) and the
+#   generic-api-key override below drops the bundled rule's
+#   token-efficiency filter term. False positives, verified by reading
+#   the source and by collating the flagged lines against HEAD
+#   (ship-20261223-2 STAGE2_RECORD section 3).
+
+[[allowlists]]
+description = "Audited false positives: registry key names in key_registry.json (not credentials)."
+condition = "AND"
+fingerprints = [
+  "lib/keyRegistry/key_registry.json:generic-api-key:30412",
+  "lib/keyRegistry/key_registry.json:generic-api-key:30465",
+  "lib/keyRegistry/key_registry.json:generic-api-key:30566",
+  "lib/keyRegistry/key_registry.json:generic-api-key:30619",
+  "lib/keyRegistry/key_registry.json:generic-api-key:30672",
+  "lib/keyRegistry/key_registry.json:generic-api-key:30725",
+  "lib/keyRegistry/key_registry.json:generic-api-key:30778",
+  "lib/keyRegistry/key_registry.json:generic-api-key:30831",
+  "lib/keyRegistry/key_registry.json:generic-api-key:30932",
+  "lib/keyRegistry/key_registry.json:generic-api-key:30985",
+  "lib/keyRegistry/key_registry.json:generic-api-key:31038",
+  "lib/keyRegistry/key_registry.json:generic-api-key:31091",
+  "lib/keyRegistry/key_registry.json:generic-api-key:31144",
+  "lib/keyRegistry/key_registry.json:generic-api-key:31197",
+  "lib/keyRegistry/key_registry.json:generic-api-key:31298",
+  "lib/keyRegistry/key_registry.json:generic-api-key:31351",
+  "lib/keyRegistry/key_registry.json:generic-api-key:31404",
+  "lib/keyRegistry/key_registry.json:generic-api-key:31457",
+]
+paths = [
+  "lib/keyRegistry/key_registry\\.json",
+]
+
 # --- generic-api-key override (failsTokenEfficiency term removed) ---
 [[rules]]
 id = 'generic-api-key'

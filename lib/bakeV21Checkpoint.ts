@@ -12,7 +12,12 @@
  *   meta     fixed metadata (JSON): frameIndex,
  *            totalSubsteps, simTimeSec (f64), dtPrev,
  *            substepResidualTime, recipeHash,
- *            envFingerprint, dfsphWarmStartMode.
+ *            envFingerprint, dfsphWarmStartMode — and, when
+ *            the checkpoint carries MPM state, the resolved
+ *            constitutive id and formula version
+ *            (mpmConstitutiveId / mpmFormulaVersion,
+ *            U5-1 stage 2 item 2-C; optional, see the meta
+ *            interface).
  *   prng     counter-based PRNG state: algorithm name +
  *            seed, counterHi, counterLo (u32 each).
  *   particles  full-precision f32 dumps (compression is
@@ -90,6 +95,18 @@ export interface BakeV21CheckpointMeta {
   recipeHash: string;
   envFingerprint: string;
   dfsphWarmStartMode: BakeV21DfsphWarmStartMode;
+  /** Resolved constitutive law recorded with the checkpoint
+   *  (U5-1 stage 2, item 2-C): the registry constitutive id
+   *  and formula version of the material whose state the
+   *  mpm section carries, so stored state stays traceable
+   *  to the exact law and formula version that produced
+   *  it. Optional: checkpoints without MPM state — and
+   *  every checkpoint written before this field existed —
+   *  omit it, and readers must not require it. Writers
+   *  stamp it from the resolved plan
+   *  (mpmCheckpointConstitutiveRecord in lib/gpgpuMpm.ts). */
+  mpmConstitutiveId?: string;
+  mpmFormulaVersion?: string;
 }
 
 export interface BakeV21PrngState {
@@ -351,6 +368,13 @@ export function parseBakeV21Checkpoint(
     || !Number.isFinite(meta.dtPrev)
     || !Number.isFinite(meta.substepResidualTime)) {
     return fail('meta の数値フィールドが不正です（frameIndex／totalSubsteps は 0 以上の整数、時刻系は有限数が必要です）。');
+  }
+  // The constitutive record (U5-1 stage 2, 2-C) is optional,
+  // but when present both fields must be strings: a mistyped
+  // stamp must not be read back as a law identity.
+  if ((meta.mpmConstitutiveId !== undefined && typeof meta.mpmConstitutiveId !== 'string')
+    || (meta.mpmFormulaVersion !== undefined && typeof meta.mpmFormulaVersion !== 'string')) {
+    return fail('meta の mpmConstitutiveId／mpmFormulaVersion は文字列が必要です。');
   }
 
   const prngRaw = sections.get('prng');

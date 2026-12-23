@@ -335,10 +335,13 @@ check('7c the chain seed propagates the parent lineage .g',
     && passes.indexOf('if (repSeed) {') > passes.indexOf('if (lineage) {'));
   check('10d the seed writes use the sparse-write autoClear discipline',
     count(passes, 'prevRepSeedAutoClear') === 4);
+  // Pin updated at U3-6b (full-emitter): the Aux builder calls gained the
+  // fullPlacement / fromFilter variant dimensions. Assertions updated
+  // minimally — see the U3-6b implementation record.
   check('10e the assets build and swap the seed pair in step with the lineage pair',
     assets.includes('buildAuxRepSeedFrag({ sdfSplash: auxSdfSplashActive(config)')
-    && assets.includes('setAuxRepSeedMat(rebuildAuxMaterial(auxRepSeedMat, buildAuxRepSeedFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb })));')
-    && assets.includes('setAuxChainRepSeedMat(rebuildAuxMaterial(auxChainRepSeedMat, buildAuxRepSeedFrag({ chain: true, emit: chainEmit })));'));
+    && assets.includes('setAuxRepSeedMat(rebuildAuxMaterial(auxRepSeedMat, buildAuxRepSeedFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb, fullPlacement, fromFilter })));')
+    && assets.includes('setAuxChainRepSeedMat(rebuildAuxMaterial(auxChainRepSeedMat, buildAuxRepSeedFrag({ chain: true, emit: chainEmit, fullPlacement: chainFullPlacement })));'));
   check('10f the scene gates the fragment on the key and builds it from the merged list',
     scene.includes('const auxRepFragment = auxRulesEnabled(config)')
     && scene.includes('buildAuxRuleEvalFragment(')

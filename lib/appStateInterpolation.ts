@@ -1,6 +1,17 @@
 import type { ParticleConfig, SequenceTransitionEasing } from '../types';
 import { shapedKeyProgress, type PresetTransitionShape } from './transitionShape';
 
+/** Number keys that carry an identifier, not a quantity: the
+ *  MPM material preset number (U5-1 stage 2, hole 2-a).
+ *  Blending two material numbers would run a third,
+ *  unselected material midway through a transition, so a
+ *  transition switches these once, at the midpoint, and
+ *  never blends them. The preset-breeding crossover applies
+ *  the same rule (lib/presetBreeding.ts). */
+export const NON_INTERPOLATED_NUMBER_KEYS: ReadonlySet<string> = new Set([
+  'gpgpuMpmMaterialPreset',
+]);
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -32,7 +43,9 @@ function interpolateValue(fromValue: unknown, toValue: unknown, progress: number
   if (isPlainObject(fromValue) && isPlainObject(toValue)) {
     const keys = new Set([...Object.keys(fromValue), ...Object.keys(toValue)]);
     return Array.from(keys).reduce<Record<string, unknown>>((acc, key) => {
-      acc[key] = interpolateValue(fromValue[key], toValue[key], progress);
+      acc[key] = NON_INTERPOLATED_NUMBER_KEYS.has(key)
+        ? (progress < 0.5 ? (fromValue[key] ?? toValue[key]) : (toValue[key] ?? fromValue[key]))
+        : interpolateValue(fromValue[key], toValue[key], progress);
       return acc;
     }, {});
   }
@@ -64,7 +77,10 @@ export function interpolateConfigShaped(
   const keys = new Set([...Object.keys(from), ...Object.keys(to)]);
   const out: Record<string, unknown> = {};
   for (const key of keys) {
-    out[key] = interpolateValue(from[key], to[key], shapedKeyProgress(shape, key, progress));
+    const keyProgress = shapedKeyProgress(shape, key, progress);
+    out[key] = NON_INTERPOLATED_NUMBER_KEYS.has(key)
+      ? (keyProgress < 0.5 ? (from[key] ?? to[key]) : (to[key] ?? from[key]))
+      : interpolateValue(from[key], to[key], keyProgress);
   }
   return out as unknown as ParticleConfig;
 }

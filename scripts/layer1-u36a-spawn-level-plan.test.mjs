@@ -169,8 +169,8 @@ const kinds = (items) => EL.validateEmitterSpawnPlan(EL.parseEmitterList(list(..
   const a = el({ id: 'a', spawn: sp() });
   const birth = el({ id: 'birth' });
   check('8 unknown-spawn-source', isDeepStrictEqual(kinds([a, el({ id: 'b', spawn: sp({ from: 'nope' }) })]), ['1:unknown-spawn-source']));
-  check('8 spawn-from-element-unsupported (from a birth element)',
-    isDeepStrictEqual(kinds([birth, el({ id: 'b', spawn: sp({ from: 'birth' }) })]), ['1:spawn-from-element-unsupported']));
+  check('8 from a birth element is valid (U3-6b E1: no issue)',
+    isDeepStrictEqual(kinds([birth, el({ id: 'b', spawn: sp({ from: 'birth' }) })]), []));
   check('8 spawn-cycle reports every element in the cycle',
     isDeepStrictEqual(kinds([
       el({ id: 'a', spawn: sp({ from: 'c' }) }), el({ id: 'b', spawn: sp({ from: 'a' }) }), el({ id: 'c', spawn: sp({ from: 'b' }) }),
@@ -192,9 +192,9 @@ const kinds = (items) => EL.validateEmitterSpawnPlan(EL.parseEmitterList(list(..
   check('8 valid chain has no issue; birth-only list has none', kinds([a, el({ id: 'b', spawn: sp({ from: 'a' }) })]).length === 0
     && kinds([birth]).length === 0);
   // reported elements are inactive in the plan
-  check('8 unknown source / from-birth / cycle => inactive',
+  check('8 unknown source / cycle => inactive; from-birth => level 1 active (U3-6b E1)',
     plan([el({ id: 'b', spawn: sp({ from: 'nope' }) })]).levels.length === 0
-    && plan([birth, el({ id: 'b', spawn: sp({ from: 'birth' }) })]).levels.length === 0
+    && plan([birth, el({ id: 'b', spawn: sp({ from: 'birth' }) })]).levels.length === 1
     && plan([el({ id: 'a', spawn: sp({ from: 'b' }) }), el({ id: 'b', spawn: sp({ from: 'a' }) })]).levels.length === 0);
   const topo = plan([a, el({ id: 'z', spawn: sp({ size: 7 }) }), el({ id: 'b', spawn: sp({ from: 'a', size: 5 }) }), el({ id: 'c', spawn: sp({ from: 'a', size: 6 }) })]);
   check('8 topology extras inactive, first level-1 / first child kept',

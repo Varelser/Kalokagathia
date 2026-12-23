@@ -196,9 +196,12 @@ check('4d the default config resolves the slot-mix variant off (draw assets keep
   check('7e scene passes the chain lineage level to level',
     scene.includes('srcLineageTex: auxLineageRtRef.current.texture')
     && scene.includes('srcLineageTex: aux2LineageRtRef.current.texture'));
+  // Pin updated at U3-6b (full-emitter): the Aux builder calls gained the
+  // fullPlacement / fromFilter variant dimensions. Assertions updated
+  // minimally — see the U3-6b implementation record.
   check('7f assets build the lineage materials and swap variants with the inherit pair',
-    assets.includes('buildAuxLineageFrag({ chain: true, emit: auxEmitChainActive(config) })')
-    && assets.includes('setAuxLineageMat(rebuildAuxMaterial(auxLineageMat, buildAuxLineageFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb })))'));
+    assets.includes('buildAuxLineageFrag({ chain: true, emit: auxEmitChainActive(config), fullPlacement: auxFullPlacementChainActive(config) })')
+    && assets.includes('setAuxLineageMat(rebuildAuxMaterial(auxLineageMat, buildAuxLineageFrag({ sdfSplash, emit, ruleSpawn, trail, trailAb, fullPlacement, fromFilter })))'));
   check('7g draw assets select the slot-mix variant through the shared predicate',
     drawAssets.includes('slotMix: auxInheritSlotMixActive(drawConfig)')
     && drawAssets.includes('auxInheritSlotMixActive(drawConfig)'));

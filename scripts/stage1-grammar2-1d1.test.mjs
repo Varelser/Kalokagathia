@@ -264,9 +264,12 @@ check('6i builder forms assemble the exported constants',
   // (the chain inherit material and the chain velocity swap
   // now follow the Aux2 emit condition too). Assertion
   // updated minimally — see STAGE1_1D2_IMPL_RECORD.md.
+  // Pin updated at U3-6b (full-emitter): the Aux builder calls gained the
+  // fullPlacement / fromFilter variant dimensions. Assertions updated
+  // minimally — see the U3-6b implementation record.
   check('8h assets build the inherit materials and swap variants',
-    assets.includes('buildAuxInheritFrag({ chain: true, emit: auxEmitChainActive(config) })')
-    && assets.includes('buildAuxChainVelFrag({ inheritVelScale, emit: chainEmit })'));
+    assets.includes('buildAuxInheritFrag({ chain: true, emit: auxEmitChainActive(config), fullPlacement: auxFullPlacementChainActive(config) })')
+    && assets.includes('buildAuxChainVelFrag({ inheritVelScale, emit: chainEmit, fullPlacement: chainFullPlacement })'));
 }
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`);

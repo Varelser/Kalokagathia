@@ -729,3 +729,349 @@ export function whitewater3dMistStep(args: {
   s.age += dt;
   return s;
 }
+
+// ── Whitewater groups: bubble / spray (U4-5) ──
+// The U4-5 three-group separation (the ledger row's own
+// vocabulary: Foam / Bubble / Spray — the surface, the liquid
+// interior and the air above it), layered on top of the #465
+// separation above. Foam is the pre-existing population at the
+// head of this module, re-anchored by #465: its spawn gate,
+// motion and parameters are unchanged, and with the groups key
+// off nothing in this section runs.
+//
+// Bubble and spray are NEW, SEPARATE pools (their own ping-pong
+// targets, passes and parameters in
+// components/gpgpuShaderWhitewaterGroups.ts), each with its own
+// spawn condition and its own motion:
+//
+//   bubble — air entrained INTO the liquid: the candidate cell
+//     must sit in the surface band on the DEEP side
+//     (-BAND <= phi < 0, liquid side) AND the agitation source
+//     must pass bubble's own threshold. Birth is at the cell
+//     itself (inside the liquid, not projected onto the
+//     surface), with the grid velocity plus a small entrainment
+//     pull into the liquid along -normal. Motion is the
+//     liquid's own: the velocity relaxes toward the grid
+//     velocity while buoyancy lifts it back up. A bubble dies
+//     at its life end or when it reaches the surface
+//     (phi >= 0 at its cell) and merges back into it.
+//   spray — the airborne jet fraction ABOVE the surface: the
+//     candidate cell must sit in the surface band on the AIR
+//     side (0 < phi <= BAND, chi < 0.5) AND the source must
+//     pass spray's own threshold. Birth is projected onto the
+//     surface (phi = 0), with the grid velocity plus a fast,
+//     narrow jet along the normal. Flight is ballistic with a
+//     slight air drag. It dies at its life end or when it
+//     falls back into the liquid (phi < 0 at its cell).
+//
+// These are NOT #465's splash / mist under new names, and the
+// two systems are not folded into each other: splash detaches
+// from the liquid side of the band and mist is born of the
+// band's most agitated part on either side, while bubble lives
+// below the surface and spray is born from the band's air
+// side. A particle belongs to exactly one population by pool
+// construction, across both systems. Identification is by pool
+// composition only — no species IDs, no connection to the
+// secondary-emission grammar or to the U2-2 species / group
+// layers. Pool sizing and budget numbers are U4-3a's concern;
+// this unit passes the group identification only, on the
+// established fixed 64x64 pool form.
+//
+// 3D only, for the same reason as #465: the 2D sheet has no
+// free surface (no phi), so neither condition has a 2D
+// counterpart; the 2D path keeps the single foam population
+// exactly as before. WebGL only, like the foam and #465
+// systems it layers on. Still one-way: neither pool writes
+// back into the grid.
+
+/** U4-5's three groups. 'foam' names the pre-existing foam
+ *  population (the system at the head of this module); 'bubble'
+ *  and 'spray' are the new pools of this section. Distinct from
+ *  Whitewater3dPopulation (#465's foam / splash / mist), which
+ *  is a separate system with its own pools. */
+export type Whitewater3dGroup = 'foam' | 'bubble' | 'spray';
+
+/** Bubble entrainment pull at birth, into the liquid along
+ *  -normal (pool velocity units; the birth hash scales it into
+ *  [0.6, 1.4) of this value). */
+export const WHITEWATER3D_BUBBLE_ENTRAIN = 2.0;
+/** Bubble carry rate (1/s): the velocity relaxes toward the
+ *  grid velocity at the bubble's own cell (foam's grid carry
+ *  is 4.0; a bubble is dragged a little less willingly). */
+export const WHITEWATER3D_BUBBLE_CARRY_RATE = 3.0;
+/** Bubble buoyancy (pool velocity units per second added to
+ *  vy before the carry relax bounds it): what makes a bubble a
+ *  bubble — it rises back toward the surface it was torn from. */
+export const WHITEWATER3D_BUBBLE_BUOYANCY = 5.0;
+/** Spray jet speed along the surface normal at birth (foam's
+ *  pop is 5.0, splash's detachment pop is 13.0; the spray jet
+ *  is the fastest, narrowest ejection of the three). The birth
+ *  hash scales it into [0.7, 1.3) of this value. */
+export const WHITEWATER3D_SPRAY_JET_SPEED = 18.0;
+/** Spray air drag (1/s): the flight velocity is scaled by
+ *  max(0, 1 - DRAG * dt) each step, on top of gravity. Splash
+ *  flies drag-free; the drag is spray's own character. */
+export const WHITEWATER3D_SPRAY_DRAG_RATE = 0.6;
+
+/** The candidate cell a BUBBLE slot probes on a tick — its own
+ *  hash salts, independent of foam's, splash's, mist's and
+ *  spray's, so the pools never probe in lockstep (mirrors
+ *  findWwbSpawn). */
+export function whitewater3dBubbleCandidateCell(wwIdx: number, tick: number, n: number): { i: number; j: number; k: number } {
+  return {
+    i: Math.floor(whitewaterHash(wwIdx * 23.71 + tick * 3.97) * n),
+    j: Math.floor(whitewaterHash(wwIdx * 9.13 + tick * 21.31) * n),
+    k: Math.floor(whitewaterHash(wwIdx * 15.57 + tick * 8.23) * n),
+  };
+}
+
+/** The candidate cell a SPRAY slot probes on a tick — its own
+ *  hash salts again (mirrors findWwrSpawn). */
+export function whitewater3dSprayCandidateCell(wwIdx: number, tick: number, n: number): { i: number; j: number; k: number } {
+  return {
+    i: Math.floor(whitewaterHash(wwIdx * 27.13 + tick * 9.29) * n),
+    j: Math.floor(whitewaterHash(wwIdx * 12.47 + tick * 4.71) * n),
+    k: Math.floor(whitewaterHash(wwIdx * 6.83 + tick * 23.57) * n),
+  };
+}
+
+/** The full BUBBLE spawn decision for one slot on one tick,
+ *  mirroring findWwbSpawn minus the in-cell jitter / spread.
+ *  Distinct from foam's and splash's decisions in condition
+ *  (the DEEP side of the band: -BAND <= phi < 0, liquid side,
+ *  own candidate salts, own threshold, own gate salt), in
+ *  birth position (the cell itself, inside the liquid — no
+ *  projection onto the surface) and in birth velocity (the
+ *  entrainment pull into the liquid). */
+export function whitewater3dBubbleSpawnDecision(args: {
+  vel: Float32Array;
+  phi: Float32Array;
+  chi: Float32Array;
+  n: number;
+  wwIdx: number;
+  tick: number;
+  threshold: number;
+  amount: number;
+  halfExtent: number;
+  velScale: number;
+}): Whitewater3dPopulationSpawn {
+  const { vel, phi, chi, n, wwIdx, tick, threshold, amount, halfExtent, velScale } = args;
+  const { i, j, k } = whitewater3dBubbleCandidateCell(wwIdx, tick, n);
+  const idx = idx3(n, i, j, k);
+  const phiHere = phi[idx];
+  const inBand = phiHere < 0 && phiHere >= -WHITEWATER3D_SURFACE_BAND && chi[idx] >= 0.5;
+  const source = inBand ? whitewater3dSource(vel, n, i, j, k) : 0;
+  const factor = inBand ? whitewaterFoamFactor(source, threshold) : 0;
+  const gate = whitewaterHash(wwIdx * 31.73 + tick * 7.97);
+  const spawned = gate < Math.min(1, Math.max(0, factor * amount));
+  const normal = whitewater3dNormal(phi, n, i, j, k);
+  const gv = whitewater3dFieldAt(vel, n, i, j, k);
+  const entrain = (0.6 + 0.8 * whitewaterHash(wwIdx * 17.39 + tick)) * WHITEWATER3D_BUBBLE_ENTRAIN;
+  return {
+    spawned,
+    cellI: i,
+    cellJ: j,
+    cellK: k,
+    factor,
+    source,
+    x: ((i + 0.5) / n - 0.5) * 2 * halfExtent,
+    y: ((j + 0.5) / n - 0.5) * 2 * halfExtent,
+    z: ((k + 0.5) / n - 0.5) * 2 * halfExtent,
+    vx: gv.x * velScale - normal.x * entrain,
+    vy: gv.y * velScale - normal.y * entrain,
+    vz: gv.z * velScale - normal.z * entrain,
+  };
+}
+
+/** Bubble life variation at spawn (mirrors the bubble
+ *  passes): the key's life scaled into [0.7, 1.3) by the
+ *  bubble pool's own (slot, tick) hash. */
+export function whitewater3dBubbleSpawnLife(wwIdx: number, tick: number, baseLife: number): number {
+  return baseLife * (0.7 + 0.6 * whitewaterHash(wwIdx * 23.9 + tick * 1.9));
+}
+
+/** The full SPRAY spawn decision for one slot on one tick,
+ *  mirroring findWwrSpawn minus the in-cell jitter / spread.
+ *  Distinct from splash's decision in condition (the AIR side
+ *  of the band: 0 < phi <= BAND, chi < 0.5 — spray is born
+ *  from cells already above the surface — with own candidate
+ *  salts, own threshold, own gate salt) and in birth velocity
+ *  (the fast jet). The birth position is projected onto the
+ *  surface, like foam's and splash's: spray is born AT the
+ *  surface it is ejected from. */
+export function whitewater3dSpraySpawnDecision(args: {
+  vel: Float32Array;
+  phi: Float32Array;
+  chi: Float32Array;
+  n: number;
+  wwIdx: number;
+  tick: number;
+  threshold: number;
+  amount: number;
+  halfExtent: number;
+  velScale: number;
+}): Whitewater3dPopulationSpawn {
+  const { vel, phi, chi, n, wwIdx, tick, threshold, amount, halfExtent, velScale } = args;
+  const { i, j, k } = whitewater3dSprayCandidateCell(wwIdx, tick, n);
+  const idx = idx3(n, i, j, k);
+  const phiHere = phi[idx];
+  const inBand = phiHere > 0 && phiHere <= WHITEWATER3D_SURFACE_BAND && chi[idx] < 0.5;
+  const source = inBand ? whitewater3dSource(vel, n, i, j, k) : 0;
+  const factor = inBand ? whitewaterFoamFactor(source, threshold) : 0;
+  const gate = whitewaterHash(wwIdx * 37.19 + tick * 11.13);
+  const spawned = gate < Math.min(1, Math.max(0, factor * amount));
+  const b = populationBirth(phi, n, i, j, k, halfExtent);
+  const gv = whitewater3dFieldAt(vel, n, i, j, k);
+  const jet = (0.7 + 0.6 * whitewaterHash(wwIdx * 21.53 + tick)) * WHITEWATER3D_SPRAY_JET_SPEED;
+  return {
+    spawned,
+    cellI: i,
+    cellJ: j,
+    cellK: k,
+    factor,
+    source,
+    x: b.x,
+    y: b.y,
+    z: b.z,
+    vx: gv.x * velScale + b.nx * jet,
+    vy: gv.y * velScale + b.ny * jet,
+    vz: gv.z * velScale + b.nz * jet,
+  };
+}
+
+/** Spray life variation at spawn (mirrors the spray passes):
+ *  the key's life scaled into [0.6, 1.4) by the spray pool's
+ *  own (slot, tick) hash. */
+export function whitewater3dSpraySpawnLife(wwIdx: number, tick: number, baseLife: number): number {
+  return baseLife * (0.6 + 0.8 * whitewaterHash(wwIdx * 25.7 + tick * 1.1));
+}
+
+/** Expected bubble spawn count over the bubble pool for one
+ *  tick (per-slot probabilities summed, amount folded in).
+ *  Only the deep side of the band contributes. */
+export function whitewater3dBubbleExpectedSpawns(args: {
+  vel: Float32Array;
+  phi: Float32Array;
+  chi: Float32Array;
+  n: number;
+  tick: number;
+  threshold: number;
+  amount: number;
+  slots?: number;
+}): number {
+  const slots = args.slots ?? WHITEWATER_TEX_SIZE * WHITEWATER_TEX_SIZE;
+  let sum = 0;
+  for (let s = 0; s < slots; s++) {
+    const { i, j, k } = whitewater3dBubbleCandidateCell(s, args.tick, args.n);
+    const idx = idx3(args.n, i, j, k);
+    const phiHere = args.phi[idx];
+    if (!(phiHere < 0 && phiHere >= -WHITEWATER3D_SURFACE_BAND) || args.chi[idx] < 0.5) continue;
+    const factor = whitewaterFoamFactor(whitewater3dSource(args.vel, args.n, i, j, k), args.threshold);
+    sum += Math.min(1, Math.max(0, factor * args.amount));
+  }
+  return sum;
+}
+
+/** Expected spray spawn count over the spray pool for one
+ *  tick. Only the air side of the band contributes (and only
+ *  here — foam, splash and bubble all require the liquid
+ *  side, mist takes either side). */
+export function whitewater3dSprayExpectedSpawns(args: {
+  vel: Float32Array;
+  phi: Float32Array;
+  chi: Float32Array;
+  n: number;
+  tick: number;
+  threshold: number;
+  amount: number;
+  slots?: number;
+}): number {
+  const slots = args.slots ?? WHITEWATER_TEX_SIZE * WHITEWATER_TEX_SIZE;
+  let sum = 0;
+  for (let s = 0; s < slots; s++) {
+    const { i, j, k } = whitewater3dSprayCandidateCell(s, args.tick, args.n);
+    const idx = idx3(args.n, i, j, k);
+    const phiHere = args.phi[idx];
+    if (!(phiHere > 0 && phiHere <= WHITEWATER3D_SURFACE_BAND) || args.chi[idx] >= 0.5) continue;
+    const factor = whitewaterFoamFactor(whitewater3dSource(args.vel, args.n, i, j, k), args.threshold);
+    sum += Math.min(1, Math.max(0, factor * args.amount));
+  }
+  return sum;
+}
+
+/** One BUBBLE step (the twin of the bubble velocity + position
+ *  passes combined): the velocity relaxes toward the grid
+ *  velocity at the bubble's own cell, buoyancy lifts it
+ *  against that relax, and the position integrates. The
+ *  bubble dies when its age reaches its life, or when the
+ *  position it lands in has reached the surface (phi >= 0):
+ *  the position pass writes age = life, the pool's death
+ *  encoding. No mist-style diffusion — a bubble is carried by
+ *  the liquid, not spread by the air. */
+export function whitewater3dBubbleStep(args: {
+  state: Whitewater3dParticleState;
+  vel: Float32Array;
+  phi: Float32Array;
+  n: number;
+  halfExtent: number;
+  dt: number;
+  velScale: number;
+}): Whitewater3dParticleState {
+  const { state, vel, phi, n, halfExtent, dt, velScale } = args;
+  const s: Whitewater3dParticleState = { ...state };
+  const ci = worldToCell3(s.x, halfExtent, n);
+  const cj = worldToCell3(s.y, halfExtent, n);
+  const ck = worldToCell3(s.z, halfExtent, n);
+  const gv = whitewater3dFieldAt(vel, n, ci, cj, ck);
+  const relax = Math.min(1, Math.max(0, dt * WHITEWATER3D_BUBBLE_CARRY_RATE));
+  s.vx += (gv.x * velScale - s.vx) * relax;
+  s.vy += (gv.y * velScale - s.vy) * relax;
+  s.vz += (gv.z * velScale - s.vz) * relax;
+  s.vy += WHITEWATER3D_BUBBLE_BUOYANCY * dt;
+  clampSpeed3(s);
+  s.x = Math.max(-halfExtent, Math.min(halfExtent, s.x + s.vx * dt * 60));
+  s.y = Math.max(-halfExtent, Math.min(halfExtent, s.y + s.vy * dt * 60));
+  s.z = Math.max(-halfExtent, Math.min(halfExtent, s.z + s.vz * dt * 60));
+  s.age += dt;
+  const ni = worldToCell3(s.x, halfExtent, n);
+  const nj = worldToCell3(s.y, halfExtent, n);
+  const nk = worldToCell3(s.z, halfExtent, n);
+  if (phi[idx3(n, ni, nj, nk)] >= 0 && s.age < s.life) s.age = s.life;
+  return s;
+}
+
+/** One SPRAY step (the twin of the spray velocity + position
+ *  passes combined): gravity pulls the jet down and the air
+ *  drag scales the whole velocity, every step — the drag is
+ *  what separates spray's flight from splash's drag-free
+ *  ballistic arc. The droplet dies when its age reaches its
+ *  life, or when the position it lands in is back inside the
+ *  liquid (phi < 0): the position pass writes age = life. */
+export function whitewater3dSprayStep(args: {
+  state: Whitewater3dParticleState;
+  phi: Float32Array;
+  n: number;
+  halfExtent: number;
+  dt: number;
+  /** Scene gravity scale (gpgpuGravity; the passes apply it
+   *  as gravity * 9.8, the main pool's form). */
+  gravity: number;
+}): Whitewater3dParticleState {
+  const { state, phi, n, halfExtent, dt, gravity } = args;
+  const s: Whitewater3dParticleState = { ...state };
+  s.vy -= gravity * 9.8 * dt;
+  const drag = Math.max(0, 1 - WHITEWATER3D_SPRAY_DRAG_RATE * dt);
+  s.vx *= drag;
+  s.vy *= drag;
+  s.vz *= drag;
+  clampSpeed3(s);
+  s.x = Math.max(-halfExtent, Math.min(halfExtent, s.x + s.vx * dt * 60));
+  s.y = Math.max(-halfExtent, Math.min(halfExtent, s.y + s.vy * dt * 60));
+  s.z = Math.max(-halfExtent, Math.min(halfExtent, s.z + s.vz * dt * 60));
+  s.age += dt;
+  const ci = worldToCell3(s.x, halfExtent, n);
+  const cj = worldToCell3(s.y, halfExtent, n);
+  const ck = worldToCell3(s.z, halfExtent, n);
+  if (phi[idx3(n, ci, cj, ck)] < 0 && s.age < s.life) s.age = s.life;
+  return s;
+}

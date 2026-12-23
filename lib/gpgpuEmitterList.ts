@@ -217,8 +217,16 @@ export interface GpgpuEmitterListElement {
  *  union as authored, 'none' included. A spawn whose mode is
  *  'none' (or an unknown string, sanitised to 'none' by
  *  parse) is an INACTIVE level — skipped at plan resolution,
- *  no issue reported. */
-export type GpgpuEmitterSpawnMode = ParticleConfig['gpgpuAuxMode'];
+ *  no issue reported.
+ *
+ *  U3-6c2 adds 'split' to the SPAWN grammar only: it is
+ *  never a value of the gpgpuAuxMode key (the legacy union
+ *  is unchanged, so the old keys cannot author it), and a
+ *  build that does not know it sanitises it to 'none' —
+ *  an inactive level, the safe direction. A split level
+ *  binds to one reserved lifecycle split through its
+ *  `rule` field (see GpgpuEmitterSpawnDef.rule). */
+export type GpgpuEmitterSpawnMode = ParticleConfig['gpgpuAuxMode'] | 'split';
 
 /** Spawn emission shape (the AuxEmitShape union, defined
  *  locally so this module never imports lib/auxChain —
@@ -244,6 +252,15 @@ export interface GpgpuEmitterSpawnDef {
   emitSpread: number;
   /** '' = inherit (see AuxLevelParams.color). */
   color: string;
+  /** Split rule reference (U3-6c2): the reservation id of
+   *  the lifecycle split this level binds to
+   *  (lifecycle-split-<n> — the primary id of
+   *  lib/gpgpuLifecycleRules.ts). Read only while the mode
+   *  is 'split'. Kept as authored (any string): whether it
+   *  names a reserved split is validation's to report
+   *  (spawn-split-missing-rule / spawn-split-unknown-rule),
+   *  never parse's to repair. */
+  rule?: string;
 }
 
 /** A resolved emitter: the placement law plus the band and
@@ -326,7 +343,7 @@ function isEmitShape(value: unknown): value is GpgpuEmitShape {
 }
 
 const SPAWN_MODES: readonly GpgpuEmitterSpawnMode[] = [
-  'none', 'deathBurst', 'bounceSplash', 'sparkTrail', 'birthBurst', 'ruleSpawn', 'emit',
+  'none', 'deathBurst', 'bounceSplash', 'sparkTrail', 'birthBurst', 'ruleSpawn', 'emit', 'split',
 ];
 const SPAWN_EMIT_SHAPES: readonly GpgpuEmitterSpawnEmitShape[] = ['sphere', 'cone', 'disc', 'point'];
 
@@ -360,6 +377,7 @@ function parseSpawnDef(d: Record<string, unknown>): GpgpuEmitterSpawnDef {
     color: typeof d.color === 'string' ? d.color : '',
   };
   if (typeof d.from === 'string') spawn.from = d.from;
+  if (typeof d.rule === 'string') spawn.rule = d.rule;
   return spawn;
 }
 
@@ -742,8 +760,23 @@ export type EmitterSpawnIssueKind =
   | 'spawn-levels-exceeded'
   | 'spawn-topology-unsupported'
   | 'spawn-from-element-unsupported'
+  /** U3-6b (D8): `from` names an id carried by >= 2 elements. */
+  | 'spawn-from-duplicate-target'
   /** ruleSpawn on a level >= 2 (design: "ruleSpawn の非レベル1"). */
-  | 'spawn-rulespawn-not-level1';
+  | 'spawn-rulespawn-not-level1'
+  /** U3-6c2: a split level with no rule reference (the
+   *  field is absent or empty). */
+  | 'spawn-split-missing-rule'
+  /** U3-6c2: a split level whose rule reference does not
+   *  name a reserved lifecycle split — the id form is
+   *  checked here; whether the named split exists and is
+   *  reserved is checked at plan resolution
+   *  (lib/auxChain.ts), which reports the same kind. */
+  | 'spawn-split-unknown-rule'
+  /** U3-6c2: split on a level >= 2 (the REP the split
+   *  composition reads exists only for the main pool —
+   *  the ruleSpawn restriction). */
+  | 'spawn-split-not-level1';
 
 /** Same shape as EmitterHierarchyProblem (index / id / kind). */
 export interface EmitterSpawnIssue {
@@ -772,7 +805,21 @@ export interface EmitterSpawnChain {
    *  (a level is active only while every level above it is,
    *  the legacy rule) and at the first invalid element. */
   chain: number[];
+  /** U3-6b (E1): spawn element index -> birth element index
+   *  for a `from` that names a birth element (valid since
+   *  U3-6b; the element is a level-1 root filtered to that
+   *  birth element). Absent from sourceOf by design. */
+  birthSourceOf: Map<number, number>;
 }
+
+/** The split rule id form (U3-6c2): lifecycle-split-<n>
+ *  with n a plain non-negative integer — the shape
+ *  lifecycleSplitRuleId produces. */
+const SPLIT_RULE_ID_RE = /^lifecycle-split-(0|[1-9][0-9]*)$/;
+/** Mirror of LIFECYCLE_MAX_SPLITS (lib/gpgpuLifecycleRules.ts):
+ *  a split index at or above it names no rule the document
+ *  can hold. */
+const LIFECYCLE_MAX_SPLITS_MIRROR = 16;
 
 export function resolveEmitterSpawnChain(
   elements: ReadonlyArray<GpgpuEmitterListElement>,
@@ -790,15 +837,68 @@ export function resolveEmitterSpawnChain(
     issues.push(at(index, kind));
     invalid.add(index);
   };
+  // U3-6c2: the split form, checked before any `from`
+  // resolution. A split level is a level-1 root bound to
+  // one reserved lifecycle split by its primary id
+  // (lifecycle-split-<n> — the form mirrors
+  // lifecycleSplitRuleId and the cap mirrors
+  // LIFECYCLE_MAX_SPLITS in lib/gpgpuLifecycleRules.ts,
+  // duplicated here under this module's no-lifecycle-import
+  // discipline, the SPAWN_EMIT_SHAPES precedent). The
+  // `from` forms of a split element are handled after the
+  // resolution below (a birth-element source is
+  // unsupported topology; a spawn-element source makes it
+  // a chain child, which the walk reports). Whether the named split exists
+  // and is reserved is the plan's check (the lifecycle
+  // document is not visible here).
+  for (const i of spawnIdx) {
+    const sp = elements[i].spawn!;
+    if (sp.mode !== 'split') continue;
+    if (sp.rule === undefined || sp.rule === '') { report(i, 'spawn-split-missing-rule'); continue; }
+    const m = SPLIT_RULE_ID_RE.exec(sp.rule);
+    if (m === null || Number(m[1]) >= LIFECYCLE_MAX_SPLITS_MIRROR) {
+      report(i, 'spawn-split-unknown-rule');
+    }
+  }
   // Resolved source index per spawn element (undefined = level 1 / invalid).
   const sourceOf = new Map<number, number>();
+  // U3-6b (E1): a `from` naming a BIRTH element (no spawn) is
+  // valid — the element is a level-1 root filtered to that
+  // birth element's main-pool children. The target is recorded
+  // in birthSourceOf, NOT in sourceOf, so the element joins
+  // the topology walk as a root like a from-less element (a
+  // preceding root still makes it spawn-topology-unsupported).
+  const birthSourceOf = new Map<number, number>();
+  // U3-6b (D8): id occurrence counts. A `from` naming an id
+  // carried by two or more elements is ambiguous: report
+  // spawn-from-duplicate-target and deactivate the referencing
+  // element, whatever kind of element carries the id. This
+  // check runs before the unknown-source check.
+  const idCount = new Map<string, number>();
+  elements.forEach((el) => {
+    if (el.id !== undefined) idCount.set(el.id, (idCount.get(el.id) ?? 0) + 1);
+  });
   for (const i of spawnIdx) {
+    if (invalid.has(i)) continue;
     const from = elements[i].spawn!.from;
     if (from === undefined) continue;
+    if ((idCount.get(from) ?? 0) >= 2) { report(i, 'spawn-from-duplicate-target'); continue; }
     const target = byId.get(from);
     if (target === undefined) { report(i, 'unknown-spawn-source'); continue; }
-    if (elements[target].spawn === undefined) { report(i, 'spawn-from-element-unsupported'); continue; }
+    if (elements[target].spawn === undefined) { birthSourceOf.set(i, target); continue; }
     sourceOf.set(i, target);
+  }
+  // U3-6c2: a split element whose `from` names a BIRTH
+  // element would stand as a filtered level-1 root — a
+  // form the composition does not have (the split's
+  // parents are the main pool the lifecycle rules
+  // evaluate, unfiltered) — so it is unsupported
+  // topology. A split naming a SPAWN element is a chain
+  // child, reported by the walk below
+  // (spawn-split-not-level1).
+  for (const i of spawnIdx) {
+    if (elements[i].spawn!.mode !== 'split') continue;
+    if (birthSourceOf.has(i)) report(i, 'spawn-topology-unsupported');
   }
   // Cycles: every element ON a from-cycle is reported.
   const cyclic = new Set<number>();
@@ -843,11 +943,12 @@ export function resolveEmitterSpawnChain(
     if (activeCount > SPAWN_LEVEL_MAX) report(cur, 'spawn-levels-exceeded');
     if (invalid.has(cur)) { cur = childOf.get(cur); continue; }
     if (depth >= 2 && mode === 'ruleSpawn') { report(cur, 'spawn-rulespawn-not-level1'); break; }
+    if (depth >= 2 && mode === 'split') { report(cur, 'spawn-split-not-level1'); break; }
     chain.push(cur);
     cur = childOf.get(cur);
   }
   issues.sort((a, b) => a.index - b.index);
-  return { issues, chain };
+  return { issues, chain, birthSourceOf };
 }
 
 /** Spawn-plan issues for a parsed list (never mutates; every
