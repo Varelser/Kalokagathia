@@ -18,9 +18,17 @@
  *     texture (its w is the age numerator). The columns
  *     form's centre texture carries w = 1 constant — no age
  *     supply — so age-dependent features do not engage
- *     there. Velocity / prism / blackbody / noise never
- *     engage on splats: the splat vertex has no speed,
- *     seed, or noise-field supply.
+ *     there. U7-5 stage 1 (#486) closed the remaining
+ *     supply gaps (determination C-5, holes A-1..A-4):
+ *     velocity and blackbody now reach the POOL form (the
+ *     vertex samples the simulation velocity texture,
+ *     which corresponds to the pool's particles only —
+ *     the columns instances have no velocity or age
+ *     counterpart, so neither engages there), and prism
+ *     and noise now reach BOTH forms (the seed is the
+ *     deterministic texel hash and the noise field is
+ *     procedural in the centre position, so both supplies
+ *     exist for either form).
  *   - Pyro volume: the gradient reaches with the driver
  *     FIXED to temperature (the volume has no particles and
  *     no age; the sheet fixes this, independent of the
@@ -32,6 +40,7 @@
  * rendering byte-identically.
  */
 import type { ParticleConfig } from '../types';
+import { colorMasterEnabled } from './appStateConfigNormalization';
 
 /** The splat vertex needs the ramp machinery while the
  *  master-resolved config has the gradient or the age
@@ -42,19 +51,26 @@ export function splatColorRampVariantOn(config: ParticleConfig): boolean {
 }
 
 /** Whether the gradient engages on the splat path for the
- *  authored driver and input form. */
+ *  authored driver and input form. The velocity and
+ *  blackbody drivers need the simulation velocity texture
+ *  (and blackbody also needs the age), which correspond to
+ *  the pool form's particles only; prism (texel-hash seed)
+ *  and noise (procedural field at the centre position)
+ *  carry their supply in both forms. */
 export function splatGradReachesSplats(config: ParticleConfig, columnsForm: boolean): boolean {
   if (!config.gpgpuGradEnabled) return false;
   switch (config.gpgpuGradDriver) {
     case 'spatial':
     case 'height':
     case 'image':
+    case 'prism':
+    case 'noise':
       return true;
     case 'life':
+    case 'velocity':
+    case 'blackbody':
       return !columnsForm;
     default:
-      // velocity / prism / blackbody / noise: no supply in
-      // the splat vertex.
       return false;
   }
 }
@@ -70,4 +86,19 @@ export function splatAgeColorReachesSplats(config: ParticleConfig, columnsForm: 
  *  driver key). */
 export function pyroVolumeGradReaches(config: ParticleConfig): boolean {
   return !!config.gpgpuGradEnabled;
+}
+
+/** Whether the sprite image's own colour reaches the
+ *  points draw (U7-5 stage 1, determination C-7): while
+ *  the colour master is on, the sprite texture's colour
+ *  version stands and the point fragment takes the
+ *  image's colour; with the master off the legacy
+ *  luminance bake is the whole story (the C-4 identity).
+ *  Callers pass the master-resolved config; the master
+ *  key itself survives resolution, so this reads the same
+ *  either way. */
+export function spriteImageColorReaches(
+  config: Pick<ParticleConfig, 'gpgpuColorMasterEnabled'>,
+): boolean {
+  return colorMasterEnabled(config);
 }

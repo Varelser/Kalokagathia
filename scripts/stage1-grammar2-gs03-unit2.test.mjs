@@ -255,8 +255,15 @@ check('3g a set-group rule builds the Aux fragment',
     rule('g2', { type: 'set-group', id: 'beta' }),
   ];
   const r3 = auxStep(classify(proxyRules), 0);
+  // U7-1 EVENT-SCOPE migration (2026-12-24, unit 497): the
+  // derived proxy value now lands on the twin's group
+  // channel (S-5 independent storage), not in the state.
+  // The check's subject — the derivation runs over the
+  // FULL live list, so the excluded alpha still holds
+  // index 1 and beta resolves to 2 — is unchanged, and the
+  // state is now pinned untouched as well.
   check('6c the set-group proxy derives from the FULL live list (excluded alpha still holds index 1)',
-    r3.state === 2 && r3.matched.join(',') === 'g2', JSON.stringify(r3));
+    r3.group === 2 && r3.state === 0 && r3.matched.join(',') === 'g2', JSON.stringify(r3));
   check('6d the fragment writes the same full-list proxy value',
     buildAuxRuleEvalFragment(resolved(proxyRules), OPTS).includes('? 2.0 : nextState'));
   const shared = [
@@ -268,8 +275,15 @@ check('3g a set-group rule builds the Aux fragment',
   const slots = [0, 0.75, 0, 0, 0, 0, 0, 0];
   const auxR = auxStep(classify(shared), 0, slots);
   const mainR = evaluateLiveRuleStep(classify(shared), { slots, vars: { ...VARS, state: 0 } }, []);
+  // U7-1 EVENT-SCOPE migration (2026-12-24, unit 497):
+  // under S-5 the set-group rule's proxy (1) lands on the
+  // group channel of both twins; the state carries only
+  // rule a's set-state (4). The agreement subject is
+  // unchanged and now covers both channels.
   check('6e the Aux twin agrees with the main twin on a shared scenario',
-    auxR.state === mainR.state && auxR.state === 1 && auxR.matched.join(',') === 'a,b',
+    auxR.state === mainR.state && auxR.state === 4
+    && auxR.group === mainR.group && auxR.group === 1
+    && auxR.matched.join(',') === 'a,b',
     `aux=${JSON.stringify(auxR)} main=${JSON.stringify(mainR)}`);
   const noMatch = auxStep(classify([rule('a', { type: 'set-state', state: 4 }, 'slot0 > 0.5')]), 6);
   check('6f no match keeps the carried state', noMatch.state === 6 && noMatch.matched.length === 0);

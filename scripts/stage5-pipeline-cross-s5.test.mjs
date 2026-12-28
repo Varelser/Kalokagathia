@@ -21,10 +21,19 @@
 //     without a designation the cross step is exactly the
 //     snapshot twin (1 phase);
 // (c) the E4-b diagnostic quantity: with the cross pair
-//     (set-group -> state-reading observer), the default
+//     (transition -> state-reading observer), the default
 //     form first observes the transition at step 1 (one
 //     evaluation late) and the designated form at step 0,
-//     with 2 phases per step;
+//     with 2 phases per step. U7-1 EVENT-SCOPE migration
+//     (2026-12-24, unit 497): the pair's producer was a
+//     set-group rule whose proxy value the observer read
+//     through the state channel — exactly the S-5
+//     collision the determination removes. The timing
+//     quantity is now measured with a set-state producer
+//     (same ids, same observer), and the original
+//     set-group pair is pinned to the separated semantics
+//     in c4/c5: the observer never fires, the state stays
+//     0, and the transition lands on the group channel;
 // (d) WebGPU disabling is reasoned and in lockstep with
 //     the real route predicate (liveRulesWgslCoverable):
 //     den / hit conditions, display / spawn consumers,
@@ -132,6 +141,10 @@ const box = (rule, extra = {}) => ({
 
 // ---- (b)+(c) cross timing: designation, twin contrast, diagnostic ----------------
 const SG = { id: 'join-a', enabled: true, target: { type: 'all' }, condition: 'age > 0.5', action: { type: 'set-group', id: 'ga' } };
+// U7-1 EVENT-SCOPE (unit 497): the (c) timing quantity's
+// producer after the S-5 migration — a set-state rule
+// with the same id and condition as SG.
+const SS = { id: 'join-a', enabled: true, target: { type: 'all' }, condition: 'age > 0.5', action: { type: 'set-state', state: 1 } };
 const OBS = { id: 'observe-a', enabled: true, target: { type: 'all' }, condition: 'state == 1', action: { type: 'set-state', state: 7 } };
 const INPUT = { slots: [0, 0, 0, 0, 0, 0, 0, 0], vars: { vel: 0, age: 1, rad: 0, t: 0, state: 0, den: 0, sdf: 1e6 } };
 {
@@ -145,16 +158,36 @@ const INPUT = { slots: [0, 0, 0, 0, 0, 0, 0, 0], vars: { vel: 0, age: 1, rad: 0,
       { mask: crossPlain.mask, state: crossPlain.state, matched: crossPlain.matched, display: crossPlain.display },
       { mask: plain.mask, state: plain.state, matched: plain.matched, display: plain.display }));
 
-  const diagDefault = X.runPipelineCrossDiagnostic(classified, INPUT, [], 'observe-a', [], 3);
+  const classifiedSS = P.classifyLiveRules(P.resolveLiveParticleRules(JSON.stringify([SS, OBS])), OPTS);
+  const diagDefault = X.runPipelineCrossDiagnostic(classifiedSS, INPUT, [], 'observe-a', [], 3);
   check('c1 default form observes the transition one step late',
     diagDefault.firstObserverStep === 1 && diagDefault.steps.every((s) => s.phases === 1));
-  check('c2 default step 0 matched only the set-group rule',
+  check('c2 default step 0 matched only the transition rule',
     sameJson(diagDefault.steps[0].matched, ['join-a']) && diagDefault.steps[0].state === 1);
 
-  const diagImmediate = X.runPipelineCrossDiagnostic(classified, INPUT, [], 'observe-a', ['observe-a'], 3);
+  const diagImmediate = X.runPipelineCrossDiagnostic(classifiedSS, INPUT, [], 'observe-a', ['observe-a'], 3);
   check('c3 designated form observes the transition in the same step',
     diagImmediate.firstObserverStep === 0 && diagImmediate.steps[0].phases === 2
     && diagImmediate.steps[0].state === 7);
+
+  // U7-1 EVENT-SCOPE (S-5, unit 497): the original
+  // set-group pair no longer crosses into the state
+  // channel. The observer of `state == 1` never fires;
+  // the group transition is carried on the group channel
+  // (steps[].group), in the default and designated forms
+  // alike.
+  const diagGroup = X.runPipelineCrossDiagnostic(classified, INPUT, [], 'observe-a', [], 3);
+  check('c4 set-group pair: the state observer never fires, the state stays 0',
+    diagGroup.firstObserverStep === null
+    && diagGroup.steps.every((s) => s.state === 0)
+    && sameJson(diagGroup.steps[0].matched, ['join-a']));
+  check('c5 set-group pair: the transition lands on the group channel',
+    diagGroup.steps[0].group === 1 && diagGroup.steps.every((s) => s.group === 1));
+  const diagGroupImmediate = X.runPipelineCrossDiagnostic(classified, INPUT, [], 'observe-a', ['observe-a'], 3);
+  check('c6 set-group pair, designated form: still no crossing',
+    diagGroupImmediate.firstObserverStep === null
+    && diagGroupImmediate.steps[0].state === 0
+    && diagGroupImmediate.steps[0].group === 1);
 
   const graph = graphOf([box(SG), box(OBS, { crossImmediate: true })]);
   const compiled = C.compilePipelineGraphToLiveRules(graph);

@@ -13,7 +13,10 @@
 //     profile parked on a disabled layer does not attach;
 // (d) ordering: every new tag precedes the generic 'GPGPU' / 'WebGPU'
 //     tags, family neighbours stay adjacent (FLIP before Liquid,
-//     Reaction before Growth), and the four-tag display cap is unchanged;
+//     Reaction before Growth), and the four-tag cap is a display-side
+//     rule only (getPresetDisplayTags) — the derivation returns the
+//     full list (#498 re-pin: the cap expectation moved from the
+//     derivation to the display function);
 // (e) derivation stays pure (input record is not mutated) and the
 //     pre-existing tags still derive as before;
 // (f) library level: getPresetTagCounts over STARTER_PRESET_LIBRARY
@@ -56,16 +59,22 @@ const tagsOf = (patch) => T.getPresetTags({ config: cfg(patch) });
 check('defaults-off config yields no tags', tagsOf({}).length === 0);
 
 const SIMPLE = [
-  ['Liquid', { gpgpuLiquidEnabled: true }],
+  // re-pinned by #492 PRESET-TAGS-EXPAND (2026-12-23): the liquid
+  // switch now derives its DFSPH sibling tag as well, so Liquid's
+  // lone-switch expectation is the exact pair (the check below is
+  // an exact-array match — stricter than the old length check,
+  // nothing dropped).
+  ['Liquid', { gpgpuLiquidEnabled: true }, ['Liquid', 'DFSPH']],
   ['Volumetric', { gpgpuLightVolumeEnabled: true }],
   ['PBR', { gpgpuPbrEnabled: true }],
   ['Boids', { gpgpuBoidsEnabled: true }],
   ['Curl', { gpgpuCurlEnabled: true }],
   ['Cellular', { postCellularEnabled: true }],
 ];
-for (const [tag, patch] of SIMPLE) {
+for (const [tag, patch, expected] of SIMPLE) {
   check(`${tag} attaches when its switch is on`, tagsOf(patch).includes(tag));
-  check(`${tag} is the only tag for its lone switch`, tagsOf(patch).length === 1);
+  check(`${tag} is the only tag for its lone switch`,
+    JSON.stringify(tagsOf(patch)) === JSON.stringify(expected ?? [tag]));
 }
 
 // ---- (b) Fog union ----------------------------------------------
@@ -92,7 +101,11 @@ check('Cellular precedes GPGPU and WebGPU',
   JSON.stringify(tagsOf({ gpgpuEnabled: true, gpgpuWebGPUEnabled: true, postCellularEnabled: true }))
     === JSON.stringify(['Cellular', 'GPGPU', 'WebGPU']));
 check('Liquid follows FLIP (liquid-solver neighbours)',
-  JSON.stringify(tagsOf({ gpgpuFlipEnabled: true, gpgpuLiquidEnabled: true })) === JSON.stringify(['FLIP', 'Liquid']));
+  // re-pinned by #492 PRESET-TAGS-EXPAND (2026-12-23): the liquid
+  // solver's DFSPH sibling tag now derives from the same switch,
+  // so the exact array gains 'DFSPH' after 'Liquid' (same
+  // strictness — exact match, nothing dropped).
+  JSON.stringify(tagsOf({ gpgpuFlipEnabled: true, gpgpuLiquidEnabled: true })) === JSON.stringify(['FLIP', 'Liquid', 'DFSPH']));
 check('Growth follows Reaction (layer-family neighbours)',
   JSON.stringify(tagsOf({ layer2Enabled: true, layer2Type: 'reaction_diffusion', layer2TemporalProfile: 'growth' }))
     === JSON.stringify(['Reaction', 'Growth']));
@@ -101,7 +114,19 @@ const everything = tagsOf({
   gpgpuEnabled: true, gpgpuSphEnabled: true, gpgpuLiquidEnabled: true, gpgpuCurlEnabled: true,
   gpgpuPbrEnabled: true, depthFogEnabled: true, postCellularEnabled: true, postBloomEnabled: true,
 });
-check('display cap is still four tags', everything.length === 4);
+check('derivation returns the full list (the cap is not on the derivation)',
+  JSON.stringify(everything) === JSON.stringify([
+    'Reaction', 'Growth', 'SPH', 'Liquid', 'DFSPH', 'Curl', 'PBR', 'Fog',
+    'Cellular', 'GPGPU', 'Bloom',
+  ]));
+const everythingDisplay = T.getPresetDisplayTags({ config: cfg({
+  layer2Enabled: true, layer2Type: 'reaction_diffusion', layer2TemporalProfile: 'growth',
+  gpgpuEnabled: true, gpgpuSphEnabled: true, gpgpuLiquidEnabled: true, gpgpuCurlEnabled: true,
+  gpgpuPbrEnabled: true, depthFogEnabled: true, postCellularEnabled: true, postBloomEnabled: true,
+}) });
+check('display cap is still four tags', everythingDisplay.length === 4);
+check('display keeps the rule order head',
+  JSON.stringify(everythingDisplay) === JSON.stringify(['Reaction', 'Growth', 'SPH', 'Liquid']));
 
 // ---- (e) purity and pre-existing behaviour -----------------------
 const record = { id: 'probe', name: 'probe', config: cfg({ gpgpuCurlEnabled: true }) };

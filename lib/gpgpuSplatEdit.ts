@@ -545,3 +545,188 @@ export function multiplySplatColor(
   materializeChannel(table, ch.color[2], 'colorB', bs);
   return finishEdit(columns, table);
 }
+
+/* ---------------- crop (U7-3 S8) ---------------- */
+
+/** An axis-aligned box, centre coordinates, both bounds
+ *  inclusive. */
+export interface SplatCropBox {
+  min: SplatVec3;
+  max: SplatVec3;
+}
+
+/**
+ * Crop: keep only the rows whose centre lies inside the
+ * box; every row outside is removed. This is the crop
+ * operation fixed by the U7-3 determination — a range is
+ * named and the outside is removed — not a selection the
+ * caller deletes by hand, so it is a first-class grammar
+ * operation (internally it composes the grammar's own row
+ * deletion over the outside set, so the result obeys the
+ * same table discipline). A box that holds every row is
+ * the identity no-op (the input object itself); a box that
+ * holds no row returns null (the empty set has no column
+ * form, the delete rule). Removed rows are recoverable
+ * through the edit session's restore, which keeps the
+ * pre-edit set (lib/gpgpuSplatEditSession.ts).
+ */
+export function cropSplatRowsToBox(
+  columns: SplatColumns,
+  box: SplatCropBox,
+): SplatColumns | null {
+  const [minX, minY, minZ] = box.min;
+  const [maxX, maxY, maxZ] = box.max;
+  const outside = selectSplatRows(columns, (row) => {
+    const [x, y, z] = row.center;
+    return !(x >= minX && x <= maxX && y >= minY && y <= maxY && z >= minZ && z <= maxZ);
+  });
+  if (outside.size === 0) return columns;
+  return deleteSplatRows(columns, outside);
+}
+
+/* ---------------- align (U7-3 S8) ---------------- */
+
+/**
+ * The alignment reference, fixed by the S8 brief §2 — every
+ * form is named numerically:
+ * - point: the selection's centroid is moved onto the
+ *   point (default the origin);
+ * - plane: the selection's centroid is moved along the
+ *   plane's normal until its normal coordinate equals the
+ *   plane offset (default 0); the in-plane position is
+ *   unchanged;
+ * - axis: each selected splat's orientation is turned so
+ *   its principal axis (the axis of its largest scale
+ *   component) lies along the named axis. A splat's axis is
+ *   a line, not a direction, so the turn is the shortest
+ *   arc onto the axis line; centres do not move.
+ */
+export type SplatAlignTarget =
+  | { kind: 'point'; point?: SplatVec3 }
+  | { kind: 'plane'; plane: 'xy' | 'yz' | 'zx'; offset?: number }
+  | { kind: 'axis'; axis: SplatVec3 };
+
+/** The centroid of the selected rows' centres (resolved
+ *  values). Null for an empty selection. */
+function selectionCentroid(
+  columns: SplatColumns,
+  chosen: Set<number>,
+): [number, number, number] | null {
+  if (chosen.size === 0) return null;
+  let x = 0;
+  let y = 0;
+  let z = 0;
+  for (const i of chosen) {
+    x += columns.centerData[i * 4];
+    y += columns.centerData[i * 4 + 1];
+    z += columns.centerData[i * 4 + 2];
+  }
+  return [x / chosen.size, y / chosen.size, z / chosen.size];
+}
+
+/** Shortest-arc unit quaternion taking unit vector `from`
+ *  onto unit vector `to` (both already unit length). */
+function shortestArcQuat(from: SplatVec3, to: SplatVec3): [number, number, number, number] {
+  const dot = from[0] * to[0] + from[1] * to[1] + from[2] * to[2];
+  if (dot > 1 - 1e-12) return [0, 0, 0, 1];
+  if (dot < -1 + 1e-12) {
+    // Opposite: turn 180° about any axis perpendicular to
+    // `from` — the basis axis least aligned with it, crossed.
+    const ax = Math.abs(from[0]) <= Math.abs(from[1]) && Math.abs(from[0]) <= Math.abs(from[2])
+      ? [1, 0, 0] as const
+      : Math.abs(from[1]) <= Math.abs(from[2])
+        ? [0, 1, 0] as const
+        : [0, 0, 1] as const;
+    const px = from[1] * ax[2] - from[2] * ax[1];
+    const py = from[2] * ax[0] - from[0] * ax[2];
+    const pz = from[0] * ax[1] - from[1] * ax[0];
+    const len = Math.hypot(px, py, pz);
+    return [px / len, py / len, pz / len, 0];
+  }
+  const cx = from[1] * to[2] - from[2] * to[1];
+  const cy = from[2] * to[0] - from[0] * to[2];
+  const cz = from[0] * to[1] - from[1] * to[0];
+  return normalizeQuat([cx, cy, cz, 1 + dot]);
+}
+
+/**
+ * Align the selected rows to the reference (see
+ * SplatAlignTarget). Point and plane forms are translations
+ * of the selection as a whole (relative positions kept);
+ * the axis form turns each splat's own orientation and
+ * leaves every centre where it is. An empty selection is
+ * the identity no-op, and so is an axis target that names
+ * no direction (a zero vector).
+ */
+export function alignSplatRows(
+  columns: SplatColumns,
+  selection: SplatSelection,
+  target: SplatAlignTarget,
+): SplatColumns | null {
+  const chosen = sanitizeSplatSelection(columns, selection);
+  if (chosen.size === 0) return columns;
+  if (target.kind === 'point' || target.kind === 'plane') {
+    const centroid = selectionCentroid(columns, chosen);
+    if (!centroid) return columns;
+    if (target.kind === 'point') {
+      const point = target.point ?? [0, 0, 0];
+      const offset: SplatVec3 = [
+        point[0] - centroid[0],
+        point[1] - centroid[1],
+        point[2] - centroid[2],
+      ];
+      if (offset[0] === 0 && offset[1] === 0 && offset[2] === 0) return columns;
+      return translateSplatRows(columns, chosen, offset);
+    }
+    const axisIndex = target.plane === 'xy' ? 2 : target.plane === 'yz' ? 0 : 1;
+    const delta = (target.offset ?? 0) - centroid[axisIndex];
+    if (delta === 0) return columns;
+    const offset: SplatVec3 = axisIndex === 0 ? [delta, 0, 0] : axisIndex === 1 ? [0, delta, 0] : [0, 0, delta];
+    return translateSplatRows(columns, chosen, offset);
+  }
+  const axisLen = Math.hypot(target.axis[0], target.axis[1], target.axis[2]);
+  if (!(axisLen > 1e-12)) return columns;
+  const axis: SplatVec3 = [
+    target.axis[0] / axisLen,
+    target.axis[1] / axisLen,
+    target.axis[2] / axisLen,
+  ];
+  const qxs = payloadChannel(columns, columns.rotData, 0);
+  const qys = payloadChannel(columns, columns.rotData, 1);
+  const qzs = payloadChannel(columns, columns.rotData, 2);
+  const qws = payloadChannel(columns, columns.rotData, 3);
+  let turned = false;
+  for (const i of chosen) {
+    const row = splatRowView(columns, i);
+    const principal = row.scale[0] >= row.scale[1] && row.scale[0] >= row.scale[2]
+      ? 0
+      : row.scale[1] >= row.scale[2] ? 1 : 2;
+    const local: SplatVec3 = principal === 0 ? [1, 0, 0] : principal === 1 ? [0, 1, 0] : [0, 0, 1];
+    let dir = rotateVecByQuat(local, row.quat);
+    const dirLen = Math.hypot(dir[0], dir[1], dir[2]);
+    if (!(dirLen > 1e-12)) continue;
+    dir = [dir[0] / dirLen, dir[1] / dirLen, dir[2] / dirLen];
+    // The principal axis is a line: take the end of the
+    // line nearer the target so the turn is the shortest
+    // arc onto the line, not onto one of its directions.
+    if (dir[0] * axis[0] + dir[1] * axis[1] + dir[2] * axis[2] < 0) {
+      dir = [-dir[0], -dir[1], -dir[2]];
+    }
+    const arc = shortestArcQuat(dir, axis);
+    if (arc[0] === 0 && arc[1] === 0 && arc[2] === 0 && arc[3] === 1) continue;
+    const composed = multiplyQuat(arc, row.quat);
+    qxs[i] = composed[0];
+    qys[i] = composed[1];
+    qzs[i] = composed[2];
+    qws[i] = composed[3];
+    turned = true;
+  }
+  if (!turned) return columns;
+  const table = workingTable(columns);
+  const ch = channelColumns(table);
+  materializeChannel(table, ch.quatX, 'quatX', qxs);
+  materializeChannel(table, ch.quatY, 'quatY', qys);
+  materializeChannel(table, ch.quatZ, 'quatZ', qzs);
+  materializeChannel(table, ch.quatW, 'quatW', qws);
+  return finishEdit(columns, table);
+}

@@ -295,10 +295,17 @@ const ORIG2 = process.env.U31_ORIG_STAGE2 ?? join(homedir(), 'cc-u31-impl/stage2
   check('T7 scene: the replica-stack runner is never handed the reaction pass', stackCall.length > 0 && !stackCall.includes('rigidReaction'));
   check('T7 scene: inactive → pending records expire with the reason and the pass is disposed', /if \(!reactionState\.active\) \{\s+if \(reactionLedger\.pending\.length > 0\) \{[\s\S]{0,300}expireReactionLedger\(reactionLedger, reason\);[\s\S]{0,120}rigidReactionPassRef\.current\.dispose\(\);/.test(scene));
   check('T7 scene: take only while active; impulse handed only with a take; commit against the steps run', scene.includes('const reactionTake = rigidReactionStateRef.current.active\n          ? takeReactionImpulse(reactionLedger, rigidSolver, rigidSolver.bodies.length)\n          : null;') && scene.includes('reactionTake && reactionTake.impulse ? { ...rigidStepOptions, externalImpulse: reactionTake.impulse } : rigidStepOptions,') && scene.includes('if (reactionTake) commitReactionTake(reactionLedger, reactionTake, rigidStepsRun);'));
-  const iRun = scene.indexOf("      beginWebGL2Span('webgl2.sim-core');\n      runSimulationPasses({");
+  // Re-pin (2026-12-24, #504; judgment-501-u31-t7-20261224.md): the
+  // anchor no longer requires the span line and the runner call to be
+  // byte-adjacent — #501 inserts the split-kill binding block between
+  // them. The runner position is taken on its own, the span must stand
+  // before it, and the readback → push order after the runner returns
+  // is unchanged.
+  const iRun = scene.indexOf('runSimulationPasses({');
+  const iSpan = scene.indexOf("beginWebGL2Span('webgl2.sim-core');");
   const iRead = scene.indexOf('const rb = reactionPass.readback(glCtx);');
   const iPush = scene.indexOf('const seq = pushReactionRecord(reactionLedger, {');
-  check('T7 scene: readback → ledger push right after the runner returns', iRun > 0 && iRead > iRun && iPush > iRead);
+  check('T7 scene: readback → ledger push right after the runner returns', iRun > 0 && iSpan > 0 && iSpan < iRun && iRead > iRun && iPush > iRead);
   check('T7 scene: checkpoint restore (success) and clock write-back expire the records', scene.includes("expireReactionLedger(rigidReactionLedgerRef.current, 'checkpoint-restore');") && scene.includes("expireReactionLedger(rigidReactionLedgerRef.current, 'time-reset');"));
 
   // the position pass: string and variant key untouched by stage 2,

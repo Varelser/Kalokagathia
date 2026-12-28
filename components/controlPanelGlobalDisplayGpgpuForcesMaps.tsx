@@ -5,6 +5,7 @@ import type { GlobalDisplayEffectsSharedProps, GlobalDisplayScriptBakeSectionPro
 import { Slider, Toggle } from './controlPanelParts';
 import { AgeCurveBlock, MapSourceBlock, MaskSourceBlock } from './controlPanelGlobalDisplayGpgpuForcesMapBlocks';
 import { flattenFreeCurvePoints, normalizeFreeCurvePoints } from '../lib/freeCurve';
+import { useFlip3dDecisionRecord } from '../lib/flip3d';
 import {
   AGE_CURVE_TARGET_KEYS,
   AGE_CURVE_TARGETS,
@@ -194,6 +195,7 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayScriptBa
   updateConfig,
 }) => {
   const t = useT();
+  const flip3dRecord = useFlip3dDecisionRecord();
   return (
   <>
     {/* Age Curves (Phase U): fixed-position 5-point curves over the
@@ -461,7 +463,16 @@ export const GlobalDisplayGpgpuForcesMapsSection: React.FC<GlobalDisplayScriptBa
               />
               {config.gpgpuFlipMode === '3d' && (
                 <>
-                  <Slider label="3D Resolution (0=Auto)" value={config.gpgpuFlip3dResolution} min={0} max={96} step={1} onChange={(v) => updateConfig('gpgpuFlip3dResolution', v)} />
+                  <Slider label="3D Resolution (0=Auto)" value={config.gpgpuFlip3dResolution} min={0} max={128} step={1} onChange={(v) => updateConfig('gpgpuFlip3dResolution', v)} />
+                  <Toggle
+                    label="3D Extended Resolution (128)"
+                    value={config.gpgpuFlip3dExtendedResolutionEnabled}
+                    options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+                    onChange={(v) => updateConfig('gpgpuFlip3dExtendedResolutionEnabled', v)}
+                  />
+                  {flip3dRecord.requested > 0 && flip3dRecord.resolved !== flip3dRecord.requested && (
+                    <div className="mt-1 text-[9px] text-white/40">3D resolution: requested {flip3dRecord.requested} → effective {flip3dRecord.resolved} ({flip3dRecord.extendedBlockedReason || flip3dRecord.reason})</div>
+                  )}
                   <Slider label="3D Viscosity" value={config.gpgpuFlipViscosity} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuFlipViscosity', v)} />
                   <Slider label="3D Surface Tension" value={config.gpgpuFlipSurfaceTension} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuFlipSurfaceTension', v)} />
                   <Toggle

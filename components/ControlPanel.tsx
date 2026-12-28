@@ -16,6 +16,8 @@ import {
   type EdgeFxProps,
   type PanelTier,
 } from './controlPanelChrome';
+import { buildPlaySectionReveal } from './controlPanelPlayTab';
+import { playSectionPinsSheet } from './controlPanelPlayTab';
 import { ControlPanelContent, DECK_MODE_STORAGE_KEY, loadDeckMode, type DeckMode } from './controlPanelTabs';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { ControlPanelProps } from './controlPanelTypes';
@@ -243,6 +245,13 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   // open (setIsOpen(true)) now opens it transiently through the root;
   // the pin itself is the sheet's own pin button. The ref keeps
   // callbacks with empty dependency lists current.
+  // Unit #484 (H-3) exception: opening a work-surface section from
+  // the shelf Home field pins the sheet (handleOpenHomeSection calls
+  // setIsOpen(true) right after the reveal). Those sections are where
+  // the work continues, so a sheet that folds when the pointer leaves
+  // for the canvas would strand it mid-task; the two read-only
+  // sections (Clean Output, History) stay transient. Unpinning still
+  // belongs to the sheet's own pin button, as everywhere else.
   const openSheet = React.useCallback((origin?: 'keyboard' | 'pointer') => props.shell.onOpenEdge('sheet', origin), [props.shell.onOpenEdge]);
   const closeSheet = React.useCallback(() => props.shell.onCloseEdge('sheet'), [props.shell.onCloseEdge]);
   const openSheetRef = React.useRef(openSheet);
@@ -747,6 +756,29 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
   const handleSettingsRevealSection = React.useCallback(
     (tab: ControlPanelTab, label: string) => {
       dispatchReveal({ tab, label });
+    },
+    [dispatchReveal],
+  );
+  /* Unit #483 (H-2): the shelf Home field's section rows report
+   * their section id here; the reveal detail is assembled from the
+   * shared Play section list (controlPanelPlayTab) and fired on the
+   * same single dispatchReveal path as every other reveal. Unit
+   * #485 (H-4): an accepted open is also recorded as a section
+   * recent — the label is the heading text resolved at record
+   * time, exactly the detail's label. The recording lives here,
+   * not in dispatchReveal, so settings-search / palette reveals
+   * and rail tab switches never record. */
+  const handleOpenHomeSection = React.useCallback(
+    (sectionId: string) => {
+      const detail = buildPlaySectionReveal(sectionId);
+      if (detail) recordRecentItem({ kind: 'section', id: sectionId, label: detail.label });
+      if (detail) dispatchReveal(detail);
+      // Unit #484 (H-3): a work-surface section pins the sheet in
+      // the same handling, right after the reveal fires; the
+      // descriptor list carries the per-section line. setIsOpen is
+      // the stable App-owned useState setter, so it needs no
+      // dependency entry here.
+      if (detail && playSectionPinsSheet(sectionId)) setIsOpen(true);
     },
     [dispatchReveal],
   );
@@ -1348,6 +1380,7 @@ export const ControlPanel: React.FC<ControlPanelProps & { shell: ControlPanelShe
           onApplyMode={handleViewModeSelect}
           onApplyMacro={handleApplyMacro}
           onSave={props.onSave}
+          onOpenHomeSection={handleOpenHomeSection}
         />
       </div>
       {sheetVisible && (

@@ -9,7 +9,7 @@ import { oceanActive } from "../lib/gpgpuOcean";
 import { isMeshSdfMultiRequested, isMeshSdfRequested } from "../lib/meshSdfCollider";
 import { isSdfExpressionRequested } from "../lib/sdfExpressionCollider";
 import { hasEffectiveRulesWithSets } from "../lib/gpgpuRuleSets";
-import { hasEffectiveLiveRules } from "../lib/gpgpuParticleRulesLive";
+import { hasEffectiveLiveRulesWithLifecycle } from "../lib/gpgpuLifecycleRules";
 import { emitterRespawnShapeActive, emitterTransformActive, emitterVelocityDirectedActive } from "../lib/gpgpuEmitter";
 import { emitterListActive, emitterRefSourceStands } from "../lib/gpgpuEmitterList";
 import { emissionCloudActive, emissionMaskVariantActive, emissionPathActive, emissionPathAssetActive } from "../lib/gpgpuEmissionSource";
@@ -28,9 +28,12 @@ import { localTimeVariantActive, LOCAL_TIME_UNIFORM_VEC4S } from "../lib/gpgpuLo
 import { predationActive, predationBirthActive } from "../lib/gpgpuPredation";
 // Grammar 2.0 stage 2 (slice B6): the live-rule segments also stand while
 // predation generates its rules — the generated list counts exactly like
-// an effective user list for variant purposes.
-const liveRulesPresent = (c: ParticleConfig): boolean => hasEffectiveLiveRules(c.gpgpuParticleRulesLive ?? '') || predationActive(c);
-const liveSpawnPresent = (c: ParticleConfig): boolean => hasEffectiveLiveRules(c.gpgpuParticleRulesLive ?? '') || predationBirthActive(c);
+// an effective user list for variant purposes. Unit #501 (the killfix)
+// widened the test to the lifecycle-merged list: the REP evaluates the
+// merged list, so the segments now stand for a lifecycle-only document
+// exactly as they do for a user list.
+const liveRulesPresent = (c: ParticleConfig): boolean => hasEffectiveLiveRulesWithLifecycle(c) || predationActive(c);
+const liveSpawnPresent = (c: ParticleConfig): boolean => hasEffectiveLiveRulesWithLifecycle(c) || predationBirthActive(c);
 import { shaderSeedActive } from "../lib/gpgpuRandom";
 import { mergedSupplyActive, liveRepFragmentStands } from "../lib/gpgpuMergedSupply";
 import { ruleVelEffectsActive } from "../lib/gpgpuRuleVelEffects";
@@ -69,6 +72,7 @@ import {
   FLIP3D_ATLAS_COPY_FRAG,
   FLIP3D_COMPOSITE_FRAG,
   FLIP3D_CURVATURE_FRAG,
+  FLIP3D_GUIDE_FRAG,
   FLIP3D_JACOBI_FRAG,
   FLIP3D_PHI_ADVECT_FRAG,
   FLIP3D_PHI_FRAG,
@@ -1273,6 +1277,14 @@ export function createPosSimMaterial(texSize: number, config: ParticleConfig): T
       // in runSimulationPasses alongside the live kill.
       uParticleRuleLivePinnedEnabled: { value: false },
       uRuleLiveTex:  { value: null },
+      // Split reservation kill gate (unit #501): the
+      // confirmation texture the scene supplies on REP
+      // evaluation frames while a reserved split level
+      // stands, and its enable; inert (null / false) while
+      // no split level is bound, which keeps the true-kill
+      // segment on its exact legacy path.
+      uSplitKillTex: { value: null },
+      uSplitKillGateEnabled: { value: false },
       // Merged supply (stage 2 texture-unit follow-up): the
       // live reads' y scale, declared only in the merged
       // position variant; inert otherwise.
@@ -2663,6 +2675,23 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     },
     vertexShader: SIM_VERT, fragmentShader: FLIP3D_JACOBI_FRAG,
   }), []);
+  // Ocean guide (U4-6 unit 1): blends the live grid
+  // velocity toward the ocean source's water velocity
+  // under the pre-registered edge band. Drawn by
+  // runFlip3dPasses only while an ocean guide supply
+  // is handed in; otherwise the material never draws.
+  const flip3dGuideMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      ...pyroCommonUniforms(),
+      uVelIn:       { value: null },
+      uPhiTex:      { value: null },
+      uGuideTex:    { value: null },
+      uOceanExtent: { value: 20 },
+      uHalfExtent:  { value: 1 },
+      uCellWorld:   { value: 1 },
+    },
+    vertexShader: SIM_VERT, fragmentShader: FLIP3D_GUIDE_FRAG,
+  }), []);
   const flip3dSubtractMat = useMemo(() => new THREE.ShaderMaterial({
     uniforms: {
       ...pyroCommonUniforms(),
@@ -3469,6 +3498,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     flip3dCurvatureMat,
     flip3dTensionMat,
     flip3dJacobiMat,
+    flip3dGuideMat,
     flip3dSubtractMat,
     flip3dCurlMat,
     flip3dVorticityForceMat,

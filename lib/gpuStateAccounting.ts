@@ -220,6 +220,19 @@ export function textureBytes(tex: TextureLike): number {
   return w * h * texelByteSize(tex.format, tex.type);
 }
 
+/** Structural view of a buffer geometry's vertex attributes. */
+export interface GeometryLike {
+  attributes: Record<string, { array: { byteLength: number } }>;
+  index?: { array: { byteLength: number } } | null;
+}
+
+/** Byte size of a geometry's vertex attributes plus its index. */
+export function geometryBytes(geo: GeometryLike): number {
+  let bytes = geo.index?.array.byteLength ?? 0;
+  for (const attribute of Object.values(geo.attributes)) bytes += attribute.array.byteLength;
+  return bytes;
+}
+
 // --- M2: input arrival -> consumption delay ----------------------------
 
 let arrivalArmed = false;

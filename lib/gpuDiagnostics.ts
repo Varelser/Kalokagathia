@@ -25,6 +25,8 @@ export function isSoftwareRenderer(renderer: string | null): boolean {
 
 let maxTextureImageUnitsCache: number | null | undefined;
 
+let maxTextureSizeCache: number | null | undefined;
+
 /**
  * Fragment-shader texture unit count (MAX_TEXTURE_IMAGE_UNITS),
  * probed once on a throwaway context in the same style as
@@ -49,6 +51,34 @@ export function getMaxTextureImageUnits(): number | null {
     }
   }
   return maxTextureImageUnitsCache;
+}
+
+/**
+ * The WebGL device's MAX_TEXTURE_SIZE, probed once on a
+ * throwaway context in the same style as getMaxTextureImageUnits
+ * above and cached. This is the synchronous device-limit supply
+ * for the FLIP 3D resolution decision's WebGL route (U4-3a):
+ * the value the decision's dimension gate compares the atlas
+ * faces against. Returns null where no WebGL context can be
+ * created — callers must treat null as "not measured", never
+ * as a small value.
+ */
+export function getMaxTextureSize(): number | null {
+  if (maxTextureSizeCache !== undefined) return maxTextureSizeCache;
+  maxTextureSizeCache = null;
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    const gl = (canvas.getContext('webgl2') ?? canvas.getContext('webgl')) as
+      | WebGL2RenderingContext
+      | WebGLRenderingContext
+      | null;
+    if (gl) {
+      const value = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || null;
+      maxTextureSizeCache = value;
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+  }
+  return maxTextureSizeCache;
 }
 
 interface GpuAdapterLike {

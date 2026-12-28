@@ -704,6 +704,55 @@ export const PBR_POINTS_APPLY_LAYERMAT_GLSL = /* glsl */ `    { // PBR material 
     }
 `;
 
+/** Points apply, node-material form (U7-2 stage 2):
+ *  while the node colour graph stands, its result is
+ *  NOT replaced — the current `col` (the graph's
+ *  colour, with the crack / shadow shading multipliers
+ *  above already applied) becomes the PBR base colour,
+ *  so the graph and PBR compose instead of the PBR
+ *  silently overwriting the graph. The graph's wired
+ *  material outputs supply the metallic / roughness;
+ *  unwired channels fall back to the same selection
+ *  the stock chunks make (the layer varyings while
+ *  the layer-material variant stands, else the flat
+ *  uniforms). Built by a function so the wired
+ *  channels are fixed at assembly time. */
+export function pbrPointsApplyNodeGlsl(opts: {
+  layerMat: boolean;
+  metallic: boolean;
+  roughness: boolean;
+}): string {
+  const metal = opts.metallic
+    ? 'kaloNodeMetallic()'
+    : opts.layerMat
+      ? '(vLayerMatOn > 0.5 ? vLayerScalars.x : uPbrMetallic)'
+      : 'uPbrMetallic';
+  const rough = opts.roughness
+    ? 'kaloNodeRoughness()'
+    : opts.layerMat
+      ? '(vLayerMatOn > 0.5 ? vLayerScalars.y : uPbrRoughness)'
+      : 'uPbrRoughness';
+  const env = opts.layerMat
+    ? '(vLayerMatOn > 0.5 ? vLayerScalars.z : uPbrEnvIntensity)'
+    : 'uPbrEnvIntensity';
+  return `    { // PBR material with the node colour graph:
+    // the graph's colour is the base colour (never
+    // silently replaced); wired material outputs
+    // drive the metallic / roughness channels.
+    vec2 pbrPc = pc * 2.0;
+    float pbrR2 = dot(pbrPc, pbrPc);
+    vec3 pbrNView = vec3(pbrPc.x, -pbrPc.y, sqrt(max(1.0 - pbrR2, 0.0)));
+    mat3 pbrVm = mat3(viewMatrix);
+    mat3 pbrWorldFromView = mat3(
+      pbrVm[0][0], pbrVm[1][0], pbrVm[2][0],
+      pbrVm[0][1], pbrVm[1][1], pbrVm[2][1],
+      pbrVm[0][2], pbrVm[1][2], pbrVm[2][2]);
+    vec3 pbrN = kaloPbrSafeNorm(pbrWorldFromView * pbrNView);
+    col = kaloPbrShadeM(pbrN, vWorldPos, col, ${metal}, ${rough}, ${env});
+    }
+`;
+}
+
 /** Geometry apply chunk: spliced right after GEOM_FRAG_MID. */
 export const PBR_GEOM_APPLY_GLSL = /* glsl */ `    // PBR material (PBR-1): the interpolated surface normal is
     // shaded by the Principled BSDF core, replacing the stock

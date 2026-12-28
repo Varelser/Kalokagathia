@@ -5,8 +5,12 @@
 // getPresetTagCounts の振る舞いを固定する新規テスト。本モジュールは
 // 従来、製品のテスト群のどこからも import されておらず
 // (変異実測 strata-apply-readonly で判明)、検証の当て先が無かった。
-// 本テストは導出規則の全分岐・順序・上限 4 件・重複排除と、
+// 本テストは導出規則の全分岐・順序・重複排除と、
 // getPresetTagCounts の集計・並び替え (件数降順、同数は名前順) を押さえる。
+// 上限 4 件は表示側の規則 (getPresetDisplayTags) に限定され、導出は
+// 全体を返す (#498・判定 2026-12-24 で再ピン。旧ピンは「導出が先頭
+// 4 件に切る」形を固定していたが、その意味は表示へ移した。守る事実は
+// 導出の全体の並びと表示の先頭 4 件で、assert の削除・弱化はない)。
 //
 // 仕様の正は実装の現行挙動。疑問点は直さず実施記録に残す。
 //
@@ -67,6 +71,7 @@ const preset = (overrides = {}) => ({
   },
 });
 const tags = (overrides) => T.getPresetTags(preset(overrides));
+const dispTags = (overrides) => T.getPresetDisplayTags(preset(overrides));
 
 // ---- (a) 該当なし・空・欠けた項目 -------------------------------
 check('no matching feature gives no tags', sameJson(tags({}), []));
@@ -142,7 +147,7 @@ check('layer3 ghost trail alone gives Ghost Trails',
 check('both ghost trails give Ghost Trails once',
   sameJson(tags({ layer2GhostTrailEnabled: true, layer3GhostTrailEnabled: true }), ['Ghost Trails']));
 
-// ---- (e) 順序と上限 4 件 -----------------------------------------
+// ---- (e) 順序と表示上限 4 件 --------------------------------------
 const ALL_ON = {
   layer2Type: 'reaction_diffusion',
   layer3Type: 'ink_bleed',
@@ -162,8 +167,14 @@ const ALL_ON = {
   audioEnabled: true,
   postBloomEnabled: true,
 };
-check('all features on: tags are capped at the first four in rule order',
-  sameJson(tags(ALL_ON), ['Reaction', 'Deposition', 'SPH', 'Grains']));
+check('all features on: derivation returns the full list in rule order',
+  sameJson(tags(ALL_ON), [
+    'Reaction', 'Deposition', 'SPH', 'Grains', 'Hypha', 'Phlox', 'FLIP',
+    'Stereos', 'Fluid Sim', 'GPGPU', 'WebGPU', 'Kaleidoscope', 'Slit Scan',
+    'Feedback', 'Ghost Trails', 'Audio', 'Bloom',
+  ]));
+check('all features on: display tags are capped at the first four in rule order',
+  sameJson(dispTags(ALL_ON), ['Reaction', 'Deposition', 'SPH', 'Grains']));
 check('a single tag is returned whole (slice lower bound is 0)',
   sameJson(tags({ layer2Type: 'reaction_diffusion' }), ['Reaction']));
 check('exactly four tags are returned whole',
@@ -171,8 +182,13 @@ check('exactly four tags are returned whole',
     gpgpuSphEnabled: true, gpgpuGrainsEnabled: true,
     gpgpuVellumEnabled: true, gpgpuPyroEnabled: true,
   }), ['SPH', 'Grains', 'Hypha', 'Phlox']));
-check('five tags are cut to four, dropping the last in rule order',
+check('five tags derive in full, in rule order',
   sameJson(tags({
+    gpgpuEnabled: true, gpgpuWebGPUEnabled: true, postFeedbackEnabled: true,
+    audioEnabled: true, postBloomEnabled: true,
+  }), ['GPGPU', 'WebGPU', 'Feedback', 'Audio', 'Bloom']));
+check('display cuts five tags to four, dropping the last in rule order',
+  sameJson(dispTags({
     gpgpuEnabled: true, gpgpuWebGPUEnabled: true, postFeedbackEnabled: true,
     audioEnabled: true, postBloomEnabled: true,
   }), ['GPGPU', 'WebGPU', 'Feedback', 'Audio']));
@@ -210,12 +226,25 @@ check('equal counts sort by tag name ascending',
     { tag: 'Bloom', count: 1 },
     { tag: 'SPH', count: 1 },
   ]));
-check('counts only include the capped four tags of each preset',
+check('counts include every derived tag of each preset (no display cap)',
   sameJson(T.getPresetTagCounts([preset(ALL_ON)]), [
+    { tag: 'Audio', count: 1 },
+    { tag: 'Bloom', count: 1 },
     { tag: 'Deposition', count: 1 },
+    { tag: 'Feedback', count: 1 },
+    { tag: 'FLIP', count: 1 },
+    { tag: 'Fluid Sim', count: 1 },
+    { tag: 'Ghost Trails', count: 1 },
+    { tag: 'GPGPU', count: 1 },
     { tag: 'Grains', count: 1 },
+    { tag: 'Hypha', count: 1 },
+    { tag: 'Kaleidoscope', count: 1 },
+    { tag: 'Phlox', count: 1 },
     { tag: 'Reaction', count: 1 },
+    { tag: 'Slit Scan', count: 1 },
     { tag: 'SPH', count: 1 },
+    { tag: 'Stereos', count: 1 },
+    { tag: 'WebGPU', count: 1 },
   ]));
 check('presets with no tags contribute nothing to counts',
   sameJson(T.getPresetTagCounts([preset({}), preset({ audioEnabled: true })]),

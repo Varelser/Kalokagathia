@@ -9,6 +9,14 @@
  * field. Monochrome translucent material, in the
  * product's aesthetic. Mounted only while the ocean
  * stands.
+ *
+ * U4-6 unit 2 ((B) modifier stage): while a modifier
+ * supply is registered, its displacement moves the
+ * vertices horizontally to the displaced positions
+ * (x + chop * Dx, z + chop * Dz); a plain supply
+ * restores the grid positions, so switching the
+ * modifier off returns the mesh to the stage-2 surface
+ * exactly.
  */
 
 import { useEffect, useMemo, useRef } from 'react';
@@ -21,11 +29,13 @@ import { oceanActive, resolveOceanParams } from '../lib/gpgpuOcean';
 export function OceanSurfaceMesh({ config }: { config: ParticleConfig }) {
   const meshRef = useRef<THREE.Mesh>(null);
   const appliedVersionRef = useRef(-1);
+  const displacedRef = useRef(false);
   const params = resolveOceanParams(config);
-  const geometry = useMemo(() => {
+  const { geometry, basePositions } = useMemo(() => {
     const g = new THREE.PlaneGeometry(params.extent, params.extent, params.size - 1, params.size - 1);
     g.rotateX(-Math.PI / 2);
-    return g;
+    const base = (g.attributes.position.array as Float32Array).slice();
+    return { geometry: g, basePositions: base };
   }, [params.extent, params.size]);
   useEffect(() => () => { geometry.dispose(); }, [geometry]);
   useFrame(() => {
@@ -55,6 +65,23 @@ export function OceanSurfaceMesh({ config }: { config: ParticleConfig }) {
     for (let v = 0; v < size * size; v++) {
       const row = Math.floor(v / size);
       arr[v * 3 + 1] = field.heights[row * size + (v % size)];
+    }
+    // Modifier stage: the same linear index maps the
+    // displacement texels onto the vertices (the row
+    // convention above). A plain supply after a
+    // displaced one restores the grid x/z once.
+    if (field.dispX && field.dispZ) {
+      for (let v = 0; v < size * size; v++) {
+        arr[v * 3] = basePositions[v * 3] + field.chop * field.dispX[v];
+        arr[v * 3 + 2] = basePositions[v * 3 + 2] + field.chop * field.dispZ[v];
+      }
+      displacedRef.current = true;
+    } else if (displacedRef.current) {
+      for (let v = 0; v < size * size; v++) {
+        arr[v * 3] = basePositions[v * 3];
+        arr[v * 3 + 2] = basePositions[v * 3 + 2];
+      }
+      displacedRef.current = false;
     }
     pos.needsUpdate = true;
     geometry.computeVertexNormals();

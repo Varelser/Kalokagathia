@@ -19,8 +19,10 @@ import { getGpuTimestampDiagState, type GpuTimestampDiagState } from './gpuTimes
 import { buildPassTimingSnapshot, type PassTimingSnapshot } from './perfKit/perf-kit';
 import {
   getGpuStateAccountingSnapshot,
+  listGpuStateEntries,
   type GpuStateAccountingSnapshot,
 } from './gpuStateAccounting';
+import { buildFlip3dStateReport, type Flip3dStateReport } from './flip3dQuantityB';
 import {
   getSpeculationSnapshot,
   type SpeculationSnapshot,
@@ -148,6 +150,10 @@ export interface KaloBenchSurface {
    * input arrival -> consumption delay samples (M2), from
    * lib/gpuStateAccounting.ts. */
   stateAccounting: () => GpuStateAccountingSnapshot;
+  /** U4-1m: the quantity-B four values per route, the FLIP 3D
+   * bytes each route holds, and the registry totals of the same
+   * reading (lib/flip3dQuantityB.ts). */
+  flip3dState: () => Flip3dStateReport;
   /** CAND43-SPEC-CORE: speculative-execution monitor state
    * (premise gates, hit / miss / promotion counters), from
    * lib/gpgpuSpeculation.ts. */
@@ -181,6 +187,7 @@ export function installBenchSurface(): void {
     passTiming: () => buildPassTimingSnapshot(),
     loafReport: () => getLoafDiagReport(),
     stateAccounting: () => getGpuStateAccountingSnapshot(),
+    flip3dState: () => buildFlip3dStateReport(listGpuStateEntries(), getGpuStateAccountingSnapshot()),
     speculation: () => getSpeculationSnapshot(performance.now()),
   };
   // Stage-2 audit C3: LoAF observation lives and dies with

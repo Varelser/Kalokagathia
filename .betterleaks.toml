@@ -113,6 +113,32 @@ paths = [
   "lib/keyRegistry/key_registry\\.json",
 ]
 
+# Exception 4 (added 2026-12-28, ship-v2530, commander disposition (a)):
+#   scripts/ui-home-h4-recent-sections.test.mjs:generic-api-key:78
+#   The flagged line is a test assertion string
+#     recentItemsSrc.includes("RECENT_ITEMS_STORAGE_KEY = '...'")
+#   which pins the constant declared in lib/recentItems.ts (line 31)
+#     export const RECENT_ITEMS_STORAGE_KEY =
+#       'kalokagathia.recentPresets.v1';
+#   i.e. the localStorage key NAME used to persist the recent-items
+#   list in the browser. It is not a credential, token or API key;
+#   the generic-api-key rule matched the identifier/value shape only.
+#   The test file is new in this shipment (absent from HEAD 306daf1),
+#   which is the only difference from exceptions 1-3. False positive,
+#   verified by reading the source and by reproducing the finding in
+#   an isolated repo (fingerprint read from the JSON report, not
+#   guessed; ship-v2530 STAGE4_RECORD).
+
+[[allowlists]]
+description = "Audited false positive: localStorage key name pinned by ui-home-h4-recent-sections.test.mjs (not a credential)."
+condition = "AND"
+fingerprints = [
+  "scripts/ui-home-h4-recent-sections.test.mjs:generic-api-key:78",
+]
+paths = [
+  "scripts/ui-home-h4-recent-sections\\.test\\.mjs",
+]
+
 # --- generic-api-key override (failsTokenEfficiency term removed) ---
 [[rules]]
 id = 'generic-api-key'

@@ -3,8 +3,8 @@
 // paths, and which honestly do not), the splat vertex
 // variant (LUT + age colour spliced in; stock string
 // byte-identical; never combined with the Fast Path), and
-// the Pyro volume variant (temperature-driven LUT; stock
-// string byte-identical).
+// the Pyro volume variant (temperature + burned-amount
+// driven LUT since #486 C-6; stock string byte-identical).
 // Run: node scripts/layer1-color-ramp-expansion.test.mjs
 import { build } from 'esbuild';
 import { unlinkSync, mkdtempSync } from 'node:fs';
@@ -46,8 +46,12 @@ check('position drivers reach both splat forms',
 check('life reaches the pool form only',
   M.splatGradReachesSplats(cfg({ gpgpuGradEnabled: true, gpgpuGradDriver: 'life' }), false) === true
   && M.splatGradReachesSplats(cfg({ gpgpuGradEnabled: true, gpgpuGradDriver: 'life' }), true) === false);
-check('velocity / prism / blackbody / noise never reach splats',
-  ['velocity', 'prism', 'blackbody', 'noise'].every((d) => !M.splatGradReachesSplats(cfg({ gpgpuGradEnabled: true, gpgpuGradDriver: d }), false)));
+check('velocity / blackbody reach the pool form only (#486 A-1 / A-3)',
+  ['velocity', 'blackbody'].every((d) => M.splatGradReachesSplats(cfg({ gpgpuGradEnabled: true, gpgpuGradDriver: d }), false) === true
+    && M.splatGradReachesSplats(cfg({ gpgpuGradEnabled: true, gpgpuGradDriver: d }), true) === false));
+check('prism / noise reach both splat forms (#486 A-2 / A-4)',
+  ['prism', 'noise'].every((d) => M.splatGradReachesSplats(cfg({ gpgpuGradEnabled: true, gpgpuGradDriver: d }), false) === true
+    && M.splatGradReachesSplats(cfg({ gpgpuGradEnabled: true, gpgpuGradDriver: d }), true) === true));
 check('age colour reaches the pool form only',
   M.splatAgeColorReachesSplats(cfg({ gpgpuAgeColorEnabled: true }), false) === true
   && M.splatAgeColorReachesSplats(cfg({ gpgpuAgeColorEnabled: true }), true) === false);
@@ -73,7 +77,7 @@ check('the stock volume fragment is byte-identical', M.buildPyroVolumeFrag() ===
 const vol = M.buildPyroVolumeFrag({ gradTemp: true });
 check('the volume variant declares and samples the LUT by temperature',
   vol.includes('uniform sampler2D uGradLut;')
-  && vol.includes('texture2D(uGradLut, vec2(clamp(s.g * fade / 3.0, 0.0, 1.0), 0.5)).rgb'));
+  && vol.includes('texture2D(uGradLut, vec2(clamp((s.g + s.a) * fade / 3.0, 0.0, 1.0), 0.5)).rgb'));
 check('the volume variant keeps the temperature-brightness term in its flat form',
   vol.includes('+ uColor * min(s.g * fade, 3.0) * uPyroTempAmount;'));
 check('the volume variant replaces the flat base colour',

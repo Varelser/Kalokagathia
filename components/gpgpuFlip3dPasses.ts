@@ -10,6 +10,10 @@
 //   viscosity x4     : vel <-> scratch   (key > 0 only)
 //   curvature+tension: phi -> curv; vel -> scratch (key > 0)
 //   vorticity x2     : vel -> curv; vel -> scratch (DL keys)
+//   ocean guide      : vel -> scratch (U4-6 unit 1; only
+//                      while an ocean guide supply is
+//                      handed in — after the base record
+//                      below, before the pressure Jacobi)
 //   pressure Jacobi  : presA <-> presB (free-surface BC)
 //   subtract         : velLive -> velFree (projected)
 //
@@ -38,9 +42,11 @@ import {
   flip3dHalfExtent,
   flip3dPassCount,
   flip3dScheme,
+  flip3dDecisionStatusFields,
   setFlip3dRuntimeStatus,
 } from '../lib/flip3d';
 import { pyroGridVelScale } from '../lib/pyroGrid';
+import { noteFlip3dGridStepped } from '../lib/flip3dQuantityB';
 import {
   disposeFlip3dReseedTargets,
   type Flip3dReseedState,
@@ -110,6 +116,7 @@ export type Flip3dMaterials = {
   flip3dCurvatureMat: THREE.ShaderMaterial;
   flip3dTensionMat: THREE.ShaderMaterial;
   flip3dJacobiMat: THREE.ShaderMaterial;
+  flip3dGuideMat: THREE.ShaderMaterial;
   flip3dSubtractMat: THREE.ShaderMaterial;
   flip3dCurlMat: THREE.ShaderMaterial;
   flip3dVorticityForceMat: THREE.ShaderMaterial;
@@ -142,6 +149,13 @@ export function runFlip3dPasses(args: {
   splatPoints: THREE.Points | null;
   posTex: THREE.Texture | null;
   velTex: THREE.Texture | null;
+  // Ocean guide supply (U4-6 unit 1): the packed guide
+  // texture (water velocity + height over the ocean
+  // patch) and the patch's world extent. Null/absent
+  // while the ocean does not stand — the guide stage
+  // then does not exist and the step is the exact
+  // legacy step.
+  oceanGuide?: { texture: THREE.Texture; extent: number } | null;
 }): void {
   const { config, targets, materials, simMesh, gl, simScene, simCamera, splatPoints, posTex, velTex } = args;
   if (!flip3dActive(config) || !targets || !splatPoints || !posTex || !velTex) return;
@@ -322,6 +336,33 @@ export function runFlip3dPasses(args: {
   // The pre-projection velocity (the G2P coupling's FLIP base).
   targets.baseVelTexture = velLive.texture;
 
+  // 6.5 Ocean guide (U4-6 unit 1, guide (A)): blend the
+  // live grid velocity toward the ocean source's water
+  // velocity under the pre-registered edge band — after
+  // the base record above (the base keeps the unguided
+  // velocity, so the FLIP difference stays honest) and
+  // before the pressure projection, which smooths the
+  // guided field's divergence. The stage exists only
+  // while a guide supply is handed in; it writes into
+  // a buffer that is not the live one (the vorticity
+  // stage's discipline), which becomes live.
+  const oceanGuide = args.oceanGuide ?? null;
+  if (oceanGuide && oceanGuide.texture) {
+    const mat = materials.flip3dGuideMat;
+    setFlip3dCommonUniforms(mat, targets);
+    const halfExtent = flip3dHalfExtent(config);
+    mat.uniforms.uVelIn.value = velLive.texture;
+    mat.uniforms.uPhiTex.value = phiTex;
+    mat.uniforms.uGuideTex.value = oceanGuide.texture;
+    mat.uniforms.uOceanExtent.value = oceanGuide.extent;
+    mat.uniforms.uHalfExtent.value = halfExtent;
+    mat.uniforms.uCellWorld.value = (2 * halfExtent) / targets.resolution;
+    const write = targets.scratch === velLive ? velSpare : targets.scratch;
+    drawInto(mat, write);
+    velSpare = velLive;
+    velLive = write;
+  }
+
   // 7. Pressure projection: Jacobi ping-pong from the cleared
   // pair, divergence recomputed from the fixed live velocity,
   // free-surface boundary condition from phi.
@@ -405,6 +446,7 @@ export function runFlip3dPasses(args: {
   }
 
   targets.framesStepped += 1;
+  noteFlip3dGridStepped('webgl', targets.resolution, targets.framesStepped);
   setFlip3dRuntimeStatus({
     active: true,
     resolution: targets.resolution,
@@ -413,8 +455,10 @@ export function runFlip3dPasses(args: {
       viscosity,
       surfaceTension: tension,
       vorticity: vorticityActive,
+      oceanGuide: Boolean(oceanGuide && oceanGuide.texture),
     }),
     framesStepped: targets.framesStepped,
+    ...flip3dDecisionStatusFields('webgl'),
   });
   gl.autoClear = prevAutoClear;
 }

@@ -212,6 +212,7 @@ export function createGlslInjectionStatusStore(): GlslInjectionStatusStore {
 // The contract type and the registry
 
 export type GlslInjectionStage =
+  | 'spawn-fragment'
   | 'simulation-fragment'
   | 'post-fragment'
   | 'particle-vertex'
@@ -219,6 +220,16 @@ export type GlslInjectionStage =
   | 'volume-fragment'
   | 'geom-vertex'
   | 'geom-fragment';
+
+/** All stages, in pipeline order (birth first). The spawn
+ *  stage joined in U7-2 stage 3 (UE5 #29): the seven
+ *  original points cover update and drawing only, so no
+ *  part could hold an entry for a particle's birth. */
+export const GLSL_INJECTION_STAGES: readonly GlslInjectionStage[] = [
+  'spawn-fragment', 'simulation-fragment', 'post-fragment',
+  'particle-vertex', 'particle-fragment', 'volume-fragment',
+  'geom-vertex', 'geom-fragment',
+];
 
 export type GlslInjectionBackend = 'webgl' | 'webgpu' | 'cpu';
 

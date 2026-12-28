@@ -29,6 +29,7 @@ import {
   type DesignerBlockModel,
   type DesignerBlockRecord,
 } from '../lib/designerBlocks';
+import { attrDefinitionsUnslotted } from '../lib/gpgpuAttrDefs';
 import {
   designerBlocksFromPipelineGraph,
   parsePipelineGraph,
@@ -181,6 +182,10 @@ export const DesignerSection: React.FC<{
   const deformCount = designerBlockModelDeformOps(model).length;
   const namedListCount = designerBlockModelNamedLists(model).length;
   const attrDefinitionCount = designerBlockModelAttrDefinitions(model).length;
+  // U7-2 stage 1: definitions that do not fit in the eight
+  // slots hold no value — surfaced here by name, never
+  // hidden (the determination's on-screen notice).
+  const unslottedAttrDefs = attrDefinitionsUnslotted(designerBlockModelAttrDefinitions(model));
   const curveAssetCount = designerBlockModelCurveAssets(model).length;
   const groupAssetCount = designerBlockModelGroupAssets(model).length;
 
@@ -344,6 +349,14 @@ export const DesignerSection: React.FC<{
             ].filter(Boolean).map((piece) => `${t('design.listSeparator')}${piece}`).join(''),
           })}
         </p>
+        {unslottedAttrDefs.length > 0 ? (
+          <p className="text-[10px] text-amber-300/80 mt-1">
+            {t('design.attrDefinitionsUnslotted', {
+              count: unslottedAttrDefs.length,
+              names: unslottedAttrDefs.map((d) => d.name).join(', '),
+            })}
+          </p>
+        ) : null}
       </div>
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <input

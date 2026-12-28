@@ -397,6 +397,35 @@ export function resolveLiveRulesWithLifecycle(
 }
 
 /**
+ * Whether the lifecycle-merged effective list carries a
+ * rule with the given action — the merged counterpart of
+ * liveRulesHaveAction (which reads the user list alone).
+ * The kill-family consumption resolves through here (unit
+ * #501, the killfix) so a lifecycle-only document's kill /
+ * true-kill / split / spawn rules enable exactly like
+ * user-written ones; the REP itself already evaluates the
+ * merged list, so the enablement now reads the same list
+ * the marking side does.
+ */
+export function liveRulesWithLifecycleHaveAction(
+  cfg: LifecycleConfigSlice,
+  actionType: LiveParticleRuleAction['type'],
+): boolean {
+  return resolveLiveRulesWithLifecycle(cfg).some((rule) => rule.action.type === actionType);
+}
+
+/**
+ * Whether any effective rule stands in the
+ * lifecycle-merged list — the merged counterpart of
+ * hasEffectiveLiveRules (which reads the user list alone).
+ */
+export function hasEffectiveLiveRulesWithLifecycle(
+  cfg: LifecycleConfigSlice,
+): boolean {
+  return resolveLiveRulesWithLifecycle(cfg).length > 0;
+}
+
+/**
  * Whether the REP stands for the lifecycle-merged list —
  * the lifecycle counterpart of predationRepStands, for the
  * runtime's attribute-consumer standing check (a

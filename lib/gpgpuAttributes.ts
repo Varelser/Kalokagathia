@@ -874,7 +874,13 @@ export function attrDefinitionsReferenceExtSlot(definitionsInput: unknown): bool
   const names = defs.map((d) => d.name);
   for (const def of defs) {
     if (!def.expression.trim()) continue;
-    const compiled = compileExpression(def.expression, names);
+    // U7-2 stage 1: the bake-environment names (the sim
+    // quantities and den) are known variables to a
+    // definition expression, exactly as in
+    // orderAttrDefinitions — without them an expression
+    // reading one failed to compile here and its ext
+    // references were missed.
+    const compiled = compileExpression(def.expression, [...names, ...ATTR_SIM_VAR_NAMES, DENSITY_VAR_NAME]);
     if (!compiled.ok) continue;
     for (let idx = ATTR_EXT_SLOT_OFFSET; idx < ATTR_SLOT_COUNT_TOTAL && idx < names.length; idx++) {
       if (names[idx] !== def.name && astReferencesVariable(compiled.ast, names[idx])) return true;
@@ -928,6 +934,12 @@ export function resolveAttrExtConsumers(
   if (attrDefinitionsReferenceExtSlot(config.gpgpuAttrDefinitions)) {
     return true;
   }
+  // U7-2 stage 1 note: a definition merely OCCUPYING an
+  // ext slot is deliberately NOT a consumer here — this
+  // resolution is reader-based (the fix-s4 pins). The
+  // definition application's write side is served by the
+  // runtime's own local ext build inside the first bake
+  // effect, keyed on the span walk, not by this texture.
   return false;
 }
 

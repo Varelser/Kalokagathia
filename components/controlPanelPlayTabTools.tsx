@@ -75,6 +75,7 @@ import {
   resolveStateCacheSkinningFromConfig,
   type SkinningFormat,
 } from '../lib/stateCacheSkinning';
+import { VolumeGridSection } from './controlPanelVolumeGridSection';
 import {
   buildStateCacheTrailGeometryZip,
   resolveStateCacheTrailFromConfig,
@@ -1456,6 +1457,7 @@ export const StateCacheSection: React.FC<{
         {skinStatus && <p className="text-[11px] text-white/55">{skinStatus}</p>}
         {!exportAllowed && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.skinningPublicEditionNote')}</p>}
       </div>
+      <VolumeGridSection edition={edition} exportAllowed={exportAllowed} download={download} />
       <div className="mt-5 border-t border-white/10 pt-4">
         <p className="text-[11px] font-bold text-white/70 mb-2">{t('play.tools.trailTitle')}</p>
         <p className="text-[11px] leading-relaxed text-white/45 mb-3">

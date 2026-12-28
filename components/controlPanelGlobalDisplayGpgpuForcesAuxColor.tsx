@@ -199,6 +199,19 @@ export const GlobalDisplayGpgpuForcesAuxColorSection: React.FC<GlobalDisplayEffe
       )}
     </div>
 
+    {/* Colour master (MED-26; panel control added by #486):
+        the master gates every colour feature in this
+        section — while it is off, all nine feature keys
+        below are forced off by the resolution layer and the
+        drawing stays monochrome. No new key: this toggles
+        the existing gpgpuColorMasterEnabled. */}
+    <div className="mt-4 border-t border-white/10 pt-4">
+      <Toggle label="Color Master" value={config.gpgpuColorMasterEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuColorMasterEnabled', v)} />
+      <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+        {t('global.gpgpuForcesAuxColor.colorMasterNote')}
+      </div>
+    </div>
+
     {/* Node colour graph (node→GLSL stage 1): summary row
         only — the editing surface is its own window. While
         enabled and compiling, the graph replaces the points

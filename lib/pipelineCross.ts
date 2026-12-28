@@ -225,6 +225,9 @@ export interface PipelineCrossStepResult {
   /** The step's result (phase 2's when two phases ran). */
   mask: number;
   state: number;
+  /** U7-1 EVENT-SCOPE (S-5): the step's group value, on
+   *  its own channel. */
+  group: number;
   matched: string[];
   display: number;
   /** 1 = snapshot only, 2 = same-evaluation designation honoured. */
@@ -261,6 +264,11 @@ export function evaluatePipelineCrossStep(
     ...input,
     vars: { ...input.vars, state: phase1.state },
     prevMask: phase1.mask,
+    // U7-1 EVENT-SCOPE (S-5): the group channel is carried
+    // into phase 2 on its own storage, exactly like the
+    // state — a phase-1 group change is visible to phase 2
+    // as a group, never as a state.
+    prevGroup: phase1.group,
   };
   const phase2 = evaluateLiveRuleStep(classified, phase2Input, groupDefs);
   return { ...phase2, phases: 2, phase1State: phase1.state };
@@ -268,6 +276,10 @@ export function evaluatePipelineCrossStep(
 
 export interface PipelineCrossDiagnosticStep {
   state: number;
+  /** U7-1 EVENT-SCOPE (S-5): the step's group value, on
+   *  its own channel (a group transition is recorded
+   *  here, not in `state`). */
+  group: number;
   matched: string[];
   phases: 1 | 2;
 }
@@ -301,20 +313,26 @@ export function runPipelineCrossDiagnostic(
   const steps: PipelineCrossDiagnosticStep[] = [];
   let state = typeof input.vars.state === 'number' && Number.isFinite(input.vars.state)
     ? input.vars.state : 0;
+  // S-5: the group is carried across steps on its own
+  // channel (input.prevGroup), never folded into `state`.
+  let group = typeof input.prevGroup === 'number' && Number.isFinite(input.prevGroup)
+    ? input.prevGroup : 0;
   let prevMask: number | undefined = input.prevMask;
   let firstObserverStep: number | null = null;
   for (let i = 0; i < stepCount; i += 1) {
     const stepInput: LiveRuleParticleInput = {
       ...input,
       vars: { ...input.vars, state },
+      prevGroup: group,
       ...(prevMask !== undefined ? { prevMask } : {}),
     };
     const result = evaluatePipelineCrossStep(classified, stepInput, groupDefs, immediateRuleIds);
-    steps.push({ state: result.state, matched: result.matched, phases: result.phases });
+    steps.push({ state: result.state, group: result.group, matched: result.matched, phases: result.phases });
     if (firstObserverStep === null && result.matched.includes(observerRuleId)) {
       firstObserverStep = i;
     }
     state = result.state;
+    group = result.group;
     prevMask = result.mask;
   }
   return { firstObserverStep, steps };

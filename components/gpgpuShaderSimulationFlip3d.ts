@@ -277,6 +277,50 @@ void main() {
 }
 `;
 
+// Ocean guide (U4-6 unit 1, guide (A)): blend the live
+// grid velocity toward the ocean source's water
+// velocity under the pre-registered edge band. Runs
+// after the base-velocity record and before the
+// pressure Jacobi, so the base keeps the unguided
+// velocity and the projection smooths the guided
+// field. The guide texture is the ocean patch packed
+// by packOceanGuideTextureData (lib/gpgpuOcean.ts):
+// rgb = water velocity (world units/second), a = sea
+// height (world units), sampled with the patch wrap
+// at the cell centre's world (x, z). A cell is guided
+// only while it is liquid (chi >= 0.5, the phi
+// texture's g channel) and its centre's world y lies
+// below the column's sea height. The band weight is
+// the pre-registered form (full up to 2 cells from a
+// side wall, cosine fade over the next 4, 0 from 6):
+// the CPU twin is lib/flip3dOceanGuide.ts.
+export const FLIP3D_GUIDE_FRAG = /* glsl */ `
+${PYRO_GRID_COMMON}
+uniform sampler2D uVelIn;
+uniform sampler2D uPhiTex;
+uniform sampler2D uGuideTex;
+uniform float uOceanExtent;
+uniform float uHalfExtent;
+uniform float uCellWorld;
+void main() {
+  vec3 cell = pyroCellOf(vUv);
+  if (cell.z >= uGridN) { gl_FragColor = vec4(0.0); return; }
+  vec3 vel = pyroFetch(uVelIn, cell).xyz;
+  float chi = pyroFetch(uPhiTex, cell).g;
+  float d = min(min(cell.x, cell.z), min(uGridN - 1.0 - cell.x, uGridN - 1.0 - cell.z));
+  float w = d <= 2.0 ? 1.0 : (d >= 6.0 ? 0.0 : 0.5 * (1.0 + cos(3.141592653589793 * (d - 2.0) / 4.0)));
+  if (chi >= 0.5 && w > 0.0) {
+    vec3 world = (cell + 0.5 - uGridN * 0.5) * uCellWorld;
+    vec4 guide = texture2D(uGuideTex, vec2(world.x / uOceanExtent + 0.5, world.z / uOceanExtent + 0.5));
+    if (world.y < guide.a) {
+      vec3 target = guide.rgb / uCellWorld;
+      vel += w * (target - vel);
+    }
+  }
+  gl_FragColor = vec4(vel, 1.0);
+}
+`;
+
 // Pressure Jacobi with the free-surface boundary condition:
 // only liquid cells (chi >= 0.5) carry pressure; an air
 // neighbour contributes pressure 0 (atmospheric) and is

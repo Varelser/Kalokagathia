@@ -31,6 +31,7 @@
 // Field layout for every CPU mirror below: cell index
 // (z * n + y) * n + x; velocities interleaved xyz per cell.
 
+import { useSyncExternalStore } from 'react';
 import {
   PYRO_GRID_LAYOUTS,
   PYRO_GRID_RESOLUTIONS,
@@ -41,6 +42,7 @@ import {
   resolvePyroGridResolution,
 } from './pyroGrid';
 import type { GpuTier } from './gpuTier';
+import { getFlip3dQuantityB, type Flip3dGridSize } from './flip3dQuantityB';
 
 export {
   PYRO_GRID_LAYOUTS as FLIP3D_LAYOUTS,
@@ -66,9 +68,9 @@ export function resolveFlip3dResolution(tier: GpuTier, override: number): number
 // U4-1p: the resolution decision record (design §4-4). ONE pure
 // function decides the FLIP 3D grid resolution and returns the
 // full record (requested / resolved / route / reason / assets).
-// The two existing call sites still call resolveFlip3dResolution
-// directly in this unit; rewiring them to this function (and the
-// §4-5 budget guard) is U4-3a's work.
+// U4-3a rewired the two call sites to decide through
+// resolveFlip3dResolutionWiring below, which wraps this function
+// with the §4-5 budget guard and the runtime decision record.
 //
 // The pure part is behaviour-identical to the current rule for
 // every legacy input BY CONSTRUCTION: the legacy domain
@@ -81,7 +83,9 @@ export function resolveFlip3dResolution(tier: GpuTier, override: number): number
 // the tier default with reason 'extended-disabled' — the same
 // resolved value the current rule produces for 128 today (the
 // shared rule's fallback, because the 2048px atlas exceeds every
-// tier cap). U4-3a promotes the switch to a config key (S2).
+// tier cap). U4-3a promoted the switch to the config key
+// gpgpuFlip3dExtendedResolutionEnabled (S2); this constant remains
+// only as the pure function's built-in default.
 export const FLIP3D_EXTENDED_RESOLUTION_ENABLED = false;
 
 export type Flip3dResolutionRoute = 'webgl' | 'webgpu';
@@ -166,10 +170,14 @@ export type Flip3dResolutionDecisionInput = {
   /** The §4-7 switch. Defaults to the S3 constant
    *  (FLIP3D_EXTENDED_RESOLUTION_ENABLED). */
   extendedEnabled?: boolean;
-  /** Tier budget for the quantity gate (design §4-5 gate 2),
-   *  compared against the summed asset bytes of the requested
-   *  resolution. The budget NUMBERS are U4-3a's to set; the pure
-   *  function only applies a budget it is handed. */
+  /** Remaining budget for the quantity gate (design §4-5
+   *  gate 2): the wiring helper computes it as the tier budget
+   *  minus the other simultaneously-live assets and hands it
+   *  over as the value the grid faces are compared against.
+   *  While the tier budget slot has no determined number, the
+   *  caller passes no budget and keeps the extended path
+   *  closed; the pure function only applies a budget it is
+   *  handed. */
   budget?: { totalBytes: number };
 };
 
@@ -245,6 +253,457 @@ export function decideFlip3dResolution(
   return { requested, resolved: requested, route, reason: '', assets };
 }
 
+// ---------------------------------------------------------------------------
+// U4-3a: the wiring around the decision. The two product call
+// sites (the WebGL allocation path in useGpgpuRuntime and the
+// WebGPU parameter build in gpgpuSimulationPasses) decide through
+// resolveFlip3dResolutionWiring, which assembles everything the
+// pure function needs: the device limit of the route, the
+// remaining budget (the tier budget minus every other asset that
+// lives at the same time, computed BEFORE allocation — the GPU
+// state registry only records assets after they exist), and the
+// fail-closed rule for the extended branch: while a value the
+// decision needs (the tier budget number, the device limit) is
+// unavailable, the extended path does not open and the reason is
+// kept separately from the decision's own reason labels.
+//
+// The tier budget NUMBERS are determined separately from the G2 /
+// G4 measurements (the budget-framework determination fixes the
+// shape with the number slots empty until then). An empty slot
+// reads as null, and null keeps every >96 request on the tier
+// default. The flagship number was determined by J-3
+// (determination-j3-u41-budget-numbers-20261224: the WebGL-route
+// sum of every asset of a 128 grid living at the same time) and
+// landed with U4-3a's integration; the other tiers' slots stay
+// empty until their own determinations land in this table only.
+//
+// U4-3a2 (2026-12-26) re-determined the flagship number to
+// 1,993,220,784 = 1,857,430,192 (J-3) + 35,127,296 (standing
+// assets the registry carried but the estimate missed) +
+// 100,663,296 (standing assets neither carried). It equals the
+// WebGL full-load estimate at 128 / texSize 1024, slack 0, so:
+//  - this number and the estimate items below move TOGETHER, in
+//    one change (items alone drop the full-load 128 to 64);
+//  - a new standing asset registers itself and joins the
+//    estimate in the unit that introduces it.
+// No narrow-band amount is included: it is added once measured.
+// Reservation: this is a ceiling for a static estimate, not
+// evidence that a device can hold it. The largest simultaneous
+// allocation measured without a context loss is 636,223,488.
+const FLIP3D_TIER_BUDGET_BYTES: Partial<Record<GpuTier, number>> = { flagship: 1993220784 };
+
+export function flip3dTierBudgetBytes(tier: GpuTier): number | null {
+  return FLIP3D_TIER_BUDGET_BYTES[tier] ?? null;
+}
+
+export type Flip3dExtendedBlockedReason =
+  | ''
+  | 'budget-unavailable'
+  | 'device-limit-unavailable';
+
+/** One line of the pre-allocation estimate. `registered` marks
+ *  the assets the GPU state accounting registry carries once
+ *  they are allocated (the grid faces, the affine pair, the main
+ *  pools, the WebGPU grid, the secondary pools, the standing
+ *  assets of U4-3a2); the tube /
+ *  trajectory ring and the ribbon are real GPU memory the
+ *  registry does NOT carry today, so the budget arithmetic must
+ *  count them explicitly. The reseed helper IS registered since
+ *  U4-1m ('flip3d:reseed:*'), and its flag here is true: the flag
+ *  was aligned to the registration after U4-3a, and the U4-3a
+ *  test pin was updated to match. The totals and the
+ *  guard do not read the flag. `countedByDecision`
+ *  marks the grid faces the decision function itself compares
+ *  against the remaining budget. */
+export type Flip3dBudgetEstimateItem = {
+  role: string;
+  bytes: number;
+  registered: boolean;
+  countedByDecision: boolean;
+};
+
+export type Flip3dBudgetEstimate = {
+  items: Flip3dBudgetEstimateItem[];
+  totalBytes: number;
+  registeredBytes: number;
+  unregisteredBytes: number;
+  /** Everything except the decision-counted grid faces: the
+   *  amount subtracted from the tier budget to form the
+   *  remaining budget the decision compares against. */
+  otherBytes: number;
+};
+
+const FLIP3D_BYTES_PER_TEXEL = 16;
+// The five secondary (whitewater separation) pools: 5 pools x
+// 4 faces at the fixed 64x64 pool size, allocated whenever the
+// 3D solver's targets exist, separation on or off.
+const FLIP3D_SECONDARY_POOL_BYTES = 5 * 4 * 64 * 64 * FLIP3D_BYTES_PER_TEXEL;
+// Per-particle bytes the registry does not carry: the trajectory
+// tube (448 B: an 8-vertex ring cross-section at 2 x f32x4 per
+// vertex plus the index share) and the trajectory ring itself
+// (256 B: 16 vertices at f32x4).
+const FLIP3D_TUBE_BYTES_PER_PARTICLE = 448;
+const FLIP3D_TRAJECTORY_RING_BYTES_PER_PARTICLE = 256;
+// The ribbon's per-particle share (an 11-vertex strip at
+// f32x2). A static figure from the design survey; the ribbon
+// builder sizes its buffers from the same particle count.
+const FLIP3D_RIBBON_BYTES_PER_PARTICLE = 88;
+// Standing assets (U4-3a2): allocated with the particle runtime
+// whether or not their feature is on. The fixed-size ones restate
+// their owners' sizes (AUX_TEX_SIZE 128, FLUID_SIZE 64); the
+// spawn-inheritance target is counted at its default-on state.
+const FLIP3D_AUX_POOL_BYTES = 4 * 128 * 128 * FLIP3D_BYTES_PER_TEXEL;
+const FLIP3D_AUX_INHERIT_BYTES = 128 * 128 * FLIP3D_BYTES_PER_TEXEL;
+const FLIP3D_FLUID_2D_BYTES = 2 * 64 * 64 * FLIP3D_BYTES_PER_TEXEL;
+const FLIP3D_FLIP_2D_BYTES = 2 * 64 * 64 * FLIP3D_BYTES_PER_TEXEL;
+// Point-draw geometry: position f32x3 + texel coordinate f32x2.
+const FLIP3D_DRAW_POINTS_BYTES_PER_PARTICLE = 20;
+// 3D FLIP deposit points: position f32x3.
+const FLIP3D_SPLAT_POINTS_BYTES_PER_PARTICLE = 12;
+
+/** Pre-allocation byte estimate of every asset that lives
+ *  alongside the 3D FLIP grid at `resolution` (design §4-2's
+ *  table, as code). Pure arithmetic over the requested
+ *  resolution and the particle texture size; nothing here reads
+ *  the registry, because the registry is written after
+ *  allocation and the budget gate runs before it. */
+export function estimateFlip3dBudgetAssets(input: {
+  resolution: number;
+  particleTexSize: number;
+  route: Flip3dResolutionRoute;
+  reseedEnabled: boolean;
+  ribbonEnabled: boolean;
+}): Flip3dBudgetEstimate {
+  const items: Flip3dBudgetEstimateItem[] = [];
+  const push = (role: string, bytes: number, registered: boolean, countedByDecision: boolean) => {
+    if (bytes > 0) items.push({ role, bytes, registered, countedByDecision });
+  };
+  const tex = Math.max(0, Math.floor(input.particleTexSize));
+  const particleTexels = tex * tex;
+  const atlas = input.resolution > 0 ? pyroGridAtlasSize(input.resolution) : null;
+  if (atlas) {
+    for (const asset of flip3dResolutionAssets(input.resolution)) {
+      push(`grid:${asset.role}`, asset.bytes, true, true);
+    }
+  }
+  // The APIC affine pair rides on the FLIP targets' own texture
+  // (3*tex wide, tex tall, two faces).
+  push('affine', 2 * (3 * tex) * tex * FLIP3D_BYTES_PER_TEXEL, true, false);
+  // The main particle pools (posA / posB / velA / velB / prevPos).
+  push('main-pools', 5 * particleTexels * FLIP3D_BYTES_PER_TEXEL, true, false);
+  push(
+    'tube-trajectory',
+    particleTexels * (FLIP3D_TUBE_BYTES_PER_PARTICLE + FLIP3D_TRAJECTORY_RING_BYTES_PER_PARTICLE),
+    false,
+    false,
+  );
+  if (input.reseedEnabled && atlas) {
+    // The reseed helper: 13 atlas faces + 2 particle faces + the
+    // 1x1 scratch set + the quarter-step reduction chain.
+    let bytes = 13 * atlas.width * atlas.height * FLIP3D_BYTES_PER_TEXEL
+      + 2 * particleTexels * FLIP3D_BYTES_PER_TEXEL
+      + 8 * FLIP3D_BYTES_PER_TEXEL;
+    let w = atlas.width;
+    let h = atlas.height;
+    while (w > 1 || h > 1) {
+      w = Math.max(1, Math.ceil(w / 4));
+      h = Math.max(1, Math.ceil(h / 4));
+      bytes += w * h * FLIP3D_BYTES_PER_TEXEL;
+    }
+    push('reseed', bytes, true, false);
+  }
+  if (input.ribbonEnabled) {
+    push('ribbon', particleTexels * FLIP3D_RIBBON_BYTES_PER_PARTICLE, false, false);
+  }
+  if (input.route === 'webgpu' && atlas) {
+    // The WebGPU-side grid duplicates the WebGL faces while both
+    // routes' allocations live (the duplication is counted on
+    // purpose until the G4 measurement retires it): 12 storage
+    // buffers + 2 textures, each one single-face sized.
+    push('webgpu-grid', 14 * atlas.width * atlas.height * FLIP3D_BYTES_PER_TEXEL, true, false);
+  }
+  push('secondary-pools', FLIP3D_SECONDARY_POOL_BYTES, true, false);
+  // Standing assets, group A (U4-3a2): in the registry already,
+  // missing from this estimate until the re-determination.
+  push('sort', 2 * particleTexels * FLIP3D_BYTES_PER_TEXEL, true, false);
+  push('aux-pool', FLIP3D_AUX_POOL_BYTES, true, false);
+  push('fluid-2d', FLIP3D_FLUID_2D_BYTES, true, false);
+  push('flip-2d', FLIP3D_FLIP_2D_BYTES, true, false);
+  push('aux-inherit', FLIP3D_AUX_INHERIT_BYTES, true, false);
+  // Standing assets, group B (U4-3a2): registered and estimated
+  // from the same change on.
+  push('birth-tag', 2 * particleTexels * FLIP3D_BYTES_PER_TEXEL, true, false);
+  push('init-pos', particleTexels * FLIP3D_BYTES_PER_TEXEL, true, false);
+  push('spawn-order', particleTexels * FLIP3D_BYTES_PER_TEXEL, true, false);
+  push('draw-points', particleTexels * FLIP3D_DRAW_POINTS_BYTES_PER_PARTICLE, true, false);
+  push('flip3d-splat-points', particleTexels * FLIP3D_SPLAT_POINTS_BYTES_PER_PARTICLE, true, false);
+  const totalBytes = items.reduce((sum, item) => sum + item.bytes, 0);
+  const registeredBytes = items.filter((item) => item.registered).reduce((sum, item) => sum + item.bytes, 0);
+  const gridBytes = items.filter((item) => item.countedByDecision).reduce((sum, item) => sum + item.bytes, 0);
+  return {
+    items,
+    totalBytes,
+    registeredBytes,
+    unregisteredBytes: totalBytes - registeredBytes,
+    otherBytes: totalBytes - gridBytes,
+  };
+}
+
+export type Flip3dResolutionWiring = {
+  decision: Flip3dResolutionDecision;
+  /** The extended switch value actually handed to the decision
+   *  (the config key AND every required value being available). */
+  extendedEnabled: boolean;
+  /** Why the extended path stayed closed although the config
+   *  key was on; '' when the key was off or the path opened. */
+  extendedBlockedReason: Flip3dExtendedBlockedReason;
+  estimate: Flip3dBudgetEstimate;
+  tierBudgetBytes: number | null;
+  remainingBudgetBytes: number | null;
+};
+
+/** The one entry point both call sites decide through. The
+ *  estimate is computed for every call (the guards always run;
+ *  only a >96 request can be refused by them), at the requested
+ *  resolution — the size the assets would take if the request
+ *  passes. */
+export function resolveFlip3dResolutionWiring(input: {
+  config: Flip3dResolutionDecisionInput['config'] & {
+    gpgpuFlipReseedEnabled?: boolean;
+    gpgpuRibbonEnabled?: boolean;
+  };
+  tier: GpuTier;
+  route: Flip3dResolutionRoute;
+  support?: { ready: boolean; colorBufferFloat: boolean };
+  /** The route's device texture limit (WebGL: the probed
+   *  MAX_TEXTURE_SIZE; WebGPU: the CREATED device's
+   *  limits.maxTextureDimension2D — never the adapter's).
+   *  null = not measured. */
+  maxTexture2D: number | null;
+  particleTexSize: number;
+  /** The S2 config key's value (missing key = false). */
+  extendedEnabled: boolean;
+}): Flip3dResolutionWiring {
+  const requestedRaw = Math.max(0, Math.floor(input.config.gpgpuFlip3dResolution ?? 0));
+  // The estimate sizes the assets at the resolution they would
+  // be built at: the requested value for an extended candidate
+  // (the size if the request passes), the legacy-resolved value
+  // otherwise (auto and unknown values build at the tier rule's
+  // outcome).
+  const estimateResolution = requestedRaw > 96
+    ? requestedRaw
+    : resolveFlip3dResolution(input.tier, requestedRaw);
+  const estimate = estimateFlip3dBudgetAssets({
+    resolution: estimateResolution,
+    particleTexSize: input.particleTexSize,
+    route: input.route,
+    reseedEnabled: Boolean(input.config.gpgpuFlipReseedEnabled),
+    ribbonEnabled: Boolean(input.config.gpgpuRibbonEnabled),
+  });
+  const tierBudgetBytes = flip3dTierBudgetBytes(input.tier);
+  const remainingBudgetBytes = tierBudgetBytes === null
+    ? null
+    : tierBudgetBytes - estimate.otherBytes;
+  // The blocked reason is recorded only when the extended path
+  // was actually the one being asked for: an extended candidate
+  // (a >96 value with a layout) on an active 3D config. Legacy
+  // and unknown requests fall back for their own reasons, which
+  // the decision's reason label already carries.
+  const extendedCandidate = requestedRaw > 96
+    && PYRO_GRID_LAYOUTS[requestedRaw] !== undefined
+    && flip3dActive(input.config);
+  let extendedBlockedReason: Flip3dExtendedBlockedReason = '';
+  if (input.extendedEnabled && extendedCandidate) {
+    if (remainingBudgetBytes === null) extendedBlockedReason = 'budget-unavailable';
+    else if (input.maxTexture2D === null) extendedBlockedReason = 'device-limit-unavailable';
+  }
+  const extendedEnabled = input.extendedEnabled && extendedBlockedReason === '';
+  const decision = decideFlip3dResolution({
+    config: input.config,
+    tier: input.tier,
+    route: input.route,
+    support: input.support,
+    deviceLimits: { maxTexture2D: input.maxTexture2D },
+    extendedEnabled,
+    budget: remainingBudgetBytes !== null ? { totalBytes: remainingBudgetBytes } : undefined,
+  });
+  return {
+    decision,
+    extendedEnabled,
+    extendedBlockedReason,
+    estimate,
+    tierBudgetBytes,
+    remainingBudgetBytes,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// U4-3a: the runtime decision record. The allocation call site
+// publishes each wiring outcome here; the pass runners fold the
+// record's fields into Flip3dRuntimeStatus when they publish
+// (the status keeps requested / resolved / allocated / route /
+// reason apart, and the narrow-band cell count rides in its own
+// fields — never inside the quantity-B total).
+export type Flip3dNarrowBandState = 'unobserved' | 'off' | 'not-established' | 'observed';
+
+export type Flip3dDecisionRecord = {
+  requested: number;
+  resolved: number;
+  allocated: number;
+  route: Flip3dResolutionRoute | '';
+  reason: Flip3dResolutionReason | '';
+  extendedBlockedReason: Flip3dExtendedBlockedReason;
+  estimateTotalBytes: number;
+  estimateRegisteredBytes: number;
+  estimateUnregisteredBytes: number;
+  narrowBandCells: number | null;
+  narrowBandState: Flip3dNarrowBandState;
+  contextLost: boolean | null;
+};
+
+const FLIP3D_DECISION_RECORD_INITIAL: Flip3dDecisionRecord = {
+  requested: 0,
+  resolved: 0,
+  allocated: 0,
+  route: '',
+  reason: '',
+  extendedBlockedReason: '',
+  estimateTotalBytes: 0,
+  estimateRegisteredBytes: 0,
+  estimateUnregisteredBytes: 0,
+  narrowBandCells: null,
+  narrowBandState: 'unobserved',
+  contextLost: null,
+};
+
+let flip3dDecisionRecord: Flip3dDecisionRecord = { ...FLIP3D_DECISION_RECORD_INITIAL };
+const flip3dDecisionRecordListeners = new Set<() => void>();
+
+function publishFlip3dDecisionRecord(next: Flip3dDecisionRecord): void {
+  const prev = flip3dDecisionRecord;
+  if (
+    prev.requested === next.requested
+    && prev.resolved === next.resolved
+    && prev.allocated === next.allocated
+    && prev.route === next.route
+    && prev.reason === next.reason
+    && prev.extendedBlockedReason === next.extendedBlockedReason
+    && prev.estimateTotalBytes === next.estimateTotalBytes
+    && prev.estimateRegisteredBytes === next.estimateRegisteredBytes
+    && prev.estimateUnregisteredBytes === next.estimateUnregisteredBytes
+    && prev.narrowBandCells === next.narrowBandCells
+    && prev.narrowBandState === next.narrowBandState
+    && prev.contextLost === next.contextLost
+  ) return;
+  flip3dDecisionRecord = next;
+  for (const listener of [...flip3dDecisionRecordListeners]) listener();
+}
+
+export function setFlip3dDecisionRecord(
+  wiring: Flip3dResolutionWiring,
+  allocated: number,
+): void {
+  publishFlip3dDecisionRecord({
+    ...flip3dDecisionRecord,
+    requested: wiring.decision.requested,
+    resolved: wiring.decision.resolved,
+    allocated,
+    route: wiring.decision.route,
+    reason: wiring.decision.reason,
+    extendedBlockedReason: wiring.extendedBlockedReason,
+    estimateTotalBytes: wiring.estimate.totalBytes,
+    estimateRegisteredBytes: wiring.estimate.registeredBytes,
+    estimateUnregisteredBytes: wiring.estimate.unregisteredBytes,
+  });
+}
+
+/** The narrow-band receiving side (U4-2 contract, points 5 /
+ *  7 / 8): the band's own implementation reports its in-band
+ *  cell count here when it exists. The count is the raw cell
+ *  number with its observation state beside it; no ratio
+ *  against the main grid is derived. Until a writer exists the
+ *  state stays 'unobserved' and the count null. */
+export function setFlip3dNarrowBandCells(
+  cells: number | null,
+  state: Flip3dNarrowBandState,
+): void {
+  publishFlip3dDecisionRecord({
+    ...flip3dDecisionRecord,
+    narrowBandCells: cells,
+    narrowBandState: state,
+  });
+}
+
+/** GPU loss is recorded in its own field: registrations and
+ *  stepped frames are not evidence of no-loss, so nothing
+ *  derives this value; only an explicit observation sets it. */
+export function setFlip3dContextLost(lost: boolean): void {
+  publishFlip3dDecisionRecord({ ...flip3dDecisionRecord, contextLost: lost });
+}
+
+export function getFlip3dDecisionRecord(): Flip3dDecisionRecord {
+  return flip3dDecisionRecord;
+}
+
+export function subscribeFlip3dDecisionRecord(listener: () => void): () => void {
+  flip3dDecisionRecordListeners.add(listener);
+  return () => {
+    flip3dDecisionRecordListeners.delete(listener);
+  };
+}
+
+export function useFlip3dDecisionRecord(): Flip3dDecisionRecord {
+  return useSyncExternalStore(
+    subscribeFlip3dDecisionRecord,
+    getFlip3dDecisionRecord,
+    getFlip3dDecisionRecord,
+  );
+}
+
+/** The decision-derived fields of Flip3dRuntimeStatus, in the
+ *  shape both pass runners publish. U4-1m: a runner names its
+ *  route, and the four quantity-B values, the route and the
+ *  reasons then come from that route's own record
+ *  (lib/flip3dQuantityB.ts); the decision record is published by
+ *  the WebGL call site only, so on the WebGPU route it would
+ *  describe the grid that is not stepping. The estimate and
+ *  narrow-band fields stay on the decision record. Without a
+ *  route the fields mirror the decision record. */
+export function flip3dDecisionStatusFields(route?: Flip3dResolutionRoute): Pick<
+  Flip3dRuntimeStatus,
+  | 'requested'
+  | 'resolved'
+  | 'allocated'
+  | 'stepped'
+  | 'route'
+  | 'reason'
+  | 'extendedBlockedReason'
+  | 'estimateTotalBytes'
+  | 'estimateRegisteredBytes'
+  | 'estimateUnregisteredBytes'
+  | 'narrowBandCells'
+  | 'narrowBandState'
+  | 'contextLost'
+> {
+  const record = flip3dDecisionRecord;
+  const own = route ? getFlip3dQuantityB(route) : null;
+  return {
+    requested: own ? own.requested : record.requested,
+    resolved: own ? own.resolved : record.resolved,
+    allocated: own ? own.allocated : record.allocated,
+    stepped: own ? own.stepped : 0,
+    route: own ? own.route : record.route,
+    reason: own ? own.reason : record.reason,
+    extendedBlockedReason: own ? own.extendedBlockedReason : record.extendedBlockedReason,
+    estimateTotalBytes: record.estimateTotalBytes,
+    estimateRegisteredBytes: record.estimateRegisteredBytes,
+    estimateUnregisteredBytes: record.estimateUnregisteredBytes,
+    narrowBandCells: record.narrowBandCells,
+    narrowBandState: record.narrowBandState,
+    contextLost: record.contextLost,
+  };
+}
+
 /** Mode resolution: anything but the literal '3d' is the legacy
  *  2D layer (the identity guarantee lives here — a missing or
  *  corrupt key can never allocate the 3D solver). */
@@ -289,13 +748,15 @@ export function flip3dPassCount(args: {
   viscosity?: number;
   surfaceTension?: number;
   vorticity?: boolean;
+  oceanGuide?: boolean;
 }): number {
   return 3
     + Math.max(0, Math.floor(args.pressureIterations))
     + 1
     + ((args.viscosity ?? 0) > 0 ? FLIP3D_VISCOSITY_ITERATIONS : 0)
     + ((args.surfaceTension ?? 0) > 0 ? 2 : 0)
-    + (args.vorticity ? 2 : 0);
+    + (args.vorticity ? 2 : 0)
+    + (args.oceanGuide ? 1 : 0);
 }
 
 // ── CPU mirrors (the unit tests pin the shipped arithmetic) ──
@@ -1003,12 +1464,35 @@ export function flip3dSurfaceTensionDelta(
 
 // Runtime status for the passes -> diagnostics consumers (the
 // pyro store's shape). Written by the pass runner each stepped
-// frame; never written while the mode is 2D.
+// frame; never written while the mode is 2D. The U4-3a fields
+// keep the decision apart from the stepping facts: requested /
+// resolved / allocated are three different numbers (the config
+// value, the decision's outcome, the size the targets were
+// actually built at), the estimate fields carry the wiring's
+// pre-allocation arithmetic with its registered / unregistered
+// split, the narrow-band count rides in its own fields (never
+// inside the quantity-B total), and context loss has its own
+// field — registrations and stepped frames are not evidence of
+// no-loss.
 export type Flip3dRuntimeStatus = {
   active: boolean;
   resolution: number;
   passesPerStep: number;
   framesStepped: number;
+  requested: Flip3dGridSize;
+  resolved: Flip3dGridSize;
+  allocated: Flip3dGridSize;
+  /** The resolution of the grid that completed a step (U4-1m). */
+  stepped: Flip3dGridSize;
+  route: Flip3dResolutionRoute | '';
+  reason: Flip3dResolutionReason | '';
+  extendedBlockedReason: Flip3dExtendedBlockedReason;
+  estimateTotalBytes: number;
+  estimateRegisteredBytes: number;
+  estimateUnregisteredBytes: number;
+  narrowBandCells: number | null;
+  narrowBandState: Flip3dNarrowBandState;
+  contextLost: boolean | null;
 };
 
 let flip3dStatus: Flip3dRuntimeStatus = {
@@ -1016,6 +1500,19 @@ let flip3dStatus: Flip3dRuntimeStatus = {
   resolution: 0,
   passesPerStep: 0,
   framesStepped: 0,
+  requested: 0,
+  resolved: 0,
+  allocated: 0,
+  stepped: 0,
+  route: '',
+  reason: '',
+  extendedBlockedReason: '',
+  estimateTotalBytes: 0,
+  estimateRegisteredBytes: 0,
+  estimateUnregisteredBytes: 0,
+  narrowBandCells: null,
+  narrowBandState: 'unobserved',
+  contextLost: null,
 };
 
 export function setFlip3dRuntimeStatus(next: Flip3dRuntimeStatus): void {

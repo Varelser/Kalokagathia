@@ -243,6 +243,25 @@ export function normalizeConfig(candidate: Partial<ParticleConfig> | null | unde
       if (typeof value !== typeof defaultValue) mergedRecord[key] = defaultValue;
     }
   }
+  // gpgpuRigidConvexEnabled is the one boolean-or-enum key (U3-2):
+  // its default is boolean false, so the type loop above degrades
+  // the string forms ('off' / 'obb' / 'hull') to false, and the Hull
+  // mode the UI toggle and the starter presets author would
+  // silently fall back to sphere collision. Restore a valid
+  // authored value from the candidate here; invalid values keep the
+  // default the loop already wrote. resolveRigid
+  // (normalizeRigidConvexMode in rigidBodies.ts) stays the single
+  // place that maps the value to a mode.
+  const convexAuthored = (candidate ?? {}).gpgpuRigidConvexEnabled;
+  if (
+    convexAuthored === true ||
+    convexAuthored === false ||
+    convexAuthored === 'off' ||
+    convexAuthored === 'obb' ||
+    convexAuthored === 'hull'
+  ) {
+    merged.gpgpuRigidConvexEnabled = convexAuthored;
+  }
   // REVIEW2-ZOOM-FIX: range-clamp cameraDistance (see
   // CAMERA_DISTANCE_MIN/MAX above). The validation loop only
   // guarantees a finite number; without this clamp an

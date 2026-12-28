@@ -123,8 +123,18 @@ const step = (classified, state, extraVars = {}) => evaluateLiveRuleStep(classif
   ]);
   const from0 = step(classified, 0);
   const from2 = step(classified, 2);
+  // U7-1 EVENT-SCOPE migration (2026-12-24, unit 497): the
+  // gate's condition `state == 2` binds it to state 2 (S-1
+  // scope). A state-0 particle is OUTSIDE the scope, so
+  // the gate does not touch it and gravity stands — the
+  // pre-S-1 pin expected the denial (mask & 1) === 0,
+  // which was the S-1 defect itself (a state-prefixed
+  // gate removed the force from particles the event never
+  // bound; Duet 249's S-1 finding). The matched distinction
+  // (the carried-in state is what the condition reads) is
+  // unchanged.
   check('2f a later rule reads the carried-in state through the state condition (force-gate)',
-    !from0.matched.includes('gate') && (from0.mask & 1) === 0
+    !from0.matched.includes('gate') && (from0.mask & 1) === 1
     && from2.matched.includes('gate') && (from2.mask & 1) === 1,
     JSON.stringify({ from0, from2 }));
   const frag = buildRuleEvalFragment(resolveLiveParticleRules(J([
@@ -141,7 +151,8 @@ const step = (classified, state, extraVars = {}) => evaluateLiveRuleStep(classif
     typeof frag === 'string' ? '' : 'null fragment');
 }
 
-// --- 3. group change (proxy state values) ------------------------------------
+// --- 3. group change (proxy values; on the CPU twin the
+// group channel since U7-1 EVENT-SCOPE S-5, unit 497) ---------------------------
 {
   const rules = resolveLiveParticleRules(J([
     rule('sg1', { type: 'set-group', id: 'alpha' }),
@@ -160,18 +171,34 @@ const step = (classified, state, extraVars = {}) => evaluateLiveRuleStep(classif
     rule('killBeta', { type: 'kill' }, 'state == 1'),
   ]);
   const s1 = step(classified, 0);
+  // U7-1 EVENT-SCOPE migration (2026-12-24, unit 497):
+  // set-group writes the proxy value to the GROUP channel
+  // (S-5 independent storage); the state is untouched.
+  // Last matching transition still wins — on its own
+  // channel now.
   check('3b set-group writes the proxy value (last matching transition wins)',
-    s1.state === 2 && JSON.stringify(s1.matched) === JSON.stringify(['joinBeta', 'joinAlpha']),
+    s1.group === 2 && s1.state === 0 && JSON.stringify(s1.matched) === JSON.stringify(['joinBeta', 'joinAlpha']),
     JSON.stringify(s1));
   const classified2 = classify([
     rule('joinBeta', { type: 'set-group', id: 'beta' }),
     rule('killBeta', { type: 'kill' }, 'state == 1'),
   ]);
   const t1 = step(classified2, 0);
-  const t2 = step(classified2, t1.state);
-  check('3c the "group" is targeted from the next evaluation via the state condition',
-    t1.state === 1 && (t1.mask & LIVE_RULE_KILL_BIT) === 0
-    && t2.state === 1 && (t2.mask & LIVE_RULE_KILL_BIT) === LIVE_RULE_KILL_BIT,
+  const t2 = evaluateLiveRuleStep(classified2, {
+    slots: ZEROS,
+    vars: { vel: 0, age: 0, rad: 0, t: 0, state: t1.state, den: 0, sdf: 1e6 },
+    prevGroup: t1.group,
+  });
+  // U7-1 EVENT-SCOPE migration (2026-12-24, unit 497): the
+  // pre-S-5 form targeted the "group" from the next
+  // evaluation via the state condition, because the proxy
+  // rode the state. Under S-5 the group carries on its own
+  // channel (prevGroup) and the state condition does NOT
+  // see it: killBeta never fires, the state stays 0, and
+  // the group value (1) is what carries over.
+  check('3c the group carries on its own channel and is not targeted via the state condition',
+    t1.group === 1 && t1.state === 0 && (t1.mask & LIVE_RULE_KILL_BIT) === 0
+    && t2.group === 1 && t2.state === 0 && (t2.mask & LIVE_RULE_KILL_BIT) === 0,
     JSON.stringify({ t1, t2 }));
   const frag = buildRuleEvalFragment(resolveLiveParticleRules(J([
     rule('joinBeta', { type: 'set-group', id: 'beta' }),

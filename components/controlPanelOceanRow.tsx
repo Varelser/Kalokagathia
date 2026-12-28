@@ -1,6 +1,7 @@
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
 import { FFT_SIZES } from '../lib/gpgpuFft';
 import { oceanActive, resolveOceanParams } from '../lib/gpgpuOcean';
+import { resolveOceanModifierParams } from '../lib/gpgpuOceanModifier';
 
 /** Ocean generator (ocean unit, stage 1): the panel row
  *  for the sea-surface field in the field system — the
@@ -12,6 +13,7 @@ import { oceanActive, resolveOceanParams } from '../lib/gpgpuOcean';
 export function OceanRow({ config, updateConfig }: GlobalDisplayEffectsSharedProps) {
   const active = oceanActive(config);
   const params = resolveOceanParams(config);
+  const modParams = resolveOceanModifierParams(config);
   return (
     <div>
       <div className="flex items-center justify-between gap-2">
@@ -75,6 +77,41 @@ export function OceanRow({ config, updateConfig }: GlobalDisplayEffectsSharedPro
               className="w-16 rounded border border-white/15 bg-black/40 px-1 py-0.5 text-[10px] text-white/85"
             />
           </div>
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <span className="text-[10px] text-white/70">モディファイア Modifier（水平変位の著述）</span>
+            <button
+              type="button"
+              onClick={() => updateConfig('gpgpuOceanModifierEnabled', !modParams.enabled)}
+              className="rounded border border-white/15 px-2 py-0.5 text-[9px] text-white/60 hover:bg-white/10"
+            >
+              {modParams.enabled ? 'オフにする' : 'オンにする'}
+            </button>
+          </div>
+          <div className="text-[9px] leading-relaxed text-white/40">
+            {modParams.enabled
+              ? '海面の場へ水平変位（尖り）を重ねます。表示メッシュと粒子の両方へ同じ変位が掛かります。'
+              : '未使用 — 海面は場のまま表示・供給されます。'}
+          </div>
+          {modParams.enabled && (
+            <>
+              <div className="flex items-center justify-between gap-2 text-[9px] text-white/50">
+                <span>尖り Choppiness（水平変位の強さ）</span>
+                <input
+                  type="number" min={0} max={4} step={0.1} value={config.gpgpuOceanChop}
+                  onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) updateConfig('gpgpuOceanChop', v); }}
+                  className="w-16 rounded border border-white/15 bg-black/40 px-1 py-0.5 text-[10px] text-white/85"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[9px] text-white/50">
+                <span>時刻の倍率 Time Scale</span>
+                <input
+                  type="number" min={0} max={4} step={0.1} value={config.gpgpuOceanTimeScale}
+                  onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) updateConfig('gpgpuOceanTimeScale', v); }}
+                  className="w-16 rounded border border-white/15 bg-black/40 px-1 py-0.5 text-[10px] text-white/85"
+                />
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

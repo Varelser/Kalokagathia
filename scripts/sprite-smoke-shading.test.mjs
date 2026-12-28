@@ -132,7 +132,7 @@ check('PBR tail carries the shading block', withPbr.includes('kaloSpriteShadeMul
 // 6 — wiring (source pins)
 const drawAssets = readFileSync(join(ROOT, 'components/useGpgpuDrawAssets.ts'), 'utf8');
 check('creation builds (main + OIT) and the variant ref pass the variant', count(drawAssets, 'spriteShading: spriteShadingVariantOn(drawConfig)') === 3);
-check('effect rebuilds pass the variant (main + OIT)', count(drawAssets, 'spriteFrameChannel, spriteShading, ageFreeOpacity,') === 2);
+check('effect rebuilds pass the variant (main + OIT)', count(drawAssets, 'spriteFrameChannel, spriteShading, spriteColor, ageFreeOpacity,') === 2);
 check('variant ref tracks shading', drawAssets.includes('drawVariantRef.current.spriteShading === spriteShading'));
 check('effect depends on the enable key', drawAssets.includes('config.gpgpuSpriteShadeEnabled'));
 check('uniform dictionary holds the three entries',

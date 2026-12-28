@@ -1,0 +1,55 @@
+{
+  "format": "vertexCount u32LE, faceCount u32LE, vertices f32LE, faces u32LE",
+  "surfaces": [
+    {
+      "name": "closed-torus-knot",
+      "kind": "閉じた面（製品の見本 OBJ）",
+      "sha256": "0cc32543e45e60ec4d049396b5a60b0f3c77a7d792612a8fea5a46500f8872ac",
+      "vertexCount": 420,
+      "faceCount": 840,
+      "openEdges": 0,
+      "objCharacters": 36339,
+      "objSha256": "fc31900696a949890d48d56dad087be6429df253c471a37c9078a0d430e0335d"
+    },
+    {
+      "name": "open-sheet",
+      "kind": "閉じていない面（穴1つの波板）",
+      "sha256": "5f1335aa73f59ddabe0fbda0e5d78a5a6047b57368f172a4898e0d50205a0354",
+      "vertexCount": 693,
+      "faceCount": 1278,
+      "openEdges": 108,
+      "objCharacters": 56691,
+      "objSha256": "b499278a1d55971bc1fd7560fb682a024832d0cd5ddf4e36ceb41cebb6a76c13"
+    },
+    {
+      "name": "grid-u47b-closed",
+      "kind": "格子から作った面（U4-7b、閉）",
+      "sha256": "812156a00cda6405bf14756b223c182eef7981842c6b2d64068b6864c59079b1",
+      "vertexCount": 1044,
+      "faceCount": 2084,
+      "openEdges": 0,
+      "objCharacters": 80920,
+      "objSha256": "4678c4c8e514f85b5212d2fc63a9f9138c40abaa22d9584e55fa08ee714445ca"
+    },
+    {
+      "name": "grid-u47a-adaptive",
+      "kind": "格子から作った面（U4-7a の適応出力、閉）",
+      "sha256": "48811a8d95ef6a88b7ba1dceb6fe2bd4533820a8603473ac5fea1d26a8c01625",
+      "vertexCount": 1514,
+      "faceCount": 3024,
+      "openEdges": 0,
+      "objCharacters": 97143,
+      "objSha256": "58b255a80e79d4373c0f548fcf70628b6ecc7c22d4edecb42595a7abb30b2243"
+    },
+    {
+      "name": "grid-u47b-open-large",
+      "kind": "20万文字を超える OBJ（U4-7b、床で開く）",
+      "sha256": "1f8bf692dbfff98993c7da1eadf8c26c6abd001029193214bdf71a65bbc452c3",
+      "vertexCount": 11695,
+      "faceCount": 23300,
+      "openEdges": 88,
+      "objCharacters": 996165,
+      "objSha256": "9013d4d5de50bbfa8e8253ffbfbe91465ec489d86bb9601b570fa79abec7ed7e"
+    }
+  ]
+}

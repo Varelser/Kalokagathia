@@ -30,15 +30,17 @@
 //     the readback helpers in lib/webgpuCompute.ts note
 //     their kinds at the point a mapAsync is actually
 //     issued. The counted scope is enumerated here and
-//     pinned below — 11 kinds: webgpu-positions,
+//     pinned below — 12 kinds: webgpu-positions,
 //     webgpu-velocities, webgpu-fx-carrier,
 //     webgpu-dem-stats, webgpu-mpm-stats,
 //     webgpu-sph-grid-stats, webgpu-sph-judge-counters,
-//     webgpu-diag-snapshot (per buffer), and the three
+//     webgpu-diag-snapshot (per buffer), the three
 //     paths incorporated by #427 condition 1:
 //     webgpu-diag-snapshot-ondemand (per buffer),
 //     webgpu-placement-readback (per device readback),
-//     webgpu-clump-quats. An early-return fallback
+//     webgpu-clump-quats, and webgpu-liquid-measure
+//     (unit #479's DFSPH measurement readback, noted at
+//     its consume point). An early-return fallback
 //     performs no readback and is not counted. Readbacks
 //     issued by separate diagnostic instruments outside
 //     the simulation readback surface (GPU timestamp

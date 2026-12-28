@@ -5,7 +5,7 @@ import { ageFreeEvalGlsl } from '../lib/gpgpuAgeFreeCurves';
 import { EXTRA_LIGHT_UNITS, lightUnitComputeGlsl, lightUnitUniformsGlsl } from '../lib/gpgpuLightUnits';
 import { OIT_ACCUM_UNIFORMS_GLSL, OIT_WEIGHT_GLSL } from '../lib/oitComposite';
 import { SCENE_DEPTH_GLSL } from '../lib/sceneDepth';
-import { PBR_MATERIAL_GLSL, PBR_POINTS_APPLY_GLSL, PBR_POINTS_APPLY_LAYERMAT_GLSL } from '../lib/gpgpuPbrMaterial';
+import { PBR_MATERIAL_GLSL, PBR_POINTS_APPLY_GLSL, PBR_POINTS_APPLY_LAYERMAT_GLSL, pbrPointsApplyNodeGlsl } from '../lib/gpgpuPbrMaterial';
 import { GM_ASSIGN_OPACITY, GM_ASSIGN_PBR, GM_FRAG_VARYING, GM_VERT_UNIFORMS, GM_VERT_VARYING, gmRewritePbrChunk, gmVertCompute } from '../lib/gpgpuGroupMaterialGlsl';
 
 // Sprite sheet (Phase AD): GLSL twins of lib/spriteSheet.ts
@@ -868,6 +868,17 @@ export interface DrawShaderVariantOptions {
    *  the stock strings byte-identically — no uSpriteShade
    *  uniform appears. */
   spriteShading?: boolean;
+  /** Sprite image colour (U7-5 stage 1, #486, determination
+   *  C-7): splices the colour-bake uniforms into the
+   *  fragment and replaces the tail's shape block with a
+   *  form that takes the sprite image's own colour while
+   *  the colour bake stands (the colour master on). The
+   *  shape's density still comes from the colour bake's
+   *  alpha (= the monochrome bake's luminance), so the
+   *  silhouette is identical either way. Off (the default)
+   *  assembles the stock strings byte-identically — no
+   *  uSpriteImageColorTex uniform appears. */
+  spriteColor?: boolean;
   /** Age free curve, size (Grammar 2.0 stage 2, B4): splices
    *  the size target's free-curve uniform set + evaluation
    *  function into the vertex and replaces the 5-point size
@@ -895,6 +906,17 @@ export interface DrawShaderVariantOptions {
    *  enabled AND the graph compiles — a failed compile is
    *  never spliced (the editor shows the errors). */
   nodeColorGlsl?: string;
+  /** Node material outputs (U7-2 stage 2): the compiled
+   *  graph chunk also defines `kaloNodeMetallic()` /
+   *  `kaloNodeRoughness()`. Only meaningful together
+   *  with nodeColorGlsl and pbr: the PBR apply then
+   *  takes the graph's colour as its base colour
+   *  (instead of silently replacing it) and reads the
+   *  wired material outputs as its metallic /
+   *  roughness. Absent (the default) assembles the
+   *  stock strings byte-identically. */
+  nodeMetallic?: boolean;
+  nodeRoughness?: boolean;
   /** Weighted Blended OIT view depth (Wave C, foundation
    *  item 6, stage 1 — K6-6): splices the vViewDepth varying
    *  declaration into the vertex and the fragment, and writes
@@ -1545,6 +1567,99 @@ const DRAW_FRAG_SHAPE_BLOCK_SPRITE_SHADE = /* glsl */ `    // Point shape: a rea
       spriteShadeMul = kaloSpriteShadeMul(normalize(vec3(-(spriteMx - shapeAlpha) / spriteMaskEps * 0.3, -(spriteMy - shapeAlpha) / spriteMaskEps * 0.3, 1.0)));
     }
     col *= spriteShadeMul;`;
+const DRAW_FRAG_SPRITE_COLOR_DECL = /* glsl */ `  // Sprite image colour (U7-5 stage 1, #486, C-7): the
+  // colour bake of the sprite image (lib/spriteImageTexture
+  // .ts — rgb = the image's colour, a = the same luminance
+  // * alpha the monochrome bake carries in .r). Declared
+  // only in this variant; the stock string stays
+  // byte-identical.
+  uniform sampler2D uSpriteImageColorTex;
+  uniform bool      uSpriteImageColorReady;
+`;
+const DRAW_FRAG_SHAPE_BLOCK_SPRITE_COLOR = /* glsl */ `    // Point shape: a ready sprite image (Phase U) takes priority —
+    // its baked luminance IS the shape. Otherwise 0 keeps the legacy
+    // soft disc exactly; kinds 1..11 use the shared shape masks
+    // (Kinetix integration B1b), the same set the layer point shader
+    // exposes through sdfShape.
+    // Sprite colour variant (#486, C-7): while the colour
+    // bake stands, the sprite branch takes the image's own
+    // colour into col; the shape alpha comes from the
+    // colour bake's alpha channel, which carries exactly
+    // the monochrome bake's luminance, so the silhouette
+    // is unchanged. While the colour bake is not ready the
+    // branch is the stock monochrome read verbatim.
+    float shapeAlpha;
+    if (uSpriteImageReady) {
+      // gl_PointCoord y grows downward; the sprite texture holds the
+      // image top at v=1, so v = 1 - y draws the image upright.
+      // Phase AD: the sheet remap generalises that UV — at 1x1 it
+      // is exactly the legacy expression (frame 0, (0+x)/1,
+      // 1-(0+y)/1), so single-image sprites are bit-identical.
+      float spriteFrame = kaloSpriteFrame(uSpriteSheetCols, uSpriteSheetRows, uSpriteSheetMode, uSpriteSheetFps, uSpriteSheetLoop, vNormAge, uGradTime, vSeed);
+      vec2 spriteUv = kaloSpriteSheetUv(pc + 0.5, uSpriteSheetCols, uSpriteSheetRows, spriteFrame);
+      vec4 spriteColorTexel = texture2D(uSpriteImageColorTex, spriteUv);
+      shapeAlpha = uSpriteImageColorReady ? spriteColorTexel.a : texture2D(uSpriteImageTex, spriteUv).r;
+      if (shapeAlpha < 0.01) discard;
+      if (uSpriteImageColorReady) col = spriteColorTexel.rgb;
+    } else if (uPointShape == 0) {
+      shapeAlpha = smoothstep(0.5, 0.12, d);
+    } else {
+      vec2 pq = pc * 2.0;
+      pq.y = -pq.y;
+      shapeAlpha = particleShapeMask(uPointShape, pq, vSeed);
+      if (shapeAlpha < 0.01) discard;
+    }
+`;
+const DRAW_FRAG_SHAPE_BLOCK_SPRITE_SHADE_COLOR = /* glsl */ `    // Point shape: a ready sprite image (Phase U) takes priority —
+    // its baked luminance IS the shape. Otherwise 0 keeps the legacy
+    // soft disc exactly; kinds 1..11 use the shared shape masks
+    // (Kinetix integration B1b), the same set the layer point shader
+    // exposes through sdfShape.
+    // Sprite shading variant (unit sprite-smoke-shading,
+    // candidate A): while this block stands, the shape's own
+    // height field also yields a pseudo-normal — the sprite
+    // image's baked luminance by two extra taps on the same
+    // sampler, the soft disc analytically, the shape masks
+    // by finite differences — and col is multiplied by the
+    // wrap diffuse factor (kaloSpriteShadeMul). The alpha
+    // shape is untouched; only the colour is shaded.
+    // Sprite colour (#486, C-7) composes on top: the image
+    // colour enters col inside the sprite branch, before
+    // the shading multiply at the block's tail, so the
+    // shading shades the image colour too.
+    float shapeAlpha;
+    float spriteShadeMul = 1.0;
+    if (uSpriteImageReady) {
+      // gl_PointCoord y grows downward; the sprite texture holds the
+      // image top at v=1, so v = 1 - y draws the image upright.
+      // Phase AD: the sheet remap generalises that UV — at 1x1 it
+      // is exactly the legacy expression (frame 0, (0+x)/1,
+      // 1-(0+y)/1), so single-image sprites are bit-identical.
+      float spriteFrame = kaloSpriteFrame(uSpriteSheetCols, uSpriteSheetRows, uSpriteSheetMode, uSpriteSheetFps, uSpriteSheetLoop, vNormAge, uGradTime, vSeed);
+      vec2 spriteUv = kaloSpriteSheetUv(pc + 0.5, uSpriteSheetCols, uSpriteSheetRows, spriteFrame);
+      vec4 spriteColorTexel = texture2D(uSpriteImageColorTex, spriteUv);
+      shapeAlpha = uSpriteImageColorReady ? spriteColorTexel.a : texture2D(uSpriteImageTex, spriteUv).r;
+      if (shapeAlpha < 0.01) discard;
+      if (uSpriteImageColorReady) col = spriteColorTexel.rgb;
+      vec2 spriteTexel = 1.0 / max(uSpriteShadeTexSize, vec2(1.0));
+      float spriteHx = texture2D(uSpriteImageTex, spriteUv + vec2(spriteTexel.x, 0.0)).r;
+      float spriteHy = texture2D(uSpriteImageTex, spriteUv + vec2(0.0, spriteTexel.y)).r;
+      spriteShadeMul = kaloSpriteShadeMul(normalize(vec3(-(spriteHx - shapeAlpha) * 4.0, -(spriteHy - shapeAlpha) * 4.0, 1.0)));
+    } else if (uPointShape == 0) {
+      shapeAlpha = smoothstep(0.5, 0.12, d);
+      vec2 spriteNp = pc * 2.0;
+      spriteShadeMul = kaloSpriteShadeMul(normalize(vec3(spriteNp.x, -spriteNp.y, max(0.001, sqrt(max(0.0, 1.0 - dot(spriteNp, spriteNp)))))));
+    } else {
+      vec2 pq = pc * 2.0;
+      pq.y = -pq.y;
+      shapeAlpha = particleShapeMask(uPointShape, pq, vSeed);
+      if (shapeAlpha < 0.01) discard;
+      float spriteMaskEps = 0.05;
+      float spriteMx = particleShapeMask(uPointShape, pq + vec2(spriteMaskEps, 0.0), vSeed);
+      float spriteMy = particleShapeMask(uPointShape, pq + vec2(0.0, spriteMaskEps), vSeed);
+      spriteShadeMul = kaloSpriteShadeMul(normalize(vec3(-(spriteMx - shapeAlpha) / spriteMaskEps * 0.3, -(spriteMy - shapeAlpha) / spriteMaskEps * 0.3, 1.0)));
+    }
+    col *= spriteShadeMul;`;
 const DRAW_FRAG_CRACK_VARYING = /* glsl */ `  varying float vCrack;
 `;
 const DRAW_VERT_LAYERMAT_UNIFORMS = /* glsl */ `  // Layer materials (mask unit 3): evaluated per-particle
@@ -1889,6 +2004,7 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   const rulePose = !!options?.rulePose;
   const spriteFrameChannel = !!options?.spriteFrameChannel;
   const spriteShading = !!options?.spriteShading;
+  const spriteColor = !!options?.spriteColor;
   const ageFreeOpacity = !!options?.ageFreeOpacity;
   const noSeedVarying = !!options?.noSeedVarying;
   const noLightShadowVaryings = !!options?.noLightShadowVaryings;
@@ -1900,6 +2016,8 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   const nodeColorGlsl = typeof options?.nodeColorGlsl === 'string' && options.nodeColorGlsl.length > 0
     ? options.nodeColorGlsl
     : null;
+  const nodeMetallic = !!options?.nodeMetallic;
+  const nodeRoughness = !!options?.nodeRoughness;
   let midA = DRAW_FRAG_MID_A;
   if (spinChannel) midA = midA.replace(DRAW_FRAG_SPRITE_ROT_BLOCK, DRAW_FRAG_SPRITE_ROT_BLOCK_SPIN);
   if (rulePose) {
@@ -1920,6 +2038,7 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
     + (nodeColorGlsl ? `\n${nodeColorGlsl}\n` : '')
     + (pbr ? (gm ? gmRewritePbrChunk(PBR_MATERIAL_GLSL) : PBR_MATERIAL_GLSL) : '')
     + (spriteShading ? DRAW_FRAG_SPRITE_SHADE_DECL : '')
+    + (spriteColor ? DRAW_FRAG_SPRITE_COLOR_DECL : '')
     + midA
     + (cluster ? DRAW_FRAG_CLUSTER_ASSIGN : '')
     + (gm ? '/*__GM_ASSIGN__*/' : '')
@@ -1927,7 +2046,9 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
     + (nodeColorGlsl ? DRAW_FRAG_NODE_COLOR_ASSIGN : '')
     + (crack ? DRAW_FRAG_CRACK_DARKEN : '')
     + (shadowMap ? DRAW_FRAG_SHADOWMAP_APPLY : '')
-    + (pbr ? (layerMat ? (gm ? gmRewritePbrChunk(PBR_POINTS_APPLY_LAYERMAT_GLSL) : PBR_POINTS_APPLY_LAYERMAT_GLSL) : PBR_POINTS_APPLY_GLSL) : '')
+    + (pbr ? (nodeColorGlsl
+      ? (gm ? gmRewritePbrChunk(pbrPointsApplyNodeGlsl({ layerMat, metallic: nodeMetallic, roughness: nodeRoughness })) : pbrPointsApplyNodeGlsl({ layerMat, metallic: nodeMetallic, roughness: nodeRoughness }))
+      : (layerMat ? (gm ? gmRewritePbrChunk(PBR_POINTS_APPLY_LAYERMAT_GLSL) : PBR_POINTS_APPLY_LAYERMAT_GLSL) : PBR_POINTS_APPLY_GLSL)) : '')
     + (pbr ? DRAW_FRAG_TAIL_PBR : DRAW_FRAG_TAIL);
   // Age free curve (B4): the opacity target's evaluation
   // swaps to the free curve while the variant stands. The
@@ -1949,7 +2070,9 @@ export function buildDrawFrag(options?: DrawShaderVariantOptions): string {
   // block, verbatim, occurring exactly once in the assembled
   // fragment. Runs before the sprite frame channel swap so
   // that swap still finds its stock call inside the block.
-  if (spriteShading) out = out.replace(DRAW_FRAG_SHAPE_BLOCK, DRAW_FRAG_SHAPE_BLOCK_SPRITE_SHADE);
+  if (spriteShading && spriteColor) out = out.replace(DRAW_FRAG_SHAPE_BLOCK, DRAW_FRAG_SHAPE_BLOCK_SPRITE_SHADE_COLOR);
+  else if (spriteShading) out = out.replace(DRAW_FRAG_SHAPE_BLOCK, DRAW_FRAG_SHAPE_BLOCK_SPRITE_SHADE);
+  else if (spriteColor) out = out.replace(DRAW_FRAG_SHAPE_BLOCK, DRAW_FRAG_SHAPE_BLOCK_SPRITE_COLOR);
   if (spriteFrameChannel) out = out.replace(DRAW_FRAG_SPRITE_FRAME_CALL, DRAW_FRAG_SPRITE_FRAME_CALL_CHANNEL);
   // Field generation: the generated function splices right
   // after the noise chunk it builds on, and the gradient

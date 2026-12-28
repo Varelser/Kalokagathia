@@ -46,6 +46,34 @@ export interface AppErrorBoundaryProps {
   onError?: (error: Error, info: React.ErrorInfo) => void;
 }
 
+/** Recovery routing for a boundary's retry (U4-1c, #530),
+ * registered per boundary label by the layer that owns the
+ * recovery (the layout registers the scene boundary's).
+ * When the registered routing returns true, the retry has
+ * been handed to the recovery layer: the boundary does NOT
+ * clear the error and does NOT remount the subtree from
+ * scratch — a fresh mount presupposes a fresh WebGL
+ * context, which is exactly what a blocked page refuses.
+ * The fallback stays until the layer itself remounts the
+ * subtree (its key changes recreate this boundary with it)
+ * or the episode resolves. When it returns false — or
+ * nothing is registered for the label — the retry keeps
+ * the R1 form: the attempt-key remount. Registration (not
+ * a prop) keeps the scene boundary's pinned bare form at
+ * its call site. Returns the unregister function. */
+const errorBoundaryRetryOverrides = new Map<string, () => boolean>();
+export function registerErrorBoundaryRetryOverride(
+  label: string,
+  override: () => boolean,
+): () => void {
+  errorBoundaryRetryOverrides.set(label, override);
+  return () => {
+    if (errorBoundaryRetryOverrides.get(label) === override) {
+      errorBoundaryRetryOverrides.delete(label);
+    }
+  };
+}
+
 type State = { error: Error | null; attempt: number };
 
 export function describeBoundaryError(error: unknown): string {
@@ -65,6 +93,13 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, Sta
   }
 
   private handleRetry = (): void => {
+    // U4-1c (#530): a retry the recovery layer takes over
+    // must not presuppose a fresh context — no remount
+    // from scratch here.
+    const override = this.props.label
+      ? errorBoundaryRetryOverrides.get(this.props.label)
+      : undefined;
+    if (override?.()) return;
     this.setState({ error: null, attempt: (this.state.attempt ?? 0) + 1 });
   };
 

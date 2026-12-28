@@ -91,7 +91,11 @@
  *    config keys stay the single store: every edit writes the
  *    modulationSetup key, the carry row moves setups into the
  *    modulationGraph key, and the runtime resolves both from the
- *    same config).
+ *    same config),
+ *    B18 (app updates — #493, 2026-12-23: the 「アップデートと機能」
+ *    pane; entries are data in lib/appUpdateNotes — one entry per
+ *    shipped version, newest first — and the pane only reads them.
+ *    The feature list (#494) joins this pane later).
  *  - 共通 tab: B1 solver entries (summary + reveal into the panel;
  *    enable toggles and major amounts stay panel-canonical, deep
  *    rows are reached by search).
@@ -145,6 +149,8 @@ import { StateCacheExportSettingsSection } from './controlPanelSettingsStateCach
 import { ModulationSettingsSection } from './controlPanelSettingsModulation';
 import { GpuDiagnosticsSection } from './controlPanelSettingsGpuDiagnostics';
 import { KeyboardShortcutsSection } from './controlPanelSettingsKeyboardShortcuts';
+import { AppUpdatesSection } from './controlPanelSettingsAppUpdates';
+import { AppFeatureListSection } from './controlPanelSettingsFeatureList';
 import { useUserParameters } from '../lib/userParameters';
 import { loadMidiAssignments } from '../lib/midiControl';
 import { loadOscAssignments, DEFAULT_OSC_BRIDGE_URL } from '../lib/oscControl';
@@ -168,6 +174,7 @@ import {
   type SettingsSearchResult,
 } from '../lib/settingsIndex';
 import { ENV_ROW_BY_ANCHOR, type EnvGroupId as DeclaredEnvGroupId } from '../lib/settingsDeclarations';
+import { saveHomeFieldEnabled, useHomeFieldEnabled } from '../lib/homeFieldStore';
 import { catalogDescription, catalogLabel, useT, useUiLanguage, type UiStringId } from '../lib/i18n';
 import { publishHud } from '../lib/hudState';
 import { TransportStreamCaptureSettings, useTransportStreamState } from './transportStream';
@@ -271,7 +278,7 @@ const TextOptions = <T extends string>({
  * in the nav, each shown as its own pane (System-Settings form)
  * instead of an accordion. Group ids are the stage-5 ids. */
 type EnvGroupId = DeclaredEnvGroupId;
-const ENV_GROUP_IDS: EnvGroupId[] = ['s1', 's2', 's3', 'b4', 'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b15', 'b16', 'b17', 'b5', 'b6', 'b7'];
+const ENV_GROUP_IDS: EnvGroupId[] = ['s1', 's2', 's3', 'b4', 'b8', 'b9', 'b10', 'b11', 'b12', 'b13', 'b14', 'b15', 'b16', 'b17', 'b5', 'b6', 'b7', 'b18'];
 const ENV_GROUP_TITLE: Record<EnvGroupId, UiStringId> = {
   s1: 'settings.s1Title',
   s2: 'settings.s2Title',
@@ -287,6 +294,7 @@ const ENV_GROUP_TITLE: Record<EnvGroupId, UiStringId> = {
   b15: 'settings.b15Title',
   b16: 'settings.b16Title',
   b17: 'settings.b17Title',
+  b18: 'settings.b18Title',
   b5: 'settings.b5Title',
   b6: 'settings.b6Title',
   b7: 'settings.extTitle',
@@ -363,6 +371,9 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
   const [query, setQuery] = React.useState('');
   const [changedOnly, setChangedOnly] = React.useState(false);
   const [workspaceNameInput, setWorkspaceNameInput] = React.useState('');
+  // Unit #482 (H-1): the shelf Home field's visibility switch
+  // (browser storage via lib/homeFieldStore, not a config key).
+  const homeFieldEnabled = useHomeFieldEnabled();
   const [applyNote, setApplyNote] = React.useState<string | null>(null);
   const [jumpNote, setJumpNote] = React.useState<string | null>(null);
   const rootRef = React.useRef<HTMLDivElement>(null);
@@ -550,6 +561,8 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
         return t('settings.b16Summary');
       case 'b17':
         return t('settings.b17Summary');
+      case 'b18':
+        return t('settings.b18Summary');
       case 'b5':
         return t('settings.b5Summary', { midi: midiOscSummary.midiCount, osc: midiOscSummary.oscCount });
       case 'b6':
@@ -650,6 +663,20 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
               />
               <p className="-mt-2 mb-4 text-[10px] leading-relaxed text-white/40">
                 {t('settings.densityNote')}
+              </p>
+            </div>
+            <div data-settings-anchor="env-homeField">
+              <TextOptions
+                label={t('settings.homeFieldLabel')}
+                value={homeFieldEnabled ? 'on' : 'off'}
+                options={[
+                  { value: 'off', label: t('common.off') },
+                  { value: 'on', label: t('common.on') },
+                ]}
+                onChange={(value) => saveHomeFieldEnabled(value === 'on')}
+              />
+              <p className="-mt-2 mb-4 text-[10px] leading-relaxed text-white/40">
+                {t('settings.homeFieldNote')}
               </p>
             </div>
             <div className="mg-settings-span" data-settings-anchor="env-workspaces">
@@ -962,6 +989,13 @@ export const ControlPanelSettingsPage: React.FC<ControlPanelSettingsPageProps> =
               {t('settings.b6Body')}
             </p>
             <UserParametersSection config={config} isPublicLibrary={isPublicLibrary} updateConfig={updateConfig} />
+          </div>
+        );
+      case 'b18':
+        return (
+          <div className="mg-settings-span" data-settings-anchor="env-appUpdates">
+            <AppUpdatesSection />
+            <AppFeatureListSection isPublicLibrary={isPublicLibrary} />
           </div>
         );
       default:

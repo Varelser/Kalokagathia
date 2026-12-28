@@ -266,8 +266,8 @@ function bruteForce(positions, selfIndex, texSize, n, range, sampled) {
     { id: 'r4', enabled: true, target: { type: 'all' }, condition: 'den > 0.5', action: { type: 'spawn' } },
   ];
   const fragBefore = buildRuleEvalFragment(sample, OPTS);
-  check('6 pre-B6 sample fragment keeps its sha256 pin (re-pinned at B7: every REP fragment gained the fgMeander gate local + mask term; re-pinned at RULE-SWITCH-GPU: every REP fragment gained the pin latch init + mask term)',
-    sha256(fragBefore) === 'b51a9849aa79ed2839e595bf2570d7ac271bc46a4b311aaca2724face869b529',
+  check('6 pre-B6 sample fragment keeps its sha256 pin (re-pinned at B7: every REP fragment gained the fgMeander gate local + mask term; re-pinned at RULE-SWITCH-GPU: every REP fragment gained the pin latch init + mask term; re-pinned at U7-1 EVENT-SCOPE (unit 497): every REP fragment\'s permit form became the S-1 scoped accumulators)',
+    sha256(fragBefore) === 'c9308ed862edd0a5f7800558a2bada8078a279eaa7d5905e784ca5050ebdcf39',
     sha256(fragBefore));
   check('6 no prey block while no condition reads prey / pred',
     !fragBefore.includes('simPrey') && !fragBefore.includes('repSpecies'));

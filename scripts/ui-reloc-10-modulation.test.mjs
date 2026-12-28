@@ -35,6 +35,13 @@
 //    simple-LFO note now points at the settings page instead of
 //    the Home tab.
 //
+// Re-pin for unit #491 (2026-12-24), applied as part of that unit
+// under the commander's disposition: #491 added the materials
+// section to PLAY_SECTIONS_DEFERRED (directly after
+// pipeline-canvas), so the deferred-id pin below (3b) grew from
+// 18 to 19 entries. Expectation values only; no check was removed
+// or weakened.
+//
 // Run: node scripts/ui-reloc-10-modulation.test.mjs
 import { build } from 'esbuild';
 import { readFileSync, unlinkSync } from 'node:fs';
@@ -69,10 +76,52 @@ check('relocation note sits between Ki11BridgeSection and PerformanceSection',
   playTab.indexOf('<Ki11BridgeSection') >= 0
   && playTab.indexOf('UI-RELOC-10') > playTab.indexOf('<Ki11BridgeSection')
   && playTab.indexOf('UI-RELOC-10') < playTab.indexOf('<PerformanceSection'));
+// Unit #482 (H-1) re-pin, applied as part of that unit under the
+// definition lane's determination
+// (determination-482-h1-repin-20261223): 案A turned PlayTabContent
+// into a render of two descriptor arrays, so the section JSX
+// literals no longer sit inside the DeferredMount element in this
+// file and the old third condition below (the first
+// '</DeferredMount>' sitting after the '<PerformanceSection'
+// literal) has no array form. This is a re-pin, not a weakening:
+// the fact the check guards is unchanged — the set and order of
+// the sections inside DeferredMount (the Ki11..Performance
+// deferred run inside; Stage and Clean Output outside) — and the
+// replacement pins it on the arrays themselves, in three parts:
+//   (3a) the deferred array's rendering sits between
+//        <DeferredMount> and </DeferredMount> in PlayTabContent;
+//   (3b) the deferred array's ids are exactly the pre-#482
+//        deferred sections in sheet order (all 18, plus the
+//        materials section #491 added — see the re-pin note
+//        above), with Ki11
+//        before Performance — the old condition only ever saw the
+//        two endpoints, so this part is stronger than before;
+//   (3c) the immediate array holds exactly Stage and Clean Output
+//        and its rendering sits outside (before) the DeferredMount.
+// Conditions 1 and 2 of the check are unchanged.
+const arrayIds = (source, marker) => {
+  const start = source.indexOf(marker);
+  if (start < 0) return [];
+  const end = source.indexOf('];', start);
+  const body = source.slice(start, end < 0 ? undefined : end);
+  return [...body.matchAll(/\bid: '([^']+)'/g)].map((m) => m[1]);
+};
+const deferredIds482 = arrayIds(playTab, 'export const PLAY_SECTIONS_DEFERRED');
+const immediateIds482 = arrayIds(playTab, 'export const PLAY_SECTIONS_IMMEDIATE');
+const EXPECTED_DEFERRED_IDS_482 = ['xy-pad', 'source-editor', 'state-cache', 'wedge', 'pipeline-canvas', 'materials', 'midi-control', 'osc-control', 'live-bridge', 'performance', 'export', 'csg', 'history', 'breeding', 'partial-apply', 'prompt-draft', 'graph', 'similarity', 'expression-map'];
 check('DeferredMount boundary is unchanged around the note',
   playTab.indexOf('<DeferredMount>') >= 0
   && playTab.indexOf('<DeferredMount>') < playTab.indexOf('<Ki11BridgeSection')
-  && playTab.indexOf('</DeferredMount>') > playTab.indexOf('<PerformanceSection'));
+  // (3a) the deferred array renders inside the DeferredMount
+  && playTab.indexOf('<DeferredMount>') < playTab.indexOf('PLAY_SECTIONS_DEFERRED.map')
+  && playTab.indexOf('PLAY_SECTIONS_DEFERRED.map') < playTab.indexOf('</DeferredMount>')
+  // (3b) the deferred set and order are the pre-#482 ones, Ki11 first of the pair
+  && JSON.stringify(deferredIds482) === JSON.stringify(EXPECTED_DEFERRED_IDS_482)
+  && playTab.indexOf('<Ki11BridgeSection') < playTab.indexOf('<PerformanceSection')
+  // (3c) the immediate array is exactly Stage + Clean Output, rendered outside
+  && JSON.stringify(immediateIds482) === JSON.stringify(['stage', 'clean-output'])
+  && playTab.indexOf('PLAY_SECTIONS_IMMEDIATE.map') >= 0
+  && playTab.indexOf('PLAY_SECTIONS_IMMEDIATE.map') < playTab.indexOf('<DeferredMount>'));
 
 // ================= Stage file: residual =================
 check('stage file no longer defines the moved pieces',

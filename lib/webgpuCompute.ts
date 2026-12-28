@@ -36,8 +36,10 @@ import {
 import {
   FLIP3D_VISCOSITY_ITERATIONS,
   flip3dPassCount,
+  flip3dDecisionStatusFields,
   setFlip3dRuntimeStatus,
 } from './flip3d';
+import { noteFlip3dGridAllocated, noteFlip3dGridStepped } from './flip3dQuantityB';
 import {
   GRAINS_DEM_CELL_CAPACITY,
   GRAINS_DEM_DT,
@@ -5222,6 +5224,7 @@ function ensureFlip3dGrid(state: WebGPUComputeState, resolution: number): Flip3d
         + g.coupleBaseTex.width * g.coupleBaseTex.height * 16,
     );
   }
+  noteFlip3dGridAllocated('webgpu', resolution);
   return state.flipGrid;
 }
 
@@ -5241,6 +5244,7 @@ function destroyFlip3dGrid(grid: Flip3dGridState): void {
   grid.demTransferI.destroy();
   grid.reactionI.destroy();
   unregisterGpuState('wgpu:flipGrid');
+  noteFlip3dGridAllocated('webgpu', 0);
 }
 
 /** Create the Grains DEM state on first use (stage 2-1) and
@@ -7157,6 +7161,7 @@ export function stepWebGPUCompute(
     gridPass(P.subtract, 6, [velLive, presIn, phiBuf, projected], texelGroups, tsEndDesc('flip'));
     grid.velPingIsA = projected === grid.velA;
     grid.framesStepped += 1;
+    noteFlip3dGridStepped('webgpu', grid.resolution, grid.framesStepped);
     setFlip3dRuntimeStatus({
       active: true,
       resolution: grid.resolution,
@@ -7167,6 +7172,7 @@ export function stepWebGPUCompute(
         vorticity: vorticityActive,
       }),
       framesStepped: grid.framesStepped,
+      ...flip3dDecisionStatusFields('webgpu'),
     });
     f3PendingCouple = { projected, base: baseVelBuf };
   }
@@ -8787,10 +8793,16 @@ export function getWebGPUSleeping(state: WebGPUComputeState): WebgpuSleepingStat
  * the velocity shader's full binding table — the stock
  * bindings 0..14 (identical to the hand-written velBGL
  * in createWebGPUCompute) plus the grid variant's
- * 15/16/17. The variant's bind group layout is built
+ * 15/16/17 and the stock texture bindings 18/19/20
+ * (fxTex / demKindTex / stickTex, also in the stock
+ * velBGL). The variant's bind group layout is built
  * from this table with the Ki-2 table-driven builder;
  * the variant's single entry point statically uses all
- * eighteen, so the full table is its minimal layout. */
+ * twenty-one, so the full table is its minimal layout.
+ * (#526: binding 20's row was missing while VEL_WGSL
+ * declares stickTex there — the variant pipeline failed
+ * validation; the correspondence is pinned by
+ * scripts/vel-variant-bindings-526.test.mjs.) */
 const VEL_VARIANT_BINDINGS: readonly FreeListBindingDecl[] = [
   { binding: 0, name: 'u', type: 'uniform' },
   { binding: 1, name: 'posIn', type: 'read-only-storage' },
@@ -8812,6 +8824,7 @@ const VEL_VARIANT_BINDINGS: readonly FreeListBindingDecl[] = [
   { binding: 17, name: 'sg', type: 'uniform' },
   { binding: 18, name: 'fxTex', type: 'texture' },
   { binding: 19, name: 'demKindTex', type: 'texture' },
+  { binding: 20, name: 'stickTex', type: 'texture' },
 ];
 const VEL_VARIANT_USED_BINDINGS: readonly number[] =
   VEL_VARIANT_BINDINGS.map((d) => d.binding);

@@ -2859,6 +2859,16 @@ export interface ParticleConfigGpgpu {
   gpgpuOceanWaveHeight: number;
   gpgpuOceanGridSize: number;
   gpgpuOceanExtent: number;
+  // Ocean modifier stage (U4-6 unit 2, (B)): one
+  // toggleable modifier authored over the ocean field
+  // (lib/gpgpuOceanModifier.ts) — a horizontal
+  // displacement (choppiness) that lands on both the
+  // display mesh and the particles. Off (default) = the
+  // stage-2 ocean exactly. Not a layer stack: the
+  // modifier never rewrites the source field.
+  gpgpuOceanModifierEnabled: boolean;
+  gpgpuOceanChop: number;
+  gpgpuOceanTimeScale: number;
   gpgpuMaskSource: string;
   gpgpuMaskMode: 'off' | 'clip' | 'shape';
   gpgpuMaskThreshold: number;
@@ -2977,6 +2987,7 @@ export interface ParticleConfigGpgpu {
   // shared pyro atlas resolution rule (entry 32 / standard 48 /
   // high+flagship 64; 96 manual, flagship only).
   gpgpuFlip3dResolution: number;
+  gpgpuFlip3dExtendedResolutionEnabled: boolean;
   // Grid viscosity (Phase 19 stage 2): dynamic-viscosity-style
   // coefficient in cells^2/s for the implicit (Helmholtz) grid
   // viscosity solve. 0 (default) = the viscosity passes do not

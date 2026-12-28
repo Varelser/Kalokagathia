@@ -75,6 +75,7 @@ import {
 } from '../lib/gpgpuReadbackCounter';
 import {
   consumePointerArrivals,
+  geometryBytes,
   listGpuStateEntries,
   recordPointerArrival,
   registerGpuState,
@@ -145,6 +146,8 @@ import { flushMediaFlowField } from './controlPanelPartsSourceMediaFlow';
 import { getFlowFieldDiag } from '../lib/mapSourceSupply';
 import { REPLICA_MERGE_FRAG } from './gpgpuShaderReplica';
 import { pyroGridCurrentScalarTexture, runPyroGridPasses } from './gpgpuPyroGridPasses';
+import { capturePyroVolume } from './pyroVolumeCapture';
+import { servePyroVolumeRequests } from '../lib/pyroVolumeGrid';
 import { resolvePyroSourcesForSupply } from '../lib/pyroSources';
 import { getMeshSdfCollider, meshSdfWorldScale } from '../lib/meshSdfCollider';
 import { getSdfExpressionCollider } from '../lib/sdfExpressionCollider';
@@ -242,7 +245,8 @@ import {
 } from '../lib/gpgpuAttributes';
 import { evaluateGpgpuGroup, parseGpgpuGroups, resolveGroupGate } from '../lib/gpgpuGroups';
 import { SIM_VERT } from './gpgpuShaders';
-import { auxEffectiveDepth, auxLevel1, auxLevelMode, resolveAuxLevelColor, resolveAuxLevelPlan } from '../lib/auxChain';
+import { auxEffectiveDepth, auxLevel1, auxLevelMode, resolveAuxLevelColor, resolveAuxLevelPlan, AUX_LEVEL_TEXTURE_SIZE } from '../lib/auxChain';
+import { buildSplitKillConfirmation, type SplitLevelBinding } from '../lib/auxSplitSpawn';
 import { advanceSpawnEnvelopeClock, resolveSpawnEnvelope } from '../lib/gpgpuSpawnAllocator';
 import { spawnKinActive } from '../lib/gpgpuSpawnKin';
 import { grainsProjectionActive } from '../lib/gpgpuGrains';
@@ -251,11 +255,15 @@ import { resolveAttrConsumers } from '../lib/gpgpuAttributes';
 import { getLastAppliedInitialState } from '../lib/gpgpuInitialState';
 import type { MetaballHoldFeed } from '../lib/gpgpuMetaballSkip';
 import {
-  buildOceanSpectrum, createOceanSupplyScratch, oceanActive, oceanHeightFieldAt, oceanSupplyDue, oceanSupplySignature,
-  packOceanTextureData, resolveOceanParams, OCEAN_SUPPLY_CADENCE,
-  type OceanSpectrum, type OceanSupplyScratch,
+  buildOceanSpectrum, createOceanDerivativeScratch, createOceanSupplyScratch, oceanActive, oceanHeightFieldAt, oceanSupplyDue, oceanSupplySignature,
+  packOceanGuideTextureData, packOceanTextureData, resolveOceanParams, OCEAN_SUPPLY_CADENCE,
+  type OceanDerivativeScratch, type OceanSpectrum, type OceanSupplyScratch,
 } from '../lib/gpgpuOcean';
-import { clearOceanSupply, registerOceanSupply } from '../lib/gpgpuOceanSupply';
+import {
+  createOceanModifierScratch, oceanModifierFieldAt, oceanModifierSignature, packOceanModifierTextureData,
+  resolveOceanModifierParams, type OceanModifierScratch,
+} from '../lib/gpgpuOceanModifier';
+import { clearOceanSupply, getOceanGuideTexture, registerOceanGuideSupply, registerOceanSupply } from '../lib/gpgpuOceanSupply';
 import { createSpawnKinDriveState, runSpawnKinDriveCycle, SPAWN_KIN_DRIVE_CADENCE, type SpawnKinDriveState } from '../lib/gpgpuSpawnKinDrive';
 import { resolveCrowdOrca, runCrowdOrcaDriveCycle } from '../lib/gpgpuCrowdOrcaDrive';
 import { drainRigidContactEvents, fillRigidCurlAccel, fillRigidCurlAngAccel, resolveRigid, rigidCurlParamsFromConfig, stepRigidBodies, writeRigidBodyTexture, RIGID_BODY_MAX } from '../lib/rigidBodies';
@@ -426,6 +434,30 @@ function metaballHoldPathCertified(c: ParticleConfig): boolean {
   if (predationTrueKillActive(c)) return false;
   if (predationBirthActive(c)) return false;
   return true;
+}
+
+/**
+ * Split reservation kill gate (unit #501): the chain head's
+ * reserved-split binding as the kill gate consumes it — the
+ * junction binding, the tick capacity and a key identifying
+ * the binding a held confirmation texture was built for.
+ * The capacity is the level pool's slot count (the pool is
+ * a fixed AUX_LEVEL_TEXTURE_SIZE square, and the split
+ * level is its only commitment source in the current
+ * runtime shape — the junction's caller input by design).
+ * Null while no reserved split level stands.
+ */
+function resolveSplitKillBinding(
+  c: ParticleConfig,
+): { key: string; binding: SplitLevelBinding; capacity: number } | null {
+  const source = resolveAuxLevelPlan(c).sources[0];
+  if (!source || source.level !== 1
+    || source.splitRuleId === undefined || source.splitCount === undefined) return null;
+  return {
+    key: `splitkill|${source.splitRuleId}|${source.splitCount}`,
+    binding: { ruleId: source.splitRuleId, count: source.splitCount },
+    capacity: AUX_LEVEL_TEXTURE_SIZE * AUX_LEVEL_TEXTURE_SIZE,
+  };
 }
 
 export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config, isPlaying, posReadbackRef, pointCloudCaptureRef, pyroFeedRef, metaballHoldRef, stateCacheFrameProviderEnabled = true }) => {
@@ -3313,6 +3345,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     flip3dCurvatureMat,
     flip3dTensionMat,
     flip3dJacobiMat,
+    flip3dGuideMat,
     flip3dSubtractMat,
     flip3dCurlMat,
     flip3dVorticityForceMat,
@@ -4186,6 +4219,10 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     signature: string;
     spectrum: OceanSpectrum | null;
     scratch: OceanSupplyScratch | null;
+    modScratch: OceanModifierScratch | null;
+    // U4-6 unit 1: the guide supply's derivative
+    // scratch (water velocity / guide pack).
+    guideScratch: OceanDerivativeScratch | null;
     frame: number;
     suppliedTime: number | null;
   } | null>(null);
@@ -4363,6 +4400,13 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     },
   ).some((c) => c.route === 'live' && c.rule.action.type === 'fracture');
   const ruleFractureReadbackRef = useRef<Float32Array | null>(null);
+  // Split reservation kill gate (unit #501): the REP
+  // readback buffer, the held confirmation texture and the
+  // key of the binding it was built for (see the refresh in
+  // the REP evaluation block below).
+  const splitKillReadbackRef = useRef<Float32Array | null>(null);
+  const splitKillTexRef = useRef<THREE.DataTexture | null>(null);
+  const splitKillKeyRef = useRef('');
   const contactSignature = ruleLiveUsesContact ? `contact|${texSize}` : '';
   const contactPassRef = useRef<GpgpuContactPass | null>(null);
   const stickPassRef = useRef<GpgpuStickPass | null>(null);
@@ -4630,8 +4674,22 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     points.frustumCulled = false;
     return points;
   }, [texSize, flip3dSplatMat]);
+  useEffect(() => {
+    registerGpuState('flip3d:splatPoints', 'static-input', geometryBytes(flip3dPoints.geometry));
+    return () => unregisterGpuState('flip3d:splatPoints');
+  }, [flip3dPoints]);
 
   useFrame(({ gl: glCtx, camera }, delta) => {
+    // U4-1c context recovery (#530): while the canvas'
+    // context is lost the sim does not step and no pass
+    // runs against the dead context — the sim clock, the
+    // readbacks and the frame notes all hold still until
+    // the restored handler rebuilds (the recovery layer
+    // reads the stall itself from the missing frame
+    // notes). The check is the context's own report, so
+    // the live path pays one call and changes nothing
+    // while the context stands.
+    if (glCtx.getContext().isContextLost()) return;
     // GPUTIMER-02: frame head for the WebGL2 span timer — binds
     // the timer to this canvas' context and collects the spans
     // that landed since the last frame. A no-op (no GL calls at
@@ -5605,6 +5663,51 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
               );
             }
           }
+          // Split reservation kill gate (unit #501): while a
+          // reserved split level is bound to the chain head,
+          // decide this evaluation's reservations on the CPU
+          // from the target the REP just wrote (the fracture
+          // readback's shape, on the same evaluation frames)
+          // and hold the confirmation texture for the
+          // position pass below; between evaluations the
+          // held texture stands, exactly like
+          // ruleEvalTextureRef. The passes call site re-checks
+          // the binding key, so a texture built for a binding
+          // that no longer stands is never handed over.
+          const splitKillBinding = resolveSplitKillBinding(simConfig);
+          if (splitKillBinding) {
+            const repTarget = ruleEvalPass.currentTarget;
+            if (repTarget) {
+              if (!splitKillReadbackRef.current
+                || splitKillReadbackRef.current.length !== texSize * texSize * 4) {
+                splitKillReadbackRef.current = new Float32Array(texSize * texSize * 4);
+              }
+              glCtx.readRenderTargetPixels(
+                repTarget, 0, 0, texSize, texSize, splitKillReadbackRef.current,
+              );
+              const confirmation = buildSplitKillConfirmation(
+                splitKillBinding.binding,
+                splitKillReadbackRef.current,
+                texSize * texSize,
+                splitKillBinding.capacity,
+              );
+              const texData = new Float32Array(texSize * texSize * 4);
+              for (let i = 0; i < texSize * texSize; i++) texData[i * 4] = confirmation[i];
+              if (!splitKillTexRef.current
+                || splitKillTexRef.current.image.width !== texSize) {
+                splitKillTexRef.current?.dispose();
+                splitKillTexRef.current = new THREE.DataTexture(
+                  texData, texSize, texSize, THREE.RGBAFormat, THREE.FloatType,
+                );
+                splitKillTexRef.current.minFilter = THREE.NearestFilter;
+                splitKillTexRef.current.magFilter = THREE.NearestFilter;
+              } else {
+                (splitKillTexRef.current.image.data as Float32Array).set(texData);
+              }
+              splitKillTexRef.current.needsUpdate = true;
+              splitKillKeyRef.current = splitKillBinding.key;
+            }
+          }
           // Rule attribute-write stage (Layer 1 WP2 phase
           // B3): on the REP's own evaluation frames,
           // immediately after the REP (and its second phase),
@@ -6212,13 +6315,16 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       // stays in place.
       if (oceanActive(config)) {
         const oceanParams = resolveOceanParams(simConfig);
-        const oceanSig = oceanSupplySignature(oceanParams);
+        const oceanModParams = resolveOceanModifierParams(simConfig);
+        const oceanSig = oceanSupplySignature(oceanParams) + '|' + oceanModifierSignature(oceanModParams);
         let oceanSupply = oceanSupplyRef.current;
         if (!oceanSupply || oceanSupply.signature !== oceanSig) {
           oceanSupply = {
             signature: oceanSig,
             spectrum: buildOceanSpectrum(oceanParams),
             scratch: createOceanSupplyScratch(oceanParams.size),
+            modScratch: createOceanModifierScratch(oceanParams.size),
+            guideScratch: createOceanDerivativeScratch(oceanParams.size),
             frame: 0,
             suppliedTime: null,
           };
@@ -6227,9 +6333,35 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         if (oceanSupply.spectrum && oceanSupply.frame % OCEAN_SUPPLY_CADENCE === 0
           && oceanSupplyDue(oceanSupply.suppliedTime, timeRef.current)) {
           const oceanScratch = oceanSupply.scratch ?? undefined;
-          const oceanField = oceanHeightFieldAt(oceanSupply.spectrum, timeRef.current, oceanScratch);
-          const packed = packOceanTextureData(oceanSupply.spectrum, oceanField, oceanScratch);
-          registerOceanSupply(packed.data, oceanField, packed.size);
+          if (oceanModParams.enabled) {
+            // U4-6 unit 2 ((B) modifier stage): the
+            // modifier's field set replaces the plain
+            // supply — the packed texture carries the
+            // displaced surface's heights and the
+            // registry carries the displacement for the
+            // display mesh, so both consumers read the
+            // same displaced sea.
+            const modScratch = oceanSupply.modScratch ?? undefined;
+            const modField = oceanModifierFieldAt(oceanSupply.spectrum, timeRef.current, oceanModParams, modScratch);
+            const packed = packOceanModifierTextureData(oceanSupply.spectrum, modField, modScratch);
+            registerOceanSupply(packed.data, modField.heights, packed.size, {
+              dispX: modField.dispX, dispZ: modField.dispZ, chop: oceanModParams.chop,
+            });
+          } else {
+            const oceanField = oceanHeightFieldAt(oceanSupply.spectrum, timeRef.current, oceanScratch);
+            const packed = packOceanTextureData(oceanSupply.spectrum, oceanField, oceanScratch);
+            registerOceanSupply(packed.data, oceanField, packed.size);
+          }
+          // U4-6 unit 1 (F12 guide field): the guide
+          // supply rides the same regeneration — the
+          // guide reads the SOURCE's water velocity
+          // (never the modifier's displaced form), so
+          // it is packed from the spectrum directly in
+          // both branches above.
+          const guidePacked = packOceanGuideTextureData(
+            oceanSupply.spectrum, timeRef.current, oceanSupply.guideScratch ?? undefined,
+          );
+          registerOceanGuideSupply(guidePacked.data, guidePacked.size);
           oceanSupply.suppliedTime = timeRef.current;
         }
         oceanSupply.frame += 1;
@@ -6256,6 +6388,13 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       const reactionPlainProfile = reactionDiagCore.profileFramesLeft > 0 && reactionDiagCore.profileMode === 'plain';
       const reactionCoreT0 = reactionPlainProfile ? rigidReactionProfileMark(glCtx) : 0;
       beginWebGL2Span('webgl2.sim-core');
+      // Split reservation kill gate (unit #501): hand the
+      // held confirmation texture over only while the
+      // binding it was built for still stands.
+      const splitKillBindingNow = resolveSplitKillBinding(simConfig);
+      const splitKillTex = splitKillBindingNow && splitKillKeyRef.current === splitKillBindingNow.key
+        ? splitKillTexRef.current
+        : null;
       runSimulationPasses({
         useWebGPU: routing.useWebGPU,
         config: simConfig,
@@ -6278,6 +6417,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         initPosTex: initPosTexRef.current,
         attrTex: consumerAttrTex,
         ruleLiveTex: ruleLiveTexture,
+        splitKillTex,
         spawnKinBirthPosTex: spawnKinSupply?.posTex ?? null,
         spawnKinBirthVelTex: spawnKinSupply?.velTex ?? null,
         orcaSupplyTex: crowdOrcaSupplyRef.current?.tex ?? null,
@@ -6808,6 +6948,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           flip3dCurvatureMat,
           flip3dTensionMat,
           flip3dJacobiMat,
+          flip3dGuideMat,
           flip3dSubtractMat,
           flip3dCurlMat,
           flip3dVorticityForceMat,
@@ -6823,6 +6964,14 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         splatPoints: flip3dPoints,
         posTex: posIn.texture,
         velTex: velIn.texture,
+        // Ocean guide (U4-6 unit 1): the registered
+        // guide supply, or null while the ocean does
+        // not stand — the runner's guide stage then
+        // does not exist.
+        oceanGuide: (() => {
+          const tex = getOceanGuideTexture(simConfig);
+          return tex ? { texture: tex, extent: resolveOceanParams(simConfig).extent } : null;
+        })(),
       });
       endWebGL2Span();
     }
@@ -6901,6 +7050,14 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         pyroFeedRef.current = EMPTY_PYRO_GRID_FOG_FEED;
       }
     }
+
+    // Owned volume grid (U4-7b): answer a pending request with
+    // this step's fields. No request, no readback.
+    servePyroVolumeRequests(() => capturePyroVolume(
+      glCtx,
+      !routing.useWebGPU && config.gpgpuPyroGridEnabled ? pyroGridRef.current : null,
+      { halfExtent: simConfig.gpgpuBounceRadius, timeSeconds: timeRef.current },
+    ));
 
     // Whitewater (Phase BC, WebGL path only — the WebGPU compute
     // backend has no foam pool, and its draw material simply never

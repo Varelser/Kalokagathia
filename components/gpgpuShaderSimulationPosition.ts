@@ -1074,6 +1074,8 @@ uniform sampler2D uRuleLiveTex;
 uniform bool uParticleRuleLiveKillEnabled;
 uniform bool uParticleRuleLiveTrueKillEnabled;
 uniform bool uParticleRuleLivePinnedEnabled;
+uniform sampler2D uSplitKillTex;
+uniform bool uSplitKillGateEnabled;
 `;
 // Texture-unit fix (Grammar 2.0 stage 1): the velocity
 // pass's live variant must drop the spawn-order sampler to
@@ -1120,11 +1122,30 @@ const POS_FRAG_PARTICLE_RULES_LIVE_TRUE_KILL_SEGMENT = /* glsl */ `
     // Live particle rule true-kill (Grammar 2.0 1C): bit 6
     // of the REP mask is latched — park the particle
     // off-screen with its age frozen and never respawn it.
+    // Split reservation gate (unit #501): while the gate
+    // stands, a parent whose mask carries the split pair
+    // (bit 6 AND the spawn pulse, bit 13) is parked only
+    // when the reservation confirmation texture marks it —
+    // the pair is the split's request and the junction's
+    // grant is the confirmation (the split-priority reading
+    // of U3-6c decision point 10). A bit-6 parent without
+    // the pair parks exactly as before, and with the gate
+    // off the test below is the legacy one verbatim. The
+    // confirmation texture is main-pool sized, so the
+    // merged-supply derivation (which rescales only the
+    // uRuleLiveTex read) leaves its read untouched.
     if (uParticleRuleLiveTrueKillEnabled) {
       float liveMaskTk = texture2D(uRuleLiveTex, vUv).r;
       if (mod(floor(liveMaskTk / 64.0), 2.0) > 0.5) {
-        gl_FragColor = vec4(0.0, -99999.0, 0.0, age);
-        return;
+        bool splitConfirmed = true;
+        if (uSplitKillGateEnabled
+          && mod(floor(liveMaskTk / 8192.0), 2.0) > 0.5) {
+          splitConfirmed = texture2D(uSplitKillTex, vUv).r > 0.5;
+        }
+        if (splitConfirmed) {
+          gl_FragColor = vec4(0.0, -99999.0, 0.0, age);
+          return;
+        }
       }
     }
 `;

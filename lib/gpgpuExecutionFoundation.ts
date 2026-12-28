@@ -1,6 +1,7 @@
 import type { ParticleConfig } from '../types';
 import { getWebgpuComputeCapabilityReport } from './webgpuComputeFoundation';
 import { liquidSolverActive } from './gpgpuLiquid';
+import { oceanActive } from './gpgpuOcean';
 
 export type GpgpuExecutionBackend = 'disabled' | 'webgl-gpgpu' | 'webgpu-compute';
 export type GpgpuExecutionPath = 'points' | 'lines' | 'surface' | 'volume' | 'mixed';
@@ -69,6 +70,11 @@ export function resolveGpgpuExecutionFoundation(
   // declares it WGSL-unsupported, so WebGPU requests fall
   // back to WebGL (see webgpuComputeFoundation.ts).
   if (liquidSolverActive(config)) features.push('liquid-solver');
+  // Ocean (U4-6 unit 1): requested while the ocean
+  // stands; the capability report declares it
+  // WGSL-unsupported, so WebGPU requests fall back to
+  // WebGL (see webgpuComputeFoundation.ts).
+  if (oceanActive(config)) features.push('ocean');
   if (config.gpgpuBoidsEnabled) features.push('boids');
   if (config.gpgpuAttractorEnabled) features.push('attractor');
   if (config.gpgpuVortexEnabled) features.push('vortex');

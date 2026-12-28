@@ -3,10 +3,10 @@ import { FoldVertical, Library, Minus, Plus, Sparkles, UnfoldVertical } from 'lu
 import type { PresetRecord } from '../types';
 import { PRESET_CATEGORY_OPTIONS, getPresetCategories, getPresetPerformanceTier, getPresetSearchText, presetCategoryLabel } from '../lib/presetCatalog';
 import { deriveGeneratedSeries, generatedSeriesLabel, loadGeneratedCollectionIndex, probeGeneratedCollectionAvailable, type GeneratedPresetEntry } from '../lib/generatedCollection';
-import { getPresetTagCounts, getPresetTags } from '../lib/presetTags';
+import { getPresetDisplayTags, getPresetTagCounts, getPresetTags } from '../lib/presetTags';
 import { SectionTitle } from './controlPanelPlayTabShared';
 import { useT } from '../lib/i18n';
-import { loadRecentItems, subscribeRecentItems, type RecentItem } from '../lib/recentItems';
+import { loadRecentItems, subscribeRecentItems, type RecentItem, type RecentItemKind } from '../lib/recentItems';
 import { presetThumbUrl } from '../lib/presetThumb';
 
 /**
@@ -18,12 +18,21 @@ import { presetThumbUrl } from '../lib/presetThumb';
  * - 最近使った (automatic): lib/recentItems — presets, generated
  *   presets, depiction modes and macros in one most-recent-first
  *   list; clicking an entry re-applies it through the same handlers
- *   the original surfaces use.
+ *   the original surfaces use. Unit #485 (H-4): the shared list
+ *   also carries section records (from the Home field); this tab
+ *   reads only the four kinds it can re-apply
+ *   (FAVORITE_RECENT_KINDS), so sections never appear here and
+ *   never fall into the macro branch of applyRecent.
  * The group lives at the head of the shelf per the D-06 decision; the
  * mode/macro entries are the cross-edge part of that decision (their
  * home surfaces are the top bar / transport, the favorites mechanism
  * reaches them from here).
  */
+/** Unit #485 (H-4): the kinds this tab can re-apply. Section
+ *  records share the recent-items list but are read out of it
+ *  only by the Home field. */
+const FAVORITE_RECENT_KINDS: readonly RecentItemKind[] = ['preset', 'generated', 'mode', 'macro'];
+
 export const ShelfFavorites: React.FC<{
   presets: PresetRecord[];
   activePresetId: string | null;
@@ -37,12 +46,12 @@ export const ShelfFavorites: React.FC<{
 }> = ({ presets, activePresetId, onLoadPreset, onLoadGeneratedPreset, onApplyMode, onApplyMacro, active }) => {
   const t = useT();
   const [pins, setPins] = React.useState<string[]>(loadPins);
-  const [recents, setRecents] = React.useState<RecentItem[]>(loadRecentItems);
-  React.useEffect(() => subscribeRecentItems(() => setRecents(loadRecentItems())), []);
+  const [recents, setRecents] = React.useState<RecentItem[]>(() => loadRecentItems(FAVORITE_RECENT_KINDS));
+  React.useEffect(() => subscribeRecentItems(() => setRecents(loadRecentItems(FAVORITE_RECENT_KINDS))), []);
   React.useEffect(() => {
     if (active) {
       setPins(loadPins());
-      setRecents(loadRecentItems());
+      setRecents(loadRecentItems(FAVORITE_RECENT_KINDS));
     }
   }, [active]);
   const pinnedPresets = presets.filter((preset) => pins.includes(preset.id));
@@ -549,9 +558,9 @@ export const PresetShelf: React.FC<{
           <div className="mt-2 text-[9px] uppercase tracking-widest text-white/35">
             {preset.config.layer2Type} / {preset.config.layer3Type}
           </div>
-          {getPresetTags(preset).length > 0 && (
+          {getPresetDisplayTags(preset).length > 0 && (
             <div className="mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5">
-              {getPresetTags(preset).map((tag) => (
+              {getPresetDisplayTags(preset).map((tag) => (
                 <span key={tag} className="text-[9px] tracking-wide text-white/50">
                   #{tag}
                 </span>

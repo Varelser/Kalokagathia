@@ -4,8 +4,8 @@ import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import { buildGpgpuInitialData } from '../lib/gpgpuInitialData';
 import { t } from '../lib/i18n';
-import { getHeldStateCache, registerStateCacheInitialStateApplier } from '../lib/gpgpuInitialState';
-import { getCheckpointLiveHooks } from '../lib/gpgpuCheckpointBridge';
+import { getHeldStateCache, getLastAppliedInitialState, reapplyLastAppliedInitialState, registerStateCacheInitialStateApplier } from '../lib/gpgpuInitialState';
+import { getCheckpointLiveHooks, reapplyLastRestoredCheckpoint } from '../lib/gpgpuCheckpointBridge';
 import { orientChannelActive, resolveOrient } from '../lib/gpgpuOrient';
 import { resolveSpriteFrameDrive, spriteFrameChannelActive } from '../lib/spriteSheet';
 import { requestPendingOrientSeed, type GpgpuOrientPass } from './gpgpuOrientPass';
@@ -76,6 +76,7 @@ import {
 } from '../lib/gpuDeviceHealth';
 import { createWebglRestoreScheduler } from '../lib/webglContextRecovery';
 import { WEBGL_RESTORE_DEADLINE_MS } from '../lib/webglContextRecovery';
+import { judgeSameContextResume, publishContextResumeJudgment } from '../lib/webglContextResume';
 import {
   getCanvasRecoveryGeneration,
   noteCanvasRecoveryApplier,
@@ -124,18 +125,20 @@ import { resolveEffectiveTierSync } from '../lib/gpuTier';
 import {
   registerGpuState,
   renderTargetBytes,
+  textureBytes,
   unregisterGpuState,
 } from '../lib/gpuStateAccounting';
 import {
   disposePyroGridTargets,
   type PyroGridTargets,
 } from './gpgpuPyroGridPasses';
-import { flip3dActive, resolveFlip3dResolution } from '../lib/flip3d';
+import { flip3dActive, resolveFlip3dResolutionWiring, setFlip3dDecisionRecord } from '../lib/flip3d';
 import {
   disposeFlip3dTargets,
   type Flip3dTargets,
 } from './gpgpuFlip3dPasses';
 import { createFlip3dReseedState } from './gpgpuFlip3dReseedPasses';
+import { noteFlip3dGridAllocated, recordFlip3dGridDecision } from '../lib/flip3dQuantityB';
 import {
   buildAttributeData,
   buildAttributeDataExt,
@@ -148,6 +151,11 @@ import {
   resolveAttrExtConsumers,
   attrExprsReferenceDensity,
 } from '../lib/gpgpuAttributes';
+import {
+  applyAttrDefinitionsToBake,
+  attrDefinitionSlotSpans,
+  parseAttrDefinitions,
+} from '../lib/gpgpuAttrDefs';
 import { DEM_KIND_MATERIAL_ID, evaluateGpgpuGroup, parseGpgpuGroups, resolveDemKindMembership, resolveGroupGate } from '../lib/gpgpuGroups';
 import { stringifyConfigSignature } from '../lib/gpgpuConfigSignature';
 import {
@@ -176,7 +184,7 @@ import { liquidSolverActive } from '../lib/gpgpuLiquid';
 import { resolveGrainsCellSortActive } from '../lib/flip3dAtlasDowngrade';
 import { grainsPileActive } from '../lib/gpgpuGrains';
 import { pbfDensityEnabled } from '../lib/gpgpuPbfDensity';
-import { getMaxTextureImageUnits } from '../lib/gpuDiagnostics';
+import { getMaxTextureImageUnits, getMaxTextureSize } from '../lib/gpuDiagnostics';
 import { clearLastAttrBakeExt, getLastAttrBake, getLastAttrBakeExt, setLastAttrBake, setLastAttrBakeExt } from '../lib/gpgpuGroupBridge';
 
 import { buildContourGeometryOption, buildTextOnPathOption } from '../lib/gpgpuMorphOptions';
@@ -430,6 +438,7 @@ function createFlip3dTargets(
   registerGpuState('flip3d:atlasVelBase', 'field', renderTargetBytes(targets.atlasVelBase));
   registerGpuState('flip3d:affineA', 'solver-state', renderTargetBytes(targets.affineA));
   registerGpuState('flip3d:affineB', 'solver-state', renderTargetBytes(targets.affineB));
+  noteFlip3dGridAllocated('webgl', targets.resolution);
   return targets;
 }
 
@@ -461,6 +470,7 @@ function unregisterFlip3dAccounting(): void {
   unregisterGpuState('flip3d:atlasVelBase');
   unregisterGpuState('flip3d:affineA');
   unregisterGpuState('flip3d:affineB');
+  noteFlip3dGridAllocated('webgl', 0);
 }
 
 export type AuxPoolTargets = {
@@ -1360,6 +1370,19 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
   // dead GPU cannot reseed in a loop.
   const [gpuRecoveryNonce, setGpuRecoveryNonce] = useState(0);
   const gpuRecoveryAttemptsRef = useRef<number[]>([]);
+  // Same-context resume judgment (U4-1c product-side
+  // disposition, #530): armed by the WebGL restored handler
+  // below, consumed exactly once by the recovery re-seed
+  // that restore triggers. See runPendingSameContextResume.
+  const pendingSameContextResumeRef = useRef(false);
+  const runPendingSameContextResume = (): void => {
+    if (!pendingSameContextResumeRef.current) return;
+    pendingSameContextResumeRef.current = false;
+    publishContextResumeJudgment(judgeSameContextResume({
+      applyCheckpoint: () => reapplyLastRestoredCheckpoint(),
+      applyInitialState: () => (getLastAppliedInitialState() ? reapplyLastAppliedInitialState() : null),
+    }));
+  };
   const webgpuPingIsARef = useRef(true);
 
   // Light position deps for the reseed effects below (Phase T):
@@ -2006,6 +2029,15 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     registerGpuState('main:velA', 'velocity', renderTargetBytes(velA));
     registerGpuState('main:velB', 'velocity', renderTargetBytes(velB));
     registerGpuState('main:prevPos', 'position', renderTargetBytes(prevPos));
+    // Standing particle-sized assets (U4-3a2). The restore path
+    // swaps the initial-position texture for one of the same
+    // size, so its entry stays true without a re-registration.
+    if (birthTagRtRef.current) {
+      registerGpuState('birthTag:a', 'solver-state', renderTargetBytes(birthTagRtRef.current.tagA));
+      registerGpuState('birthTag:b', 'solver-state', renderTargetBytes(birthTagRtRef.current.tagB));
+    }
+    if (initPosTexRef.current) registerGpuState('seed:initPos', 'static-input', textureBytes(initPosTexRef.current));
+    if (spawnOrderTexRef.current) registerGpuState('seed:spawnOrder', 'static-input', textureBytes(spawnOrderTexRef.current));
     if (sortRTARef.current) registerGpuState('sort:a', 'sort', renderTargetBytes(sortRTARef.current));
     if (sortRTBRef.current) registerGpuState('sort:b', 'sort', renderTargetBytes(sortRTBRef.current));
     registerGpuState('aux:posA', 'position', renderTargetBytes(auxPosA));
@@ -2111,6 +2143,12 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       seedNoteDeferred = true;
       startWebgpuInit(wgPos, wgVel, wgMorph ? wgMorph.data : null, wgMorph ? wgMorph.normalData : null, () => {
         if (canvasRecoveryMain) noteCanvasRecoverySeed(canvasRecoveryGen);
+        // Same-context resume judgment (#530): on the
+        // WebGPU-deferred seed the targets stand only at
+        // this completion — the same point the seed note
+        // uses — so the judgment runs here, not at the
+        // body's tail.
+        runPendingSameContextResume();
       });
     } else {
       noteGpgpuBackendSettled(getSceneGeneration());
@@ -2119,6 +2157,15 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     // The recovery layer only counts the note while the
     // captured generation is the one being rebuilt.
     if (!seedNoteDeferred && canvasRecoveryMain) noteCanvasRecoverySeed(canvasRecoveryGen);
+
+    // Same-context resume judgment (#530): the re-seed has
+    // rebuilt the targets from the bake; if this run is the
+    // recovery re-seed a same-context restore armed, the
+    // judgment decides what the scene resumes from and
+    // publishes it (lib/webglContextResume.ts). The
+    // WebGPU-deferred seed runs it from its init completion
+    // above instead — its targets do not stand until then.
+    if (!seedNoteDeferred) runPendingSameContextResume();
 
     return () => {
       // Any init still in flight is now stale; its late
@@ -2159,6 +2206,8 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       initPosTexRef.current = null;
       spawnOrderTexRef.current?.dispose();
       spawnOrderTexRef.current = null;
+      unregisterGpuState('seed:initPos');
+      unregisterGpuState('seed:spawnOrder');
       spawnOrderMaxRef.current = 0;
       // S2-4: the emit-ref cloud texture is disposed on
       // bake rebuilds but was missing from this cleanup,
@@ -2181,6 +2230,8 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       birthTagRtRef.current?.tagA.dispose();
       birthTagRtRef.current?.tagB.dispose();
       birthTagRtRef.current = null;
+      unregisterGpuState('birthTag:a');
+      unregisterGpuState('birthTag:b');
       unregisterGpuState('aux:posA');
       unregisterGpuState('aux:posB');
       unregisterGpuState('aux:velA');
@@ -2395,6 +2446,12 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       // generation's pool).
       if (canvasRecoveryMain && noteCanvasRecoveryContextRestored(canvasRecoveryGen) === 'stale') return;
       reportWebglContextRestored();
+      // Same-context resume judgment (#530): arm the
+      // judgment for the recovery re-seed the nonce bump
+      // below triggers. A stale generation returned above
+      // never reaches this — its restore is not this tree's
+      // to resume.
+      pendingSameContextResumeRef.current = true;
       setGpuRecoveryNonce((n) => n + 1);
     };
     canvas.addEventListener('webglcontextlost', onLost);
@@ -2880,11 +2937,35 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     setPyroSupport(getPyroGridSupport());
     return subscribePyroGridSupport(() => setPyroSupport(getPyroGridSupport()));
   }, [flip3dOn]);
-  const flip3dResolution = flip3dOn
-    && pyroSupport.status === 'ready'
-    && pyroSupport.colorBufferFloat
-    ? resolveFlip3dResolution(resolveEffectiveTierSync(), config.gpgpuFlip3dResolution)
-    : 0;
+  // U4-3a: the allocation path decides through the wiring
+  // helper (the decision function + the budget guard + the
+  // device limit of this route). The decision reproduces the
+  // previous gate shape exactly for every legacy input: 0 while
+  // the mode is off, the support probe is not ready, or float
+  // targets are unconfirmed; the shared tier rule otherwise.
+  const flip3dWiring = resolveFlip3dResolutionWiring({
+    config,
+    tier: resolveEffectiveTierSync(),
+    route: 'webgl',
+    support: { ready: pyroSupport.status === 'ready', colorBufferFloat: pyroSupport.colorBufferFloat },
+    maxTexture2D: getMaxTextureSize(),
+    particleTexSize: texSize,
+    extendedEnabled: Boolean(config.gpgpuFlip3dExtendedResolutionEnabled),
+  });
+  const flip3dResolution = flip3dWiring.decision.resolved;
+  const flip3dDecisionKey = [
+    flip3dWiring.decision.requested,
+    flip3dWiring.decision.resolved,
+    flip3dWiring.decision.route,
+    flip3dWiring.decision.reason,
+    flip3dWiring.extendedBlockedReason,
+    flip3dWiring.estimate.totalBytes,
+  ].join('|');
+  useEffect(() => {
+    setFlip3dDecisionRecord(flip3dWiring, flip3dResolution);
+    recordFlip3dGridDecision(flip3dWiring);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the record follows the decision's value identity (flip3dDecisionKey), not the wiring object's identity
+  }, [flip3dDecisionKey]);
   useEffect(() => {
     disposeFlip3dTargets(flip3dRef.current);
     unregisterFlip3dAccounting();
@@ -4317,7 +4398,21 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
   // attrData) — without this term the bake never runs in
   // a path-only configuration and the slot reads 0.
   const steerPathAssetAttrStands = steerPathAssetSlotAttrStands(config);
-  const attrSignature = (attrConsumers.anyActive || particleRules.length > 0 || liveRepStands || inheritAttrStands || fieldLayerAttrStands || b3AttrStands || ruleVelFxAttrStands || pathFollowAttachAttrStands || orientAttrStands || spriteFrameAttrStands || fieldGroupGateAttrStands || localTimeAttrStands || crowdBehaviorAttrStands || groupDisplayAttrStands || demKindAttrStands || steerPathAssetAttrStands)
+  // U7-2 stage 1: authored attribute definitions evaluate
+  // over the bake (applyAttrDefinitionsToBake is a bake
+  // stage, like the slot-expression stage inside
+  // buildAttributeData), so the bake stands while any
+  // definition is authored — and only then, so legacy
+  // signatures stay untouched otherwise. The compatibility
+  // read (legacy names as name-only definitions) does NOT
+  // stand the bake: it is the historical behaviour, not an
+  // authored definition list.
+  const attrDefinitionsParsed = parseAttrDefinitions(config.gpgpuAttrDefinitions ?? '');
+  const attrDefsStands = attrDefinitionsParsed.length > 0;
+  const attrDefsSpanExt = attrDefsStands
+    && attrDefinitionSlotSpans(attrDefinitionsParsed)
+      .some((s) => s !== null && s.start + s.width > 4);
+  const attrSignature = (attrConsumers.anyActive || particleRules.length > 0 || liveRepStands || inheritAttrStands || fieldLayerAttrStands || b3AttrStands || ruleVelFxAttrStands || pathFollowAttachAttrStands || orientAttrStands || spriteFrameAttrStands || fieldGroupGateAttrStands || localTimeAttrStands || crowdBehaviorAttrStands || groupDisplayAttrStands || demKindAttrStands || attrDefsStands || steerPathAssetAttrStands)
     ? [
       texSize,
       config.gpgpuSeed,
@@ -4355,6 +4450,16 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       // bake is then built inside the effect, U4).
       particleRules.length > 0 ? JSON.stringify([config.gpgpuParticleRules, config.gpgpuGroupsData]) : '',
       particleRules.length > 0 && particleRulesReferenceExtSlots(particleRules, config.gpgpuAttrNames, config.gpgpuAttrNames2)
+        ? JSON.stringify([config.gpgpuAttrNames2, config.gpgpuAttrSources2, config.gpgpuAttrExprs2])
+        : '',
+      // U7-2 stage 1: the definition list is a bake input —
+      // only while definitions are authored, so legacy
+      // signatures stay untouched otherwise. When a
+      // definition occupies an ext slot, the ext bake is
+      // built inside the effect (the U4 shape), so the ext
+      // bake's own inputs join too.
+      attrDefsStands ? (config.gpgpuAttrDefinitions ?? '') : '',
+      attrDefsSpanExt
         ? JSON.stringify([config.gpgpuAttrNames2, config.gpgpuAttrSources2, config.gpgpuAttrExprs2])
         : '',
       // CROWD-BEHAVIOR stage 2: the behaviour definition,
@@ -4401,7 +4506,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     const sources = normalizeAttrSources(config.gpgpuAttrSources);
     const needsTarget = sources.includes('target');
     const bake = needsTarget ? buildMorphBakeData(config, texSize) : null;
-    const data = buildAttributeData({
+    let data = buildAttributeData({
       texSize,
       posData: initDataRef.current.posData,
       // Phase 18 stage 1: the seeded velocities feed the
@@ -4422,6 +4527,73 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
         ? resolveAttrColorSlots(normalizeAttrNames(config.gpgpuAttrNames))
         : null,
     });
+    // U7-2 stage 1: the ext bake builder, hoisted out of
+    // the particle-rules branch below (the U4 block,
+    // unchanged) — the definition application needs the
+    // ext bake too when a definition occupies an ext slot.
+    // It reads the pristine first bake (`data` before the
+    // definition application), exactly as the rules branch
+    // always built it.
+    const initDataForExt = initDataRef.current;
+    const buildExtBake = (): Float32Array => {
+      const sources2 = normalizeAttrSources(config.gpgpuAttrSources2);
+      const bake2 = (needsTarget || sources2.includes('target'))
+        ? (bake ?? buildMorphBakeData(config, texSize))
+        : null;
+      return buildAttributeDataExt({
+        texSize,
+        posData: initDataForExt.posData,
+        velData: initDataForExt.velData,
+        ageMax: config.gpgpuAgeMax,
+        bounceRadius: config.gpgpuBounceRadius,
+        sphRadius: config.gpgpuSphRadius,
+        sphRestDensity: config.gpgpuSphRestDensity,
+        speciesCount: config.gpgpuParticleLifeSpecies,
+        morphData: bake2 ? bake2.data : null,
+        morphWorldScale: config.gpgpuMorphScale * config.gpgpuBounceRadius * 0.48,
+        cloud: getAttrPointCloud(),
+        firstBake: data,
+        names: normalizeAttrNames(config.gpgpuAttrNames),
+        names2: normalizeAttrNames2(config.gpgpuAttrNames2),
+        sources2,
+        exprs2: config.gpgpuAttrExprs2,
+      });
+    };
+    // U7-2 stage 1: apply the authored definitions over
+    // the bake. Definitions are a generation stage (like
+    // the slot-expression stage inside buildAttributeData),
+    // so the application lands BEFORE every consumer of
+    // the bake — the published freeze copy, the rules, the
+    // group gate, the crowd / display / DEM supplies and
+    // the texture all read the definition-applied values.
+    let defExtData: Float32Array | null = null;
+    if (attrDefsStands) {
+      if (
+        attrDefsSpanExt
+        || particleRulesReferenceExtSlots(particleRules, config.gpgpuAttrNames, config.gpgpuAttrNames2)
+      ) {
+        defExtData = buildExtBake();
+      }
+      const colorRaw = attrConsumers.colorActive
+        ? resolveAttrColorSlots(normalizeAttrNames(config.gpgpuAttrNames))
+        : null;
+      const appliedDefs = applyAttrDefinitionsToBake({
+        defs: attrDefinitionsParsed,
+        firstData: data,
+        extData: defExtData,
+        count: texSize * texSize,
+        texSize,
+        posData: initDataRef.current.posData,
+        velData: initDataRef.current.velData,
+        ageMax: config.gpgpuAgeMax,
+        bounceRadius: config.gpgpuBounceRadius,
+        sphRadius: config.gpgpuSphRadius,
+        sphRestDensity: config.gpgpuSphRestDensity,
+        rawSlots: colorRaw ? new Set(colorRaw) : null,
+      });
+      data = appliedDefs.first;
+      if (defExtData && appliedDefs.ext) defExtData = appliedDefs.ext;
+    }
     // Phase CV: publish the pristine bake for the panel's freeze
     // action, then — when the gate resolves to a baked group
     // (snapshot/composite) — write its exact 0/1 membership into
@@ -4443,35 +4615,18 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       // suppress the baked gate resolution. The rules evaluate
       // against the pristine bake; the mask + colour result
       // lands on a copy, exactly like the group write.
-      let extData: Float32Array | null = null;
-      if (particleRulesReferenceExtSlots(particleRules, config.gpgpuAttrNames, config.gpgpuAttrNames2)) {
+      let extData: Float32Array | null = defExtData;
+      if (!extData && particleRulesReferenceExtSlots(particleRules, config.gpgpuAttrNames, config.gpgpuAttrNames2)) {
         // U4: a condition reading slots 4..7 needs the ext
         // bake before evaluation. It is built here, from the
         // pristine first bake, with the ext effect's own
         // inputs (that effect later builds the same array for
-        // its texture; the builder is a pure function).
-        const sources2 = normalizeAttrSources(config.gpgpuAttrSources2);
-        const bake2 = (needsTarget || sources2.includes('target'))
-          ? (bake ?? buildMorphBakeData(config, texSize))
-          : null;
-        extData = buildAttributeDataExt({
-          texSize,
-          posData: initDataRef.current.posData,
-          velData: initDataRef.current.velData,
-          ageMax: config.gpgpuAgeMax,
-          bounceRadius: config.gpgpuBounceRadius,
-          sphRadius: config.gpgpuSphRadius,
-          sphRestDensity: config.gpgpuSphRestDensity,
-          speciesCount: config.gpgpuParticleLifeSpecies,
-          morphData: bake2 ? bake2.data : null,
-          morphWorldScale: config.gpgpuMorphScale * config.gpgpuBounceRadius * 0.48,
-          cloud: getAttrPointCloud(),
-          firstBake: data,
-          names: normalizeAttrNames(config.gpgpuAttrNames),
-          names2: normalizeAttrNames2(config.gpgpuAttrNames2),
-          sources2,
-          exprs2: config.gpgpuAttrExprs2,
-        });
+        // its texture; the builder is a pure function). U7-2
+        // stage 1: when the definition application already
+        // built it above (defExtData), that array is reused —
+        // it was built from the same pristine bake before the
+        // definitions were applied.
+        extData = buildExtBake();
       }
       const applied = applyParticleRulesToBake({
         rules: particleRules,
@@ -4592,6 +4747,13 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       attrNames2Key,
       attrSources2Key,
       attrExprs2Key,
+      // U7-2 stage 1: the definition list is an input of
+      // the ext bake (the definition application runs over
+      // it, and a definition can stand this bake by
+      // occupying an ext slot) — only while definitions
+      // are authored, so legacy signatures stay untouched
+      // otherwise.
+      attrDefsStands ? (config.gpgpuAttrDefinitions ?? '') : '',
       attrExtDenKey,
       attrConsumers.colorActive ? 'attrColor' : '',
       attrCloud?.version ?? 0,
@@ -4649,11 +4811,38 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
       sources2,
       exprs2: config.gpgpuAttrExprs2,
     });
+    // U7-2 stage 1: the definition application runs over
+    // this effect's pair too, so the published ext texture
+    // carries the definitions' computed values. (The first
+    // texture's effect applies the same function to its own
+    // pair; both pairs are pure functions of the config, so
+    // the two applications agree.)
+    let extOut = data;
+    if (attrDefsStands) {
+      const colorRaw = attrConsumers.colorActive
+        ? resolveAttrColorSlots(normalizeAttrNames(config.gpgpuAttrNames))
+        : null;
+      const appliedDefs = applyAttrDefinitionsToBake({
+        defs: attrDefinitionsParsed,
+        firstData: firstBake,
+        extData: data,
+        count: texSize * texSize,
+        texSize,
+        posData: initDataRef.current.posData,
+        velData: initDataRef.current.velData,
+        ageMax: config.gpgpuAgeMax,
+        bounceRadius: config.gpgpuBounceRadius,
+        sphRadius: config.gpgpuSphRadius,
+        sphRestDensity: config.gpgpuSphRestDensity,
+        rawSlots: colorRaw ? new Set(colorRaw) : null,
+      });
+      if (appliedDefs.ext) extOut = appliedDefs.ext;
+    }
     // Foundation Ki-3 (Wave B): publish the ext bake to the
     // same bridge as the base bake, so the attribute viewer
     // can show slots 4..7 alongside 0..3.
-    setLastAttrBakeExt(data, normalizeAttrNames2(config.gpgpuAttrNames2));
-    const tex = new THREE.DataTexture(data, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
+    setLastAttrBakeExt(extOut, normalizeAttrNames2(config.gpgpuAttrNames2));
+    const tex = new THREE.DataTexture(extOut, texSize, texSize, THREE.RGBAFormat, THREE.FloatType);
     tex.needsUpdate = true;
     attrTex2Ref.current = tex;
     return () => {

@@ -141,18 +141,32 @@ const SNIPPET = 'vel += vec3(sin(pos.y * 0.05 + uTime), 0.0, cos(pos.x * 0.05)) 
   const frag = buildRuleEvalFragment(resolveLiveParticleRules(J([
     rule('x', { type: 'force-gate', force: 'custom' }, 'vel > 0.5'),
   ])), OPTS);
-  check('4a REP fragment: fgCustom starts denied for a restricted custom force, mask term present',
-    typeof frag === 'string' && frag.includes('float fgCustom = 0.0;') && frag.includes('fgCustom * 4096.0'));
+  // U7-1 EVENT-SCOPE migration (2026-12-24, unit 497): the
+  // gate locals are the S-1 scoped form — per-force scope
+  // / permit accumulators resolved into the permit local
+  // after the rule blocks; "starts denied / permitted" is
+  // a property of the resolution line now.
+  check('4a REP fragment: fgCustom resolves denied for a restricted custom force, mask term present',
+    typeof frag === 'string'
+    && frag.includes('float fgScopeCustom = 0.0;')
+    && frag.includes('float fgPermitCustom = 0.0;')
+    && frag.includes('float fgCustom = (fgScopeCustom > 0.5 && fgPermitCustom < 0.5) ? 0.0 : 1.0;')
+    && frag.includes('fgCustom * 4096.0'));
   const fragOpen = buildRuleEvalFragment(resolveLiveParticleRules(J([
     rule('k', { type: 'kill' }),
   ])), OPTS);
-  check('4b REP fragment: fgCustom starts permitted when no rule names custom',
-    typeof fragOpen === 'string' && fragOpen.includes('float fgCustom = 1.0;'));
+  check('4b REP fragment: fgCustom resolves permitted when no rule names custom',
+    typeof fragOpen === 'string'
+    && fragOpen.includes('float fgCustom = (fgScopeCustom > 0.5 && fgPermitCustom < 0.5) ? 0.0 : 1.0;'));
   const wgsl = buildRuleEvalWgsl(resolveLiveParticleRules(J([
     rule('x', { type: 'force-gate', force: 'custom' }, 'vel > 0.5'),
   ])), OPTS);
-  check('4c WGSL twin: var fgCustom init + identical mask term',
-    typeof wgsl === 'string' && wgsl.includes('var fgCustom = 0.0;') && wgsl.includes('fgCustom * 4096.0'));
+  check('4c WGSL twin: scoped fgCustom accumulators + identical mask term',
+    typeof wgsl === 'string'
+    && wgsl.includes('var fgScopeCustom = 0.0;')
+    && wgsl.includes('var fgPermitCustom = 0.0;')
+    && wgsl.includes('let fgCustom = select(1.0, 0.0, (fgScopeCustom > 0.5) && (fgPermitCustom < 0.5));')
+    && wgsl.includes('fgCustom * 4096.0'));
   check('4d a plain custom gate rule stays WGSL-coverable (the bit is computed; its consumer is WebGL-side)',
     liveRulesWgslCoverable(resolveLiveParticleRules(J([
       rule('x', { type: 'force-gate', force: 'custom' }, 'vel > 0.5'),

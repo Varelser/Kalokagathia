@@ -120,6 +120,10 @@ import {
   serializeLiveParticleRules,
 } from './gpgpuParticleRulesLive';
 import {
+  PARTICLE_RULES_MAX_CHARS,
+  PARTICLE_RULES_MAX_RULES,
+} from './gpgpuParticleRules';
+import {
   isDefaultGpgpuForceOrder,
   serializeGpgpuForceOrder,
 } from './gpgpuForceOrder';
@@ -317,9 +321,37 @@ export function savePipelineGraphToConfig(
       slots: null,
     };
   }
+  // U7-1 EVENT-SCOPE (S-3): the row-list store silently
+  // truncates at PARTICLE_RULES_MAX_RULES and returns an
+  // empty (unset) text past PARTICLE_RULES_MAX_CHARS, so a
+  // graph whose compiled rules exceed the store saved
+  // PARTIALLY while reporting success — events, operators
+  // and transitions vanished on reload with no signal.
+  // The capacity is checked here, before any patch is
+  // built: an over-capacity save is refused wholesale
+  // with the counts and the excess rule ids in the
+  // reason. The caps themselves are the store's current
+  // constraints, not a product specification (the
+  // determination does not ratify 16 as a limit); raising
+  // them is a separate unit.
+  const serializedRules = serializeLiveParticleRules(compiled.rules);
+  const roundTripped = parseLiveParticleRules(serializedRules);
+  if (roundTripped.length !== compiled.rules.length) {
+    const excess = compiled.rules.slice(PARTICLE_RULES_MAX_RULES).map((r) => r.id);
+    return {
+      ok: false,
+      reason: compiled.rules.length > PARTICLE_RULES_MAX_RULES
+        ? `too-many-rules-for-save:${compiled.rules.length}>${PARTICLE_RULES_MAX_RULES}:excess=${excess.join(',')}`
+        : `rules-text-too-long-for-save:${serializedRules.length}`,
+      patch: null,
+      issues: compiled.issues,
+      opaqueNodeIds: compiled.opaqueNodeIds,
+      slots: null,
+    };
+  }
   const patch: PipelineConfigPatch = {
     gpgpuPipelineGraph: serializePipelineGraph(valid),
-    gpgpuParticleRulesLive: serializeLiveParticleRules(compiled.rules),
+    gpgpuParticleRulesLive: serializedRules,
     gpgpuForceOrder: compiled.forceOrderKey,
   };
   const attrPatch = pipelineSlotAssignmentAttrPatch(compiled.slots, current?.attrExprs);
@@ -342,9 +374,48 @@ export function savePipelineGraphToConfig(
 // ---------------------------------------------------------------------------
 
 export interface PipelineRowListSaveResult {
-  patch: PipelineConfigPatch;
+  /** The patch to apply; null when the save was refused
+   *  (S-3 capacity refusal — see `ok` / `reason`). */
+  patch: PipelineConfigPatch | null;
   /** The rebuilt graph core (EMPTY_PIPELINE_GRAPH when unset). */
   graph: PipelineGraph;
+  /** U7-1 EVENT-SCOPE (S-3): false when the save was
+   *  refused for exceeding the store's capacity (see
+   *  `reason`). Absent on a successful save, so existing
+   *  callers keep their shape. */
+  ok?: boolean;
+  /** The refusal reason when `ok` is false. */
+  reason?: string;
+}
+
+function isRowListRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Count the rules a row-list text CARRIES (valid or not),
+ * in either serialised form: the flat array's entries, or
+ * the set form's per-set entries summed. Unparseable text
+ * counts 0 (the parse path's existing discipline reports
+ * that case on its own terms).
+ */
+function countRowListRules(text: string | null | undefined): number {
+  if (typeof text !== 'string' || text.length === 0) return 0;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return 0;
+  }
+  if (Array.isArray(parsed)) return parsed.length;
+  if (isRowListRecord(parsed) && Array.isArray(parsed.sets)) {
+    let total = 0;
+    for (const set of parsed.sets) {
+      if (isRowListRecord(set) && Array.isArray(set.rules)) total += set.rules.length;
+    }
+    return total;
+  }
+  return 0;
 }
 
 /**
@@ -361,6 +432,25 @@ export function savePipelineRowListToConfig(
   const graph = pipelineGraphFromRowList(liveRulesText, forceOrderKey);
   if (isEmptyPipelineGraph(graph)) {
     return { patch: { ...UNSET_PATCH }, graph };
+  }
+  // U7-1 EVENT-SCOPE (S-3): the same capacity discipline
+  // as the graph-side save. A row list carrying more
+  // rules than the store holds (or a text past the
+  // character cap) would be truncated silently by the
+  // parse/serialize round trip; refuse it instead — the
+  // patch is null, exactly the graph-side refusal shape,
+  // so nothing is written.
+  const carried = countRowListRules(liveRulesText);
+  if (carried > PARTICLE_RULES_MAX_RULES
+    || (typeof liveRulesText === 'string' && liveRulesText.length > PARTICLE_RULES_MAX_CHARS)) {
+    return {
+      patch: null,
+      graph,
+      ok: false,
+      reason: carried > PARTICLE_RULES_MAX_RULES
+        ? `too-many-rules-for-save:${carried}>${PARTICLE_RULES_MAX_RULES}`
+        : `rules-text-too-long-for-save:${(liveRulesText ?? '').length}`,
+    };
   }
   return {
     patch: {

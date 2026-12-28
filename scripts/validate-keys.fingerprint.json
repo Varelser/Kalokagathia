@@ -1,8 +1,8 @@
 {
   "version": 1,
   "algorithm": "sha256(sorted keys joined by newline)",
-  "fingerprint": "5379a084e1f01c4461326a98aed80ef540ec59b71e8c3416bbb52e58fafd9f3f",
-  "keyCount": 2070,
+  "fingerprint": "bad6c4e54d02d923da729d7965a9bfaf0916494794147a72ee8fa8e45eb85bcf",
+  "keyCount": 2074,
   "keys": [
     "ambientBaseSize",
     "ambientColor",
@@ -319,6 +319,7 @@
     "gpgpuFieldGlyphLength",
     "gpgpuFieldInstances",
     "gpgpuFieldLayers",
+    "gpgpuFlip3dExtendedResolutionEnabled",
     "gpgpuFlip3dResolution",
     "gpgpuFlip3dScheme",
     "gpgpuFlipBlend",
@@ -729,9 +730,12 @@
     "gpgpuObjMeshRepeatScaleStep",
     "gpgpuObjMeshRotY",
     "gpgpuObjMeshScale",
+    "gpgpuOceanChop",
     "gpgpuOceanEnabled",
     "gpgpuOceanExtent",
     "gpgpuOceanGridSize",
+    "gpgpuOceanModifierEnabled",
+    "gpgpuOceanTimeScale",
     "gpgpuOceanWaveHeight",
     "gpgpuOceanWindDirection",
     "gpgpuOceanWindSpeed",
@@ -2075,5 +2079,5 @@
     "volumeFogGlslReplacementCode",
     "volumeFogGlslReplacementEnabled"
   ],
-  "recordedAt": "2026-12-23T10:08:11.587Z"
+  "recordedAt": "2026-12-24T23:11:00.244Z"
 }

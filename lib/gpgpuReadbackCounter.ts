@@ -19,10 +19,15 @@
 //   'webgpu-dem-stats', 'webgpu-mpm-stats',
 //   'webgpu-sph-grid-stats', 'webgpu-sph-judge-counters',
 //   'webgpu-diag-snapshot', 'webgpu-diag-snapshot-ondemand',
-//   'webgpu-placement-readback' and 'webgpu-clump-quats'
-//   (GS-03R incorporation, unit #427: the on-demand snapshot,
-//   the placement readback and the clump quaternion readback
-//   were the last uninstrumented mapAsync paths in that file).
+//   'webgpu-placement-readback', 'webgpu-clump-quats' and
+//   'webgpu-liquid-measure' (GS-03R incorporation, unit #427:
+//   the on-demand snapshot, the placement readback and the
+//   clump quaternion readback were the last uninstrumented
+//   mapAsync paths in that file; the liquid measure kind
+//   arrived later, with unit #479's DFSPH measurement
+//   readback, noted at its consume point in the same file.
+//   This enumeration is kept in step with the issuance
+//   points — unit #515).
 //   Readbacks issued by separate diagnostic instruments
 //   outside the simulation readback surface — the GPU
 //   timestamp diag (lib/gpuTimestampDiag.ts), the PBR

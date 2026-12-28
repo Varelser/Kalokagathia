@@ -3,6 +3,7 @@ import { SH_DEGREE_0_BASIS } from "../lib/gaussianSplattingExport";
 import { SH_DEGREE_1_BASIS, SH_DEGREE_2_BASIS, SH_DEGREE_3_BASIS, shRestBlockRows } from "../lib/gpgpuSplatSh";
 import { OIT_ACCUM_UNIFORMS_GLSL, OIT_WEIGHT_GLSL } from "../lib/oitComposite";
 import { SCENE_DEPTH_GLSL } from "../lib/sceneDepth";
+import { DM_HASH11_GLSL_INDENTED } from "../lib/gpgpuRandom";
 
 // ── Gaussian splat draw (Layer 1 WP7 Phase C1) ─────────────
 // An independent instanced-quad primitive alongside the
@@ -595,12 +596,15 @@ export interface SplatShaderOptions {
 
 const SPLAT_VERT_COLOR_RAMP_UNIFORMS = /* glsl */ `  // Colour ramp expansion (gradient LUT + age colour on
   // the splat path): the same uniform set the points draw's
-  // gradient / age colour read, minus the drivers the splat
-  // vertex cannot feed (velocity / prism / blackbody /
-  // noise — lib/gpgpuColorRamp.ts states the reachability;
+  // gradient / age colour read. U7-5 stage 1 (#486) added
+  // the remaining supplies — the simulation velocity
+  // texture (velocity / blackbody, pool form only), the
+  // gradient clock and the texel-hash seed (prism), and
+  // the noise-field set (noise) — so every authored driver
+  // now reaches the forms lib/gpgpuColorRamp.ts states;
   // the supply enables uGradEnabled only for the drivers
-  // that reach). Declared only in this variant; the stock
-  // string stays byte-identical.
+  // that reach the active form. Declared only in this
+  // variant; the stock string stays byte-identical.
   uniform bool      uGradEnabled;
   uniform int       uGradDriver;
   uniform sampler2D uGradLut;
@@ -608,11 +612,70 @@ const SPLAT_VERT_COLOR_RAMP_UNIFORMS = /* glsl */ `  // Colour ramp expansion (g
   uniform sampler2D uGradImageTex;
   uniform bool      uGradImageReady;
   uniform float     uGradImageScale;
+  uniform sampler2D uVelTex;
+  uniform float     uGradTime;
+  uniform float     uNoiseMapScale;
+  uniform float     uNoiseMapEvolve;
+  uniform float     uNoiseMapTime;
+  uniform float     uNoiseMapKind;
+  uniform float     uNoiseMapOctaves;
   uniform bool      uAgeColorEnabled;
   uniform vec3      uAgeColorYoung;
   uniform vec3      uAgeColorOld;
   uniform bool      uAgeEnabled;
   uniform float     uAgeMax;
+${DM_HASH11_GLSL_INDENTED}  vec3 kaloNoiseHash3(vec3 p) {
+    p = vec3(dot(p,vec3(127.1,311.7,74.7)),dot(p,vec3(269.5,183.3,246.1)),dot(p,vec3(113.5,271.9,124.6)));
+    return -1.0 + 2.0 * vec3(dmHash11(p.x), dmHash11(p.y), dmHash11(p.z));
+  }
+  float kaloNoiseValue(vec3 p) {
+    vec3 i = floor(p); vec3 f = fract(p); vec3 u = f*f*(3.0-2.0*f);
+    return mix(mix(mix(dot(kaloNoiseHash3(i),f),dot(kaloNoiseHash3(i+vec3(1,0,0)),f-vec3(1,0,0)),u.x),
+                   mix(dot(kaloNoiseHash3(i+vec3(0,1,0)),f-vec3(0,1,0)),dot(kaloNoiseHash3(i+vec3(1,1,0)),f-vec3(1,1,0)),u.x),u.y),
+               mix(mix(dot(kaloNoiseHash3(i+vec3(0,0,1)),f-vec3(0,0,1)),dot(kaloNoiseHash3(i+vec3(1,0,1)),f-vec3(1,0,1)),u.x),
+                   mix(dot(kaloNoiseHash3(i+vec3(0,1,1)),f-vec3(0,1,1)),dot(kaloNoiseHash3(i+vec3(1,1,1)),f-vec3(1,1,1)),u.x),u.y),u.z);
+  }
+  float kaloNoiseOctave(float v, float kind) {
+    if (kind > 1.5) return 1.0 - abs(v);
+    if (kind > 0.5) return abs(v);
+    return v;
+  }
+  float kaloNoiseMap01(vec3 worldPos, float scale, float evolve, float time, float kind, float octaves) {
+    vec3 p = worldPos * scale + vec3(0.31, 0.47, 0.19) * (evolve * max(time, 0.0));
+    float sum = 0.0;
+    float ampSum = 0.0;
+    float amp = 1.0;
+    float freq = 1.0;
+    for (int i = 0; i < 5; i++) {
+      if (float(i) >= octaves) break;
+      sum += amp * kaloNoiseOctave(kaloNoiseValue(p * freq), kind);
+      ampSum += amp;
+      amp *= 0.5;
+      freq *= 2.0;
+    }
+    float v = sum / ampSum;
+    if (kind < 0.5) v = 0.5 + 0.5 * v;
+    return clamp(v, 0.0, 1.0);
+  }
+  vec3 hsl2rgb(float h, float s, float l) {
+    vec3 rgb = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+    return l + s * (rgb - 0.5) * (1.0 - abs(2.0 * l - 1.0));
+  }
+  // Kinetix blackbody ramp (B2): the points fragment's copy,
+  // verbatim — heat falls as the particle ages and rises
+  // with speed.
+  vec3 blackbodyColor(float tNorm, float speedNorm) {
+    float heat = clamp((1.0 - tNorm) * 0.78 + speedNorm * 0.45, 0.0, 1.0);
+    vec3 smoke   = vec3(0.08, 0.09, 0.11);
+    vec3 soot    = vec3(0.22, 0.16, 0.18);
+    vec3 crimson = vec3(0.84, 0.14, 0.04);
+    vec3 orange  = vec3(1.0, 0.56, 0.08);
+    vec3 white   = vec3(1.0, 0.96, 0.86);
+    if (heat > 0.72) return mix(orange, white, (heat - 0.72) / 0.28);
+    if (heat > 0.42) return mix(crimson, orange, (heat - 0.42) / 0.30);
+    if (heat > 0.16) return mix(soot, crimson, (heat - 0.16) / 0.26);
+    return mix(smoke, soot, heat / 0.16);
+  }
 `;
 
 const SPLAT_VERT_COLOR_RAMP_SEGMENT = /* glsl */ `    // Colour ramp expansion: the points draw's priority
@@ -622,21 +685,44 @@ const SPLAT_VERT_COLOR_RAMP_SEGMENT = /* glsl */ `    // Colour ramp expansion: 
     // w over uAgeMax, 0.5 while age is off); the supply
     // enables the age-dependent features only while the age
     // supply stands (the pool form — the columns centre
-    // texture's w is a constant 1, no age).
+    // texture's w is a constant 1, no age). The driver
+    // semantics mirror the points fragment term for term:
+    // velocity reads the simulation velocity texture at
+    // the particle uv (pool form only — the supply keeps
+    // uGradEnabled off for it in the columns form), prism
+    // is the procedural HSL of age / texel seed / gradient
+    // clock, blackbody is the procedural ramp of age and
+    // speed, and noise is the field value at the centre.
     float splatNormAge = uAgeEnabled ? clamp(centerTexelW / max(uAgeMax, 0.001), 0.0, 1.0) : 0.5;
+    float splatSpeed = 0.0;
+    float splatSeed = 0.0;
+    if (uGradEnabled && (uGradDriver == 1 || uGradDriver == 5)) {
+      splatSpeed = clamp(length(texture2D(uVelTex, particleUv).xyz) / 80.0, 0.0, 1.0);
+    }
+    if (uGradEnabled && uGradDriver == 3) {
+      splatSeed = dmHash11(dot(particleUv, vec2(127.1, 311.7)));
+    }
     if (uAgeColorEnabled) {
       splatColor = mix(uAgeColorYoung, uAgeColorOld, splatNormAge);
     }
     if (uGradEnabled) {
-      if (uGradDriver == 4 && uGradImageReady) {
+      if (uGradDriver == 3) {
+        splatColor = hsl2rgb(fract(splatNormAge * 0.65 + splatSeed * 0.35 + uGradTime * 0.06), 0.85, 0.6);
+      } else if (uGradDriver == 5) {
+        splatColor = blackbodyColor(splatNormAge, splatSpeed);
+      } else if (uGradDriver == 4 && uGradImageReady) {
         vec2 rampImageUv = clamp(center.xy * uGradImageScale + 0.5, 0.0, 1.0);
         splatColor = texture2D(uGradImageTex, rampImageUv).rgb;
       } else {
         float gt = splatNormAge;
-        if (uGradDriver == 2) {
+        if (uGradDriver == 1) {
+          gt = 1.0 - splatSpeed;
+        } else if (uGradDriver == 2) {
           gt = clamp(length(center) * uGradSpatialScale, 0.0, 1.0);
         } else if (uGradDriver == 6) {
           gt = clamp(0.5 + center.y * uGradSpatialScale, 0.0, 1.0);
+        } else if (uGradDriver == 7) {
+          gt = kaloNoiseMap01(center, uNoiseMapScale, uNoiseMapEvolve, uNoiseMapTime, uNoiseMapKind, uNoiseMapOctaves);
         }
         splatColor = texture2D(uGradLut, vec2(gt, 0.5)).rgb;
       }

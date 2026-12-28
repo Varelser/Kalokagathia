@@ -48,6 +48,7 @@
  */
 
 import { isKnownGpgpuForceChunkName } from './gpgpuForceOrder';
+import { astReferencesVariable, compileExpression } from './expression';
 import {
   validateDesignerBlockModel,
   type DesignerBlockModel,
@@ -562,6 +563,34 @@ export const PIPELINE_NODE_DEFINITIONS: Readonly<Record<string, PipelineNodeDef>
       kind: 'shape-output', category: 'shape', label: 'Shape Output',
       inputs: [port('shape', 'Shape')], outputs: [port('shape', 'Shape')],
     },
+    // -- simulation composition (U7-2 stage 3, V10) ---------------------------
+    // Sim-composition node kinds: a graph declares the sim
+    // blocks it composes (pyro / smoke / solver) in the same
+    // condition -> target -> mask flow as the action nodes,
+    // so a block is gated and targeted exactly like a rule.
+    // The kinds are composition declarations: their read
+    // path is collectPipelineSimComposition
+    // (lib/pipelineSimComposition.ts), which surfaces the
+    // declared blocks — and reports an unknown solver
+    // family — instead of letting them drop silently.
+    // Authored values ride in params (sim-solver names its
+    // family in params.family, an id of
+    // lib/solverFamilyRegistry.ts); pyro resolution /
+    // iteration counts are NOT timeline targets
+    // (determination H-11). The grammar lives inside the
+    // graph document alone: no config key is added.
+    {
+      kind: 'sim-pyro', category: 'pipeline', label: 'Pyro',
+      inputs: [COND_IN, TARGET_IN], outputs: [MASK_OUT],
+    },
+    {
+      kind: 'sim-smoke', category: 'pipeline', label: 'Smoke',
+      inputs: [COND_IN, TARGET_IN], outputs: [MASK_OUT],
+    },
+    {
+      kind: 'sim-solver', category: 'pipeline', label: 'Solver',
+      inputs: [COND_IN, TARGET_IN], outputs: [MASK_OUT],
+    },
   ]);
 
 export function pipelineNodeDefinition(kind: string): PipelineNodeDef | null {
@@ -933,13 +962,41 @@ function validateNode(raw: unknown): PipelineGraphNode | null {
 }
 
 export function validatePipelineGraph(raw: unknown): PipelineGraphValidation {
-  return validateGraphAtDepth(raw, 0, false);
+  return validateGraphAtDepth(raw, 0, false, false);
+}
+
+/** The condition variables the live grammar knows (the
+ *  built-in set of liveRuleConditionVariables in
+ *  lib/gpgpuParticleRulesLive.ts, without the caller's
+ *  attribute names): a state-binding condition must
+ *  compile against these before its references mean
+ *  anything. Kept local so this module does not import
+ *  the live-rule module. */
+const CONDITION_KNOWN_VARS: readonly string[] = [
+  'state', 'vel', 'age', 'rad', 't', 'den', 'sdf',
+  'hit', 'hits', 'prey', 'pred', 'predhold', 'predage',
+  'g', 'x', 'y', 'z',
+  'slot0', 'slot1', 'slot2', 'slot3', 'slot4', 'slot5', 'slot6', 'slot7',
+];
+
+/**
+ * U7-1 EVENT-SCOPE (S-2): does a condition text bind its
+ * container to the particle STATE — i.e. does the compiled
+ * expression reference the `state` variable? A condition
+ * that fails to compile binds nothing here (the compiler
+ * reports the failure on its own path).
+ */
+function conditionTextBindsState(text: unknown): boolean {
+  if (typeof text !== 'string' || text.trim().length === 0) return false;
+  const compiled = compileExpression(text, CONDITION_KNOWN_VARS);
+  return compiled.ok && astReferencesVariable(compiled.ast, 'state');
 }
 
 function validateGraphAtDepth(
   raw: unknown,
   depth: number,
   insideSimZone: boolean,
+  insideStateBound: boolean,
 ): PipelineGraphValidation {
   if (!isRecord(raw)) return { ok: false, reason: 'not-an-object' };
   if (raw.format !== PIPELINE_GRAPH_FORMAT) return { ok: false, reason: 'format-mismatch' };
@@ -1004,6 +1061,87 @@ function validateGraphAtDepth(
     edges.push(edge);
   }
 
+  // U7-1 EVENT-SCOPE (S-2): a force-chunk node fixes the
+  // GLOBAL force order, so it must never sit inside a
+  // container bound to the particle state — the order is
+  // one sequence for every particle, and a chunk placed
+  // under a state-bound container would read as if the
+  // order itself were conditional. State-bound containers
+  // at this level: a sim-zone (its whole interior — the
+  // recursion arrives with insideSimZone / insideStateBound
+  // set), and a rule-box whose effective condition binds
+  // the state — its own condition text (entity form
+  // params.rule.condition, synthetic form params.condition)
+  // references `state`, or a condition wired into its
+  // condition port comes from a state-bound source (a
+  // state-is node, a state-referencing expression node, or
+  // a logic node fed by one). Everything nested inside a
+  // bound box (its children, transitively, and the embedded
+  // graphs of child containers) is bound with it. A plain
+  // cluster is NOT bound by itself: inline expansion is its
+  // defined meaning.
+  if ((insideSimZone || insideStateBound)
+    && nodes.some((node) => node.kind === 'force-chunk')) {
+    return { ok: false, reason: 'force-chunk-in-state-bound-container' };
+  }
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const stateCondSources = new Set<string>();
+  for (const node of nodes) {
+    if (node.kind === 'state-is') stateCondSources.add(node.id);
+    if (node.kind === 'expression'
+      && (conditionTextBindsState((node.params ?? {}).expr)
+        || conditionTextBindsState((node.params ?? {}).expression))) {
+      stateCondSources.add(node.id);
+    }
+  }
+  let sourcesGrew = true;
+  while (sourcesGrew) {
+    sourcesGrew = false;
+    for (const edge of edges) {
+      const target = nodeById.get(edge.to);
+      if (!target || stateCondSources.has(target.id)) continue;
+      if (!target.kind.startsWith('logic-')) continue;
+      if (stateCondSources.has(edge.from)) {
+        stateCondSources.add(target.id);
+        sourcesGrew = true;
+      }
+    }
+  }
+  const boundBoxes = new Set<string>();
+  for (const node of nodes) {
+    if (node.kind !== 'rule-box') continue;
+    const params = (node.params ?? {}) as Record<string, unknown>;
+    const entityRule = isRecord(params.rule) ? params.rule : null;
+    let bound = conditionTextBindsState(params.condition)
+      || (entityRule !== null && conditionTextBindsState(entityRule.condition));
+    if (!bound) {
+      bound = edges.some((edge) => edge.to === node.id
+        && edge.toPort === 'condition'
+        && stateCondSources.has(edge.from));
+    }
+    if (bound) boundBoxes.add(node.id);
+  }
+  const boundChildren = new Set<string>();
+  let childrenGrew = true;
+  while (childrenGrew) {
+    childrenGrew = false;
+    for (const node of nodes) {
+      const isBoundBox = boundBoxes.has(node.id) || boundChildren.has(node.id);
+      if (!isBoundBox || !node.children) continue;
+      for (const childId of node.children) {
+        if (!boundChildren.has(childId)) {
+          boundChildren.add(childId);
+          childrenGrew = true;
+        }
+      }
+    }
+  }
+  for (const childId of boundChildren) {
+    if (nodeById.get(childId)?.kind === 'force-chunk') {
+      return { ok: false, reason: 'force-chunk-in-state-bound-container' };
+    }
+  }
+
   // Cluster discipline (WP10 D2): the embedded graph must
   // itself validate (recursively, nesting depth-capped),
   // its boundary port names must be unique per direction,
@@ -1019,6 +1157,7 @@ function validateGraphAtDepth(
       (node.params as Record<string, unknown>).graph,
       depth + 1,
       insideSimZone,
+      insideStateBound || boundChildren.has(node.id),
     );
     if (!embedded.ok) {
       return { ok: false, reason: `invalid-cluster-graph:${embedded.reason}` };
@@ -1058,6 +1197,10 @@ function validateGraphAtDepth(
     const embedded = validateGraphAtDepth(
       (node.params as Record<string, unknown>).graph,
       depth + 1,
+      true,
+      // S-2: a sim-zone's interior is state-bound as a
+      // whole (the zone declares per-particle state
+      // channels), whatever the outer context is.
       true,
     );
     if (!embedded.ok) {
@@ -1596,7 +1739,7 @@ export function pipelineSimZoneEmbeddedGraph(
   if (node.kind !== 'sim-zone') return null;
   const raw = node.params?.graph;
   if (!isRecord(raw)) return null;
-  const result = validateGraphAtDepth(raw, 1, true);
+  const result = validateGraphAtDepth(raw, 1, true, true);
   return result.ok ? result.graph : null;
 }
 

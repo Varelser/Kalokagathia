@@ -310,13 +310,13 @@ const posWgsl = src.slice(src.indexOf('const POS_WGSL'), src.indexOf('export typ
 // --- 8. pass-layer wiring (source) ---------------------------------------------------
 {
   const passesSrc = readFileSync(join(ROOT, 'components/gpgpuSimulationPasses.ts'), 'utf8');
-  check('8a the WebGPU branch builds the WGSL REP from the same inputs',
+  check('8a the WebGPU branch builds the WGSL REP from the same inputs (re-pinned 2026-12-24 #501 — the resolution is the lifecycle-merged list, the killfix N-2)',
     passesSrc.includes('const liveWgsl = buildRuleEvalWgsl(liveRulesResolved, {')
-    && passesSrc.includes("const liveRulesResolved = resolveLiveParticleRules(config.gpgpuParticleRulesLive ?? '');"));
-  check('8b the forces carry the live flags + program',
+    && passesSrc.includes('const liveRulesResolved = resolveLiveRulesWithLifecycle(config);'));
+  check('8b the forces carry the live flags + program (re-pinned 2026-12-24 #501 — the kill / true-kill flags read the lifecycle-merged list)',
     passesSrc.includes('liveRulesEnabled: liveWgsl !== null,')
-    && passesSrc.includes("liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'kill') && !args.suppressGroupKill,")
-    && passesSrc.includes("liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'true-kill'),")
+    && passesSrc.includes("liveRulesWithLifecycleHaveAction(config, 'kill') && !args.suppressGroupKill,")
+    && passesSrc.includes("liveRulesWithLifecycleHaveAction(config, 'true-kill'),")
     && passesSrc.includes('interval: resolveAttrDynInterval(config.gpgpuRuleEvalInterval),'));
   check('8c the REP signature is namespaced and carries the texture size',
     passesSrc.includes('`repw|${config.gpgpuParticleRulesLive ?? ')

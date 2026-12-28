@@ -174,6 +174,42 @@ export function decideSplitTick(
 }
 
 /**
+ * The kill-side consumption of one tick (unit #501, the
+ * killfix): run the tick over a REP readback and return
+ * the per-parent confirmation array the position pass's
+ * split gate reads — 1 at exactly the granted parents'
+ * indices, 0 everywhere else. repTexels is the REP
+ * target's interleaved RGBA readback in texel order (the
+ * mask is .r, the birth snapshot the lineage records read
+ * is .g — the same buffer shape the fracture readback
+ * uses). Only pair-standing texels become candidates; the
+ * junction inside decideSplitTick makes the grants against
+ * the caller-supplied capacity (the level pool's
+ * reservable slots for the tick). Pure: the caller owns
+ * the readback and the texture upload.
+ */
+export function buildSplitKillConfirmation(
+  binding: SplitLevelBinding,
+  repTexels: ArrayLike<number>,
+  texelCount: number,
+  capacity: number,
+): Float32Array {
+  const confirmation = new Float32Array(texelCount);
+  const parents: SplitTickParent[] = [];
+  const available = Math.min(texelCount, Math.floor(repTexels.length / 4));
+  for (let i = 0; i < available; i++) {
+    const mask = repTexels[i * 4];
+    if (splitPairStands(mask)) {
+      parents.push({ index: i, mask, repG: repTexels[i * 4 + 1] });
+    }
+  }
+  if (parents.length === 0) return confirmation;
+  const outcome = decideSplitTick(binding, parents, capacity);
+  for (const index of outcome.confirmedKills) confirmation[index] = 1;
+  return confirmation;
+}
+
+/**
  * Decision point 10, the priority fix: the tick's ordinary
  * spawn candidates with the split-claimed parents removed.
  * A granted split and an ordinary spawn never both happen

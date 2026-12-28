@@ -6,7 +6,12 @@
  * function is `vec3 kaloNodeColor()`, built from fully
  * parenthesised inline expressions (the expression
  * engine's own GLSL discipline), so the output string is
- * stable and pinnable by tests.
+ * stable and pinnable by tests. While the output node's
+ * material inputs (metallic / roughness, stage 2) are
+ * wired, the chunk also defines `float
+ * kaloNodeMetallic()` / `float kaloNodeRoughness()` and
+ * the result flags say which ones stand; unwired, the
+ * generated string is exactly the stage-1 form.
  *
  * Failure discipline (the placement sheet's fixed rule):
  * any problem — a cycle, a missing or duplicated output,
@@ -28,7 +33,7 @@ import {
 } from './gpgpuNodeColorGraph';
 
 export type NodeColorCompileResult =
-  | { ok: true; glsl: string; usesLut: boolean }
+  | { ok: true; glsl: string; usesLut: boolean; hasMetallic: boolean; hasRoughness: boolean }
   | { ok: false; errors: string[] };
 
 function fmtNum(value: number): string {
@@ -184,8 +189,21 @@ export function compileNodeColorGraph(graph: NodeColorGraph): NodeColorCompileRe
   const sourceExpr = resolveOutput(sourceNode, outEdge.fromPort);
   if (errors.length > 0) return { ok: false, errors };
   const finalExpr = sourceType === 'Color' ? sourceExpr : `vec3(${sourceExpr})`;
-  const glsl = `${usesLut ? 'uniform sampler2D uNodeColorLut;\n' : ''}vec3 kaloNodeColor() {\n  return ${finalExpr};\n}`;
-  return { ok: true, glsl, usesLut };
+  // Material outputs (stage 2): each is compiled only
+  // while its input is wired, under the same failure
+  // discipline as the colour (a bad wire fails the whole
+  // compile; nothing is injected).
+  const metallicExpr = graph.edges.some((e) => e.to === outputNode.id && e.toPort === 'metallic')
+    ? resolveInput(outputNode, 'metallic', 'Scalar')
+    : null;
+  const roughnessExpr = graph.edges.some((e) => e.to === outputNode.id && e.toPort === 'roughness')
+    ? resolveInput(outputNode, 'roughness', 'Scalar')
+    : null;
+  if (errors.length > 0) return { ok: false, errors };
+  let glsl = `${usesLut ? 'uniform sampler2D uNodeColorLut;\n' : ''}vec3 kaloNodeColor() {\n  return ${finalExpr};\n}`;
+  if (metallicExpr !== null) glsl += `\nfloat kaloNodeMetallic() {\n  return ${metallicExpr};\n}`;
+  if (roughnessExpr !== null) glsl += `\nfloat kaloNodeRoughness() {\n  return ${roughnessExpr};\n}`;
+  return { ok: true, glsl, usesLut, hasMetallic: metallicExpr !== null, hasRoughness: roughnessExpr !== null };
 }
 
 /**
@@ -197,11 +215,11 @@ export function compileNodeColorGraph(graph: NodeColorGraph): NodeColorCompileRe
  */
 export function nodeColorInjection(
   config: Pick<ParticleConfig, 'gpgpuNodeColorEnabled' | 'gpgpuNodeColorGraph'>,
-): { glsl: string; usesLut: boolean } | null {
+): { glsl: string; usesLut: boolean; hasMetallic: boolean; hasRoughness: boolean } | null {
   if (!config.gpgpuNodeColorEnabled) return null;
   const graph = parseNodeColorGraph(config.gpgpuNodeColorGraph);
   if (graph.nodes.length === 0) return null;
   const compiled = compileNodeColorGraph(graph);
   if (!compiled.ok) return null;
-  return { glsl: compiled.glsl, usesLut: compiled.usesLut };
+  return { glsl: compiled.glsl, usesLut: compiled.usesLut, hasMetallic: compiled.hasMetallic, hasRoughness: compiled.hasRoughness };
 }

@@ -75,11 +75,14 @@ const rules = P.resolveLiveParticleRules(JSON.stringify([
 {
   const frag = P.buildRuleEvalFragment(rules, OPTS);
   check('a the representative set still builds a REP fragment', typeof frag === 'string');
-  check('a REP fragment length is the pinned length (re-pinned at RULE-SWITCH-GPU)',
-    frag !== null && frag.length === 2976,
+  // Re-pinned at U7-1 EVENT-SCOPE (2026-12-24, unit 497):
+  // the fragment's permit form changed to the S-1 scoped
+  // accumulators, so the byte pin moved with it.
+  check('a REP fragment length is the pinned length (re-pinned at U7-1 EVENT-SCOPE)',
+    frag !== null && frag.length === 4219,
     frag === null ? 'null' : `length=${frag.length}`);
-  check('a REP fragment sha256 is the pinned value (re-pinned at RULE-SWITCH-GPU)',
-    frag !== null && strSha(frag) === '84960cd87dbde20af42d74d37f6d4c208b270a02e4e5fbb086719f3151c54d3b',
+  check('a REP fragment sha256 is the pinned value (re-pinned at U7-1 EVENT-SCOPE)',
+    frag !== null && strSha(frag) === 'c37d066c0d95704153a2e7a7a8d7cc15efdeaaf52715a464b457264dd9b50013',
     frag === null ? 'null' : `sha256=${strSha(frag)}`);
   check('a no set-attr in the set -> the write fragment is null (the pass never stands)',
     P.buildRuleAttrWriteFragment(rules, OPTS) === null);

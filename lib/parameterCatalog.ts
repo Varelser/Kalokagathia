@@ -150,7 +150,7 @@ export const PARAMETER_CATALOG: ParameterCatalogEntry[] = [
   { key: 'gpgpuFlipPressureIterations', label: "FLIP Pressure Iterations", tab: 'global', min: 0, max: 32, step: 1 },
   { key: 'gpgpuFlipTransfer', label: "FLIP Transfer", tab: 'global', min: 0, max: 1, step: 0.01 },
   { key: 'gpgpuFlipVorticityEpsilon', label: "FLIP Vorticity ε", tab: 'global', min: 0, max: 4, step: 0.05 },
-  { key: 'gpgpuFlip3dResolution', label: "FLIP 3D Resolution (0=Auto)", tab: 'global', min: 0, max: 96, step: 1 },
+  { key: 'gpgpuFlip3dResolution', label: "FLIP 3D Resolution (0=Auto)", tab: 'global', min: 0, max: 128, step: 1 },
   { key: 'gpgpuFlipReseedInterval', label: "FLIP 3D Reseed Interval", tab: 'global', min: 1, max: 240, step: 1 },
   { key: 'gpgpuFlipReseedMaxMove', label: "FLIP 3D Reseed Max Move", tab: 'global', min: 0, max: 1, step: 0.01 },
   { key: 'gpgpuFlipReseedTarget', label: "FLIP 3D Reseed Target", tab: 'global', min: 1, max: 32, step: 1 },

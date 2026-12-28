@@ -30,6 +30,8 @@
 import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
 import { pyroGridVelScale } from '../lib/pyroGrid';
+import { registerGpuState, renderTargetBytes, unregisterGpuState } from '../lib/gpuStateAccounting';
+import { FLIP3D_RESEED_ACCOUNTING_PREFIX } from '../lib/flip3dQuantityB';
 import { flip3dCurrentVelTexture, type Flip3dTargets } from './gpgpuFlip3dPasses';
 
 // The guard's window length and threshold are mechanism
@@ -237,21 +239,43 @@ export function ensureFlip3dReseedTargets(
     dummy: makeReseedRT(1, 1),
     reduceChain: chain,
   };
+  // U4-1m (J-7, design §4-6): one entry per target, under
+  // flip3d:reseed:*. Registered here, not with the other flip3d:*
+  // faces, because this set has its own lifetime: it is built
+  // lazily and rebuilt on a pool size change, while the FLIP
+  // targets (affine pair included) are not (G3).
+  for (const [role, target] of flip3dReseedTargetEntries(targets.reseed)) {
+    registerGpuState(`${FLIP3D_RESEED_ACCOUNTING_PREFIX}${role}`, 'solver-state', renderTargetBytes(target));
+  }
   return targets.reseed;
+}
+
+const RESEED_FACES = [
+  'count', 'deficit', 'tauStateA', 'tauStateB', 'tauMid', 'tauCount',
+  'tauFinal', 'fill', 'claimHi', 'claimLo', 'claimP', 'prevVel',
+  'guardWork', 'stateA', 'stateB', 'capTauStateA', 'capTauStateB',
+  'capTauMid', 'capTauCount', 'capTauFinal', 'capFill', 'accCount',
+  'dummy',
+] as const satisfies readonly (keyof Flip3dReseedTargets)[];
+
+/** Every render target of one reseed set with its accounting
+ * role: the list the disposal and the accounting share, so
+ * neither can miss a face. The reduction chain's levels are
+ * reduce0 (largest) onwards; their number follows the atlas. */
+export function flip3dReseedTargetEntries(rt: Flip3dReseedTargets): [string, THREE.WebGLRenderTarget][] {
+  return [
+    ...RESEED_FACES.map((role): [string, THREE.WebGLRenderTarget] => [role, rt[role]]),
+    ...rt.reduceChain.map((target, level): [string, THREE.WebGLRenderTarget] => [`reduce${level}`, target]),
+  ];
 }
 
 export function disposeFlip3dReseedTargets(targets: Flip3dTargets): void {
   const rt = targets.reseed;
   if (!rt) return;
-  const all: THREE.WebGLRenderTarget[] = [
-    rt.count, rt.deficit, rt.tauStateA, rt.tauStateB, rt.tauMid, rt.tauCount,
-    rt.tauFinal, rt.fill, rt.claimHi, rt.claimLo, rt.claimP, rt.prevVel,
-    rt.guardWork, rt.stateA, rt.stateB, rt.capTauStateA, rt.capTauStateB,
-    rt.capTauMid, rt.capTauCount, rt.capTauFinal, rt.capFill, rt.accCount,
-    rt.dummy,
-    ...rt.reduceChain,
-  ];
-  for (const t of all) t.dispose();
+  for (const [role, target] of flip3dReseedTargetEntries(rt)) {
+    target.dispose();
+    unregisterGpuState(`${FLIP3D_RESEED_ACCOUNTING_PREFIX}${role}`);
+  }
   targets.reseed = null;
 }
 

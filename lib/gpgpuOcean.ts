@@ -29,9 +29,29 @@ import { createFft2dScratch, fft2dInverse, isFftSize, type Fft2dScratch } from '
  *   oceanSurfaceFlow — the surface flow supply: wind
  *     drift plus a slope-following term (documented
  *     approximation at this layer).
- * The sea surface's own rendering is a later stage of
- * the draw system, and the F12 guide field is not in
- * this stage (per the placement sheet).
+ *
+ * Source extension (U4-6 unit 1): the source also
+ * carries the sea's horizontal displacement and its
+ * water velocity, derived from the same spectrum —
+ *   oceanDisplacementFieldAt — the horizontal
+ *     displacement of the surface (the Lagrangian
+ *     displacement whose time derivative is the water
+ *     velocity below);
+ *   oceanWaterVelocityFieldAt — the water velocity at
+ *     the surface plane (horizontal orbital velocity
+ *     plus the vertical velocity, which is exactly the
+ *     height field's time derivative);
+ *   sampleOceanDisplacement / sampleOceanWaterVelocity
+ *     — the wrapped bilinear mouths over those fields.
+ * The F12 guide field (lib/flip3dOceanGuide.ts) reads
+ * the water velocity through these mouths.
+ *
+ * Units: every quantity the source declares is in
+ * world units — lengths (extent, heights,
+ * displacement) in world units (metres), times in
+ * seconds, velocities in world units per second. The
+ * patch extent in particular is declared as a world-
+ * unit length (OceanParams.extent).
  *
  * Everything is deterministic: amplitudes come from a
  * splitmix hash of the cell index, so a parameter set
@@ -45,7 +65,9 @@ export const OCEAN_DRIFT_FACTOR = 0.03;
 export interface OceanParams {
   /** FFT grid size (one of the FFT component's sizes). */
   size: number;
-  /** World extent of the square patch. */
+  /** World extent of the square patch, declared in
+   *  world units (metres): the patch spans
+   *  [-extent/2, extent/2) on x and z and wraps. */
   extent: number;
   /** Wind speed (drives the spectrum's peak length). */
   windSpeed: number;
@@ -183,14 +205,22 @@ const scratchFor = (spectrum: OceanSpectrum, scratch?: OceanSupplyScratch): Ocea
   return scratch;
 };
 
-/** The height field at a time: evolve the spectrum by
- *  the dispersion relation and invert through the FFT
- *  component. Returns size*size heights, row-major over
- *  (x, z). */
-export function oceanHeightFieldAt(spectrum: OceanSpectrum, timeSeconds: number, scratch?: OceanSupplyScratch): Float32Array {
+/** The evolved complex spectrum at a time, h(k, t) —
+ *  the array oceanHeightFieldAt inverts. Exposed for
+ *  the modifier stage (lib/gpgpuOceanModifier.ts),
+ *  which builds the horizontal displacement from the
+ *  same evolved spectrum so heights and displacement
+ *  always describe the same sea. Writes into `out`
+ *  when its length matches, else allocates. The FFT
+ *  component copies its input, so the returned array
+ *  survives any number of inversions. */
+export function oceanEvolvedSpectrumAt(
+  spectrum: OceanSpectrum,
+  timeSeconds: number,
+  out?: Float32Array,
+): Float32Array {
   const { size } = spectrum.params;
-  const reuse = scratchFor(spectrum, scratch);
-  const spec = reuse ? reuse.spec : new Float32Array(size * size * 2);
+  const spec = out && out.length === size * size * 2 ? out : new Float32Array(size * size * 2);
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
       const cell = j * size + i;
@@ -209,6 +239,17 @@ export function oceanHeightFieldAt(spectrum: OceanSpectrum, timeSeconds: number,
       spec[cell * 2 + 1] = ar * sin + ai * cos - br * sin + bi * cos;
     }
   }
+  return spec;
+}
+
+/** The height field at a time: evolve the spectrum by
+ *  the dispersion relation and invert through the FFT
+ *  component. Returns size*size heights, row-major over
+ *  (x, z). */
+export function oceanHeightFieldAt(spectrum: OceanSpectrum, timeSeconds: number, scratch?: OceanSupplyScratch): Float32Array {
+  const { size } = spectrum.params;
+  const reuse = scratchFor(spectrum, scratch);
+  const spec = oceanEvolvedSpectrumAt(spectrum, timeSeconds, reuse?.spec);
   const spatial = fft2dInverse(spec, size, reuse?.fft);
   const heights = reuse ? reuse.heights : new Float32Array(size * size);
   for (let i = 0; i < size * size; i++) heights[i] = spatial[i * 2];
@@ -413,6 +454,251 @@ export function packOceanTextureData(
       data[cell * 4 + 2] = driftZ - slope.dz * follow;
       data[cell * 4 + 3] = 1;
     }
+  }
+  return { data, size };
+}
+
+// ── Source extension (U4-6 unit 1): displacement and
+// water velocity ────────────────────────────────────────
+
+/** The evolved spectrum's time derivative, dh(k, t)/dt:
+ *  with h(k, t) = A + B (A = h0(k) e^{iωt},
+ *  B = conj(h0(−k)) e^{−iωt}), the derivative is
+ *  iω(A − B). Written into `out` when its length
+ *  matches, else allocates. Inverting this spectrum
+ *  gives the height field's time derivative — the
+ *  surface's vertical velocity field. */
+export function oceanTimeDerivativeSpectrumAt(
+  spectrum: OceanSpectrum,
+  timeSeconds: number,
+  out?: Float32Array,
+): Float32Array {
+  const { size } = spectrum.params;
+  const spec = out && out.length === size * size * 2 ? out : new Float32Array(size * size * 2);
+  for (let j = 0; j < size; j++) {
+    for (let i = 0; i < size; i++) {
+      const cell = j * size + i;
+      const mi = i === 0 ? 0 : size - i;
+      const mj = j === 0 ? 0 : size - j;
+      const mirror = mj * size + mi;
+      const phase = spectrum.omega[cell] * timeSeconds;
+      const cos = Math.cos(phase);
+      const sin = Math.sin(phase);
+      const ar = spectrum.h0[cell * 2];
+      const ai = spectrum.h0[cell * 2 + 1];
+      const br = spectrum.h0[mirror * 2];
+      const bi = -spectrum.h0[mirror * 2 + 1];
+      // A = (ar + i·ai)(cos + i·sin); B = (br + i·bi)(cos − i·sin)
+      const aRe = ar * cos - ai * sin;
+      const aIm = ar * sin + ai * cos;
+      const bRe = br * cos + bi * sin;
+      const bIm = bi * cos - br * sin;
+      // iω(A − B) = −ω·Im(A−B) + i·ω·Re(A−B)
+      const w = spectrum.omega[cell];
+      spec[cell * 2] = -w * (aIm - bIm);
+      spec[cell * 2 + 1] = w * (aRe - bRe);
+    }
+  }
+  return spec;
+}
+
+/** Reusable work arrays for the source extension's
+ *  derivative fields (the displacement / water-velocity
+ *  supplies). Same discipline as OceanSupplyScratch:
+ *  held by the caller, passed back in, fully rewritten
+ *  by every supply; a size mismatch falls back to fresh
+ *  allocation. */
+export interface OceanDerivativeScratch {
+  size: number;
+  evolved: Float32Array;
+  deriv: Float32Array;
+  axisSpec: Float32Array;
+  fft: Fft2dScratch;
+  dispX: Float32Array;
+  dispZ: Float32Array;
+  velX: Float32Array;
+  velY: Float32Array;
+  velZ: Float32Array;
+  guidePacked: Float32Array;
+}
+
+export function createOceanDerivativeScratch(size: number): OceanDerivativeScratch {
+  return {
+    size,
+    evolved: new Float32Array(size * size * 2),
+    deriv: new Float32Array(size * size * 2),
+    axisSpec: new Float32Array(size * size * 2),
+    fft: createFft2dScratch(size),
+    dispX: new Float32Array(size * size),
+    dispZ: new Float32Array(size * size),
+    velX: new Float32Array(size * size),
+    velY: new Float32Array(size * size),
+    velZ: new Float32Array(size * size),
+    guidePacked: new Float32Array(size * size * 4),
+  };
+}
+
+const derivativeScratchFor = (
+  spectrum: OceanSpectrum,
+  scratch?: OceanDerivativeScratch,
+): OceanDerivativeScratch | undefined => {
+  const { size } = spectrum.params;
+  if (!scratch || scratch.size !== size) return undefined;
+  if (scratch.evolved.length !== size * size * 2 || scratch.deriv.length !== size * size * 2
+    || scratch.axisSpec.length !== size * size * 2
+    || scratch.dispX.length !== size * size || scratch.velX.length !== size * size
+    || scratch.guidePacked.length !== size * size * 4) {
+    return undefined;
+  }
+  return scratch;
+};
+
+/** Invert one axis spectrum built from a base spectrum
+ *  by the multiplier i·(k_axis/|k|): out = Re IFFT{
+ *  i·(k_axis/|k|)·base(k) }. The DC cell (|k| = 0) has
+ *  no direction and contributes 0. */
+function invertAxisSpectrum(
+  spectrum: OceanSpectrum,
+  base: Float32Array,
+  axis: 0 | 1,
+  scratch: OceanDerivativeScratch | undefined,
+  outField: Float32Array,
+): void {
+  const { size } = spectrum.params;
+  const spec = scratch ? scratch.axisSpec : new Float32Array(size * size * 2);
+  for (let cell = 0; cell < size * size; cell++) {
+    const kx = spectrum.kx[cell];
+    const kz = spectrum.kz[cell];
+    const k = Math.hypot(kx, kz);
+    if (k < 1e-6) {
+      spec[cell * 2] = 0;
+      spec[cell * 2 + 1] = 0;
+      continue;
+    }
+    const f = (axis === 0 ? kx : kz) / k;
+    // (a + bi)·(i·f) = (−b·f) + (a·f)i
+    spec[cell * 2] = -base[cell * 2 + 1] * f;
+    spec[cell * 2 + 1] = base[cell * 2] * f;
+  }
+  const spatial = fft2dInverse(spec, size, scratch?.fft);
+  for (let c = 0; c < size * size; c++) outField[c] = spatial[c * 2];
+}
+
+/** The sea surface's horizontal displacement field at
+ *  a time (world units): D_axis = Re IFFT{ i·(k_axis/|k|)
+ *  ·ĥ(k, t) }. This is the surface particles' Lagrangian
+ *  horizontal displacement for the deep-water sea the
+ *  spectrum describes: its time derivative is exactly
+ *  the water velocity field below (both are pinned
+ *  against finite differences of the height field by
+ *  the unit's dedicated test). Note the sign: this
+ *  code's evolution convention (h = h0·e^{+iωt} +
+ *  conj(h0(−k))·e^{−iωt}) makes the physical
+ *  displacement +i·k̂·ĥ; the modifier stage's
+ *  displacement (lib/gpgpuOceanModifier.ts) carries
+ *  the Tessendorf −i·k̂·ĥ transcription, so the two
+ *  differ by sign — the A/B agreement stage measures
+ *  that relation on this landed form. */
+export function oceanDisplacementFieldAt(
+  spectrum: OceanSpectrum,
+  timeSeconds: number,
+  scratch?: OceanDerivativeScratch,
+): { dispX: Float32Array; dispZ: Float32Array } {
+  const { size } = spectrum.params;
+  const reuse = derivativeScratchFor(spectrum, scratch);
+  const evolved = oceanEvolvedSpectrumAt(spectrum, timeSeconds, reuse?.evolved);
+  const dispX = reuse ? reuse.dispX : new Float32Array(size * size);
+  const dispZ = reuse ? reuse.dispZ : new Float32Array(size * size);
+  invertAxisSpectrum(spectrum, evolved, 0, reuse, dispX);
+  invertAxisSpectrum(spectrum, evolved, 1, reuse, dispZ);
+  return { dispX, dispZ };
+}
+
+/** The water velocity field at the surface plane
+ *  (depth 0), in world units per second: the horizontal
+ *  orbital velocity U_axis = Re IFFT{ i·(k_axis/|k|)
+ *  ·ḣ(k, t) } and the vertical velocity W = Re IFFT{
+ *  ḣ(k, t) } — the height field's time derivative.
+ *  For a single wave the horizontal velocity at a
+ *  crest points along the direction of travel with
+ *  magnitude ω·(crest height); the dedicated test pins
+ *  this against the measured crest motion (a +x
+ *  wavenumber's crest travels −x). */
+export function oceanWaterVelocityFieldAt(
+  spectrum: OceanSpectrum,
+  timeSeconds: number,
+  scratch?: OceanDerivativeScratch,
+): { velX: Float32Array; velY: Float32Array; velZ: Float32Array } {
+  const { size } = spectrum.params;
+  const reuse = derivativeScratchFor(spectrum, scratch);
+  const deriv = oceanTimeDerivativeSpectrumAt(spectrum, timeSeconds, reuse?.deriv);
+  const velX = reuse ? reuse.velX : new Float32Array(size * size);
+  const velY = reuse ? reuse.velY : new Float32Array(size * size);
+  const velZ = reuse ? reuse.velZ : new Float32Array(size * size);
+  invertAxisSpectrum(spectrum, deriv, 0, reuse, velX);
+  invertAxisSpectrum(spectrum, deriv, 1, reuse, velZ);
+  const spatial = fft2dInverse(deriv, size, reuse?.fft);
+  for (let c = 0; c < size * size; c++) velY[c] = spatial[c * 2];
+  return { velX, velY, velZ };
+}
+
+/** The horizontal displacement at a world (x, z),
+ *  wrapped over the patch (world units). Uses the
+ *  height mouth's addressing (sampleOceanHeight), so
+ *  every source field is sampled at the same place. */
+export function sampleOceanDisplacement(
+  disp: { dispX: Float32Array; dispZ: Float32Array },
+  size: number,
+  extent: number,
+  x: number,
+  z: number,
+): { x: number; z: number } {
+  return {
+    x: sampleOceanHeight(disp.dispX, size, extent, x, z),
+    z: sampleOceanHeight(disp.dispZ, size, extent, x, z),
+  };
+}
+
+/** The water velocity at the surface plane over a
+ *  world (x, z), wrapped over the patch (world units
+ *  per second). y is the vertical component. */
+export function sampleOceanWaterVelocity(
+  vel: { velX: Float32Array; velY: Float32Array; velZ: Float32Array },
+  size: number,
+  extent: number,
+  x: number,
+  z: number,
+): { x: number; y: number; z: number } {
+  return {
+    x: sampleOceanHeight(vel.velX, size, extent, x, z),
+    y: sampleOceanHeight(vel.velY, size, extent, x, z),
+    z: sampleOceanHeight(vel.velZ, size, extent, x, z),
+  };
+}
+
+/** The F12 guide field's texture data at a time: RGBA
+ *  per texel = (water velocity x, water velocity y,
+ *  water velocity z, height) — the true water velocity
+ *  of the source extension, NOT the surface-flow
+ *  approximation the stage-2 supply packs. The FLIP 3D
+ *  guide pass (components/gpgpuFlip3dPasses.ts) samples
+ *  this over the fluid domain with the patch's wrap.
+ *  Deterministic in (spectrum, time). */
+export function packOceanGuideTextureData(
+  spectrum: OceanSpectrum,
+  timeSeconds: number,
+  scratch?: OceanDerivativeScratch,
+): { data: Float32Array; size: number } {
+  const { size } = spectrum.params;
+  const reuse = derivativeScratchFor(spectrum, scratch);
+  const heights = oceanHeightFieldAt(spectrum, timeSeconds);
+  const vel = oceanWaterVelocityFieldAt(spectrum, timeSeconds, scratch);
+  const data = reuse ? reuse.guidePacked : new Float32Array(size * size * 4);
+  for (let cell = 0; cell < size * size; cell++) {
+    data[cell * 4] = vel.velX[cell];
+    data[cell * 4 + 1] = vel.velY[cell];
+    data[cell * 4 + 2] = vel.velZ[cell];
+    data[cell * 4 + 3] = heights[cell];
   }
   return { data, size };
 }

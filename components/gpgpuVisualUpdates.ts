@@ -20,7 +20,7 @@ import {
 import { ATTRACTOR_RING_Z_SHIFT } from '../lib/attractorSpace';
 import { tubeLayerAlphaB1 as tubeLayerAlpha, trailDrawCount } from '../lib/trailAlpha';
 import { fillGradientLutDataResolved, gradientStopsLutKey } from '../lib/kinetixGradients';
-import { splatAgeColorReachesSplats, splatGradReachesSplats } from '../lib/gpgpuColorRamp';
+import { splatAgeColorReachesSplats, splatGradReachesSplats, spriteImageColorReaches } from '../lib/gpgpuColorRamp';
 import { getGradImageTexture } from '../lib/gradImageTexture';
 import { resolveMapSourceTexture } from '../lib/terrainDerivedMaps';
 import { resolveMapSource } from '../lib/layerMask';
@@ -944,6 +944,15 @@ export function syncVisualUniforms(args: {
     const spriteState = getSpriteImageTexture(config.gpgpuSpriteImage);
     drawMat.uniforms.uSpriteImageTex.value = spriteState.texture;
     if (drawMat.uniforms.uSpriteImageReady) drawMat.uniforms.uSpriteImageReady.value = spriteState.ready;
+    // Sprite image colour (#486, C-7): the colour bake is
+    // bound and flagged ready only while the colour
+    // reaches (the colour master on — spriteImageColor
+    // Reaches in lib/gpgpuColorRamp.ts; this config is the
+    // master-resolved one and the master key survives
+    // resolution). With the master off the ready flag stays
+    // false and the sprite keeps the monochrome bake.
+    if (drawMat.uniforms.uSpriteImageColorTex) drawMat.uniforms.uSpriteImageColorTex.value = spriteState.colorTexture;
+    if (drawMat.uniforms.uSpriteImageColorReady) drawMat.uniforms.uSpriteImageColorReady.value = spriteImageColorReaches(config) && spriteState.colorReady;
     // Sprite sheet (Phase AD): sanitized through the same pure
     // normalizers the unit tests pin (lib/spriteSheet.ts).
     if (drawMat.uniforms.uSpriteSheetCols) drawMat.uniforms.uSpriteSheetCols.value = normalizeSpriteSheetDimension(config.gpgpuSpriteSheetCols);
@@ -1171,9 +1180,25 @@ export function syncVisualUniforms(args: {
       // one; the master key survives resolution), so master
       // off keeps the single tint — Phase A's rule.
       if (splatMat.uniforms.uSplatColorEnabled) splatMat.uniforms.uSplatColorEnabled.value = splatColumnsColorActive(config, splatColumns);
-      // The attribute colour drive is pool-indexed; it has
-      // no meaning for column instances and stays off here.
-      if (splatMat.uniforms.uAttrColorEnabled) splatMat.uniforms.uAttrColorEnabled.value = false;
+      // Attribute colour drive (U7-5 stage 1, #486 — the
+      // N-4 reach gap): the columns form now takes the same
+      // resolution as the pool form. The splat vertex reads
+      // uAttrTex at the instance's particle uv, so on column
+      // instances the attribute texture is read as a FIELD
+      // over the column set's texel space (the columns carry
+      // no per-instance attribute identity of their own);
+      // with the drive resolved inactive — the colour
+      // master off included — the write below keeps it off
+      // and the columns splat keeps its tint / DC colour.
+      const splatColumnsAttrTex = args.attrTexture ?? null;
+      const splatColumnsColorSlots = resolveAttrConsumers(config).colorActive
+        ? resolveAttrColorSlots(normalizeAttrNames(config.gpgpuAttrNames))
+        : null;
+      if (splatMat.uniforms.uAttrTex) splatMat.uniforms.uAttrTex.value = splatColumnsAttrTex;
+      if (splatMat.uniforms.uAttrColorEnabled) splatMat.uniforms.uAttrColorEnabled.value = !!splatColumnsAttrTex && !!splatColumnsColorSlots;
+      if (splatMat.uniforms.uAttrColorSlotR) splatMat.uniforms.uAttrColorSlotR.value = splatColumnsColorSlots ? splatColumnsColorSlots[0] : -1;
+      if (splatMat.uniforms.uAttrColorSlotG) splatMat.uniforms.uAttrColorSlotG.value = splatColumnsColorSlots ? splatColumnsColorSlots[1] : -1;
+      if (splatMat.uniforms.uAttrColorSlotB) splatMat.uniforms.uAttrColorSlotB.value = splatColumnsColorSlots ? splatColumnsColorSlots[2] : -1;
     } else {
       if (splatMat.uniforms.uSplatColorEnabled) splatMat.uniforms.uSplatColorEnabled.value = false;
       // Restore the baked parameter texture after a columns
@@ -1213,9 +1238,10 @@ export function syncVisualUniforms(args: {
     // Colour ramp expansion (gradient LUT + age colour on
     // the splat path): supplied for BOTH input forms; the
     // reachability resolution (lib/gpgpuColorRamp.ts) decides
-    // what engages — position drivers reach both forms, the
-    // life driver and the age colour reach only the pool
-    // form (the columns centre texture has no age supply,
+    // what engages — position / prism / noise drivers reach
+    // both forms, the life / velocity / blackbody drivers
+    // and the age colour reach only the pool form (the
+    // columns centre texture has no age or velocity supply,
     // and nothing is substituted for it). The LUT rebake
     // follows the points draw's key discipline, against
     // this material's own LUT texture.
@@ -1242,6 +1268,21 @@ export function syncVisualUniforms(args: {
           splatMat.uniforms.uGradImageScale.value = 1 / (2 * Math.max(config.gpgpuBounceRadius, 1));
         }
       }
+      // U7-5 stage 1 (#486) supplies, mirroring the points
+      // draw's own writes: the simulation velocity texture
+      // (velocity / blackbody — the reachability above
+      // keeps uGradEnabled off for them in the columns
+      // form, whose instances have no velocity), the
+      // gradient clock (prism) and the noise-field set
+      // (noise), resolved through the same clamps the
+      // points draw uses.
+      if (splatMat.uniforms.uVelTex) splatMat.uniforms.uVelTex.value = velTexture;
+      if (splatMat.uniforms.uGradTime) splatMat.uniforms.uGradTime.value = time;
+      if (splatMat.uniforms.uNoiseMapScale) splatMat.uniforms.uNoiseMapScale.value = clampNoiseMapScale(config.gpgpuNoiseMapScale);
+      if (splatMat.uniforms.uNoiseMapEvolve) splatMat.uniforms.uNoiseMapEvolve.value = clampNoiseMapEvolve(config.gpgpuNoiseMapEvolve);
+      if (splatMat.uniforms.uNoiseMapTime) splatMat.uniforms.uNoiseMapTime.value = time;
+      if (splatMat.uniforms.uNoiseMapKind) splatMat.uniforms.uNoiseMapKind.value = noiseMapKindIndex(normalizeNoiseMapKind(config.gpgpuNoiseMapKind));
+      if (splatMat.uniforms.uNoiseMapOctaves) splatMat.uniforms.uNoiseMapOctaves.value = clampNoiseMapOctaves(config.gpgpuNoiseMapOctaves);
     }
     if (splatMat.uniforms.uAgeColorEnabled) {
       splatMat.uniforms.uAgeColorEnabled.value = splatAgeColorReachesSplats(config, splatColumnsActive);

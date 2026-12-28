@@ -48,13 +48,15 @@ import { useWakeLock } from '../lib/useWakeLock';
 import { nextTabIndex, progressAria } from '../lib/a11yShell';
 import { MACRO_DEFINITIONS, buildMacroPatch, formatParticleCount, getMacroState } from '../lib/macroControls';
 import { NOTE_GUIDE_URL } from '../lib/noteBacklinks';
-import { PresetShelf, ShelfFavorites } from './controlPanelPlayTab';
+import { PLAY_SECTIONS, PresetShelf, ShelfFavorites } from './controlPanelPlayTab';
+import type { PlaySectionCategory, PlaySectionDescriptor } from './controlPanelPlayTab';
+import { useHomeFieldEnabled } from '../lib/homeFieldStore';
 import { ShelfPreviewFrame } from './controlPanelShelfPreview';
 import type { GeneratedPresetEntry } from '../lib/generatedCollection';
 import { ControlPanelUserPresets } from './controlPanelUserPresets';
 import type { UseUserPresetsResult } from '../lib/useUserPresets';
 import { summarizeExecutionEngines } from '../lib/executionDiagnostics';
-import { recordRecentItem } from '../lib/recentItems';
+import { loadRecentItems, recordRecentItem } from '../lib/recentItems';
 import { hudZoomPercent, publishHud } from '../lib/hudState';
 import { CAMERA_DISTANCE_MAX, CAMERA_DISTANCE_MIN } from '../lib/appStateConfigNormalization';
 import { getCaptureExportOptions, setCaptureExportOptions } from './sceneCapture';
@@ -1334,6 +1336,149 @@ export const ControlPanelTransportBar: React.FC<{
  * TransportStreamHost, mounted by the layout root, and the shelf
  * holds no stream state and receives no renderer ref.)
  */
+const HOME_FIELD_CATEGORIES: { id: PlaySectionCategory; labelId: UiStringId }[] = [
+  { id: 'perform', labelId: 'home.categoryPerform' },
+  { id: 'edit', labelId: 'home.categoryEdit' },
+  { id: 'create', labelId: 'home.categoryCreate' },
+  { id: 'output', labelId: 'home.categoryOutput' },
+];
+
+/** Unit #485 (H-4): how many section records the field's
+ *  よく使う row shows at most (brief §4-5). */
+const HOME_FIELD_RECENT_LIMIT = 6;
+
+/**
+ * Unit #485 (H-4): the section records in the shared recent-items
+ * list, resolved against the section list. Ids the list no longer
+ * holds are hidden here (they stay in storage; the count is taken
+ * after dropping them), and the rows are the descriptors
+ * themselves — the name shown always comes from PLAY_SECTIONS,
+ * never from the label captured at record time, so the rows
+ * follow the UI language.
+ */
+const deriveHomeFieldRecentSections = (): PlaySectionDescriptor[] => {
+  const out: PlaySectionDescriptor[] = [];
+  for (const item of loadRecentItems()) {
+    if (item.kind !== 'section') continue;
+    const section = PLAY_SECTIONS.find((entry) => entry.id === item.id);
+    if (section) out.push(section);
+    if (out.length >= HOME_FIELD_RECENT_LIMIT) break;
+  }
+  return out;
+};
+
+/**
+ * Unit #482 (H-1): the shelf's Home field — a text-only index of
+ * the Play tab's sections, sitting between the shelf's heading row
+ * and its tab row (connection point A), outside the scroll area, so
+ * it shows on every shelf tab and never scrolls away. The sections
+ * come from the shared descriptor list in controlPanelPlayTab
+ * (案A): the field and the sheet read the same array, so the two
+ * can never drift.
+ *
+ * Form (brief §1 / §2-1): the category row reuses TextSeg (a
+ * single-choice row: underline + weight + aria-pressed, exactly
+ * the category row's meaning). The section row is a new text-only
+ * row in the same look — TextSeg itself never wraps and always
+ * carries a selection, neither of which fits section names — so
+ * names wrap, with no box, fill or accent colour. Names are plain
+ * text unless the open-section receiver is passed (案乙): with no
+ * receiver a name is not a button and not a keyboard stop; H-2
+ * (#483) wires the receiver, and a button's accessible name is the
+ * section's full heading text (aria-label), not the short name it
+ * shows.
+ *
+ * Unit #485 (H-4): the category row gains a fifth, different-kind
+ * row — よく使う — listing the sections most recently opened from
+ * this field (lib/recentItems kind 'section', in the shared
+ * 12-item list). Its rows take the same text-only form as the
+ * category rows and report through the same receiver.
+ *
+ * Visibility is the settings S1 switch (lib/homeFieldStore,
+ * browser storage only, default off): ControlPanelShelf renders
+ * this component only when the switch is on, so with the switch
+ * off the shelf renders exactly what it rendered before this unit.
+ */
+export const ControlPanelHomeField: React.FC<{
+  /** 案乙 receiver: when passed, section names become buttons
+   *  reporting their section id; when absent, plain text. */
+  onOpenSection?: (sectionId: string) => void;
+}> = ({ onOpenSection }) => {
+  const t = useT();
+  // The selected category is transient screen state, like the
+  // shelf's own tab choice: never persisted. The first category
+  // shown is 演奏 (perform), per the brief.
+  const [category, setCategory] = React.useState<PlaySectionCategory>('perform');
+  // Unit #485 (H-4): the よく使う row is a separate transient
+  // selection layered over the four categories. Its rows come
+  // from a snapshot of the section records, taken when the field
+  // mounts and re-taken whenever the row selection changes: a
+  // click never reorders the row under the pointer — the new
+  // order shows the next time the field opens or a row is
+  // re-selected (brief §4-6).
+  const [showRecent, setShowRecent] = React.useState(false);
+  const [recentSections, setRecentSections] = React.useState<PlaySectionDescriptor[]>(deriveHomeFieldRecentSections);
+  const handleRowChange = (value: string) => {
+    setRecentSections(deriveHomeFieldRecentSections());
+    if (value === 'recent') {
+      setShowRecent(true);
+    } else {
+      setShowRecent(false);
+      setCategory(value as PlaySectionCategory);
+    }
+  };
+  const sections = PLAY_SECTIONS.filter((section) => section.category === category);
+  const renderSectionRow = (section: PlaySectionDescriptor) => (
+    onOpenSection ? (
+      <button
+        key={section.id}
+        type="button"
+        data-testid={`home-field-section-${section.id}`}
+        onClick={() => onOpenSection(section.id)}
+        aria-label={t(section.titleId)}
+        title={t(section.titleId)}
+        className="px-1 py-1 text-[11px] tracking-wider text-white/45 transition-colors hover:text-white/85"
+      >
+        {section.shortName}
+      </button>
+    ) : (
+      <span
+        key={section.id}
+        data-testid={`home-field-section-${section.id}`}
+        title={t(section.titleId)}
+        className="px-1 py-1 text-[11px] tracking-wider text-white/55"
+      >
+        {section.shortName}
+      </span>
+    )
+  );
+  return (
+    <div className="shrink-0 border-b border-white/10 px-4 py-1.5" role="group" aria-label={t('home.fieldLabel')}>
+      <TextSeg
+        options={[
+          ...HOME_FIELD_CATEGORIES.map((entry) => ({ value: entry.id as string, label: t(entry.labelId) })),
+          { value: 'recent', label: t('home.categoryFrequent') },
+        ]}
+        value={showRecent ? 'recent' : category}
+        onChange={handleRowChange}
+      />
+      {showRecent ? (
+        recentSections.length === 0 ? (
+          <p className="px-1 py-1 text-[11px] leading-relaxed text-white/40">{t('home.recentEmpty')}</p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
+            {recentSections.map(renderSectionRow)}
+          </div>
+        )
+      ) : (
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
+          {sections.map(renderSectionRow)}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const ControlPanelShelf: React.FC<{
   activePresetId: string | null;
   faded: boolean;
@@ -1363,6 +1508,10 @@ export const ControlPanelShelf: React.FC<{
   /** STREAM-RELOCATE-TO-BAND (#310): no renderer ref — the shelf
    *  no longer owns the canvas stream state (TransportStreamHost
    *  does), retiring the STREAM-WIDGET-SHELF (2026-12-10) prop. */
+  /** Unit #482 (H-1): receiver for the Home field's section names
+   *  (案乙). Optional: without it the names are plain text and not
+   *  keyboard stops. H-2 wires the actual section opening. */
+  onOpenHomeSection?: (sectionId: string) => void;
 }> = ({
   activePresetId,
   faded,
@@ -1382,6 +1531,7 @@ export const ControlPanelShelf: React.FC<{
   onApplyMode,
   onApplyMacro,
   onSave,
+  onOpenHomeSection,
 }) => {
   // UI prototype stage 9 / item 2: Save Image is disabled while a PT
   // export runs, as it was in the export view (same progress event).
@@ -1409,6 +1559,11 @@ export const ControlPanelShelf: React.FC<{
   // tab choice is transient UI state; nothing is persisted and no
   // config key is involved.
   const [shelfTab, setShelfTab] = React.useState<'favorites' | 'presets' | 'user'>('favorites');
+  // Unit #482 (H-1): the Home field's S1 switch (browser storage,
+  // default off). Read here — with the other state, before the
+  // stowed early return — so the hook order is stable; the field
+  // itself renders only in the open branch, below the heading row.
+  const homeFieldEnabled = useHomeFieldEnabled();
   // D-06 idea 4: hover preview for the preset shelf. The state lives
   // here, on the panel side, because the preview frame sits in the
   // panel's fixed header zone (below the tab bar, OUTSIDE the
@@ -1485,6 +1640,11 @@ export const ControlPanelShelf: React.FC<{
         <EdgePinButton testid="shelf-pin" pinned={pinned} onToggle={onTogglePin} />
         <EdgeCloseButton testid="shelf-close" direction="right" onClose={onClose} title={t('chrome.collapseShelf')} />
       </div>
+      {/* Unit #482 (H-1): the Home field at connection point A —
+          between the heading row and the tab row, outside the
+          scroll area. Rendered only when the S1 switch is on; with
+          it off the shelf's output is unchanged. */}
+      {homeFieldEnabled && <ControlPanelHomeField onOpenSection={onOpenHomeSection} />}
       <div className="flex shrink-0 items-center gap-1 border-b border-white/10 px-4 py-1.5">
         {/* R6 F-07: only the tabs live inside the tablist (arrow keys /
             Home / End move between them, roving tabindex); the Save

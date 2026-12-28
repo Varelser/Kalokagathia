@@ -11,7 +11,7 @@
 
 import type { UiStringId } from './uiStrings';
 
-export type EnvGroupId = 's1' | 's2' | 's3' | 'b4' | 'b5' | 'b6' | 'b7' | 'b8' | 'b9' | 'b10' | 'b11' | 'b12' | 'b13' | 'b14' | 'b15' | 'b16' | 'b17';
+export type EnvGroupId = 's1' | 's2' | 's3' | 'b4' | 'b5' | 'b6' | 'b7' | 'b8' | 'b9' | 'b10' | 'b11' | 'b12' | 'b13' | 'b14' | 'b15' | 'b16' | 'b17' | 'b18';
 
 export interface EnvRowDef {
   /** data-settings-anchor on the page; also the search result anchor */
@@ -36,6 +36,10 @@ export const ENV_ROWS: EnvRowDef[] = [
   { anchor: 'env-monochrome', group: 's1', labelId: 'settings.monoLabel', aliases: ['白黒', 'モノクロ', 'grayscale', 'グレースケール', 'binary', '二値'], configKey: null },
   { anchor: 'env-language', group: 's1', labelId: 'settings.languageLabel', aliases: ['言語', 'language', '日本語', 'english', '英語'], configKey: null },
   { anchor: 'env-density', group: 's1', labelId: 'settings.densityLabel', aliases: ['密度', 'compact', 'comfortable', 'コンパクト', '余白', 'spacing'], configKey: null },
+  // H-1 (#482, 2026-12-23): the shelf Home field's visibility
+  // switch. Its value is the browser-storage key in
+  // lib/homeFieldStore, not a config key, so the row is non-config.
+  { anchor: 'env-homeField', group: 's1', labelId: 'settings.homeFieldLabel', aliases: ['home', 'ホーム', 'field', '欄', 'shelf', '棚', 'sections', '節'], configKey: null },
   { anchor: 'env-workspaces', group: 's1', labelId: 'settings.workspacesHeading', aliases: ['ワークスペース', 'workspace', '作業環境', '環境の保存'], configKey: null },
   // S2 — export defaults
   { anchor: 'env-exportScale', group: 's2', labelId: 'settings.exportScaleLabel', aliases: ['解像度', 'resolution', '倍率'], configKey: 'exportScale' },
@@ -106,6 +110,10 @@ export const ENV_ROWS: EnvRowDef[] = [
   // the runtime (components/useAppSceneTemporalConfig.ts) — and
   // the pane edits several keys, so the row is non-config)
   { anchor: 'env-modulation', group: 'b17', labelId: 'play.stage.modTitle', aliases: ['modulation', 'モジュレーション', 'LFO', 'ルーティング'], configKey: null },
+  // B18 — app updates (#493, 2026-12-23: the 「アップデートと機能」
+  // pane. Entries are data in lib/appUpdateNotes, read by the pane;
+  // there is no config key, so the row is non-config)
+  { anchor: 'env-appUpdates', group: 'b18', labelId: 'settings.b18Title', aliases: ['アップデート', '更新', 'update', 'updates', '新機能', 'features', 'changelog', '変更履歴'], configKey: null },
 ];
 
 export const ENV_ROW_BY_ANCHOR: Map<string, EnvRowDef> = new Map(ENV_ROWS.map((row) => [row.anchor, row]));

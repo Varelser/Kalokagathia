@@ -96,18 +96,29 @@ const digest = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex
 // 2026-12-23 に再記録（#480 着地窓: 新規キー gpgpuNBodyTreeMode 既定 false が
 // 全プリセットの config へ入ったため。件数と SEQUENCES 側は不変。再実測は
 // 着地窓の組成形で本テストと同じ読み込み方式のプローブによる）。
+// 2026-12-23 に再記録（U4-3a 実施形: 新規キー gpgpuFlip3dExtendedResolutionEnabled
+// 既定 false が全プリセットの config へ入ったため。件数と SEQUENCES 側は不変。
+// 再実測は実施形で本テストと同じ読み込み方式のプローブによる。同プローブの
+// 生成結果 JSON の土台との差分は、新規キーの追加行 201 件のみ（他の差分行・
+// 削除行は 0 件）であることを確認した）。
+// 2026-12-24 に再記録（#502 U4-6 第2単位 実施形: 新規キー3件
+// gpgpuOceanModifierEnabled 既定 false／gpgpuOceanChop 既定 1／
+// gpgpuOceanTimeScale 既定 1 が全プリセットの config へ入ったため。件数と
+// SEQUENCES 側は不変。再実測は実施形で本テストと同じ読み込み方式の
+// プローブによる。同プローブで、新規キー3件を除去した実施形の生成結果が
+// 土台のピンと全件一致することも確認した）。
 const EXPECTED = {
-  OPERATOR_STARTER_PRESETS: [160, 'dc3dd0a8da9318755b00aa2224bda1413607be2e1e04acbb94376afff056467d'],
+  OPERATOR_STARTER_PRESETS: [160, '723929aca21ff6b3f47485fb6fa4575e243194d30666d13af78199e7a3a78933'],
   OPERATOR_STARTER_SEQUENCES: [160, '2b065fbd9b16b70a1f36b376f9f501bcc864b6b6c15bbc6237b902010bbee698'],
-  OPERATOR_COMBO_PRESETS: [5, 'b79edd5fdebc7d9ac91ebcea53ec0f30f3bceda5b8ce21eed487b04c8e204a32'],
+  OPERATOR_COMBO_PRESETS: [5, 'cbb6e55122cb5259e67499e26c2a34e6cd01361a0ecdb46cab25cbccd97b7e95'],
   OPERATOR_COMBO_SEQUENCES: [5, 'eac1a7c5c43242648be47a2c849c890ebe06d082d34c656b5404369b195adfd1'],
-  OPERATOR_DEDICATED_AXIS_PRESETS: [6, 'be1747152bcbf81d9220cbe43cf970b76a7a11e1bef0b055f089c448968809c0'],
+  OPERATOR_DEDICATED_AXIS_PRESETS: [6, 'f217ab6762240a68ec307acb14b3691eb58433df6a147d7caa4de70211714dc0'],
   OPERATOR_DEDICATED_AXIS_SEQUENCES: [6, '8cfd110a717fd835e82a7c595ffcfeae51e8e89d74a905a72824a0b3fb170a7c'],
-  OPERATOR_DEDICATED_SUBAXIS_PRESETS: [12, '0d8c0be9b42e256961cc258765bf54fa66aa10f516a0350001b33988a98e0ef4'],
+  OPERATOR_DEDICATED_SUBAXIS_PRESETS: [12, 'a13635e43b0c8e8661079d6b6de346212a2ffc3165ac1ac8e4b373fc09f78f33'],
   OPERATOR_DEDICATED_SUBAXIS_SEQUENCES: [12, '58628c7174590d3642fe40c27a6e6cb8a4210e85329f0cb6cfd690fa6c690960'],
-  OPERATOR_COLLISION_REVIEW_PRESETS: [6, '677f060ded9b5619b674dac4439efeb2c76d419f0c5401d85fcf7d5fd6e0b270'],
+  OPERATOR_COLLISION_REVIEW_PRESETS: [6, '6cdfaf04c3eab29e98f7871c3c42af9dc89cdaa69b18f56ffcbe30dc55a7d03e'],
   OPERATOR_COLLISION_REVIEW_SEQUENCES: [6, '43d027f791e13c73ed4aa801f08dc0b13f88c715b2168b2eaeeb216ec01f037c'],
-  OPERATOR_ATLAS_STACK_PRESETS: [12, '88cb618140cdc36d9377dcacfb18f7abb5e62ba84234a4933fdc08c2ff0c8cac'],
+  OPERATOR_ATLAS_STACK_PRESETS: [12, 'd37f96896befca79758135d1f541f233d5d8bb05842792692a0731f5b3619d85'],
   OPERATOR_ATLAS_STACK_SEQUENCES: [12, '1f2eba6351b3ef76822822d8a91dfb5c5819b0ed41fcfde189c16b1e1842cfcf'],
 };
 

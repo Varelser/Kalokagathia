@@ -244,13 +244,19 @@ const PYRO_VOLUME_GRAD_UNIFORM = /* glsl */ `uniform sampler2D uGradLut;
 // LUT input is the sample's temperature over the shader's
 // own temperature saturation (3.0, the temperature term's
 // clamp), so the ramp spans exactly the range the legacy
-// temperature term saturates over.
+// temperature term saturates over. U7-5 stage 1 (#486,
+// determination C-6) adds the burned-amount component
+// (s.a) to the drive on the same saturation scale: while
+// the species solver is off, s.a stays 0 by construction
+// (the grid solver writes it on species steps only), so
+// the drive falls back to temperature alone — exactly
+// the pre-#486 form.
 `;
 
 const PYRO_VOLUME_SAMPLE_COLOR_STOCK = /* glsl */ `      vec3 sampleColor = uColor * (0.35 + 0.65 * shade * phaseHG)
         + uColor * min(s.g * fade, 3.0) * uPyroTempAmount;`;
 
-const PYRO_VOLUME_SAMPLE_COLOR_GRAD = /* glsl */ `      vec3 pyroBase = texture2D(uGradLut, vec2(clamp(s.g * fade / 3.0, 0.0, 1.0), 0.5)).rgb;
+const PYRO_VOLUME_SAMPLE_COLOR_GRAD = /* glsl */ `      vec3 pyroBase = texture2D(uGradLut, vec2(clamp((s.g + s.a) * fade / 3.0, 0.0, 1.0), 0.5)).rgb;
       vec3 sampleColor = pyroBase * (0.35 + 0.65 * shade * phaseHG)
         + uColor * min(s.g * fade, 3.0) * uPyroTempAmount;`;
 

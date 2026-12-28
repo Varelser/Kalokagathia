@@ -263,14 +263,29 @@ const APP_LINE_GATED = 'vel += mVec * uParticleLifeMeanderAmount * uDelta * 30.0
   check("7 an 'all' gate never restricts meander (unmatched loses the G10 five only)",
     hasBit(allMiss.mask, 16384) && allMiss.mask === 24351 - 31, String(allMiss.mask));
   const frag = buildRuleEvalFragment([rule('x', { type: 'force-gate', force: 'meander' })], OPTS);
-  check('7 REP fragment: fgMeander starts denied for a restricted meander, mask term present',
-    typeof frag === 'string' && frag.includes('float fgMeander = 0.0;') && frag.includes('fgMeander * 16384.0'));
+  // U7-1 EVENT-SCOPE migration (2026-12-24, unit 497): the
+  // gate locals are the S-1 scoped form — per-force scope
+  // / permit accumulators resolved into the permit local
+  // after the rule blocks. "Starts denied / permitted" is
+  // now a property of the resolution line, not an initial
+  // value; the mask terms are unchanged.
+  check('7 REP fragment: fgMeander resolves denied for a restricted meander, mask term present',
+    typeof frag === 'string'
+    && frag.includes('float fgScopeMeander = 0.0;')
+    && frag.includes('float fgPermitMeander = 0.0;')
+    && frag.includes('float fgMeander = (fgScopeMeander > 0.5 && fgPermitMeander < 0.5) ? 0.0 : 1.0;')
+    && frag.includes('fgMeander * 16384.0'));
   const fragOpen = buildRuleEvalFragment([rule('x', { type: 'force-gate', force: 'gravity' })], OPTS);
-  check('7 REP fragment: fgMeander starts permitted when no rule names meander',
-    typeof fragOpen === 'string' && fragOpen.includes('float fgMeander = 1.0;'));
+  check('7 REP fragment: fgMeander resolves permitted when no rule names meander',
+    typeof fragOpen === 'string'
+    && fragOpen.includes('float fgMeander = (fgScopeMeander > 0.5 && fgPermitMeander < 0.5) ? 0.0 : 1.0;'));
   const wgsl = buildRuleEvalWgsl([rule('x', { type: 'force-gate', force: 'meander' })], OPTS);
-  check('7 WGSL twin: var fgMeander init + identical mask term',
-    typeof wgsl === 'string' && wgsl.includes('var fgMeander = 0.0;') && wgsl.includes('fgMeander * 16384.0'));
+  check('7 WGSL twin: scoped fgMeander accumulators + identical mask term',
+    typeof wgsl === 'string'
+    && wgsl.includes('var fgScopeMeander = 0.0;')
+    && wgsl.includes('var fgPermitMeander = 0.0;')
+    && wgsl.includes('let fgMeander = select(1.0, 0.0, (fgScopeMeander > 0.5) && (fgPermitMeander < 0.5));')
+    && wgsl.includes('fgMeander * 16384.0'));
   check('7 a meander gate rule is WGSL-coverable',
     liveRulesWgslCoverable([rule('x', { type: 'force-gate', force: 'meander' })], OPTS) === true);
 }

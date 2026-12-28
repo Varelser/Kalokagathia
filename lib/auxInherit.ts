@@ -30,6 +30,7 @@
 import type { ParticleConfig } from '../types';
 import { attrSpeciesValue } from './gpgpuAttributes';
 import { auxLevelMode } from './auxChain';
+import { attrDefinitionSlotSpans, type AttrDefinition } from './gpgpuAttrDefs';
 
 export type AuxInheritConfig = Pick<
   ParticleConfig,
@@ -290,6 +291,31 @@ export function auxInheritFromMain(
  */
 export function auxInheritFromParent(parent: AuxInheritTexel): AuxInheritTexel {
   return [parent[0], parent[1], parent[2], parent[3]];
+}
+
+/**
+ * U7-2 stage 1: the definitions whose values ride this
+ * inheritance. The inheritance texel copies the parent's
+ * attribute slots 0/1/2 verbatim — and the texture it reads
+ * (simAttrTex) is the attribute bake AFTER the definition
+ * application (applyAttrDefinitionsToBake runs inside the
+ * bake, before every consumer), so a definition-based
+ * attribute inherits by exactly the slot rule above, with
+ * no definition-specific path: a definition whose span
+ * intersects slots 0..2 has those components carried to
+ * children (a vector starting at slot 2 carries only its
+ * first component — the texel has three channels). The
+ * chain write then propagates the texel verbatim, so the
+ * carried components reach grandchildren unchanged.
+ */
+export function auxInheritedAttrDefinitions(
+  defs: readonly AttrDefinition[],
+): AttrDefinition[] {
+  const spans = attrDefinitionSlotSpans(defs);
+  return defs.filter((_, i) => {
+    const span = spans[i];
+    return span !== null && span !== undefined && span.start <= 2;
+  });
 }
 
 /**

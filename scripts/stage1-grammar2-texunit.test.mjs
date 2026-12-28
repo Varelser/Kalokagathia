@@ -96,9 +96,9 @@ for (const opts of OPTION_SETS) {
   }
 }
 check('1c velocity live delta is +0 samplers for every option set', netZero, netDetail);
-check('1d stock position is 10, live position is 11 (REP texture only)',
+check('1d stock position is 10, live position is 12 (REP texture + split confirmation texture; re-pinned 2026-12-24 #501 — the split reservation gate added uSplitKillTex to the live variant, inert while the gate is off)',
   samplerCount(SIM_POS_FRAG) === 10
-  && samplerCount(buildPositionFragment({ particleRulesLive: true })) === 11,
+  && samplerCount(buildPositionFragment({ particleRulesLive: true })) === 12,
   `${samplerCount(SIM_POS_FRAG)} / ${samplerCount(buildPositionFragment({ particleRulesLive: true }))}`);
 const posAllLive = buildPositionFragment({
   grainsProjection: true, grainsCellSort: true, particleRules: true, particleRulesLive: true,

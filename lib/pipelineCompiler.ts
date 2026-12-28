@@ -99,10 +99,17 @@ import {
   type PipelineSimZoneCompileResult,
 } from './pipelineSimZone';
 import {
+  collectPipelineSimComposition,
+  type PipelineSimCompositionResult,
+} from './pipelineSimComposition';
+import {
+  liveRuleConditionVariables,
+  liveRuleStateScope,
   validateLiveParticleRule,
   type LiveParticleRule,
   type LiveParticleRuleAction,
 } from './gpgpuParticleRulesLive';
+import { compileExpression } from './expression';
 import {
   isDefaultGpgpuForceOrder,
   normalizeGpgpuForceOrder,
@@ -116,6 +123,7 @@ import {
 } from './gpgpuAttributes';
 import { DENSITY_VAR_NAME } from './gpgpuDensity';
 import {
+  aggregateVarName,
   collectPipelineAggregateBindings,
   type PipelineAggregateBinding,
 } from './pipelineAggregateSupply';
@@ -243,6 +251,7 @@ export function synthesizePipelineCondition(
   nodeId: string,
   seen: ReadonlySet<string> = new Set(),
   staticValues?: ReadonlyMap<string, PipelineStaticValue>,
+  report?: (nodeId: string, reason: string) => void,
 ): string | null {
   if (seen.has(nodeId)) return null;
   const node = graph.nodes.find((n) => n.id === nodeId);
@@ -255,12 +264,37 @@ export function synthesizePipelineCondition(
     for (const edge of incomingEdges(graph, nodeId)) {
       const source = graph.nodes.find((n) => n.id === edge.from);
       if (!source || !CONDITION_SOURCE_KINDS.has(source.kind)) continue;
-      const text = synthesizePipelineCondition(graph, source.id, nextSeen, staticValues);
+      const text = synthesizePipelineCondition(graph, source.id, nextSeen, staticValues, report);
       if (text !== null) inputs.push(text);
     }
     if (inputs.length === 0) return null;
     return lowerLogicNodeToExpression(node.kind, inputs);
   }
+
+  // Wired value operand for the math-* / map-range cases
+  // (U7-1 EVENT-SCOPE, completion condition 6): a wired
+  // input (matched by port) synthesized recursively, a
+  // folded static scalar, or the node's own param (a
+  // string param is an expression fragment, a number
+  // param a literal). Mirrors the sim-zone synthesis in
+  // lib/pipelineSimZone.ts.
+  const operand = (ports: readonly string[], paramName: string): string | null => {
+    for (const edge of incomingEdges(graph, nodeId)) {
+      if (!ports.includes(edge.toPort ?? ports[0])) continue;
+      const src = graph.nodes.find((n) => n.id === edge.from);
+      if (!src || !CONDITION_SOURCE_KINDS.has(src.kind)) continue;
+      const text = synthesizePipelineCondition(graph, src.id, nextSeen, staticValues, report);
+      if (text !== null) return text;
+      if (staticValues) {
+        const v = staticValues.get(edge.from);
+        if (v && v.type === 'scalar') return fmtNum(v.value);
+      }
+    }
+    const p = params[paramName];
+    if (typeof p === 'string' && p.length > 0) return p;
+    if (typeof p === 'number') return fmtNum(p);
+    return null;
+  };
 
   if (typeof params.expr === 'string') return params.expr;
 
@@ -368,9 +402,184 @@ export function synthesizePipelineCondition(
       if (outSpan === 0) return fmtNum(form.outputMin);
       return `(${fmtNum(form.outputMin)} + ${fmtNum(outSpan)} * (${yExpr}))`;
     }
+    // U7-1 EVENT-SCOPE (completion condition 6): the kinds
+    // below were listed as condition sources but had no
+    // synthesis case, so wiring one into a condition
+    // silently produced an empty (always-true) condition —
+    // the T-1 / K-8 divergence recorded by Duet 249. The
+    // representable kinds now synthesize; the rest report
+    // `condition-not-representable` instead of vanishing.
+    case 'group-aggregate':
+      // WP28 stage 3 binds this node's value to the live
+      // variable agg_<nodeId> (pipelineAggregateSupply).
+      return aggregateVarName(node.id);
+    case 'slot-read': {
+      if (typeof params.slot === 'number' && Number.isFinite(params.slot)) {
+        return `slot${Math.max(0, Math.min(7, Math.round(params.slot)))}`;
+      }
+      const name = typeof params.slotName === 'string' ? params.slotName
+        : typeof params.name === 'string' ? params.name : '';
+      return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
+    }
+    case 'channel-read': {
+      const name = typeof params.channel === 'string' ? params.channel
+        : typeof params.name === 'string' ? params.name
+        : typeof params.slotName === 'string' ? params.slotName : '';
+      return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
+    }
+    case 'math-add':
+    case 'math-sub':
+    case 'math-mul':
+    case 'math-div': {
+      const a = operand(['a'], 'a');
+      const b = operand(['b'], 'b');
+      if (a === null || b === null) return null;
+      const op = node.kind === 'math-add' ? '+'
+        : node.kind === 'math-sub' ? '-'
+        : node.kind === 'math-mul' ? '*' : '/';
+      return `(${a} ${op} ${b})`;
+    }
+    case 'math-mod':
+    case 'math-pow':
+    case 'math-min':
+    case 'math-max': {
+      const a = operand(['a'], 'a');
+      const b = operand(['b'], 'b');
+      if (a === null || b === null) return null;
+      return `${node.kind.slice('math-'.length)}(${a}, ${b})`;
+    }
+    case 'math-neg': {
+      const a = operand(['a', 'value'], 'a');
+      return a === null ? null : `(-(${a}))`;
+    }
+    case 'math-func': {
+      const fn = typeof params.fn === 'string' ? params.fn
+        : typeof params.func === 'string' ? params.func
+        : typeof params.op === 'string' ? params.op : 'abs';
+      const a = operand(['a', 'value'], 'a');
+      if (a === null) return null;
+      const b = operand(['b'], 'b');
+      return b !== null ? `${fn}(${a}, ${b})` : `${fn}(${a})`;
+    }
+    case 'math-clamp': {
+      const v = operand(['value'], 'value');
+      const lo = operand(['low'], 'low') ?? '0';
+      const hi = operand(['high'], 'high') ?? '1';
+      return v === null ? null : `clamp(${v}, ${lo}, ${hi})`;
+    }
+    case 'math-lerp': {
+      const a = operand(['a'], 'a');
+      const b = operand(['b'], 'b');
+      const t = operand(['t'], 't');
+      if (a === null || b === null || t === null) return null;
+      return `lerp(${a}, ${b}, ${t})`;
+    }
+    case 'math-smoothstep': {
+      const e0 = operand(['edge0'], 'edge0');
+      const e1 = operand(['edge1'], 'edge1');
+      const x = operand(['x', 'value'], 'x');
+      if (e0 === null || e1 === null || x === null) return null;
+      return `smoothstep(${e0}, ${e1}, ${x})`;
+    }
+    case 'math-ternary': {
+      const c = operand(['cond', 'condition'], 'cond');
+      const a = operand(['a', 'then'], 'a');
+      const b = operand(['b', 'else'], 'b');
+      if (c === null || a === null || b === null) return null;
+      return `((${c}) != 0 ? ${a} : ${b})`;
+    }
+    case 'saturate': {
+      const v = operand(['value'], 'value');
+      return v === null ? null : `clamp(${v}, 0, 1)`;
+    }
+    case 'map-range': {
+      const v = operand(['value'], 'value');
+      if (v === null) return null;
+      const inMin = typeof params.inMin === 'number' ? params.inMin : 0;
+      const inMax = typeof params.inMax === 'number' ? params.inMax : 1;
+      const outMin = typeof params.outMin === 'number' ? params.outMin : 0;
+      const outMax = typeof params.outMax === 'number' ? params.outMax : 1;
+      const span = inMax - inMin;
+      if (span === 0) return fmtNum(outMin);
+      return `(${fmtNum(outMin)} + (${fmtNum(outMax - outMin)}) * (((${v}) - ${fmtNum(inMin)}) / ${fmtNum(span)}))`;
+    }
+    case 'quantize': {
+      const v = operand(['value'], 'value');
+      const step = typeof params.step === 'number' && params.step !== 0 ? params.step : 1;
+      return v === null ? null : `(floor((${v}) / ${fmtNum(step)}) * ${fmtNum(step)})`;
+    }
+    case 'group-is':
+    case 'prev':
+    case 'data-match':
+      // Not representable in the condition grammar:
+      // group-is names a group membership (no condition
+      // variable carries it — S-5 keeps group storage
+      // independent of the state the grammar reads), prev
+      // names a previous value (no read-back exists
+      // outside the state snapshot), data-match yields a
+      // group of pairs, not a Bool. Report, never drop.
+      if (report) report(node.id, 'condition-not-representable');
+      return null;
     default:
       return null;
   }
+}
+
+/**
+ * The wired condition text for a node ('' = no wired
+ * condition). U7-1 EVENT-SCOPE (completion condition 6):
+ * EVERY wired candidate is consumed — the candidates are
+ * AND-combined in edge document order. The pre-fix form
+ * used only the first synthesisable candidate and
+ * silently dropped the rest, so a second condition wired
+ * directly into an action never took effect (the T-1 /
+ * K-8 record; an And node in between was the only way to
+ * make both count). A candidate that cannot synthesize
+ * is reported against its source node, never dropped
+ * silently.
+ */
+function conditionWiredText(
+  graph: PipelineGraph,
+  nodeId: string,
+  staticValues?: ReadonlyMap<string, PipelineStaticValue>,
+  issues?: PipelineCompileIssue[],
+): string {
+  const candidates = incomingEdges(graph, nodeId)
+    .filter((e) => e.toPort === 'condition' || e.toPort === undefined);
+  const report = issues
+    ? (nid: string, reason: string) => { issues.push({ nodeId: nid, reason }); }
+    : undefined;
+  const parts: string[] = [];
+  for (const edge of candidates) {
+    const source = graph.nodes.find((n) => n.id === edge.from);
+    if (!source) continue;
+    if (!CONDITION_SOURCE_KINDS.has(source.kind)) {
+      // data-match is not even a condition source kind
+      // (its output is a group of pairs, not a Bool), but
+      // it sits in the condition category and authors do
+      // wire it here: report it like the other
+      // non-representable kinds instead of dropping it.
+      if (source.kind === 'data-match' && issues) {
+        issues.push({ nodeId: source.id, reason: 'condition-not-representable' });
+      }
+      continue;
+    }
+    const text = synthesizePipelineCondition(graph, source.id, new Set(), staticValues, report);
+    if (text !== null) {
+      parts.push(text);
+    } else if (issues) {
+      issues.push({ nodeId: source.id, reason: 'condition-not-representable' });
+    }
+  }
+  // The grammar's conjunction is the product form (the
+  // logic lowering's join), not a `&&` operator. A single
+  // candidate keeps its synthesized text verbatim (the
+  // pre-fix form returned it untouched, and compiled rules
+  // are pinned byte-equal to the hand-written row-list
+  // form); parentheses appear only where the join needs
+  // them.
+  if (parts.length <= 1) return parts[0] ?? '';
+  return parts.map((p) => `(${p})`).join(' * ');
 }
 
 /** The wired condition text for an action node ('' = always true). */
@@ -378,24 +587,11 @@ function conditionForAction(
   graph: PipelineGraph,
   actionNode: PipelineGraphNode,
   staticValues?: ReadonlyMap<string, PipelineStaticValue>,
+  issues?: PipelineCompileIssue[],
 ): string {
   const params = actionNode.params ?? {};
   if (typeof params.condition === 'string') return params.condition;
-  const candidates = incomingEdges(graph, actionNode.id)
-    .filter((e) => e.toPort === 'condition' || e.toPort === undefined);
-  // Prefer a logic node (it aggregates the others); otherwise
-  // the first synthesisable source in edge document order.
-  const ordered = [
-    ...candidates.filter((e) => graph.nodes.find((n) => n.id === e.from)?.kind.startsWith('logic-')),
-    ...candidates.filter((e) => !graph.nodes.find((n) => n.id === e.from)?.kind.startsWith('logic-')),
-  ];
-  for (const edge of ordered) {
-    const source = graph.nodes.find((n) => n.id === edge.from);
-    if (!source || !CONDITION_SOURCE_KINDS.has(source.kind)) continue;
-    const text = synthesizePipelineCondition(graph, source.id, new Set(), staticValues);
-    if (text !== null) return text;
-  }
-  return '';
+  return conditionWiredText(graph, actionNode.id, staticValues, issues);
 }
 
 /** The target for an action node: params, else a wired group, else all. */
@@ -487,12 +683,39 @@ function ruleFromEntity(
   return enabledOverride === false ? { ...rule, enabled: false } : rule;
 }
 
-function compileRuleBox(node: PipelineGraphNode, issues: PipelineCompileIssue[]): LiveParticleRule | null {
+function compileRuleBox(
+  node: PipelineGraphNode,
+  issues: PipelineCompileIssue[],
+  staticValues?: ReadonlyMap<string, PipelineStaticValue>,
+  conditionGraph?: PipelineGraph,
+  conditionNodeId?: string,
+): LiveParticleRule | null {
   const params = node.params ?? {};
+  // U7-1 EVENT-SCOPE (completion condition 6): a condition
+  // wired into the box's condition port is part of the
+  // box's effective condition. The pre-fix compiler never
+  // read the box's incoming edges at all, so such a wire
+  // changed nothing (the T-1 / K-8 record). The wired text
+  // is AND-combined with the box's own condition in every
+  // form below. For a box inside a sim-zone the edges live
+  // in the zone's embedded graph under the unscoped id —
+  // the caller passes that graph and id in.
+  const wired = conditionGraph
+    ? conditionWiredText(conditionGraph, conditionNodeId ?? node.id, staticValues, issues)
+    : '';
+  const combine = (own: string): string => {
+    // Product-form conjunction, as everywhere in the
+    // grammar; a lone side keeps its text verbatim.
+    if (wired.length === 0) return own;
+    if (own.length === 0) return wired;
+    return `(${wired}) * (${own})`;
+  };
   // Entity form 1: params.rule carries the rule verbatim.
   if (isRecord(params.rule)) {
     const rule = ruleFromEntity(params.rule, node.enabled);
-    if (rule) return rule;
+    if (rule) {
+      return wired.length > 0 ? { ...rule, condition: combine(rule.condition) } : rule;
+    }
     issues.push({ nodeId: node.id, reason: 'invalid-rule-entity' });
     return null;
   }
@@ -500,7 +723,9 @@ function compileRuleBox(node: PipelineGraphNode, issues: PipelineCompileIssue[])
   if (isRecord(params.action) && typeof params.condition === 'string') {
     const entity = { ...params, id: typeof params.id === 'string' ? params.id : sanitizeRuleId(stripNodePrefix(node.id)) };
     const rule = ruleFromEntity(entity, node.enabled);
-    if (rule) return rule;
+    if (rule) {
+      return wired.length > 0 ? { ...rule, condition: combine(rule.condition) } : rule;
+    }
     issues.push({ nodeId: node.id, reason: 'invalid-rule-entity' });
     return null;
   }
@@ -516,7 +741,7 @@ function compileRuleBox(node: PipelineGraphNode, issues: PipelineCompileIssue[])
     ...(typeof params.name === 'string' ? { name: params.name } : {}),
     enabled: node.enabled,
     target: isRecord(params.target) ? params.target : { type: 'all' },
-    condition: typeof params.condition === 'string' ? params.condition : '',
+    condition: combine(typeof params.condition === 'string' ? params.condition : ''),
     action,
   };
   const rule = validateLiveParticleRule(candidate);
@@ -541,7 +766,7 @@ function compileActionNode(
     ...(typeof params.name === 'string' ? { name: params.name } : {}),
     enabled: node.enabled,
     target: targetForAction(graph, node),
-    condition: conditionForAction(graph, node, staticValues),
+    condition: conditionForAction(graph, node, staticValues, issues),
     action,
   };
   const rule = validateLiveParticleRule(candidate);
@@ -626,7 +851,7 @@ export function compilePipelineGraphToLiveRules(
 
   for (const node of graph.nodes) {
     if (node.kind === 'rule-box') {
-      push(node, compileRuleBox(node, issues));
+      push(node, compileRuleBox(node, issues, listEval.values, graph, node.id));
     } else if (node.kind === 'opaque') {
       // An opaque node's payload IS a rule: it compiles back
       // verbatim, and is not itself counted as opaque output.
@@ -674,7 +899,7 @@ export function compilePipelineGraphToLiveRules(
             id: `${node.id}:${innerNode.id}`,
           };
           if (innerNode.kind === 'rule-box') {
-            push(scopedNode, compileRuleBox(scopedNode, issues));
+            push(scopedNode, compileRuleBox(scopedNode, issues, innerListEval.values, inner, innerNode.id));
           } else if (PIPELINE_ACTION_NODE_KINDS.includes(innerNode.kind)) {
             const claimed = inner.nodes.some(
               (n) => n.kind === 'rule-box' && (n.children ?? []).includes(innerNode.id),
@@ -715,6 +940,79 @@ export function compilePipelineGraphToLiveRules(
     matchNodes: matchCollection.bindings,
     listEval,
   };
+}
+
+// ---------------------------------------------------------------------------
+// U7-1 EVENT-SCOPE (S-4): state / transition diagnostics
+// ---------------------------------------------------------------------------
+
+export interface PipelineStateTransition {
+  /** The graph node that produced the transition rule. */
+  nodeId: string;
+  ruleId: string;
+  /** The state the transition sends its particles to. */
+  destination: number;
+}
+
+export interface PipelineGraphStateAnalysis {
+  /** States at least one compiled rule's condition binds
+   *  (the events of the graph, in first-appearance order). */
+  boundStates: number[];
+  /** Every set-state transition the graph authors. */
+  transitions: PipelineStateTransition[];
+  /** Transitions whose destination no condition binds:
+   *  the particles land in a state no event reads, so the
+   *  transition is authored but dangling. Reason:
+   *  'transition-destination-unbound', attributed to the
+   *  producing node. */
+  issues: PipelineCompileIssue[];
+}
+
+/**
+ * The S-4 diagnostic view of a graph's event structure:
+ * which states are bound as events, which transitions are
+ * authored, and which transitions point at a state no
+ * event binds. Pure and total — it reads the compiled
+ * rule list (the same list the save path persists), so
+ * what it reports is what execution will see. The author
+ * surface shows the issues next to the save result; the
+ * save itself is not blocked by them (a dangling
+ * transition is a warning about meaning, not a form
+ * error).
+ */
+export function analyzePipelineGraphStates(
+  graph: PipelineGraph,
+): PipelineGraphStateAnalysis {
+  const { rules, ruleNodeIds } = compilePipelineGraphToLiveRules(graph);
+  const boundStates: number[] = [];
+  const transitions: PipelineStateTransition[] = [];
+  rules.forEach((rule, index) => {
+    if (rule.condition) {
+      const compiled = compileExpression(rule.condition, liveRuleConditionVariables([], []));
+      if (compiled.ok) {
+        const scope = liveRuleStateScope(compiled.ast);
+        if (scope) {
+          for (const state of scope) {
+            if (!boundStates.includes(state)) boundStates.push(state);
+          }
+        }
+      }
+    }
+    if (rule.action.type === 'set-state') {
+      transitions.push({
+        nodeId: ruleNodeIds[index] ?? rule.id,
+        ruleId: rule.id,
+        destination: rule.action.state,
+      });
+    }
+  });
+  const issues: PipelineCompileIssue[] = [];
+  for (const transition of transitions) {
+    if (!boundStates.includes(transition.destination)) {
+      issues.push({ nodeId: transition.nodeId, reason: 'transition-destination-unbound' });
+    }
+  }
+  return { boundStates, transitions, issues };
 }
 
 // ---------------------------------------------------------------------------
@@ -927,6 +1225,10 @@ export interface PipelineGraphCompileResult extends PipelineRuleCompileResult {
   slots: PipelineSlotAssignmentResult;
   /** Simulation Zone compilation result (batch3 u8). */
   simZones: PipelineSimZoneCompileResult;
+  /** Sim composition collection (U7-2 stage 3, V10): the
+   *  sim blocks the graph declares, collected by
+   *  lib/pipelineSimComposition.ts. */
+  simComposition: PipelineSimCompositionResult;
 }
 
 export function compilePipelineGraph(
@@ -973,11 +1275,16 @@ export function compilePipelineGraph(
   for (const issue of simZones.issues) {
     rulesResult.issues.push({ nodeId: issue.nodeId, reason: issue.reason });
   }
+  const simComposition = collectPipelineSimComposition(valid);
+  for (const issue of simComposition.issues) {
+    rulesResult.issues.push({ nodeId: issue.nodeId, reason: issue.reason });
+  }
   return {
     ...rulesResult,
     forceOrderKey: pipelineGraphToForceOrderKey(valid),
     slots,
     simZones,
+    simComposition,
   };
 }
 

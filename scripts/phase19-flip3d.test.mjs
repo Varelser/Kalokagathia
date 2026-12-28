@@ -115,7 +115,7 @@ const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed
       if (resolveFlip3dResolution(tier, ov) !== resolvePyroGridResolution(tier, ov)) resMatch = false;
     }
   }
-  check('flip3d resolution rule equals the shared pyro rule (tier x override table)', resMatch);
+  check('legacy flip3d resolution rule equals the shared pyro rule (tier x override table; the decision function above 96 is u43a-flip3d-wiring)', resMatch);
   check('tier defaults: entry 32 / standard 48 / high 64',
     resolveFlip3dResolution('entry', 0) === 32
     && resolveFlip3dResolution('standard', 0) === 48

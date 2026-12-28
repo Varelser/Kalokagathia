@@ -6,6 +6,7 @@ import {
   readbackWebGPUPositions,
   readbackWebGPUVelocities,
   readbackWebGPUFxCarrier,
+  getLatestWebgpuDevice,
 } from '../lib/webgpuCompute';
 import { particleLifeUniformArray } from '../lib/gpgpuParticleLife';
 import { nbodyTreeActive } from '../lib/gpgpuNBodyPhysics';
@@ -56,8 +57,11 @@ import {
   buildRuleEvalWgsl,
   liveRulesHaveAction,
   liveRulesHaveConsumedAction,
-  resolveLiveParticleRules,
 } from '../lib/gpgpuParticleRulesLive';
+import {
+  liveRulesWithLifecycleHaveAction,
+  resolveLiveRulesWithLifecycle,
+} from '../lib/gpgpuLifecycleRules';
 import { predationActive, predationBirthActive, predationTrueKillActive } from '../lib/gpgpuPredation';
 import { resolveTrailAuxLifeSeconds, resolveTrailEmitInterval, resolveTrailEmitRate, trailAuxActive, TRAIL_AUX_MODE_ID } from '../lib/trailAux';
 import {
@@ -100,8 +104,9 @@ import {
   type PyroGridTargets,
 } from './gpgpuPyroGridPasses';
 import { pyroGridVelScale } from '../lib/pyroGrid';
-import { flip3dActive, flip3dHalfExtent, resolveFlip3dResolution } from '../lib/flip3d';
-import { resolveEffectiveTierSync } from '../lib/gpuTier';
+import { flip3dActive, flip3dHalfExtent, resolveFlip3dResolutionWiring } from '../lib/flip3d';
+import { recordFlip3dGridDecision } from '../lib/flip3dQuantityB';
+import { getTexSize, resolveEffectiveTierSync } from '../lib/gpuTier';
 import {
   flip3dCurrentVelTexture,
   type Flip3dTargets,
@@ -813,6 +818,13 @@ export function runSimulationPasses(args: {
   // live uniforms off and the consumers on their baked-only
   // path.
   ruleLiveTex?: THREE.Texture | null;
+  // Split reservation kill gate (unit #501): the
+  // confirmation texture the scene built from the latest
+  // REP evaluation while a reserved split level stands, or
+  // null while no split level is bound — null keeps the
+  // gate off and the position pass's true-kill segment on
+  // its exact legacy path.
+  splitKillTex?: THREE.Texture | null;
   // Same-system spawn (SPAWN stage 2): the frame drive's
   // birth supply textures for THIS step (birth position
   // for the position pass, birth velocity for the velocity
@@ -1150,7 +1162,7 @@ export function runSimulationPasses(args: {
     // WebGL REP's (rules / groups / names / interval) plus
     // the texture size, since the WGSL REP is a compiled
     // program rather than a texture-sized pass.
-    const liveRulesResolved = resolveLiveParticleRules(config.gpgpuParticleRulesLive ?? '');
+    const liveRulesResolved = resolveLiveRulesWithLifecycle(config);
     const liveGroupDefs = parseGpgpuGroups(config.gpgpuGroupsData ?? '');
     const liveWgsl = buildRuleEvalWgsl(liveRulesResolved, {
       names: config.gpgpuAttrNames,
@@ -1159,7 +1171,7 @@ export function runSimulationPasses(args: {
       densityAvailable: true,
     });
     const liveRepSignature = liveWgsl
-      ? `repw|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuGroupsData ?? ''}|${config.gpgpuAttrNames.join(',')}|${config.gpgpuAttrNames2.join(',')}|${resolveAttrDynInterval(config.gpgpuRuleEvalInterval)}|${webgpuState.texSize}`
+      ? `repw|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${config.gpgpuAttrNames.join(',')}|${config.gpgpuAttrNames2.join(',')}|${resolveAttrDynInterval(config.gpgpuRuleEvalInterval)}|${webgpuState.texSize}`
       : '';
     // Rule velocity effects (VEL-EFFECTS-WGSL): the fx
     // program stands while the resolution in
@@ -1254,9 +1266,9 @@ export function runSimulationPasses(args: {
         // liveKill uniform is gated by the same flag).
         liveRulesEnabled: liveWgsl !== null,
         liveRuleKillEnabled: liveWgsl !== null
-          && liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'kill') && !args.suppressGroupKill,
+          && liveRulesWithLifecycleHaveAction(config, 'kill') && !args.suppressGroupKill,
         liveRuleTrueKillEnabled: liveWgsl !== null
-          && liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'true-kill'),
+          && liveRulesWithLifecycleHaveAction(config, 'true-kill'),
         liveRulePinnedEnabled: liveWgsl !== null
           && liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'switch') && !args.suppressGroupKill,
         liveRuleEval: liveWgsl
@@ -1447,12 +1459,23 @@ export function runSimulationPasses(args: {
       // branch feeds runFlip3dPasses / applyFlip3dCoupleUniforms,
       // with the same clamps (pressure iterations 0..32 in the
       // passes runner; viscosity / tension floored at 0 there).
-      // The resolution follows the shared rule the WebGL target
-      // allocation uses, so both routes solve the same grid.
+      // The resolution is decided by the same wiring helper
+      // the WebGL target allocation uses, so both routes solve
+      // the same grid. The support probe is NOT consulted on
+      // this route (J-5: the WebGPU support check stays out
+      // until the G4 unit); the device limit is the created
+      // device's own limit, never the adapter's.
       {
         active: flip3dActive(config),
         resolution: flip3dActive(config)
-          ? resolveFlip3dResolution(resolveEffectiveTierSync(), config.gpgpuFlip3dResolution)
+          ? recordFlip3dGridDecision(resolveFlip3dResolutionWiring({
+            config,
+            tier: resolveEffectiveTierSync(),
+            route: 'webgpu',
+            maxTexture2D: getLatestWebgpuDevice()?.limits.maxTextureDimension2D ?? null,
+            particleTexSize: getTexSize(config.gpgpuCount),
+            extendedEnabled: Boolean(config.gpgpuFlip3dExtendedResolutionEnabled),
+          })).decision.resolved
           : 0,
         pressureIterations: Math.max(0, Math.min(32, Math.round(config.gpgpuFlipPressureIterations))),
         viscosity: Math.max(0, config.gpgpuFlipViscosity || 0),
@@ -3165,9 +3188,14 @@ export function runSimulationPasses(args: {
     // Live rule kill (Grammar 2.0 1A): OR with the baked kill,
     // same suppression discipline. The REP texture is the
     // authority — no attrTex requirement (the REP output is a
-    // texture of its own).
+    // texture of its own). Unit #501 (the killfix): the kill /
+    // true-kill / spawn-gate enablements below read the
+    // lifecycle-merged list — the same list the REP evaluates —
+    // where they previously read the user list alone, so a
+    // lifecycle-only document's rules now enable as well. The
+    // pin hold keeps the user list (N-3 is a separate unit).
     const liveRuleKillOn = !!args.ruleLiveTex
-      && liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'kill')
+      && liveRulesWithLifecycleHaveAction(config, 'kill')
       && !vellum.active && !rigidActive && !args.suppressGroupKill;
     if (posSimMat.uniforms.uParticleRuleLiveKillEnabled) posSimMat.uniforms.uParticleRuleLiveKillEnabled.value = liveRuleKillOn;
     // Live true-kill (Grammar 2.0 1C): the REP mask's bit 6
@@ -3175,7 +3203,7 @@ export function runSimulationPasses(args: {
     // particles for good. Same suppression discipline as
     // the live kill.
     const liveRuleTrueKillOn = !!args.ruleLiveTex
-      && (liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'true-kill') || predationTrueKillActive(config))
+      && (liveRulesWithLifecycleHaveAction(config, 'true-kill') || predationTrueKillActive(config))
       && !vellum.active && !rigidActive && !args.suppressGroupKill;
     if (posSimMat.uniforms.uParticleRuleLiveTrueKillEnabled) posSimMat.uniforms.uParticleRuleLiveTrueKillEnabled.value = liveRuleTrueKillOn;
     // Live pin hold (RULE-SWITCH-GPU): the REP mask's bit
@@ -3194,7 +3222,7 @@ export function runSimulationPasses(args: {
     // gate's own key and a live spawn action.
     const spawnRuleGateOn = !!args.ruleLiveTex
       && !!config.gpgpuSpawnRuleGateEnabled
-      && (liveRulesHaveAction(config.gpgpuParticleRulesLive ?? '', 'spawn') || predationBirthActive(config))
+      && (liveRulesWithLifecycleHaveAction(config, 'spawn') || predationBirthActive(config))
       && !vellum.active && !rigidActive && !args.suppressGroupKill;
     if (posSimMat.uniforms.uSpawnRuleGateEnabled) posSimMat.uniforms.uSpawnRuleGateEnabled.value = spawnRuleGateOn;
     // Same-system spawn (SPAWN stage 2): the birth-position
@@ -3204,6 +3232,12 @@ export function runSimulationPasses(args: {
     if (posSimMat.uniforms.uSpawnKinBirthTex) posSimMat.uniforms.uSpawnKinBirthTex.value = args.spawnKinBirthPosTex ?? null;
     if (posSimMat.uniforms.uSpawnKinBirthEnabled) posSimMat.uniforms.uSpawnKinBirthEnabled.value = !!args.spawnKinBirthPosTex && spawnKinActive(config) && !vellum.active && !rigidActive && !args.suppressGroupKill;
     if (posSimMat.uniforms.uRuleLiveTex) posSimMat.uniforms.uRuleLiveTex.value = args.ruleLiveTex ?? null;
+    // Split reservation kill gate (unit #501): the
+    // confirmation texture stands exactly while the scene
+    // supplies one (a reserved split level is bound); the
+    // gate enable follows the texture, nothing else.
+    if (posSimMat.uniforms.uSplitKillTex) posSimMat.uniforms.uSplitKillTex.value = args.splitKillTex ?? null;
+    if (posSimMat.uniforms.uSplitKillGateEnabled) posSimMat.uniforms.uSplitKillGateEnabled.value = !!args.splitKillTex;
     // Merged supply (stage 2 texture-unit follow-up): the
     // live reads' y scale while the bound REP texture is the
     // taller merged target (1.0 = the plain square).

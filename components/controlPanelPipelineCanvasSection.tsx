@@ -29,6 +29,7 @@ import {
   upsertGroupAsset,
 } from '../lib/pipelineGroupAssets';
 import { analyzePipelineWebGpuCoverage } from '../lib/pipelineCross';
+import { analyzePipelineGraphStates } from '../lib/pipelineCompiler';
 import { evaluatePipelineLists } from '../lib/pipelineListEval';
 import { pipelinePanelDisplayLines } from '../lib/pipelinePanel';
 import {
@@ -149,6 +150,22 @@ const slotStatusNote = (slots: {
     parts.push(t('graph.pipeline.slotRejections', { list: slots.rejections.map((r) => t('graph.pipeline.slotRejectionItem', { name: r.name, reason: r.reason })).join(t('graph.pipeline.listSeparator')) }));
   }
   return parts.length > 0 ? t('graph.pipeline.slotNote', { parts: parts.join(' / ') }) : '';
+};
+
+/** U7-1 EVENT-SCOPE (S-4): display-only summary of the
+ *  graph's dangling state transitions — set-state
+ *  destinations no event binds (analyzePipelineGraphStates
+ *  in lib/pipelineCompiler.ts). Shown with the save result
+ *  so the author sees a broken transition reference at
+ *  save time; the save itself is not blocked. */
+const stateIssuesNote = (graph: PipelineGraph): string => {
+  const analysis = analyzePipelineGraphStates(graph);
+  if (analysis.issues.length === 0) return '';
+  const list = analysis.issues.map((issue) => {
+    const transition = analysis.transitions.find((x) => x.nodeId === issue.nodeId);
+    return transition ? `${issue.nodeId}→${transition.destination}` : issue.nodeId;
+  }).join(', ');
+  return t('graph.pipeline.stateIssuesNote', { list });
 };
 
 export const PipelineCanvasSection: React.FC<{
@@ -397,7 +414,7 @@ export const PipelineCanvasSection: React.FC<{
     // channel writes never touches the attribute surface.
     if (result.patch.gpgpuAttrNames) write('gpgpuAttrNames', result.patch.gpgpuAttrNames);
     if (result.patch.gpgpuAttrExprs) write('gpgpuAttrExprs', result.patch.gpgpuAttrExprs);
-    setStatus(message + slotStatusNote(result.slots));
+    setStatus(message + slotStatusNote(result.slots) + stateIssuesNote(next));
   };
 
   const projection = React.useMemo(
@@ -1186,6 +1203,28 @@ export const PipelineCanvasSection: React.FC<{
                   <option key={name} value={name} className="bg-neutral-900">{name}</option>
                 ))}
               </select>
+            )}
+            {(selected.kind === 'state-is' || selected.kind === 'set-state') && (
+              <span className="flex items-center gap-1">
+                <span className="text-[9px] text-white/40">{t('graph.pipeline.stateNumberLabel')}</span>
+                <input type="number" min={0} max={255} step={1}
+                  key={`${selected.id}:state:${String(selected.params?.state ?? 0)}`}
+                  defaultValue={typeof selected.params?.state === 'number' ? selected.params.state : 0}
+                  aria-label={t('graph.pipeline.stateNumberAria')}
+                  disabled={isPublicLibrary}
+                  onBlur={(event) => {
+                    const raw = Number(event.target.value);
+                    if (!Number.isFinite(raw)) return;
+                    const value = Math.max(0, Math.min(255, Math.round(raw)));
+                    if (value === selected.params?.state) return;
+                    const next = updatePipelineNode(graph, selected.id, {
+                      params: { ...(selected.params ?? {}), state: value },
+                    });
+                    if (next) commit(next, t('graph.pipeline.stateChanged'));
+                  }}
+                  className="w-20 rounded border border-white/15 bg-neutral-900 px-2 py-1 text-[10px] text-white/80 disabled:opacity-40"
+                />
+              </span>
             )}
             {selected.kind === 'panel' && (
               <textarea value={String(selected.params?.text ?? '')} rows={4}

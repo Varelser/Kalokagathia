@@ -7,7 +7,11 @@
  * expression, a ramp, draw inputs) whose single output
  * replaces the points fragment's colour decision while
  * the feature is enabled (see lib/gpgpuNodeColorCompile.ts
- * for the compiler and the injection rule).
+ * for the compiler and the injection rule). The output
+ * node also carries two optional scalar inputs —
+ * metallic and roughness, the stage-2 material outputs —
+ * which the points draw's PBR apply reads while they
+ * are wired (unwired channels keep the stock selection).
  *
  * The document is one entity key with a format version;
  * the parse is tolerant (the entity keys' discipline):
@@ -110,7 +114,14 @@ export function nodeColorNodePorts(node: NodeColorNode): { inputs: NodeColorPort
         : { inputs: [], outputs: [{ name: 'value', type: 'Scalar' }] };
     }
     case 'output':
-      return { inputs: [{ name: 'color', type: 'Color' }], outputs: [] };
+      return {
+        inputs: [
+          { name: 'color', type: 'Color' },
+          { name: 'metallic', type: 'Scalar' },
+          { name: 'roughness', type: 'Scalar' },
+        ],
+        outputs: [],
+      };
     default:
       return { inputs: [], outputs: [] };
   }

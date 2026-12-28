@@ -26,6 +26,7 @@ import { destroyStreamedSplatSession, startStreamedSplatSession } from '../lib/g
 import { splatLoadGate } from '../lib/splatLoadGate';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { SectionTitle } from './controlPanelPlayTabShared';
+import { SplatEditSection } from './controlPanelSplatEditSection';
 
 export const DataSourceSection: React.FC<{
   config: ParticleConfig;
@@ -447,6 +448,7 @@ export const DataSourceSection: React.FC<{
         </button>
       </div>
       {status && <p className="text-[11px] text-white/55">{status}</p>}
+      <SplatEditSection isPublicLibrary={isPublicLibrary} />
       {isPublicLibrary && <p className="text-[11px] text-white/35 mt-1">{t('play.tools.publicBuildUnavailable')}</p>}
       <p className="text-[10px] text-white/30 mt-2">
         {t('play.tools.dataCurrentSource', { layer, source: layer === 2 ? config.layer2Source : config.layer3Source, mapNote: (layer === 2 ? config.layer2MediaLumaMap : config.layer3MediaLumaMap).length > 0 ? t('play.tools.dataMapPresent') : '' })}

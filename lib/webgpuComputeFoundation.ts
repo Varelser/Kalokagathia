@@ -10,10 +10,12 @@ import { GRAINS_DEM_FEATURE, resolveGrainsDemPlan } from './gpgpuGrains';
 import { MPM_FEATURE, mpmActive } from './gpgpuMpm';
 import { hasEffectiveParticleRules } from './gpgpuParticleRules';
 import {
-  hasEffectiveLiveRules,
   liveRulesWgslCoverable,
-  resolveLiveParticleRules,
 } from './gpgpuParticleRulesLive';
+import {
+  hasEffectiveLiveRulesWithLifecycle,
+  resolveLiveRulesWithLifecycle,
+} from './gpgpuLifecycleRules';
 import { parseGpgpuGroups } from './gpgpuGroups';
 import { emitterRespawnShapeActive, emitterTransformActive, emitterVelocityDirectedActive } from './gpgpuEmitter';
 import { spawnRateAbsoluteActive, spawnRuleGateKeyOn } from './gpgpuSpawnAllocator';
@@ -30,6 +32,7 @@ import { meanderStandaloneActive } from './gpgpuMeander';
 import { shaderSeedActive } from './gpgpuRandom';
 import { isSdfExpressionRequested } from './sdfExpressionCollider';
 import { shapeCollisionActive } from './gpgpuShapeCollision';
+import { oceanActive } from './gpgpuOcean';
 
 export const WEBGPU_COMPUTE_SUPPORTED_FEATURES = [
   'particles',
@@ -375,6 +378,18 @@ function getRequestedGpgpuFeatures(config: ParticleConfig): string[] {
     if (mpmActive(config)) features.push('liquid-with-mpm');
     if (config.gpgpuVerletEnabled) features.push('liquid-with-verlet');
   }
+  // Ocean (U4-6 unit 1; determination point 12): the
+  // ocean's actions — the velocity pass's buoyancy /
+  // surface-flow supply and the F12 guide field — live
+  // on the WebGL route only; the WGSL passes carry no
+  // ocean term and webgpuCompute.ts has no ocean
+  // supply. Declaring the gap (deliberately NOT added
+  // to the supported list) routes ocean configs to
+  // WebGL instead of the previous silent split (the
+  // display mesh still showed the sea on the WebGPU
+  // route while the particles felt nothing). Never
+  // requested at the default (ocean off).
+  if (oceanActive(config)) features.push('ocean');
   // Age free curves (Grammar 2.0 stage 2, B4): a target's
   // free control-point curve over age is evaluated by the
   // WebGL shader variants only — the WGSL twins carry the
@@ -461,7 +476,11 @@ function getRequestedGpgpuFeatures(config: ParticleConfig): string[] {
   // would rewrite slot values, the WebGL REP reads the
   // rewritten texture but the WGSL REP reads the mirrored
   // bake, so a slot-reading live condition would diverge.
-  if (hasEffectiveLiveRules(config.gpgpuParticleRulesLive ?? '')) {
+  // Unit #501 (the killfix): "effective live rules" here is
+  // the lifecycle-merged list, so a lifecycle-only document
+  // requests the feature and its coverability is judged on
+  // the merged list the WGSL REP now evaluates.
+  if (hasEffectiveLiveRulesWithLifecycle(config)) {
     features.push('particle-rules-live');
     const attrDynamicActive = (
       (config.gpgpuAttrDynEnabled && normalizeAttrExprs(config.gpgpuAttrExprs).some((expr) => expr.trim().length > 0))
@@ -469,7 +488,7 @@ function getRequestedGpgpuFeatures(config: ParticleConfig): string[] {
       || (config.gpgpuAttrChainEnabled && normalizeAttrExprs(config.gpgpuAttrChainExprs).some((expr) => expr.trim().length > 0))
     );
     if (!liveRulesWgslCoverable(
-      resolveLiveParticleRules(config.gpgpuParticleRulesLive ?? ''),
+      resolveLiveRulesWithLifecycle(config),
       {
         names: config.gpgpuAttrNames,
         names2: config.gpgpuAttrNames2,

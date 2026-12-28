@@ -7,6 +7,14 @@ import * as THREE from 'three';
  * luma(rgb) * alpha into every channel of a DataTexture, and the
  * point shader multiplies the sprite alpha by the sampled value.
  *
+ * U7-5 stage 1 (#486, determination C-7): the decode ALSO bakes a
+ * colour version (rgb = the image's own colour, a = the same
+ * luminance * alpha the monochrome bake carries in .r). It is
+ * published alongside the monochrome texture and consumed only
+ * while the colour master is on (spriteImageColorReaches in
+ * lib/gpgpuColorRamp.ts); with the master off the monochrome
+ * bake remains the whole story.
+ *
  * The source travels inside the config as a data URL
  * (`gpgpuSpriteImage`, downscaled to <=256px by the UI), exactly
  * like the gradient image driver (`lib/gradImageTexture.ts`), whose
@@ -21,9 +29,13 @@ import * as THREE from 'three';
 export interface SpriteImageTextureState {
   texture: THREE.DataTexture | null;
   ready: boolean;
+  /** Colour bake (C-7): rgb = image colour, a = luma * alpha.
+   *  Ready exactly when the monochrome bake is. */
+  colorTexture: THREE.DataTexture | null;
+  colorReady: boolean;
 }
 
-const NOT_READY: SpriteImageTextureState = { texture: null, ready: false };
+const NOT_READY: SpriteImageTextureState = { texture: null, ready: false, colorTexture: null, colorReady: false };
 
 interface SpriteImageEntry extends SpriteImageTextureState {
   source: string;
@@ -33,6 +45,7 @@ let current: SpriteImageEntry | null = null;
 
 function disposeCurrent(): void {
   if (current?.texture) current.texture.dispose();
+  if (current?.colorTexture) current.colorTexture.dispose();
   current = null;
 }
 
@@ -43,7 +56,7 @@ export function getSpriteImageTexture(source: string): SpriteImageTextureState {
   }
   if (current && current.source === source) return current;
   disposeCurrent();
-  const entry: SpriteImageEntry = { source, texture: null, ready: false };
+  const entry: SpriteImageEntry = { source, texture: null, ready: false, colorTexture: null, colorReady: false };
   current = entry;
   if (typeof document === 'undefined') return entry;
   const img = new Image();
@@ -59,6 +72,7 @@ export function getSpriteImageTexture(source: string): SpriteImageTextureState {
       const { width, height } = canvas;
       const imageData = ctx.getImageData(0, 0, width, height);
       const data = new Uint8Array(width * height * 4);
+      const colorData = new Uint8Array(width * height * 4);
       const rowBytes = width * 4;
       for (let y = 0; y < height; y++) {
         const srcRow = height - 1 - y; // flip: image top lands at v=1
@@ -71,6 +85,14 @@ export function getSpriteImageTexture(source: string): SpriteImageTextureState {
           data[dstRow + i + 1] = luma;
           data[dstRow + i + 2] = luma;
           data[dstRow + i + 3] = 255;
+          // Colour bake (C-7): the image's own colour in rgb;
+          // the alpha channel carries the same luma * alpha
+          // the monochrome bake puts in .r, so the shape's
+          // density is identical whichever bake is sampled.
+          colorData[dstRow + i] = src[i];
+          colorData[dstRow + i + 1] = src[i + 1];
+          colorData[dstRow + i + 2] = src[i + 2];
+          colorData[dstRow + i + 3] = luma;
         }
       }
       const tex = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
@@ -81,6 +103,14 @@ export function getSpriteImageTexture(source: string): SpriteImageTextureState {
       tex.needsUpdate = true;
       entry.texture = tex;
       entry.ready = true;
+      const colorTex = new THREE.DataTexture(colorData, width, height, THREE.RGBAFormat);
+      colorTex.minFilter = THREE.LinearFilter;
+      colorTex.magFilter = THREE.LinearFilter;
+      colorTex.wrapS = THREE.ClampToEdgeWrapping;
+      colorTex.wrapT = THREE.ClampToEdgeWrapping;
+      colorTex.needsUpdate = true;
+      entry.colorTexture = colorTex;
+      entry.colorReady = true;
     } catch {
       // Decode failure: stay not-ready; the procedural point shapes
       // continue and the config keeps the source for a later retry.

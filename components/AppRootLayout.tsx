@@ -2,12 +2,14 @@ import React from 'react';
 import type * as THREE from 'three';
 import { AppScene } from './AppScene';
 import { AppErrorBoundary } from './AppErrorBoundary';
+import { registerErrorBoundaryRetryOverride } from './AppErrorBoundary';
 import { CpuFallbackScene } from './CpuFallbackScene';
 import { setCpuFallbackSetting, useCpuFallback } from '../lib/cpuFallback';
 import { bootSafeMode, resetSafeMode, useSafeMode } from '../lib/safeMode';
 import { dismissGpuDeviceNotice, gpuDeviceNoticeVisible, useGpuDeviceHealth } from '../lib/gpuDeviceHealth';
 import { getCanvasRecoverySnapshot, installCreationJournalSurface, noteCanvasRecoveryContextCreationFailed, noteCanvasRecoverySceneSubtreeReplaced, requestCanvasRebuild, uninstallCreationJournalSurface, useCanvasRecovery } from '../lib/gpgpuCanvasRecovery';
 import { requestRecoveryManualReload, useRecoveryStage3 } from '../lib/gpgpuRecoveryStage3';
+import { contextResumeNoticeVisible, dismissContextResumeNotice, useContextResumeNotice } from '../lib/webglContextResume';
 import { useT } from '../lib/i18n';
 import { FLIP3D_GRAINS_DOWNGRADE_NOTICE, useFlip3dGrainsDowngrade } from '../lib/flip3dAtlasDowngrade';
 import { useVelocityUnitDowngrade, velocityUnitDowngradeNotice } from '../lib/velocityUnitDowngrade';
@@ -814,6 +816,43 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
     };
   }, []);
   const recoveryStage3 = useRecoveryStage3();
+  // Same-context resume judgment (#530): the latest
+  // judgment the runtime published for a same-context
+  // restore; the notice below speaks only for the two
+  // outcomes that lose the scene's place.
+  const contextResume = useContextResumeNotice();
+  // The resume notice is a button-less status banner (the
+  // stack's status-banner form): it clears itself after a
+  // dwell instead of taking a dismiss button.
+  React.useEffect(() => {
+    if (!contextResumeNoticeVisible(contextResume)) return;
+    const timer = window.setTimeout(() => dismissContextResumeNotice(), 30000);
+    return () => window.clearTimeout(timer);
+  }, [contextResume]);
+  // Scene boundary retry routing (#530): registered for
+  // the 'scene' label (the boundary's call site keeps its
+  // pinned bare form). While a WebGL loss episode is open,
+  // the retry goes to the recovery layer instead of
+  // remounting the subtree from scratch — a fresh mount
+  // presupposes a fresh context, which is what a blocked
+  // page refuses. The routing mirrors the health banner's
+  // own actions: the third stage's manual reload when it
+  // stands, the layer's rebuild while it can be requested,
+  // otherwise hold (the layer is working; its own remount
+  // recreates the boundary with the subtree). With no
+  // episode open the retry keeps its classic form.
+  React.useEffect(() => registerErrorBoundaryRetryOverride('scene', () => {
+    if (!gpuHealth.webglLost && canvasRecovery.phase === 'idle') return false;
+    if (canvasRecovery.phase === 'failed' && recoveryStage3.mode === 'manual') {
+      requestRecoveryManualReload();
+      return true;
+    }
+    if (canvasRecovery.canRequestRebuild) {
+      requestCanvasRebuild();
+      return true;
+    }
+    return true;
+  }), [gpuHealth.webglLost, canvasRecovery.phase, canvasRecovery.canRequestRebuild, recoveryStage3.mode]);
   // (cinema state is declared above, next to the settings corner
   // state — UI prototype stage 2 / E.)
   const [hint, setHint] = React.useState(false);
@@ -915,7 +954,7 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
         `top` was a hand-added 36px per banner). Order, colours and
         actions are unchanged: safe mode, flip3d, velocity unit,
         extension project, GPU device. */}
-    {(safeMode.level > 0 || flip3dGrainsDowngrade.active || velocityUnitDowngrade.active || extensionProjectNotice.active || gpuDeviceNoticeVisible(gpuHealth)) && (
+    {(safeMode.level > 0 || flip3dGrainsDowngrade.active || velocityUnitDowngrade.active || extensionProjectNotice.active || gpuDeviceNoticeVisible(gpuHealth) || contextResumeNoticeVisible(contextResume)) && (
       <div
         data-testid="shell-notice-stack"
         className="pointer-events-none absolute left-1/2 top-2 z-[999] flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 flex-col items-center gap-1.5"
@@ -991,6 +1030,15 @@ export const AppRootLayout: React.FC<AppRootLayoutProps> = ({
                 {t('app.gpuNoticeDismiss')}
               </button>
             )}
+          </div>
+        )}
+        {contextResumeNoticeVisible(contextResume) && contextResume.judgment && (
+          <div role="status" className="flex max-w-full items-center gap-3 rounded border border-amber-300/40 bg-black/85 px-3 py-1.5 text-[11px] text-amber-200">
+            <span>
+              {contextResume.judgment.outcome === 'resume-failed'
+                ? t('app.webglResumeFailed', { reason: contextResume.judgment.reason ?? '' })
+                : t('app.webglRestartedFromSeed')}
+            </span>
           </div>
         )}
 

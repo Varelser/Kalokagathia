@@ -130,9 +130,18 @@ const hasBit = (mask, bit) => (mask & bit) !== 0;
     (s.mask & 31) === 0 && (s.mask & LIVE_RULE_EXT_PERMIT_MASK) === LIVE_RULE_EXT_PERMIT_MASK,
     String(s.mask));
   const frag = buildRuleEvalFragment(resolveLiveParticleRules(J([rule('d', { type: 'force-gate', force: 'drag' }, 'vel > 1')])), OPTS);
+  // U7-1 EVENT-SCOPE migration (2026-12-24, unit 497): the
+  // gate locals are the S-1 scoped form now — per-force
+  // scope / permit accumulators resolved into the permit
+  // local after the rule blocks. The pin's subject (the
+  // fragment carries the extension gate locals and the
+  // mask terms) is unchanged; the pre-S-1 pin read the
+  // restricted-initialisation line `float fgDrag = 0.0;`.
   check('2d fragment carries the extension gate locals and mask terms',
     typeof frag === 'string'
-    && frag.includes('float fgDrag = 0.0;')
+    && frag.includes('float fgScopeDrag = 0.0;')
+    && frag.includes('float fgPermitDrag = 0.0;')
+    && frag.includes('float fgDrag = (fgScopeDrag > 0.5 && fgPermitDrag < 0.5) ? 0.0 : 1.0;')
     && frag.includes('fgDrag * 256.0')
     && frag.includes('fgVortex * 512.0')
     && frag.includes('fgAttractor * 1024.0')

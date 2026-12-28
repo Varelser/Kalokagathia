@@ -498,6 +498,122 @@ export function liveGroupStateValue(
   return index < 0 ? 0 : index + 1;
 }
 
+/**
+ * U7-1 EVENT-SCOPE (S-5, CPU evaluation model): the CPU
+ * twins (evaluateLiveRuleStep / evaluateAuxRuleStep) keep
+ * the group value in storage INDEPENDENT of the state: a
+ * matched set-group writes the returned `group` only, a
+ * matched set-state writes the returned `state` only, and
+ * neither overwrites the other. The GPU routes still carry
+ * the proxy in the REP output's .g channel (the slice-1B
+ * layout above has no free channel); separating the GPU
+ * storage is referred back to the definition owner with
+ * the survey in the unit's pre-check record — the CPU
+ * model is the semantic reference the GPU slice must meet.
+ */
+
+// ---------------------------------------------------------------------------
+// U7-1 EVENT-SCOPE (S-1): state-scoped force permits
+// ---------------------------------------------------------------------------
+
+/**
+ * Flatten a compiled condition's top-level conjunction
+ * chain into its conjuncts. The condition grammar has no
+ * `&&` operator: conjunction is the product form (the
+ * logic lowering's ` * ` join — lowerLogicTreeToExpression
+ * in lib/pipelineGraph.ts, and the bake grammar's native
+ * form), so the chain to flatten is the top-level `*`
+ * spine. A rule box's condition reaches its rules in the
+ * same product form, so the event binding of a
+ * graph-authored rule appears here exactly as a
+ * hand-written one does.
+ */
+function flattenConditionAnd(ast: CompiledAst): CompiledAst[] {
+  if (ast.type === 'binary' && ast.op === '*') {
+    return [...flattenConditionAnd(ast.left), ...flattenConditionAnd(ast.right)];
+  }
+  return [ast];
+}
+
+/** The numeric value of a `state == <number>` conjunct (in
+ *  either operand order), or null when the conjunct is not
+ *  a state-equality binding. */
+function stateEqualityBindingValue(node: CompiledAst): number | null {
+  if (node.type !== 'binary' || node.op !== '==') return null;
+  const isState = (n: CompiledAst): boolean => n.type === 'var' && n.name === 'state';
+  const numOf = (n: CompiledAst): number | null => {
+    if (n.type === 'num') return n.value;
+    if (n.type === 'unary' && n.op === '-' && n.arg.type === 'num') return -n.arg.value;
+    return null;
+  };
+  if (isState(node.left)) return numOf(node.right);
+  if (isState(node.right)) return numOf(node.left);
+  return null;
+}
+
+/**
+ * The state scope a rule's condition binds it to (S-1):
+ * the intersection of its top-level `state == <number>`
+ * conjuncts. Returns null when the condition carries no
+ * state-equality conjunct — the rule is UNBOUND and scopes
+ * to every particle its target covers. An empty array is
+ * a binding no particle can satisfy (`(state == 1) *
+ * (state == 2)`): the rule scopes to no particle at all.
+ * The scope is what distinguishes "outside this event"
+ * (the rule does not touch the particle) from "the
+ * condition did not hold" (the particle is in scope and
+ * the rule's effect applies) — determination S-1 (3).
+ */
+export function liveRuleStateScope(conditionAst: CompiledAst | null): number[] | null {
+  if (!conditionAst) return null;
+  let scope: number[] | null = null;
+  for (const conjunct of flattenConditionAnd(conditionAst)) {
+    const value = stateEqualityBindingValue(conjunct);
+    if (value === null) continue;
+    scope = scope === null ? [value] : scope.filter((s) => s === value);
+  }
+  return scope;
+}
+
+/** The force bits a force-gate action names ('all' = the
+ *  G10 five, as everywhere in this module). */
+export function liveForceGateBits(force: LiveRuleGateTarget): number[] {
+  if (force === 'all') return FORCE_NAMES.map((name) => LIVE_RULE_FORCE_BITS[name]);
+  if ((FORCE_NAMES as readonly string[]).includes(force)) {
+    return [LIVE_RULE_FORCE_BITS[force as LiveRuleForceName]];
+  }
+  if (force === 'custom') return [LIVE_RULE_CUSTOM_FORCE_BIT];
+  if (force === 'meander') return [LIVE_RULE_MEANDER_FORCE_BIT];
+  return [LIVE_RULE_EXT_FORCE_BITS[force as LiveRuleExtForceName]];
+}
+
+/** Every permit bit the aggregate mask carries. */
+const LIVE_ALL_FORCE_BITS: readonly number[] = [
+  ...FORCE_NAMES.map((name) => LIVE_RULE_FORCE_BITS[name]),
+  ...EXT_FORCE_NAMES.map((name) => LIVE_RULE_EXT_FORCE_BITS[name]),
+  LIVE_RULE_CUSTOM_FORCE_BIT,
+  LIVE_RULE_MEANDER_FORCE_BIT,
+];
+
+/** The GLSL/WGSL scope term for one rule: 1.0 when the
+ *  particle (whose target membership local is `tgt`) is
+ *  inside the rule's state scope. The snapshot state local
+ *  is `prevState` in both shader twins; `wgsl` selects the
+ *  select() form (WGSL has no ternary). */
+function forceGateScopeGlsl(
+  conditionAst: CompiledAst | null,
+  tgt: string,
+  wgsl = false,
+): string {
+  const scope = liveRuleStateScope(conditionAst);
+  if (scope === null) {
+    return wgsl ? `select(0.0, 1.0, ${tgt} > 0.5)` : `(${tgt} > 0.5) ? 1.0 : 0.0`;
+  }
+  if (scope.length === 0) return '0.0';
+  const test = `(${tgt} > 0.5) && (prevState == ${fmtNum(scope[0])})`;
+  return wgsl ? `select(0.0, 1.0, ${test})` : `(${test}) ? 1.0 : 0.0`;
+}
+
 export interface LiveParticleRule {
   id: string;
   name?: string;
@@ -1668,35 +1784,20 @@ export function buildRuleEvalFragment(
     }
   }
 
-  // Which forces the live force-gate rules restrict at all
-  // (permit semantics, as in the bake): an unrestricted force
-  // starts permitted, a restricted one starts denied and is
-  // permitted by any matching rule. Slice 1C: the extension
-  // forces follow the same semantics under their own
-  // restricted table; 'all' restricts the G10 five only.
-  const restricted: Record<LiveRuleForceName, boolean> = {
-    gravity: false, turbulence: false, curl: false, wind: false, morph: false,
-  };
-  const restrictedExt: Record<LiveRuleExtForceName, boolean> = {
-    drag: false, vortex: false, attractor: false, well: false,
-  };
-  let restrictedCustom = false;
-  let restrictedMeander = false;
-  for (const entry of live) {
-    if (entry.rule.action.type !== 'force-gate') continue;
-    if (entry.rule.action.force === 'all') {
-      for (const name of FORCE_NAMES) restricted[name] = true;
-    } else if ((FORCE_NAMES as readonly string[]).includes(entry.rule.action.force)) {
-      restricted[entry.rule.action.force as LiveRuleForceName] = true;
-    } else if (entry.rule.action.force === 'custom') {
-      restrictedCustom = true;
-    } else if (entry.rule.action.force === 'meander') {
-      restrictedMeander = true;
-    } else {
-      restrictedExt[entry.rule.action.force as LiveRuleExtForceName] = true;
-    }
-  }
-
+  // U7-1 EVENT-SCOPE (S-1): permit semantics are SCOPED.
+  // A force-gate rule touches only the particles inside
+  // its scope — its target, narrowed by the state binding
+  // of its condition (liveRuleStateScope). Per force, the
+  // fragment accumulates scope (any gate rule whose scope
+  // covers this particle) and permit (any covering rule
+  // that matched); the force is denied only when the
+  // particle is in scope and no covering rule permitted
+  // it. A particle outside every gate rule's scope keeps
+  // the permit it already had — the pre-S-1 form denied
+  // the force to every non-matching particle in the
+  // scene, so a state-prefixed gate removed the force from
+  // particles the event never bound. With no state-bound
+  // gate the result is bit-identical to the legacy form.
   const blocks: string[] = [];
   live.forEach((entry, index) => {
     const { rule } = entry;
@@ -1715,9 +1816,11 @@ export function buildRuleEvalFragment(
     if (index < 8) lines.push(`  condBits += ${matched} * ${fmtNum(2 ** index)};`);
     if (rule.action.type === 'force-gate') {
       const forces: readonly string[] = rule.action.force === 'all' ? FORCE_NAMES : [rule.action.force];
+      lines.push(`  float scope${index} = ${forceGateScopeGlsl(entry.conditionAst, tgt)};`);
       for (const name of forces) {
-        const local = `fg${name[0].toUpperCase()}${name.slice(1)}`;
-        lines.push(`  ${local} = max(${local}, ${matched});`);
+        const cap = `${name[0].toUpperCase()}${name.slice(1)}`;
+        lines.push(`  fgScope${cap} = max(fgScope${cap}, scope${index});`);
+        lines.push(`  fgPermit${cap} = max(fgPermit${cap}, ${matched});`);
       }
     } else if (rule.action.type === 'kill') {
       lines.push(`  liveKill = max(liveKill, ${matched});`);
@@ -1754,18 +1857,21 @@ export function buildRuleEvalFragment(
     blocks.push(lines.join('\n'));
   });
 
-  const fgInit = [
-    ...FORCE_NAMES.map((name) => {
-      const local = `fg${name[0].toUpperCase()}${name.slice(1)}`;
-      return `  float ${local} = ${restricted[name] ? '0.0' : '1.0'};`;
-    }),
-    ...EXT_FORCE_NAMES.map((name) => {
-      const local = `fg${name[0].toUpperCase()}${name.slice(1)}`;
-      return `  float ${local} = ${restrictedExt[name] ? '0.0' : '1.0'};`;
-    }),
-    `  float fgCustom = ${restrictedCustom ? '0.0' : '1.0'};`,
-    `  float fgMeander = ${restrictedMeander ? '0.0' : '1.0'};`,
-  ];
+  // S-1 scoped permits: per-force scope / permit
+  // accumulators, resolved into the permit locals after
+  // the rule blocks (fgFinal below).
+  const fgCapNames = [...FORCE_NAMES, ...EXT_FORCE_NAMES, 'custom', 'meander'];
+  const fgInit = fgCapNames.flatMap((name) => {
+    const cap = `${name[0].toUpperCase()}${name.slice(1)}`;
+    return [
+      `  float fgScope${cap} = 0.0;`,
+      `  float fgPermit${cap} = 0.0;`,
+    ];
+  });
+  const fgFinal = fgCapNames.map((name) => {
+    const cap = `${name[0].toUpperCase()}${name.slice(1)}`;
+    return `  float fg${cap} = (fgScope${cap} > 0.5 && fgPermit${cap} < 0.5) ? 0.0 : 1.0;`;
+  });
   const maskTerms = [
     ...FORCE_NAMES.map((name) => {
       const local = `fg${name[0].toUpperCase()}${name.slice(1)}`;
@@ -1856,6 +1962,7 @@ export function buildRuleEvalFragment(
     `  float livePinned = mod(floor(prev.r / ${fmtNum(LIVE_RULE_PINNED_BIT)}), 2.0);`,
     '  float condBits = 0.0;',
     ...blocks,
+    ...fgFinal,
     // True-kill latch (slice 1C): once bit 6 is set in the
     // previous output it stays set — a true-killed particle
     // never revives, whatever later evaluations match.
@@ -2351,6 +2458,17 @@ export interface LiveRuleParticleInput {
    * `effects.pinned`.
    */
   prevPinned?: boolean;
+  /**
+   * U7-1 EVENT-SCOPE (S-5): the particle's carried-in
+   * GROUP value (the liveGroupStateValue proxy of its
+   * current group, 0 = no group), held in storage
+   * independent of the state. Omit for a first evaluation
+   * (no group). A matched set-group action overrides it
+   * in rule order (last wins) into the returned `group`;
+   * set-state never touches it, and it never touches the
+   * returned `state`.
+   */
+  prevGroup?: number;
 }
 
 /**
@@ -2361,7 +2479,11 @@ export interface LiveRuleParticleInput {
  * transitions under snapshot semantics: every condition reads
  * the state carried in (`vars.state`), matched set-state /
  * set-group actions apply in rule order (last wins) to the
- * returned state only. Group targets resolve through the
+ * returned state only. U7-1 EVENT-SCOPE: force permits are
+ * scoped per particle (S-1 — see liveRuleStateScope), and
+ * a matched set-group applies to the returned `group`
+ * only, never to the returned state (S-5 — the CPU model
+ * keeps the two in independent storage). Group targets resolve through the
  * same CPU membership the bake uses (evaluateGpgpuGroup); in
  * the REP they resolve through the shader twin for predicate
  * groups only. The caller supplies the live variables in
@@ -2530,39 +2652,22 @@ export function evaluateLiveRuleStep(
   display: number;
   attrWrites: (number | null)[];
   effects: LiveRuleEffects;
+  /** U7-1 EVENT-SCOPE (S-5): the particle's group value
+   *  after this step, in storage independent of `state`. */
+  group: number;
 } {
   const live = classified.filter((entry) => entry.route === 'live');
-  const restricted: Record<LiveRuleForceName, boolean> = {
-    gravity: false, turbulence: false, curl: false, wind: false, morph: false,
-  };
-  const restrictedExt: Record<LiveRuleExtForceName, boolean> = {
-    drag: false, vortex: false, attractor: false, well: false,
-  };
-  let restrictedCustom = false;
-  let restrictedMeander = false;
-  for (const entry of live) {
-    if (entry.rule.action.type !== 'force-gate') continue;
-    if (entry.rule.action.force === 'all') {
-      for (const name of FORCE_NAMES) restricted[name] = true;
-    } else if ((FORCE_NAMES as readonly string[]).includes(entry.rule.action.force)) {
-      restricted[entry.rule.action.force as LiveRuleForceName] = true;
-    } else if (entry.rule.action.force === 'custom') {
-      restrictedCustom = true;
-    } else if (entry.rule.action.force === 'meander') {
-      restrictedMeander = true;
-    } else {
-      restrictedExt[entry.rule.action.force as LiveRuleExtForceName] = true;
-    }
-  }
+  // U7-1 EVENT-SCOPE (S-1): permit restriction is scoped
+  // per particle — a force is restricted FOR THIS PARTICLE
+  // only by a gate rule whose scope covers it (recorded
+  // in the loop), and permitted by any covering rule that
+  // matched. The pre-S-1 form restricted the force for
+  // every particle in the scene once any gate rule named
+  // it, so a state-bound gate removed the force from
+  // particles outside the event.
+  const gateScopedBits = new Set<number>();
+  const gatePermittedBits = new Set<number>();
   let mask = 0;
-  for (const name of FORCE_NAMES) {
-    if (!restricted[name]) mask |= LIVE_RULE_FORCE_BITS[name];
-  }
-  for (const name of EXT_FORCE_NAMES) {
-    if (!restrictedExt[name]) mask |= LIVE_RULE_EXT_FORCE_BITS[name];
-  }
-  if (!restrictedCustom) mask |= LIVE_RULE_CUSTOM_FORCE_BIT;
-  if (!restrictedMeander) mask |= LIVE_RULE_MEANDER_FORCE_BIT;
   let display = 0;
   const attrWrites: (number | null)[] = [null, null, null, null];
   // Action vocabulary expansion: the composed per-particle
@@ -2584,6 +2689,15 @@ export function evaluateLiveRuleStep(
   const matched: string[] = [];
   const vars: Record<string, number> = { ...input.vars };
   let state = typeof vars.state === 'number' && Number.isFinite(vars.state) ? vars.state : 0;
+  /** The snapshot state every condition and every S-1
+   *  scope test reads (transitions below write `state`,
+   *  never this). */
+  const snapshotState = state;
+  // S-5: the carried group, in storage independent of the
+  // state (see input.prevGroup).
+  let group = typeof input.prevGroup === 'number' && Number.isFinite(input.prevGroup)
+    ? Math.max(0, Math.min(255, Math.round(input.prevGroup)))
+    : 0;
   for (const entry of live) {
     const { rule } = entry;
     let target = 0;
@@ -2597,6 +2711,20 @@ export function evaluateLiveRuleStep(
       target = membership ? membership[input.index] ?? 0 : 0;
     }
     if (target === 0) continue;
+    // U7-1 EVENT-SCOPE (S-1): a force-gate rule whose scope
+    // (target ∧ state binding) covers this particle
+    // restricts its forces FOR THIS PARTICLE, whether or
+    // not its residual condition holds — that distinction
+    // (in scope but not matched vs outside the scope) is
+    // what the scoped permit assembly after the loop reads.
+    let gateInScope = false;
+    if (rule.action.type === 'force-gate') {
+      const bound = liveRuleStateScope(entry.conditionAst);
+      gateInScope = bound === null || bound.includes(snapshotState);
+      if (gateInScope) {
+        for (const bit of liveForceGateBits(rule.action.force)) gateScopedBits.add(bit);
+      }
+    }
     if (entry.conditionAst) {
       for (let s = 0; s < ATTR_SLOT_COUNT_TOTAL; s++) vars[`slot${s}`] = input.slots[s] ?? 0;
       vars.g = target;
@@ -2606,16 +2734,11 @@ export function evaluateLiveRuleStep(
     }
     matched.push(rule.id);
     if (rule.action.type === 'force-gate') {
-      if (rule.action.force === 'all') {
-        for (const name of FORCE_NAMES) mask |= LIVE_RULE_FORCE_BITS[name];
-      } else if ((FORCE_NAMES as readonly string[]).includes(rule.action.force)) {
-        mask |= LIVE_RULE_FORCE_BITS[rule.action.force as LiveRuleForceName];
-      } else if (rule.action.force === 'custom') {
-        mask |= LIVE_RULE_CUSTOM_FORCE_BIT;
-      } else if (rule.action.force === 'meander') {
-        mask |= LIVE_RULE_MEANDER_FORCE_BIT;
-      } else {
-        mask |= LIVE_RULE_EXT_FORCE_BITS[rule.action.force as LiveRuleExtForceName];
+      // Matched: the rule permits its forces for this
+      // particle. The denial side is assembled after the
+      // loop from the scope bookkeeping above.
+      if (gateInScope) {
+        for (const bit of liveForceGateBits(rule.action.force)) gatePermittedBits.add(bit);
       }
     } else if (rule.action.type === 'kill') {
       mask |= LIVE_RULE_KILL_BIT;
@@ -2630,7 +2753,11 @@ export function evaluateLiveRuleStep(
     } else if (rule.action.type === 'set-state') {
       state = rule.action.state;
     } else if (rule.action.type === 'set-group') {
-      state = liveGroupStateValue(live.map((e) => e.rule), rule.action.id);
+      // U7-1 EVENT-SCOPE (S-5): the group value lives in
+      // its own storage in the CPU model — a group change
+      // never overwrites the state, and the set-state
+      // branch above never overwrites this.
+      group = liveGroupStateValue(live.map((e) => e.rule), rule.action.id);
     } else if (rule.action.type === 'vel-scale') {
       effects.velScale *= rule.action.factor;
     } else if (rule.action.type === 'vel-cap') {
@@ -2669,6 +2796,14 @@ export function evaluateLiveRuleStep(
       }
     }
   }
+  // U7-1 EVENT-SCOPE (S-1): a force's permit bit stands
+  // unless a gate rule scoped to this particle restricted
+  // it and no covering rule permitted it. Forces no gate
+  // rule scopes to this particle are untouched — the
+  // particle keeps the permit it already had.
+  for (const bit of LIVE_ALL_FORCE_BITS) {
+    if (!gateScopedBits.has(bit) || gatePermittedBits.has(bit)) mask |= bit;
+  }
   // True-kill latch (slice 1C): a previous mask with bit 6
   // set keeps the bit, exactly as the REP fragment reads
   // prev.r back. Fracture and spawn do NOT latch.
@@ -2680,7 +2815,7 @@ export function evaluateLiveRuleStep(
   // fragment writes it — the carry-in arrived as
   // `input.prevPinned` and any matched switch overwrote it.
   if (effects.pinned) mask |= LIVE_RULE_PINNED_BIT;
-  return { mask, state, matched, display, attrWrites, effects };
+  return { mask, state, matched, display, attrWrites, effects, group };
 }
 
 /**
@@ -2990,7 +3125,7 @@ export function evaluateAuxRuleStep(
   classified: readonly LiveRuleClassification[],
   input: LiveRuleParticleInput,
   options: RuleEvalFragmentOptions,
-): { state: number; matched: string[] } {
+): { state: number; matched: string[]; group: number } {
   const live = classified.filter((entry) => entry.route === 'live');
   const liveRules = live.map((entry) => entry.rule);
   const included = resolveAuxRepEntries(classified, options);
@@ -2998,6 +3133,12 @@ export function evaluateAuxRuleStep(
   const matched: string[] = [];
   const vars: Record<string, number> = { ...input.vars };
   let state = typeof vars.state === 'number' && Number.isFinite(vars.state) ? vars.state : 0;
+  // U7-1 EVENT-SCOPE (S-5): the group value is carried in
+  // storage independent of the state (input.prevGroup),
+  // exactly as in evaluateLiveRuleStep.
+  let group = typeof input.prevGroup === 'number' && Number.isFinite(input.prevGroup)
+    ? Math.max(0, Math.min(255, Math.round(input.prevGroup)))
+    : 0;
   for (const entry of included) {
     const { rule } = entry;
     let target = 0;
@@ -3026,10 +3167,14 @@ export function evaluateAuxRuleStep(
     if (rule.action.type === 'set-state') {
       state = rule.action.state;
     } else if (rule.action.type === 'set-group') {
-      state = liveGroupStateValue(liveRules, rule.action.id);
+      // S-5: set-group writes the group storage only —
+      // the state is NOT overwritten (the pre-S-5 form
+      // wrote the group proxy into the state, so a group
+      // change silently rewrote the event state).
+      group = liveGroupStateValue(liveRules, rule.action.id);
     }
   }
-  return { state, matched };
+  return { state, matched, group };
 }
 
 // ---------------------------------------------------------------------------
@@ -3203,33 +3348,12 @@ export function buildRuleEvalWgsl(
     if (astReferencesVariable(entry.conditionAst, 'sdf')) usesSdf = true;
   }
 
-  // Permit restriction tables: identical derivation to the
-  // GLSL builder (an unrestricted force starts permitted, a
-  // restricted one starts denied; 'all' restricts the G10
-  // five only).
-  const restricted: Record<LiveRuleForceName, boolean> = {
-    gravity: false, turbulence: false, curl: false, wind: false, morph: false,
-  };
-  const restrictedExt: Record<LiveRuleExtForceName, boolean> = {
-    drag: false, vortex: false, attractor: false, well: false,
-  };
-  let restrictedCustom = false;
-  let restrictedMeander = false;
-  for (const entry of live) {
-    if (entry.rule.action.type !== 'force-gate') continue;
-    if (entry.rule.action.force === 'all') {
-      for (const name of FORCE_NAMES) restricted[name] = true;
-    } else if ((FORCE_NAMES as readonly string[]).includes(entry.rule.action.force)) {
-      restricted[entry.rule.action.force as LiveRuleForceName] = true;
-    } else if (entry.rule.action.force === 'custom') {
-      restrictedCustom = true;
-    } else if (entry.rule.action.force === 'meander') {
-      restrictedMeander = true;
-    } else {
-      restrictedExt[entry.rule.action.force as LiveRuleExtForceName] = true;
-    }
-  }
-
+  // U7-1 EVENT-SCOPE (S-1): scoped permits, identical
+  // semantics to the GLSL builder — per-force scope /
+  // permit accumulators resolved after the rule blocks
+  // (fgFinal below). A particle outside every gate rule's
+  // scope keeps its permit; a force is denied only for a
+  // particle in scope with no covering permit.
   const blocks: string[] = [];
   live.forEach((entry, index) => {
     const { rule } = entry;
@@ -3248,9 +3372,11 @@ export function buildRuleEvalWgsl(
     if (index < 8) lines.push(`  condBits += ${matched} * ${fmtNum(2 ** index)};`);
     if (rule.action.type === 'force-gate') {
       const forces: readonly string[] = rule.action.force === 'all' ? FORCE_NAMES : [rule.action.force];
+      lines.push(`  let scope${index} = ${forceGateScopeGlsl(entry.conditionAst, tgt, true)};`);
       for (const name of forces) {
-        const local = `fg${name[0].toUpperCase()}${name.slice(1)}`;
-        lines.push(`  ${local} = max(${local}, ${matched});`);
+        const cap = `${name[0].toUpperCase()}${name.slice(1)}`;
+        lines.push(`  fgScope${cap} = max(fgScope${cap}, scope${index});`);
+        lines.push(`  fgPermit${cap} = max(fgPermit${cap}, ${matched});`);
       }
     } else if (rule.action.type === 'kill') {
       lines.push(`  liveKill = max(liveKill, ${matched});`);
@@ -3278,18 +3404,21 @@ export function buildRuleEvalWgsl(
     blocks.push(lines.join('\n'));
   });
 
-  const fgInit = [
-    ...FORCE_NAMES.map((name) => {
-      const local = `fg${name[0].toUpperCase()}${name.slice(1)}`;
-      return `  var ${local} = ${restricted[name] ? '0.0' : '1.0'};`;
-    }),
-    ...EXT_FORCE_NAMES.map((name) => {
-      const local = `fg${name[0].toUpperCase()}${name.slice(1)}`;
-      return `  var ${local} = ${restrictedExt[name] ? '0.0' : '1.0'};`;
-    }),
-    `  var fgCustom = ${restrictedCustom ? '0.0' : '1.0'};`,
-    `  var fgMeander = ${restrictedMeander ? '0.0' : '1.0'};`,
-  ];
+  // S-1 scoped permits: per-force scope / permit
+  // accumulators, resolved into the permit locals after
+  // the rule blocks (fgFinal below).
+  const fgCapNamesW = [...FORCE_NAMES, ...EXT_FORCE_NAMES, 'custom', 'meander'];
+  const fgInit = fgCapNamesW.flatMap((name) => {
+    const cap = `${name[0].toUpperCase()}${name.slice(1)}`;
+    return [
+      `  var fgScope${cap} = 0.0;`,
+      `  var fgPermit${cap} = 0.0;`,
+    ];
+  });
+  const fgFinal = fgCapNamesW.map((name) => {
+    const cap = `${name[0].toUpperCase()}${name.slice(1)}`;
+    return `  let fg${cap} = select(1.0, 0.0, (fgScope${cap} > 0.5) && (fgPermit${cap} < 0.5));`;
+  });
   const maskTerms = [
     ...FORCE_NAMES.map((name) => {
       const local = `fg${name[0].toUpperCase()}${name.slice(1)}`;
@@ -3386,6 +3515,7 @@ export function buildRuleEvalWgsl(
     '  var livePinned = select(0.0, 1.0, (u32(prev.r + 0.5) & 32768u) != 0u);',
     '  var condBits = 0.0;',
     ...blocks,
+    ...fgFinal,
     // True-kill latch (slice 1C), the WGSL bit-test form of
     // the fragment's mod(floor(prev.r / 64), 2) read-back:
     // prev.r is an exact small integer in a float, so the
