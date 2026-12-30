@@ -1019,6 +1019,8 @@ const NUMS: NumDef[] = [
   ['gpgpuPyroVorticityEpsilon', 'Phloxグリッドの渦度閉じ込めε（0でパス無し・従来同一、推奨0.5〜1.0）'],
   ['gpgpuPyroFuelRate', 'Phloxグリッドの燃焼燃料率（0で燃料も燃焼も無し・従来同一）'],
   ['gpgpuPyroRadiativeCooling', 'Pyroグリッドの放射冷却（熱いセルほど T⁴ で速く冷える。0でオフ・従来同一）'],
+  ['gpgpuPyroUprezStrength', 'アップレズの細部の強さ（0で移送のみ＝細部なし、1で最大）'],
+  ['gpgpuPyroUprezSeed', 'アップレズの細部ノイズの種（同じ種で同じ細部を再現）'],
   ['gpgpuPyroVolumeSteps', 'Phloxボリュームのレイマーチステップ数（0=ティア既定16/24/32、手動8〜64）'],
   ['gpgpuPyroVolumeDensity', 'Phloxボリュームの消散スケール（既定1）'],
   ['gpgpuPyroVolumeMultiScatter', 'Phloxボリュームの多重散乱近似の強さ（0で従来同一。基盤 基-7）'],
@@ -1029,6 +1031,9 @@ const NUMS: NumDef[] = [
   ['gpgpuCsgExtrudeTwist', 'CSG押し出しのねじり（度、既定0。体積は分割数に依存して変わる）'],
   ['gpgpuCsgRefineDivisions', 'CSG細分化の分割数（既定2）'],
   ['gpgpuCurlSpeed', 'GPGPUカール場の時間発展速度（1で従来同一、0で凍結）'],
+  ['gpgpuStreakletCount', 'Streaklet の小さい点の数（主点の周りに置く数、0で主点だけ）'],
+  ['gpgpuStreakletSize', 'Streaklet の主点の大きさ（粒子の大きさへの倍率、0で描画オフ）'],
+  ['gpgpuStreakletSeed', 'Streaklet の小さい点の配置を決める種'],
   ['gpgpuSpriteSheetCols', 'スプライトシートの列数（1で従来同一）'],
   ['gpgpuSpriteSheetRows', 'スプライトシートの行数'],
   ['gpgpuSpriteRotInitial', 'スプライト回転の初期角度（度、0で従来同一）'],
@@ -1041,6 +1046,27 @@ const NUMS: NumDef[] = [
   ['gpgpuSpriteFrameFps', 'フリップブックのフレームレート'],
   ['gpgpuSpriteFrameSlot', 'attr チャンネルが読む属性スロット（-1でなし）'],
   ['gpgpuSpriteFrameRange', 'チャンネル値の正規化範囲（割って 0〜1 化）'],
+];
+
+// Surface paint (U7-7 B). A separate list: NUMS is at the size
+// where one more batch makes the compiler refuse the literal
+// (TS2590, union too complex).
+const SURFACE_PAINT_NUMS: NumDef[] = [
+  ['gpgpuSurfacePaintCopy', '面に塗る OBJ メッシュの複製の番号（0 が1つ目。選んだ複製にだけ書かれる）'],
+  ['gpgpuSurfacePaintRadius', '1回の書き込みの半径（ワールド単位）'],
+  ['gpgpuSurfacePaintAmount', '1回の書き込みの量（中心での塗りの量。0で書かない）'],
+  ['gpgpuSurfacePaintWetness', '塗りと一緒に置く濡れの割合（濡れた所はつやが出る。書いた後は変化しない）'],
+  ['gpgpuSurfacePaintContactDistance', '粒子が面に触れたとみなす、三角形までの距離（ワールド単位）'],
+  ['gpgpuSurfaceBrushCount', '筆跡の1点から出す粒子の数'],
+  ['gpgpuSurfaceBrushHeight', '粒子を出す位置の、面からの高さ（ワールド単位）'],
+  ['gpgpuSurfaceBrushSpeed', '面へ向かう初速（ワールド単位/秒）'],
+  ['gpgpuSurfaceBrushSpread', '初速に足す、向きが不規則な速度の上限（ワールド単位/秒）'],
+  ['gpgpuSurfaceBrushForceX', 'ブラシ粒子にかかる力（加速度）の X 成分（ワールド単位/秒²）'],
+  ['gpgpuSurfaceBrushForceY', 'ブラシ粒子にかかる力（加速度）の Y 成分（ワールド単位/秒²。負で下向き）'],
+  ['gpgpuSurfaceBrushForceZ', 'ブラシ粒子にかかる力（加速度）の Z 成分（ワールド単位/秒²）'],
+  ['gpgpuSurfaceBrushLife', 'ブラシ粒子の寿命（秒）。面に届く前に尽きた粒子は何も書かない'],
+  ['gpgpuSurfaceBrushSeed', 'ブラシ粒子の乱数の種（同じ種・同じ筆跡・同じ設定なら結果は同じ）'],
+  ['gpgpuSurfacePaintResolution', '面の塗りのテクスチャの解像度（1024/2048/4096。塗りがある面には、消した後で効く）'],
 ];
 
 const BOOLS: BoolDef[] = [
@@ -1059,6 +1085,7 @@ const BOOLS: BoolDef[] = [
   ['gpgpuOitEnabled', 'Weighted Blended OIT 合成の有効化（順序非依存の半透明合成。既定OFF＝従来のソート合成と同一。基盤 基-6）'],
   ['gpgpuAttrDebuggerEnabled', '属性ビューア（ベイク属性の表＋統計）の有効化（既定OFF＝構築されず従来同一。基盤 基-3）'],
   ['gpgpuTubeEnabled', 'GPGPUチューブ描画（重い）'],
+  ['stateCacheTrailWeaveEnabled', 'トレイルジオメトリ書き出しの編み分け（軌跡どうしの交差で上下を交互に決め、下側のチューブを交点付近だけ隠す。既定はオフで、オフの書き出しは従来と同一。書き出し操作時のみ作用する）'],
   ['postBloomEnabled', '光のにじみ（ブルーム）'],
   ['postKaleidoscopeEnabled', '万華鏡エフェクト'],
   ['postFeedbackEnabled', '画面残像エフェクト'],
@@ -1130,11 +1157,15 @@ const BOOLS: BoolDef[] = [
   ['pointCacheRetimerSpeedCurveEnabled', 'リタイマーの速度カーブ（再生区間内の速さの配分を自由曲線で指定、総再生時間は倍率どおり不変、制御点は別キー pointCacheRetimerSpeedCurvePoints、既定OFFで従来同一）'],
   ['gpgpuPyroGridEnabled', 'Phloxグリッドソルバー（2Dアトラス化3Dグリッドの移流・浮力・圧力射影、解像度は別キーで0=ティア自動32/48/64・96は手動、Jacobi反復0〜32、既定OFFで従来同一）'],
   ['gpgpuPyroSpeciesEnabled', 'Phloxグリッドの化学種燃焼（第2アトラスの酸化剤・生成物を反応へ接続。既定OFFで従来の燃料のみの反応と同一、ONで酸化剤が尽きたセルでは燃焼が止まる）'],
+  ['gpgpuPyroUprezEnabled', 'Phloxグリッドのアップレズ（解いた場を1段細かい格子へ移し手続き的細部を加える後段。既定OFFで従来同一、ONでフィードが細格子場になる。解像度96では不発）'],
   ['gpgpuCsgEnabled', 'CSG（プリミティブ同士の和・差・積を manifold-3d の Worker で実行し結果をモーフへ取り込む、既定OFFでWorker/WASM未読込・従来同一）'],
   ['gpgpuCsgExtrudeCustomText', 'CSG押し出しのカスタム断面テキスト（点リスト／SVGパス／SVG文書）'],
   ['gpgpuCsgMeshObjText', 'CSGメッシュ被演算子のOBJテキスト（生の世界単位。STL／glTFは読み込み時に変換）'],
   ['gpgpuTerrainMeshTunnel', '地形メッシュのトンネルモード（円筒内面）'],
   ['gpgpuObjMeshEnabled', 'OBJメッシュ描画（取り込み済みOBJをポリゴンで描く、モーフとデータ源を共有）'],
+  ['gpgpuSurfacePaintEnabled', 'メッシュの面への塗り（OBJ メッシュの選んだ複製を受け面にし、色・塗りの量・濡れを持たせる）。既定OFFで従来同一'],
+  ['gpgpuSurfacePaintFromParticles', '動いている粒子で面に塗る（粒子が面に触れた場所へ書く）。既定OFF'],
+  ['gpgpuSurfaceBrushEnabled', '粒子ブラシ（面の上をドラッグした筆跡から粒子を出し、触れた場所へ書く）。既定OFF'],
   ['gpgpuFluidEnabled', 'GPGPU流体アドベクション'],
   ['gpgpuKuramotoEnabled', 'GPGPU蔵本モデル（位相同期）'],
   ['gpgpuParticleLifeEnabled', 'GPGPU Particle Life（種間相互作用）'],
@@ -1231,6 +1262,7 @@ const BOOLS: BoolDef[] = [
   ['gpgpuGrainsDemAutoQuality', 'DEMの自動品質調整（サブステップ上限64→48→32、既定OFF）'],
   ['gpgpuFlipEnabled', 'FLIP層（2D平面グリッド圧力解法＋粒子⇔グリッド転送）のON/OFF（流体フィールドONが前提、OFFで従来同一）'],
   ['gpgpuFlip3dExtendedResolutionEnabled', 'FLIP 3D拡張解像度（解像度128の手動指定を許可。Onでもデバイス上限とティア予算の両関門を通らなければ128は実効化せずティア既定へ戻る。既定OFFで従来同一）'],
+  ['gpgpuRuleGroupSplitEnabled', 'ライブルールの状態と群の分離保持（既定OFFで従来同一。ONではset-stateとset-groupが互いに上書きせず、group-isが使える）'],
   ['gpgpuFlipVorticityEnabled', 'FLIP渦度閉じ込めのON/OFF（FLIP層ONが前提、OFFで従来同一）'],
   ['gpgpuDensityCompEnabled', '密度補償OpacityのON/OFF（OFFで従来同一、対象はpointsとsolids）'],
   ['gpgpuWhitewaterEnabled', 'Whitewater（FLIP場から泡の二次粒子を放出する従属系、一方向）のON/OFF（流体フィールド＋FLIP層が前提、OFFで従来同一）'],
@@ -1398,7 +1430,7 @@ const ENUMS: { key: keyof ParticleConfig; gloss: string; values: readonly string
   { key: 'backgroundImageFit', gloss: 'Terma 背景画像の収め方', values: ['cover', 'fit'] },
   { key: 'backgroundImageProjection', gloss: 'Terma 背景画像の投影方式（flat=従来の平面 / equirect=360°パノラマ）', values: ['flat', 'equirect'] },
   { key: 'gpgpuOrientMode', gloss: '姿勢チャンネルの回転軸モード（axis=固定軸Y / velocity=粒子の速度方向、第4段S2）', values: ['axis', 'velocity'] },
-  { key: 'gpgpuGeomMode', gloss: 'GPGPU粒子の描画体（obj は取り込みOBJを粒子形状にする、三角形予算 4,096 超過時は八面体へフォールバック、Phase AO）', values: ['point', 'cube', 'tetra', 'octa', 'icosa', 'torus', 'cone', 'obj'] },
+  { key: 'gpgpuGeomMode', gloss: 'GPGPU粒子の描画体（obj は取り込みOBJを粒子形状にする、三角形予算 4,096 超過時は八面体へフォールバック、Phase AO。quad は画像を全面に貼る四角い板、streaklet は主点と周りの小さい点の集まり）', values: ['point', 'cube', 'tetra', 'octa', 'icosa', 'torus', 'cone', 'obj', 'quad', 'streaklet'] },
   { key: 'gpgpuGeomSpecies2Mode', gloss: '種別2の描画体（フォリッジ分割、Phase 16。follow は Geom Mode に追従）', values: ['point', 'cube', 'tetra', 'octa', 'icosa', 'torus', 'cone', 'obj', 'follow'] },
   { key: 'gpgpuGeomSpecies3Mode', gloss: '種別3の描画体（フォリッジ分割、Phase 16。follow は Geom Mode に追従）', values: ['point', 'cube', 'tetra', 'octa', 'icosa', 'torus', 'cone', 'obj', 'follow'] },
   { key: 'gpgpuGeomSpecies4Mode', gloss: '種別4の描画体（フォリッジ分割、Phase 16。follow は Geom Mode に追従）', values: ['point', 'cube', 'tetra', 'octa', 'icosa', 'torus', 'cone', 'obj', 'follow'] },
@@ -1493,6 +1525,8 @@ const ENUMS: { key: keyof ParticleConfig; gloss: string; values: readonly string
 const STRINGS: StrDef[] = [
   ['gpgpuShapeCollisionData', '形状衝突の形状定義リスト（JSON文字列。球／カプセルの {shape, radius, halfLength, axis, share}、最大8件。shareの累積帯で粒子ごとに形状を引く。空＝無効で従来同一、U3-5）'],
   ['gpgpuPyroShapes', 'Pyroグリッドのシェイピングプリミティブリスト（JSON文字列。スフィア／ボックス／カーブ／テクスチャの領域が、スカラー場への注入・除去と速度場への駆動・渦を与える著述文法。最大8件。位置は正規化ドメイン座標。空＝無効で従来同一、U2-5）'],
+  ['gpgpuSurfacePaintColor', '面の塗りの色（HEX）'],
+  ['gpgpuSurfaceBrushStroke', '粒子ブラシの筆跡（面の三角形と位置の並び。保存され、再生できる）'],
 ];
 
 // Ranges for numeric keys the panel does not expose as sliders.
@@ -1517,6 +1551,8 @@ const RANGE_OVERRIDES: Partial<Record<keyof ParticleConfig, { min: number; max: 
   gpgpuPyroVorticityEpsilon: { min: 0, max: 2, step: 0.05 },
   gpgpuPyroFuelRate: { min: 0, max: 2, step: 0.05 },
   gpgpuPyroRadiativeCooling: { min: 0, max: 4, step: 0.05 },
+  gpgpuPyroUprezStrength: { min: 0, max: 1, step: 0.01 },
+  gpgpuPyroUprezSeed: { min: 0, max: 1023, step: 1 },
   gpgpuPyroVolumeSteps: { min: 0, max: 64, step: 1 },
   gpgpuPyroVolumeDensity: { min: 0, max: 8, step: 0.05 },
   gpgpuPyroVolumeShadowSteps: { min: 0, max: 8, step: 1 },
@@ -1545,6 +1581,7 @@ const RANGE_OVERRIDES: Partial<Record<keyof ParticleConfig, { min: number; max: 
   gpgpuGroupForceCollideStrength: { min: 0, max: 3, step: 0.05 },
   gpgpuSdfStickHoldSeconds: { min: 0.1, max: 30, step: 0.1 },
   gpgpuSdfStickCaptureDistance: { min: 0, max: 5, step: 0.05 },
+  gpgpuSurfacePaintResolution: { min: 1024, max: 4096, step: 1024 },
 };
 
 const catalogRange = new Map<string, { min: number; max: number; step: number }>();
@@ -1578,7 +1615,7 @@ for (const e of KEY_REGISTRY) {
 export const AI_UNSOURCED_RANGE_KEYS: string[] = [];
 
 export const AI_PARAM_SPECS: AiParamSpec[] = [
-  ...NUMS.map(([key, gloss]): AiParamSpec => {
+  ...[...NUMS, ...SURFACE_PAINT_NUMS].map(([key, gloss]): AiParamSpec => {
     const r = RANGE_OVERRIDES[key] ?? catalogRange.get(key as string) ?? registryRange.get(key as string);
     if (!r) {
       if (!AI_UNSOURCED_RANGE_KEYS.includes(key as string)) AI_UNSOURCED_RANGE_KEYS.push(key as string);
@@ -1623,7 +1660,11 @@ function fmtVal(v: unknown): string {
 export function buildAiContext(config: ParticleConfig): string {
   const lines: string[] = [];
   for (const s of AI_PARAM_SPECS) {
-    const cur = fmtVal((config as unknown as Record<string, unknown>)[s.key as string]);
+    // Saved brush strokes run to hundreds of kilobytes; the prompt
+    // only needs to know that they are there.
+    const cur = s.key === 'gpgpuSurfaceBrushStroke' && config.gpgpuSurfaceBrushStroke
+      ? `（${config.gpgpuSurfaceBrushStroke.length}文字、省略）`
+      : fmtVal((config as unknown as Record<string, unknown>)[s.key as string]);
     if (s.kind === 'number') lines.push(s.min === undefined || s.max === undefined
       ? `${s.key} (範囲未定義)=${cur} ${s.gloss}`
       : `${s.key} (${s.min}..${s.max})=${cur} ${s.gloss}`);

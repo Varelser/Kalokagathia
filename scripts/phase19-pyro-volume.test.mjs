@@ -92,7 +92,10 @@ const {
   // it; existing functions' arithmetic untouched, all other
   // layout entries byte-identical. Record:
   // expanded-ruler/record-u4-1p-pyrogrid-pre-implementation-20261221.md
-  pin('lib/pyroGrid.ts', 'c81237e445464b6dd281b824763a23160153eaf91e9ba8a39d95f00cc8dc5afa');
+  // Pin updated 2026-12-28 (#532 U7-4 V9 uprez): the pass count
+  // gains the optional uprez term (default false = shipped
+  // counts); existing functions' arithmetic untouched.
+  pin('lib/pyroGrid.ts', 'ab47ff392ad4205c965e1aaf4c47448897248aaf727e5d17dfe6731fe7123cfc');
   // Pins updated 2026-12-01 (WP23 V5 radiative cooling wiring):
   // the scalar-update chunk gains the guarded radiative step and
   // the passes runner supplies its two uniforms; volume rendering
@@ -120,8 +123,14 @@ const {
   // iterations, inert) and the velocity shaping fragment is
   // added; the passes runner gains the velocity shaping step
   // behind the authored list; volume rendering math untouched.
-  pin('components/gpgpuShaderPyroGrid.ts', 'b8bd5ed650e399551ceda058b42a1dc7b9ade464643c75b94328c6052e48845f');
-  pin('components/gpgpuPyroGridPasses.ts', '4926c9e3872564b897a4804348b4f8baf1e7731a770827f8ea84afc938e4ce26');
+  // Pins updated 2026-12-28 (#532 U7-4 V9 uprez): the shader
+  // file gains the additive uprez fragment (transfer + detail;
+  // no existing chunk changed) and the passes runner gains the
+  // uprez stage behind gpgpuPyroUprezEnabled, its target fields
+  // and the fine-texture accessor; volume rendering math
+  // untouched.
+  pin('components/gpgpuShaderPyroGrid.ts', '0908694adf4a2fface740ba5f6288c422c1a3fd27eacdf81f04db3baf799df24');
+  pin('components/gpgpuPyroGridPasses.ts', '3eea8f203c8c79bdf64f816ac7298b8ac9dc7cb710b5ca27c8a4b5f5d4da9324');
 }
 
 // --- ray x box interval ----------------------------------------------

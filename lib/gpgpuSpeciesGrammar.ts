@@ -51,7 +51,9 @@
 // every zone resolves to the base source.
 
 /** The geometry modes a base source may name (the
- *  gpgpuGeomMode union in types/configGpgpu.ts). */
+ *  gpgpuGeomMode union in types/configGpgpu.ts, less
+ *  'streaklet': that type is drawn by the points material and
+ *  has no per-zone geometry). */
 export const SPECIES_BASE_MODES: readonly string[] = [
   'point',
   'cube',
@@ -61,6 +63,7 @@ export const SPECIES_BASE_MODES: readonly string[] = [
   'torus',
   'cone',
   'obj',
+  'quad',
 ];
 
 /** The modes a per-zone entry may name: the base modes plus

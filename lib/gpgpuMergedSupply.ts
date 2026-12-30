@@ -55,6 +55,7 @@ export type MergedSupplyConfigSlice = PredationConfigSlice & ColumnConfigSlice &
   gpgpuAttrNames2?: readonly string[];
   gpgpuGroupsData?: string;
   gpgpuPipelineGraph?: string;
+  gpgpuRuleGroupSplitEnabled?: boolean;
 };
 
 export interface MergedSupplyPlan {
@@ -107,6 +108,7 @@ function mergedSignature(config: MergedSupplyConfigSlice, texSize: number): stri
     // from it changes with the list too.
     config.gpgpuEmitters ?? '',
     texSize,
+    ...(config.gpgpuRuleGroupSplitEnabled ? ['split'] : []),
   ].join('\n');
 }
 
@@ -132,6 +134,7 @@ export function resolveMergedSupplyPlan(
       names2: config.gpgpuAttrNames2 ?? [],
       groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
       densityAvailable: true,
+      groupSplit: config.gpgpuRuleGroupSplitEnabled === true,
     });
     if (fragment) {
       const texelCount = supply.width * supply.height;
@@ -178,5 +181,6 @@ export function liveRepFragmentStands(config: MergedSupplyConfigSlice): boolean 
     densityAvailable: true,
     aggregateBindings,
     aggregatesAvailable: aggregateBindings.length > 0,
+    groupSplit: config.gpgpuRuleGroupSplitEnabled === true,
   }) !== null;
 }

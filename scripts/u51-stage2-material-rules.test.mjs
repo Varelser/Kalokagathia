@@ -89,16 +89,16 @@ check('1: fraction below 0.5 (0.4) resolves inactive with the invalid reason',
   preset(0.4).active === false && preset(0.4).inactiveReason === INVALID_REASON);
 check('1: fraction below 0.5 (0.25) resolves inactive with the invalid reason',
   preset(0.25).active === false && preset(0.25).inactiveReason === INVALID_REASON);
-check('1: fraction of exactly 0.5 keeps the legacy rounding (lands on 1, out of scope)',
-  preset(0.5).active === false && preset(0.5).inactiveReason === SCOPE_REASON
+check('1: fraction of exactly 0.5 keeps the legacy rounding (lands on 1 — snow since U5-2 #531, resolves active)',
+  preset(0.5).active === true && preset(0.5).inactiveReason === ''
   && preset(0.5).materialPreset === 1);
-check('1: fraction above 0.5 (0.6) rounds to 1 and resolves out of scope',
-  preset(0.6).active === false && preset(0.6).inactiveReason === SCOPE_REASON
+check('1: fraction above 0.5 (0.6) rounds to 1 — snow since U5-2 #531, resolves active',
+  preset(0.6).active === true && preset(0.6).inactiveReason === ''
   && preset(0.6).materialPreset === 1);
 check('1: sand (0) still resolves active',
   preset(0).active === true && preset(0).inactiveReason === '');
-check('1: unregistered integers still resolve out of scope (1 / 999 / 1000)',
-  preset(1).inactiveReason === SCOPE_REASON && preset(999).inactiveReason === SCOPE_REASON
+check('1: unregistered integers still resolve out of scope (2 / 999 / 1000; 1 is snow since U5-2 #531)',
+  preset(2).inactiveReason === SCOPE_REASON && preset(999).inactiveReason === SCOPE_REASON
   && preset(1000).inactiveReason === SCOPE_REASON);
 check('1: the enable key verdict still wins over the value verdict',
   M.resolveMpm({ ...dc, gpgpuMpmMaterialPreset: -1 }).inactiveReason === 'enable key off');
@@ -126,8 +126,14 @@ const planDigest = createHash('sha256')
   .update(JSON.stringify(battery.map((c) => M.resolveMpm(c))))
   .digest('hex');
 console.log(`DIGEST-PLANS ${planDigest}`);
-check('5: resolved-plan digest equals the base tree value',
-  planDigest === '7e0a0ed6b8b1936e7fc9904e17f04b6469cfd07708428d741aeef049ee2970cd',
+// Re-derived for U5-2 #531: the resolved plan gained the
+// foundation / snow fields and preset 1 now resolves as
+// snow, so the digest of the battery moves; every sand
+// NUMERIC output is unchanged — the twin digest below
+// still equals the base tree value, which is the numeric
+// invariance evidence.
+check('5: resolved-plan digest equals the #531 tree value (re-derived)',
+  planDigest === '68797cf13856d670a7863c67b8512f7f0cd121bb45766275716ee09ddd1bb4bd',
   planDigest);
 {
   const plan = M.resolveMpm(on);
@@ -228,7 +234,7 @@ check('4: the record for a resolved sand plan is the registry constitutive id an
   record !== undefined && record.mpmConstitutiveId === 'drucker-prager-stress-space'
   && record.mpmFormulaVersion === 'dpv=6');
 check('4: no record for an inactive plan (unregistered preset / disabled)',
-  M.mpmCheckpointConstitutiveRecord(preset(1)) === undefined
+  M.mpmCheckpointConstitutiveRecord(preset(2)) === undefined
   && M.mpmCheckpointConstitutiveRecord(M.resolveMpm(dc)) === undefined);
 const baseMeta = {
   frameIndex: 3, totalSubsteps: 10, simTimeSec: 0.5, dtPrev: 1 / 60,

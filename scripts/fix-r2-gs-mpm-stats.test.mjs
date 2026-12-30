@@ -211,8 +211,10 @@ const nodeBytes = plan.gridDim.x * plan.gridDim.y * plan.gridDim.z * 16;
 const gridBufs = created.filter((b) => b.size === nodeBytes);
 const gridMomMassBuf = gridBufs[0];
 const gridVelBuf = gridBufs[1];
-const statsBuf = created.find((b) => b.size === 16 && (b.usage & GPUBufferUsage.MAP_READ) === 0 && (b.usage & GPUBufferUsage.INDIRECT) === 0);
-const statsStaging = created.find((b) => b.size === 16 && (b.usage & GPUBufferUsage.MAP_READ) !== 0);
+// U5-2 #531: the stats buffers carry the foundation
+// reason record and are 32 bytes (words 0-1 unchanged).
+const statsBuf = created.find((b) => b.size === 32 && (b.usage & GPUBufferUsage.MAP_READ) === 0 && (b.usage & GPUBufferUsage.INDIRECT) === 0);
+const statsStaging = created.find((b) => b.size === 32 && (b.usage & GPUBufferUsage.MAP_READ) !== 0);
 const stateCBuf = created.find((b) => b.size === N * 48 && b !== created.find((x) => x.size === N * 48));
 check('B2 the first MPM step runs and reports active with one frame stepped',
   getWebGPUMpmStats(state).active === true && getWebGPUMpmStats(state).framesStepped === 1);

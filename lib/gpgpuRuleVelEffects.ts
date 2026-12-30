@@ -69,6 +69,7 @@ export type RuleVelEffectsConfigSlice = PredationConfigSlice & {
   gpgpuGroupsData?: string;
   gpgpuFlowForceEnabled?: boolean;
   gpgpuPipelineGraph?: string;
+  gpgpuRuleGroupSplitEnabled?: boolean;
 };
 
 export interface RuleVelEffectsFragments {
@@ -96,6 +97,7 @@ function fragmentsSignature(config: RuleVelEffectsConfigSlice): string {
     (config.gpgpuAttrNames ?? []).join(','),
     (config.gpgpuAttrNames2 ?? []).join(','),
     config.gpgpuPipelineGraph ?? '',
+    ...(config.gpgpuRuleGroupSplitEnabled ? ['split'] : []),
   ].join('\n');
 }
 
@@ -139,6 +141,7 @@ export function buildRuleVelEffectsFragments(
     densityAvailable: true,
     aggregateBindings,
     aggregatesAvailable: aggregateBindings.length > 0,
+    groupSplit: config.gpgpuRuleGroupSplitEnabled === true,
   };
   const fragmentA = buildRuleVelEffectsFragment(rules, { ...options, part: 0 });
   const fragmentB = fragmentA ? buildRuleVelEffectsFragment(rules, { ...options, part: 1 }) : null;
@@ -237,6 +240,7 @@ export function buildRuleVelEffectsWgslSource(
     names2: config.gpgpuAttrNames2 ?? [],
     groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
     densityAvailable: true,
+    groupSplit: config.gpgpuRuleGroupSplitEnabled === true,
   });
   const source = wgsl ? { wgsl, signature } : null;
   wgslCache = { signature, source };

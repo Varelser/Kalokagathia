@@ -376,6 +376,7 @@ export const PipelineCanvasSection: React.FC<{
     names: config.gpgpuAttrNames,
     names2: config.gpgpuAttrNames2,
     groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
+    groupSplit: config.gpgpuRuleGroupSplitEnabled,
     attrDynamicActive: (
       (config.gpgpuAttrDynEnabled && normalizeAttrExprs(config.gpgpuAttrExprs).some((e) => e.trim().length > 0))
       || (config.gpgpuAttrFeedbackEnabled && normalizeAttrExprs(config.gpgpuAttrExprs).some((e) => e.trim().length > 0))
@@ -383,7 +384,7 @@ export const PipelineCanvasSection: React.FC<{
     ),
   }), [graph, config.gpgpuAttrNames, config.gpgpuAttrNames2, config.gpgpuGroupsData,
     config.gpgpuAttrDynEnabled, config.gpgpuAttrFeedbackEnabled, config.gpgpuAttrChainEnabled,
-    config.gpgpuAttrExprs, config.gpgpuAttrChainExprs]);
+    config.gpgpuAttrExprs, config.gpgpuAttrChainExprs, config.gpgpuRuleGroupSplitEnabled]);
   const webgpuDisabled = webgpuCoverage.nodes.filter((n) => n.disabled || n.reasons.length > 0);
 
   /** One save path for both views: S3's graph save, or a refusal message. */
@@ -394,6 +395,7 @@ export const PipelineCanvasSection: React.FC<{
       attrExprs: config.gpgpuAttrExprs,
       namedLists: parseNamedLists(config.gpgpuNamedLists),
       namedTrees: parseNamedTrees(config.gpgpuNamedLists),
+      groupSplit: config.gpgpuRuleGroupSplitEnabled,
     });
     if (!result.ok || !result.patch) {
       setStatus(t('graph.pipeline.saveFailed', { reason: result.reason ?? 'invalid-graph' }));

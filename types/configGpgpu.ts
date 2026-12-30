@@ -137,7 +137,19 @@ export interface ParticleConfigGpgpu {
   gpgpuTrailEmitRate: number;
   gpgpuTrailAuxLife: number;
   // Instanced Geometry
-  gpgpuGeomMode: 'point' | 'cube' | 'tetra' | 'octa' | 'icosa' | 'torus' | 'cone' | 'obj';
+  // U7-7 M stage 2 adds two particle types: 'quad' (textured
+  // polygon: one flat plate per particle, in the particle's own
+  // posture, carrying gpgpuSpriteImage over its whole face) and
+  // 'streaklet' (a main point plus small points around it, drawn
+  // by the points material). lib/gpgpuParticleType.ts.
+  gpgpuGeomMode: 'point' | 'cube' | 'tetra' | 'octa' | 'icosa' | 'torus' | 'cone' | 'obj' | 'quad' | 'streaklet';
+  // Streaklet type: number of small points around the main one,
+  // main point size (multiplies the particle size; 0 = off), and
+  // the seed of the small points' layout. Read only while
+  // gpgpuGeomMode is 'streaklet'.
+  gpgpuStreakletCount: number;
+  gpgpuStreakletSize: number;
+  gpgpuStreakletSeed: number;
   gpgpuGeomVelocityAlign: boolean;
   gpgpuGeomScale: number;
   // Geometry material extras (Kinetix integration B1b): procedural
@@ -546,6 +558,10 @@ export interface ParticleConfigGpgpu {
   // path; empty = no definitions.
   gpgpuPipelineGraphDefinitions: string;
   gpgpuRuleEvalInterval: number;
+  // U7-7 P-3: keep a live rule's state (set-state) and group
+  // (set-group) in separate GPU storage. Off = the shared
+  // storage, where the later writer replaces the other.
+  gpgpuRuleGroupSplitEnabled: boolean;
   // Phase DG: the named group referenced by gpgpuGroupRef also
   // drives two more consumers — a position-pass kill (non-members
   // respawn) and the draw-side attribute colour (members only).
@@ -968,6 +984,19 @@ export interface ParticleConfigGpgpu {
   // starves where the oxidizer is exhausted) and generates the
   // product species there.
   gpgpuPyroSpeciesEnabled: boolean;
+  // U7-4 V9: Pyro grid uprez — the post-solve detail stage
+  // (lib/pyroUprez.ts). false (default) = the stage does not
+  // exist and the fog feed publishes the solved field exactly
+  // as shipped. true = the solved scalar field is transferred
+  // one step up the grid ladder (32->48->64->96) with
+  // procedural detail added, and the feed publishes the fine
+  // field (fog and raymarch both read it). Strength 0 =
+  // transfer only; the seed selects the detail field (the same
+  // seed reproduces it bit-for-bit). At solver resolution 96
+  // there is no step up and the stage is inert.
+  gpgpuPyroUprezEnabled: boolean;
+  gpgpuPyroUprezStrength: number;
+  gpgpuPyroUprezSeed: number;
   // Phase 19 stage 4: Pyro volume raymarch render path. The
   // render selector defaults to 'fog' — the legacy fog-feed
   // rendering, bit-identical, and the new box-march system
@@ -1821,6 +1850,34 @@ export interface ParticleConfigGpgpu {
   gpgpuObjMeshDeformFrequency: number;
   /** Phase speed 0..2; 0 = a static deformed shape. */
   gpgpuObjMeshDeformSpeed: number;
+  // Surface paint (U7-7 B): the selected display copy of the OBJ
+  // mesh becomes a receiving surface (lib/surfacePaint.ts). Off
+  // (default) = the mesh is drawn exactly as before and nothing is
+  // read back. Row 3: particles already moving paint where they
+  // touch it. Row 4: pointer strokes emit brush particles
+  // (lib/surfaceBrush.ts). The painted texels are saved with the
+  // project (ProjectData.surfacePaint), not in these keys.
+  gpgpuSurfacePaintEnabled: boolean;
+  gpgpuSurfacePaintCopy: number;
+  gpgpuSurfacePaintResolution: number;
+  gpgpuSurfacePaintRadius: number;
+  gpgpuSurfacePaintAmount: number;
+  gpgpuSurfacePaintColor: string;
+  gpgpuSurfacePaintWetness: number;
+  gpgpuSurfacePaintContactDistance: number;
+  gpgpuSurfacePaintFromParticles: boolean;
+  gpgpuSurfaceBrushEnabled: boolean;
+  // Saved strokes (JSON): triangle + barycentrics per point.
+  gpgpuSurfaceBrushStroke: string;
+  gpgpuSurfaceBrushCount: number;
+  gpgpuSurfaceBrushHeight: number;
+  gpgpuSurfaceBrushSpeed: number;
+  gpgpuSurfaceBrushSpread: number;
+  gpgpuSurfaceBrushForceX: number;
+  gpgpuSurfaceBrushForceY: number;
+  gpgpuSurfaceBrushForceZ: number;
+  gpgpuSurfaceBrushLife: number;
+  gpgpuSurfaceBrushSeed: number;
   // Verlet Integration
   gpgpuVerletEnabled: boolean;
   // Vellum constraint solver (Phase AR): a PBD-family distance-
@@ -2090,6 +2147,13 @@ export interface ParticleConfigGpgpu {
    *  cache contributes its most recent frames (the
    *  trailing window, stated in the export result). */
   stateCacheTrailMaxFrames: number;
+  /** Trail weave of the trail geometry export (unit
+   *  #555, X-26): when on, trajectory crossings are
+   *  resolved over/under in alternation and the lower
+   *  tube is hidden locally at each crossing. Default
+   *  off — an export with the key off is byte-identical
+   *  to the pre-weave export. */
+  stateCacheTrailWeaveEnabled: boolean;
   // Floor plane bounce (Kinetix integration B3, Kinetix floorBounce /
   // floorY / floorRestitution): a horizontal floor at gpgpuFloorY that
   // reflects velocity in the velocity pass and clamps position in the

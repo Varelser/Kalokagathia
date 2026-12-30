@@ -28,6 +28,13 @@
 // The live/bake capability flags are the measured product
 // state at registration time, stated per material so a
 // later material does not inherit sand's answers.
+//
+// U5-2 stage 2 (#531, 2026-12-27) appends snow below. For
+// snow the registration is not descriptive-only: resolveMpm
+// reads the snow entry's constitutive id to apply the
+// Table 2 defaults rule (pre-registration
+// prereg-u52-stage2-snow-20261227.md §1). Sand's verdicts
+// are unchanged — the rule fires only for the snow id.
 
 import type { ParticleConfig } from '../types';
 
@@ -180,10 +187,114 @@ export const MPM_MATERIAL_SAND: MpmMaterialRegistration = {
   },
 };
 
-/** The layer-2 registry, in preset order. Stage 1 registers
- *  sand only; later materials append, never reorder. */
+/** Snow — preset 1, the Stomakhin 2013 law (U5-2 stage 2,
+ *  #531), appended second. The law stands on the stage-1
+ *  foundation (candidate / committed generations, the
+ *  material pass, stop conditions, the reason record);
+ *  sand's registration above is unchanged. */
+export const MPM_MATERIAL_SNOW: MpmMaterialRegistration = {
+  id: 'snow',
+  preset: 1,
+  nameJa: '雪',
+  nameEn: 'Snow',
+  specVersion: '1',
+  constitutiveId: 'stomakhin-2013-snow',
+  formulaVersion: 'snow=1',
+  parameterVersion: '1',
+  stateSchemaVersion: '1',
+  elasticLaw:
+    'Fixed-corotational elasticity (Stomakhin eq. (1)): Psi = mu ||Fe - R||^2_F + (lambda/2) (J_E - 1)^2, where J_E = det Fe is the ELASTIC volume ratio, not the total J (CC 111 collation point #2), via lib/gpgpuMpmElastic.ts. mu and lambda are scaled by the hardening h read from the committed Fp generation (source point #7).',
+  plasticProjection:
+    'Singular-value clamp (Stomakhin §5/§7): the trial Fe = (I + dt*C) Fe is decomposed and its singular values are clamped to [1 - thetaC, 1 + thetaS] with thetaC = 2.5e-2 and thetaS = 7.5e-3 (Table 2); the excess moves to Fp as Fp <- (Fe+)^{-1} * trial * Fp (eq. (12)), so the total deformation F = Fe * Fp is preserved.',
+  hardening: {
+    acts: true,
+    note:
+      'h = exp(xi (1 - Jp)) with xi = 10 (Table 2) scales BOTH mu and lambda (eq. (2)). Jp = det Fp updates every substep in the material pass, so unlike sand the factor is live. The config key gpgpuMpmHardening is NOT this coefficient: xi is a constant of the law (the formula version), not a config key.',
+  },
+  state: [
+    {
+      name: 'Fe',
+      meaning:
+        'The elastic deformation gradient of the complete form F = Fe * Fp (the Stomakhin split, source §5). The stress reads this slot and the Fp slot only. Its rows carry the same generation\'s Jp mirrored in row 0\'s w (the sand F slot\'s precedent), so the snow p2g reads Jp from this slot without binding the Fp buffer.',
+      initial: 'Identity (I).',
+      updateTiming:
+        'Once per substep, in the material pass (after g2p; stage-1 timing (a)): rebuilt as the clamped decomposition of the trial Fe into the candidate generation, and committed only when the substep commits.',
+    },
+    {
+      name: 'Fp',
+      meaning:
+        'The plastic deformation gradient of the complete form. It carries the part of the deformation the clamp removed from Fe; the total F = Fe * Fp is preserved by the update.',
+      initial:
+        'Identity (I) — fresh snow is Fe = Fp = I (stage-2 pre-registration §2; the source states no initialisation, CC 111 point #8, so this is a registered design decision).',
+      updateTiming:
+        'Once per substep, in the material pass: Fp <- (Fe+)^{-1} * trial * Fp, into the candidate generation.',
+    },
+    {
+      name: 'C',
+      meaning:
+        'The APIC affine velocity matrix of the particle (the grid-velocity gradient gathered at g2p); for snow it is also the velocity gradient of the trial-Fe update (eq. (11) with grad v carried by C). A transfer/update quantity, not a stress and not plastic state.',
+      initial: 'Zero matrix.',
+      updateTiming:
+        'Once per substep, at g2p into the candidate generation; consumed by the material pass of the SAME substep (timing (a) — L and dt close inside one substep, and the Fe the splat path receives is the same generation as the positions).',
+    },
+    {
+      name: 'Jp',
+      meaning:
+        'Jp = det Fp, the Stomakhin plastic volume ratio, carried in the w component of the Fp state rows (row 0); the material pass mirrors the same value into the Fe rows\' row-0 w (see the Fe entry). The hardening factor reads it. It is a derived value — the stored Fp is authoritative. NO upper or lower limits are imposed: the source states none (CC 111 point #11; stage-2 pre-registration §3).',
+      initial: '1.',
+      updateTiming:
+        'Once per substep, in the material pass, from det of the updated Fp.',
+    },
+  ],
+  usedKeys: [
+    'gpgpuMpmEnabled',
+    'gpgpuMpmGridResolution',
+    'gpgpuMpmSubsteps',
+    'gpgpuMpmMaterialPreset',
+    'gpgpuMpmYoungsModulus',
+    'gpgpuMpmPoissonRatio',
+    'gpgpuMpmDensity',
+    'gpgpuMpmDomainSize',
+    'gpgpuMpmSubstepMaxDt',
+    'gpgpuMpmMaxSubsteps',
+    'gpgpuMpmFloorNoslipLowest',
+  ],
+  inertKeys: [
+    {
+      key: 'gpgpuMpmPhi',
+      note: 'Inert for snow: the Stomakhin law has no friction cone; phi belongs to the Drucker-Prager family.',
+    },
+    {
+      key: 'gpgpuMpmTensileCutoff',
+      note: 'Inert for snow: the law has no apex projection and no tensile cutoff.',
+    },
+    {
+      key: 'gpgpuMpmAlphaScale',
+      note: 'Inert for snow: the cone-size calibration belongs to the Drucker-Prager family.',
+    },
+    {
+      key: 'gpgpuMpmHardening',
+      note: 'Inert for snow: hardening is internal to the law: h = exp(xi (1 - Jp)) with xi a formula constant (see the hardening entry above), not this key.',
+    },
+  ],
+  paths: ['webgpu'],
+  capabilities: {
+    live: true,
+    bakeGeneration: true,
+    bakePlayback: true,
+    resume: false,
+    transfer: false,
+    note:
+      'Measured at registration (#531): the WGSL solver stands live on the stage-1 foundation (WebGPU only; no WebGL counterpart). Bake generation and playback ride the shared position cache exactly as the sand ones do — the solver state itself is not part of that bake. Strict resume is NOT available in this unit: the checkpoint mpm section and the restore path are the scope of the stage-4 (save) unit (determination Q-14/Q-15), and the restore planner (lib/gpgpuCheckpointBridge.ts) still refuses checkpoints carrying an mpm section and refuses the WebGPU route. No live<->bake state transfer path exists.',
+  },
+};
+
+/** The layer-2 registry, in preset order. Stage 1 registered
+ *  sand; U5-2 stage 2 (#531) appended snow. Later materials
+ *  append, never reorder. */
 export const MPM_MATERIAL_REGISTRY: ReadonlyArray<MpmMaterialRegistration> = [
   MPM_MATERIAL_SAND,
+  MPM_MATERIAL_SNOW,
 ];
 
 /** Layer-1 identification: the registered material a legacy

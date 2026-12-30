@@ -96,6 +96,15 @@ export const StateCacheExportSettingsSection: React.FC<{
               className="w-24 bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40" />
           </label>
         </div>
+        <label className="flex items-center gap-2 text-[11px] text-white/60 mb-3">
+          <input
+            type="checkbox"
+            checked={config.stateCacheTrailWeaveEnabled}
+            onChange={(event) => write('stateCacheTrailWeaveEnabled', event.target.checked)}
+            className="accent-white"
+          />
+          {t('play.tools.trailWeaveLabel')}
+        </label>
       </div>
     </div>
   );

@@ -9,6 +9,7 @@ import {
   subscribeHeldVolumeGrid,
 } from '../lib/volumeGrid';
 import { buildVolumeGridPackageZip, readVolumeGridPackageZip } from '../lib/volumeGridExchange';
+import { buildPyroFlipbookZip, requestPyroFlipbook } from '../lib/pyroFlipbook';
 
 const BUTTON = 'px-4 py-2 rounded-full bg-white text-black text-[10px] font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-gray-200 transition-colors';
 
@@ -27,6 +28,8 @@ export const VolumeGridSection: React.FC<{
   const [busy, setBusy] = React.useState(false);
   const [status, setStatus] = React.useState('');
   const [iso, setIso] = React.useState(0.5);
+  const [fbFrames, setFbFrames] = React.useState(24);
+  const [fbStride, setFbStride] = React.useState(1);
   const fileRef = React.useRef<HTMLInputElement | null>(null);
 
   const failed = (error: string) => setStatus(t('play.tools.exportFailed', { error }));
@@ -84,6 +87,18 @@ export const VolumeGridSection: React.FC<{
         ? t('play.tools.volumeMissingFields', { fields: report.missingV12Fields.join(', ') })
         : '',
     ].join(' ').trim());
+  });
+
+  const handleFlipbook = () => run(async () => {
+    const result = await requestPyroFlipbook({ frames: fbFrames, stepsPerFrame: fbStride });
+    if (!result.ok) { failed(result.error); return; }
+    const zip = await buildPyroFlipbookZip(result.value);
+    download(zip.fileName, new Blob([zip.buffer], { type: 'application/zip' }));
+    setStatus(t('play.tools.flipbookExported', {
+      fileName: zip.fileName,
+      frames: result.value.manifest.frameCount,
+      fps: result.value.manifest.fps.toFixed(2),
+    }));
   });
 
   const handleMesh = () => run(async () => {
@@ -155,6 +170,43 @@ export const VolumeGridSection: React.FC<{
         </label>
         <button onClick={() => void handleMesh()} disabled={busy || !exportAllowed || !held} className={BUTTON}>
           {t('play.tools.volumeMeshButton')}
+        </button>
+      </div>
+      <p className="text-[11px] font-bold text-white/70 mb-2">{t('play.tools.flipbookTitle')}</p>
+      <p className="text-[11px] leading-relaxed text-white/45 mb-3">{t('play.tools.flipbookDescription')}</p>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <label className="text-[11px] text-white/55">
+          {t('play.tools.flipbookFramesLabel')}
+          <input
+            type="number"
+            min={1}
+            max={256}
+            step={1}
+            value={fbFrames}
+            onChange={(event) => {
+              const next = Number(event.target.value);
+              if (Number.isInteger(next) && next >= 1 && next <= 256) setFbFrames(next);
+            }}
+            className="ml-2 w-20 bg-white/5 border border-white/10 rounded px-2 py-2 text-[11px] outline-none focus:border-white/40"
+          />
+        </label>
+        <label className="text-[11px] text-white/55">
+          {t('play.tools.flipbookStrideLabel')}
+          <input
+            type="number"
+            min={1}
+            max={64}
+            step={1}
+            value={fbStride}
+            onChange={(event) => {
+              const next = Number(event.target.value);
+              if (Number.isInteger(next) && next >= 1 && next <= 64) setFbStride(next);
+            }}
+            className="ml-2 w-20 bg-white/5 border border-white/10 rounded px-2 py-2 text-[11px] outline-none focus:border-white/40"
+          />
+        </label>
+        <button onClick={() => void handleFlipbook()} disabled={busy || !exportAllowed} className={BUTTON}>
+          {t('play.tools.flipbookButton')}
         </button>
       </div>
       {status && <p className="text-[11px] text-white/55">{status}</p>}

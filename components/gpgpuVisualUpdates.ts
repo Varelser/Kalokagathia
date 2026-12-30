@@ -1,3 +1,4 @@
+import { isPointFamilyGeomMode, normalizeStreakletSize, texturedPlateActive } from '../lib/gpgpuParticleType';
 import type { MutableRefObject } from 'react';
 import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
@@ -479,6 +480,10 @@ export function applyLodPolicy(args: {
   velSimMat: THREE.ShaderMaterial;
   drawGeo: THREE.BufferGeometry;
   streakGeo: THREE.BufferGeometry;
+  /** Streaklet draw geometry over the grid (null for every
+   *  other particle type, and over the atlas supply, whose
+   *  count is the cloud's own). */
+  streakletGeo?: THREE.InstancedBufferGeometry | null;
 }): number {
   const { config, lodSystem, texSize, velSimMat, drawGeo, streakGeo } = args;
   const lodCount = config.autoLod ? lodSystem.getEffectiveCount(config.gpgpuCount) : config.gpgpuCount;
@@ -492,6 +497,8 @@ export function applyLodPolicy(args: {
 
   drawGeo.setDrawRange(0, activeCount);
   streakGeo.setDrawRange(0, activeCount * 2);
+  // Particles are instances here, so the count caps instances.
+  if (args.streakletGeo) args.streakletGeo.instanceCount = activeCount;
   return activeCount;
 }
 
@@ -788,6 +795,7 @@ export function syncVisualUniforms(args: {
   // while no call site supplied it (compensation stays off in
   // practice because the config toggle is what enables it and
   // the live call site always supplies the real size).
+  if (drawMat.uniforms.uStreakletSize) drawMat.uniforms.uStreakletSize.value = normalizeStreakletSize(config.gpgpuStreakletSize);
   if (drawMat.uniforms.uDensityCompEnabled) drawMat.uniforms.uDensityCompEnabled.value = config.gpgpuDensityCompEnabled;
   if (drawMat.uniforms.uDensityTarget) drawMat.uniforms.uDensityTarget.value = config.gpgpuDensityCompTarget;
   if (drawMat.uniforms.uDensityCount) drawMat.uniforms.uDensityCount.value = activeCount;
@@ -1435,7 +1443,7 @@ export function syncVisualUniforms(args: {
     }
   }
 
-  if (config.gpgpuGeomMode !== 'point') {
+  if (!isPointFamilyGeomMode(config.gpgpuGeomMode)) {
     // Phase DH: cap the instanced solids at the active particle
     // count, like the points drawRange and the volumetric path
     // already do. Without this, texSize rounding (37,781 →
@@ -1502,6 +1510,16 @@ export function syncVisualUniforms(args: {
       geomMat.uniforms.uOpacityMap.value = opacityMapActive(config)
         ? getOpacityMapTexture(config.gpgpuOpacityMapSource).texture
         : null;
+    }
+    // Textured polygon (U7-7 M stage 2): the points draw's image
+    // supply, by the same colour rule (the colour bake only
+    // while the colour master is on).
+    if (geomMat.uniforms.uPlateTex && texturedPlateActive(config)) {
+      const plateState = getSpriteImageTexture(config.gpgpuSpriteImage);
+      geomMat.uniforms.uPlateTex.value = plateState.texture;
+      geomMat.uniforms.uPlateReady.value = plateState.ready;
+      geomMat.uniforms.uPlateColorTex.value = plateState.colorTexture;
+      geomMat.uniforms.uPlateColorReady.value = spriteImageColorReaches(config) && plateState.colorReady;
     }
     if (geomMat.uniforms.uMetalness) geomMat.uniforms.uMetalness.value = Math.max(0, Math.min(1, config.gpgpuGeomMetalness ?? 0));
     if (geomMat.uniforms.uRoughness) geomMat.uniforms.uRoughness.value = Math.max(0, Math.min(1, config.gpgpuGeomRoughness ?? 1));

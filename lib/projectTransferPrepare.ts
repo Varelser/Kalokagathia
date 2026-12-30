@@ -129,6 +129,8 @@ export function prepareImportedProjectData(
   const project: ProjectData = {
     ...rebuiltProject,
     exportedAt: parsed.exportedAt,
+    // The file's own surfaces, not the ones on screen now.
+    surfacePaint: parsed.surfacePaint,
     schema: {
       ...rebuiltProject.schema,
       migrationState: parsed.schema.migrationState,

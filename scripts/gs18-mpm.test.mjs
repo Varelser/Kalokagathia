@@ -85,7 +85,7 @@ check('node cap: 128 resolves to effective 80', plan.gridResolution === 128 && p
   && plan.resolutionCapped === true && plan.nodeCount === 512000 && plan.nodeCount <= M.MPM_NODE_CAP,
   `${plan.gridResolutionEffective}/${plan.nodeCount}`);
 check('dx follows the effective resolution', Math.abs(plan.dx - 2.0 / 80) < 1e-12, `${plan.dx}`);
-check('non-sand preset resolves inactive', M.resolveMpm({ ...on, gpgpuMpmMaterialPreset: 1 }).active === false);
+check('unregistered preset resolves inactive (preset 2; preset 1 is snow since U5-2 #531)', M.resolveMpm({ ...on, gpgpuMpmMaterialPreset: 2 }).active === false);
 check('phi clamps to 60', M.resolveMpm({ ...on, gpgpuMpmPhi: 100 }).phiDeg === 60);
 check('psi derives as max(0, phi-30)', M.resolveMpm({ ...on, gpgpuMpmPhi: 35 }).psiDeg === 5
   && M.resolveMpm({ ...on, gpgpuMpmPhi: 25 }).psiDeg === 0);

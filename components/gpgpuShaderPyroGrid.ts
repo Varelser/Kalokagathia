@@ -552,6 +552,114 @@ void main() {
 // weight. Runs as its own pass after the forces, only on steps
 // where the shaping list is active. Same wall treatment and
 // speed clamp as the other velocity writers.
+// Uprez (U7-4 V9): the post-solve detail stage. The fragment
+// renders the FINE atlas (the PYRO_GRID_COMMON uniforms describe
+// it), reads the solved COARSE scalar atlas through the coarse
+// twins below (their own uniform set, mirroring pyroFetch /
+// pyroSample under the coarse atlas), and writes
+//   transfer * (1 + strength * clamp(D - K, -1, 1))
+// where D is the deterministic detail field (lib/pyroUprez.ts
+// pyroUprezDetailNoise — the same arithmetic; the octave table
+// is PYRO_UPREZ_OCTAVES) and K is the detail's per-coarse-cell
+// mean, fetched from the mean texture the runner packs with
+// pyroUprezDetailMeanAtlasData. The detail takes NO time or
+// frame input (V9-5): a still field yields a still detail, and
+// the seed alone selects it (V9-6). At strength 0 the factor is
+// exactly 1 and the output is the pure transfer (V9-3).
+export const PYRO_GRID_UPREZ_FRAG = /* glsl */ `
+${PYRO_GRID_COMMON}
+uniform sampler2D uScalarIn;
+uniform sampler2D uDetailMeanIn;
+uniform float uStrength;
+uniform float uSeed;
+uniform float uCoarseN;
+uniform vec2 uCoarseAtlasSize;
+uniform vec2 uCoarseAtlasTiles;
+uniform bool uCoarseManualTrilinear;
+
+vec2 pyroCoarseUvOfCell(vec3 cell) {
+  vec2 tile = vec2(mod(cell.z, uCoarseAtlasTiles.x), floor(cell.z / uCoarseAtlasTiles.x));
+  return (tile * uCoarseN + cell.xy + 0.5) / uCoarseAtlasSize;
+}
+
+vec3 pyroClampCoarseCell(vec3 c) {
+  return clamp(c, vec3(0.0), vec3(uCoarseN - 1.0));
+}
+
+vec4 pyroCoarseFetch(sampler2D tex, vec3 cell) {
+  return texture2D(tex, pyroCoarseUvOfCell(pyroClampCoarseCell(cell)));
+}
+
+vec4 pyroCoarseSample(sampler2D tex, vec3 p) {
+  vec3 pc = clamp(p, vec3(0.0), vec3(uCoarseN - 1.0));
+  vec3 b = floor(pc);
+  vec3 f = pc - b;
+  if (uCoarseManualTrilinear) {
+    vec4 c000 = pyroCoarseFetch(tex, b);
+    vec4 c100 = pyroCoarseFetch(tex, b + vec3(1.0, 0.0, 0.0));
+    vec4 c010 = pyroCoarseFetch(tex, b + vec3(0.0, 1.0, 0.0));
+    vec4 c110 = pyroCoarseFetch(tex, b + vec3(1.0, 1.0, 0.0));
+    vec4 c001 = pyroCoarseFetch(tex, b + vec3(0.0, 0.0, 1.0));
+    vec4 c101 = pyroCoarseFetch(tex, b + vec3(1.0, 0.0, 1.0));
+    vec4 c011 = pyroCoarseFetch(tex, b + vec3(0.0, 1.0, 1.0));
+    vec4 c111 = pyroCoarseFetch(tex, b + vec3(1.0, 1.0, 1.0));
+    return mix(mix(mix(c000, c100, f.x), mix(c010, c110, f.x), f.y),
+               mix(mix(c001, c101, f.x), mix(c011, c111, f.x), f.y), f.z);
+  }
+  float z1 = min(b.z + 1.0, uCoarseN - 1.0);
+  vec2 tile0 = vec2(mod(b.z, uCoarseAtlasTiles.x), floor(b.z / uCoarseAtlasTiles.x));
+  vec2 tile1 = vec2(mod(z1, uCoarseAtlasTiles.x), floor(z1 / uCoarseAtlasTiles.x));
+  vec2 xy = pc.xy + 0.5;
+  vec4 s0 = texture2D(tex, (tile0 * uCoarseN + xy) / uCoarseAtlasSize);
+  vec4 s1 = texture2D(tex, (tile1 * uCoarseN + xy) / uCoarseAtlasSize);
+  return mix(s0, s1, f.z);
+}
+
+float pyroUprezHash(vec3 lat, float seed) {
+  return mod(lat.x * 157.0 + lat.y * 311.0 + lat.z * 379.0 + seed * 743.0, 1024.0) / 1024.0;
+}
+
+float pyroUprezNoise(vec3 u, float wavelength, float seed) {
+  vec3 q = u / wavelength;
+  vec3 b = floor(q);
+  vec3 f = q - b;
+  vec3 s = f * f * (3.0 - 2.0 * f);
+  float v000 = pyroUprezHash(b, seed);
+  float v100 = pyroUprezHash(b + vec3(1.0, 0.0, 0.0), seed);
+  float v010 = pyroUprezHash(b + vec3(0.0, 1.0, 0.0), seed);
+  float v110 = pyroUprezHash(b + vec3(1.0, 1.0, 0.0), seed);
+  float v001 = pyroUprezHash(b + vec3(0.0, 0.0, 1.0), seed);
+  float v101 = pyroUprezHash(b + vec3(1.0, 0.0, 1.0), seed);
+  float v011 = pyroUprezHash(b + vec3(0.0, 1.0, 1.0), seed);
+  float v111 = pyroUprezHash(b + vec3(1.0, 1.0, 1.0), seed);
+  return mix(mix(mix(v000, v100, s.x), mix(v010, v110, s.x), s.y),
+             mix(mix(v001, v101, s.x), mix(v011, v111, s.x), s.y), s.z);
+}
+
+float pyroUprezDetailNoise(vec3 u, float seed) {
+  float d = 0.0;
+  d += 0.3 * (2.0 * pyroUprezNoise(u, 1.0, seed + 101.0) - 1.0);
+  d += 0.2 * (2.0 * pyroUprezNoise(u, 0.5, seed + 202.0) - 1.0);
+  d += 0.16 * (2.0 * pyroUprezNoise(u, 0.25, seed + 303.0) - 1.0);
+  return d;
+}
+
+void main() {
+  vec3 cell = pyroCellOf(vUv);
+  if (cell.z >= uGridN) { gl_FragColor = vec4(0.0); return; }
+  // The fine cell centre in coarse-cell units; the coarse
+  // sample position in the cell-centre convention is u - 0.5,
+  // and the parent coarse cell is floor(u) — the lib transfer's
+  // own arithmetic (lib/pyroUprez.ts).
+  vec3 u = (cell + 0.5) * (uCoarseN / uGridN);
+  vec4 t = pyroCoarseSample(uScalarIn, u - 0.5);
+  float d = pyroUprezDetailNoise(u, uSeed);
+  float k = pyroCoarseFetch(uDetailMeanIn, floor(u)).r;
+  float detail = clamp(d - k, -1.0, 1.0);
+  gl_FragColor = t * (1.0 + uStrength * detail);
+}
+`;
+
 export const PYRO_GRID_SHAPE_VEL_FRAG = /* glsl */ `
 ${PYRO_GRID_COMMON}
 uniform sampler2D uVelIn;

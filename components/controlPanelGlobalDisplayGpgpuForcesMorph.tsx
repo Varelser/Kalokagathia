@@ -37,6 +37,7 @@ import { ErosionRebakeBlock } from './controlPanelErosionRebake';
 import { ErosionMaskImageBlock } from './controlPanelErosionMaskImage';
 import { ErosionMaskDrawBlock } from './controlPanelErosionMaskDraw';
 import { TerrainPaintDrawBlock } from './controlPanelTerrainPaintDraw';
+import { SurfacePaintBlock } from './controlPanelSurfacePaint';
 
 // Mesh SDF bake status (Phase BY): the bake runs async on the
 // CPU; this line polls while it is in flight so the user can see
@@ -944,6 +945,9 @@ export const GlobalDisplayGpgpuForcesMorphSection: React.FC<GlobalDisplayEffects
 
     {/* OBJ Mesh (Phase V, Mir-style mesh side of the OBJ import) */}
     <ObjMeshBlock config={config} updateConfig={updateConfig} />
+
+    {/* Surface paint on that mesh (U7-7 B) */}
+    <SurfacePaintBlock config={config} updateConfig={updateConfig} />
 
     {/* Verlet Integration */}
     <div className="mt-4 border-t border-white/10 pt-4">

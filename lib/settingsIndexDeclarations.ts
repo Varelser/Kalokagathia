@@ -51,12 +51,14 @@ export const PENDING_SOLVER_PREFIXES: string[] = ['gpgpuMpm'];
  * 'gpgpuWhitewater' は #465（2026-12-21、二次要素の分離）で splash／mist の
  * 分離キー 11 件が加わり 16 キーに達したため追加した。U4-5（2026-12-22、
  * 三集団の分離）で bubble／spray の集団キー 11 件がさらに加わり 27 キーに
- * なった。whitewater はソルバ入口を持たない描画系の集団であり、ソルバではない。 */
+ * なった。whitewater はソルバ入口を持たない描画系の集団であり、ソルバではない。
+ * 'gpgpuSurface' は U7-7 B（2026-12-26、面への塗りと粒子ブラシ）で 20 キー。
+ * 粒子の運動は変えず、触れた場所を面に書くだけなので、ソルバではない。 */
 export const CONFIRMED_NON_SOLVER_PREFIXES: string[] = [
   'gpgpuAge', 'gpgpuAttr', 'gpgpuAux', 'gpgpuAux2', 'gpgpuCrowd', 'gpgpuEmit', 'gpgpuEmitter',
   'gpgpuGeom', 'gpgpuGrad', 'gpgpuGroup', 'gpgpuLight', 'gpgpuMask', 'gpgpuMetaball',
   'gpgpuMorph', 'gpgpuObj', 'gpgpuParticle', 'gpgpuPbr', 'gpgpuSdf', 'gpgpuShadow',
-  'gpgpuSmooth', 'gpgpuSplat', 'gpgpuSprite', 'gpgpuSpawn', 'gpgpuStrand', 'gpgpuTerrain', 'gpgpuWhitewater', 'gpgpuWind',
+  'gpgpuSmooth', 'gpgpuSplat', 'gpgpuSprite', 'gpgpuSpawn', 'gpgpuStrand', 'gpgpuSurface', 'gpgpuTerrain', 'gpgpuWhitewater', 'gpgpuWind',
 ];
 
 /** 分類が必要な prefix のキー数しきい値。 */

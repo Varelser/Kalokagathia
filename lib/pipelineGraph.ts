@@ -973,6 +973,7 @@ export function validatePipelineGraph(raw: unknown): PipelineGraphValidation {
  *  anything. Kept local so this module does not import
  *  the live-rule module. */
 const CONDITION_KNOWN_VARS: readonly string[] = [
+  'stateage', 'wasrespawned',
   'state', 'vel', 'age', 'rad', 't', 'den', 'sdf',
   'hit', 'hits', 'prey', 'pred', 'predhold', 'predage',
   'g', 'x', 'y', 'z',

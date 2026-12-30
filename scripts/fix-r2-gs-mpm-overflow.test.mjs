@@ -183,7 +183,7 @@ const p2g = computeSrc.slice(computeSrc.indexOf('MPM_P2G_WGSL'), computeSrc.inde
 check('D1 mpmQuantize is defined in the WGSL', computeSrc.includes('fn mpmQuantize(v: f32) -> i32'));
 check('D2 mpmQuantize rounds then clamps', /fn mpmQuantize\(v: f32\) -> i32 \{\s*return i32\(clamp\(round\(v\)/.test(computeSrc));
 check('D3 P2G has exactly four gridMomMass atomic adds', (p2g.match(/atomicAdd\(&gridMomMass/g) || []).length === 4);
-check('D4 every mpmQuantize use is the definition plus the four adds', (computeSrc.match(/mpmQuantize\(/g) || []).length === 5);
+check('D4 every mpmQuantize use is the definition plus the eight adds (four sand + four snow p2g, U5-2 #531)', (computeSrc.match(/mpmQuantize\(/g) || []).length === 9);
 check('D5 no raw i32(round( conversion remains in P2G', !p2g.includes('i32(round('));
 check('D6 momentum slot 0 routes through mpmQuantize', p2g.includes('atomicAdd(&gridMomMass[id + 0u], mpmQuantize(mom.x * u.scale))'));
 check('D7 mass slot 3 routes through mpmQuantize', p2g.includes('atomicAdd(&gridMomMass[id + 3u], mpmQuantize(weight * u.pMass * u.scale))'));

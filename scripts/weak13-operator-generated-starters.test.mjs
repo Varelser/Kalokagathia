@@ -57,6 +57,9 @@ async function load(rel) {
 const M = await load('lib/operatorGeneratedStarters.ts');
 const digest = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 
+// 2026-12-26 に再記録（U7-7 P-3: 新規キー1件 gpgpuRuleGroupSplitEnabled 既定 false が
+// 全プリセットの config へ入ったため。件数と SEQUENCES 側は不変。新規キーを
+// 除いた生成結果が再記録前のピンと全件一致することを確認済み）。
 // PRESETS 側のダイジェストは 2026-12-20 に再記録（U2-3: 新規キー
 // gpgpuPyroSpeciesEnabled 既定 false が全プリセットの config へ
 // 入ったため。件数と SEQUENCES 側は不変）。
@@ -107,18 +110,39 @@ const digest = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex
 // SEQUENCES 側は不変。再実測は実施形で本テストと同じ読み込み方式の
 // プローブによる。同プローブで、新規キー3件を除去した実施形の生成結果が
 // 土台のピンと全件一致することも確認した）。
+// 2026-12-26 に再記録（U7-7 B 第2段 実施形: 新規キー20件 gpgpuSurfacePaint* 9件と
+// gpgpuSurfaceBrush* 11件（既定は lib/appStateDefaultGpgpu.ts）が全プリセットの
+// config へ入ったため。件数と SEQUENCES 側は不変。再実測は実施形で本テストと同じ
+// 読み込み方式のプローブによる。同プローブで、新規キー20件を除去した実施形の
+// 生成結果が土台のピンと全件一致することも確認した）。
+// 2026-12-26 に再記録（U7-7 M 第2段 実施形: 新規キー3件
+// gpgpuStreakletCount 既定 8／gpgpuStreakletSize 既定 4／
+// gpgpuStreakletSeed 既定 1 が全プリセットの config へ入ったため。件数と
+// SEQUENCES 側は不変。再実測は実施形で本テストと同じ読み込み方式の
+// プローブによる。同プローブで、新規キー3件を除去した実施形の生成結果が
+// 土台のピンと全件一致することも確認した）。
+// 2026-12-28 に再記録（#555 X-26 実施形: 新規キー stateCacheTrailWeaveEnabled
+// 既定 false が全プリセットの config へ入ったため。件数と SEQUENCES 側は不変。
+// 再実測は実施形で本テストと同じ読み込み方式のプローブによる。同プローブで、
+// 新規キーを除去した実施形の生成結果が土台のピンと全件一致することも確認した）。
+// 2026-12-29 に再記録（#532 U7-4 V9 着地窓: 新規キー3件
+// gpgpuPyroUprezEnabled 既定 false／gpgpuPyroUprezStrength 既定 0.5／
+// gpgpuPyroUprezSeed 既定 0 が全プリセットの config へ入ったため。件数と
+// SEQUENCES 側は不変。再実測は着地窓の組成形で本テストと同じ読み込み方式の
+// プローブによる。同プローブで、新規キー3件を除去した組成形の生成結果が
+// 土台のピンと全件一致することも確認した）。
 const EXPECTED = {
-  OPERATOR_STARTER_PRESETS: [160, '723929aca21ff6b3f47485fb6fa4575e243194d30666d13af78199e7a3a78933'],
+  OPERATOR_STARTER_PRESETS: [160, '23f21650027207cc1a9adef2d47a868583b5034d04ddf501e54bd58da9be7aee'],
   OPERATOR_STARTER_SEQUENCES: [160, '2b065fbd9b16b70a1f36b376f9f501bcc864b6b6c15bbc6237b902010bbee698'],
-  OPERATOR_COMBO_PRESETS: [5, 'cbb6e55122cb5259e67499e26c2a34e6cd01361a0ecdb46cab25cbccd97b7e95'],
+  OPERATOR_COMBO_PRESETS: [5, '7a56cd237a3924d7b3bc3becb74fb3863116baff4a7dd9492fb57f4ea37abc0c'],
   OPERATOR_COMBO_SEQUENCES: [5, 'eac1a7c5c43242648be47a2c849c890ebe06d082d34c656b5404369b195adfd1'],
-  OPERATOR_DEDICATED_AXIS_PRESETS: [6, 'f217ab6762240a68ec307acb14b3691eb58433df6a147d7caa4de70211714dc0'],
+  OPERATOR_DEDICATED_AXIS_PRESETS: [6, '301d8ea83531c638afdb9df5cf77f637f217087675c9eeaae66cef8aca59ca36'],
   OPERATOR_DEDICATED_AXIS_SEQUENCES: [6, '8cfd110a717fd835e82a7c595ffcfeae51e8e89d74a905a72824a0b3fb170a7c'],
-  OPERATOR_DEDICATED_SUBAXIS_PRESETS: [12, 'a13635e43b0c8e8661079d6b6de346212a2ffc3165ac1ac8e4b373fc09f78f33'],
+  OPERATOR_DEDICATED_SUBAXIS_PRESETS: [12, 'ecc8a0c03c8a71ac778839757047bd1181382091c75ce1f37be8bcf128f396a6'],
   OPERATOR_DEDICATED_SUBAXIS_SEQUENCES: [12, '58628c7174590d3642fe40c27a6e6cb8a4210e85329f0cb6cfd690fa6c690960'],
-  OPERATOR_COLLISION_REVIEW_PRESETS: [6, '6cdfaf04c3eab29e98f7871c3c42af9dc89cdaa69b18f56ffcbe30dc55a7d03e'],
+  OPERATOR_COLLISION_REVIEW_PRESETS: [6, '893c12c8d01b1d6608e5f51b0f9cf15332c787f62e5f26db54d06846e607a9b0'],
   OPERATOR_COLLISION_REVIEW_SEQUENCES: [6, '43d027f791e13c73ed4aa801f08dc0b13f88c715b2168b2eaeeb216ec01f037c'],
-  OPERATOR_ATLAS_STACK_PRESETS: [12, 'd37f96896befca79758135d1f541f233d5d8bb05842792692a0731f5b3619d85'],
+  OPERATOR_ATLAS_STACK_PRESETS: [12, '46007652da165c5e2dd07989207012a7ddd47a7b7626cf91c1ec81a246d50699'],
   OPERATOR_ATLAS_STACK_SEQUENCES: [12, '1f2eba6351b3ef76822822d8a91dfb5c5819b0ed41fcfde189c16b1e1842cfcf'],
 };
 

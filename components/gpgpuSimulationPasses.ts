@@ -1,3 +1,4 @@
+import type { RespawnSignal } from './gpgpuRespawn';
 import type { MutableRefObject } from 'react';
 import * as THREE from 'three';
 import type { ParticleConfig } from '../types';
@@ -804,6 +805,8 @@ export function runSimulationPasses(args: {
   velIn: THREE.WebGLRenderTarget;
   velOut: THREE.WebGLRenderTarget;
   velSimMat: THREE.ShaderMaterial;
+  respawn?: RespawnSignal | null;
+  stackPulse?: THREE.WebGLRenderTarget;
   posSimMat: THREE.ShaderMaterial;
   initPosTex: THREE.Texture | null;
   // Named attributes (Phase AK): the static attribute texture in
@@ -1164,14 +1167,16 @@ export function runSimulationPasses(args: {
     // program rather than a texture-sized pass.
     const liveRulesResolved = resolveLiveRulesWithLifecycle(config);
     const liveGroupDefs = parseGpgpuGroups(config.gpgpuGroupsData ?? '');
+    const liveGroupSplit = config.gpgpuRuleGroupSplitEnabled === true;
     const liveWgsl = buildRuleEvalWgsl(liveRulesResolved, {
       names: config.gpgpuAttrNames,
       names2: config.gpgpuAttrNames2,
       groupDefs: liveGroupDefs,
       densityAvailable: true,
+      groupSplit: liveGroupSplit,
     });
     const liveRepSignature = liveWgsl
-      ? `repw|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${config.gpgpuAttrNames.join(',')}|${config.gpgpuAttrNames2.join(',')}|${resolveAttrDynInterval(config.gpgpuRuleEvalInterval)}|${webgpuState.texSize}`
+      ? `repw|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${config.gpgpuAttrNames.join(',')}|${config.gpgpuAttrNames2.join(',')}|${resolveAttrDynInterval(config.gpgpuRuleEvalInterval)}|${webgpuState.texSize}${liveGroupSplit ? '|split' : ''}`
       : '';
     // Rule velocity effects (VEL-EFFECTS-WGSL): the fx
     // program stands while the resolution in
@@ -1276,6 +1281,7 @@ export function runSimulationPasses(args: {
             wgsl: liveWgsl,
             signature: liveRepSignature,
             interval: resolveAttrDynInterval(config.gpgpuRuleEvalInterval),
+            groupSplit: liveGroupSplit,
           }
           : null,
         // The fx program and its velocity flag are set
@@ -1589,6 +1595,15 @@ export function runSimulationPasses(args: {
           configEpoch: grainsDemConfigEpochValue(),
           materialId: mpmMaterial?.id ?? '',
           stateSchemaVersion: mpmMaterial?.stateSchemaVersion ?? '',
+          // U5-2 (#531): the foundation (snow) path's
+          // parameters ride the resolved plan; planCapped is
+          // the S-6 diagnostic source.
+          foundation: mpmPlan.foundation,
+          lambda: mpmPlan.lambda,
+          thetaC: mpmPlan.snowThetaC,
+          thetaS: mpmPlan.snowThetaS,
+          xi: mpmPlan.snowXi,
+          planCapped: mpmSteps.capped,
         };
       })(),
       // DFSPH liquid (#479, U4-4 stage 1): the params
@@ -3371,6 +3386,8 @@ export function runSimulationPasses(args: {
   if (mainPassClearSuppressionSafe) renderMainSimPassUncleared(gl, simScene, simCamera);
   else gl.render(simScene, simCamera);
 
+  args.respawn?.record(gl, simMesh, simScene, simCamera, posSimMat, args.stackPulse);
+
   // GS-19 physics mode (N-Body): the position render has
   // consumed the acceleration pair, so the step closes —
   // the current half becomes the previous half for the
@@ -4473,9 +4490,14 @@ export function runAuxSimulationPasses(args: {
   // ping-pong read side, not a plain texture: the seed must
   // land where the next evaluation reads its previous state.
   repSeed?: {
+    memberMat?: THREE.ShaderMaterial;
     target: THREE.WebGLRenderTarget;
     mat: THREE.ShaderMaterial;
     mainRepTex: THREE.Texture | null;
+    // U7-7 P-3: the membership storage's seed — the same
+    // write once more, the parent's group in place of its
+    // state. Absent in the shared form.
+    member?: { target: THREE.WebGLRenderTarget; mainMemberTex: THREE.Texture | null } | null;
   } | null;
 }): void {
   const {
@@ -4764,6 +4786,12 @@ export function runAuxSimulationPasses(args: {
     const prevRepSeedAutoClear = gl.autoClear;
     gl.autoClear = false;
     gl.render(simScene, simCamera);
+    if (repSeed.member) {
+      simMesh.material = repSeed.memberMat ?? repSeed.mat;
+      seedU.uMainRepTex.value = repSeed.member.mainMemberTex;
+      gl.setRenderTarget(repSeed.member.target);
+      gl.render(simScene, simCamera);
+    }
     gl.autoClear = prevRepSeedAutoClear;
   }
 
@@ -5263,9 +5291,14 @@ export function runAuxChainSimulationPasses(args: {
   // off / no Aux REP pass / no parent lineage texture) the
   // write never runs.
   repSeed?: {
+    memberMat?: THREE.ShaderMaterial;
     target: THREE.WebGLRenderTarget;
     mat: THREE.ShaderMaterial;
     srcLineageTex: THREE.Texture;
+    // U7-7 P-3: the membership storage's seed (see the
+    // level-1 pass). The lineage texel carries no group, so
+    // the source is the upper level's membership texture.
+    member?: { target: THREE.WebGLRenderTarget; srcMemberTex: THREE.Texture | null } | null;
   } | null;
 }): void {
   const {
@@ -5445,6 +5478,12 @@ export function runAuxChainSimulationPasses(args: {
     const prevRepSeedAutoClear = gl.autoClear;
     gl.autoClear = false;
     gl.render(simScene, simCamera);
+    if (repSeed.member) {
+      simMesh.material = repSeed.memberMat ?? repSeed.mat;
+      seedU.uSrcLineageTex.value = repSeed.member.srcMemberTex;
+      gl.setRenderTarget(repSeed.member.target);
+      gl.render(simScene, simCamera);
+    }
     gl.autoClear = prevRepSeedAutoClear;
   }
 
@@ -5525,6 +5564,7 @@ export function runReplicaStackPasses(args: {
   simScene: THREE.Scene;
   simCamera: THREE.Camera;
   stacks: ReplicaStackPassTarget[];
+  respawn?: RespawnSignal | null;
   mergedPosOut: THREE.WebGLRenderTarget;
   mergedVelOut: THREE.WebGLRenderTarget;
   mergeMat: THREE.ShaderMaterial;
@@ -5623,6 +5663,7 @@ export function runReplicaStackPasses(args: {
       velIn: s.velIn,
       velOut: s.velOut,
       velSimMat: stack.velMat,
+      respawn: args.respawn, stackPulse: args.respawn?.stackTarget(stack.side),
       posSimMat: stack.posMat,
       initPosTex,
       attrTex: args.attrTex ?? null,
@@ -5660,6 +5701,19 @@ export function runReplicaStackPasses(args: {
     gl.render(simScene, simCamera);
     gl.autoClear = prevAutoClear;
 
+    if (args.respawn) {
+      const { blending, blendEquation, transparent } = mergeMat;
+      mergeMat.transparent = true;
+      mergeMat.blending = THREE.CustomBlending;
+      mergeMat.blendEquation = THREE.MaxEquation;
+      mergeU.uStackTex.value = args.respawn.stackTarget(stack.side).texture;
+      gl.autoClear = false;
+      gl.setRenderTarget(args.respawn.output);
+      gl.render(simScene, simCamera);
+      gl.autoClear = prevAutoClear;
+      Object.assign(mergeMat, { blending, blendEquation, transparent });
+      gl.setRenderTarget(mergedVelOut);
+    }
     stack.pingIsA = !stack.pingIsA;
   }
 }

@@ -37,6 +37,7 @@
 
 import type { ParticleConfig } from '../types';
 import { mpmMaterialByPreset } from './gpgpuMpmMaterials';
+import { mpmFixedCorotationalStress } from './gpgpuMpmElastic';
 
 /** Feature name requested on the WebGPU compute route while the
  *  MPM plan is active (lib/webgpuComputeFoundation.ts). MPM is a
@@ -111,6 +112,19 @@ export const MPM_NU_DEFAULT = 0.3;
 export const MPM_DENSITY_MIN = 100;
 export const MPM_DENSITY_MAX = 5000;
 export const MPM_DENSITY_DEFAULT = 1000;
+/** Stomakhin 2013 Table 2 snow defaults (U5-2 stage 2,
+ *  pre-registration prereg-u52-stage2-snow-20261227.md §1):
+ *  E0 = 1.4e5 Pa, nu = 0.2, rho0 = 400 kg/m3. resolveMpm
+ *  applies them when the config carries the global defaults
+ *  above; any other value is the user's explicit value. */
+export const MPM_SNOW_E_DEFAULT = 1.4e5;
+export const MPM_SNOW_NU_DEFAULT = 0.2;
+export const MPM_SNOW_DENSITY_DEFAULT = 400;
+/** Snow law constants (Table 2 author values; part of the
+ *  law's formula version, not config keys — prereg §1). */
+export const MPM_SNOW_THETA_C = 2.5e-2;
+export const MPM_SNOW_THETA_S = 7.5e-3;
+export const MPM_SNOW_XI = 10;
 export const MPM_ALPHA_SCALE_MIN = 0.5;
 export const MPM_ALPHA_SCALE_MAX = 3.0;
 export const MPM_ALPHA_SCALE_DEFAULT = 1.0;
@@ -245,6 +259,26 @@ export interface ResolvedMpm {
    *  removal. False (the key's default) keeps the shipped
    *  floor form verbatim. */
   floorNoslipLowest: boolean;
+  /** U5-2 (#531): the constitutive family and the stage-1
+   *  foundation mechanism. 'drucker-prager' is the shipped
+   *  sand law (mechanism off — the sand path is structurally
+   *  untouched); 'stomakhin-snow' is the complete-form snow
+   *  law standing on the foundation. The fields describe
+   *  the material the preset resolves to; they act only
+   *  while the plan is active. */
+  constitutiveKind: 'drucker-prager' | 'stomakhin-snow';
+  /** True when the stage-1 foundation mechanism (H-4:
+   *  candidate/committed generations, the material pass,
+   *  stop conditions, the reason record) applies to this
+   *  plan. Only the complete-form snow law takes it
+   *  (determination Q-12: the mechanism does not pass sand
+   *  by default). */
+  foundation: boolean;
+  /** Snow law constants (Stomakhin 2013 Table 2); zero for
+   *  non-snow plans. */
+  snowThetaC: number;
+  snowThetaS: number;
+  snowXi: number;
 }
 
 export function resolveMpm(
@@ -277,12 +311,27 @@ export function resolveMpm(
     && (rawMaterialPreset < 0 || (rawPresetFraction > 0 && rawPresetFraction < 0.5));
   const phiDeg = clampMpm(config.gpgpuMpmPhi ?? MPM_PHI_DEFAULT, MPM_PHI_MIN, MPM_PHI_MAX, MPM_PHI_DEFAULT);
   const psiDeg = Math.max(0, phiDeg - 30);
-  const E = clampMpm(config.gpgpuMpmYoungsModulus ?? MPM_E_DEFAULT, MPM_E_MIN, MPM_E_MAX, MPM_E_DEFAULT);
-  const nu = clampMpm(config.gpgpuMpmPoissonRatio ?? MPM_NU_DEFAULT, MPM_NU_MIN, MPM_NU_MAX, MPM_NU_DEFAULT);
+  // U5-2 stage 2 (#531): the registered material's Table 2
+  // defaults (snow) replace the global defaults when the
+  // config carries exactly the global default values — the
+  // form a default config materialises; any other value is
+  // the user's explicit value and is taken as-is (the
+  // substitution rule of prereg-u52-stage2-snow §1, stated
+  // in the snow registration).
+  const materialReg = mpmMaterialByPreset(materialPreset);
+  const isSnow = !!materialReg && materialReg.constitutiveId === 'stomakhin-2013-snow';
+  const eRaw = config.gpgpuMpmYoungsModulus ?? MPM_E_DEFAULT;
+  const E = clampMpm(isSnow && eRaw === MPM_E_DEFAULT ? MPM_SNOW_E_DEFAULT : eRaw,
+    MPM_E_MIN, MPM_E_MAX, isSnow ? MPM_SNOW_E_DEFAULT : MPM_E_DEFAULT);
+  const nuRaw = config.gpgpuMpmPoissonRatio ?? MPM_NU_DEFAULT;
+  const nu = clampMpm(isSnow && nuRaw === MPM_NU_DEFAULT ? MPM_SNOW_NU_DEFAULT : nuRaw,
+    MPM_NU_MIN, MPM_NU_MAX, isSnow ? MPM_SNOW_NU_DEFAULT : MPM_NU_DEFAULT);
   const mu = E / (2 * (1 + nu));
   const lambda = (E * nu) / ((1 + nu) * (1 - 2 * nu));
   const bulkK = lambda + (2 * mu) / 3;
-  const density = clampMpm(config.gpgpuMpmDensity ?? MPM_DENSITY_DEFAULT, MPM_DENSITY_MIN, MPM_DENSITY_MAX, MPM_DENSITY_DEFAULT);
+  const densityRaw = config.gpgpuMpmDensity ?? MPM_DENSITY_DEFAULT;
+  const density = clampMpm(isSnow && densityRaw === MPM_DENSITY_DEFAULT ? MPM_SNOW_DENSITY_DEFAULT : densityRaw,
+    MPM_DENSITY_MIN, MPM_DENSITY_MAX, isSnow ? MPM_SNOW_DENSITY_DEFAULT : MPM_DENSITY_DEFAULT);
   const alphaScale = clampMpm(config.gpgpuMpmAlphaScale ?? MPM_ALPHA_SCALE_DEFAULT, MPM_ALPHA_SCALE_MIN, MPM_ALPHA_SCALE_MAX, MPM_ALPHA_SCALE_DEFAULT);
   const sinPhi = Math.sin((phiDeg * Math.PI) / 180);
   const sinPsi = Math.sin((psiDeg * Math.PI) / 180);
@@ -311,7 +360,7 @@ export function resolveMpm(
   let inactiveReason = '';
   if (!enabled) inactiveReason = 'enable key off';
   else if (materialPresetValueInvalid) inactiveReason = 'material preset value invalid (integers 0-999 only)';
-  else if (!mpmMaterialByPreset(materialPreset)) inactiveReason = 'material preset out of scope (sand only)';
+  else if (!materialReg) inactiveReason = 'material preset out of scope (sand only)';
 
   return {
     active: inactiveReason === '',
@@ -346,6 +395,11 @@ export function resolveMpm(
     substepMaxDt: clampMpm(config.gpgpuMpmSubstepMaxDt ?? MPM_SUBSTEP_MAX_DT_DEFAULT, MPM_SUBSTEP_MAX_DT_MIN, MPM_SUBSTEP_MAX_DT_MAX, MPM_SUBSTEP_MAX_DT_DEFAULT),
     maxSubsteps: clampMpmInt(config.gpgpuMpmMaxSubsteps ?? MPM_MAX_SUBSTEPS_DEFAULT, MPM_MAX_SUBSTEPS_MIN, MPM_MAX_SUBSTEPS_MAX, MPM_MAX_SUBSTEPS_DEFAULT),
     floorNoslipLowest: Boolean(config.gpgpuMpmFloorNoslipLowest),
+    constitutiveKind: isSnow ? 'stomakhin-snow' : 'drucker-prager',
+    foundation: isSnow,
+    snowThetaC: isSnow ? MPM_SNOW_THETA_C : 0,
+    snowThetaS: isSnow ? MPM_SNOW_THETA_S : 0,
+    snowXi: isSnow ? MPM_SNOW_XI : 0,
   };
 }
 
@@ -1167,4 +1221,567 @@ export function measureMpmDeposit(
     runoutRatio: (toeDist - opts.halfWidth) / opts.halfWidth,
     surface,
   };
+}
+
+// ── U5-2 stage 1+2 (#531): the foundation mechanism and the
+//    Stomakhin snow law (CPU twin) ──────────────────────────
+//
+// The stage-1 foundation (determination-u52-constitutive
+// Q-01..Q-13; brief-u52-constitutive): candidate / committed
+// generations (K1, role exchange — no copy), the material
+// update as its own step after g2p (timing (a)), stop
+// conditions S-1 / S-2 (mandatory) and S-4 (stop; threshold
+// pre-registered), diagnostics S-3 / S-7 (recorded, never
+// stopping), and the reason record. The mechanism applies
+// ONLY to the complete-form law (snow); the sand twin above
+// is structurally untouched (determination Q-12), and the
+// snow step below duplicates the grid / g2p arithmetic of
+// stepMpmTwin rather than refactoring it, for exactly that
+// reason.
+//
+// The snow law (stage 2; Stomakhin 2013 via the CC 111
+// collation, pre-registration prereg-u52-stage2-snow):
+// F = Fe * Fp; the trial Fe is formed from the candidate C;
+// its singular values are clamped to [1 - thetaC, 1 + thetaS]
+// and the excess moves to Fp so the total F is preserved;
+// hardening h = exp(xi * (1 - Jp)) scales mu and lambda and
+// is read from the COMMITTED Fp generation (source point #7:
+// the stress of a substep uses generation n's Fp).
+
+/** Reason-record bits (the record's word 2 on the GPU side;
+ *  one bit per condition, S-n -> bit (n-1), combined by OR so
+ *  the record does not depend on execution order — M-1 §6). */
+export const MPM_REASON_S1_NONFINITE = 1;
+export const MPM_REASON_S2_INVERSION = 2;
+export const MPM_REASON_S3_DEGENERATE = 4;
+export const MPM_REASON_S4_DECOMP = 8;
+export const MPM_REASON_S5_MATERIAL = 16;
+export const MPM_REASON_S6_OUT_OF_DOMAIN = 32;
+export const MPM_REASON_S7_GRID_SATURATION = 64;
+/** The bits that stop the run (the rest are diagnostics). */
+export const MPM_STOP_MASK =
+  MPM_REASON_S1_NONFINITE | MPM_REASON_S2_INVERSION
+  | MPM_REASON_S4_DECOMP | MPM_REASON_S5_MATERIAL;
+
+/** S-3 degeneracy line (pre-registered, prereg-u52-q08 §3):
+ *  a trial singular value below this is recorded as a
+ *  diagnostic; it never stops (the clamp is the law's
+ *  designed response to compression). */
+export const MPM_S3_SIGMA_MIN = 1e-3;
+/** S-4 decomposition line (pre-registered, prereg-u52-q08
+ *  §3): a relative SVD reconstruction residual above this
+ *  stops the run — a decomposition that cannot reproduce
+ *  its input makes every downstream quantity meaningless. */
+export const MPM_S4_RESIDUAL_MAX = 1e-4;
+
+function det3x(F: ArrayLike<number>): number {
+  return (
+    F[0] * (F[4] * F[8] - F[5] * F[7])
+    - F[1] * (F[3] * F[8] - F[5] * F[6])
+    + F[2] * (F[3] * F[7] - F[4] * F[6])
+  );
+}
+
+function mul3x(A: ArrayLike<number>, B: ArrayLike<number>): number[] {
+  const out = Array.from({ length: 9 }, () => 0);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      let sum = 0;
+      for (let k = 0; k < 3; k++) sum += A[r * 3 + k] * B[k * 3 + c];
+      out[r * 3 + c] = sum;
+    }
+  }
+  return out;
+}
+
+/** Snow elastic stress (Kirchhoff tau, row-major) from the
+ *  committed Fe with the hardening of the committed Fp:
+ *  h = exp(xi * (1 - Jp)) scales mu and lambda (Stomakhin
+ *  eq. (2)); the stress form is the fixed-corotational
+ *  Psi of source eq. (1) via lib/gpgpuMpmElastic.ts, whose
+ *  volumetric term reads J_E (the elastic volume ratio),
+ *  not the total J (CC 111 point #2). */
+export function mpmSnowStressTau(
+  Fe: ArrayLike<number>,
+  Jp: number,
+  mu: number,
+  lambda: number,
+  xi: number,
+): number[] {
+  const h = Math.exp(xi * (1 - Jp));
+  return mpmFixedCorotationalStress(Array.from(Fe), mu * h, lambda * h).tau;
+}
+
+export interface MpmSnowUpdate {
+  ok: boolean;
+  /** Stop bits (a subset of MPM_STOP_MASK); 0 when ok. */
+  stopBits: number;
+  /** Diagnostic bits (S-3); may be set when ok. */
+  diagBits: number;
+  FeNext: number[];
+  FpNext: number[];
+  JpNext: number;
+}
+
+/** The snow plastic update of one particle (source §5/§7):
+ *  trial Fe = (I + dt*C) * Fe (eq. (11), the velocity
+ *  gradient carried by C); SVD; clamp the singular values
+ *  to [1 - thetaC, 1 + thetaS]; Fe+ = U diag(clamped) V^T;
+ *  Fp+ = (Fe+)^{-1} * trial * Fp (eq. (12)), so the total
+ *  deformation is preserved. Failure conditions are the
+ *  foundation's S-1 / S-2 (declared for snow by the stage-2
+ *  pre-registration §4) plus S-4; S-3 is diagnostic only. */
+export function mpmSnowPlasticUpdate(args: {
+  Fe: ArrayLike<number>;
+  Fp: ArrayLike<number>;
+  C: ArrayLike<number>;
+  dt: number;
+  thetaC: number;
+  thetaS: number;
+}): MpmSnowUpdate {
+  const { Fe, Fp, C, dt, thetaC, thetaS } = args;
+  const fail = (stopBits: number, diagBits = 0): MpmSnowUpdate => ({
+    ok: false,
+    stopBits,
+    diagBits,
+    FeNext: Array.from(Fe),
+    FpNext: Array.from(Fp),
+    JpNext: det3x(Fp),
+  });
+  const trial = Array.from({ length: 9 }, () => 0);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      let sum = Fe[r * 3 + c];
+      for (let k = 0; k < 3; k++) sum += dt * C[r * 3 + k] * Fe[k * 3 + c];
+      trial[r * 3 + c] = sum;
+    }
+  }
+  // S-1: a non-finite trial (non-finite C or Fe lands here).
+  for (let i = 0; i < 9; i++) {
+    if (!Number.isFinite(trial[i])) return fail(MPM_REASON_S1_NONFINITE);
+  }
+  // S-2: inversion, read from det directly — singular values
+  // are non-negative by construction (Q-08 measurement §2).
+  if (det3x(trial) <= 0) return fail(MPM_REASON_S2_INVERSION);
+  const { U, sig, V } = svd3(trial);
+  // S-4 (registered addition, prereg-u52-q08 §3-補): a trial
+  // singular value at or below 1e-5 is under the f32 noise
+  // floor and outside the WGSL form's completed axes, so the
+  // decomposition is not a faithful basis for the update.
+  if (Math.min(sig[0], sig[1], sig[2]) <= 1e-5) return fail(MPM_REASON_S4_DECOMP);
+  // S-4: the decomposition must reproduce its input.
+  let num = 0;
+  let den = 0;
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      let sum = 0;
+      for (let k = 0; k < 3; k++) sum += U[r * 3 + k] * sig[k] * V[c * 3 + k];
+      num += (sum - trial[r * 3 + c]) ** 2;
+      den += trial[r * 3 + c] ** 2;
+    }
+  }
+  const residual = Math.sqrt(num) / Math.max(Math.sqrt(den), 1e-300);
+  if (!(residual <= MPM_S4_RESIDUAL_MAX)) return fail(MPM_REASON_S4_DECOMP);
+  // S-3: degeneracy is a diagnostic only.
+  let diagBits = 0;
+  if (Math.min(sig[0], sig[1], sig[2]) < MPM_S3_SIGMA_MIN) {
+    diagBits |= MPM_REASON_S3_DEGENERATE;
+  }
+  const lo = 1 - thetaC;
+  const hi = 1 + thetaS;
+  const sc = [
+    Math.min(hi, Math.max(lo, sig[0])),
+    Math.min(hi, Math.max(lo, sig[1])),
+    Math.min(hi, Math.max(lo, sig[2])),
+  ];
+  const FeNext = Array.from({ length: 9 }, () => 0);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      let sum = 0;
+      for (let k = 0; k < 3; k++) sum += U[r * 3 + k] * sc[k] * V[c * 3 + k];
+      FeNext[r * 3 + c] = sum;
+    }
+  }
+  // (Fe+)^{-1} = V diag(1/sc) U^T from the same SVD.
+  const inv = Array.from({ length: 9 }, () => 0);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      let sum = 0;
+      for (let k = 0; k < 3; k++) sum += V[r * 3 + k] * (1 / sc[k]) * U[c * 3 + k];
+      inv[r * 3 + c] = sum;
+    }
+  }
+  const FpNext = mul3x(mul3x(inv, trial), Fp);
+  for (let i = 0; i < 9; i++) {
+    if (!Number.isFinite(FpNext[i]) || !Number.isFinite(FeNext[i])) {
+      return fail(MPM_REASON_S1_NONFINITE, diagBits);
+    }
+  }
+  const JpNext = det3x(FpNext);
+  if (JpNext <= 0) return fail(MPM_REASON_S2_INVERSION, diagBits);
+  return { ok: true, stopBits: 0, diagBits, FeNext, FpNext, JpNext };
+}
+
+/** The reason record (determination Q-11): the combined
+ *  bits, the failing substep's ordinal, the smallest failing
+ *  particle index, the failing particle count, and the last
+ *  committed generation. "First failing particle" is not
+ *  recorded — under parallel execution it is not
+ *  reproducible (M-1 §6); the minimum index is. */
+export interface MpmStopReasonRecord {
+  bits: number;
+  failedSubstepOrdinal: number;
+  minParticle: number;
+  failCount: number;
+  committedGeneration: number;
+}
+
+export interface MpmSnowTwinState {
+  count: number;
+  grid: MpmTwinGrid;
+  // Committed generation.
+  pos: Float64Array;
+  vel: Float64Array;
+  C: Float64Array;
+  Fe: Float64Array;
+  Fp: Float64Array;
+  /** Jp = det Fp per particle (committed). */
+  Jp: Float64Array;
+  // Candidate generation (scratch; never read as state
+  // until the role exchange at commit).
+  candPos: Float64Array;
+  candVel: Float64Array;
+  candC: Float64Array;
+  candFe: Float64Array;
+  candFp: Float64Array;
+  candJp: Float64Array;
+  gridMomMass: Float64Array;
+  gridVel: Float64Array;
+  /** Committed generation number (0 = the initial state). */
+  generation: number;
+  /** Substeps attempted, counting the failing one. */
+  substepOrdinal: number;
+  stopped: boolean;
+  stopReason: MpmStopReasonRecord | null;
+  /** Accumulated diagnostic bits (S-3 / S-7). */
+  diagBits: number;
+  maxScaledMass: number;
+  maxScaledMom: number;
+  overflowEvents: number;
+}
+
+export function createMpmSnowTwinState(
+  positions: ArrayLike<number>,
+  grid: MpmTwinGrid,
+): MpmSnowTwinState {
+  const count = Math.floor(positions.length / 3);
+  const pos = new Float64Array(count * 3);
+  const view = (positions as Float64Array).subarray
+    ? (positions as Float64Array).subarray(0, count * 3)
+    : Array.from(positions).slice(0, count * 3);
+  pos.set(view);
+  const ident = () => {
+    const a = new Float64Array(count * 9);
+    for (let i = 0; i < count; i++) {
+      a[i * 9 + 0] = 1;
+      a[i * 9 + 4] = 1;
+      a[i * 9 + 8] = 1;
+    }
+    return a;
+  };
+  const nodes = grid.dim.x * grid.dim.y * grid.dim.z;
+  return {
+    count,
+    grid,
+    pos,
+    vel: new Float64Array(count * 3),
+    C: new Float64Array(count * 9),
+    Fe: ident(),
+    Fp: ident(),
+    Jp: new Float64Array(count).fill(1),
+    candPos: new Float64Array(count * 3),
+    candVel: new Float64Array(count * 3),
+    candC: new Float64Array(count * 9),
+    candFe: ident(),
+    candFp: ident(),
+    candJp: new Float64Array(count).fill(1),
+    gridMomMass: new Float64Array(nodes * 4),
+    gridVel: new Float64Array(nodes * 3),
+    generation: 0,
+    substepOrdinal: 0,
+    stopped: false,
+    stopReason: null,
+    diagBits: 0,
+    maxScaledMass: 0,
+    maxScaledMom: 0,
+    overflowEvents: 0,
+  };
+}
+
+export interface MpmSnowTwinStepParams {
+  dt: number;
+  mu: number;
+  lambda: number;
+  thetaC: number;
+  thetaS: number;
+  xi: number;
+  particleMass: number;
+  particleVolume: number;
+  fixedScale?: number;
+  /** Signed vertical acceleration (as in MpmTwinStepParams). */
+  gravityAccel: number;
+  floorNoslipLowest?: boolean;
+}
+
+/** One substep of the snow twin, in the timing-(a) order:
+ *  p2g (stress from the committed generation; Fe/Fp are NOT
+ *  written) -> grid update -> g2p (candidate pos/vel/C) ->
+ *  material update (candidate Fe/Fp; failures marked) ->
+ *  commit (role exchange) or stop (candidates discarded,
+ *  the committed generation stands bit-exact). Returns true
+ *  when the substep committed. A stopped state steps no
+ *  further: the standard position update does not run and
+ *  the history is not initialised (N1) — release is only by
+ *  the explicit operations below (determination Q-10). */
+export function stepMpmTwinSnow(
+  state: MpmSnowTwinState,
+  p: MpmSnowTwinStepParams,
+): boolean {
+  if (state.stopped) return false;
+  state.substepOrdinal += 1;
+  const { dim, min, dx } = state.grid;
+  const invDx = 1 / dx;
+  const nodes = dim.x * dim.y * dim.z;
+  const mm = state.gridMomMass;
+  mm.fill(0);
+  const scale = p.fixedScale ?? MPM_FIXED_SCALE;
+  const coef = 4 * p.particleVolume * invDx * invDx;
+  const nodeId = (x: number, y: number, z: number) => x + dim.x * (y + dim.y * z);
+  const overflowBefore = state.overflowEvents;
+  const i32 = (v: number) => {
+    const r = Math.round(v);
+    if (r > 2147483647 || r < -2147483648) state.overflowEvents += 1;
+    return Math.max(-2147483648, Math.min(2147483647, r));
+  };
+
+  // p2g (snow): stress from the committed Fe and the
+  // hardening of the committed Fp; Fe/Fp are not written.
+  for (let i = 0; i < state.count; i++) {
+    const b3 = i * 3;
+    const b9 = i * 9;
+    const px = state.pos[b3], py = state.pos[b3 + 1], pz = state.pos[b3 + 2];
+    const vx = state.vel[b3], vy = state.vel[b3 + 1], vz = state.vel[b3 + 2];
+    const Cold = Array.from(state.C.subarray(b9, b9 + 9));
+    const tauT = mpmSnowStressTau(
+      state.Fe.subarray(b9, b9 + 9), state.Jp[i], p.mu, p.lambda, p.xi,
+    );
+    const aff = Array.from({ length: 9 }, () => 0);
+    for (let k = 0; k < 9; k++) aff[k] = -p.dt * coef * tauT[k] + p.particleMass * Cold[k];
+    const gx = (px - min.x) * invDx, gy = (py - min.y) * invDx, gz = (pz - min.z) * invDx;
+    const baseX = Math.floor(gx - 0.5), baseY = Math.floor(gy - 0.5), baseZ = Math.floor(gz - 0.5);
+    const fx = gx - baseX, fy = gy - baseY, fz = gz - baseZ;
+    const wx = mpmWeights1(fx), wy = mpmWeights1(fy), wz = mpmWeights1(fz);
+    for (let ox = 0; ox < 3; ox++) {
+      for (let oy = 0; oy < 3; oy++) {
+        for (let oz = 0; oz < 3; oz++) {
+          const nx = baseX + ox, ny = baseY + oy, nz = baseZ + oz;
+          if (nx < 0 || ny < 0 || nz < 0 || nx >= dim.x || ny >= dim.y || nz >= dim.z) continue;
+          const w = wx[ox] * wy[oy] * wz[oz];
+          const dpx = (ox - fx) * dx, dpy = (oy - fy) * dx, dpz = (oz - fz) * dx;
+          const adx = aff[0] * dpx + aff[1] * dpy + aff[2] * dpz;
+          const ady = aff[3] * dpx + aff[4] * dpy + aff[5] * dpz;
+          const adz = aff[6] * dpx + aff[7] * dpy + aff[8] * dpz;
+          const id = nodeId(nx, ny, nz) * 4;
+          mm[id + 0] += i32(w * (p.particleMass * vx + adx) * scale);
+          mm[id + 1] += i32(w * (p.particleMass * vy + ady) * scale);
+          mm[id + 2] += i32(w * (p.particleMass * vz + adz) * scale);
+          mm[id + 3] += i32(w * p.particleMass * scale);
+        }
+      }
+    }
+  }
+  for (let n = 0; n < nodes; n++) {
+    const m = Math.abs(mm[n * 4 + 3]);
+    if (m > state.maxScaledMass) state.maxScaledMass = m;
+    for (let c = 0; c < 3; c++) {
+      const v = Math.abs(mm[n * 4 + c]);
+      if (v > state.maxScaledMom) state.maxScaledMom = v;
+    }
+  }
+  if (state.overflowEvents > overflowBefore) {
+    state.diagBits |= MPM_REASON_S7_GRID_SATURATION;
+  }
+
+  // gridUpdate (the sand twin's rules verbatim).
+  const gv = state.gridVel;
+  for (let z = 0; z < dim.z; z++) {
+    for (let y = 0; y < dim.y; y++) {
+      for (let x = 0; x < dim.x; x++) {
+        const n = nodeId(x, y, z);
+        const id4 = n * 4;
+        const id3 = n * 3;
+        let vx = 0, vy = 0, vz = 0;
+        const mass = mm[id4 + 3];
+        if (mass !== 0) {
+          vx = mm[id4 + 0] / mass;
+          vy = mm[id4 + 1] / mass;
+          vz = mm[id4 + 2] / mass;
+        }
+        vy += p.dt * p.gravityAccel;
+        if (y === 0) {
+          vx = 0; vy = 0; vz = 0;
+        } else {
+          if (x < 3 && vx < 0) vx = 0;
+          if (x > dim.x - 4 && vx > 0) vx = 0;
+          if (y < 3 && vy < 0) vy = 0;
+          if (y > dim.y - 4 && vy > 0) vy = 0;
+          if (z < 3 && vz < 0) vz = 0;
+          if (z > dim.z - 4 && vz > 0) vz = 0;
+          if (p.floorNoslipLowest === true && y === 2) {
+            vx = 0; vz = 0;
+          }
+        }
+        gv[id3] = vx; gv[id3 + 1] = vy; gv[id3 + 2] = vz;
+      }
+    }
+  }
+
+  // g2p into the CANDIDATE generation.
+  const lo = { x: min.x + 3 * dx, y: min.y + 3 * dx, z: min.z + 3 * dx };
+  const hi = {
+    x: min.x + dim.x * dx - 3 * dx,
+    y: min.y + dim.y * dx - 3 * dx,
+    z: min.z + dim.z * dx - 3 * dx,
+  };
+  for (let i = 0; i < state.count; i++) {
+    const b3 = i * 3;
+    const b9 = i * 9;
+    const px = state.pos[b3], py = state.pos[b3 + 1], pz = state.pos[b3 + 2];
+    const gx = (px - min.x) * invDx, gy = (py - min.y) * invDx, gz = (pz - min.z) * invDx;
+    const baseX = Math.floor(gx - 0.5), baseY = Math.floor(gy - 0.5), baseZ = Math.floor(gz - 0.5);
+    const fx = gx - baseX, fy = gy - baseY, fz = gz - baseZ;
+    const wx = mpmWeights1(fx), wy = mpmWeights1(fy), wz = mpmWeights1(fz);
+    let vx = 0, vy = 0, vz = 0;
+    const Cn = Array.from({ length: 9 }, () => 0);
+    const factor = 4 * invDx * invDx;
+    for (let ox = 0; ox < 3; ox++) {
+      for (let oy = 0; oy < 3; oy++) {
+        for (let oz = 0; oz < 3; oz++) {
+          const nx = baseX + ox, ny = baseY + oy, nz = baseZ + oz;
+          if (nx < 0 || ny < 0 || nz < 0 || nx >= dim.x || ny >= dim.y || nz >= dim.z) continue;
+          const w = wx[ox] * wy[oy] * wz[oz];
+          const dpx = (ox - fx) * dx, dpy = (oy - fy) * dx, dpz = (oz - fz) * dx;
+          const id3 = nodeId(nx, ny, nz) * 3;
+          const gvx = gv[id3], gvy = gv[id3 + 1], gvz = gv[id3 + 2];
+          vx += w * gvx; vy += w * gvy; vz += w * gvz;
+          Cn[0] += factor * w * gvx * dpx; Cn[1] += factor * w * gvx * dpy; Cn[2] += factor * w * gvx * dpz;
+          Cn[3] += factor * w * gvy * dpx; Cn[4] += factor * w * gvy * dpy; Cn[5] += factor * w * gvy * dpz;
+          Cn[6] += factor * w * gvz * dpx; Cn[7] += factor * w * gvz * dpy; Cn[8] += factor * w * gvz * dpz;
+        }
+      }
+    }
+    state.candVel[b3] = vx; state.candVel[b3 + 1] = vy; state.candVel[b3 + 2] = vz;
+    state.candPos[b3] = Math.min(hi.x, Math.max(lo.x, px + p.dt * vx));
+    state.candPos[b3 + 1] = Math.min(hi.y, Math.max(lo.y, py + p.dt * vy));
+    state.candPos[b3 + 2] = Math.min(hi.z, Math.max(lo.z, pz + p.dt * vz));
+    state.candC.set(Cn, b9);
+  }
+
+  // Material update (its own step; timing (a)). S-1 also
+  // covers the candidate kinematics produced by g2p.
+  let stopBits = 0;
+  let diagBits = 0;
+  let minParticle = -1;
+  let failCount = 0;
+  for (let i = 0; i < state.count; i++) {
+    const b3 = i * 3;
+    const b9 = i * 9;
+    let bits = 0;
+    for (let k = 0; k < 3; k++) {
+      if (!Number.isFinite(state.candPos[b3 + k]) || !Number.isFinite(state.candVel[b3 + k])) {
+        bits |= MPM_REASON_S1_NONFINITE;
+      }
+    }
+    const upd = mpmSnowPlasticUpdate({
+      Fe: state.Fe.subarray(b9, b9 + 9),
+      Fp: state.Fp.subarray(b9, b9 + 9),
+      C: state.candC.subarray(b9, b9 + 9),
+      dt: p.dt,
+      thetaC: p.thetaC,
+      thetaS: p.thetaS,
+    });
+    bits |= upd.stopBits;
+    diagBits |= upd.diagBits;
+    if (bits !== 0) {
+      stopBits |= bits;
+      failCount += 1;
+      if (minParticle < 0) minParticle = i;
+    } else {
+      state.candFe.set(upd.FeNext, b9);
+      state.candFp.set(upd.FpNext, b9);
+      state.candJp[i] = upd.JpNext;
+    }
+  }
+  state.diagBits |= diagBits;
+  if (stopBits !== 0) {
+    state.stopped = true;
+    state.stopReason = {
+      bits: stopBits | diagBits,
+      failedSubstepOrdinal: state.substepOrdinal,
+      minParticle,
+      failCount,
+      committedGeneration: state.generation,
+    };
+    return false;
+  }
+
+  // Commit: the role exchange (no copy — Q-04's K1 form).
+  const swap = (a: Float64Array, b: Float64Array) => [b, a] as const;
+  [state.pos, state.candPos] = swap(state.pos, state.candPos);
+  [state.vel, state.candVel] = swap(state.vel, state.candVel);
+  [state.C, state.candC] = swap(state.C, state.candC);
+  [state.Fe, state.candFe] = swap(state.Fe, state.candFe);
+  [state.Fp, state.candFp] = swap(state.Fp, state.candFp);
+  [state.Jp, state.candJp] = swap(state.Jp, state.candJp);
+  state.generation += 1;
+  return true;
+}
+
+/** Release operation (3) of determination Q-10: clear the
+ *  stop and the reason record and resume from the committed
+ *  generation (the candidates of the failed substep were
+ *  never committed, so nothing is rewound). Explicit only —
+ *  nothing in the solver calls this automatically. */
+export function mpmSnowTwinRetryFromCommitted(state: MpmSnowTwinState): boolean {
+  if (!state.stopped) return false;
+  state.stopped = false;
+  state.stopReason = null;
+  return true;
+}
+
+/** Release operation (1) of determination Q-10: start over
+ *  as a new run — the only release that discards the
+ *  history (Fe = Fp = I, Jp = 1, generation 0). */
+export function mpmSnowTwinReinitialize(
+  state: MpmSnowTwinState,
+  positions: ArrayLike<number>,
+): void {
+  const fresh = createMpmSnowTwinState(positions, state.grid);
+  state.pos = fresh.pos;
+  state.vel = fresh.vel;
+  state.C = fresh.C;
+  state.Fe = fresh.Fe;
+  state.Fp = fresh.Fp;
+  state.Jp = fresh.Jp;
+  state.candPos = fresh.candPos;
+  state.candVel = fresh.candVel;
+  state.candC = fresh.candC;
+  state.candFe = fresh.candFe;
+  state.candFp = fresh.candFp;
+  state.candJp = fresh.candJp;
+  state.generation = 0;
+  state.substepOrdinal = 0;
+  state.stopped = false;
+  state.stopReason = null;
+  state.diagBits = 0;
 }

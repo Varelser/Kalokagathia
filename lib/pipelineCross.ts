@@ -80,8 +80,8 @@ import { SIM_ZONE_WGSL_UNSUPPORTED_CODE } from './pipelineSimZone';
 import {
   classifyLiveRules,
   evaluateLiveRuleStep,
-  liveConditionWgsl,
   liveRuleConditionVariables,
+  liveRuleWgslRepresentable,
   liveRulesWgslCoverable,
   type LiveParticleRule,
   type LiveRuleClassification,
@@ -222,6 +222,8 @@ export function computePipelineGroupCentroid(
 // ---------------------------------------------------------------------------
 
 export interface PipelineCrossStepResult {
+  enteredAt: number;
+  stateage: number;
   /** The step's result (phase 2's when two phases ran). */
   mask: number;
   state: number;
@@ -262,7 +264,8 @@ export function evaluatePipelineCrossStep(
   }
   const phase2Input: LiveRuleParticleInput = {
     ...input,
-    vars: { ...input.vars, state: phase1.state },
+    vars: { ...input.vars, state: phase1.state, wasrespawned: 0 },
+    prevEnteredAt: phase1.enteredAt,
     prevMask: phase1.mask,
     // U7-1 EVENT-SCOPE (S-5): the group channel is carried
     // into phase 2 on its own storage, exactly like the
@@ -317,12 +320,14 @@ export function runPipelineCrossDiagnostic(
   // channel (input.prevGroup), never folded into `state`.
   let group = typeof input.prevGroup === 'number' && Number.isFinite(input.prevGroup)
     ? input.prevGroup : 0;
+  let prevEnteredAt = input.prevEnteredAt;
   let prevMask: number | undefined = input.prevMask;
   let firstObserverStep: number | null = null;
   for (let i = 0; i < stepCount; i += 1) {
     const stepInput: LiveRuleParticleInput = {
       ...input,
-      vars: { ...input.vars, state },
+      vars: { ...input.vars, state, wasrespawned: i === 0 ? input.vars.wasrespawned ?? 0 : 0 },
+      prevEnteredAt,
       prevGroup: group,
       ...(prevMask !== undefined ? { prevMask } : {}),
     };
@@ -333,6 +338,7 @@ export function runPipelineCrossDiagnostic(
     }
     state = result.state;
     group = result.group;
+    prevEnteredAt = result.enteredAt;
     prevMask = result.mask;
   }
   return { firstObserverStep, steps };
@@ -381,6 +387,7 @@ export function resolveRepTwoPhase(
     names2: readonly string[];
     groupDefs?: readonly GpgpuGroupDef[];
     densityAvailable?: boolean;
+    groupSplit?: boolean;
   },
 ): RepTwoPhaseResolution {
   const none: RepTwoPhaseResolution = {
@@ -389,13 +396,14 @@ export function resolveRepTwoPhase(
   if (typeof graphText !== 'string' || graphText.length === 0) return none;
   const graph = parsePipelineGraph(graphText);
   if (!graph) return none;
-  const { immediateRuleIds } = compilePipelineGraphToLiveRules(graph);
+  const { immediateRuleIds } = compilePipelineGraphToLiveRules(graph, { groupSplit: options.groupSplit });
   if (immediateRuleIds.length === 0) return none;
   const classified = classifyLiveRules(rules, {
     names: options.names,
     names2: options.names2,
     groupDefs: options.groupDefs ?? [],
     densityAvailable: options.densityAvailable,
+    groupSplit: options.groupSplit,
   });
   const liveIds = new Set(
     classified.filter((e) => e.route === 'live').map((e) => e.rule.id),
@@ -466,6 +474,8 @@ export interface PipelineWebGpuOptions {
   names2?: readonly string[] | unknown;
   groupDefs?: readonly GpgpuGroupDef[];
   attrDynamicActive?: boolean;
+  /** U7-7 P-3: the separated state / group storage stands. */
+  groupSplit?: boolean;
 }
 
 /**
@@ -484,13 +494,13 @@ export function analyzePipelineWebGpuCoverage(
   const names = (options.names ?? []) as readonly string[];
   const names2 = (options.names2 ?? []) as readonly string[];
   const groupDefs = options.groupDefs ?? [];
-  const compiled = compilePipelineGraphToLiveRules(graph);
+  const compiled = compilePipelineGraphToLiveRules(graph, { groupSplit: options.groupSplit });
   const classified = classifyLiveRules(compiled.rules, {
-    names, names2, groupDefs, densityAvailable: true,
+    names, names2, groupDefs, densityAvailable: true, groupSplit: options.groupSplit,
   });
   const byRuleId = new Map(classified.map((e) => [e.rule.id, e]));
   const slotVars = liveRuleConditionVariables(names, names2)
-    .filter((name) => !['g', 'vel', 'age', 'rad', 'state', 'sdf', 'hit', 'hits', DENSITY_VAR_NAME].includes(name));
+    .filter((name) => !['g', 'vel', 'age', 'rad', 'state', 'stateage', 'wasrespawned', 'sdf', 'hit', 'hits', DENSITY_VAR_NAME].includes(name));
 
   const nodes: PipelineWebGpuNodeStatus[] = [];
   compiled.rules.forEach((rule, i) => {
@@ -510,7 +520,7 @@ export function analyzePipelineWebGpuCoverage(
       });
     } else {
       if (entry.conditionAst) {
-        if (liveConditionWgsl(entry.conditionAst, 'tgt', names, names2) === null) {
+        if (!liveRuleWgslRepresentable(entry, names, names2)) {
           const homeless = WGSL_HOMELESS_VARS.filter((v) => astReferencesVariable(entry.conditionAst!, v));
           const extSlots = [4, 5, 6, 7].filter((s) => astReferencesVariable(entry.conditionAst!, `slot${s}`));
           const parts = [
@@ -590,6 +600,7 @@ export function analyzePipelineWebGpuCoverage(
   const coverable = !hasSimZone && liveRulesWgslCoverable(compiled.rules, {
     names, names2, groupDefs, densityAvailable: true,
     attrDynamicActive: options.attrDynamicActive,
+    groupSplit: options.groupSplit,
   });
   return { coverable, nodes };
 }

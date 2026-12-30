@@ -1,3 +1,4 @@
+import { isPointFamilyGeomMode } from './gpgpuParticleType';
 import type { ParticleConfig } from '../types';
 import { getProductPackBundleById, inferProductPackBundleId } from './productPackLibrary';
 import { getProductPackSubfamilyProfile } from './productPackSubfamilies';
@@ -101,7 +102,7 @@ export function getActiveGeometryFamilies(config: ParticleConfig) {
     (config.gpgpuEmitShape === 'shell' || hasMode('surface_shell')) ? 'shell-volume' : null,
     config.gpgpuMetaballEnabled ? 'metaball-implicit' : null,
     hasMode('voxel_lattice', 'collapse_fracture') ? 'voxel-structure' : null,
-    (config.gpgpuGeomMode !== 'point' || (config.layer2Enabled && config.layer2GeomMode3D !== 'billboard') || (config.layer3Enabled && config.layer3GeomMode3D !== 'billboard')) ? 'instanced-objects' : null,
+    (!isPointFamilyGeomMode(config.gpgpuGeomMode) || (config.layer2Enabled && config.layer2GeomMode3D !== 'billboard') || (config.layer3Enabled && config.layer3GeomMode3D !== 'billboard')) ? 'instanced-objects' : null,
     (config.postFxStackProfile !== 'manual' || config.screenPersistenceIntensity > 0.001 || config.screenSplitIntensity > 0.001) ? 'screen-composite' : null,
     (config.gpgpuVolumetricEnabled || hasMode('volume_fog', 'dust_plume', 'condense_field')) ? 'volumetric-cloud' : null,
     (config.gpgpuSdfEnabled || config.sdfShapeEnabled) ? 'sdf-surface' : null,
@@ -196,7 +197,7 @@ export function getActiveSpecialistFamilies(config: ParticleConfig) {
     (config.gpgpuEmitShape === 'shell' && (config.gpgpuMetaballEnabled || config.gpgpuVolumetricEnabled))
       ? 'houdini-shell-metaball-volume'
       : null,
-    ((config.gpgpuEmitShape in {ring:1, disc:1, cone:1}) && (config.gpgpuWellEnabled || config.gpgpuAttractorEnabled || config.gpgpuNBodyEnabled) && config.gpgpuGeomMode !== 'point')
+    ((config.gpgpuEmitShape in {ring:1, disc:1, cone:1}) && (config.gpgpuWellEnabled || config.gpgpuAttractorEnabled || config.gpgpuNBodyEnabled) && !isPointFamilyGeomMode(config.gpgpuGeomMode))
       ? 'niagara-stateless-orbit-mesh'
       : null,
     ((config.gpgpuSdfEnabled || config.gpgpuMouseEnabled) && (config.layer2SparkEnabled || config.layer3SparkEnabled || config.gpgpuTrailEnabled))

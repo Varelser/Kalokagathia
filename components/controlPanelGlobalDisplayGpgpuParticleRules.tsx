@@ -23,6 +23,8 @@ import {
   type LifecycleStageName,
 } from '../lib/gpgpuLifecycleRules';
 import type { LiveParticleRuleAction } from '../lib/gpgpuParticleRulesLive';
+import { pipelineLiveRulesForGroupSplit } from '../lib/pipelinePersist';
+import { Toggle } from './controlPanelParts';
 import {
   isRuleSetRef,
   parseRuleListEntries,
@@ -814,6 +816,16 @@ export const GlobalDisplayGpgpuParticleRulesSection: React.FC<GlobalDisplayEffec
       >
         {t('global.gpgpuParticleRules.addRule')}
       </button>
+      <Toggle
+        label="Separate State and Group"
+        value={config.gpgpuRuleGroupSplitEnabled}
+        options={[{ label: 'On', val: true }, { label: 'Off', val: false }]}
+        onChange={(v) => {
+          updateConfig('gpgpuRuleGroupSplitEnabled', v);
+          const rules = pipelineLiveRulesForGroupSplit(config, v);
+          if (rules !== null) updateConfig('gpgpuParticleRulesLive', rules);
+        }}
+      />
       <LifecycleSection config={config} updateConfig={updateConfig} />
       <RuleSetsSection config={config} updateConfig={updateConfig} entries={entries} commit={commit} />
       {note && <p className="mt-2 text-[11px] text-amber-200/80">{note}</p>}

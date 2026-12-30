@@ -28,6 +28,7 @@ import { getWorkspaceBundleForExport } from './workspaces';
 import { getExtensionRecords } from './gpgpuExtensionStore';
 import { buildExtensionProjectBlock, parseExtensionProjectBlock } from './gpgpuExtensionProject';
 import { getPresetReuseUnitsBundleForExport, parsePresetReuseUnitsBundle } from './presetReuseUnits';
+import { buildSurfacePaintProjectBlock, parseSurfacePaintProjectBlock } from './surfacePaintStore';
 
 
 const PRESET_STORAGE_KEY = 'monosphere-presets-v1';
@@ -125,6 +126,7 @@ function buildReducedProjectPayload(project: ProjectData): Record<string, unknow
     presets: project.presets,
     presetSequence: project.presetSequence,
     ui: project.ui,
+    ...(project.surfacePaint ? { surfacePaint: project.surfacePaint } : {}),
   };
 }
 
@@ -287,6 +289,7 @@ export function parseProjectData(payload: unknown): ProjectData | null {
     workspaces,
     extensions: parseExtensionProjectBlock(projectPayload.extensions),
     reuseUnits: parsePresetReuseUnitsBundle(projectPayload.reuseUnits),
+    surfacePaint: parseSurfacePaintProjectBlock(projectPayload.surfacePaint),
   };
 }
 
@@ -345,6 +348,7 @@ export function buildProjectData(input: {
     // Named reuse units bundled when present (undefined when none —
     // the saved shape is unchanged).
     reuseUnits: getPresetReuseUnitsBundleForExport(),
+    surfacePaint: buildSurfacePaintProjectBlock(),
   };
 }
 
@@ -409,6 +413,7 @@ export async function buildProjectDataAsync(input: {
     workspaces: getWorkspaceBundleForExport() ?? undefined,
     extensions: buildExtensionProjectBlock(getExtensionRecords(), normalizedConfig.gpgpuExtensionsEnabled === true),
     reuseUnits: getPresetReuseUnitsBundleForExport(),
+    surfacePaint: buildSurfacePaintProjectBlock(),
   };
 }
 

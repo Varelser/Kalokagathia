@@ -1,5 +1,5 @@
 import React from 'react';
-import { useThree } from '@react-three/fiber';
+import { useStore, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
   registerDeterministicRenderHandler,
@@ -20,6 +20,7 @@ import {
   getMountedSceneGeneration,
   getSceneComposition,
 } from '../lib/sceneGeneration';
+import { beginSurfacePaintTake } from '../lib/surfacePaintStore';
 
 // Lives inside the Canvas and serves deterministic render requests from the
 // control panel. Switching the frameloop to 'never' hands the clock to us:
@@ -95,7 +96,32 @@ function diffLoopPixels(
   };
 }
 
+// D-3 backstop: every particle material mounted by the job's remount must
+// still have uTime at exactly 0 when the first manual step is about to
+// run. uTime is accumulated from frame deltas, so a live frame that
+// reaches the fresh mount leaves its whole delta in there for the rest
+// of the take, while the R3F clock is reset afterwards and looks correct
+// — which is why this reads the particles and not the clock. The particle
+// systems (and their ghost copies) are the instanced meshes whose
+// material carries a uTime uniform; the screen overlay also has a uTime
+// but is not remounted by the job and is a plain mesh, so it is not
+// covered here on purpose.
+function assertParticleTimeOrigin(scene: THREE.Scene): void {
+  scene.traverse((object) => {
+    if (!(object instanceof THREE.InstancedMesh)) return;
+    const materials: THREE.Material[] = Array.isArray(object.material) ? object.material : [object.material];
+    for (const material of materials) {
+      if (!(material instanceof THREE.ShaderMaterial)) continue;
+      const time: unknown = material.uniforms.uTime?.value;
+      if (time !== undefined && time !== 0) {
+        throw new Error(`particle time did not start at 0 before the first stepped frame (uTime ${String(time)})`);
+      }
+    }
+  });
+}
+
 export const DeterministicRenderManager: React.FC = () => {
+  const store = useStore();
   const advance = useThree((state) => state.advance);
   const setFrameloop = useThree((state) => state.setFrameloop);
   const setSize = useThree((state) => state.setSize);
@@ -110,7 +136,20 @@ export const DeterministicRenderManager: React.FC = () => {
       registerDeterministicRenderHandler(
         async (job: DeterministicRenderJob, onProgress: DeterministicRenderProgress) => {
           setDeterministicJobActive(true);
+          const restoreSurfacePaint = beginSurfacePaintTake();
           setFrameloop('never');
+          // D-3: 'never' alone does not stop the live loop. A frame that
+          // was already reserved (OrbitControls damping, the camera
+          // impulse rig) is still drawn by R3F's next rAF, with the rAF
+          // timestamp in milliseconds taken as seconds; if that lands
+          // after the remount below, the fresh particles start the take
+          // thousands of seconds in. Drop the reservation here, in the
+          // same task; invalidate() is a no-op while the frameloop is
+          // 'never', so no new one can appear during the job.
+          // internal.frames is an R3F internal (checked against 9.8.2):
+          // scripts/d3-stage2-frameloop-guard.test.mjs exercises it on
+          // the installed R3F and must be re-run on every R3F upgrade.
+          store.getState().internal.frames = 0;
           setPositionFeedbackSuppressed(true);
           // Time scale lock (B3): a job always steps the legacy fixed
           // timestep — config.timeScale (including negative values) is
@@ -187,8 +226,10 @@ export const DeterministicRenderManager: React.FC = () => {
             }
             // Remount the scene systems so accumulated per-system state
             // (rotations, phases, the GPGPU sim) restarts from its initial
-            // values. The frameloop is already frozen, so the fresh systems
-            // cannot advance before the clock reset below.
+            // values. The fresh systems cannot advance before the clock
+            // reset below because the frameloop is 'never' AND the frame
+            // reserved before the switch was dropped above; 'never' on its
+            // own would still let that one reserved frame through.
             const targetGeneration = bumpSceneGeneration();
             const deadline = Date.now() + 10000;
             const sceneReady = () => {
@@ -282,6 +323,15 @@ export const DeterministicRenderManager: React.FC = () => {
               }
               context.putImageData(imageData, 0, 0);
             };
+            // Runs once, in the same task as the first advance() of the
+            // job (the first warmup step, or the first captured frame
+            // when there is no warmup).
+            let timeOriginChecked = false;
+            const checkTimeOriginOnce = () => {
+              if (timeOriginChecked) return;
+              timeOriginChecked = true;
+              assertParticleTimeOrigin(scene);
+            };
             // Warmup: step the same fixed timestep without capturing.
             // applyAt still runs (with the stepped clock's timestamps) so
             // hook-driven state tracks the clock; the take export offsets
@@ -297,6 +347,7 @@ export const DeterministicRenderManager: React.FC = () => {
               }
               applyUnmultBlack();
               setDeterministicRotationFrame(warm + 1);
+              checkTimeOriginOnce();
               advance((warm + 1) * dt);
               await new Promise((resolve) => {
                 setTimeout(resolve, 0);
@@ -314,6 +365,7 @@ export const DeterministicRenderManager: React.FC = () => {
               }
               applyUnmultBlack();
               setDeterministicRotationFrame(step);
+              checkTimeOriginOnce();
               advance(step * dt);
               // Same-task copy: the drawing buffer still holds the frame
               // that advance() just rendered.
@@ -419,11 +471,12 @@ export const DeterministicRenderManager: React.FC = () => {
             setCameraDeterminismLocked(false);
             setDeterministicRotationFrame(null);
             setDeterministicJobActive(false);
+            restoreSurfacePaint();
             setFrameloop('always');
           }
         },
       ),
-    [advance, camera, clock, gl, scene, setDpr, setFrameloop, setSize],
+    [advance, camera, clock, gl, scene, setDpr, setFrameloop, setSize, store],
   );
 
   return null;

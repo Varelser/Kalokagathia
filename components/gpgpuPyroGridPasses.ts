@@ -30,6 +30,13 @@
 // velScratch, so the pair swaps. baseVelTexture records velLive
 // (the pre-projection velocity) for the particle FLIP coupling.
 //
+// U7-4 V9: after the solver step, the uprez detail stage (step
+// 8) transfers the solved scalar field one step up the ladder
+// into the fine target — only while the uprez key is on and the
+// resolution has a step up. The fog feed then publishes the
+// fine field (see sceneGpgpuSystem's feed block); off, the feed
+// keeps publishing the coarse field and the step is unchanged.
+//
 // The runner is a no-op unless the grid is enabled AND targets
 // exist — targets are only allocated while the key is on and the
 // diagnostics gate has confirmed float render targets, so the
@@ -67,11 +74,19 @@ import {
   PYRO_GRID_SCALAR_DIFFUSE,
   PYRO_GRID_SOURCE_Y,
   PYRO_GRID_TEMP_COOL_RATE,
+  PYRO_GRID_LAYOUTS,
   PYRO_GRID_TEMP_MAX,
+  pyroGridAtlasSize,
   pyroGridPassCount,
   pyroGridSourceRadius,
   setPyroGridRuntimeStatus,
 } from '../lib/pyroGrid';
+import {
+  clampPyroUprezStrength,
+  pyroUprezDetailMeanAtlasData,
+  pyroUprezTargetResolution,
+  resolvePyroUprezSeed,
+} from '../lib/pyroUprez';
 
 export type PyroGridTargets = {
   velA: THREE.WebGLRenderTarget;
@@ -93,6 +108,18 @@ export type PyroGridTargets = {
   // speciesB is the scratch.
   speciesA: THREE.WebGLRenderTarget;
   speciesB: THREE.WebGLRenderTarget;
+  // Uprez (U7-4 V9): the fine scalar atlas the post-solve detail
+  // stage writes — the solved field transferred one step up the
+  // configuration ladder with the procedural detail added. Null
+  // when the solver resolution has no step up (96).
+  // uprezMeanTexture is the detail field's per-coarse-cell mean
+  // packed into the COARSE atlas tiling (a DataTexture rebuilt
+  // only when the seed changes; uprezMeanSeed records the seed
+  // it was built for, NaN = never built).
+  uprezScalar: THREE.WebGLRenderTarget | null;
+  uprezResolution: number;
+  uprezMeanTexture: THREE.DataTexture | null;
+  uprezMeanSeed: number;
   // Pre-projection velocity texture of the latest step (the
   // particle coupling's FLIP base). Null until the first step.
   baseVelTexture: THREE.Texture | null;
@@ -125,6 +152,8 @@ export type PyroGridMaterials = {
   pyroSpeciesUpdateMat: THREE.ShaderMaterial;
   // Shaping grammar (U2-5): the velocity shaping pass.
   pyroShapeVelMat: THREE.ShaderMaterial;
+  // Uprez (U7-4 V9): the post-solve detail stage.
+  pyroUprezMat: THREE.ShaderMaterial;
 };
 
 // Shaping grammar (U2-5): fill a material's shaping uniforms
@@ -412,12 +441,65 @@ export function runPyroGridPasses(args: {
     drawInto(mat, velFree);
   }
 
+  // 8. Uprez (U7-4 V9): the post-solve detail stage — the
+  // solved scalar field is transferred one step up the ladder
+  // and the procedural detail is added (lib/pyroUprez.ts).
+  // Runs only while the key is on AND the set carries the fine
+  // target for this resolution's step up; at key off (or at 96,
+  // which has no step up) the pass does not exist and the step
+  // is the shipped flow unchanged.
+  let uprezRan = false;
+  const uprezRes = config.gpgpuPyroUprezEnabled ? pyroUprezTargetResolution(n) : null;
+  if (uprezRes !== null && targets.uprezScalar !== null && targets.uprezResolution === uprezRes) {
+    const fineLayout = PYRO_GRID_LAYOUTS[uprezRes];
+    const fineSize = pyroGridAtlasSize(uprezRes);
+    const coarseSize = pyroGridAtlasSize(n);
+    if (fineLayout && fineSize && coarseSize) {
+      const mat = materials.pyroUprezMat;
+      const seed = resolvePyroUprezSeed(config.gpgpuPyroUprezSeed);
+      // The detail-mean texture depends only on (n, uprezRes,
+      // seed); rebuild it only when the seed changed.
+      if (!targets.uprezMeanTexture || targets.uprezMeanSeed !== seed) {
+        const meanData = pyroUprezDetailMeanAtlasData(n, uprezRes, seed);
+        if (meanData) {
+          if (!targets.uprezMeanTexture) {
+            const meanTex = new THREE.DataTexture(
+              meanData, coarseSize.width, coarseSize.height, THREE.RGBAFormat, THREE.FloatType,
+            );
+            meanTex.minFilter = THREE.NearestFilter;
+            meanTex.magFilter = THREE.NearestFilter;
+            targets.uprezMeanTexture = meanTex;
+          } else {
+            (targets.uprezMeanTexture.image.data as Float32Array).set(meanData);
+          }
+          targets.uprezMeanTexture.needsUpdate = true;
+          targets.uprezMeanSeed = seed;
+        }
+      }
+      const u = mat.uniforms;
+      if (u.uGridN) u.uGridN.value = uprezRes;
+      if (u.uAtlasSize) (u.uAtlasSize.value as THREE.Vector2).set(fineSize.width, fineSize.height);
+      if (u.uAtlasTiles) (u.uAtlasTiles.value as THREE.Vector2).set(fineLayout.cols, fineLayout.rows);
+      if (u.uManualTrilinear) u.uManualTrilinear.value = !targets.floatLinear;
+      if (u.uCoarseN) u.uCoarseN.value = n;
+      if (u.uCoarseAtlasSize) (u.uCoarseAtlasSize.value as THREE.Vector2).set(targets.atlasWidth, targets.atlasHeight);
+      if (u.uCoarseAtlasTiles) (u.uCoarseAtlasTiles.value as THREE.Vector2).set(targets.tilesX, targets.tilesY);
+      if (u.uCoarseManualTrilinear) u.uCoarseManualTrilinear.value = !targets.floatLinear;
+      mat.uniforms.uScalarIn.value = scalarCur.texture;
+      mat.uniforms.uDetailMeanIn.value = targets.uprezMeanTexture;
+      mat.uniforms.uStrength.value = clampPyroUprezStrength(config.gpgpuPyroUprezStrength);
+      mat.uniforms.uSeed.value = seed;
+      drawInto(mat, targets.uprezScalar);
+      uprezRan = true;
+    }
+  }
+
   targets.velPingIsA = velFree === targets.velA;
   targets.framesStepped += 1;
   setPyroGridRuntimeStatus({
     active: true,
     resolution: n,
-    passesPerStep: pyroGridPassCount(jacobiIterations, vorticityActive, speciesActive, shapesActive),
+    passesPerStep: pyroGridPassCount(jacobiIterations, vorticityActive, speciesActive, shapesActive, uprezRan),
     framesStepped: targets.framesStepped,
   });
 }
@@ -442,6 +524,14 @@ export function pyroGridCurrentSpeciesTexture(targets: PyroGridTargets): THREE.T
   return targets.speciesA.texture;
 }
 
+// The fine scalar field as it stands after the latest step
+// (U7-4 V9) — the fog feed's source while the uprez key is on.
+// Null when the set has no fine target (the solver resolution
+// has no step up).
+export function pyroGridUprezScalarTexture(targets: PyroGridTargets): THREE.Texture | null {
+  return targets.uprezScalar ? targets.uprezScalar.texture : null;
+}
+
 export function disposePyroGridTargets(targets: PyroGridTargets | null): void {
   if (!targets) return;
   targets.velA.dispose();
@@ -454,4 +544,6 @@ export function disposePyroGridTargets(targets: PyroGridTargets | null): void {
   targets.curl.dispose();
   targets.speciesA.dispose();
   targets.speciesB.dispose();
+  targets.uprezScalar?.dispose();
+  targets.uprezMeanTexture?.dispose();
 }

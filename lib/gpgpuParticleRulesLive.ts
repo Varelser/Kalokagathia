@@ -504,13 +504,149 @@ export function liveGroupStateValue(
  * the group value in storage INDEPENDENT of the state: a
  * matched set-group writes the returned `group` only, a
  * matched set-state writes the returned `state` only, and
- * neither overwrites the other. The GPU routes still carry
- * the proxy in the REP output's .g channel (the slice-1B
- * layout above has no free channel); separating the GPU
- * storage is referred back to the definition owner with
- * the survey in the unit's pre-check record — the CPU
- * model is the semantic reference the GPU slice must meet.
+ * neither overwrites the other. By default the GPU routes
+ * still carry the proxy in the REP output's .g channel (the
+ * slice-1B layout above has no free channel). Unit U7-7
+ * P-3 adds the separated GPU storage as an opt-in
+ * (RuleEvalFragmentOptions.groupSplit, config key
+ * gpgpuRuleGroupSplitEnabled): while it stands, .g carries
+ * the state alone and the group lives in the membership
+ * storage described below. The CPU model is the semantic
+ * reference the separated GPU form meets.
  */
+
+// ---------------------------------------------------------------------------
+// U7-7 P-3: the separated state / group storage
+// ---------------------------------------------------------------------------
+//
+// Membership texel layout (one per particle, beside the REP
+// texel and on the same ping-pong parity):
+//   .r  the full-permit constant, exactly as the Aux REP
+//       writes its own .r — no consumer reads it. Keeping
+//       it lets the REP's initial texel and the Aux REP
+//       seed write serve this storage unchanged.
+//   .g  the group value (the liveGroupStateValue proxy,
+//       /255; 0 = no group).
+//   .b  RESERVED: the time the current state was entered
+//       (unit P-2). Carried through unchanged.
+//   .a  RESERVED: marks .b as valid (unit P-2). Carried
+//       through unchanged; 0 = never written.
+// WebGL holds it in a second pair of targets written by a
+// second fragment (buildRuleEvalMemberFragment /
+// buildAuxRuleEvalMemberFragment); the WGSL REP holds it in
+// the upper half of the same storage arrays ([idx + N]).
+
+/** Prefix of the condition variables that read the group. */
+export const LIVE_GROUP_READ_PREFIX = 'grp_';
+
+/**
+ * The condition variable that is 1 while the particle's
+ * group is `groupId` and 0 otherwise. The encoding is
+ * injective: the expression tokenizer lowercases every
+ * identifier and admits [A-Za-z0-9_] only, so every other
+ * character — upper case and '_' included — becomes
+ * `_<hex code unit>_`.
+ */
+export function liveGroupReadVarName(groupId: string): string {
+  let out = '';
+  for (let i = 0; i < groupId.length; i += 1) {
+    const ch = groupId[i];
+    out += /[a-z0-9]/.test(ch) ? ch : `_${groupId.charCodeAt(i).toString(16)}_`;
+  }
+  return `${LIVE_GROUP_READ_PREFIX}${out}`;
+}
+
+/** The group id a group-read variable names, or null when
+ *  the name is not one liveGroupReadVarName produces. */
+export function liveGroupReadGroupId(varName: string): string | null {
+  if (!varName.startsWith(LIVE_GROUP_READ_PREFIX)) return null;
+  const id = varName.slice(LIVE_GROUP_READ_PREFIX.length)
+    .replace(/_([0-9a-f]{1,4})_/g, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  return id.length > 0 && liveGroupReadVarName(id) === varName ? id : null;
+}
+
+/** One group-read variable a condition references. */
+export interface LiveGroupRead {
+  varName: string;
+  groupId: string;
+}
+
+/** The group reads in a condition text, in first-appearance
+ *  order. Names an attribute channel already owns are not
+ *  group reads. */
+function liveGroupReadsInText(
+  text: string,
+  names: readonly string[],
+  names2: readonly string[],
+): LiveGroupRead[] {
+  const owned = new Set([...normalizeAttrNames(names), ...normalizeAttrNames2(names2)]
+    .map((name) => name.toLowerCase()));
+  const out: LiveGroupRead[] = [];
+  for (const token of text.toLowerCase().match(/[a-z_][a-z0-9_]*/g) ?? []) {
+    if (owned.has(token) || out.some((read) => read.varName === token)) continue;
+    const groupId = liveGroupReadGroupId(token);
+    if (groupId !== null) out.push({ varName: token, groupId });
+  }
+  return out;
+}
+
+/** The proxy each group-read variable of a classified list
+ *  compares against, over the same live sequence the
+ *  set-group writers derive theirs from. 0 = no live
+ *  set-group names the id, so no particle can be in it. */
+function liveGroupReadProxies(
+  live: readonly LiveRuleClassification[],
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const entry of live) {
+    for (const read of entry.groupReads ?? []) {
+      if (!out.has(read.varName)) {
+        out.set(read.varName, liveGroupStateValue(live.map((e) => e.rule), read.groupId));
+      }
+    }
+  }
+  return out;
+}
+
+/** Shader resolver for the group-read variables: each reads
+ *  the carried-in group (`prevGroup`), so a group change is
+ *  observed from the next evaluation, like the state. */
+function liveGroupReadResolver(
+  live: readonly LiveRuleClassification[],
+  wgsl = false,
+): (name: string) => string | null {
+  const proxies = liveGroupReadProxies(live);
+  return (name) => {
+    const proxy = proxies.get(name);
+    if (proxy === undefined) return null;
+    if (proxy === 0) return '0.0';
+    return wgsl
+      ? `select(0.0, 1.0, prevGroup == ${fmtNum(proxy)})`
+      : `((prevGroup == ${fmtNum(proxy)}) ? 1.0 : 0.0)`;
+  };
+}
+
+function readsStateAge(e: LiveRuleClassification): boolean {
+  return !!e.conditionAst && astReferencesVariable(e.conditionAst, 'stateage');
+}
+function readsRespawn(e: LiveRuleClassification): boolean {
+  return !!e.conditionAst && astReferencesVariable(e.conditionAst, 'wasrespawned');
+}
+
+/** Does this entry's condition read the group? */
+function liveEntryReadsGroup(entry: LiveRuleClassification): boolean {
+  return (entry.groupReads ?? []).length > 0;
+}
+
+/** The previous-output read of a WebGL fragment. The
+ *  separated form scales v to the live square: under the
+ *  merged supply the REP target is taller than the square
+ *  the pass evaluates (lib/gpgpuMergedSupply.ts). */
+function prevTexReadGlsl(split: boolean): string {
+  return split
+    ? '  vec4 prev = texture2D(uPrevTex, vec2(vUv.x, vUv.y * uPrevYScale));'
+    : '  vec4 prev = texture2D(uPrevTex, vUv);';
+}
 
 // ---------------------------------------------------------------------------
 // U7-1 EVENT-SCOPE (S-1): state-scoped force permits
@@ -1181,6 +1317,8 @@ export function liveRuleConditionVariables(
   vars.add('age');
   vars.add('rad');
   vars.add('state');
+  vars.add('stateage');
+  vars.add('wasrespawned');
   vars.add('sdf');
   vars.add('hit');
   vars.add('hits');
@@ -1211,6 +1349,10 @@ export interface LiveRuleClassification {
    */
   setAttrSlot?: number | null;
   setAttrExprAst?: CompiledAst | null;
+  /** U7-7 P-3: the group-read variables the condition
+   *  references. Present only while the separated storage
+   *  stands and the condition reads at least one. */
+  groupReads?: readonly LiveGroupRead[];
 }
 
 /**
@@ -1259,6 +1401,9 @@ export function classifyLiveRules(
     densityAvailable?: boolean;
     aggregateBindings?: readonly LiveAggregateBindingLike[];
     aggregatesAvailable?: boolean;
+    /** U7-7 P-3: the separated state / group storage stands,
+     *  so conditions may read the group. */
+    groupSplit?: boolean;
   },
 ): LiveRuleClassification[] {
   const extraVars = liveRuleConditionVariables(options.names, options.names2, options.aggregateBindings);
@@ -1268,12 +1413,33 @@ export function classifyLiveRules(
   const groupDefs = options.groupDefs ?? [];
   return rules.filter((rule) => rule.enabled).map((rule) => {
     let conditionAst: CompiledAst | null = null;
+    // U7-7 P-3: the group has a storage of its own only in
+    // the separated form. In the shared form a group read
+    // stays what it always was — a name the grammar does
+    // not know, so the rule never matches — and the reason
+    // names the missing setting instead of a bare compile
+    // failure.
+    const groupReads = liveGroupReadsInText(rule.condition, options.names, options.names2);
+    const splitReads = options.groupSplit ? groupReads : [];
     if (rule.condition.trim().length > 0) {
-      const result = compileExpression(rule.condition, extraVars);
+      const result = compileExpression(
+        rule.condition,
+        splitReads.length > 0 ? [...extraVars, ...splitReads.map((read) => read.varName)] : extraVars,
+      );
       if (!result.ok) {
-        return { rule, route: 'never' as const, reason: 'condition-uncompilable', conditionAst: null };
+        return {
+          rule,
+          route: 'never' as const,
+          reason: groupReads.length > 0 && !options.groupSplit
+            ? 'group-read-requires-split'
+            : 'condition-uncompilable',
+          conditionAst: null,
+        };
       }
       conditionAst = result.ast;
+      if (!options.groupSplit && astReferencesVariable(conditionAst, 'stateage')) {
+        return { rule, route: 'never', reason: 'stateage-requires-split', conditionAst: null };
+      }
     }
     // Slice 1D-3: a spawn rule is LIVE-ONLY (design
     // STAGE1_1D_SPAWN_DESIGN.md section 4). The baked grammar
@@ -1328,7 +1494,10 @@ export function classifyLiveRules(
       return fallback('agg-without-supply');
     }
     if (conditionAst) {
-      const glsl = liveConditionGlsl(conditionAst, 'tgt', options.names, options.names2, aggResolve);
+      const glsl = liveConditionGlsl(conditionAst, 'tgt', options.names, options.names2,
+        splitReads.length > 0
+          ? (name) => (splitReads.some((read) => read.varName === name) ? '0.0' : aggResolve?.(name) ?? null)
+          : aggResolve);
       if (glsl === null) {
         return fallback('glsl-unrepresentable');
       }
@@ -1365,7 +1534,10 @@ export function classifyLiveRules(
         return fallback('glsl-unrepresentable');
       }
     }
-    return { rule, route: 'live' as const, reason: '', conditionAst, setAttrSlot, setAttrExprAst };
+    return {
+      rule, route: 'live' as const, reason: '', conditionAst, setAttrSlot, setAttrExprAst,
+      ...(splitReads.length > 0 ? { groupReads: splitReads } : {}),
+    };
   });
 }
 
@@ -1458,6 +1630,8 @@ export function liveConditionGlsl(
     if (name === 'x' || name === 'g') return targetLocal;
     if (name === 't') return 'uTime';
     if (name === 'state') return 'prevState';
+    if (name === 'stateage') return 'simStateAge';
+    if (name === 'wasrespawned') return 'simRespawn';
     if (name === 'sdf') return 'simSdf';
     if (name === 'hit') return 'simHit';
     if (name === 'hits') return 'simHits';
@@ -1512,7 +1686,7 @@ export function liveAttrWriteGlsl(
   return astToGlsl(ast, (name) => {
     if (name === 'x' || name === 'g') return targetLocal;
     if (name === 't') return 'uTime';
-    if (name === 'state' || name === 'sdf' || name === 'hit' || name === 'hits'
+    if (name === 'state' || name === 'stateage' || name === 'wasrespawned' || name === 'sdf' || name === 'hit' || name === 'hits'
       || name === 'prey' || name === 'pred' || name === 'predhold' || name === 'predage') {
       return null;
     }
@@ -1646,6 +1820,41 @@ export const REP_PREY_MAIN_LINES: readonly string[] = [
   '  }',
 ];
 
+/** The carried membership texel, shared by every fragment
+ *  that reads or writes the separated storage (U7-7 P-3). */
+const MEMBER_PREV_GLSL_LINES: readonly string[] = [
+  '  vec4 memberPrev = texture2D(uMemberPrevTex, vUv);',
+  '  float prevGroup = floor(memberPrev.g * 255.0 + 0.5);',
+];
+const MEMBER_PREV_WGSL_LINES: readonly string[] = [
+  '  let memberPrev = repPrev[idx + texSizeU * texSizeU];',
+  '  let prevGroup = floor(memberPrev.g * 255.0 + 0.5);',
+];
+
+// Decide once after all matching writes. A transient change in the middle
+// of a step is invisible. Only a matched respawn-aware state action can
+// force re-entry when the final state equals the snapshot.
+function memberWriteGlsl(age: boolean, pulse: boolean): string {
+  const changed = 'memberPrev.a < 0.5 || nextState != prevState' + (pulse ? ' || reentered > 0.5' : '');
+  const carry = age ? `(${changed}) ? uTime : memberPrev.b, 1.0` : 'memberPrev.b, memberPrev.a';
+  return `  gl_FragColor = vec4(${fmtNum(LIVE_RULE_MASK_FULL_PERMIT)}, nextGroup / 255.0, ${carry});`;
+}
+
+/** The name resolver a main-pool GLSL builder hands to
+ *  liveConditionGlsl: the aggregate supply, preceded by the
+ *  group reads while the separated storage stands. */
+function liveConditionResolver(
+  live: readonly LiveRuleClassification[],
+  options: RuleEvalFragmentOptions,
+): ((name: string) => string | null) | null {
+  const agg = options.aggregateBindings
+    ? liveAggregateGlslResolver(options.aggregateBindings)
+    : null;
+  if (!options.groupSplit) return agg;
+  const group = liveGroupReadResolver(live);
+  return (name) => group(name) ?? agg?.(name) ?? null;
+}
+
 export interface RuleEvalFragmentOptions {
   names: readonly string[];
   names2: readonly string[];
@@ -1660,6 +1869,10 @@ export interface RuleEvalFragmentOptions {
    *  variable classifies live only while this is true,
    *  mirroring `den` / densityAvailable. */
   aggregatesAvailable?: boolean;
+  /** U7-7 P-3: separate the state and the group. Absent /
+   *  false = the shared form (.g carries both), whose
+   *  generated text is unchanged. */
+  groupSplit?: boolean;
 }
 
 /**
@@ -1747,6 +1960,29 @@ export function buildRuleEvalFragment(
   rulesInput: readonly LiveParticleRule[],
   options: RuleEvalFragmentOptions,
 ): string | null {
+  return buildRuleEvalPart(rulesInput, options, 'rep');
+}
+
+/**
+ * U7-7 P-3: the membership fragment — the REP fragment's
+ * sibling, writing the membership texel (layout above) from
+ * the same matches. Null unless the separated storage is
+ * selected and the REP itself stands. Both fragments run
+ * against the same previous pair.
+ */
+export function buildRuleEvalMemberFragment(
+  rulesInput: readonly LiveParticleRule[],
+  options: RuleEvalFragmentOptions,
+): string | null {
+  return options.groupSplit ? buildRuleEvalPart(rulesInput, options, 'member') : null;
+}
+
+function buildRuleEvalPart(
+  rulesInput: readonly LiveParticleRule[],
+  options: RuleEvalFragmentOptions,
+  part: 'rep' | 'member',
+): string | null {
+  const split = options.groupSplit === true;
   const classified = classifyLiveRules(rulesInput, options);
   const live = classified.filter((entry) => entry.route === 'live');
   const consumed = live.filter((entry) => LIVE_RULE_CONSUMED_ACTIONS.includes(entry.rule.action.type));
@@ -1761,9 +1997,10 @@ export function buildRuleEvalFragment(
   let usesPredHold = false;
   let usesPredAge = false;
   let usesAgg = false;
-  const aggResolve = options.aggregateBindings
-    ? liveAggregateGlslResolver(options.aggregateBindings)
-    : null;
+  const pulse = live.some(readsRespawn);
+  const age = live.some(readsStateAge) || (split && pulse);
+  const usesGroup = age || part === 'member' || live.some(liveEntryReadsGroup);
+  const aggResolve = liveConditionResolver(live, options);
   for (const entry of live) {
     if (!entry.conditionAst) continue;
     if (astUsesSimVar(entry.conditionAst)) usesSim = true;
@@ -1844,9 +2081,14 @@ export function buildRuleEvalFragment(
       // prevState. Later matching transitions overwrite
       // earlier ones (rule order, last wins).
       lines.push(`  nextState = (${matched} > 0.5) ? ${fmtNum(rule.action.state)} : nextState;`);
+      if (age && readsRespawn(entry)) lines.push(`  reentered = max(reentered, ${matched});`);
     } else if (rule.action.type === 'set-group') {
       const proxy = liveGroupStateValue(live.map((e) => e.rule), rule.action.id);
-      lines.push(`  nextState = (${matched} > 0.5) ? ${fmtNum(proxy)} : nextState;`);
+      if (!split) {
+        lines.push(`  nextState = (${matched} > 0.5) ? ${fmtNum(proxy)} : nextState;`);
+      } else if (part === 'member') {
+        lines.push(`  nextGroup = (${matched} > 0.5) ? ${fmtNum(proxy)} : nextGroup;`);
+      }
     } else if (rule.action.type === 'switch') {
       // RULE-SWITCH-GPU: the pin latch — a matched switch
       // action overwrites the carried state in rule order
@@ -1898,6 +2140,9 @@ export function buildRuleEvalFragment(
     ...(usesPrey && !usesSim && !usesSdf ? ['uniform sampler2D uPosTex;'] : []),
     ...(usesPrey ? REP_PREY_UNIFORM_LINES : []),
     'uniform sampler2D uPrevTex;',
+    ...(split ? ['uniform float uPrevYScale;'] : []),
+    ...(usesGroup ? ['uniform sampler2D uMemberPrevTex;'] : []),
+    ...(pulse ? ['uniform sampler2D uRespawnTex;', 'uniform float uRespawnEnabled;'] : []),
     ...(usesHit ? ['uniform sampler2D uHitTex;'] : []),
     ...(usesPredHold ? ['uniform sampler2D uPredHoldTex;'] : []),
     ...(usesPredAge ? ['uniform float uPredActivationTime;'] : []),
@@ -1935,8 +2180,11 @@ export function buildRuleEvalFragment(
     ...(usesDen ? ATTR_DEN_MAIN_LINES : []),
     ...(usesSdf && !usesSim ? ['  vec4 simPos = texture2D(uPosTex, vUv);'] : []),
     ...(usesSdf ? ['  float simSdf = uSdfEnabled ? repSdfDistance(simPos.xyz) : 1.0e6;'] : []),
-    '  vec4 prev = texture2D(uPrevTex, vUv);',
+    prevTexReadGlsl(split),
     '  float prevState = floor(prev.g * 255.0 + 0.5);',
+    ...(usesGroup ? MEMBER_PREV_GLSL_LINES : []),
+    ...(age ? ['  float simStateAge = memberPrev.a > 0.5 ? max(0.0, uTime - memberPrev.b) : 0.0;'] : []),
+    ...(pulse ? ['  float simRespawn = uRespawnEnabled * texture2D(uRespawnTex, vUv).r;'] : []),
     ...(usesHit ? [
       '  vec4 hitData = texture2D(uHitTex, vUv);',
       '  float simHits = hitData.r;',
@@ -1950,6 +2198,8 @@ export function buildRuleEvalFragment(
     ] : []),
     ...(usesPrey ? REP_PREY_MAIN_LINES : []),
     '  float nextState = prevState;',
+    ...(age && pulse ? ['  float reentered = 0.0;'] : []),
+    ...(part === 'member' ? ['  float nextGroup = prevGroup;'] : []),
     ...fgInit,
     '  float liveKill = 0.0;',
     '  float liveTrueKill = 0.0;',
@@ -1968,7 +2218,9 @@ export function buildRuleEvalFragment(
     // never revives, whatever later evaluations match.
     `  liveTrueKill = max(liveTrueKill, mod(floor(prev.r / ${fmtNum(LIVE_RULE_TRUE_KILL_BIT)}), 2.0));`,
     `  float liveMask = ${maskTerms.join(' + ')} + liveKill * ${fmtNum(LIVE_RULE_KILL_BIT)} + liveTrueKill * ${fmtNum(LIVE_RULE_TRUE_KILL_BIT)} + liveFracture * ${fmtNum(LIVE_RULE_FRACTURE_BIT)} + liveSpawn * ${fmtNum(LIVE_RULE_SPAWN_BIT)} + livePinned * ${fmtNum(LIVE_RULE_PINNED_BIT)};`,
-    '  gl_FragColor = vec4(liveMask, nextState / 255.0, condBits, liveDisplay);',
+    part === 'member'
+      ? memberWriteGlsl(age, pulse)
+      : '  gl_FragColor = vec4(liveMask, nextState / 255.0, condBits, liveDisplay);',
     '}',
     '',
   ].join('\n');
@@ -2131,9 +2383,11 @@ export function buildRuleVelEffectsFragment(
   let usesPredHold = false;
   let usesPredAge = false;
   let usesAgg = false;
-  const aggResolve = options.aggregateBindings
-    ? liveAggregateGlslResolver(options.aggregateBindings)
-    : null;
+  const split = options.groupSplit === true;
+  const age = fx.some(readsStateAge);
+  const pulse = fx.some(readsRespawn);
+  const usesGroup = age || fx.some(liveEntryReadsGroup);
+  const aggResolve = liveConditionResolver(live, options);
   for (const entry of fx) {
     if (!entry.conditionAst) continue;
     if (astUsesSimVar(entry.conditionAst)) usesSim = true;
@@ -2213,6 +2467,9 @@ export function buildRuleVelEffectsFragment(
     ...(usesPrey && !usesSim && !usesSdf ? ['uniform sampler2D uPosTex;'] : []),
     ...(usesPrey ? REP_PREY_UNIFORM_LINES : []),
     'uniform sampler2D uPrevTex;',
+    ...(split ? ['uniform float uPrevYScale;'] : []),
+    ...(usesGroup ? ['uniform sampler2D uMemberPrevTex;'] : []),
+    ...(pulse ? ['uniform sampler2D uRespawnTex;', 'uniform float uRespawnEnabled;'] : []),
     ...(usesHit ? ['uniform sampler2D uHitTex;'] : []),
     ...(usesPredHold ? ['uniform sampler2D uPredHoldTex;'] : []),
     ...(usesPredAge ? ['uniform float uPredActivationTime;'] : []),
@@ -2250,8 +2507,11 @@ export function buildRuleVelEffectsFragment(
     ...(usesDen ? ATTR_DEN_MAIN_LINES : []),
     ...(usesSdf && !usesSim ? ['  vec4 simPos = texture2D(uPosTex, vUv);'] : []),
     ...(usesSdf ? ['  float simSdf = uSdfEnabled ? repSdfDistance(simPos.xyz) : 1.0e6;'] : []),
-    '  vec4 prev = texture2D(uPrevTex, vUv);',
+    prevTexReadGlsl(split),
     '  float prevState = floor(prev.g * 255.0 + 0.5);',
+    ...(usesGroup ? MEMBER_PREV_GLSL_LINES : []),
+    ...(age ? ['  float simStateAge = memberPrev.a > 0.5 ? max(0.0, uTime - memberPrev.b) : 0.0;'] : []),
+    ...(pulse ? ['  float simRespawn = uRespawnEnabled * texture2D(uRespawnTex, vUv).r;'] : []),
     ...(usesHit ? [
       '  vec4 hitData = texture2D(uHitTex, vUv);',
       '  float simHits = hitData.r;',
@@ -2469,6 +2729,9 @@ export interface LiveRuleParticleInput {
    * returned `state`.
    */
   prevGroup?: number;
+  /** Carry the previous result's enteredAt. Omit for a new particle or
+   * rebuilt pass. Zero is a valid timestamp, just like member.b with a=1. */
+  prevEnteredAt?: number;
 }
 
 /**
@@ -2648,6 +2911,8 @@ export function evaluateLiveRuleStep(
 ): {
   mask: number;
   state: number;
+  enteredAt: number;
+  stateage: number;
   matched: string[];
   display: number;
   attrWrites: (number | null)[];
@@ -2689,6 +2954,11 @@ export function evaluateLiveRuleStep(
   const matched: string[] = [];
   const vars: Record<string, number> = { ...input.vars };
   let state = typeof vars.state === 'number' && Number.isFinite(vars.state) ? vars.state : 0;
+  const now = vars.t ?? 0;
+  const start = input.prevEnteredAt ?? now;
+  vars.stateage = Math.max(0, now - start);
+  vars.wasrespawned ??= 0;
+  let reentered = false;
   /** The snapshot state every condition and every S-1
    *  scope test reads (transitions below write `state`,
    *  never this). */
@@ -2698,6 +2968,11 @@ export function evaluateLiveRuleStep(
   let group = typeof input.prevGroup === 'number' && Number.isFinite(input.prevGroup)
     ? Math.max(0, Math.min(255, Math.round(input.prevGroup)))
     : 0;
+  // U7-7 P-3: the group-read variables compare the CARRIED
+  // group, a snapshot like the state's.
+  for (const [name, proxy] of liveGroupReadProxies(live)) {
+    vars[name] = proxy > 0 && group === proxy ? 1 : 0;
+  }
   for (const entry of live) {
     const { rule } = entry;
     let target = 0;
@@ -2752,6 +3027,7 @@ export function evaluateLiveRuleStep(
       display = 1 + rule.action.size;
     } else if (rule.action.type === 'set-state') {
       state = rule.action.state;
+      reentered ||= readsRespawn(entry);
     } else if (rule.action.type === 'set-group') {
       // U7-1 EVENT-SCOPE (S-5): the group value lives in
       // its own storage in the CPU model — a group change
@@ -2815,7 +3091,8 @@ export function evaluateLiveRuleStep(
   // fragment writes it — the carry-in arrived as
   // `input.prevPinned` and any matched switch overwrote it.
   if (effects.pinned) mask |= LIVE_RULE_PINNED_BIT;
-  return { mask, state, matched, display, attrWrites, effects, group };
+  const enteredAt = reentered || state !== snapshotState ? now : start;
+  return { mask, state, matched, display, attrWrites, effects, group, enteredAt, stateage: Math.max(0, now - enteredAt) };
 }
 
 /**
@@ -2941,7 +3218,7 @@ export function liveRuleActionEffectiveOnAux(actionType: string): boolean {
  *  enumeration above): the density, contact, predation and
  *  hold supplies are all main-pool machinery. */
 const AUX_REP_FORBIDDEN_VARS: readonly string[] = [
-  'hit', 'hits', 'prey', 'pred', 'predhold', 'predage',
+  'hit', 'hits', 'prey', 'pred', 'predhold', 'predage', 'wasrespawned',
 ];
 
 /**
@@ -3021,6 +3298,24 @@ export function buildAuxRuleEvalFragment(
   rulesInput: readonly LiveParticleRule[],
   options: RuleEvalFragmentOptions,
 ): string | null {
+  return buildAuxRuleEvalPart(rulesInput, options, 'rep');
+}
+
+/** U7-7 P-3: the Aux REP's membership fragment (see
+ *  buildRuleEvalMemberFragment). */
+export function buildAuxRuleEvalMemberFragment(
+  rulesInput: readonly LiveParticleRule[],
+  options: RuleEvalFragmentOptions,
+): string | null {
+  return options.groupSplit ? buildAuxRuleEvalPart(rulesInput, options, 'member') : null;
+}
+
+function buildAuxRuleEvalPart(
+  rulesInput: readonly LiveParticleRule[],
+  options: RuleEvalFragmentOptions,
+  part: 'rep' | 'member',
+): string | null {
+  const split = options.groupSplit === true;
   const classified = classifyLiveRules(rulesInput, options);
   const live = classified.filter((entry) => entry.route === 'live');
   const included = resolveAuxRepEntries(classified, options);
@@ -3028,6 +3323,9 @@ export function buildAuxRuleEvalFragment(
 
   let usesSim = false;
   let usesSdf = false;
+  const age = included.some(readsStateAge);
+  const usesGroup = age || part === 'member' || included.some(liveEntryReadsGroup);
+  const groupResolve = split ? liveGroupReadResolver(live) : null;
   for (const entry of included) {
     if (!entry.conditionAst) continue;
     if (astUsesSimVar(entry.conditionAst)) usesSim = true;
@@ -3042,7 +3340,7 @@ export function buildAuxRuleEvalFragment(
     const lines: string[] = [];
     lines.push(`  float ${tgt} = ${targetGlsl(rule.target, options.groupDefs ?? [])};`);
     if (entry.conditionAst) {
-      const glsl = liveConditionGlsl(entry.conditionAst, tgt, options.names, options.names2);
+      const glsl = liveConditionGlsl(entry.conditionAst, tgt, options.names, options.names2, groupResolve);
       if (glsl === null) return; // classified live + representable above; defensive
       lines.push(`  float cond${index} = ${glsl};`);
       lines.push(`  float ${matched} = (${tgt} > 0.5 && cond${index} == cond${index} && abs(cond${index}) < 1.0e30 && cond${index} != 0.0) ? 1.0 : 0.0;`);
@@ -3059,7 +3357,11 @@ export function buildAuxRuleEvalFragment(
       // The proxy derives from the FULL live list, so the
       // value names the same group as on the main side.
       const proxy = liveGroupStateValue(live.map((e) => e.rule), rule.action.id);
-      lines.push(`  nextState = (${matched} > 0.5) ? ${fmtNum(proxy)} : nextState;`);
+      if (!split) {
+        lines.push(`  nextState = (${matched} > 0.5) ? ${fmtNum(proxy)} : nextState;`);
+      } else if (part === 'member') {
+        lines.push(`  nextGroup = (${matched} > 0.5) ? ${fmtNum(proxy)} : nextGroup;`);
+      }
     }
     blocks.push(lines.join('\n'));
   });
@@ -3072,6 +3374,8 @@ export function buildAuxRuleEvalFragment(
     ...(usesSdf && !usesSim ? ['uniform sampler2D uPosTex;'] : []),
     ...(usesSdf ? REP_SDF_UNIFORM_LINES : []),
     'uniform sampler2D uPrevTex;',
+    ...(split ? ['uniform float uPrevYScale;'] : []),
+    ...(usesGroup ? ['uniform sampler2D uMemberPrevTex;'] : []),
     'uniform float uTime;',
     'float kaloAttrChannel(vec4 a, int slot) {',
     '  if (slot == 0) return a.r;',
@@ -3096,12 +3400,17 @@ export function buildAuxRuleEvalFragment(
     ...(usesSim ? ATTR_SIM_MAIN_LINES : []),
     ...(usesSdf && !usesSim ? ['  vec4 simPos = texture2D(uPosTex, vUv);'] : []),
     ...(usesSdf ? ['  float simSdf = uSdfEnabled ? repSdfDistance(simPos.xyz) : 1.0e6;'] : []),
-    '  vec4 prev = texture2D(uPrevTex, vUv);',
+    prevTexReadGlsl(split),
     '  float prevState = floor(prev.g * 255.0 + 0.5);',
+    ...(usesGroup ? MEMBER_PREV_GLSL_LINES : []),
+    ...(age ? ['  float simStateAge = memberPrev.a > 0.5 ? max(0.0, uTime - memberPrev.b) : 0.0;'] : []),
     '  float nextState = prevState;',
+    ...(part === 'member' ? ['  float nextGroup = prevGroup;'] : []),
     '  float condBits = 0.0;',
     ...blocks,
-    `  gl_FragColor = vec4(${fmtNum(LIVE_RULE_MASK_FULL_PERMIT)}, nextState / 255.0, condBits, 0.0);`,
+    part === 'member'
+      ? memberWriteGlsl(age, false)
+      : `  gl_FragColor = vec4(${fmtNum(LIVE_RULE_MASK_FULL_PERMIT)}, nextState / 255.0, condBits, 0.0);`,
     '}',
     '',
   ].join('\n');
@@ -3125,7 +3434,7 @@ export function evaluateAuxRuleStep(
   classified: readonly LiveRuleClassification[],
   input: LiveRuleParticleInput,
   options: RuleEvalFragmentOptions,
-): { state: number; matched: string[]; group: number } {
+): { state: number; enteredAt: number; stateage: number; matched: string[]; group: number } {
   const live = classified.filter((entry) => entry.route === 'live');
   const liveRules = live.map((entry) => entry.rule);
   const included = resolveAuxRepEntries(classified, options);
@@ -3133,12 +3442,19 @@ export function evaluateAuxRuleStep(
   const matched: string[] = [];
   const vars: Record<string, number> = { ...input.vars };
   let state = typeof vars.state === 'number' && Number.isFinite(vars.state) ? vars.state : 0;
+  const initialState = state;
+  const now = vars.t ?? 0;
+  const start = input.prevEnteredAt ?? now;
+  vars.stateage = Math.max(0, now - start);
   // U7-1 EVENT-SCOPE (S-5): the group value is carried in
   // storage independent of the state (input.prevGroup),
   // exactly as in evaluateLiveRuleStep.
   let group = typeof input.prevGroup === 'number' && Number.isFinite(input.prevGroup)
     ? Math.max(0, Math.min(255, Math.round(input.prevGroup)))
     : 0;
+  for (const [name, proxy] of liveGroupReadProxies(live)) {
+    vars[name] = proxy > 0 && group === proxy ? 1 : 0;
+  }
   for (const entry of included) {
     const { rule } = entry;
     let target = 0;
@@ -3174,7 +3490,8 @@ export function evaluateAuxRuleStep(
       group = liveGroupStateValue(liveRules, rule.action.id);
     }
   }
-  return { state, matched, group };
+  const enteredAt = state !== initialState ? now : start;
+  return { state, matched, group, enteredAt, stateage: Math.max(0, now - enteredAt) };
 }
 
 // ---------------------------------------------------------------------------
@@ -3223,6 +3540,7 @@ export function liveConditionWgsl(
   targetLocal: string,
   names: readonly string[],
   names2: readonly string[],
+  extraResolve?: ((name: string) => string | null) | null,
 ): string | null {
   const lowerNames = [...normalizeAttrNames(names), ...normalizeAttrNames2(names2)]
     .map((name) => name.toLowerCase());
@@ -3235,6 +3553,8 @@ export function liveConditionWgsl(
     if (name === 'x' || name === 'g') return targetLocal;
     if (name === 't') return 'ru.time';
     if (name === 'state') return 'prevState';
+    if (name === 'stateage') return 'simStateAge';
+    if (name === 'wasrespawned') return 'simRespawn';
     if (name === 'sdf') return 'simSdf';
     if (name === 'hit' || name === 'hits') return null;
     if (name === 'prey' || name === 'pred') return null;
@@ -3242,6 +3562,8 @@ export function liveConditionWgsl(
     if (name === DENSITY_VAR_NAME) return null;
     const sim = simVarToGlsl(name);
     if (sim !== null) return sim;
+    const extra = extraResolve ? extraResolve(name) : null;
+    if (extra !== null) return extra;
     if (/^slot[0-7]$/.test(name)) {
       const slot = Number(name.slice(4));
       return slot < 4 ? `v${slot}` : null;
@@ -3263,7 +3585,8 @@ export function liveRuleWgslRepresentable(
   names2: readonly string[],
 ): boolean {
   if (!entry.conditionAst) return true;
-  return liveConditionWgsl(entry.conditionAst, 'tgt', names, names2) !== null;
+  return liveConditionWgsl(entry.conditionAst, 'tgt', names, names2,
+    liveEntryReadsGroup(entry) ? liveGroupReadResolver([entry], true) : null) !== null;
 }
 
 function targetWgsl(
@@ -3342,6 +3665,12 @@ export function buildRuleEvalWgsl(
 
   let usesSim = false;
   let usesSdf = false;
+  // U7-7 P-3: the separated form reads and writes the
+  // membership texel in the upper half of the REP arrays.
+  const split = options.groupSplit === true;
+  const pulse = live.some(readsRespawn);
+  const age = live.some(readsStateAge) || (split && pulse);
+  const groupResolve = split ? liveGroupReadResolver(live, true) : null;
   for (const entry of live) {
     if (!entry.conditionAst) continue;
     if (astUsesSimVar(entry.conditionAst)) usesSim = true;
@@ -3362,7 +3691,7 @@ export function buildRuleEvalWgsl(
     const lines: string[] = [];
     lines.push(`  let ${tgt} = ${targetWgsl(rule.target, options.groupDefs ?? [])};`);
     if (entry.conditionAst) {
-      const wgsl = liveConditionWgsl(entry.conditionAst, tgt, options.names, options.names2);
+      const wgsl = liveConditionWgsl(entry.conditionAst, tgt, options.names, options.names2, groupResolve);
       if (wgsl === null) return; // representable-checked above; defensive
       lines.push(`  let cond${index} = ${wgsl};`);
       lines.push(`  let ${matched} = select(0.0, 1.0, (${tgt} > 0.5) && (cond${index} == cond${index}) && (abs(cond${index}) < 1.0e30) && (cond${index} != 0.0));`);
@@ -3390,9 +3719,10 @@ export function buildRuleEvalWgsl(
       lines.push(`  liveDisplay = select(liveDisplay, ${fmtNum(1 + rule.action.size)}, ${matched} > 0.5);`);
     } else if (rule.action.type === 'set-state') {
       lines.push(`  nextState = select(nextState, ${fmtNum(rule.action.state)}, ${matched} > 0.5);`);
+      if (age && readsRespawn(entry)) lines.push(`  reentered = max(reentered, ${matched});`);
     } else if (rule.action.type === 'set-group') {
       const proxy = liveGroupStateValue(live.map((e) => e.rule), rule.action.id);
-      lines.push(`  nextState = select(nextState, ${fmtNum(proxy)}, ${matched} > 0.5);`);
+      lines.push(`  ${split ? 'nextGroup' : 'nextState'} = select(${split ? 'nextGroup' : 'nextState'}, ${fmtNum(proxy)}, ${matched} > 0.5);`);
     } else if (rule.action.type === 'switch') {
       // RULE-SWITCH-WGSL: the pin latch — a matched switch
       // action overwrites the carried state in rule order
@@ -3462,6 +3792,7 @@ export function buildRuleEvalWgsl(
     '@group(0) @binding(1) var<storage, read> posIn : array<vec4f>;',
     '@group(0) @binding(2) var<storage, read> velIn : array<vec4f>;',
     '@group(0) @binding(3) var attrTex : texture_2d<f32>;',
+    ...(pulse ? ['@group(0) @binding(6) var<storage, read> respawnKind : array<u32>;'] : []),
     '@group(0) @binding(4) var<storage, read> repPrev : array<vec4f>;',
     '@group(0) @binding(5) var<storage, read_write> repOut : array<vec4f>;',
     'fn kaloAttrChannelWgsl(a: vec4f, slot: i32) -> f32 {',
@@ -3500,6 +3831,10 @@ export function buildRuleEvalWgsl(
     ...(usesSdf ? ['  let simSdf = select(1.0e6, repSdfDistanceWgsl(simPos.xyz), ru.sdfEnabled > 0.5);'] : []),
     '  let prev = repPrev[idx];',
     '  let prevState = floor(prev.g * 255.0 + 0.5);',
+    ...(split ? [...MEMBER_PREV_WGSL_LINES, '  var nextGroup = prevGroup;'] : []),
+    ...(age ? ['  let simStateAge = select(0.0, max(0.0, ru.time - memberPrev.b), memberPrev.a > 0.5);'] : []),
+    ...(pulse ? ['  let simRespawn = select(0.0, 1.0, (respawnKind[idx] & 6u) != 0u);'] : []),
+    ...(age ? ['  var reentered = 0.0;'] : []),
     '  var nextState = prevState;',
     ...fgInit,
     '  var liveKill = 0.0;',
@@ -3523,6 +3858,9 @@ export function buildRuleEvalWgsl(
     '  liveTrueKill = max(liveTrueKill, select(0.0, 1.0, (u32(prev.r + 0.5) & 64u) != 0u));',
     `  let liveMask = ${maskTerms.join(' + ')} + liveKill * ${fmtNum(LIVE_RULE_KILL_BIT)} + liveTrueKill * ${fmtNum(LIVE_RULE_TRUE_KILL_BIT)} + liveFracture * ${fmtNum(LIVE_RULE_FRACTURE_BIT)} + liveSpawn * ${fmtNum(LIVE_RULE_SPAWN_BIT)} + livePinned * ${fmtNum(LIVE_RULE_PINNED_BIT)};`,
     '  repOut[idx] = vec4f(liveMask, nextState / 255.0, condBits, liveDisplay);',
+    ...(split ? [
+      `  repOut[idx + texSizeU * texSizeU] = vec4f(${fmtNum(LIVE_RULE_MASK_FULL_PERMIT)}, nextGroup / 255.0, ${age ? 'select(memberPrev.b, ru.time, memberPrev.a < 0.5 || nextState != prevState || reentered > 0.5), 1.0' : 'memberPrev.b, memberPrev.a'});`,
+    ] : []),
     '}',
     '',
   ].join('\n');
@@ -3562,6 +3900,10 @@ export function buildRuleVelEffectsWgsl(
 
   let usesSim = false;
   let usesSdf = false;
+  const age = fx.some(readsStateAge);
+  const pulse = fx.some(readsRespawn);
+  const usesGroup = age || fx.some(liveEntryReadsGroup);
+  const groupResolve = usesGroup ? liveGroupReadResolver(live, true) : null;
   for (const entry of fx) {
     if (!entry.conditionAst) continue;
     if (astUsesSimVar(entry.conditionAst)) usesSim = true;
@@ -3576,7 +3918,7 @@ export function buildRuleVelEffectsWgsl(
     const lines: string[] = [];
     lines.push(`  let ${tgt} = ${targetWgsl(rule.target, options.groupDefs ?? [])};`);
     if (entry.conditionAst) {
-      const wgsl = liveConditionWgsl(entry.conditionAst, tgt, options.names, options.names2);
+      const wgsl = liveConditionWgsl(entry.conditionAst, tgt, options.names, options.names2, groupResolve);
       if (wgsl === null) return; // representable-checked above; defensive
       lines.push(`  let cond${index} = ${wgsl};`);
       lines.push(`  let ${matched} = select(0.0, 1.0, (${tgt} > 0.5) && (cond${index} == cond${index}) && (abs(cond${index}) < 1.0e30) && (cond${index} != 0.0));`);
@@ -3634,6 +3976,7 @@ export function buildRuleVelEffectsWgsl(
     '@group(0) @binding(1) var<storage, read> posIn : array<vec4f>;',
     '@group(0) @binding(2) var<storage, read> velIn : array<vec4f>;',
     '@group(0) @binding(3) var attrTex : texture_2d<f32>;',
+    ...(pulse ? ['@group(0) @binding(6) var<storage, read> respawnKind : array<u32>;'] : []),
     '@group(0) @binding(4) var<storage, read> repPrev : array<vec4f>;',
     '@group(0) @binding(5) var<storage, read_write> fxOut : array<vec4f>;',
     'fn kaloAttrChannelWgsl(a: vec4f, slot: i32) -> f32 {',
@@ -3672,6 +4015,9 @@ export function buildRuleVelEffectsWgsl(
     ...(usesSdf ? ['  let simSdf = select(1.0e6, repSdfDistanceWgsl(simPos.xyz), ru.sdfEnabled > 0.5);'] : []),
     '  let prev = repPrev[idx];',
     '  let prevState = floor(prev.g * 255.0 + 0.5);',
+    ...(usesGroup ? MEMBER_PREV_WGSL_LINES : []),
+    ...(age ? ['  let simStateAge = select(0.0, max(0.0, ru.time - memberPrev.b), memberPrev.a > 0.5);'] : []),
+    ...(pulse ? ['  let simRespawn = select(0.0, 1.0, (respawnKind[idx] & 6u) != 0u);'] : []),
     '  var fxScale = 1.0;',
     '  var fxCap = 1.0e30;',
     '  var fxAlignDir = vec3f(0.0, 1.0, 0.0);',
@@ -3721,7 +4067,7 @@ export function liveRulesWgslCoverable(
   options: RuleEvalFragmentOptions & { attrDynamicActive?: boolean },
 ): boolean {
   const classified = classifyLiveRules(rulesInput, options);
-  const reserved = new Set(['g', 'vel', 'age', 'rad', 'state', 'sdf', 'hit', 'hits', DENSITY_VAR_NAME]);
+  const reserved = new Set(['g', 'vel', 'age', 'rad', 'state', 'stateage', 'wasrespawned', 'sdf', 'hit', 'hits', DENSITY_VAR_NAME]);
   const slotVars = liveRuleConditionVariables(options.names, options.names2)
     .filter((name) => !reserved.has(name));
   for (const entry of classified) {
@@ -3854,7 +4200,8 @@ export interface LiveRuleSetHoldClass {
   readsAggregate: boolean;
   /** Any live entry reads a centroid (dynamic) aggregate variable. */
   readsDynamicAggregate: boolean;
-  /** Any live entry reads `state`. */
+  /** Any live entry reads `state` (or, in the separated
+   *  form, the group — the same kind of feedback input). */
   readsState: boolean;
   /** Any live entry writes state (set-state / set-group). */
   hasStateWriter: boolean;
@@ -3940,8 +4287,8 @@ export function classifyLiveRuleSetHold(
   let anyLive = false;
 
   const scanAst = (ast: CompiledAst): void => {
-    if (liveConditionUsesTimeVar(ast)) readsTime = true;
-    if (astUsesSimVar(ast)) readsSim = true;
+    if (liveConditionUsesTimeVar(ast) || astReferencesVariable(ast, 'stateage')) readsTime = true;
+    if (astUsesSimVar(ast) || astReferencesVariable(ast, 'wasrespawned')) readsSim = true;
     if (astUsesDensityVar(ast)) readsDensity = true;
     if (astReferencesVariable(ast, 'sdf')) readsSdf = true;
     if (liveConditionUsesContactVars(ast)) readsContact = true;
@@ -3973,6 +4320,10 @@ export function classifyLiveRuleSetHold(
     anyLive = true;
     if (entry.conditionAst) scanAst(entry.conditionAst);
     if (entry.setAttrExprAst) scanAst(entry.setAttrExprAst);
+    // U7-7 P-3: a group read is a feedback input exactly as
+    // a state read is, and hasStateWriter below already
+    // counts the set-group writers.
+    if (liveEntryReadsGroup(entry)) readsState = true;
     if (entry.rule.action.type === 'set-state' || entry.rule.action.type === 'set-group') {
       hasStateWriter = true;
     }

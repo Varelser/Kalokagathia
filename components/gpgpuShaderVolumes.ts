@@ -503,7 +503,30 @@ export interface GeomShaderVariantOptions {
    *  option of the same name. Off (the default) assembles
    *  the stock strings byte-identically. */
   groupMaterials?: boolean;
+  /** Textured polygon (U7-7 M stage 2): the plate's own UV
+   *  attribute travels to the fragment, where the sprite image
+   *  supplies the surface colour (colour master on) or the
+   *  luminance (off) and the alpha; the solids' lighting then
+   *  acts on that colour. Instances without the plate attribute
+   *  keep the plain colour. Off (the default) assembles the
+   *  stock strings byte-identically. */
+  texturedPlate?: boolean;
 }
+
+const GEOM_VERT_PLATE_DECL = /* glsl */ `  // Textured polygon (U7-7 M stage 2): (u, v, 1) on the plate,
+  // (0, 0, 0) on every other base geometry.
+  attribute vec3 aPlateUv;
+  varying vec3 vPlateUv;
+`;
+// lookRot() builds a left-handed basis (right x up = -dir), so
+// a velocity-aligned instance is mirrored. The untextured solids
+// do not show it; an image would read reversed from its front.
+// The u axis follows the basis' handedness, so the image reads
+// correctly from the side the normal points to and mirrored from
+// the back, with and without velocity alignment.
+const GEOM_VERT_PLATE_COMPUTE = /* glsl */ `    vPlateUv = aPlateUv;
+    if (dot(cross(totalRot[0], totalRot[1]), totalRot[2]) < 0.0) vPlateUv.x = 1.0 - vPlateUv.x;
+`;
 
 const GEOM_AGE_CURVE5_INTEGRAL_WHOLE_CALL = /* glsl */ `kaloCurveIntegral5(1.0, uAgeCurveRotation[0], uAgeCurveRotation[1], uAgeCurveRotation[2], uAgeCurveRotation[3], uAgeCurveRotation[4])`;
 const GEOM_AGE_FREE_INTEGRAL_WHOLE_CALL = /* glsl */ `kaloAgeFreeIntegralRotation(1.0)`;
@@ -520,6 +543,7 @@ export function buildGeomVertShader(options?: GeomShaderVariantOptions): string 
   const spinChannel = !!options?.spinChannel;
   const orientChannel = !!options?.orientChannel;
   const ageFreeRotation = !!options?.ageFreeRotation;
+  const texturedPlate = !!options?.texturedPlate;
   const gm = !!options?.groupMaterials;
   let midB = spinChannel
     ? GEOM_VERT_MID_B.replace(GEOM_VERT_SPIN_ANCHOR, GEOM_VERT_SPIN_OVERRIDE)
@@ -541,11 +565,13 @@ export function buildGeomVertShader(options?: GeomShaderVariantOptions): string 
     + (orientChannel ? GEOM_VERT_ORIENT_UNIFORMS : '')
     + (ageFreeRotation ? ageFreeEvalGlsl('rotation') + ageFreeIntegralGlsl('rotation') : '')
     + GEOM_VERT_MID_A
+    + (texturedPlate ? GEOM_VERT_PLATE_DECL : '')
     + (gm ? GM_VERT_VARYING : '')
     + (crack ? GEOM_VERT_CRACK_VARYING : '')
     + (shadowMap ? GEOM_VERT_SHADOWMAP_VARYING : '')
     + (shadowMap ? LIGHT_SHADOW_GLSL : '')
     + midB
+    + (texturedPlate ? GEOM_VERT_PLATE_COMPUTE : '')
     + (crack ? GEOM_VERT_CRACK_COMPUTE : '')
     + (gm ? gmVertCompute('aTexCoord') : '')
     + (shadowMap ? GEOM_VERT_SHADOWMAP_COMPUTE : '')
@@ -673,6 +699,7 @@ const GEOM_FRAG_OPACITY_MAP_APPLY = /* glsl */ `    vec3 kaloOpacityMapTex = tex
 const GEOM_FRAG_TAIL_OPACITY_MAP = /* glsl */ `    gl_FragColor = vec4(col, uOpacity * vDensityMul * kaloOpacityMapFactor);
   }
 `;
+const GEOM_FRAG_SEAM_ANCHOR = '    gl_FragColor = vec4(col, uOpacity * vDensityMul);';
 const GEOM_FRAG_TAIL_OPACITY_ANCHOR = '    gl_FragColor = vec4(col, uOpacity * vDensityMul * kaloOpacityMapFactor);';
 
 // ── Phase 19 gate fix: string-level shader variants ──
@@ -683,27 +710,80 @@ const GEOM_FRAG_TAIL_OPACITY_ANCHOR = '    gl_FragColor = vec4(col, uOpacity * v
 // the default exports below are byte-identical to v2.00 and
 // the *_PHASE19 exports are byte-identical to the Phase 19
 // strings (both pinned by scripts/phase18-shader-hash.mjs).
+
+// Textured polygon (U7-7 M stage 2): the sprite's own supply
+// rule on the plate — the colour bake while it is ready (colour
+// master on), otherwise the luminance bake over the particle
+// colour; the shape alpha is the luminance either way, with the
+// sprite's 0.01 cut. While no image is ready the plate is the
+// plain colour.
+const GEOM_FRAG_PLATE_DECL = /* glsl */ `  uniform sampler2D uPlateTex;
+  uniform bool      uPlateReady;
+  uniform sampler2D uPlateColorTex;
+  uniform bool      uPlateColorReady;
+  varying vec3 vPlateUv;
+  vec3  kaloPlateColor;
+  float kaloPlateAlpha;
+`;
+const GEOM_FRAG_PLATE_PBR_DECL = 'uniform vec3 uPbrBaseColor;';
+const GEOM_FRAG_PLATE_ASSIGN = /* glsl */ `    kaloPlateColor = uColor;
+    kaloPlateAlpha = 1.0;
+/*__PLATE_PBR_INIT__*/    if (uPlateReady && vPlateUv.z > 0.5) {
+      vec4 plateTexel = texture2D(uPlateColorTex, vPlateUv.xy);
+      kaloPlateAlpha = uPlateColorReady ? plateTexel.a : texture2D(uPlateTex, vPlateUv.xy).r;
+      if (kaloPlateAlpha < 0.01) discard;
+      if (uPlateColorReady) {
+        kaloPlateColor = plateTexel.rgb;
+/*__PLATE_PBR_SET__*/      }
+    }
+`;
+const GEOM_FRAG_PLATE_ALPHA = '\n    gl_FragColor.a *= kaloPlateAlpha;';
+
+/** The plate's rewrite of the main chunk: every read of the
+ *  particle colour becomes the plate colour, assigned first. */
+function platedGeomFragMid(mid: string, pbr: boolean): string {
+  const assign = GEOM_FRAG_PLATE_ASSIGN
+    .replace('/*__PLATE_PBR_INIT__*/', pbr ? '    kaloPlatePbrBase = uPbrBaseColor;\n' : '')
+    .replace('/*__PLATE_PBR_SET__*/', pbr ? '        kaloPlatePbrBase = plateTexel.rgb;\n' : '');
+  return mid
+    .replace(/\buColor\b/g, 'kaloPlateColor')
+    .replace('  void main() {\n', `  void main() {\n${assign}`);
+}
+
+/** The PBR chunk's base colour read, moved to a global the
+ *  plate assigns (the declaration itself stays). */
+function platedPbrChunk(chunk: string): string {
+  const [head, tail] = chunk.split(GEOM_FRAG_PLATE_PBR_DECL);
+  return `${head}${GEOM_FRAG_PLATE_PBR_DECL}\nvec3 kaloPlatePbrBase;${tail.replace(/\buPbrBaseColor\b/g, 'kaloPlatePbrBase')}`;
+}
+
 export function buildGeomFragShader(options?: GeomShaderVariantOptions): string {
   const crack = !!options?.vellumCrack;
   const shadowMap = !!options?.shadowMap;
   const opacityMap = !!options?.opacityMap;
   const pbr = !!options?.pbr;
   const gm = !!options?.groupMaterials;
+  const texturedPlate = !!options?.texturedPlate;
+  const baseMid = texturedPlate ? platedGeomFragMid(GEOM_FRAG_MID, pbr) : GEOM_FRAG_MID;
   const mid = gm
-    ? GEOM_FRAG_MID.replace('  void main() {\n', '  void main() {\n/*__GM_ASSIGN__*/')
-    : GEOM_FRAG_MID;
+    ? baseMid.replace('  void main() {\n', '  void main() {\n/*__GM_ASSIGN__*/')
+    : baseMid;
+  const pbrChunk = texturedPlate ? platedPbrChunk(PBR_MATERIAL_GLSL) : PBR_MATERIAL_GLSL;
+  const stockTail = opacityMap ? GEOM_FRAG_TAIL_OPACITY_MAP : GEOM_FRAG_TAIL;
+  const tailAnchor = opacityMap ? GEOM_FRAG_TAIL_OPACITY_ANCHOR : GEOM_FRAG_SEAM_ANCHOR;
   const assembled = GEOM_FRAG_HEAD
     + (gm ? GM_FRAG_VARYING + GM_FRAG_GEOM_UNIFORMS : '')
     + (crack ? GEOM_FRAG_CRACK_VARYING : '')
     + (shadowMap ? GEOM_FRAG_SHADOWMAP_VARYING : '')
     + (opacityMap ? GEOM_FRAG_OPACITY_MAP_UNIFORM : '')
-    + (pbr ? (gm ? gmRewritePbrChunk(PBR_MATERIAL_GLSL) : PBR_MATERIAL_GLSL) : '')
+    + (texturedPlate ? GEOM_FRAG_PLATE_DECL : '')
+    + (pbr ? (gm ? gmRewritePbrChunk(pbrChunk) : pbrChunk) : '')
     + mid
     + (pbr ? PBR_GEOM_APPLY_GLSL : '')
     + (crack ? GEOM_FRAG_CRACK_DARKEN : '')
     + (shadowMap ? GEOM_FRAG_SHADOWMAP_APPLY : '')
     + (opacityMap ? GEOM_FRAG_OPACITY_MAP_APPLY : '')
-    + (opacityMap ? GEOM_FRAG_TAIL_OPACITY_MAP : GEOM_FRAG_TAIL);
+    + (texturedPlate ? stockTail.replace(tailAnchor, tailAnchor + GEOM_FRAG_PLATE_ALPHA) : stockTail);
   if (!gm) return assembled;
   // Group materials (PM-G): the scene uniforms the
   // shading reads (opacity, legacy metalness / roughness)
@@ -735,7 +815,6 @@ export const GEOM_FRAG_PHASE24 = buildGeomFragShader({ shadowMap: true });
 // here is the last line of defence.)
 
 const GEOM_VERT_SEAM_ANCHOR = '    vWorldPos = instancePos + local;\n';
-const GEOM_FRAG_SEAM_ANCHOR = '    gl_FragColor = vec4(col, uOpacity * vDensityMul);';
 
 export function buildGeomVert(customVertCode: string, options?: GeomShaderVariantOptions): string {
   // Phase 19 gate fix: the splice base is the requested string

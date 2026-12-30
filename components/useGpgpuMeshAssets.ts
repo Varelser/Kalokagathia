@@ -7,6 +7,8 @@ import { ageFreeRotationVariantOn, opacityMapVariantOn, orientChannelVariantOn, 
 import { groupMaterialVariantOn } from '../lib/gpgpuGroupMaterialResolve';
 import { PBR_MATERIAL_DEFAULTS } from "../lib/gpgpuPbrMaterial";
 import { buildObjGeomBaseData } from "../lib/objMesh";
+import { PLATE_UV_ATTRIBUTE, isPointFamilyGeomMode, texturedPlateActive } from "../lib/gpgpuParticleType";
+import { buildPlateBaseGeometry } from "../lib/gpgpuParticleTypeGeometry";
 import { SHADOW_CASTER_GEOM_USERDATA } from "../lib/lightShadowMap";
 import { FOG_VOLUME_MULTI_SCATTER_COEF } from "../lib/shadowOcclusion";
 import { compileCheckShader, scheduleGlslCompileCheck } from "../lib/glslInjection";
@@ -44,22 +46,25 @@ function buildObjParticleBaseGeometry(source: string): THREE.BufferGeometry {
   return geo;
 }
 
-type GeomBaseMode = 'cube' | 'tetra' | 'octa' | 'icosa' | 'torus' | 'cone' | 'obj';
+type GeomBaseMode = 'cube' | 'tetra' | 'octa' | 'icosa' | 'torus' | 'cone' | 'obj' | 'quad';
 
-function buildGeomBaseGeometry(mode: GeomBaseMode, objSource: string): THREE.BufferGeometry {
+export function buildGeomBaseGeometry(mode: GeomBaseMode, objSource: string): THREE.BufferGeometry {
   if      (mode === 'cube')  return new THREE.BoxGeometry(1, 1, 1);
   else if (mode === 'tetra') return new THREE.TetrahedronGeometry(0.8);
   else if (mode === 'icosa') return new THREE.IcosahedronGeometry(0.82);
   else if (mode === 'torus') return new THREE.TorusGeometry(0.68, 0.27, 10, 20);
   else if (mode === 'cone')  return new THREE.ConeGeometry(0.6, 1.05, 20);
+  else if (mode === 'quad')  return buildPlateBaseGeometry();
   else if (mode === 'obj')   return buildObjParticleBaseGeometry(objSource);
   else                       return new THREE.OctahedronGeometry(0.7);
 }
 
-function fillInstancedFromBase(geo: THREE.InstancedBufferGeometry, baseGeo: THREE.BufferGeometry, texCoords: Float32Array): void {
+export function fillInstancedFromBase(geo: THREE.InstancedBufferGeometry, baseGeo: THREE.BufferGeometry, texCoords: Float32Array): void {
   if (baseGeo.index) geo.setIndex(baseGeo.index);
   geo.setAttribute('position', baseGeo.attributes.position);
   if (baseGeo.attributes.normal) geo.setAttribute('normal', baseGeo.attributes.normal);
+  const plateUv = baseGeo.getAttribute(PLATE_UV_ATTRIBUTE);
+  if (plateUv) geo.setAttribute(PLATE_UV_ATTRIBUTE, plateUv);
   geo.setAttribute('aTexCoord', new THREE.InstancedBufferAttribute(texCoords, 2));
   geo.instanceCount = texCoords.length / 2;
 }
@@ -110,8 +115,8 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
   // variants, the initial state already carries the initial
   // config's variants, and an empty snippet resolves to the
   // variant base string (default = v2.00 GEOM_VERT).
-  const [geomVertShader, setGeomVertShader] = useState(() => buildGeomVert('', { vellumCrack: vellumCrackVariantOn(config), shadowMap: shadowMapVariantOn(config), spinChannel: spinChannelVariantOn(config), orientChannel: orientChannelVariantOn(config), ageFreeRotation: ageFreeRotationVariantOn(config), groupMaterials: groupMaterialVariantOn(config) }));
-  const [geomFragShader, setGeomFragShader] = useState(() => buildGeomFrag('', { vellumCrack: vellumCrackVariantOn(config), shadowMap: shadowMapVariantOn(config), opacityMap: opacityMapVariantOn(config), pbr: pbrGeometryVariantOn(config), groupMaterials: groupMaterialVariantOn(config) }));
+  const [geomVertShader, setGeomVertShader] = useState(() => buildGeomVert('', { vellumCrack: vellumCrackVariantOn(config), shadowMap: shadowMapVariantOn(config), spinChannel: spinChannelVariantOn(config), orientChannel: orientChannelVariantOn(config), ageFreeRotation: ageFreeRotationVariantOn(config), groupMaterials: groupMaterialVariantOn(config), texturedPlate: texturedPlateActive(config) }));
+  const [geomFragShader, setGeomFragShader] = useState(() => buildGeomFrag('', { vellumCrack: vellumCrackVariantOn(config), shadowMap: shadowMapVariantOn(config), opacityMap: opacityMapVariantOn(config), pbr: pbrGeometryVariantOn(config), groupMaterials: groupMaterialVariantOn(config), texturedPlate: texturedPlateActive(config) }));
   const appliedGeomVertCodeRef = useRef<string | null>(null);
   const appliedGeomFragCodeRef = useRef<string | null>(null);
   useEffect(() => {
@@ -132,10 +137,11 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
     const orient = orientChannelVariantOn(config);
     const ageFreeRotation = ageFreeRotationVariantOn(config);
     const gm = groupMaterialVariantOn(config);
-    const appliedKey = `${code}\n${crack ? 1 : 0}\n${smap ? 1 : 0}\n${spin ? 1 : 0}\n${orient ? 1 : 0}\n${ageFreeRotation ? 1 : 0}\n${gm ? 1 : 0}`;
+    const plate = texturedPlateActive(config);
+    const appliedKey = `${code}\n${crack ? 1 : 0}\n${smap ? 1 : 0}\n${spin ? 1 : 0}\n${orient ? 1 : 0}\n${ageFreeRotation ? 1 : 0}\n${gm ? 1 : 0}\n${plate ? 1 : 0}`;
     if (!code.trim()) {
       if (appliedGeomVertCodeRef.current !== appliedKey) {
-        setGeomVertShader(buildGeomVert('', { vellumCrack: crack, shadowMap: smap, spinChannel: spin, orientChannel: orient, ageFreeRotation, groupMaterials: groupMaterialVariantOn(config) }));
+        setGeomVertShader(buildGeomVert('', { vellumCrack: crack, shadowMap: smap, spinChannel: spin, orientChannel: orient, ageFreeRotation, groupMaterials: groupMaterialVariantOn(config), texturedPlate: texturedPlateActive(config) }));
         appliedGeomVertCodeRef.current = appliedKey;
       }
       setGeomCustomVertexGlslStatus({ state: 'inactive' });
@@ -158,11 +164,11 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
         setGeomCustomVertexGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
         return;
       }
-      setGeomVertShader(buildGeomVert(code, { vellumCrack: crack, shadowMap: smap, spinChannel: spin, orientChannel: orient, ageFreeRotation, groupMaterials: groupMaterialVariantOn(config) }));
+      setGeomVertShader(buildGeomVert(code, { vellumCrack: crack, shadowMap: smap, spinChannel: spin, orientChannel: orient, ageFreeRotation, groupMaterials: groupMaterialVariantOn(config), texturedPlate: texturedPlateActive(config) }));
       appliedGeomVertCodeRef.current = appliedKey;
       setGeomCustomVertexGlslStatus({ state: 'active' });
     });
-  }, [config.gpgpuGeomCustomVertexEnabled, config.gpgpuGeomCustomVertexCode, config.glslSharedSnippets, config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuShadowMapStrength, config.gpgpuSpinEnabled, config.gpgpuOrientEnabled, config.gpgpuAgeCurveRotationEnabled, config.gpgpuAgeCurveRotationFreeEnabled, config.gpgpuGroupsData, config.gpgpuParticleMaterials, gl]);
+  }, [config.gpgpuGeomMode, config.gpgpuSpeciesSet, config.gpgpuGeomCustomVertexEnabled, config.gpgpuGeomCustomVertexCode, config.glslSharedSnippets, config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuShadowMapStrength, config.gpgpuSpinEnabled, config.gpgpuOrientEnabled, config.gpgpuAgeCurveRotationEnabled, config.gpgpuAgeCurveRotationFreeEnabled, config.gpgpuGroupsData, config.gpgpuParticleMaterials, gl]);
   useEffect(() => {
     const rawCode = config.gpgpuGeomCustomFragmentEnabled ? config.gpgpuGeomCustomFragmentCode : '';
     // Layer 1 WP11 phase C: shared snippet definitions resolve
@@ -180,10 +186,11 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
     const omap = opacityMapVariantOn(config);
     const pbr = pbrGeometryVariantOn(config);
     const gm = groupMaterialVariantOn(config);
-    const appliedKey = `${code}\n${crack ? 1 : 0}\n${smap ? 1 : 0}\n${omap ? 1 : 0}\n${pbr ? 1 : 0}\n${gm ? 1 : 0}`;
+    const plate = texturedPlateActive(config);
+    const appliedKey = `${code}\n${crack ? 1 : 0}\n${smap ? 1 : 0}\n${omap ? 1 : 0}\n${pbr ? 1 : 0}\n${gm ? 1 : 0}\n${plate ? 1 : 0}`;
     if (!code.trim()) {
       if (appliedGeomFragCodeRef.current !== appliedKey) {
-        setGeomFragShader(buildGeomFrag('', { vellumCrack: crack, shadowMap: smap, opacityMap: omap, pbr, groupMaterials: groupMaterialVariantOn(config) }));
+        setGeomFragShader(buildGeomFrag('', { vellumCrack: crack, shadowMap: smap, opacityMap: omap, pbr, groupMaterials: groupMaterialVariantOn(config), texturedPlate: texturedPlateActive(config) }));
         appliedGeomFragCodeRef.current = appliedKey;
       }
       setGeomCustomFragmentGlslStatus({ state: 'inactive' });
@@ -206,14 +213,14 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
         setGeomCustomFragmentGlslStatus({ state: 'error', message: check.error ?? 'compile failed' });
         return;
       }
-      setGeomFragShader(buildGeomFrag(code, { vellumCrack: crack, shadowMap: smap, opacityMap: omap, pbr, groupMaterials: groupMaterialVariantOn(config) }));
+      setGeomFragShader(buildGeomFrag(code, { vellumCrack: crack, shadowMap: smap, opacityMap: omap, pbr, groupMaterials: groupMaterialVariantOn(config), texturedPlate: texturedPlateActive(config) }));
       appliedGeomFragCodeRef.current = appliedKey;
       setGeomCustomFragmentGlslStatus({ state: 'active' });
     });
-  }, [config.gpgpuGeomCustomFragmentEnabled, config.gpgpuGeomCustomFragmentCode, config.glslSharedSnippets, config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuShadowMapStrength, config.gpgpuOpacityMapSource, config.gpgpuPbrEnabled, config.gpgpuPbrTarget, config.gpgpuGroupsData, config.gpgpuParticleMaterials, gl]);
+  }, [config.gpgpuGeomMode, config.gpgpuSpeciesSet, config.gpgpuGeomCustomFragmentEnabled, config.gpgpuGeomCustomFragmentCode, config.glslSharedSnippets, config.gpgpuVellumEnabled, config.gpgpuVellumTearGap, config.gpgpuVellumTear, config.gpgpuShadowMapStrength, config.gpgpuOpacityMapSource, config.gpgpuPbrEnabled, config.gpgpuPbrTarget, config.gpgpuGroupsData, config.gpgpuParticleMaterials, gl]);
 
   const instGeo = useMemo(() => {
-    if (config.gpgpuGeomMode === 'point') return null;
+    if (isPointFamilyGeomMode(config.gpgpuGeomMode)) return null;
     const count = texSize * texSize;
     const geo = new THREE.InstancedBufferGeometry();
     const baseGeo = buildGeomBaseGeometry(config.gpgpuGeomMode as GeomBaseMode, config.gpgpuMorphObjSource);
@@ -227,7 +234,8 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
     return geo;
   }, [texSize, config.gpgpuGeomMode, config.gpgpuMorphObjSource]);
 
-  const geomMat = useMemo(() => new THREE.ShaderMaterial({
+  const geomMat = useMemo(() => {
+    const mat = new THREE.ShaderMaterial({
     uniforms: {
       uPosTex:       { value: null },
       uVelTex:       { value: null },
@@ -278,6 +286,12 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
       // the map variant string; inert otherwise.
       uOpacityMap:   { value: null },
       uRoughness:    { value: 1 },
+      // Textured polygon (U7-7 M stage 2): declared in the shader
+      // only in the plate variant string; inert otherwise.
+      uPlateTex:        { value: null },
+      uPlateReady:      { value: false },
+      uPlateColorTex:   { value: null },
+      uPlateColorReady: { value: false },
       // PBR material (PBR-1): inert entries mirroring the key
       // defaults; only the pbr variant's shader declares them —
       // the per-frame sync in gpgpuVisualUpdates fills them.
@@ -334,8 +348,13 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
   // Rebuilt only when a custom GLSL swap changes a shader string
   // (Phase 16 stage 4); the per-frame uniform sync re-supplies
   // every value after a rebuild.
+    });
+    // Base geometries without the plate attribute read this
+    // value, whose third component keeps the image off them.
+    (mat.defaultAttributeValues as Record<string, number[]>)[PLATE_UV_ATTRIBUTE] = [0, 0, 0];
+    return mat;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [geomVertShader, geomFragShader]);
+  }, [geomVertShader, geomFragShader]);
 
   const geomMeshObj = useMemo(() => {
     if (!instGeo) return null;
@@ -358,7 +377,7 @@ export function useGpgpuMeshAssets(config: ParticleConfig, texSize: number) {
   // single-mesh path untouched.
   const bakedSpecies = useBakedSpeciesData();
   const speciesSplit = useMemo(() => {
-    if (config.gpgpuGeomMode === 'point') return null;
+    if (isPointFamilyGeomMode(config.gpgpuGeomMode)) return null;
     if (config.gpgpuMorphTarget !== 'terrain' || !config.gpgpuMorphScatterEnabled) return null;
     if (!bakedSpecies || bakedSpecies.texSize !== texSize || bakedSpecies.species < 2) return null;
     const speciesData = bakedSpecies.data;

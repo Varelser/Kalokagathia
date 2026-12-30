@@ -1,3 +1,4 @@
+import { isPointFamilyGeomMode } from './gpgpuParticleType';
 import type { ParticleConfig } from '../types';
 import { getProceduralFeatureTag } from './proceduralModeRegistry';
 import { normalizeSourceFamily, uniqueNonEmpty } from './depictionCoverageLayerResolvers';
@@ -44,7 +45,7 @@ export function getActiveGpgpuDepictionMethods(config: ParticleConfig) {
 
   return uniqueNonEmpty([
     'gpu-particles',
-    config.gpgpuGeomMode !== 'point' ? 'gpu-instanced-solids' : null,
+    !isPointFamilyGeomMode(config.gpgpuGeomMode) ? 'gpu-instanced-solids' : null,
     config.gpgpuStreakEnabled ? 'gpu-streak-lines' : null,
     config.gpgpuRibbonEnabled ? 'gpu-ribbons' : null,
     config.gpgpuTubeEnabled ? 'gpu-tubes' : null,
@@ -92,8 +93,8 @@ export function getActiveGpgpuRenderFamilies(config: ParticleConfig) {
 
   return uniqueNonEmpty([
     'gpu-points',
-    config.gpgpuGeomMode !== 'point' ? 'instanced-geometry' : null,
-    config.gpgpuGeomMode !== 'point' ? 'instanced-object-swarm' : null,
+    !isPointFamilyGeomMode(config.gpgpuGeomMode) ? 'instanced-geometry' : null,
+    !isPointFamilyGeomMode(config.gpgpuGeomMode) ? 'instanced-object-swarm' : null,
     config.gpgpuTrailEnabled ? 'gpu-trails' : null,
     config.gpgpuStreakEnabled ? 'gpu-streak-lines' : null,
     config.gpgpuRibbonEnabled ? 'gpu-ribbons' : null,
@@ -119,7 +120,7 @@ function usesInstancedMeshPipeline(config: ParticleConfig) {
   return Boolean(
     (config.layer2Enabled && config.layer2GeomMode3D !== 'billboard') ||
     (config.layer3Enabled && config.layer3GeomMode3D !== 'billboard') ||
-    (config.gpgpuEnabled && config.gpgpuGeomMode !== 'point')
+    (config.gpgpuEnabled && !isPointFamilyGeomMode(config.gpgpuGeomMode))
   );
 }
 

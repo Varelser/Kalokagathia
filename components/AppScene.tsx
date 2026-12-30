@@ -501,7 +501,7 @@ export const AppScene: React.FC<AppSceneProps> = React.memo(({
       <TerrainMesh key={`terrain-${sceneGeneration}`} config={effectiveConfig} isPlaying={isPlaying} />
       {/* OBJ Mesh (Phase V): the polygon face of the imported OBJ;
           mounts only when enabled with a usable source. */}
-      <ObjMesh config={effectiveConfig} />
+      <ObjMesh config={effectiveConfig} surfacePaint={stateCacheFrameProviderEnabled} />
       <AppSceneLayerContent
         key={`layers-${sceneGeneration}`}
         audioRef={audioRef}

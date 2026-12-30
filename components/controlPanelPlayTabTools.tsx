@@ -79,8 +79,12 @@ import { VolumeGridSection } from './controlPanelVolumeGridSection';
 import {
   buildStateCacheTrailGeometryZip,
   resolveStateCacheTrailFromConfig,
+  type StateCacheTrailWeaveStats,
   type TrailGeometryFormat,
+  type TrailWeaveMaskMap,
 } from '../lib/stateCacheTrailGeometry';
+import { buildStateCacheTrailWeave } from '../lib/stateCacheTrailWeaveBuild';
+import { resolveGpgpuExecutionFoundation } from '../lib/gpgpuExecutionFoundation';
 import type { ControlPanelContentProps } from './controlPanelTabsShared';
 import { SectionTitle, TAB_SHORT_LABELS } from './controlPanelPlayTabShared';
 
@@ -663,9 +667,32 @@ export const StateCacheSection: React.FC<{
       setTrailStatus(t('play.tools.exportFailed', { error: resolved.error }));
       return;
     }
+    // Trail weave (unit #555, X-26): the gate is the weave
+    // core's — off reads nothing; WebGPU refuses explicitly.
+    let weave: {
+      masksByParticle: Map<number, TrailWeaveMaskMap>;
+      stats: StateCacheTrailWeaveStats;
+    } | undefined;
+    if (config.stateCacheTrailWeaveEnabled) {
+      const backend = resolveGpgpuExecutionFoundation(config).backend === 'webgpu-compute'
+        ? 'webgpu'
+        : 'webgl';
+      const built = buildStateCacheTrailWeave(current.cache, resolved.params, {
+        enabled: true,
+        backend,
+        rebirthDistance: config.gpgpuRibbonMaxSegLen,
+      });
+      if (built.kind === 'unsupported-webgpu') {
+        setTrailStatus(t('play.tools.trailWeaveWebgpu'));
+        return;
+      }
+      if (built.kind === 'on') {
+        weave = { masksByParticle: built.masksByParticle, stats: built.stats };
+      }
+    }
     setBusy(true);
     try {
-      const result = await buildStateCacheTrailGeometryZip(current.cache, resolved.params, { format: trailFormat, edition });
+      const result = await buildStateCacheTrailGeometryZip(current.cache, resolved.params, { format: trailFormat, edition, ...(weave ? { weave } : {}) });
       if (!result.ok) {
         setTrailStatus(t('play.tools.exportFailed', { error: result.error }));
         return;
@@ -674,8 +701,13 @@ export const StateCacheSection: React.FC<{
       const windowNote = result.window.framesUsed < result.window.framesTotal
         ? t('play.tools.trailWindowRecent', { used: result.window.framesUsed, start: result.window.windowStartFrame })
         : t('play.tools.trailWindowAll', { total: result.window.framesTotal });
+      const weaveNote = result.weave
+        ? ` ${t('play.tools.trailWeaveApplied', { crossings: result.weave.crossings, maskedSegments: result.weave.maskedSegments })}${result.weave.overflow.length > 0
+          ? ` ${t('play.tools.trailWeaveOverflow', { list: result.weave.overflow.map((o) => o.particleIndex).join(', ') })}`
+          : ''}`
+        : '';
       setTrailStatus(
-        t('play.tools.trailExported', { fileCount: result.fileCount, fileName: result.fileName, totalVertices: result.totalVertices.toLocaleString(), totalFaces: result.totalFaces.toLocaleString(), format: trailFormat.toUpperCase(), windowNote }),
+        t('play.tools.trailExported', { fileCount: result.fileCount, fileName: result.fileName, totalVertices: result.totalVertices.toLocaleString(), totalFaces: result.totalFaces.toLocaleString(), format: trailFormat.toUpperCase(), windowNote: windowNote + weaveNote }),
       );
     } finally {
       setBusy(false);

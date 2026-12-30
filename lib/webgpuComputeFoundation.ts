@@ -267,6 +267,11 @@ function getRequestedGpgpuFeatures(config: ParticleConfig): string[] {
   // not implement — declaring it routes the session to WebGL.
   if (config.gpgpuTerrainColliderEnabled) features.push('terrain-collider');
   if (config.gpgpuMeshSdfEnabled || config.gpgpuMeshSdfMultiEnabled) features.push('mesh-sdf-collider');
+  // Surface paint (U7-7 B): contacts are read from the WebGL
+  // position target; the WebGPU route has no such supply.
+  // Declaring it (deliberately NOT added to the supported
+  // list) routes the config to WebGL, like the mesh collider.
+  if (config.gpgpuSurfacePaintEnabled) features.push('surface-paint');
   // SDF expression collider (Forma phase 1): the expression
   // bakes into the same MeshSdfGrid contract and fills the
   // single-body mesh SDF slot in the WebGL passes only — the
@@ -495,6 +500,7 @@ function getRequestedGpgpuFeatures(config: ParticleConfig): string[] {
         groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
         densityAvailable: true,
         attrDynamicActive,
+        groupSplit: config.gpgpuRuleGroupSplitEnabled === true,
       },
     )) {
       features.push('particle-rules-live-full');

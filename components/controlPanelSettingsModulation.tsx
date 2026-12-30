@@ -30,6 +30,7 @@ import { Activity } from 'lucide-react';
 import type { ParticleConfig } from '../types';
 import { PARAMETER_CATALOG } from '../lib/parameterCatalog';
 import { getNoiseLinkStatus, type NoiseLinkStatus } from '../lib/noiseLink';
+import { NAMED_SIGNAL_NAME_MAX_LENGTH, getNamedSignalNames, getNamedSignalValue, isNamedSignalLive, isNamedSignalName } from '../lib/namedSignals';
 import { AUDIO_BAND_OPTIONS, ENVELOPE_TRIGGER_OPTIONS, LFO_WAVEFORM_OPTIONS, NOISE_SOURCE_OPTIONS, createStarterModulationRoutes, describeModulationSource, evaluateLfo, fireModulationEnvelope, parseModulationSetupJson, serializeModulationSetup, setModulationSetup, useResolvedModulationSetup, type EnvelopeTrigger, type LfoWaveform, type ModulationChainOp, type ModulationRoute, type ModulationSetup, type ModulationSource, type NoiseSourceId } from '../lib/modulation';
 import { compileExpression } from '../lib/expression';
 import { EXPRESSION_PARAM_REF_NAMES } from '../lib/expressionParamRefs';
@@ -42,6 +43,73 @@ import { useT } from '../lib/i18n';
 
 const MOD_SELECT_CLASS =
   'w-full bg-white/5 border border-white/10 rounded px-2 py-1.5 text-[11px] outline-none focus:border-white/40';
+
+/**
+ * Name editor for a named external signal (U7-7 E stage 2): pick one
+ * of the names received so far, or type the address by hand. The
+ * received names and the current value are polled at the Noise link
+ * status rate.
+ */
+const SignalSourceEditor: React.FC<{
+  name: string;
+  onChange: (name: string) => void;
+}> = ({ name, onChange }) => {
+  const t = useT();
+  const [names, setNames] = React.useState<string[]>(getNamedSignalNames);
+  const [live, setLive] = React.useState(false);
+  const [value, setValue] = React.useState(0);
+  React.useEffect(() => {
+    const poll = () => {
+      const next = getNamedSignalNames();
+      setNames((prev) => (prev.length === next.length && prev.every((entry, i) => entry === next[i]) ? prev : next));
+      setLive(isNamedSignalLive(name));
+      setValue(getNamedSignalValue(name));
+    };
+    poll();
+    const id = window.setInterval(poll, 500);
+    return () => window.clearInterval(id);
+  }, [name]);
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-2 gap-2">
+        <select
+          value={names.includes(name) ? name : ''}
+          onChange={(event) => {
+            if (event.target.value) onChange(event.target.value);
+          }}
+          className={MOD_SELECT_CLASS}
+          aria-label={t('play.stage.signalPickAria')}
+        >
+          <option value="" className="bg-neutral-900">
+            {names.length > 0 ? t('play.stage.signalPickPlaceholder') : t('play.stage.signalNoneReceived')}
+          </option>
+          {names.map((entry) => (
+            <option key={entry} value={entry} className="bg-neutral-900">
+              {entry}
+            </option>
+          ))}
+        </select>
+        <input
+          value={name}
+          onChange={(event) => onChange(event.target.value)}
+          maxLength={NAMED_SIGNAL_NAME_MAX_LENGTH}
+          className="w-full bg-black/30 border border-white/10 rounded px-2 py-1.5 font-mono text-[11px] outline-none focus:border-white/40"
+          placeholder="/fader1"
+          aria-label={t('play.stage.signalNameAria')}
+          spellCheck={false}
+        />
+      </div>
+      {isNamedSignalName(name) ? (
+        <p className="font-mono text-[10px] text-white/50">
+          {live ? t('play.stage.signalLive', { value: value.toFixed(2) }) : t('play.stage.signalSilent')}
+        </p>
+      ) : (
+        <p className="text-[10px] text-amber-300/90 leading-relaxed">{t('play.stage.signalNameInvalid')}</p>
+      )}
+      <p className="text-[10px] text-white/40 leading-relaxed">{t('play.stage.signalNote')}</p>
+    </div>
+  );
+};
 
 /**
  * Parameter editors for one modulation source (Phase AJ refactor:
@@ -167,6 +235,9 @@ const SourceParamEditors: React.FC<{
         )}
       </div>
     );
+  }
+  if (source.kind === 'signal') {
+    return <SignalSourceEditor name={source.name} onChange={(name) => onChange({ ...source, name })} />;
   }
   return null;
 };
@@ -337,6 +408,12 @@ export const ModulationSettingsSection: React.FC<{
       // picked in SourceParamEditors below.
       return { kind: 'uparam', name: declarations[0]?.label ?? '' };
     }
+    if (kind === 'signal') {
+      // Named external signal (U7-7 E stage 2): starts on the first
+      // received name when one exists; the name itself is picked or
+      // typed in SourceParamEditors below.
+      return { kind: 'signal', name: getNamedSignalNames()[0] ?? '' };
+    }
     return { kind: 'lfo', index: Number(rest) || 0 };
   };
 
@@ -355,7 +432,9 @@ export const ModulationSettingsSection: React.FC<{
                 ? 'data:column'
                 : source.kind === 'uparam'
                   ? 'uparam:param'
-                  : `audio:${source.band}`;
+                  : source.kind === 'signal'
+                    ? 'signal:name'
+                    : `audio:${source.band}`;
 
   const addRoute = () => {
     const route: ModulationRoute = {
@@ -536,6 +615,11 @@ export const ModulationSettingsSection: React.FC<{
                       </option>
                     ))}
                   </optgroup>
+                  <optgroup label={t('play.stage.modGroupSignal')}>
+                    <option value="signal:name" className="bg-neutral-900">
+                      {t('play.stage.modSourceSignal')}
+                    </option>
+                  </optgroup>
                   <optgroup label={t('play.stage.modGroupGenerated')}>
                     <option value="vnoise:internal" className="bg-neutral-900">
                       {t('play.stage.modSourceVnoise')}
@@ -629,6 +713,11 @@ export const ModulationSettingsSection: React.FC<{
                           {t('play.stage.modInputLabel', { label: option.label })}
                         </option>
                       ))}
+                    </optgroup>
+                    <optgroup label={t('play.stage.modGroupSignal')}>
+                      <option value="signal:name" className="bg-neutral-900">
+                        {t('play.stage.modInputSignal')}
+                      </option>
                     </optgroup>
                     <optgroup label={t('play.stage.modGroupGenerated')}>
                       <option value="vnoise:internal" className="bg-neutral-900">

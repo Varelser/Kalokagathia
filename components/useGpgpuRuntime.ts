@@ -115,6 +115,7 @@ import {
   pyroGridSpeciesInitialValue,
   resolvePyroGridResolution,
 } from '../lib/pyroGrid';
+import { pyroUprezTargetResolution } from '../lib/pyroUprez';
 import {
   ensurePyroGridSupport,
   getPyroGridSupport,
@@ -293,6 +294,10 @@ function createPyroGridTargets(
     curl: makePyroFieldRT(size.width, size.height, floatLinear),
     speciesA: makePyroFieldRT(size.width, size.height, floatLinear),
     speciesB: makePyroFieldRT(size.width, size.height, floatLinear),
+    uprezScalar: null,
+    uprezResolution: 0,
+    uprezMeanTexture: null,
+    uprezMeanSeed: Number.NaN,
     baseVelTexture: null,
     resolution,
     atlasWidth: size.width,
@@ -316,6 +321,20 @@ function createPyroGridTargets(
   for (const rt of [targets.velA, targets.velB, targets.scalarA, targets.scalarB, targets.presA, targets.presB, targets.div, targets.curl]) {
     gl.setRenderTarget(rt);
     gl.render(copyScene, copyCam);
+  }
+  // Uprez (U7-4 V9): the fine scalar target, one step up the
+  // configuration ladder, zero-initialised like the other field
+  // targets. At 96 there is no step up and the set carries no
+  // fine target — the uprez stage is inert there.
+  const uprezRes = pyroUprezTargetResolution(resolution);
+  if (uprezRes !== null) {
+    const uprezSize = pyroGridAtlasSize(uprezRes);
+    if (uprezSize) {
+      targets.uprezScalar = makePyroFieldRT(uprezSize.width, uprezSize.height, floatLinear);
+      targets.uprezResolution = uprezRes;
+      gl.setRenderTarget(targets.uprezScalar);
+      gl.render(copyScene, copyCam);
+    }
   }
   // Species targets (U2-3): NOT zero-initialised — the oxidizer
   // starts at the ambient level everywhere (the lib model's
@@ -353,6 +372,9 @@ function createPyroGridTargets(
   registerGpuState('pyro:curl', 'field', renderTargetBytes(targets.curl));
   registerGpuState('pyro:speciesA', 'field', renderTargetBytes(targets.speciesA));
   registerGpuState('pyro:speciesB', 'field', renderTargetBytes(targets.speciesB));
+  if (targets.uprezScalar) {
+    registerGpuState('pyro:uprezScalar', 'field', renderTargetBytes(targets.uprezScalar));
+  }
   return targets;
 }
 
@@ -455,6 +477,7 @@ function unregisterPyroGridAccounting(): void {
   unregisterGpuState('pyro:curl');
   unregisterGpuState('pyro:speciesA');
   unregisterGpuState('pyro:speciesB');
+  unregisterGpuState('pyro:uprezScalar');
 }
 
 function unregisterFlip3dAccounting(): void {
@@ -4243,6 +4266,7 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     names2: config.gpgpuAttrNames2,
     groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
     densityAvailable: true,
+    groupSplit: config.gpgpuRuleGroupSplitEnabled === true,
     aggregateBindings: liveAggregateBindings,
     aggregatesAvailable: liveAggregateBindings.length > 0,
   }) || predationRepStands(config, {
@@ -4250,11 +4274,13 @@ export function useGpgpuRuntime({ gl, texSize, config, getOrientPass, stateCache
     names2: config.gpgpuAttrNames2,
     groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
     densityAvailable: true,
+    groupSplit: config.gpgpuRuleGroupSplitEnabled === true,
   }) || lifecycleRepStands(config, {
     names: config.gpgpuAttrNames,
     names2: config.gpgpuAttrNames2,
     groupDefs: parseGpgpuGroups(config.gpgpuGroupsData ?? ''),
     densityAvailable: true,
+    groupSplit: config.gpgpuRuleGroupSplitEnabled === true,
   });
   // Spawn inheritance (Grammar 2.0 stage 1, slice 1D-1): the
   // level-1 inheritance write is an attribute consumer of its

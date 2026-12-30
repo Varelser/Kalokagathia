@@ -31,6 +31,7 @@ import { mergeWorkspaceBundle } from './workspaces';
 import { DEFAULT_CONFIG } from './appStateConfigDefaults';
 import { applyExtensionProjectBlock } from './gpgpuExtensionProject';
 import { mergeStoredPresetReuseUnits } from './presetReuseUnits';
+import { applySurfacePaintProjectBlock, subscribeSurfacePaintSave, subscribeSurfaceStroke } from './surfacePaintStore';
 
 const EXTENSION_KNOWN_KEYS: ReadonlySet<string> = new Set(
   Object.keys(DEFAULT_CONFIG as unknown as Record<string, unknown>),
@@ -72,6 +73,8 @@ type UseProjectTransferArgs = {
 // later edits in the same burst) and forces a flush at most
 // this long after the burst began.
 const AUTOSAVE_MAX_WAIT_MS = 2000;
+/** Surface paint: how soon to look again when a save is running. */
+const AUTOSAVE_PAINT_RETRY_MS = 250;
 
 export function useProjectTransfer({
   activePresetId,
@@ -237,6 +240,7 @@ export function useProjectTransfer({
   autosavePublicModeRef.current = isPublicLibraryMode;
   const autosaveTimerRef = useRef<number | null>(null);
   const autosaveMaxWaitTimerRef = useRef<number | null>(null);
+  const autosavePaintTimerRef = useRef<number | null>(null);
   const autosavePendingRef = useRef(false);
 
   const clearAutosaveTimers = useCallback(() => {
@@ -247,6 +251,10 @@ export function useProjectTransfer({
     if (autosaveMaxWaitTimerRef.current !== null) {
       window.clearTimeout(autosaveMaxWaitTimerRef.current);
       autosaveMaxWaitTimerRef.current = null;
+    }
+    if (autosavePaintTimerRef.current !== null) {
+      window.clearTimeout(autosavePaintTimerRef.current);
+      autosavePaintTimerRef.current = null;
     }
   }, []);
 
@@ -312,6 +320,37 @@ export function useProjectTransfer({
       }
     };
   }, [buildSnapshot, requestAutosaveAsync, isPublicLibraryMode]);
+
+  // Surface paint (U7-7 B) is written from the frame loop, not
+  // through config, so it arms the autosave itself: one save per
+  // max-wait window while painting goes on. A request discards the
+  // run in flight, and particles can paint without a pause, so a
+  // run that takes longer than the window would never be written;
+  // the paint timer therefore waits for the run to finish. The
+  // pending flag stays set meanwhile, so the flush on hide / exit
+  // still covers paint that has not been saved.
+  useEffect(() => {
+    const save = () => {
+      autosavePaintTimerRef.current = null;
+      if (autosaveSchedulerRef.current?.isRunning) {
+        autosavePaintTimerRef.current = window.setTimeout(save, AUTOSAVE_PAINT_RETRY_MS);
+        return;
+      }
+      requestAutosaveAsync();
+    };
+    return subscribeSurfacePaintSave(() => {
+      if (autosavePublicModeRef.current) return;
+      autosavePendingRef.current = true;
+      if (autosavePaintTimerRef.current === null) {
+        autosavePaintTimerRef.current = window.setTimeout(save, AUTOSAVE_MAX_WAIT_MS);
+      }
+    });
+  }, [requestAutosaveAsync]);
+
+  // A completed brush stroke becomes part of the config.
+  useEffect(() => subscribeSurfaceStroke((text) => {
+    setConfig((prev) => ({ ...prev, gpgpuSurfaceBrushStroke: text }));
+  }), [setConfig]);
 
   // Unmount flush: the scheduling effect's cleanup above only
   // clears the debounce timer, which used to discard a save
@@ -425,6 +464,10 @@ export function useProjectTransfer({
       if (parsed.reuseUnits) {
         mergeStoredPresetReuseUnits(parsed.reuseUnits, 'merge');
       }
+
+      // The painted surfaces are replaced with the file's (none
+      // when it has none), like the config they belong to.
+      applySurfacePaintProjectBlock(parsed.surfacePaint);
 
       setPresets(prepared.importedPresets);
       setPresetSequence(prepared.importedSequence);

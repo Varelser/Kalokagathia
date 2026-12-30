@@ -8,6 +8,7 @@ import {
   getNoiseLinkValues,
   type NoiseSourceId,
 } from './noiseLink';
+import { NAMED_SIGNAL_NAME_MAX_LENGTH, getNamedSignalValue } from './namedSignals';
 import {
   compileExpressionCached,
   compileExpressionCachedWithVars,
@@ -85,7 +86,13 @@ export type ModulationSource =
   // paramVars discipline). Undeclared / unresolvable names
   // sample neutral, so the route is inert until the declaration
   // exists — the data column's discipline.
-  | { kind: 'uparam'; name: string };
+  | { kind: 'uparam'; name: string }
+  // Named external signal (U7-7 E stage 2): the latest received
+  // value of the signal with this name (its OSC address), read
+  // straight from lib/namedSignals.ts — no catalogued parameter in
+  // between and no config write. Rests at 0 like the Noise app
+  // link: an unknown name, or one silent for over 1 s, reads 0.
+  | { kind: 'signal'; name: string };
 
 /**
  * One stage of a route's CHOP-style signal chain (Phase AJ).
@@ -495,6 +502,11 @@ export function evaluateSource(
     if (typeof value !== 'number' || !Number.isFinite(value)) return { value01: 0.5, center: 0.5 };
     return { value01: Math.min(1, Math.max(0, value)), center: 0.5 };
   }
+  if (source.kind === 'signal') {
+    // Named external signal (U7-7 E stage 2): already 0..1, and 0
+    // whenever the signal is unknown or stale.
+    return { value01: getNamedSignalValue(source.name), center: 0 };
+  }
   if (source.kind === 'expr') {
     // Expression (Phase AJ): the wrapped source supplies x; the
     // expression shapes it. Invalid expressions and non-finite
@@ -541,6 +553,7 @@ export function describeModulationSource(source: ModulationSource): string {
   if (source.kind === 'expr') return `式 [${source.text}]`;
   if (source.kind === 'data') return `データ列 ${source.column}`;
   if (source.kind === 'uparam') return `ユーザーパラメータ ${source.name}`;
+  if (source.kind === 'signal') return `外部信号 ${source.name}`;
   const band = AUDIO_BAND_OPTIONS.find((option) => option.value === source.band);
   return band ? band.label : `Audio · ${source.band}`;
 }
@@ -708,6 +721,13 @@ function sanitizeSource(rawSource: unknown, allowExpr: boolean): ModulationSourc
       return {
         kind: 'uparam',
         name: typeof source.name === 'string' ? source.name.trim().slice(0, MAX_USER_PARAMETER_LABEL_LENGTH) : '',
+      };
+    case 'signal':
+      // Kept even when the name is not (yet) a valid address or has
+      // never been received: such a signal simply reads 0.
+      return {
+        kind: 'signal',
+        name: typeof source.name === 'string' ? source.name.trim().slice(0, NAMED_SIGNAL_NAME_MAX_LENGTH) : '',
       };
     case 'expr': {
       if (!allowExpr) return null;

@@ -154,8 +154,10 @@ check('runner gates the species passes on the config key',
   passesSrc.includes('config.gpgpuPyroSpeciesEnabled'));
 // Pin updated 2026-12-20 (U2-5): the counted call gains the
 // optional shaping term after the species term.
+// Pin updated 2026-12-28 (#532 U7-4 V9): the counted call gains
+// the optional uprez term after the shaping term.
 check('runner counts the species passes',
-  passesSrc.includes('pyroGridPassCount(jacobiIterations, vorticityActive, speciesActive, shapesActive)'));
+  passesSrc.includes('pyroGridPassCount(jacobiIterations, vorticityActive, speciesActive, shapesActive, uprezRan)'));
 check('runner advects species into the scratch and updates into the current field',
   passesSrc.includes('drawInto(mat, speciesScratch)') && passesSrc.includes('drawInto(mat, speciesCur)'));
 check('targets carry the species pair', passesSrc.includes('speciesA: THREE.WebGLRenderTarget'));

@@ -277,8 +277,10 @@ check('the passes run the velocity shaping step from the authored list',
   passesSrc.includes('parsePyroShapes(config.gpgpuPyroShapes)')
   && passesSrc.includes('pyroShapeVelMat')
   && passesSrc.includes('packPyroShapes'));
+// Pin updated 2026-12-28 (#532 U7-4 V9): the counted call gains
+// the optional uprez term after the shaping term.
 check('the passes report the shaping pass in the count',
-  passesSrc.includes('pyroGridPassCount(jacobiIterations, vorticityActive, speciesActive, shapesActive)'));
+  passesSrc.includes('pyroGridPassCount(jacobiIterations, vorticityActive, speciesActive, shapesActive, uprezRan)'));
 check('pass count: shipped form is 6 + jacobi', pyroGridPassCount(16, false, false) === 22);
 check('pass count: vorticity adds 2, species adds 2, shaping adds 1',
   pyroGridPassCount(16, true, true, true) === 27 && pyroGridPassCount(16, false, false, true) === 23);

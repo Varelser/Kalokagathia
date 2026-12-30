@@ -3,6 +3,7 @@ import React from 'react';
 import { Slider, Toggle } from './controlPanelParts';
 import type { GlobalDisplayEffectsSharedProps } from './controlPanelGlobalDisplayEffectsShared';
 import { useT } from '../lib/i18n';
+import { STREAKLET_COUNT_MAX, STREAKLET_SEED_MAX, STREAKLET_SIZE_MAX, isPointFamilyGeomMode } from '../lib/gpgpuParticleType';
 import { OBJ_GEOM_TRIANGLE_BUDGET, describeObjGeomSource } from '../lib/objMesh';
 import { downscaledDataUrl, loadPickedImage } from './controlPanelGlobalDisplayGpgpuForcesMapBlocks';
 
@@ -70,10 +71,23 @@ export const GlobalDisplayGpgpuAdvancedRenderSection: React.FC<GlobalDisplayEffe
       <Toggle
         label="Geometry Mode"
         value={config.gpgpuGeomMode}
-        options={[{ label: 'Point', val: 'point' }, { label: 'Cube', val: 'cube' }, { label: 'Tetra', val: 'tetra' }, { label: 'Octa', val: 'octa' }, { label: 'Icosa', val: 'icosa' }, { label: 'Torus', val: 'torus' }, { label: 'Cone', val: 'cone' }, { label: 'OBJ', val: 'obj' }]}
+        options={[{ label: 'Point', val: 'point' }, { label: 'Cube', val: 'cube' }, { label: 'Tetra', val: 'tetra' }, { label: 'Octa', val: 'octa' }, { label: 'Icosa', val: 'icosa' }, { label: 'Torus', val: 'torus' }, { label: 'Cone', val: 'cone' }, { label: 'OBJ', val: 'obj' }, { label: 'Textured Polygon', val: 'quad' }, { label: 'Streaklet', val: 'streaklet' }]}
         onChange={(v) => updateConfig('gpgpuGeomMode', v)}
       />
-      {config.gpgpuGeomMode === 'point' && (
+      {config.gpgpuGeomMode === 'streaklet' && (
+        <>
+          <Slider label="Streaklet Count" value={config.gpgpuStreakletCount} min={0} max={STREAKLET_COUNT_MAX} step={1} onChange={(v) => updateConfig('gpgpuStreakletCount', Math.round(v))} />
+          <Slider label="Streaklet Size" value={config.gpgpuStreakletSize} min={0} max={STREAKLET_SIZE_MAX} step={0.1} onChange={(v) => updateConfig('gpgpuStreakletSize', v)} />
+          <Slider label="Streaklet Seed" value={config.gpgpuStreakletSeed} min={0} max={STREAKLET_SEED_MAX} step={1} onChange={(v) => updateConfig('gpgpuStreakletSeed', Math.round(v))} />
+          <div className="mt-1 text-[9px] leading-relaxed text-white/40">
+            {t('global.gpgpuAdvancedRender.streakletNote')}
+          </div>
+        </>
+      )}
+      {config.gpgpuGeomMode === 'quad' && (
+        <SpriteImageBlock config={config} updateConfig={updateConfig} plate />
+      )}
+      {isPointFamilyGeomMode(config.gpgpuGeomMode) && (
         <>
           <div className="mb-1 mt-2 text-[9px] uppercase tracking-widest opacity-60">Point Shape</div>
           <select
@@ -100,7 +114,7 @@ export const GlobalDisplayGpgpuAdvancedRenderSection: React.FC<GlobalDisplayEffe
       {config.gpgpuGeomMode === 'obj' && (
         <ObjGeomSourceNote source={config.gpgpuMorphObjSource} />
       )}
-      {config.gpgpuGeomMode !== 'point' && (
+      {!isPointFamilyGeomMode(config.gpgpuGeomMode) && (
         <>
           <Slider label="Geom Scale" value={config.gpgpuGeomScale} min={0.1} max={5} step={0.05} onChange={(v) => updateConfig('gpgpuGeomScale', v)} />
           <Toggle label="Velocity Align" value={config.gpgpuGeomVelocityAlign} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuGeomVelocityAlign', v)} />
@@ -252,7 +266,11 @@ const ObjGeomSourceNote: React.FC<{ source: string }> = ({ source }) => {
  * priority over the Point Shape above; the status line says so
  * explicitly instead of switching silently.
  */
-const SpriteImageBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, updateConfig }) => {
+const SpriteImageBlock: React.FC<GlobalDisplayEffectsSharedProps & {
+  /** Textured polygon: the same image key, without the sheet /
+   *  rotation / shading controls, which act on sprites only. */
+  plate?: boolean;
+}> = ({ config, updateConfig, plate = false }) => {
   const t = useT();
   const source = config.gpgpuSpriteImage;
   const handleFile = async (file: File | undefined) => {
@@ -308,11 +326,11 @@ const SpriteImageBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, u
         )}
       </div>
       <div className="mt-1 text-[9px] leading-relaxed text-white/40">
-        {source
-          ? t('global.gpgpuAdvancedRender.spriteSet')
-          : t('global.gpgpuAdvancedRender.spriteUnset')}
+        {plate
+          ? t(source ? 'global.gpgpuAdvancedRender.plateImageSet' : 'global.gpgpuAdvancedRender.plateImageUnset')
+          : t(source ? 'global.gpgpuAdvancedRender.spriteSet' : 'global.gpgpuAdvancedRender.spriteUnset')}
       </div>
-      {source && (
+      {!plate && source && (
         <div className="mt-2 border-t border-white/10 pt-2">
           <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuAdvancedRender.spriteSheetHeading')}</div>
           <Slider label="Sheet Columns" value={config.gpgpuSpriteSheetCols} min={1} max={16} step={1} onChange={(v) => updateConfig('gpgpuSpriteSheetCols', v)} />
@@ -337,6 +355,8 @@ const SpriteImageBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, u
           </div>
         </div>
       )}
+      {!plate && (
+        <>
       <div className="mt-2 border-t border-white/10 pt-2">
         <div className="mb-1 text-[9px] uppercase tracking-widest opacity-60">{t('global.gpgpuAdvancedRender.spriteRotationHeading')}</div>
         <Slider label={t('global.gpgpuAdvancedRender.spriteRotInitial')} value={config.gpgpuSpriteRotInitial} min={-360} max={360} step={1} onChange={(v) => updateConfig('gpgpuSpriteRotInitial', v)} />
@@ -378,6 +398,8 @@ const SpriteImageBlock: React.FC<GlobalDisplayEffectsSharedProps> = ({ config, u
           {t('global.gpgpuAdvancedRender.atlasNote')}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

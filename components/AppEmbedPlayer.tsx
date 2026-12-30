@@ -102,6 +102,7 @@ export const AppEmbedPlayer: React.FC<AppEmbedPlayerProps> = ({
       attrExprs: config.gpgpuAttrExprs,
       namedLists: parseNamedLists(config.gpgpuNamedLists),
       namedTrees: parseNamedTrees(config.gpgpuNamedLists),
+      groupSplit: config.gpgpuRuleGroupSplitEnabled,
     });
     if (!saved.ok || !saved.patch) return;
     const apply = embedControl.applyValue as (

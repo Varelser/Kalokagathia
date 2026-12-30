@@ -76,9 +76,12 @@ check('A: disabled resolves inactive with the shipped reason',
   M.resolveMpm(dc).active === false && M.resolveMpm(dc).inactiveReason === 'enable key off');
 check('A: enabled sand (preset 0) resolves active',
   M.resolveMpm(on).active === true && M.resolveMpm(on).inactiveReason === '');
-check('A: preset 1 resolves inactive with the shipped reason',
-  M.resolveMpm({ ...on, gpgpuMpmMaterialPreset: 1 }).active === false
-  && M.resolveMpm({ ...on, gpgpuMpmMaterialPreset: 1 }).inactiveReason === 'material preset out of scope (sand only)');
+// U5-2 #531 supersedes the stage-1 pin that stood here:
+// preset 1 is snow now and resolves active (the stage-2
+// unit's dedicated tests pin the snow resolution itself).
+check('A: preset 1 resolves active as snow (U5-2 #531)',
+  M.resolveMpm({ ...on, gpgpuMpmMaterialPreset: 1 }).active === true
+  && M.resolveMpm({ ...on, gpgpuMpmMaterialPreset: 1 }).inactiveReason === '');
 check('A: preset 999 resolves inactive with the shipped reason',
   M.resolveMpm({ ...on, gpgpuMpmMaterialPreset: 999 }).inactiveReason === 'material preset out of scope (sand only)');
 check('A: unspecified preset defaults to sand and resolves active',
@@ -139,12 +142,12 @@ console.log(`DIGEST-PLANS ${planDigest}`);
 // ── (R) Registry ────────────────────────────────────────
 const reg = M.MPM_MATERIAL_REGISTRY;
 const sand = M.MPM_MATERIAL_SAND;
-check('R: exactly one registered material in stage 1', reg.length === 1 && reg[0] === sand);
+check('R: exactly two registered materials (sand, then snow — U5-2 #531)', reg.length === 2 && reg[0] === sand && reg[1].id === 'snow');
 check('R: sand identity (id / preset / names)',
   sand.id === 'sand' && sand.preset === 0 && sand.nameJa === '砂' && sand.nameEn === 'Sand');
 check('R: identification by preset', M.mpmMaterialByPreset(0) === sand
-  && M.mpmMaterialByPreset(1) === undefined && M.mpmMaterialByPreset(999) === undefined);
-check('R: identification by id', M.mpmMaterialById('sand') === sand && M.mpmMaterialById('snow') === undefined);
+  && M.mpmMaterialByPreset(1) === reg[1] && M.mpmMaterialByPreset(999) === undefined);
+check('R: identification by id', M.mpmMaterialById('sand') === sand && M.mpmMaterialById('snow') === reg[1]);
 check('R: versions are carried (spec / constitutive / parameters / state schema)',
   sand.specVersion !== '' && sand.constitutiveId === 'drucker-prager-stress-space'
   && sand.formulaVersion === 'dpv=6' && sand.parameterVersion !== '' && sand.stateSchemaVersion !== '');

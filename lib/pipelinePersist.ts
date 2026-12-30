@@ -152,6 +152,8 @@ export interface PipelineConfigSlice {
   /** The named-list document (lists and trees share it);
    *  read by the consistency check's static folding. */
   gpgpuNamedLists?: string;
+  /** U7-7 P-3: decides whether group-is compiles. */
+  gpgpuRuleGroupSplitEnabled?: boolean;
 }
 
 /** A complete save: the three owned keys, always written
@@ -283,6 +285,7 @@ export function savePipelineGraphToConfig(
     attrExprs?: readonly string[] | unknown;
     namedLists?: readonly NamedListDef[];
     namedTrees?: readonly NamedTreeDef[];
+    groupSplit?: boolean;
   },
 ): PipelineGraphSaveResult {
   const validated = validatePipelineGraph(graph);
@@ -574,6 +577,7 @@ export function checkPipelineConfigConsistency(
   try {
     compiled = compilePipelineGraph(graph, {
       ...current,
+      groupSplit: config.gpgpuRuleGroupSplitEnabled === true,
       namedLists: current?.namedLists ?? parseNamedLists(config.gpgpuNamedLists ?? ''),
       namedTrees: current?.namedTrees ?? parseNamedTrees(config.gpgpuNamedLists ?? ''),
     });
@@ -598,4 +602,24 @@ export function checkPipelineConfigConsistency(
     expectedForceOrder: compiled.forceOrderKey,
     actualForceOrder,
   };
+}
+
+/**
+ * U7-7 P-3: the live rule text the stored graph compiles to
+ * once gpgpuRuleGroupSplitEnabled becomes `groupSplit`, or
+ * null when nothing needs writing. The rule text is compiled
+ * at save time and group-is compiles only in the separated
+ * form, so switching the setting has to recompile. A row list
+ * edited apart from its graph is left alone (null): replacing
+ * it would drop the hand edit.
+ */
+export function pipelineLiveRulesForGroupSplit(
+  config: PipelineConfigSlice,
+  groupSplit: boolean,
+): string | null {
+  const attrs = { attrNames: config.gpgpuAttrNames, attrExprs: config.gpgpuAttrExprs };
+  const before = checkPipelineConfigConsistency(config, attrs);
+  if (!before.graphPresent || !before.consistent) return null;
+  const after = checkPipelineConfigConsistency({ ...config, gpgpuRuleGroupSplitEnabled: groupSplit }, attrs);
+  return after.expectedLiveRules === before.actualLiveRules ? null : after.expectedLiveRules;
 }

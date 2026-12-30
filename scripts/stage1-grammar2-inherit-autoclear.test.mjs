@@ -123,8 +123,13 @@ check('1c the discipline variable is used at exactly the two sites',
 // renderMainSimPassUncleared, which wraps its single render
 // in the same save -> off -> render -> restore discipline
 // (under its own prevAutoClear variable), adding one site.
+// Count updated for U7-7 P-2 (2026-12-29): the stack merge
+// additionally renders the respawn signal target as a
+// partial (max-blend) write, re-disabling autoClear under
+// the merge site's already-saved prevAutoClear and
+// restoring it right after, adding one off/restore pair.
 check('1d toggling is scoped: autoClear=false appears only at the wrapped sites + the pre-existing merge site',
-  passes.split(OFF).length - 1 === 8,
+  passes.split(OFF).length - 1 === 9,
   `found ${passes.split(OFF).length - 1}`);
 
 // ── 2. guard pins ─────────────────────────────────────────

@@ -44,6 +44,7 @@ import {
 import { loadStarterPresetLibrary, useStarterPresetLibraryState } from './lib/lazyStarterLibrary';
 import { getHydratedPayload, useStorageHydrated } from './lib/storageDb';
 import { hasPersistedProjectPayload, isRecoveredProject, loadProjectData } from './lib/projectState';
+import { applySurfacePaintProjectBlock } from './lib/surfacePaintStore';
 import { PROJECT_STORAGE_KEY } from './lib/projectStateShared';
 import { quarantineRawPayload, restoreFailureMessage, tryRun } from './lib/bootRestoreGuard';
 import { loadGeneratedPresetGuarded } from './lib/guardedGeneratedLoad';
@@ -713,6 +714,7 @@ const AppBody: React.FC = () => {
       return;
     }
     const restoredConfig = restored.value;
+    applySurfacePaintProjectBlock(saved.surfacePaint);
     setConfig((prev) => (
       prev === initialConfigRef.current || prev === starterConfigRef.current
         ? restoredConfig

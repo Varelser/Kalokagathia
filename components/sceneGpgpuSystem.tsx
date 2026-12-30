@@ -66,6 +66,7 @@ import {
   motionVelocityStatsFromReadback,
   setMotionSimFrameSource,
 } from '../lib/motionBlur';
+import { SurfacePaintParticleFeed, surfacePaintFeedActive } from './surfacePaintParticleFeed';
 import { readbackWebGPUPositions } from '../lib/webgpuCompute';
 import {
   getCpuReadbackCounts,
@@ -145,7 +146,7 @@ import {
 import { flushMediaFlowField } from './controlPanelPartsSourceMediaFlow';
 import { getFlowFieldDiag } from '../lib/mapSourceSupply';
 import { REPLICA_MERGE_FRAG } from './gpgpuShaderReplica';
-import { pyroGridCurrentScalarTexture, runPyroGridPasses } from './gpgpuPyroGridPasses';
+import { pyroGridCurrentScalarTexture, pyroGridUprezScalarTexture, runPyroGridPasses } from './gpgpuPyroGridPasses';
 import { capturePyroVolume } from './pyroVolumeCapture';
 import { servePyroVolumeRequests } from '../lib/pyroVolumeGrid';
 import { resolvePyroSourcesForSupply } from '../lib/pyroSources';
@@ -154,6 +155,9 @@ import { getSdfExpressionCollider } from '../lib/sdfExpressionCollider';
 import { applyFlip3dCoupleUniforms, runFlip3dPasses } from './gpgpuFlip3dPasses';
 import { runFlip3dReseedPasses } from './gpgpuFlip3dReseedPasses';
 import { EMPTY_PYRO_GRID_FOG_FEED, type PyroGridFogFeed } from '../lib/pyroGrid';
+import { servePyroFlipbookRequests } from '../lib/pyroFlipbook';
+import { clampPyroVolumeDensity, clampPyroVolumeShadowSteps } from '../lib/pyroVolumeMath';
+import { normalizeLightDir } from '../lib/gpgpuLight';
 import { labelVellumComponents } from '../lib/gpgpuVellum';
 import { buildVellumMeshGpuSupply, vellumMeshSupplySignature } from '../lib/vellumMeshGpuSupply';
 import { buildVellumTetGpuSupply, vellumTetSupplySignature } from '../lib/vellumTetGpuSupply';
@@ -173,8 +177,10 @@ import { sdfStickKeyOn } from '../lib/gpgpuStick';
 import { GpgpuPredationHoldPass } from './gpgpuPredationHoldPass';
 import {
   buildAuxRuleEvalFragment,
+  buildAuxRuleEvalMemberFragment,
   buildRuleAttrWriteFragment,
   buildRuleEvalFragment,
+  buildRuleEvalMemberFragment,
   classifyLiveRules,
   liveRulesHaveAction,
 } from '../lib/gpgpuParticleRulesLive';
@@ -182,7 +188,8 @@ import { classifyLiveRuleSetHold, liveAggregateVariableNames, liveRuleHoldShould
 import { buildAttrMappingFragment, parseAttrMappings } from '../lib/gpgpuAttrMappings';
 import { attrMappingsReadTime } from '../lib/gpgpuAttrMappings';
 import { predationBirthActive, predationTrueKillActive, resolvePredation } from '../lib/gpgpuPredation';
-import { resolveLiveRulesWithLifecycle } from '../lib/gpgpuLifecycleRules';
+import { RespawnSignal, clearLiveTargets } from './gpgpuRespawn';
+import { hasEffectiveLiveRulesWithLifecycle, resolveLiveRulesWithLifecycle } from '../lib/gpgpuLifecycleRules';
 import { resolveMergedSupplyPlan } from '../lib/gpgpuMergedSupply';
 import { buildRuleVelEffectsFragments, ruleVelEffectsActive } from '../lib/gpgpuRuleVelEffects';
 import { resolveRepTwoPhase } from '../lib/pipelineCross';
@@ -575,6 +582,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     window.addEventListener(PBR_EXPORT_POSITIONS_REQUEST_EVENT, onRequest);
     return () => window.removeEventListener(PBR_EXPORT_POSITIONS_REQUEST_EVENT, onRequest);
   }, []);
+  const resetCheckpointLiveState = useRef<(time: number) => void>(() => {});
   const checkpointAttrNamesRef = useRef<string[]>([]);
   const diagPosBufRef = useRef<Float32Array | null>(null);
   const diagVelBufRef = useRef<Float32Array | null>(null);
@@ -3105,6 +3113,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       getSimTimeSec: () => timeRef.current,
       setSimTimeSec: (value) => {
         timeRef.current = value;
+        resetCheckpointLiveState.current(value);
         // U3-1 (U-7): the bridge calls this only on a successful
         // restore (a refused / rolled-back restore returns before
         // it), including a same-time restore — so the reaction
@@ -3121,6 +3130,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         }
         return {
           route: diagFrameRef.current?.route ?? 'webgl',
+          liveRules: hasEffectiveLiveRulesWithLifecycle(cfg),
           seed: cfg.gpgpuSeed,
           ageMax: cfg.gpgpuAgeMax,
           sphRadius: cfg.gpgpuSphRadius,
@@ -3238,6 +3248,11 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     };
   }, []);
 
+  // Surface paint (U7-7 B, row 3): the contact tracker, and an
+  // empty object that carries the particles' world transform.
+  const surfacePaintFeedRef = useRef<SurfacePaintParticleFeed | null>(null);
+  const surfacePaintAnchorRef = useRef<THREE.Group | null>(null);
+
   const lodSystem = useMemo(() => new LodSystem(), []);
   // Replica merge material (Phase W2): relocates each stack's
   // block into the shared layout targets; NoBlending + discard
@@ -3331,6 +3346,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     pyroAdvectSpeciesMat,
     pyroSpeciesUpdateMat,
     pyroShapeVelMat,
+    pyroUprezMat,
     pyroDivergenceMat,
     pyroJacobiMat,
     pyroSubtractMat,
@@ -3386,6 +3402,8 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     wwrVelMat,
     wwrPosMat,
     drawGeo,
+    streakletGeo,
+    pointCloudAtlasAssets,
     streakGeo,
     auxDrawGeo,
     auxDrawMat,
@@ -4045,17 +4063,25 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   const aggregateBindingsSignature = aggregateBindings
     .map((b) => `${b.nodeId}:${b.kind}:${b.groupId}:${b.slot}`)
     .join(',');
+  // U7-7 P-3: the separated state / group storage (opt-in,
+  // per work, default off). While it stands every fragment
+  // built from the live list below takes its separated form
+  // and the REP owns the membership pair beside its own.
+  const ruleGroupSplit = config.gpgpuRuleGroupSplitEnabled === true;
+  const ruleLiveOptions = {
+    names: simZonePlan.hasFeedback ? simZonePlan.names : config.gpgpuAttrNames,
+    names2: config.gpgpuAttrNames2,
+    groupDefs: ruleLiveGroupDefs,
+    densityAvailable: true,
+    aggregateBindings,
+    aggregatesAvailable: aggregateBindings.length > 0,
+    groupSplit: ruleGroupSplit,
+  };
   const ruleLiveFragment = buildRuleEvalFragment(
     ruleLiveRules,
-    {
-      names: simZonePlan.hasFeedback ? simZonePlan.names : config.gpgpuAttrNames,
-      names2: config.gpgpuAttrNames2,
-      groupDefs: ruleLiveGroupDefs,
-      densityAvailable: true,
-      aggregateBindings,
-      aggregatesAvailable: aggregateBindings.length > 0,
-    },
+    ruleLiveOptions,
   );
+  const ruleLiveMemberFragment = buildRuleEvalMemberFragment(ruleLiveRules, ruleLiveOptions);
   const ruleLiveInterval = resolveAttrDynInterval(config.gpgpuRuleEvalInterval);
   // Same-evaluation designation (stage 5 slice S5 follow-up,
   // branch E): while a designated rule is live in the effective
@@ -4079,6 +4105,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       names2: config.gpgpuAttrNames2,
       groupDefs: ruleLiveGroupDefs,
       densityAvailable: true,
+      groupSplit: ruleGroupSplit,
     }).twoPhase
     : false;
   // CGROUP-C4-RULE-HOLD-STATIC: the dependency classification
@@ -4118,6 +4145,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       densityAvailable: true,
       aggregateBindings,
       aggregatesAvailable: aggregateBindings.length > 0,
+      groupSplit: ruleGroupSplit,
     }),
     {
       names: config.gpgpuAttrNames,
@@ -4155,8 +4183,9 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // pre-edit fragment. Placement follows mergedSignature's
   // convention: right after the predation ingredients.
   const ruleLiveSignature = ruleLiveFragment
-    ? `rep|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${ruleLiveInterval}|${texSize}|merged${mergedPlan?.stripRows ?? 0}${ruleLiveTwoPhase ? '|x2' : ''}|agg:${aggregateBindingsSignature}` + (ruleLiveHoldSafe ? '|hold' : '')
+    ? `rep|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${ruleLiveInterval}|${texSize}|merged${mergedPlan?.stripRows ?? 0}${ruleLiveTwoPhase ? '|x2' : ''}|agg:${aggregateBindingsSignature}` + (ruleLiveHoldSafe ? '|hold' : '') + (ruleGroupSplit ? '|split' : '')
     : '';
+  const respawnRef = useRef<RespawnSignal | null>(null);
   const ruleEvalPassRef = useRef<GpgpuRuleEvalPass | null>(null);
   const ruleEvalSignatureRef = useRef('');
   const ruleEvalTextureRef = useRef<THREE.Texture | null>(null);
@@ -4258,22 +4287,24 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // texSize term. One pass per chain level; the lifecycle is
   // below with the REP's, the evaluations run inside the Aux
   // block after each level's passes.
+  const auxRepOptions = {
+    names: config.gpgpuAttrNames,
+    names2: config.gpgpuAttrNames2,
+    groupDefs: ruleLiveGroupDefs,
+    groupSplit: ruleGroupSplit,
+  };
   const auxRepFragment = auxRulesEnabled(config)
-    ? buildAuxRuleEvalFragment(
-      ruleLiveRules,
-      {
-        names: config.gpgpuAttrNames,
-        names2: config.gpgpuAttrNames2,
-        groupDefs: ruleLiveGroupDefs,
-      },
-    )
+    ? buildAuxRuleEvalFragment(ruleLiveRules, auxRepOptions)
+    : null;
+  const auxRepMemberFragment = auxRepFragment
+    ? buildAuxRuleEvalMemberFragment(ruleLiveRules, auxRepOptions)
     : null;
   // FIX-RULELIVE-SIGNATURE-LIFECYCLE: the Aux fragment is
   // built from the same lifecycle-merged list (its set-state
   // / set-group subset), so the lifecycle document rides
   // this signature too (see ruleLiveSignature above).
   const auxRepSignature = auxRepFragment
-    ? `auxrep|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${ruleLiveInterval}`
+    ? `auxrep|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${ruleLiveInterval}${ruleGroupSplit ? '|split' : ''}`
     : '';
   const auxRepPassRef = useRef<GpgpuRuleEvalPass | null>(null);
   const aux2RepPassRef = useRef<GpgpuRuleEvalPass | null>(null);
@@ -4320,6 +4351,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       // (and, since defect F, the fx pass).
       aggregateBindings,
       aggregatesAvailable: aggregateBindings.length > 0,
+      groupSplit: ruleGroupSplit,
     },
   );
   // FIX-RULELIVE-SIGNATURE-LIFECYCLE: the attribute-write
@@ -4327,7 +4359,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // (its set-attr subset), so the lifecycle document rides
   // this signature too (see ruleLiveSignature above).
   const ruleAttrWriteSignature = ruleAttrWriteFragment
-    ? `raw|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${texSize}|agg:${aggregateBindingsSignature}`
+    ? `raw|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${texSize}|agg:${aggregateBindingsSignature}` + (ruleGroupSplit ? '|split' : '')
     : '';
   const ruleAttrWritePassRef = useRef<GpgpuAttrDynPass | null>(null);
   const ruleAttrWriteSignatureRef = useRef('');
@@ -4360,7 +4392,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   // lifecycle document rides this signature too (see
   // ruleLiveSignature above).
   const ruleVelFxSignature = ruleVelFxFragments && ruleVelFxStands
-    ? `fxv|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${texSize}|agg:${aggregateBindingsSignature}` + (ruleLiveHoldSafe ? '|hold' : '')
+    ? `fxv|${config.gpgpuParticleRulesLive ?? ''}|${config.gpgpuPredationEnabled ? 1 : 0}|${config.gpgpuPredationOutcome}|${config.gpgpuPredationBirth ? 1 : 0}|${config.gpgpuPredationStrike}|${config.gpgpuPredationStrikeFrames}|${config.gpgpuPredationGraceSeconds}|${config.gpgpuLifecycle ?? ''}|${config.gpgpuGroupsData ?? ''}|${normalizeAttrNames(config.gpgpuAttrNames).join(',')}|${normalizeAttrNames2(config.gpgpuAttrNames2).join(',')}|${texSize}|agg:${aggregateBindingsSignature}` + (ruleLiveHoldSafe ? '|hold' : '') + (ruleGroupSplit ? '|split' : '')
     : '';
   const ruleVelFxPassRef = useRef<GpgpuRuleVelEffectsPass | null>(null);
   const ruleVelFxSignatureRef = useRef('');
@@ -4397,6 +4429,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       names2: config.gpgpuAttrNames2,
       groupDefs: ruleLiveGroupDefs,
       densityAvailable: true,
+      groupSplit: ruleGroupSplit,
     },
   ).some((c) => c.route === 'live' && c.rule.action.type === 'fracture');
   const ruleFractureReadbackRef = useRef<Float32Array | null>(null);
@@ -4460,6 +4493,8 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   const shineDensityPointsRef = useRef<THREE.Points | null>(null);
 
   useEffect(() => () => {
+    respawnRef.current?.dispose();
+    respawnRef.current = null;
     attrDynPassRef.current?.dispose();
     attrDynPassRef.current = null;
     attrFeedbackPassRef.current?.dispose();
@@ -4597,6 +4632,64 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     webgpuPosTexRef,
     webgpuPingIsARef,
   } = runtime;
+
+  // The bridge is registered once. Resolve the current runtime and targets
+  // only after a successful particle + solver restore, including re-apply.
+  resetCheckpointLiveState.current = (time) => {
+    for (const ref of [
+      ruleEvalPassRef, auxRepPassRef, aux2RepPassRef, aux3RepPassRef,
+      ruleVelFxPassRef, ruleAttrWritePassRef, contactPassRef, predHoldPassRef,
+      attrDynPassRef, attrFeedbackPassRef, attrMappingPassRef, attrChainPassRef,
+      attrDensityPassRef, respawnRef, stickPassRef,
+    ]) {
+      ref.current?.dispose();
+      ref.current = null;
+    }
+    for (const ref of [
+      ruleEvalSignatureRef, auxRepSignatureRef, ruleVelFxSignatureRef, ruleAttrWriteSignatureRef,
+      contactSignatureRef, predHoldSignatureRef, predationSignatureRef, stickSignatureRef,
+      attrDynSignatureRef, attrFeedbackSignatureRef, attrMappingSignatureRef, attrChainSignatureRef,
+      splitKillKeyRef,
+    ]) ref.current = '';
+    for (const ref of [
+      ruleEvalFrameRef, auxRepFrameRef, ruleVelFxFrameRef, attrDensityFrameRef,
+      attrDynFrameRef, attrFeedbackFrameRef, attrMappingFrameRef, attrChainFrameRef,
+      attrStage1SeqRef, attrChainSeqRef,
+    ]) ref.current = 0;
+    for (const ref of [
+      ruleEvalTextureRef, ruleVelFxTextureRef, ruleAttrWriteTextureRef, attrDensityTextureRef,
+      attrDynTextureRef, attrFeedbackTextureRef, attrMappingTextureRef, attrChainTextureRef,
+      ruleHoldStampRef, ruleFxHoldStampRef, mergedBlitRef,
+      specPendingFeedbackRef, specPendingDynRef, specPrevRecordRef,
+      ruleFractureReadbackRef, splitKillReadbackRef, spawnKinSupplyRef,
+    ]) ref.current = null;
+    resetSpeculationState();
+    attrDynHoldRef.current = { bake: null, src2: null };
+    attrChainHoldRef.current = { seq: -1, input: null, src2: null };
+    attrMappingHoldRef.current = { seq: -1, input: null, src2: null };
+    predationActivationRef.current = time;
+    // A saved run has no restarted spawn epoch or envelope accumulator.
+    // The next gate uses the restored clock and a fresh config snapshot.
+    spawnEpochStartRef.current = 0;
+    spawnEpochInitRef.current = false;
+    spawnEpochSnapshotRef.current = null;
+    spawnEnvClockRef.current = 0;
+    const aggregate = aggregateSupplyRef.current;
+    aggregate.signature = '';
+    aggregate.evalCount = 0;
+    aggregate.positions = aggregate.posRgba = null;
+    aggregate.vectors.forEach(v => v.set(0, 0, 0, 1));
+    spawnKinDriveRef.current?.posTex.dispose();
+    spawnKinDriveRef.current?.velTex.dispose();
+    spawnKinDriveRef.current = null;
+    splitKillTexRef.current?.dispose();
+    splitKillTexRef.current = null;
+    runtime.resetLiveFracture();
+    clearLiveTargets(gl, [
+      auxLineageRtRef.current, aux2LineageRtRef.current, aux3LineageRtRef.current,
+      auxInheritRtRef.current, aux2InheritRtRef.current, aux3InheritRtRef.current,
+    ]);
+  };
 
   // RULE-BIND-WIRE: maintain the bind generation input —
   // the initial positions plus the pristine bake's group
@@ -5445,6 +5538,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           st.evalCount += 1;
       aggregateSupplyRefreshed = true;
     };
+    let consumedRespawn = false;
     if (ruleLiveFragment && !routing.useWebGPU) {
       // Rule attribute-write stage lifecycle, tied to the
       // REP's (Layer 1 WP2 phase B3): built only while a live
@@ -5526,9 +5620,11 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         }
       }
       if (ruleEvalSignatureRef.current !== ruleLiveSignature || !ruleEvalPassRef.current) {
+        respawnRef.current?.dispose();
+        respawnRef.current = ruleLiveFragment.includes('uRespawnTex') ? new RespawnSignal(glCtx, texSize) : null;
         ruleEvalSignatureRef.current = ruleLiveSignature;
         ruleEvalPassRef.current?.dispose();
-        ruleEvalPassRef.current = new GpgpuRuleEvalPass(texSize, ruleLiveFragment, mergedPlan?.stripRows ?? 0);
+        ruleEvalPassRef.current = new GpgpuRuleEvalPass(texSize, ruleLiveFragment, mergedPlan?.stripRows ?? 0, ruleLiveMemberFragment);
         ruleEvalTextureRef.current = null;
         ruleEvalFrameRef.current = 0;
         mergedBlitRef.current = null;
@@ -5585,6 +5681,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
             // Contact supply: the contact pass's latest
             // record (or its zero texture while suppressed),
             // read only when a live condition uses hit/hits.
+            respawnTex: respawnRef.current?.output.texture ?? null,
             hitTex: contactPassRef.current?.texture ?? null,
             // Hold supply: the hold pass's latest record
             // (read only when a live condition uses predhold).
@@ -5625,7 +5722,9 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
             }
           }
           ruleEvalTextureRef.current = ruleEvalPass.run(glCtx, ruleEvalBindings);
+          consumedRespawn = true;
           if (ruleLiveTwoPhase) {
+            ruleEvalBindings.respawnTex = null;
             // Phase 2 of the same evaluation (same-evaluation
             // designation, branch E): the ping-pong has swapped,
             // so this run reads phase 1's output as its
@@ -5635,7 +5734,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
             // and currentTarget are phase 2's, and the
             // fracture readback below therefore reads the
             // final target. The bindings are the step's own,
-            // unchanged: only the carried state differs,
+            // with the pulse consumed and phase 1's carry,
             // exactly as in the CPU twin. The hold pass above
             // is NOT run again — it accumulates once per
             // evaluation regardless of phases.
@@ -5751,6 +5850,8 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       predHoldPassRef.current?.dispose();
       predHoldPassRef.current = null;
       predHoldSignatureRef.current = '';
+      respawnRef.current?.dispose();
+      respawnRef.current = null;
       predationSignatureRef.current = '';
       // The write stage's lifecycle is tied to the REP's:
       // it ends with the live rules too.
@@ -5811,6 +5912,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
             // evaluation above computes — an fx condition
             // reading an aggregate variable reads them here.
             aggData: aggregateBindings.length > 0 ? aggregateSupplyRef.current.vectors : null,
+            respawnTex: respawnRef.current?.output.texture ?? null,
             hitTex: contactPassRef.current?.texture ?? null,
             holdTex: predHoldPassRef.current?.texture ?? null,
             sdf: {
@@ -5827,7 +5929,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
               activationTime: predationActivationRef.current,
             },
             time: timeRef.current,
-          }, ruleEvalTextureRef.current);
+          }, ruleEvalTextureRef.current, ruleEvalPassRef.current?.memberTexture ?? null);
           ruleFxHoldStampRef.current = ruleHoldStamp;
         }
         ruleVelFxTexture = ruleVelFxTextureRef.current;
@@ -5858,12 +5960,13 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     // seed writes of the same frame are already in the read
     // target, so a newborn's seeded state is the state its
     // first evaluation reads.
+    if (consumedRespawn && respawnRef.current) clearLiveTargets(glCtx, [respawnRef.current.output]);
     if (auxRepFragment && !routing.useWebGPU) {
       if (auxRepSignatureRef.current !== auxRepSignature || !auxRepPassRef.current) {
         auxRepSignatureRef.current = auxRepSignature;
         for (const ref of [auxRepPassRef, aux2RepPassRef, aux3RepPassRef]) {
           ref.current?.dispose();
-          ref.current = new GpgpuRuleEvalPass(AUX_TEX_SIZE, auxRepFragment);
+          ref.current = new GpgpuRuleEvalPass(AUX_TEX_SIZE, auxRepFragment, 0, auxRepMemberFragment);
           ref.current.reset(glCtx);
         }
         auxRepFrameRef.current = 0;
@@ -6017,6 +6120,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         simScene,
         simCamera,
         stacks: replicaStacks,
+        respawn: respawnRef.current,
         mergedPosOut: posOut,
         mergedVelOut: velOut,
         mergeMat: replicaMergeMat,
@@ -6413,6 +6517,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         velIn,
         velOut,
         velSimMat,
+        respawn: respawnRef.current,
         posSimMat,
         initPosTex: initPosTexRef.current,
         attrTex: consumerAttrTex,
@@ -6911,6 +7016,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           pyroAdvectSpeciesMat,
           pyroSpeciesUpdateMat,
           pyroShapeVelMat,
+          pyroUprezMat,
           pyroDivergenceMat,
           pyroJacobiMat,
           pyroSubtractMat,
@@ -7041,9 +7147,19 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
     if (pyroFeedRef) {
       const feedTargets = pyroGridRef.current;
       if (!routing.useWebGPU && config.gpgpuPyroGridEnabled && feedTargets && feedTargets.framesStepped > 0) {
+        // Uprez (U7-4 V9): while the uprez key is on and the
+        // set carries the fine target, the feed publishes the
+        // fine field — fog and raymarch both read the feed, so
+        // the detail shows on both paths (V9-7). Off, or at a
+        // resolution with no step up, the feed publishes the
+        // solved coarse field exactly as shipped (G-1).
+        const uprezTexture = config.gpgpuPyroUprezEnabled
+          ? pyroGridUprezScalarTexture(feedTargets)
+          : null;
+        const uprezResolution = uprezTexture ? feedTargets.uprezResolution : 0;
         pyroFeedRef.current = {
-          texture: pyroGridCurrentScalarTexture(feedTargets),
-          resolution: feedTargets.resolution,
+          texture: uprezTexture ?? pyroGridCurrentScalarTexture(feedTargets),
+          resolution: uprezResolution > 0 ? uprezResolution : feedTargets.resolution,
           floatLinear: feedTargets.floatLinear,
         };
       } else if (pyroFeedRef.current.texture) {
@@ -7058,6 +7174,23 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       !routing.useWebGPU && config.gpgpuPyroGridEnabled ? pyroGridRef.current : null,
       { halfExtent: simConfig.gpgpuBounceRadius, timeSeconds: timeRef.current },
     ));
+
+    // Flipbook export (U7-4 V11): while a flipbook session is
+    // collecting, take one frame per stepsPerFrame steps from
+    // the same readback, shaded with the volume system's own
+    // resolved settings. No session, no readback — the call
+    // returns at once and nothing else changes.
+    servePyroFlipbookRequests(() => capturePyroVolume(
+      glCtx,
+      !routing.useWebGPU && config.gpgpuPyroGridEnabled ? pyroGridRef.current : null,
+      { halfExtent: simConfig.gpgpuBounceRadius, timeSeconds: timeRef.current },
+    ), dt, () => ({
+      densityScale: clampPyroVolumeDensity(config.gpgpuPyroVolumeDensity),
+      phaseG: config.gpgpuPyroVolumePhaseG,
+      multiScatter: config.gpgpuPyroVolumeMultiScatter,
+      shadowSteps: clampPyroVolumeShadowSteps(config.gpgpuPyroVolumeShadowSteps),
+      lightDir: normalizeLightDir(config.gpgpuLightDirX, config.gpgpuLightDirY, config.gpgpuLightDirZ),
+    }));
 
     // Whitewater (Phase BC, WebGL path only — the WebGPU compute
     // backend has no foam pool, and its draw material simply never
@@ -7307,7 +7440,15 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
         // frame's birth snapshots into the level's Aux REP
         // read target, right after the lineage write.
         repSeed: auxRepPassRef.current
-          ? { target: auxRepPassRef.current.readTarget, mat: auxRepSeedMat, mainRepTex: ruleLiveTexture }
+          ? {
+            memberMat: auxRepPassRef.current.memberSeedMaterial(auxRepSeedMat),
+            target: auxRepPassRef.current.readTarget, mat: auxRepSeedMat,
+            mainRepTex: ruleLiveTexture,
+            // U7-7 P-3: the child enters the parent's group.
+            member: auxRepPassRef.current.memberReadTarget
+              ? { target: auxRepPassRef.current.memberReadTarget, mainMemberTex: ruleEvalPassRef.current?.memberTexture ?? null }
+              : null,
+          }
           : null,
       });
       endWebGL2Span();
@@ -7405,7 +7546,14 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
           // state propagates from level 1's lineage texture,
           // exactly as this level's lineage write reads it.
           repSeed: aux2RepPassRef.current && auxLineageRtRef.current
-            ? { target: aux2RepPassRef.current.readTarget, mat: auxChainRepSeedMat, srcLineageTex: auxLineageRtRef.current.texture }
+            ? {
+              memberMat: aux2RepPassRef.current.memberSeedMaterial(auxChainRepSeedMat),
+              target: aux2RepPassRef.current.readTarget, mat: auxChainRepSeedMat,
+              srcLineageTex: auxLineageRtRef.current.texture,
+              member: aux2RepPassRef.current.memberReadTarget
+                ? { target: aux2RepPassRef.current.memberReadTarget, srcMemberTex: auxRepPassRef.current?.memberTexture ?? null }
+                : null,
+            }
             : null,
         });
         endWebGL2Span();
@@ -7477,7 +7625,14 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
             // Aux REP seed (GS-03 gap 1, stage B): the seed
             // state propagates from level 2's lineage texture.
             repSeed: aux3RepPassRef.current && aux2LineageRtRef.current
-              ? { target: aux3RepPassRef.current.readTarget, mat: auxChainRepSeedMat, srcLineageTex: aux2LineageRtRef.current.texture }
+              ? {
+                memberMat: aux3RepPassRef.current.memberSeedMaterial(auxChainRepSeedMat),
+                target: aux3RepPassRef.current.readTarget, mat: auxChainRepSeedMat,
+                srcLineageTex: aux2LineageRtRef.current.texture,
+                member: aux3RepPassRef.current.memberReadTarget
+                  ? { target: aux3RepPassRef.current.memberReadTarget, srcMemberTex: aux2RepPassRef.current?.memberTexture ?? null }
+                  : null,
+              }
               : null,
           });
           endWebGL2Span();
@@ -7703,6 +7858,25 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       capture.requested = false;
     }
 
+    // Surface paint (U7-7 B, row 3): hand this frame's positions
+    // to the selected receiving surface. Main scene only, and
+    // nothing is read back while the keys are off.
+    if (stateCacheFrameProviderEnabled && surfacePaintFeedActive(config) && !routing.useWebGPU) {
+      surfacePaintFeedRef.current ??= new SurfacePaintParticleFeed();
+      surfacePaintFeedRef.current.run({
+        config,
+        gl: glCtx,
+        target: posOut,
+        texSize,
+        anchor: surfacePaintAnchorRef.current,
+        offsetZ: config.gpgpuAttractorEnabled && config.gpgpuAttractorSpaceMode === 'ring' ? -ATTRACTOR_RING_Z_SHIFT : 0,
+        dt,
+        restarted: flipReseeded || spawnEpochChanged,
+      });
+    } else {
+      surfacePaintFeedRef.current = null;
+    }
+
     // Stage-4 gate fix round 2: publish the same output targets
     // for the motion-blur velocity capture (lib/motionBlur.ts's
     // sim frame store). The capture reads the sim's own targets
@@ -7897,6 +8071,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
       velSimMat,
       drawGeo,
       streakGeo,
+      streakletGeo: pointCloudAtlasAssets ? null : streakletGeo,
     });
 
     // Splat distance LOD (plan (3) unit S4): publish the
@@ -8290,6 +8465,7 @@ export const GpgpuSystem: FC<GpgpuSystemProps> = React.memo(({ audioRef, config,
   return (
     <>
       <GpgpuRenderOutputs config={config} assets={assets} />
+      {surfacePaintFeedActive(config) && <group ref={surfacePaintAnchorRef} />}
       {config.gpgpuFieldGlyphEnabled && (
         <GpgpuFieldGlyphs config={config} timeRef={timeRef} />
       )}

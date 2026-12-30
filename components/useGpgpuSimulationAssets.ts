@@ -92,6 +92,7 @@ import {
   PYRO_GRID_JACOBI_FRAG,
   PYRO_GRID_SCALAR_UPDATE_FRAG,
   PYRO_GRID_SHAPE_VEL_FRAG,
+  PYRO_GRID_UPREZ_FRAG,
   PYRO_GRID_SPECIES_UPDATE_FRAG,
   PYRO_GRID_SUBTRACT_FRAG,
   PYRO_GRID_VORTICITY_FORCE_FRAG,
@@ -2538,6 +2539,24 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     },
     vertexShader: SIM_VERT, fragmentShader: PYRO_GRID_SHAPE_VEL_FRAG,
   }), []);
+  // Uprez (U7-4 V9): the post-solve detail stage (transfer +
+  // procedural detail onto the fine atlas). The common uniforms
+  // describe the FINE atlas here; the coarse set describes the
+  // solved field's atlas. The pass runner fills both per step.
+  const pyroUprezMat = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      ...pyroCommonUniforms(),
+      uScalarIn: { value: null },
+      uDetailMeanIn: { value: null },
+      uStrength: { value: 0.5 },
+      uSeed: { value: 0 },
+      uCoarseN: { value: 1 },
+      uCoarseAtlasSize: { value: new THREE.Vector2(1, 1) },
+      uCoarseAtlasTiles: { value: new THREE.Vector2(1, 1) },
+      uCoarseManualTrilinear: { value: false },
+    },
+    vertexShader: SIM_VERT, fragmentShader: PYRO_GRID_UPREZ_FRAG,
+  }), []);
   const pyroDivergenceMat = useMemo(() => new THREE.ShaderMaterial({
     uniforms: {
       ...pyroCommonUniforms(),
@@ -3484,6 +3503,7 @@ export function useGpgpuSimulationAssets({ config, texSize, simScene, simGeo }: 
     pyroAdvectSpeciesMat,
     pyroSpeciesUpdateMat,
     pyroShapeVelMat,
+    pyroUprezMat,
     pyroDivergenceMat,
     pyroJacobiMat,
     pyroSubtractMat,

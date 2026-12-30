@@ -145,8 +145,11 @@ export function pyroGridCellUv(
 // U2-5: the velocity shaping pass inserts one more pass after
 // the forces, but only on steps where the shaping list is
 // active — the count follows the step.
-export function pyroGridPassCount(jacobiIterations: number, vorticity = false, species = false, shaping = false): number {
-  return 6 + Math.max(0, Math.floor(jacobiIterations)) + (vorticity ? 2 : 0) + (species ? 2 : 0) + (shaping ? 1 : 0);
+// U7-4 V9: the uprez detail stage inserts one more pass after
+// the solver, but only on steps where the uprez key is on and
+// the resolution has a step up — the count follows the step.
+export function pyroGridPassCount(jacobiIterations: number, vorticity = false, species = false, shaping = false, uprez = false): number {
+  return 6 + Math.max(0, Math.floor(jacobiIterations)) + (vorticity ? 2 : 0) + (species ? 2 : 0) + (shaping ? 1 : 0) + (uprez ? 1 : 0);
 }
 
 export const PYRO_GRID_JACOBI_DEFAULT = 16;

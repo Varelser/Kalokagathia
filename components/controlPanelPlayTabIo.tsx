@@ -8,6 +8,7 @@ import { MIDI_CLOCK_DIVISIONS, MidiClockTracker, SEQUENCE_SYNC_SOURCES, loadMidi
 import { INITIAL_LINK_STATE, LinkSyncClient, type LinkBridgeState } from '../lib/linkSync';
 import { MidiOutputEngine, loadMidiOutputSettings, saveMidiOutputSettings, type MidiOutputPortLike, type MidiOutputSettings } from '../lib/midiOutput';
 import { DEFAULT_OSC_BRIDGE_URL, describeOscTarget, isValidOscAddress, loadOscAssignments, oscValueToRatio, resolveOscAssignment, saveOscAssignments, scaleOscValue, type OscAssignment, type OscTarget } from '../lib/oscControl';
+import { noteNamedSignal } from '../lib/namedSignals';
 import { type BridgeAssignment } from '../lib/bridgeProtocol';
 import { Ki11BridgeClient, getKi11AssignmentsState, getKi11BridgeUrl, meshConfigKeyForTarget, subscribeKi11Assignments, subscribeKi11BridgeUrl, type Ki11BridgeState } from '../lib/ki11Bridge';
 import { MESH_OBJ_TEXT_MAX_CHARS } from '../lib/csgMeshImport';
@@ -1176,6 +1177,10 @@ export const OscSection: React.FC<{
     (address: string, args: unknown[]) => {
       const numeric = args.find((arg): arg is number => typeof arg === 'number');
       setLastEvent(numeric !== undefined ? `${address} = ${numeric}` : `${address} (${args.length} args)`);
+      // U7-7 E stage 2: every numeric message also feeds the named
+      // signal store the modulation engine reads by address. The
+      // assignment path below is independent of it.
+      if (numeric !== undefined) noteNamedSignal(address, numeric);
       const learnTarget = learnTargetRef.current;
       if (learnTarget) {
         learnTargetRef.current = null;

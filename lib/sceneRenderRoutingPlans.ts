@@ -1,3 +1,4 @@
+import { isPointFamilyGeomMode, pointFamilyDraws } from './gpgpuParticleType';
 import type { ParticleConfig } from '../types';
 import { trailHistoryActive } from './trailAux';
 import type { ProceduralSystemId } from './proceduralModeRegistry';
@@ -64,11 +65,13 @@ export function doesGpgpuRouteRenderCore(route: GpgpuExecutionRoute | undefined)
 }
 
 export function doesGpgpuRouteRenderPointSprites(route: GpgpuExecutionRoute | undefined, config: ParticleConfig): boolean {
-  return Boolean(route?.enabled && config.gpgpuGeomMode === 'point');
+  // The streaklet type is a points draw too; at size 0 it draws
+  // nothing, so nothing is mounted (lib/gpgpuParticleType.ts).
+  return Boolean(route?.enabled && pointFamilyDraws(config));
 }
 
 export function doesGpgpuRouteRenderInstancedSolids(route: GpgpuExecutionRoute | undefined, config: ParticleConfig): boolean {
-  return Boolean(route?.enabled && config.gpgpuGeomMode !== 'point');
+  return Boolean(route?.enabled && !isPointFamilyGeomMode(config.gpgpuGeomMode));
 }
 
 export function doesGpgpuRouteRenderTrailPoints(route: GpgpuExecutionRoute | undefined, config: ParticleConfig): boolean {

@@ -1665,6 +1665,13 @@ export const GlobalDisplayGpgpuForcesCoreSection: React.FC<GlobalDisplayEffectsS
           <Slider label={t('global.gpgpuForcesCore.pyroFuelRate')} value={config.gpgpuPyroFuelRate} min={0} max={2} step={0.05} onChange={(v) => updateConfig('gpgpuPyroFuelRate', v)} />
           <Slider label={t('global.gpgpuForcesCore.pyroRadiativeCooling')} value={config.gpgpuPyroRadiativeCooling} min={0} max={4} step={0.05} onChange={(v) => updateConfig('gpgpuPyroRadiativeCooling', v)} />
           <Toggle label={t('global.gpgpuForcesCore.pyroSpecies')} value={config.gpgpuPyroSpeciesEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuPyroSpeciesEnabled', v)} />
+          <Toggle label={t('global.gpgpuForcesCore.pyroUprez')} value={config.gpgpuPyroUprezEnabled} options={[{ label: 'On', val: true }, { label: 'Off', val: false }]} onChange={(v) => updateConfig('gpgpuPyroUprezEnabled', v)} />
+          {config.gpgpuPyroUprezEnabled && (
+            <>
+              <Slider label={t('global.gpgpuForcesCore.pyroUprezStrength')} value={config.gpgpuPyroUprezStrength} min={0} max={1} step={0.01} onChange={(v) => updateConfig('gpgpuPyroUprezStrength', v)} />
+              <Slider label={t('global.gpgpuForcesCore.pyroUprezSeed')} value={config.gpgpuPyroUprezSeed} min={0} max={1023} step={1} onChange={(v) => updateConfig('gpgpuPyroUprezSeed', v)} />
+            </>
+          )}
           <PyroSourcesRow config={config} updateConfig={updateConfig} />
           <Toggle
             label={t('global.gpgpuForcesCore.pyroVolumeRender')}

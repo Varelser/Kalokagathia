@@ -97,6 +97,7 @@ export interface CheckpointFrameSnapshot {
  *  scene at call time (the panel / diag callers never see a
  *  stale config). */
 export interface CheckpointSaveContext {
+  liveRules: boolean;
   route: 'webgl' | 'webgpu';
   seed: number;
   ageMax: number;
@@ -185,6 +186,10 @@ export function checkpointEnvFingerprint(texSize: number): string {
   return fnv1a32Hex(`bake-v21-checkpoint|gpgpuCheckpointBridge|webgl|texSize=${texSize}`);
 }
 
+function liveRefusal(action: '保存' | '復元'): string {
+  return `ライブルールが有効な間はチェックポイントを${action}できません（状態・群・滞在時間は保存形式に含まれません）。捕食・ライフサイクルを含むライブルールを無効にしてから${action}してください。`;
+}
+
 /**
  * The save-side refusal rules (placement sheet §6). Returns
  * the reason to show, or null when the live state is fully
@@ -207,6 +212,7 @@ export function evaluateCheckpointSaveRefusal(ctx: CheckpointSaveContext): strin
   if (ctx.spawnEnvelopeEnabled) {
     return 'スポーンエンベロープが有効な間はチェックポイントを保存できません（エンベロープの蓄積時計はチェックポイント形式に欄がありません）。エンベロープを無効にしてから保存してください。';
   }
+  if (ctx.liveRules) return liveRefusal('保存');
   if (ctx.unextractableAttributes.length > 0) {
     return `有効な属性（${ctx.unextractableAttributes.join('、')}）の状態はチェックポイントに抽出できないため、保存できません。その属性を無効にしてから保存してください。`;
   }
@@ -391,7 +397,7 @@ export type CheckpointRestorePlanResult =
  */
 export function planCheckpointRestore(
   ckpt: BakeV21Checkpoint,
-  env: { texSize: number; route: 'webgl' | 'webgpu' },
+  env: { texSize: number; liveRules?: boolean; route: 'webgl' | 'webgpu' },
 ): CheckpointRestorePlanResult {
   if (env.route === 'webgpu') {
     return {
@@ -399,6 +405,7 @@ export function planCheckpointRestore(
       error: 'WebGPU 経路ではチェックポイントの復元は未対応です（WebGPU 側の状態はベイクから別途シードされるため、WebGL 側への書き込みでは再開できません）。WebGL 経路に切り替えてお試しください。',
     };
   }
+  if (env.liveRules) return { ok: false, error: liveRefusal('復元') };
   const count = env.texSize * env.texSize;
   const { particles } = ckpt;
   if (
@@ -651,9 +658,10 @@ function restoreCheckpointObject(
     return { ok: false, error: 'シーンがまだ立っていないため、チェックポイントを復元できません。' };
   }
   const texSize = hooks.getTexSize();
+  const context = hooks.getSaveContext();
   const planned = planCheckpointRestore(ckpt, {
     texSize,
-    route: hooks.getSaveContext().route,
+    route: context.route, liveRules: context.liveRules,
   });
   if (!planned.ok) return planned;
   const { plan } = planned;

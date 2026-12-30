@@ -361,7 +361,7 @@ check('7c the chain seed propagates the parent lineage .g',
     && scene.includes('buildAuxRuleEvalFragment(')
     && scene.includes('ruleLiveRules,'));
   check('10g the scene lifecycles three passes with an explicit build-time reset',
-    scene.includes('ref.current = new GpgpuRuleEvalPass(AUX_TEX_SIZE, auxRepFragment);')
+    scene.includes('ref.current = new GpgpuRuleEvalPass(AUX_TEX_SIZE, auxRepFragment, 0, auxRepMemberFragment);') // re-pinned by U7-7 P-3 (state / group split, 2026-12-26): the pass also receives the membership fragment (null in the shared form)
     && scene.includes('ref.current.reset(glCtx);'));
   check('10h the scene hands each level its pass read target as the seed target',
     scene.includes('target: auxRepPassRef.current.readTarget, mat: auxRepSeedMat')

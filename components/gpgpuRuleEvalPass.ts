@@ -44,6 +44,14 @@ import {
  * a consumed action), rebuilt when its signature changes, and
  * disposed otherwise. While no live rule exists the pass never
  * exists and no consumer reads a live mask.
+ *
+ * Unit U7-7 P-3: with a membership fragment (the separated
+ * state / group storage, lib/gpgpuParticleRulesLive.ts
+ * buildRuleEvalMemberFragment) the pass also owns a second
+ * ping-pong pair on the same parity. Each run renders both
+ * fragments against the same previous pair before the parity
+ * flips, so the two storages always describe one evaluation.
+ * Without one, no second pair exists.
  */
 const RULE_EVAL_VERT = /* glsl */ `
 varying vec2 vUv;
@@ -90,6 +98,8 @@ export interface GpgpuRuleEvalBindings {
    *  the fragment declares uHitTex (a live condition reads
    *  `hit` / `hits`). */
   hitTex?: THREE.Texture | null;
+  /** Pending position decisions. Absent on the second evaluation. */
+  respawnTex?: THREE.Texture | null;
   /** Predation hold supply (the hold pass's latest record),
    *  sampled only when the fragment declares uPredHoldTex
    *  (a live condition reads `predhold`, stage 2 B6
@@ -204,6 +214,12 @@ let nextRuleEvalAccountSeq = 1;
 export class GpgpuRuleEvalPass {
   private rtA: THREE.WebGLRenderTarget;
   private rtB: THREE.WebGLRenderTarget;
+  /** U7-7 P-3: the membership pair, texSize square (the
+   *  merged supply's strip never applies to it). Null in
+   *  the shared form. */
+  private memberA: THREE.WebGLRenderTarget | null = null;
+  private memberB: THREE.WebGLRenderTarget | null = null;
+  private memberMat: THREE.ShaderMaterial | null = null;
   private mat: THREE.ShaderMaterial;
   private initMat: THREE.ShaderMaterial;
   private blitMat: THREE.ShaderMaterial | null = null;
@@ -227,7 +243,7 @@ export class GpgpuRuleEvalPass {
   private readonly accountIdA: string;
   private readonly accountIdB: string;
 
-  constructor(texSize: number, fragmentShader: string, stripRows = 0) {
+  constructor(texSize: number, fragmentShader: string, stripRows = 0, memberFragment: string | null = null) {
     this.texSize = texSize;
     this.stripRows = stripRows;
     const totalHeight = texSize + stripRows;
@@ -270,6 +286,10 @@ export class GpgpuRuleEvalPass {
         uAggData: {
           value: Array.from({ length: 16 }, () => new THREE.Vector4()),
         },
+        ...(fragmentShader.includes('uRespawnTex') ? {
+          uRespawnTex: { value: null as THREE.Texture | null },
+          uRespawnEnabled: { value: 0 },
+        } : {}),
         uHitTex: { value: null as THREE.Texture | null },
         uPredHoldTex: { value: null as THREE.Texture | null },
         uPredActivationTime: { value: 0 },
@@ -290,6 +310,24 @@ export class GpgpuRuleEvalPass {
       depthTest: false,
       depthWrite: false,
     });
+    if (memberFragment !== null) {
+      this.memberA = makeTarget(texSize, texSize);
+      this.memberB = makeTarget(texSize, texSize);
+      registerGpuState(`ruleEval${accountSeq}:ma`, 'solver-state', renderTargetBytes(this.memberA));
+      registerGpuState(`ruleEval${accountSeq}:mb`, 'solver-state', renderTargetBytes(this.memberB));
+      this.mat.uniforms.uMemberPrevTex = { value: null as THREE.Texture | null };
+      this.mat.uniforms.uPrevYScale = { value: texSize / totalHeight };
+      // One uniform object serves both materials: the two
+      // fragments evaluate the same rules over the same
+      // bindings.
+      this.memberMat = new THREE.ShaderMaterial({
+        vertexShader: RULE_EVAL_VERT,
+        fragmentShader: memberFragment,
+        depthTest: false,
+        depthWrite: false,
+      });
+      this.memberMat.uniforms = this.mat.uniforms;
+    }
     this.initMat = new THREE.ShaderMaterial({
       uniforms: {},
       vertexShader: RULE_EVAL_VERT,
@@ -316,6 +354,10 @@ export class GpgpuRuleEvalPass {
   reset(gl: THREE.WebGLRenderer): void {
     this.renderTo(gl, this.rtA, this.initMat);
     this.renderTo(gl, this.rtB, this.initMat);
+    if (this.memberA && this.memberB) {
+      this.renderTo(gl, this.memberA, this.initMat);
+      this.renderTo(gl, this.memberB, this.initMat);
+    }
     this.pingA = true;
     this.initialised = true;
   }
@@ -377,6 +419,10 @@ export class GpgpuRuleEvalPass {
         else target[i].set(0, 0, 0, 0);
       }
     }
+    if (u.uRespawnTex) {
+      u.uRespawnTex.value = bindings.respawnTex ?? null;
+      u.uRespawnEnabled.value = bindings.respawnTex ? 1 : 0;
+    }
     u.uHitTex.value = bindings.hitTex ?? null;
     u.uPredHoldTex.value = bindings.holdTex ?? null;
     if (bindings.sdf) {
@@ -396,6 +442,10 @@ export class GpgpuRuleEvalPass {
     }
     u.uPrevTex.value = read.texture;
     u.uTime.value = bindings.time;
+    if (this.memberMat && this.memberA && this.memberB) {
+      u.uMemberPrevTex.value = (this.pingA ? this.memberA : this.memberB).texture;
+      this.renderTo(gl, this.pingA ? this.memberB : this.memberA, this.memberMat);
+    }
     this.renderTo(gl, write, this.mat);
     this.pingA = !this.pingA;
     this.lastWrite = write;
@@ -433,7 +483,51 @@ export class GpgpuRuleEvalPass {
     return this.pingA ? this.rtA : this.rtB;
   }
 
+  /** U7-7 P-3: the membership texture of the latest run —
+   *  currentTarget's counterpart (null in the shared form
+   *  and before any run). */
+  get memberTexture(): THREE.Texture | null {
+    if (!this.lastWrite) return null;
+    return (this.lastWrite === this.rtA ? this.memberA : this.memberB)?.texture ?? null;
+  }
+
+  /** U7-7 P-3: readTarget's counterpart — where the Aux
+   *  membership seed lands. Null in the shared form. */
+  get memberReadTarget(): THREE.WebGLRenderTarget | null {
+    return this.pingA ? this.memberA : this.memberB;
+  }
+
+  private birthMaterial?: THREE.ShaderMaterial;
+
+  // Only the membership seed carries the child's birth time. Reuse the
+  // event code and current uniforms, including the parent's current group.
+  memberSeedMaterial(seed: THREE.ShaderMaterial): THREE.ShaderMaterial {
+    if (!this.memberMat?.fragmentShader.includes('simStateAge')) return seed;
+    if (!this.birthMaterial || this.birthMaterial.userData.source !== seed.uuid) {
+      this.birthMaterial?.dispose();
+      this.birthMaterial = new THREE.ShaderMaterial({
+        uniforms: seed.uniforms,
+        vertexShader: seed.vertexShader,
+        fragmentShader: seed.fragmentShader.replace(
+          /vec4\(24351\.0, (parentRepG|parentLineage\.g), 0\.0, 0\.0\)/,
+          'vec4(24351.0, $1, uTime, 1.0)',
+        ),
+        depthTest: false, depthWrite: false,
+      });
+      this.birthMaterial.userData.source = seed.uuid;
+    }
+    return this.birthMaterial;
+  }
+
   dispose(): void {
+    this.birthMaterial?.dispose();
+    if (this.memberA && this.memberB) {
+      this.memberA.dispose();
+      this.memberB.dispose();
+      unregisterGpuState(this.accountIdA.replace(/:a$/, ':ma'));
+      unregisterGpuState(this.accountIdB.replace(/:b$/, ':mb'));
+      this.memberMat?.dispose();
+    }
     this.rtA.dispose();
     this.rtB.dispose();
     unregisterGpuState(this.accountIdA);

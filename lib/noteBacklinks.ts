@@ -129,6 +129,9 @@ export const NOTE_LINK_BY_KEY: Record<string, string> = {
   gpgpuSphRestDensity: '834426fb-9b34-47d1-a93f-68d5848a635a', // GPGPUの力と振る舞い
   gpgpuSphViscosity: '834426fb-9b34-47d1-a93f-68d5848a635a', // GPGPUの力と振る舞い
   gpgpuSpringStrength: '834426fb-9b34-47d1-a93f-68d5848a635a', // GPGPUの力と振る舞い
+  gpgpuStreakletCount: 'cc1b3b56-b10c-410c-a906-a2c392ab7c46', // 描画様式（点・線・トレイル・リボン・チューブ）
+  gpgpuStreakletSize: 'cc1b3b56-b10c-410c-a906-a2c392ab7c46', // 描画様式（点・線・トレイル・リボン・チューブ）
+  gpgpuStreakletSeed: 'cc1b3b56-b10c-410c-a906-a2c392ab7c46', // 描画様式（点・線・トレイル・リボン・チューブ）
   gpgpuStreakLength: 'cc1b3b56-b10c-410c-a906-a2c392ab7c46', // 描画様式（点・線・トレイル・リボン・チューブ）
   gpgpuStreakOpacity: 'cc1b3b56-b10c-410c-a906-a2c392ab7c46', // 描画様式（点・線・トレイル・リボン・チューブ）
   gpgpuTrailFade: 'cc1b3b56-b10c-410c-a906-a2c392ab7c46', // 描画様式（点・線・トレイル・リボン・チューブ）

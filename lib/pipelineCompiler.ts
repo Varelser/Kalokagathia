@@ -103,6 +103,7 @@ import {
   type PipelineSimCompositionResult,
 } from './pipelineSimComposition';
 import {
+  liveGroupReadVarName,
   liveRuleConditionVariables,
   liveRuleStateScope,
   validateLiveParticleRule,
@@ -513,8 +514,9 @@ export function synthesizePipelineCondition(
     case 'data-match':
       // Not representable in the condition grammar:
       // group-is names a group membership (no condition
-      // variable carries it — S-5 keeps group storage
-      // independent of the state the grammar reads), prev
+      // variable carries it in the shared storage; while the
+      // separated storage stands lowerGroupIsNodes has given
+      // the node its group-read text above), prev
       // names a previous value (no read-back exists
       // outside the state snapshot), data-match yields a
       // group of pairs, not a Bool. Report, never drop.
@@ -788,6 +790,29 @@ function compileOpaqueNode(node: PipelineGraphNode, issues: PipelineCompileIssue
 }
 
 /**
+ * U7-7 P-3: give every group-is node of an expanded graph
+ * the condition text the separated storage can evaluate —
+ * the group-read variable of the group it names (its wired
+ * group-def, else params.groupId). synthesizePipelineCondition
+ * then takes it through its ordinary params.expr path. A node
+ * naming no group is left alone and is reported by the
+ * synthesis, as in the shared form.
+ */
+function lowerGroupIsNodes(graph: PipelineGraph): PipelineGraph {
+  if (!graph.nodes.some((node) => node.kind === 'group-is')) return graph;
+  return {
+    ...graph,
+    nodes: graph.nodes.map((node) => {
+      if (node.kind !== 'group-is' || typeof node.params?.expr === 'string') return node;
+      const own = node.params?.groupId;
+      const groupId = wiredGroupId(graph, node) ?? (typeof own === 'string' ? own : '');
+      if (groupId.length === 0) return node;
+      return { ...node, params: { ...node.params, expr: liveGroupReadVarName(groupId) } };
+    }),
+  };
+}
+
+/**
  * Compile the rule side of a graph into the live rule list,
  * in document order (= evaluation order). Nodes that cannot
  * compile are reported and their ids returned as opaque —
@@ -804,6 +829,10 @@ export function compilePipelineGraphToLiveRules(
      *  sim-zone contributions while compiling the rest of the
      *  graph normally. */
     disableSimZones?: boolean;
+    /** U7-7 P-3: the separated state / group storage stands
+     *  (gpgpuRuleGroupSplitEnabled), so group-is compiles.
+     *  Otherwise it stays 'condition-not-representable'. */
+    groupSplit?: boolean;
   },
 ): PipelineRuleCompileResult {
   // Cluster grammar (WP10 D2): clusters are inlined
@@ -811,6 +840,7 @@ export function compilePipelineGraphToLiveRules(
   // the expansion's rules — a cluster graph and its
   // hand-expanded equivalent compile identically.
   graph = expandPipelineGraphClusters(graph);
+  if (options?.groupSplit) graph = lowerGroupIsNodes(graph);
   const rules: LiveParticleRule[] = [];
   const opaqueNodeIds: string[] = [];
   const issues: PipelineCompileIssue[] = [];
@@ -886,7 +916,8 @@ export function compilePipelineGraphToLiveRules(
       // when disableSimZones is true (WGSL unsupported mode).
       const embedded = pipelineSimZoneEmbeddedGraph(node);
       if (embedded) {
-        const inner = expandPipelineGraphClusters(embedded);
+        const expanded = expandPipelineGraphClusters(embedded);
+        const inner = options?.groupSplit ? lowerGroupIsNodes(expanded) : expanded;
         const innerListEval = evaluatePipelineLists(
           inner,
           options?.namedLists ?? [],
@@ -1240,6 +1271,7 @@ export function compilePipelineGraph(
     namedLists?: readonly NamedListDef[];
     namedTrees?: readonly NamedTreeDef[];
     disableSimZones?: boolean;
+    groupSplit?: boolean;
   },
 ): PipelineGraphCompileResult {
   const validated = validatePipelineGraph(graph);
@@ -1249,6 +1281,7 @@ export function compilePipelineGraph(
     namedLists: options?.namedLists,
     namedTrees: options?.namedTrees,
     disableSimZones: options?.disableSimZones,
+    groupSplit: options?.groupSplit,
   });
   const slots = assignPipelineExpressionSlots(valid, options?.attrNames, options?.attrNames2);
   const reservedSlots = new Set<number>(slots.assignments.map((a) => a.slot));

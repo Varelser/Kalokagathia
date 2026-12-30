@@ -879,6 +879,11 @@ export interface DrawShaderVariantOptions {
    *  assembles the stock strings byte-identically — no
    *  uSpriteImageColorTex uniform appears. */
   spriteColor?: boolean;
+  /** Streaklet type (U7-7 M stage 2): the vertex draws a main
+   *  point plus small points from the aStreaklet table; the
+   *  fragment is untouched. Off (the default) assembles the
+   *  stock strings byte-identically. */
+  streaklet?: boolean;
   /** Age free curve, size (Grammar 2.0 stage 2, B4): splices
    *  the size target's free-curve uniform set + evaluation
    *  function into the vertex and replaces the 5-point size
@@ -1043,6 +1048,22 @@ const DRAW_FRAG_OIT_DEPTH_VARYING = /* glsl */ `  // Weighted Blended OIT (Wave 
   varying float vViewDepth;
 `;
 const DRAW_VERT_TAIL_POSITION = /* glsl */ `    gl_Position  = projectionMatrix * mvPos;`;
+
+// Streaklet type (U7-7 M stage 2, lib/gpgpuParticleType.ts): one
+// vertex per dot, one instance per particle. aStreaklet holds
+// (offset x, offset y, diameter) in units of the main point's
+// diameter; entry 0 is the main point (0, 0, 1). The offset is
+// applied in the screen plane, in the same pixels gl_PointSize
+// uses, so the cluster keeps its proportions at every distance
+// and resolution.
+const DRAW_VERT_STREAKLET_DECL = /* glsl */ `  attribute vec3 aStreaklet;
+  uniform float uStreakletSize;
+`;
+const DRAW_VERT_POINT_SIZE = /* glsl */ `    gl_PointSize = max(0.5, uSize * sizeMul * (dist > 0.5 ? min(4.0, 500.0 / dist) : 1.0));`;
+const DRAW_VERT_POINT_SIZE_STREAKLET = /* glsl */ `    float streakletMainPx = uSize * sizeMul * (dist > 0.5 ? min(4.0, 500.0 / dist) : 1.0) * uStreakletSize;
+    gl_PointSize = max(0.5, streakletMainPx * aStreaklet.z);`;
+const DRAW_VERT_STREAKLET_OFFSET = /* glsl */ `
+    gl_Position.xy += aStreaklet.xy * streakletMainPx * 2.0 / max(uViewportSizePx, vec2(1.0)) * gl_Position.w;`;
 const DRAW_VERT_OIT_DEPTH_WRITE = /* glsl */ `    vViewDepth = dist;
     gl_Position  = projectionMatrix * mvPos;`;
 
@@ -1227,6 +1248,7 @@ const DRAW_FRAG_SHADOW_MUL = /* glsl */ `    col *= vShadowMul;
 export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   const crack = !!options?.vellumCrack;
   const layerMat = !!options?.layerMat;
+  const streaklet = !!options?.streaklet;
   const cluster = !!options?.clusterColor;
   const shadowMap = !!options?.shadowMap;
   const shadowTunnel = !!options?.shadowTunnel;
@@ -1255,6 +1277,7 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   const oitDepth = !!options?.oitDepth || !!options?.oitAccum;
   const vert = DRAW_VERT_HEAD
     + (crack ? DRAW_VERT_CRACK_UNIFORMS : '')
+    + (streaklet ? DRAW_VERT_STREAKLET_DECL : '')
     + (layerMat ? DRAW_VERT_LAYERMAT_UNIFORMS : '')
     + (cluster ? DRAW_VERT_CLUSTER_UNIFORMS : '')
     + (gm ? GM_VERT_UNIFORMS : '')
@@ -1315,6 +1338,10 @@ export function buildDrawVert(options?: DrawShaderVariantOptions): string {
   // scope. The replace target is the stock line, verbatim,
   // occurring exactly once in the assembled vertex.
   if (oitDepth) out = out.replace(DRAW_VERT_TAIL_POSITION, DRAW_VERT_OIT_DEPTH_WRITE);
+  if (streaklet) {
+    out = out.replace(DRAW_VERT_POINT_SIZE, DRAW_VERT_POINT_SIZE_STREAKLET);
+    out = out.replace(DRAW_VERT_TAIL_POSITION, DRAW_VERT_TAIL_POSITION + DRAW_VERT_STREAKLET_OFFSET);
+  }
 
   // No-seed-varying (GS-14 stage 3, S5): the vSeed hash
   // and the varying leave the vertex while no consumer

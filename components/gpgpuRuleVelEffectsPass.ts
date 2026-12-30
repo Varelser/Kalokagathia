@@ -101,6 +101,10 @@ function makeMaterial(fragmentShader: string): THREE.ShaderMaterial {
       uAggData: {
         value: Array.from({ length: 16 }, () => new THREE.Vector4()),
       },
+      ...(fragmentShader.includes('uRespawnTex') ? {
+        uRespawnTex: { value: null as THREE.Texture | null },
+        uRespawnEnabled: { value: 0 },
+      } : {}),
       uHitTex: { value: null as THREE.Texture | null },
       uPredHoldTex: { value: null as THREE.Texture | null },
       uPredActivationTime: { value: 0 },
@@ -111,6 +115,9 @@ function makeMaterial(fragmentShader: string): THREE.ShaderMaterial {
       uSdfZ: { value: 0 },
       uSdfSize: { value: 0 },
       uPrevTex: { value: null as THREE.Texture | null },
+      // U7-7 P-3: declared by the separated form only.
+      uPrevYScale: { value: 1 },
+      uMemberPrevTex: { value: null as THREE.Texture | null },
       uPreyTexSizeF: { value: 1 },
       uPreySpecies: { value: 4 },
       uPreyRange: { value: 120 },
@@ -161,7 +168,12 @@ export class GpgpuRuleVelEffectsPass {
     this.mesh.material = this.matA;
   }
 
-  private bind(mat: THREE.ShaderMaterial, bindings: GpgpuRuleEvalBindings, prevTex: THREE.Texture | null): void {
+  private bind(
+    mat: THREE.ShaderMaterial,
+    bindings: GpgpuRuleEvalBindings,
+    prevTex: THREE.Texture | null,
+    memberTex: THREE.Texture | null,
+  ): void {
     const u = mat.uniforms;
     u.uAttrTex.value = bindings.attrTex;
     u.uExtTex.value = bindings.extTex ?? null;
@@ -177,6 +189,10 @@ export class GpgpuRuleVelEffectsPass {
         if (src) target[i].copy(src);
         else target[i].set(0, 0, 0, 0);
       }
+    }
+    if (u.uRespawnTex) {
+      u.uRespawnTex.value = bindings.respawnTex ?? null;
+      u.uRespawnEnabled.value = bindings.respawnTex ? 1 : 0;
     }
     u.uHitTex.value = bindings.hitTex ?? null;
     u.uPredHoldTex.value = bindings.holdTex ?? null;
@@ -196,6 +212,9 @@ export class GpgpuRuleVelEffectsPass {
       }
     }
     u.uPrevTex.value = prevTex;
+    const prevImage = prevTex?.image as { width?: number; height?: number } | undefined;
+    u.uPrevYScale.value = prevImage?.width && prevImage.height ? prevImage.width / prevImage.height : 1;
+    u.uMemberPrevTex.value = memberTex;
     u.uTime.value = bindings.time;
   }
 
@@ -209,17 +228,21 @@ export class GpgpuRuleVelEffectsPass {
    * `state` conditions read it); it may be null while no REP
    * stands (an fx-only rule list builds no REP fragment),
    * in which case state reads see the empty texture binding.
+   * `memberTex` is the REP's membership texture, read by
+   * group conditions while the separated storage stands
+   * (U7-7 P-3).
    */
   run(
     gl: THREE.WebGLRenderer,
     bindings: GpgpuRuleEvalBindings,
     prevTex: THREE.Texture | null,
+    memberTex: THREE.Texture | null = null,
   ): THREE.Texture {
-    this.bind(this.matA, bindings, prevTex);
+    this.bind(this.matA, bindings, prevTex, memberTex);
     this.renderPart(gl, this.matA, 0);
-    this.bind(this.matB, bindings, prevTex);
+    this.bind(this.matB, bindings, prevTex, memberTex);
     this.renderPart(gl, this.matB, 1);
-    this.bind(this.matC, bindings, prevTex);
+    this.bind(this.matC, bindings, prevTex, memberTex);
     this.renderPart(gl, this.matC, 2);
     return this.rt.texture;
   }

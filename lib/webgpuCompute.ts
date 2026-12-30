@@ -3058,6 +3058,12 @@ const MPM_UNIFORM_BYTES = 256;
 // at least this many per shader stage (init requests the
 // adapter maximum; the step checks before engaging).
 const MPM_REQUIRED_STORAGE_BUFFERS = 7;
+/** Stats buffer size in bytes: words 0-1 are the shipped
+ *  projection / apex counters; words 2-7 are the U5-2
+ *  (#531) foundation reason record (the layout note is at
+ *  the WGSL record constants in MPM_COMMON_WGSL). The sand
+ *  path reads only words 0-1, exactly as before. */
+const MPM_STATS_BYTES = 32;
 
 const MPM_COMMON_WGSL = /* wgsl */ `
 struct MpmUniforms {
@@ -3082,6 +3088,13 @@ struct MpmUniforms {
   domainMinZ : f32,
   scale : f32,
   floorNoslipLowest : u32,
+  // U5-2 (#531): the snow law's constants (Stomakhin Table
+  // 2). Zero on the sand path; the sand shaders do not read
+  // them. On the foundation path the bulkK slot above
+  // carries lambda (the snow shaders read it as such).
+  thetaC : f32,
+  thetaS : f32,
+  xi : f32,
 };
 @group(0) @binding(0) var<uniform> u : MpmUniforms;
 
@@ -3212,6 +3225,99 @@ fn mpmConstitutive(e: vec3f, mu: f32, bulkK: f32) -> MpmConstResult {
   out.eNew = sn / (2.0 * mu) - vec3f(Pn / (3.0 * bulkK));
   out.tau = sn - vec3f(Pn);
   return out;
+}
+
+// ── U5-2 stage 1+2 (#531): the foundation reason record and
+// the snow law's shader forms. The record lives in the stats
+// buffer's words 2..7 (the TS side widens the buffer to 32
+// bytes): word 2 = reason bits (one bit per condition, S-n
+// -> bit (n-1), OR-combined so the record does not depend on
+// execution order), word 3 = reserved (the failing substep's
+// ordinal is derived on the CPU side from word 6: substeps
+// commit in order, so the failing attempt is the
+// (committed generation + 1)-th), word 4 = smallest failing
+// particle index, word 5 = failing particle count, word 6 =
+// last committed generation, word 7 = the stop latch (set
+// by the commit pass; every foundation pass reads it and
+// no-ops while it stands, so a stop takes effect at the
+// substep boundary — M-1 §5's snapshot rule).
+const MPM_REASON_S1 : u32 = 1u;
+const MPM_REASON_S2 : u32 = 2u;
+const MPM_REASON_S3 : u32 = 4u;
+const MPM_REASON_S4 : u32 = 8u;
+const MPM_REASON_S7 : u32 = 64u;
+const MPM_STOP_MASK : u32 = 1u | 2u | 8u | 16u;
+// S-3 / S-4 lines (pre-registered, prereg-u52-q08 §3 and
+// the §3 supplement).
+const MPM_S3_SIGMA_MIN : f32 = 1e-3;
+const MPM_S4_RESIDUAL_MAX : f32 = 1e-4;
+const MPM_S4_SIGMA_MIN : f32 = 1e-5;
+
+fn mpmDet3(M: array<vec3f, 3>) -> f32 {
+  return M[0].x * (M[1].y * M[2].z - M[1].z * M[2].y)
+       - M[0].y * (M[1].x * M[2].z - M[1].z * M[2].x)
+       + M[0].z * (M[1].x * M[2].y - M[1].y * M[2].x);
+}
+fn mpmDiag3(d: vec3f) -> array<vec3f, 3> {
+  var M = mpmIdent();
+  M[0] = vec3f(d.x, 0.0, 0.0);
+  M[1] = vec3f(0.0, d.y, 0.0);
+  M[2] = vec3f(0.0, 0.0, d.z);
+  return M;
+}
+fn mpmFinite3(v: vec3f) -> bool {
+  return v.x == v.x && v.y == v.y && v.z == v.z
+    && abs(v.x) <= 3.402823e38 && abs(v.y) <= 3.402823e38 && abs(v.z) <= 3.402823e38;
+}
+fn mpmFiniteMat(M: array<vec3f, 3>) -> bool {
+  return mpmFinite3(M[0]) && mpmFinite3(M[1]) && mpmFinite3(M[2]);
+}
+// Relative reconstruction residual of a decomposition:
+// ||U diag(sig) V^T - F||_F / ||F||_F in the stored form
+// (the S-4 reading; the twin's is mpmSnowPlasticUpdate's).
+fn mpmSvdResidual(F: array<vec3f, 3>, sv: MpmSvd) -> f32 {
+  let rec = mpmMul(mpmMul(sv.U, mpmDiag3(sv.sig)), mpmTrans(sv.V));
+  var num = 0.0;
+  var den = 0.0;
+  for (var j = 0; j < 3; j++) {
+    let d = rec[j] - F[j];
+    num += dot(d, d);
+    den += dot(F[j], F[j]);
+  }
+  return sqrt(num) / max(sqrt(den), 1e-30);
+}
+// Snow Kirchhoff stress (Stomakhin eq. (1), the fixed-
+// corotational form of lib/gpgpuMpmElastic.ts): P = 2 mu
+// (Fe - R) + lambda (Je - 1) cof(Fe); tau = P Fe^T, with
+// Je = det Fe the ELASTIC volume ratio (CC 111 point #2).
+// mu / lambda arrive pre-scaled by the hardening of the
+// committed Fp generation.
+fn mpmSnowTau(Fe: array<vec3f, 3>, mu: f32, lambda: f32) -> array<vec3f, 3> {
+  let sv = mpmSvd3(Fe);
+  let R = mpmMul(sv.U, mpmTrans(sv.V));
+  let dc = vec3f(sv.sig.y * sv.sig.z, sv.sig.x * sv.sig.z, sv.sig.x * sv.sig.y);
+  let cof = mpmMul(mpmMul(sv.U, mpmDiag3(dc)), mpmTrans(sv.V));
+  let Je = mpmDet3(Fe);
+  var P: array<vec3f, 3>;
+  for (var j = 0; j < 3; j++) {
+    P[j] = 2.0 * mu * (Fe[j] - R[j]) + lambda * (Je - 1.0) * cof[j];
+  }
+  return mpmMul(mpmTrans(Fe), P);
+}
+// Load a state matrix (Fe / Fp / C) from its 3 vec4f rows
+// (the stored form: array column c = (r0c, r1c, r2c), the
+// shipped p2g's loading pattern).
+fn mpmLoadMat(r0: vec4f, r1: vec4f, r2: vec4f) -> array<vec3f, 3> {
+  return array<vec3f, 3>(
+    vec3f(r0.x, r1.x, r2.x), vec3f(r0.y, r1.y, r2.y), vec3f(r0.z, r1.z, r2.z));
+}
+// Store a state matrix into 3 vec4f rows (the shipped p2g's
+// write-back pattern); w0 lands in row 0's w.
+fn mpmStoreMat(M: array<vec3f, 3>, w0: f32) -> array<vec4f, 3> {
+  return array<vec4f, 3>(
+    vec4f(M[0].x, M[1].x, M[2].x, w0),
+    vec4f(M[0].y, M[1].y, M[2].y, 0.0),
+    vec4f(M[0].z, M[1].z, M[2].z, 0.0));
 }
 `;
 
@@ -3634,6 +3740,331 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // so the accumulation is order-independent — deterministic,
 // where the WebGL blend accumulation is not. Composite / phi
 // read the deposits back as value / 2^10.
+// -------------------------------------------------------------------
+// U5-2 stage 1+2 (#531) — the foundation pass group and the
+// snow law's passes. The pass order per substep is the
+// timing-(a) order of determination Q-03: p2g-snow (stress
+// from the committed generation; Fe/Fp are NOT written) ->
+// prep -> grid (the shipped passes, unchanged) -> g2p-snow
+// (candidate pos/vel/C) -> material (candidate Fe/Fp;
+// failures marked in the reason record) -> commit (the
+// generation advances, or the stop latch rises). A frame
+// ends with the present pass, which publishes the committed
+// generation's positions / velocities (and restores them
+// when the latch stands). The sand pass group above is not
+// modified by this unit.
+// -------------------------------------------------------------------
+
+// Foundation init: Fe = Fp = I and C = 0 in BOTH generations
+// (the role exchange must never read an unwritten side).
+// Row 0's w carries Jp (= 1) in the Fp rows and mirrors it
+// in the Fe rows (the sand F slot's precedent: p2g reads Jp
+// from the Fe rows, so the snow p2g needs no Fp binding).
+const MPM_INIT_FOUNDATION_WGSL = MPM_COMMON_WGSL + /* wgsl */ `
+@group(0) @binding(1) var<storage, read_write> stateF  : array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> stateFeB : array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> stateFpA : array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> stateFpB : array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> stateC  : array<vec4f>;
+@group(0) @binding(6) var<storage, read_write> stateCB : array<vec4f>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= u.nPart) { return; }
+  let r0 = vec4f(1.0, 0.0, 0.0, 1.0);
+  let r1 = vec4f(0.0, 1.0, 0.0, 0.0);
+  let r2 = vec4f(0.0, 0.0, 1.0, 0.0);
+  let z = vec4f(0.0);
+  stateF[i * 3u + 0u] = r0; stateF[i * 3u + 1u] = r1; stateF[i * 3u + 2u] = r2;
+  stateFeB[i * 3u + 0u] = r0; stateFeB[i * 3u + 1u] = r1; stateFeB[i * 3u + 2u] = r2;
+  stateFpA[i * 3u + 0u] = r0; stateFpA[i * 3u + 1u] = r1; stateFpA[i * 3u + 2u] = r2;
+  stateFpB[i * 3u + 0u] = r0; stateFpB[i * 3u + 1u] = r1; stateFpB[i * 3u + 2u] = r2;
+  stateC[i * 3u + 0u] = z; stateC[i * 3u + 1u] = z; stateC[i * 3u + 2u] = z;
+  stateCB[i * 3u + 0u] = z; stateCB[i * 3u + 1u] = z; stateCB[i * 3u + 2u] = z;
+}
+`;
+
+const MPM_P2G_SNOW_WGSL = MPM_COMMON_WGSL + /* wgsl */ `
+@group(0) @binding(1) var<storage, read>       mPos      : array<vec4f>;
+@group(0) @binding(2) var<storage, read>       mVel      : array<vec4f>;
+@group(0) @binding(3) var<storage, read>       stateF    : array<vec4f>;
+@group(0) @binding(4) var<storage, read>       stateC    : array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> gridMomMass : array<atomic<i32>>;
+@group(0) @binding(6) var<storage, read_write> mpmStats  : array<atomic<u32>>;
+@group(0) @binding(7) var<storage, read_write> sparse    : array<atomic<u32>>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  // Foundation gate: while the stop latch stands the
+  // substep does not happen.
+  if (atomicLoad(&mpmStats[7]) != 0u) { return; }
+  let i = gid.x;
+  if (i >= u.nPart) { return; }
+  let pos = mPos[i].xyz;
+  let vel = mVel[i].xyz;
+  let f0 = stateF[i * 3u + 0u];
+  let f1 = stateF[i * 3u + 1u];
+  let f2 = stateF[i * 3u + 2u];
+  // Jp of the committed generation, mirrored in the Fe
+  // rows' row-0 w (see the foundation init).
+  let Jp = f0.w;
+  let Fe = mpmLoadMat(f0, f1, f2);
+  let C = mpmLoadMat(
+    stateC[i * 3u + 0u], stateC[i * 3u + 1u], stateC[i * 3u + 2u]);
+  // Stress from the committed generation only (timing (a)):
+  // Fe is not updated in this pass. The hardening reads the
+  // committed Fp's Jp (source point #7); on this path the
+  // uniform's bulkK slot carries lambda (see the step).
+  let h = exp(u.xi * (1.0 - Jp));
+  let tauT = mpmSnowTau(Fe, u.mu * h, u.bulkK * h);
+  // affine = -dt * (4 pVol invDx^2) * tau + pMass * C
+  let coef = 4.0 * u.pVol * u.invDx * u.invDx;
+  var aff: array<vec3f, 3>;
+  for (var cc = 0; cc < 3; cc++) {
+    aff[cc] = (-u.dt * coef) * tauT[cc] + u.pMass * C[cc];
+  }
+  let dmin = vec3f(u.domainMinX, u.domainMinY, u.domainMinZ);
+  let gx = (pos - dmin) * u.invDx;
+  let base = vec3i(floor(gx - 0.5));
+  let fx = gx - vec3f(base);
+  let wx = mpmWeights1(fx.x); let wy = mpmWeights1(fx.y); let wz = mpmWeights1(fx.z);
+  for (var ox = 0; ox < 3; ox++) {
+    for (var oy = 0; oy < 3; oy++) {
+      for (var oz = 0; oz < 3; oz++) {
+        let node = base + vec3i(ox, oy, oz);
+        if (node.x < 0 || node.y < 0 || node.z < 0
+          || node.x >= i32(u.gridDimX) || node.y >= i32(u.gridDimY) || node.z >= i32(u.gridDimZ)) { continue; }
+        let dpos = (vec3f(f32(ox), f32(oy), f32(oz)) - fx) * u.dx;
+        let weight = wx[ox] * wy[oy] * wz[oz];
+        let mom = weight * (u.pMass * vel + aff[0] * dpos.x + aff[1] * dpos.y + aff[2] * dpos.z);
+        let nid = mpmNodeId(node.x, node.y, node.z);
+        // Touched-list claim (the shipped HOTSPOT-03 form).
+        let epoch = atomicLoad(&sparse[2]);
+        if (atomicExchange(&sparse[4u + nid], epoch) != epoch) {
+          let slot = atomicAdd(&sparse[0], 1u);
+          let totalNodes = u.gridDimX * u.gridDimY * u.gridDimZ;
+          atomicStore(&sparse[4u + totalNodes + slot], nid);
+        }
+        // S-7 (diagnostic only, determination Q-09): a
+        // contribution at or beyond the i32 range saturates
+        // in mpmQuantize; record that it happened.
+        if (abs(mom.x * u.scale) >= 2147483648.0 || abs(mom.y * u.scale) >= 2147483648.0
+          || abs(mom.z * u.scale) >= 2147483648.0
+          || abs(weight * u.pMass * u.scale) >= 2147483648.0) {
+          atomicOr(&mpmStats[2], MPM_REASON_S7);
+        }
+        let id = nid * 4u;
+        atomicAdd(&gridMomMass[id + 0u], mpmQuantize(mom.x * u.scale));
+        atomicAdd(&gridMomMass[id + 1u], mpmQuantize(mom.y * u.scale));
+        atomicAdd(&gridMomMass[id + 2u], mpmQuantize(mom.z * u.scale));
+        atomicAdd(&gridMomMass[id + 3u], mpmQuantize(weight * u.pMass * u.scale));
+      }
+    }
+  }
+}
+`;
+
+const MPM_G2P_SNOW_WGSL = MPM_COMMON_WGSL + /* wgsl */ `
+@group(0) @binding(1) var<storage, read>       gridVel : array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> stateC  : array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> mPos    : array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> mVel    : array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> mpmStats : array<atomic<u32>>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  if (atomicLoad(&mpmStats[7]) != 0u) { return; }
+  let i = gid.x;
+  if (i >= u.nPart) { return; }
+  let posW = mPos[i].w;
+  let velW = mVel[i].w;
+  var pos = mPos[i].xyz;
+  // Parked particles (the shipped GS-15 sentinel rule) are
+  // not part of the scene: no gather, no candidate C.
+  if (all(pos == vec3f(0.0, -99999.0, 0.0))) { return; }
+  let dmin = vec3f(u.domainMinX, u.domainMinY, u.domainMinZ);
+  let gx = (pos - dmin) * u.invDx;
+  let base = vec3i(floor(gx - 0.5));
+  let fx = gx - vec3f(base);
+  let wx = mpmWeights1(fx.x); let wy = mpmWeights1(fx.y); let wz = mpmWeights1(fx.z);
+  var vel = vec3f(0.0);
+  var C: array<vec3f, 3>;
+  C[0] = vec3f(0.0); C[1] = vec3f(0.0); C[2] = vec3f(0.0);
+  let factor = 4.0 * u.invDx * u.invDx;
+  for (var ox = 0; ox < 3; ox++) {
+    for (var oy = 0; oy < 3; oy++) {
+      for (var oz = 0; oz < 3; oz++) {
+        let node = base + vec3i(ox, oy, oz);
+        if (node.x < 0 || node.y < 0 || node.z < 0
+          || node.x >= i32(u.gridDimX) || node.y >= i32(u.gridDimY) || node.z >= i32(u.gridDimZ)) { continue; }
+        let dpos = (vec3f(f32(ox), f32(oy), f32(oz)) - fx) * u.dx;
+        let weight = wx[ox] * wy[oy] * wz[oz];
+        let gv = gridVel[mpmNodeId(node.x, node.y, node.z)].xyz;
+        vel += weight * gv;
+        C[0] += factor * weight * gv * dpos.x;
+        C[1] += factor * weight * gv * dpos.y;
+        C[2] += factor * weight * gv * dpos.z;
+      }
+    }
+  }
+  pos += u.dt * vel;
+  let lo = dmin + vec3f(3.0 * u.dx);
+  let hi = dmin + vec3f(f32(u.gridDimX) * u.dx, f32(u.gridDimY) * u.dx, f32(u.gridDimZ) * u.dx) - vec3f(3.0 * u.dx);
+  pos = clamp(pos, lo, hi);
+  mPos[i] = vec4f(pos, posW);
+  mVel[i] = vec4f(vel, velW);
+  let stored = mpmStoreMat(C, 0.0);
+  stateC[i * 3u + 0u] = stored[0];
+  stateC[i * 3u + 1u] = stored[1];
+  stateC[i * 3u + 2u] = stored[2];
+  // S-1 (kinematics half): a non-finite candidate position
+  // or velocity fails the substep at the commit boundary.
+  // (The clamp above maps infinities into the domain and
+  // NaN propagates; both are caught here — clamp(NaN) is
+  // NaN in WGSL, and an infinity clamped to hi/lo is a
+  // finite but wrong value produced from a non-finite
+  // velocity, which the velocity check catches.)
+  if (!mpmFinite3(pos) || !mpmFinite3(vel)) {
+    atomicOr(&mpmStats[2], MPM_REASON_S1);
+    atomicAdd(&mpmStats[5], 1u);
+    atomicMin(&mpmStats[4], i);
+  }
+}
+`;
+
+const MPM_MATERIAL_WGSL = MPM_COMMON_WGSL + /* wgsl */ `
+@group(0) @binding(1) var<storage, read>       candC   : array<vec4f>;
+@group(0) @binding(2) var<storage, read>       stateF  : array<vec4f>;
+@group(0) @binding(3) var<storage, read>       stateFp : array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> candF   : array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> candFp  : array<vec4f>;
+@group(0) @binding(6) var<storage, read_write> mpmStats : array<atomic<u32>>;
+@group(0) @binding(7) var<storage, read>       mPos    : array<vec4f>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  if (atomicLoad(&mpmStats[7]) != 0u) { return; }
+  let i = gid.x;
+  if (i >= u.nPart) { return; }
+  // Parked particles are not judged: g2p wrote no candidate
+  // C for them, so their candidate C is stale by design.
+  if (all(mPos[i].xyz == vec3f(0.0, -99999.0, 0.0))) { return; }
+  let Fe = mpmLoadMat(
+    stateF[i * 3u + 0u], stateF[i * 3u + 1u], stateF[i * 3u + 2u]);
+  let Fp = mpmLoadMat(
+    stateFp[i * 3u + 0u], stateFp[i * 3u + 1u], stateFp[i * 3u + 2u]);
+  let C = mpmLoadMat(
+    candC[i * 3u + 0u], candC[i * 3u + 1u], candC[i * 3u + 2u]);
+  // Trial Fe = (I + dt C) Fe (source eq. (11), the velocity
+  // gradient carried by C), in the stored form.
+  var incr = mpmIdent();
+  for (var cc = 0; cc < 3; cc++) { incr[cc] = incr[cc] + u.dt * C[cc]; }
+  let trial = mpmMul(Fe, incr);
+  var stopBits = 0u;
+  var diagBits = 0u;
+  if (!mpmFiniteMat(trial)) {
+    stopBits |= MPM_REASON_S1;
+  } else if (mpmDet3(trial) <= 0.0) {
+    // S-2: inversion, read from det directly (singular
+    // values are non-negative by construction — Q-08 §2).
+    stopBits |= MPM_REASON_S2;
+  }
+  if (stopBits == 0u) {
+    let sv = mpmSvd3(trial);
+    let sigMin = min(sv.sig.x, min(sv.sig.y, sv.sig.z));
+    if (sigMin <= MPM_S4_SIGMA_MIN) {
+      stopBits |= MPM_REASON_S4;
+    } else if (mpmSvdResidual(trial, sv) > MPM_S4_RESIDUAL_MAX) {
+      stopBits |= MPM_REASON_S4;
+    }
+    if (sigMin < MPM_S3_SIGMA_MIN) { diagBits |= MPM_REASON_S3; }
+    if (stopBits == 0u) {
+      // The clamp (source §5/§7) and the plastic move:
+      // Fe+ = U diag(clamped) V^T; Fp+ = (Fe+)^{-1} trial Fp
+      // (eq. (12)), so the total F is preserved.
+      let sc = clamp(sv.sig, vec3f(1.0 - u.thetaC), vec3f(1.0 + u.thetaS));
+      let FeNext = mpmMul(mpmMul(sv.U, mpmDiag3(sc)), mpmTrans(sv.V));
+      let Minv = mpmMul(mpmMul(sv.V, mpmDiag3(vec3f(1.0) / sc)), mpmTrans(sv.U));
+      let FpNext = mpmMul(mpmMul(Fp, trial), Minv);
+      if (!mpmFiniteMat(FeNext) || !mpmFiniteMat(FpNext)) {
+        stopBits |= MPM_REASON_S1;
+      } else if (mpmDet3(FpNext) <= 0.0) {
+        stopBits |= MPM_REASON_S2;
+      } else {
+        let JpNext = mpmDet3(FpNext);
+        let feStored = mpmStoreMat(FeNext, JpNext);
+        candF[i * 3u + 0u] = feStored[0];
+        candF[i * 3u + 1u] = feStored[1];
+        candF[i * 3u + 2u] = feStored[2];
+        let fpStored = mpmStoreMat(FpNext, JpNext);
+        candFp[i * 3u + 0u] = fpStored[0];
+        candFp[i * 3u + 1u] = fpStored[1];
+        candFp[i * 3u + 2u] = fpStored[2];
+      }
+    }
+  }
+  if (diagBits != 0u) { atomicOr(&mpmStats[2], diagBits); }
+  if (stopBits != 0u) {
+    atomicOr(&mpmStats[2], stopBits);
+    atomicAdd(&mpmStats[5], 1u);
+    atomicMin(&mpmStats[4], i);
+  }
+}
+`;
+
+// The commit pass (one thread, at the substep boundary):
+// when the record carries a stop bit, the latch rises and
+// the generation does NOT advance — the candidate is
+// discarded by never being bound as committed (the CPU-side
+// role bookkeeping is corrected against word 6 at the
+// stats settle). Otherwise the committed generation
+// advances by one.
+const MPM_COMMIT_WGSL = MPM_COMMON_WGSL + /* wgsl */ `
+@group(0) @binding(1) var<storage, read_write> mpmStats : array<atomic<u32>>;
+
+@compute @workgroup_size(1)
+fn main() {
+  let bits = atomicLoad(&mpmStats[2]);
+  if ((bits & MPM_STOP_MASK) != 0u) {
+    atomicStore(&mpmStats[7], 1u);
+  } else {
+    atomicStore(&mpmStats[6], atomicLoad(&mpmStats[6]) + 1u);
+  }
+}
+`;
+
+// The present pass: publishes the committed generation's
+// positions / velocities. mode 1 = force snapshot (the init
+// frame, before the substeps); mode 0 = auto: snapshot
+// while no stop stands, restore while the latch stands.
+const MPM_PRESENT_UNIFORM_BYTES = 16;
+const MPM_PRESENT_WGSL = /* wgsl */ `
+struct MpmPresentUniforms {
+  mode : u32,
+  nPart : u32,
+};
+@group(0) @binding(0) var<uniform> pu : MpmPresentUniforms;
+@group(0) @binding(1) var<storage, read>       mpmStatsWords : array<u32>;
+@group(0) @binding(2) var<storage, read_write> mPos : array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> mVel : array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> posCommitted : array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> velCommitted : array<vec4f>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= pu.nPart) { return; }
+  if (pu.mode == 1u || mpmStatsWords[7] == 0u) {
+    posCommitted[i] = mPos[i];
+    velCommitted[i] = mVel[i];
+  } else {
+    mPos[i] = posCommitted[i];
+    mVel[i] = velCommitted[i];
+  }
+}
+`;
+
 const FLIP3D_FIXED_SCALE = 1024.0;
 // WC-KI1 wiring (DEM<->FLIP pair, design WC_KI1_DEM_FLIP_DESIGN_20261207):
 // the DEM deposit channel and the reaction channel are fixed-point
@@ -4527,6 +4958,7 @@ type GrainsDemState = {
     force: GPUComputePipeline;
     integrate: GPUComputePipeline;
     lifecycle: GPUComputePipeline;
+    pulseLifecycle?: GPUComputePipeline;
     finalize: GPUComputePipeline;
   };
   uBuf: GPUBuffer;
@@ -4600,6 +5032,50 @@ type GrainsDemState = {
  * velocities stay in the shared ping-pong buffers: the MPM
  * passes work on posOut / velOut in place and the standard
  * position pass is skipped while MPM is active. */
+/** U5-2 (#531) foundation state: the snow pass group, the
+ *  second Fe / Fp / C generations (the role exchange), and
+ *  the committed presentation pair. Built lazily by
+ *  ensureMpmFoundation on the first foundation frame. */
+type MpmFoundationState = {
+  pipelines: {
+    initFoundation: GPUComputePipeline;
+    p2gSnow: GPUComputePipeline;
+    g2pSnow: GPUComputePipeline;
+    material: GPUComputePipeline;
+    commit: GPUComputePipeline;
+    present: GPUComputePipeline;
+  };
+  /** The second Fe generation (stateFBuf is the first). */
+  feBBuf: GPUBuffer;
+  /** The two Fp generations. */
+  fpABuf: GPUBuffer;
+  fpBBuf: GPUBuffer;
+  /** The second C generation (stateCBuf is the first). */
+  cBBuf: GPUBuffer;
+  /** The committed generation's presentation pair (the
+   *  present pass's snapshot / restore source). */
+  posCommittedBuf: GPUBuffer;
+  velCommittedBuf: GPUBuffer;
+  /** Present-pass uniform buffers, pre-written with mode 0
+   *  (auto) and mode 1 (force snapshot) — two buffers,
+   *  because queue writes land before the whole submit, so
+   *  one buffer cannot carry two modes in one frame. */
+  presentUBuf0: GPUBuffer;
+  presentUBuf1: GPUBuffer;
+  /** CPU role bookkeeping: true when stateFBuf / fpABuf /
+   *  stateCBuf are the committed generation. Flipped once
+   *  per recorded substep and corrected against the
+   *  GPU-side committed generation (stats word 6) whenever
+   *  a stop settles. */
+  committedIsPrimary: boolean;
+  /** CPU-known stop (from the stats settle). While true
+   *  the step runs only the present pass (restore) — the
+   *  standard position pass does not take the frame (N1). */
+  stopped: boolean;
+  /** The published reason record (from the settle). */
+  record: WebGPUMpmStopRecord | null;
+};
+
 type MpmState = {
   /** texSize | grid dims | dx signature; a change recreates. */
   signature: string;
@@ -4657,6 +5133,16 @@ type MpmState = {
    * pending mapAsync rejects it and drops the frame's
    * counts, GS-16). */
   statsStagingDestroyDeferred: boolean;
+  /** U5-2 (#531) foundation state (snow path); null while
+   *  the plan is sand. */
+  foundation: MpmFoundationState | null;
+  /** The foundation was wanted but could not be built
+   *  (pipeline creation failed): the step refuses to engage
+   *  the snow plan rather than run it on another path. */
+  foundationRefused: boolean;
+  /** The last frame's planMpmSubsteps capped flag (the S-6
+   *  diagnostic source, published via the stats). */
+  planCapped: boolean;
 };
 
 /** WGSL REP state (Grammar 2.0 stage 1, WGSL slice): the
@@ -4670,6 +5156,7 @@ type MpmState = {
  * WebGL REP target: .r mask / .g state (/255) / .b condition
  * bits / .a display. */
 type LiveRepState = {
+  pulse?: ReturnType<typeof createRespawnPipelines>;
   /** Rule-list signature the pipeline was built from. */
   signature: string;
   pipeline: GPUComputePipeline;
@@ -4969,18 +5456,7 @@ export async function initWebGPUCompute(
       { binding: 20, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
     ],
   };
-  const posBGLDesc: GPUBindGroupLayoutDescriptor = {
-    entries: [
-      { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
-      { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
-      { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
-      { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-      { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
-      { binding: 5, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
-      { binding: 6, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
-      { binding: 7, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
-    ],
-  };
+  const posBGLDesc = positionLayout(false);
 
   const velPipeline = getOrCreateComputePipeline(device, {
     code: VEL_WGSL, entryPoint: 'main',
@@ -5470,8 +5946,8 @@ function ensureMpmState(
       sparseBuf: device.createBuffer(storageOpts((MPM_SPARSE_META_WORDS + nodes * 2) * 4)),
       sparseIndirectBuf: device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST }),
       sparseEpochSubsteps: 0,
-      statsBuf: device.createBuffer(storageOpts(16)),
-      statsStagingBuf: device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }),
+      statsBuf: device.createBuffer(storageOpts(MPM_STATS_BYTES)),
+      statsStagingBuf: device.createBuffer({ size: MPM_STATS_BYTES, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }),
       needsInit: true,
       wasActive: false,
       configEpoch: -1,
@@ -5481,6 +5957,9 @@ function ensureMpmState(
       statsCache: { projCount: 0, apexCount: 0 },
       statsRawPrev: { proj: 0, apex: 0 },
       statsStagingDestroyDeferred: false,
+      foundation: null,
+      foundationRefused: false,
+      planCapped: false,
     };
   } catch {
     state.mpm = null;
@@ -5547,6 +6026,19 @@ export function getWebGPULiquidMeasure(
 }
 
 function destroyMpmState(mpm: MpmState): void {
+  if (mpm.foundation) {
+    const f = mpm.foundation;
+    f.feBBuf.destroy();
+    f.fpABuf.destroy();
+    f.fpBBuf.destroy();
+    f.cBBuf.destroy();
+    f.posCommittedBuf.destroy();
+    f.velCommittedBuf.destroy();
+    f.presentUBuf0.destroy();
+    f.presentUBuf1.destroy();
+    unregisterGpuState('wgpu:mpm-foundation');
+    mpm.foundation = null;
+  }
   mpm.uBuf.destroy();
   mpm.stateFBuf.destroy();
   mpm.stateCBuf.destroy();
@@ -5567,8 +6059,88 @@ function destroyMpmState(mpm: MpmState): void {
   }
 }
 
+/** Build the U5-2 (#531) foundation state (the snow pass
+ *  group, the second Fe/Fp/C generations, the committed
+ *  presentation pair) on first foundation use. Failure sets
+ *  foundationRefused: the step then refuses to engage the
+ *  snow plan — snow never runs on the sand path. */
+function ensureMpmFoundation(
+  state: WebGPUComputeState,
+  ms: MpmState,
+): MpmFoundationState | null {
+  if (ms.foundation) return ms.foundation;
+  if (ms.foundationRefused) return null;
+  const { device } = state;
+  const N = state.texSize * state.texSize;
+  const makePipeline = (
+    code: string,
+    types: Array<'uniform' | 'read-only-storage' | 'storage'>,
+  ): GPUComputePipeline => {
+    return getOrCreateComputePipeline(device, {
+      code, entryPoint: 'main',
+      layout: {
+        kind: 'explicit',
+        bindGroupLayoutDescriptors: [{
+          entries: types.map((type, binding) => ({
+            binding,
+            visibility: GPUShaderStage.COMPUTE,
+            buffer: { type },
+          })),
+        }],
+      },
+    });
+  };
+  const RO = 'read-only-storage' as const;
+  const RW = 'storage' as const;
+  const UN = 'uniform' as const;
+  const storageOpts = (size: number): GPUBufferDescriptor => ({
+    size,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+  });
+  try {
+    const presentUBuf0 = device.createBuffer({ size: MPM_PRESENT_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const presentUBuf1 = device.createBuffer({ size: MPM_PRESENT_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(presentUBuf0, 0, new Uint32Array([0, N, 0, 0]));
+    device.queue.writeBuffer(presentUBuf1, 0, new Uint32Array([1, N, 0, 0]));
+    ms.foundation = {
+      pipelines: {
+        initFoundation: makePipeline(MPM_INIT_FOUNDATION_WGSL, [UN, RW, RW, RW, RW, RW, RW]),
+        p2gSnow: makePipeline(MPM_P2G_SNOW_WGSL, [UN, RO, RO, RO, RO, RW, RW, RW]),
+        g2pSnow: makePipeline(MPM_G2P_SNOW_WGSL, [UN, RO, RW, RW, RW, RW]),
+        material: makePipeline(MPM_MATERIAL_WGSL, [UN, RO, RO, RO, RW, RW, RW, RO]),
+        commit: makePipeline(MPM_COMMIT_WGSL, [UN, RW]),
+        present: makePipeline(MPM_PRESENT_WGSL, [UN, RO, RW, RW, RW, RW]),
+      },
+      feBBuf: device.createBuffer(storageOpts(N * 48)),
+      fpABuf: device.createBuffer(storageOpts(N * 48)),
+      fpBBuf: device.createBuffer(storageOpts(N * 48)),
+      cBBuf: device.createBuffer(storageOpts(N * 48)),
+      posCommittedBuf: device.createBuffer(storageOpts(N * 16)),
+      velCommittedBuf: device.createBuffer(storageOpts(N * 16)),
+      presentUBuf0,
+      presentUBuf1,
+      committedIsPrimary: true,
+      stopped: false,
+      record: null,
+    };
+  } catch {
+    ms.foundationRefused = true;
+    return null;
+  }
+  {
+    const f = ms.foundation;
+    registerGpuState(
+      'wgpu:mpm-foundation',
+      'solver-state',
+      f.feBBuf.size + f.fpABuf.size + f.fpBBuf.size + f.cBBuf.size
+        + f.posCommittedBuf.size + f.velCommittedBuf.size,
+    );
+  }
+  return ms.foundation;
+}
+
 /** Create the resident fluid grid on first use and seed both
- * sides with the analytic vortex (Phase 25). */
+ *  sides with the analytic vortex (Phase 25). */
 function ensureFluidGrid(state: WebGPUComputeState): void {
   if (state.fluidABuf && state.fluidBBuf) return;
   const byteSize = WEBGPU_FLUID_SIZE * WEBGPU_FLUID_SIZE * 16;
@@ -5730,6 +6302,10 @@ export interface WebGPULiveRuleEvalParams {
   signature: string;
   /** Evaluation interval in steps (>= 1). */
   interval: number;
+  /** U7-7 P-3: the program keeps the membership texels in
+   *  the upper half of the REP arrays, which are then
+   *  allocated at twice the particle count. */
+  groupSplit?: boolean;
 }
 
 export interface WebGPUForceParams {
@@ -6076,6 +6652,22 @@ export interface WebGPUMpmParams {
    * state consistently for legacy callers. */
   materialId?: string;
   stateSchemaVersion?: string;
+  /** U5-2 (#531): the stage-1 foundation path. True only
+   *  for the complete-form snow law (ResolvedMpm.foundation);
+   *  absent / false keeps the shipped sand path as-is. */
+  foundation?: boolean;
+  /** Lamé lambda (the snow path; the step writes it into
+   *  the uniform's bulkK slot, which the snow shaders read
+   *  as lambda). */
+  lambda?: number;
+  /** Snow law constants (Stomakhin 2013 Table 2). */
+  thetaC?: number;
+  thetaS?: number;
+  xi?: number;
+  /** S-6 diagnostic source (M-1 point N6): the caller's
+   *  planMpmSubsteps capped flag for this frame, published
+   *  through the stats' stop record bits. */
+  planCapped?: boolean;
 }
 
 /** Live MPM statistics for diagnostics / gates: the cumulative
@@ -6083,18 +6675,54 @@ export interface WebGPUMpmParams {
  * lag by a frame or two) plus the CPU-side stepping state.
  * The firing rates are counters / (framesStepped x substeps
  * x N) at the caller's accounting. */
+/** The foundation reason record (U5-2 #531, determination
+ *  Q-11): the combined reason bits (the MPM_REASON_* values
+ *  of lib/gpgpuMpm.ts, with the S-6 diagnostic bit folded in
+ *  from the plan's capped flag), the failing substep's
+ *  ordinal, the smallest failing particle index, the
+ *  failing particle count, and the last committed
+ *  generation. Values lag by a frame or two (the readback
+ *  is asynchronous). */
+export interface WebGPUMpmStopRecord {
+  bits: number;
+  failedSubstepOrdinal: number;
+  minParticle: number;
+  failCount: number;
+  committedGeneration: number;
+  stopped: boolean;
+}
+
 export interface WebGPUMpmStats {
   active: boolean;
   framesStepped: number;
   substepsLastFrame: number;
   projCount: number;
   apexCount: number;
+  /** U5-2 (#531): the foundation reason record (snow
+   *  path); null while no foundation state exists. */
+  stopRecord: WebGPUMpmStopRecord | null;
+  /** The foundation was wanted but could not be built. */
+  foundationRefused: boolean;
 }
 
 export function getWebGPUMpmStats(state: WebGPUComputeState): WebGPUMpmStats {
   const mpm = state.mpm;
   if (!mpm) {
-    return { active: false, framesStepped: 0, substepsLastFrame: 0, projCount: 0, apexCount: 0 };
+    return {
+      active: false, framesStepped: 0, substepsLastFrame: 0,
+      projCount: 0, apexCount: 0, stopRecord: null, foundationRefused: false,
+    };
+  }
+  const f = mpm.foundation;
+  let stopRecord: WebGPUMpmStopRecord | null = null;
+  if (f) {
+    const s6 = mpm.planCapped ? 32 : 0;
+    stopRecord = f.record
+      ? { ...f.record, bits: f.record.bits | s6 }
+      : {
+        bits: s6, failedSubstepOrdinal: 0, minParticle: -1,
+        failCount: 0, committedGeneration: 0, stopped: false,
+      };
   }
   return {
     active: mpm.wasActive,
@@ -6102,7 +6730,32 @@ export function getWebGPUMpmStats(state: WebGPUComputeState): WebGPUMpmStats {
     substepsLastFrame: mpm.substepsLastFrame,
     projCount: mpm.statsCache.projCount,
     apexCount: mpm.statsCache.apexCount,
+    stopRecord,
+    foundationRefused: mpm.foundationRefused,
   };
+}
+
+/** Release operation (3) of determination Q-10 for the GPU
+ *  foundation path: clear the stop latch and the reason
+ *  record and resume from the committed generation (the
+ *  failed substep's candidate was never committed, so
+ *  nothing is rewound). Explicit only — nothing in the
+ *  solver calls this automatically. Returns false when no
+ *  stop stands. */
+export function retryWebGPUMpmFromCommitted(state: WebGPUComputeState): boolean {
+  const ms = state.mpm;
+  const f = ms?.foundation;
+  if (!ms || !f || !f.stopped) return false;
+  // Clear the record words 2-5 and the latch (word 7),
+  // leaving the committed generation (word 6) untouched:
+  // the role parity is defined against it.
+  const q = state.device.queue;
+  q.writeBuffer(ms.statsBuf, 8, new Uint32Array([0, 0]));
+  q.writeBuffer(ms.statsBuf, 16, new Uint32Array([4294967295, 0]));
+  q.writeBuffer(ms.statsBuf, 28, new Uint32Array([0]));
+  f.stopped = false;
+  f.record = null;
+  return true;
 }
 
 
@@ -6166,7 +6819,7 @@ function liveRepBindGroupLayout(device: GPUDevice): GPUBindGroupLayout {
  * where a device does, so the descriptor is built on
  * first pipeline creation, never during module
  * evaluation. */
-function liveRepBglDesc(): GPUBindGroupLayoutDescriptor {
+function liveRepBglDesc(pulse = false): GPUBindGroupLayoutDescriptor {
   return {
     entries: [
       { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
@@ -6175,6 +6828,7 @@ function liveRepBglDesc(): GPUBindGroupLayoutDescriptor {
       { binding: 3, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
       { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
       { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+      ...(pulse ? [storageEntry(6, true)] : []),
     ],
   };
 }
@@ -6196,10 +6850,13 @@ function ensureLiveRepState(
   // created inline here before, so the column-79 fix is
   // preserved verbatim; only the re-creation is skipped
   // when the same program is requested again.
+  const pulse = evalParams.wgsl.includes('respawnKind');
   const pipeline = getOrCreateComputePipeline(device, {
     code: evalParams.wgsl,
     entryPoint: 'main',
-    layout: {
+    layout: pulse ? {
+      kind: 'explicit', bindGroupLayoutDescriptors: [liveRepBglDesc(true)],
+    } : {
       kind: 'custom',
       key: canonicalDescriptorKey(liveRepBglDesc()),
       createLayout: () => device.createPipelineLayout({ bindGroupLayouts: [liveRepBindGroupLayout(device)] }),
@@ -6207,10 +6864,14 @@ function ensureLiveRepState(
   });
   const count = state.texSize * state.texSize;
   const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
-  const stateA = device.createBuffer({ size: count * 16, usage });
-  const stateB = device.createBuffer({ size: count * 16, usage });
-  const initial = new Float32Array(count * 4);
-  for (let i = 0; i < count; i++) initial[i * 4] = LIVE_RULE_MASK_FULL_PERMIT;
+  // U7-7 P-3: [0, count) is the REP output, [count, 2 count)
+  // the membership texels while the storage is separated;
+  // only the first part is ever published to the texture.
+  const texels = evalParams.groupSplit ? count * 2 : count;
+  const stateA = device.createBuffer({ size: texels * 16, usage });
+  const stateB = device.createBuffer({ size: texels * 16, usage });
+  const initial = new Float32Array(texels * 4);
+  for (let i = 0; i < texels; i++) initial[i * 4] = LIVE_RULE_MASK_FULL_PERMIT;
   device.queue.writeBuffer(stateA, 0, initial);
   device.queue.writeBuffer(stateB, 0, initial);
   const tex = device.createTexture({
@@ -6225,6 +6886,7 @@ function ensureLiveRepState(
     [state.texSize, state.texSize, 1],
   );
   const rep: LiveRepState = {
+    pulse: pulse ? createRespawnPipelines(device, count) : undefined,
     signature: evalParams.signature,
     pipeline,
     uBuf: device.createBuffer({ size: LIVE_REP_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
@@ -6241,12 +6903,13 @@ function ensureLiveRepState(
   registerGpuState(
     'wgpu:liveRep',
     'solver-state',
-    rep.stateA.size + rep.stateB.size + rep.tex.width * rep.tex.height * 16,
+    (rep.pulse?.kind.size ?? 0) + rep.stateA.size + rep.stateB.size + rep.tex.width * rep.tex.height * 16,
   );
   return rep;
 }
 
 function destroyLiveRepState(rep: LiveRepState): void {
+  rep.pulse?.kind.destroy();
   rep.uBuf.destroy();
   rep.stateA.destroy();
   rep.stateB.destroy();
@@ -6300,10 +6963,13 @@ function ensureLiveFxState(
   // HOTSPOT-17: the same cache route as the REP pipeline
   // above, against the same explicit shared layout (see
   // ensureLiveRepState for the composition note).
+  const pulse = evalParams.wgsl.includes('respawnKind');
   const pipeline = getOrCreateComputePipeline(device, {
     code: evalParams.wgsl,
     entryPoint: 'main',
-    layout: {
+    layout: pulse ? {
+      kind: 'explicit', bindGroupLayoutDescriptors: [liveRepBglDesc(true)],
+    } : {
       kind: 'custom',
       key: canonicalDescriptorKey(liveRepBglDesc()),
       createLayout: () => device.createPipelineLayout({ bindGroupLayouts: [liveRepBindGroupLayout(device)] }),
@@ -7192,6 +7858,10 @@ export function stepWebGPUCompute(
   // rules stand, this block dispatches nothing and the live
   // flags are 0.
   const liveEval = f?.liveRuleEval ?? null;
+  if (!liveEval && state.liveRep) {
+    destroyLiveRepState(state.liveRep);
+    state.liveRep = null;
+  }
   if (liveEval) {
     const rep = ensureLiveRepState(state, liveEval);
     const interval = Math.max(1, Math.floor(liveEval.interval) || 1);
@@ -7221,6 +7891,7 @@ export function stepWebGPUCompute(
           { binding: 3, resource: state.attrTexture.createView() },
           { binding: 4, resource: { buffer: prev } },
           { binding: 5, resource: { buffer: next } },
+          ...(rep.pulse ? [{ binding: 6, resource: { buffer: rep.pulse.kind } }] : []),
         ],
       });
       const repPass = enc.beginComputePass(tsSectionDesc('replica'));
@@ -7270,6 +7941,8 @@ export function stepWebGPUCompute(
             { binding: 3, resource: state.attrTexture.createView() },
             { binding: 4, resource: { buffer: next } },
             { binding: 5, resource: { buffer: fx.outBuf } },
+            ...(rep.pulse && fxEval.wgsl.includes('respawnKind')
+              ? [{ binding: 6, resource: { buffer: rep.pulse.kind } }] : []),
           ],
         });
         const fxPass = enc.beginComputePass(tsSectionDesc('fx'));
@@ -7295,6 +7968,7 @@ export function stepWebGPUCompute(
           fx.stagedEval = fx.evalCount;
         }
       }
+      if (rep.pulse) enc.clearBuffer(rep.pulse.kind);
       rep.pingIsA = !rep.pingIsA;
     }
     rep.steps++;
@@ -7613,10 +8287,24 @@ export function stepWebGPUCompute(
   // while no state stands — bit 3 of the flag word is then
   // 0 and it is never loaded).
   let stickPosTex: GPUTexture = state.flipDummyTex;
+  const pulse = state.liveRep?.pulse;
+  if (pulse) {
+    const pack = enc.beginComputePass();
+    pack.setPipeline(pulse.pack);
+    pack.setBindGroup(0, device.createBindGroup({
+      layout: pulse.pack.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: state.demKindBuf } },
+        { binding: 1, resource: { buffer: pulse.kind } },
+      ],
+    }));
+    pack.dispatchWorkgroups(Math.ceil(N / 64));
+    pack.end();
+  }
   let posPassRan = false;
   const runPositionPass = () => {
     const posBG = device.createBindGroup({
-      layout: posPipeline.getBindGroupLayout(0),
+      layout: (pulse?.position ?? posPipeline).getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: posUBuf } },
         { binding: 1, resource: { buffer: posIn } },
@@ -7626,10 +8314,11 @@ export function stepWebGPUCompute(
         { binding: 5, resource: state.attrTexture.createView() },
         { binding: 6, resource: (state.liveRep?.tex ?? state.liveDummyTex).createView() },
         { binding: 7, resource: stickPosTex.createView() },
+        ...(pulse ? [{ binding: 8, resource: { buffer: pulse.kind } }] : []),
       ],
     });
     const posPass = enc.beginComputePass(tsSectionDesc('position'));
-    posPass.setPipeline(posPipeline);
+    posPass.setPipeline(pulse?.position ?? posPipeline);
     posPass.setBindGroup(0, posBG);
     posPass.dispatchWorkgroups(Math.ceil(N / 64));
     posPass.end();
@@ -7803,7 +8492,23 @@ export function stepWebGPUCompute(
         // GPUTIMER-01: the DEM section's begin write rides the
         // lifecycle pass (the group's first pass); its end write
         // rides the finalize pass below (the group's last).
-        dispatchDem(P.lifecycle, makeDemBindGroup(P.lifecycle, [posIn, velOut, posOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.prevPosBuf, ds.quatBuf, sleepBuf, state.demKindBuf]), particleGroups256, tsBeginDesc('dem'));
+        if (pulse) {
+          P.pulseLifecycle ??= getOrCreateComputePipeline(device, {
+            code: lifecycleRespawnWgsl(), entryPoint: 'main',
+            layout: { kind: 'explicit', bindGroupLayoutDescriptors: [{
+              entries: [
+                { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+                ...Array.from({ length: 10 }, (_, i) => storageEntry(i + 1, [1, 7, 9].includes(i + 1))),
+              ],
+            }] },
+          });
+          dispatchDem(P.pulseLifecycle, makeDemBindGroup(P.pulseLifecycle, [
+            posIn, velOut, posOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf,
+            ds.prevPosBuf, ds.quatBuf, sleepBuf, pulse.kind,
+          ]), particleGroups256, tsBeginDesc('dem'));
+        } else {
+          dispatchDem(P.lifecycle, makeDemBindGroup(P.lifecycle, [posIn, velOut, posOut, ds.angVelBuf, ds.histBuf, ds.boundaryHistBuf, ds.prevPosBuf, ds.quatBuf, sleepBuf, state.demKindBuf]), particleGroups256, tsBeginDesc('dem'));
+        }
         // WC-KI1 wiring: the boundary application — once per
         // frame step, after the lifecycle (the velocities it
         // leaves are in the physical form) and before the
@@ -7890,7 +8595,15 @@ export function stepWebGPUCompute(
   let mpmStatsCopyQueued = false;
   if (mpmWanted && state.device.limits.maxStorageBuffersPerShaderStage >= MPM_REQUIRED_STORAGE_BUFFERS) {
     const ms = ensureMpmState(state, mpm!);
-    if (ms && mpm!.substeps > 0 && mpm!.subDt > 0) {
+    // U5-2 (#531): the foundation (snow) path engages only
+    // when its pass group could be built. A refused
+    // foundation leaves the whole MPM block disengaged (the
+    // standard position pass runs, and the refusal is
+    // published through the stats) rather than running the
+    // snow plan on the sand path.
+    const foundationOn = Boolean(ms && mpm!.foundation && ensureMpmFoundation(state, ms));
+    if (ms) ms.planCapped = Boolean(mpm!.planCapped);
+    if (ms && mpm!.substeps > 0 && mpm!.subDt > 0 && (!mpm!.foundation || foundationOn)) {
       if (mpm!.configEpoch !== undefined && mpm!.configEpoch !== ms.configEpoch) {
         ms.configEpoch = mpm!.configEpoch;
         ms.needsInit = true;
@@ -7908,6 +8621,12 @@ export function stepWebGPUCompute(
       u[16] = mpm!.domainMinX; u[17] = mpm!.domainMinY; u[18] = mpm!.domainMinZ;
       u[19] = mpm!.fixedScale;
       u32[20] = mpm!.floorNoslipLowest ? 1 : 0;
+      // U5-2 (#531): on the foundation path the bulkK slot
+      // carries lambda (the snow shaders read it as such);
+      // the snow constants ride the uniform tail (zero, and
+      // unread, on the sand path).
+      if (foundationOn) u[6] = mpm!.lambda ?? mpm!.bulkK;
+      u[21] = mpm!.thetaC ?? 0; u[22] = mpm!.thetaS ?? 0; u[23] = mpm!.xi ?? 0;
       device.queue.writeBuffer(ms.uBuf, 0, u);
 
       const P = ms.pipelines;
@@ -7935,8 +8654,29 @@ export function stepWebGPUCompute(
       // first substep's p2g otherwise; its end write rides the
       // last substep's g2p.
       const mpmInitRuns = ms.needsInit || !ms.wasActive;
+      const F = ms.foundation;
+      let foundationInitRan = false;
       if (mpmInitRuns) {
-        dispatchMpm(P.init, makeMpmBindGroup(P.init, [ms.stateFBuf, ms.stateCBuf]), particleGroups64, tsBeginDesc('mpm'));
+        if (foundationOn && F) {
+          // Foundation init: both generations to the initial
+          // state and the reason record cleared (the writes
+          // are queued before this frame's submit; word 4 is
+          // the u32 max the record's atomicMin expects, word
+          // 6 the generation, which restarts at 0 = primary).
+          // The force snapshot of the seeded positions
+          // follows after the bind-group setup below.
+          const q = device.queue;
+          q.writeBuffer(ms.statsBuf, 8, new Uint32Array([0, 0]));
+          q.writeBuffer(ms.statsBuf, 16, new Uint32Array([4294967295, 0, 0, 0]));
+          dispatchMpm(F.pipelines.initFoundation, makeMpmBindGroup(F.pipelines.initFoundation,
+            [ms.stateFBuf, F.feBBuf, F.fpABuf, F.fpBBuf, ms.stateCBuf, F.cBBuf]), particleGroups64, tsBeginDesc('mpm'));
+          F.committedIsPrimary = true;
+          F.stopped = false;
+          F.record = null;
+          foundationInitRan = true;
+        } else {
+          dispatchMpm(P.init, makeMpmBindGroup(P.init, [ms.stateFBuf, ms.stateCBuf]), particleGroups64, tsBeginDesc('mpm'));
+        }
         ms.needsInit = false;
       }
       const nodeCount = mpm!.gridDimX * mpm!.gridDimY * mpm!.gridDimZ;
@@ -7976,6 +8716,56 @@ export function stepWebGPUCompute(
         device.queue.writeBuffer(ms.sparseBuf, 8, new Uint32Array([1]));
         ms.sparseEpochSubsteps = 0;
       }
+      // U5-2 (#531): the present pass's bind group (mode 0 =
+      // auto, mode 1 = force snapshot; see MPM_PRESENT_WGSL).
+      const presentBG = (mode: 0 | 1) => device.createBindGroup({
+        layout: F!.pipelines.present.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: mode === 1 ? F!.presentUBuf1 : F!.presentUBuf0 } },
+          { binding: 1, resource: { buffer: ms.statsBuf } },
+          { binding: 2, resource: { buffer: posOut } },
+          { binding: 3, resource: { buffer: velOut } },
+          { binding: 4, resource: { buffer: F!.posCommittedBuf } },
+          { binding: 5, resource: { buffer: F!.velCommittedBuf } },
+        ],
+      });
+      if (foundationInitRan && F) {
+        dispatchMpm(F.pipelines.present, presentBG(1), particleGroups64);
+      }
+      if (foundationOn && F && F.stopped) {
+        // Stopped (CPU-known): the present pass restores the
+        // committed generation and nothing else runs — the
+        // standard position pass does not take the frame
+        // (N1), and the history is not initialised.
+        dispatchMpm(F.pipelines.present, presentBG(0), particleGroups64);
+      } else if (foundationOn && F) {
+        // Timing (a) (determination Q-03): p2g reads the
+        // committed generation and writes no Fe/Fp; the
+        // material pass writes the candidate generation from
+        // the candidate C of the same substep; the commit
+        // pass advances the generation (or raises the latch).
+        // The role exchange is bookkeeping only — no copies.
+        for (let s = 0; s < mpm!.substeps; s++) {
+          const committed = F.committedIsPrimary
+            ? { fe: ms.stateFBuf, fp: F.fpABuf, c: ms.stateCBuf }
+            : { fe: F.feBBuf, fp: F.fpBBuf, c: F.cBBuf };
+          const candidate = F.committedIsPrimary
+            ? { fe: F.feBBuf, fp: F.fpBBuf, c: F.cBBuf }
+            : { fe: ms.stateFBuf, fp: F.fpABuf, c: ms.stateCBuf };
+          dispatchMpm(F.pipelines.p2gSnow, makeMpmBindGroup(F.pipelines.p2gSnow,
+            [posOut, velOut, committed.fe, committed.c, ms.gridMomMassBuf, ms.statsBuf, ms.sparseBuf]),
+            particleGroups64, !mpmInitRuns && s === 0 ? tsBeginDesc('mpm') : undefined);
+          dispatchMpm(P.prepGrid, prepBG, 1);
+          dispatchMpmIndirect(P.grid, gridBG, ms.sparseIndirectBuf);
+          dispatchMpm(F.pipelines.g2pSnow, makeMpmBindGroup(F.pipelines.g2pSnow,
+            [ms.gridVelBuf, candidate.c, posOut, velOut, ms.statsBuf]), particleGroups64);
+          dispatchMpm(F.pipelines.material, makeMpmBindGroup(F.pipelines.material,
+            [candidate.c, committed.fe, committed.fp, candidate.fe, candidate.fp, ms.statsBuf, posOut]), particleGroups64);
+          dispatchMpm(F.pipelines.commit, makeMpmBindGroup(F.pipelines.commit, [ms.statsBuf]), 1);
+          F.committedIsPrimary = !F.committedIsPrimary;
+        }
+        dispatchMpm(F.pipelines.present, presentBG(0), particleGroups64, tsEndDesc('mpm'));
+      } else {
       for (let s = 0; s < mpm!.substeps; s++) {
         // No full-buffer clear: the grid pass clears each
         // touched node's accumulation itself (HOTSPOT-03), and
@@ -7985,13 +8775,14 @@ export function stepWebGPUCompute(
         dispatchMpmIndirect(P.grid, gridBG, ms.sparseIndirectBuf);
         dispatchMpm(P.g2p, g2pBG, particleGroups64, s === mpm!.substeps - 1 ? tsEndDesc('mpm') : undefined);
       }
+      }
       ms.sparseEpochSubsteps += mpm!.substeps;
       mpmRan = true;
       ms.framesStepped += 1;
-      ms.substepsLastFrame = mpm!.substeps;
+      ms.substepsLastFrame = foundationOn && F && F.stopped ? 0 : mpm!.substeps;
       ms.wasActive = true;
       if (!ms.statsPending && ms.statsStagingBuf.mapState === 'unmapped') {
-        enc.copyBufferToBuffer(ms.statsBuf, 0, ms.statsStagingBuf, 0, 16);
+        enc.copyBufferToBuffer(ms.statsBuf, 0, ms.statsStagingBuf, 0, MPM_STATS_BYTES);
         mpmStatsCopyQueued = true;
       }
     }
@@ -8083,9 +8874,9 @@ export function stepWebGPUCompute(
     const ms = state.mpm;
     ms.statsPending = true;
     noteCpuReadback('webgpu-mpm-stats');
-    ms.statsStagingBuf.mapAsync(GPUMapMode.READ, 0, 16)
+    ms.statsStagingBuf.mapAsync(GPUMapMode.READ, 0, MPM_STATS_BYTES)
       .then(() => {
-        const view = new Uint32Array(ms.statsStagingBuf.getMappedRange(0, 16));
+        const view = new Uint32Array(ms.statsStagingBuf.getMappedRange(0, MPM_STATS_BYTES));
         // Cumulative publication (GS-16): the GPU counters
         // are u32 and wrap at 2^32 firings; accumulate the
         // modular difference against the previous raw read
@@ -8094,6 +8885,30 @@ export function stepWebGPUCompute(
         ms.statsCache.apexCount += (view[1] - ms.statsRawPrev.apex) >>> 0;
         ms.statsRawPrev.proj = view[0];
         ms.statsRawPrev.apex = view[1];
+        // U5-2 (#531): the foundation reason record (words
+        // 2..7). The failing substep's ordinal is derived:
+        // substeps commit in order, so the failing attempt
+        // is the (committed generation + 1)-th.
+        if (ms.foundation && view.length >= 8) {
+          const f = ms.foundation;
+          const stoppedNow = view[7] !== 0;
+          f.record = {
+            bits: view[2],
+            failedSubstepOrdinal: stoppedNow ? view[6] + 1 : 0,
+            minParticle: view[4] === 4294967295 ? -1 : view[4],
+            failCount: view[5],
+            committedGeneration: view[6],
+            stopped: stoppedNow,
+          };
+          if (stoppedNow && !f.stopped) {
+            f.stopped = true;
+            // Correct the role bookkeeping against the
+            // GPU-side record: the committed generation is
+            // the primary set exactly when its number is
+            // even (generation 0 = the primary set).
+            f.committedIsPrimary = view[6] % 2 === 0;
+          }
+        }
         ms.statsStagingBuf.unmap();
       })
       .catch(() => { /* keep the last known values */ })
@@ -9261,4 +10076,66 @@ export function destroyWebGPUCompute(state: WebGPUComputeState): void {
   // are device-owned and are invalidated with it.
   if (latestWebgpuDevice === state.device) latestWebgpuDevice = null;
   state.device.destroy();
+}
+
+function positionLayout(pulse: boolean): GPUBindGroupLayoutDescriptor {
+  return {
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+      { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+      { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+      { binding: 5, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+      { binding: 6, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+      { binding: 7, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float', viewDimension: '2d' } },
+      ...(pulse ? [storageEntry(8)] : []),
+    ],
+  };
+
+}
+
+function storageEntry(binding: number, read = false): GPUBindGroupLayoutEntry {
+  return { binding, visibility: GPUShaderStage.COMPUTE, buffer: { type: read ? 'read-only-storage' : 'storage' } };
+}
+
+// The lifecycle kind word is binary. Use a packed working copy so FLIP,
+// grid and sleep consumers retain their original 0/1 mask. Bit 1 holds
+// earlier steps, bit 2 the standard position pass's provisional decision.
+// In mixed frames DEM replaces only the grains' provisional decisions.
+const PACK_KIND_WGSL = /* wgsl */ `
+@group(0) @binding(0) var<storage, read> kind : array<u32>;
+@group(0) @binding(1) var<storage, read_write> packedKind : array<u32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid : vec3u) {
+  let i = gid.x;
+  if (i >= arrayLength(&kind)) { return; }
+  packedKind[i] = kind[i] | select(0u, 2u, (packedKind[i] & 6u) != 0u);
+}
+`;
+
+export function positionRespawnWgsl(): string {
+  return '@group(0) @binding(8) var<storage, read_write> packedKind : array<u32>;\n'
+    + POS_WGSL.replaceAll('age = replicaIdx * u.ageReplicaStep',
+      'packedKind[idx] |= 4u;\n      age = replicaIdx * u.ageReplicaStep');
+}
+
+export function lifecycleRespawnWgsl(): string {
+  return DEM_LIFECYCLE_WGSL
+    .replace('var<storage, read>      dKind', 'var<storage, read_write> dKind')
+    .replace('dKind[idx] == 0u', '(dKind[idx] & 1u) == 0u')
+    .replace('var respawned = false;', 'dKind[idx] &= 3u;\n  var respawned = false;')
+    .replace('respawned = true;', 'respawned = true; dKind[idx] |= 2u;');
+}
+
+function createRespawnPipelines(device: GPUDevice, count: number) {
+  const pipeline = (code: string, layout: GPUBindGroupLayoutDescriptor) =>
+    getOrCreateComputePipeline(device, {
+      code, entryPoint: 'main', layout: { kind: 'explicit', bindGroupLayoutDescriptors: [layout] },
+    });
+  return {
+    position: pipeline(positionRespawnWgsl(), positionLayout(true)),
+    pack: pipeline(PACK_KIND_WGSL, { entries: [storageEntry(0, true), storageEntry(1)] }),
+    kind: device.createBuffer({ size: count * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }),
+  };
 }

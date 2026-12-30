@@ -28,6 +28,40 @@ export interface AppUpdateEntry {
 
 export const APP_UPDATE_ENTRIES: AppUpdateEntry[] = [
   {
+    version: '2.54.0',
+    date: '2026-12-30',
+    items: [
+      {
+        ja: '画像を貼った板状の粒子と、主点の周りに集まる小さな点の粒子が使えるようになりました',
+        en: 'Textured plate particles and small satellite points around a main point are now available',
+      },
+      {
+        ja: '粒子の表面への描き込みの表現が広がりました',
+        en: 'Surface painting on particles now covers more of the workflow',
+      },
+      {
+        ja: '粒子のグループを分けたり、生まれてからの時間で振る舞いを変えたりできるようになりました',
+        en: 'Particle groups can now be split, and behaviour can change with the time since a particle was born',
+      },
+      {
+        ja: '名前つきの信号で粒子の振る舞いを駆動できるようになりました',
+        en: 'Named signals can now drive particle behaviour',
+      },
+      {
+        ja: '煙や炎の解像度を上げる仕組みと、コマ撮りの書き出しが使えるようになりました',
+        en: 'Resolution upscaling for smoke and fire, and flipbook export, are now available',
+      },
+      {
+        ja: '雪の土台となる物質の表現が使えるようになりました',
+        en: 'A foundation material for snow is now available',
+      },
+      {
+        ja: '軌跡どうしの交差を編み分ける表現と、スプラットの学習連携の土台が入りました',
+        en: 'Trail crossings can now be woven over and under, and a foundation for splat training links is in place',
+      },
+    ],
+  },
+  {
     version: '2.53.0',
     date: '2026-12-28',
     items: [

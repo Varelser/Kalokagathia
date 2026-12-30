@@ -81,11 +81,13 @@ check('D4 synthetic entries carry the registry values verbatim',
     && entry.nameEn === fakeRegistry[i].nameEn));
 
 // (L) Landed laws only: the shelf is exactly the registered
-// (landed) set; today that is sand alone at preset 0.
+// (landed) set; sand at preset 0 and, since U5-2 #531,
+// snow at preset 1.
 check('L1 every shelf preset resolves in the registry',
   shelf.every((entry) => M.mpmMaterialByPreset(entry.preset)?.id === entry.id));
-check('L2 the landed set is exactly sand (preset 0)',
-  shelf.length === 1 && shelf[0].id === 'sand' && shelf[0].preset === 0,
+check('L2 the landed set is exactly sand (preset 0) and snow (preset 1, U5-2 #531)',
+  shelf.length === 2 && shelf[0].id === 'sand' && shelf[0].preset === 0
+  && shelf[1].id === 'snow' && shelf[1].preset === 1,
   JSON.stringify(shelf.map((e) => [e.id, e.preset])));
 
 // (W) The user's words only.

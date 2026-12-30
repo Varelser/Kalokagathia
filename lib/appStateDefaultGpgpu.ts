@@ -80,6 +80,11 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuTrailEmitRate: 1.0,
   gpgpuTrailAuxLife: 0,
   gpgpuGeomMode: 'point' as const,
+  // Streaklet type (U7-7 M stage 2): inert unless gpgpuGeomMode
+  // is 'streaklet'.
+  gpgpuStreakletCount: 8,
+  gpgpuStreakletSize: 4,
+  gpgpuStreakletSeed: 1,
   gpgpuGeomVelocityAlign: false,
   gpgpuGeomScale: 1.0,
   // Geometry material extras + point shape (Kinetix integration B1b)
@@ -251,6 +256,7 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   gpgpuPipelineGroupAssets: '',
   gpgpuPipelineGraphDefinitions: '',
   gpgpuRuleEvalInterval: 1,
+  gpgpuRuleGroupSplitEnabled: false,
   gpgpuGroupRef: '',
   gpgpuGroupKillEnabled: false,
   gpgpuGroupColorEnabled: false,
@@ -466,6 +472,11 @@ export const APP_STATE_DEFAULT_GPGPU: Partial<ParticleConfig> = {
   // U2-3: V3 species combustion wiring (second scalar atlas).
   // false = the shipped fuel-only reaction, bit-identical.
   gpgpuPyroSpeciesEnabled: false,
+  // U7-4 V9: uprez detail stage (see types/configGpgpu.ts).
+  // false = the stage does not exist, bit-identical output.
+  gpgpuPyroUprezEnabled: false,
+  gpgpuPyroUprezStrength: 0.5,
+  gpgpuPyroUprezSeed: 0,
   gpgpuPyroVolumeRender: 'fog' as const,
   gpgpuPyroVolumeSteps: 0,
   gpgpuPyroVolumeDensity: 1.0,
@@ -1214,6 +1225,27 @@ f 8 1 105`,
   gpgpuObjMeshDeformAmount: 0.4,
   gpgpuObjMeshDeformFrequency: 1,
   gpgpuObjMeshDeformSpeed: 0.5,
+  // Surface paint (U7-7 B): off = the OBJ mesh as before.
+  gpgpuSurfacePaintEnabled: false,
+  gpgpuSurfacePaintCopy: 0,
+  gpgpuSurfacePaintResolution: 2048,
+  gpgpuSurfacePaintRadius: 3,
+  gpgpuSurfacePaintAmount: 0.5,
+  gpgpuSurfacePaintColor: '#2b6cb0',
+  gpgpuSurfacePaintWetness: 0.5,
+  gpgpuSurfacePaintContactDistance: 1,
+  gpgpuSurfacePaintFromParticles: false,
+  gpgpuSurfaceBrushEnabled: false,
+  gpgpuSurfaceBrushStroke: '',
+  gpgpuSurfaceBrushCount: 8,
+  gpgpuSurfaceBrushHeight: 10,
+  gpgpuSurfaceBrushSpeed: 20,
+  gpgpuSurfaceBrushSpread: 6,
+  gpgpuSurfaceBrushForceX: 0,
+  gpgpuSurfaceBrushForceY: -30,
+  gpgpuSurfaceBrushForceZ: 0,
+  gpgpuSurfaceBrushLife: 2,
+  gpgpuSurfaceBrushSeed: 1,
   // Verlet Integration
   gpgpuVerletEnabled: false,
   // Vellum constraint solver (Phase AR): all defaults keep the
@@ -1341,6 +1373,7 @@ f 8 1 105`,
   stateCacheTrailRadialSegments: 8,
   stateCacheTrailMaxParticles: 256,
   stateCacheTrailMaxFrames: 240,
+  stateCacheTrailWeaveEnabled: false,
   // Floor bounce (B3): off by default.
   gpgpuFloorEnabled: false,
   gpgpuFloorY: -110.0,

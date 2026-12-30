@@ -32,6 +32,7 @@ type GpgpuRenderOutputsProps = {
 export const GpgpuRenderOutputs: FC<GpgpuRenderOutputsProps> = React.memo(({ config, assets }) => {
   const {
     drawGeo,
+    streakletGeo,
     drawMat,
     geomMeshObj,
     speciesMeshes,
@@ -114,7 +115,7 @@ export const GpgpuRenderOutputs: FC<GpgpuRenderOutputsProps> = React.memo(({ con
           trail draws below keep the grid geometry. */}
       {plan.pointSprites && !oitPoints && (
         <points
-          geometry={pointCloudAtlasAssets ? pointCloudAtlasAssets.geo : drawGeo}
+          geometry={streakletGeo ?? (pointCloudAtlasAssets ? pointCloudAtlasAssets.geo : drawGeo)}
           material={drawMat}
           // Particle self-shadow (limit plan stage 4, S4): mark
           // the main pool's points as a shadow caster candidate.

@@ -138,6 +138,39 @@ export interface TrailMesh {
   faces: Uint32Array;
 }
 
+/** One hidden interval on a kept segment, as a pair of
+ *  parameters along the segment, clipped to [0, 1]
+ *  (unit #555 X-26 trail weave). */
+export interface TrailWeaveMaskInterval {
+  lo: number;
+  hi: number;
+}
+
+/**
+ * Weave masks for one particle's tube build, keyed
+ * `${runIndex}:${segmentIndex}`: runIndex counts the
+ * trajectory's maximal finite runs in order, and
+ * segmentIndex counts the segments between the run's
+ * kept stations (the collapse below). An entry hides
+ * that part of the tube surface — the faces whose
+ * centreline parameter falls inside an interval are
+ * not emitted. Absent (the default) the build is
+ * exactly the pre-weave build.
+ */
+export type TrailWeaveMaskMap = ReadonlyMap<string, readonly TrailWeaveMaskInterval[]>;
+
+/** What a woven series build reports back, for the
+ *  export status line: crossings recorded, segments
+ *  masked, per-particle capacity overflows (unit #555:
+ *  an overflow is stated, never silent), and segments
+ *  preparation dropped as degenerate on the plane. */
+export interface StateCacheTrailWeaveStats {
+  crossings: number;
+  maskedSegments: number;
+  overflow: { particleIndex: number; stored: number; requested: number }[];
+  degenerateSegments: number;
+}
+
 export interface TubeBuildStats {
   /** Points in the input trajectory. */
   inputPoints: number;
@@ -316,6 +349,57 @@ function rotateFromTo(v: Vec3, from: Vec3, to: Vec3): Vec3 {
 }
 
 /**
+ * Subdivide one run's kept stations at the weave mask
+ * interval ends (unit #555). Returns the expanded
+ * station list and, per expanded segment, whether it
+ * lies inside a mask interval (its faces are then
+ * skipped, which is what hides the lower tube locally
+ * at a crossing). Interval ends are parameters along
+ * the kept segment; the union of the intervals'
+ * breakpoints splits the segment, and a sub-segment
+ * is hidden exactly when its midpoint lies inside an
+ * interval.
+ */
+function expandStationsForWeave(
+  kept: Vec3[],
+  runIndex: number,
+  weaveMasks: TrailWeaveMaskMap,
+): { stations: Vec3[]; hiddenSeg: boolean[] } {
+  const stations: Vec3[] = [];
+  const hiddenSeg: boolean[] = [];
+  for (let i = 0; i < kept.length; i++) {
+    stations.push(kept[i]);
+    if (i >= kept.length - 1) break;
+    const list = weaveMasks.get(`${runIndex}:${i}`);
+    if (!list || list.length === 0) {
+      hiddenSeg.push(false);
+      continue;
+    }
+    const a = kept[i];
+    const b = kept[i + 1];
+    const cuts = new Set<number>([0, 1]);
+    for (const iv of list) {
+      cuts.add(Math.min(1, Math.max(0, iv.lo)));
+      cuts.add(Math.min(1, Math.max(0, iv.hi)));
+    }
+    const params = [...cuts].sort((x, y) => x - y);
+    for (let k = 1; k < params.length; k++) {
+      const mid = (params[k - 1] + params[k]) / 2;
+      hiddenSeg.push(list.some((iv) => mid > iv.lo && mid < iv.hi));
+      if (params[k] < 1) {
+        const t = params[k];
+        stations.push([
+          a[0] + (b[0] - a[0]) * t,
+          a[1] + (b[1] - a[1]) * t,
+          a[2] + (b[2] - a[2]) * t,
+        ]);
+      }
+    }
+  }
+  return { stations, hiddenSeg };
+}
+
+/**
  * Build the tube swept along one trajectory. Pure: the
  * same points and parameters always produce the same
  * mesh. See the header for the frame construction and
@@ -326,6 +410,7 @@ export function buildTubeFromTrajectory(
   pointCount: number,
   radius: number,
   radialSegments: number,
+  weaveMasks?: TrailWeaveMaskMap,
 ): { mesh: TrailMesh; stats: TubeBuildStats } {
   const stats: TubeBuildStats = {
     inputPoints: pointCount,
@@ -337,19 +422,31 @@ export function buildTubeFromTrajectory(
   const vertexList: number[] = [];
   const faceList: number[] = [];
 
-  const emitRun = (run: Vec3[]) => {
+  const emitRun = (run: Vec3[], runIndex: number) => {
     // Collapse near-duplicate consecutive points.
-    const kept: Vec3[] = [];
+    const collapsed: Vec3[] = [];
     for (const p of run) {
-      const last = kept[kept.length - 1];
+      const last = collapsed[collapsed.length - 1];
       if (last && norm(sub(p, last)) < TRAIL_MIN_SEGMENT) {
         stats.collapsedPoints++;
         continue;
       }
-      kept.push(p);
+      collapsed.push(p);
     }
-    if (kept.length < 2) return;
+    if (collapsed.length < 2) return;
     stats.runs++;
+    // Weave masks (unit #555): subdivide the masked
+    // kept segments at the interval ends and mark the
+    // inside sub-segments hidden; their faces are
+    // skipped below. Without masks the stations are
+    // the kept points themselves, unchanged.
+    let kept = collapsed;
+    let hiddenSeg: readonly boolean[] = [];
+    if (weaveMasks) {
+      const expanded = expandStationsForWeave(collapsed, runIndex, weaveMasks);
+      kept = expanded.stations;
+      hiddenSeg = expanded.hiddenSeg;
+    }
     const m = kept.length;
 
     // Tangents: central differences, one-sided at the
@@ -406,7 +503,7 @@ export function buildTubeFromTrajectory(
         );
       }
       stats.stations++;
-      if (i > 0) {
+      if (i > 0 && !hiddenSeg[i - 1]) {
         const a0 = baseVertex + (i - 1) * radialSegments;
         const b0 = baseVertex + i * radialSegments;
         for (let s = 0; s < radialSegments; s++) {
@@ -427,8 +524,9 @@ export function buildTubeFromTrajectory(
   // Split into maximal finite runs; a non-finite sample
   // breaks the trajectory (counted, never bridged).
   let run: Vec3[] = [];
+  let runIndex = 0;
   const flush = () => {
-    if (run.length > 0) emitRun(run);
+    if (run.length > 0) emitRun(run, runIndex++);
     run = [];
   };
   for (let i = 0; i < pointCount; i++) {
@@ -546,6 +644,10 @@ export type StateCacheTrailSeriesResult =
       format: TrailGeometryFormat;
       files: StateCacheTrailFile[];
       window: StateCacheTrailFrameWindow;
+      /** Present only when weave masks were applied
+       *  (unit #555); carried through for the status
+       *  line, never written into the documents. */
+      weave?: StateCacheTrailWeaveStats;
     }
   | { ok: false; error: string };
 
@@ -559,6 +661,7 @@ export type StateCacheTrailZipResult =
       totalVertices: number;
       totalFaces: number;
       window: StateCacheTrailFrameWindow;
+      weave?: StateCacheTrailWeaveStats;
     }
   | { ok: false; error: string };
 
@@ -643,6 +746,7 @@ export function buildTrailGeometryForParticle(
   cache: StateCacheData,
   particleIndex: number,
   params: TrailGeometryParams,
+  weaveMasks?: TrailWeaveMaskMap,
 ): { mesh: TrailMesh; stats: TubeBuildStats } {
   const window = trailFrameWindow(cache, params);
   const trajectory = extractTrajectory(
@@ -651,7 +755,7 @@ export function buildTrailGeometryForParticle(
     window.windowStartIndex,
     window.windowStartIndex + window.framesUsed,
   );
-  return buildTubeFromTrajectory(trajectory, window.framesUsed, params.radius, params.radialSegments);
+  return buildTubeFromTrajectory(trajectory, window.framesUsed, params.radius, params.radialSegments, weaveMasks);
 }
 
 /**
@@ -666,13 +770,17 @@ export function buildStateCacheTrailGeometrySeries(
   cache: StateCacheData,
   params: TrailGeometryParams,
   format: TrailGeometryFormat = 'obj',
+  weave?: {
+    masksByParticle: ReadonlyMap<number, TrailWeaveMaskMap>;
+    stats: StateCacheTrailWeaveStats;
+  },
 ): StateCacheTrailSeriesResult {
   const valid = validateCacheForTrailGeometry(cache, params);
   if (!valid.ok) return valid;
   const window = trailFrameWindow(cache, params);
   const files: StateCacheTrailFile[] = [];
   for (let p = 0; p < cache.manifest.count; p++) {
-    const { mesh, stats } = buildTrailGeometryForParticle(cache, p, params);
+    const { mesh, stats } = buildTrailGeometryForParticle(cache, p, params, weave?.masksByParticle.get(p));
     files.push({
       particleIndex: p,
       fileName: trailFileNameForParticle(p, format),
@@ -682,7 +790,7 @@ export function buildStateCacheTrailGeometrySeries(
       stats,
     });
   }
-  return { ok: true, format, files, window };
+  return { ok: true, format, files, window, ...(weave ? { weave: weave.stats } : {}) };
 }
 
 /**
@@ -694,13 +802,20 @@ export function buildStateCacheTrailGeometrySeries(
 export async function buildStateCacheTrailGeometryZip(
   cache: StateCacheData,
   params: TrailGeometryParams,
-  options?: { format?: TrailGeometryFormat; edition?: string },
+  options?: {
+    format?: TrailGeometryFormat;
+    edition?: string;
+    weave?: {
+      masksByParticle: ReadonlyMap<number, TrailWeaveMaskMap>;
+      stats: StateCacheTrailWeaveStats;
+    };
+  },
 ): Promise<StateCacheTrailZipResult> {
   const format = options?.format ?? 'obj';
   if (!stateCacheExportAllowed(options?.edition)) {
     return fail('公開版ではトレイルジオメトリの書き出しはできません（完全版の機能です）。');
   }
-  const series = buildStateCacheTrailGeometrySeries(cache, params, format);
+  const series = buildStateCacheTrailGeometrySeries(cache, params, format, options?.weave);
   if (!series.ok) return series;
   const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
@@ -721,5 +836,6 @@ export async function buildStateCacheTrailGeometryZip(
     totalVertices,
     totalFaces,
     window: series.window,
+    ...(series.weave ? { weave: series.weave } : {}),
   };
 }

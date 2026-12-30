@@ -117,9 +117,6 @@ export const RIBBON_FRAG = /* glsl */ `
 export const TUBE_SIDES = 8;
 export const TUBE_VERT = /* glsl */ `
   precision highp float;
-  attribute vec2  aTexCoord;
-  attribute float aTubeSide;
-  attribute float aIsB;
   uniform sampler2D uPosTexA;
   uniform sampler2D uPosTexB;
   uniform sampler2D uVelTex;
@@ -134,6 +131,31 @@ export const TUBE_VERT = /* glsl */ `
   const float PI2 = 6.28318530718;
   const float SIDES = ${TUBE_SIDES}.0;
   void main() {
+    // #545 (u41c-tubework-reduction): the per-vertex inputs are a
+    // pure function of the vertex's own index in the tube
+    // geometry (particle = vid / (SIDES * 2); the A/B half and
+    // the side within it), so they are derived from gl_VertexID
+    // here instead of being read from attribute buffers. The
+    // derived values are bit-identical to the buffers the
+    // geometry used to carry: the texel centre
+    // ((p % texSize) + 0.5) / texSize is exact in float32
+    // (texSize is a power of two, every step exact), and the
+    // side / half are small integers. This removes the
+    // per-frame read of the three attribute buffers (16 B per
+    // vertex, ~1.88 GB per frame at texSize 1024 across the 7
+    // visible segment draws) from the tube path; the vertex
+    // count, index count, triangles and every downstream
+    // computation are unchanged.
+    int tubeVid = gl_VertexID;
+    int vertsPerParticle = int(SIDES) * 2;
+    int particle = tubeVid / vertsPerParticle;
+    int within = tubeVid - particle * vertsPerParticle;
+    float aIsB = float(within / int(SIDES));
+    float aTubeSide = float(within - int(aIsB) * int(SIDES));
+    ivec2 texDims = textureSize(uPosTexA, 0);
+    vec2 aTexCoord = vec2(
+      (float(particle - (particle / texDims.x) * texDims.x) + 0.5) / float(texDims.x),
+      (float(particle / texDims.x) + 0.5) / float(texDims.x));
     vec3 posA = texture2D(uPosTexA, aTexCoord).xyz;
     vec3 posB = texture2D(uPosTexB, aTexCoord).xyz;
     posA.z -= uRingOffsetZ;

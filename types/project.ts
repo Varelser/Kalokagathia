@@ -208,6 +208,7 @@ export interface ProjectSerializationSnapshot {
 
 import type { ExtensionProjectBlock } from '../lib/gpgpuExtensionProject';
 import type { PresetReuseUnitsBundle } from '../lib/presetReuseUnits';
+import type { SurfacePaintProjectBlock } from '../lib/surfacePaintStore';
 
 export interface ProjectData {
   version: number;
@@ -241,4 +242,8 @@ export interface ProjectData {
    *  additive in the same way as workspaces: files without it load
    *  unchanged, and bundled units merge into local storage on open. */
   reuseUnits?: PresetReuseUnitsBundle;
+  /** Painted mesh surfaces (U7-7 B): the texels themselves, with
+   *  the mesh hash and chart rule they belong to. Optional and
+   *  additive: absent when nothing is painted. */
+  surfacePaint?: SurfacePaintProjectBlock;
 }

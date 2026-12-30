@@ -12,6 +12,14 @@ import {
   buildObjDeformOnBeforeCompile,
   createObjDeformUniforms,
 } from '../lib/objMeshDeform';
+import {
+  getDisplayedSurfacePaint,
+  getSurfacePaintVersion,
+  resolvePaintSurface,
+  subscribeSurfacePaintView,
+  type DisplayedPaint,
+} from '../lib/surfacePaintStore';
+import { SurfaceBrushLayer, SurfacePaintedCopy } from './surfacePaintDisplay';
 
 // OBJ Mesh (Phase V, Mir-style mesh side of the OBJ import): the
 // polygon counterpart to the Phase J/O morph point cloud. The
@@ -29,8 +37,15 @@ import {
 // bit-identical to the pre-Phase-V scene. The geometry is a pure
 // function of the config, so deterministic renders reproduce it
 // exactly. Monochrome greys only, like the terrain mesh.
+//
+// Surface paint (U7-7 B): while gpgpuSurfacePaintEnabled is set, a
+// copy that carries paint is drawn by SurfacePaintedCopy instead
+// (same transform and material, plus the paint textures). The
+// painted surfaces belong to the main scene (lib/
+// surfacePaintStore.ts), so preview scenes pass surfacePaint
+// false. With the key off nothing below differs from before.
 
-export const ObjMesh: React.FC<{ config: ParticleConfig }> = ({ config }) => {
+export const ObjMesh: React.FC<{ config: ParticleConfig; surfacePaint?: boolean }> = ({ config, surfacePaint = true }) => {
   const enabled = config.gpgpuObjMeshEnabled;
   const display = config.gpgpuObjMeshDisplay;
   const repeat = config.gpgpuObjMeshRepeat;
@@ -84,6 +99,21 @@ export const ObjMesh: React.FC<{ config: ParticleConfig }> = ({ config }) => {
     return objMeshRepeatTransforms(repeat, repeatMode, repeatRotation, repeatScaleStep);
   }, [enabled, geometry, repeat, repeatMode, repeatRotation, repeatScaleStep]);
 
+  const paintActive = surfacePaint && enabled && config.gpgpuSurfacePaintEnabled;
+  const paintVersion = React.useSyncExternalStore(subscribeSurfacePaintView, getSurfacePaintVersion);
+  const painted = React.useMemo(() => {
+    // paintVersion: which surfaces exist lives outside React.
+    void paintVersion;
+    if (!paintActive || !source) return null;
+    return new Map<number, DisplayedPaint>(getDisplayedSurfacePaint(source).map((p) => [p.copy, p]));
+  }, [paintActive, source, paintVersion]);
+
+  // The selected copy gets its (empty) surface before anything
+  // writes, so the first painted frame is already drawn from it.
+  React.useEffect(() => {
+    if (paintActive) resolvePaintSurface(config);
+  });
+
   if (!enabled || !geometry || !copies) return null;
 
   const worldScale = objMeshWorldScale(morphScale, bounceRadius, meshScale);
@@ -92,7 +122,7 @@ export const ObjMesh: React.FC<{ config: ParticleConfig }> = ({ config }) => {
   const transparent = opacity < 0.999;
   const rotY = (config.gpgpuObjMeshRotY * Math.PI) / 180;
 
-  return (
+  const assembly = (
     <group
       position={[config.gpgpuObjMeshPosX, config.gpgpuObjMeshPosY, config.gpgpuObjMeshPosZ]}
       rotation={[0, rotY, 0]}
@@ -111,6 +141,23 @@ export const ObjMesh: React.FC<{ config: ParticleConfig }> = ({ config }) => {
         ];
         const copyScale = worldScale * copy.scale;
         const copyRotY = (copy.rotYDeg * Math.PI) / 180;
+        const paint = painted?.get(i);
+        if (paint) {
+          return (
+            <SurfacePaintedCopy
+              key={`paint-${i}`}
+              paint={paint}
+              display={display}
+              color={color}
+              opacity={opacity}
+              deformMode={deformMode}
+              deformHook={deformHook}
+              position={position}
+              rotationY={copyRotY}
+              scale={copyScale}
+            />
+          );
+        }
         return display === 'solid' ? (
           <mesh key={i} geometry={geometry} position={position} rotation={[0, copyRotY, 0]} scale={copyScale}>
             <meshStandardMaterial
@@ -146,5 +193,13 @@ export const ObjMesh: React.FC<{ config: ParticleConfig }> = ({ config }) => {
         );
       })}
     </group>
+  );
+  if (!paintActive || !config.gpgpuSurfaceBrushEnabled) return assembly;
+  // The brush particles move in world space, outside the group.
+  return (
+    <>
+      {assembly}
+      <SurfaceBrushLayer config={config} />
+    </>
   );
 };

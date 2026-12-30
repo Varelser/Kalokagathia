@@ -143,10 +143,16 @@ check(
   'import list includes resetSpeculationState',
   importMatch !== null && importMatch[1].includes('resetSpeculationState'),
 );
+// Count updated for U7-7 P-2 (2026-12-29): a successful
+// checkpoint restore now also resets every live-evaluation
+// holder to its fresh-mount state (brief supplement 5,
+// general form), which adds a second call site of the
+// exported hygiene entry inside the restore-success reset.
+// The unmount cleanup call below is unchanged.
 const nameCount = scene.split('resetSpeculationState').length - 1;
-eq('scene mentions resetSpeculationState exactly twice (import + one call)', nameCount, 2);
+eq('scene mentions resetSpeculationState three times (import + two calls)', nameCount, 3);
 const callCount = scene.split('resetSpeculationState();').length - 1;
-eq('scene call sites of resetSpeculationState()', callCount, 1);
+eq('scene call sites of resetSpeculationState()', callCount, 2);
 
 // Locate the unmount cleanup by its pass-dispose lines and
 // take the enclosing effect span (other effects may also

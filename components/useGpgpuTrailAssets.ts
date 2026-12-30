@@ -93,23 +93,17 @@ export function useGpgpuTrailAssets(config: ParticleConfig, texSize: number) {
   const tubeGeo = useMemo(() => {
     const N = texSize * texSize;
     const geo = new THREE.BufferGeometry();
+    // #545 (u41c-tubework-reduction): index-only geometry. The
+    // tube vertex shader derives aTexCoord / aTubeSide / aIsB
+    // from gl_VertexID (they were a pure function of the vertex
+    // index), so the three attribute buffers are no longer
+    // built or uploaded: at texSize 1024 that removes ~470 MB
+    // of resident buffers per generation and the per-frame
+    // attribute reads over them. The index layout below is
+    // unchanged (TUBE_SIDES * 6 = 48 indices per particle), so
+    // the drawRange accounting in gpgpuVisualUpdates and the
+    // drawn triangle set are untouched.
     const vertsPerParticle = TUBE_SIDES * 2;
-    const total = N * vertsPerParticle;
-    const texCoords = new Float32Array(total * 2);
-    const tubeSidesAttr = new Float32Array(total);
-    const isBArr       = new Float32Array(total);
-    for (let i = 0; i < N; i++) {
-      const u = ((i % texSize) + 0.5) / texSize;
-      const v = (Math.floor(i / texSize) + 0.5) / texSize;
-      for (let s = 0; s < TUBE_SIDES; s++) {
-        const ia = i * vertsPerParticle + s;
-        const ib = i * vertsPerParticle + TUBE_SIDES + s;
-        texCoords[ia * 2] = u; texCoords[ia * 2 + 1] = v;
-        texCoords[ib * 2] = u; texCoords[ib * 2 + 1] = v;
-        tubeSidesAttr[ia] = s; isBArr[ia] = 0;
-        tubeSidesAttr[ib] = s; isBArr[ib] = 1;
-      }
-    }
     const indicesPerParticle = TUBE_SIDES * 6;
     const indices = new Uint32Array(N * indicesPerParticle);
     for (let i = 0; i < N; i++) {
@@ -123,9 +117,6 @@ export function useGpgpuTrailAssets(config: ParticleConfig, texSize: number) {
         indices[ii+4] = base + TUBE_SIDES + s; indices[ii+5] = base + TUBE_SIDES + s1;
       }
     }
-    geo.setAttribute('aTexCoord',  new THREE.BufferAttribute(texCoords, 2));
-    geo.setAttribute('aTubeSide',  new THREE.BufferAttribute(tubeSidesAttr, 1));
-    geo.setAttribute('aIsB',       new THREE.BufferAttribute(isBArr, 1));
     geo.setIndex(new THREE.BufferAttribute(indices, 1));
     return geo;
    
